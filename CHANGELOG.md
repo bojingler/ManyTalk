@@ -413,6 +413,10 @@ once 0.1.0 is cut at milestone M7.
 
 ### Fixed
 
+- `Compiler evaluate:` (and so the web workspace) reported a generic `cannot compile: <source>`:
+  the `compilerEvaluate` primitive dropped the compiler's message. It now signals
+  `CompilationError` with the message, which names the line, column, problem and fix.
+
 - `CompiledMethod >> primitiveName` always answered `nil` (the lowering excludes `primitive:`
   from PRAGMAS); `CompiledMethod >> pragmas` answered arrays the corpus could not read
   (`OwnershipError`); `ExceptionEscapeSchema for:` always answered `nil`.

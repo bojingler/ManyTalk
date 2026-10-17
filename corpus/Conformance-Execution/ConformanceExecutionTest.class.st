@@ -115,6 +115,10 @@ ConformanceExecutionTest >> testPlainTemporaryIsAnAssignOnceBinding [
 	self should: [ Compiler evaluate: '| t | t := t' ] raise: CompilationError.
 	self should: [ Compiler evaluate: '| t | ^ t' ] raise: CompilationError.
 	self should: [ Compiler evaluate: '| t := 1 | t := 2. t' ] raise: CompilationError.
+	"The compiler's message reaches the evaluator with the fix it names."
+	self assert: (([ Compiler evaluate: '| t | t := 1. t := 2. t' ]
+		on: CompilationError
+		do: [ :error | error return: error messageText ]) includesSubstring: 'var t').
 	"The three forms: an assign-once binding, an initialised binding, a mutable cell."
 	self assert: (Compiler evaluate: '| t | t := 3. t + 1') = 4.
 	self assert: (Compiler evaluate: '| t := 3 var u | u := t. u := u + 1. u') = 4.

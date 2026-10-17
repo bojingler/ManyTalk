@@ -288,6 +288,11 @@ Everything the record left to the stream, and what the implementation found.
   block; 29 314 stay bindings. The record's estimate of one in six holds (statement-only
   assignments cost the 741 expression cases).
 
+- **Doit errors (integrator, at the merge)**: `compilerEvaluate` now signals `CompilationError`
+  with the compiler's own message (`1:15: \`t\` is assigned more than once … declare \`| var t |\``)
+  instead of failing into the body's generic `cannot compile:`, so the workspace shows the fix
+  (`ConformanceExecutionTest >> testPlainTemporaryIsAnAssignOnceBinding` asserts it).
+
 ## Amendment (ADR-013, 2026-10-17)
 
 Plans are passed with `under:` (ADR-013). The lint of §7 also covers `under:` arguments: in a

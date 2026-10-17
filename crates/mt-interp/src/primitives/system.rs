@@ -309,8 +309,26 @@ pub fn compiler_evaluate(
     let compiled = with_host(interp, heap, process, |host, heap, roots| {
         host.compile_and_install(heap, roots, &text, request)
     });
-    let Ok(method) = compiled else {
-        return Ok(PrimResult::Fail);
+    let method = match compiled {
+        Ok(method) => method,
+        // The compiler's own message names the line, column, problem and fix (ADR-012: `declare
+        // | var x |`); the workspace shows it instead of the body's generic fallback.
+        Err(crate::traits::HostError::Compilation(message)) => {
+            process.stack.truncate(call.base - 1);
+            return Ok(
+                match interp.signal_named(
+                    heap,
+                    process,
+                    "CompilationError",
+                    &message,
+                    FaultCompletion::PushValue,
+                ) {
+                    Some(step) => PrimResult::Control(step),
+                    None => PrimResult::Fail,
+                },
+            );
+        }
+        Err(_) => return Ok(PrimResult::Fail),
     };
     let receiver = if call.arity > 1 {
         call.arg(process, 1)
