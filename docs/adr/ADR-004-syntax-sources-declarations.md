@@ -99,8 +99,9 @@ workspace façade over the same privileged primitive. Extension methods live in
 
 ## Corpus vocabulary (M1d, 2026-10-17)
 
-The stage-1 kernel (12 packages, 102 classes, 984 methods, 117 primitives documented in
-`corpus/PRIMITIVES.md`, which is the interpreter's contract) fixed these corpus choices:
+The stage-1 kernel (after M1d increment 2: 19 packages including the web and conformance
+packages, 144 classes, 1 387 methods, 119 primitives documented in `corpus/PRIMITIVES.md`, which is
+the interpreter's contract) fixed these corpus choices:
 
 - Header keys beyond standard Tonel: `#kind` (`#value` | `#abstract`), `#fields`, `#equalityKey`,
   `#constraints` with the vocabulary `#number #integer #text #value #identity`, `#domain :
@@ -122,7 +123,7 @@ The stage-1 kernel (12 packages, 102 classes, 984 methods, 117 primitives docume
 - Exceptions: six control primitives plus two always-failing marker primitives (`handlerMarker`,
   `unwindMarker`); every built-in exception carries a typed `#escapeSchema`.
 - Primitive dispatch by selector and arity (`integerArithmetic`, `floatCompare`, `blockValue`, …)
-  keeps the table at 117 entries.
+  keeps the table at 119 entries.
 
 ## Reader and compiler notes (M1b, 2026-10-17)
 
@@ -140,8 +141,9 @@ The stage-1 kernel (12 packages, 102 classes, 984 methods, 117 primitives docume
   `#bytes` and `#words` are accepted as synonyms. `#domain` and the dictionary form of
   `#globals` are first-class reader output (`ClassDef::domain`, `GlobalDecl::class_name`);
   unknown header keys are kept as data in `extra`.
-- The corpus does not yet use a binding block anywhere; the form is exercised by the compiler's
-  golden and semantics tests only. M1d increment 2 should add a corpus use and a test.
+- Binding blocks are used in the kernel (`Object >> printString`, `HashedCollection >> growTo:`,
+  `TestCase class >> run`), and a `Conformance-Execution` test asserts that a store into a binding
+  parameter is a compile error.
 
 ## Options considered and deferred
 

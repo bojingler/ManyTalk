@@ -76,10 +76,11 @@ HashedCollection >> fullCheck [
 
 { #category : #private }
 HashedCollection >> growTo: capacity [
-	| old |
-	old := array.
-	self setCapacity: capacity.
-	old do: [ :slot | slot ifNotNil: [ self storeSlot: slot ] ]
+	"Rehash every slot into a fresh table of the given capacity. The old table is an immutable
+	local (a binding block, ADR-004): bound once, never reassigned while it is rehashed."
+	[ :old |
+		self setCapacity: capacity.
+		old do: [ :slot | slot ifNotNil: [ self storeSlot: slot ] ] ] value: array
 ]
 
 { #category : #private }

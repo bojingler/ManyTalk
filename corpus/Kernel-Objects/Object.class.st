@@ -11,7 +11,8 @@ identity branch by overriding = and hash; == and identityHash stay protected eve
 Reflective access (instVarAt:, instVarAt:put:, basicAt:, basicAt:put:) goes through the access
 barrier like every other access (ADR-002): a completed value and a read-only literal array
 reject writes with ImmutableError, a runtime-protected object rejects access with
-OwnershipError.
+OwnershipError. basicResize: is the one structural mutation of an indexed object's own storage
+(§4.13.4) and passes the same barrier.
 
 The copy protocol is consistent with the two branches: IdentityObject copies are shallow copies
 followed by postCopy; a ValueObject is its own copy."
@@ -282,6 +283,23 @@ Object >> basicSize [
 	^ 0
 ]
 
+{ #category : #'structural mutation' }
+Object >> basicResize: anInteger [
+	"Change the number of indexed slots of the receiver, an owned, writable indexed identity
+	object, in place: slots up to the new size keep their contents, new slots are nil (or 0)
+	filled, slots beyond the new size cease to exist; identity, identity hash, class and region
+	membership do not change. This is a structural mutation in the sense of spec §4.13.4: the
+	receiver's layout version advances, a registered range that the operation cannot preserve
+	(one reaching beyond the new size) is invalidated atomically, every other registration of
+	the receiver is preserved or invalidated atomically, and the operation is rejected while a
+	borrow covers the receiver. Read-only receivers (literal arrays, values) signal
+	ImmutableError, protected receivers OwnershipError; forbidden inside a transaction."
+	<primitive: #basicResize>
+	anInteger isInteger ifFalse: [ ^ self error: 'the new size must be an Integer' ].
+	anInteger < 0 ifTrue: [ ^ self error: 'the new size must not be negative' ].
+	^ self error: self class name, ' cannot be resized to ', anInteger printString, ' indexed slots'
+]
+
 { #category : #copying }
 Object >> copy [
 	self subclassResponsibility
@@ -310,10 +328,9 @@ Object >> printOn: aStream [
 
 { #category : #printing }
 Object >> printString [
-	| builder |
-	builder := StringBuilder new.
-	self printOn: builder.
-	^ builder contents
+	"The builder is an immutable local (a binding block, ADR-004): created once, never
+	rebound, released when the binding block completes."
+	^ [ :builder | self printOn: builder. builder contents ] value: StringBuilder new
 ]
 
 { #category : #printing }

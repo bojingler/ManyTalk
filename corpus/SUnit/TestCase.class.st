@@ -52,10 +52,11 @@ TestCase class >> isAbstract [
 
 { #category : #running }
 TestCase class >> run [
-	| result |
-	result := TestResult new.
-	self buildSuite do: [ :each | result runCase: each ].
-	^ result
+	"Run every test of the receiver on a fresh TestResult, an immutable local (a binding
+	block, ADR-004): the result is created once and cannot be reassigned."
+	^ [ :result |
+		self buildSuite do: [ :each | result runCase: each ].
+		result ] value: TestResult new
 ]
 
 { #category : #initialization }

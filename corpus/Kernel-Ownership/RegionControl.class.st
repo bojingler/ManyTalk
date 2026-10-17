@@ -21,6 +21,15 @@ RegionControl >> descriptor [
 	self primitiveFailed
 ]
 
+{ #category : #accessing }
+RegionControl >> registeredFootprints [
+	"The valid registered footprints of the controlled region (ranges and subregions), as a
+	fresh Array in registration order (§4.13.1): an owner-only observation of the registration
+	tree that grants nothing. Fails with OwnershipError for a non-owner."
+	<primitive: #regionRegisteredFootprints>
+	^ OwnershipError signal: 'only the owner may inspect the registrations of a region'
+]
+
 { #category : #registering }
 RegionControl >> registerSubregionContaining: members [
 	"Atomically reassign the distinct members (an Array) to a fresh child subregion and answer

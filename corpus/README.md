@@ -22,6 +22,10 @@ into an image and `manytalk verify` proves the image matches them.
 | `System` | `SystemDictionary` (`Smalltalk`), `TranscriptStream` (`Transcript`), `Compiler`, `CompilationError`, `RuntimeDiagnostics` |
 | `SUnit` | `TestCase`, `TestResult`, `TestRunner`, `TestFailure` |
 | `Conformance-Values` | `ValueEqualityTest` (rows F-34.3-047..054) and its fixture value classes |
+| `Conformance-Execution` | `ConformanceExecutionTest` (row F-34.3-001; `CannotReturn`, binding-block and reflective-store rejection) |
+| `Conformance-Ownership` | `ConformanceOwnershipTest` (rows F-34.3-015, F-34.3-016; region creation, allocation-domain restoration) |
+| `Conformance-ValueEvolution` | `ValueEvolutionTest` (rows F-34.3-119..123, F-34.3-125, F-34.3-126) and the fixtures `ConformanceVersioned`, `ConformanceAccount` |
+| `Conformance-SafeCallables` | `SafeCallableTest` (rows F-34.3-144, F-34.3-145, F-34.3-148..153) and the fixture `ConformanceDynamicContext` |
 | `Web-*` | the web tools (work stream E) |
 
 ## Conventions
@@ -47,8 +51,10 @@ into an image and `manytalk verify` proves the image matches them.
 - Every method is preceded by `{ #category : #accessing }`; the pattern follows Tonel:
   `Point >> + aPoint [ ... ]`, `Point class >> x: ax y: ay [ ... ]`.
 - Standard Smalltalk-80 syntax only (ADR-004): immutable locals are binding blocks
-  `[:x | ...] value: expr`; `#( )` literals are read-only identity Arrays; string, symbol and
-  byte-array literals are values; brace arrays are `Array with:...` sugar.
+  `[:x | ...] value: expr` (the kernel uses the form in `Object>>printString`,
+  `HashedCollection>>growTo:` and `TestCase class>>run`); `#( )` literals are read-only identity
+  Arrays; string, symbol and byte-array literals are values; brace arrays are `Array with:...`
+  sugar.
 - Primitives are `<primitive: #symbolicName>` pragmas with a Smalltalk fallback body; every
   name is documented in `PRIMITIVES.md`, which the test `crates/mt-syntax/tests/corpus_syntax.rs`
   cross-checks together with the syntax of every method.

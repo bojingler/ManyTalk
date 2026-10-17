@@ -1,0 +1,187 @@
+"Conformance tests for safe callables (spec §6.9): construction validation (§6.9.3, §6.9.6,
+§6.9.9), invocation-private environments from an immutable template (§6.9.4), synchronous
+invocation in the caller's process with the caller's dynamic bindings, handlers and allocation
+domain (§6.9.5), and the limits of reflection (§6.9.7). Callable bodies never mention self: the
+receiver of a test is process-owned mutable storage, which construction rejects (asserted in
+testImmutableBindingsDoNotBypassValidation)."
+Class {
+	#name : #SafeCallableTest,
+	#superclass : #TestCase,
+	#category : 'Conformance-SafeCallables'
+}
+
+{ #category : #tests }
+SafeCallableTest >> testImmutableBindingsDoNotBypassValidation [
+	<conforms: 'F-34.3-144'>
+	| scaled |
+	"An immutable binding is copied after validation (§6.8.4, §6.9.3): a value or a read-only
+	literal is admissible, process-owned mutable storage is not, however immutable the binding."
+	scaled := [ :factor | [ :x | x * factor ] asSafeCallableSnapshotting: #() ] value: 3.
+	self assert: (scaled value: 2) = 6.
+	self assert: (scaled captureNames includes: #factor).
+	self assert: ([ :text | [ text size ] asSafeCallable ] value: 'abc') value = 3.
+	self assert: ([ :items | [ items size ] asSafeCallable ] value: #(1 2 3)) value = 3.
+	self should: [ [ :cell | [ cell add: 1 ] asSafeCallableSnapshotting: #() ] value: OrderedCollection new ] raise: InvalidCapture.
+	self should: [ [ :cell | [ cell size ] asSafeCallableSnapshotting: #() ] value: (Array new: 2) ] raise: InvalidCapture.
+	self should: [ [ :cell | [ cell at: 1 ] asSafeCallable ] value: (Array with: 'abc') ] raise: InvalidCapture.
+	"Lexical self is an immutable binding to a process-owned receiver and is rejected alike."
+	self should: [ [ self selector ] asSafeCallable ] raise: InvalidCapture
+]
+
+{ #category : #tests }
+SafeCallableTest >> testMutableCapturesRequireExplicitSnapshots [
+	<conforms: 'F-34.3-145'>
+	| counter callable |
+	counter := 5.
+	"A mutable lexical cell without a snapshot policy fails construction before any handle
+	exists (§6.9.3, §6.9.9)."
+	self should: [ [ counter ] asSafeCallableSnapshotting: #() ] raise: InvalidCapture.
+	self should: [ [ counter + 1 ] asSafeCallable ] raise: InvalidCapture.
+	self should: [ [ counter := 9 ] asSafeCallable ] raise: InvalidCapture.
+	"A nested block's dependency on the cell needs the same policy."
+	self should: [ [ #(1) collect: [ :each | each + counter ] ] asSafeCallable ] raise: InvalidCapture.
+	self assert: counter = 5.
+	callable := [ counter * 2 ] asSafeCallableSnapshotting: #(counter).
+	self assert: callable value = 10.
+	self assert: callable captureNames = #(counter)
+]
+
+{ #category : #tests }
+SafeCallableTest >> testEachInvocationReceivesPrivateCells [
+	<conforms: 'F-34.3-148'>
+	| counter callable maker first second |
+	counter := 0.
+	callable := [ counter := counter + 1. counter ] asSafeCallableSnapshotting: #(counter).
+	"Every invocation starts with its own cell: the increment of one invocation reaches
+	neither another invocation nor the source cell (§6.9.4)."
+	self assert: callable value = 1.
+	self assert: callable value = 1.
+	self assert: counter = 0.
+	"Two environments alive at once are distinct as well: the closures answered by two
+	invocations each count in their own cell."
+	maker := [ [ :increment | counter := counter + increment. counter ] ] asSafeCallableSnapshotting: #(counter).
+	first := maker value.
+	second := maker value.
+	self assert: (first value: 1) = 1.
+	self assert: (first value: 1) = 2.
+	self assert: (second value: 10) = 10.
+	self assert: (first value: 1) = 3.
+	self assert: (second value: 10) = 20.
+	self assert: counter = 0.
+	self assert: callable value = 1
+]
+
+{ #category : #tests }
+SafeCallableTest >> testRepeatedInvocationStartsFromTemplate [
+	<conforms: 'F-34.3-149'>
+	| counter callable |
+	counter := 0.
+	callable := [ counter := counter + 1. counter ] asSafeCallableSnapshotting: #(counter).
+	"The template recorded the cell's contents at construction; later changes of the source
+	cell and assignments inside invocations leave it alone (§6.9.4)."
+	counter := 100.
+	self assert: callable value = 1.
+	self assert: callable value = 1.
+	counter := -5.
+	self assert: callable value = 1.
+	self assert: counter = -5
+]
+
+{ #category : #tests }
+SafeCallableTest >> testSynchronousInvocationPreservesProcessIdentity [
+	<conforms: 'F-34.3-150'>
+	| callable |
+	callable := [ Processor activeProcess ] asSafeCallable.
+	"Invocation is synchronous in the invoking process (§6.9.5): the body observes the
+	caller's Process, not the constructor's context or a child."
+	self assert: callable value == Processor activeProcess.
+	self assert: callable value isActiveProcess.
+	self assert: callable numArgs = 0.
+	self assert: ([ :n | n * 2 ] asSafeCallable value: 21) = 42
+]
+
+{ #category : #tests }
+SafeCallableTest >> testInvocationUsesCallerDynamicBindingsHandlersAndAllocationDomain [
+	<conforms: 'F-34.3-151'>
+	| reader signaller resumer domainReader allocator region outer member stranger |
+	"Dynamic bindings: the body reads the binding the invoking process has established."
+	reader := [ ConformanceDynamicContext current value ] asSafeCallable.
+	self assert: reader value == #unbound.
+	ConformanceDynamicContext current value: #bound during: [ self assert: reader value == #bound ].
+	self assert: reader value == #unbound.
+	"Handlers: an exception signalled in the body reaches the caller's handler, and a
+	resumption returns into the body (§6.9.5)."
+	signaller := [ 1 / 0 ] asSafeCallable.
+	self should: [ signaller value ] raise: ZeroDivide.
+	self assert: ([ signaller value ] on: ZeroDivide do: [ :exception | exception return: #caught ]) == #caught.
+	resumer := [ (Notification signal: 'ask') ifNil: [ -1 ] ifNotNil: [ :answer | answer + 1 ] ] asSafeCallable.
+	self assert: resumer value = -1.
+	self assert: ([ resumer value ] on: Notification do: [ :notification | notification resume: 41 ]) = 42.
+	"Allocation domain: the body allocates in whatever domain the caller has selected."
+	domainReader := [ AllocationDomain current ] asSafeCallable.
+	allocator := [ Array new: 1 ] asSafeCallable.
+	region := OwnedRegion create.
+	outer := AllocationDomain current.
+	self assert: domainReader value == outer.
+	region allocateDuring: [
+		self assert: domainReader value == region control.
+		member := allocator value ].
+	self assert: domainReader value == outer.
+	stranger := allocator value.
+	self shouldnt: [ region registerRangeOf: member from: 1 length: 1 ] raise: InvalidFootprint.
+	self should: [ region registerRangeOf: stranger from: 1 length: 1 ] raise: InvalidFootprint
+]
+
+{ #category : #tests }
+SafeCallableTest >> testLexicalNonLocalReturnRejectedBeforeConstruction [
+	<conforms: 'F-34.3-152'>
+	"A ^ anywhere in the block or its nested blocks, reachable or not, fails construction
+	before a handle exists (§6.9.6); none of these returns leaves this method."
+	self should: [ [ ^ #escaped ] asSafeCallable ] raise: InvalidCapture.
+	self should: [ [ :x | x > 0 ifTrue: [ ^ x ]. 0 ] asSafeCallable ] raise: InvalidCapture.
+	self should: [ [ #(1 2) do: [ :each | ^ each ] ] asSafeCallable ] raise: InvalidCapture.
+	self should: [ [ false ifTrue: [ ^ #unreachable ]. #reached ] asSafeCallable ] raise: InvalidCapture.
+	self assert: [ ^ #escaped ] compiledBlock hasNonLocalReturn.
+	self deny: [ #stays ] compiledBlock hasNonLocalReturn.
+	"Methods the body sends keep their own return semantics: detect: returns from itself."
+	self assert: ([ #(1 2 3) detect: [ :each | each > 1 ] ] asSafeCallable value) = 2
+]
+
+{ #category : #tests }
+SafeCallableTest >> testReflectionCannotRecoverSourceCellsOrOmittedBindings [
+	<conforms: 'F-34.3-153'>
+	| secret counter callable mutator |
+	secret := OrderedCollection new.
+	counter := 3.
+	callable := [ :increment | counter + increment ] asSafeCallableSnapshotting: #(counter).
+	self assert: (callable value: 1) = 4.
+	"Reflection exposes the callable kind, the arity and the capture names (§6.9.7) ..."
+	self assert: callable class == SafeCallable.
+	self assert: callable numArgs = 1.
+	self assert: callable captureNames = #(counter).
+	"... but neither omitted bindings nor the source receiver, and no slot reaches the
+	protected representation."
+	self deny: (callable captureNames includes: #secret).
+	self deny: (callable captureNames includes: #self).
+	self assert: callable class instanceVariableNames isEmpty.
+	self should: [ callable instVarAt: 1 ] raise: Error.
+	self should: [ callable instVarAt: 1 put: secret ] raise: Error.
+	"The source cell is not reachable through an invocation either: private assignments
+	stay private."
+	mutator := [ counter := counter + 10. counter ] asSafeCallableSnapshotting: #(counter).
+	self assert: mutator value = 13.
+	self assert: mutator value = 13.
+	self assert: counter = 3.
+	self assert: secret isEmpty
+]
+
+{ #category : #tests }
+SafeCallableTest >> testInvocationArityIsChecked [
+	| callable |
+	callable := [ :x | x ] asSafeCallable.
+	self assert: callable numArgs = 1.
+	self should: [ callable value ] raise: Error.
+	self should: [ callable value: 1 value: 2 ] raise: Error.
+	self assert: (callable value: #ok) == #ok.
+	self assert: (callable valueWithArguments: #(#ok)) == #ok
+]

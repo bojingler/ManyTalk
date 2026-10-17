@@ -62,6 +62,11 @@ once 0.1.0 is cut at milestone M7.
   `BootPlan` (hierarchy, layouts, symbols, globals, SHA-256 corpus hash) behind an `ImageBuilder`
   boundary. The whole corpus compiles with 0 errors; 89 262 Pharo 12 methods compile with 0
   panics. 205 workspace tests pass.
+- Corpus increment 2 (work stream C, M1d): `Conformance-Execution`, `Conformance-Ownership`,
+  `Conformance-ValueEvolution` and `Conformance-SafeCallables` (27 tests covering 18 more
+  stage-1 rows: F-34.3-001, 015, 016, 119–123, 125, 126, 144, 145, 148–153), binding blocks used
+  in `Object >> printString`, `HashedCollection >> growTo:` and `TestCase class >> run`, new
+  primitives `basicResize` and `regionRegisteredFootprints`, package comments on the web packages.
 
 ### Specification
 

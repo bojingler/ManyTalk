@@ -7,7 +7,8 @@ allocateDuring: selects me as the dynamic default allocation domain of the curre
 the duration of the block (§4.12.2); the binding is restored on every exit by AllocationDomain.
 registerSubregionContaining:, registerRangeOf:from:length: and registerDisjointRanges: are
 the structural registrations of §4.13, delegated to my control capability, which checks that the
-caller holds the authority. isSealed reports whether a transfer unit has sealed me (§4.17)."
+caller holds the authority; registeredFootprints lists the registrations currently established
+(owner only). isSealed reports whether a transfer unit has sealed me (§4.17)."
 Class {
 	#name : #OwnedRegion,
 	#superclass : #IdentityObject,
@@ -71,6 +72,13 @@ OwnedRegion >> registerDisjointRanges: specifications [
 { #category : #registering }
 OwnedRegion >> unregister: aFootprintDescriptor [
 	^ control unregister: aFootprintDescriptor
+]
+
+{ #category : #registering }
+OwnedRegion >> registeredFootprints [
+	"The valid registered footprints of the receiver, in registration order (§4.13.1); an
+	owner-only observation that grants nothing."
+	^ control registeredFootprints
 ]
 
 { #category : #testing }
