@@ -2836,3 +2836,118 @@ fn primitive_table_covers_the_corpus_contract() {
     let interp = Interpreter::new(&w.heap);
     assert_eq!(interp.nil(), w.heap.nil());
 }
+
+#[test]
+fn shared_processes_allocate_in_the_image_shared_region_and_finished_processes_continue() {
+    let mut w = World::new();
+    // The booting host initialises a global in a shared process: another process then reads it.
+    script(
+        &mut w,
+        "share",
+        &[],
+        &[],
+        vec![
+            glob("TestObject"),
+            sym("new"),
+            glob("Shared"),
+            int(5),
+            sym("x:"),
+            sym("x"),
+        ],
+        &[
+            pg(0),
+            send(1, 0),
+            psg(2),
+            pg(2),
+            pl(3),
+            send(4, 1),
+            pop(),
+            pg(2),
+            send(5, 0),
+            ret(),
+        ],
+    );
+    script(
+        &mut w,
+        "readShared",
+        &[],
+        &[],
+        vec![glob("Shared"), sym("x")],
+        &[pg(0), send(1, 0), ret()],
+    );
+    script(
+        &mut w,
+        "arith",
+        &[],
+        &[],
+        vec![int(3), int(4)],
+        &[pl(0), pl(1), sp(S::Plus), ret()],
+    );
+    w.finish();
+    let share_h = w.intern("share");
+    let receiver_h = w.instance("Script", 0);
+    let mut boot = w
+        .interp
+        .as_mut()
+        .unwrap()
+        .new_shared_process(&mut w.heap)
+        .unwrap();
+    // Re-read the handles: creating the process allocated (and collected under GC stress).
+    let share = w.oop(share_h);
+    let receiver = w.oop(receiver_h);
+    assert_eq!(
+        boot.authority.home_tag(),
+        Tag(mt_core::layout::IMAGE_SHARED_TAG)
+    );
+    w.interp
+        .as_mut()
+        .unwrap()
+        .start_send(&mut w.heap, &mut boot, receiver, share, &[])
+        .unwrap();
+    let step = w.interp.as_mut().unwrap().run(&mut w.heap, &mut boot);
+    assert_eq!(step, Step::Done(Oop::small_integer(5).unwrap()));
+    w.interp().park(boot);
+    let shared_binding = w.global_binding("Shared");
+    let shared_oop = w.oop(shared_binding);
+    let object = w
+        .heap
+        .slot(shared_oop, mt_core::layout::global_binding::VALUE);
+    assert_eq!(
+        w.heap.tag(object),
+        Tag(mt_core::layout::IMAGE_SHARED_TAG),
+        "allocated in the shared region"
+    );
+    assert_eq!(
+        int_of(w.eval("Script", "readShared")),
+        5,
+        "an ordinary process reads shared state without OwnershipError"
+    );
+    // A finished process is re-armed with a compiled method (the host's doit path).
+    let run = w.run("Script", "readShared");
+    assert_eq!(run.step, Step::Done(Oop::small_integer(5).unwrap()));
+    let mut process = run.process;
+    let script_class = w.oop(w.classes["Script"].class);
+    let arith_h = w.intern("arith");
+    let arith = w.oop(arith_h);
+    let method = w
+        .interp
+        .as_ref()
+        .unwrap()
+        .lookup_method(&w.heap, script_class, arith)
+        .unwrap()
+        .unwrap();
+    let receiver = w.oop(run.receiver);
+    w.interp
+        .as_mut()
+        .unwrap()
+        .continue_with(&w.heap, &mut process, receiver, method, &[])
+        .unwrap();
+    assert_eq!(
+        w.interp.as_mut().unwrap().run(&mut w.heap, &mut process),
+        Step::Done(Oop::small_integer(7).unwrap())
+    );
+    assert_eq!(
+        process.state,
+        ProcessState::Finished(Oop::small_integer(7).unwrap())
+    );
+}

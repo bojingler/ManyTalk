@@ -110,7 +110,40 @@ Fraction >> asFloat [
 
 { #category : #coercing }
 Fraction >> adaptToInteger: anInteger andSend: aSelector [
-	^ (Fraction numerator: anInteger denominator: 1) perform: aSelector with: self
+	"anInteger aSelector self, computed exactly: scaling anInteger by the denominator keeps every
+	operation in Integer arithmetic (a denominator-1 Fraction would normalise back to the Integer
+	and loop)."
+	| scaled |
+	scaled := anInteger * denominator.
+	aSelector = #+ ifTrue: [ ^ Fraction numerator: scaled + numerator denominator: denominator ].
+	aSelector = #- ifTrue: [ ^ Fraction numerator: scaled - numerator denominator: denominator ].
+	aSelector = #* ifTrue: [ ^ Fraction numerator: anInteger * numerator denominator: denominator ].
+	aSelector = #/ ifTrue: [ ^ Fraction numerator: scaled denominator: numerator ].
+	aSelector = #< ifTrue: [ ^ scaled < numerator ].
+	aSelector = #> ifTrue: [ ^ scaled > numerator ].
+	aSelector = #<= ifTrue: [ ^ scaled <= numerator ].
+	aSelector = #>= ifTrue: [ ^ scaled >= numerator ].
+	aSelector = #// ifTrue: [ ^ scaled // numerator ].
+	aSelector = #\\ ifTrue: [ ^ anInteger - (anInteger // self * self) ].
+	^ self error: 'unsupported mixed Integer/Fraction operation ' , aSelector printString
+]
+
+{ #category : #coercing }
+Fraction >> performWithInteger: aSelector with: anInteger [
+	"self aSelector anInteger, computed exactly (see adaptToInteger:andSend:)."
+	| scaled |
+	scaled := anInteger * denominator.
+	aSelector = #+ ifTrue: [ ^ Fraction numerator: numerator + scaled denominator: denominator ].
+	aSelector = #- ifTrue: [ ^ Fraction numerator: numerator - scaled denominator: denominator ].
+	aSelector = #* ifTrue: [ ^ Fraction numerator: numerator * anInteger denominator: denominator ].
+	aSelector = #/ ifTrue: [ ^ Fraction numerator: numerator denominator: scaled ].
+	aSelector = #< ifTrue: [ ^ numerator < scaled ].
+	aSelector = #> ifTrue: [ ^ numerator > scaled ].
+	aSelector = #<= ifTrue: [ ^ numerator <= scaled ].
+	aSelector = #>= ifTrue: [ ^ numerator >= scaled ].
+	aSelector = #// ifTrue: [ ^ numerator // scaled ].
+	aSelector = #\\ ifTrue: [ ^ self - (self // anInteger * anInteger) ].
+	^ self error: 'unsupported mixed Fraction/Integer operation ' , aSelector printString
 ]
 
 { #category : #coercing }

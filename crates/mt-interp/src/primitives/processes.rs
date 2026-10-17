@@ -316,3 +316,17 @@ pub fn process_local_set(
     interp.epoch_store_hook(0);
     ret(value)
 }
+
+/// `Process >> priority`: the base priority band (§6.6) of the active process; other
+/// processes need an inspection capability (stage 2) and fail into `OwnershipError`.
+pub fn process_priority(
+    _: &mut Interpreter,
+    _: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    if call.receiver(process) != process.object || process.object.is_null() {
+        return Ok(PrimResult::Fail);
+    }
+    ret(small(i64::from(process.priority)))
+}

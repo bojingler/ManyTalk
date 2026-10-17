@@ -1,0 +1,445 @@
+//! Runs corpus methods from a kernel image built from `corpus/` with `mt-boot` (a
+//! dev-dependency): the real classes, symbols, globals and compiled methods, through the same
+//! interpreter the hand-built tests use. The image is built once per test binary.
+
+use std::cell::RefCell;
+use std::path::Path;
+use std::rc::Rc;
+use std::sync::OnceLock;
+
+use mt_boot::{BootOptions, ValuesCompleter, build_image_bytes, open_image_bytes, plan_corpus};
+use mt_core::{Oop, WorkerId};
+use mt_heap::{Heap, HeapConfig, Roots};
+use mt_interp::{
+    AllocContext, BigIntegerOps, CompareOp, CompileRequest, CompletionFailure, Host, HostError,
+    IntegerOp, Interpreter, Step, ValueSemantics, primitive_table,
+};
+use mt_process::Process;
+use mt_values::Values;
+
+static IMAGE: OnceLock<Vec<u8>> = OnceLock::new();
+
+fn image_bytes() -> &'static [u8] {
+    IMAGE.get_or_init(|| {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
+        let options = BootOptions {
+            primitive_effects: primitive_table()
+                .iter()
+                .map(|(name, effect)| (name.to_string(), *effect))
+                .collect(),
+            ..BootOptions::default()
+        };
+        let plan = plan_corpus(&root, &options).expect("the corpus plans");
+        let (bytes, _) = build_image_bytes(&plan, &options, Box::new(ValuesCompleter::new()))
+            .expect("the corpus lowers into an image");
+        bytes
+    })
+}
+
+/// `ValueSemantics` over `mt_values::Values`: the straight mapping the host glue uses.
+struct Semantics(Values);
+
+impl ValueSemantics for Semantics {
+    fn semantic_equal(&self, heap: &Heap, a: Oop, b: Oop) -> bool {
+        self.0.semantic_equal(heap, a, b)
+    }
+
+    fn semantic_hash(&self, heap: &Heap, value: Oop) -> u32 {
+        self.0.semantic_hash(heap, value)
+    }
+
+    fn complete(&self, heap: &mut Heap, value: Oop) -> Result<(), CompletionFailure> {
+        self.0
+            .complete(heap, value)
+            .map_err(|_| CompletionFailure::Invalid)
+    }
+
+    fn complete_bytes(&self, heap: &mut Heap, value: Oop) -> Result<(), CompletionFailure> {
+        self.0
+            .complete_bytes(heap, value)
+            .map_err(|_| CompletionFailure::Invalid)
+    }
+}
+
+/// `BigIntegerOps` over `mt_values`.
+struct BigInts(Values);
+
+fn map_op(op: IntegerOp) -> mt_values::IntegerOp {
+    use mt_values::IntegerOp as V;
+    match op {
+        IntegerOp::Add => V::Add,
+        IntegerOp::Sub => V::Sub,
+        IntegerOp::Mul => V::Mul,
+        IntegerOp::FloorDiv => V::FloorDiv,
+        IntegerOp::FloorMod => V::FloorMod,
+        IntegerOp::Quo => V::Quo,
+        IntegerOp::Rem => V::Rem,
+        IntegerOp::BitAnd => V::BitAnd,
+        IntegerOp::BitOr => V::BitOr,
+        IntegerOp::BitXor => V::BitXor,
+        IntegerOp::BitShift => V::BitShift,
+    }
+}
+
+impl BigIntegerOps for BigInts {
+    fn arithmetic(
+        &self,
+        heap: &mut Heap,
+        roots: &mut dyn Roots,
+        alloc: AllocContext,
+        op: IntegerOp,
+        a: Oop,
+        b: Oop,
+    ) -> Option<Oop> {
+        let (x, y) = (self.0.integer_of(heap, a)?, self.0.integer_of(heap, b)?);
+        let r = mt_values::integer_arithmetic(map_op(op), &x, &y).ok()?;
+        self.0.alloc_integer(heap, alloc.worker, roots, &r).ok()
+    }
+
+    fn compare(&self, heap: &Heap, op: CompareOp, a: Oop, b: Oop) -> Option<bool> {
+        let (x, y) = (self.0.integer_of(heap, a)?, self.0.integer_of(heap, b)?);
+        let ordering = mt_values::integer_compare(&x, &y);
+        Some(match op {
+            CompareOp::Less => ordering.is_lt(),
+            CompareOp::Greater => ordering.is_gt(),
+            CompareOp::LessOrEqual => ordering.is_le(),
+            CompareOp::GreaterOrEqual => ordering.is_ge(),
+        })
+    }
+}
+
+/// A host that keeps the transcript (unhandled-exception reports included).
+struct ReportHost(Rc<RefCell<String>>);
+
+impl Host for ReportHost {
+    fn transcript_write(&mut self, bytes: &[u8]) {
+        self.0
+            .borrow_mut()
+            .push_str(&String::from_utf8_lossy(bytes));
+    }
+
+    fn compile_and_install(
+        &mut self,
+        _heap: &mut Heap,
+        _roots: &mut dyn Roots,
+        _source: &str,
+        _request: CompileRequest,
+    ) -> Result<Oop, HostError> {
+        Err(HostError::Unsupported)
+    }
+
+    fn net_operation(
+        &mut self,
+        _heap: &mut Heap,
+        _roots: &mut dyn Roots,
+        _op: &str,
+        _args: &[Oop],
+    ) -> Result<Oop, HostError> {
+        Err(HostError::Unsupported)
+    }
+}
+
+struct Session {
+    heap: Heap,
+    interp: Interpreter,
+    known: mt_values::KnownClasses,
+    transcript: Rc<RefCell<String>>,
+    /// The one process every expression of the session runs in (objects it creates are its
+    /// own; a second process would meet `OwnershipError` reading them).
+    process: Process,
+}
+
+impl Session {
+    fn open() -> Session {
+        let opened =
+            open_image_bytes(image_bytes(), HeapConfig::default().base).expect("the image opens");
+        let known = *opened.values.known();
+        let heap = opened.heap;
+        let mut interp = Interpreter::new(&heap);
+        interp.set_value_semantics(Box::new(Semantics(opened.values)));
+        interp.set_big_integers(Box::new(BigInts(Values::new(&heap, known))));
+        let transcript = Rc::new(RefCell::new(String::new()));
+        interp.set_host(Box::new(ReportHost(transcript.clone())));
+        let mut heap = heap;
+        let process = interp.new_process(&mut heap).unwrap();
+        Session {
+            heap,
+            interp,
+            known,
+            transcript,
+            process,
+        }
+    }
+
+    fn symbol(&self, name: &str) -> Oop {
+        mt_interp::runtime::find_symbol(&self.heap, &self.interp, name)
+            .unwrap_or_else(|| panic!("symbol #{name} is not in the image"))
+    }
+
+    fn global(&self, name: &str) -> Oop {
+        self.interp
+            .global(&self.heap, name)
+            .unwrap_or_else(|| panic!("global {name} is not in the image"))
+    }
+
+    fn string(&mut self, text: &str) -> Oop {
+        let s = self
+            .interp
+            .new_string(&mut self.heap, &mut self.process, text)
+            .unwrap();
+        self.interp.pinned().push(s);
+        s
+    }
+
+    fn float(&mut self, value: f64) -> Oop {
+        let values = Values::new(&self.heap, self.known);
+        let f = values
+            .alloc_float(&mut self.heap, WorkerId(0), &mut self.interp, value)
+            .unwrap();
+        self.interp.pinned().push(f);
+        f
+    }
+
+    fn float_of(&self, oop: Oop) -> Option<f64> {
+        Values::new(&self.heap, self.known).float_of(&self.heap, oop)
+    }
+
+    /// Sends `selector` to `receiver` in a fresh process (ordinary dispatch) and runs it to
+    /// completion.
+    fn send(&mut self, receiver: Oop, selector: &str, args: &[Oop]) -> Step {
+        let sel = self.symbol(selector);
+        self.interp
+            .start_send(&mut self.heap, &mut self.process, receiver, sel, args)
+            .unwrap();
+        // A bounded run: an interpreted loop that never ends is reported with its frames.
+        for _ in 0..50_000_000u64 {
+            match self.interp.step(&mut self.heap, &mut self.process) {
+                Step::Continue => {}
+                other => return other,
+            }
+        }
+        panic!(
+            "{selector}: step budget exhausted
+{}
+transcript:
+{}",
+            describe(self),
+            self.transcript.borrow()
+        )
+    }
+
+    fn eval(&mut self, receiver: Oop, selector: &str, args: &[Oop]) -> Oop {
+        match self.send(receiver, selector, args) {
+            Step::Done(v) => {
+                self.interp.pinned().push(v);
+                v
+            }
+            other => panic!(
+                "{selector}: {other:?}
+{}
+transcript:
+{}",
+                describe(self),
+                self.transcript.borrow()
+            ),
+        }
+    }
+
+    fn text(&self, oop: Oop) -> String {
+        String::from_utf8_lossy(self.heap.bytes(oop)).into_owned()
+    }
+
+    fn int(&self, oop: Oop) -> i64 {
+        oop.small_integer_value()
+            .unwrap_or_else(|| panic!("not a SmallInteger: {oop:?}"))
+    }
+}
+
+fn describe(s: &Session) -> String {
+    s.process
+        .frames
+        .iter()
+        .rev()
+        .map(|f| {
+            format!(
+                "  {:?} {}>>{} pc {}",
+                f.kind,
+                s.interp.class_name_of(&s.heap, f.receiver),
+                s.interp.code_name(&s.heap, f.code),
+                f.pc
+            )
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The `test*` selectors a test class defines itself, in method-dictionary order.
+fn test_selectors(s: &Session, class: Oop) -> Vec<String> {
+    use mt_core::layout::{class_object, method_dictionary};
+    let dictionary = s.heap.slot(class, class_object::METHOD_DICTIONARY);
+    let selectors = s.heap.slot(dictionary, method_dictionary::SELECTORS);
+    let size = s
+        .heap
+        .slot(dictionary, method_dictionary::SIZE)
+        .small_integer_value()
+        .unwrap() as usize;
+    (0..size)
+        .map(|i| s.text(s.heap.slot(selectors, i)))
+        .filter(|name| name.starts_with("test") && !name.contains(':'))
+        .collect()
+}
+
+/// What running one test method produced.
+#[derive(Debug, PartialEq, Eq)]
+enum Outcome {
+    Passed,
+    /// A `TestFailure` or an `Error` escaped `runCase`: the exception's class and message.
+    Raised(String),
+    /// The step budget ran out (an interpreted loop that never ends).
+    Looped,
+    /// A fatal interpreter error.
+    Fatal(String),
+}
+
+/// Runs `aTestClass selector: #sel` → `runCase` with a step budget and classifies the outcome.
+fn run_case(s: &mut Session, class: Oop, selector: &str) -> Outcome {
+    let sel = s.symbol(selector);
+    let case = s.eval(class, "selector:", &[sel]);
+    let run_case = s.symbol("runCase");
+    s.interp
+        .start_send(&mut s.heap, &mut s.process, case, run_case, &[])
+        .unwrap();
+    for _ in 0..5_000_000u64 {
+        match s.interp.step(&mut s.heap, &mut s.process) {
+            Step::Continue => {}
+            Step::Done(_) => return Outcome::Passed,
+            Step::Terminated(mt_process::Termination::Unhandled(e)) => {
+                let class_name = s.interp.class_name_of(&s.heap, e);
+                let text = s
+                    .heap
+                    .slot(e, mt_core::layout::exception_object::MESSAGE_TEXT);
+                let message =
+                    if text.is_reference() && s.heap.format(text) == mt_core::Format::Bytes {
+                        s.text(text)
+                    } else {
+                        String::new()
+                    };
+                return Outcome::Raised(format!("{class_name}: {message}"));
+            }
+            Step::Terminated(t) => return Outcome::Raised(format!("{t:?}")),
+            Step::Yield => {}
+            Step::Error(e) => return Outcome::Fatal(format!("{e} at\n{}", describe(s))),
+        }
+    }
+    Outcome::Looped
+}
+
+#[test]
+fn arithmetic_text_and_floats_from_the_kernel_image() {
+    let mut s = Session::open();
+    let seven = s.eval(
+        Oop::small_integer(3).unwrap(),
+        "+",
+        &[Oop::small_integer(4).unwrap()],
+    );
+    assert_eq!(s.int(seven), 7);
+    let hello = s.string("hello");
+    let size = s.eval(hello, "size", &[]);
+    assert_eq!(s.int(size), 5);
+    let shout = s.eval(hello, "asUppercase", &[]);
+    assert_eq!(s.text(shout), "HELLO");
+    let interval = s.eval(
+        Oop::small_integer(1).unwrap(),
+        "to:",
+        &[Oop::small_integer(5).unwrap()],
+    );
+    let array = s.eval(interval, "asArray", &[]);
+    let size = s.eval(array, "size", &[]);
+    assert_eq!(s.int(size), 5);
+    let includes = s.eval(interval, "includes:", &[Oop::small_integer(3).unwrap()]);
+    assert_eq!(
+        includes,
+        s.interp.true_object(),
+        "includes: runs do: with a block and a non-local return"
+    );
+    let printed = s.eval(interval, "printString", &[]);
+    assert_eq!(s.text(printed), "(1 to: 5)");
+    let collection = s.eval(array, "asOrderedCollection", &[]);
+    let size = s.eval(collection, "size", &[]);
+    assert_eq!(s.int(size), 5);
+    let two_and_half = s.float(2.5);
+    let product = s.eval(two_and_half, "*", &[Oop::small_integer(2).unwrap()]);
+    assert_eq!(s.float_of(product), Some(5.0));
+    let three75 = s.float(3.75);
+    let printed = s.eval(three75, "printString", &[]);
+    assert_eq!(s.text(printed), "3.75");
+    let big = s.eval(
+        Oop::small_integer(2).unwrap(),
+        "raisedTo:",
+        &[Oop::small_integer(70).unwrap()],
+    );
+    let back = s.eval(big, "printString", &[]);
+    assert_eq!(s.text(back), "1180591620717411303424");
+}
+
+#[test]
+fn conformance_suites_run_from_the_kernel_image() {
+    let mut s = Session::open();
+    let mut summary = String::new();
+    let mut passed_names = Vec::new();
+    for class_name in [
+        "ConformanceOwnershipTest",
+        "SafeCallableTest",
+        "ValueEqualityTest",
+    ] {
+        let class = s.global(class_name);
+        for selector in test_selectors(&s, class) {
+            let outcome = run_case(&mut s, class, &selector);
+            if outcome == Outcome::Passed {
+                passed_names.push(format!("{class_name}>>{selector}"));
+            }
+            summary.push_str(&format!("{class_name}>>{selector}: {outcome:?}\n"));
+        }
+    }
+    summary.push_str("transcript:\n");
+    summary.push_str(&s.transcript.borrow());
+    eprintln!("{summary}");
+    std::fs::write(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/image-suite-summary.txt"),
+        &summary,
+    )
+    .ok();
+    // Every stage-1 row of the ownership and safe-callable suites passes from the image;
+    // ValueEqualityTest's declaration tests need `Host::define_value_class` (WS-B2) and
+    // `testNumericRepresentationsAgree` loops in the corpus's Fraction coercion
+    // (`Fraction numerator: n denominator: 1` answers an Integer, so
+    // `Integer>>adaptToFraction:andSend:` never produces a Fraction).
+    for expected in [
+        "ConformanceOwnershipTest>>testRegionCreationEstablishesDescriptorAndControl",
+        "ConformanceOwnershipTest>>testDisjointRangesAllOrNone",
+        "ConformanceOwnershipTest>>testStaleRangeDescriptorAfterStructuralMutation",
+        "ConformanceOwnershipTest>>testAllocationDomainRestoredOnException",
+        "ConformanceOwnershipTest>>testAllocationDomainRestoredOnNonLocalReturn",
+        "ConformanceOwnershipTest>>testAllocationDomainRestoredOnNormalReturnAndNesting",
+        "SafeCallableTest>>testImmutableBindingsDoNotBypassValidation",
+        "SafeCallableTest>>testMutableCapturesRequireExplicitSnapshots",
+        "SafeCallableTest>>testEachInvocationReceivesPrivateCells",
+        "SafeCallableTest>>testRepeatedInvocationStartsFromTemplate",
+        "SafeCallableTest>>testSynchronousInvocationPreservesProcessIdentity",
+        "SafeCallableTest>>testInvocationUsesCallerDynamicBindingsHandlersAndAllocationDomain",
+        "SafeCallableTest>>testLexicalNonLocalReturnRejectedBeforeConstruction",
+        "SafeCallableTest>>testReflectionCannotRecoverSourceCellsOrOmittedBindings",
+        "SafeCallableTest>>testInvocationArityIsChecked",
+        "ValueEqualityTest>>testEqualValuesEqualHashes",
+        "ValueEqualityTest>>testMutableContentsDoNotChangeEnclosingValue",
+        "ValueEqualityTest>>testReplacementLeavesSemanticKeysUnchanged",
+        "ValueEqualityTest>>testProtectedEqualityNotReplaceable",
+        "ValueEqualityTest>>testConstructionRejections",
+    ] {
+        assert!(
+            passed_names.iter().any(|n| n == expected),
+            "{expected} did not pass:
+{summary}"
+        );
+    }
+}

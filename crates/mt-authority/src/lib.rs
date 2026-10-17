@@ -52,7 +52,7 @@ pub use barrier::{
 pub use context::{Access, AuthorityContext, CACHE_WAYS, Selection};
 pub use quiesce::{Quiescer, SingleWorker};
 pub use tables::{
-    AuthorityTables, Domain, Endpoint, EndpointId, EndpointState, Footprint, FootprintId, Lease,
-    LeaseId, LeaseKind, Region, RegionId, SharedMode, SharedRef, Subdivision, SubdivisionId,
-    SubdivisionKind, TransferUnit, UnitId,
+    AuthorityTables, Domain, Endpoint, EndpointId, EndpointState, FootprintId, FootprintKind,
+    FootprintRecord, Lease, LeaseId, LeaseKind, Region, RegionId, SharedMode, SharedRef,
+    Subdivision, SubdivisionId, SubdivisionKind, TransferUnit, UnitId,
 };

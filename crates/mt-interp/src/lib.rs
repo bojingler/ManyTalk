@@ -38,6 +38,18 @@
 //!   `behaviorRemoveSelector` bump the epoch, which invalidates every entry (§28.3).
 //! - **Primitive failure falls through** to the method body; a marker primitive
 //!   (`unwindMarker`, `handlerMarker`) always fails and stamps the activation with its marker.
+//!
+//! # Hosts
+//!
+//! The objects a process allocates belong to its own region (§4.3): another process meets
+//! `OwnershipError` reading them, and so does a host that evaluates a result's `printString`
+//! in a second process. A host inspects a process's objects only from inside that process —
+//! re-arming it with [`Interpreter::start_send`] (ordinary dispatch of a selector) or
+//! [`Interpreter::continue_with`] (activation of a compiled doit) — or through a shared region.
+//! The `#globals` instances of the image are initialised in a
+//! [`Interpreter::new_shared_process`], whose allocations carry `IMAGE_SHARED_TAG`. Every
+//! process that exists but is not being stepped must be parked ([`Interpreter::park`]) so its
+//! roots survive collections; host handles live in [`Interpreter::pinned`].
 
 pub mod blocks;
 pub mod exec;
@@ -53,6 +65,7 @@ use mt_core::layout::special_objects;
 use mt_core::{ClassIndex, Oop, WorkerId};
 use mt_heap::{AllocError, Heap, Roots};
 use mt_process::{Process, Termination};
+use mt_values::{KnownClasses, Values};
 
 pub use primitives::{PrimCall, PrimResult, PrimitiveEntry, primitive_table};
 pub use runtime::KnownSelectors;
@@ -163,6 +176,13 @@ pub struct Interpreter {
     /// over in M2); traced as roots so their stacks survive collections triggered by the
     /// running process.
     parked: Vec<Process>,
+    /// The class indices of the privileged value classes (`mt_values::KnownClasses`), for the
+    /// numeric primitives; `None` when the image lacks one of them.
+    pub(crate) known: Option<KnownClasses>,
+    /// Logical sizes of objects shrunk by `basicResize:`; the heap keeps the physical size
+    /// (it cannot shrink an object in place), so the keys are traced and consulted by every
+    /// primitive that reads an indexed size.
+    pub(crate) resized: Vec<(Oop, u32)>,
     pub(crate) cache: MethodCache,
     /// The code-modification epoch (§28.3); bumped by method installation and removal.
     pub code_epoch: u64,
@@ -208,6 +228,8 @@ impl Interpreter {
             scratch: Vec::new(),
             pinned: Vec::new(),
             parked: Vec::new(),
+            known: None,
+            resized: Vec::new(),
             cache: MethodCache::new(),
             code_epoch: 0,
             next_pid: 1,
@@ -215,6 +237,7 @@ impl Interpreter {
         };
         interp.selectors = KnownSelectors::resolve(heap, &interp);
         interp.well_known = runtime::resolve_well_known(heap, &interp);
+        interp.known = runtime::known_classes(&interp);
         interp
     }
 
@@ -271,10 +294,31 @@ impl Interpreter {
     /// without any activation. [`Interpreter::spawn`] adds the entry activation.
     pub fn new_process(&mut self, heap: &mut Heap) -> Result<Process, VmError> {
         let pid = self.next_pid;
-        self.next_pid += 1;
         let region = self
             .authority
             .create_region(mt_authority::Domain::Process(pid));
+        self.new_process_in(heap, region)
+    }
+
+    /// **Privileged boot machinery for hosts.** A process whose home and default allocation
+    /// domain is the image-shared region: everything it allocates carries
+    /// `IMAGE_SHARED_TAG` and is reachable from every process (ADR-002 dispatch step 3). The
+    /// host uses it once, at start-up, to send `initialize` to the `#globals` instances
+    /// (`Transcript`, `Processor`, `Smalltalk`), whose state must not belong to the booting
+    /// process. Application code never runs in such a process; the ownership primitives refuse
+    /// it (the shared region has no owning process).
+    pub fn new_shared_process(&mut self, heap: &mut Heap) -> Result<Process, VmError> {
+        let region = self.authority.shared_region();
+        self.new_process_in(heap, region)
+    }
+
+    fn new_process_in(
+        &mut self,
+        heap: &mut Heap,
+        region: mt_authority::RegionId,
+    ) -> Result<Process, VmError> {
+        let pid = self.next_pid;
+        self.next_pid += 1;
         let tag = self.authority.root_tag(region);
         let ctx =
             mt_authority::AuthorityContext::new(pid, region, mt_authority::SubdivisionId(tag.0));
@@ -295,6 +339,33 @@ impl Interpreter {
             process.object = object;
         }
         Ok(process)
+    }
+
+    /// Re-arms an idle process (finished, terminated or never started) with the activation of
+    /// `method` (a `CompiledMethod` taking `args.len()` arguments, typically a compiled doit)
+    /// on `receiver`; the method's primitive, if any, is not run. The process keeps its
+    /// identity, region, authority, dynamic bindings and process-local state, so a host can
+    /// evaluate several expressions in one process and inspect their results there.
+    pub fn continue_with(
+        &mut self,
+        heap: &Heap,
+        process: &mut Process,
+        receiver: Oop,
+        method: Oop,
+        args: &[Oop],
+    ) -> Result<(), VmError> {
+        process.drop_all_frames();
+        process.state = mt_process::ProcessState::Runnable;
+        process.stack.push(receiver);
+        process.stack.extend_from_slice(args);
+        send::activate_method(
+            self,
+            heap,
+            process,
+            method,
+            args.len(),
+            mt_process::Marker::None,
+        )
     }
 
     /// Creates a process whose entry activation runs `method` (a `CompiledMethod` taking
@@ -325,6 +396,61 @@ impl Interpreter {
             mt_process::Marker::None,
         )?;
         Ok(process)
+    }
+
+    /// Creates a process that sends `selector` (a Symbol) with `args` to `receiver` through
+    /// ordinary dispatch (primitives, `doesNotUnderstand:` and all): the entry point of
+    /// `manytalk run --eval` style drivers. A primitive that answers immediately finishes the
+    /// process at once.
+    pub fn spawn_send(
+        &mut self,
+        heap: &mut Heap,
+        receiver: Oop,
+        selector: Oop,
+        args: &[Oop],
+    ) -> Result<Process, VmError> {
+        self.scratch.clear();
+        self.scratch.push(receiver);
+        self.scratch.push(selector);
+        self.scratch.extend_from_slice(args);
+        let mut process = self.new_process(heap)?;
+        let receiver = self.scratch[0];
+        let selector = self.scratch[1];
+        let args: Vec<Oop> = self.scratch[2..].to_vec();
+        self.scratch.clear();
+        self.start_send(heap, &mut process, receiver, selector, &args)?;
+        Ok(process)
+    }
+
+    /// Re-arms an idle process (finished, terminated or never started) with a new entry send:
+    /// its stack is emptied, receiver and arguments are pushed and `selector` is sent through
+    /// ordinary dispatch. The process keeps its identity, region, authority, dynamic bindings
+    /// and process-local state, so a driver can evaluate several expressions in one process.
+    pub fn start_send(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        receiver: Oop,
+        selector: Oop,
+        args: &[Oop],
+    ) -> Result<(), VmError> {
+        process.drop_all_frames();
+        process.state = mt_process::ProcessState::Runnable;
+        process.stack.push(receiver);
+        process.stack.extend_from_slice(args);
+        match self.send(heap, process, selector, args.len(), None) {
+            Step::Continue | Step::Yield => {}
+            Step::Done(v) => process.state = mt_process::ProcessState::Finished(v),
+            Step::Terminated(t) => process.state = mt_process::ProcessState::Terminated(t),
+            Step::Error(e) => return Err(e),
+        }
+        if process.frames.is_empty()
+            && process.state == mt_process::ProcessState::Runnable
+            && let Some(&value) = process.stack.last()
+        {
+            process.state = mt_process::ProcessState::Finished(value);
+        }
+        Ok(())
     }
 
     /// Runs `process` until it yields, finishes, terminates or fails.
@@ -364,6 +490,36 @@ impl Interpreter {
     /// traced with the interpreter and updated in place by every collection.
     pub fn pinned(&mut self) -> &mut Vec<Oop> {
         &mut self.pinned
+    }
+
+    /// The pinned oops, read-only.
+    pub fn pinned_roots(&self) -> &[Oop] {
+        &self.pinned
+    }
+
+    /// A `mt_values::Values` view over the image's privileged value classes, for conversions
+    /// and allocation of Floats and LargeIntegers (none of which touches the domain generator,
+    /// so a fresh view is equivalent to the embedder's instance). `None` when the image lacks a
+    /// privileged class.
+    pub fn numeric_values(&self, heap: &Heap) -> Option<Values> {
+        self.known.map(|known| Values::new(heap, known))
+    }
+
+    /// The element count of `oop` as Smalltalk sees it: the heap's length, or the smaller size
+    /// `basicResize:` gave it (the dropped slots stay physically present but unreachable).
+    pub fn logical_len(&self, heap: &Heap, oop: Oop) -> usize {
+        if let Some((_, len)) = self.resized.iter().find(|(o, _)| *o == oop) {
+            return *len as usize;
+        }
+        heap.len(oop)
+    }
+
+    /// Records the logical element count of `oop` after a shrink.
+    pub fn set_logical_len(&mut self, oop: Oop, len: usize) {
+        match self.resized.iter_mut().find(|(o, _)| *o == oop) {
+            Some(entry) => entry.1 = len as u32,
+            None => self.resized.push((oop, len as u32)),
+        }
     }
 
     /// `(hits, misses)` of the method cache since creation.
@@ -406,6 +562,8 @@ impl Roots for Interpreter {
         self.scratch.iter_mut().for_each(&mut *visitor);
         self.pinned.iter_mut().for_each(&mut *visitor);
         self.parked.iter_mut().for_each(|p| p.trace(visitor));
+        self.authority.trace(visitor);
+        self.resized.iter_mut().for_each(|(o, _)| visitor(o));
         // Entries are keyed by selector oops and hold method oops: cheaper to drop than to
         // relocate; the next sends refill them.
         self.cache.clear();

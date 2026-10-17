@@ -120,6 +120,13 @@ admission is `AdmissionExhausted`, reported through the facility's pre-acceptanc
   stubs) with a `primitive_table()` export of name → effect category.
 - Measured (debug build, GC at every allocation): 100 000 nested sends = 1 200 010 steps in
   0.51 s on a 256 KB native stack; 42 tests.
+- Slice 2 added `new_shared_process` (privileged boot machinery: a process whose allocation
+  selection is the image-shared region, used by hosts to initialise the `#globals` instances),
+  `spawn_send`, `start_send` and `continue_with` (re-arming a finished process), and the hosts
+  rule: a process's objects are inspected only from inside that process or through a shared
+  region — the CLI therefore evaluates `printString` inside the expression's process. 127 of 130
+  primitives are implemented; the corpus ownership and safe-callable conformance suites pass from
+  the kernel image.
 
 ## Evidence
 

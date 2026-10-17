@@ -217,7 +217,28 @@ pub const CLASSES: &[ClassDef] = &[
     id("OwnedRegion", "Object", &["descriptor", "control"]),
     id("RegionControl", "Object", &[]),
     id("RegionDescriptor", "Object", &["regionId"]),
+    id(
+        "FootprintDescriptor",
+        "Object",
+        &["kind", "region", "target", "first", "length", "parts"],
+    ),
     id("AllocationDomain", "Object", &[]),
+    ClassDef {
+        name: "ByteBuffer",
+        superclass: Some("Object"),
+        own_slots: &[],
+        format: Format::Bytes,
+        branch: Branch::Identity,
+        kind: class_object::KIND_IDENTITY,
+        immediate: false,
+        class_slots: &[],
+    },
+    id(
+        "StringBuilder",
+        "Object",
+        &["buffer", "byteCount", "characterCount"],
+    ),
+    id("ValueClass", "Object", &[]),
     id("Exception", "Object", &["messageText", "signalContext"]),
     id("Error", "Exception", &[]),
     id("Notification", "Exception", &[]),
@@ -228,6 +249,11 @@ pub const CLASSES: &[ClassDef] = &[
     id("ImmutableError", "Error", &[]),
     id("SubscriptOutOfBounds", "Error", &["index"]),
     id("ProtectedSemanticsError", "Error", &[]),
+    id("InvalidCapture", "Error", &[]),
+    id("InvalidFootprint", "Error", &[]),
+    id("RegionSealed", "Error", &[]),
+    id("ValueConstructionError", "Error", &[]),
+    id("InvalidDeclaration", "Error", &[]),
     id("ProcessorScheduler", "Object", &[]),
     id("TranscriptStream", "Object", &[]),
     id("DynamicBinding", "Object", &["default"]),
@@ -309,11 +335,16 @@ impl World {
     }
 
     /// The oop behind a handle (re-read at every use: collections move objects).
-    pub fn oop(&mut self, h: Handle) -> Oop {
-        match self.interp.as_mut() {
+    pub fn oop(&self, h: Handle) -> Oop {
+        match &self.interp {
             None => self.roots[h],
-            Some(i) => i.pinned()[h],
+            Some(i) => i.pinned_roots()[h],
         }
+    }
+
+    /// The oop behind a handle, before or after `finish`.
+    fn roots_oop(&self, h: Handle) -> Oop {
+        self.oop(h)
     }
 
     /// Registers an oop as a handle.
@@ -401,11 +432,12 @@ impl World {
             small_float: None,
         });
         // nil, true, false first: nil is the fill word of every later pointer object.
-        let nil = self.alloc(AllocRequest::pointers(find("UndefinedObject").1, 0));
-        self.heap.set_nil(self.roots[nil]);
+        let nil =
+            self.alloc(AllocRequest::pointers(find("UndefinedObject").1, 0).with_tag(Tag::VALUE));
+        self.heap.set_nil(self.oop(nil));
         self.nil = nil;
-        self.true_ = self.alloc(AllocRequest::pointers(find("True").1, 0));
-        self.false_ = self.alloc(AllocRequest::pointers(find("False").1, 0));
+        self.true_ = self.alloc(AllocRequest::pointers(find("True").1, 0).with_tag(Tag::VALUE));
+        self.false_ = self.alloc(AllocRequest::pointers(find("False").1, 0).with_tag(Tag::VALUE));
         let metaclass_index = find("Metaclass").1;
         for (i, def) in CLASSES.iter().enumerate() {
             let (_, index, meta_index) = records[i];
@@ -487,9 +519,9 @@ impl World {
                     self.set_h(info.metaclass, class_object::SUPERCLASS, class_class);
                 }
             }
-            let class_oop = self.roots[info.class];
-            let name_oop = self.roots[name];
-            let meta_oop = self.roots[info.metaclass];
+            let class_oop = self.oop(info.class);
+            let name_oop = self.oop(name);
+            let meta_oop = self.oop(info.metaclass);
             let mut record = *self.heap.classes().get(info.index).unwrap();
             record.class_object = class_oop;
             record.name_symbol = name_oop;
@@ -570,7 +602,7 @@ impl World {
             }
         }
         self.set_h(special, special_objects::WELL_KNOWN_CLASSES, known);
-        let root = self.roots[special];
+        let root = self.oop(special);
         self.heap.set_image_root(root);
         for def in CLASSES {
             let class = self.classes[def.name].class;
@@ -592,14 +624,14 @@ impl World {
 
     fn register_symbol(&mut self, h: Handle) {
         let table = self.symbol_table;
-        let symbols_oop = self.heap.slot(self.roots[table], symbol_table::SYMBOLS);
+        let symbols_oop = self.heap.slot(self.oop(table), symbol_table::SYMBOLS);
         let size = self
             .heap
-            .slot(self.roots[table], symbol_table::SIZE)
+            .slot(self.oop(table), symbol_table::SIZE)
             .small_integer_value()
             .unwrap() as usize;
         assert!(size < self.heap.len(symbols_oop), "symbol table full");
-        let s = self.roots[h];
+        let s = self.oop(h);
         self.heap.set_slot(symbols_oop, size, s);
         self.set(table, symbol_table::SIZE, small(size as i64 + 1));
     }
@@ -625,7 +657,7 @@ impl World {
                 .in_branch(Branch::Value)
                 .with_tag(Tag(IMAGE_SHARED_TAG)),
         );
-        let oop = self.roots[h];
+        let oop = self.oop(h);
         self.heap.set_bytes(oop, bytes);
         StubValues.complete_bytes(&mut self.heap, oop).unwrap();
         h
@@ -656,16 +688,16 @@ impl World {
         let key = self.intern(name);
         self.set_h(binding, global_binding::KEY, key);
         let table = self.globals_table;
-        let keys = self.heap.slot(self.roots[table], globals_table::KEYS);
-        let bindings = self.heap.slot(self.roots[table], globals_table::BINDINGS);
+        let keys = self.heap.slot(self.oop(table), globals_table::KEYS);
+        let bindings = self.heap.slot(self.oop(table), globals_table::BINDINGS);
         let size = self
             .heap
-            .slot(self.roots[table], globals_table::SIZE)
+            .slot(self.oop(table), globals_table::SIZE)
             .small_integer_value()
             .unwrap() as usize;
         assert!(size < self.heap.len(keys), "globals table full");
-        self.heap.set_slot(keys, size, self.roots[key]);
-        self.heap.set_slot(bindings, size, self.roots[binding]);
+        self.heap.set_slot(keys, size, self.oop(key));
+        self.heap.set_slot(bindings, size, self.oop(binding));
         self.set(table, globals_table::SIZE, small(size as i64 + 1));
         self.globals.insert(name.to_string(), binding);
         binding
@@ -725,7 +757,7 @@ impl World {
     fn add_method(&mut self, class: Handle, selector: &str, method: Handle) {
         let md = self
             .heap
-            .slot(self.roots[class], class_object::METHOD_DICTIONARY);
+            .slot(self.oop(class), class_object::METHOD_DICTIONARY);
         let selectors = self.heap.slot(md, method_dictionary::SELECTORS);
         let methods = self.heap.slot(md, method_dictionary::METHODS);
         let size = self
@@ -735,7 +767,7 @@ impl World {
             .unwrap() as usize;
         assert!(size < self.heap.len(selectors), "method dictionary full");
         let sym = self.intern(selector);
-        let (sym, method) = (self.roots[sym], self.roots[method]);
+        let (sym, method) = (self.oop(sym), self.oop(method));
         self.heap.set_slot(selectors, size, sym);
         self.heap.set_slot(methods, size, method);
         self.heap
@@ -810,6 +842,8 @@ impl World {
         self.set_h(h, blk::CONTAINS_NLR, nlr);
         let bytecodes = self.bytes(&block.bytecodes);
         self.set_h(h, blk::BYTECODES, bytecodes);
+        let manifest = self.lower_manifest(&block.manifest, block.contains_lexical_nlr);
+        self.set_h(h, blk::MANIFEST, manifest);
         for (i, lit) in block.literals.iter().enumerate() {
             let l = self.lower_literal(lit, home);
             self.set_h(h, blk::LITERALS_START + i, l);
@@ -817,10 +851,46 @@ impl World {
         h
     }
 
+    /// A read-only `CaptureManifest` object as the image builder lowers it: Arrays of
+    /// `[name, level, index]` triples for the immutable bindings and the mutable cells,
+    /// `referencesSelf`, a `nil` home descriptor, no nested manifests, `hasNonLocalReturn`.
+    fn lower_manifest(&mut self, manifest: &CaptureManifest, has_nlr: bool) -> Handle {
+        let index = self.classes["CaptureManifest"].index;
+        let h = self.alloc(AllocRequest::pointers(index, 6).with_tag(Tag::RUNTIME));
+        for (slot, kind) in [
+            (0usize, mt_bytecode::CaptureKind::ImmutableBinding),
+            (1, mt_bytecode::CaptureKind::MutableCell),
+        ] {
+            let entries: Vec<&CaptureEntry> =
+                manifest.entries.iter().filter(|e| e.kind == kind).collect();
+            let array = self.table(entries.len());
+            for (i, e) in entries.iter().enumerate() {
+                let triple = self.table(3);
+                let name = self.intern(&e.name);
+                self.set_h(triple, 0, name);
+                self.set(triple, 1, small(i64::from(e.scope_level)));
+                self.set(triple, 2, small(i64::from(e.index)));
+                self.set_h(array, i, triple);
+            }
+            self.set_h(h, slot, array);
+        }
+        let refs = if manifest.references_self() {
+            self.true_
+        } else {
+            self.false_
+        };
+        self.set_h(h, 2, refs);
+        let nlr = if has_nlr { self.true_ } else { self.false_ };
+        self.set_h(h, 5, nlr);
+        let oop = self.roots_oop(h);
+        self.heap.set_tag(oop, Tag::VALUE);
+        h
+    }
+
     fn bytes(&mut self, data: &[u8]) -> Handle {
         let index = self.classes["ByteArray"].index;
         let h = self.alloc(AllocRequest::bytes(index, data.len()).with_tag(Tag::RUNTIME));
-        let oop = self.roots[h];
+        let oop = self.oop(h);
         self.heap.set_bytes(oop, data);
         h
     }
@@ -831,9 +901,19 @@ impl World {
                 let oop = Oop::small_integer(*v).expect("test literals fit a SmallInteger");
                 self.hold(oop)
             }
-            Literal::Integer { value: None, .. }
-            | Literal::Float { .. }
-            | Literal::ScaledDecimal { .. } => {
+            Literal::Float { value, .. } => {
+                let index = self.classes["Float"].index;
+                let h = self.alloc(
+                    AllocRequest::words(index, 1)
+                        .in_branch(Branch::Value)
+                        .with_tag(Tag(IMAGE_SHARED_TAG)),
+                );
+                let oop = self.roots_oop(h);
+                self.heap.set_word(oop, 0, value.to_bits());
+                StubValues.complete_bytes(&mut self.heap, oop).unwrap();
+                h
+            }
+            Literal::Integer { value: None, .. } | Literal::ScaledDecimal { .. } => {
                 panic!("unsupported numeric literal in tests")
             }
             Literal::String(s) => self.string(s),
@@ -858,8 +938,8 @@ impl World {
                 let class = self.classes[class_name.as_str()].class;
                 let vars = self
                     .heap
-                    .slot(self.roots[class], class_object::CLASS_VARIABLES);
-                let nil = self.roots[self.nil];
+                    .slot(self.oop(class), class_object::CLASS_VARIABLES);
+                let nil = self.oop(self.nil);
                 let existing = if vars == nil {
                     None
                 } else {
@@ -885,7 +965,7 @@ impl World {
                 for i in 0..old_len {
                     let vars = self
                         .heap
-                        .slot(self.roots[class], class_object::CLASS_VARIABLES);
+                        .slot(self.oop(class), class_object::CLASS_VARIABLES);
                     let b = self.heap.slot(vars, i);
                     self.set(grown, i, b);
                 }

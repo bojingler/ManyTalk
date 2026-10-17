@@ -132,7 +132,7 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("basicAt", E::ManagedReadWrite, objects::basic_at),
     entry("basicAtPut", E::ManagedReadWrite, objects::basic_at_put),
     entry("basicSize", E::ImmutableRead, objects::basic_size),
-    entry("basicResize", E::ManagedReadWrite, not_implemented),
+    entry("basicResize", E::ManagedReadWrite, ownership::basic_resize),
     entry("shallowCopy", E::ManagedReadWrite, objects::shallow_copy),
     entry("basicNew", E::ManagedReadWrite, objects::basic_new),
     entry("basicNewSize", E::ManagedReadWrite, objects::basic_new_size),
@@ -203,7 +203,11 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ManagedReadWrite,
         objects::value_complete,
     ),
-    entry("valueFromFields", E::ManagedReadWrite, not_implemented),
+    entry(
+        "valueFromFields",
+        E::ManagedReadWrite,
+        objects::value_from_fields,
+    ),
     entry(
         "valueDescriptor",
         E::ImmutableRead,
@@ -217,22 +221,22 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry(
         "valueClassDeclare",
         E::ReflectiveModification,
-        not_implemented,
+        objects::value_class_declare,
     ),
     // Numbers
     entry("integerArithmetic", E::Pure, numbers::integer_arithmetic),
     entry("integerCompare", E::Pure, numbers::integer_compare),
-    entry("integerAsFloat", E::Pure, not_implemented),
+    entry("integerAsFloat", E::Pure, numbers::integer_as_float),
     entry(
         "smallIntegerMaxVal",
         E::Pure,
         numbers::small_integer_max_val,
     ),
-    entry("floatArithmetic", E::Pure, not_implemented),
-    entry("floatCompare", E::Pure, not_implemented),
-    entry("floatFunction", E::Pure, not_implemented),
-    entry("floatTruncated", E::Pure, not_implemented),
-    entry("floatPrintString", E::Pure, not_implemented),
+    entry("floatArithmetic", E::Pure, numbers::float_arithmetic),
+    entry("floatCompare", E::Pure, numbers::float_compare),
+    entry("floatFunction", E::Pure, numbers::float_function),
+    entry("floatTruncated", E::Pure, numbers::float_truncated),
+    entry("floatPrintString", E::Pure, numbers::float_print_string),
     // Text, symbols, bytes, characters
     entry(
         "characterFromCodePoint",
@@ -253,13 +257,17 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry(
         "byteBufferAsByteArray",
         E::ManagedReadWrite,
-        not_implemented,
+        text::byte_buffer_as_byte_array,
     ),
-    entry("stringBuilderNextPut", E::ManagedReadWrite, not_implemented),
+    entry(
+        "stringBuilderNextPut",
+        E::ManagedReadWrite,
+        text::string_builder_next_put,
+    ),
     entry(
         "stringBuilderNextPutAll",
         E::ManagedReadWrite,
-        not_implemented,
+        text::string_builder_next_put_all,
     ),
     // Processes, contexts, dynamic bindings, process-local state
     entry("activeProcess", E::ProcessState, processes::active_process),
@@ -270,7 +278,11 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ProcessState,
         processes::process_set_name,
     ),
-    entry("processPriority", E::ProcessState, not_implemented),
+    entry(
+        "processPriority",
+        E::ProcessState,
+        processes::process_priority,
+    ),
     entry(
         "processIsTerminated",
         E::ProcessState,
@@ -362,7 +374,11 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("methodClass", E::ImmutableRead, blocks::method_class),
     entry("methodNumArgs", E::ImmutableRead, blocks::method_num_args),
     entry("methodPragmas", E::ManagedReadWrite, blocks::method_pragmas),
-    entry("safeCallableCreate", E::ManagedReadWrite, not_implemented),
+    entry(
+        "safeCallableCreate",
+        E::ManagedReadWrite,
+        blocks::safe_callable_create,
+    ),
     entry(
         "safeCallableValue",
         E::Unclassified,
@@ -381,7 +397,7 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry(
         "safeCallableCaptureNames",
         E::ImmutableRead,
-        not_implemented,
+        blocks::safe_callable_capture_names,
     ),
     // Exceptions and unwinding
     entry("handlerMarker", E::Pure, not_implemented),
@@ -434,21 +450,41 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ManagedReadWrite,
         ownership::region_is_sealed,
     ),
-    entry("regionRegisterSubregion", E::Authority, not_implemented),
-    entry("regionRegisterRange", E::Authority, not_implemented),
+    entry(
+        "regionRegisterSubregion",
+        E::Authority,
+        ownership::region_register_subregion,
+    ),
+    entry(
+        "regionRegisterRange",
+        E::Authority,
+        ownership::region_register_range,
+    ),
     entry(
         "regionRegisterDisjointRanges",
         E::Authority,
-        not_implemented,
+        ownership::region_register_disjoint_ranges,
     ),
-    entry("regionUnregister", E::Authority, not_implemented),
+    entry(
+        "regionUnregister",
+        E::Authority,
+        ownership::region_unregister,
+    ),
     entry(
         "regionRegisteredFootprints",
         E::ManagedReadWrite,
-        not_implemented,
+        ownership::region_registered_footprints,
     ),
-    entry("footprintIsValid", E::ManagedReadWrite, not_implemented),
-    entry("footprintUnion", E::ManagedReadWrite, not_implemented),
+    entry(
+        "footprintIsValid",
+        E::ManagedReadWrite,
+        ownership::footprint_is_valid,
+    ),
+    entry(
+        "footprintUnion",
+        E::ManagedReadWrite,
+        ownership::footprint_union,
+    ),
     entry(
         "allocationDomainCurrent",
         E::ProcessState,

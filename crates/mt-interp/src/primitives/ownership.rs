@@ -1,14 +1,24 @@
-//! Owned regions and the allocation domain (`corpus/PRIMITIVES.md` "Ownership", §4.12).
+//! Owned regions, the allocation domain, footprint registration and the structural mutation
+//! `basicResize:` (`corpus/PRIMITIVES.md` "Ownership", §4.12–4.13).
+//!
+//! Registrations are records in the authority tables (`FootprintId`); each is described to
+//! Smalltalk by a read-only `FootprintDescriptor` object carrying the id in a hidden slot. The
+//! region's `RegionControl` (a root of the tables) lists its descriptors in registration order,
+//! which is how `basicResize:` finds the ranges a shrink cannot preserve.
 
-use mt_authority::{Domain, RegionId, Selection, SubdivisionId};
-use mt_core::layout::well_known_classes;
-use mt_core::{Oop, Tag};
+use mt_authority::{
+    AccessFault, Domain, FootprintId, FootprintKind, RegionId, Selection, SubdivisionId, resolve,
+};
+use mt_core::layout::{IMAGE_SHARED_TAG, well_known_classes};
+use mt_core::{Branch, Oop, Tag};
 use mt_heap::{AllocRequest, Heap};
-use mt_process::Process;
+use mt_process::{FaultCompletion, Process};
 
-use super::{PrimCall, PrimResult};
+use super::objects::{indexed_size, instance_size};
+use super::{PrimCall, PrimResult, fault, int_arg};
 use crate::placeholders::{
-    global_names, owned_region_object, region_control_object, region_descriptor_object,
+    footprint_descriptor_object as fd, global_names, owned_region_object,
+    region_control_object as rc, region_descriptor_object,
 };
 use crate::runtime::{rt_int, rt_set_slot, rt_slot, small};
 use crate::{Interpreter, VmError};
@@ -16,7 +26,8 @@ use crate::{Interpreter, VmError};
 type Out = Result<PrimResult, VmError>;
 
 /// `OwnedRegion class >> create` (§4.12.1): a fresh region owned by the current process, its
-/// descriptor and its runtime-protected control, established together.
+/// descriptor and its runtime-protected control (with an empty registration list), established
+/// together.
 pub fn region_create(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -32,6 +43,7 @@ pub fn region_create(
     let Some(owned_class) = interp.well_known_class(well_known_classes::OWNED_REGION) else {
         return Ok(PrimResult::Fail);
     };
+    let array_class = interp.require_class(well_known_classes::ARRAY)?;
     if process.txn.is_some() {
         return Ok(PrimResult::Fail);
     }
@@ -49,28 +61,39 @@ pub fn region_create(
         small(i64::from(region.0)),
     )?;
     interp.scratch.push(descriptor);
+    let registrations = interp.alloc(
+        heap,
+        process,
+        AllocRequest::pointers(array_class, 4).with_tag(Tag::RUNTIME),
+    )?;
+    interp.scratch.push(registrations);
     let control = interp.alloc(
         heap,
         process,
-        AllocRequest::pointers(control_class, region_control_object::PLACEHOLDER_SLOT_COUNT)
-            .with_tag(Tag::RUNTIME),
+        AllocRequest::pointers(control_class, rc::PLACEHOLDER_SLOT_COUNT).with_tag(Tag::RUNTIME),
     )?;
     rt_set_slot(
         heap,
         control,
-        region_control_object::PLACEHOLDER_REGION_ID,
+        rc::PLACEHOLDER_REGION_ID,
         small(i64::from(region.0)),
     )?;
-    let descriptor = interp.scratch[mark];
     rt_set_slot(
         heap,
         control,
-        region_control_object::PLACEHOLDER_DESCRIPTOR,
-        descriptor,
+        rc::PLACEHOLDER_DESCRIPTOR,
+        interp.scratch[mark],
     )?;
+    rt_set_slot(
+        heap,
+        control,
+        rc::PLACEHOLDER_FOOTPRINTS,
+        interp.scratch[mark + 1],
+    )?;
+    rt_set_slot(heap, control, rc::PLACEHOLDER_FOOTPRINT_COUNT, small(0))?;
     interp.scratch.push(control);
     let owned = interp.alloc_instance(heap, process, owned_class, 0, tag)?;
-    let (descriptor, control) = (interp.scratch[mark], interp.scratch[mark + 1]);
+    let (descriptor, control) = (interp.scratch[mark], interp.scratch[mark + 2]);
     interp.scratch.truncate(mark);
     if heap.len(owned) <= owned_region_object::PLACEHOLDER_CONTROL {
         return Err(VmError::Layout("OwnedRegion slots"));
@@ -87,20 +110,23 @@ pub fn region_create(
         owned_region_object::PLACEHOLDER_CONTROL,
         control,
     )?;
+    interp.authority.set_region_control(region, control);
     Ok(PrimResult::Return(owned))
 }
 
+/// The region a `RegionControl` object controls, `None` for anything else.
 fn control_region(
     interp: &Interpreter,
     heap: &Heap,
     control: Oop,
 ) -> Result<Option<RegionId>, VmError> {
-    if interp.global_class(heap, global_names::REGION_CONTROL) != heap.class_index_of(control)
-        || heap.len(control) < region_control_object::PLACEHOLDER_SLOT_COUNT
+    if !control.is_reference()
+        || interp.global_class(heap, global_names::REGION_CONTROL) != heap.class_index_of(control)
+        || heap.len(control) < rc::PLACEHOLDER_SLOT_COUNT
     {
         return Ok(None);
     }
-    let id = rt_int(heap, control, region_control_object::PLACEHOLDER_REGION_ID)?;
+    let id = rt_int(heap, control, rc::PLACEHOLDER_REGION_ID)?;
     Ok(u32::try_from(id).ok().map(RegionId))
 }
 
@@ -118,7 +144,7 @@ pub fn region_control_descriptor(
     Ok(PrimResult::Return(rt_slot(
         heap,
         control,
-        region_control_object::PLACEHOLDER_DESCRIPTOR,
+        rc::PLACEHOLDER_DESCRIPTOR,
     )?))
 }
 
@@ -200,4 +226,746 @@ pub fn allocation_domain_select(
     }
     interp.epoch_store_hook(0);
     Ok(PrimResult::Return(call.receiver(process)))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Registration (§4.13)
+// ---------------------------------------------------------------------------------------------
+
+/// Signals `OwnershipError` unless the current process owns `region`.
+fn owner_or_signal(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    region: RegionId,
+) -> Option<PrimResult> {
+    if interp.authority.owns(process.pid, region) {
+        return None;
+    }
+    process.stack.truncate(call.base - 1);
+    Some(PrimResult::Control(interp.signal_well_known(
+        heap,
+        process,
+        well_known_classes::OWNERSHIP_ERROR,
+        "only the owner of a region may change its registrations",
+        FaultCompletion::PushValue,
+    )))
+}
+
+/// Signals `RegionSealed` (or fails when the image lacks the class) for a sealed region.
+fn unsealed_or_signal(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    region: RegionId,
+) -> Option<PrimResult> {
+    if !interp
+        .authority
+        .is_sealed(interp.authority.root_tag(region))
+    {
+        return None;
+    }
+    process.stack.truncate(call.base - 1);
+    Some(
+        match interp.signal_named(
+            heap,
+            process,
+            global_names::REGION_SEALED,
+            "a transfer unit seals the region",
+            FaultCompletion::PushValue,
+        ) {
+            Some(step) => PrimResult::Control(step),
+            None => PrimResult::Fail,
+        },
+    )
+}
+
+/// The footprint id a `FootprintDescriptor` carries, `None` for anything else.
+fn footprint_of(interp: &Interpreter, heap: &Heap, oop: Oop) -> Option<FootprintId> {
+    if !oop.is_reference()
+        || interp.global_class(heap, global_names::FOOTPRINT_DESCRIPTOR) != heap.class_index_of(oop)
+        || heap.len(oop) <= fd::PLACEHOLDER_FOOTPRINT_ID
+    {
+        return None;
+    }
+    let id = rt_int(heap, oop, fd::PLACEHOLDER_FOOTPRINT_ID).ok()?;
+    u32::try_from(id).ok().map(FootprintId)
+}
+
+/// `(target, first, length)` of a range descriptor (1-based `first`).
+fn range_of(heap: &Heap, descriptor: Oop) -> Result<Option<(Oop, i64, i64)>, VmError> {
+    let (Some(first), Some(length)) = (
+        rt_slot(heap, descriptor, fd::PLACEHOLDER_FIRST)?.small_integer_value(),
+        rt_slot(heap, descriptor, fd::PLACEHOLDER_LENGTH)?.small_integer_value(),
+    ) else {
+        return Ok(None);
+    };
+    Ok(Some((
+        rt_slot(heap, descriptor, fd::PLACEHOLDER_TARGET)?,
+        first,
+        length,
+    )))
+}
+
+fn ranges_overlap(first_a: i64, len_a: i64, first_b: i64, len_b: i64) -> bool {
+    first_a < first_b + len_b && first_b < first_a + len_a
+}
+
+/// The descriptors registered in `control`'s region, in registration order (valid or not).
+fn registrations(heap: &Heap, control: Oop) -> Result<Vec<Oop>, VmError> {
+    let list = rt_slot(heap, control, rc::PLACEHOLDER_FOOTPRINTS)?;
+    let count = rt_int(heap, control, rc::PLACEHOLDER_FOOTPRINT_COUNT)? as usize;
+    (0..count).map(|i| rt_slot(heap, list, i)).collect()
+}
+
+/// Whether a valid registered range of `target` overlaps `first..first + len`.
+fn overlaps_registration(
+    interp: &Interpreter,
+    heap: &Heap,
+    control: Oop,
+    target: Oop,
+    first: i64,
+    len: i64,
+) -> Result<bool, VmError> {
+    for d in registrations(heap, control)? {
+        let Some(id) = footprint_of(interp, heap, d) else {
+            continue;
+        };
+        if !interp.authority.footprint_is_valid(id) {
+            continue;
+        }
+        if let Some((t, f, l)) = range_of(heap, d)?
+            && t == target
+            && ranges_overlap(first, len, f, l)
+        {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// What a new descriptor describes.
+struct Spec {
+    kind: &'static [u8],
+    control: Oop,
+    target: Oop,
+    first: Option<i64>,
+    length: Option<i64>,
+    parts: Oop,
+    id: FootprintId,
+}
+
+/// Allocates a read-only `FootprintDescriptor` for `spec` (the id in its hidden slot).
+fn new_descriptor(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    spec: Spec,
+) -> Result<Oop, VmError> {
+    let class = interp
+        .global_class(heap, global_names::FOOTPRINT_DESCRIPTOR)
+        .ok_or(VmError::MissingClass("FootprintDescriptor"))?;
+    let mark = interp.scratch.len();
+    interp
+        .scratch
+        .extend([spec.control, spec.target, spec.parts]);
+    let kind = interp.intern(heap, process, spec.kind)?;
+    interp.scratch.push(kind);
+    let descriptor = interp.alloc(
+        heap,
+        process,
+        AllocRequest::pointers(class, fd::PLACEHOLDER_NAMED_SLOTS + 1).with_tag(Tag::RUNTIME),
+    )?;
+    let (control, target, parts, kind) = (
+        interp.scratch[mark],
+        interp.scratch[mark + 1],
+        interp.scratch[mark + 2],
+        interp.scratch[mark + 3],
+    );
+    interp.scratch.truncate(mark);
+    let nil = interp.nil;
+    let region = rt_slot(heap, control, rc::PLACEHOLDER_DESCRIPTOR)?;
+    rt_set_slot(heap, descriptor, fd::PLACEHOLDER_KIND, kind)?;
+    rt_set_slot(heap, descriptor, fd::PLACEHOLDER_REGION, region)?;
+    rt_set_slot(
+        heap,
+        descriptor,
+        fd::PLACEHOLDER_TARGET,
+        if target.is_null() { nil } else { target },
+    )?;
+    rt_set_slot(
+        heap,
+        descriptor,
+        fd::PLACEHOLDER_FIRST,
+        spec.first.map_or(nil, small),
+    )?;
+    rt_set_slot(
+        heap,
+        descriptor,
+        fd::PLACEHOLDER_LENGTH,
+        spec.length.map_or(nil, small),
+    )?;
+    rt_set_slot(
+        heap,
+        descriptor,
+        fd::PLACEHOLDER_PARTS,
+        if parts.is_null() { nil } else { parts },
+    )?;
+    rt_set_slot(
+        heap,
+        descriptor,
+        fd::PLACEHOLDER_FOOTPRINT_ID,
+        small(i64::from(spec.id.0)),
+    )?;
+    // Immutable-content identity object (the corpus accessors are plain slot reads).
+    heap.set_tag(descriptor, Tag::VALUE);
+    Ok(descriptor)
+}
+
+/// Appends `descriptor` to `control`'s registration list.
+fn append_registration(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    control: Oop,
+    descriptor: Oop,
+) -> Result<(), VmError> {
+    let mark = interp.scratch.len();
+    interp.scratch.extend([control, descriptor]);
+    let list = rt_slot(heap, control, rc::PLACEHOLDER_FOOTPRINTS)?;
+    let count = rt_int(heap, control, rc::PLACEHOLDER_FOOTPRINT_COUNT)? as usize;
+    if count >= heap.len(list) {
+        let grown = interp.grow_array(heap, process, list, (count * 2).max(4))?;
+        let control = interp.scratch[mark];
+        rt_set_slot(heap, control, rc::PLACEHOLDER_FOOTPRINTS, grown)?;
+    }
+    let (control, descriptor) = (interp.scratch[mark], interp.scratch[mark + 1]);
+    interp.scratch.truncate(mark);
+    let list = rt_slot(heap, control, rc::PLACEHOLDER_FOOTPRINTS)?;
+    rt_set_slot(heap, list, count, descriptor)?;
+    rt_set_slot(
+        heap,
+        control,
+        rc::PLACEHOLDER_FOOTPRINT_COUNT,
+        small(count as i64 + 1),
+    )?;
+    Ok(())
+}
+
+/// Why a range specification is rejected (all map to `InvalidFootprint` in the body).
+fn range_spec_ok(
+    interp: &Interpreter,
+    heap: &Heap,
+    region: RegionId,
+    target: Oop,
+    first: i64,
+    len: i64,
+) -> bool {
+    if !target.is_reference() || first < 1 || len < 0 {
+        return false;
+    }
+    if interp.authority.region_of_tag(heap.tag(target)) != Some(region) {
+        return false;
+    }
+    let size = indexed_size(interp, heap, target) as i64;
+    first - 1 + len <= size
+}
+
+/// `RegionControl >> registerRangeOf:from:length:` (§4.13.3).
+pub fn region_register_range(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let control = call.receiver(process);
+    let Some(region) = control_region(interp, heap, control)? else {
+        return Ok(PrimResult::Fail);
+    };
+    if let Some(r) = owner_or_signal(interp, heap, process, call, region) {
+        return Ok(r);
+    }
+    if let Some(r) = unsealed_or_signal(interp, heap, process, call, region) {
+        return Ok(r);
+    }
+    let target = call.arg(process, 0);
+    let (Some(first), Some(len)) = (int_arg(call, process, 1), int_arg(call, process, 2)) else {
+        return Ok(PrimResult::Fail);
+    };
+    if !range_spec_ok(interp, heap, region, target, first, len)
+        || overlaps_registration(interp, heap, control, target, first, len)?
+    {
+        return Ok(PrimResult::Fail);
+    }
+    let size = indexed_size(interp, heap, target) as u32;
+    let Ok(id) = interp.authority.register_range(
+        process.pid,
+        region,
+        heap.ident_hash(target),
+        size,
+        (first - 1) as u32,
+        len as u32,
+    ) else {
+        return Ok(PrimResult::Fail);
+    };
+    let descriptor = new_descriptor(
+        interp,
+        heap,
+        process,
+        Spec {
+            kind: b"range",
+            control,
+            target,
+            first: Some(first),
+            length: Some(len),
+            parts: Oop::NULL,
+            id,
+        },
+    )?;
+    let mark = interp.scratch.len();
+    interp.scratch.push(descriptor);
+    append_registration(interp, heap, process, call.receiver(process), descriptor)?;
+    let descriptor = interp.scratch[mark];
+    interp.scratch.truncate(mark);
+    Ok(PrimResult::Return(descriptor))
+}
+
+/// `RegionControl >> registerDisjointRanges:` (§4.13.3): every `{object. first. count}`
+/// specification is validated (kinds, membership, bounds, overlap with existing registrations
+/// and pairwise disjointness) before anything is registered; then all are, in order.
+pub fn region_register_disjoint_ranges(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let control = call.receiver(process);
+    let Some(region) = control_region(interp, heap, control)? else {
+        return Ok(PrimResult::Fail);
+    };
+    if let Some(r) = owner_or_signal(interp, heap, process, call, region) {
+        return Ok(r);
+    }
+    if let Some(r) = unsealed_or_signal(interp, heap, process, call, region) {
+        return Ok(r);
+    }
+    let specs = call.arg(process, 0);
+    if !interp.is_instance_of_well_known(heap, specs, well_known_classes::ARRAY) {
+        return Ok(PrimResult::Fail);
+    }
+    let count = heap.len(specs);
+    let mut parsed: Vec<(Oop, i64, i64)> = Vec::with_capacity(count);
+    for i in 0..count {
+        let spec = rt_slot(heap, specs, i)?;
+        if !interp.is_instance_of_well_known(heap, spec, well_known_classes::ARRAY)
+            || heap.len(spec) != 3
+        {
+            return Ok(PrimResult::Fail);
+        }
+        let target = rt_slot(heap, spec, 0)?;
+        let (Some(first), Some(len)) = (
+            rt_slot(heap, spec, 1)?.small_integer_value(),
+            rt_slot(heap, spec, 2)?.small_integer_value(),
+        ) else {
+            return Ok(PrimResult::Fail);
+        };
+        if !range_spec_ok(interp, heap, region, target, first, len)
+            || overlaps_registration(interp, heap, control, target, first, len)?
+            || parsed
+                .iter()
+                .any(|&(t, f, l)| t == target && ranges_overlap(first, len, f, l))
+        {
+            return Ok(PrimResult::Fail);
+        }
+        parsed.push((target, first, len));
+    }
+    let results = interp.new_array(heap, process, count)?;
+    let mark = interp.scratch.len();
+    interp.scratch.push(results);
+    for (i, &(_, first, len)) in parsed.iter().enumerate() {
+        let specs = call.arg(process, 0);
+        let spec = rt_slot(heap, specs, i)?;
+        let target = rt_slot(heap, spec, 0)?;
+        let size = indexed_size(interp, heap, target) as u32;
+        let id = interp
+            .authority
+            .register_range(
+                process.pid,
+                region,
+                heap.ident_hash(target),
+                size,
+                (first - 1) as u32,
+                len as u32,
+            )
+            .map_err(|_| VmError::Layout("range registration refused after validation"))?;
+        let descriptor = new_descriptor(
+            interp,
+            heap,
+            process,
+            Spec {
+                kind: b"range",
+                control: call.receiver(process),
+                target,
+                first: Some(first),
+                length: Some(len),
+                parts: Oop::NULL,
+                id,
+            },
+        )?;
+        interp.scratch.push(descriptor);
+        append_registration(interp, heap, process, call.receiver(process), descriptor)?;
+        let descriptor = interp.scratch.pop().expect("pushed above");
+        let results = interp.scratch[mark];
+        rt_set_slot(heap, results, i, descriptor)?;
+    }
+    let results = interp.scratch[mark];
+    interp.scratch.truncate(mark);
+    Ok(PrimResult::Return(results))
+}
+
+/// `RegionControl >> registerSubregionContaining:` (§4.13.2): distinct direct members of the
+/// region's root subdivision move to a fresh child subdivision (their H1 tag is rewritten under
+/// the quiescence handshake, a no-op with one worker).
+pub fn region_register_subregion(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let control = call.receiver(process);
+    let Some(region) = control_region(interp, heap, control)? else {
+        return Ok(PrimResult::Fail);
+    };
+    if let Some(r) = owner_or_signal(interp, heap, process, call, region) {
+        return Ok(r);
+    }
+    if let Some(r) = unsealed_or_signal(interp, heap, process, call, region) {
+        return Ok(r);
+    }
+    let members = call.arg(process, 0);
+    if !interp.is_instance_of_well_known(heap, members, well_known_classes::ARRAY) {
+        return Ok(PrimResult::Fail);
+    }
+    let root = interp.authority.root_tag(region);
+    let count = heap.len(members);
+    let mut seen: Vec<Oop> = Vec::with_capacity(count);
+    for i in 0..count {
+        let member = rt_slot(heap, members, i)?;
+        if !member.is_reference() || heap.tag(member) != root || seen.contains(&member) {
+            return Ok(PrimResult::Fail);
+        }
+        seen.push(member);
+    }
+    let Ok((subdivision, id)) = interp
+        .authority
+        .register_subregion(process.pid, SubdivisionId(root.0))
+    else {
+        return Ok(PrimResult::Fail);
+    };
+    for i in 0..count {
+        let member = rt_slot(heap, members, i)?;
+        heap.set_tag(member, subdivision.tag());
+    }
+    let parts = interp.copy_array(heap, process, members, count)?;
+    let descriptor = new_descriptor(
+        interp,
+        heap,
+        process,
+        Spec {
+            kind: b"subregion",
+            control: call.receiver(process),
+            target: Oop::NULL,
+            first: None,
+            length: None,
+            parts,
+            id,
+        },
+    )?;
+    let mark = interp.scratch.len();
+    interp.scratch.push(descriptor);
+    append_registration(interp, heap, process, call.receiver(process), descriptor)?;
+    let descriptor = interp.scratch[mark];
+    interp.scratch.truncate(mark);
+    Ok(PrimResult::Return(descriptor))
+}
+
+/// `RegionControl >> unregister:` (§4.13.5).
+pub fn region_unregister(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let control = call.receiver(process);
+    let Some(region) = control_region(interp, heap, control)? else {
+        return Ok(PrimResult::Fail);
+    };
+    if let Some(r) = owner_or_signal(interp, heap, process, call, region) {
+        return Ok(r);
+    }
+    let Some(id) = footprint_of(interp, heap, call.arg(process, 0)) else {
+        return Ok(PrimResult::Fail);
+    };
+    if interp
+        .authority
+        .footprint(id)
+        .is_none_or(|f| f.region != region)
+    {
+        return Ok(PrimResult::Fail);
+    }
+    match interp.authority.unregister(process.pid, id) {
+        Ok(()) => Ok(PrimResult::Return(control)),
+        Err(_) => Ok(PrimResult::Fail),
+    }
+}
+
+/// `RegionControl >> registeredFootprints`: the valid registrations, in registration order
+/// (owner only; the body signals `OwnershipError` otherwise).
+pub fn region_registered_footprints(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let control = call.receiver(process);
+    let Some(region) = control_region(interp, heap, control)? else {
+        return Ok(PrimResult::Fail);
+    };
+    if !interp.authority.owns(process.pid, region) {
+        return Ok(PrimResult::Fail);
+    }
+    let valid: Vec<usize> = registrations(heap, control)?
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| {
+            footprint_of(interp, heap, **d)
+                .is_some_and(|id| interp.authority.footprint_is_valid(id))
+        })
+        .map(|(i, _)| i)
+        .collect();
+    let result = interp.new_array(heap, process, valid.len())?;
+    let control = call.receiver(process);
+    let list = rt_slot(heap, control, rc::PLACEHOLDER_FOOTPRINTS)?;
+    for (k, &i) in valid.iter().enumerate() {
+        let d = rt_slot(heap, list, i)?;
+        rt_set_slot(heap, result, k, d)?;
+    }
+    Ok(PrimResult::Return(result))
+}
+
+/// `FootprintDescriptor >> isValid` (§4.13.4).
+pub fn footprint_is_valid(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let Some(id) = footprint_of(interp, heap, call.receiver(process)) else {
+        return Ok(PrimResult::Fail);
+    };
+    Ok(PrimResult::Return(
+        interp.boolean(interp.authority.footprint_is_valid(id)),
+    ))
+}
+
+/// A leaf of a footprint tree, for disjointness checks.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Leaf {
+    Range(Oop, i64, i64),
+    Subregion(Tag),
+}
+
+fn leaves(
+    interp: &Interpreter,
+    heap: &Heap,
+    descriptor: Oop,
+    out: &mut Vec<Leaf>,
+) -> Result<bool, VmError> {
+    let Some(id) = footprint_of(interp, heap, descriptor) else {
+        return Ok(false);
+    };
+    let Some(record) = interp.authority.footprint(id) else {
+        return Ok(false);
+    };
+    match &record.kind {
+        FootprintKind::Range { .. } => {
+            if let Some((t, f, l)) = range_of(heap, descriptor)? {
+                out.push(Leaf::Range(t, f, l));
+            }
+        }
+        FootprintKind::Subregion(sub) => out.push(Leaf::Subregion(sub.tag())),
+        FootprintKind::Union(_) => {
+            let parts = rt_slot(heap, descriptor, fd::PLACEHOLDER_PARTS)?;
+            for i in 0..heap.len(parts) {
+                let part = rt_slot(heap, parts, i)?;
+                if !leaves(interp, heap, part, out)? {
+                    return Ok(false);
+                }
+            }
+        }
+    }
+    Ok(true)
+}
+
+fn disjoint(heap: &Heap, a: Leaf, b: Leaf) -> bool {
+    match (a, b) {
+        (Leaf::Range(t1, f1, l1), Leaf::Range(t2, f2, l2)) => {
+            t1 != t2 || !ranges_overlap(f1, l1, f2, l2)
+        }
+        (Leaf::Range(t, _, _), Leaf::Subregion(tag))
+        | (Leaf::Subregion(tag), Leaf::Range(t, _, _)) => heap.tag(t) != tag,
+        (Leaf::Subregion(x), Leaf::Subregion(y)) => x != y,
+    }
+}
+
+/// `FootprintDescriptor class >> unionOf:` (§4.13.1): a union over valid, pairwise disjoint
+/// footprints of one region. Unions are descriptors, not registrations.
+pub fn footprint_union(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let footprints = call.arg(process, 0);
+    if !interp.is_instance_of_well_known(heap, footprints, well_known_classes::ARRAY)
+        || heap.len(footprints) == 0
+    {
+        return Ok(PrimResult::Fail);
+    }
+    let mut ids = Vec::new();
+    let mut all_leaves = Vec::new();
+    let mut region = None;
+    for i in 0..heap.len(footprints) {
+        let d = rt_slot(heap, footprints, i)?;
+        let Some(id) = footprint_of(interp, heap, d) else {
+            return Ok(PrimResult::Fail);
+        };
+        let Some(record) = interp.authority.footprint(id) else {
+            return Ok(PrimResult::Fail);
+        };
+        if !interp.authority.footprint_is_valid(id) || region.is_some_and(|r| r != record.region) {
+            return Ok(PrimResult::Fail);
+        }
+        region = Some(record.region);
+        let mut mine = Vec::new();
+        if !leaves(interp, heap, d, &mut mine)? {
+            return Ok(PrimResult::Fail);
+        }
+        if mine
+            .iter()
+            .any(|&m| all_leaves.iter().any(|&o| !disjoint(heap, m, o)))
+        {
+            return Ok(PrimResult::Fail);
+        }
+        all_leaves.extend(mine);
+        ids.push(id);
+    }
+    let Some(region) = region else {
+        return Ok(PrimResult::Fail);
+    };
+    let control = interp.authority.region_control(region);
+    if control.is_null() {
+        return Ok(PrimResult::Fail);
+    }
+    let Ok(id) = interp.authority.create_union(region, &ids) else {
+        return Ok(PrimResult::Fail);
+    };
+    let parts = interp.copy_array(heap, process, footprints, heap.len(footprints))?;
+    let control = interp.authority.region_control(region);
+    let descriptor = new_descriptor(
+        interp,
+        heap,
+        process,
+        Spec {
+            kind: b"union",
+            control,
+            target: Oop::NULL,
+            first: None,
+            length: None,
+            parts,
+            id,
+        },
+    )?;
+    Ok(PrimResult::Return(descriptor))
+}
+
+/// `Object >> basicResize:` (§4.13.4): shrinks an owned, writable indexed identity object to
+/// `n` indexed slots. The heap cannot shrink an object in place, so the interpreter records the
+/// logical size (`Interpreter::logical_len`): identity, hash, class and membership are unchanged,
+/// the dropped slots are unreachable through every primitive, and the registered ranges a
+/// shrink cannot preserve are invalidated atomically. Growth fails into the body.
+pub fn basic_resize(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let receiver = call.receiver(process);
+    let Some(n) = int_arg(call, process, 0) else {
+        return Ok(PrimResult::Fail);
+    };
+    if n < 0 || !receiver.is_reference() {
+        return Ok(PrimResult::Fail);
+    }
+    let tag = heap.tag(receiver);
+    if tag == Tag::VALUE || heap.branch(receiver) == Branch::Value {
+        return Ok(fault(interp, heap, process, call, AccessFault::Immutable));
+    }
+    if tag == Tag::RUNTIME {
+        return Ok(fault(interp, heap, process, call, AccessFault::Ownership));
+    }
+    if tag.0 != IMAGE_SHARED_TAG
+        && let Err(f) = resolve(
+            &interp.authority,
+            &mut process.authority,
+            tag,
+            mt_authority::Access::Write,
+        )
+    {
+        return Ok(fault(interp, heap, process, call, f));
+    }
+    if interp.authority.is_sealed(tag) {
+        process.stack.truncate(call.base - 1);
+        return Ok(
+            match interp.signal_named(
+                heap,
+                process,
+                global_names::REGION_SEALED,
+                "a transfer unit seals the region",
+                FaultCompletion::PushValue,
+            ) {
+                Some(step) => PrimResult::Control(step),
+                None => PrimResult::Fail,
+            },
+        );
+    }
+    let current = indexed_size(interp, heap, receiver) as i64;
+    if n > current {
+        return Ok(PrimResult::Fail);
+    }
+    let total = if heap.format(receiver).holds_oops() {
+        instance_size(heap, receiver) + n as usize
+    } else {
+        n as usize
+    };
+    interp.set_logical_len(receiver, total);
+    if let Some(region) = interp.authority.region_of_tag(tag) {
+        let control = interp.authority.region_control(region);
+        if !control.is_null() {
+            for d in registrations(heap, control)? {
+                let Some(id) = footprint_of(interp, heap, d) else {
+                    continue;
+                };
+                if let Some((t, f, l)) = range_of(heap, d)?
+                    && t == receiver
+                    && f - 1 + l > n
+                {
+                    interp.authority.invalidate(id);
+                }
+            }
+        }
+    }
+    Ok(PrimResult::Return(receiver))
 }

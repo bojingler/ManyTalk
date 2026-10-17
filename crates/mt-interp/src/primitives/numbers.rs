@@ -11,6 +11,7 @@ use crate::exec::{floor_div, floor_mod};
 use crate::runtime::{rt_bytes, small};
 use crate::traits::{AllocContext, CompareOp, IntegerOp, StubBigIntegers};
 use crate::{Interpreter, VmError};
+use mt_values::{Integer, Values};
 
 type Out = Result<PrimResult, VmError>;
 
@@ -160,13 +161,31 @@ pub fn integer_compare(
         };
         return Ok(PrimResult::Return(interp.boolean(r)));
     }
-    if !is_integer(interp, heap, a) || !is_integer(interp, heap, b) {
-        return Ok(PrimResult::Fail);
+    if is_integer(interp, heap, a) && is_integer(interp, heap, b) {
+        return Ok(match interp.bigints.compare(heap, op, a, b) {
+            Some(r) => PrimResult::Return(interp.boolean(r)),
+            None => PrimResult::Fail,
+        });
     }
-    Ok(match interp.bigints.compare(heap, op, a, b) {
-        Some(r) => PrimResult::Return(interp.boolean(r)),
-        None => PrimResult::Fail,
-    })
+    // A Fraction or Float argument: the exact ordering of the privileged numeric domain
+    // (§1.8) is what the body's coercion would compute; answering it here is equivalent and
+    // spares the corpus a coercion round trip. NaN compares false.
+    let Some(values) = interp.numeric_values(heap) else {
+        return Ok(PrimResult::Fail);
+    };
+    let (Some(x), Some(y)) = (values.number_of(heap, a), values.number_of(heap, b)) else {
+        return Ok(PrimResult::Fail);
+    };
+    let r = match mt_values::numeric_compare(&x, &y) {
+        None => false,
+        Some(ordering) => match op {
+            CompareOp::Less => ordering.is_lt(),
+            CompareOp::Greater => ordering.is_gt(),
+            CompareOp::LessOrEqual => ordering.is_le(),
+            CompareOp::GreaterOrEqual => ordering.is_ge(),
+        },
+    };
+    Ok(PrimResult::Return(interp.boolean(r)))
 }
 
 /// `SmallInteger class >> maxVal`.
@@ -177,6 +196,168 @@ pub fn small_integer_max_val(
     _: &PrimCall,
 ) -> Out {
     Ok(PrimResult::Return(small(Oop::SMALL_INTEGER_MAX)))
+}
+
+/// The `mt_values` view, or a failing primitive when the image lacks a privileged class.
+fn values(interp: &Interpreter, heap: &Heap) -> Option<Values> {
+    interp.numeric_values(heap)
+}
+
+fn float_of(interp: &Interpreter, heap: &Heap, oop: Oop) -> Option<f64> {
+    values(interp, heap)?.float_of(heap, oop)
+}
+
+/// Allocates a completed Float with the process and the interpreter as roots.
+fn alloc_float(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    value: f64,
+) -> Result<Oop, VmError> {
+    let values = interp
+        .numeric_values(heap)
+        .ok_or(VmError::MissingClass("Float"))?;
+    let worker = interp.worker;
+    let mut roots: [&mut dyn Roots; 2] = [process, interp];
+    let mut both = BothRoots(&mut roots);
+    values
+        .alloc_float(heap, worker, &mut both, value)
+        .map_err(VmError::Allocation)
+}
+
+/// Allocates an Integer (a SmallInteger when it fits).
+fn alloc_integer(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    value: &Integer,
+) -> Result<Oop, VmError> {
+    let values = interp
+        .numeric_values(heap)
+        .ok_or(VmError::MissingClass("LargeInteger"))?;
+    let worker = interp.worker;
+    let mut roots: [&mut dyn Roots; 2] = [process, interp];
+    let mut both = BothRoots(&mut roots);
+    values
+        .alloc_integer(heap, worker, &mut both, value)
+        .map_err(VmError::Allocation)
+}
+
+/// `Integer >> asFloat`: the nearest binary64 (round to nearest even), ±infinity out of range.
+pub fn integer_as_float(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let Some(i) = values(interp, heap).and_then(|v| v.integer_of(heap, call.receiver(process)))
+    else {
+        return Ok(PrimResult::Fail);
+    };
+    let f = mt_values::integer_as_float(&i);
+    Ok(PrimResult::Return(alloc_float(interp, heap, process, f)?))
+}
+
+/// `Float >> + - * /` with a Float argument (IEEE 754 binary64; `/` by zero answers an infinity
+/// or NaN).
+pub fn float_arithmetic(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let (Some(x), Some(y)) = (
+        float_of(interp, heap, call.receiver(process)),
+        float_of(interp, heap, call.arg(process, 0)),
+    ) else {
+        return Ok(PrimResult::Fail);
+    };
+    let r = match rt_bytes(heap, call.selector(interp))? {
+        b"+" => x + y,
+        b"-" => x - y,
+        b"*" => x * y,
+        b"/" => x / y,
+        _ => return Ok(PrimResult::Fail),
+    };
+    Ok(PrimResult::Return(alloc_float(interp, heap, process, r)?))
+}
+
+/// `Float >> < > <= >= ieeeEquals:` with a Float argument (any comparison with NaN is false).
+pub fn float_compare(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let (Some(x), Some(y)) = (
+        float_of(interp, heap, call.receiver(process)),
+        float_of(interp, heap, call.arg(process, 0)),
+    ) else {
+        return Ok(PrimResult::Fail);
+    };
+    let r = match rt_bytes(heap, call.selector(interp))? {
+        b"<" => x < y,
+        b">" => x > y,
+        b"<=" => x <= y,
+        b">=" => x >= y,
+        b"ieeeEquals:" => mt_values::ieee_equal(x, y),
+        _ => return Ok(PrimResult::Fail),
+    };
+    Ok(PrimResult::Return(interp.boolean(r)))
+}
+
+/// `Float >> sqrt exp ln sin cos arcTan` (NaN for domain errors).
+pub fn float_function(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let Some(x) = float_of(interp, heap, call.receiver(process)) else {
+        return Ok(PrimResult::Fail);
+    };
+    let r = match rt_bytes(heap, call.selector(interp))? {
+        b"sqrt" => x.sqrt(),
+        b"exp" => x.exp(),
+        b"ln" => x.ln(),
+        b"sin" => x.sin(),
+        b"cos" => x.cos(),
+        b"arcTan" => x.atan(),
+        _ => return Ok(PrimResult::Fail),
+    };
+    Ok(PrimResult::Return(alloc_float(interp, heap, process, r)?))
+}
+
+/// `Float >> truncated`: the Integer part toward zero (fails for NaN and the infinities).
+pub fn float_truncated(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let Some(x) = float_of(interp, heap, call.receiver(process)) else {
+        return Ok(PrimResult::Fail);
+    };
+    let Some(i) = mt_values::float_truncated(x) else {
+        return Ok(PrimResult::Fail);
+    };
+    Ok(PrimResult::Return(alloc_integer(
+        interp, heap, process, &i,
+    )?))
+}
+
+/// `Float >> shortestPrintString`.
+pub fn float_print_string(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let Some(x) = float_of(interp, heap, call.receiver(process)) else {
+        return Ok(PrimResult::Fail);
+    };
+    let text = mt_values::float_print_string(x);
+    Ok(PrimResult::Return(interp.new_string(heap, process, &text)?))
 }
 
 #[cfg(test)]

@@ -334,8 +334,10 @@ pub mod safe_callable {
     pub const RECEIVER: usize = 2;
     /// SmallInteger: the arity.
     pub const ARITY: usize = 3;
+    /// Array of Symbols: the names of the captured bindings, in template order (§6.9.7).
+    pub const CAPTURE_NAMES: usize = 4;
     /// Number of slots.
-    pub const SLOT_COUNT: usize = 4;
+    pub const SLOT_COUNT: usize = 5;
 }
 
 /// `Exception` instances: the corpus `#instVars : [ 'messageText', 'signalContext' ]`
@@ -404,8 +406,12 @@ pub mod region_control_object {
     pub const REGION_ID: usize = 0;
     /// The `RegionDescriptor` of the region.
     pub const DESCRIPTOR: usize = 1;
+    /// Array of the region's registered `FootprintDescriptor`s in registration order, or `nil`.
+    pub const FOOTPRINTS: usize = 2;
+    /// SmallInteger: number of registrations in use in [`FOOTPRINTS`].
+    pub const FOOTPRINT_COUNT: usize = 3;
     /// Number of indexed slots.
-    pub const SLOT_COUNT: usize = 2;
+    pub const SLOT_COUNT: usize = 4;
 }
 
 /// `Association` values: fields `key` and `value`.
@@ -424,6 +430,70 @@ pub mod association_object {
 pub mod safe_callable_template {
     /// Entries per captured binding.
     pub const STRIDE: usize = 3;
+}
+
+/// `FootprintDescriptor` instances (§4.13): the corpus `#instVars : [ 'kind', 'region', 'target',
+/// 'first', 'length', 'parts' ]` plus one hidden indexed slot holding the runtime footprint id.
+/// Read-only identity objects (tag 1) once filled.
+pub mod footprint_descriptor_object {
+    /// Symbol: `#range`, `#subregion` or `#union`.
+    pub const KIND: usize = 0;
+    /// The `RegionDescriptor` of the owning region.
+    pub const REGION: usize = 1;
+    /// The target object of a range, else `nil`.
+    pub const TARGET: usize = 2;
+    /// SmallInteger: 1-based first index of a range, else `nil`.
+    pub const FIRST: usize = 3;
+    /// SmallInteger: length of a range, else `nil`.
+    pub const LENGTH: usize = 4;
+    /// Array of part descriptors of a union, else `nil`.
+    pub const PARTS: usize = 5;
+    /// Number of named slots.
+    pub const NAMED_SLOTS: usize = 6;
+    /// Indexed slot 0 (absolute slot 6): SmallInteger runtime `FootprintId`.
+    pub const FOOTPRINT_ID: usize = 6;
+}
+
+/// `StringBuilder` instances: `#instVars : [ 'buffer', 'byteCount', 'characterCount' ]`.
+pub mod string_builder_object {
+    /// The `ByteBuffer` holding UTF-8; replaced by a larger one when full.
+    pub const BUFFER: usize = 0;
+    /// SmallInteger: bytes used.
+    pub const BYTE_COUNT: usize = 1;
+    /// SmallInteger: characters appended.
+    pub const CHARACTER_COUNT: usize = 2;
+}
+
+/// `CaptureManifest` instances: `#instVars : [ 'immutableBindings', 'mutableCells',
+/// 'referencesSelf', 'homeDescriptor', 'nestedDependencies', 'hasNonLocalReturn' ]` (§6.8.3),
+/// lowered by the image builder and read by the interpreter and `safeCallableCreate`.
+pub mod capture_manifest_object {
+    /// Array of [`super::manifest_entry`] triples for immutable bindings.
+    pub const IMMUTABLE_BINDINGS: usize = 0;
+    /// Array of [`super::manifest_entry`] triples for mutable cells.
+    pub const MUTABLE_CELLS: usize = 1;
+    /// Boolean: the block or a nested block uses `self`, `super` or an instance variable.
+    pub const REFERENCES_SELF: usize = 2;
+    /// Array `[class name Symbol, selector Symbol, depth SmallInteger, hasNonLocalReturn Boolean]`.
+    pub const HOME_DESCRIPTOR: usize = 3;
+    /// Array of the manifests of directly nested blocks.
+    pub const NESTED_DEPENDENCIES: usize = 4;
+    /// Boolean: a lexical non-local return exists in the block or a nested block.
+    pub const HAS_NON_LOCAL_RETURN: usize = 5;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 6;
+}
+
+/// One manifest entry: a 3-slot `Array`.
+pub mod manifest_entry {
+    /// Symbol: the binding name.
+    pub const NAME: usize = 0;
+    /// SmallInteger: scope level (1 = the defining context).
+    pub const LEVEL: usize = 1;
+    /// SmallInteger: slot index within that scope.
+    pub const INDEX: usize = 2;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 3;
 }
 
 /// Representations of the privileged value classes that the corpus declares without fields.

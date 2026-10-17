@@ -59,6 +59,409 @@ pub fn install_kernel(w: &mut World) {
     dictionary(w);
     values(w);
     scripts(w);
+    floats(w);
+    builders(w);
+    registration(w);
+    callables(w);
+}
+
+fn floats(w: &mut World) {
+    let c = "Float";
+    // Arithmetic and comparison with a non-Float argument coerce the argument, as the corpus
+    // does through adaptToFloat:andSend:.
+    for (s, prim) in [
+        ("+", "floatArithmetic"),
+        ("-", "floatArithmetic"),
+        ("*", "floatArithmetic"),
+        ("/", "floatArithmetic"),
+        ("<", "floatCompare"),
+        (">", "floatCompare"),
+        ("<=", "floatCompare"),
+        (">=", "floatCompare"),
+    ] {
+        w.install(
+            c,
+            false,
+            &prim_method(
+                c,
+                s,
+                &["n"],
+                &[],
+                vec![sym(s), sym("asFloat")],
+                &[ps(), pt(0), send(1, 0), send(0, 1), ret()],
+                prim,
+            ),
+        );
+    }
+    w.install(
+        c,
+        false,
+        &fails(c, "ieeeEquals:", &["n"], "floatCompare", "ieeeEqualsFailed"),
+    );
+    for s in ["sqrt", "exp", "ln", "sin", "cos", "arcTan"] {
+        w.install(
+            c,
+            false,
+            &fails(c, s, &[], "floatFunction", "functionFailed"),
+        );
+    }
+    w.install(
+        c,
+        false,
+        &fails(c, "truncated", &[], "floatTruncated", "truncateFailed"),
+    );
+    w.install(
+        c,
+        false,
+        &fails(
+            c,
+            "shortestPrintString",
+            &[],
+            "floatPrintString",
+            "printFailed",
+        ),
+    );
+    w.install(
+        c,
+        false,
+        &method(c, "asFloat", &[], &[], vec![], &[ps(), ret()]),
+    );
+    w.install(
+        "Integer",
+        false,
+        &fails("Integer", "asFloat", &[], "integerAsFloat", "asFloatFailed"),
+    );
+}
+
+fn builders(w: &mut World) {
+    let c = "StringBuilder";
+    w.install(
+        c,
+        true,
+        &method(
+            "StringBuilder class",
+            "new",
+            &[],
+            &[],
+            vec![sym("basicNew"), sym("initialize")],
+            &[ps(), send(0, 0), send(1, 0), ret()],
+        ),
+    );
+    // initialize  buffer := ByteBuffer basicNew: 4. byteCount := 0. characterCount := 0
+    w.install(
+        c,
+        false,
+        &method(
+            c,
+            "initialize",
+            &[],
+            &[],
+            vec![glob("ByteBuffer"), int(4), sym("basicNew:"), int(0)],
+            &[
+                pg(0),
+                pl(1),
+                send(2, 1),
+                psrv(0),
+                pl(3),
+                psrv(1),
+                pl(3),
+                psrv(2),
+                ps(),
+                ret(),
+            ],
+        ),
+    );
+    w.install(
+        c,
+        false,
+        &fails(
+            c,
+            "nextPut:",
+            &["c"],
+            "stringBuilderNextPut",
+            "notACharacter",
+        ),
+    );
+    w.install(
+        c,
+        false,
+        &fails(
+            c,
+            "nextPutAll:",
+            &["s"],
+            "stringBuilderNextPutAll",
+            "notAString",
+        ),
+    );
+    // contents ^ buffer decodeUtf8From: 1 to: byteCount
+    w.install(
+        c,
+        false,
+        &method(
+            c,
+            "contents",
+            &[],
+            &[],
+            vec![int(1), sym("decodeUtf8From:to:")],
+            &[prv(0), pl(0), prv(1), send(1, 2), ret()],
+        ),
+    );
+    w.install(c, false, &ivar(c, "size", 2));
+    w.install(c, false, &ivar(c, "byteCount", 1));
+    w.install(c, false, &ivar(c, "buffer", 0));
+    w.install(
+        "ByteBuffer",
+        false,
+        &fails(
+            "ByteBuffer",
+            "byteArrayFrom:to:",
+            &["a", "b"],
+            "byteBufferAsByteArray",
+            "outOfBounds",
+        ),
+    );
+    w.install(
+        "ByteBuffer",
+        false,
+        &fails(
+            "ByteBuffer",
+            "decodeUtf8From:to:",
+            &["a", "b"],
+            "bytesDecodeUtf8",
+            "outOfBounds",
+        ),
+    );
+    w.install(
+        "Object",
+        false,
+        &fails(
+            "Object",
+            "basicResize:",
+            &["n"],
+            "basicResize",
+            "resizeFailed",
+        ),
+    );
+}
+
+fn registration(w: &mut World) {
+    let c = "RegionControl";
+    w.install(
+        c,
+        false,
+        &fails(
+            c,
+            "registerSubregionContaining:",
+            &["m"],
+            "regionRegisterSubregion",
+            "invalidFootprint",
+        ),
+    );
+    w.install(
+        c,
+        false,
+        &fails(
+            c,
+            "registerRangeOf:from:length:",
+            &["o", "f", "n"],
+            "regionRegisterRange",
+            "invalidFootprint",
+        ),
+    );
+    w.install(
+        c,
+        false,
+        &fails(
+            c,
+            "registerDisjointRanges:",
+            &["s"],
+            "regionRegisterDisjointRanges",
+            "invalidFootprint",
+        ),
+    );
+    w.install(
+        c,
+        false,
+        &fails(
+            c,
+            "unregister:",
+            &["d"],
+            "regionUnregister",
+            "invalidFootprint",
+        ),
+    );
+    w.install(
+        c,
+        false,
+        &fails(
+            c,
+            "registeredFootprints",
+            &[],
+            "regionRegisteredFootprints",
+            "notOwner",
+        ),
+    );
+    let o = "OwnedRegion";
+    w.install(
+        o,
+        false,
+        &method(
+            o,
+            "registerRangeOf:from:length:",
+            &["x", "f", "n"],
+            &[],
+            vec![sym("registerRangeOf:from:length:")],
+            &[prv(1), pt(0), pt(1), pt(2), send(0, 3), ret()],
+        ),
+    );
+    w.install(
+        o,
+        false,
+        &method(
+            o,
+            "registerDisjointRanges:",
+            &["s"],
+            &[],
+            vec![sym("registerDisjointRanges:")],
+            &[prv(1), pt(0), send(0, 1), ret()],
+        ),
+    );
+    w.install(
+        o,
+        false,
+        &method(
+            o,
+            "registerSubregionContaining:",
+            &["m"],
+            &[],
+            vec![sym("registerSubregionContaining:")],
+            &[prv(1), pt(0), send(0, 1), ret()],
+        ),
+    );
+    w.install(
+        o,
+        false,
+        &method(
+            o,
+            "unregister:",
+            &["d"],
+            &[],
+            vec![sym("unregister:")],
+            &[prv(1), pt(0), send(0, 1), ret()],
+        ),
+    );
+    w.install(
+        o,
+        false,
+        &method(
+            o,
+            "registeredFootprints",
+            &[],
+            &[],
+            vec![sym("registeredFootprints")],
+            &[prv(1), send(0, 0), ret()],
+        ),
+    );
+    let f = "FootprintDescriptor";
+    w.install(
+        f,
+        true,
+        &fails(
+            "FootprintDescriptor class",
+            "unionOf:",
+            &["a"],
+            "footprintUnion",
+            "unionFailed",
+        ),
+    );
+    for (i, name) in ["kind", "region", "target", "first", "length", "parts"]
+        .iter()
+        .enumerate()
+    {
+        w.install(f, false, &ivar(f, name, i as u16));
+    }
+    w.install(
+        f,
+        false,
+        &fails(f, "isValid", &[], "footprintIsValid", "isValidFailed"),
+    );
+    w.install(
+        f,
+        false,
+        &method(
+            f,
+            "isRange",
+            &[],
+            &[],
+            vec![sym("range")],
+            &[prv(0), pl(0), sp(S::Identical), ret()],
+        ),
+    );
+}
+
+fn callables(w: &mut World) {
+    let c = "BlockClosure";
+    w.install(
+        c,
+        false,
+        &fails(
+            c,
+            "asSafeCallableSnapshotting:",
+            &["names"],
+            "safeCallableCreate",
+            "invalidCapture",
+        ),
+    );
+    w.install(
+        c,
+        false,
+        &method(
+            c,
+            "asSafeCallable",
+            &[],
+            &[],
+            vec![arr(vec![]), sym("asSafeCallableSnapshotting:")],
+            &[ps(), pl(0), send(1, 1), ret()],
+        ),
+    );
+    w.install(
+        "SafeCallable",
+        false,
+        &fails(
+            "SafeCallable",
+            "captureNames",
+            &[],
+            "safeCallableCaptureNames",
+            "captureNamesFailed",
+        ),
+    );
+    w.install(
+        "Process",
+        false,
+        &fails("Process", "priority", &[], "processPriority", "noAuthority"),
+    );
+    w.install(
+        "Pt",
+        true,
+        &fails(
+            "Pt class",
+            "fromFields:",
+            &["a"],
+            "valueFromFields",
+            "constructionFailed",
+        ),
+    );
+    w.install(
+        "ValueClass",
+        true,
+        &fails(
+            "ValueClass class",
+            "named:fields:equalityKey:constraints:",
+            &["n", "f", "k", "c"],
+            "valueClassDeclare",
+            "invalidDeclaration",
+        ),
+    );
 }
 
 fn object(w: &mut World) {

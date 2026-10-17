@@ -1,12 +1,17 @@
 //! The runtime-protected authority tables of ADR-002: domains, regions, subdivisions,
-//! footprints, and typed stubs for leases, shared references, transfer units and endpoints.
+//! registered footprints (§4.13), and typed stubs for leases, shared references, transfer units
+//! and endpoints.
 //!
 //! Everything is addressed by id; a subdivision id is the H1 tag of the objects it contains.
-//! The tables are owned by the single interpreter of M1 (one worker); M2 moves them behind the
-//! quiescence handshake of [`crate::Quiescer`].
+//! The one exception is the per-region control object (`OwnedRegion control`), an oop the
+//! tables hold as a GC root so that structural mutations (`basicResize`) can find the region's
+//! registrations; it is traced through [`Roots`], never dereferenced here. The tables are owned
+//! by the single interpreter of M1 (one worker); M2 moves them behind the quiescence handshake
+//! of [`crate::Quiescer`].
 
 use mt_core::layout::IMAGE_SHARED_TAG;
-use mt_core::{ErrorCategory, Tag};
+use mt_core::{ErrorCategory, Oop, Tag};
+use mt_heap::Roots;
 
 use crate::barrier::AccessFault;
 use crate::context::{Access, AuthorityContext};
@@ -55,8 +60,8 @@ pub struct EndpointId(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct LeaseId(pub u32);
 
-/// Identifier of a registered footprint (§4.13).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// Identifier of a registered footprint (§4.13); a `FootprintDescriptor` object carries it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FootprintId(pub u32);
 
 /// How a subdivision came to exist.
@@ -79,7 +84,8 @@ pub struct Subdivision {
     pub children: Vec<SubdivisionId>,
     /// Origin.
     pub kind: SubdivisionKind,
-    /// Live range grants over members of this subdivision (uncached when non-zero).
+    /// Live range *grants* (borrows of ranges, M4) over members of this subdivision; while
+    /// non-zero the subdivision leaves the cached fast path. Registrations never touch it.
     pub range_grants: u32,
     /// Whether the registration is still valid (an unregistered subdivision keeps its tag but
     /// grants nothing narrower than its parent).
@@ -99,25 +105,37 @@ pub struct Region {
     pub escrow: Option<EndpointId>,
 }
 
-/// A footprint descriptor (§4.11.2, §4.13). Descriptors grant nothing.
+/// What a registered footprint denotes (§4.11.2, §4.13). Descriptors grant nothing. The target
+/// object of a range is identified by the descriptor object that carries the id (the tables hold
+/// its identity hash only, never its address).
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Footprint {
-    /// A whole subdivision.
-    Sub(SubdivisionId),
-    /// A range of logical slots of one object, identified by its identity hash (never an
-    /// address) and the layout version at registration.
+pub enum FootprintKind {
+    /// Logical slots `first..first + len` (0-based) of one indexed object.
     Range {
-        /// Identity hash of the object.
+        /// Identity hash of the target object.
         object_hash: u32,
-        /// First logical slot.
+        /// First logical slot (0-based).
         first: u32,
-        /// Number of slots.
+        /// Number of slots (0 permitted).
         len: u32,
-        /// Layout version at registration.
+        /// Layout version of the target at registration.
         layout_ver: u32,
     },
-    /// A union of pairwise disjoint footprints of one region.
-    Union(Vec<Footprint>),
+    /// A registered subregion (the members carry its tag).
+    Subregion(SubdivisionId),
+    /// A union of pairwise disjoint footprints of one region; valid while every part is.
+    Union(Vec<FootprintId>),
+}
+
+/// A registration record.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FootprintRecord {
+    /// The region the footprint belongs to.
+    pub region: RegionId,
+    /// What it denotes.
+    pub kind: FootprintKind,
+    /// Whether the registration is still established (§4.13.4–4.13.5).
+    pub valid: bool,
 }
 
 /// The kind of a lease (ADR-002); leases arrive with M4.
@@ -140,7 +158,7 @@ pub struct Lease {
     /// The kind.
     pub kind: LeaseKind,
     /// The footprint it covers.
-    pub footprint: Footprint,
+    pub footprint: FootprintId,
     /// The principal process.
     pub principal: u32,
 }
@@ -198,7 +216,7 @@ pub struct Endpoint {
     pub unit: UnitId,
 }
 
-/// The authority tables: regions and subdivisions, indexed by id.
+/// The authority tables: regions, subdivisions and footprints, indexed by id.
 ///
 /// Subdivision ids start at [`Tag::FIRST_SUBDIVISION`]; the table is created with the `Shared`
 /// region whose root subdivision carries [`IMAGE_SHARED_TAG`], so the first region created at
@@ -207,6 +225,9 @@ pub struct Endpoint {
 pub struct AuthorityTables {
     regions: Vec<Region>,
     subdivisions: Vec<Subdivision>,
+    footprints: Vec<FootprintRecord>,
+    /// The `RegionControl` object of each region (`Oop::NULL` when none exists), a GC root.
+    controls: Vec<Oop>,
     next_unit: u32,
 }
 
@@ -222,6 +243,8 @@ impl AuthorityTables {
         let mut tables = AuthorityTables {
             regions: Vec::new(),
             subdivisions: Vec::new(),
+            footprints: Vec::new(),
+            controls: Vec::new(),
             next_unit: 1,
         };
         let shared = tables.create_region(Domain::Shared);
@@ -245,6 +268,7 @@ impl AuthorityTables {
             sealed: None,
             escrow: None,
         });
+        self.controls.push(Oop::NULL);
         region
     }
 
@@ -315,6 +339,21 @@ impl AuthorityTables {
             .is_some_and(|r| r.domain == Domain::Process(pid))
     }
 
+    /// Records the `RegionControl` object of `region` (a GC root of the tables).
+    pub fn set_region_control(&mut self, region: RegionId, control: Oop) {
+        if let Some(slot) = self.controls.get_mut(region.0 as usize) {
+            *slot = control;
+        }
+    }
+
+    /// The `RegionControl` object of `region`, or `Oop::NULL`.
+    pub fn region_control(&self, region: RegionId) -> Oop {
+        self.controls
+            .get(region.0 as usize)
+            .copied()
+            .unwrap_or(Oop::NULL)
+    }
+
     /// The slow path of the barrier (ADR-002 `authority::check`): subdivision → region →
     /// (a) the context's process owns the region, or the region is shared (plain access in
     /// M1), (b) otherwise a lease would have to cover the subdivision — none exist in M1 —
@@ -336,14 +375,33 @@ impl AuthorityTables {
         }
     }
 
-    /// Registers a child subregion under `parent` for the owner `principal` (§4.13.2). The
-    /// members' H1 rewrite happens in the caller under the quiescence handshake; this records
-    /// the structure and hands out the new tag.
+    fn structural_check(&self, principal: u32, region: RegionId) -> Result<(), ErrorCategory> {
+        if !self.owns(principal, region) {
+            return Err(ErrorCategory::OwnershipError);
+        }
+        if self.regions[region.0 as usize].sealed.is_some() {
+            return Err(ErrorCategory::RegionSealed);
+        }
+        Ok(())
+    }
+
+    fn add_footprint(&mut self, region: RegionId, kind: FootprintKind) -> FootprintId {
+        self.footprints.push(FootprintRecord {
+            region,
+            kind,
+            valid: true,
+        });
+        FootprintId(self.footprints.len() as u32 - 1)
+    }
+
+    /// Registers a child subregion under `parent` for the owner `principal` (§4.13.2) and
+    /// answers its subdivision (the tag the caller writes into the members' H1 under the
+    /// quiescence handshake) together with the footprint record.
     pub fn register_subregion(
         &mut self,
         principal: u32,
         parent: SubdivisionId,
-    ) -> Result<SubdivisionId, ErrorCategory> {
+    ) -> Result<(SubdivisionId, FootprintId), ErrorCategory> {
         let Some(parent_sub) = self.subdivision(parent.tag()) else {
             return Err(ErrorCategory::InvalidFootprint);
         };
@@ -351,67 +409,105 @@ impl AuthorityTables {
             return Err(ErrorCategory::InvalidFootprint);
         }
         let region = parent_sub.region;
-        if !self.owns(principal, region) {
-            return Err(ErrorCategory::OwnershipError);
-        }
-        if self.regions[region.0 as usize].sealed.is_some() {
-            return Err(ErrorCategory::RegionSealed);
-        }
-        Ok(self.new_subdivision(region, Some(parent), SubdivisionKind::Registered))
+        self.structural_check(principal, region)?;
+        let sub = self.new_subdivision(region, Some(parent), SubdivisionKind::Registered);
+        let id = self.add_footprint(region, FootprintKind::Subregion(sub));
+        Ok((sub, id))
     }
 
-    /// Registers a range footprint over `len` logical slots from `first` of an object of
-    /// `object_len` slots in subdivision `sub` (§4.13.3). Range-granted subdivisions leave the
-    /// cached fast path (`range_grants > 0`).
+    /// Registers a range footprint over `len` logical slots from `first` (0-based) of a member
+    /// object with `object_len` slots and identity hash `object_hash` (§4.13.3). Membership and
+    /// overlap with other registrations of the same object are checked by the caller, which
+    /// holds the objects.
     pub fn register_range(
         &mut self,
         principal: u32,
-        sub: SubdivisionId,
+        region: RegionId,
         object_hash: u32,
         object_len: u32,
         first: u32,
         len: u32,
-    ) -> Result<Footprint, ErrorCategory> {
-        let Some(s) = self.subdivision(sub.tag()) else {
-            return Err(ErrorCategory::InvalidFootprint);
-        };
-        if !s.valid {
+    ) -> Result<FootprintId, ErrorCategory> {
+        if self.region(region).is_none() {
             return Err(ErrorCategory::InvalidFootprint);
         }
-        let region = s.region;
-        if !self.owns(principal, region) {
-            return Err(ErrorCategory::OwnershipError);
-        }
-        if self.regions[region.0 as usize].sealed.is_some() {
-            return Err(ErrorCategory::RegionSealed);
-        }
+        self.structural_check(principal, region)?;
         if first.checked_add(len).is_none_or(|end| end > object_len) {
             return Err(ErrorCategory::InvalidFootprint);
         }
-        self.subdivision_mut(sub).range_grants += 1;
-        Ok(Footprint::Range {
-            object_hash,
-            first,
-            len,
-            layout_ver: 0,
-        })
+        Ok(self.add_footprint(
+            region,
+            FootprintKind::Range {
+                object_hash,
+                first,
+                len,
+                layout_ver: 0,
+            },
+        ))
     }
 
-    /// Invalidates a registered subregion (§4.13.5); its members keep their tag, which from now
-    /// on grants nothing narrower than the parent. `InvalidFootprint` for roots, unknown or
-    /// already invalid subdivisions; `OwnershipError` for a non-owner.
-    pub fn unregister(&mut self, principal: u32, sub: SubdivisionId) -> Result<(), ErrorCategory> {
-        let Some(s) = self.subdivision(sub.tag()) else {
-            return Err(ErrorCategory::InvalidFootprint);
-        };
-        if s.parent.is_none() || !s.valid {
+    /// A union footprint over valid footprints of one region (§4.13.1); pairwise disjointness
+    /// is checked by the caller, which holds the targets. Unions are not registrations: they
+    /// do not appear in a region's registration list.
+    pub fn create_union(
+        &mut self,
+        region: RegionId,
+        parts: &[FootprintId],
+    ) -> Result<FootprintId, ErrorCategory> {
+        if self.region(region).is_none()
+            || parts.is_empty()
+            || parts.iter().any(|&p| {
+                !self.footprint_is_valid(p) || self.footprint(p).is_some_and(|f| f.region != region)
+            })
+        {
             return Err(ErrorCategory::InvalidFootprint);
         }
-        let region = s.region;
+        Ok(self.add_footprint(region, FootprintKind::Union(parts.to_vec())))
+    }
+
+    /// The footprint record of `id`.
+    pub fn footprint(&self, id: FootprintId) -> Option<&FootprintRecord> {
+        self.footprints.get(id.0 as usize)
+    }
+
+    /// Whether the registration `id` is established: its record is valid and, for a union,
+    /// every part is (§4.13.4).
+    pub fn footprint_is_valid(&self, id: FootprintId) -> bool {
+        match self.footprint(id) {
+            Some(record) if record.valid => match &record.kind {
+                FootprintKind::Union(parts) => parts.iter().all(|&p| self.footprint_is_valid(p)),
+                _ => true,
+            },
+            _ => false,
+        }
+    }
+
+    /// Invalidates the registration `id` atomically (a structural mutation the registration
+    /// cannot survive, §4.13.4). A subregion's members keep their tag, which from now on grants
+    /// nothing narrower than the parent.
+    pub fn invalidate(&mut self, id: FootprintId) {
+        if let Some(record) = self.footprints.get_mut(id.0 as usize) {
+            record.valid = false;
+            if let FootprintKind::Subregion(sub) = record.kind {
+                self.subdivision_mut(sub).valid = false;
+            }
+        }
+    }
+
+    /// Unregisters `id` on behalf of `principal` (§4.13.5): `OwnershipError` for a non-owner,
+    /// `InvalidFootprint` for an unknown, already invalid or union footprint.
+    pub fn unregister(&mut self, principal: u32, id: FootprintId) -> Result<(), ErrorCategory> {
+        let Some(record) = self.footprint(id) else {
+            return Err(ErrorCategory::InvalidFootprint);
+        };
+        let region = record.region;
         if !self.owns(principal, region) {
             return Err(ErrorCategory::OwnershipError);
         }
-        self.subdivision_mut(sub).valid = false;
+        if !record.valid || matches!(record.kind, FootprintKind::Union(_)) {
+            return Err(ErrorCategory::InvalidFootprint);
+        }
+        self.invalidate(id);
         Ok(())
     }
 
@@ -449,7 +545,7 @@ impl AuthorityTables {
         &mut self,
         _principal: u32,
         _kind: LeaseKind,
-        _footprint: Footprint,
+        _footprint: FootprintId,
     ) -> Result<LeaseId, ErrorCategory> {
         Err(ErrorCategory::BorrowConflict)
     }
@@ -489,6 +585,12 @@ impl AuthorityTables {
     }
 }
 
+impl Roots for AuthorityTables {
+    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        self.controls.iter_mut().for_each(visitor);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -507,6 +609,7 @@ mod tests {
         assert_eq!(t.subdivision(Tag::VALUE), None);
         assert_eq!(t.subdivision(Tag(99)), None);
         assert_eq!(t.region_count(), 1);
+        assert_eq!(t.region_control(RegionId(0)), Oop::NULL);
     }
 
     #[test]
@@ -529,6 +632,12 @@ mod tests {
             t.check(&c1, Tag(77), Access::Read),
             Err(AccessFault::Ownership)
         );
+        let control = Oop::small_integer(5).unwrap();
+        t.set_region_control(b, control);
+        assert_eq!(t.region_control(b), control);
+        let mut visited = 0;
+        t.trace(&mut |_| visited += 1);
+        assert_eq!(visited, 3, "one control slot per region");
     }
 
     #[test]
@@ -536,10 +645,11 @@ mod tests {
         let mut t = AuthorityTables::new();
         let a = t.create_region(Domain::Process(1));
         let root = SubdivisionId(t.root_tag(a).0);
-        let child = t.register_subregion(1, root).unwrap();
+        let (child, child_fp) = t.register_subregion(1, root).unwrap();
         assert_eq!(t.subdivision(child.tag()).unwrap().parent, Some(root));
         assert_eq!(t.subdivision(root.tag()).unwrap().children, vec![child]);
         assert_eq!(t.region_of_tag(child.tag()), Some(a));
+        assert!(t.footprint_is_valid(child_fp));
         assert_eq!(
             t.register_subregion(2, root),
             Err(ErrorCategory::OwnershipError)
@@ -548,32 +658,67 @@ mod tests {
             t.register_subregion(1, SubdivisionId(500)),
             Err(ErrorCategory::InvalidFootprint)
         );
-        assert_eq!(t.unregister(1, root), Err(ErrorCategory::InvalidFootprint));
-        assert_eq!(t.unregister(2, child), Err(ErrorCategory::OwnershipError));
-        assert_eq!(t.unregister(1, child), Ok(()));
-        assert_eq!(t.unregister(1, child), Err(ErrorCategory::InvalidFootprint));
+        assert_eq!(
+            t.unregister(2, child_fp),
+            Err(ErrorCategory::OwnershipError)
+        );
+        assert_eq!(t.unregister(1, child_fp), Ok(()));
+        assert!(!t.footprint_is_valid(child_fp));
+        assert!(!t.subdivision(child.tag()).unwrap().valid);
+        assert_eq!(
+            t.unregister(1, child_fp),
+            Err(ErrorCategory::InvalidFootprint)
+        );
         assert_eq!(
             t.register_subregion(1, child),
             Err(ErrorCategory::InvalidFootprint)
         );
-        let range = t.register_range(1, root, 0xABCD, 10, 2, 3).unwrap();
+        let c1 = ctx(1, root.tag());
+        assert_eq!(
+            t.check(&c1, child.tag(), Access::Write),
+            Ok(()),
+            "members of an unregistered subregion keep the owner's authority"
+        );
+        let range = t.register_range(1, a, 0xABCD, 10, 1, 3).unwrap();
         assert!(matches!(
-            range,
-            Footprint::Range {
-                first: 2,
+            t.footprint(range).unwrap().kind,
+            FootprintKind::Range {
+                first: 1,
                 len: 3,
                 ..
             }
         ));
         assert_eq!(
-            t.register_range(1, root, 0xABCD, 10, 8, 3),
+            t.register_range(1, a, 0xABCD, 10, 8, 3),
             Err(ErrorCategory::InvalidFootprint)
         );
-        let c1 = ctx(1, root.tag());
+        assert_eq!(
+            t.register_range(2, a, 0xABCD, 10, 0, 1),
+            Err(ErrorCategory::OwnershipError)
+        );
         assert_eq!(
             t.check(&c1, root.tag(), Access::Read),
-            Err(AccessFault::Ownership),
-            "range-granted subdivisions are never cached"
+            Ok(()),
+            "registrations grant nothing and do not leave the fast path"
+        );
+        let zero = t.register_range(1, a, 0xABCD, 10, 9, 0).unwrap();
+        let union = t.create_union(a, &[range, zero]).unwrap();
+        assert!(t.footprint_is_valid(union));
+        t.invalidate(zero);
+        assert!(
+            !t.footprint_is_valid(union),
+            "a union is valid while every part is"
+        );
+        assert_eq!(
+            t.create_union(a, &[range, zero]),
+            Err(ErrorCategory::InvalidFootprint)
+        );
+        assert_eq!(t.create_union(a, &[]), Err(ErrorCategory::InvalidFootprint));
+        assert_eq!(t.unregister(1, union), Err(ErrorCategory::InvalidFootprint));
+        assert_eq!(t.unregister(1, zero), Err(ErrorCategory::InvalidFootprint));
+        assert_eq!(
+            t.unregister(1, FootprintId(99)),
+            Err(ErrorCategory::InvalidFootprint)
         );
         assert_eq!(t.seal(2, a), Err(ErrorCategory::OwnershipError));
         let unit = t.seal(1, a).unwrap();
@@ -584,11 +729,21 @@ mod tests {
             Err(ErrorCategory::RegionSealed)
         );
         assert_eq!(
+            t.register_range(1, a, 1, 10, 0, 1),
+            Err(ErrorCategory::RegionSealed)
+        );
+        assert_eq!(
             t.unseal(a, UnitId(99)),
             Err(ErrorCategory::TransferStateError)
         );
         assert_eq!(t.unseal(a, unit), Ok(()));
         assert!(!t.is_sealed(root.tag()));
+        let b = t.create_region(Domain::Process(1));
+        assert_eq!(
+            t.create_union(b, &[range]),
+            Err(ErrorCategory::InvalidFootprint),
+            "one region only"
+        );
     }
 
     #[test]
@@ -596,7 +751,7 @@ mod tests {
         let mut t = AuthorityTables::new();
         let a = t.create_region(Domain::Process(1));
         assert_eq!(
-            t.lease(1, LeaseKind::Exclusive, Footprint::Sub(SubdivisionId(3))),
+            t.lease(1, LeaseKind::Exclusive, FootprintId(0)),
             Err(ErrorCategory::BorrowConflict)
         );
         assert_eq!(
@@ -621,7 +776,7 @@ mod tests {
         );
         let lease = Lease {
             kind: LeaseKind::Alloc { dest: a },
-            footprint: Footprint::Union(vec![]),
+            footprint: FootprintId(0),
             principal: 1,
         };
         assert_eq!(lease.principal, 1);

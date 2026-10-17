@@ -97,6 +97,17 @@ once 0.1.0 is cut at milestone M7.
   reporting in `inspect`; 8 end-to-end evaluation tests. The web primitives are renamed to plain
   identifiers (`netAccept`, `netRead`, …) so the corpus, `mt-net` and the interpreter table agree;
   all 130 primitives the image uses are now implemented or forwarded.
+- Interpreter slice 2 (work stream A): floats, string builder, byte buffer, region registration
+  and footprints (§4.13) with `basicResize:`, safe-callable construction and capture names (§6.9),
+  `valueFromFields`, `valueClassDeclare` through `Host::define_value_class`, `processPriority`,
+  `new_shared_process`/`start_send`/`continue_with`; 127 of 130 primitives implemented; the
+  corpus ownership (6/6) and safe-callable (9/9) conformance suites pass from the kernel image.
+  `mt-core::layout` gains the footprint-descriptor, string-builder, capture-manifest and
+  manifest-entry layouts and the hidden slots of region controls and safe callables.
+- Corpus: exact mixed Integer/Fraction arithmetic and comparison (`adaptToInteger:andSend:`,
+  `performWithInteger:with:`) replacing a coercion that looped because a denominator-1 Fraction
+  normalises back to the Integer; `(ValueEqualityTest selector: #testNumericRepresentationsAgree)
+  runCase` now completes.
 
 ### Specification
 

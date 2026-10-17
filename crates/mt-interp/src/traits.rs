@@ -245,6 +245,34 @@ pub trait Host {
         source: &str,
         request: CompileRequest,
     ) -> Result<Oop, HostError>;
+    /// `valueClassDeclare`: creates a concrete value class `name` (a Symbol) under `superclass`
+    /// (`nil` for `ValueObject`) with `fields` (Array of Symbols), `equality_key` (Array of
+    /// Symbols, or `nil` for all fields) and `constraints` (a Dictionary or `nil`), establishes
+    /// its descriptor and answers the class object without binding its name (§1.7, §1.10).
+    /// Creating a class needs the image builder, so the host provides it; the default declines
+    /// and the primitive fails into `InvalidDeclaration`.
+    #[allow(clippy::too_many_arguments)]
+    fn define_value_class(
+        &mut self,
+        heap: &mut Heap,
+        roots: &mut dyn Roots,
+        name: Oop,
+        superclass: Oop,
+        fields: Oop,
+        equality_key: Oop,
+        constraints: Oop,
+    ) -> Result<Oop, HostError> {
+        let _ = (
+            heap,
+            roots,
+            name,
+            superclass,
+            fields,
+            equality_key,
+            constraints,
+        );
+        Err(HostError::Unsupported)
+    }
     /// The `Web-*` host primitives (`netListen`, `clockWallMillis`, ...): `op` is the primitive
     /// name, `args` the receiver and arguments; the answer is pushed as the primitive's result.
     fn net_operation(

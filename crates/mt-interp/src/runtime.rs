@@ -141,6 +141,24 @@ pub fn find_symbol(heap: &Heap, interp: &Interpreter, name: &str) -> Option<Oop>
         .find(|&s| symbol_is(heap, s, name.as_bytes()))
 }
 
+/// The privileged value classes for `mt_values`, from the well-known classes; `None` when any
+/// is missing.
+pub fn known_classes(interp: &Interpreter) -> Option<mt_values::KnownClasses> {
+    use well_known_classes as w;
+    Some(mt_values::KnownClasses {
+        value_descriptor: interp.well_known_class(w::VALUE_DESCRIPTOR)?,
+        array: interp.well_known_class(w::ARRAY)?,
+        symbol: interp.well_known_class(w::SYMBOL)?,
+        string: interp.well_known_class(w::STRING)?,
+        byte_array: interp.well_known_class(w::BYTE_ARRAY)?,
+        small_integer: interp.well_known_class(w::SMALL_INTEGER)?,
+        large_integer: interp.well_known_class(w::LARGE_INTEGER)?,
+        float: interp.well_known_class(w::FLOAT)?,
+        fraction: interp.well_known_class(w::FRACTION)?,
+        character: interp.well_known_class(w::CHARACTER)?,
+    })
+}
+
 /// Resolves the class indices of the well-known classes from the special-objects array (each
 /// entry is a class object whose `CLASS_INDEX` slot is read).
 pub fn resolve_well_known(heap: &Heap, interp: &Interpreter) -> Vec<Option<ClassIndex>> {

@@ -224,7 +224,7 @@ pub fn transcript_flush(
 
 /// Runs `f` with the host taken out of the interpreter so that both the process and the
 /// interpreter can serve as roots while the host allocates.
-fn with_host<T>(
+pub(super) fn with_host<T>(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,

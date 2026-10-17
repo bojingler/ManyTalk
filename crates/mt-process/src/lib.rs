@@ -156,6 +156,9 @@ pub struct Process {
     pub epoch: u64,
     /// Interpreter steps executed (diagnostics).
     pub steps: u64,
+    /// The base priority band (§6.6, ADR-003: three bands; 1 is the normal band). Never
+    /// starves and never overrides mandatory settlement.
+    pub priority: u8,
     generation: u64,
 }
 
@@ -177,6 +180,7 @@ impl Process {
             txn: None,
             epoch: 0,
             steps: 0,
+            priority: 1,
             generation: 0,
         }
     }

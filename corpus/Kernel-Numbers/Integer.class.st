@@ -212,7 +212,9 @@ Integer >> adaptToInteger: anInteger andSend: aSelector [
 
 { #category : #coercing }
 Integer >> adaptToFraction: aFraction andSend: aSelector [
-	^ aFraction perform: aSelector with: (Fraction numerator: self denominator: 1)
+	"aFraction aSelector self. A Fraction with denominator 1 does not exist in the canonical
+	numeric domain, so the mixed operation is computed exactly by Fraction instead."
+	^ aFraction performWithInteger: aSelector with: self
 ]
 
 { #category : #enumerating }

@@ -77,9 +77,11 @@ and restored). M1c slice 1 landed: `mt-authority`, `mt-process` and `mt-interp`.
 (values adapters, `Compiler evaluate:` through a runtime lowering of doits into the live heap,
 transcript, network) is in place and integers, big integers, floats, fractions, strings,
 collections, closures and unhandled-error reporting work. Remaining for the M1 exit: initialising
-the `#globals` instances in the shared region so `Transcript show:` works, M1c slice 2 primitives
-(in flight), the SUnit runner behind `manytalk test --coverage`, every stage-1 matrix row green,
-`manytalk serve` with the browser transcript, and `docs/web-tools.md`.
+the `#globals` instances in the shared region so `Transcript show:` works, `Host::define_value_class`
+(two value-equality tests need it), the SUnit runner behind `manytalk test --coverage`, every
+stage-1 matrix row green, `manytalk serve` with the browser transcript, and `docs/web-tools.md`.
+M1c slice 2 landed: 127 of 130 primitives; from the kernel image the ownership suite passes 6/6,
+safe callables 9/9 and the numeric-agreement value test runs after the corpus coercion fix.
 M1d increment 2 landed: Conformance-Execution, -Ownership, -ValueEvolution and -SafeCallables
 (27 tests, 18 more rows), binding blocks in use in the kernel, `basicResize:` and
 `registeredFootprints` added (119 primitives); 26 of 28 stage-1 rows have planned tests, the two

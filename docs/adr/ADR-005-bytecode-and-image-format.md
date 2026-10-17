@@ -147,6 +147,11 @@ module documentation is the authoritative table. Essentials:
   `[class name, selector, depth, hasNLR]`, `nestedDependencies` the nested manifests,
   `hasNonLocalReturn`). Integer literals outside ±2^62 become LargeInteger byte values; scaled
   decimals are rejected (no corpus class).
+- `class_object::DESCRIPTOR` holds the value descriptor of a value class *or*, for an exception
+  class, its escape-schema descriptor (an `ExceptionEscapeSchema` instance with the corpus slots
+  `exceptionClass tagName version delivery fields omissions causalLimit`, tag 1); decided
+  2026-10-17 so `escapeSchemaFor` needs no new class-object slot — the lowering lands with the
+  next builder slice.
 - Globals: one `global_binding` per class name, `#globals` entry (a fresh instance of the named
   identity class) and `extra_globals` entry, sorted by name; `Smalltalk` is both the special
   object and the global's value.

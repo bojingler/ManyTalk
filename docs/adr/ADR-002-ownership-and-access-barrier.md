@@ -147,6 +147,16 @@ class object) through `pushReceiverVariable`/`storeReceiverVariable`; the 15 run
 protected (`instVarAt:` on a class → `OwnershipError`). Registration and sealing exist in the
 tables; their primitives arrive with the next slice.
 
+Slice 2 (same day) added registration (§4.13): `FootprintRecord { region, kind: Range | Subregion |
+Union, valid }` with validity kept in the tables; a `FootprintDescriptor` is a read-only identity
+object (tag 1) carrying the corpus slots plus a hidden indexed slot with the runtime footprint id;
+the region's `RegionControl` holds the registration array and is a GC root of the tables;
+`registerDisjointRanges:` validates every specification before registering any;
+`registerSubregionContaining:` rewrites the members' H1 tags under the (single-worker) handshake
+while the owner keeps authority through a cache refill; `basicResize:` shrinks *logically*
+through a traced `(oop, len)` table consulted by every indexed-size path until `mt-heap` offers a
+header-size setter, and invalidates the ranges it cannot preserve atomically.
+
 ## Open questions
 
 - Cache placement: direct-mapped by `tag & 15` is the default; if real workloads show > 0.5 %

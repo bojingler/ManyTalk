@@ -130,7 +130,7 @@ pub fn perform_with_arguments(
     ))
 }
 
-fn instance_size(heap: &Heap, oop: Oop) -> usize {
+pub(super) fn instance_size(heap: &Heap, oop: Oop) -> usize {
     heap.class_index_of(oop)
         .and_then(|c| heap.classes().get(c))
         .map_or(0, |r| r.instance_size as usize)
@@ -195,14 +195,16 @@ pub fn inst_var_at_put(
     }
 }
 
-/// Number of indexed slots of `oop` (0 for immediates and objects without indexed part).
-fn indexed_size(heap: &Heap, oop: Oop) -> usize {
+/// Number of indexed slots of `oop` as Smalltalk sees them (0 for immediates and objects
+/// without indexed part; `basicResize:` may have shrunk the count below the physical one).
+pub(super) fn indexed_size(interp: &Interpreter, heap: &Heap, oop: Oop) -> usize {
     if !oop.is_reference() {
         return 0;
     }
+    let len = interp.logical_len(heap, oop);
     match heap.format(oop) {
-        Format::Bytes | Format::Words => heap.len(oop),
-        _ => heap.len(oop).saturating_sub(instance_size(heap, oop)),
+        Format::Bytes | Format::Words => len,
+        _ => len.saturating_sub(instance_size(heap, oop)),
     }
 }
 
@@ -217,7 +219,10 @@ pub fn basic_at(
     let Some(index) = int_arg(call, process, 0) else {
         return Ok(PrimResult::Fail);
     };
-    if !receiver.is_reference() || index < 1 || index as usize > indexed_size(heap, receiver) {
+    if !receiver.is_reference()
+        || index < 1
+        || index as usize > indexed_size(interp, heap, receiver)
+    {
         return Ok(PrimResult::Fail);
     }
     let i = index as usize - 1;
@@ -259,7 +264,10 @@ pub fn basic_at_put(
     let Some(index) = int_arg(call, process, 0) else {
         return Ok(PrimResult::Fail);
     };
-    if !receiver.is_reference() || index < 1 || index as usize > indexed_size(heap, receiver) {
+    if !receiver.is_reference()
+        || index < 1
+        || index as usize > indexed_size(interp, heap, receiver)
+    {
         return Ok(PrimResult::Fail);
     }
     let i = index as usize - 1;
@@ -308,12 +316,14 @@ pub fn basic_at_put(
 
 /// `Object >> basicSize`.
 pub fn basic_size(
-    _: &mut Interpreter,
+    interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    ret(small(indexed_size(heap, call.receiver(process)) as i64))
+    ret(small(
+        indexed_size(interp, heap, call.receiver(process)) as i64
+    ))
 }
 
 /// `Object >> shallowCopy`: a writable copy in the current allocation domain; values and
@@ -337,28 +347,25 @@ pub fn shallow_copy(
     ) {
         return Ok(fault(interp, heap, process, call, f));
     }
-    let request = AllocRequest::new(
-        heap.class_index(receiver),
-        heap.format(receiver),
-        heap.len(receiver),
-    )
-    .in_branch(heap.branch(receiver))
-    .with_tag(interp.alloc_tag(process));
+    let len = interp.logical_len(heap, receiver);
+    let request = AllocRequest::new(heap.class_index(receiver), heap.format(receiver), len)
+        .in_branch(heap.branch(receiver))
+        .with_tag(interp.alloc_tag(process));
     let copy = interp.alloc(heap, process, request)?;
     let receiver = call.receiver(process);
     match heap.format(receiver) {
         Format::Bytes => {
-            let bytes = heap.bytes(receiver).to_vec();
+            let bytes = heap.bytes(receiver)[..len].to_vec();
             heap.set_bytes(copy, &bytes);
         }
         Format::Words => {
-            for i in 0..heap.len(receiver) {
+            for i in 0..len {
                 let w = heap.word(receiver, i);
                 heap.set_word(copy, i, w);
             }
         }
         _ => {
-            for i in 0..heap.len(receiver) {
+            for i in 0..len {
                 let v = rt_slot(heap, receiver, i)?;
                 rt_set_slot(heap, copy, i, v)?;
             }
@@ -855,4 +862,80 @@ pub fn value_is_completed(
     ret(interp.boolean(
         receiver.is_immediate() || (receiver.is_reference() && heap.is_completed(receiver)),
     ))
+}
+
+/// `ValueObject class >> fromFields:` (§1.9): construction storage filled from `anArray` in
+/// field order, then completed; one acceptance (a rejected completion fails into
+/// `ValueConstructionError`).
+pub fn value_from_fields(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let (class, fields) = (call.receiver(process), call.arg(process, 0));
+    if !class.is_reference()
+        || heap.len(class) < class_object::SLOT_COUNT
+        || class_kind(heap, class)? != class_object::KIND_VALUE
+        || !interp.is_instance_of_well_known(heap, fields, well_known_classes::ARRAY)
+    {
+        return Ok(PrimResult::Fail);
+    }
+    let Ok(index) = interp.class_index_of_class(heap, class) else {
+        return Ok(PrimResult::Fail);
+    };
+    let Some(record) = heap.classes().get(index).copied() else {
+        return Ok(PrimResult::Fail);
+    };
+    let expected = interp
+        .numeric_values(heap)
+        .and_then(|v| v.describe_class(heap, index))
+        .map_or(record.instance_size as usize, |d| d.field_names.len());
+    if record.format != Format::Pointers || heap.len(fields) != expected {
+        return Ok(PrimResult::Fail);
+    }
+    let tag = interp.alloc_tag(process);
+    let object = interp.alloc_instance(heap, process, index, 0, tag)?;
+    let fields = call.arg(process, 0);
+    for i in 0..expected {
+        let v = rt_slot(heap, fields, i)?;
+        rt_set_slot(heap, object, i, v)?;
+    }
+    match interp.values.complete(heap, object) {
+        Ok(()) => ret(object),
+        Err(_) => Ok(PrimResult::Fail),
+    }
+}
+
+/// `ValueClass class >> named:fields:equalityKey:constraints:` (§1.7): the host creates the
+/// class (it needs the image builder); the primitive validates the argument kinds and fails
+/// into `InvalidDeclaration` when the host declines.
+pub fn value_class_declare(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let (name, fields, key, constraints) = (
+        call.arg(process, 0),
+        call.arg(process, 1),
+        call.arg(process, 2),
+        call.arg(process, 3),
+    );
+    if !interp.is_instance_of_well_known(heap, name, well_known_classes::SYMBOL)
+        || !interp.is_instance_of_well_known(heap, fields, well_known_classes::ARRAY)
+        || process.txn.is_some()
+    {
+        return Ok(PrimResult::Fail);
+    }
+    let superclass = interp
+        .global(heap, global_names::VALUE_OBJECT)
+        .unwrap_or(interp.nil);
+    let result = super::system::with_host(interp, heap, process, |host, heap, roots| {
+        host.define_value_class(heap, roots, name, superclass, fields, key, constraints)
+    });
+    Ok(match result {
+        Ok(class) => PrimResult::Return(class),
+        Err(_) => PrimResult::Fail,
+    })
 }
