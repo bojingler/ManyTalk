@@ -1,0 +1,146 @@
+//! Effect classification of the primitives this crate implements (§30.1).
+//!
+//! The interpreter imports [`PRIMITIVES`] into its primitive table so that every send of a
+//! `<primitive: #name>` method carries a checked effect summary established by a trusted
+//! primitive (§30.1: "Summaries may be established by trusted primitives"). The names are the
+//! Smalltalk selectors used in the `<primitive: #...>` pragmas of `corpus/Web-Server`; the
+//! columns are documented for corpus authors in `corpus/Web-Server/PRIMITIVES.md`.
+
+/// The effect categories the runtime distinguishes (§30.1), in the specification's order.
+///
+/// A primitive is tagged with the strongest category that applies to it. Everything that
+/// observes or changes the world outside the image (sockets, clocks, entropy) is an
+/// [`ExternalEffect`](Self::ExternalEffect) even when it also suspends the logical process;
+/// [`SUSPENDING`] lists the primitives whose completion is asynchronous.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum PrimitiveEffect {
+    /// Pure computation: no observable effect, replayable.
+    PureComputation,
+    /// Reads of immutable state (completed values, read-only identity objects).
+    ImmutableRead,
+    /// Reads and writes of managed (owned or shared) mutable state.
+    ManagedReadWrite,
+    /// Changes to logical-process state (suspend, resume, priority, dynamic bindings).
+    LogicalProcessState,
+    /// Authority operations (grants, leases, transfers).
+    AuthorityOperation,
+    /// Suspension of the logical process without any external observation.
+    Suspension,
+    /// Independent creation of new logical work (futures, tasks, actors).
+    IndependentCreation,
+    /// External effects: everything that leaves or enters the image (§30.3, §30.4).
+    ExternalEffect,
+    /// Reflective modification (code or class changes, §28.3).
+    ReflectiveModification,
+    /// Diagnostics: observations outside the logical lifecycle APIs (§31).
+    Diagnostics,
+}
+
+impl PrimitiveEffect {
+    /// The category's name as the specification spells it.
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::PureComputation => "pure computation",
+            Self::ImmutableRead => "immutable read",
+            Self::ManagedReadWrite => "managed read/write",
+            Self::LogicalProcessState => "logical-process state",
+            Self::AuthorityOperation => "authority operation",
+            Self::Suspension => "suspension",
+            Self::IndependentCreation => "independent creation",
+            Self::ExternalEffect => "external effect",
+            Self::ReflectiveModification => "reflective modification",
+            Self::Diagnostics => "diagnostics",
+        }
+    }
+
+    /// Whether the category must never run speculatively or inside a transaction without an
+    /// explicit contract (§30.3): external effects, reflective modification and diagnostics.
+    pub const fn is_irrevocable(self) -> bool {
+        matches!(
+            self,
+            Self::ExternalEffect | Self::ReflectiveModification | Self::Diagnostics
+        )
+    }
+}
+
+/// The primitive table: selector of the `<primitive: #...>` pragma and its effect category.
+///
+/// Arguments and results are described in `corpus/Web-Server/PRIMITIVES.md`; the corresponding
+/// pool operations are the variants of [`Operation`](crate::Operation), whose
+/// [`primitive_name`](crate::Operation::primitive_name) answers one of these names.
+pub static PRIMITIVES: &[(&str, PrimitiveEffect)] = &[
+    ("netListen:", PrimitiveEffect::ExternalEffect),
+    ("netLocalPort:", PrimitiveEffect::ExternalEffect),
+    ("netAccept:timeout:", PrimitiveEffect::ExternalEffect),
+    ("netRead:max:timeout:", PrimitiveEffect::ExternalEffect),
+    ("netWrite:bytes:timeout:", PrimitiveEffect::ExternalEffect),
+    ("netShutdown:", PrimitiveEffect::ExternalEffect),
+    ("netClose:", PrimitiveEffect::ExternalEffect),
+    ("clockMonotonicMillis", PrimitiveEffect::ExternalEffect),
+    ("clockWallMillis", PrimitiveEffect::ExternalEffect),
+    ("clockSleepMillis:", PrimitiveEffect::Suspension),
+    ("entropyBytes:", PrimitiveEffect::ExternalEffect),
+];
+
+/// The primitives whose completion is asynchronous: the logical process that invoked them is
+/// parked until the pool delivers the completion. Every other primitive in [`PRIMITIVES`]
+/// completes in bounded time and may be executed inline by the interpreter.
+pub static SUSPENDING: &[&str] = &[
+    "netAccept:timeout:",
+    "netRead:max:timeout:",
+    "netWrite:bytes:timeout:",
+    "clockSleepMillis:",
+];
+
+/// Looks a primitive up by its selector.
+pub fn primitive_effect(name: &str) -> Option<PrimitiveEffect> {
+    PRIMITIVES
+        .iter()
+        .find(|(candidate, _)| *candidate == name)
+        .map(|(_, effect)| *effect)
+}
+
+/// Whether the named primitive may suspend the invoking logical process ([`SUSPENDING`]).
+pub fn primitive_may_suspend(name: &str) -> bool {
+    SUSPENDING.contains(&name)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn names_are_unique_and_suspending_ones_are_known() {
+        for (index, (name, _)) in PRIMITIVES.iter().enumerate() {
+            assert!(
+                !PRIMITIVES[index + 1..]
+                    .iter()
+                    .any(|(other, _)| other == name),
+                "duplicate primitive {name}"
+            );
+        }
+        for name in SUSPENDING {
+            assert!(
+                primitive_effect(name).is_some(),
+                "{name} is not a primitive"
+            );
+        }
+        assert_eq!(
+            primitive_effect("clockSleepMillis:"),
+            Some(PrimitiveEffect::Suspension)
+        );
+        assert_eq!(
+            primitive_effect("entropyBytes:"),
+            Some(PrimitiveEffect::ExternalEffect)
+        );
+        assert_eq!(primitive_effect("fileRead:"), None);
+        assert!(primitive_may_suspend("netRead:max:timeout:"));
+        assert!(!primitive_may_suspend("netListen:"));
+        assert!(PrimitiveEffect::ExternalEffect.is_irrevocable());
+        assert!(!PrimitiveEffect::Suspension.is_irrevocable());
+        assert_eq!(
+            PrimitiveEffect::ManagedReadWrite.name(),
+            "managed read/write"
+        );
+    }
+}

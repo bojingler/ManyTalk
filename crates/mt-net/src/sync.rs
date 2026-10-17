@@ -1,0 +1,198 @@
+//! A synchronous convenience API over the pool for single-process use (M1).
+//!
+//! Every method submits one [`Operation`] and blocks the calling thread until the pool
+//! delivers the matching completion. The scheduler of M2 replaces this waiting with parking
+//! the logical process; the pool side is unchanged.
+
+use std::net::{Ipv4Addr, SocketAddr};
+use std::time::Duration;
+
+use crate::entropy;
+use crate::error::{NetError, NetErrorKind};
+use crate::pool::{Handle, Operation, Outcome, ServicePool};
+
+/// Blocking façade over a [`ServicePool`].
+pub struct SyncNet {
+    pool: ServicePool,
+}
+
+fn unexpected(outcome: &Outcome) -> NetError {
+    NetError::new(
+        NetErrorKind::Internal,
+        format!("the pool answered {outcome:?} to an operation of another kind"),
+    )
+}
+
+impl SyncNet {
+    /// A façade over a fresh pool of `max_threads` threads.
+    pub fn new(max_threads: usize) -> Self {
+        Self::with_pool(ServicePool::new(max_threads))
+    }
+
+    /// A façade over an existing pool.
+    pub fn with_pool(pool: ServicePool) -> Self {
+        Self { pool }
+    }
+
+    /// The underlying pool.
+    pub fn pool(&self) -> &ServicePool {
+        &self.pool
+    }
+
+    fn run(&self, operation: Operation) -> Result<Outcome, NetError> {
+        let id = self.pool.submit(operation)?;
+        self.pool.completions().wait_for(id, None).map_or_else(
+            || {
+                Err(NetError::new(
+                    NetErrorKind::PoolShutDown,
+                    "the blocking-service pool is shutting down",
+                ))
+            },
+            |completion| completion.result,
+        )
+    }
+
+    /// Binds a listener; answers its handle and the bound port.
+    pub fn listen(&self, addr: SocketAddr, allow_remote: bool) -> Result<(Handle, u16), NetError> {
+        match self.run(Operation::Listen { addr, allow_remote })? {
+            Outcome::Listening { listener, port } => Ok((listener, port)),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Binds `127.0.0.1:port` (`0` for an ephemeral port).
+    pub fn listen_loopback(&self, port: u16) -> Result<(Handle, u16), NetError> {
+        self.listen(SocketAddr::from((Ipv4Addr::LOCALHOST, port)), false)
+    }
+
+    /// The port a listener is bound to.
+    pub fn local_port(&self, listener: Handle) -> Result<u16, NetError> {
+        match self.run(Operation::LocalPort { listener })? {
+            Outcome::LocalPort(port) => Ok(port),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Waits for a connection; `Ok(None)` when `timeout` passes first.
+    pub fn accept(
+        &self,
+        listener: Handle,
+        timeout: Option<Duration>,
+    ) -> Result<Option<(Handle, SocketAddr)>, NetError> {
+        match self.run(Operation::Accept { listener, timeout })? {
+            Outcome::Accepted { connection, peer } => Ok(Some((connection, peer))),
+            Outcome::AcceptTimedOut => Ok(None),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Reads up to `max` bytes; `Ok(None)` when `timeout` passes first, `Ok(Some(empty))` at end
+    /// of file.
+    pub fn read(
+        &self,
+        connection: Handle,
+        max: usize,
+        timeout: Option<Duration>,
+    ) -> Result<Option<Vec<u8>>, NetError> {
+        match self.run(Operation::Read {
+            connection,
+            max,
+            timeout,
+        })? {
+            Outcome::Data(bytes) => Ok(Some(bytes)),
+            Outcome::ReadTimedOut => Ok(None),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Writes `bytes`; answers how many were sent before `timeout` passed.
+    pub fn write(
+        &self,
+        connection: Handle,
+        bytes: &[u8],
+        timeout: Option<Duration>,
+    ) -> Result<usize, NetError> {
+        match self.run(Operation::Write {
+            connection,
+            bytes: bytes.to_vec(),
+            timeout,
+        })? {
+            Outcome::Written(count) => Ok(count),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Writes all of `bytes` or fails with [`NetErrorKind::TimedOut`].
+    pub fn write_all(
+        &self,
+        connection: Handle,
+        bytes: &[u8],
+        timeout: Option<Duration>,
+    ) -> Result<(), NetError> {
+        let written = self.write(connection, bytes, timeout)?;
+        if written == bytes.len() {
+            Ok(())
+        } else {
+            Err(NetError::new(
+                NetErrorKind::TimedOut,
+                format!(
+                    "{written} of {} bytes written before the deadline",
+                    bytes.len()
+                ),
+            ))
+        }
+    }
+
+    /// Closes the sending direction of a connection.
+    pub fn shutdown(&self, connection: Handle) -> Result<(), NetError> {
+        match self.run(Operation::Shutdown { connection })? {
+            Outcome::ShutDown => Ok(()),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Releases a listener or connection handle.
+    pub fn close(&self, handle: Handle) -> Result<(), NetError> {
+        match self.run(Operation::Close { handle })? {
+            Outcome::Closed => Ok(()),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Milliseconds on the monotonic clock.
+    pub fn monotonic_millis(&self) -> Result<u64, NetError> {
+        match self.run(Operation::MonotonicMillis)? {
+            Outcome::MonotonicMillis(millis) => Ok(millis),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Milliseconds since the Unix epoch.
+    pub fn wall_millis(&self) -> Result<u64, NetError> {
+        match self.run(Operation::WallMillis)? {
+            Outcome::WallMillis(millis) => Ok(millis),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// Sleeps for `duration` on a pool thread (the caller blocks on the completion).
+    pub fn sleep(&self, duration: Duration) -> Result<(), NetError> {
+        match self.run(Operation::Sleep { duration })? {
+            Outcome::Slept => Ok(()),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// `count` bytes of operating-system entropy.
+    pub fn entropy(&self, count: usize) -> Result<Vec<u8>, NetError> {
+        match self.run(Operation::Entropy { count })? {
+            Outcome::Entropy(bytes) => Ok(bytes),
+            other => Err(unexpected(&other)),
+        }
+    }
+
+    /// A fresh session token (see [`entropy::session_token`]).
+    pub fn session_token(&self) -> Result<String, NetError> {
+        Ok(entropy::hex(&self.entropy(entropy::SESSION_TOKEN_BYTES)?))
+    }
+}

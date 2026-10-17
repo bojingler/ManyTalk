@@ -1,6 +1,45 @@
-//! External-effect primitives: sockets, files, clock and entropy on a bounded blocking-service pool.
+//! External-effect primitives: sockets, clock and entropy on a bounded blocking-service pool.
 //!
-//! Specification: §27.1, §30.
+//! Specification: §27.1 ("Blocking native service may use a separately bounded facility"),
+//! §30 (effect categories, external-effect contracts, §30.4 external entropy); ADR-007 (std
+//! only, no `unsafe`), ADR-008 (loopback binding and session token; "Rust serves bytes only").
 //!
-//! Milestone M0 skeleton: this crate fixes its place in the dependency graph; its
-//! contents arrive with the milestones listed in `docs/roadmap.md`.
+//! # Shape
+//!
+//! - [`ServicePool`] executes blocking [`Operation`]s on at most `max_threads` OS threads and
+//!   delivers every result as a [`Completion`] to its [`CompletionQueue`]; the scheduler polls
+//!   that queue to resume parked logical processes (M2).
+//! - [`SyncNet`] is the single-process façade of M1: submit, then block on the completion.
+//! - [`PRIMITIVES`] is the table of `<primitive: #...>` selectors and their §30.1 effect
+//!   categories that the interpreter imports; [`SUSPENDING`] names those whose completion is
+//!   asynchronous. The image-side contract of each primitive is in
+//!   `corpus/Web-Server/PRIMITIVES.md`.
+//! - [`clock`] and [`entropy`] are the direct implementations, usable without a pool.
+//!
+//! # Invariants
+//!
+//! - A listener binds a non-loopback address only when the submission says `allow_remote`
+//!   ([`NetErrorKind::RemoteBindingRefused`] otherwise).
+//! - Every wait inside a pool thread is bounded by a slice ([`WAIT_SLICE`], [`ACCEPT_POLL`]),
+//!   so [`ServicePool::shutdown`] always terminates and closing a handle wakes its users.
+//! - Nothing in this crate prints or logs; error messages carry no addresses, tokens or
+//!   payload bytes (SECURITY.md).
+//! - Files are not implemented yet (`--assets-dir` serving arrives with the CLI milestone);
+//!   file operations will join [`Operation`] and [`PRIMITIVES`] in the same way.
+
+pub mod clock;
+pub mod effect;
+pub mod entropy;
+pub mod error;
+pub mod pool;
+pub mod sync;
+
+pub use effect::{
+    PRIMITIVES, PrimitiveEffect, SUSPENDING, primitive_effect, primitive_may_suspend,
+};
+pub use error::{NetError, NetErrorKind};
+pub use pool::{
+    ACCEPT_POLL, Completion, CompletionQueue, Handle, MAX_READ_BYTES, Operation, OperationId,
+    Outcome, ServicePool, WAIT_SLICE,
+};
+pub use sync::SyncNet;

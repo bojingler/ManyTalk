@@ -1,0 +1,38 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; connect-src 'self' ws://127.0.0.1:* ws://localhost:*; base-uri 'none'; object-src 'none'">
+  <meta name="referrer" content="no-referrer">
+  <meta name="color-scheme" content="light dark">
+  <title>ManyTalk</title>
+  <link rel="stylesheet" href="/web/style.css">
+</head>
+<body>
+  <header class="mt-header">
+    <h1 class="mt-title">ManyTalk</h1>
+    <span id="status" class="mt-status" data-state="disconnected" role="status">Not connected</span>
+    <form id="token-form" class="mt-token" hidden autocomplete="off">
+      <label for="token">Session token</label>
+      <input id="token" name="token" type="password" autocomplete="off" spellcheck="false"
+             inputmode="text" placeholder="printed to the console at startup" required>
+      <button type="submit" class="mt-button">Connect</button>
+    </form>
+  </header>
+  <main class="mt-tools">
+    <section class="mt-pane" aria-labelledby="workspace-heading">
+      <h2 id="workspace-heading" class="mt-pane-title">Workspace</h2>
+      <mt-workspace></mt-workspace>
+    </section>
+    <section class="mt-pane" aria-labelledby="transcript-heading">
+      <h2 id="transcript-heading" class="mt-pane-title">Transcript</h2>
+      <mt-transcript></mt-transcript>
+    </section>
+  </main>
+  <script type="module" src="/web/app.js"></script>
+  <script type="module" src="/web/mt-transcript.js"></script>
+  <script type="module" src="/web/mt-workspace.js"></script>
+</body>
+</html>

@@ -1,0 +1,144 @@
+"A TCP connection accepted by a NetListener, identified by the small integer handle mt-net hands out. Reads are buffered so readUntilDoubleCrlf:timeout: (the HTTP head) and next:timeout: (bodies and WebSocket frames) can be mixed freely; a write either sends everything or signals NetError. Timeouts are milliseconds, nil waits indefinitely. Every primitive is described in PRIMITIVES.md; a failed primitive falls through to the method body, which signals NetError."
+Class {
+	#name : #NetSocket,
+	#superclass : #Object,
+	#instVars : [ 'handle', 'buffer', 'position', 'open' ],
+	#category : 'Web-Server'
+}
+
+{ #category : #'instance creation' }
+NetSocket class >> onHandle: aHandle [
+	^ self basicNew setHandle: aHandle
+]
+
+{ #category : #accessing }
+NetSocket class >> readChunkSize [
+	^ 4096
+]
+
+{ #category : #accessing }
+NetSocket class >> writeTimeoutMillis [
+	^ 30000
+]
+
+{ #category : #primitives }
+NetSocket class >> primRead: aHandle max: count timeout: milliseconds [
+	<primitive: #netRead:max:timeout:>
+	^ NetError signal: 'read failed on connection ', aHandle printString
+]
+
+{ #category : #primitives }
+NetSocket class >> primWrite: aHandle bytes: aByteArray timeout: milliseconds [
+	<primitive: #netWrite:bytes:timeout:>
+	^ NetError signal: 'write failed on connection ', aHandle printString
+]
+
+{ #category : #primitives }
+NetSocket class >> primShutdown: aHandle [
+	<primitive: #netShutdown:>
+	^ NetError signal: 'shutdown failed on connection ', aHandle printString
+]
+
+{ #category : #primitives }
+NetSocket class >> primClose: aHandle [
+	<primitive: #netClose:>
+	^ NetError signal: 'cannot close handle ', aHandle printString
+]
+
+{ #category : #initialization }
+NetSocket >> setHandle: aHandle [
+	handle := aHandle.
+	buffer := #[].
+	position := 1.
+	open := true
+]
+
+{ #category : #accessing }
+NetSocket >> handle [
+	^ handle
+]
+
+{ #category : #testing }
+NetSocket >> isOpen [
+	^ open
+]
+
+{ #category : #private }
+NetSocket >> available [
+	"Buffered bytes not yet consumed."
+	^ buffer size - position + 1
+]
+
+{ #category : #private }
+NetSocket >> fill: milliseconds [
+	"Read one more chunk behind the unconsumed bytes; false at end of file. A timeout is a NetError."
+	| chunk |
+	open ifFalse: [ ^ NetError signal: 'the connection is closed' ].
+	chunk := self class primRead: handle max: self class readChunkSize timeout: milliseconds.
+	chunk isNil ifTrue: [ ^ NetError signal: 'timed out waiting for the peer' ].
+	chunk size = 0 ifTrue: [ ^ false ].
+	buffer := position > buffer size
+		ifTrue: [ chunk ]
+		ifFalse: [ (buffer copyFrom: position to: buffer size), chunk ].
+	position := 1.
+	^ true
+]
+
+{ #category : #reading }
+NetSocket >> next: count timeout: milliseconds [
+	"Exactly count bytes; a NetError if the connection closes or the timeout passes first."
+	| result |
+	[ self available < count ] whileTrue: [
+		(self fill: milliseconds) ifFalse: [ ^ NetError signal: 'connection closed before ', count printString, ' bytes arrived' ] ].
+	result := buffer copyFrom: position to: position + count - 1.
+	position := position + count.
+	^ result
+]
+
+{ #category : #reading }
+NetSocket >> readUntilDoubleCrlf: maxBytes timeout: milliseconds [
+	"The bytes before the first CR LF CR LF, consuming the terminator too; nil when the connection closes first; a NetError when maxBytes arrive without a terminator."
+	| scanned |
+	scanned := 0.
+	[ true ] whileTrue: [ | index |
+		index := self indexOfDoubleCrlfFrom: position + scanned.
+		index > 0 ifTrue: [ | head |
+			head := buffer copyFrom: position to: index - 1.
+			position := index + 4.
+			^ head ].
+		self available >= maxBytes ifTrue: [ ^ NetError signal: 'request head larger than ', maxBytes printString, ' bytes' ].
+		scanned := (self available - 3) max: 0.
+		(self fill: milliseconds) ifFalse: [ ^ nil ] ]
+]
+
+{ #category : #private }
+NetSocket >> indexOfDoubleCrlfFrom: start [
+	start to: buffer size - 3 do: [:index |
+		((buffer at: index) = 13 and: [ (buffer at: index + 1) = 10 and: [ (buffer at: index + 2) = 13 and: [ (buffer at: index + 3) = 10 ] ] ])
+			ifTrue: [ ^ index ]].
+	^ 0
+]
+
+{ #category : #writing }
+NetSocket >> write: aByteArray [
+	"Send all of aByteArray; a NetError if the peer does not take it within the write timeout."
+	| written |
+	open ifFalse: [ ^ NetError signal: 'the connection is closed' ].
+	aByteArray size = 0 ifTrue: [ ^ self ].
+	written := self class primWrite: handle bytes: aByteArray timeout: self class writeTimeoutMillis.
+	written = aByteArray size ifFalse: [ ^ NetError signal: 'the peer took only ', written printString, ' of ', aByteArray size printString, ' bytes' ]
+]
+
+{ #category : #lifecycle }
+NetSocket >> shutdown [
+	"Close the sending direction so the peer reads end of file; harmless if the peer is already gone."
+	open ifFalse: [ ^ self ].
+	[ self class primShutdown: handle ] on: NetError do: [:ex | nil ]
+]
+
+{ #category : #lifecycle }
+NetSocket >> close [
+	open ifFalse: [ ^ self ].
+	open := false.
+	[ self class primClose: handle ] on: NetError do: [:ex | nil ]
+]

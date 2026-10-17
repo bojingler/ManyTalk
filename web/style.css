@@ -1,0 +1,228 @@
+/* ManyTalk web tools. Light and dark follow the system; no external fonts or resources. */
+
+:root {
+  color-scheme: light dark;
+  --mt-font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --mt-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --mt-bg: #f6f6f4;
+  --mt-pane: #ffffff;
+  --mt-fg: #1d1d1b;
+  --mt-muted: #6b6b66;
+  --mt-border: #d7d7d2;
+  --mt-accent: #2a62b8;
+  --mt-accent-fg: #ffffff;
+  --mt-ok: #2f8a4b;
+  --mt-warn: #b3760b;
+  --mt-error: #b83a2a;
+  --mt-focus: #7fa6e0;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root {
+    --mt-bg: #1b1c1f;
+    --mt-pane: #24262a;
+    --mt-fg: #e8e8e4;
+    --mt-muted: #9a9a94;
+    --mt-border: #3a3c42;
+    --mt-accent: #6f9fe6;
+    --mt-accent-fg: #0f1115;
+    --mt-ok: #5fbf7a;
+    --mt-warn: #e0a640;
+    --mt-error: #e46a5a;
+    --mt-focus: #4d7fcf;
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+}
+
+body {
+  display: flex;
+  flex-direction: column;
+  background: var(--mt-bg);
+  color: var(--mt-fg);
+  font: 14px/1.45 var(--mt-font);
+}
+
+.mt-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--mt-border);
+  background: var(--mt-pane);
+}
+
+.mt-title {
+  margin: 0;
+  font-size: 16px;
+  font-weight: 600;
+  letter-spacing: 0.02em;
+}
+
+.mt-status {
+  padding: 2px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--mt-border);
+  color: var(--mt-muted);
+  font-size: 12px;
+}
+
+.mt-status[data-state="connected"] {
+  color: var(--mt-ok);
+  border-color: var(--mt-ok);
+}
+
+.mt-status[data-state="connecting"],
+.mt-status[data-state="disconnected"] {
+  color: var(--mt-warn);
+  border-color: var(--mt-warn);
+}
+
+.mt-status[data-state="unauthorized"] {
+  color: var(--mt-error);
+  border-color: var(--mt-error);
+}
+
+.mt-token {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.mt-token input {
+  min-width: 22em;
+  padding: 4px 8px;
+  border: 1px solid var(--mt-border);
+  border-radius: 4px;
+  background: var(--mt-bg);
+  color: var(--mt-fg);
+  font: 13px var(--mt-mono);
+}
+
+.mt-tools {
+  flex: 1;
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
+  gap: 16px;
+  padding: 16px;
+  min-height: 0;
+}
+
+.mt-pane {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  border: 1px solid var(--mt-border);
+  border-radius: 6px;
+  background: var(--mt-pane);
+  overflow: hidden;
+}
+
+.mt-pane-title {
+  margin: 0;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--mt-border);
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--mt-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.mt-tool {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+.mt-toolbar {
+  display: flex;
+  gap: 8px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--mt-border);
+}
+
+.mt-button {
+  padding: 4px 12px;
+  border: 1px solid var(--mt-border);
+  border-radius: 4px;
+  background: var(--mt-bg);
+  color: var(--mt-fg);
+  font: inherit;
+  cursor: pointer;
+}
+
+.mt-button:hover {
+  border-color: var(--mt-accent);
+}
+
+.mt-button:focus-visible,
+.mt-token input:focus-visible,
+.mt-workspace-text:focus-visible,
+.mt-transcript-output:focus-visible {
+  outline: 2px solid var(--mt-focus);
+  outline-offset: 1px;
+}
+
+.mt-workspace-text {
+  flex: 1;
+  width: 100%;
+  min-height: 12em;
+  margin: 0;
+  padding: 12px;
+  border: 0;
+  resize: vertical;
+  background: var(--mt-pane);
+  color: var(--mt-fg);
+  font: 13px/1.5 var(--mt-mono);
+  tab-size: 4;
+}
+
+.mt-workspace-status {
+  min-height: 1.6em;
+  padding: 6px 12px;
+  border-top: 1px solid var(--mt-border);
+  font: 13px/1.4 var(--mt-mono);
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--mt-muted);
+}
+
+.mt-workspace-status[data-kind="result"] {
+  color: var(--mt-fg);
+}
+
+.mt-workspace-status[data-kind="error"] {
+  color: var(--mt-error);
+}
+
+.mt-transcript-output {
+  flex: 1;
+  min-height: 12em;
+  max-height: 70vh;
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  font: 13px/1.5 var(--mt-mono);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+@media (max-width: 720px) {
+  .mt-token input {
+    min-width: 0;
+    width: 100%;
+  }
+}

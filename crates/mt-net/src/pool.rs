@@ -1,0 +1,861 @@
+//! The bounded blocking-service pool (§27.1).
+//!
+//! Interpreter workers never block in the operating system: they [`submit`](ServicePool::submit)
+//! an [`Operation`] and continue with other logical work; one of the pool's `max_threads` OS
+//! threads executes it and pushes a [`Completion`] onto the pool's [`CompletionQueue`], which
+//! the scheduler polls (M2) to resume the parked logical process. In M1 the single interpreter
+//! thread waits on the queue through [`SyncNet`](crate::SyncNet) instead.
+//!
+//! Handles ([`Handle`]) are small integers in one namespace for listeners and connections so the
+//! image can hold them as `SmallInteger`s. A handle is valid from the completion that
+//! announces it until the completion of the `Close` operation on it; the table refuses every
+//! other use with [`NetErrorKind::InvalidHandle`].
+//!
+//! Every wait inside a worker is bounded by [`WAIT_SLICE`] (reads, writes, sleeps) or
+//! [`ACCEPT_POLL`] (accepts, because `std` offers no accept with timeout), after which the
+//! worker re-checks the deadline, the handle's closed flag and the pool's stop flag. This is
+//! what makes [`ServicePool::shutdown`] terminate; replacing the polling with `poll(2)`/kqueue
+//! would need a dependency and an ADR-007 amendment.
+
+use std::collections::{HashMap, VecDeque};
+use std::fmt;
+use std::io::{self, Read, Write};
+use std::net::{self, SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use crate::effect::{PrimitiveEffect, primitive_effect, primitive_may_suspend};
+use crate::error::{NetError, NetErrorKind};
+use crate::{clock, entropy};
+
+/// Longest uninterruptible wait inside a worker for reads, writes and sleeps.
+pub const WAIT_SLICE: Duration = Duration::from_millis(25);
+
+/// Period at which a worker re-tries a non-blocking accept.
+pub const ACCEPT_POLL: Duration = Duration::from_millis(5);
+
+/// Largest single read (bounds the buffer the image must hold).
+pub const MAX_READ_BYTES: usize = 1 << 20;
+
+/// A listener or connection handle; `0` is never valid.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Handle(pub u32);
+
+impl fmt::Display for Handle {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "#{}", self.0)
+    }
+}
+
+/// Identifies a submitted operation; its completion carries the same id.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct OperationId(pub u64);
+
+/// A blocking operation the pool executes. Each variant corresponds to one primitive of
+/// [`PRIMITIVES`](crate::PRIMITIVES); see `corpus/Web-Server/PRIMITIVES.md` for the contract
+/// as the image sees it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Operation {
+    /// `netListen:` — bind a listening socket. Non-loopback addresses are refused unless
+    /// `allow_remote` is set (ADR-008; SECURITY.md says it is off by default).
+    Listen {
+        /// The address to bind; port `0` asks for an ephemeral port.
+        addr: SocketAddr,
+        /// Explicit permission to bind an address other than loopback.
+        allow_remote: bool,
+    },
+    /// `netLocalPort:` — the port a listener is bound to.
+    LocalPort {
+        /// The listener.
+        listener: Handle,
+    },
+    /// `netAccept:timeout:` — wait for a connection; `None` waits indefinitely.
+    Accept {
+        /// The listener.
+        listener: Handle,
+        /// How long to wait before answering [`Outcome::AcceptTimedOut`].
+        timeout: Option<Duration>,
+    },
+    /// `netRead:max:timeout:` — read up to `max` bytes; `None` waits indefinitely.
+    Read {
+        /// The connection.
+        connection: Handle,
+        /// Upper bound on the bytes returned (`1..=MAX_READ_BYTES`).
+        max: usize,
+        /// How long to wait for the first byte before answering [`Outcome::ReadTimedOut`].
+        timeout: Option<Duration>,
+    },
+    /// `netWrite:bytes:timeout:` — write all of `bytes`, or as many as the deadline allows.
+    Write {
+        /// The connection.
+        connection: Handle,
+        /// The bytes to send.
+        bytes: Vec<u8>,
+        /// How long to keep trying before answering a short [`Outcome::Written`].
+        timeout: Option<Duration>,
+    },
+    /// `netShutdown:` — close the sending direction (the peer reads end of file).
+    Shutdown {
+        /// The connection.
+        connection: Handle,
+    },
+    /// `netClose:` — release a listener or connection handle.
+    Close {
+        /// The handle.
+        handle: Handle,
+    },
+    /// `clockMonotonicMillis`.
+    MonotonicMillis,
+    /// `clockWallMillis`.
+    WallMillis,
+    /// `clockSleepMillis:` — suspend for a duration (no external effect).
+    Sleep {
+        /// How long.
+        duration: Duration,
+    },
+    /// `entropyBytes:` — operating-system entropy (§30.4).
+    Entropy {
+        /// How many bytes (`0..=MAX_ENTROPY_BYTES`).
+        count: usize,
+    },
+}
+
+impl Operation {
+    /// The selector of the primitive this operation implements.
+    pub const fn primitive_name(&self) -> &'static str {
+        match self {
+            Self::Listen { .. } => "netListen:",
+            Self::LocalPort { .. } => "netLocalPort:",
+            Self::Accept { .. } => "netAccept:timeout:",
+            Self::Read { .. } => "netRead:max:timeout:",
+            Self::Write { .. } => "netWrite:bytes:timeout:",
+            Self::Shutdown { .. } => "netShutdown:",
+            Self::Close { .. } => "netClose:",
+            Self::MonotonicMillis => "clockMonotonicMillis",
+            Self::WallMillis => "clockWallMillis",
+            Self::Sleep { .. } => "clockSleepMillis:",
+            Self::Entropy { .. } => "entropyBytes:",
+        }
+    }
+
+    /// The §30.1 effect category, as recorded in [`PRIMITIVES`](crate::PRIMITIVES).
+    pub fn effect(&self) -> PrimitiveEffect {
+        primitive_effect(self.primitive_name()).unwrap_or(PrimitiveEffect::ExternalEffect)
+    }
+
+    /// Whether the operation may park the invoking logical process for an unbounded time.
+    pub fn may_suspend(&self) -> bool {
+        primitive_may_suspend(self.primitive_name())
+    }
+}
+
+/// The successful result of an [`Operation`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Outcome {
+    /// A listener is bound.
+    Listening {
+        /// Its handle.
+        listener: Handle,
+        /// The actual port (meaningful when `0` was requested).
+        port: u16,
+    },
+    /// The listener's port.
+    LocalPort(u16),
+    /// A connection was accepted.
+    Accepted {
+        /// Its handle.
+        connection: Handle,
+        /// The peer's address (loopback unless `allow_remote` was used).
+        peer: SocketAddr,
+    },
+    /// No connection arrived before the deadline.
+    AcceptTimedOut,
+    /// Bytes were read; an empty vector is end of file.
+    Data(Vec<u8>),
+    /// No byte arrived before the deadline.
+    ReadTimedOut,
+    /// Bytes were written; fewer than requested only when the deadline passed.
+    Written(usize),
+    /// The sending direction is closed.
+    ShutDown,
+    /// The handle is released.
+    Closed,
+    /// Milliseconds on the monotonic clock.
+    MonotonicMillis(u64),
+    /// Milliseconds since the Unix epoch.
+    WallMillis(u64),
+    /// The sleep is over.
+    Slept,
+    /// Entropy bytes.
+    Entropy(Vec<u8>),
+}
+
+/// A finished operation.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Completion {
+    /// The id [`ServicePool::submit`] answered.
+    pub id: OperationId,
+    /// What happened.
+    pub result: Result<Outcome, NetError>,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+fn pool_shut_down() -> NetError {
+    NetError::new(
+        NetErrorKind::PoolShutDown,
+        "the blocking-service pool is shutting down",
+    )
+}
+
+/// Completions waiting to be collected by the scheduler, in completion order.
+#[derive(Default)]
+pub struct CompletionQueue {
+    queue: Mutex<VecDeque<Completion>>,
+    ready: Condvar,
+}
+
+impl CompletionQueue {
+    /// An empty queue.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// Appends a completion and wakes one waiter.
+    pub fn push(&self, completion: Completion) {
+        lock(&self.queue).push_back(completion);
+        self.ready.notify_all();
+    }
+
+    /// The oldest completion, if any, without waiting.
+    pub fn try_pop(&self) -> Option<Completion> {
+        lock(&self.queue).pop_front()
+    }
+
+    /// The oldest completion, waiting at most `timeout` for one to arrive.
+    pub fn pop_timeout(&self, timeout: Duration) -> Option<Completion> {
+        let deadline = Instant::now() + timeout;
+        let mut queue = lock(&self.queue);
+        loop {
+            if let Some(completion) = queue.pop_front() {
+                return Some(completion);
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return None;
+            }
+            queue = self
+                .ready
+                .wait_timeout(queue, deadline - now)
+                .unwrap_or_else(PoisonError::into_inner)
+                .0;
+        }
+    }
+
+    /// Removes the completion of `id` if it has arrived, leaving the others in order.
+    pub fn take(&self, id: OperationId) -> Option<Completion> {
+        let mut queue = lock(&self.queue);
+        let position = queue.iter().position(|completion| completion.id == id)?;
+        queue.remove(position)
+    }
+
+    /// Waits for the completion of `id` (at most `timeout`, or indefinitely for `None`) and
+    /// removes it, leaving other completions in order.
+    pub fn wait_for(&self, id: OperationId, timeout: Option<Duration>) -> Option<Completion> {
+        let deadline = timeout.map(|timeout| Instant::now() + timeout);
+        let mut queue = lock(&self.queue);
+        loop {
+            if let Some(position) = queue.iter().position(|completion| completion.id == id) {
+                return queue.remove(position);
+            }
+            queue = match deadline {
+                None => self
+                    .ready
+                    .wait(queue)
+                    .unwrap_or_else(PoisonError::into_inner),
+                Some(deadline) => {
+                    let now = Instant::now();
+                    if now >= deadline {
+                        return None;
+                    }
+                    self.ready
+                        .wait_timeout(queue, deadline - now)
+                        .unwrap_or_else(PoisonError::into_inner)
+                        .0
+                }
+            };
+        }
+    }
+
+    /// Number of completions waiting.
+    pub fn len(&self) -> usize {
+        lock(&self.queue).len()
+    }
+
+    /// Whether no completion is waiting.
+    pub fn is_empty(&self) -> bool {
+        self.len() == 0
+    }
+}
+
+struct ListenerEntry {
+    listener: Arc<TcpListener>,
+    closed: Arc<AtomicBool>,
+}
+
+struct ConnectionEntry {
+    stream: Arc<TcpStream>,
+    closed: Arc<AtomicBool>,
+}
+
+#[derive(Default)]
+struct HandleTable {
+    next: u32,
+    listeners: HashMap<u32, ListenerEntry>,
+    connections: HashMap<u32, ConnectionEntry>,
+}
+
+impl HandleTable {
+    fn allocate(&mut self) -> Handle {
+        self.next += 1;
+        Handle(self.next)
+    }
+
+    fn insert_listener(&mut self, listener: TcpListener) -> Handle {
+        let handle = self.allocate();
+        self.listeners.insert(
+            handle.0,
+            ListenerEntry {
+                listener: Arc::new(listener),
+                closed: Arc::new(AtomicBool::new(false)),
+            },
+        );
+        handle
+    }
+
+    fn insert_connection(&mut self, stream: TcpStream) -> Handle {
+        let handle = self.allocate();
+        self.connections.insert(
+            handle.0,
+            ConnectionEntry {
+                stream: Arc::new(stream),
+                closed: Arc::new(AtomicBool::new(false)),
+            },
+        );
+        handle
+    }
+
+    fn listener(&self, handle: Handle) -> Result<(Arc<TcpListener>, Arc<AtomicBool>), NetError> {
+        self.listeners
+            .get(&handle.0)
+            .map(|entry| (Arc::clone(&entry.listener), Arc::clone(&entry.closed)))
+            .ok_or_else(|| NetError::invalid_handle(handle.0))
+    }
+
+    fn connection(&self, handle: Handle) -> Result<(Arc<TcpStream>, Arc<AtomicBool>), NetError> {
+        self.connections
+            .get(&handle.0)
+            .map(|entry| (Arc::clone(&entry.stream), Arc::clone(&entry.closed)))
+            .ok_or_else(|| NetError::invalid_handle(handle.0))
+    }
+
+    fn close(&mut self, handle: Handle) -> Result<(), NetError> {
+        if let Some(entry) = self.listeners.remove(&handle.0) {
+            entry.closed.store(true, Ordering::Release);
+            return Ok(());
+        }
+        if let Some(entry) = self.connections.remove(&handle.0) {
+            entry.closed.store(true, Ordering::Release);
+            // Wakes a worker blocked in a read or write on a clone of the stream; a socket that
+            // is already closed by the peer makes `shutdown` fail, which is of no consequence.
+            let _ = entry.stream.shutdown(net::Shutdown::Both);
+            return Ok(());
+        }
+        Err(NetError::invalid_handle(handle.0))
+    }
+
+    fn close_all(&mut self) {
+        let handles: Vec<u32> = self
+            .listeners
+            .keys()
+            .chain(self.connections.keys())
+            .copied()
+            .collect();
+        for handle in handles {
+            let _ = self.close(Handle(handle));
+        }
+    }
+}
+
+struct Shared {
+    pending: Mutex<VecDeque<(OperationId, Operation)>>,
+    available: Condvar,
+    handles: Mutex<HandleTable>,
+    completions: Arc<CompletionQueue>,
+    stopping: AtomicBool,
+    next_id: AtomicU64,
+    in_flight: AtomicUsize,
+    max_pending: usize,
+}
+
+/// A bounded set of OS threads executing blocking operations (§27.1 "a separately bounded
+/// facility"), delivering their completions to a [`CompletionQueue`].
+///
+/// Dropping the pool shuts it down: pending operations fail with
+/// [`NetErrorKind::PoolShutDown`], open handles are closed and the threads are joined.
+pub struct ServicePool {
+    shared: Arc<Shared>,
+    workers: Mutex<Vec<JoinHandle<()>>>,
+}
+
+impl ServicePool {
+    /// A pool of `max_threads` threads (at least one) with an unbounded pending queue.
+    pub fn new(max_threads: usize) -> Self {
+        Self::with_limits(max_threads, usize::MAX)
+    }
+
+    /// A pool of `max_threads` threads (at least one) that refuses submissions with
+    /// [`NetErrorKind::QueueFull`] once `max_pending` operations wait for a thread.
+    pub fn with_limits(max_threads: usize, max_pending: usize) -> Self {
+        let shared = Arc::new(Shared {
+            pending: Mutex::new(VecDeque::new()),
+            available: Condvar::new(),
+            handles: Mutex::new(HandleTable::default()),
+            completions: Arc::new(CompletionQueue::new()),
+            stopping: AtomicBool::new(false),
+            next_id: AtomicU64::new(0),
+            in_flight: AtomicUsize::new(0),
+            max_pending,
+        });
+        let workers = (0..max_threads.max(1))
+            .map(|index| {
+                let shared = Arc::clone(&shared);
+                thread::Builder::new()
+                    .name(format!("mt-net-service-{index}"))
+                    .spawn(move || worker_loop(&shared))
+                    .expect("spawning a blocking-service thread")
+            })
+            .collect();
+        Self {
+            shared,
+            workers: Mutex::new(workers),
+        }
+    }
+
+    /// Queues an operation; the completion carrying the answered id arrives on
+    /// [`completions`](Self::completions).
+    pub fn submit(&self, operation: Operation) -> Result<OperationId, NetError> {
+        let mut pending = lock(&self.shared.pending);
+        if self.shared.stopping.load(Ordering::Acquire) {
+            return Err(pool_shut_down());
+        }
+        if pending.len() >= self.shared.max_pending {
+            return Err(NetError::new(
+                NetErrorKind::QueueFull,
+                format!(
+                    "the blocking-service pool already has {} pending operations",
+                    pending.len()
+                ),
+            ));
+        }
+        let id = OperationId(self.shared.next_id.fetch_add(1, Ordering::Relaxed) + 1);
+        pending.push_back((id, operation));
+        drop(pending);
+        self.shared.available.notify_one();
+        Ok(id)
+    }
+
+    /// The queue completions are delivered to; the scheduler keeps a clone of the `Arc`.
+    pub fn completions(&self) -> &Arc<CompletionQueue> {
+        &self.shared.completions
+    }
+
+    /// Number of service threads.
+    pub fn thread_count(&self) -> usize {
+        lock(&self.workers).len()
+    }
+
+    /// Operations submitted but not yet picked up by a thread.
+    pub fn pending(&self) -> usize {
+        lock(&self.shared.pending).len()
+    }
+
+    /// Operations currently executing on a thread.
+    pub fn in_flight(&self) -> usize {
+        self.shared.in_flight.load(Ordering::Acquire)
+    }
+
+    /// Whether [`shutdown`](Self::shutdown) has been called.
+    pub fn is_shut_down(&self) -> bool {
+        self.shared.stopping.load(Ordering::Acquire)
+    }
+
+    /// Stops the pool: refuses further submissions, fails the pending operations with
+    /// [`NetErrorKind::PoolShutDown`], closes every open handle (which wakes blocked reads
+    /// and writes), and joins the threads. Idempotent.
+    pub fn shutdown(&self) {
+        self.shared.stopping.store(true, Ordering::Release);
+        let drained: Vec<(OperationId, Operation)> = lock(&self.shared.pending).drain(..).collect();
+        for (id, _) in drained {
+            self.shared.completions.push(Completion {
+                id,
+                result: Err(pool_shut_down()),
+            });
+        }
+        self.shared.available.notify_all();
+        lock(&self.shared.handles).close_all();
+        let workers = std::mem::take(&mut *lock(&self.workers));
+        for worker in workers {
+            let _ = worker.join();
+        }
+    }
+}
+
+impl Drop for ServicePool {
+    fn drop(&mut self) {
+        self.shutdown();
+    }
+}
+
+fn worker_loop(shared: &Shared) {
+    loop {
+        let job = {
+            let mut pending = lock(&shared.pending);
+            loop {
+                if let Some(job) = pending.pop_front() {
+                    break Some(job);
+                }
+                if shared.stopping.load(Ordering::Acquire) {
+                    break None;
+                }
+                pending = shared
+                    .available
+                    .wait(pending)
+                    .unwrap_or_else(PoisonError::into_inner);
+            }
+        };
+        let Some((id, operation)) = job else {
+            return;
+        };
+        shared.in_flight.fetch_add(1, Ordering::AcqRel);
+        let result = shared.execute(operation);
+        shared.in_flight.fetch_sub(1, Ordering::AcqRel);
+        shared.completions.push(Completion { id, result });
+    }
+}
+
+/// The time left until `deadline`, or `None` when it has passed; `Some(None)` means no
+/// deadline.
+fn remaining(deadline: Option<Instant>) -> Option<Option<Duration>> {
+    match deadline {
+        None => Some(None),
+        Some(deadline) => {
+            let now = Instant::now();
+            (now < deadline).then(|| Some(deadline - now))
+        }
+    }
+}
+
+fn slice(remaining: Option<Duration>, slice: Duration) -> Duration {
+    remaining
+        .map_or(slice, |remaining| remaining.min(slice))
+        .max(Duration::from_millis(1))
+}
+
+fn is_retry(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::WouldBlock | io::ErrorKind::TimedOut | io::ErrorKind::Interrupted
+    )
+}
+
+impl Shared {
+    fn execute(&self, operation: Operation) -> Result<Outcome, NetError> {
+        match operation {
+            Operation::Listen { addr, allow_remote } => self.listen(addr, allow_remote),
+            Operation::LocalPort { listener } => {
+                let (listener, _) = lock(&self.handles).listener(listener)?;
+                Ok(Outcome::LocalPort(listener.local_addr()?.port()))
+            }
+            Operation::Accept { listener, timeout } => self.accept(listener, timeout),
+            Operation::Read {
+                connection,
+                max,
+                timeout,
+            } => self.read(connection, max, timeout),
+            Operation::Write {
+                connection,
+                bytes,
+                timeout,
+            } => self.write(connection, &bytes, timeout),
+            Operation::Shutdown { connection } => {
+                let (stream, _) = lock(&self.handles).connection(connection)?;
+                stream.shutdown(net::Shutdown::Write)?;
+                Ok(Outcome::ShutDown)
+            }
+            Operation::Close { handle } => {
+                lock(&self.handles).close(handle)?;
+                Ok(Outcome::Closed)
+            }
+            Operation::MonotonicMillis => Ok(Outcome::MonotonicMillis(clock::monotonic_millis())),
+            Operation::WallMillis => Ok(Outcome::WallMillis(clock::wall_millis())),
+            Operation::Sleep { duration } => self.sleep(duration),
+            Operation::Entropy { count } => entropy::bytes(count).map(Outcome::Entropy),
+        }
+    }
+
+    fn listen(&self, addr: SocketAddr, allow_remote: bool) -> Result<Outcome, NetError> {
+        if !addr.ip().is_loopback() && !allow_remote {
+            return Err(NetError::new(
+                NetErrorKind::RemoteBindingRefused,
+                "listening on an address other than loopback requires allow_remote (ADR-008)",
+            ));
+        }
+        let listener = TcpListener::bind(addr)?;
+        listener.set_nonblocking(true)?;
+        let port = listener.local_addr()?.port();
+        let handle = lock(&self.handles).insert_listener(listener);
+        Ok(Outcome::Listening {
+            listener: handle,
+            port,
+        })
+    }
+
+    fn accept(&self, handle: Handle, timeout: Option<Duration>) -> Result<Outcome, NetError> {
+        let (listener, closed) = lock(&self.handles).listener(handle)?;
+        let deadline = timeout.map(|timeout| Instant::now() + timeout);
+        loop {
+            if closed.load(Ordering::Acquire) {
+                return Err(NetError::invalid_handle(handle.0));
+            }
+            if self.stopping.load(Ordering::Acquire) {
+                return Err(pool_shut_down());
+            }
+            match listener.accept() {
+                Ok((stream, peer)) => {
+                    // BSD-derived systems hand out accepted sockets that inherit the listener's
+                    // non-blocking mode; reads and writes rely on blocking mode with timeouts.
+                    stream.set_nonblocking(false)?;
+                    let _ = stream.set_nodelay(true);
+                    let connection = lock(&self.handles).insert_connection(stream);
+                    return Ok(Outcome::Accepted { connection, peer });
+                }
+                Err(error) if is_retry(&error) => {
+                    let Some(left) = remaining(deadline) else {
+                        return Ok(Outcome::AcceptTimedOut);
+                    };
+                    thread::sleep(slice(left, ACCEPT_POLL));
+                }
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+
+    fn read(
+        &self,
+        handle: Handle,
+        max: usize,
+        timeout: Option<Duration>,
+    ) -> Result<Outcome, NetError> {
+        if max == 0 || max > MAX_READ_BYTES {
+            return Err(NetError::new(
+                NetErrorKind::InvalidArgument,
+                format!("a read asks for 1 to {MAX_READ_BYTES} bytes"),
+            ));
+        }
+        let (stream, closed) = lock(&self.handles).connection(handle)?;
+        let deadline = timeout.map(|timeout| Instant::now() + timeout);
+        let mut buffer = vec![0u8; max];
+        loop {
+            if closed.load(Ordering::Acquire) {
+                return Err(NetError::invalid_handle(handle.0));
+            }
+            if self.stopping.load(Ordering::Acquire) {
+                return Err(pool_shut_down());
+            }
+            let Some(left) = remaining(deadline) else {
+                return Ok(Outcome::ReadTimedOut);
+            };
+            stream.set_read_timeout(Some(slice(left, WAIT_SLICE)))?;
+            match (&*stream).read(&mut buffer) {
+                Ok(count) => {
+                    buffer.truncate(count);
+                    return Ok(Outcome::Data(buffer));
+                }
+                Err(error) if is_retry(&error) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+    }
+
+    fn write(
+        &self,
+        handle: Handle,
+        bytes: &[u8],
+        timeout: Option<Duration>,
+    ) -> Result<Outcome, NetError> {
+        let (stream, closed) = lock(&self.handles).connection(handle)?;
+        let deadline = timeout.map(|timeout| Instant::now() + timeout);
+        let mut written = 0;
+        while written < bytes.len() {
+            if closed.load(Ordering::Acquire) {
+                return Err(NetError::invalid_handle(handle.0));
+            }
+            if self.stopping.load(Ordering::Acquire) {
+                return Err(pool_shut_down());
+            }
+            let Some(left) = remaining(deadline) else {
+                return Ok(Outcome::Written(written));
+            };
+            stream.set_write_timeout(Some(slice(left, WAIT_SLICE)))?;
+            match (&*stream).write(&bytes[written..]) {
+                Ok(0) => {
+                    return Err(NetError::new(
+                        NetErrorKind::ConnectionClosed,
+                        "the connection accepted no more bytes",
+                    ));
+                }
+                Ok(count) => written += count,
+                Err(error) if is_retry(&error) => {}
+                Err(error) => return Err(error.into()),
+            }
+        }
+        Ok(Outcome::Written(written))
+    }
+
+    fn sleep(&self, duration: Duration) -> Result<Outcome, NetError> {
+        let deadline = Instant::now() + duration;
+        loop {
+            if self.stopping.load(Ordering::Acquire) {
+                return Err(pool_shut_down());
+            }
+            let now = Instant::now();
+            if now >= deadline {
+                return Ok(Outcome::Slept);
+            }
+            thread::sleep((deadline - now).min(WAIT_SLICE));
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_operation_names_a_primitive_of_the_table() {
+        let operations = [
+            Operation::Listen {
+                addr: "127.0.0.1:0".parse().unwrap(),
+                allow_remote: false,
+            },
+            Operation::LocalPort {
+                listener: Handle(1),
+            },
+            Operation::Accept {
+                listener: Handle(1),
+                timeout: None,
+            },
+            Operation::Read {
+                connection: Handle(2),
+                max: 1,
+                timeout: None,
+            },
+            Operation::Write {
+                connection: Handle(2),
+                bytes: vec![],
+                timeout: None,
+            },
+            Operation::Shutdown {
+                connection: Handle(2),
+            },
+            Operation::Close { handle: Handle(2) },
+            Operation::MonotonicMillis,
+            Operation::WallMillis,
+            Operation::Sleep {
+                duration: Duration::ZERO,
+            },
+            Operation::Entropy { count: 1 },
+        ];
+        assert_eq!(operations.len(), crate::PRIMITIVES.len());
+        for operation in &operations {
+            assert!(
+                primitive_effect(operation.primitive_name()).is_some(),
+                "{} is missing from PRIMITIVES",
+                operation.primitive_name()
+            );
+            assert_eq!(
+                operation.may_suspend(),
+                matches!(
+                    operation,
+                    Operation::Accept { .. }
+                        | Operation::Read { .. }
+                        | Operation::Write { .. }
+                        | Operation::Sleep { .. }
+                )
+            );
+        }
+        assert_eq!(
+            Operation::Sleep {
+                duration: Duration::ZERO
+            }
+            .effect(),
+            PrimitiveEffect::Suspension
+        );
+        assert_eq!(Handle(3).to_string(), "#3");
+    }
+
+    #[test]
+    fn completion_queue_orders_and_takes_by_id() {
+        let queue = CompletionQueue::new();
+        assert!(queue.is_empty());
+        for id in 1..=3 {
+            queue.push(Completion {
+                id: OperationId(id),
+                result: Ok(Outcome::Slept),
+            });
+        }
+        assert_eq!(queue.len(), 3);
+        assert_eq!(queue.take(OperationId(2)).unwrap().id, OperationId(2));
+        assert_eq!(queue.take(OperationId(9)), None);
+        assert_eq!(queue.try_pop().unwrap().id, OperationId(1));
+        assert_eq!(
+            queue
+                .wait_for(OperationId(3), Some(Duration::from_millis(10)))
+                .unwrap()
+                .id,
+            OperationId(3)
+        );
+        assert_eq!(
+            queue.wait_for(OperationId(4), Some(Duration::from_millis(5))),
+            None
+        );
+        assert_eq!(queue.pop_timeout(Duration::from_millis(5)), None);
+    }
+
+    #[test]
+    fn remaining_and_slice_are_bounded() {
+        assert_eq!(remaining(None), Some(None));
+        assert_eq!(
+            remaining(Some(Instant::now() - Duration::from_secs(1))),
+            None
+        );
+        let left = remaining(Some(Instant::now() + Duration::from_secs(10)))
+            .unwrap()
+            .unwrap();
+        assert!(left > Duration::from_secs(9));
+        assert_eq!(slice(None, WAIT_SLICE), WAIT_SLICE);
+        assert_eq!(
+            slice(Some(Duration::ZERO), WAIT_SLICE),
+            Duration::from_millis(1)
+        );
+        assert_eq!(
+            slice(Some(Duration::from_millis(3)), WAIT_SLICE),
+            Duration::from_millis(3)
+        );
+    }
+}
