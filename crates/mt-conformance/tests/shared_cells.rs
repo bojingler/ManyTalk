@@ -1,0 +1,357 @@
+//! The two-thread (and more) tests of shared-storage cells over one shared heap (ADR-011 A.2
+//! step 2, E.2; deferred by WS-F until the heap could be written through `&self`): the orec round
+//! trip under contention, version monotonicity, `GVC` never ticked by ordinary writes, the
+//! publication of fresh objects through a cell (§3.4: partial publication is never observed —
+//! readers of an `x + y` pair always see the invariant), and the sequential-consistency litmus
+//! shapes SB, MP and IRIW on cells (§3.3: observable managed-memory operations admit one total
+//! order consistent with every process's program order).
+//!
+//! Every thread is a worker of the heap with its own handle; a thread that allocates may lead a
+//! collection, so every thread polls its safepoint with its roots (the storage oop) between
+//! accesses, and the main thread waits for the others in a managed wait (`Heap::idle`). The
+//! matrix has no row for §3.3/§3.4 (they are not §34.3 bullets), so these tests carry no
+//! `// conforms:` comment; they are the Rust-side evidence ADR-011 asks for.
+
+use std::sync::atomic::Ordering;
+use std::sync::{Arc, Barrier};
+use std::thread;
+
+use mt_authority::shared::{GVC, Orec, initialise, read_cell, write_cell};
+use mt_core::layout::shared_storage_object as so;
+use mt_core::{Branch, ClassIndex, Format, Oop, Tag, WorkerId};
+use mt_heap::{AllocRequest, ClassRecord, Heap, HeapConfig, RootSet, SharedHeap};
+
+fn int(v: i64) -> Oop {
+    Oop::small_integer(v).expect("a SmallInteger")
+}
+
+fn record() -> ClassRecord {
+    ClassRecord {
+        name_symbol: Oop::NULL,
+        class_object: Oop::NULL,
+        format: Format::Pointers,
+        branch: Branch::Identity,
+        instance_size: 0,
+        superclass: None,
+        descriptor: None,
+    }
+}
+
+/// A heap with `workers` slots (worker 0 attached to the caller), a nil object, a storage
+/// object of `cells` cells (all `Unlocked(0)` holding `0`) rooted in the answered set, and the
+/// class index used for fresh pair objects.
+fn world(workers: u32, cells: usize, initial_words: usize) -> (Heap, RootSet, ClassIndex) {
+    let mut heap = Heap::new(HeapConfig {
+        initial_words,
+        max_words: 1 << 22,
+        workers,
+        ..HeapConfig::default()
+    });
+    let class = heap.classes_mut().define(record()).expect("a class");
+    let mut roots = RootSet::new();
+    let nil = heap
+        .alloc(
+            WorkerId(0),
+            &mut roots,
+            AllocRequest::pointers(class, 0).with_tag(Tag::VALUE),
+        )
+        .expect("nil");
+    heap.set_nil(nil);
+    let storage = heap
+        .alloc(
+            WorkerId(0),
+            &mut roots,
+            AllocRequest::pointers(class, so::slot_count(cells)).with_tag(Tag::RUNTIME),
+        )
+        .expect("the storage object");
+    initialise(&heap, storage, cells, int(0), Oop::NULL);
+    roots.push(storage);
+    (heap, roots, class)
+}
+
+/// Runs `bodies` on threads attached as workers `1..=bodies.len()` of `shared`; the caller
+/// waits in a managed wait with `roots` lent (it may be asked to park for a collection).
+/// The body of one worker thread: it receives the worker's heap handle.
+type Body<T> = Box<dyn FnOnce(Heap) -> T + Send>;
+
+fn run_workers<T: Send + 'static>(
+    heap: &mut Heap,
+    roots: &mut RootSet,
+    bodies: Vec<Body<T>>,
+) -> Vec<T> {
+    let shared: Arc<SharedHeap> = Arc::clone(heap.shared());
+    // Every worker is attached before any of them runs (as the executor's pool does), so every
+    // round of the handshake knows all of them.
+    let workers: Vec<Heap> = (0..bodies.len())
+        .map(|i| shared.attach(WorkerId(i as u32 + 1)))
+        .collect();
+    let handles: Vec<thread::JoinHandle<T>> = bodies
+        .into_iter()
+        .zip(workers)
+        .map(|(body, worker)| thread::spawn(move || body(worker)))
+        .collect();
+    heap.idle(&mut [roots], || {
+        handles
+            .into_iter()
+            .map(|h| h.join().expect("a worker thread"))
+            .collect()
+    })
+}
+
+/// The storage oop of a thread's own roots, after polling its safepoint.
+fn storage_after_poll(heap: &mut Heap, roots: &mut RootSet) -> Oop {
+    heap.safepoint(&mut [roots]);
+    roots[0]
+}
+
+#[test]
+fn contended_writers_get_unique_increasing_versions_and_never_tick_the_clock() {
+    const WRITERS: u32 = 4;
+    const CELLS: usize = 3;
+    const WRITES: i64 = 2_000;
+    let (mut heap, mut roots, _) = world(WRITERS + 2, CELLS, 1 << 16);
+    let storage = roots[0];
+    let clock = GVC.load(Ordering::SeqCst);
+    let mut bodies: Vec<Body<Vec<(usize, u64)>>> = Vec::new();
+    for w in 0..WRITERS {
+        bodies.push(Box::new(move |mut heap: Heap| {
+            let mut roots = RootSet::new();
+            roots.push(storage);
+            let mut versions = Vec::new();
+            for k in 0..WRITES {
+                let storage = storage_after_poll(&mut heap, &mut roots);
+                let cell = (k as usize + w as usize) % CELLS;
+                // The value encodes the writer and its sequence number.
+                let value = int(i64::from(w) * 1_000_000 + k);
+                let version = write_cell(&heap, storage, cell, value).expect("a free cell");
+                versions.push((cell, version));
+            }
+            versions
+        }));
+    }
+    // A reader checks that every writer's values appear in its program order in each cell.
+    bodies.push(Box::new(move |mut heap: Heap| {
+        let mut roots = RootSet::new();
+        roots.push(storage);
+        let mut last = [[-1i64; WRITERS as usize]; CELLS];
+        for _ in 0..WRITES * 2 {
+            let storage = storage_after_poll(&mut heap, &mut roots);
+            for (cell, seen) in last.iter_mut().enumerate() {
+                let v = read_cell(&heap, storage, cell)
+                    .expect("a cell reads")
+                    .small_integer_value()
+                    .expect("a SmallInteger");
+                if v == 0 {
+                    continue;
+                }
+                let (writer, seq) = ((v / 1_000_000) as usize, v % 1_000_000);
+                assert!(
+                    seq >= seen[writer],
+                    "writer {writer} went back in cell {cell}"
+                );
+                seen[writer] = seq;
+            }
+        }
+        Vec::new()
+    }));
+    let results = run_workers(&mut heap, &mut roots, bodies);
+    let storage = roots[0];
+    for cell in 0..CELLS {
+        let mut versions: Vec<u64> = results
+            .iter()
+            .flatten()
+            .filter(|(c, _)| *c == cell)
+            .map(|(_, v)| *v)
+            .collect();
+        let writes = versions.len() as u64;
+        versions.sort_unstable();
+        versions.dedup();
+        assert_eq!(
+            versions.len() as u64,
+            writes,
+            "no two writes share a version"
+        );
+        assert_eq!(
+            versions,
+            (clock + 1..=clock + writes).collect::<Vec<_>>(),
+            "every write of cell {cell} raised its version by one"
+        );
+        // The orec round trip: unlocked again, at the last version.
+        let orec = Orec::from_oop(heap.slot_seqcst(storage, so::orec_slot(cell)));
+        assert_eq!(orec, Some(Orec::Unlocked(clock + writes)));
+    }
+    assert_eq!(
+        GVC.load(Ordering::SeqCst),
+        clock,
+        "ordinary writes never advance the global clock (ADR-006, ADR-011 E.2)"
+    );
+}
+
+#[test]
+fn readers_never_see_a_partially_published_pair() {
+    // Writers publish fresh pairs {x. 100 - x} through one cell while allocating enough to
+    // collect many times; readers always find x + y = 100 (§3.4, ADR-011 E.2).
+    const WRITERS: u32 = 3;
+    const READERS: u32 = 3;
+    const ROUNDS: i64 = 3_000;
+    let (mut heap, mut roots, class) = world(WRITERS + READERS + 1, 1, 1 << 13);
+    let storage = roots[0];
+    let mut bodies: Vec<Body<u64>> = Vec::new();
+    for w in 0..WRITERS {
+        bodies.push(Box::new(move |mut heap: Heap| {
+            let mut roots = RootSet::new();
+            roots.push(storage);
+            for k in 0..ROUNDS {
+                let x = (k * 7 + i64::from(w)) % 101;
+                // Garbage first, so that the space fills and the workers collect; nothing below
+                // is a GC point until the pair is published.
+                for _ in 0..4 {
+                    heap.alloc(heap.worker(), &mut roots, AllocRequest::pointers(class, 6))
+                        .expect("garbage");
+                }
+                let pair = heap
+                    .alloc(heap.worker(), &mut roots, AllocRequest::pointers(class, 2))
+                    .expect("a pair");
+                heap.set_slot(pair, 0, int(x));
+                heap.set_slot(pair, 1, int(100 - x));
+                heap.set_tag(pair, Tag::VALUE);
+                let storage = roots[0];
+                write_cell(&heap, storage, 0, pair).expect("a free cell");
+                heap.safepoint(&mut [&mut roots]);
+            }
+            0
+        }));
+    }
+    for _ in 0..READERS {
+        bodies.push(Box::new(move |mut heap: Heap| {
+            let mut roots = RootSet::new();
+            roots.push(storage);
+            let mut seen = 0u64;
+            for _ in 0..ROUNDS * 2 {
+                let storage = storage_after_poll(&mut heap, &mut roots);
+                let pair = read_cell(&heap, storage, 0).expect("a cell reads");
+                if pair.is_reference() {
+                    let x = heap.slot(pair, 0).small_integer_value();
+                    let y = heap.slot(pair, 1).small_integer_value();
+                    assert_eq!(x.zip(y).map(|(x, y)| x + y), Some(100), "a torn pair");
+                    seen += 1;
+                }
+            }
+            seen
+        }));
+    }
+    let seen: u64 = run_workers(&mut heap, &mut roots, bodies).into_iter().sum();
+    assert!(seen > 0, "the readers saw published pairs");
+    assert!(
+        heap.collections() > 0,
+        "the run collected while pairs were published"
+    );
+}
+
+/// One litmus iteration per round: `threads` bodies run after a barrier, each answering its
+/// observation; the cells are reset to 0 before every round by the first thread.
+fn litmus(
+    threads: usize,
+    rounds: usize,
+    cells: usize,
+    body: fn(usize, &Heap, Oop) -> (i64, i64),
+) -> Vec<Vec<(i64, i64)>> {
+    let (mut heap, mut roots, _) = world(threads as u32 + 1, cells, 1 << 12);
+    let storage = roots[0];
+    let start = Arc::new(Barrier::new(threads));
+    let end = Arc::new(Barrier::new(threads));
+    let bodies: Vec<Body<Vec<(i64, i64)>>> = (0..threads)
+        .map(|t| {
+            let (start, end) = (Arc::clone(&start), Arc::clone(&end));
+            Box::new(move |heap: Heap| {
+                let mut seen = Vec::with_capacity(rounds);
+                for _ in 0..rounds {
+                    if t == 0 {
+                        for cell in 0..cells {
+                            write_cell(&heap, storage, cell, int(0)).expect("reset");
+                        }
+                    }
+                    start.wait();
+                    seen.push(body(t, &heap, storage));
+                    end.wait();
+                }
+                seen
+            }) as Body<Vec<(i64, i64)>>
+        })
+        .collect();
+    // Nothing allocates in a litmus round, so no collection runs and no thread needs to poll.
+    run_workers(&mut heap, &mut roots, bodies)
+}
+
+fn read(heap: &Heap, storage: Oop, cell: usize) -> i64 {
+    read_cell(heap, storage, cell)
+        .expect("a cell reads")
+        .small_integer_value()
+        .expect("a SmallInteger")
+}
+
+fn write(heap: &Heap, storage: Oop, cell: usize, v: i64) {
+    write_cell(heap, storage, cell, int(v)).expect("a free cell");
+}
+
+#[test]
+fn store_buffering_never_shows_both_old_values() {
+    // SB: T0 writes x then reads y; T1 writes y then reads x. Under SC at least one sees 1.
+    let seen = litmus(2, 4_000, 2, |t, heap, s| match t {
+        0 => {
+            write(heap, s, 0, 1);
+            (read(heap, s, 1), 0)
+        }
+        _ => {
+            write(heap, s, 1, 1);
+            (read(heap, s, 0), 0)
+        }
+    });
+    for (a, b) in seen[0].iter().zip(&seen[1]) {
+        assert!(a.0 == 1 || b.0 == 1, "SB: both threads read the old value");
+    }
+}
+
+#[test]
+fn message_passing_never_shows_the_flag_without_the_data() {
+    // MP: T0 writes data then flag; T1 reads flag then data. flag = 1 implies data = 1.
+    let seen = litmus(2, 4_000, 2, |t, heap, s| match t {
+        0 => {
+            write(heap, s, 0, 1);
+            write(heap, s, 1, 1);
+            (0, 0)
+        }
+        _ => {
+            let flag = read(heap, s, 1);
+            let data = read(heap, s, 0);
+            (flag, data)
+        }
+    });
+    for (flag, data) in &seen[1] {
+        assert!(*flag == 0 || *data == 1, "MP: the flag without the data");
+    }
+}
+
+#[test]
+fn independent_reads_of_independent_writes_agree_on_one_order() {
+    // IRIW: T0 writes x, T1 writes y; T2 reads x then y, T3 reads y then x. T2 seeing x without
+    // y and T3 seeing y without x would need two orders of the writes.
+    let seen = litmus(4, 3_000, 2, |t, heap, s| match t {
+        0 => {
+            write(heap, s, 0, 1);
+            (0, 0)
+        }
+        1 => {
+            write(heap, s, 1, 1);
+            (0, 0)
+        }
+        2 => (read(heap, s, 0), read(heap, s, 1)),
+        _ => (read(heap, s, 1), read(heap, s, 0)),
+    });
+    for (r2, r3) in seen[2].iter().zip(&seen[3]) {
+        assert!(
+            !(r2.0 == 1 && r2.1 == 0 && r3.0 == 1 && r3.1 == 0),
+            "IRIW: the readers disagree on the order of the writes"
+        );
+    }
+}

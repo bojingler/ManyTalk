@@ -591,6 +591,11 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         concurrency::processes_snapshot,
     ),
     entry("ledgerCounts", E::Diagnostics, concurrency::ledger_counts),
+    entry(
+        "collectGarbage",
+        E::Diagnostics,
+        concurrency::collect_garbage,
+    ),
     entry("faultInject", E::Diagnostics, concurrency::fault_inject),
     entry(
         "childCreate",
@@ -746,7 +751,8 @@ mod tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(sorted.len(), names.len(), "duplicate primitive names");
-        assert_eq!(PRIMITIVES.len(), 123 + 12 + 12);
+        // + 1: `collectGarbage` (M2 slice 2, the H2 hand-over tests of ADR-015).
+        assert_eq!(PRIMITIVES.len(), 123 + 12 + 12 + 1);
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();
         assert_eq!(registry.len(), PRIMITIVES.len());

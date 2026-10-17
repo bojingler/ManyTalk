@@ -41,7 +41,9 @@
 //!   process-owned reference (§4.9). Reads proceed unchanged.
 //!
 //! Milestone M2 adds [`boundary`] (the validation engine of §7, ADR-011 D.2) and [`shared`] (the
-//! versioned-cell protocol of shared-storage cells, ADR-006 hook 1, ADR-011 E.2). Borrows,
+//! versioned-cell protocol of shared-storage cells, ADR-006 hook 1, ADR-011 E.2); slice 2 puts
+//! the tables behind [`SharedTables`], the reader-writer lock every worker shares (the barrier's
+//! fast path never touches it), and gives the cell protocol its real compare-and-swap. Borrows,
 //! leases, grants and escrow endpoints are typed stubs in [`tables`] that answer the error
 //! category their failure contract names; they arrive with the ledger (M2) and M4.
 
@@ -50,17 +52,19 @@ pub mod boundary;
 mod context;
 mod quiesce;
 pub mod shared;
+mod shared_tables;
 pub mod tables;
 
 pub use barrier::{
-    AccessFault, Denied, Trusted, bytes_trusted, read_byte, read_byte_trusted, read_bytes,
-    read_slot, read_slot_resolving, read_slot_trusted, read_word, read_word_trusted, resolve,
-    shared_store_check, write_byte, write_byte_trusted, write_slot, write_slot_resolving,
-    write_slot_trusted, write_word, write_word_trusted,
+    AccessFault, Denied, Trusted, bytes_trusted, publish_slot_once_trusted, read_byte,
+    read_byte_trusted, read_bytes, read_slot, read_slot_resolving, read_slot_trusted, read_word,
+    read_word_trusted, resolve, shared_store_check, write_byte, write_byte_trusted, write_slot,
+    write_slot_resolving, write_slot_trusted, write_word, write_word_trusted,
 };
 pub use boundary::{BoundaryKinds, Mode, Recipient, Violation};
 pub use context::{Access, AuthorityContext, CACHE_WAYS, Selection};
 pub use quiesce::{Quiescer, SingleWorker};
+pub use shared_tables::SharedTables;
 pub use tables::{
     AuthorityTables, Domain, Endpoint, EndpointId, EndpointState, FootprintId, FootprintKind,
     FootprintRecord, Lease, LeaseId, LeaseKind, Region, RegionId, SharedMode, SharedRef,

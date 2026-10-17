@@ -129,62 +129,61 @@ fn spin(rounds: u64) {
 #[test]
 fn claim_racing_abandonment_accepts_exactly_one() {
     const SEEDS: u64 = 64;
-    RowTest::new(MODULE, "claim_racing_abandonment_accepts_exactly_one")
-        .over_seeds(SEEDS)
-        .run(|| {
-            for seed in 1..=SEEDS {
-                let ledger = ledger();
-                let mut reservation = ledger.reserve(Plan::ONE_ENDPOINT).unwrap();
-                let endpoint = ledger.accept_endpoint(
-                    &mut reservation,
-                    EndpointInit {
-                        recipient: Recipient::Process(Pid(7)),
-                        handle: Oop::NULL,
-                    },
-                );
-                assert!(publish(&ledger, endpoint, Oop::small_integer(99).unwrap()));
-                assert_eq!(ledger.counts().ready_endpoints, 1, "seed {seed}");
+    RowTest::new(MODULE, "claim_racing_abandonment_accepts_exactly_one").run_seeds(
+        SEEDS,
+        |seed| {
+            let ledger = ledger();
+            let mut reservation = ledger.reserve(Plan::ONE_ENDPOINT).unwrap();
+            let endpoint = ledger.accept_endpoint(
+                &mut reservation,
+                EndpointInit {
+                    recipient: Recipient::Process(Pid(7)),
+                    handle: Oop::NULL,
+                },
+            );
+            assert!(publish(&ledger, endpoint, Oop::small_integer(99).unwrap()));
+            assert_eq!(ledger.counts().ready_endpoints, 1, "seed {seed}");
 
-                let mut rng = Xorshift64Star::new(seed);
-                let claim_delay = rng.next_below(48);
-                let abandon_delay = rng.next_below(48);
-                let (claimed, abandoned) = thread::scope(|scope| {
-                    let claimer = scope.spawn(|| {
-                        spin(claim_delay);
-                        propose_claim(&ledger, endpoint)
-                    });
-                    let abandoner = scope.spawn(|| {
-                        spin(abandon_delay);
-                        propose_abandon(&ledger, endpoint)
-                    });
-                    (claimer.join().unwrap(), abandoner.join().unwrap())
+            let mut rng = Xorshift64Star::new(seed);
+            let claim_delay = rng.next_below(48);
+            let abandon_delay = rng.next_below(48);
+            let (claimed, abandoned) = thread::scope(|scope| {
+                let claimer = scope.spawn(|| {
+                    spin(claim_delay);
+                    propose_claim(&ledger, endpoint)
                 });
+                let abandoner = scope.spawn(|| {
+                    spin(abandon_delay);
+                    propose_abandon(&ledger, endpoint)
+                });
+                (claimer.join().unwrap(), abandoner.join().unwrap())
+            });
 
-                assert!(
-                    claimed ^ abandoned,
-                    "seed {seed}: claim accepted {claimed}, abandonment accepted {abandoned}; exactly one must"
-                );
-                let state = state_of(&ledger, endpoint);
-                let counts = ledger.counts();
-                assert_eq!(counts.ready_endpoints, 0, "seed {seed}");
-                if claimed {
-                    assert_eq!(state, EndpointState::Claimed, "seed {seed}");
-                    assert_eq!(counts.discarded_units, 0, "seed {seed}: a claimed unit is never discarded");
-                    assert_eq!(counts.abandoned_endpoints, 0, "seed {seed}");
-                } else {
-                    assert_eq!(state, EndpointState::Abandoned, "seed {seed}");
-                    assert_eq!(counts.discarded_units, 1, "seed {seed}: the abandoned unit is discarded once");
-                    assert_eq!(counts.abandoned_endpoints, 1, "seed {seed}");
-                }
-                // The loser, and any later proposal of either kind, changes nothing (§4.19.3,
-                // §4.20.3: a claim finds Claimed/Abandoned, an abandonment of a claimed endpoint
-                // is TransferStateError, of an abandoned one idempotent).
-                assert!(!propose_claim(&ledger, endpoint), "seed {seed}");
-                assert!(!propose_abandon(&ledger, endpoint), "seed {seed}");
-                assert_eq!(state_of(&ledger, endpoint), state, "seed {seed}");
-                assert_eq!(ledger.counts().discarded_units, counts.discarded_units, "seed {seed}");
+            assert!(
+                claimed ^ abandoned,
+                "seed {seed}: claim accepted {claimed}, abandonment accepted {abandoned}; exactly one must"
+            );
+            let state = state_of(&ledger, endpoint);
+            let counts = ledger.counts();
+            assert_eq!(counts.ready_endpoints, 0, "seed {seed}");
+            if claimed {
+                assert_eq!(state, EndpointState::Claimed, "seed {seed}");
+                assert_eq!(counts.discarded_units, 0, "seed {seed}: a claimed unit is never discarded");
+                assert_eq!(counts.abandoned_endpoints, 0, "seed {seed}");
+            } else {
+                assert_eq!(state, EndpointState::Abandoned, "seed {seed}");
+                assert_eq!(counts.discarded_units, 1, "seed {seed}: the abandoned unit is discarded once");
+                assert_eq!(counts.abandoned_endpoints, 1, "seed {seed}");
             }
-        });
+            // The loser, and any later proposal of either kind, changes nothing (§4.19.3,
+            // §4.20.3: a claim finds Claimed/Abandoned, an abandonment of a claimed endpoint
+            // is TransferStateError, of an abandoned one idempotent).
+            assert!(!propose_claim(&ledger, endpoint), "seed {seed}");
+            assert!(!propose_abandon(&ledger, endpoint), "seed {seed}");
+            assert_eq!(state_of(&ledger, endpoint), state, "seed {seed}");
+            assert_eq!(ledger.counts().discarded_units, counts.discarded_units, "seed {seed}");
+        },
+    );
 }
 
 // conforms: F-34.3-033
@@ -208,7 +207,7 @@ fn managed_discard_revives_no_authority_through_retained_aliases() {
         MODULE,
         "managed_discard_revives_no_authority_through_retained_aliases",
     )
-    .run(|| {
+    .run_seeds(1, |_| {
         let mut tables = AuthorityTables::new();
         let producer = 3;
         let recipient = 7;
@@ -347,7 +346,7 @@ fn unreachable_unclaimed_endpoint_is_abandoned_at_recipient_termination() {
         MODULE,
         "unreachable_unclaimed_endpoint_is_abandoned_at_recipient_termination",
     )
-    .run(|| {
+    .run_seeds(1, |_| {
         assert!(
             mt_heap::guard::settlement_guard_enabled() || !cfg!(debug_assertions),
             "the debug build arms the settlement guard"

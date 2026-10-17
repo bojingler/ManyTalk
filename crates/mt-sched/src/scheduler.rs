@@ -1,11 +1,18 @@
 //! The shared scheduling state of ADR-011 A.1: slots, bands, park and wake, seeded decisions,
 //! checkpoints, services, timers, the deadlock report.
 
+use std::cell::Cell;
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock};
 use std::time::{Duration, Instant};
+
+thread_local! {
+    /// The worker the current thread runs the executor loop of (`Scheduler::enter_worker`);
+    /// its requeues and wakes go to its own deque, a non-worker thread's to the injector.
+    static CURRENT_WORKER: Cell<Option<u32>> = const { Cell::new(None) };
+}
 
 use mt_authority::{Domain, Quiescer};
 use mt_core::{CheckpointId, ChildIdx, Deadline, Oop, Pid, PoolId, ServiceId, WorkerId};
@@ -45,8 +52,10 @@ pub enum Mode {
         /// The seed of every decision (`--seed N`, default 1).
         seed: u64,
     },
-    /// Slice 2: N worker threads over a shared heap (WS-A2). In slice 1 the executor treats it
-    /// as reference mode with the real clock.
+    /// Slice 2 (ADR-011 A.2): N worker threads over a shared heap, each with a work deque (the
+    /// mutex-protected deque of the record, Chase–Lev deferred) and a global injection queue,
+    /// the real clock, no seeded decision (an unscripted checkpoint is a no-op), a wall-clock
+    /// timeout per test instead of structural deadlock detection alone.
     Parallel {
         /// Number of worker threads (`--workers N`).
         workers: u32,
@@ -230,6 +239,50 @@ impl Queues {
     fn len(&self) -> usize {
         self.bands.iter().map(VecDeque::len).sum()
     }
+
+    fn empty() -> Queues {
+        Queues {
+            bands: [VecDeque::new(), VecDeque::new(), VecDeque::new()],
+        }
+    }
+
+    /// Removes `pid` wherever it sits; `true` when found.
+    fn remove(&mut self, pid: Pid) -> bool {
+        for band in self.bands.iter_mut() {
+            if let Some(i) = band.iter().position(|&p| p == pid) {
+                band.remove(i);
+                return true;
+            }
+        }
+        false
+    }
+}
+
+/// The work deque of one worker (ADR-011 A.2: `Mutex<VecDeque<Pid>>` behind `push/pop/steal`,
+/// one per band): the owner pushes at the back and pops at the front — a process that yields
+/// goes behind the others of its band, which is the service guarantee of §27.2 on one worker —,
+/// a thief takes from the back. The record names Chase–Lev as the lock-free successor; it needs
+/// `unsafe` outside `mt-heap` (ADR-007) and is deferred until the soak shows this lock.
+struct WorkDeque {
+    bands: Mutex<Queues>,
+    /// Weighted round-robin position of the owner's band choice (no randomness in parallel
+    /// mode).
+    turn: AtomicU32,
+}
+
+impl WorkDeque {
+    fn new() -> WorkDeque {
+        let deque = WorkDeque {
+            bands: Mutex::new(Queues::empty()),
+            turn: AtomicU32::new(0),
+        };
+        drop(lock(&deque.bands));
+        deque
+    }
+
+    fn len(&self) -> usize {
+        lock(&self.bands).len()
+    }
 }
 
 struct Installed {
@@ -270,8 +323,14 @@ pub struct Scheduler {
     quantum_max: u32,
     rng: Mutex<Xorshift64Star>,
     slots: RwLock<Vec<Option<Arc<ProcessSlot>>>>,
+    /// The injection queue: every runnable process in reference mode; in parallel mode the
+    /// spawns and wakes of non-worker threads (the host, the service pool).
     queues: Mutex<Queues>,
+    /// One deque per worker in parallel mode; empty in reference mode.
+    deques: Vec<WorkDeque>,
     runnable: Condvar,
+    /// Workers waiting in `wait_for_runnable` (a push notifies only when someone waits).
+    idle_workers: AtomicUsize,
     checkpoints: Mutex<CheckpointState>,
     services: Mutex<ServiceTable>,
     timers: Mutex<BinaryHeap<Reverse<(Deadline, Pid)>>>,
@@ -280,6 +339,8 @@ pub struct Scheduler {
     next_pid: AtomicU32,
     live: AtomicUsize,
     picks: AtomicU64,
+    picks_turn: AtomicU32,
+    steals: AtomicU64,
 }
 
 impl std::fmt::Debug for Scheduler {
@@ -306,10 +367,15 @@ impl Scheduler {
             quantum_max: DEFAULT_QUANTUM,
             rng: Mutex::new(Xorshift64Star::new(seed)),
             slots: RwLock::new(Vec::new()),
-            queues: Mutex::new(Queues {
-                bands: [VecDeque::new(), VecDeque::new(), VecDeque::new()],
-            }),
+            queues: Mutex::new(Queues::empty()),
+            deques: match mode {
+                Mode::Reference { .. } => Vec::new(),
+                Mode::Parallel { workers } => {
+                    (0..workers.max(1)).map(|_| WorkDeque::new()).collect()
+                }
+            },
             runnable: Condvar::new(),
+            idle_workers: AtomicUsize::new(0),
             checkpoints: Mutex::new(CheckpointState::default()),
             services: Mutex::new(ServiceTable::default()),
             timers: Mutex::new(BinaryHeap::new()),
@@ -318,6 +384,8 @@ impl Scheduler {
             next_pid: AtomicU32::new(1),
             live: AtomicUsize::new(0),
             picks: AtomicU64::new(0),
+            picks_turn: AtomicU32::new(0),
+            steals: AtomicU64::new(0),
         };
         sched.warm_locks();
         sched
@@ -373,6 +441,28 @@ impl Scheduler {
         matches!(self.mode, Mode::Reference { .. })
     }
 
+    /// Number of workers the scheduler was configured for (1 in reference mode).
+    pub fn workers(&self) -> u32 {
+        match self.mode {
+            Mode::Reference { .. } => 1,
+            Mode::Parallel { workers } => workers.max(1),
+        }
+    }
+
+    /// Declares the current thread the executor loop of `worker` (parallel mode): its requeues
+    /// and wakes go to its own deque. A thread that never calls this (the service pool, a host
+    /// outside the loop) pushes to the injection queue. No API answers a worker identity to
+    /// Smalltalk code (ADR-006 hook 10); this is the executor's own bookkeeping.
+    pub fn enter_worker(&self, worker: WorkerId) {
+        CURRENT_WORKER.with(|w| w.set(Some(worker.0)));
+    }
+
+    /// The deque of the current thread's worker, if it has one.
+    fn own_deque(&self) -> Option<&WorkDeque> {
+        let index = CURRENT_WORKER.with(Cell::get)?;
+        self.deques.get(index as usize)
+    }
+
     /// A fresh pid: the index of the slot the process will occupy.
     pub fn next_pid(&self) -> u32 {
         self.next_pid.fetch_add(1, Ordering::Relaxed)
@@ -401,10 +491,112 @@ impl Scheduler {
     }
 
     fn push_runnable(&self, pid: Pid, band: u8) {
-        let mut queues = lock(&self.queues);
-        queues.bands[band.min(2) as usize].push_back(pid);
-        drop(queues);
-        self.runnable.notify_all();
+        self.push(pid, band, true);
+    }
+
+    /// Pushes `pid` onto the current worker's deque (or the injection queue) and, with
+    /// `wake_idle`, wakes one idle worker for it.
+    fn push(&self, pid: Pid, band: u8, wake_idle: bool) {
+        // A push from inside settlement (a `NoAllocZone`, §27.6.8) goes to the injection queue,
+        // whose bands `spawn` keeps large enough for every live process; a worker's own deque is
+        // not reserved, and growing it there would allocate.
+        let own = if mt_core::no_alloc::is_active() {
+            None
+        } else {
+            self.own_deque()
+        };
+        match own {
+            Some(deque) => {
+                lock(&deque.bands).bands[band.min(2) as usize].push_back(pid);
+            }
+            None => {
+                lock(&self.queues).bands[band.min(2) as usize].push_back(pid);
+            }
+        }
+        if wake_idle && (self.idle_workers.load(Ordering::Acquire) > 0 || self.is_reference()) {
+            // Under the injector's lock, which a waiter holds from its emptiness check into
+            // its wait: the notification is never lost between the two. One new runnable
+            // process needs one worker: waking every idle worker for it made them all contend
+            // for the queue locks (the soak's profile, ADR-011 A.2). The reference worker is the
+            // only waiter of its mode, so it is woken either way.
+            let _serialised = lock(&self.queues);
+            self.runnable.notify_one();
+        }
+    }
+
+    /// Weighted round-robin over the non-empty bands of `queues` without randomness: the
+    /// position `turn` walks the weights, so the high band is served `weights[2]` times per
+    /// cycle, the low band `weights[0]` times, and a band is never skipped while it has work.
+    fn pop_weighted(&self, queues: &mut Queues, turn: &AtomicU32) -> Option<Pid> {
+        let total: u32 = self.weights.iter().sum();
+        let start = turn.fetch_add(1, Ordering::Relaxed) % total.max(1);
+        let mut at = start;
+        for _ in 0..3 {
+            let band = if at < self.weights[0] {
+                0
+            } else if at < self.weights[0] + self.weights[1] {
+                1
+            } else {
+                2
+            };
+            if let Some(pid) = queues.bands[band].pop_front() {
+                return Some(pid);
+            }
+            // That band is empty: move on to the next band's first position.
+            at = match band {
+                0 => self.weights[0],
+                1 => self.weights[0] + self.weights[1],
+                _ => 0,
+            };
+        }
+        queues.bands.iter_mut().find_map(VecDeque::pop_front)
+    }
+
+    /// Parallel mode: own deque, then the injection queue, then a steal from another worker's
+    /// deque (the back, where the owner pushes), pool eligibility checked on the stolen pid.
+    fn pick_parallel(&self, worker: WorkerId) -> Option<Pid> {
+        let n = self.deques.len();
+        let me = worker.0 as usize;
+        if let Some(deque) = self.deques.get(me) {
+            let mut queues = lock(&deque.bands);
+            if let Some(pid) = self.pop_weighted(&mut queues, &deque.turn) {
+                return Some(pid);
+            }
+        }
+        {
+            let mut queues = lock(&self.queues);
+            if let Some(pid) = self.pop_weighted(&mut queues, &self.picks_turn) {
+                return Some(pid);
+            }
+        }
+        let my_pool = self.worker_pool(worker);
+        for k in 1..n.max(1) {
+            let victim = (me + k) % n;
+            let deque = &self.deques[victim];
+            let mut queues = lock(&deque.bands);
+            for band in (0..3).rev() {
+                let Some(pid) = queues.bands[band].pop_back() else {
+                    continue;
+                };
+                if self.slot(pid).is_none_or(|s| s.pool() == my_pool) {
+                    self.steals.fetch_add(1, Ordering::Relaxed);
+                    return Some(pid);
+                }
+                // Not eligible for this pool: put it back where it was.
+                queues.bands[band].push_back(pid);
+            }
+        }
+        None
+    }
+
+    /// The pool `worker` serves: one default pool in M2 (§6.6; ADR-011 A.2 "one default pool").
+    fn worker_pool(&self, _worker: WorkerId) -> PoolId {
+        PoolId::DEFAULT
+    }
+
+    /// Steals so far (diagnostics of the soak).
+    pub fn steals(&self) -> u64 {
+        self.steals.load(Ordering::Relaxed)
     }
 
     /// Admits `process` (whose `pid` names its slot) as runnable in `band` and `pool`. A slot
@@ -450,7 +642,16 @@ impl Scheduler {
 
     /// Picks the next runnable process for `worker` (weighted round-robin over the bands; the
     /// band is drawn from the seed when several have work) and marks it `Running`.
-    pub fn pick(&self, _worker: WorkerId) -> Option<Pid> {
+    pub fn pick(&self, worker: WorkerId) -> Option<Pid> {
+        if !self.is_reference() {
+            let pid = self.pick_parallel(worker)?;
+            self.picks.fetch_add(1, Ordering::Relaxed);
+            if let Some(slot) = self.slot(pid) {
+                slot.wake_pending.store(false, Ordering::Release);
+                slot.set_state(SlotState::Running);
+            }
+            return Some(pid);
+        }
         let mut queues = lock(&self.queues);
         let non_empty = [0usize, 1, 2].map(|b| !queues.bands[b].is_empty());
         let count = non_empty.iter().filter(|&&b| b).count();
@@ -517,7 +718,12 @@ impl Scheduler {
         *lock(&slot.process) = Some(process);
         slot.wake_pending.store(false, Ordering::Release);
         slot.set_state(SlotState::Runnable);
-        self.push_runnable(pid, slot.band());
+        // The worker that requeues picks next. An idle worker is woken only when this worker's
+        // deque holds other work too: woken for a process that yields alone, it would steal it
+        // and the process would bounce between workers at every quantum (ADR-011 A.2; the
+        // futures demo measured a fifth more time for a loop that only yields).
+        let surplus = self.own_deque().is_none_or(|deque| deque.len() > 0);
+        self.push(pid, slot.band(), surplus);
     }
 
     /// Parks `process` on `reason` (B.2): records the wait edge, flushes the authority caches
@@ -562,7 +768,12 @@ impl Scheduler {
             self.push_runnable(pid, slot.band());
             return true;
         }
-        if slot.state() != SlotState::Running {
+        // A wake of a process that is neither waiting nor running is moot. Reference mode clears
+        // the flag; under several workers the check and the clear are not one step, and a clear
+        // that lands after the target was picked would erase the wake of its next park (a lost
+        // wake), so parallel mode leaves the flag for the next park to consume — at worst a
+        // spurious wake, which the re-executed primitive tolerates (ADR-011 B.2, A.2).
+        if self.is_reference() && slot.state() != SlotState::Running {
             slot.wake_pending.store(false, Ordering::Release);
         }
         false
@@ -582,15 +793,32 @@ impl Scheduler {
     /// Moves a runnable `pid` to the front of its band (helping, §27.3: "run the awaited
     /// process now"); `false` when it is not runnable.
     pub fn prefer(&self, pid: Pid) -> bool {
-        let mut queues = lock(&self.queues);
-        for band in queues.bands.iter_mut() {
-            if let Some(i) = band.iter().position(|&p| p == pid) {
-                band.remove(i);
-                band.push_front(pid);
-                return true;
+        if self.is_reference() {
+            let mut queues = lock(&self.queues);
+            for band in queues.bands.iter_mut() {
+                if let Some(i) = band.iter().position(|&p| p == pid) {
+                    band.remove(i);
+                    band.push_front(pid);
+                    return true;
+                }
             }
+            return false;
         }
-        false
+        // Parallel mode: take the producer from wherever it waits — the injector or any
+        // worker's deque — and run it next on this worker ("run the awaited process now").
+        let Some(band) = self.slot(pid).map(|s| s.band().min(2) as usize) else {
+            return false;
+        };
+        let found = lock(&self.queues).remove(pid)
+            || self.deques.iter().any(|d| lock(&d.bands).remove(pid));
+        if !found {
+            return false;
+        }
+        match self.own_deque() {
+            Some(deque) => lock(&deque.bands).bands[band].push_front(pid),
+            None => lock(&self.queues).bands[band].push_front(pid),
+        }
+        true
     }
 
     /// The process a parking process should help (B.5): for a `Future` wait, the producer
@@ -615,13 +843,30 @@ impl Scheduler {
         let Some(slot) = self.slot(pid) else {
             return;
         };
-        if slot.state() != SlotState::Terminal {
-            self.live.fetch_sub(1, Ordering::AcqRel);
-        }
+        let was_live = slot.state() != SlotState::Terminal;
         *lock(&slot.process) = process;
         slot.wake_pending.store(false, Ordering::Release);
+        // The state goes terminal before the live count drops: a host that sees the count at
+        // zero then finds every slot terminal (its target's outcome included).
         slot.set_state(SlotState::Terminal);
+        if was_live {
+            self.live.fetch_sub(1, Ordering::AcqRel);
+        }
+        let _serialised = lock(&self.queues);
         self.runnable.notify_all();
+    }
+
+    /// Settles a process nobody takes back — a child, whose handle carries its outcome — and
+    /// forgets its slot: the `Box<Process>` is dropped, the pid no longer has a slot, and the
+    /// Process object is garbage unless the program holds it (ADR-011 A.2; a long run, a soak
+    /// or a server, no longer keeps every finished process). A wake or a lookup of the pid
+    /// afterwards finds nothing, as for a pid that never existed.
+    pub fn forget_settled(&self, pid: Pid) {
+        self.terminal(pid, None);
+        let mut slots = self.slots.write().unwrap_or_else(PoisonError::into_inner);
+        if let Some(entry) = slots.get_mut(pid.0 as usize) {
+            *entry = None;
+        }
     }
 
     /// Takes a settled process out of its slot (a host re-arming it with a new entry send).
@@ -644,9 +889,20 @@ impl Scheduler {
         self.live.load(Ordering::Acquire)
     }
 
-    /// Processes in the run queues.
+    /// Processes in the run queues (the injector and every worker's deque).
     pub fn runnable_count(&self) -> usize {
-        lock(&self.queues).len()
+        lock(&self.queues).len() + self.deques.iter().map(WorkDeque::len).sum::<usize>()
+    }
+
+    /// Processes a worker is stepping right now.
+    pub fn running_count(&self) -> usize {
+        self.pids()
+            .into_iter()
+            .filter(|p| {
+                self.slot(*p)
+                    .is_some_and(|s| s.state() == SlotState::Running)
+            })
+            .count()
     }
 
     /// Processes parked on a wait edge.
@@ -663,15 +919,27 @@ impl Scheduler {
     /// Blocks the calling worker until a process is runnable or `timeout` passes; `true` iff
     /// one is runnable. Wakes and spawns notify, so no runnable process is missed.
     pub fn wait_for_runnable(&self, timeout: Duration) -> bool {
+        self.idle_workers.fetch_add(1, Ordering::AcqRel);
         let queues = lock(&self.queues);
-        if queues.len() > 0 {
+        if queues.len() > 0 || self.deques.iter().any(|d| d.len() > 0) {
+            drop(queues);
+            self.idle_workers.fetch_sub(1, Ordering::AcqRel);
             return true;
         }
         let (queues, _) = self
             .runnable
             .wait_timeout(queues, timeout)
             .unwrap_or_else(PoisonError::into_inner);
-        queues.len() > 0
+        let runnable = queues.len() > 0 || self.deques.iter().any(|d| d.len() > 0);
+        drop(queues);
+        self.idle_workers.fetch_sub(1, Ordering::AcqRel);
+        runnable
+    }
+
+    /// Wakes every worker waiting in [`wait_for_runnable`](Self::wait_for_runnable) (the
+    /// executor's shutdown, after setting the workers' stop bits).
+    pub fn wake_workers(&self) {
+        self.runnable.notify_all();
     }
 
     // --- services and timers (B.3) ---
@@ -1033,8 +1301,13 @@ impl Scheduler {
             let Some(slot) = self.slot(pid) else {
                 continue;
             };
-            if slot.state() != SlotState::Waiting {
-                continue;
+            match slot.state() {
+                SlotState::Waiting => {}
+                // Parallel mode (ADR-011 A.2): another worker is stepping it, or it sits in a
+                // queue, so progress is possible. The reference worker asks between steps only,
+                // and its report lists the parked processes whatever the others do.
+                SlotState::Running | SlotState::Runnable if !self.is_reference() => return None,
+                _ => continue,
             }
             let reason = lock(&slot.process).as_deref().and_then(|p| p.wait_edge);
             let part = match reason {
@@ -1119,9 +1392,12 @@ impl Scheduler {
 }
 
 impl Quiescer for Scheduler {
-    /// Slice 1: the one worker is the caller, already at a safepoint; parked processes have
-    /// their caches flushed (again) so a retained alias reaches the slow path. Slice 2 runs the
-    /// handshake of ADR-011 A.2.
+    /// Flushes the authority caches of every parked process (again), so a retained alias
+    /// reaches the slow path when its process runs next. In reference mode the one worker is the
+    /// caller, already at a safepoint; under the parallel executor the caller has stopped the
+    /// world first (`mt_interp::Interpreter::quiesce` runs `mt_heap::Heap::quiesce`, where every
+    /// other worker flushes the caches of the process it runs before it parks, ADR-011 A.2), and
+    /// this flush covers the processes no worker was running.
     fn quiesce(&self, _affected: &[Domain]) {
         self.flush_parked_caches();
     }

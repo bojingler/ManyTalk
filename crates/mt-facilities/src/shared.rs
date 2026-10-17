@@ -27,7 +27,6 @@ fn admissible(interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
     boundary::validate(
         heap,
         &interp.authority,
-        interp.authority.boundary_kinds(),
         value,
         Recipient::Shared,
         Mode::RepeatedSharing,

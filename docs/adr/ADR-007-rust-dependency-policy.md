@@ -31,6 +31,15 @@ would write ourselves.
   *Note 2026-10-17 (ADR-011 A.2):* no change in M2 — `mt-sched`'s work deque is a
   `Mutex<VecDeque<Pid>>` behind `push/pop/steal`; a Chase–Lev deque, if the 16-core soak shows
   the lock, needs an amendment of this record for the one `unsafe` module `mt-sched::deque`.*
+  *Note 2026-10-17 (ADR-011 A.2, slice 2):* the shared heap keeps every new `unsafe` inside
+  `mt-heap`, each block with its `// SAFETY:` comment:
+  - the construction of `Box<[AtomicU64]>` from a zeroed `Box<[u64]>` (`space`; identical layout,
+    one allocation, reconstructed once);
+  - the atomic class table built the same way over five-word slots (`classes`);
+  - the lent roots of the safepoint handshake (`handshake::Lent`): a raw `*mut dyn Roots` that
+    a parked worker publishes and keeps valid by staying inside the lending call until the round
+    is released.
+  No other crate uses `unsafe`; the work deque is still a mutex.*
 - **Auditing**: `cargo tree` is reviewed when a dependency changes; a `cargo deny` configuration
   is added once the first third-party normal dependency lands.
 

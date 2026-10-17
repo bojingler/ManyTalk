@@ -23,6 +23,14 @@
 //! alone when the file exists, so the stage-2 gate can merge the Rust entries into the corpus
 //! run's file or keep a second file; `conformance_results.py` accepts both.
 //!
+//! The soak (the second half of the stage-2 gate, `--require-soak 1000` of
+//! `tools/conformance_results.py`): with `MT_SOAK_SEEDS=N` set, every row test that runs its body
+//! through [`RowTest::run_seeds`] runs it once per seed `1..=N` and records `seeds_run: N` — a
+//! seeded body uses the seed, a deterministic one is repeated (as a parallel `manytalk test`
+//! seed is a repetition, ADR-011 A.2). `MT_RESULTS=build/results-soak.json MT_SOAK_SEEDS=1000
+//! cargo test -p mt-conformance --test ledger_rows` merges the Rust rows into the soak file of
+//! `manytalk test --parallel --seeds 1..1000`.
+//!
 //! The JSON reader and writer are the small subset the schema needs (objects, arrays, strings,
 //! numbers, booleans, null); numbers round-trip as their source text, so no value is reformatted.
 
@@ -45,6 +53,16 @@ pub const MODE_ENV: &str = "MT_RESULTS_MODE";
 pub const CRATE: &str = "mt-conformance";
 /// `run.tool` of a file this adapter creates.
 pub const TOOL: &str = "cargo test -p mt-conformance";
+/// The environment variable that turns the row tests into a soak of that many seeds.
+pub const SOAK_ENV: &str = "MT_SOAK_SEEDS";
+
+/// The seed count of a soak (`MT_SOAK_SEEDS`, a positive integer), if one is asked for.
+pub fn soak_seeds() -> Option<u64> {
+    env::var(SOAK_ENV)
+        .ok()
+        .and_then(|value| value.trim().parse().ok())
+        .filter(|&count| count > 0)
+}
 
 /// The outcome of one entry (the results schema's `status`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -163,6 +181,25 @@ impl RowTest {
         self.seed = Some(seed);
         self.seeds_run = None;
         self
+    }
+
+    /// Runs `body` once per seed `1..=count` and records the count, where `count` is
+    /// `MT_SOAK_SEEDS` when a soak asks for one and `default` otherwise. A test of one
+    /// deterministic scenario passes `default` 1 and records no seed outside a soak (an ordinary
+    /// single run); a seeded one passes its own seed count.
+    pub fn run_seeds(self, default: u64, body: impl Fn(u64)) {
+        let soak = soak_seeds();
+        let count = soak.unwrap_or(default).max(1);
+        let test = if soak.is_some() || count > 1 {
+            self.over_seeds(count)
+        } else {
+            self
+        };
+        test.run(|| {
+            for seed in 1..=count {
+                body(seed);
+            }
+        });
     }
 
     /// The results name.
@@ -777,6 +814,13 @@ mod tests {
         assert_eq!(RowTest::new("m", "t").with_seed(7).seed, Some(7));
         // Without MT_RESULTS (the tests never set it) the run is inert and answers the body.
         assert_eq!(RowTest::new("m", "t").run(|| 42), 42);
+        // `run_seeds` runs the body once per seed: its default count, or MT_SOAK_SEEDS in a soak.
+        let runs = std::cell::Cell::new(0u64);
+        RowTest::new("m", "seeded").run_seeds(3, |seed| {
+            assert_eq!(seed, runs.get() + 1);
+            runs.set(seed);
+        });
+        assert_eq!(runs.get(), soak_seeds().unwrap_or(3));
         let caught =
             panic::catch_unwind(|| RowTest::new("m", "panics").run(|| panic!("seed 3: boom")));
         assert_eq!(panic_message(&caught.unwrap_err()), "seed 3: boom");

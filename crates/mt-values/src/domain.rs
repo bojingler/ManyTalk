@@ -2,6 +2,7 @@
 //! constraint vocabulary (§1.9.2).
 
 use std::fmt;
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// The identity of an equality domain: a 48-bit number that is the only thing two values
 /// compare by before their keys (§1.7.3). The five privileged domains have fixed ids below
@@ -131,11 +132,28 @@ impl PrivilegedDomain {
 }
 
 /// Fresh nominal domain ids (§1.7.2). Ids only move forward; the next id is the generator's
-/// whole state and travels with the image in [`crate::ValuesState`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// whole state and travels with the image in [`crate::ValuesState`]. The counter is atomic, so
+/// one `Values` serves every worker without a lock (M2 slice 2).
+#[derive(Debug)]
 pub struct DomainGenerator {
-    next: u64,
+    next: AtomicU64,
 }
+
+impl Clone for DomainGenerator {
+    fn clone(&self) -> DomainGenerator {
+        DomainGenerator {
+            next: AtomicU64::new(self.next_raw()),
+        }
+    }
+}
+
+impl PartialEq for DomainGenerator {
+    fn eq(&self, other: &DomainGenerator) -> bool {
+        self.next_raw() == other.next_raw()
+    }
+}
+
+impl Eq for DomainGenerator {}
 
 /// All 2⁴⁸ − 16 nominal domain ids have been issued.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,7 +177,7 @@ impl DomainGenerator {
     /// A generator that starts at [`DomainId::FIRST_NOMINAL`].
     pub const fn new() -> DomainGenerator {
         DomainGenerator {
-            next: DomainId::FIRST_NOMINAL,
+            next: AtomicU64::new(DomainId::FIRST_NOMINAL),
         }
     }
 
@@ -169,20 +187,32 @@ impl DomainGenerator {
         if next < DomainId::FIRST_NOMINAL || next > DomainId::MAX + 1 {
             None
         } else {
-            Some(DomainGenerator { next })
+            Some(DomainGenerator {
+                next: AtomicU64::new(next),
+            })
         }
     }
 
     /// The id the next successful call to [`DomainGenerator::next_domain`] will answer.
-    pub const fn next_raw(&self) -> u64 {
-        self.next
+    pub fn next_raw(&self) -> u64 {
+        self.next.load(Ordering::Acquire)
     }
 
-    /// Issues a fresh id.
-    pub fn next_domain(&mut self) -> Result<DomainId, DomainsExhausted> {
-        let id = DomainId::new(self.next).ok_or(DomainsExhausted)?;
-        self.next += 1;
-        Ok(id)
+    /// Issues a fresh id (one compare-and-swap; two workers never receive the same id).
+    pub fn next_domain(&self) -> Result<DomainId, DomainsExhausted> {
+        let mut current = self.next.load(Ordering::Acquire);
+        loop {
+            let id = DomainId::new(current).ok_or(DomainsExhausted)?;
+            match self.next.compare_exchange_weak(
+                current,
+                current + 1,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Ok(id),
+                Err(seen) => current = seen,
+            }
+        }
     }
 }
 
@@ -255,13 +285,13 @@ mod tests {
 
     #[test]
     fn generator_moves_forward_and_exhausts() {
-        let mut g = DomainGenerator::new();
+        let g = DomainGenerator::new();
         assert_eq!(g.next_domain().unwrap().raw(), DomainId::FIRST_NOMINAL);
         assert_eq!(g.next_domain().unwrap().raw(), DomainId::FIRST_NOMINAL + 1);
         assert_eq!(g.next_raw(), DomainId::FIRST_NOMINAL + 2);
         assert_eq!(DomainGenerator::restore(3), None);
         assert_eq!(DomainGenerator::restore(DomainId::MAX + 2), None);
-        let mut g = DomainGenerator::restore(DomainId::MAX).unwrap();
+        let g = DomainGenerator::restore(DomainId::MAX).unwrap();
         assert_eq!(g.next_domain().unwrap().raw(), DomainId::MAX);
         assert_eq!(g.next_domain(), Err(DomainsExhausted));
         assert_eq!(g.next_raw(), DomainId::MAX + 1);

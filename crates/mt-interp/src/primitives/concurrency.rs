@@ -37,7 +37,7 @@ use mt_ledger::{
 use mt_process::{FaultCompletion, Marker, NativeKind, Pending, Process, Termination, WaitReason};
 use mt_sched::{FrameContext, Reach, ScheduleScript};
 
-use super::blocks::{activate_safe_callable, allocate_safe_callable};
+use super::blocks::{activate_safe_callable_for, allocate_safe_callable};
 use super::{PrimCall, PrimResult, int_arg};
 use crate::capture::{self, PlanError, TemplateError};
 use crate::placeholders::global_names;
@@ -431,7 +431,8 @@ pub fn processes_snapshot(
         rt_set_slot(heap, row, 3, state)?;
         let wait = match info.wait_kind {
             Some(kind) => interp.intern(heap, process, kind.as_bytes())?,
-            None => nil,
+            // Read afresh: the interning above is a GC point and `nil` moves with the heap.
+            None => interp.nil,
         };
         let row = interp.scratch.pop().expect("pushed above");
         rt_set_slot(heap, row, 0, small(i64::from(info.pid.0)))?;
@@ -478,6 +479,24 @@ pub fn ledger_counts(
     }
     heap.set_tag(array, Tag::VALUE);
     ret(array)
+}
+
+/// `RuntimeDiagnostics class >> collectGarbage`: a stop-the-world collection led by the calling
+/// worker (§29; ADR-011 A.2), answering the number of collections so far. Under the parallel
+/// executor every other worker parks at a safepoint and the leader copies their processes' objects
+/// — the hand-over H2 of ADR-015, which `Kernel-Tests.HandOverTest` checks word by word. A GC
+/// point: the primitive holds no oop across it.
+pub fn collect_garbage(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    {
+        let mut roots: [&mut dyn Roots; 2] = [process, interp];
+        heap.collect(&mut roots);
+    }
+    ret(small(heap.collections() as i64))
 }
 
 // --- fault injection (G) ---
@@ -533,10 +552,10 @@ pub fn fault_inject(
     // A scope whose process terminated with the block still open (an unhandled exception, a
     // cancellation) had its governor removed by the frame's drop hook; only the interpreter's
     // record is stale, and it must not refuse the next installation.
-    if interp.fault_scope.is_some() && !mt_ledger::has_governor() {
-        interp.fault_scope = None;
+    if interp.fault_scope().is_some() && !mt_ledger::has_governor() {
+        interp.set_fault_scope(None);
     }
-    if interp.fault_scope.is_some() {
+    if interp.fault_scope().is_some() {
         return interp.signal_from_primitive(
             heap,
             process,
@@ -552,7 +571,7 @@ pub fn fault_inject(
     mt_ledger::set_governor(Some(
         Arc::clone(&governor) as Arc<dyn mt_ledger::FaultGovernor>
     ));
-    interp.fault_scope = Some(governor);
+    interp.set_fault_scope(Some(governor));
     process.push_native(NativeKind::FaultScope, Marker::RuntimeCleanup, call.arity);
     process.frames.last_mut().expect("just pushed").code = call.method(interp);
     let block = call.arg(process, 4);
@@ -816,7 +835,8 @@ pub fn child_create(
     child.priority = 1;
     let callable = interp.scratch[mark];
     child.stack.push(callable);
-    activate_safe_callable(interp, heap, &mut child, 0)?;
+    // The creator (the running process) stays rooted while the child's environment is built.
+    activate_safe_callable_for(interp, heap, &mut child, 0, Some(process))?;
     interp.sched.spawn(
         Box::new(child),
         crate::executor::CHILD_BAND,

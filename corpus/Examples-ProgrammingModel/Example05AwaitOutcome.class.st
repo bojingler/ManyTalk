@@ -26,6 +26,13 @@ Class {
 	#category : 'Examples-ProgrammingModel'
 }
 
+{ #category : #fixture }
+Example05AwaitOutcome >> isParkedOnAFuture: aName [
+	"Whether the process named aName waits on a future (RuntimeDiagnostics processes, §31)."
+	^ RuntimeDiagnostics processes anySatisfy: [ :each |
+		(each at: 2) = aName and: [ (each at: 4) == #waiting and: [ (each at: 5) == #future ] ] ]
+]
+
 { #category : #examples }
 Example05AwaitOutcome >> testProducerCancellationIsDataWhileObserverCancellationIsControl [
 	<conforms: 'E-33.6-05'>
@@ -54,9 +61,13 @@ Example05AwaitOutcome >> testProducerCancellationIsDataWhileObserverCancellation
 	is Cancelled — and the producer is untouched."
 	producer := Task execute: [ Checkpoint await: #example05ProducerNever. #unreachable ].
 	observer := [ :pending |
-		Task execute: [ [ pending awaitOutcome ] ensure: [ Checkpoint reach: #example05ObserverCleanup ] ] ]
+		Task execute: [
+			Processor activeProcess name: 'example05Observer'.
+			[ pending awaitOutcome ] ensure: [ Checkpoint reach: #example05ObserverCleanup ] ] ]
 			value: producer observation.
-	5 timesRepeat: [ Processor yield ].
+	"Wait until the observer is parked in awaitOutcome: under the parallel executor a few yields
+	of this process do not guarantee that another worker has run it that far (ADR-011 A.2)."
+	[ self isParkedOnAFuture: 'example05Observer' ] whileFalse: [ Processor yield ].
 	self assert: observer observation isPending.
 	self assert: producer observation isPending.
 	observer cancel.

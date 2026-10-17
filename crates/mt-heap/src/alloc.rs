@@ -1,14 +1,24 @@
-//! Per-worker allocation handles (bump allocation in chunks, TLAB style) and per-attempt
-//! allocation chunks (ADR-006 hook 11).
+//! Per-worker allocation (bump allocation in a thread-local chunk, TLAB style) and per-attempt
+//! allocation chunks (ADR-006 hook 11), over the shared heap of ADR-011 A.2 step 3.
+//!
+//! The fast path of [`Heap::alloc_with`] is a compare against the TLAB end, two header stores and
+//! the fill: no atomic beyond the plain stores into the reserved words. The slow path takes a
+//! fresh chunk off the active space's bump pointer (one `fetch_add`-style CAS per chunk) and
+//! records it in the shared chunk table; when the space is above the GC threshold the worker
+//! leads a collection — or, when another requester already leads, parks like every other worker
+//! and retries afterwards (`crate::handshake`).
+
+use std::sync::atomic::Ordering;
 
 use mt_core::{
     AllocationClass, AttemptId, Branch, ClassIndex, Format, Header0, Header1, Oop, Tag, WorkerId,
 };
 
+use crate::handshake::RoundKind;
 use crate::ids::{IdExhausted, IdGenerator, mix64};
 use crate::space::{
-    ATTEMPT_CHUNK_WORDS, CHUNK_WORDS, Chunk, HEADER_WORDS, Space, body_words, chunk_of,
-    chunk_words_for, header_words,
+    ATTEMPT_CHUNK_WORDS, CHUNK_WORDS, Chunk, HEADER_WORDS, body_words, chunk_words_for,
+    header_words,
 };
 use crate::{Heap, Roots};
 
@@ -82,18 +92,18 @@ impl AllocRequest {
 /// Why an allocation failed.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AllocError {
-    /// Even after a collection and growth to the configured maximum the request does not fit.
+    /// Even after a collection the request does not fit the reserved semispace.
     OutOfMemory {
         /// Words the request needed, headers included.
         requested_words: usize,
-        /// Capacity of the semispace at the time.
+        /// Capacity (the GC threshold) of the semispace at the time.
         capacity_words: usize,
     },
     /// The element count exceeds [`MAX_LEN`].
     LengthTooLarge(usize),
     /// [`Allocator::instantiate`] met an undefined class index.
     NoSuchClass(ClassIndex),
-    /// The failure requested through [`Heap::inject_allocation_failure`].
+    /// The failure requested through `Heap::inject_allocation_failure`.
     InjectedFault(AllocationClass),
 }
 
@@ -119,6 +129,7 @@ impl std::fmt::Display for AllocError {
 impl std::error::Error for AllocError {}
 
 /// Allocation counts and words per [`AllocationClass`], indexed by [`AllocationClass::index`].
+/// Kept per worker (the spike: no shared per-allocation counter on the production path).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct AllocStats {
     /// Successful allocations per class.
@@ -150,12 +161,28 @@ impl std::fmt::Display for AttemptError {
 
 impl std::error::Error for AttemptError {}
 
-/// One level of a worker's attempt stack: which chunk it bump-allocates in.
+/// One level of a worker's attempt stack: the chunk it bump-allocates in (its TLAB).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Frame {
     pub(crate) attempt: Option<AttemptId>,
+    /// Index of the chunk in the shared table, while one is open.
     chunk: Option<usize>,
+    /// Private bump pointer and end of the current chunk.
+    top: usize,
+    end: usize,
     next_chunk_words: usize,
+}
+
+impl Frame {
+    fn fresh(attempt: Option<AttemptId>, next_chunk_words: usize) -> Frame {
+        Frame {
+            attempt,
+            chunk: None,
+            top: 0,
+            end: 0,
+            next_chunk_words,
+        }
+    }
 }
 
 /// Per-worker state: identity-hash stream, ID block and attempt stack (bottom = committed).
@@ -176,11 +203,7 @@ impl WorkerState {
             hash_state,
             block_next: 0,
             block_end: 0,
-            frames: vec![Frame {
-                attempt: None,
-                chunk: None,
-                next_chunk_words: usize::MAX,
-            }],
+            frames: vec![Frame::fresh(None, usize::MAX)],
         }
     }
 
@@ -207,127 +230,254 @@ impl WorkerState {
         Ok(self.block_next - 1)
     }
 
+    /// Every TLAB is gone (after a collection): the next allocation opens a fresh chunk.
     pub(crate) fn forget_chunks(&mut self) {
-        self.frames.iter_mut().for_each(|f| f.chunk = None);
+        for f in &mut self.frames {
+            f.chunk = None;
+            f.top = 0;
+            f.end = 0;
+        }
+    }
+
+    pub(crate) fn current(&self) -> &Frame {
+        self.frames.last().expect("the base frame always exists")
     }
 }
 
-/// A per-worker allocation handle: bump allocation in the worker's current chunk, collecting
-/// (with the roots it was given) when the space is full or in `gc_stress` mode.
-///
-/// In M2 one handle lives on each worker thread over a shared heap; in M1 the handle borrows the
-/// heap for the duration of a batch of allocations.
+/// Several root holders traced as one (what a worker lends at a safepoint).
+pub(crate) struct Several<'a, 'b>(pub(crate) &'a mut [&'b mut dyn Roots]);
+
+impl Roots for Several<'_, '_> {
+    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        for r in self.0.iter_mut() {
+            r.trace(visitor);
+        }
+    }
+}
+
+/// The M1 allocation handle, kept as a thin view over the worker's [`Heap`] handle: bump
+/// allocation with the roots it was given traced by any collection it leads.
 pub struct Allocator<'h> {
     heap: &'h mut Heap,
-    worker: WorkerId,
     roots: &'h mut [&'h mut dyn Roots],
 }
 
 impl Heap {
-    /// An allocation handle for `worker` whose collections trace `roots`.
+    /// An allocation handle whose collections trace `roots`. `worker` must be this handle's
+    /// worker (one handle per worker since M2 slice 2; the argument is kept for the M1 callers).
     pub fn allocator<'h>(
         &'h mut self,
         worker: WorkerId,
         roots: &'h mut [&'h mut dyn Roots],
     ) -> Allocator<'h> {
-        assert!(
-            (worker.0 as usize) < self.workers.len(),
-            "unknown worker {worker:?}"
+        debug_assert_eq!(
+            worker, self.worker,
+            "a heap handle allocates for its own worker"
         );
-        Allocator {
-            heap: self,
-            worker,
-            roots,
-        }
+        Allocator { heap: self, roots }
     }
 
-    /// One allocation on behalf of `worker` with a single root holder.
+    /// One allocation with a single root holder (`worker` as in [`Heap::allocator`]).
     pub fn alloc(
         &mut self,
         worker: WorkerId,
         roots: &mut dyn Roots,
         request: AllocRequest,
     ) -> Result<Oop, AllocError> {
-        self.allocator(worker, &mut [roots]).alloc(request)
-    }
-
-    fn open_chunk(
-        space: &mut Space,
-        chunks: &mut Vec<Chunk>,
-        attempt: Option<AttemptId>,
-        words: usize,
-        limit: usize,
-    ) -> Option<usize> {
-        let start = space.acquire(words, limit)?;
-        chunks.push(Chunk {
-            start,
-            end: start + words,
-            top: start,
-            attempt,
-            discarded: false,
-        });
-        Some(chunks.len() - 1)
+        debug_assert_eq!(
+            worker, self.worker,
+            "a heap handle allocates for its own worker"
+        );
+        self.alloc_with(&mut [roots], request)
     }
 
     /// Ordinary chunk size for the active space (see [`chunk_words_for`]).
     fn chunk_words(&self) -> usize {
-        chunk_words_for(self.space.capacity(), self.config.max_words)
+        chunk_words_for(
+            self.shared.capacity_words(),
+            self.shared.config.max_words,
+            self.shared.worker_count() as usize,
+        )
     }
 
-    /// Reserves `words` for `worker` in its current chunk, a fresh chunk or a dedicated large
-    /// chunk; `limit` bounds the space (its capacity before a collection, `max_words` after).
-    fn reserve(&mut self, worker: WorkerId, words: usize, limit: usize) -> Option<usize> {
-        let chunk_words = self.chunk_words();
-        let frame = self.workers[worker.0 as usize]
-            .frames
-            .last_mut()
-            .expect("the base frame always exists");
-        if let Some(ci) = frame.chunk {
-            let c = &mut self.chunks[ci];
-            if c.top + words <= c.end {
-                c.top += words;
-                return Some(c.top - words);
+    /// Writes the private top of every open chunk of this worker into the shared chunk table,
+    /// so that the table is exact at a safepoint (the collector and `attempt_of` read it).
+    pub(crate) fn publish_tlab(&self) {
+        let mut chunks = self.shared.chunks.lock().unwrap_or_else(|e| e.into_inner());
+        for f in &self.state.frames {
+            if let Some(ci) = f.chunk
+                && let Some(c) = chunks.get_mut(ci)
+            {
+                c.top = f.top;
             }
         }
-        if words > chunk_words {
-            let ci = Self::open_chunk(
-                &mut self.space,
-                &mut self.chunks,
-                frame.attempt,
-                words,
-                limit,
-            )?;
-            let c = &mut self.chunks[ci];
-            c.top = c.end;
-            return Some(c.start);
-        }
-        let room = limit.saturating_sub(self.space.top);
-        let size = frame.next_chunk_words.min(chunk_words).max(words).min(room);
-        if size < words {
-            return None;
-        }
-        let ci = Self::open_chunk(
-            &mut self.space,
-            &mut self.chunks,
-            frame.attempt,
-            size,
-            limit,
-        )?;
-        frame.chunk = Some(ci);
-        frame.next_chunk_words = (size * 2).min(CHUNK_WORDS);
-        let c = &mut self.chunks[ci];
-        c.top += words;
-        Some(c.start)
     }
 
-    /// Opens attempt `attempt` on `worker`: from now on its allocations go to chunks labelled
-    /// with the attempt. Attempts nest (closed children, §20).
-    pub fn begin_attempt(&mut self, worker: WorkerId, attempt: AttemptId) {
-        self.workers[worker.0 as usize].frames.push(Frame {
-            attempt: Some(attempt),
-            chunk: None,
-            next_chunk_words: ATTEMPT_CHUNK_WORDS,
+    /// Opens a chunk of `words` words below `limit` for the current frame; `None` when the space
+    /// is full up to `limit`.
+    fn open_chunk(&mut self, words: usize, limit: usize, dedicated: bool) -> Option<usize> {
+        let space = self.shared.active_space();
+        let start = space.acquire(words, limit)?;
+        let frame = self.state.frames.last_mut().expect("base frame");
+        let mut chunks = self.shared.chunks.lock().unwrap_or_else(|e| e.into_inner());
+        // The chunk the frame leaves behind keeps its exact top.
+        if let Some(ci) = frame.chunk
+            && let Some(c) = chunks.get_mut(ci)
+        {
+            c.top = frame.top;
+        }
+        let index = chunks.len();
+        chunks.push(Chunk {
+            start,
+            end: start + words,
+            top: if dedicated { start + words } else { start },
+            attempt: frame.attempt,
+            discarded: false,
         });
+        drop(chunks);
+        if !dedicated {
+            frame.chunk = Some(index);
+            frame.top = start;
+            frame.end = start + words;
+            frame.next_chunk_words = (words * 2).min(CHUNK_WORDS);
+        }
+        Some(start)
+    }
+
+    /// Reserves `total` words for the current frame: the TLAB, a fresh chunk, or a dedicated
+    /// chunk for a large object. `None` when the space is full up to `limit`.
+    fn reserve(&mut self, total: usize, limit: usize) -> Option<usize> {
+        let chunk_words = self.chunk_words();
+        let frame = self.state.frames.last_mut().expect("base frame");
+        if frame.chunk.is_some() && frame.top + total <= frame.end {
+            let start = frame.top;
+            frame.top += total;
+            return Some(start);
+        }
+        if total > chunk_words {
+            return self.open_chunk(total, limit, true);
+        }
+        // A chunk never asks for more than the room left below `limit` (a smaller last chunk
+        // instead of an early collection).
+        let room = limit.saturating_sub(self.shared.active_space().top());
+        let size = frame.next_chunk_words.min(chunk_words).max(total).min(room);
+        if size < total {
+            return None;
+        }
+        let start = self.open_chunk(size, limit, false)?;
+        let frame = self.state.frames.last_mut().expect("base frame");
+        frame.top = start + total;
+        Some(start)
+    }
+
+    /// Allocates one object with `roots` (the caller's holders) traced by any collection this
+    /// allocation leads. Pointer slots are filled with `nil`, bytes and words with zero;
+    /// IDENT_HASH comes from the worker's stream, never from the address (§2.2).
+    ///
+    /// Allocation sites are GC points (ADR-003): every oop the caller still needs must be
+    /// reachable from `roots`, and the collection may be led by this worker or by another one
+    /// (this worker then parks at the safepoint the full space is, lending `roots`).
+    pub fn alloc_with(
+        &mut self,
+        roots: &mut [&mut dyn Roots],
+        request: AllocRequest,
+    ) -> Result<Oop, AllocError> {
+        debug_assert!(
+            !mt_core::no_alloc::is_active(),
+            "settlement must never allocate (§27.6.8): a {:?} heap allocation inside a NoAllocZone",
+            request.alloc_class
+        );
+        debug_assert!(
+            !self.stopping,
+            "a heap allocation while this worker holds the world stopped (Heap::stop_world)"
+        );
+        if request.len > MAX_LEN {
+            return Err(AllocError::LengthTooLarge(request.len));
+        }
+        let header = header_words(request.len);
+        let total = header + body_words(request.format, request.len);
+        if self.shared.fault_armed.load(Ordering::Relaxed) {
+            self.shared.consume_fault(request.alloc_class)?;
+        }
+        let every = self.shared.gc_stress_every();
+        if every > 0 {
+            self.stress_count += 1;
+            if self.stress_count >= every {
+                self.stress_count = 0;
+                self.collect(roots);
+            }
+        }
+        let start = match self.reserve(total, self.shared.capacity_words()) {
+            Some(s) => s,
+            None => self.reserve_after_collecting(roots, total)?,
+        };
+        let hash = self.state.next_hash();
+        let h0 = if header > HEADER_WORDS {
+            Header0::new(request.class, request.format, request.branch, 0).with_overflow_length()
+        } else {
+            Header0::new(
+                request.class,
+                request.format,
+                request.branch,
+                request.len as u32,
+            )
+        };
+        let space = self.shared.active_space();
+        space.store(start, h0.raw());
+        space.store(start + 1, Header1::new(hash, request.tag).raw());
+        if header > HEADER_WORDS {
+            space.store(start + 2, request.len as u64);
+        }
+        let fill = if request.format.holds_oops() {
+            self.shared.nil().raw()
+        } else {
+            0
+        };
+        for k in start + header..start + total {
+            space.store(k, fill);
+        }
+        let k = request.alloc_class.index();
+        self.alloc_stats.count[k] += 1;
+        self.alloc_stats.words[k] += total as u64;
+        Ok(space.address(start))
+    }
+
+    /// The slow path of a full space: lead a collection (then the request may use the whole
+    /// reservation) or park through the round another requester leads and retry; out of memory
+    /// only when a collection led here leaves no room.
+    #[cold]
+    fn reserve_after_collecting(
+        &mut self,
+        roots: &mut [&mut dyn Roots],
+        total: usize,
+    ) -> Result<usize, AllocError> {
+        loop {
+            if self.lead(roots, RoundKind::Collect, |_, _| ()) {
+                let limit = self.shared.config.max_words;
+                return self.reserve(total, limit).ok_or(AllocError::OutOfMemory {
+                    requested_words: total,
+                    capacity_words: self.shared.capacity_words(),
+                });
+            }
+            // Another requester led a round meanwhile (this worker parked through it).
+            if let Some(start) = self.reserve(total, self.shared.capacity_words()) {
+                return Ok(start);
+            }
+        }
+    }
+
+    /// Opens attempt `attempt` on this worker: from now on its allocations go to chunks labelled
+    /// with the attempt. Attempts nest (closed children, §20). `worker` is this handle's worker.
+    pub fn begin_attempt(&mut self, worker: WorkerId, attempt: AttemptId) {
+        debug_assert_eq!(worker, self.worker);
+        self.state
+            .frames
+            .push(Frame::fresh(Some(attempt), ATTEMPT_CHUNK_WORDS));
+        self.shared
+            .open_attempts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(attempt, self.worker);
     }
 
     /// Closes the worker's current attempt, which must be `attempt`; its chunks keep their label
@@ -337,9 +487,21 @@ impl Heap {
         worker: WorkerId,
         attempt: AttemptId,
     ) -> Result<(), AttemptError> {
-        let frames = &mut self.workers[worker.0 as usize].frames;
+        debug_assert_eq!(worker, self.worker);
+        let frames = &mut self.state.frames;
         if frames.len() > 1 && frames.last().is_some_and(|f| f.attempt == Some(attempt)) {
-            frames.pop();
+            let frame = frames.pop().expect("checked");
+            if let Some(ci) = frame.chunk {
+                let mut chunks = self.shared.chunks.lock().unwrap_or_else(|e| e.into_inner());
+                if let Some(c) = chunks.get_mut(ci) {
+                    c.top = frame.top;
+                }
+            }
+            self.shared
+                .open_attempts
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .remove(&attempt);
             Ok(())
         } else {
             Err(AttemptError::NotCurrent(worker))
@@ -348,17 +510,8 @@ impl Heap {
 
     /// The attempt the worker currently allocates for, `None` in committed state.
     pub fn current_attempt(&self, worker: WorkerId) -> Option<AttemptId> {
-        self.workers[worker.0 as usize]
-            .frames
-            .last()
-            .and_then(|f| f.attempt)
-    }
-
-    fn worker_with_open(&self, attempt: AttemptId) -> Option<WorkerId> {
-        self.workers
-            .iter()
-            .position(|w| w.frames.iter().any(|f| f.attempt == Some(attempt)))
-            .map(|i| WorkerId(i as u32))
+        debug_assert_eq!(worker, self.worker);
+        self.state.current().attempt
     }
 
     /// Relabels every chunk of `attempt` as belonging to `into` (the parent attempt, or `None`
@@ -368,12 +521,13 @@ impl Heap {
         attempt: AttemptId,
         into: Option<AttemptId>,
     ) -> Result<usize, AttemptError> {
-        if let Some(w) = self.worker_with_open(attempt) {
+        if let Some(w) = self.shared.worker_with_open(attempt) {
             return Err(AttemptError::StillOpen(w));
         }
+        self.publish_tlab();
         let mut n = 0;
-        for c in self
-            .chunks
+        let mut chunks = self.shared.chunks.lock().unwrap_or_else(|e| e.into_inner());
+        for c in chunks
             .iter_mut()
             .filter(|c| c.attempt == Some(attempt) && !c.discarded)
         {
@@ -387,12 +541,13 @@ impl Heap {
     /// clears any reference to them to `nil`. Legal only once the attempt is closed on every
     /// worker (affected execution has parked, §29). Returns the number of chunks discarded.
     pub fn discard_attempt(&mut self, attempt: AttemptId) -> Result<usize, AttemptError> {
-        if let Some(w) = self.worker_with_open(attempt) {
+        if let Some(w) = self.shared.worker_with_open(attempt) {
             return Err(AttemptError::StillOpen(w));
         }
+        self.publish_tlab();
         let mut n = 0;
-        for c in self
-            .chunks
+        let mut chunks = self.shared.chunks.lock().unwrap_or_else(|e| e.into_inner());
+        for c in chunks
             .iter_mut()
             .filter(|c| c.attempt == Some(attempt) && !c.discarded)
         {
@@ -402,22 +557,35 @@ impl Heap {
         Ok(n)
     }
 
-    /// The attempt that allocated `oop` (`None`: committed state). A chunk-table lookup.
+    /// The attempt that allocated `oop` (`None`: committed state). A chunk-table lookup; this
+    /// worker's own chunk tops are published first.
     pub fn attempt_of(&self, oop: Oop) -> Option<AttemptId> {
-        let i = self.index(oop);
-        self.chunks[chunk_of(&self.chunks, i).expect("every object lies in a chunk")].attempt
+        self.publish_tlab();
+        let i = self.shared.index(oop);
+        let chunks = self.shared.chunks.lock().unwrap_or_else(|e| e.into_inner());
+        let ci = chunks.partition_point(|c| c.start <= i);
+        assert!(
+            ci > 0 && i < chunks[ci - 1].end,
+            "every object lies in a chunk"
+        );
+        chunks[ci - 1].attempt
     }
 
     /// An attempt that is open on some worker or still owns undecided chunks, if any. An image
     /// may only be saved when this is `None` (assumption A7).
     pub fn open_attempt(&self) -> Option<AttemptId> {
-        self.workers
-            .iter()
-            .flat_map(|w| w.frames.iter().skip(1))
-            .filter_map(|f| f.attempt)
+        self.shared
+            .open_attempts
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keys()
             .next()
+            .copied()
             .or_else(|| {
-                self.chunks
+                self.shared
+                    .chunks
+                    .lock()
+                    .unwrap_or_else(|e| e.into_inner())
                     .iter()
                     .filter(|c| !c.discarded)
                     .find_map(|c| c.attempt)
@@ -428,7 +596,7 @@ impl Heap {
 impl Allocator<'_> {
     /// The worker this handle allocates for.
     pub fn worker(&self) -> WorkerId {
-        self.worker
+        self.heap.worker
     }
 
     /// The heap, for stores into freshly allocated objects.
@@ -436,80 +604,9 @@ impl Allocator<'_> {
         self.heap
     }
 
-    /// Allocates one object. Pointer slots are filled with `nil`, bytes and words with zero;
-    /// IDENT_HASH comes from the worker's stream, never from the address (§2.2).
-    ///
-    /// May collect (when the space is full, or always in `gc_stress` mode), so every oop the
-    /// caller still needs must be reachable from the handle's roots: the interpreter spills its
-    /// registers into the frame before allocating.
+    /// Allocates one object ([`Heap::alloc_with`] with the handle's roots).
     pub fn alloc(&mut self, request: AllocRequest) -> Result<Oop, AllocError> {
-        debug_assert!(
-            !mt_core::no_alloc::is_active(),
-            "settlement must never allocate (§27.6.8): a {:?} heap allocation inside a NoAllocZone",
-            request.alloc_class
-        );
-        if request.len > MAX_LEN {
-            return Err(AllocError::LengthTooLarge(request.len));
-        }
-        let header = header_words(request.len);
-        let total = header + body_words(request.format, request.len);
-        let heap = &mut *self.heap;
-        if let Some(f) = &mut heap.fault
-            && f.class == request.alloc_class
-        {
-            if f.remaining == 0 {
-                heap.fault = None;
-                return Err(AllocError::InjectedFault(request.alloc_class));
-            }
-            f.remaining -= 1;
-        }
-        if heap.config.gc_stress {
-            heap.collect(self.roots);
-        }
-        let capacity = heap.space.capacity();
-        let start = match heap.reserve(self.worker, total, capacity) {
-            Some(s) => s,
-            None => {
-                heap.collect(self.roots);
-                let limit = heap.config.max_words;
-                match heap.reserve(self.worker, total, limit) {
-                    Some(s) => s,
-                    None => {
-                        return Err(AllocError::OutOfMemory {
-                            requested_words: total,
-                            capacity_words: heap.space.capacity(),
-                        });
-                    }
-                }
-            }
-        };
-        let hash = heap.workers[self.worker.0 as usize].next_hash();
-        let h0 = if header > HEADER_WORDS {
-            Header0::new(request.class, request.format, request.branch, 0).with_overflow_length()
-        } else {
-            Header0::new(
-                request.class,
-                request.format,
-                request.branch,
-                request.len as u32,
-            )
-        };
-        let fill = if request.format.holds_oops() {
-            heap.nil.raw()
-        } else {
-            0
-        };
-        let words = &mut heap.space.words;
-        words[start] = h0.raw();
-        words[start + 1] = Header1::new(hash, request.tag).raw();
-        if header > HEADER_WORDS {
-            words[start + 2] = request.len as u64;
-        }
-        words[start + header..start + total].fill(fill);
-        let k = request.alloc_class.index();
-        heap.alloc_stats.count[k] += 1;
-        heap.alloc_stats.words[k] += total as u64;
-        Ok(heap.space.address(start))
+        self.heap.alloc_with(self.roots, request)
     }
 
     /// Allocates a byte object holding a copy of `data`.
@@ -538,9 +635,9 @@ impl Allocator<'_> {
         tag: Tag,
         alloc_class: AllocationClass,
     ) -> Result<Oop, AllocError> {
-        let record = *self
+        let record = self
             .heap
-            .classes
+            .classes()
             .get(class)
             .ok_or(AllocError::NoSuchClass(class))?;
         let len = record.instance_size as usize + indexed;

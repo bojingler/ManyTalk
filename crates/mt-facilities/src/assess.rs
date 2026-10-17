@@ -44,7 +44,6 @@ pub fn boundary_assess(
     let verdict = boundary::validate(
         heap,
         &interp.authority,
-        interp.authority.boundary_kinds(),
         receiver,
         Recipient::Assessment {
             by: Pid(process.pid),

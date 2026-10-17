@@ -20,7 +20,7 @@
 | `python3 tools/spec_matrix.py` | Regenerate `conformance/matrix.toml` skeleton and `docs/coverage.md` |
 | `python3 tools/spec_matrix.py --check` | Verify matrix against the specification (orphans, missing IDs) |
 | `python3 tools/conformance_sync.py [--sync\|--check\|--report]` | Link `<conforms: 'ID'>` pragmas in `corpus/` to matrix rows; `--sync` flips missing → planned |
-| `python3 tools/conformance_results.py RESULTS.json... [--stage N] [--require-mode reference\|parallel] [--require-soak N] [--dry-run]` | Record a test run (results schema in `docs/conformance.md`) as passing/failing; `--stage N` is the milestone gate; `--require-mode` fails unless every file declares that `run.mode` (the stage-2 gate); several files are ingested together (the stage-2 gate takes the plain build's, the fault-injection build's and the Rust rows' files); `--require-soak N` demands a soak entry with `seeds_run >= N`; a `skipped` test never flips a row |
+| `python3 tools/conformance_results.py RESULTS.json... [--stage N] [--require-mode reference\|parallel\|reference,parallel] [--require-soak N] [--dry-run]` | Record a test run (results schema in `docs/conformance.md`) as passing/failing; `--stage N` is the milestone gate; `--require-mode` fails unless every file declares that `run.mode`, and `reference,parallel` requires both executors to be present, so the worst outcome over both decides each row (the stage-2 gate); several files are ingested together (the stage-2 gate takes the plain build's, the fault-injection build's and the Rust rows' files, and the parallel soak's); `--require-soak N` demands a soak entry with `seeds_run >= N`; a `skipped` test never flips a row |
 | `MT_RESULTS=build/rust.json cargo test -p mt-conformance --test ledger_rows` | Run the Rust-harness conformance rows and write their results-schema entries (`mt-conformance::<module>::<test>`) into the file, merged into an existing one; the matrix links those names by hand |
 | `python3 tools/stage2_plan.py [--check]` | Report the stage-2 conformance plan (`conformance/stage2-plan.toml`) per form, package, facility and stream; `--check` fails when it disagrees with the matrix |
 | `python3 -B -m unittest discover -s tools/tests` | Tests of the Python tools (gate in `scripts/check.sh`) |
@@ -32,9 +32,9 @@
 | `MANYTALK_UPDATE_GOLDEN=1 cargo test -p mt-compiler --test golden` | Rewrite the compiler's golden disassembly file after an intended change |
 | `manytalk build corpus -o build/kernel.mtimage [--no-sources] [--no-boot]` | Compile the corpus into an image: lower, run `Smalltalk bootstrap` in the shared boot process (ADR-009), save; `--no-boot` writes a pre-boot image |
 | `manytalk verify corpus build/kernel.mtimage` | Recompile and compare against the image |
-| `manytalk run --eval '3+4' [--image PATH] [--seed N]` | Evaluate an expression headlessly in the image (built from `corpus/` when missing) in a process under the reference executor; a deadlock prints `deadlock: parked at #x waiting for #y` and exits 1 |
+| `manytalk run --eval '3+4' [--image PATH] [--seed N] [--parallel] [--workers N]` | Evaluate an expression headlessly in the image (built from `corpus/` when missing) in a process under the reference executor, or with `--parallel`/`--workers N` under the parallel executor (ADR-011 A.2: N worker threads, default cores − 1, over the shared heap); a deadlock prints `deadlock: parked at #x waiting for #y` and exits 1 |
 | `manytalk inspect build/kernel.mtimage` | Describe an image: header, segments, classes, primitives, well-known classes |
-| `manytalk test [--image PATH] [--filter TEXT] [--coverage -o build/results.json] [--seed N \| --seeds A..B] [--timeout S]` | Run the image's SUnit tests, one logical process per test under the reference executor (ADR-011 A.1), once per seed; `--coverage` writes the results schema that `tools/conformance_results.py` ingests (`run.mode`, `run.seed`/`run.seeds`, per test `seed` or `seeds_run`/`failed_seeds`, `orders`, `checkpoints`); every failure message names its seed; a deadlock is an `error`; an unhandled `TestSkipped` (`TestCase >> skip:`) is `skipped` with its reason |
+| `manytalk test [--image PATH] [--filter TEXT]... [--coverage -o build/results.json] [--seed N \| --seeds A..B] [--timeout S] [--parallel] [--workers N]` | Run the image's SUnit tests, one logical process per test under the reference executor (ADR-011 A.1), or under the parallel executor with `--parallel`/`--workers N` (A.2; `run.mode` `parallel`, a seed is a repetition, 10 s per test unless `--timeout`), once per seed; `--filter` is repeatable (a test runs when it matches any); `--coverage` writes the results schema that `tools/conformance_results.py` ingests (`run.mode`, `run.seed`/`run.seeds`, per test `seed` or `seeds_run`/`failed_seeds`, `orders`, `checkpoints`); every failure message names its seed; a deadlock is an `error`; an unhandled `TestSkipped` (`TestCase >> skip:`) is `skipped` with its reason |
 | `manytalk serve [--image PATH] [--port N] [--assets-dir web/]` | Start the image's web server on 127.0.0.1: prints `serving http://127.0.0.1:<port>/?token=…` once and serves the browser transcript and workspace until Ctrl-C; `--assets-dir` serves the page from disk while developing `web/` (docs/web-tools.md). The server process runs under the reference executor and parks on its socket operations instead of blocking the thread |
 | `cargo build --features fault-injection -p manytalk` | A development binary whose `RuntimeFaultInjection failAt:class:operation:nth:during:` installs a governor (production binaries answer `#notAvailable`) |
 
@@ -58,14 +58,14 @@ spikes/          throwaway experiments with their own Cargo workspaces; results 
 | Crate | Responsibility | Spec |
 |---|---|---|
 | `mt-core` | Oop tagging, header layout, IDs, error categories; no logic | §1–2, §4.11.4 |
-| `mt-heap` | TLABs and per-attempt chunks, object formats, stop-the-world moving GC, safepoint handshake, IdTable, image save/restore | §2, §29 |
+| `mt-heap` | the shared heap of atomic words with per-worker handles (`SharedHeap`, `Heap`), TLABs and per-attempt chunks, object formats, the safepoint handshake (`handshake`: attention word, per-slot acknowledgement, lent roots), stop-the-world moving GC, IdTable, image save/restore | §2, §3.2–3.3, §29 |
 | `mt-values` | value descriptors, nominal and exceptional equality domains, completion, semantic `=`/`hash` | §1.2–1.10 |
 | `mt-ledger` | admission slabs and records, minimal failure representation, settlement walkers, fault injection | §27.6 |
 | `mt-authority` | ownership domains, regions, subdivisions, footprints, leases, grant table, transfer/escrow, shared storage, access barrier, boundary validation; consumes `Quiescer` | §4, §7 |
 | `mt-process` | `Process`, segmented stacks, frames with epochs, contexts, unwinding, cancellation state, dynamic bindings, checkpoints | §5–6, §8, §17.1 |
-| `mt-sched` | the scheduler: process slots and bands, park/wake, the seeded decisions of reference mode, checkpoints and schedule scripts (`mt_sched::schedule`), services and timers, deadlock detection; implements `Quiescer` (M2 slice 1; workers, deques and the attention word in slice 2) | §27 |
+| `mt-sched` | the scheduler: process slots and bands, park/wake, the seeded decisions of reference mode, checkpoints and schedule scripts (`mt_sched::schedule`), services and timers, deadlock detection; per-worker deques with stealing and the injection queue of parallel mode; implements `Quiescer` (M2 slices 1–2) | §27 |
 | `mt-bytecode` | opcode definitions and verifier | ADR-005 |
-| `mt-interp` | interpreter loop, send/method cache with code-modification epoch, closures and capture manifests, primitive registry with effect classification, the wait protocol (`Step::Parked`, `Resend`), the reference executor (`mt_interp::executor`), the concurrency primitives of M2 slice 1 | §5–6, §28, §30 |
+| `mt-interp` | interpreter loop, send/method cache with code-modification epoch, closures and capture manifests, primitive registry with effect classification, the wait protocol (`Step::Parked`, `Resend`), the executor of both modes (`mt_interp::executor`: the reference loop and the parallel workers' loop with the attention-word safepoint), the session-wide `World`, the concurrency primitives of M2 | §5–6, §28, §30 |
 | `mt-facilities` | the facility primitives joined to the registry after the kernel table: shared storage as versioned cells, transfer units, boundary assessment, the trusted failure encoder (M2 slice 1); endpoints, cancellation capabilities, actors, task scopes, parallel collections, reductions follow | §4.14, §4.17, §7, §9–15, §19.11 |
 | `mt-tx` | transaction attempts, undo/redo/read-set, acceptor loop, witnesses, failure export | §16–20 |
 | `mt-syntax` | lexer, parser, AST, chunk-format reader (Tonel reader arrives in M1) | ADR-004 |
@@ -103,8 +103,8 @@ Cross-stream interfaces are fixed by ADRs before parallel work starts on both si
 
 ## Debugging and fault injection
 
-- **Reference mode (ADR-011 A.1, M2 slice 1).** `--reference` is the default (and only) executor
-  of M2: one worker, every scheduling decision drawn from `--seed N` (default 1) — the quantum
+- **Reference mode (ADR-011 A.1, M2 slice 1).** `--reference` is the default executor: one
+  worker, every scheduling decision drawn from `--seed N` (default 1) — the quantum
   while another process is runnable, the band, the order of simultaneous wakes, the yield at a
   checkpoint no script declares — so a failing run replays from its seed. `--seeds A..B` runs each
   selected test once per seed and reports the worst outcome; `--band-weights a,b,c` sets the
@@ -113,6 +113,19 @@ Cross-stream interfaces are fixed by ADRs before parallel work starts on both si
   `--timeout S` bounds one test by the wall clock (no limit by default in reference mode: a
   parked test is reported as `deadlock: parked at #x waiting for #y` at once and a runaway one
   exhausts the step budget).
+- **Parallel mode (ADR-011 A.2, M2 slice 2).** `--parallel` (or `--workers N`) runs N worker
+  threads — default cores − 1 — over one shared heap: per-worker TLABs, a stop-the-world
+  collector under the safepoint handshake, per-worker deques with stealing, the real clock.
+  Nothing is drawn from the seed (a seed labels a repetition), installed scripts are honoured,
+  a suspected deadlock is confirmed with the world stopped, and a test is limited to 10 s by
+  default. A parallel failure reproduces as a loop: `manytalk test --parallel --seeds 1..5000
+  --filter Class>>testSelector`. The 1000-seed soak of the stage-2 gate is in
+  `docs/conformance.md`.
+- **GC stress.** `MANYTALK_GC_STRESS=N manytalk test ...` collects at every N-th allocation of
+  each worker, in either mode, with a full world stop each time (`N=1`: at every allocation). In
+  a debug build `SharedHeap::set_slot` asserts that a stored reference lies in the active space,
+  so a Rust local that held an oop across a GC point (an allocation, a quiescence, a park) panics
+  where it is stored. Slow: run it per package (`--filter Conformance-Transfer`).
 - **Checkpoints and scripts.** `Checkpoint reach: #name` is arrive-and-hold; a `ScheduleScript`
   (`corpus/System`) installed through `TestCase >> runSchedule:during:` forces an order; names
   bound to a role (`checkpoint:for:`, `thread:sequence:`) constrain only the process whose name

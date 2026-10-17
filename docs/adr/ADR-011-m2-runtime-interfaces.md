@@ -1144,6 +1144,60 @@ Adjustments to A.2 these numbers imply (applied above where they change a senten
 - the A.2 step list stays; step 3 becomes `WorkerHeap { Arc<Heap>, slot, state, tlab }` replacing
   `&mut Heap`/`Allocator<'h>`, and step 6 adopts the per-slot state protocol.
 
+**Slice 2 measurements (WS-A2, 2026-10-17).** Apple M4 Max (12 performance and 4 efficiency
+cores, the spike's machine), `manytalk` release build; each figure gives its load average.
+
+- **The soak.** `manytalk test --parallel --seeds 1..1000` over the selection of
+  `docs/conformance.md`: 168 test methods, 168 000 runs on 15 workers, in 524 s of wall clock;
+  351 MB peak resident. Load average was 2.9 at the start and 7.7 at the end, while two other
+  agents built on the machine.
+- **Fault injection.** The 7 fault-injection tests over 1000 seeds took 12.7 s.
+- **The whole suite.** It runs in 76.4 s under the parallel executor and 74.1 s under the
+  reference executor, with the same counts (504 tests, 497 passing, 7 skipped).
+- **The futures demo** (§34.4 "explicit scheduling overhead"), run on a quiet machine (load
+  average 1.9 at the start, 2.2 at the end):
+
+      manytalk run --parallel --workers N --eval '...'
+
+  The evaluated program spawns K independent futures, each a CPU-bound loop of L iterations,
+  in batches of B, and sums their values. It compares that with the same K loops run inline,
+  timed inside the image with `SystemClock monotonicMillis`. One loop iteration costs about
+  0.2 µs, so L = 50, 500 and 5000 give bodies of about 10 µs, 100 µs and 1 ms. Medians of
+  three runs; the speed-up is inline time over futures time:
+
+  | Body | Futures | Executor | Inline ms | Futures ms | Speed-up |
+  |---|---|---|---|---|---|
+  | 10 µs | 100 000 (batches of 10 000) | reference | 1048 | 1422 | 0.74× |
+  | 10 µs | | parallel, 1 worker | 1070 | 1391 | 0.77× |
+  | 10 µs | | 2 workers | 1053 | 770 | 1.37× |
+  | 10 µs | | 4 workers | 1056 | 446 | 2.37× |
+  | 10 µs | | 8 workers | 1064 | 1862 | 0.57× |
+  | 10 µs | | 15 workers | 1063 | 4013 | 0.26× |
+  | 100 µs | 10 000 | reference | 1028 | 1077 | 0.95× |
+  | 100 µs | | parallel, 1 worker | 1031 | 1068 | 0.97× |
+  | 100 µs | | 2 workers | 1043 | 546 | 1.91× |
+  | 100 µs | | 4 workers | 1033 | 281 | 3.68× |
+  | 100 µs | | 8 workers | 1034 | 174 | 5.94× |
+  | 100 µs | | 15 workers | 1027 | 143 | 7.18× |
+  | 1 ms | 1000 | reference | 1020 | 1050 | 0.97× |
+  | 1 ms | | parallel, 1 worker | 1028 | 1041 | 0.99× |
+  | 1 ms | | 2 workers | 1033 | 527 | 1.96× |
+  | 1 ms | | 4 workers | 1028 | 265 | 3.88× |
+  | 1 ms | | 8 workers | 1029 | 147 | 7.00× |
+  | 1 ms | | 15 workers | 1036 | 97 | 10.68× |
+
+  - *Overhead.* The explicit scheduling overhead of an independent future — creation,
+    settlement and one `value` — is 3.2 µs on one parallel worker and 3.7 µs in reference
+    mode. The 10 µs row gives that figure: (1391 − 1070) ms over 100 000 futures.
+  - *Long and medium bodies.* Futures of 1 ms scale to 7.0× on 8 workers and 10.7× on 15.
+    Futures of 100 µs reach 7.2× on 15 workers.
+  - *Short bodies.* Futures of 10 µs peak at 2.4× on 4 workers and then collapse: 0.57× on 8
+    and 0.26× on 15. One producer creates a future every 3.2 µs, and up to 14 thieves take one
+    task at a time from its single mutex deque.
+  - *What follows.* The batch stealing and bulk spawn that this Evidence named for short tasks
+    are therefore what the exit criterion needs below about 100 µs. The criterion's "≥ 10 µs"
+    granularity is not met by this slice.
+
 From M0: the versioned-cell budget of ADR-006 (shared read ≤ 1 ns, write without tick ≤ 2 ns
 in-cluster) and the barrier budget of ADR-002 (2.2–2.4 % in dispatch-bound code) are the
 numbers E.2 and E.3 must stay within.
@@ -1730,6 +1784,413 @@ tests), 0 failing, under seed 1; the Conformance packages pass under `--seed 7` 
 stage-2 row is `passing` once `build/results.json`, `build/results-fi.json` and `build/rust.json`
 are ingested together (`conformance_results.py --stage 2 --require-mode reference`).
 
+## Implementation notes (slice 2, WS-A2, 2026-10-17)
+
+Slice 2 landed the parallel executor of A.2 on a shared heap: `manytalk run|test --parallel`
+(`--workers N`, default cores − 1) runs N worker threads over one `SharedHeap` with per-worker
+TLABs, a stop-the-world collector under the safepoint handshake, per-worker deques with stealing
+and the parallel mode of every scheduling primitive. `--reference` stays the default and is
+unchanged: `manytalk test --filter Scheduler --seed 7` prints the same checkpoint trace, and the
+reference suite gives the same counts as before. Where the code departs from A.2, the departure
+and its reason:
+
+**The shared heap (A.2 steps 1–8).**
+
+- *Step 1.* `Space { words: Box<[AtomicU64]>, bump: AtomicUsize }`, reserved zeroed at
+  `max_words` (pages are committed as they are touched); words never move, a reference stays
+  `base + 8·index`, and `capacity` is the GC threshold. The default `max_words` is `1 << 28`
+  words per semispace (2 GiB virtual), not `1 << 30`: a parallel `cargo test` run holds dozens of
+  heaps at once, and 16 GiB of reservation each is more address space than a test binary should
+  ask for. `HeapConfig.max_words` is the knob; the `--heap-max` flag is not wired yet.
+- *Step 2.* Every reader and plain writer takes `&self` with `Relaxed` single-word accesses;
+  shared cells use `slot_seqcst`, `set_slot_seqcst` and `compare_exchange_slot` (SeqCst).
+  `set_byte` is an atomic read-modify-write of its word, `set_bytes` stores whole words, and
+  `bytes()` keeps its one view (byte storage has one writer while it is viewed). In
+  debug builds `set_slot` asserts that a stored reference lies in the active space — the
+  assertion that found the stale roots listed below.
+- *Step 3.* The per-worker handle kept the name `mt_heap::Heap` (it is the ADR's `WorkerHeap`;
+  renaming every `&mut Heap` of the interpreter and primitive signatures bought nothing) and
+  dereferences to `Arc<SharedHeap>`. It owns the TLAB, the attempt frames, the identity-hash
+  stream, the ID block, the allocation statistics and its `WorkerSlot`.
+  `SharedHeap::attach(WorkerId)` hands out handles; it waits while a round is open (a handle
+  attached mid-round would join a world stop it never acknowledged) and resumes a slot's published
+  hash stream, and image save writes every slot's stream. Allocation is `Heap::alloc_with(roots,
+  request)`: roots are lent at the safepoint as the amendment says, and the allocation receives
+  them because its slow path is where a worker leads a collection or parks for another's. The
+  M1 `Allocator<'h>` stays as a shim for existing call sites.
+- *TLABs.* A chunk is `min(max_words / 64, capacity / 16 / workers)` words, clamped to
+  `[64, CHUNK_WORDS]`, so the chunks of all workers together stay within a sixteenth of the GC
+  threshold; with a fixed `CHUNK_WORDS` per worker, 15 workers overshoot a small heap's threshold.
+- *Step 4.* Collection runs only inside a round. The copier works on the atomic words, and the M1
+  copier's tolerance of a root visited twice is gone: a twice-reported root now panics, which is
+  how roots traced both by a worker's interpreter and by the shared state were found. The shared
+  state — authority tables, `World`, scheduler slots, ledger — is traced once per collection
+  through the interpreter that has `traces_shared` set (the host's). Every worker's interpreter
+  traces its own roots: scratch, pinned, outcome symbols and special objects.
+  `MANYTALK_GC_STRESS=N` collects at every N-th allocation of each worker in either mode, a full
+  world stop each time; the record had made `gc_stress` reference-only.
+- *Step 5.* The `ClassTable` is append-only with atomic slots instead of an `RwLock`. Reads never
+  lock; definitions serialise on a mutex and publish the length with `Release`. `get` answers a
+  copy (`ClassRecord` is `Copy`). `GcStats` sits behind a mutex (written once per collection) and
+  `AllocStats` lives per handle.
+- *Step 6* (`mt_heap::handshake`). The per-slot protocol is as amended (orderings under "The
+  hand-overs of ADR-015" below):
+  - `WorkerSlot { attention, state: RUNNING | PARKED | IDLE | HELD | DETACHED }`, each on its own
+    cache line, plus `Handshake { leader, epoch, released }`.
+  - A requester takes `leader` by CAS and a loser parks; the leader CASes idle slots `IDLE →
+    HELD`, and workers spin until `released` reaches their epoch.
+  - Roots are *lent*: a parked or idle worker stores a raw `*mut dyn Roots` in its slot under the
+    slot's mutex, and stays inside the lending call (`Heap::safepoint`, `Heap::idle`) until the
+    round is over. The leader therefore rewrites another worker's interpreter and process in
+    place. This is the one new kind of `unsafe` (`handshake::Lent`) and it stays in `mt-heap`
+    (ADR-007 note).
+  - `wait_parked` is the guarantee that no slot is `RUNNING`.
+  - No `NoAllocZone` is armed while leading. The leader is the collector, and a quiescence round
+    runs no code of its own.
+- *Steps 7–8.* Per-attempt chunks stay per worker, and image save runs inside a collection round
+  led by the saver.
+- *Identity.* Identity hashes come from each worker's xorshift stream, seeded from the image key,
+  the hash salt and the worker index. IDs come from per-worker blocks of the one counter, behind
+  a mutex because first assignment is rare (ADR-001 note).
+
+**Quiescence (ADR-002).** `Interpreter::quiesce(heap, process, affected)` does three things:
+
+1. It flushes the caller's caches.
+2. It runs `Heap::quiesce`, a round of kind `Quiesce`: every other worker reaches its safepoint,
+   where the executor flushes the caches of the process it runs before it parks.
+3. It calls the scheduler's `Quiescer::quiesce`, which flushes the caches of parked processes
+   once more.
+
+`Quiescer` keeps its `&self` signature. The handshake therefore runs through the interpreter,
+which holds the worker's heap handle and roots, rather than inside the trait. A quiescence site
+is a GC point (the caller may park through another worker's collection), so the facility sites —
+claim, abandonment, escrow publication and discard, result assembly — re-read their oops after
+it. Filtering by affected principal is not done.
+
+**Workers and scheduling.**
+
+- *Pool.* `Session::over_with` spawns workers 1..N−1 (`mt-worker-i`). Each gets
+  `Interpreter::sibling`: its own interpreter and heap handle over the same `World`, authority
+  tables, scheduler and ledger. The host thread is worker 0 and runs `Executor::run_until` as
+  before. Pool workers run `Executor::run_worker` until they are stopped (stop bit in the
+  attention word, then join). `run` and `test` stop them through `Session::stop_workers` while
+  worker 0 waits idle with its roots lent, so a worker that collects meanwhile neither waits for
+  worker 0 nor misses the shared roots its interpreter traces. Dropping the `WorkerPool` stops
+  any that are left.
+- *Deques.* Each worker has a `WorkDeque`: the three band queues under one mutex. The slice-1
+  queues serve as the injection queue. The owner pops the front and requeues at the back, so a
+  yielding process goes behind the others of its band; that is §27.2's service guarantee per
+  worker, which an owner-LIFO end would break for a process that yields while its band has work.
+  Thieves take from the back, high band first, pool-checked. The band comes from a deterministic
+  weighted round-robin over `[1, 4, 16]`; nothing is drawn at random in parallel mode.
+  Requeues and wakes made by a worker go to its own deque (`CURRENT_WORKER`), those from other
+  threads to the injector. A wake made inside settlement (a `NoAllocZone`, §27.6.8) also goes to
+  the injector, whose bands `spawn` reserves for every live process: a worker's own deque is not
+  reserved and could grow there. The debug allocator guard caught that case under GC stress. The
+  deferred claimer wakes of publication run in such a zone too. Chase–Lev stays deferred
+  (ADR-007).
+- *Helping (B.5)* is `Scheduler::prefer`: the parking worker moves the producer to the front of
+  its own deque, from wherever it waits (the injector or another worker's deque).
+- *Migration and parking.* Migration is the `Box<Process>` move through the slot; any worker may
+  run any process of its pool. `park()` releases the worker. A worker without work idles in
+  `Heap::idle` (roots lent, slot `IDLE`) on the scheduler's condition variable, in 2 ms slices
+  so that timers fire and work no wake announced is found. A push notifies only while some
+  worker idles, and then wakes *one* idle worker. A requeue — a process whose quantum ended —
+  wakes one only when the worker's deque holds other work too: woken for a process that yields
+  alone, an idle worker would steal it, and the process would bounce between workers at every
+  quantum (a single-threaded loop ran 22 % slower with idle workers around until this change). Waking all of them made 15 workers contend for the queue locks: the profile of the
+  second soak attempt showed mutex waits in `wait_for_runnable` and `pick`. One test that spawns
+  and awaits a future took 6.8 ms per seed with 15 workers and 1.3 ms with one wake per push, and
+  1.0 ms in reference mode. Both were measured beside a running soak, at a load average of about
+  4.
+- *The attention word.* `Heap::attention()` is polled first in sends, super sends, special sends
+  and backward jumps. When it is set, the instruction is not executed (the pc is unchanged) and
+  `step` answers `Step::Yield`. The executor then flushes the process's caches, parks at the
+  safepoint and continues the same process with the rest of its quantum; a stop request ends the
+  quantum instead. There is no `Step::Attention` variant: `Step` is matched exhaustively in code
+  outside this stream (`serve.rs`), and to every caller a yield that leaves the pc unchanged is
+  the same thing. Cancellation does not travel in the attention word. The request word is per
+  process, and the target is woken and receives the request at the safepoint of its reissued send
+  (B.4).
+- *Pools and services.* One default pool, served by every worker (A.1); bands as in A.1. Parallel
+  mode uses the real clock (`Scheduler::now` is monotonic milliseconds). Service completions from
+  the blocking-service pool wake their process through the injector.
+
+**Parallel-mode semantics (reference mode unchanged).**
+
+- *Seeds are repetitions.* No decision is drawn from the seed, unscripted checkpoints proceed,
+  and installed scripts are honoured: holds park on the same `ScheduleProgress`.
+- *Deadlock.* A suspected deadlock is confirmed with the world stopped (`Heap::quiesce`), because
+  a process that has published `Waiting` and not yet seen a wake that arrived meanwhile looks
+  parked for good. The scheduler's report also answers `None` while any slot is `Running` or
+  `Runnable` in parallel mode. `run_until` checks its target once more before it reports: a
+  target that settled on another worker since the loop last looked is answered, not reported.
+  The third soak attempt found that case: a process a failed test left parked turned every later
+  test into a false deadlock. Otherwise the 10 s per-test wall-clock timeout of A.1 applies
+  (`--timeout`).
+- *Settled children are forgotten.* Slice 1 kept every settled process in its slot, and its
+  raw outcome in the world, for a host to read; a child is never re-armed, and its handle carries
+  its outcome. `Scheduler::forget_settled` now drops a settled child's `Box<Process>` and its
+  slot, and no raw outcome is kept for it. Only the processes a host admitted (`World::hosted`,
+  through `Executor::admit`/`readmit`) stay with their outcome, and `manytalk test` forgets each
+  test's own process once it has settled (`Session::forget`). The third soak attempt had grown
+  to 1.5 GB resident after 150 000 test runs. The same change closes WS-E's note on `terminal`
+  rows in `processesSnapshot`. What still grows per process is the region table: M2 frees no
+  region (WS-D's note), so a long soak keeps one small record per child.
+- *Long runs.* Two world tables were searched linearly, which a 1000-seed soak made the cost of
+  every indexed-size read: the logical sizes of objects shrunk by `basicResize:` (M1c), and the
+  exceptions reconstructed without resumption authority (WS-F2). Both are now hashed by raw oop
+  and rebuilt at every collection. They still hold their objects strongly, one per resize or
+  reconstruction; weak tables are left for later.
+- *Publication order of transfer results.* With one worker a claimer cannot run between a
+  producer's escrow publication and the producer's own settlement; with several it can. Three
+  orders are enforced in parallel mode only, each the order reference mode produces anyway:
+  1. The producer reaches `#escrowPublished` under the endpoint record's lock, so no claim
+     accepts before the trace shows the publication.
+  2. Claimers parked on the endpoint are woken, once it is `Ready`, only after the producer's
+     own outcome is published (`Executor::deferred_wake`), so a claimer that then observes the
+     producer finds it settled.
+  3. A terminating recipient's endpoints are abandoned before its outcome is published.
+
+  In both modes, a late publication that finds the endpoint no longer `Pending` routes the unit
+  to managed discard (§4.20.2) instead of overwriting `Abandoned` with `Ready`. A waiter
+  registers only on a `Pending` endpoint (`push_endpoint_waiter`); a claimer that loses that race
+  re-reads the state, so no wake is lost.
+- *Handle publication.* Settlement writes a `Future` handle's `OUTCOME` and `CHILD`, then `STATE`
+  behind a release fence. The observers in `mt_facilities::futures` read `STATE` with an acquire
+  fence, so a terminal state comes with its outcome on any worker. An observer that finds `CHILD`
+  already cleared while `STATE` still reads pending waits for the settlement through the ledger
+  lock (`Ledger::settlement_barrier`) and reads again; the first soak attempt failed four tests
+  once in several hundred seeds on exactly this (`futureValue` failing with "A primitive failed").
+  Lazily materialised descriptions are published once (`publish_slot_once_trusted`, a CAS), so
+  two observers on different workers agree on one identity (§9.8.4).
+- *Lost wakes.* A wake that found its target neither waiting nor running cleared the target's
+  `wake_pending` flag after the check. Under several workers the clear could land after the
+  target was picked and erase the wake of its next park. Parallel mode leaves the flag, so the
+  next park consumes it, at worst as a spurious wake that the re-executed primitive tolerates
+  (B.2). Reference mode is unchanged. The third soak attempt lost the cancellation of
+  `Example05AwaitOutcome`'s producer at seed 155, consistent with this race. With the fix and the
+  test adjustment below, 3000 seeds of that test pass.
+- *Test adjustments.* Two tests yielded five times before cancelling a task, then asserted that
+  the task's `ensure:` cleanup ran: `Example05AwaitOutcome` (E-33.6-05) and `SchedulerTest >>
+  testCancellationRunsTheCleanups`. Five yields do not make another worker run the task as far
+  as its wait. Each test now names the task's process and waits until `RuntimeDiagnostics
+  processes` shows it waiting (on a future, at a checkpoint). The other five-yield tests assert
+  only the cancelled outcome, which holds either way.
+  `ConcurrencyFacilitiesTest >> testCancellationCapabilityIsABearer` is in the next bullet.
+- *`CancellationCapability >> isRequested`.* Delivery consumes the request word, so an observer
+  on another worker saw the request vanish while the target unwound. `ChildRecord.cancel_recorded`
+  is a sticky copy, true from the request until the record dies. `ConcurrencyFacilitiesTest >>
+  testCancellationCapabilityIsABearer` asserts `isRequested or: [ isActive not ]` in the delegate:
+  the target may finish before the delegate looks again, and the capability's authority ends with
+  the target's lifecycle (§8.11.4).
+
+**The `World`.** Every worker must see some state that slice 1 kept in the one interpreter. It
+moved into `mt_interp::World`, one per session behind an `Arc`:
+
+- the code epoch (method-cache invalidation);
+- the settled outcomes and the pending settlements, by pid;
+- the non-resumable exceptions;
+- resized objects;
+- the fault scope;
+- the symbol-table lock.
+
+Interning takes that lock, grows the table outside it (an allocation is a GC point) and installs
+the grown table only if nobody else did meanwhile. The authority tables are `SharedTables`
+(`RwLock<AuthorityTables>`; slow-path reads take the read lock). That answers the open question
+below for M2; no measurement has pointed at the lock yet.
+
+**The code-modification boundary (§28.3; ADR-015 H7).** `Behavior >> addSelector:withMethod:`,
+`removeSelector:` and `SystemDictionary >> at:put:` change their method dictionary or the
+globals table with the world stopped. `Heap::stop_world` leads a quiescence round and answers a
+`WorldStop` guard; while the guard lives every other worker is parked at a safepoint or held
+idle. A primitive using it works in three phases:
+
+1. It allocates what the change needs first: a dictionary for a class that has none, larger
+   arrays for a full table, the new global binding.
+2. It stops the world through `Interpreter::stop_world` and re-reads the dictionary or table.
+   It applies the change without allocating, bumps the code epoch and drops the guard.
+3. If another worker's change made the preparation stale meanwhile, it prepares again.
+
+No lookup therefore sees a dictionary half rewritten (lookups do not allocate, so no worker is
+parked inside one), and every worker acquires the round's release before its next step. A
+debug build asserts that nothing allocates under the guard. What is not atomic is a change made
+of several primitives, such as a class definition: the structured-op lock of the editing tools
+(M7) groups those.
+
+**The hand-overs of ADR-015.** Every movement of a process, of authority or of a reference
+between workers goes through one of these synchronizing hand-overs. Each has one release by the
+giving side and one acquire by the receiving side; none is per access. Object words themselves
+are `Relaxed` single-word atomics, so a missing hand-over is a semantic error, never undefined
+behaviour.
+
+- **H1, scheduler** (`mt_sched::scheduler`). Every step below is ordered by the slot mutex and
+  the deque mutexes; the slot-state stores are `Release` and their loads `Acquire`.
+  - *Park.* `park` moves the `Box<Process>` into its `ProcessSlot` under the slot mutex, then
+    stores `Waiting`.
+  - *Wake.* `wake`/`wake_all` CAS `Waiting → Runnable` (AcqRel), or set the slot's
+    `wake_pending` (Release, consumed by a swap at `park`). The waker then pushes the pid onto
+    its own deque or the injection queue under that queue's mutex, and notifies one idle worker
+    under the injector mutex.
+  - *Pick-up.* `pick` pops under a deque mutex (its own deque, the injector, or the back of a
+    victim's deque) and stores `Running`; `take` moves the process out under the slot mutex.
+  - *Migration.* Migration is exactly this park-or-requeue and take, with `requeue` putting the
+    process back under the slot mutex before the push.
+  - *Helping.* `prefer` moves a pid between deques under their mutexes.
+  - *Settlement.* The ledger's slab mutexes order a producer's publication — handle slots
+    written inside `settle_child`, endpoint records in `with_endpoint_mut` — before the wakes
+    they cause. A `Future` handle read without parking is ordered by its release fence before
+    `STATE` and the observer's acquire fence after reading it.
+- **H2, handshake rounds** (`mt_heap::handshake`). The requester takes `leader` by CAS (AcqRel)
+  and bumps `epoch` (AcqRel). It sets each other slot's `attention` (`fetch_or`, Release); the
+  dispatch loop's poll of that word is `Relaxed` and is only a hint.
+  - A worker lends its roots under its slot mutex and stores `PARKED` (Release). The leader
+    loads it (Acquire), or takes an idle slot by CAS `IDLE → HELD` (AcqRel), and from then on
+    sees everything the worker wrote.
+  - The leader copies, or runs the quiescence or world stop. It then clears the attention bits,
+    CASes `HELD → IDLE` and stores `released = epoch` (Release).
+  - A parked worker spins on `released` (Acquire). An idle one leaves by CAS `IDLE → RUNNING`.
+    Either way it sees the relocated heap and every write of the leader.
+  - TLAB tops are published into the chunk table (mutex) at every safepoint, refill and
+    detach.
+- **H7, code modification.** The world stop above, with the change made inside it. The epoch is
+  bumped with `fetch_add` (AcqRel) and loaded at every method-cache probe (Acquire). The class
+  table is append-only: definitions take a mutex and publish the length with `Release`, and
+  readers load it with `Acquire`.
+- **H8, service completions** (`manytalk::host::NetPool`, `mt_sched` services). A pool thread's
+  completion runs the waker installed on the `SyncNet` completion queue (the queue's own lock).
+  That waker calls `Scheduler::service_completed`, which takes the services mutex and wakes the
+  pid through the injection queue: H1's wake from a thread that is not a worker.
+- **H3** (borrows, leases) arrives with stage 4. **H4** (transfer publication and claim) is the
+  endpoint transition under the endpoints slab mutex — `EndpointRecord.state` CAS, AcqRel —
+  plus the quiescence round around escrow publication and claim. **H6** (value publication)
+  goes through H1 or H4, or through a shared-cell write.
+- **Shared cells** are not a hand-over but the one place with SeqCst: the orec CAS, the value
+  and orec stores and `read_cell`'s loads.
+
+ADR-015's visibility tests run in the soak. `Kernel-Tests.HandOverTest` covers four hand-overs:
+
+- H1: owned words checked after parking on a future another worker settles and after a yield.
+- H2: an owner checks its words while another process leads five collections through the new
+  diagnostic `RuntimeDiagnostics collectGarbage`.
+- H4: a claimed transfer unit is checked word by word and byte by byte.
+- H6: a `LargePositiveInteger` and a 4096-byte `ByteArray` completed by a child arrive whole.
+
+`Kernel-Tests.SharedCellLitmusTest` runs store buffering, message passing and IRIW on executor
+workers: futures spin on a start cell so that they run at once. These join the Rust litmus tests
+of `shared_cells.rs`, which run on raw worker threads. `mt-heap` has unit tests for the world
+stop and for byte writes of two workers into one word.
+
+**Shared storage (E.2).** `write_cell` is a real CAS:
+
+1. `compare_exchange_slot` turns `Unlocked(v)` into `TxLocked(0)`.
+2. The value is stored (SeqCst).
+3. The orec becomes `Unlocked(max(GVC, v) + 1)` (SeqCst).
+
+An ordinary writer holds a cell for two stores (`TxLocked(0)`), but under several workers the
+operating system may preempt it between them. A waiter therefore spins 4096 times and then yields
+its thread, up to 2²⁰ more times, before it answers `Locked`. The contended-writer test met that
+case under load, while the earlier bounded spin alone failed the write. A transactional hold (M5)
+gets the spin budget only. Ordinary writes never advance `GVC`.
+
+`crates/mt-conformance/tests/shared_cells.rs` runs real threads over one shared heap, with
+collections in between, and checks:
+
+- contended writers get unique, per-cell increasing versions, and `GVC` stays unchanged;
+- readers never see half of a two-cell update (the `x + y` invariant through the orec round
+  trip);
+- the SB, MP and IRIW litmus shapes never show a non-SC outcome.
+
+The tests carry no `// conforms:`: no stage-1 or stage-2 row covers §3.3–3.4.
+
+**Rooting bugs the shared heap exposed.** All three predate slice 2: a debug build of HEAD with GC
+stress reproduces them.
+
+- `processes_snapshot` answered a `nil` read before an allocation.
+- `childCreate`'s safe-callable activation did not root the creator across its allocation.
+- `transferReceiverCreate` read the outcome symbols before allocating.
+
+Two more were found the same way once the parallel executor ran under GC stress. In both, a debug
+assertion fired; release builds behaved correctly.
+
+- The live compiler (`mt_boot::live`, behind `Compiler evaluate:` and runtime class definitions)
+  named worker 0 to the heap handle of whichever worker ran it. It now names the handle's own
+  worker.
+- Wakes inside settlement grew a worker's deque. They now go to the injection queue, as
+  described under the deques above.
+
+After the fixes, with a collection at every allocation (`MANYTALK_GC_STRESS=1`, debug build), the
+Conformance packages and Examples-ProgrammingModel pass. At every fifth allocation every package
+passes except Web-Server, Web-Assets, SUnit and System, which were not run because they take too
+long. On the final code, every class of the soak selection also passes under the parallel
+executor with a collection at every fifth allocation of each worker (debug build, 15 workers,
+`ConformanceSchemasTest` three times). So does `manytalk build` at every seventh allocation, and
+its image verifies.
+
+**Tools and gates.**
+
+- `manytalk test --filter` is repeatable: a test runs when it matches any filter.
+- `MT_SOAK_SEEDS=N` makes the Rust rows run N seeds (`RowTest::run_seeds`; a deterministic body
+  is repeated).
+- `conformance_results.py --require-mode` takes a comma list. `reference,parallel` admits files of
+  either mode and requires both modes to be present, so the worst-outcome rule makes the stage
+  gate "both executors pass every row" — what "both modes must agree" asks.
+- The stage-2 gate of `docs/conformance.md` is one command over the reference files and the soak
+  files.
+
+**The soak.** The soak passed on the ninth attempt. `manytalk test --parallel --seeds 1..1000` over the
+selection of `docs/conformance.md` gave 168 tests: 161 passed, 0 failed, 0 errors and 7 skipped
+(the fault-injection tests, which ran in the fault-injection build's soak). That is 168 000 runs
+in 524 s on 15 workers, at load averages of 2.9 and 7.7 with other agents building. The eight
+earlier attempts, and what each found or why it was stopped (the fixes are described above):
+
+1. The half-published `Future` handle.
+2. Every idle worker woken per push.
+3. The lost wake of `Example05AwaitOutcome`, the false deadlocks after it, and 1.5 GB of retained
+   processes.
+4. Stopped to forget each test's own process.
+5. The linear world tables.
+6. Stopped when GC stress found the settlement wakes and the live compiler's worker.
+7. Green; it was run again after the requeue wake and the idle slice changed scheduling.
+8. `SchedulerTest >> testCancellationRunsTheCleanups` failed at seed 41: a test that cancelled
+   before its task reached `ensure:`.
+
+The gate `conformance_results.py build/results.json build/results-fi.json build/rust.json
+build/results-soak.json build/results-fi-soak.json --stage 2 --require-mode reference,parallel
+--require-soak 1000` passes. Every one of the 87 rows of stages 1–2 passes under both executors,
+and every one of their 111 tests passed over 1000 seeds: the 3 Rust rows through `MT_SOAK_SEEDS`,
+the 7 injection tests in the fault-injection build's soak.
+
+**Left for M2's exit and after.**
+
+- `Task priority:` / `taskPriority` and `execute:on:` (no band-change protocol, no second pool;
+  the WS-F2 note stands).
+- Parallel copying by the parked workers. Collection is single-threaded: the leader copies while
+  the others spin.
+- Batch stealing and bulk spawn.
+- The Chase–Lev deque.
+- Primitives bounded to about 10 µs between polls. Long primitives (large copies, big-integer
+  arithmetic) still run unpolled and stretch a round.
+- The `--heap-max` flag.
+- Atomicity of code changes made of several primitives (a class definition): the
+  structured-op lock of M7. Reflective snapshot primitives that read a method dictionary and
+  then allocate may combine two versions of it.
+- Model checks of the hand-over primitives (ADR-015 §6, a loom-style checker as a
+  dev-dependency), and the §34.4 "ownership checks" measurement on the parallel executor.
+- Filtering quiescence by affected principal.
+- ADR-015's H3 visibility test (borrows arrive with stage 4) and H5 (actor turns, M3).
+- Weak world tables. The logical sizes and the non-resumable exceptions still hold their objects,
+  and M2 frees no region, so a long run keeps one small record per resize, reconstruction and
+  child.
+- A seed-dependent quantum in parallel mode, so that seeds vary the preemption points instead of
+  only repeating.
+- Timer precision in parallel mode (the 2 ms idle slice).
+- Region-0 byte objects. Any process may write them (E.3), and `set_byte` keeps such writes
+  atomic per word. The `bytes()` view of the primitives, however, assumes no concurrent writer
+  while it is borrowed: a region-0 byte object written by one process while another reads it
+  through the view is a data race until those reads copy word by word (or M5's shared-domain
+  policy forbids the case).
+
 ## Open questions
 
 - **Transcript fan-out through the host device** (H.5) is an interim until the M3 actor; the
@@ -1743,8 +2204,9 @@ are ingested together (`conformance_results.py --stage 2 --require-mode referenc
   of making the control a non-bearer argument of every `at:put:`. Decide with WS-C's first use.
 - **Boundary verdict caching**: the engine walks on every shared write and every child creation;
   if the soak shows it, immutable verdicts can be cached per completed value (Companion §5.5).
-- **`RwLock<AuthorityTables>` versus a seqlock** for the slow-path reads in slice 2 — measure in
-  the spike.
+- ~~**`RwLock<AuthorityTables>` versus a seqlock** for the slow-path reads in slice 2.~~ Slice 2
+  uses an `RwLock` (`SharedTables`). A seqlock waits until a profile shows the read lock
+  (Implementation notes, slice 2).
 - **Reserved failure pool** (decision-queue item 5): M2 needs none because the minimal failure
   fits a SmallInteger; M5's per-boundary `TransactionFailure` reservation stays open.
 - **Deterministic service completions in reference mode**: external I/O is non-deterministic by

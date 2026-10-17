@@ -737,8 +737,12 @@ pub struct ChildRecord {
     pub state: AtomicU8,
     /// The write-once terminal outcome.
     pub outcome: OutcomeSlot,
-    /// The external cancellation word shared with `Process.cancel`.
+    /// The external cancellation word shared with `Process.cancel`; delivery consumes it.
     pub requested: Arc<AtomicBool>,
+    /// Whether a cancellation was ever requested (§8.1 stage 1): sticky, unlike `requested`,
+    /// which the process consumes when the request is delivered — so an observer on another
+    /// worker still sees the request while the target unwinds (ADR-011 A.2).
+    pub cancel_recorded: AtomicBool,
     /// Attempt-local derived cancellation (M6).
     pub derived_cancel: DerivedCancel,
     /// Observers parked on the outcome.
@@ -1385,6 +1389,7 @@ impl Ledger {
             state: AtomicU8::new(ChildState::Accepted as u8),
             outcome: OutcomeSlot::new(),
             requested: init.requested,
+            cancel_recorded: AtomicBool::new(false),
             derived_cancel: DerivedCancel::default(),
             waiters: WaitList::new(),
             handle: init.handle,
@@ -1453,7 +1458,8 @@ impl Ledger {
             handle: r.handle,
             control_principal: r.control_principal,
             result_mode: r.result_mode,
-            cancel_requested: r.requested.load(Ordering::Relaxed),
+            cancel_requested: r.requested.load(Ordering::Acquire)
+                || r.cancel_recorded.load(Ordering::Acquire),
             waiters: r.waiters.len(),
         })
     }
@@ -1499,6 +1505,7 @@ impl Ledger {
             if r.state() == ChildState::Terminal {
                 return CancelOutcome::NoOpTerminal;
             }
+            r.cancel_recorded.store(true, Ordering::Release);
             r.requested.store(true, Ordering::Release);
             CancelOutcome::Requested(r.pid)
         })
@@ -1579,10 +1586,20 @@ impl Ledger {
     }
 
     /// Records `pid` as waiting on endpoint `idx` (a claim on a `Pending` endpoint, §4.19.1);
-    /// `false` for a stale index, in which case the caller reads the handle instead of parking.
+    /// `false` for a stale index or an endpoint that left `Pending` meanwhile, in which case the
+    /// caller re-reads the state instead of parking.
     pub fn push_endpoint_waiter(&self, idx: EndpointIdx, pid: Pid) -> bool {
-        self.with_endpoint_mut(idx, |r| r.waiters.push(pid))
-            .is_some()
+        // Only a `Pending` endpoint takes waiters: the transitions out of `Pending` drain the
+        // list under this lock, so a waiter pushed afterwards would never be woken (a lost wake
+        // that two workers make possible, ADR-011 A.2).
+        self.with_endpoint_mut(idx, |r| {
+            if r.state() != EndpointState::Pending {
+                return false;
+            }
+            r.waiters.push(pid);
+            true
+        })
+        .unwrap_or(false)
     }
 
     /// Binds producer `child` to endpoint `idx` (one producer per endpoint, ADR-011 C.6): `true`
@@ -1601,6 +1618,15 @@ impl Ledger {
     /// Whether a child record still lives (its producer has not settled).
     pub fn child_lives(&self, idx: ChildIdx) -> bool {
         self.with_child(idx, |_| ()).is_some()
+    }
+
+    /// Waits for a settlement another worker is running and makes everything it published
+    /// visible to the caller: `settle_child` writes the handle's slots under the slab lock, so
+    /// taking the lock once orders the caller after any settlement that has begun (ADR-011
+    /// A.2). An observer that found a handle half published — its `CHILD` already cleared, its
+    /// `STATE` not yet terminal in the caller's view — re-reads the handle after this.
+    pub fn settlement_barrier(&self) {
+        drop(lock(&self.children));
     }
 
     /// Runs `f` on endpoint `idx` under the slab lock.
@@ -2162,7 +2188,9 @@ mod tests {
         assert_eq!(ledger.counts().endpoints, 1, "the actor's c remains");
         assert!(ledger.with_endpoint(b, |_| ()).is_none());
         assert!(!ledger.push_endpoint_waiter(a, Pid(9)), "stale index");
-        assert!(ledger.push_endpoint_waiter(c, Pid(9)));
+        // Only a `Pending` endpoint takes a waiter: a claimer finding `c` Ready re-reads the
+        // state instead of parking (no lost wake across workers, ADR-011 A.2).
+        assert!(!ledger.push_endpoint_waiter(c, Pid(9)), "c is ready");
         assert!(!ledger.child_lives(producer));
         ledger.note_discarded_unit();
         assert_eq!(ledger.counts().discarded_units, 1);

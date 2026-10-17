@@ -2,10 +2,9 @@
 //! dev-dependency): the real classes, symbols, globals and compiled methods, through the same
 //! interpreter the hand-built tests use. The image is built once per test binary.
 
-use std::cell::RefCell;
 use std::path::Path;
-use std::rc::Rc;
 use std::sync::OnceLock;
+use std::sync::{Arc, Mutex};
 
 use mt_boot::{BootOptions, ValuesCompleter, build_image_bytes, open_image_bytes, plan_corpus};
 use mt_core::{Oop, WorkerId};
@@ -116,12 +115,13 @@ impl BigIntegerOps for BigInts {
 }
 
 /// A host that keeps the transcript (unhandled-exception reports included).
-struct ReportHost(Rc<RefCell<String>>);
+struct ReportHost(Arc<Mutex<String>>);
 
 impl Host for ReportHost {
     fn transcript_write(&mut self, bytes: &[u8]) {
         self.0
-            .borrow_mut()
+            .lock()
+            .unwrap()
             .push_str(&String::from_utf8_lossy(bytes));
     }
 
@@ -150,7 +150,7 @@ struct Session {
     heap: Heap,
     interp: Interpreter,
     known: mt_values::KnownClasses,
-    transcript: Rc<RefCell<String>>,
+    transcript: Arc<Mutex<String>>,
     /// The one process every expression of the session runs in (objects it creates are its
     /// own; a second process would meet `OwnershipError` reading them).
     process: Process,
@@ -166,7 +166,7 @@ impl Session {
         interp.set_registry(registry());
         interp.set_value_semantics(Box::new(Semantics(opened.values)));
         interp.set_big_integers(Box::new(BigInts(Values::new(&heap, known))));
-        let transcript = Rc::new(RefCell::new(String::new()));
+        let transcript = Arc::new(Mutex::new(String::new()));
         interp.set_host(Box::new(ReportHost(transcript.clone())));
         let mut heap = heap;
         // The in-image boot phase (ADR-009), as `manytalk build` runs it: `Smalltalk bootstrap`
@@ -186,7 +186,10 @@ impl Session {
             match interp.step(&mut heap, &mut boot) {
                 Step::Continue => {}
                 Step::Done(_) => break,
-                other => panic!("Smalltalk bootstrap: {other:?}\n{}", transcript.borrow()),
+                other => panic!(
+                    "Smalltalk bootstrap: {other:?}\n{}",
+                    transcript.lock().unwrap()
+                ),
             }
         }
         let process = interp.new_process(&mut heap).unwrap();
@@ -252,7 +255,7 @@ impl Session {
 transcript:
 {}",
             describe(self),
-            self.transcript.borrow()
+            self.transcript.lock().unwrap()
         )
     }
 
@@ -268,7 +271,7 @@ transcript:
 transcript:
 {}",
                 describe(self),
-                self.transcript.borrow()
+                self.transcript.lock().unwrap()
             ),
         }
     }
@@ -435,7 +438,7 @@ fn conformance_suites_run_from_the_kernel_image() {
         }
     }
     summary.push_str("transcript:\n");
-    summary.push_str(&s.transcript.borrow());
+    summary.push_str(&s.transcript.lock().unwrap());
     eprintln!("{summary}");
     std::fs::write(
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../../target/image-suite-summary.txt"),

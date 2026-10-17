@@ -232,8 +232,7 @@ impl Interpreter {
                 // answer is whether it fired (ADR-011 G: an injection test never passes
                 // vacuously).
                 let fired = self
-                    .fault_scope
-                    .take()
+                    .take_fault_scope()
                     .is_some_and(|governor| governor.fired());
                 let Some(f) = process.pop_frame() else {
                     return Step::Error(VmError::NotRunnable);
@@ -634,7 +633,7 @@ impl Interpreter {
         indexed: usize,
         tag: mt_core::Tag,
     ) -> Result<Oop, VmError> {
-        let record = *heap
+        let record = heap
             .classes()
             .get(class)
             .ok_or(VmError::Layout("class record"))?;

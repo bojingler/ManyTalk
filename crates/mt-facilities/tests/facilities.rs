@@ -7,9 +7,7 @@
 //! of settlement (`mt_heap::guard`, `Interpreter::alloc`), so every settlement these tests
 //! drive proves §27.6.8. The image is built once per test binary.
 
-use std::cell::RefCell;
 use std::path::Path;
-use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
 
 use mt_authority::Domain;
@@ -48,27 +46,25 @@ fn image_bytes() -> &'static [u8] {
     })
 }
 
-struct Semantics(Rc<RefCell<Values>>);
+struct Semantics(Arc<Values>);
 
 impl ValueSemantics for Semantics {
     fn semantic_equal(&self, heap: &Heap, a: Oop, b: Oop) -> bool {
-        self.0.borrow().semantic_equal(heap, a, b)
+        self.0.semantic_equal(heap, a, b)
     }
 
     fn semantic_hash(&self, heap: &Heap, value: Oop) -> u32 {
-        self.0.borrow().semantic_hash(heap, value)
+        self.0.semantic_hash(heap, value)
     }
 
     fn complete(&self, heap: &mut Heap, value: Oop) -> Result<(), CompletionFailure> {
         self.0
-            .borrow()
             .complete(heap, value)
             .map_err(|_| CompletionFailure::Invalid)
     }
 
     fn complete_bytes(&self, heap: &mut Heap, value: Oop) -> Result<(), CompletionFailure> {
         self.0
-            .borrow()
             .complete_bytes(heap, value)
             .map_err(|_| CompletionFailure::Invalid)
     }
@@ -77,7 +73,7 @@ impl ValueSemantics for Semantics {
 struct Session {
     heap: Heap,
     interp: Interpreter,
-    values: Rc<RefCell<Values>>,
+    values: Arc<Values>,
     sched: Arc<Scheduler>,
 }
 
@@ -86,13 +82,13 @@ impl Session {
         let opened =
             open_image_bytes(image_bytes(), HeapConfig::default().base).expect("the image opens");
         let heap = opened.heap;
-        let values = Rc::new(RefCell::new(opened.values));
+        let values = Arc::new(opened.values);
         let sched = Arc::new(Scheduler::new(Mode::Reference { seed }).with_quantum(64));
         let mut interp = Interpreter::new(&heap);
         interp.set_registry(registry());
         mt_facilities::install(&mut interp);
         interp.set_scheduler(Arc::clone(&sched));
-        interp.set_value_semantics(Box::new(Semantics(Rc::clone(&values))));
+        interp.set_value_semantics(Box::new(Semantics(Arc::clone(&values))));
         Session {
             heap,
             interp,

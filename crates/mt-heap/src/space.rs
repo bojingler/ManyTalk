@@ -1,4 +1,15 @@
 //! Semispaces, allocation chunks and the physical object layout.
+//!
+//! Since M2 slice 2 (ADR-011 A.2 step 1) a space is a fixed reservation of `max_words`
+//! [`AtomicU64`] words at a virtual base: the words never move, so N workers may read and write
+//! them through `&Space` while the collector is the only writer during a world stop. `Relaxed`
+//! loads and stores compile to plain loads and stores (the spike `spikes/multi-worker-heap`
+//! measured them), and the acquire/release edges of the handshake (`crate::handshake`) are the
+//! only fences the protocol needs. The reservation is zeroed through the allocator, so the
+//! operating system commits pages lazily; the GC threshold (`SharedHeap::capacity_words`) is a
+//! separate word that grows after collections.
+
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 
 use mt_core::{AttemptId, Format, Header0, Oop};
 
@@ -16,7 +27,9 @@ pub const ATTEMPT_CHUNK_WORDS: usize = 1 << 10;
 ///
 /// Every object lies in exactly one chunk; the chunk's `attempt` is the attempt that was current
 /// when it was opened (`None` for committed state). The chunk table is sorted by `start`
-/// because chunks are carved from a space by a monotone bump pointer.
+/// because chunks are carved from a space by a monotone bump pointer. A worker's current chunk
+/// is its TLAB: `top` is published at every safepoint and refill (the worker bumps a private
+/// copy in between), so the table is exact whenever the world is stopped.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Chunk {
     /// First word index of the chunk.
@@ -27,7 +40,7 @@ pub struct Chunk {
     pub top: usize,
     /// The attempt the chunk belongs to; `None` for committed storage.
     pub attempt: Option<AttemptId>,
-    /// Set by [`crate::Heap::discard_attempt`]: the next collection drops every object inside.
+    /// Set by `Heap::discard_attempt`: the next collection drops every object inside.
     pub discarded: bool,
 }
 
@@ -37,14 +50,18 @@ impl Chunk {
     }
 }
 
-/// Mutator chunk size for a space of `capacity` words under a `max_words` bound: a sixteenth of
-/// the space and a sixty-fourth of the bound, within `[64, CHUNK_WORDS]`, so that small heaps
-/// still hold several chunks and chunk tails stay small against the bound.
-pub(crate) fn chunk_words_for(capacity: usize, max_words: usize) -> usize {
-    (max_words / 64).min(capacity / 16).clamp(64, CHUNK_WORDS)
+/// Mutator chunk size for a space whose GC threshold is `capacity` words under a `max_words`
+/// bound, shared by `workers` allocating workers: a sixteenth of the threshold per worker and a
+/// sixty-fourth of the bound, within `[64, CHUNK_WORDS]`, so that small heaps still hold several
+/// chunks, chunk tails stay small against the bound, and N workers' open chunks do not fill the
+/// space between them (which would collect N times as often as one worker does).
+pub(crate) fn chunk_words_for(capacity: usize, max_words: usize, workers: usize) -> usize {
+    (max_words / 64)
+        .min(capacity / 16 / workers.max(1))
+        .clamp(64, CHUNK_WORDS)
 }
 
-/// Copy chunk size of the collector: depends on the bound only, never on the current capacity,
+/// Copy chunk size of the collector: depends on the bound only, never on the current threshold,
 /// so that a heap and its restored image lay their objects out identically.
 pub(crate) fn copy_chunk_words_for(max_words: usize) -> usize {
     (max_words / 64).clamp(64, CHUNK_WORDS)
@@ -56,31 +73,84 @@ pub(crate) fn chunk_of(chunks: &[Chunk], index: usize) -> Option<usize> {
     (i > 0 && chunks[i - 1].contains(index)).then(|| i - 1)
 }
 
-/// One semispace: a vector of words with a virtual base address. A reference is
-/// `base + 8 * word_index`; the vector may be reallocated at any time because no reference ever
-/// denotes a machine address.
-pub(crate) struct Space {
-    pub(crate) words: Vec<u64>,
+/// A zeroed reservation of `n` words as atomics. `vec![0u64; n]` goes through the allocator's
+/// zeroed path, so the operating system backs the pages lazily; the words are then reinterpreted
+/// as atomics, which share the integer's layout.
+pub(crate) fn zeroed_words(n: usize) -> Box<[AtomicU64]> {
+    let words: Box<[u64]> = vec![0u64; n].into_boxed_slice();
+    let len = words.len();
+    let raw: *mut u64 = Box::into_raw(words).cast::<u64>();
+    // SAFETY: `AtomicU64` has the same size and alignment as `u64` (the standard library
+    // documents the identical in-memory representation), `raw` came from a `Box<[u64]>` of
+    // `len` elements allocated by the global allocator, and the box is reconstructed exactly
+    // once with the same length, so ownership and deallocation stay with one `Box`.
+    unsafe {
+        Box::from_raw(std::ptr::slice_from_raw_parts_mut(
+            raw.cast::<AtomicU64>(),
+            len,
+        ))
+    }
+}
+
+/// One semispace: `max_words` atomic words at a virtual base. A reference is
+/// `base + 8 * word_index`; the vector never moves, and chunks are carved off `bump` by one
+/// `fetch_add` per TLAB refill (never per object).
+pub struct Space {
+    pub(crate) words: Box<[AtomicU64]>,
     pub(crate) base: u64,
     /// Bump pointer for chunk acquisition; everything above it is free.
-    pub(crate) top: usize,
+    pub(crate) bump: AtomicUsize,
 }
 
 impl Space {
-    pub(crate) fn new(base: u64, capacity: usize) -> Space {
+    pub(crate) fn new(base: u64, max_words: usize) -> Space {
         assert!(
             base != 0 && base & 7 == 0,
             "a space base is a non-zero multiple of 8"
         );
         Space {
-            words: vec![0; capacity],
+            words: zeroed_words(max_words),
             base,
-            top: 0,
+            bump: AtomicUsize::new(0),
         }
     }
 
-    pub(crate) fn capacity(&self) -> usize {
+    /// A space over words that already hold objects (the loader's from-space).
+    pub(crate) fn over(base: u64, words: Vec<u64>) -> Space {
+        assert!(base != 0 && base & 7 == 0);
+        let used = words.len();
+        let boxed: Box<[u64]> = words.into_boxed_slice();
+        let len = boxed.len();
+        let raw: *mut u64 = Box::into_raw(boxed).cast::<u64>();
+        // SAFETY: as in `zeroed_words`: same layout, same allocation, reconstructed once.
+        let words = unsafe {
+            Box::from_raw(std::ptr::slice_from_raw_parts_mut(
+                raw.cast::<AtomicU64>(),
+                len,
+            ))
+        };
+        Space {
+            words,
+            base,
+            bump: AtomicUsize::new(used),
+        }
+    }
+
+    /// Words reserved (the bound of allocation).
+    pub(crate) fn max_words(&self) -> usize {
         self.words.len()
+    }
+
+    /// Words handed out to chunks so far.
+    #[inline]
+    pub(crate) fn top(&self) -> usize {
+        self.bump.load(Ordering::Relaxed)
+    }
+
+    /// Whether `addr` lies in this space's address range.
+    #[inline]
+    pub(crate) fn covers(&self, addr: u64) -> bool {
+        addr >= self.base && addr - self.base < SPACE_STRIDE
     }
 
     /// Word index of a reference into this space.
@@ -94,7 +164,7 @@ impl Space {
         );
         let i = ((addr - self.base) >> 3) as usize;
         assert!(
-            i < self.top,
+            i < self.top(),
             "{oop:?} lies above the allocated part of the space"
         );
         i
@@ -105,23 +175,65 @@ impl Space {
         Oop::from_address(self.base + (index as u64) * 8)
     }
 
-    /// Carves `words` fresh words off the top, growing the vector up to `max_words`.
-    pub(crate) fn acquire(&mut self, words: usize, max_words: usize) -> Option<usize> {
-        let start = self.top;
-        let end = start.checked_add(words)?;
-        if end > self.words.len() {
-            if end > max_words {
-                return None;
-            }
-            let target = end.max(self.words.len().saturating_mul(2)).min(max_words);
-            self.words.resize(target, 0);
-        }
-        self.top = end;
-        Some(start)
+    #[inline]
+    pub(crate) fn load(&self, i: usize) -> u64 {
+        self.words[i].load(Ordering::Relaxed)
     }
 
-    pub(crate) fn reset(&mut self) {
-        self.top = 0;
+    #[inline]
+    pub(crate) fn store(&self, i: usize, w: u64) {
+        self.words[i].store(w, Ordering::Relaxed);
+    }
+
+    /// Carves `words` fresh words off the top below `limit` (the GC threshold, or the reservation
+    /// after a collection); `None` when they do not fit.
+    pub(crate) fn acquire(&self, words: usize, limit: usize) -> Option<usize> {
+        let limit = limit.min(self.max_words());
+        let mut start = self.bump.load(Ordering::Relaxed);
+        loop {
+            let end = start.checked_add(words)?;
+            if end > limit {
+                return None;
+            }
+            match self
+                .bump
+                .compare_exchange_weak(start, end, Ordering::AcqRel, Ordering::Relaxed)
+            {
+                Ok(_) => return Some(start),
+                Err(seen) => start = seen,
+            }
+        }
+    }
+
+    /// Empties the space (the to-space before a collection).
+    pub(crate) fn reset(&self) {
+        self.bump.store(0, Ordering::Release);
+    }
+
+    /// Reads the shape of the object whose H0 is at `index`.
+    pub(crate) fn shape_at(&self, index: usize) -> Option<Shape> {
+        let header = Header0::from_raw(self.words.get(index)?.load(Ordering::Relaxed));
+        let format = header.format()?;
+        let (body_offset, len) = if header.overflow_length() {
+            (
+                HEADER_WORDS + 1,
+                usize::try_from(
+                    self.words
+                        .get(index + HEADER_WORDS)?
+                        .load(Ordering::Relaxed),
+                )
+                .ok()?,
+            )
+        } else {
+            (HEADER_WORDS, header.size() as usize)
+        };
+        Some(Shape {
+            header,
+            format,
+            body_offset,
+            len,
+            body_words: body_words(format, len),
+        })
     }
 }
 
@@ -162,8 +274,9 @@ pub(crate) fn header_words(len: usize) -> usize {
     }
 }
 
-/// Reads the shape of the object whose H0 is at `index`. Returns `None` on an unassigned format
-/// value (only possible in a corrupt image, which the loader rejects before relocating).
+/// Reads the shape of the object whose H0 is at `index` of plain words (the image validator).
+/// Returns `None` on an unassigned format value (only possible in a corrupt image, which the
+/// loader rejects before relocating).
 pub(crate) fn shape_at(words: &[u64], index: usize) -> Option<Shape> {
     let header = Header0::from_raw(*words.get(index)?);
     let format = header.format()?;
@@ -240,19 +353,25 @@ mod tests {
         assert_eq!((s.body_offset, s.len, s.body_words), (3, 1 << 30, 1 << 30));
         assert_eq!(shape_at(&[0x7F << 8, 0], 0), None, "unassigned format");
         assert_eq!(shape_at(&[big, 0], 0), None, "missing length word");
+        let space = Space::over(0x1000, vec![plain, 0, 0, 0]);
+        assert_eq!(space.shape_at(0).map(|s| s.len), Some(9));
+        assert_eq!(space.shape_at(7), None);
     }
 
     #[test]
-    fn spaces_grow_up_to_the_limit() {
-        let mut s = Space::new(0x1000, 4);
-        assert_eq!(s.acquire(3, 16), Some(0));
-        assert_eq!(s.acquire(3, 16), Some(3));
-        assert_eq!(s.capacity(), 8);
-        assert_eq!(s.acquire(20, 16), None);
+    fn spaces_hand_out_chunks_below_the_limit() {
+        let s = Space::new(0x1000, 16);
+        assert_eq!(s.acquire(3, 8), Some(0));
+        assert_eq!(s.acquire(3, 8), Some(3));
+        assert_eq!(s.acquire(3, 8), None, "above the threshold");
         assert_eq!(s.acquire(10, 16), Some(6));
-        assert_eq!(s.capacity(), 16);
+        assert_eq!(s.acquire(1, 64), None, "the reservation bounds everything");
         assert_eq!(s.index(s.address(5)), 5);
+        assert!(s.covers(0x1000) && !s.covers(0x1000 + SPACE_STRIDE) && !s.covers(0x800));
+        s.store(2, 42);
+        assert_eq!(s.load(2), 42);
         s.reset();
-        assert_eq!(s.top, 0);
+        assert_eq!(s.top(), 0);
+        assert_eq!(zeroed_words(5).len(), 5);
     }
 }

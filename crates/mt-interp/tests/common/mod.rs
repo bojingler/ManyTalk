@@ -20,17 +20,16 @@ use mt_core::{Branch, ClassIndex, Format, Oop, Tag, WorkerId};
 use mt_heap::{AllocRequest, ClassRecord, Heap, HeapConfig, ImmediateClasses, RootSet};
 use mt_interp::{CompileRequest, Host, HostError, Interpreter, Step, StubValues, ValueSemantics};
 use mt_process::Process;
-use std::cell::RefCell;
-use std::rc::Rc;
+use std::sync::{Arc, Mutex};
 
 /// A host whose transcript the test can read while the interpreter owns the host.
 pub struct TestHost {
-    pub transcript: Rc<RefCell<Vec<u8>>>,
+    pub transcript: Arc<Mutex<Vec<u8>>>,
 }
 
 impl Host for TestHost {
     fn transcript_write(&mut self, bytes: &[u8]) {
-        self.transcript.borrow_mut().extend_from_slice(bytes);
+        self.transcript.lock().unwrap().extend_from_slice(bytes);
     }
 
     fn compile_and_install(
@@ -289,7 +288,7 @@ pub struct World {
     globals_table: Handle,
     special: Handle,
     pub interp: Option<Interpreter>,
-    pub transcript: Rc<RefCell<Vec<u8>>>,
+    pub transcript: Arc<Mutex<Vec<u8>>>,
 }
 
 fn small(v: i64) -> Oop {
@@ -327,7 +326,7 @@ impl World {
             globals_table: 0,
             special: 0,
             interp: None,
-            transcript: Rc::new(RefCell::new(Vec::new())),
+            transcript: Arc::new(Mutex::new(Vec::new())),
         };
         w.build_classes();
         w.build_tables();
@@ -523,11 +522,11 @@ impl World {
             let class_oop = self.oop(info.class);
             let name_oop = self.oop(name);
             let meta_oop = self.oop(info.metaclass);
-            let mut record = *self.heap.classes().get(info.index).unwrap();
+            let mut record = self.heap.classes().get(info.index).unwrap();
             record.class_object = class_oop;
             record.name_symbol = name_oop;
             self.heap.classes_mut().set(info.index, record).unwrap();
-            let mut meta_record = *self.heap.classes().get(info.meta_index).unwrap();
+            let mut meta_record = self.heap.classes().get(info.meta_index).unwrap();
             meta_record.class_object = meta_oop;
             meta_record.name_symbol = name_oop;
             self.heap
@@ -1077,7 +1076,7 @@ impl World {
 
     /// The transcript the host recorded.
     pub fn transcript(&self) -> String {
-        String::from_utf8_lossy(&self.transcript.borrow()).into_owned()
+        String::from_utf8_lossy(&self.transcript.lock().unwrap()).into_owned()
     }
 
     /// A description of the process's frames for failure messages.

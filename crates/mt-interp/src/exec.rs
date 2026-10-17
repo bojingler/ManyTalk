@@ -20,6 +20,11 @@ enum Exec {
     Next,
     /// A barrier miss refilled the cache: re-execute the instruction.
     Retry,
+    /// The worker's attention word is set (ADR-011 A.2): the instruction is not executed, the
+    /// step answers `Step::Yield` with `pc` back at the instruction, and the executor parks at
+    /// the handshake before stepping the same process on (it tells this yield from a quantum's
+    /// end by the attention word).
+    Attention,
     /// Control transferred; the step result.
     Control(Step),
 }
@@ -49,12 +54,24 @@ pub(crate) fn step(interp: &mut Interpreter, heap: &mut Heap, process: &mut Proc
     match exec(interp, heap, process, fi, instruction) {
         Exec::Next => {}
         Exec::Retry => process.frames[fi].pc = pc as u32,
+        Exec::Attention => {
+            process.frames[fi].pc = pc as u32;
+            process.steps -= 1;
+            return Step::Yield;
+        }
         Exec::Control(step) => return step,
     }
     if std::mem::take(&mut interp.yield_requested) {
         return Step::Yield;
     }
     Step::Continue
+}
+
+/// The attention poll of ADR-011 A.2 at sends and backward jumps: one relaxed load of the
+/// worker's own word (a requested world stop, or the executor's stop).
+#[inline(always)]
+fn attention(heap: &Heap) -> bool {
+    heap.attention() != 0
 }
 
 /// A safepoint: deliver external cancellation when unmasked (§8.2–8.3).
@@ -295,6 +312,9 @@ fn exec(
             Ok(Exec::Next)
         }
         I::Send { selector, arity } => {
+            if attention(heap) {
+                return Ok(Exec::Attention);
+            }
             if let Some(step) = safepoint(interp, heap, process) {
                 return Ok(Exec::Control(step));
             }
@@ -308,6 +328,9 @@ fn exec(
             )))
         }
         I::SuperSend { selector, arity } => {
+            if attention(heap) {
+                return Ok(Exec::Attention);
+            }
             if let Some(step) = safepoint(interp, heap, process) {
                 return Ok(Exec::Control(step));
             }
@@ -330,6 +353,9 @@ fn exec(
             )))
         }
         I::SendSpecial(s) => {
+            if attention(heap) {
+                return Ok(Exec::Attention);
+            }
             if let Some(step) = safepoint(interp, heap, process) {
                 return Ok(Exec::Control(step));
             }
@@ -369,6 +395,9 @@ fn exec(
             }
         }
         I::JumpBackward(d) => {
+            if attention(heap) {
+                return Ok(Exec::Attention);
+            }
             if let Some(step) = safepoint(interp, heap, process) {
                 return Ok(Exec::Control(step));
             }

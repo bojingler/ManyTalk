@@ -72,9 +72,8 @@ pub fn build(
     if boot {
         meta.flags |= image_flags::IMAGE_FLAG_BOOTED;
     }
-    let state = values.borrow().state().to_bytes();
+    let state = values.state().to_bytes();
     let bytes = {
-        let values = values.borrow();
         save_heap(
             &mut heap,
             known.byte_array,

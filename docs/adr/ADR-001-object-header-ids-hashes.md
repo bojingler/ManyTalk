@@ -120,6 +120,26 @@ per object) — the spike's unchecked toy heap did 1.64 ms; the difference is ch
 and bounds-checked indexing. 39 tests incl. the ported fuzz suite (1 M objects, 28 collections,
 save/restore every second round) and an 8 745-flip image-corruption sweep with zero panics.
 
+## Implementation notes (M2 slice 2, WS-A2, 2026-10-17)
+
+The heap became the shared heap of ADR-011 A.2. The header layout is unchanged; what changed
+around it:
+
+- **Semispaces.** They are `Box<[AtomicU64]>` reserved at `max_words` (default `1 << 28` words
+  each) and never reallocated, so a word never moves. References stay virtual: `base + 8·index`
+  into one of two spaces `SPACE_STRIDE` apart. Every slot and header access is a single-word
+  atomic, `Relaxed` except the SeqCst accessors of shared cells.
+- **IDENT_HASH.** Each worker's `Heap` handle draws it from its own xorshift64* stream, seeded
+  from the image key, the hash salt and the worker index. The stream state of every worker slot
+  is saved with the image and resumed when a slot is attached again, so hashes remain
+  address-independent, and no two workers share a stream.
+- **IDs.** The 48-bit counter and the `IdTable` sit behind mutexes, and the blocks stay per
+  worker. A first `object_id` checks HAS_ID and inserts under the table lock, so two workers that
+  ask at once agree on one ID.
+- **`unsafe`.** Besides the byte views, three places use it: the construction of the atomic word
+  slices (`space::zeroed_words`, `Space::over`), the atomic class table, and the lent roots of the
+  handshake. All stay in `mt-heap` (ADR-007 note).
+
 ## Open questions
 
 - Hash width: 32 bits (default) versus full SmallInteger range.

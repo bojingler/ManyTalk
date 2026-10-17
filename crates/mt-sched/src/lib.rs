@@ -6,7 +6,7 @@
 //! points), §31.1 (wait edges), §34.3 stage 2 (scripted interleavings); ADR-003 (scheduler,
 //! schedule-injection hook), ADR-011 A.1 (the reference executor), B (the wait protocol).
 //!
-//! # Shape (M2 slice 1)
+//! # Shape (M2 slices 1 and 2)
 //!
 //! - [`Scheduler`] is shared scheduling state behind interior mutability: every method takes
 //!   `&self`, so the one worker of slice 1 and the N workers of slice 2 use the same API. It
@@ -22,13 +22,22 @@
 //!   process is runnable, the order of simultaneous wakes, the yield at an unscripted
 //!   checkpoint. Randomness is consumed only on real choices, so a fully constrained script is
 //!   seed-independent (ADR-011 A.1 rule 4) and `--seed N` replays a run.
+//! - **Parallel mode** (`Mode::Parallel { workers }`, ADR-011 A.2) keeps one deque per worker
+//!   (three band queues under a mutex; the owner pops the front and requeues at the back,
+//!   thieves take the back, pool-checked) beside the injection queue that takes the wakes and
+//!   spawns of threads that are not workers; [`Scheduler::enter_worker`] binds a thread to its
+//!   deque. The band is a deterministic weighted round-robin, the clock is real, nothing is
+//!   drawn from the seed, and [`Scheduler::deadlock_report`] answers `None` while any process
+//!   runs or waits in a queue (the executor confirms a suspected deadlock with the world
+//!   stopped).
 //!
 //! # Invariants maintained
 //!
 //! - A slot is `Runnable` iff its pid is in exactly one run queue; `Running` iff a worker holds
 //!   the `Box<Process>` (the slot's `process` is `None`); `Waiting` iff the process is in the
-//!   slot with `wait_edge` set; `Terminal` once settled (the process stays in the slot for the
-//!   host that created it, see [`Scheduler::take_terminal`]).
+//!   slot with `wait_edge` set; `Terminal` once settled (a host's process stays in the slot
+//!   for the host that created it, see [`Scheduler::take_terminal`]; a child's slot is
+//!   forgotten, [`Scheduler::forget_settled`]).
 //! - A wake of a `Running` process is remembered in `wake_pending` and consumed by the next
 //!   `park` (`Parked::WokenMeanwhile`); a wake of a `Runnable` or `Terminal` process is a no-op;
 //!   waking never removes entries from a wait list (spurious wakes are tolerated, ADR-011 B.2).

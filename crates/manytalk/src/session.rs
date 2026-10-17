@@ -29,10 +29,8 @@
 //! a run replays from it; `--band-weights`, `--ledger-children` and `--ledger-endpoints`
 //! configure the scheduler and the ledger ([`RuntimeOptions`]).
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -42,15 +40,15 @@ use mt_boot::{
 };
 use mt_bytecode::EffectCategory;
 use mt_core::layout::special_objects;
-use mt_core::{Format, Oop, Pid};
-use mt_heap::Heap;
+use mt_core::{Format, Oop, Pid, WorkerId};
+use mt_heap::{Heap, Roots, SharedHeap};
 use mt_interp::{Executor, Interpreter, PrimitiveRegistry, Run, Step, VmError};
 use mt_ledger::{Capacities, Ledger};
 use mt_process::Process;
 use mt_sched::{DEFAULT_QUANTUM, DEFAULT_WEIGHTS, Mode, Scheduler};
 use mt_values::Values;
 
-use crate::host::{CliHost, HostSettings, ReportSink};
+use crate::host::{CliHost, HostSettings, NetPool, ReportSink};
 use crate::services::{BigIntegerAdapter, ValuesAdapter};
 
 /// The image `run` and `test` use when none is given; built from `corpus/` when it does not
@@ -66,16 +64,42 @@ pub const STEP_BUDGET: u64 = 200_000_000;
 /// The seed of reference mode without `--seed`.
 pub const DEFAULT_SEED: u64 = 1;
 
+/// The wall-clock limit of one test in parallel mode without `--timeout` (ADR-011 A.1).
+pub const PARALLEL_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// Which executor runs the processes (ADR-011 A).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExecutorMode {
+    /// `--reference` (the default): one worker, every decision drawn from the seed.
+    Reference,
+    /// `--parallel` / `--workers N`: `workers` worker threads over the shared heap (the calling
+    /// thread is worker 0).
+    Parallel {
+        /// Worker threads, the host included.
+        workers: u32,
+    },
+}
+
+/// The default worker count of `--parallel`: the cores minus one, which stays with the
+/// operating system and the blocking-service pool (ADR-011 Evidence).
+pub fn default_workers() -> u32 {
+    let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+    u32::try_from(cores.saturating_sub(1).max(1)).unwrap_or(1)
+}
+
 /// What the runtime flags configure (`docs/development.md`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct RuntimeOptions {
+    /// `--reference` or `--parallel`/`--workers N`.
+    pub executor: ExecutorMode,
     /// `--seed N`: the seed of every scheduling decision.
     pub seed: u64,
     /// `--seeds A..B`: run each selected test once per seed (`manytalk test`).
     pub seeds: Option<(u64, u64)>,
     /// `--timeout SECONDS`: the wall-clock limit of one test. `None` (the reference-mode
     /// default) means no limit: a parked test is a structural deadlock and a runaway one exhausts
-    /// the step budget; the parallel executor of slice 2 defaults to 10 s (ADR-011 A.1).
+    /// the step budget; the parallel executor defaults to 10 s ([`PARALLEL_TIMEOUT`], ADR-011
+    /// A.1–A.2).
     pub timeout: Option<Duration>,
     /// `--band-weights a,b,c`: weighted round-robin weights of the three bands.
     pub band_weights: [u32; 3],
@@ -88,6 +112,7 @@ pub struct RuntimeOptions {
 impl Default for RuntimeOptions {
     fn default() -> Self {
         RuntimeOptions {
+            executor: ExecutorMode::Reference,
             seed: DEFAULT_SEED,
             seeds: None,
             timeout: None,
@@ -105,6 +130,72 @@ impl RuntimeOptions {
             Some((a, b)) => a..=b,
             None => self.seed..=self.seed,
         }
+    }
+
+    /// Whether the parallel executor runs.
+    pub fn is_parallel(&self) -> bool {
+        matches!(self.executor, ExecutorMode::Parallel { .. })
+    }
+
+    /// The `run.mode` of the results schema (`docs/conformance.md`).
+    pub fn mode_name(&self) -> &'static str {
+        if self.is_parallel() {
+            "parallel"
+        } else {
+            "reference"
+        }
+    }
+
+    /// The scheduler's mode for these options.
+    pub fn scheduler_mode(&self) -> Mode {
+        match self.executor {
+            ExecutorMode::Reference => Mode::Reference { seed: self.seed },
+            ExecutorMode::Parallel { workers } => Mode::Parallel {
+                workers: workers.max(1),
+            },
+        }
+    }
+
+    /// The wall-clock limit of one test: `--timeout`, or 10 s in parallel mode (ADR-011 A.1;
+    /// reference mode has none: its deadlock detection is structural).
+    pub fn effective_timeout(&self) -> Option<Duration> {
+        self.timeout
+            .or_else(|| self.is_parallel().then_some(PARALLEL_TIMEOUT))
+    }
+}
+
+/// The worker threads of a parallel session (ADR-011 A.2): each runs
+/// `Executor::pool_worker(..).run_worker()` over its own interpreter and heap handle until the
+/// pool is dropped, which sets their stop bits, wakes them and joins them.
+pub struct WorkerPool {
+    heap: Arc<SharedHeap>,
+    sched: Arc<Scheduler>,
+    threads: Vec<std::thread::JoinHandle<()>>,
+}
+
+impl WorkerPool {
+    /// Number of pool threads (the host's worker 0 not counted).
+    pub fn len(&self) -> usize {
+        self.threads.len()
+    }
+
+    /// Sets the pool workers' stop bits, wakes them and joins them.
+    fn stop_and_join(&mut self) {
+        for i in 1..=self.threads.len() {
+            if let Some(slot) = self.heap.worker_slot_of(WorkerId(i as u32)) {
+                slot.request_stop();
+            }
+        }
+        self.sched.wake_workers();
+        for thread in self.threads.drain(..) {
+            let _ = thread.join();
+        }
+    }
+}
+
+impl Drop for WorkerPool {
+    fn drop(&mut self) {
+        self.stop_and_join();
     }
 }
 
@@ -201,18 +292,21 @@ pub struct Session {
     /// The scheduler every process of this session runs under (the interpreter shares it, as
     /// it shares the admission ledger, `Interpreter::ledger`).
     pub sched: Arc<Scheduler>,
-    /// The image's value-semantics state, shared with the adapters and the host.
-    pub values: Rc<RefCell<Values>>,
+    /// The image's value-semantics state, shared with the adapters and the hosts of every
+    /// worker.
+    pub values: Arc<Values>,
     /// Unhandled-exception reports and the transcript buffer.
-    pub reports: Rc<ReportSink>,
+    pub reports: Arc<ReportSink>,
     /// Host policy the command may adjust: transcript retention, file access.
-    pub settings: Rc<HostSettings>,
+    pub settings: Arc<HostSettings>,
     /// This binary's primitive table.
     pub effects: BTreeMap<String, EffectCategory>,
     /// Whether the heap is post-boot (`image_flags::IMAGE_FLAG_BOOTED`).
     pub booted: bool,
     /// The runtime options the session was created with.
     pub options: RuntimeOptions,
+    /// The worker threads of parallel mode (empty in reference mode).
+    pub workers: WorkerPool,
 }
 
 impl Session {
@@ -230,16 +324,36 @@ impl Session {
         booted: bool,
         options: &RuntimeOptions,
     ) -> Session {
-        let values = Rc::new(RefCell::new(values));
+        let values = Arc::new(values);
         let effects = primitive_effects();
-        let reports = Rc::new(ReportSink::default());
-        let settings = Rc::new(HostSettings::default());
+        let reports = Arc::new(ReportSink::default());
+        let settings = Arc::new(HostSettings::default());
         let sched = Arc::new(
-            Scheduler::new(Mode::Reference { seed: options.seed })
+            Scheduler::new(options.scheduler_mode())
                 .with_weights(options.band_weights)
                 .with_quantum(options.quantum),
         );
         let ledger = Arc::new(Ledger::new(options.capacities));
+        // A debugging aid (docs/development.md): `MANYTALK_GC_STRESS=N` collects at every N-th
+        // allocation of each worker, which turns a missed root into a prompt failure.
+        if let Some(every) = std::env::var("MANYTALK_GC_STRESS")
+            .ok()
+            .and_then(|n| n.parse::<u32>().ok())
+        {
+            heap.set_gc_stress_every(every);
+        }
+        let net = Arc::new(NetPool::default());
+        let host = |values: &Arc<Values>| {
+            CliHost::with_pool(
+                Arc::clone(values),
+                effects.clone(),
+                echo,
+                Arc::clone(&reports),
+                Arc::clone(&settings),
+                Arc::clone(&sched),
+                Arc::clone(&net),
+            )
+        };
         let mut interp = Interpreter::new(&heap);
         interp.set_registry(primitive_registry());
         mt_facilities::install(&mut interp);
@@ -247,14 +361,35 @@ impl Session {
         interp.set_ledger(Arc::clone(&ledger));
         interp.set_value_semantics(Box::new(ValuesAdapter(values.clone())));
         interp.set_big_integers(Box::new(BigIntegerAdapter(values.clone())));
-        interp.set_host(Box::new(CliHost::new(
-            values.clone(),
-            effects.clone(),
-            echo,
-            reports.clone(),
-            settings.clone(),
-            Arc::clone(&sched),
-        )));
+        interp.set_host(Box::new(host(&values)));
+        // The pool workers of parallel mode (ADR-011 A.2): worker 0 is this thread.
+        let mut threads = Vec::new();
+        if let ExecutorMode::Parallel { workers } = options.executor {
+            let shared = Arc::clone(heap.shared());
+            shared.ensure_workers(workers.max(1));
+            for i in 1..workers.max(1) {
+                let worker_heap = shared.attach(WorkerId(i));
+                let worker_interp = interp.sibling(
+                    &worker_heap,
+                    Box::new(ValuesAdapter(values.clone())),
+                    Box::new(BigIntegerAdapter(values.clone())),
+                    Box::new(host(&values)),
+                );
+                let thread = std::thread::Builder::new()
+                    .name(format!("mt-worker-{i}"))
+                    .spawn(move || {
+                        let (mut interp, mut heap) = (worker_interp, worker_heap);
+                        Executor::pool_worker(&mut interp, &mut heap).run_worker();
+                    })
+                    .expect("a worker thread can be spawned");
+                threads.push(thread);
+            }
+        }
+        let workers = WorkerPool {
+            heap: Arc::clone(heap.shared()),
+            sched: Arc::clone(&sched),
+            threads,
+        };
         Session {
             heap,
             interp,
@@ -265,6 +400,7 @@ impl Session {
             effects,
             booted,
             options: options.clone(),
+            workers,
         }
     }
 
@@ -426,9 +562,29 @@ impl Session {
         }
     }
 
+    /// Forgets `pid` once it has settled and will not be re-armed (`Executor::forget`).
+    pub fn forget(&mut self, pid: Pid) {
+        self.executor().forget(pid);
+    }
+
+    /// Stops the pool workers of parallel mode (ADR-011 A.2) while this thread — worker 0 —
+    /// waits idle with its roots lent: a worker that collects meanwhile neither waits for this
+    /// thread nor misses the shared roots this interpreter traces. Dropping the session stops
+    /// the pool as well, but only after worker 0's heap handle is gone, so the commands call
+    /// this first. A no-op in reference mode.
+    pub fn stop_workers(&mut self) {
+        if self.workers.len() == 0 {
+            return;
+        }
+        let pool = &mut self.workers;
+        let mut roots: [&mut dyn Roots; 1] = [&mut self.interp];
+        self.heap.idle(&mut roots, || pool.stop_and_join());
+    }
+
     /// The interned Symbol spelled `name`, if the image has it.
     pub fn symbol(&self, name: &str) -> Option<Oop> {
-        ImageView::new(&self.heap).ok()?.find_symbol(name)
+        // Under the world's symbol lock: a worker may be interning on another thread.
+        self.interp.symbol_named(&self.heap, name)
     }
 
     /// Compiles `source` as a doit on `nil` into the image.

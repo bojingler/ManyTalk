@@ -5,9 +5,7 @@
 //! deadlock report, cancellation delivered at a park, and seed replay. The image is built once
 //! per test binary.
 
-use std::cell::RefCell;
 use std::path::Path;
-use std::rc::Rc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
@@ -51,27 +49,25 @@ fn image_bytes() -> &'static [u8] {
     })
 }
 
-struct Semantics(Rc<RefCell<Values>>);
+struct Semantics(Arc<Values>);
 
 impl ValueSemantics for Semantics {
     fn semantic_equal(&self, heap: &Heap, a: Oop, b: Oop) -> bool {
-        self.0.borrow().semantic_equal(heap, a, b)
+        self.0.semantic_equal(heap, a, b)
     }
 
     fn semantic_hash(&self, heap: &Heap, value: Oop) -> u32 {
-        self.0.borrow().semantic_hash(heap, value)
+        self.0.semantic_hash(heap, value)
     }
 
     fn complete(&self, heap: &mut Heap, value: Oop) -> Result<(), CompletionFailure> {
         self.0
-            .borrow()
             .complete(heap, value)
             .map_err(|_| CompletionFailure::Invalid)
     }
 
     fn complete_bytes(&self, heap: &mut Heap, value: Oop) -> Result<(), CompletionFailure> {
         self.0
-            .borrow()
             .complete_bytes(heap, value)
             .map_err(|_| CompletionFailure::Invalid)
     }
@@ -85,15 +81,16 @@ struct FakeHost {
     next: AtomicU64,
     ready: Arc<Mutex<Vec<u64>>>,
     delay: Option<Duration>,
-    transcript: Rc<RefCell<String>>,
-    submitted: Rc<RefCell<Vec<String>>>,
-    polls: Rc<RefCell<u32>>,
+    transcript: Arc<Mutex<String>>,
+    submitted: Arc<Mutex<Vec<String>>>,
+    polls: Arc<Mutex<u32>>,
 }
 
 impl Host for FakeHost {
     fn transcript_write(&mut self, bytes: &[u8]) {
         self.transcript
-            .borrow_mut()
+            .lock()
+            .unwrap()
             .push_str(&String::from_utf8_lossy(bytes));
     }
 
@@ -124,7 +121,7 @@ impl Host for FakeHost {
         op: &str,
         _args: &[Oop],
     ) -> Result<ServiceId, HostError> {
-        self.submitted.borrow_mut().push(op.to_owned());
+        self.submitted.lock().unwrap().push(op.to_owned());
         let id = self.next.fetch_add(1, Ordering::Relaxed) + 1;
         let ready = Arc::clone(&self.ready);
         let sched = Arc::clone(&self.sched);
@@ -150,7 +147,7 @@ impl Host for FakeHost {
         _roots: &mut dyn Roots,
         id: ServiceId,
     ) -> Option<Result<Oop, HostError>> {
-        *self.polls.borrow_mut() += 1;
+        *self.polls.lock().unwrap() += 1;
         let mut ready = self.ready.lock().unwrap();
         let position = ready.iter().position(|r| *r == id.0)?;
         ready.remove(position);
@@ -161,11 +158,11 @@ impl Host for FakeHost {
 struct Session {
     heap: Heap,
     interp: Interpreter,
-    values: Rc<RefCell<Values>>,
+    values: Arc<Values>,
     sched: Arc<Scheduler>,
-    transcript: Rc<RefCell<String>>,
-    submitted: Rc<RefCell<Vec<String>>>,
-    polls: Rc<RefCell<u32>>,
+    transcript: Arc<Mutex<String>>,
+    submitted: Arc<Mutex<Vec<String>>>,
+    polls: Arc<Mutex<u32>>,
 }
 
 impl Session {
@@ -173,24 +170,24 @@ impl Session {
         let opened =
             open_image_bytes(image_bytes(), HeapConfig::default().base).expect("the image opens");
         let heap = opened.heap;
-        let values = Rc::new(RefCell::new(opened.values));
+        let values = Arc::new(opened.values);
         let sched = Arc::new(Scheduler::new(Mode::Reference { seed }).with_quantum(64));
         let mut interp = Interpreter::new(&heap);
         interp.set_registry(registry());
         mt_facilities::install(&mut interp);
         interp.set_scheduler(Arc::clone(&sched));
-        interp.set_value_semantics(Box::new(Semantics(Rc::clone(&values))));
-        let transcript = Rc::new(RefCell::new(String::new()));
-        let submitted = Rc::new(RefCell::new(Vec::new()));
-        let polls = Rc::new(RefCell::new(0));
+        interp.set_value_semantics(Box::new(Semantics(Arc::clone(&values))));
+        let transcript = Arc::new(Mutex::new(String::new()));
+        let submitted = Arc::new(Mutex::new(Vec::new()));
+        let polls = Arc::new(Mutex::new(0));
         interp.set_host(Box::new(FakeHost {
             sched: Arc::clone(&sched),
             next: AtomicU64::new(0),
             ready: Arc::new(Mutex::new(Vec::new())),
             delay,
-            transcript: Rc::clone(&transcript),
-            submitted: Rc::clone(&submitted),
-            polls: Rc::clone(&polls),
+            transcript: Arc::clone(&transcript),
+            submitted: Arc::clone(&submitted),
+            polls: Arc::clone(&polls),
         }));
         Session {
             heap,
@@ -243,7 +240,7 @@ impl Session {
             (Run::Done(v), _) => v
                 .small_integer_value()
                 .unwrap_or_else(|| panic!("{source}: not a SmallInteger: {v:?}")),
-            (other, _) => panic!("{source}: {other:?}\n{}", self.transcript.borrow()),
+            (other, _) => panic!("{source}: {other:?}\n{}", self.transcript.lock().unwrap()),
         }
     }
 
@@ -328,8 +325,8 @@ fn a_service_completion_that_arrives_before_the_park_is_not_lost() {
         100,
         "the fake completion of the first submitted operation"
     );
-    assert_eq!(s.submitted.borrow().as_slice(), ["netRead"]);
-    assert_eq!(*s.polls.borrow(), 1, "taken on the re-executed send");
+    assert_eq!(s.submitted.lock().unwrap().as_slice(), ["netRead"]);
+    assert_eq!(*s.polls.lock().unwrap(), 1, "taken on the re-executed send");
     assert_eq!(s.sched.pending_services(), 0);
 }
 
@@ -343,8 +340,11 @@ fn a_service_completion_from_another_thread_wakes_the_idle_executor() {
         300,
         "100 + 200: two submitted operations, each parked and resumed"
     );
-    assert_eq!(s.submitted.borrow().as_slice(), ["netAccept", "netRead"]);
-    assert_eq!(*s.polls.borrow(), 2);
+    assert_eq!(
+        s.submitted.lock().unwrap().as_slice(),
+        ["netAccept", "netRead"]
+    );
+    assert_eq!(*s.polls.lock().unwrap(), 2);
 }
 
 #[test]

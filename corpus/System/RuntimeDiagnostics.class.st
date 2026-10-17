@@ -15,7 +15,8 @@ snapshot of the admission ledger as ten Integers { children. childrenCapacity. e
 endpointsCapacity. pendingEndpoints. readyEndpoints. abandonedEndpoints. discardedUnits. regions.
 sharedStorages }, comparable before and after an operation (X-27.6.10-01 is one equality).
 checkpointTrace answers the checkpoint names passed since the last script install (or clear), in
-pass order: the oracle a seed replays."
+pass order: the oracle a seed replays. collectGarbage runs a stop-the-world collection led by the
+calling worker and answers the collection count (M2 slice 2, ADR-011 A.2)."
 Class {
 	#name : #RuntimeDiagnostics,
 	#superclass : #IdentityObject,
@@ -41,6 +42,16 @@ RuntimeDiagnostics class >> ledgerCounts [
 	endpointsCapacity. pendingEndpoints. readyEndpoints. abandonedEndpoints. discardedUnits.
 	regions. sharedStorages } (harness requirement 10; X-27.6.10-01/02, C-6-004)."
 	<primitive: #ledgerCounts>
+	self primitiveFailed
+]
+
+{ #category : #memory }
+RuntimeDiagnostics class >> collectGarbage [
+	"Runs a stop-the-world collection led by the calling worker and answers the number of
+	collections so far (§29; ADR-011 A.2). Every other worker parks at a safepoint while the
+	collector moves their processes' objects: the hand-over H2 of ADR-015 that
+	HandOverTest checks word by word."
+	<primitive: #collectGarbage>
 	self primitiveFailed
 ]
 

@@ -25,10 +25,15 @@ Usage:
                                                                   row of stage 1..N to be passing;
                                                                   exit 1 otherwise
     tools/conformance_results.py RESULTS.json --require-mode M    require every ingested file to
-                                                                  declare run.mode == M
-                                                                  (reference|parallel); exit 1
-                                                                  otherwise (the stage-2 gate of
-                                                                  docs/conformance.md)
+                                                                  declare run.mode M (reference or
+                                                                  parallel); a comma list M,M2
+                                                                  admits either and requires each
+                                                                  to be declared by some file, so
+                                                                  the worst-outcome rule makes a
+                                                                  row pass only when both executors
+                                                                  pass it (the stage-2 gate of
+                                                                  docs/conformance.md: reference,
+                                                                  parallel); exit 1 otherwise
     tools/conformance_results.py RESULTS.json --require-soak N    require every test listed by a
                                                                   row of the gated stages (1..N of
                                                                   --stage, every stage without it)
@@ -194,14 +199,31 @@ def describe_run(run: dict) -> str:
 MODES = ("reference", "parallel")
 
 
-def mode_offenders(runs: list[tuple[Path, dict]], required: str) -> list[str]:
-    """One message per ingested file whose ``run.mode`` is not ``required``."""
+def parse_modes(text: str) -> list[str]:
+    """The modes of ``--require-mode``: one mode or a comma list of distinct modes."""
+    modes = [m.strip() for m in text.split(",")]
+    if not modes or any(m not in MODES for m in modes) or len(set(modes)) != len(modes):
+        raise argparse.ArgumentTypeError(
+            f"{text!r} is not a mode or a comma list of distinct modes ({', '.join(MODES)})")
+    return modes
+
+
+def mode_offenders(runs: list[tuple[Path, dict]], required: str | list[str]) -> list[str]:
+    """One message per ingested file whose ``run.mode`` is not one of ``required``, and one per
+    required mode that no file declares (the gate of several modes asks for both executors)."""
+    modes = [required] if isinstance(required, str) else list(required)
+    wanted = " or ".join(repr(m) for m in modes)
     offenders = []
     for path, run in runs:
         mode = run.get("mode")
-        if mode != required:
+        if mode not in modes:
             shown = "no run.mode" if mode is None else f"run.mode {mode!r}"
-            offenders.append(f"{display_path(path)}: {shown}, {required!r} required")
+            offenders.append(f"{display_path(path)}: {shown}, {wanted} required")
+    if len(modes) > 1:
+        declared = {run.get("mode") for _, run in runs}
+        for mode in modes:
+            if mode not in declared:
+                offenders.append(f"no file ran in {mode} mode")
     return offenders
 
 
@@ -247,9 +269,10 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
                         help="results file(s); several files are merged, worst outcome per test wins")
     parser.add_argument("--stage", type=int, metavar="N",
                         help="require every row of stage 1..N to be passing afterwards; exit 1 otherwise")
-    parser.add_argument("--require-mode", choices=MODES, metavar="MODE",
+    parser.add_argument("--require-mode", type=parse_modes, metavar="MODE[,MODE]",
                         help="require every ingested file to declare run.mode MODE (reference or parallel); "
-                             "exit 1 otherwise")
+                             "a comma list admits either and requires each to be declared by some file "
+                             "(reference,parallel: both executors ran and must agree); exit 1 otherwise")
     parser.add_argument("--require-soak", type=int, metavar="N",
                         help="require every test of the gated stages (1..--stage, or every stage) to have passed "
                              "with seeds_run >= N, or to be skipped with a message; exit 1 otherwise")
@@ -287,15 +310,19 @@ def main(argv: list[str]) -> int:
         runs.append((path, run))
     gate_failed = False
     if args.require_mode is not None:
+        modes = " or ".join(args.require_mode)
         offenders = mode_offenders(runs, args.require_mode)
         for o in offenders:
             print(f"conformance_results: {o}", file=sys.stderr)
         if offenders:
-            print(f"conformance_results: mode gate FAILED: {len(offenders)} file(s) not in {args.require_mode} mode",
+            print(f"conformance_results: mode gate FAILED: {len(offenders)} problem(s) with {modes} mode",
                   file=sys.stderr)
             gate_failed = True
+        elif len(args.require_mode) > 1:
+            print(f"conformance_results: mode gate passed: every file ran in {modes} mode and each mode ran "
+                  f"(a row passes only when every mode passes its tests)")
         else:
-            print(f"conformance_results: mode gate passed: every file ran in {args.require_mode} mode")
+            print(f"conformance_results: mode gate passed: every file ran in {modes} mode")
     outcomes = aggregate(results)
     applied = apply_results(reqs, outcomes)
     for c in applied.changes:

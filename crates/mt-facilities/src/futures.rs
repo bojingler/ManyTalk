@@ -22,6 +22,8 @@
 //! writes it back, so later observations share one identity (§9.8.4 "lazily materialize safe
 //! description wrappers").
 
+use std::sync::atomic::{Ordering, fence};
+
 use mt_core::layout::{
     cancellation_description as cd, failure_description as fd, future_object as fo, outcome_object,
     well_known_classes as w,
@@ -34,8 +36,8 @@ use mt_process::{FaultCompletion, Pending, Process, Termination, WaitReason};
 
 use crate::failure::{self, Reconstructed};
 use crate::support::{
-    Out, Pins, fail, is_scheduled, is_well_known, or_nil, ret, rt_int, rt_set_slot, rt_slot,
-    slot_index_of, small, sym, symbol_is,
+    Out, Pins, fail, is_scheduled, is_well_known, or_nil, ret, rt_int, rt_publish_once,
+    rt_set_slot, rt_slot, slot_index_of, small, sym, symbol_is,
 };
 
 fn is_future(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
@@ -54,7 +56,7 @@ fn park_while_pending(
     future: Oop,
 ) -> Result<Option<PrimResult>, VmError> {
     let symbols = interp.outcome_symbols();
-    let state = rt_slot(heap, future, fo::STATE)?;
+    let state = handle_state(heap, future)?;
     if state != symbols.pending {
         return Ok(None);
     }
@@ -62,7 +64,16 @@ fn park_while_pending(
         .ok()
         .and_then(ChildIdx::unpack)
     else {
-        return Ok(Some(PrimResult::Fail));
+        // The producer settled on another worker between the two reads: settlement clears
+        // `CHILD` before it stores the terminal `STATE` (ADR-011 A.2). Wait for that
+        // settlement through the ledger and read the handle again; only a handle that is
+        // still pending without a record is malformed.
+        interp.ledger.settlement_barrier();
+        return Ok(if handle_state(heap, future)? == symbols.pending {
+            Some(PrimResult::Fail)
+        } else {
+            None
+        });
     };
     if !is_scheduled(interp, process) {
         return Ok(Some(PrimResult::Fail));
@@ -75,6 +86,16 @@ fn park_while_pending(
     } else {
         Ok(None)
     }
+}
+
+/// The handle's `STATE`, read with acquire ordering: settlement stores it last, behind a
+/// release fence (`Interpreter::publish_outcome`), so a terminal state read here comes with
+/// the `OUTCOME` and every write the producer made before settling, whichever worker settled
+/// it (ADR-011 A.2).
+fn handle_state(heap: &Heap, future: Oop) -> Result<Oop, VmError> {
+    let state = rt_slot(heap, future, fo::STATE)?;
+    fence(Ordering::Acquire);
+    Ok(state)
 }
 
 /// Materialises the `#minimal` `FailureDescription` of a packed record (§27.6.4) in the
@@ -146,8 +167,9 @@ pub(crate) fn failure_payload(
     let handle = pins.get(interp, handle_h);
     pins.release(interp);
     let description = description?;
-    rt_set_slot(heap, handle, slot, description)?;
-    Ok(description)
+    // Two observers on different workers may materialise at once: the first publication wins
+    // and both answer it (one identity on every observation, §9.8.4).
+    rt_publish_once(heap, handle, slot, payload, description)
 }
 
 /// The cancelled payload of `handle`'s slot `slot` as a `CancellationDescription`,
@@ -187,8 +209,7 @@ pub(crate) fn cancellation_payload(
         small(i64::from(minimal.origin)),
     )?;
     heap.set_tag(description, Tag::VALUE);
-    rt_set_slot(heap, handle, slot, description)?;
-    Ok(description)
+    rt_publish_once(heap, handle, slot, payload, description)
 }
 
 /// `IndependentFailure on: description`, built by the runtime: a fresh instance in the
@@ -283,7 +304,7 @@ pub fn future_state(
     if !is_future(interp, heap, future) {
         return fail();
     }
-    ret(rt_slot(heap, future, fo::STATE)?)
+    ret(handle_state(heap, future)?)
 }
 
 /// `Future >> value` (`join`, `result`): parks while pending; the result when completed; the
@@ -302,7 +323,7 @@ pub fn future_value(
         return Ok(out);
     }
     let symbols = interp.outcome_symbols();
-    let state = rt_slot(heap, future, fo::STATE)?;
+    let state = handle_state(heap, future)?;
     if state == symbols.completed {
         return ret(rt_slot(heap, future, fo::OUTCOME)?);
     }
@@ -333,7 +354,7 @@ pub fn future_exception(
         return Ok(out);
     }
     let symbols = interp.outcome_symbols();
-    let state = rt_slot(heap, future, fo::STATE)?;
+    let state = handle_state(heap, future)?;
     if state == symbols.completed {
         return ret(interp.nil());
     }
@@ -369,7 +390,7 @@ pub fn future_await_outcome(
         return Ok(out);
     }
     let symbols = interp.outcome_symbols();
-    let state = rt_slot(heap, future, fo::STATE)?;
+    let state = handle_state(heap, future)?;
     let (variant, payload) = if state == symbols.completed {
         (
             if symbols.succeeded.is_null() {

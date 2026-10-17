@@ -43,17 +43,16 @@
 //! `array` of Associations) or a sequence of 2-slot `(field, constraint)` pairs; a rejected
 //! declaration makes the primitive fail, and the corpus signals `InvalidDeclaration`.
 
-use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::rc::Rc;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
 use mt_boot::{ImageView, class_index_of, compile_doit_into_image, define_value_class};
 use mt_bytecode::EffectCategory;
-use mt_core::{Branch, ClassIndex, Format, Oop, ServiceId, WorkerId};
+use mt_core::{Branch, ClassIndex, Format, Oop, ServiceId};
 use mt_heap::{AllocRequest, Heap, Roots};
 use mt_interp::{CompileRequest, Host, HostError};
 use mt_net::{Handle, Operation, OperationId, Outcome, SyncNet};
@@ -63,72 +62,76 @@ use mt_values::Values;
 /// Threads of the blocking-service pool the CLI creates on first use.
 const POOL_THREADS: usize = 2;
 
+/// A boolean the hosts of every worker and the command share (`get`/`set` as a `Cell`).
+#[derive(Debug, Default)]
+pub struct Flag(AtomicBool);
+
+impl Flag {
+    /// The value.
+    pub fn get(&self) -> bool {
+        self.0.load(Ordering::Acquire)
+    }
+
+    /// Sets the value.
+    pub fn set(&self, value: bool) {
+        self.0.store(value, Ordering::Release);
+    }
+}
+
+/// A value the hosts of every worker and the command share (`borrow`/`borrow_mut` as a
+/// `RefCell`, each answering the lock guard).
+#[derive(Debug, Default)]
+pub struct Shared<T>(Mutex<T>);
+
+impl<T> Shared<T> {
+    /// The value, locked.
+    pub fn borrow(&self) -> MutexGuard<'_, T> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The value, locked for writing.
+    pub fn borrow_mut(&self) -> MutexGuard<'_, T> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
 /// Where unhandled-exception reports go: standard error, or — while `quiet` is set — only
 /// the `last` report, so that an internal send (the result's `printString`) does not print a
-/// report the user did not ask for. Shared between the host and the `run` command.
+/// report the user did not ask for. Shared between the hosts of every worker and the command.
 #[derive(Debug, Default)]
 pub struct ReportSink {
     /// Whether any report was made.
-    pub reported: Cell<bool>,
+    pub reported: Flag,
     /// Suppress printing; keep the report in `last`.
-    pub quiet: Cell<bool>,
+    pub quiet: Flag,
     /// The most recent report.
-    pub last: RefCell<Option<String>>,
+    pub last: Shared<Option<String>>,
     /// Everything written to the transcript.
-    pub transcript: RefCell<Vec<u8>>,
+    pub transcript: Shared<Vec<u8>>,
 }
 
-/// Host policy a command may change after the session is wired (shared between the host and
-/// the command through an `Rc`): whether transcript output is kept, and which directory the
+/// Host policy a command may change after the session is wired (shared between the hosts and
+/// the command through an `Arc`): whether transcript output is kept, and which directory the
 /// image may read files from.
 #[derive(Debug, Default)]
 pub struct HostSettings {
     /// Drop transcript output instead of keeping it in [`ReportSink::transcript`]: set by
     /// `manytalk serve`, whose browser sessions receive the transcript through `Transcript`
     /// listeners and which would otherwise accumulate every line for the server's lifetime.
-    pub discard_transcript: Cell<bool>,
+    pub discard_transcript: Flag,
     /// The only directory `fileRead` may read from; `None` (the default) refuses every read.
-    pub file_root: RefCell<Option<PathBuf>>,
+    pub file_root: Shared<Option<PathBuf>>,
 }
 
-/// The CLI host.
-pub struct CliHost {
-    values: Rc<RefCell<Values>>,
-    primitive_effects: BTreeMap<String, EffectCategory>,
-    echo: bool,
-    reports: Rc<ReportSink>,
-    settings: Rc<HostSettings>,
-    sched: Arc<Scheduler>,
-    net: Option<SyncNet>,
-}
+/// The one blocking-service pool of a session, shared by the hosts of every worker and created
+/// on first use with the scheduler as its completion waker.
+#[derive(Default)]
+pub struct NetPool(OnceLock<SyncNet>);
 
-impl CliHost {
-    /// A host over the image's values; `echo` copies the transcript to standard output;
-    /// `reports` receives unhandled-exception reports; `settings` is the policy the command
-    /// may adjust later; `sched` is woken when a submitted operation completes.
-    pub fn new(
-        values: Rc<RefCell<Values>>,
-        primitive_effects: BTreeMap<String, EffectCategory>,
-        echo: bool,
-        reports: Rc<ReportSink>,
-        settings: Rc<HostSettings>,
-        sched: Arc<Scheduler>,
-    ) -> Self {
-        Self {
-            values,
-            primitive_effects,
-            echo,
-            reports,
-            settings,
-            sched,
-            net: None,
-        }
-    }
-
-    /// The service pool, created on first use with the scheduler as its completion waker.
-    fn net(&mut self) -> &SyncNet {
-        let sched = Arc::clone(&self.sched);
-        self.net.get_or_insert_with(|| {
+impl NetPool {
+    fn get(&self, sched: &Arc<Scheduler>) -> &SyncNet {
+        self.0.get_or_init(|| {
+            let sched = Arc::clone(sched);
             let net = SyncNet::new(POOL_THREADS);
             net.pool()
                 .completions()
@@ -137,6 +140,49 @@ impl CliHost {
                 }));
             net
         })
+    }
+}
+
+/// The CLI host: one per worker (`Interpreter::sibling`), all over the session's shared
+/// values, sinks, settings and service pool.
+pub struct CliHost {
+    values: Arc<Values>,
+    primitive_effects: BTreeMap<String, EffectCategory>,
+    echo: bool,
+    reports: Arc<ReportSink>,
+    settings: Arc<HostSettings>,
+    sched: Arc<Scheduler>,
+    net: Arc<NetPool>,
+}
+
+impl CliHost {
+    /// A host over the image's values; `echo` copies the transcript to standard output;
+    /// `reports` receives unhandled-exception reports; `settings` is the policy the command
+    /// may adjust later; `sched` is woken when a submitted operation completes; `net` is the
+    /// service pool shared with the hosts of the other workers.
+    pub fn with_pool(
+        values: Arc<Values>,
+        primitive_effects: BTreeMap<String, EffectCategory>,
+        echo: bool,
+        reports: Arc<ReportSink>,
+        settings: Arc<HostSettings>,
+        sched: Arc<Scheduler>,
+        net: Arc<NetPool>,
+    ) -> Self {
+        Self {
+            values,
+            primitive_effects,
+            echo,
+            reports,
+            settings,
+            sched,
+            net,
+        }
+    }
+
+    /// The service pool, created on first use with the scheduler as its completion waker.
+    fn net(&self) -> &SyncNet {
+        self.net.get(&self.sched)
     }
 
     /// The operation a suspending primitive submits (`args[0]` is the receiver).
@@ -213,16 +259,16 @@ impl CliHost {
         bytes: &[u8],
     ) -> Result<Oop, HostError> {
         let class = byte_array_class(heap)?;
+        let worker = heap.worker();
         let oop = heap
             .alloc(
-                WorkerId(0),
+                worker,
                 roots,
                 AllocRequest::bytes(class, bytes.len()).in_branch(Branch::Value),
             )
             .map_err(|e| HostError::Io(e.to_string()))?;
         heap.set_bytes(oop, bytes);
         self.values
-            .borrow()
             .complete_bytes(heap, oop)
             .map_err(|e| HostError::Io(e.to_string()))?;
         Ok(oop)

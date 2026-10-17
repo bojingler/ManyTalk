@@ -1,14 +1,22 @@
 //! `.mtimage` save and restore (ADR-005): header, protected-metadata segment, heap segment,
 //! symbol-table segment placeholder; little-endian, 8-byte aligned; restored by a copying
 //! relocation pass into a fresh heap at the loader's base.
+//!
+//! Since M2 slice 2 a save is a round of the handshake (every other worker parked, their roots
+//! lent): the heap is collected and serialised with the world stopped, as ADR-011 A.2 step 8
+//! requires. The loader builds a shared heap with as many worker slots as the image saved hash
+//! streams for and attaches worker 0, whose stream continues where the saved one stopped.
 
-use mt_core::{AttemptId, Branch, ClassIndex, Format, Header0, Oop};
+use std::sync::atomic::Ordering;
+
+use mt_core::{AttemptId, Branch, ClassIndex, Format, Header0, Oop, WorkerId};
 
 use crate::alloc::WorkerState;
 use crate::classes::{ClassRecord, ClassTable, ImmediateClasses};
+use crate::handshake::RoundKind;
 use crate::ids::{IdGenerator, IdTable};
 use crate::space::{CHUNK_WORDS, Chunk, SPACE_STRIDE, Space, shape_at};
-use crate::{AllocStats, GcStats, Heap, HeapConfig, RootSet, Roots, Safepoint};
+use crate::{Heap, HeapConfig, RootSet, Roots, SharedHeap, lock};
 
 /// The first eight bytes of every image.
 pub const MAGIC: [u8; 8] = *b"MTIMAGE\0";
@@ -62,7 +70,7 @@ impl std::error::Error for ImageError {}
 
 /// A restored image.
 pub struct LoadedImage {
-    /// The heap at the requested base.
+    /// The heap at the requested base: the handle of worker 0 over the shared heap.
     pub heap: Heap,
     /// The persisted roots, in the order the saver's `Roots` produced them, relocated.
     pub roots: Vec<Oop>,
@@ -121,18 +129,18 @@ impl<'a> Reader<'a> {
 
     /// A count of items of `words_each` words that must fit in the rest of the segment.
     fn count(&mut self, words_each: usize) -> Result<usize, ImageError> {
-        let n = usize::try_from(self.u64()?)
-            .map_err(|_| ImageError::Corrupt("count exceeds the segment"))?;
+        let n = usize::try_from(self.u64()?).map_err(|_| ImageError::Corrupt("count"))?;
         if n.checked_mul(words_each)
             .is_none_or(|w| w > self.remaining_words())
         {
-            return Err(ImageError::Corrupt("count exceeds the segment"));
+            return Err(ImageError::Truncated);
         }
         Ok(n)
     }
 
     fn option(&mut self) -> Result<Option<u64>, ImageError> {
-        self.u64().map(|v| (v != NONE_WORD).then_some(v))
+        let v = self.u64()?;
+        Ok((v != NONE_WORD).then_some(v))
     }
 
     fn class_index(&mut self) -> Result<Option<ClassIndex>, ImageError> {
@@ -142,7 +150,7 @@ impl<'a> Reader<'a> {
                 .ok()
                 .and_then(ClassIndex::new)
                 .map(Some)
-                .ok_or(ImageError::Corrupt("class index out of range")),
+                .ok_or(ImageError::Corrupt("class index")),
         }
     }
 
@@ -150,15 +158,15 @@ impl<'a> Reader<'a> {
         if self.pos == self.bytes.len() {
             Ok(())
         } else {
-            Err(ImageError::Corrupt("trailing bytes in segment"))
+            Err(ImageError::Corrupt("trailing segment bytes"))
         }
     }
 }
 
 impl Heap {
-    /// Writes the image. Refuses while an attempt is open or undecided; otherwise collects first
-    /// (so the image holds only live objects and no discarded chunk) and records the oops of
-    /// `roots`, in trace order, as the persisted roots that [`Heap::load`] hands back.
+    /// Serialises the heap. Leads a round of the handshake (every other worker parked), collects
+    /// first (so the image holds only live objects and no discarded chunk) and records the oops
+    /// of `roots`, in trace order, as the persisted roots that [`Heap::load`] hands back.
     pub fn save(
         &mut self,
         roots: &mut [&mut dyn Roots],
@@ -167,26 +175,51 @@ impl Heap {
         if let Some(a) = self.open_attempt() {
             return Err(ImageError::AttemptOpen(a));
         }
-        self.collect(roots);
+        let mut out = None;
+        let mut target = Some(&mut out);
+        while !self.lead(roots, RoundKind::Collect, |heap, roots| {
+            if let Some(slot) = target.take() {
+                *slot = Some(heap.write_image(roots, meta));
+            }
+        }) {}
+        Ok(out.expect("the save ran inside the round it led"))
+    }
+
+    /// The bytes of the collected heap, with the world stopped.
+    fn write_image(&self, roots: &mut [&mut dyn Roots], meta: &ImageMeta) -> Vec<u8> {
+        let shared: &SharedHeap = &self.shared;
         let mut persisted = Vec::new();
         for r in roots.iter_mut() {
             r.trace(&mut |o| persisted.push(*o));
         }
+        let space = shared.active_space();
 
         let mut md = Writer::default();
-        md.u64(self.space.base);
-        md.oop(self.nil);
-        md.oop(self.image_root);
-        md.u64(self.idgen.high_water_mark());
-        md.u64(self.idgen.key());
-        md.u64(self.workers.len() as u64);
-        self.workers.iter().for_each(|w| md.u64(w.hash_state()));
-        let imm = self.classes.immediates();
+        md.u64(space.base);
+        md.oop(shared.nil());
+        md.oop(shared.image_root());
+        let idgen = shared.id_generator();
+        md.u64(idgen.high_water_mark());
+        md.u64(idgen.key());
+        // The hash streams: this worker's current state first, then every other worker's state
+        // as published at its last safepoint or detach (a slot never attached has none).
+        let mut streams = vec![self.state.hash_state()];
+        for slot in shared.slots() {
+            if slot.id() != self.worker.0 {
+                let state = slot.published_hash_state();
+                if state != 0 {
+                    streams.push(state);
+                }
+            }
+        }
+        md.u64(streams.len() as u64);
+        streams.iter().for_each(|w| md.u64(*w));
+        let imm = shared.classes.immediates();
         for c in [imm.small_integer, imm.character, imm.small_float] {
             md.option(c.map(|c| c.get() as u64));
         }
-        md.u64(self.classes.len() as u64);
-        for (_, r) in self.classes.iter() {
+        md.u64(shared.classes.len() as u64);
+        for (_, r) in shared.classes.iter() {
             md.oop(r.name_symbol);
             md.oop(r.class_object);
             md.oop(r.descriptor.unwrap_or(Oop::NULL));
@@ -197,7 +230,8 @@ impl Heap {
         }
         md.u64(persisted.len() as u64);
         persisted.iter().for_each(|o| md.oop(*o));
-        let mut ids: Vec<(Oop, u64)> = self.ids.iter().map(|(o, id)| (o, id.raw())).collect();
+        let mut ids: Vec<(Oop, u64)> =
+            shared.with_id_table(|ids| ids.iter().map(|(o, id)| (o, id.raw())).collect());
         ids.sort_unstable();
         md.u64(ids.len() as u64);
         for (o, id) in ids {
@@ -205,16 +239,17 @@ impl Heap {
             md.u64(id);
         }
 
+        let chunks = lock(&shared.chunks).clone();
         let mut hp = Writer::default();
-        hp.u64(self.chunks.len() as u64);
-        for c in &self.chunks {
+        hp.u64(chunks.len() as u64);
+        for c in &chunks {
             hp.u64(c.start as u64);
             hp.u64(c.top as u64);
         }
-        for c in &self.chunks {
-            self.space.words[c.start..c.top]
-                .iter()
-                .for_each(|w| hp.u64(*w));
+        for c in &chunks {
+            for k in c.start..c.top {
+                hp.u64(space.load(k));
+            }
         }
         let mut sy = Writer::default();
         sy.u64(0);
@@ -223,7 +258,7 @@ impl Heap {
         out.0.extend_from_slice(&MAGIC);
         out.u64(FORMAT_VERSION);
         out.u64(meta.bytecode_version);
-        out.u64(self.config.hash_salt);
+        out.u64(shared.config.hash_salt);
         out.0.extend_from_slice(&meta.corpus_content_hash);
         out.u64(meta.flags);
         out.u64(SEGMENTS);
@@ -241,12 +276,19 @@ impl Heap {
         for seg in [md, hp, sy] {
             out.0.extend_from_slice(&seg.0);
         }
-        Ok(out.0)
+        out.0
     }
 
     /// Reads an image and relocates it into a fresh heap at `base`. Truncated, misaligned or
-    /// structurally inconsistent images are rejected before anything is relocated.
+    /// structurally inconsistent images are rejected before anything is relocated. The heap has
+    /// one worker slot per saved hash stream; worker 0 is attached.
     pub fn load(bytes: &[u8], base: u64) -> Result<LoadedImage, ImageError> {
+        Heap::load_with(bytes, base, HeapConfig::default().max_words)
+    }
+
+    /// [`Heap::load`] into a heap whose semispaces reserve `max_words` words each (the default
+    /// reservation is [`HeapConfig::default`]'s; a smaller one is cheaper to create).
+    pub fn load_with(bytes: &[u8], base: u64, max_words: usize) -> Result<LoadedImage, ImageError> {
         assert!(
             base != 0 && base & 7 == 0,
             "a heap base is a non-zero multiple of 8"
@@ -314,18 +356,18 @@ impl Heap {
         if id_next > mt_core::ObjectId::COUNTER_LIMIT {
             return Err(ImageError::Corrupt("ID high-water mark"));
         }
-        let mut workers = Vec::new();
+        let mut streams = Vec::new();
         for _ in 0..r.count(1)? {
             let state = r.u64()?;
             if state == 0 {
                 return Err(ImageError::Corrupt("hash stream state"));
             }
-            workers.push(WorkerState::restore(state));
+            streams.push(state);
         }
-        if workers.is_empty() {
+        if streams.is_empty() {
             return Err(ImageError::Corrupt("no workers"));
         }
-        let mut classes = ClassTable::default();
+        let classes = ClassTable::default();
         let immediates = ImmediateClasses {
             small_integer: r.class_index()?,
             character: r.class_index()?,
@@ -429,33 +471,48 @@ impl Heap {
             base,
             hash_salt,
             id_key,
-            workers: workers.len() as u32,
+            workers: streams.len() as u32,
+            max_words,
             ..HeapConfig::default()
         };
-        let mut heap = Heap {
-            space: Space {
-                words,
-                base: saved_base,
-                top: used,
-            },
-            spare: Space::new(base, 0),
-            chunks,
-            safepoint: Safepoint::new(workers.len() as u64),
-            workers,
-            nil,
-            image_root,
-            classes,
-            ids,
-            spare_ids: IdTable::default(),
-            idgen: IdGenerator::restore(id_next, id_key),
-            stats: GcStats::default(),
-            alloc_stats: AllocStats::default(),
-            fault: None,
-            config,
-        };
-        heap.collect(&mut [&mut persisted]);
-        heap.spare = Space::new(base + SPACE_STRIDE, 0);
-        heap.stats = GcStats::default();
+        if used >= config.max_words {
+            return Err(ImageError::Corrupt("heap larger than the reservation"));
+        }
+        let shared = SharedHeap::new(config);
+        shared.set_nil(nil);
+        shared.set_image_root(image_root);
+        for (_, record) in classes.iter() {
+            shared
+                .classes
+                .define(record)
+                .map_err(|_| ImageError::Corrupt("class table full"))?;
+        }
+        shared.classes.set_immediates(immediates);
+        *lock(&shared.idgen) = IdGenerator::restore(id_next, id_key);
+        for (i, state) in streams.iter().enumerate().skip(1) {
+            if let Some(slot) = shared.worker_slot_of(WorkerId(i as u32)) {
+                slot.detach(*state);
+            }
+        }
+        // Relocation: the saved words are the from-space of one copy into the active space.
+        let from = Space::over(saved_base, words);
+        let collected = shared.copy(
+            &from,
+            shared.active_space(),
+            &chunks,
+            &ids,
+            &mut [&mut persisted],
+            &[],
+        );
+        *lock(&shared.chunks) = collected.chunks;
+        *lock(&shared.ids) = collected.ids;
+        let threshold = shared
+            .capacity_words()
+            .max(shared.active_space().top() * 2)
+            .min(shared.config.max_words);
+        shared.threshold.store(threshold, Ordering::Release);
+        let mut heap = shared.attach(WorkerId(0));
+        heap.state = WorkerState::restore(streams[0]);
         Ok(LoadedImage {
             heap,
             roots: persisted.oops,
@@ -475,37 +532,39 @@ fn validate(
     ids: &IdTable,
 ) -> Result<(), ImageError> {
     let mut starts = vec![false; words.len()];
-    let mut with_id = 0usize;
+    let mut objects_with_id = 0usize;
     for c in chunks {
         let mut i = c.start;
         while i < c.top {
             let shape = shape_at(words, i).ok_or(ImageError::Corrupt("object header"))?;
-            if shape.header.forwarded() || shape.header.gc_mark() {
-                return Err(ImageError::Corrupt("collector bits set in a saved header"));
+            if Header0::from_raw(words[i]).forwarded() {
+                return Err(ImageError::Corrupt("forwarded object in image"));
             }
             let n = shape.total_words();
-            if n == 0 || i.checked_add(n).is_none_or(|end| end > c.top) {
-                return Err(ImageError::Corrupt("object overruns its chunk"));
+            if i + n > c.top {
+                return Err(ImageError::Corrupt("object crosses its chunk"));
             }
             starts[i] = true;
-            with_id += shape.header.has_id() as usize;
+            if shape.header.has_id() {
+                objects_with_id += 1;
+            }
             i += n;
         }
     }
-    let check = |o: Oop| -> Result<Option<usize>, ImageError> {
+    let index_of = |o: Oop| -> Option<usize> {
+        if !o.is_reference() || o.raw() < base {
+            return None;
+        }
+        Some(((o.raw() - base) >> 3) as usize).filter(|&i| i < words.len() && starts[i])
+    };
+    let check = |o: Oop, what: &'static str| -> Result<(), ImageError> {
         if o.is_deferred() {
-            return Err(ImageError::Corrupt("deferred reference"));
+            return Err(ImageError::Corrupt("deferred reference in image"));
         }
-        if !o.is_reference() {
-            return Ok(None);
+        if o.is_reference() && index_of(o).is_none() {
+            return Err(ImageError::Corrupt(what));
         }
-        let i = o
-            .raw()
-            .checked_sub(base)
-            .map(|d| (d >> 3) as usize)
-            .filter(|&i| i < words.len() && starts[i]);
-        i.map(Some)
-            .ok_or(ImageError::Corrupt("reference does not point at an object"))
+        Ok(())
     };
     for c in chunks {
         let mut i = c.start;
@@ -513,20 +572,20 @@ fn validate(
             let shape = shape_at(words, i).expect("validated above");
             if shape.format.holds_oops() {
                 for &w in &words[i + shape.body_offset..i + shape.total_words()] {
-                    check(Oop::from_raw(w))?;
+                    check(Oop::from_raw(w), "dangling slot reference")?;
                 }
             }
             i += shape.total_words();
         }
     }
     for o in roots {
-        check(o)?;
+        check(o, "dangling root")?;
     }
-    if ids.len() != with_id {
-        return Err(ImageError::Corrupt("IdTable disagrees with HAS_ID"));
+    if ids.len() != objects_with_id {
+        return Err(ImageError::Corrupt("IdTable size disagrees with HAS_ID"));
     }
     for (o, _) in ids.iter() {
-        let i = check(o)?.ok_or(ImageError::Corrupt("IdTable key is not a reference"))?;
+        let i = index_of(o).ok_or(ImageError::Corrupt("IdTable key is not an object"))?;
         if !Header0::from_raw(words[i]).has_id() {
             return Err(ImageError::Corrupt("IdTable key without HAS_ID"));
         }

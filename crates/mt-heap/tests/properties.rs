@@ -295,12 +295,14 @@ impl Fuzz {
 /// Alternating growth, mutation, ID requests, root drops, two collections and (every second
 /// round) save/restore at a new base; the model is deep-compared after every step.
 fn fuzz(seed: u64, total: usize, rounds: usize, gc_stress: bool) -> Fuzz {
-    let mut heap = heap(seed, 2);
+    // One handle per worker thread since M2 slice 2: a second handle on this thread could not
+    // park for the collections the first one leads, so the fuzz drives worker 0 alone.
+    let mut heap = heap(seed, 1);
     heap.set_gc_stress(gc_stress);
     let mut fz = Fuzz::new(seed);
     let (mut collections, mut pause) = (0, std::time::Duration::ZERO);
     for round in 0..rounds {
-        let worker = WorkerId((round % 2) as u32);
+        let worker = W0;
         fz.grow(&mut heap, worker, total / rounds, 25);
         fz.mutate(&mut heap, total / rounds / 2);
         fz.take_ids(&mut heap, worker, [0, 1, 10, 100][round % 4]);
@@ -310,7 +312,7 @@ fn fuzz(seed: u64, total: usize, rounds: usize, gc_stress: bool) -> Fuzz {
         heap.collect(&mut fz.roots_dyn());
         let with_id = fz.check(&heap);
         assert_eq!(
-            heap.id_table().len(),
+            heap.id_count(),
             with_id,
             "IdTable keeps entries for dead objects"
         );
@@ -321,15 +323,14 @@ fn fuzz(seed: u64, total: usize, rounds: usize, gc_stress: bool) -> Fuzz {
                 .save(&mut fz.roots_dyn(), &ImageMeta::default())
                 .unwrap();
             let loaded = Heap::load(&image, BASE_B + round as u64 * 2 * SPACE_STRIDE).unwrap();
-            let mut restored = loaded.heap;
+            let restored = loaded.heap;
             restored.set_gc_stress(gc_stress);
             assert_ne!(restored.base(), heap.base());
             fz.roots = RootSet { oops: loaded.roots };
             assert_eq!(fz.check(&restored), with_id);
-            assert_eq!(restored.id_table().len(), with_id);
+            assert_eq!(restored.id_count(), with_id);
             assert_eq!(restored.id_generator(), heap.id_generator());
             assert_eq!(restored.hash_stream_state(W0), heap.hash_stream_state(W0));
-            assert_eq!(restored.hash_stream_state(W1), heap.hash_stream_state(W1));
             collections += heap.stats().collections;
             pause += heap.stats().total_pause;
             heap = restored;
@@ -444,8 +445,7 @@ fn ids_carry_no_allocation_order() {
 #[test]
 fn exhaustion_is_an_error_not_a_wrap() {
     let mut heap = heap(42, 2);
-    heap.id_generator_mut()
-        .advance_high_water_mark(ObjectId::COUNTER_LIMIT - 1500); // one full block, one short
+    heap.advance_id_high_water_mark(ObjectId::COUNTER_LIMIT - 1500); // one full block, one short
     let mut roots = RootSet::new();
     let mut issued = HashSet::new();
     for _ in 0..1500 {
@@ -456,15 +456,17 @@ fn exhaustion_is_an_error_not_a_wrap() {
         let id = heap.object_id(W0, r).unwrap();
         assert!(id.reserved() == 0 && issued.insert(id));
     }
-    let r = heap
+    let mut other = heap.shared().clone().attach(W1);
+    let r = other
         .alloc(W1, &mut roots, AllocRequest::pointers(class(1), 0))
         .unwrap();
     assert_eq!(heap.object_id(W0, r), Err(mt_heap::IdExhausted));
     assert_eq!(
-        heap.object_id(W1, r),
+        other.object_id(W1, r),
         Err(mt_heap::IdExhausted),
         "every worker is exhausted"
     );
+    drop(other);
     assert_eq!(
         (
             heap.id_generator().high_water_mark(),
@@ -485,6 +487,7 @@ fn exhaustion_is_an_error_not_a_wrap() {
 #[test]
 fn hash_stream_is_address_independent_and_per_worker() {
     let mut a = heap(7, 2);
+    let mut a1 = a.shared().clone().attach(W1);
     let mut b = Heap::new(HeapConfig {
         base: BASE_B,
         ..*a.config()
@@ -507,7 +510,7 @@ fn hash_stream_is_address_independent_and_per_worker() {
             b.ident_hash(rb),
             "same stream position, same hash"
         );
-        let rw = a
+        let rw = a1
             .alloc(W1, &mut roots, AllocRequest::pointers(class(1), 0))
             .unwrap();
         assert_ne!(
@@ -535,13 +538,13 @@ fn ids_are_never_reissued_after_death_and_dead_entries_leave_the_table() {
                 "re-issued ID"
             );
         }
-        assert_eq!(heap.id_table().len(), 500 * (round % 2 + 1));
+        assert_eq!(heap.id_count(), 500 * (round % 2 + 1));
         if round % 2 == 1 {
             roots.clear(); // everything dies
         }
         heap.collect(&mut [&mut roots]);
         assert_eq!(
-            heap.id_table().len(),
+            heap.id_count(),
             roots.len(),
             "IdTable holds exactly the live ID'd objects"
         );
@@ -555,7 +558,10 @@ fn restore_at_a_different_base_is_identical_up_to_relocation() {
     let mut fz = Fuzz::new(5);
     fz.grow(&mut heap, W0, 20_000, 20);
     fz.mutate(&mut heap, 5_000);
-    fz.take_ids(&mut heap, W1, 50);
+    // Worker 1 takes the IDs through its own handle, then leaves; its stream is saved too.
+    let mut h1 = heap.shared().clone().attach(W1);
+    fz.take_ids(&mut h1, W1, 50);
+    drop(h1);
     let image = heap
         .save(&mut fz.roots_dyn(), &ImageMeta::default())
         .unwrap();
@@ -628,7 +634,7 @@ fn corrupt_images_are_rejected_without_panicking() {
             },
         )
         .unwrap();
-    let ok = Heap::load(&image, BASE_B).unwrap();
+    let ok = Heap::load_with(&image, BASE_B, 1 << 20).unwrap();
     assert_eq!(
         ok.meta,
         ImageMeta {
@@ -639,7 +645,7 @@ fn corrupt_images_are_rejected_without_panicking() {
     );
     assert_eq!(ok.heap.hash_salt(), heap.hash_salt());
     assert_eq!(
-        Heap::load(&image[8..], BASE_B).err(),
+        Heap::load_with(&image[8..], BASE_B, 1 << 20).err(),
         Some(ImageError::BadMagic)
     );
     assert_eq!(
@@ -657,12 +663,12 @@ fn corrupt_images_are_rejected_without_panicking() {
     );
     for cut in (0..image.len()).step_by(8).chain([image.len() - 1]) {
         assert!(
-            Heap::load(&image[..cut], BASE_B).is_err(),
+            Heap::load_with(&image[..cut], BASE_B, 1 << 20).is_err(),
             "truncated at {cut} loads"
         );
     }
     assert!(
-        Heap::load(&[&image[..], &[0; 8]].concat(), BASE_B).is_err(),
+        Heap::load_with(&[&image[..], &[0; 8]].concat(), BASE_B, 1 << 20).is_err(),
         "trailing bytes"
     );
     // Every word flipped in turn: rejected or loaded consistently, never a panic. Plain word and
@@ -672,7 +678,7 @@ fn corrupt_images_are_rejected_without_panicking() {
         for bit in [0, 3, 17, 40, 63] {
             let mut bad = image.clone();
             bad[pos + bit / 8] ^= 1 << (bit % 8);
-            match Heap::load(&bad, BASE_B) {
+            match Heap::load_with(&bad, BASE_B, 1 << 20) {
                 Ok(_) => accepted += 1,
                 Err(_) => rejected += 1,
             }
@@ -700,7 +706,10 @@ fn corrupt_images_are_rejected_without_panicking() {
         let mut bad = image.clone();
         bad[offset + bit / 8] ^= 1 << (bit % 8);
         assert!(
-            matches!(Heap::load(&bad, BASE_B), Err(ImageError::Corrupt(_))),
+            matches!(
+                Heap::load_with(&bad, BASE_B, 1 << 20),
+                Err(ImageError::Corrupt(_))
+            ),
             "{what} should be rejected"
         );
     }
@@ -738,9 +747,11 @@ fn attempt_chunks_discard_reclaims_exactly_the_discarded_objects() {
         Err(AttemptError::StillOpen(W0))
     );
     heap.end_attempt(W0, AttemptId(1)).unwrap();
-    heap.begin_attempt(W1, AttemptId(2));
-    let c = alloc(&mut heap, &mut roots, W1, 100);
-    heap.end_attempt(W1, AttemptId(2)).unwrap();
+    let mut h1 = heap.shared().clone().attach(W1);
+    h1.begin_attempt(W1, AttemptId(2));
+    let c = alloc(&mut h1, &mut roots, W1, 100);
+    h1.end_attempt(W1, AttemptId(2)).unwrap();
+    drop(h1);
     assert_eq!(
         heap.stats().collections,
         0,
@@ -781,11 +792,7 @@ fn attempt_chunks_discard_reclaims_exactly_the_discarded_objects() {
     for i in 0..100 {
         assert_eq!(heap.slot(roots[i], 0), heap.nil(), "a[{i}] slot cleared");
     }
-    assert_eq!(
-        heap.id_table().len(),
-        0,
-        "IDs of discarded objects are gone"
-    );
+    assert_eq!(heap.id_count(), 0, "IDs of discarded objects are gone");
     // Nested attempts: a child committed into its parent dies with the parent's discard; an
     // attempt open across a collection keeps its label.
     roots.retain(|o| !o.is_null());
@@ -951,7 +958,7 @@ fn value_completion_sets_hash_and_tag_and_survives_relocation() {
     heap.set_tag(i, Tag::subdivision(7).unwrap());
     heap.collect(&mut [&mut roots]);
     let image = heap.save(&mut [&mut roots], &ImageMeta::default()).unwrap();
-    let loaded = Heap::load(&image, BASE_B).unwrap();
+    let loaded = Heap::load_with(&image, BASE_B, 1 << 20).unwrap();
     for (h, r) in [(&heap, &roots.oops), (&loaded.heap, &loaded.roots)] {
         assert_eq!(
             (
@@ -990,7 +997,7 @@ fn byte_word_and_overflow_length_objects() {
         (9, 4, &b"ManyTalk!"[..], b'!')
     );
     heap.set_byte(s, 0, b'm');
-    heap.bytes_mut(s)[1] = b'A';
+    heap.set_byte(s, 1, b'A');
     assert_eq!(heap.bytes(s), b"mAnyTalk!");
     let w = heap
         .alloc(W0, &mut roots, AllocRequest::words(class(3), 2))
@@ -1096,7 +1103,7 @@ fn class_table_oops_are_roots_and_immediates_resolve() {
     assert_eq!(heap.alloc_stats().count, [2, 1, 0, 0]);
     heap.collect(&mut [&mut roots]);
     let image = heap.save(&mut [&mut roots], &ImageMeta::default()).unwrap();
-    let loaded = Heap::load(&image, BASE_B).unwrap();
+    let loaded = Heap::load_with(&image, BASE_B, 1 << 20).unwrap();
     for h in [&heap, &loaded.heap] {
         let rec = h.classes().get(point).unwrap();
         assert_eq!(
@@ -1190,8 +1197,8 @@ fn allocation_faults_and_out_of_memory_are_errors() {
             .is_ok(),
         "usable after a failed allocation"
     );
-    assert_eq!(heap.safepoint().epoch(), heap.stats().collections);
-    assert!(!heap.safepoint().in_progress());
+    assert_eq!(heap.epoch(), heap.stats().collections);
+    assert!(!heap.in_progress());
 }
 
 #[test]

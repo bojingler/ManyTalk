@@ -1,0 +1,119 @@
+"The cross-worker visibility tests of ADR-015 §6 (M2 slice 2, ADR-011 A.2): owned data is
+written plainly — relaxed single-word stores, no fence — by one process and read after a
+synchronizing hand-over, possibly on another worker, and every word and byte is checked.
+H1: the process itself is handed over; it parks on a future another worker settles (the wake
+goes through the scheduler's queues, from which any worker may take it) and yields (any idle
+worker may steal it). H2: a collection
+round led by another worker moves an owner's objects while the owner is parked at a safepoint.
+H4: a transfer unit built by a producer task is claimed by the recipient. H6 through H1: values
+completed by a child arrive whole. Under the reference executor the hand-overs are sequential
+and these are plain functional checks; under the parallel executor (manytalk test --parallel,
+the 1000-seed soak of docs/conformance.md) they cross workers. H3 (borrows) waits for stage 4
+and H5 (actor turns) for M3. The patterns live on the class side so that spawned blocks reach
+them without capturing the test case, which is process-owned."
+Class {
+	#name : #HandOverTest,
+	#superclass : #TestCase,
+	#category : 'Kernel-Tests'
+}
+
+{ #category : #patterns }
+HandOverTest class >> fill: anArray round: round [
+	"Writes the pattern of round into anArray: SmallIntegers in every slot but the last, and a
+	fresh ByteBuffer with a pattern of its own in the last. Answers anArray."
+	anArray at: anArray size put: (self filledBytes: 256 round: round).
+	1 to: anArray size - 1 do: [ :i | anArray at: i put: i * 7919 + round ].
+	^ anArray
+]
+
+{ #category : #patterns }
+HandOverTest class >> filledBytes: size round: round [
+	"A fresh ByteBuffer of size bytes holding the byte pattern of round."
+	| bytes |
+	bytes := ByteBuffer new: size.
+	1 to: size do: [ :i | bytes at: i put: (i * 31 + round) \\ 256 ].
+	^ bytes
+]
+
+{ #category : #patterns }
+HandOverTest class >> filled: size round: round [
+	"A fresh Array of size slots holding the pattern of round."
+	^ self fill: (Array new: size) round: round
+]
+
+{ #category : #patterns }
+HandOverTest class >> mismatchesIn: anArray round: round [
+	"How many words and bytes of anArray differ from what fill:round: wrote."
+	| bytes |
+	bytes := anArray at: anArray size.
+	^ ((1 to: anArray size - 1) count: [ :i | (anArray at: i) ~= (i * 7919 + round) ])
+		+ ((1 to: bytes size) count: [ :i | (bytes at: i) ~= ((i * 31 + round) \\ 256) ])
+]
+
+{ #category : #fixture }
+HandOverTest >> ownerCheckingUntil: phase [
+	"A future that fills an Array of its own, sets the phase cell to 1 and checks the Array until
+	the cell becomes 2, answering every mismatch it saw. The method argument is an immutable
+	binding, so the block captures the SharedStorage reference by value."
+	^ [ | words seen |
+		words := HandOverTest filled: 512 round: 17.
+		seen := Array with: 0.
+		phase at: 1 put: 1.
+		[ (phase at: 1) = 1 ] whileTrue: [
+			seen at: 1 put: (seen at: 1) + (HandOverTest mismatchesIn: words round: 17) ].
+		(seen at: 1) + (HandOverTest mismatchesIn: words round: 17) ] future
+]
+
+{ #category : #tests }
+HandOverTest >> testClaimedUnitArrivesWhole [
+	"H4: a producer task builds a transfer unit — 511 SmallIntegers and a ByteBuffer — and
+	publishes it into escrow; this process, the recipient, claims it and checks every word and
+	byte (§4.18–4.19)."
+	1 to: 5 do: [ :round |
+		| endpoint producer root |
+		endpoint := TransferReceiver new.
+		producer := (Task
+			execute: [ TransferResult build: [ HandOverTest filled: 512 round: 23 ] ]
+			transferTo: endpoint) observation.
+		root := endpoint claim.
+		self assert: (HandOverTest mismatchesIn: root round: 23) equals: 0.
+		self assert: producer awaitOutcome isSucceeded ]
+]
+
+{ #category : #tests }
+HandOverTest >> testOwnedWordsSurviveCollectionsLedElsewhere [
+	"H2: an owner future fills its Array and keeps checking it while this process leads five
+	stop-the-world collections; the owner is parked at a safepoint while its objects move, and
+	reports every mismatch it saw (§29)."
+	| phase owner |
+	phase := SharedStorage size: 1 initial: 0.
+	owner := self ownerCheckingUntil: phase.
+	[ (phase at: 1) = 0 ] whileTrue: [ Processor yield ].
+	1 to: 5 do: [ :i | RuntimeDiagnostics collectGarbage ].
+	phase at: 1 put: 2.
+	self assert: owner value equals: 0
+]
+
+{ #category : #tests }
+HandOverTest >> testOwnedWordsSurviveMigration [
+	"H1: the process writes its own Array and ByteBuffer, parks on a future another worker
+	settles, yields, and then checks every word and byte; twenty rounds, a new pattern each."
+	| words |
+	words := Array new: 512.
+	1 to: 20 do: [ :round |
+		HandOverTest fill: words round: round.
+		self assert: [ 3 + 4 ] future value equals: 7.
+		Processor yield.
+		self assert: (HandOverTest mismatchesIn: words round: round) equals: 0 ]
+]
+
+{ #category : #tests }
+HandOverTest >> testPublishedValueArrivesWhole [
+	"H6 through H1: values completed by a child — a LargePositiveInteger and a 4096-byte
+	ByteArray — arrive whole; their bytes are compared with the observer's own computation (§1.3).
+	assert: rather than assert:equals:, whose failure text would print both values every time."
+	1 to: 5 do: [ :round |
+		self assert: [ 60 factorial ] future value = 60 factorial.
+		self assert: [ (HandOverTest filledBytes: 4096 round: 29) asByteArray ] future value
+			= (HandOverTest filledBytes: 4096 round: 29) asByteArray ]
+]

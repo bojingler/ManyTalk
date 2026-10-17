@@ -1,7 +1,7 @@
 //! Helpers shared by the facility primitives: trusted slot access with layout errors, symbols,
 //! and a rooting guard for oops held across allocations.
 
-use mt_authority::{Trusted, read_slot_trusted, write_slot_trusted};
+use mt_authority::{Trusted, publish_slot_once_trusted, read_slot_trusted, write_slot_trusted};
 use mt_core::Pid;
 use mt_core::layout::{class_object, well_known_classes};
 use mt_core::{Format, Oop};
@@ -87,6 +87,20 @@ pub(crate) fn rt_set_slot(
     value: Oop,
 ) -> Result<(), VmError> {
     write_slot_trusted(heap, oop, index, value, T).map_err(|_| VmError::Layout("slot write"))
+}
+
+/// Trusted publish-once of a runtime handle's slot: `value` replaces `expected` unless another
+/// worker replaced it first, in which case the winner's value is kept and answered (lazily
+/// materialised descriptions keep one identity across observers, §9.8.4, ADR-011 A.2).
+pub(crate) fn rt_publish_once(
+    heap: &Heap,
+    oop: Oop,
+    index: usize,
+    expected: Oop,
+    value: Oop,
+) -> Result<Oop, VmError> {
+    publish_slot_once_trusted(heap, oop, index, expected, value, T)
+        .map_err(|_| VmError::Layout("slot publish"))
 }
 
 /// A SmallInteger slot value.

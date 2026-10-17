@@ -28,8 +28,8 @@ use std::process::ExitCode;
 use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use mt_boot::{ImageView, class_index_of};
-use mt_core::ClassIndex;
 use mt_core::layout::class_object;
+use mt_core::{ClassIndex, Pid};
 use mt_interp::Step;
 use mt_process::Termination;
 
@@ -40,8 +40,10 @@ use crate::session::{Outcome, RuntimeOptions, Session, ensure_image};
 pub struct TestArgs {
     /// `--image PATH`.
     pub image: Option<PathBuf>,
-    /// `--filter SUBSTRING`: run only tests whose `Package.Class>>selector` contains it.
-    pub filter: Option<String>,
+    /// `--filter SUBSTRING`, repeatable: run only the tests whose `Package.Class>>selector`
+    /// contains one of them (all tests when there is none). The parallel soak of
+    /// `docs/conformance.md` selects its packages this way.
+    pub filters: Vec<String>,
     /// `--coverage`: write the results file.
     pub coverage: bool,
     /// `-o FILE`: where the results go.
@@ -216,11 +218,24 @@ fn run_test_once(session: &mut Session, test: &TestMethod) -> (Status, String) {
     session.reports.quiet.set(true);
     *session.reports.last.borrow_mut() = None;
     session.sched.clear_trace();
-    let deadline = session.options.timeout.map(|limit| Instant::now() + limit);
+    let deadline = session
+        .options
+        .effective_timeout()
+        .map(|limit| Instant::now() + limit);
     let pid = match session.spawn_send(class, selector_selector, &[selector]) {
         Ok(pid) => pid,
         Err(error) => return (Status::Error, format!("cannot start: {error}")),
     };
+    let result = run_spawned(session, pid, deadline);
+    // The test's process is not re-armed: forget it, so that a long run (a 1000-seed soak)
+    // keeps nothing per finished test (ADR-011 A.2). A process that did not settle (a timeout,
+    // a deadlock) stays where it is.
+    session.forget(pid);
+    result
+}
+
+/// Runs `selector:` and then `runCase` in the test's process `pid`.
+fn run_spawned(session: &mut Session, pid: Pid, deadline: Option<Instant>) -> (Status, String) {
     let case = match session.run(pid, Some(crate::session::STEP_BUDGET), deadline) {
         Outcome::Step(Step::Done(case)) => case,
         other => return (Status::Error, format!("selector: ended with {other:?}")),
@@ -268,17 +283,45 @@ fn run_test_once(session: &mut Session, test: &TestMethod) -> (Status, String) {
         Ok(Outcome::Timeout) => (
             Status::Error,
             format!(
-                "timeout after {} s",
+                "timeout after {} s ({})",
                 session
                     .options
-                    .timeout
-                    .map_or(0.0, |limit| limit.as_secs_f64())
+                    .effective_timeout()
+                    .map_or(0.0, |limit| limit.as_secs_f64()),
+                live_processes(session)
             ),
         ),
         Ok(Outcome::Step(Step::Continue | Step::Yield | Step::Parked(_))) => {
             unreachable!("the executor runs through these")
         }
         Err(error) => (Status::Error, format!("cannot send runCase: {error}")),
+    }
+}
+
+/// What the live processes are doing (the §31 diagnostic a timeout reports): `pid state[ wait]`
+/// per process that is not terminal, and the remaining checkpoints of an installed script.
+fn live_processes(session: &Session) -> String {
+    let mut parts: Vec<String> = session
+        .sched
+        .snapshot()
+        .into_iter()
+        .filter(|p| p.state != mt_sched::SlotState::Terminal)
+        .map(|p| match p.wait_kind {
+            Some(kind) => format!("process {} {} on a {kind}", p.pid.0, p.state.name()),
+            None => format!("process {} {}", p.pid.0, p.state.name()),
+        })
+        .collect();
+    let status = session.sched.script_status();
+    if status.installed && !status.complete {
+        parts.push(format!(
+            "script remaining #{}",
+            status.remaining.join(", #")
+        ));
+    }
+    if parts.is_empty() {
+        "no live process".to_string()
+    } else {
+        parts.join("; ")
     }
 }
 
@@ -379,7 +422,10 @@ fn results_json(
         json_string(env!("CARGO_PKG_VERSION"))
     ));
     out.push_str(&format!("    \"image\": {},\n", json_string(image)));
-    out.push_str("    \"mode\": \"reference\",\n");
+    out.push_str(&format!(
+        "    \"mode\": {},\n",
+        json_string(options.mode_name())
+    ));
     match options.seeds {
         Some((a, b)) => out.push_str(&format!("    \"seeds\": \"{a}..{b}\",\n")),
         None => out.push_str(&format!("    \"seed\": {},\n", options.seed)),
@@ -451,9 +497,7 @@ pub fn run(args: &TestArgs) -> ExitCode {
     let tests: Vec<TestMethod> = test_methods(&session)
         .into_iter()
         .filter(|t| {
-            args.filter
-                .as_deref()
-                .is_none_or(|filter| t.name.contains(filter))
+            args.filters.is_empty() || args.filters.iter().any(|f| t.name.contains(f.as_str()))
         })
         .collect();
     if tests.is_empty() {
@@ -514,15 +558,21 @@ pub fn run(args: &TestArgs) -> ExitCode {
         println!("{}", String::from_utf8_lossy(&transcript).trim_end());
     }
     drop(transcript);
-    let seeds_summary = match args.runtime.seeds {
-        Some((a, b)) => format!(", seeds {a}..{b}"),
-        None => format!(", seed {}", args.runtime.seed),
+    let seeds_summary = match (args.runtime.is_parallel(), args.runtime.seeds) {
+        (true, Some((a, b))) => format!(
+            ", parallel, {} workers, seeds {a}..{b}",
+            session.workers.len() + 1
+        ),
+        (true, None) => format!(", parallel, {} workers", session.workers.len() + 1),
+        (false, Some((a, b))) => format!(", seeds {a}..{b}"),
+        (false, None) => format!(", seed {}", args.runtime.seed),
     };
     println!(
         "{} tests: {passed} passed, {failed} failed, {errors} errors, {skipped} skipped ({:.3} s{seeds_summary})",
         tests.len(),
         clock.elapsed().as_secs_f64()
     );
+    session.stop_workers();
     if let Some(output) = &args.output
         && args.coverage
     {

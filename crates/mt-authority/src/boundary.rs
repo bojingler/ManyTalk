@@ -338,9 +338,29 @@ fn classify(
     }
 }
 
-/// Validates that `root` may cross to `recipient` in `mode` (§7; ADR-011 D.2). Allocates nothing
-/// on the heap; bounded by [`MAX_DEPTH`] and [`MAX_NODES`].
+/// Validates that `root` may cross to `recipient` in `mode` (§7; ADR-011 D.2) against the tables
+/// every worker shares (one read lock for the walk; the installed [`BoundaryKinds`] are the
+/// tables'). Allocates nothing on the heap; bounded by [`MAX_DEPTH`] and [`MAX_NODES`].
 pub fn validate(
+    heap: &Heap,
+    tables: &crate::shared_tables::SharedTables,
+    root: Oop,
+    recipient: Recipient,
+    mode: Mode,
+) -> Result<(), Violation> {
+    let tables = tables.read();
+    validate_in(
+        heap,
+        &tables,
+        tables.boundary_kinds(),
+        root,
+        recipient,
+        mode,
+    )
+}
+
+/// [`validate`] over plain tables and an explicit class table (the engine proper).
+pub fn validate_in(
     heap: &Heap,
     tables: &AuthorityTables,
     kinds: &BoundaryKinds,
@@ -456,7 +476,7 @@ mod tests {
                 let oop = heap.alloc(WorkerId(0), &mut roots, req).unwrap();
                 roots.push(oop);
                 class_objects[i] = oop;
-                let mut record = *heap.classes().get(class(i)).unwrap();
+                let mut record = heap.classes().get(class(i)).unwrap();
                 record.class_object = oop;
                 heap.classes_mut().set(class(i), record).unwrap();
             }
@@ -527,7 +547,7 @@ mod tests {
         }
 
         fn check(&self, root: Oop, recipient: Recipient, mode: Mode) -> Result<(), Violation> {
-            validate(&self.heap, &self.tables, &self.kinds, root, recipient, mode)
+            validate_in(&self.heap, &self.tables, &self.kinds, root, recipient, mode)
         }
 
         fn shared(&self, root: Oop) -> Result<(), Violation> {
@@ -786,7 +806,7 @@ mod tests {
         assert_eq!(kinds.pass, vec![class(THING)]);
         assert_eq!(kinds.reject, vec![class(ARRAY)]);
         assert_eq!(
-            validate(
+            validate_in(
                 &w.heap,
                 &w.tables,
                 &kinds,

@@ -308,7 +308,7 @@ impl ImageBuilder for HeapImageBuilder {
     ) -> Result<(), HeapBuildError> {
         let name_symbol = self.object(name)?;
         let class_object = self.object(class_object)?;
-        let mut record = *self
+        let mut record = self
             .heap
             .classes()
             .get(index)
@@ -396,7 +396,7 @@ impl ImageBuilder for HeapImageBuilder {
         let descriptor =
             self.completer
                 .declare_value_class(&mut self.heap, &mut self.roots, &resolved)?;
-        let mut record = *self
+        let mut record = self
             .heap
             .classes()
             .get(decl.class_index)
@@ -726,7 +726,7 @@ mod tests {
             .unwrap();
         b.complete_class_record(undefined, a1, class_object)
             .unwrap();
-        let record = *b.heap().classes().get(undefined).unwrap();
+        let record = b.heap().classes().get(undefined).unwrap();
         assert_eq!(record.name_symbol, b.oop(a1).unwrap());
         assert_eq!(record.class_object, b.oop(class_object).unwrap());
         assert_eq!(record.descriptor, None);
@@ -748,7 +748,7 @@ mod tests {
             constraint_symbols: &[],
         };
         let descriptor = b.declare_value_class(&decl).unwrap();
-        let record = *b.heap().classes().get(undefined).unwrap();
+        let record = b.heap().classes().get(undefined).unwrap();
         assert_eq!(record.descriptor, Some(b.oop(descriptor).unwrap()));
         assert_eq!(
             b.heap().class_index(b.oop(descriptor).unwrap()),

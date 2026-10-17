@@ -15,8 +15,8 @@
 //! - **Bindings** are looked up in the image: a `Global` literal resolves to the globals
 //!   table's binding, a `ClassVariable` literal to the declaring class's `CLASS_VARIABLES`
 //!   entry. An unknown name is a compile error ("undeclared"); no binding is ever created.
-//! - **Values** complete through `mt_values::Values` directly (shared with the host through a
-//!   `RefCell`, because a declaration draws a domain id).
+//! - **Values** complete through `mt_values::Values` directly (shared with the host by
+//!   reference; a declaration draws a domain id from its atomic generator).
 //! - **Classes** are not defined through the builder trait (those operations answer
 //!   [`HeapBuildError::NotAtRunTime`]); [`define_value_class`] creates a value class and its
 //!   metaclass at run time for `valueClassDeclare`, and the image cannot be written.
@@ -24,7 +24,6 @@
 //! Every oop the lowering holds lives in the builder's handle stack, which is traced together
 //! with the caller's roots by every allocation; a collection may run inside any allocation.
 
-use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt;
 
@@ -33,7 +32,7 @@ use mt_compiler::{ClassContext, ClassVariable, GlobalNames, compile_doit};
 use mt_core::layout::{
     class_object, global_binding, method_dictionary, special_objects, symbol_table,
 };
-use mt_core::{AllocationClass, Branch, ClassIndex, Format, Oop, Tag, WorkerId};
+use mt_core::{AllocationClass, Branch, ClassIndex, Format, Oop, Tag};
 use mt_heap::{AllocRequest, ClassRecord, Heap, ImageMeta, Roots};
 use mt_values::{Declaration, DeclarationError, DeclaredDomain, Values};
 
@@ -43,9 +42,6 @@ use crate::inspect::{ImageView, class_index_of};
 use crate::lower::{Bindings, CodeClasses, CodeLowerer, LowerError, ManifestSlots};
 use crate::plan::CLASS_OBJECT_SLOT_NAMES;
 use crate::values::{CompleterError, ValueClassDecl};
-
-/// The worker run-time lowering allocates for (the single worker of M1).
-const WORKER: WorkerId = WorkerId(0);
 
 /// The caller's roots and the builder's handle stack, presented as one.
 struct LiveRoots<'r> {
@@ -64,7 +60,7 @@ impl Roots for LiveRoots<'_> {
 pub struct LiveHeap<'h> {
     heap: &'h mut Heap,
     roots: &'h mut dyn Roots,
-    values: &'h RefCell<Values>,
+    values: &'h Values,
     handles: Vec<Oop>,
     symbol_class: ClassIndex,
     array_class: ClassIndex,
@@ -76,7 +72,7 @@ impl<'h> LiveHeap<'h> {
     pub fn new(
         heap: &'h mut Heap,
         roots: &'h mut dyn Roots,
-        values: &'h RefCell<Values>,
+        values: &'h Values,
     ) -> Result<Self, HeapBuildError> {
         let (symbol_class, array_class) = {
             let view = ImageView::new(heap).map_err(|_| HeapBuildError::Layout("image root"))?;
@@ -133,12 +129,12 @@ impl<'h> LiveHeap<'h> {
             caller: &mut *self.roots,
             handles: &mut self.handles,
         };
-        Ok(self.heap.alloc(WORKER, &mut roots, request)?)
+        let worker = self.heap.worker();
+        Ok(self.heap.alloc(worker, &mut roots, request)?)
     }
 
     fn complete_bytes(&mut self, oop: Oop) -> Result<(), HeapBuildError> {
         self.values
-            .borrow()
             .complete_bytes(self.heap, oop)
             .map_err(|e| HeapBuildError::Completer(CompleterError::Values(e)))
     }
@@ -167,7 +163,7 @@ impl<'h> LiveHeap<'h> {
         class_object: Handle,
     ) -> Result<(), HeapBuildError> {
         let (name, class_object) = (self.object(name)?, self.object(class_object)?);
-        let mut record = *self
+        let mut record = self
             .heap
             .classes()
             .get(index)
@@ -240,9 +236,9 @@ impl<'h> LiveHeap<'h> {
                 caller: &mut *self.roots,
                 handles: &mut self.handles,
             };
-            self.values.borrow_mut().declare_value_class(
+            self.values.declare_value_class(
                 self.heap,
-                WORKER,
+                self.heap.worker(),
                 &mut roots,
                 index,
                 &declaration,
@@ -440,7 +436,6 @@ impl ImageBuilder for LiveHeap<'_> {
     fn complete_pointer_value(&mut self, object: Handle) -> Result<(), HeapBuildError> {
         let oop = self.object(object)?;
         self.values
-            .borrow()
             .complete(self.heap, oop)
             .map_err(|e| HeapBuildError::Completer(CompleterError::Values(e)))
     }
@@ -679,7 +674,7 @@ pub fn code_classes(view: &ImageView<'_>) -> Result<CodeClasses, LiveError> {
 pub fn compile_doit_into_image(
     heap: &mut Heap,
     roots: &mut dyn Roots,
-    values: &RefCell<Values>,
+    values: &Values,
     source: &str,
     receiver: Oop,
     class: Option<Oop>,
@@ -756,7 +751,7 @@ pub fn compile_doit_into_image(
 pub fn define_value_class(
     heap: &mut Heap,
     roots: &mut dyn Roots,
-    values: &RefCell<Values>,
+    values: &Values,
     name: Oop,
     superclass: Oop,
     own_fields: &[Oop],

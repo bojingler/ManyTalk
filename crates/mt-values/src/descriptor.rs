@@ -220,7 +220,7 @@ impl Values {
     /// descriptor oop is answered. `roots` must hold every oop the caller still needs across the
     /// allocations; the declaration's symbols are kept alive by this function.
     pub fn declare_value_class(
-        &mut self,
+        &self,
         heap: &mut Heap,
         worker: WorkerId,
         roots: &mut dyn Roots,
@@ -232,7 +232,7 @@ impl Values {
         let n = declaration.fields.len();
         let (domain_word, privileged) = match declaration.domain {
             DeclaredDomain::Nominal => {
-                let id = self.generator_mut().next_domain()?;
+                let id = self.generator().next_domain()?;
                 (
                     Oop::small_integer(id.raw() as i64).expect("48-bit id"),
                     None,
@@ -300,7 +300,7 @@ impl Values {
                 Oop::small_integer(field as i64).expect("a slot index"),
             );
         }
-        let mut record = *heap.classes().get(class).expect("validated");
+        let mut record = heap.classes().get(class).expect("validated");
         let class_object = if record.class_object.is_null() {
             nil
         } else {

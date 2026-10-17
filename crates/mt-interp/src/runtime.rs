@@ -1,6 +1,8 @@
 //! Access to the runtime structures of the image: trusted slot wrappers, symbols, globals,
 //! classes and the allocation helpers that create runtime objects (strings, arrays, symbols).
 
+use std::sync::Arc;
+
 use mt_authority::{AccessFault, Trusted, bytes_trusted, read_slot_trusted, write_slot_trusted};
 use mt_core::layout::{
     class_object, globals_table, special_objects, symbol_table, well_known_classes,
@@ -322,38 +324,72 @@ impl Interpreter {
         process: &mut Process,
         name: &[u8],
     ) -> Result<Oop, VmError> {
-        if let Some(existing) = find_symbol(heap, self, std::str::from_utf8(name).unwrap_or("")) {
+        let text = std::str::from_utf8(name).unwrap_or("");
+        if let Some(existing) = find_symbol(heap, self, text) {
             return Ok(existing);
         }
+        // Several workers may intern at once (ADR-011 A.2): every insertion runs under the
+        // world's symbol lock, which is never held across an allocation (a GC point that may
+        // need every worker to park). An unlocked lookup may miss an entry that an insertion is
+        // shifting; the locked re-check below sees the table as it is.
+        let world = Arc::clone(&self.world);
+        let mark = self.scratch.len();
         let symbol = self.new_byte_value(heap, process, well_known_classes::SYMBOL, name)?;
         self.scratch.push(symbol);
-        let table = special(heap, self, special_objects::SYMBOL_TABLE)?;
-        let symbols = rt_slot(heap, table, symbol_table::SYMBOLS)?;
-        let size = rt_int(heap, table, symbol_table::SIZE)? as usize;
-        if size >= heap.len(symbols) {
+        loop {
+            let full = {
+                let _symbols = world.symbols_lock();
+                let table = special(heap, self, special_objects::SYMBOL_TABLE)?;
+                let symbols = rt_slot(heap, table, symbol_table::SYMBOLS)?;
+                let size = rt_int(heap, table, symbol_table::SIZE)? as usize;
+                if let Some(existing) = find_symbol(heap, self, text) {
+                    self.scratch.truncate(mark);
+                    return Ok(existing);
+                }
+                if size < heap.len(symbols) {
+                    let symbol = self.scratch[mark];
+                    // Insertion point in byte order; entries after it shift up by one.
+                    let mut at = size;
+                    for i in 0..size {
+                        let entry = rt_slot(heap, symbols, i)?;
+                        if rt_bytes(heap, entry)? > name {
+                            at = i;
+                            break;
+                        }
+                    }
+                    for i in (at..size).rev() {
+                        let entry = rt_slot(heap, symbols, i)?;
+                        rt_set_slot(heap, symbols, i + 1, entry)?;
+                    }
+                    rt_set_slot(heap, symbols, at, symbol)?;
+                    rt_set_slot(heap, table, symbol_table::SIZE, small(size as i64 + 1))?;
+                    self.scratch.truncate(mark);
+                    return Ok(symbol);
+                }
+                (symbols, size)
+            };
+            // The table is full: grow a copy outside the lock, install it under the lock only
+            // when nobody grew or filled the table meanwhile, and try again.
+            let (symbols, size) = full;
+            self.scratch.push(symbols);
             let grown = self.grow_array(heap, process, symbols, (size * 2).max(8))?;
+            let old = self.scratch.pop().expect("pushed above");
+            let _symbols = world.symbols_lock();
             let table = special(heap, self, special_objects::SYMBOL_TABLE)?;
-            rt_set_slot(heap, table, symbol_table::SYMBOLS, grown)?;
-        }
-        let table = special(heap, self, special_objects::SYMBOL_TABLE)?;
-        let symbols = rt_slot(heap, table, symbol_table::SYMBOLS)?;
-        let symbol = self.scratch.pop().expect("pushed above");
-        // Insertion point in byte order; entries after it shift up by one.
-        let mut at = size;
-        for i in 0..size {
-            let entry = rt_slot(heap, symbols, i)?;
-            if rt_bytes(heap, entry)? > name {
-                at = i;
-                break;
+            if rt_slot(heap, table, symbol_table::SYMBOLS)? == old
+                && rt_int(heap, table, symbol_table::SIZE)? as usize == size
+            {
+                rt_set_slot(heap, table, symbol_table::SYMBOLS, grown)?;
             }
         }
-        for i in (at..size).rev() {
-            let entry = rt_slot(heap, symbols, i)?;
-            rt_set_slot(heap, symbols, i + 1, entry)?;
-        }
-        rt_set_slot(heap, symbols, at, symbol)?;
-        rt_set_slot(heap, table, symbol_table::SIZE, small(size as i64 + 1))?;
-        Ok(symbol)
+    }
+
+    /// The interned Symbol spelled `name`, looked up under the world's symbol lock (hosts on
+    /// another thread than an interning worker; an unlocked scan may miss an entry being
+    /// shifted).
+    pub fn symbol_named(&self, heap: &Heap, name: &str) -> Option<Oop> {
+        let _symbols = self.world.symbols_lock();
+        find_symbol(heap, self, name)
     }
 
     /// A copy of the pointer object `array` with `new_len` slots (the extra ones nil), allocated

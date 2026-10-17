@@ -133,7 +133,6 @@ pub fn receiver_create(
         return fail();
     }
     interp.ensure_outcome_symbols(heap, process)?;
-    let symbols = interp.outcome_symbols();
     let request = AllocRequest::pointers(class, tr::SLOT_COUNT)
         .with_tag(Tag::RUNTIME)
         .in_class(AllocationClass::Admission);
@@ -142,6 +141,8 @@ pub fn receiver_create(
         Err(VmError::Allocation(_)) => return fail(),
         Err(e) => return Err(e),
     };
+    // Read after the allocation, a GC point: the symbols move with the heap.
+    let symbols = interp.outcome_symbols();
     let nil = interp.nil();
     rt_set_slot(heap, handle, tr::ENDPOINT, nil)?;
     rt_set_slot(heap, handle, tr::RECIPIENT, small(i64::from(process.pid)))?;
@@ -212,7 +213,9 @@ pub fn claim(
     {
         return fail();
     }
-    if let Some(idx) = endpoint_of(heap, receiver) {
+    // The state is re-read whenever the waiter registration finds the endpoint no longer
+    // `Pending` (the producer published or failed on another worker in between, ADR-011 A.2).
+    while let Some(idx) = endpoint_of(heap, receiver) {
         let record = interp
             .ledger
             .with_endpoint(idx, |r| (r.state(), r.region, r.unit, r.root));
@@ -224,22 +227,21 @@ pub fn claim(
                 if interp.ledger.push_endpoint_waiter(idx, Pid(process.pid)) {
                     return Ok(PrimResult::Park(WaitReason::Claim(idx)));
                 }
-                // Settled meanwhile: the handle is terminal, read it below.
+                // Left `Pending` meanwhile, or the record is gone: look again.
             }
-            Some((EndpointState::Ready, Some(region), Some(unit), root)) => {
+            Some((EndpointState::Ready, Some(region), Some(unit), _)) => {
                 return claim_ready(
                     interp,
                     heap,
                     process,
                     call,
-                    receiver,
                     idx,
                     RegionId(region),
                     UnitId(unit),
-                    root,
                 );
             }
-            _ => {}
+            // Terminal (or stale): the handle says which state.
+            _ => break,
         }
     }
     let symbols = interp.outcome_symbols();
@@ -277,18 +279,18 @@ pub fn claim(
 /// Claim acceptance (§4.19.2): `#claimBeforeAcceptance`, then — indivisibly — the unit leaves
 /// escrow into the recipient's domain, the caches are flushed, the record and the handle become
 /// `Claimed` with the root as `RESULT`, and the root is answered. The record is freed (the
-/// producer settled at publication).
-#[allow(clippy::too_many_arguments)]
+/// producer settled at publication). A `Ready` endpoint changes only through its recipient (this
+/// process), so the state read before the checkpoint still holds; the handshake is a GC point,
+/// so the receiver and the root are read afresh after it (the root from the record, a ledger
+/// root).
 fn claim_ready(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
-    receiver: Oop,
     idx: EndpointIdx,
     region: RegionId,
     unit: UnitId,
-    root: Oop,
 ) -> Out {
     if let Some(out) = interp.runtime_checkpoint(heap, process, call, "claimBeforeAcceptance", true)
     {
@@ -308,13 +310,16 @@ fn claim_ready(
             "the unit is not in escrow for this endpoint",
         );
     }
-    interp.quiesce(process, &[Domain::Escrow]);
+    interp.quiesce(heap, process, &[Domain::Escrow]);
+    let receiver = call.receiver(process);
     let symbols = interp.outcome_symbols();
+    let mut root = Oop::NULL;
     interp.ledger.with_endpoint_mut(idx, |r| {
         r.state.store(
             EndpointState::Claimed as u8,
             std::sync::atomic::Ordering::Release,
         );
+        root = r.root;
         r.root = Oop::NULL;
     });
     rt_set_slot(heap, receiver, tr::STATE, or_nil(interp, symbols.claimed))?;
@@ -358,10 +363,7 @@ pub fn abandon(
         }
         return ret(receiver);
     };
-    let Some((state, region, unit, producer)) = interp
-        .ledger
-        .with_endpoint(idx, |r| (r.state(), r.region, r.unit, r.producer))
-    else {
+    let Some(state) = interp.ledger.with_endpoint(idx, |r| r.state()) else {
         if rt_slot(heap, receiver, tr::STATE)? == symbols.claimed {
             return claimed_error(interp, heap, process);
         }
@@ -379,16 +381,33 @@ pub fn abandon(
                 return out;
             }
             // Acceptance (§4.20.2): the endpoint is abandoned and, for a ready result, the
-            // unit discarded, atomically; nothing below allocates.
-            let was_ready = state == EndpointState::Ready;
-            interp.ledger.with_endpoint_mut(idx, |r| {
-                r.state.store(
-                    EndpointState::Abandoned as u8,
-                    std::sync::atomic::Ordering::Release,
-                );
-                r.root = Oop::NULL;
-            });
-            rt_set_slot(heap, receiver, tr::STATE, or_nil(interp, symbols.abandoned))?;
+            // unit discarded, atomically; nothing below allocates. The state is re-read under
+            // the record's lock: the producer may have published or failed on another worker
+            // since the read above (ADR-011 A.2).
+            let abandoned = or_nil(interp, symbols.abandoned);
+            let receiver = call.receiver(process);
+            let decided = interp
+                .ledger
+                .with_endpoint_mut(idx, |r| match r.state() {
+                    EndpointState::Pending | EndpointState::Ready => {
+                        let was_ready = r.state() == EndpointState::Ready;
+                        r.state.store(
+                            EndpointState::Abandoned as u8,
+                            std::sync::atomic::Ordering::Release,
+                        );
+                        r.root = Oop::NULL;
+                        let _ = rt_set_slot(heap, receiver, tr::STATE, abandoned);
+                        Some(Ok((was_ready, r.region, r.unit, r.producer)))
+                    }
+                    EndpointState::Claimed => Some(Err(())),
+                    _ => None,
+                })
+                .flatten();
+            let (was_ready, region, unit, producer) = match decided {
+                Some(Ok(decided)) => decided,
+                Some(Err(())) => return claimed_error(interp, heap, process),
+                None => return ret(receiver),
+            };
             if was_ready {
                 if let (Some(region), Some(unit)) = (region, unit)
                     && interp
@@ -398,12 +417,14 @@ pub fn abandon(
                 {
                     interp.ledger.note_discarded_unit();
                 }
-                interp.quiesce(process, &[Domain::Escrow]);
+                interp.quiesce(heap, process, &[Domain::Escrow]);
             } else if let Some(producer) = producer
                 && let CancelOutcome::Requested(pid) = interp.ledger.request_cancel(producer)
             {
                 interp.sched.wake(pid);
             }
+            // The handshake is a GC point: the receiver is read afresh.
+            let receiver = call.receiver(process);
             free_if_producer_settled(interp, heap, receiver, idx)?;
             ret(receiver)
         }

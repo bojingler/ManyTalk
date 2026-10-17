@@ -61,7 +61,7 @@ struct Fx {
 
 impl Fx {
     fn with_config(seed: u64, initial_words: usize, float_format: Format) -> Fx {
-        let mut heap = Heap::new(HeapConfig {
+        let heap = Heap::new(HeapConfig {
             base: BASE_A,
             initial_words,
             max_words: 1 << 26,
@@ -70,7 +70,7 @@ impl Fx {
             hash_salt: mix64(seed ^ 0x5A17),
             gc_stress: false,
         });
-        let mut define = |f, b, n| heap.classes_mut().define(record(f, b, n)).unwrap();
+        let define = |f, b, n| heap.classes_mut().define(record(f, b, n)).unwrap();
         let object = define(Format::Pointers, Branch::Identity, 1);
         let known = KnownClasses {
             value_descriptor: define(Format::Pointers, Branch::Identity, vd::SLOT_COUNT as u32),

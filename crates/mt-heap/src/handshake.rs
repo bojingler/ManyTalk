@@ -1,0 +1,405 @@
+//! The safepoint handshake of ADR-002 (quiescence) and ADR-011 A.2 step 6: one [`WorkerSlot`]
+//! per worker on its own cache line, whose `attention` word the dispatch loop polls and whose
+//! `state` word *is* the acknowledgement of a world stop (the protocol the spike
+//! `spikes/multi-worker-heap` measured: request → all parked in 1.4 µs across 16 workers).
+//!
+//! # Protocol (one round)
+//!
+//! 1. A requester (a worker whose allocation found the space above the GC threshold, an
+//!    authority quiescence, an image save) takes the `leader` word by CAS; a loser parks like
+//!    every other worker and re-evaluates afterwards.
+//! 2. The leader bumps `epoch`, sets `ATTN_SAFEPOINT` on every other attached slot and waits
+//!    until each is `PARKED` (the worker published its roots and parks) or `HELD` (the slot was
+//!    `IDLE`, a managed wait with its roots already published; the leader takes it so it cannot
+//!    wake mid-round). Workers spin at the safepoint, never sleep (Evidence of ADR-011: parking
+//!    costs 30–100× and has a millisecond tail).
+//! 3. The leader does its work — the collector traces every lent root set —, clears the
+//!    attention bits, restores `HELD` slots to `IDLE`, stores `released = epoch`, waits until
+//!    nobody is `PARKED` any more and drops leadership.
+//!
+//! # Lending roots
+//!
+//! A parked or idle worker *lends* its roots: a raw pointer to a `dyn Roots` that stays valid
+//! because the lender blocks inside the lending call (`Heap::safepoint`, `Heap::idle`) until the
+//! round is over, or — for an idle worker — until it has taken the pointer back under the slot's
+//! mutex after waking. This is the one place outside the byte views where this crate uses
+//! `unsafe` (ADR-007), and it is what lets the leader rewrite another worker's interpreter and
+//! process in place without copying them.
+
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
+
+use crate::Roots;
+
+/// Attention bit: a world stop is requested; the worker must reach a safepoint.
+pub const ATTN_SAFEPOINT: u32 = 1;
+/// Attention bit: the worker thread should leave its loop (set by the executor's shutdown; the
+/// heap never sets it and never clears it).
+pub const ATTN_STOP: u32 = 2;
+
+/// Running Smalltalk code (or anything else that may touch the heap): not acknowledged.
+pub(crate) const RUNNING: u32 = 0;
+/// At a safepoint with its roots lent, spinning until the round is released.
+pub(crate) const PARKED: u32 = 1;
+/// In a managed wait with its roots lent; a leader may take it to `HELD`.
+pub(crate) const IDLE: u32 = 2;
+/// Taken by the leader for the round; the worker spins before resuming from `IDLE`.
+pub(crate) const HELD: u32 = 3;
+/// No thread owns the slot (never attached, or its handle was dropped).
+pub(crate) const DETACHED: u32 = 4;
+
+/// No requester holds leadership.
+const NO_LEADER: u32 = u32::MAX;
+
+/// What a round does besides stopping the world.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RoundKind {
+    /// Nothing moves: authority quiescence, a diagnostic snapshot.
+    Quiesce,
+    /// A collection: every worker's TLAB is invalid afterwards.
+    Collect,
+}
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The lent root set of a parked or idle worker (see the module documentation).
+struct Lent(Option<*mut (dyn Roots + 'static)>);
+
+// SAFETY: the pointer is only ever dereferenced by the leader of a round while the lending
+// thread blocks inside the call that published it (the lender clears it before that call
+// returns), so the referent is never accessed from two threads at once.
+unsafe impl Send for Lent {}
+
+/// Per-worker shared state on its own cache line: the word the dispatch loop polls, the
+/// handshake state, the lent roots, the published hash-stream state.
+#[repr(align(128))]
+pub struct WorkerSlot {
+    id: u32,
+    attention: AtomicU32,
+    state: AtomicU32,
+    lent: Mutex<Lent>,
+    hash_state: AtomicU64,
+    attached: AtomicBool,
+}
+
+impl std::fmt::Debug for WorkerSlot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("WorkerSlot")
+            .field("id", &self.id)
+            .field("attention", &self.attention.load(Ordering::Relaxed))
+            .field("state", &self.state.load(Ordering::Relaxed))
+            .finish()
+    }
+}
+
+impl WorkerSlot {
+    pub(crate) fn new(id: u32) -> WorkerSlot {
+        let slot = WorkerSlot {
+            id,
+            attention: AtomicU32::new(0),
+            state: AtomicU32::new(DETACHED),
+            lent: Mutex::new(Lent(None)),
+            hash_state: AtomicU64::new(0),
+            attached: AtomicBool::new(false),
+        };
+        // A std mutex initialises lazily on first use; the first lock must not be inside a
+        // settlement (which allocates nothing) or a world stop.
+        drop(lock(&slot.lent));
+        slot
+    }
+
+    /// The worker index.
+    pub fn id(&self) -> u32 {
+        self.id
+    }
+
+    /// The attention word (one relaxed load: the poll of the dispatch loop).
+    #[inline]
+    pub fn attention(&self) -> u32 {
+        self.attention.load(Ordering::Relaxed)
+    }
+
+    /// Asks the worker thread to leave its loop (`ATTN_STOP`); the heap ignores the bit.
+    pub fn request_stop(&self) {
+        self.attention.fetch_or(ATTN_STOP, Ordering::Release);
+    }
+
+    /// Whether `ATTN_STOP` is set.
+    pub fn stop_requested(&self) -> bool {
+        self.attention.load(Ordering::Acquire) & ATTN_STOP != 0
+    }
+
+    /// Whether a thread owns the slot.
+    pub fn is_attached(&self) -> bool {
+        self.attached.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn attach(&self) -> bool {
+        if self
+            .attached
+            .compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            return false;
+        }
+        self.state.store(RUNNING, Ordering::Release);
+        true
+    }
+
+    /// Leaves the running set for good: the slot no longer takes part in rounds.
+    pub(crate) fn detach(&self, hash_state: u64) {
+        self.hash_state.store(hash_state, Ordering::Release);
+        self.state.store(DETACHED, Ordering::Release);
+        self.attached.store(false, Ordering::Release);
+    }
+
+    #[cfg(test)]
+    pub(crate) fn state(&self) -> u32 {
+        self.state.load(Ordering::Acquire)
+    }
+
+    /// The hash-stream state the worker published at its last safepoint (image save reads
+    /// every worker's while the world is stopped).
+    pub(crate) fn published_hash_state(&self) -> u64 {
+        self.hash_state.load(Ordering::Acquire)
+    }
+
+    /// Publishes roots and parks: state `PARKED` (the acknowledgement); the worker then spins
+    /// on `released`.
+    pub(crate) fn park(&self, roots: &mut dyn Roots, hash_state: u64) {
+        self.lend(roots);
+        self.hash_state.store(hash_state, Ordering::Relaxed);
+        self.state.store(PARKED, Ordering::Release);
+    }
+
+    /// Publishes roots and enters a managed wait: state `IDLE`.
+    pub(crate) fn go_idle(&self, roots: &mut dyn Roots, hash_state: u64) {
+        self.lend(roots);
+        self.hash_state.store(hash_state, Ordering::Relaxed);
+        self.state.store(IDLE, Ordering::Release);
+    }
+
+    /// Leaves `PARKED` after the release: takes the roots back, state `RUNNING`.
+    pub(crate) fn unpark(&self) {
+        self.unlend();
+        self.state.store(RUNNING, Ordering::Release);
+    }
+
+    /// Leaves `IDLE`: spins while a leader holds the slot (`HELD`), then `RUNNING` and the
+    /// roots are taken back.
+    pub(crate) fn wake(&self) {
+        while self
+            .state
+            .compare_exchange(IDLE, RUNNING, Ordering::AcqRel, Ordering::Acquire)
+            .is_err()
+        {
+            std::hint::spin_loop();
+        }
+        self.unlend();
+    }
+
+    fn lend(&self, roots: &mut dyn Roots) {
+        let ptr: *mut dyn Roots = roots;
+        // SAFETY: only the lifetime bound of the trait object changes; the fat pointer's layout
+        // is identical. The lifetime is honoured by the protocol: the lender clears the pointer
+        // (`unlend`) before the borrow it was made from ends (see the module documentation).
+        let ptr: *mut (dyn Roots + 'static) = unsafe { std::mem::transmute(ptr) };
+        lock(&self.lent).0 = Some(ptr);
+    }
+
+    fn unlend(&self) {
+        lock(&self.lent).0 = None;
+    }
+
+    /// The leader traces the lent roots of a `PARKED` or `HELD` slot.
+    pub(crate) fn trace_lent(&self, visitor: &mut dyn FnMut(&mut mt_core::Oop)) {
+        let guard = lock(&self.lent);
+        if let Some(ptr) = guard.0 {
+            // SAFETY: the slot is `PARKED` or `HELD`, so the lending thread is blocked inside the
+            // call that published `ptr` and the referent is reachable from no other thread;
+            // the leader is the only one dereferencing it, and it does so while holding the
+            // slot's lock, which `unlend` also takes.
+            unsafe { (*ptr).trace(visitor) };
+        }
+    }
+}
+
+/// The three heap-level words of the protocol.
+pub(crate) struct Handshake {
+    leader: AtomicU32,
+    epoch: AtomicU64,
+    released: AtomicU64,
+    kind: AtomicU32,
+}
+
+impl Handshake {
+    pub(crate) fn new() -> Handshake {
+        Handshake {
+            leader: AtomicU32::new(NO_LEADER),
+            epoch: AtomicU64::new(0),
+            released: AtomicU64::new(0),
+            kind: AtomicU32::new(0),
+        }
+    }
+
+    /// Rounds requested so far.
+    pub(crate) fn epoch(&self) -> u64 {
+        self.epoch.load(Ordering::Acquire)
+    }
+
+    /// Whether a round is open (requested and not yet released).
+    pub(crate) fn in_progress(&self) -> bool {
+        self.released.load(Ordering::Acquire) < self.epoch.load(Ordering::Acquire)
+    }
+
+    /// Takes leadership for `me`; `false` when another requester leads.
+    pub(crate) fn try_lead(&self, me: u32) -> bool {
+        self.leader
+            .compare_exchange(NO_LEADER, me, Ordering::AcqRel, Ordering::Acquire)
+            .is_ok()
+    }
+
+    /// Opens the round: a new epoch, then the attention bit of every other attached slot.
+    /// Answers the epoch and the slots the leader must wait for.
+    pub(crate) fn open<'s>(
+        &self,
+        me: u32,
+        kind: RoundKind,
+        slots: &'s [std::sync::Arc<WorkerSlot>],
+    ) -> (u64, Vec<&'s WorkerSlot>) {
+        self.kind.store(kind as u32, Ordering::Release);
+        let epoch = self.epoch.fetch_add(1, Ordering::AcqRel) + 1;
+        let others: Vec<&WorkerSlot> = slots
+            .iter()
+            .map(|s| &**s)
+            .filter(|s| s.id != me && s.is_attached())
+            .collect();
+        for s in &others {
+            s.attention.fetch_or(ATTN_SAFEPOINT, Ordering::Release);
+        }
+        (epoch, others)
+    }
+
+    /// Waits until every slot in `others` is parked or held (an idle slot is taken by CAS).
+    pub(crate) fn wait_parked(&self, others: &[&WorkerSlot]) {
+        for s in others {
+            loop {
+                match s.state.load(Ordering::Acquire) {
+                    PARKED | HELD | DETACHED => break,
+                    IDLE => {
+                        if s.state
+                            .compare_exchange(IDLE, HELD, Ordering::AcqRel, Ordering::Acquire)
+                            .is_ok()
+                        {
+                            break;
+                        }
+                    }
+                    _ => std::hint::spin_loop(),
+                }
+            }
+        }
+    }
+
+    /// Closes the round: attention bits cleared, held slots back to idle, `released` stored,
+    /// then waits until no slot is parked any more and drops leadership.
+    pub(crate) fn close(&self, epoch: u64, others: &[&WorkerSlot]) {
+        for s in others {
+            s.attention.fetch_and(!ATTN_SAFEPOINT, Ordering::Release);
+            let _ = s
+                .state
+                .compare_exchange(HELD, IDLE, Ordering::AcqRel, Ordering::Acquire);
+        }
+        self.released.store(epoch, Ordering::Release);
+        for s in others {
+            while s.state.load(Ordering::Acquire) == PARKED {
+                std::hint::spin_loop();
+            }
+        }
+        self.leader.store(NO_LEADER, Ordering::Release);
+    }
+
+    /// Worker side: whether the round `epoch` has been released.
+    pub(crate) fn released(&self, epoch: u64) -> bool {
+        self.released.load(Ordering::Acquire) >= epoch
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::RootSet;
+    use mt_core::Oop;
+    use std::sync::Arc;
+
+    #[test]
+    fn slot_states_follow_the_protocol() {
+        let slot = WorkerSlot::new(3);
+        assert_eq!(slot.id(), 3);
+        assert!(!slot.is_attached() && slot.state() == DETACHED);
+        assert!(slot.attach() && !slot.attach(), "attached once");
+        assert_eq!(slot.state(), RUNNING);
+        let mut roots = RootSet::new();
+        roots.push(Oop::from_raw(0x1000));
+        slot.park(&mut roots, 7);
+        assert_eq!(slot.state(), PARKED);
+        assert_eq!(slot.published_hash_state(), 7);
+        let mut seen = Vec::new();
+        slot.trace_lent(&mut |o| seen.push(*o));
+        assert_eq!(seen, vec![Oop::from_raw(0x1000)]);
+        slot.unpark();
+        assert_eq!(slot.state(), RUNNING);
+        seen.clear();
+        slot.trace_lent(&mut |o| seen.push(*o));
+        assert!(seen.is_empty(), "nothing lent after unpark");
+        slot.go_idle(&mut roots, 8);
+        assert_eq!(slot.state(), IDLE);
+        slot.wake();
+        assert_eq!(slot.state(), RUNNING);
+        slot.request_stop();
+        assert!(slot.stop_requested() && slot.attention() & ATTN_STOP != 0);
+        slot.detach(9);
+        assert_eq!((slot.state(), slot.published_hash_state()), (DETACHED, 9));
+        assert!(format!("{slot:?}").contains("WorkerSlot"));
+    }
+
+    #[test]
+    fn a_round_waits_for_parked_and_takes_idle_slots() {
+        let slots: Vec<Arc<WorkerSlot>> = (0..3).map(|i| Arc::new(WorkerSlot::new(i))).collect();
+        for s in &slots {
+            s.attach();
+        }
+        let hs = Handshake::new();
+        assert!(hs.try_lead(0) && !hs.try_lead(1));
+        let (epoch, others) = hs.open(0, RoundKind::Collect, &slots);
+        assert_eq!((epoch, others.len()), (1, 2));
+        assert!(hs.in_progress());
+        assert!(others.iter().all(|s| s.attention() & ATTN_SAFEPOINT != 0));
+        let mut r1 = RootSet::new();
+        let mut r2 = RootSet::new();
+        slots[1].park(&mut r1, 1);
+        slots[2].go_idle(&mut r2, 2);
+        hs.wait_parked(&others);
+        assert_eq!((slots[1].state(), slots[2].state()), (PARKED, HELD));
+        assert!(!hs.released(epoch));
+        // Release on another thread while worker 1 spins on `released`.
+        let hs = Arc::new(hs);
+        let waiter = {
+            let (hs, slot) = (Arc::clone(&hs), Arc::clone(&slots[1]));
+            std::thread::spawn(move || {
+                while !hs.released(1) {
+                    std::hint::spin_loop();
+                }
+                slot.unpark();
+            })
+        };
+        hs.close(epoch, &others);
+        waiter.join().unwrap();
+        assert_eq!((slots[1].state(), slots[2].state()), (RUNNING, IDLE));
+        assert!(!hs.in_progress() && hs.try_lead(2));
+        assert_eq!(hs.epoch(), 1);
+        slots[2].wake();
+        assert_eq!(slots[2].state(), RUNNING);
+    }
+}

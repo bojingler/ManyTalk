@@ -1,56 +1,70 @@
-//! Object memory: semispaces with per-worker allocation chunks, object formats, a stop-the-world
-//! copying collector, the safepoint handshake primitive, lazy object IDs in a side table and image
-//! save/restore.
+//! Object memory: two semispaces of atomic words shared by every worker, per-worker allocation
+//! chunks (TLABs), object formats, a stop-the-world copying collector under the safepoint
+//! handshake, lazy object IDs in a side table and image save/restore.
 //!
 //! Specification: §1 (branch and completion bits of every object, §1.3 completion), §2 (§2.1
 //! stable IDs, §2.2 definitive identity hashes at allocation, §2.5 reservation of IDs), §3.2
-//! (reference reads and writes are whole-word operations), §29 (one tracing domain, roots
-//! registered by their holders, "a stop-the-world moving collector is sufficient"). ADR-001 fixes
-//! the header words, the hash stream and the ID design; ADR-005 the image format; ADR-006 hooks 2
-//! and 11 the per-attempt allocation chunks and the `Roots` trait that logs, witnesses and
-//! checkpoints will implement.
+//! (reference reads and writes are whole-word operations), §3.3 (sequential consistency of
+//! ordinary shared accesses: the SeqCst accessors of shared cells), §5.3 (workers are a
+//! scheduling detail), §29 (one tracing domain, roots registered by their holders, "a
+//! stop-the-world moving collector is sufficient"). ADR-001 fixes the header words, the hash
+//! stream and the ID design; ADR-005 the image format; ADR-006 hooks 2 and 11 the per-attempt
+//! allocation chunks and the `Roots` trait; ADR-011 A.2 (steps 1–8) the shared heap of M2
+//! slice 2 as built here, with the spike `spikes/multi-worker-heap` as its evidence.
+//!
+//! # Shape (M2 slice 2)
+//!
+//! - [`SharedHeap`] is the object memory every worker shares behind an `Arc`: the two
+//!   semispaces (`Space`, reserved at `max_words` each; the words never move), the chunk
+//!   table, the class table, `nil` and the image root, the identity domain, statistics, the GC
+//!   threshold and the handshake words. Every physical accessor takes `&self`.
+//! - [`Heap`] is the per-worker handle — the ADR's `WorkerHeap` — that every `&mut Heap` in the
+//!   interpreter and primitive signatures denotes: the worker's TLAB and attempt frames, its
+//!   identity-hash stream, its ID block, its allocation statistics and its [`WorkerSlot`]. It
+//!   dereferences to the shared heap, so reads and writes go through `&self` accessors and
+//!   allocation through [`Heap::alloc_with`]. One handle per worker thread (`Send`, not `Sync`).
+//! - [`Heap::new`] creates the shared heap with `config.workers` slots and attaches worker 0;
+//!   [`SharedHeap::attach`] hands out the other handles.
 //!
 //! # Invariants maintained
 //!
-//! - **Addresses are virtual.** A reference is `base + 8 · word_index` into the active
-//!   semispace; the two semispaces have different bases, so every collection relocates every
+//! - **Addresses are virtual.** A reference is `base + 8 · word_index` into one of the two
+//!   semispaces (their bases differ by [`SPACE_STRIDE`]), so every collection relocates every
 //!   reference and no oop ever denotes a machine address (ADR-006 hook 10). Image restore
 //!   relocates once more into a heap at whatever base the loader chooses.
 //! - **H1 is never derived from an address.** The identity hash comes from the worker's
 //!   xorshift64* stream at allocation and is copied verbatim by the collector and the image; for
-//!   a value, [`Heap::complete_value`] overwrites it once with the semantic hash and sets the tag
-//!   to [`Tag::VALUE`] (ADR-001, §1.1).
+//!   a value, [`SharedHeap::complete_value`] overwrites it once with the semantic hash and sets
+//!   the tag to [`Tag::VALUE`] (ADR-001, §1.1).
 //! - **IDs are issued once.** The 48-bit counter only moves forward, block remainders are
 //!   abandoned, and [`IdTable`] keys are weak: the collector rewrites the key of a moved object
 //!   and drops the entry of a dead one, so an ID is never re-issued and never resurrected.
-//!   Exhaustion is [`IdExhausted`], never a wrap (§2.1).
+//!   Exhaustion is [`IdExhausted`], never a wrap (§2.1). The table and the generator sit behind
+//!   mutexes (first assignment is rare); the block stays per worker.
 //! - **Every object lies in exactly one chunk**, labelled with the attempt that was current when
 //!   the chunk was opened; the collector preserves the partition, [`Heap::discard_attempt`]
 //!   makes a chunk's objects unreachable for the next collection and references into discarded
-//!   chunks are cleared to `nil` (counted in [`GcStats::discarded_refs_cleared`]).
-//! - **Nothing moves outside a safepoint epoch.** [`Heap::collect`] opens an epoch on the
-//!   [`Safepoint`], waits for every worker's acknowledgement (M1: the caller is the only worker
-//!   and acknowledges by calling), moves, and releases.
-//!
-//! # Why a semispace copying collector in M1
-//!
-//! §29 says a stop-the-world moving collector is sufficient; the `toy-heap` spike validated
-//! exactly this design (hash and ID stability across relocation, 1.6 ms per 100 k live objects)
-//! and Cheney's algorithm needs no mark stack, no free lists and no sweep. The price is 2× address
-//! space (virtual here) and a pause proportional to the live set. A mark-compact collector would
-//! keep the same headers (the FORWARDED bit and the overlaying forwarding pointer are already
-//! laid out for it), the same `Roots` protocol and the same `IdTable` rebuild, but needs the GC
-//! mark bit and a sliding compaction order; a generational collector adds a write barrier at the
-//! one access barrier of ADR-002 (every store already goes through it), a remembered set as an
-//! extra root source, and a mostly non-moving old space, which would also stop rebuilding the
-//! `IdTable` entries of long-lived ID-bearing objects such as processes.
+//!   chunks are cleared to `nil` (counted in [`GcStats::discarded_refs_cleared`]). A worker's
+//!   current chunk top is private between safepoints and published at every safepoint, refill
+//!   and detach, so the table is exact whenever the world is stopped.
+//! - **Nothing moves outside a round of the handshake.** A collection is led by the worker whose
+//!   allocation found the space above the threshold (or by [`Heap::collect`]); every other
+//!   worker is parked or held with its roots lent before anything is copied (`handshake`).
+//!   [`Heap::quiesce`] is the same round without a collection, for authority quiescence
+//!   (ADR-002) and image save.
+//! - **Reads and plain writes are single-word atomic** (§3.2) in safe code: `Relaxed` loads and
+//!   stores of `AtomicU64` words, which compile to plain loads and stores. Shared cells use the
+//!   SeqCst accessors ([`SharedHeap::slot_seqcst`], [`SharedHeap::set_slot_seqcst`],
+//!   [`SharedHeap::compare_exchange_slot`]) that the versioned-cell protocol of
+//!   `mt_authority::shared` builds on (§3.3).
 //!
 //! # Physical accessors
 //!
-//! [`Heap::slot`], [`Heap::set_slot`] and the byte and word accessors are the *physical* storage
-//! operations. They check bounds and nothing else: the authority barrier of ADR-002 sits above
-//! them in `mt-authority`/`mt-interp` and must be the only caller from interpreter code.
-//! Reflection and managed native access go through the same barrier, never through these.
+//! [`SharedHeap::slot`], [`SharedHeap::set_slot`] and the byte and word accessors are the
+//! *physical* storage operations. They check bounds and nothing else: the authority barrier of
+//! ADR-002 sits above them in `mt-authority`/`mt-interp` and must be the only caller from
+//! interpreter code. Reflection and managed native access go through the same barrier, never
+//! through these.
 // This crate owns raw heap access. Every `unsafe` block carries a `// SAFETY:` comment (ADR-007).
 #![allow(unsafe_code)]
 
@@ -58,49 +72,61 @@ mod alloc;
 mod classes;
 mod gc;
 pub mod guard;
+mod handshake;
 mod ids;
 mod image;
-mod safepoint;
 mod space;
 
+use std::collections::HashMap;
+use std::ops::{Deref, DerefMut};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+
 pub use alloc::{AllocError, AllocRequest, AllocStats, Allocator, AttemptError, MAX_LEN};
-pub use classes::{ClassRecord, ClassTable, ClassTableError, ImmediateClasses};
+pub use classes::{CLASS_CAPACITY, ClassRecord, ClassTable, ClassTableError, ImmediateClasses};
 pub use gc::{GcStats, RootSet, Roots};
+pub use handshake::{ATTN_SAFEPOINT, ATTN_STOP, WorkerSlot};
 pub use ids::{ID_BLOCK, IdExhausted, IdGenerator, IdTable, feistel48, feistel48_inverse, mix64};
 pub use image::{FORMAT_VERSION, ImageError, ImageMeta, LoadedImage, MAGIC};
-pub use safepoint::Safepoint;
 pub use space::{ATTEMPT_CHUNK_WORDS, CHUNK_WORDS, Chunk, HEADER_WORDS, SPACE_STRIDE};
 
 use mt_core::{
     Branch, ClassIndex, Format, Header0, Header1, ObjectId, Oop, OopKind, Tag, WorkerId,
 };
 
-use crate::alloc::WorkerState;
-use crate::space::{Shape, Space, shape_at};
+use crate::alloc::{Several, WorkerState};
+use crate::handshake::{Handshake, RoundKind};
+use crate::space::{Shape, Space};
 
 #[cfg(target_endian = "big")]
 compile_error!(
     "mt-heap's byte-object views assume a little-endian host: byte i of a byte object is bits 8·(i mod 8) of body word i/8, matching the little-endian image format"
 );
 
-/// Construction parameters of a [`Heap`].
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Construction parameters of a heap.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct HeapConfig {
     /// Virtual base of the first semispace (non-zero multiple of 8); the second lies
     /// [`SPACE_STRIDE`] above it.
     pub base: u64,
-    /// Initial capacity of a semispace in words.
+    /// Initial GC threshold of a semispace in words (the "capacity"; it grows after collections).
     pub initial_words: usize,
-    /// Largest capacity a semispace may grow to, in words (must stay below `SPACE_STRIDE / 8`).
-    /// Bounds allocation; a collection may exceed it by the tails of its copy chunks.
+    /// Words reserved per semispace (must stay below `SPACE_STRIDE / 8`). The reservation is
+    /// virtual: pages are committed as they are touched. Bounds allocation; a collection may
+    /// exceed the threshold by the tails of its copy chunks but never the reservation.
     pub max_words: usize,
-    /// Number of workers (allocation handles) to create.
+    /// Number of worker slots to create (allocation handles; more can be added with
+    /// [`SharedHeap::ensure_workers`]).
     pub workers: u32,
     /// Key of the per-image ID bijection and seed of the hash streams.
     pub id_key: u64,
     /// Salt for semantic hashing (§1.7.5); kept in the image header for `mt-values`.
     pub hash_salt: u64,
-    /// Collect at every allocation (stress mode).
+    /// Collect at every allocation (stress mode; a full handshake per allocation).
     pub gc_stress: bool,
 }
 
@@ -109,7 +135,10 @@ impl Default for HeapConfig {
         HeapConfig {
             base: 0x0000_1000_0000_0000,
             initial_words: 1 << 20,
-            max_words: 1 << 32,
+            // 2 GB per semispace. ADR-011 A.2 step 1 names 1 << 30 (8 GB); the smaller
+            // reservation keeps the many heaps a `cargo test` run holds at once well inside the
+            // address space the platform grants a process (see the slice-2 implementation notes).
+            max_words: 1 << 28,
             workers: 1,
             id_key: 0x4D54_6865_6170_4B31,
             hash_salt: 0x4D54_5361_6C74_3031,
@@ -145,65 +174,99 @@ pub(crate) struct FaultPoint {
     pub(crate) remaining: u64,
 }
 
-/// The object memory: two semispaces, the chunk table, per-worker allocation state, the class
-/// table, the identity domain (`IdTable` and generator) and the safepoint.
-pub struct Heap {
-    pub(crate) space: Space,
-    pub(crate) spare: Space,
-    pub(crate) chunks: Vec<Chunk>,
-    pub(crate) workers: Vec<WorkerState>,
-    pub(crate) nil: Oop,
-    pub(crate) image_root: Oop,
-    pub(crate) classes: ClassTable,
-    pub(crate) ids: IdTable,
-    pub(crate) spare_ids: IdTable,
-    pub(crate) idgen: IdGenerator,
-    pub(crate) safepoint: Safepoint,
-    pub(crate) stats: GcStats,
-    pub(crate) alloc_stats: AllocStats,
-    pub(crate) fault: Option<FaultPoint>,
-    pub(crate) config: HeapConfig,
+/// The object memory every worker shares (ADR-011 A.2): two semispaces of atomic words, the
+/// chunk table, the class table, the identity domain, statistics and the handshake. Reached
+/// through a [`Heap`] handle, which dereferences to it.
+pub struct SharedHeap {
+    spaces: [Space; 2],
+    active: AtomicUsize,
+    threshold: AtomicUsize,
+    chunks: Mutex<Vec<Chunk>>,
+    open_attempts: Mutex<HashMap<mt_core::AttemptId, WorkerId>>,
+    nil: AtomicU64,
+    image_root: AtomicU64,
+    classes: ClassTable,
+    ids: Mutex<IdTable>,
+    spare_ids: Mutex<IdTable>,
+    idgen: Mutex<IdGenerator>,
+    slots: RwLock<Vec<Arc<WorkerSlot>>>,
+    handshake: Handshake,
+    collections: AtomicU64,
+    stats: Mutex<GcStats>,
+    /// Collect at every n-th allocation of each worker (0 = never; `gc_stress` is n = 1).
+    stress_every: std::sync::atomic::AtomicU32,
+    fault_armed: AtomicBool,
+    fault: Mutex<Option<FaultPoint>>,
+    config: HeapConfig,
 }
 
-impl Heap {
-    /// An empty heap.
+impl std::fmt::Debug for SharedHeap {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("SharedHeap")
+            .field("used_words", &self.used_words())
+            .field("capacity_words", &self.capacity_words())
+            .field("workers", &self.worker_count())
+            .field("collections", &self.collections())
+            .finish()
+    }
+}
+
+impl SharedHeap {
+    /// An empty shared heap with `config.workers` unattached slots.
     ///
     /// # Panics
     ///
     /// Panics when `config.base` is zero or misaligned, when `max_words · 8` reaches
     /// [`SPACE_STRIDE`], or when `workers` is zero.
-    pub fn new(config: HeapConfig) -> Heap {
+    pub fn new(config: HeapConfig) -> Arc<SharedHeap> {
         assert!(
             (config.max_words as u64).saturating_mul(8) < SPACE_STRIDE,
             "a semispace must fit below SPACE_STRIDE"
         );
         assert!(config.workers > 0, "at least one worker");
-        let mut heap = Heap {
-            space: Space::new(config.base, config.initial_words.min(config.max_words)),
-            spare: Space::new(config.base + SPACE_STRIDE, 0),
-            chunks: Vec::new(),
-            workers: Vec::new(),
-            nil: Oop::NULL,
-            image_root: Oop::NULL,
+        let heap = SharedHeap {
+            spaces: [
+                Space::new(config.base, config.max_words),
+                Space::new(config.base + SPACE_STRIDE, config.max_words),
+            ],
+            active: AtomicUsize::new(0),
+            threshold: AtomicUsize::new(config.initial_words.min(config.max_words)),
+            chunks: Mutex::new(Vec::new()),
+            open_attempts: Mutex::new(HashMap::new()),
+            nil: AtomicU64::new(0),
+            image_root: AtomicU64::new(0),
             classes: ClassTable::default(),
-            ids: IdTable::default(),
-            spare_ids: IdTable::default(),
-            idgen: IdGenerator::new(config.id_key),
-            safepoint: Safepoint::new(0),
-            stats: GcStats::default(),
-            alloc_stats: AllocStats::default(),
-            fault: None,
+            ids: Mutex::new(IdTable::default()),
+            spare_ids: Mutex::new(IdTable::default()),
+            idgen: Mutex::new(IdGenerator::new(config.id_key)),
+            slots: RwLock::new(
+                (0..config.workers)
+                    .map(|i| Arc::new(WorkerSlot::new(i)))
+                    .collect(),
+            ),
+            handshake: Handshake::new(),
+            collections: AtomicU64::new(0),
+            stats: Mutex::new(GcStats::default()),
+            stress_every: std::sync::atomic::AtomicU32::new(u32::from(config.gc_stress)),
+            fault_armed: AtomicBool::new(false),
+            fault: Mutex::new(None),
             config,
         };
-        for _ in 0..config.workers {
-            heap.add_worker();
-        }
-        heap
+        heap.warm_locks();
+        Arc::new(heap)
     }
 
-    /// A heap with [`HeapConfig::default`].
-    pub fn with_defaults() -> Heap {
-        Heap::new(HeapConfig::default())
+    /// Touches every lock once so that its lazy initialisation never happens inside a
+    /// settlement or a world stop.
+    fn warm_locks(&self) {
+        drop(lock(&self.chunks));
+        drop(lock(&self.open_attempts));
+        drop(lock(&self.ids));
+        drop(lock(&self.spare_ids));
+        drop(lock(&self.idgen));
+        drop(lock(&self.stats));
+        drop(lock(&self.fault));
+        drop(self.slots.read().unwrap_or_else(PoisonError::into_inner));
     }
 
     /// The configuration the heap was built with (`gc_stress` reflects later changes).
@@ -211,20 +274,103 @@ impl Heap {
         &self.config
     }
 
-    /// Adds a worker with its own hash stream and ID block; returns its id.
-    pub fn add_worker(&mut self) -> WorkerId {
-        let index = u32::try_from(self.workers.len()).expect("fewer than 2^32 workers");
-        let seed = self.config.id_key
-            ^ (index as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)
-            ^ mix64(self.config.hash_salt);
-        self.workers.push(WorkerState::new(seed));
-        self.safepoint.set_workers(self.workers.len() as u64);
-        WorkerId(index)
+    /// Attaches the calling thread to worker `worker`'s slot and answers its handle.
+    ///
+    /// # Panics
+    ///
+    /// Panics when the slot does not exist (see [`SharedHeap::ensure_workers`]) or is attached.
+    pub fn attach(self: &Arc<SharedHeap>, worker: WorkerId) -> Heap {
+        let slot = self
+            .worker_slot_of(worker)
+            .unwrap_or_else(|| panic!("worker slot {} does not exist", worker.0));
+        assert!(
+            slot.attach(),
+            "worker slot {} is already attached",
+            worker.0
+        );
+        // A round that opened before the slot counted as attached does not wait for it: the new
+        // handle (which holds no roots yet) waits for that round to end before it may touch the
+        // heap. A round opened from now on includes the slot.
+        while self.handshake.in_progress() {
+            std::hint::spin_loop();
+        }
+        // A slot that was attached before (in this run or in the saved image) continues its
+        // hash stream where it stopped; a fresh slot starts a stream seeded from the image key.
+        let state = match slot.published_hash_state() {
+            0 => WorkerState::new(
+                self.config.id_key
+                    ^ (u64::from(worker.0) + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)
+                    ^ mix64(self.config.hash_salt),
+            ),
+            published => WorkerState::restore(published),
+        };
+        Heap {
+            shared: Arc::clone(self),
+            slot,
+            worker,
+            state,
+            alloc_stats: AllocStats::default(),
+            collections_seen: self.collections(),
+            stress_count: 0,
+            stopping: false,
+        }
     }
 
-    /// Number of workers.
+    /// Makes sure slots `0..n` exist (adding slots is a quiescent operation: call it before the
+    /// workers start, or under [`Heap::quiesce`]).
+    pub fn ensure_workers(&self, n: u32) {
+        let mut slots = self.slots.write().unwrap_or_else(PoisonError::into_inner);
+        while (slots.len() as u32) < n {
+            let id = slots.len() as u32;
+            slots.push(Arc::new(WorkerSlot::new(id)));
+        }
+    }
+
+    /// Number of worker slots.
     pub fn worker_count(&self) -> u32 {
-        self.workers.len() as u32
+        self.slots
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .len() as u32
+    }
+
+    /// The handshake slot of `worker`, if it exists.
+    pub fn worker_slot_of(&self, worker: WorkerId) -> Option<Arc<WorkerSlot>> {
+        self.slots
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(worker.0 as usize)
+            .cloned()
+    }
+
+    /// Every slot, in worker order.
+    pub fn slots(&self) -> Vec<Arc<WorkerSlot>> {
+        self.slots
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Sets `ATTN_STOP` on every slot (the executor's shutdown of its worker threads).
+    pub fn request_stop_all(&self) {
+        for slot in self.slots() {
+            slot.request_stop();
+        }
+    }
+
+    /// Rounds of the handshake so far (collections and quiescences).
+    pub fn epoch(&self) -> u64 {
+        self.handshake.epoch()
+    }
+
+    /// Whether a round is open.
+    pub fn in_progress(&self) -> bool {
+        self.handshake.in_progress()
+    }
+
+    /// Collections so far.
+    pub fn collections(&self) -> u64 {
+        self.collections.load(Ordering::Acquire)
     }
 
     /// The hash salt for semantic hashing (§1.7.5), saved in the image header.
@@ -234,130 +380,190 @@ impl Heap {
 
     /// The `nil` object: the fill word of fresh pointer slots and of cleared references.
     /// [`Oop::NULL`] until the boot installs one.
+    #[inline]
     pub fn nil(&self) -> Oop {
-        self.nil
+        Oop::from_raw(self.nil.load(Ordering::Relaxed))
     }
 
     /// Installs the `nil` object (a root).
-    pub fn set_nil(&mut self, nil: Oop) {
-        self.nil = nil;
+    pub fn set_nil(&self, nil: Oop) {
+        self.nil.store(nil.raw(), Ordering::Release);
     }
 
     /// The image root object (a root): everything an image must keep hangs off it.
     pub fn image_root(&self) -> Oop {
-        self.image_root
+        Oop::from_raw(self.image_root.load(Ordering::Relaxed))
     }
 
     /// Sets the image root object.
-    pub fn set_image_root(&mut self, root: Oop) {
-        self.image_root = root;
+    pub fn set_image_root(&self, root: Oop) {
+        self.image_root.store(root.raw(), Ordering::Release);
     }
 
-    /// The class table.
+    /// The class table (every method takes `&self`; see [`ClassTable`]).
     pub fn classes(&self) -> &ClassTable {
         &self.classes
     }
 
-    /// The class table, mutably (its oops are traced in place by the collector).
-    pub fn classes_mut(&mut self) -> &mut ClassTable {
-        &mut self.classes
-    }
-
-    /// The safepoint handshake.
-    pub fn safepoint(&self) -> &Safepoint {
-        &self.safepoint
+    /// The class table, for definition and record updates. The same table as
+    /// [`SharedHeap::classes`]: the table is shared and internally synchronised since slice 2.
+    pub fn classes_mut(&self) -> &ClassTable {
+        &self.classes
     }
 
     /// Collection statistics.
-    pub fn stats(&self) -> &GcStats {
-        &self.stats
-    }
-
-    /// Allocation counts and words per [`mt_core::AllocationClass`].
-    pub fn alloc_stats(&self) -> &AllocStats {
-        &self.alloc_stats
+    pub fn stats(&self) -> GcStats {
+        *lock(&self.stats)
     }
 
     /// Whether every allocation first collects.
     pub fn gc_stress(&self) -> bool {
-        self.config.gc_stress
+        self.stress_every.load(Ordering::Relaxed) == 1
     }
 
     /// Switches the collect-at-every-allocation stress mode.
-    pub fn set_gc_stress(&mut self, on: bool) {
-        self.config.gc_stress = on;
+    pub fn set_gc_stress(&self, on: bool) {
+        self.stress_every.store(u32::from(on), Ordering::Relaxed);
+    }
+
+    /// Collects at every `n`-th allocation of each worker (`0` switches the stress off, `1` is
+    /// [`SharedHeap::set_gc_stress`]): a missed root shows at the next collection instead of
+    /// whenever the space happens to fill up.
+    pub fn set_gc_stress_every(&self, n: u32) {
+        self.stress_every.store(n, Ordering::Relaxed);
+    }
+
+    /// The stress period ([`SharedHeap::set_gc_stress_every`]); 0 when off.
+    pub fn gc_stress_every(&self) -> u32 {
+        self.stress_every.load(Ordering::Relaxed)
     }
 
     /// Makes the allocation of `class` after `after` further successful ones of that class fail
-    /// with [`AllocError::InjectedFault`]; replaces any pending injection.
-    pub fn inject_allocation_failure(&mut self, class: mt_core::AllocationClass, after: u64) {
-        self.fault = Some(FaultPoint {
+    /// with [`AllocError::InjectedFault`]; replaces any pending injection. Test-only: the armed
+    /// check is one relaxed load per allocation, the counting happens under a lock.
+    pub fn inject_allocation_failure(&self, class: mt_core::AllocationClass, after: u64) {
+        *lock(&self.fault) = Some(FaultPoint {
             class,
             remaining: after,
         });
+        self.fault_armed.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn consume_fault(&self, class: mt_core::AllocationClass) -> Result<(), AllocError> {
+        let mut fault = lock(&self.fault);
+        match fault.as_mut() {
+            Some(f) if f.class == class => {
+                if f.remaining == 0 {
+                    *fault = None;
+                    self.fault_armed.store(false, Ordering::Release);
+                    return Err(AllocError::InjectedFault(class));
+                }
+                f.remaining -= 1;
+                Ok(())
+            }
+            Some(_) => Ok(()),
+            None => {
+                self.fault_armed.store(false, Ordering::Release);
+                Ok(())
+            }
+        }
+    }
+
+    #[inline]
+    pub(crate) fn active_space(&self) -> &Space {
+        &self.spaces[self.active.load(Ordering::Acquire)]
     }
 
     /// Virtual base of the active semispace.
     pub fn base(&self) -> u64 {
-        self.space.base
+        self.active_space().base
     }
 
     /// Words handed out to chunks in the active semispace (an upper bound of the live data).
     pub fn used_words(&self) -> usize {
-        self.space.top
+        self.active_space().top()
     }
 
-    /// Capacity of the active semispace in words.
+    /// The GC threshold of the active semispace in words (the "capacity" that grows after
+    /// collections).
     pub fn capacity_words(&self) -> usize {
-        self.space.capacity()
+        self.threshold.load(Ordering::Acquire)
     }
 
-    /// The words of the active semispace up to the chunk bump pointer, for diagnostics and tests
-    /// (image comparisons); never for interpreter code.
-    pub fn raw_words(&self) -> &[u64] {
-        &self.space.words[..self.space.top]
+    /// Words reserved per semispace.
+    pub fn max_words(&self) -> usize {
+        self.config.max_words
     }
 
-    /// The chunk table of the active semispace, sorted by start.
-    pub fn chunks(&self) -> &[Chunk] {
-        &self.chunks
+    /// A copy of the words of the active semispace up to the chunk bump pointer, for diagnostics
+    /// and tests (image comparisons); never for interpreter code.
+    pub fn raw_words(&self) -> Vec<u64> {
+        let space = self.active_space();
+        (0..space.top()).map(|i| space.load(i)).collect()
     }
 
     /// `true` when `oop` is a reference into the allocated part of the active semispace.
     pub fn contains(&self, oop: Oop) -> bool {
+        let space = self.active_space();
         oop.is_reference()
-            && oop.raw() >= self.space.base
-            && (((oop.raw() - self.space.base) >> 3) as usize) < self.space.top
+            && space.covers(oop.raw())
+            && (((oop.raw() - space.base) >> 3) as usize) < space.top()
+    }
+
+    /// The space holding `oop` and its word index.
+    #[inline]
+    fn locate(&self, oop: Oop) -> (&Space, usize) {
+        let addr = oop.raw();
+        let base = self.spaces[0].base;
+        assert!(
+            oop.is_reference() && addr >= base && addr - base < 2 * SPACE_STRIDE,
+            "{oop:?} is not a reference into the heap at {base:#x}"
+        );
+        let off = addr - base;
+        let which = ((off >> 36) & 1) as usize;
+        debug_assert_eq!(
+            which,
+            self.active.load(Ordering::Relaxed),
+            "{oop:?} refers into the inactive semispace"
+        );
+        let space = &self.spaces[which];
+        let i = ((off & (SPACE_STRIDE - 1)) >> 3) as usize;
+        assert!(
+            i < space.top(),
+            "{oop:?} lies above the allocated part of the space"
+        );
+        (space, i)
     }
 
     #[inline]
     pub(crate) fn index(&self, oop: Oop) -> usize {
-        self.space.index(oop)
+        self.locate(oop).1
     }
 
     #[inline]
-    pub(crate) fn object(&self, oop: Oop) -> (usize, Shape) {
-        let i = self.index(oop);
-        (
-            i,
-            shape_at(&self.space.words, i)
-                .expect("heap invariant: every object has a valid header"),
-        )
+    fn object(&self, oop: Oop) -> (&Space, usize, Shape) {
+        let (space, i) = self.locate(oop);
+        let shape = space
+            .shape_at(i)
+            .expect("heap invariant: every object has a valid header");
+        (space, i, shape)
     }
 
     /// The first header word.
     pub fn header0(&self, oop: Oop) -> Header0 {
-        Header0::from_raw(self.space.words[self.index(oop)])
+        let (space, i) = self.locate(oop);
+        Header0::from_raw(space.load(i))
     }
 
     /// The second header word.
     pub fn header1(&self, oop: Oop) -> Header1 {
-        Header1::from_raw(self.space.words[self.index(oop) + 1])
+        let (space, i) = self.locate(oop);
+        Header1::from_raw(space.load(i + 1))
     }
 
     /// The object's format.
     pub fn format(&self, oop: Oop) -> Format {
-        self.object(oop).1.format
+        self.object(oop).2.format
     }
 
     /// The class index in the header of a heap object.
@@ -369,24 +575,23 @@ impl Heap {
     /// classes for immediates, `None` for the null word, the deferred pattern and unset
     /// immediate classes.
     pub fn class_index_of(&self, oop: Oop) -> Option<ClassIndex> {
-        let imm = self.classes.immediates();
         match oop.kind() {
             OopKind::Reference => Some(self.class_index(oop)),
-            OopKind::SmallInteger => imm.small_integer,
-            OopKind::Character => imm.character,
-            OopKind::SmallFloat => imm.small_float,
+            OopKind::SmallInteger => self.classes.immediates().small_integer,
+            OopKind::Character => self.classes.immediates().character,
+            OopKind::SmallFloat => self.classes.immediates().small_float,
             OopKind::Null | OopKind::Deferred => None,
         }
     }
 
     /// Element count in the unit of the format (oops, words or bytes).
     pub fn len(&self, oop: Oop) -> usize {
-        self.object(oop).1.len
+        self.object(oop).2.len
     }
 
     /// Total words the object occupies, headers included.
     pub fn object_words(&self, oop: Oop) -> usize {
-        self.object(oop).1.total_words()
+        self.object(oop).2.total_words()
     }
 
     /// The branch (§1).
@@ -406,9 +611,12 @@ impl Heap {
 
     /// Rewrites the ownership tag (registration and lease consolidation, ADR-002; runs under
     /// the quiescence handshake there).
-    pub fn set_tag(&mut self, oop: Oop, tag: Tag) {
-        let i = self.index(oop) + 1;
-        self.space.words[i] = Header1::from_raw(self.space.words[i]).with_tag(tag).raw();
+    pub fn set_tag(&self, oop: Oop, tag: Tag) {
+        let (space, i) = self.locate(oop);
+        space.store(
+            i + 1,
+            Header1::from_raw(space.load(i + 1)).with_tag(tag).raw(),
+        );
     }
 
     /// The identity hash (§2.2); for a completed value its semantic hash.
@@ -417,23 +625,25 @@ impl Heap {
     }
 
     /// Completes a value (§1.3): sets COMPLETED, stores the semantic hash computed by
-    /// `mt-values` as IDENT_HASH and tags the object [`Tag::VALUE`] (ADR-001, ADR-002).
-    pub fn complete_value(&mut self, oop: Oop, semantic_hash: u32) -> Result<(), CompletionError> {
-        let i = self.index(oop);
-        let h0 = Header0::from_raw(self.space.words[i]);
+    /// `mt-values` as IDENT_HASH and tags the object [`Tag::VALUE`] (ADR-001, ADR-002). The
+    /// object is construction storage of the caller: no other worker reaches it yet.
+    pub fn complete_value(&self, oop: Oop, semantic_hash: u32) -> Result<(), CompletionError> {
+        let (space, i) = self.locate(oop);
+        let h0 = Header0::from_raw(space.load(i));
         if h0.branch() != Branch::Value {
             return Err(CompletionError::NotValueBranch);
         }
         if h0.completed() {
             return Err(CompletionError::AlreadyCompleted);
         }
-        self.space.words[i] = h0.with_completed(true).raw();
-        self.space.words[i + 1] = Header1::new(semantic_hash, Tag::VALUE).raw();
+        space.store(i, h0.with_completed(true).raw());
+        space.store(i + 1, Header1::new(semantic_hash, Tag::VALUE).raw());
         Ok(())
     }
 
-    fn body(&self, oop: Oop, wants: &[Format], index: usize) -> usize {
-        let (i, shape) = self.object(oop);
+    #[inline]
+    fn body(&self, oop: Oop, wants: &[Format], index: usize) -> (&Space, usize) {
+        let (space, i, shape) = self.object(oop);
         assert!(
             wants.contains(&shape.format),
             "{oop:?} has format {:?}, not one of {wants:?}",
@@ -444,8 +654,10 @@ impl Heap {
             "index {index} out of bounds for {oop:?} of length {}",
             shape.len
         );
-        i + shape.body_offset
+        (space, i + shape.body_offset)
     }
+
+    const OOP_FORMATS: [Format; 3] = [Format::Pointers, Format::CompiledCode, Format::Weak];
 
     /// Reads oop slot `index` of a pointer, compiled-code or weak object.
     ///
@@ -454,58 +666,99 @@ impl Heap {
     /// Panics on a wrong format or an index out of bounds.
     #[inline]
     pub fn slot(&self, oop: Oop, index: usize) -> Oop {
-        let b = self.body(
-            oop,
-            &[Format::Pointers, Format::CompiledCode, Format::Weak],
-            index,
-        );
-        Oop::from_raw(self.space.words[b + index])
+        let (space, b) = self.body(oop, &Self::OOP_FORMATS, index);
+        Oop::from_raw(space.load(b + index))
     }
 
-    /// Writes oop slot `index`.
+    /// Writes oop slot `index` (a relaxed store: process-owned storage has one writer by
+    /// authority, ADR-011 A.2 step 2).
     ///
     /// # Panics
     ///
     /// Panics on a wrong format, an index out of bounds or a deferred reference (never produced
     /// before stage 7).
     #[inline]
-    pub fn set_slot(&mut self, oop: Oop, index: usize, value: Oop) {
+    pub fn set_slot(&self, oop: Oop, index: usize, value: Oop) {
         debug_assert!(
             !value.is_deferred(),
             "no deferred reference may be stored before stage 7"
         );
-        let b = self.body(
-            oop,
-            &[Format::Pointers, Format::CompiledCode, Format::Weak],
-            index,
+        debug_assert!(
+            !value.is_reference() || self.contains(value),
+            "storing {value:?} into slot {index} of {oop:?}: not a reference into the active \
+             space (stale across a collection?)"
         );
-        self.space.words[b + index] = value.raw();
+        let (space, b) = self.body(oop, &Self::OOP_FORMATS, index);
+        space.store(b + index, value.raw());
+    }
+
+    /// Reads oop slot `index` with sequentially consistent ordering (the cells of shared
+    /// storage, ADR-011 E.2).
+    #[inline]
+    pub fn slot_seqcst(&self, oop: Oop, index: usize) -> Oop {
+        let (space, b) = self.body(oop, &Self::OOP_FORMATS, index);
+        Oop::from_raw(space.words[b + index].load(Ordering::SeqCst))
+    }
+
+    /// Writes oop slot `index` with sequentially consistent ordering.
+    #[inline]
+    pub fn set_slot_seqcst(&self, oop: Oop, index: usize, value: Oop) {
+        debug_assert!(!value.is_deferred());
+        let (space, b) = self.body(oop, &Self::OOP_FORMATS, index);
+        space.words[b + index].store(value.raw(), Ordering::SeqCst);
+    }
+
+    /// Compares oop slot `index` with `expected` and, when equal, stores `new`, as one
+    /// sequentially consistent operation; answers the previous value as `Err` when it differed.
+    #[inline]
+    pub fn compare_exchange_slot(
+        &self,
+        oop: Oop,
+        index: usize,
+        expected: Oop,
+        new: Oop,
+    ) -> Result<Oop, Oop> {
+        debug_assert!(!new.is_deferred());
+        let (space, b) = self.body(oop, &Self::OOP_FORMATS, index);
+        space.words[b + index]
+            .compare_exchange(
+                expected.raw(),
+                new.raw(),
+                Ordering::SeqCst,
+                Ordering::SeqCst,
+            )
+            .map(Oop::from_raw)
+            .map_err(Oop::from_raw)
     }
 
     /// Reads raw word `index` of a word object.
     pub fn word(&self, oop: Oop, index: usize) -> u64 {
-        let b = self.body(oop, &[Format::Words], index);
-        self.space.words[b + index]
+        let (space, b) = self.body(oop, &[Format::Words], index);
+        space.load(b + index)
     }
 
     /// Writes raw word `index` of a word object.
-    pub fn set_word(&mut self, oop: Oop, index: usize, value: u64) {
-        let b = self.body(oop, &[Format::Words], index);
-        self.space.words[b + index] = value;
+    pub fn set_word(&self, oop: Oop, index: usize, value: u64) {
+        let (space, b) = self.body(oop, &[Format::Words], index);
+        space.store(b + index, value);
     }
 
     /// Reads byte `index` of a byte object.
     pub fn byte(&self, oop: Oop, index: usize) -> u8 {
-        let b = self.body(oop, &[Format::Bytes], index);
-        (self.space.words[b + index / 8] >> (8 * (index % 8))) as u8
+        let (space, b) = self.body(oop, &[Format::Bytes], index);
+        (space.load(b + index / 8) >> (8 * (index % 8))) as u8
     }
 
-    /// Writes byte `index` of a byte object.
-    pub fn set_byte(&mut self, oop: Oop, index: usize, value: u8) {
-        let b = self.body(oop, &[Format::Bytes], index);
-        let w = &mut self.space.words[b + index / 8];
+    /// Writes byte `index` of a byte object as an atomic read-modify-write of its word (ADR-011
+    /// A.2 step 2): the other seven bytes of the word are never lost to a concurrent writer of
+    /// a neighbouring byte.
+    pub fn set_byte(&self, oop: Oop, index: usize, value: u8) {
+        let (space, b) = self.body(oop, &[Format::Bytes], index);
         let shift = 8 * (index % 8);
-        *w = (*w & !(0xFF << shift)) | ((value as u64) << shift);
+        let mask = !(0xFFu64 << shift);
+        let byte = u64::from(value) << shift;
+        space.words[b + index / 8]
+            .update(Ordering::Relaxed, Ordering::Relaxed, |w| (w & mask) | byte);
     }
 
     /// The bytes of a byte object.
@@ -514,33 +767,18 @@ impl Heap {
     ///
     /// Panics when `oop` is not a byte object.
     pub fn bytes(&self, oop: Oop) -> &[u8] {
-        let (i, shape) = self.object(oop);
+        let (space, i, shape) = self.object(oop);
         assert_eq!(shape.format, Format::Bytes, "{oop:?} is not a byte object");
-        let words = &self.space.words[i + shape.body_offset..i + shape.total_words()];
-        // SAFETY: `u8` has alignment 1 and no invalid bit patterns; the view covers exactly the
-        // `words.len() * 8` initialised bytes owned by `words` and borrows them for the same
-        // lifetime, so no aliasing or validity rule is violated. Byte order within a word is the
-        // host's, pinned to little-endian by the `compile_error!` above.
+        let words = &space.words[i + shape.body_offset..i + shape.total_words()];
+        // SAFETY: `AtomicU64` has the layout of `u64`; `u8` has alignment 1 and no invalid bit
+        // patterns; the view covers exactly the `words.len() * 8` initialised bytes of `words`
+        // and borrows them for the same lifetime. The bytes have one writer (their owner, or the
+        // allocator while under construction) and the collector moves nothing while the reader
+        // is running, so no other thread writes them during the borrow. Byte order within a
+        // word is the host's, pinned to little-endian by the `compile_error!` above.
         let all =
             unsafe { std::slice::from_raw_parts(words.as_ptr().cast::<u8>(), words.len() * 8) };
         &all[..shape.len]
-    }
-
-    /// The bytes of a byte object, mutably.
-    ///
-    /// # Panics
-    ///
-    /// Panics when `oop` is not a byte object.
-    pub fn bytes_mut(&mut self, oop: Oop) -> &mut [u8] {
-        let (i, shape) = self.object(oop);
-        assert_eq!(shape.format, Format::Bytes, "{oop:?} is not a byte object");
-        let words = &mut self.space.words[i + shape.body_offset..i + shape.total_words()];
-        // SAFETY: as in `bytes`; the unique borrow of `words` is handed on as a unique borrow of
-        // the same memory, so nothing else can observe the bytes while the view lives.
-        let all = unsafe {
-            std::slice::from_raw_parts_mut(words.as_mut_ptr().cast::<u8>(), words.len() * 8)
-        };
-        &mut all[..shape.len]
     }
 
     /// Copies `data` into a byte object of exactly `data.len()` bytes.
@@ -548,32 +786,21 @@ impl Heap {
     /// # Panics
     ///
     /// Panics on a length mismatch or a wrong format.
-    pub fn set_bytes(&mut self, oop: Oop, data: &[u8]) {
-        self.bytes_mut(oop).copy_from_slice(data);
-    }
-
-    /// The object ID, assigned on first request (§2.1, §2.5): the worker takes a counter block,
-    /// the value goes through the keyed bijection, the result is recorded in the `IdTable` and
-    /// HAS_ID is set. Repeated requests answer the same ID.
-    pub fn object_id(&mut self, worker: WorkerId, oop: Oop) -> Result<ObjectId, IdExhausted> {
-        let i = self.index(oop);
-        let h0 = Header0::from_raw(self.space.words[i]);
-        if h0.has_id() {
-            return Ok(self.ids.get(oop).expect("HAS_ID implies an IdTable entry"));
+    pub fn set_bytes(&self, oop: Oop, data: &[u8]) {
+        let (space, i, shape) = self.object(oop);
+        assert_eq!(shape.format, Format::Bytes, "{oop:?} is not a byte object");
+        assert_eq!(data.len(), shape.len, "byte length mismatch for {oop:?}");
+        let body = i + shape.body_offset;
+        for (k, chunk) in data.chunks(8).enumerate() {
+            let mut word = [0u8; 8];
+            word[..chunk.len()].copy_from_slice(chunk);
+            space.store(body + k, u64::from_le_bytes(word));
         }
-        let counter = self.workers[worker.0 as usize].next_counter(&mut self.idgen)?;
-        let id = self.idgen.id_of_counter(counter);
-        self.space.words[i] = h0.with_has_id(true).raw();
-        assert!(
-            self.ids.insert(oop, id),
-            "a fresh ID for an object without HAS_ID"
-        );
-        Ok(id)
     }
 
     /// The object ID if one was assigned; never assigns.
     pub fn peek_id(&self, oop: Oop) -> Option<ObjectId> {
-        self.ids.get(oop)
+        lock(&self.ids).get(oop)
     }
 
     /// `true` when the object has an ID (HAS_ID).
@@ -581,23 +808,566 @@ impl Heap {
         self.header0(oop).has_id()
     }
 
-    /// The side table of object IDs (diagnostics: "how many objects have IDs").
-    pub fn id_table(&self) -> &IdTable {
-        &self.ids
+    /// Number of live objects with an ID (the diagnostic ADR-001 points at).
+    pub fn id_count(&self) -> usize {
+        lock(&self.ids).len()
     }
 
-    /// The ID generator (high-water mark and key).
-    pub fn id_generator(&self) -> &IdGenerator {
-        &self.idgen
+    /// Runs `f` over the side table of object IDs (diagnostics: "how many objects have IDs").
+    pub fn with_id_table<R>(&self, f: impl FnOnce(&IdTable) -> R) -> R {
+        f(&lock(&self.ids))
     }
 
-    /// The ID generator, mutably (only [`IdGenerator::advance_high_water_mark`] is mutating).
-    pub fn id_generator_mut(&mut self) -> &mut IdGenerator {
-        &mut self.idgen
+    /// The ID generator (high-water mark and key), a snapshot.
+    pub fn id_generator(&self) -> IdGenerator {
+        *lock(&self.idgen)
     }
 
-    /// Hash-stream state of a worker (saved with the image; tests compare it across restore).
+    /// Moves the ID high-water mark forward (exhaustion tests and diagnostics;
+    /// [`IdGenerator::advance_high_water_mark`]).
+    pub fn advance_id_high_water_mark(&self, mark: u64) {
+        lock(&self.idgen).advance_high_water_mark(mark);
+    }
+
+    pub(crate) fn worker_with_open(&self, attempt: mt_core::AttemptId) -> Option<WorkerId> {
+        lock(&self.open_attempts).get(&attempt).copied()
+    }
+}
+
+/// The per-worker heap handle (the `WorkerHeap` of ADR-011 A.2): the worker's TLAB and attempt
+/// frames, identity-hash stream, ID block, allocation statistics and handshake slot over the
+/// [`SharedHeap`] it dereferences to. One per worker thread; `Send`, not `Sync`.
+pub struct Heap {
+    shared: Arc<SharedHeap>,
+    slot: Arc<WorkerSlot>,
+    worker: WorkerId,
+    state: WorkerState,
+    alloc_stats: AllocStats,
+    /// The collection count this worker's TLAB was opened under: a change means the TLAB is
+    /// gone (the chunk table was rebuilt while this worker was parked or idle).
+    collections_seen: u64,
+    /// Allocations since the last stress collection of this worker.
+    pub(crate) stress_count: u32,
+    /// Whether this worker holds the world stopped ([`Heap::stop_world`]): it may not allocate,
+    /// since it could not collect inside its own round.
+    pub(crate) stopping: bool,
+}
+
+impl std::fmt::Debug for Heap {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Heap")
+            .field("worker", &self.worker)
+            .field("shared", &*self.shared)
+            .finish()
+    }
+}
+
+impl Deref for Heap {
+    type Target = SharedHeap;
+
+    fn deref(&self) -> &SharedHeap {
+        &self.shared
+    }
+}
+
+impl Drop for Heap {
+    fn drop(&mut self) {
+        self.publish_tlab();
+        self.slot.detach(self.state.hash_state());
+    }
+}
+
+impl Heap {
+    /// A fresh heap with `config.workers` slots, attached to worker 0.
+    pub fn new(config: HeapConfig) -> Heap {
+        SharedHeap::new(config).attach(WorkerId(0))
+    }
+
+    /// A heap with [`HeapConfig::default`].
+    pub fn with_defaults() -> Heap {
+        Heap::new(HeapConfig::default())
+    }
+
+    /// The shared object memory.
+    pub fn shared(&self) -> &Arc<SharedHeap> {
+        &self.shared
+    }
+
+    /// This handle's worker.
+    pub fn worker(&self) -> WorkerId {
+        self.worker
+    }
+
+    /// This handle's slot (the attention word the dispatch loop polls).
+    pub fn worker_slot(&self) -> &Arc<WorkerSlot> {
+        &self.slot
+    }
+
+    /// The attention word of this worker: non-zero when a safepoint is requested
+    /// ([`ATTN_SAFEPOINT`]) or the thread should stop ([`ATTN_STOP`]). One relaxed load.
+    #[inline]
+    pub fn attention(&self) -> u32 {
+        self.slot.attention()
+    }
+
+    /// Adds a worker slot and answers its id (an attach point for another thread;
+    /// [`SharedHeap::ensure_workers`]). Quiescent: call it before the workers start.
+    pub fn add_worker(&self) -> WorkerId {
+        let n = self.shared.worker_count();
+        self.shared.ensure_workers(n + 1);
+        WorkerId(n)
+    }
+
+    /// Allocation counts and words of this worker per [`mt_core::AllocationClass`].
+    pub fn alloc_stats(&self) -> &AllocStats {
+        &self.alloc_stats
+    }
+
+    /// Hash-stream state of a worker (saved with the image; tests compare it across restore):
+    /// this handle's own, or the value another worker published at its last safepoint.
     pub fn hash_stream_state(&self, worker: WorkerId) -> u64 {
-        self.workers[worker.0 as usize].hash_state()
+        if worker == self.worker {
+            self.state.hash_state()
+        } else {
+            self.shared
+                .worker_slot_of(worker)
+                .map_or(0, |s| s.published_hash_state())
+        }
+    }
+
+    /// The chunk table of the active semispace, sorted by start, with this worker's chunk tops
+    /// published.
+    pub fn chunks(&self) -> Vec<Chunk> {
+        self.publish_tlab();
+        lock(&self.shared.chunks).clone()
+    }
+
+    /// The object ID, assigned on first request (§2.1, §2.5): the worker takes a counter block,
+    /// the value goes through the keyed bijection, the result is recorded in the `IdTable` and
+    /// HAS_ID is set. Repeated requests answer the same ID; two workers asking for the same
+    /// object at once agree because the check and the insertion run under the table's lock.
+    pub fn object_id(&mut self, worker: WorkerId, oop: Oop) -> Result<ObjectId, IdExhausted> {
+        debug_assert_eq!(worker, self.worker);
+        let (space, i) = self.shared.locate(oop);
+        let mut ids = lock(&self.shared.ids);
+        let h0 = Header0::from_raw(space.load(i));
+        if h0.has_id() {
+            return Ok(ids.get(oop).expect("HAS_ID implies an IdTable entry"));
+        }
+        let id = {
+            let mut idgen = lock(&self.shared.idgen);
+            let counter = self.state.next_counter(&mut idgen)?;
+            idgen.id_of_counter(counter)
+        };
+        space.store(i, h0.with_has_id(true).raw());
+        assert!(
+            ids.insert(oop, id),
+            "a fresh ID for an object without HAS_ID"
+        );
+        Ok(id)
+    }
+
+    /// After a round: the TLAB is gone when a collection happened meanwhile.
+    fn refresh(&mut self) {
+        let now = self.shared.collections();
+        if now != self.collections_seen {
+            self.collections_seen = now;
+            self.state.forget_chunks();
+        }
+    }
+
+    /// Parks at a requested safepoint: lends `roots`, acknowledges, spins until the round is
+    /// released. `false` when no round is requested (the attention word is clear).
+    fn park_if_requested(&mut self, roots: &mut [&mut dyn Roots]) -> bool {
+        if self.slot.attention() & ATTN_SAFEPOINT == 0 {
+            return false;
+        }
+        let epoch = self.shared.handshake.epoch();
+        self.publish_tlab();
+        let mut several = Several(roots);
+        self.slot.park(&mut several, self.state.hash_state());
+        while !self.shared.handshake.released(epoch) {
+            std::hint::spin_loop();
+        }
+        self.slot.unpark();
+        self.refresh();
+        true
+    }
+
+    /// Leads a round of `kind` with the world stopped: takes leadership (parking through the
+    /// rounds of other requesters meanwhile), waits until every other worker is parked or held,
+    /// collects when `kind` is a collection (tracing `roots`, the lent roots and the heap's own),
+    /// runs `f`, releases everyone. Answers `true` when this call led a collection and `false`
+    /// when it parked through another requester's round instead (the caller re-evaluates).
+    pub(crate) fn lead(
+        &mut self,
+        roots: &mut [&mut dyn Roots],
+        kind: RoundKind,
+        f: impl FnOnce(&mut Heap, &mut [&mut dyn Roots]),
+    ) -> bool {
+        debug_assert!(
+            !self.stopping,
+            "a round inside this worker's own world stop"
+        );
+        let me = self.worker.0;
+        if !self.shared.handshake.try_lead(me) {
+            if !self.park_if_requested(roots) {
+                std::hint::spin_loop();
+            }
+            return false;
+        }
+        let slots = self.shared.slots();
+        let (epoch, others) = self.shared.handshake.open(me, kind, &slots);
+        self.shared.handshake.wait_parked(&others);
+        self.publish_tlab();
+        if kind == RoundKind::Collect {
+            self.shared.collect_world(roots, &others);
+        }
+        f(self, roots);
+        self.refresh();
+        self.shared.handshake.close(epoch, &others);
+        true
+    }
+
+    /// Runs `f` with the world stopped and nothing moved (authority quiescence, ADR-002; image
+    /// save; diagnostics). `roots` are this worker's holders, lent when the call has to park
+    /// through another requester's round first. Every other worker has reached a safepoint —
+    /// and, through the executor, flushed its authority caches — when `f` runs.
+    pub fn quiesce(
+        &mut self,
+        roots: &mut [&mut dyn Roots],
+        f: impl FnOnce(&mut Heap, &mut [&mut dyn Roots]),
+    ) {
+        let mut f = Some(f);
+        while !self.lead(roots, RoundKind::Quiesce, |heap, roots| {
+            f.take().expect("led once")(heap, roots)
+        }) {}
+    }
+
+    /// Stop-the-world semispace collection, led by this worker: every oop reachable from
+    /// `roots`, from the heap's own roots (`nil`, the image root, the class table) and from the
+    /// roots the other workers lent at their safepoints is copied to the other semispace; the
+    /// `IdTable` is rebuilt for the survivors with HAS_ID; weak slots and references into
+    /// discarded chunks are cleared to `nil`; every worker's TLAB is gone afterwards.
+    pub fn collect(&mut self, roots: &mut [&mut dyn Roots]) {
+        while !self.lead(roots, RoundKind::Collect, |_, _| ()) {}
+    }
+
+    /// The safepoint of the dispatch loop (ADR-011 A.2): when [`Heap::attention`] has
+    /// [`ATTN_SAFEPOINT`] set, lends `roots` and parks until the round is released; a no-op
+    /// otherwise. The caller flushes its authority caches first (quiescence, ADR-002).
+    pub fn safepoint(&mut self, roots: &mut [&mut dyn Roots]) {
+        self.park_if_requested(roots);
+    }
+
+    /// Stops the world and answers the stop (the code-modification boundary of ADR-015 H7, which
+    /// `mt_interp` drives): leads a quiescence round — parking through the rounds of other
+    /// requesters meanwhile, with `roots` lent — and returns once every other worker is parked
+    /// at a safepoint or held idle. While the [`WorldStop`] lives nothing moves and no other
+    /// worker runs; the caller rewrites runtime metadata through it (it dereferences to this
+    /// handle) without allocating from the heap — a debug build asserts that — and dropping it
+    /// releases the round, which every worker acquires before it runs again. Waiting to lead is
+    /// a GC point: no oop may live in a Rust local across this call.
+    pub fn stop_world(&mut self, roots: &mut [&mut dyn Roots]) -> WorldStop<'_> {
+        let me = self.worker.0;
+        while !self.shared.handshake.try_lead(me) {
+            if !self.park_if_requested(roots) {
+                std::hint::spin_loop();
+            }
+        }
+        let slots = self.shared.slots();
+        let (epoch, others) = {
+            let (epoch, others) = self.shared.handshake.open(me, RoundKind::Quiesce, &slots);
+            self.shared.handshake.wait_parked(&others);
+            (epoch, others.iter().map(|s| s.id()).collect::<Vec<u32>>())
+        };
+        self.publish_tlab();
+        self.stopping = true;
+        WorldStop {
+            heap: self,
+            epoch,
+            slots,
+            others,
+        }
+    }
+
+    /// A managed wait: `roots` are lent for its duration (the slot is `IDLE`, which a leader may
+    /// take to `HELD` and trace), `wait` runs — it must not touch the heap —, and the worker
+    /// resumes once no leader holds it. Answers what `wait` answered.
+    pub fn idle<R>(&mut self, roots: &mut [&mut dyn Roots], wait: impl FnOnce() -> R) -> R {
+        self.publish_tlab();
+        let mut several = Several(roots);
+        self.slot.go_idle(&mut several, self.state.hash_state());
+        let result = wait();
+        self.slot.wake();
+        self.refresh();
+        result
+    }
+}
+
+/// A stopped world, led by one worker ([`Heap::stop_world`]): every other attached worker is
+/// parked at a safepoint or held idle until the stop is dropped. It dereferences to the leader's
+/// heap handle; heap allocation is not allowed while it lives (the leader cannot collect inside
+/// its own round; [`Heap::alloc_with`] asserts it in debug builds). Dropping it releases the
+/// round: the leader's writes happen before every other worker's next step (ADR-015 H2/H7: the
+/// release store of `released`, acquired by the parked workers; the `HELD → IDLE` exchange for
+/// idle ones).
+pub struct WorldStop<'h> {
+    heap: &'h mut Heap,
+    epoch: u64,
+    slots: Vec<Arc<WorkerSlot>>,
+    others: Vec<u32>,
+}
+
+impl Deref for WorldStop<'_> {
+    type Target = Heap;
+
+    fn deref(&self) -> &Heap {
+        self.heap
+    }
+}
+
+impl DerefMut for WorldStop<'_> {
+    fn deref_mut(&mut self) -> &mut Heap {
+        self.heap
+    }
+}
+
+impl Drop for WorldStop<'_> {
+    fn drop(&mut self) {
+        self.heap.stopping = false;
+        self.heap.refresh();
+        let others: Vec<&WorkerSlot> = self
+            .slots
+            .iter()
+            .map(|s| &**s)
+            .filter(|s| self.others.contains(&s.id()))
+            .collect();
+        self.heap.shared.handshake.close(self.epoch, &others);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn record() -> ClassRecord {
+        ClassRecord {
+            name_symbol: Oop::NULL,
+            class_object: Oop::NULL,
+            format: Format::Pointers,
+            branch: Branch::Identity,
+            instance_size: 0,
+            superclass: None,
+            descriptor: None,
+        }
+    }
+
+    #[test]
+    fn two_handles_share_one_heap_and_a_collection_stops_the_other_worker() {
+        let heap = Heap::new(HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 16,
+            workers: 2,
+            ..HeapConfig::default()
+        });
+        let class = heap.classes_mut().define(record()).unwrap();
+        let shared = Arc::clone(heap.shared());
+        let mut other = shared.attach(WorkerId(1));
+        assert_eq!(other.worker(), WorkerId(1));
+        let mut roots = RootSet::new();
+        let a = heap_alloc(&mut other, &mut roots, class);
+        roots.push(a);
+        other.set_slot(a, 0, Oop::small_integer(7).unwrap());
+        // Worker 1 parks for the round worker 0 leads; its roots are relocated in place.
+        let (tx, rx) = std::sync::mpsc::channel();
+        let worker = std::thread::spawn(move || {
+            tx.send(()).unwrap();
+            while other.attention() & ATTN_SAFEPOINT == 0 {
+                std::hint::spin_loop();
+            }
+            other.safepoint(&mut [&mut roots]);
+            let a = roots[0];
+            assert!(other.contains(a), "the root was rewritten by the collector");
+            assert_eq!(other.slot(a, 0), Oop::small_integer(7).unwrap());
+            (other, roots)
+        });
+        rx.recv().unwrap();
+        let mut heap = heap;
+        let mut mine = RootSet::new();
+        heap.collect(&mut [&mut mine]);
+        let (other, roots) = worker.join().unwrap();
+        assert_eq!(heap.stats().collections, 1);
+        assert_eq!(heap.stats().objects_copied, 1);
+        assert!(heap.contains(roots[0]));
+        drop(other);
+        assert!(
+            !heap
+                .shared()
+                .worker_slot_of(WorkerId(1))
+                .unwrap()
+                .is_attached()
+        );
+        // An idle worker is held and released around a round.
+        let mut other = Arc::clone(heap.shared()).attach(WorkerId(1));
+        let mut roots = RootSet::new();
+        let b = heap_alloc(&mut other, &mut roots, class);
+        roots.push(b);
+        let done = Arc::new(AtomicBool::new(false));
+        let worker = {
+            let done = Arc::clone(&done);
+            std::thread::spawn(move || {
+                other.idle(&mut [&mut roots], || {
+                    while !done.load(Ordering::Acquire) {
+                        std::thread::yield_now();
+                    }
+                });
+                assert!(other.contains(roots[0]));
+                other.slot(roots[0], 0)
+            })
+        };
+        heap.collect(&mut [&mut mine]);
+        assert_eq!(heap.stats().collections, 2);
+        done.store(true, Ordering::Release);
+        assert_eq!(worker.join().unwrap(), heap.nil());
+        assert_eq!(heap.epoch(), 2);
+        assert!(!heap.in_progress());
+    }
+
+    fn heap_alloc(heap: &mut Heap, roots: &mut RootSet, class: ClassIndex) -> Oop {
+        heap.alloc(heap.worker(), roots, AllocRequest::pointers(class, 1))
+            .unwrap()
+    }
+
+    #[test]
+    fn seqcst_accessors_and_compare_exchange() {
+        let mut heap = Heap::new(HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 16,
+            ..HeapConfig::default()
+        });
+        let class = heap.classes_mut().define(record()).unwrap();
+        let mut roots = RootSet::new();
+        let o = heap_alloc(&mut heap, &mut roots, class);
+        let (one, two) = (
+            Oop::small_integer(1).unwrap(),
+            Oop::small_integer(2).unwrap(),
+        );
+        heap.set_slot_seqcst(o, 0, one);
+        assert_eq!(heap.slot_seqcst(o, 0), one);
+        assert_eq!(heap.compare_exchange_slot(o, 0, two, one), Err(one));
+        assert_eq!(heap.compare_exchange_slot(o, 0, one, two), Ok(one));
+        assert_eq!(heap.slot(o, 0), two);
+        assert_eq!(
+            CompletionError::NotValueBranch.to_string(),
+            "the object is not in the value branch"
+        );
+        assert!(format!("{heap:?}").contains("worker"));
+    }
+
+    #[test]
+    fn quiescence_runs_with_the_world_stopped_and_slots_can_be_added() {
+        let mut heap = Heap::with_defaults();
+        assert_eq!(heap.worker_count(), 1);
+        let w = heap.add_worker();
+        assert_eq!((w, heap.worker_count()), (WorkerId(1), 2));
+        heap.shared().ensure_workers(1);
+        assert_eq!(heap.worker_count(), 2);
+        let mut ran = 0;
+        let mut roots = RootSet::new();
+        heap.quiesce(&mut [&mut roots], |heap, _| {
+            ran += 1;
+            assert!(heap.in_progress());
+        });
+        assert_eq!((ran, heap.epoch(), heap.collections()), (1, 1, 0));
+        heap.shared().request_stop_all();
+        assert!(heap.worker_slot().stop_requested());
+        assert_eq!(heap.hash_stream_state(WorkerId(1)), 0, "never attached");
+        assert_ne!(heap.hash_stream_state(WorkerId(0)), 0);
+    }
+
+    #[test]
+    fn a_world_stop_holds_the_other_worker_until_it_is_dropped() {
+        let heap = Heap::new(HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 16,
+            workers: 2,
+            ..HeapConfig::default()
+        });
+        let class = heap.classes_mut().define(record()).unwrap();
+        let mut roots = RootSet::new();
+        let mut heap = heap;
+        let a = heap_alloc(&mut heap, &mut roots, class);
+        roots.push(a);
+        let mut other = Arc::clone(heap.shared()).attach(WorkerId(1));
+        let released = Arc::new(AtomicBool::new(false));
+        let (tx, rx) = std::sync::mpsc::channel();
+        let seen = Arc::clone(&released);
+        // Worker 1 polls its attention word like the dispatch loop; once parked it reads the
+        // slot the stopping worker wrote, after the release (ADR-015 H7: the write happens before
+        // the parked worker's next step).
+        let worker = std::thread::spawn(move || {
+            tx.send(()).unwrap();
+            while other.attention() & ATTN_SAFEPOINT == 0 {
+                std::hint::spin_loop();
+            }
+            let mut mine = RootSet::new();
+            other.safepoint(&mut [&mut mine]);
+            assert!(
+                seen.load(Ordering::Acquire),
+                "parked until the stop was dropped"
+            );
+            let value = other.slot(a, 0);
+            (other, value)
+        });
+        rx.recv().unwrap();
+        {
+            let stop = heap.stop_world(&mut [&mut roots]);
+            stop.set_slot(a, 0, Oop::small_integer(42).unwrap());
+            released.store(true, Ordering::Release);
+        }
+        let (other, value) = worker.join().unwrap();
+        assert_eq!(value, Oop::small_integer(42).unwrap());
+        assert_eq!(heap.stats().collections, 0, "a stop moves nothing");
+        drop(other);
+    }
+
+    #[test]
+    fn byte_writes_of_two_workers_to_one_word_lose_nothing() {
+        let mut heap = Heap::new(HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 16,
+            workers: 2,
+            ..HeapConfig::default()
+        });
+        let class = heap.classes_mut().define(record()).unwrap();
+        let mut roots = RootSet::new();
+        let request = AllocRequest::new(class, Format::Bytes, 8);
+        let bytes = heap.alloc(WorkerId(0), &mut roots, request).unwrap();
+        let other = Arc::clone(heap.shared()).attach(WorkerId(1));
+        const ROUNDS: u32 = 200_000;
+        // Two writers of neighbouring bytes of one word (no allocation, so no round): each
+        // write is an atomic read-modify-write of the word, so neither erases the other's.
+        // Each writer reads its byte back: a lost update by the other writer would revert it.
+        let writer = std::thread::spawn(move || {
+            let mut reverted = 0u32;
+            for i in 0..ROUNDS {
+                let v = (i % 251) as u8;
+                other.set_byte(bytes, 1, v);
+                reverted += u32::from(other.byte(bytes, 1) != v);
+            }
+            (other, reverted)
+        });
+        let mut reverted_0 = 0u32;
+        for i in 0..ROUNDS {
+            let v = (i % 241) as u8;
+            heap.set_byte(bytes, 0, v);
+            reverted_0 += u32::from(heap.byte(bytes, 0) != v);
+        }
+        let (other, reverted_1) = writer.join().unwrap();
+        assert_eq!((reverted_0, reverted_1), (0, 0), "a byte write was lost");
+        assert_eq!(heap.byte(bytes, 0), ((ROUNDS - 1) % 241) as u8);
+        assert_eq!(heap.byte(bytes, 1), ((ROUNDS - 1) % 251) as u8);
+        drop(other);
     }
 }

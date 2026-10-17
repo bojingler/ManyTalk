@@ -1,5 +1,5 @@
 "I am the schedule-injection hook of ADR-003 and ADR-011 A.1 (spec §34.3 stage 2, the scripted
-interleavings of the reference executor). Checkpoint reach: #name is arrive-and-hold: the arrival
+interleavings; both executors honour an installed script, ADR-011 A.2). Checkpoint reach: #name is arrive-and-hold: the arrival
 is recorded at once and the process then holds — a managed wait, and so a cancellation point
 when unmasked (§8.2) — while a declared predecessor of the name has not been arrived at; every
 arrival wakes the held processes whose predecessors are complete. A name no installed

@@ -29,7 +29,7 @@
 
 use std::fmt;
 
-use mt_core::{AllocationClass, ClassIndex, Format, Oop, Tag, WorkerId};
+use mt_core::{AllocationClass, ClassIndex, Format, Oop, Tag};
 use mt_heap::{AllocError, CompletionError as HeapCompletionError, Heap, Roots};
 use mt_syntax::tonel::ClassKind;
 use mt_values::{
@@ -38,9 +38,6 @@ use mt_values::{
 };
 
 use crate::image::CoreClasses;
-
-/// The worker every boot allocation is made by.
-const WORKER: WorkerId = WorkerId(0);
 
 /// Everything the planner knows about a value class, for
 /// [`ValueCompleter::declare_value_class`]. `S` is how the interned Symbols of the fields,
@@ -270,8 +267,13 @@ impl ValueCompleter for ValuesCompleter {
             domain,
         };
         let values = self.values.as_mut().ok_or(CompleterError::NotInstalled)?;
-        let descriptor =
-            values.declare_value_class(heap, WORKER, roots, decl.class_index, &declaration)?;
+        let descriptor = values.declare_value_class(
+            heap,
+            heap.worker(),
+            roots,
+            decl.class_index,
+            &declaration,
+        )?;
         self.declared += 1;
         Ok(descriptor)
     }
@@ -368,7 +370,8 @@ impl ValueCompleter for TestCompleter {
                 decl.name
             ))
         })?;
-        let descriptor = heap.allocator(WORKER, &mut [roots]).instantiate(
+        let worker = heap.worker();
+        let descriptor = heap.allocator(worker, &mut [roots]).instantiate(
             class,
             0,
             Tag::RUNTIME,
@@ -386,8 +389,11 @@ impl ValueCompleter for TestCompleter {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use mt_core::Branch;
+    use mt_core::{Branch, WorkerId};
     use mt_heap::{AllocRequest, ClassRecord, HeapConfig, RootSet};
+
+    /// The worker the test heaps allocate on.
+    const WORKER: WorkerId = WorkerId(0);
 
     fn record(format: Format, branch: Branch, size: u32) -> ClassRecord {
         ClassRecord {
@@ -555,7 +561,7 @@ mod tests {
             initial_words: 1 << 12,
             ..HeapConfig::default()
         });
-        let mut define = |format, branch, size| {
+        let define = |format, branch, size| {
             heap.classes_mut()
                 .define(record(format, branch, size))
                 .unwrap()

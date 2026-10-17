@@ -96,7 +96,11 @@ pub fn run(args: &RunArgs) -> ExitCode {
             ExitCode::from(1)
         }
         Outcome::Deadlock(report) => {
-            eprintln!("manytalk run: {report} (seed {})", args.runtime.seed);
+            if args.runtime.is_parallel() {
+                eprintln!("manytalk run: {report} (parallel)");
+            } else {
+                eprintln!("manytalk run: {report} (seed {})", args.runtime.seed);
+            }
             ExitCode::from(1)
         }
         Outcome::Timeout => {
@@ -108,5 +112,6 @@ pub fn run(args: &RunArgs) -> ExitCode {
         }
     };
     session.interp.host_mut().transcript_flush();
+    session.stop_workers();
     code
 }

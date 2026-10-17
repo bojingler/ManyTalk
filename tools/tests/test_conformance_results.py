@@ -221,7 +221,7 @@ class ModeGateTests(ResultsCase):
         self.assertEqual(code, 1)
         self.assertIn("wrong.json: run.mode 'parallel', 'reference' required", err)
         self.assertIn("missing.json: no run.mode, 'reference' required", err)
-        self.assertIn("mode gate FAILED: 2 file(s) not in reference mode", err)
+        self.assertIn("mode gate FAILED: 2 problem(s) with reference mode", err)
         # The results are still applied; only the gate fails.
         self.assertEqual(self.read_matrix()["F-34.3-047"].status, "passing")
         self.assertEqual(results.mode_offenders([(Path("x.json"), {"mode": "reference"})], "reference"), [])
@@ -229,6 +229,28 @@ class ModeGateTests(ResultsCase):
         with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as ctx:
             results.parse_args(["r.json", "--require-mode", "serial"])
         self.assertEqual(ctx.exception.code, 2)
+
+    def test_several_modes_admit_either_and_require_each(self):
+        reference = self.write_results([result(T_UNEQUAL, "passed")], name="reference.json")
+        parallel = self.write_results([result(T_UNEQUAL, "passed")], name="parallel.json",
+                                      run={"mode": "parallel", "seeds": "1..1000"})
+        code, out, err = self.run_results(reference, parallel, extra=["--require-mode", "reference,parallel"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("mode gate passed: every file ran in reference or parallel mode and each mode ran", out)
+        # Only one of the two executors ran: the gate fails naming the missing mode.
+        code, _, err = self.run_results(reference, extra=["--require-mode", "reference,parallel"])
+        self.assertEqual(code, 1)
+        self.assertIn("no file ran in parallel mode", err)
+        # The executors disagree on a test: the worst outcome fails the row.
+        failing = self.write_results([result(T_UNEQUAL, "failed", "[seed 7] boom")], name="failing.json",
+                                     run={"mode": "parallel", "seeds": "1..1000"})
+        code, _, err = self.run_results(reference, failing, extra=["--require-mode", "reference,parallel"])
+        self.assertEqual(self.read_matrix()["F-34.3-047"].status, "failing")
+        self.assertEqual(results.parse_modes("reference, parallel"), ["reference", "parallel"])
+        for bad in ("serial", "reference,reference", "parallel,"):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as ctx:
+                results.parse_args(["r.json", "--require-mode", bad])
+            self.assertEqual(ctx.exception.code, 2)
 
     def test_require_mode_combines_with_the_stage_gate(self):
         path = self.write_results([result(T_UNEQUAL, "passed"), result(T_HASH, "passed"), result(T_MUTABLE, "passed"),

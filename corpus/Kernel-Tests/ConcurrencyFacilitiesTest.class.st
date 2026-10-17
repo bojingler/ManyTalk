@@ -101,14 +101,19 @@ ConcurrencyFacilitiesTest >> testExceptionAnswersTheFailureWithoutDelivering [
 { #category : #tests }
 ConcurrencyFacilitiesTest >> testCancellationCapabilityIsABearer [
 	"§8.11.4, E-33.6-22: the capability crosses to another child and delegates exactly the
-	request; its status is its own lifecycle observation, ending with the target's."
+	request; its status is its own lifecycle observation, ending with the target's. Under the
+	parallel executor the target may observe the request and finish on another worker before the
+	delegate looks again, and the capability's authority ends with the target's lifecycle
+	(§8.11.4): the delegate sees the request either still pending or the capability ended."
 	| task future capability delegated |
 	task := Task execute: [ Checkpoint await: #neverArrivesForCapability ].
 	future := task observation.
 	capability := task cancellation.
 	self assert: capability isActive.
 	self deny: capability isRequested.
-	delegated := [ capability request. capability isRequested ] futureSnapshotting: #(capability).
+	delegated := [
+		capability request.
+		capability isRequested or: [ capability isActive not ] ] futureSnapshotting: #(capability).
 	self assert: delegated value.
 	[ future isPending ] whileTrue: [ Processor yield ].
 	self assert: future isCancelled.

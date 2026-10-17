@@ -50,6 +50,17 @@
 //!   [`executor::Executor`] is the loop of ADR-011 A.1 over [`Interpreter::run_for`]; every
 //!   process the scheduler holds and every ledger record is traced through the interpreter's
 //!   [`Roots`].
+//! - **One interpreter per worker, one world** (ADR-011 A.2). The method cache, the cached
+//!   special oops, the scratch holder and the pinned roots are the worker's own; the authority
+//!   tables ([`SharedTables`]), the code-modification epoch, the settled outcomes, the parked
+//!   settlements, the reconstructed exceptions and the logical sizes live in the shared
+//!   [`World`] every interpreter of a session holds (`Arc`), so a process that migrates between
+//!   workers meets the same state. [`Interpreter::sibling`] creates the interpreter of another
+//!   worker over the same world. The attention poll of `exec.rs` at sends and backward jumps
+//!   reads the worker's attention word (`Heap::attention`); when it is set the instruction is not
+//!   executed and the step answers `Step::Yield` with the `pc` back at the instruction, which the
+//!   executor turns into the park at the handshake (`Heap::safepoint`) before stepping the same
+//!   process on.
 //!
 //! # Hosts
 //!
@@ -74,10 +85,11 @@ pub mod send;
 pub mod traits;
 pub mod unwind;
 
-use std::collections::HashMap;
-use std::sync::Arc;
+use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
-use mt_authority::AuthorityTables;
+use mt_authority::SharedTables;
 use mt_core::layout::special_objects;
 use mt_core::{ClassIndex, Oop, WorkerId};
 use mt_heap::{AllocError, Heap, Roots};
@@ -275,42 +287,161 @@ impl OutcomeSymbols {
     }
 }
 
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// The state every interpreter of a session shares (ADR-011 A.2): what a process must find
+/// unchanged after migrating to another worker. Every field is behind a lock or an atomic; the
+/// locks are taken on slow paths only (settlement, reflection, resized objects) and never held
+/// across an allocation.
+pub struct World {
+    /// The code-modification epoch (§28.3); bumped by method installation and removal, read at
+    /// every method-cache probe.
+    code_epoch: AtomicU64,
+    /// The raw outcome of every settled host process by pid (`Run`).
+    outcomes: Mutex<HashMap<u32, Step>>,
+    /// The pids of host processes (`Executor::admit`/`readmit`): settled, they stay in their
+    /// slots with their raw outcome for the host to read and re-arm. Every other process — a
+    /// child, whose handle carries its outcome — is forgotten at settlement, so a long run does
+    /// not keep every finished process alive (ADR-011 A.2).
+    hosted: Mutex<HashSet<u32>>,
+    /// Settlements parked at a runtime-internal checkpoint (ADR-011 A.1, C.3), by pid; the
+    /// executor that picks the process resumes them.
+    pending_settlements: Mutex<HashMap<u32, executor::PendingSettlement>>,
+    /// Exceptions reconstructed from failure descriptions (ADR-011 F.3): fresh identities
+    /// without resumption authority, so `exceptionResume` on one signals
+    /// `ProtectedSemanticsError` (F-34.3-185).
+    /// Keyed by the raw oop and rebuilt at every collection (`trace`), so a lookup is one hash
+    /// probe however many reconstructions a long run made (a soak makes thousands).
+    non_resumable: Mutex<HashSet<u64>>,
+    /// Logical sizes of objects shrunk by `basicResize:`; the heap keeps the physical size (it
+    /// cannot shrink an object in place), so the keys are traced and consulted by every
+    /// primitive that reads an indexed size. `resized_count` is the lock-free "nothing resized"
+    /// fast path.
+    /// Keyed by the raw oop and rebuilt at every collection (`trace`), so the probe of every
+    /// indexed-size read stays one hash lookup however many objects a long run resized.
+    resized: RwLock<HashMap<u64, u32>>,
+    resized_count: AtomicUsize,
+    /// The governor `faultInject` installed for the running block.
+    fault_scope: Mutex<Option<Arc<CountingGovernor>>>,
+    /// Serialises insertions into the image's symbol table (`Interpreter::intern`); never held
+    /// across an allocation, so a worker waiting for it cannot block a world stop.
+    symbols: Mutex<()>,
+}
+
+impl Default for World {
+    fn default() -> World {
+        World::new()
+    }
+}
+
+impl World {
+    /// A fresh world.
+    pub fn new() -> World {
+        let world = World {
+            code_epoch: AtomicU64::new(0),
+            outcomes: Mutex::new(HashMap::new()),
+            hosted: Mutex::new(HashSet::new()),
+            pending_settlements: Mutex::new(HashMap::new()),
+            non_resumable: Mutex::new(HashSet::new()),
+            resized: RwLock::new(HashMap::new()),
+            resized_count: AtomicUsize::new(0),
+            fault_scope: Mutex::new(None),
+            symbols: Mutex::new(()),
+        };
+        // Lazily initialised std locks are touched once here, never first inside a settlement.
+        drop(lock(&world.outcomes));
+        drop(lock(&world.hosted));
+        drop(lock(&world.pending_settlements));
+        drop(lock(&world.non_resumable));
+        drop(world.resized.read().unwrap_or_else(PoisonError::into_inner));
+        drop(lock(&world.fault_scope));
+        drop(lock(&world.symbols));
+        world
+    }
+
+    /// The symbol-table lock (see the field).
+    pub(crate) fn symbols_lock(&self) -> MutexGuard<'_, ()> {
+        lock(&self.symbols)
+    }
+
+    /// Records `pid` as a host process (kept with its outcome once settled).
+    pub(crate) fn note_hosted(&self, pid: u32) {
+        lock(&self.hosted).insert(pid);
+    }
+
+    /// Whether `pid` is a host process.
+    pub(crate) fn is_hosted(&self, pid: u32) -> bool {
+        lock(&self.hosted).contains(&pid)
+    }
+
+    /// Drops the host mark of `pid` (the host forgot the process).
+    pub(crate) fn forget_hosted(&self, pid: u32) {
+        lock(&self.hosted).remove(&pid);
+    }
+
+    /// Visits every oop the world holds (run while the world is stopped).
+    pub fn trace(&self, visitor: &mut dyn FnMut(&mut Oop)) {
+        for step in lock(&self.outcomes).values_mut() {
+            match step {
+                Step::Done(v) | Step::Terminated(Termination::Unhandled(v)) => visitor(v),
+                _ => {}
+            }
+        }
+        for pending in lock(&self.pending_settlements).values_mut() {
+            pending.trace(visitor);
+        }
+        // The keyed tables are rebuilt with the moved oops.
+        let mut non_resumable = lock(&self.non_resumable);
+        let moved: Vec<u64> = non_resumable
+            .drain()
+            .map(|raw| {
+                let mut oop = Oop::from_raw(raw);
+                visitor(&mut oop);
+                oop.raw()
+            })
+            .collect();
+        non_resumable.extend(moved);
+        drop(non_resumable);
+        let mut resized = self.resized.write().unwrap_or_else(PoisonError::into_inner);
+        let moved: Vec<(u64, u32)> = resized
+            .drain()
+            .map(|(raw, len)| {
+                let mut oop = Oop::from_raw(raw);
+                visitor(&mut oop);
+                (oop.raw(), len)
+            })
+            .collect();
+        resized.extend(moved);
+    }
+}
+
 /// The interpreter of one worker: the authority tables, the pluggable semantics
 /// ([`ValueSemantics`], [`BigIntegerOps`], [`Host`]), the cached special objects, the method
 /// cache, and the shared [`Scheduler`] and [`Ledger`] handles. One interpreter steps any
 /// number of processes, one at a time.
 pub struct Interpreter {
-    /// The ownership tables (ADR-002), shared by every process this interpreter runs.
-    pub authority: AuthorityTables,
-    /// The scheduler (ADR-011 A.1); shared with the executor and, in slice 2, the other
-    /// workers.
+    /// The ownership tables (ADR-002), shared by every worker of the session.
+    pub authority: Arc<SharedTables>,
+    /// The scheduler (ADR-011 A.1); shared with the executor and the other workers.
     pub sched: Arc<Scheduler>,
     /// The admission ledger (ADR-011 C.3).
     pub ledger: Arc<Ledger>,
-    /// The raw outcome of every settled process by pid, for hosts (`Run`).
-    pub(crate) outcomes: HashMap<u32, Step>,
-    /// Exceptions reconstructed from failure descriptions (ADR-011 F.3): fresh identities
-    /// without resumption authority, so `exceptionResume` on one signals
-    /// `ProtectedSemanticsError` (F-34.3-185). Written by [`Interpreter::mark_non_resumable`],
-    /// read by [`Interpreter::is_non_resumable`]; traced like `resized`.
-    pub(crate) non_resumable: Vec<Oop>,
+    /// The state shared by every interpreter of the session (ADR-011 A.2).
+    pub world: Arc<World>,
     /// The Symbols settlement writes.
     pub(crate) outcome_symbols: OutcomeSymbols,
     /// The trusted failure encoder settlement runs at result assembly (ADR-011 F.2), installed
     /// by `mt_facilities::install`; without one a failed child's `OUTCOME` carries the
     /// exception's class object (the slice-1 stand-in).
     pub(crate) failure_encoder: Option<executor::FailureEncoder>,
-    /// Settlements parked at a runtime-internal checkpoint (ADR-011 A.1, C.3), by pid; the
-    /// executor resumes them when the process is picked again.
-    pub(crate) pending_settlements: HashMap<u32, executor::PendingSettlement>,
-    /// The governor `faultInject` installed for the running block.
-    pub(crate) fault_scope: Option<Arc<CountingGovernor>>,
     /// Set while a settlement runs: `alloc` asserts against it in debug builds.
     pub(crate) settling: bool,
     pub(crate) registry: PrimitiveRegistry,
-    pub(crate) values: Box<dyn ValueSemantics>,
-    pub(crate) bigints: Box<dyn BigIntegerOps>,
-    pub(crate) host: Box<dyn Host>,
+    pub(crate) values: Box<dyn ValueSemantics + Send>,
+    pub(crate) bigints: Box<dyn BigIntegerOps + Send>,
+    pub(crate) host: Box<dyn Host + Send>,
     pub(crate) worker: WorkerId,
     pub(crate) nil: Oop,
     pub(crate) true_object: Oop,
@@ -328,14 +459,14 @@ pub struct Interpreter {
     /// The class indices of the privileged value classes (`mt_values::KnownClasses`), for the
     /// numeric primitives; `None` when the image lacks one of them.
     pub(crate) known: Option<KnownClasses>,
-    /// Logical sizes of objects shrunk by `basicResize:`; the heap keeps the physical size
-    /// (it cannot shrink an object in place), so the keys are traced and consulted by every
-    /// primitive that reads an indexed size.
-    pub(crate) resized: Vec<(Oop, u32)>,
     pub(crate) cache: MethodCache,
-    /// The code-modification epoch (§28.3); bumped by method installation and removal.
-    pub code_epoch: u64,
     pub(crate) yield_requested: bool,
+    /// Whether this interpreter's trace covers the shared state — the authority tables, the
+    /// scheduler's processes, the ledger's records and the [`World`] — besides its own roots:
+    /// true for the interpreter a host creates, false for the siblings of the other workers, so
+    /// that a collection visits every shared location exactly once (the first interpreter is a
+    /// root of every collection: its worker is the host's, which parks or idles with it lent).
+    traces_shared: bool,
 }
 
 impl Interpreter {
@@ -353,30 +484,92 @@ impl Interpreter {
     /// An interpreter with explicit value semantics, big-integer arithmetic and host.
     pub fn with_services(
         heap: &Heap,
-        values: Box<dyn ValueSemantics>,
-        bigints: Box<dyn BigIntegerOps>,
-        host: Box<dyn Host>,
+        values: Box<dyn ValueSemantics + Send>,
+        bigints: Box<dyn BigIntegerOps + Send>,
+        host: Box<dyn Host + Send>,
+    ) -> Interpreter {
+        let mut interp = Interpreter::over(
+            heap,
+            Arc::new(SharedTables::new()),
+            Arc::new(Scheduler::new(Mode::Reference { seed: 1 })),
+            Arc::new(Ledger::new(Capacities::default())),
+            Arc::new(World::new()),
+            PrimitiveRegistry::default(),
+            None,
+            values,
+            bigints,
+            host,
+        );
+        // The class table of the boundary engine (ADR-011 D.2, C.5): the well-known classes plus
+        // the owner-bound `RegionControl`, which is not well known.
+        let mut kinds = mt_authority::BoundaryKinds::from_well_known(&|position| {
+            interp.well_known_class(position)
+        });
+        if let Some(control) = interp.global_class(heap, "RegionControl") {
+            kinds.add_owner_bound(control);
+        }
+        interp.authority.set_boundary_kinds(kinds);
+        interp.traces_shared = true;
+        interp
+    }
+
+    /// The interpreter of another worker over the same world as `self` (ADR-011 A.2): the same
+    /// authority tables, scheduler, ledger, shared state, primitive registry and failure
+    /// encoder; its own method cache, scratch holder, pinned roots and cached special oops,
+    /// re-read from `heap` (the other worker's handle over the same shared heap). `values`,
+    /// `bigints` and `host` are the other worker's own instances over the session's shared
+    /// services.
+    pub fn sibling(
+        &self,
+        heap: &Heap,
+        values: Box<dyn ValueSemantics + Send>,
+        bigints: Box<dyn BigIntegerOps + Send>,
+        host: Box<dyn Host + Send>,
+    ) -> Interpreter {
+        Interpreter::over(
+            heap,
+            Arc::clone(&self.authority),
+            Arc::clone(&self.sched),
+            Arc::clone(&self.ledger),
+            Arc::clone(&self.world),
+            self.registry.clone(),
+            self.failure_encoder,
+            values,
+            bigints,
+            host,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn over(
+        heap: &Heap,
+        authority: Arc<SharedTables>,
+        sched: Arc<Scheduler>,
+        ledger: Arc<Ledger>,
+        world: Arc<World>,
+        registry: PrimitiveRegistry,
+        failure_encoder: Option<executor::FailureEncoder>,
+        values: Box<dyn ValueSemantics + Send>,
+        bigints: Box<dyn BigIntegerOps + Send>,
+        host: Box<dyn Host + Send>,
     ) -> Interpreter {
         let special = heap.image_root();
         let t = mt_authority::Trusted::primitive();
         let slot =
             |i: usize| mt_authority::read_slot_trusted(heap, special, i, t).unwrap_or(Oop::NULL);
         let mut interp = Interpreter {
-            authority: AuthorityTables::new(),
-            sched: Arc::new(Scheduler::new(Mode::Reference { seed: 1 })),
-            ledger: Arc::new(Ledger::new(Capacities::default())),
-            outcomes: HashMap::new(),
-            non_resumable: Vec::new(),
+            authority,
+            sched,
+            ledger,
+            world,
             outcome_symbols: OutcomeSymbols::default(),
-            failure_encoder: None,
-            pending_settlements: HashMap::new(),
-            fault_scope: None,
+            failure_encoder,
             settling: false,
-            registry: PrimitiveRegistry::default(),
+            registry,
             values,
             bigints,
             host,
-            worker: WorkerId(0),
+            worker: heap.worker(),
             nil: heap.nil(),
             true_object: slot(special_objects::TRUE),
             false_object: slot(special_objects::FALSE),
@@ -387,24 +580,14 @@ impl Interpreter {
             pinned: Vec::new(),
             parked: Vec::new(),
             known: None,
-            resized: Vec::new(),
             cache: MethodCache::new(),
-            code_epoch: 0,
             yield_requested: false,
+            traces_shared: false,
         };
         interp.selectors = KnownSelectors::resolve(heap, &interp);
         interp.well_known = runtime::resolve_well_known(heap, &interp);
         interp.known = runtime::known_classes(&interp);
         interp.resolve_outcome_symbols(heap);
-        // The class table of the boundary engine (ADR-011 D.2, C.5): the well-known classes plus
-        // the owner-bound `RegionControl`, which is not well known.
-        let mut kinds = mt_authority::BoundaryKinds::from_well_known(&|position| {
-            interp.well_known_class(position)
-        });
-        if let Some(control) = interp.global_class(heap, "RegionControl") {
-            kinds.add_owner_bound(control);
-        }
-        interp.authority.set_boundary_kinds(kinds);
         interp
     }
 
@@ -478,7 +661,7 @@ impl Interpreter {
 
     /// The raw outcome of the settled process `pid`, if it settled under an executor.
     pub fn outcome_of(&self, pid: u32) -> Option<Step> {
-        self.outcomes.get(&pid).copied()
+        lock(&self.world.outcomes).get(&pid).copied()
     }
 
     /// The host (transcript sink and services).
@@ -492,17 +675,17 @@ impl Interpreter {
     }
 
     /// Replaces the host.
-    pub fn set_host(&mut self, host: Box<dyn Host>) {
+    pub fn set_host(&mut self, host: Box<dyn Host + Send>) {
         self.host = host;
     }
 
     /// Replaces the value semantics (integration with `mt-values`).
-    pub fn set_value_semantics(&mut self, values: Box<dyn ValueSemantics>) {
+    pub fn set_value_semantics(&mut self, values: Box<dyn ValueSemantics + Send>) {
         self.values = values;
     }
 
     /// Replaces the big-integer arithmetic (integration with `mt-values`).
-    pub fn set_big_integers(&mut self, bigints: Box<dyn BigIntegerOps>) {
+    pub fn set_big_integers(&mut self, bigints: Box<dyn BigIntegerOps + Send>) {
         self.bigints = bigints;
     }
 
@@ -776,11 +959,58 @@ impl Interpreter {
         Ok(heap.allocator(worker, &mut all).alloc(request)?)
     }
 
-    /// The quiescence handshake of ADR-002 as slice 1 performs it: the caller's process
-    /// flushes its authority caches, the scheduler flushes the parked ones.
-    pub fn quiesce(&self, process: &mut Process, affected: &[mt_authority::Domain]) {
+    /// The quiescence handshake of ADR-002 (ADR-011 A.2): the caller's process flushes its
+    /// authority caches, every other worker reaches a safepoint and flushes the caches of the
+    /// process it runs (`Heap::quiesce`, with this worker's roots lent should it have to park
+    /// through a collection another worker leads first), and the scheduler flushes the parked
+    /// ones. A quiescence site is therefore a GC point like an allocation site: no oop lives in
+    /// a Rust local across it.
+    pub fn quiesce(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        affected: &[mt_authority::Domain],
+    ) {
         process.authority.flush();
+        {
+            let mut roots: [&mut dyn Roots; 2] = [process, self];
+            heap.quiesce(&mut roots, |_, _| ());
+        }
         mt_authority::Quiescer::quiesce(&*self.sched, affected);
+    }
+
+    /// The code-modification boundary of §28.3 (ADR-015 H7): stops the world — every other
+    /// worker parked at a safepoint or held idle, so no lookup runs while a method dictionary
+    /// or the globals table changes — and answers the stop. The caller re-reads what it is about
+    /// to change through the stop (nothing moves while it lives), rewrites it without allocating
+    /// from the heap, calls [`bump_code_epoch`](Self::bump_code_epoch), and drops the stop; every
+    /// worker acquires the round's release before its next step, so none runs the old code
+    /// afterwards. Waiting to lead lends `process` and this interpreter (another worker may
+    /// collect first): a GC point, after which oops are read afresh.
+    pub fn stop_world<'h>(
+        &mut self,
+        heap: &'h mut Heap,
+        process: &mut Process,
+    ) -> mt_heap::WorldStop<'h> {
+        let mut roots: [&mut dyn Roots; 2] = [process, self];
+        heap.stop_world(&mut roots)
+    }
+
+    /// The settled outcomes of the world (by pid), locked.
+    pub(crate) fn world_outcomes(&self) -> MutexGuard<'_, HashMap<u32, Step>> {
+        lock(&self.world.outcomes)
+    }
+
+    /// The parked settlements of the world (by pid), locked.
+    pub(crate) fn world_pending_settlements(
+        &self,
+    ) -> MutexGuard<'_, HashMap<u32, executor::PendingSettlement>> {
+        lock(&self.world.pending_settlements)
+    }
+
+    /// The code-modification epoch (§28.3), shared by every worker.
+    pub fn code_epoch(&self) -> u64 {
+        self.world.code_epoch.load(Ordering::Acquire)
     }
 
     /// The class index of well-known class `position` (`mt_core::layout::well_known_classes`),
@@ -811,7 +1041,14 @@ impl Interpreter {
     /// The element count of `oop` as Smalltalk sees it: the heap's length, or the smaller size
     /// `basicResize:` gave it (the dropped slots stay physically present but unreachable).
     pub fn logical_len(&self, heap: &Heap, oop: Oop) -> usize {
-        if let Some((_, len)) = self.resized.iter().find(|(o, _)| *o == oop) {
+        if self.world.resized_count.load(Ordering::Acquire) > 0
+            && let Some(len) = self
+                .world
+                .resized
+                .read()
+                .unwrap_or_else(PoisonError::into_inner)
+                .get(&oop.raw())
+        {
             return *len as usize;
         }
         heap.len(oop)
@@ -819,10 +1056,15 @@ impl Interpreter {
 
     /// Records the logical element count of `oop` after a shrink.
     pub fn set_logical_len(&mut self, oop: Oop, len: usize) {
-        match self.resized.iter_mut().find(|(o, _)| *o == oop) {
-            Some(entry) => entry.1 = len as u32,
-            None => self.resized.push((oop, len as u32)),
-        }
+        let mut resized = self
+            .world
+            .resized
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        resized.insert(oop.raw(), len as u32);
+        self.world
+            .resized_count
+            .store(resized.len(), Ordering::Release);
     }
 
     /// `(hits, misses)` of the method cache since creation.
@@ -835,21 +1077,36 @@ impl Interpreter {
     /// ledger's governor and only this record remains — so that the next `faultInject` is not
     /// refused. `manytalk test` calls it between tests, as it uninstalls a leftover script.
     pub fn clear_fault_scope(&mut self) {
-        self.fault_scope = None;
+        *lock(&self.world.fault_scope) = None;
         mt_ledger::clear_governor();
+    }
+
+    /// The governor `faultInject` installed for the running block, if any.
+    pub(crate) fn fault_scope(&self) -> Option<Arc<CountingGovernor>> {
+        lock(&self.world.fault_scope).clone()
+    }
+
+    /// Records (or clears) the governor `faultInject` installed.
+    pub(crate) fn set_fault_scope(&self, governor: Option<Arc<CountingGovernor>>) {
+        *lock(&self.world.fault_scope) = governor;
+    }
+
+    /// Takes the installed governor, if any (the `FaultScope` frame's completion).
+    pub(crate) fn take_fault_scope(&self) -> Option<Arc<CountingGovernor>> {
+        lock(&self.world.fault_scope).take()
     }
 
     /// Records a reconstructed exception (ADR-011 F.3): a fresh identity with no resumption
     /// authority, so `exceptionResume` on it signals `ProtectedSemanticsError` (F-34.3-185).
     pub fn mark_non_resumable(&mut self, exception: Oop) {
-        if exception.is_reference() && !self.non_resumable.contains(&exception) {
-            self.non_resumable.push(exception);
+        if exception.is_reference() {
+            lock(&self.world.non_resumable).insert(exception.raw());
         }
     }
 
     /// Whether `exception` was reconstructed from a failure description.
     pub fn is_non_resumable(&self, exception: Oop) -> bool {
-        exception.is_reference() && self.non_resumable.contains(&exception)
+        exception.is_reference() && lock(&self.world.non_resumable).contains(&exception.raw())
     }
 
     /// Roots a process a host steps itself, outside the scheduler: its roots are traced until it
@@ -871,7 +1128,7 @@ impl Interpreter {
 
     /// Bumps the code-modification epoch (§28.3), invalidating every method-cache entry.
     pub fn bump_code_epoch(&mut self) {
-        self.code_epoch += 1;
+        self.world.code_epoch.fetch_add(1, Ordering::AcqRel);
         self.cache.clear();
     }
 }
@@ -886,25 +1143,19 @@ impl Roots for Interpreter {
         self.scratch.iter_mut().for_each(&mut *visitor);
         self.pinned.iter_mut().for_each(&mut *visitor);
         self.parked.iter_mut().for_each(|p| p.trace(visitor));
-        self.authority.trace(visitor);
-        self.resized.iter_mut().for_each(|(o, _)| visitor(o));
-        self.non_resumable.iter_mut().for_each(&mut *visitor);
         let mut symbols = self.outcome_symbols;
         for slot in symbols.slots() {
             visitor(slot);
         }
         self.outcome_symbols = symbols;
-        for step in self.outcomes.values_mut() {
-            match step {
-                Step::Done(v) | Step::Terminated(Termination::Unhandled(v)) => visitor(v),
-                _ => {}
-            }
+        // The shared state, the scheduler's processes and the ledger's records: once per
+        // collection, by the host's interpreter (see `traces_shared`).
+        if self.traces_shared {
+            self.authority.trace_roots(visitor);
+            self.world.trace(visitor);
+            self.sched.trace_roots(visitor);
+            self.ledger.trace_roots(visitor);
         }
-        for pending in self.pending_settlements.values_mut() {
-            pending.trace(visitor);
-        }
-        self.sched.trace_roots(visitor);
-        self.ledger.trace_roots(visitor);
         // Entries are keyed by selector oops and hold method oops: cheaper to drop than to
         // relocate; the next sends refill them.
         self.cache.clear();

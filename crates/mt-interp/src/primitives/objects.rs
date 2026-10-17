@@ -590,138 +590,197 @@ pub fn behavior_install_method(
             },
         );
     }
-    let mut dictionary = rt_slot(heap, class, class_object::METHOD_DICTIONARY)?;
-    if dictionary.is_null() || dictionary == interp.nil {
-        dictionary = new_method_dictionary(interp, heap, process, call)?;
-    }
-    // Re-read after the possible allocation above.
-    let (selector, new_method) = (call.arg(process, 0), call.arg(process, 1));
-    let selectors = rt_slot(heap, dictionary, method_dictionary::SELECTORS)?;
-    let size = rt_int(heap, dictionary, method_dictionary::SIZE)? as usize;
-    for i in 0..size {
-        if rt_slot(heap, selectors, i)? == selector {
-            let methods = rt_slot(heap, dictionary, method_dictionary::METHODS)?;
-            rt_set_slot(heap, methods, i, new_method)?;
-            interp.bump_code_epoch();
-            return ret(call.receiver(process));
+    // The code-modification boundary (§28.3, ADR-015 H7): what the change needs is allocated
+    // first (a dictionary for a class without one, larger arrays for a full one), then the
+    // dictionary is re-read and rewritten with the world stopped, so no worker looks it up half
+    // changed and every worker sees the new method once the round is released. A worker that
+    // changed the dictionary meanwhile makes the preparation stale: then it is done again.
+    loop {
+        let mark = interp.scratch.len();
+        let current = rt_slot(
+            heap,
+            call.receiver(process),
+            class_object::METHOD_DICTIONARY,
+        )?;
+        let fresh = if current.is_null() || current == interp.nil {
+            Some(build_method_dictionary(interp, heap, process)?)
+        } else {
+            let size = rt_int(heap, current, method_dictionary::SIZE)? as usize;
+            let selectors = rt_slot(heap, current, method_dictionary::SELECTORS)?;
+            if size >= heap.len(selectors) {
+                alloc_runtime_arrays(interp, heap, process, (size * 2).max(4))?;
+            }
+            None
+        };
+        let mut stop = interp.stop_world(heap, process);
+        let (class, selector, new_method) = (
+            call.receiver(process),
+            call.arg(process, 0),
+            call.arg(process, 1),
+        );
+        let mut dictionary = rt_slot(&stop, class, class_object::METHOD_DICTIONARY)?;
+        if dictionary.is_null() || dictionary == interp.nil {
+            let Some(at) = fresh else {
+                drop(stop);
+                interp.scratch.truncate(mark);
+                continue;
+            };
+            dictionary = interp.scratch[at];
+            rt_set_slot(
+                &mut stop,
+                class,
+                class_object::METHOD_DICTIONARY,
+                dictionary,
+            )?;
         }
+        let mut selectors = rt_slot(&stop, dictionary, method_dictionary::SELECTORS)?;
+        let mut methods = rt_slot(&stop, dictionary, method_dictionary::METHODS)?;
+        let size = rt_int(&stop, dictionary, method_dictionary::SIZE)? as usize;
+        let mut found = None;
+        for i in 0..size {
+            if rt_slot(&stop, selectors, i)? == selector {
+                found = Some(i);
+                break;
+            }
+        }
+        if let Some(i) = found {
+            rt_set_slot(&mut stop, methods, i, new_method)?;
+        } else {
+            if size >= stop.len(selectors) {
+                // Full: move the entries into the prepared arrays, if they are large enough.
+                let prepared = (fresh.is_none() && interp.scratch.len() >= mark + 2)
+                    .then(|| (interp.scratch[mark], interp.scratch[mark + 1]))
+                    .filter(|(s, _)| stop.len(*s) > size);
+                let Some((larger_selectors, larger_methods)) = prepared else {
+                    drop(stop);
+                    interp.scratch.truncate(mark);
+                    continue;
+                };
+                for i in 0..size {
+                    let (s, m) = (rt_slot(&stop, selectors, i)?, rt_slot(&stop, methods, i)?);
+                    rt_set_slot(&mut stop, larger_selectors, i, s)?;
+                    rt_set_slot(&mut stop, larger_methods, i, m)?;
+                }
+                rt_set_slot(
+                    &mut stop,
+                    dictionary,
+                    method_dictionary::SELECTORS,
+                    larger_selectors,
+                )?;
+                rt_set_slot(
+                    &mut stop,
+                    dictionary,
+                    method_dictionary::METHODS,
+                    larger_methods,
+                )?;
+                (selectors, methods) = (larger_selectors, larger_methods);
+            }
+            rt_set_slot(&mut stop, selectors, size, selector)?;
+            rt_set_slot(&mut stop, methods, size, new_method)?;
+            rt_set_slot(
+                &mut stop,
+                dictionary,
+                method_dictionary::SIZE,
+                small(size as i64 + 1),
+            )?;
+        }
+        interp.bump_code_epoch();
+        drop(stop);
+        interp.scratch.truncate(mark);
+        return ret(call.receiver(process));
     }
-    if size >= heap.len(selectors) {
-        let capacity = (size * 2).max(4);
-        let grown = interp.grow_array(heap, process, selectors, capacity)?;
-        let dictionary = rt_slot(
-            heap,
-            call.receiver(process),
-            class_object::METHOD_DICTIONARY,
-        )?;
-        rt_set_slot(heap, dictionary, method_dictionary::SELECTORS, grown)?;
-        let methods = rt_slot(heap, dictionary, method_dictionary::METHODS)?;
-        let grown = interp.grow_array(heap, process, methods, capacity)?;
-        let dictionary = rt_slot(
-            heap,
-            call.receiver(process),
-            class_object::METHOD_DICTIONARY,
-        )?;
-        rt_set_slot(heap, dictionary, method_dictionary::METHODS, grown)?;
-    }
-    let dictionary = rt_slot(
-        heap,
-        call.receiver(process),
-        class_object::METHOD_DICTIONARY,
-    )?;
-    let selectors = rt_slot(heap, dictionary, method_dictionary::SELECTORS)?;
-    let methods = rt_slot(heap, dictionary, method_dictionary::METHODS)?;
-    rt_set_slot(heap, selectors, size, call.arg(process, 0))?;
-    rt_set_slot(heap, methods, size, call.arg(process, 1))?;
-    rt_set_slot(
-        heap,
-        dictionary,
-        method_dictionary::SIZE,
-        small(size as i64 + 1),
-    )?;
-    interp.bump_code_epoch();
-    ret(call.receiver(process))
 }
 
-/// A fresh, empty method dictionary installed in the receiver class (runtime-protected; its
-/// class is `Array` because the corpus has no class for it).
-fn new_method_dictionary(
+/// A fresh, empty method dictionary (runtime-protected; its class is `Array` because the corpus
+/// has no class for it), not yet installed: pushed onto the interpreter's scratch, answering its
+/// index there (the caller installs it with the world stopped).
+fn build_method_dictionary(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
-    call: &PrimCall,
-) -> Result<Oop, VmError> {
+) -> Result<usize, VmError> {
     let array_class = interp.require_class(well_known_classes::ARRAY)?;
     let dictionary = interp.alloc(
         heap,
         process,
         AllocRequest::pointers(array_class, method_dictionary::SLOT_COUNT).with_tag(Tag::RUNTIME),
     )?;
-    rt_set_slot(
-        heap,
-        call.receiver(process),
-        class_object::METHOD_DICTIONARY,
-        dictionary,
-    )?;
+    let at = interp.scratch.len();
+    interp.scratch.push(dictionary);
     for slot in [method_dictionary::SELECTORS, method_dictionary::METHODS] {
         let array = interp.alloc(
             heap,
             process,
             AllocRequest::pointers(array_class, 4).with_tag(Tag::RUNTIME),
         )?;
-        let dictionary = rt_slot(
-            heap,
-            call.receiver(process),
-            class_object::METHOD_DICTIONARY,
-        )?;
-        rt_set_slot(heap, dictionary, slot, array)?;
+        rt_set_slot(heap, interp.scratch[at], slot, array)?;
     }
-    let dictionary = rt_slot(
-        heap,
-        call.receiver(process),
-        class_object::METHOD_DICTIONARY,
-    )?;
-    rt_set_slot(heap, dictionary, method_dictionary::SIZE, small(0))?;
-    Ok(dictionary)
+    rt_set_slot(heap, interp.scratch[at], method_dictionary::SIZE, small(0))?;
+    Ok(at)
 }
 
-/// `Behavior >> removeSelector:` with the epoch bump.
+/// Two empty runtime-protected `Array`s of `capacity` slots pushed onto the interpreter's
+/// scratch (the larger selector and method arrays of a full dictionary).
+fn alloc_runtime_arrays(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    capacity: usize,
+) -> Result<(), VmError> {
+    let array_class = interp.require_class(well_known_classes::ARRAY)?;
+    for _ in 0..2 {
+        let array = interp.alloc(
+            heap,
+            process,
+            AllocRequest::pointers(array_class, capacity).with_tag(Tag::RUNTIME),
+        )?;
+        interp.scratch.push(array);
+    }
+    Ok(())
+}
+
+/// `Behavior >> removeSelector:` with the epoch bump, at the code-modification boundary (the
+/// dictionary is read and rewritten with the world stopped, ADR-015 H7).
 pub fn behavior_remove_selector(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    let (class, selector) = (call.receiver(process), call.arg(process, 0));
+    let class = call.receiver(process);
     if !class.is_reference() || heap.len(class) < class_object::SLOT_COUNT {
         return Ok(PrimResult::Fail);
     }
-    let dictionary = rt_slot(heap, class, class_object::METHOD_DICTIONARY)?;
+    let mut stop = interp.stop_world(heap, process);
+    let (class, selector) = (call.receiver(process), call.arg(process, 0));
+    let dictionary = rt_slot(&stop, class, class_object::METHOD_DICTIONARY)?;
     if dictionary.is_null() || dictionary == interp.nil {
         return Ok(PrimResult::Fail);
     }
-    let selectors = rt_slot(heap, dictionary, method_dictionary::SELECTORS)?;
-    let methods = rt_slot(heap, dictionary, method_dictionary::METHODS)?;
-    let size = rt_int(heap, dictionary, method_dictionary::SIZE)? as usize;
+    let selectors = rt_slot(&stop, dictionary, method_dictionary::SELECTORS)?;
+    let methods = rt_slot(&stop, dictionary, method_dictionary::METHODS)?;
+    let size = rt_int(&stop, dictionary, method_dictionary::SIZE)? as usize;
     for i in 0..size {
-        if rt_slot(heap, selectors, i)? == selector {
+        if rt_slot(&stop, selectors, i)? == selector {
             let last = size - 1;
             let (s, m) = (
-                rt_slot(heap, selectors, last)?,
-                rt_slot(heap, methods, last)?,
+                rt_slot(&stop, selectors, last)?,
+                rt_slot(&stop, methods, last)?,
             );
-            rt_set_slot(heap, selectors, i, s)?;
-            rt_set_slot(heap, methods, i, m)?;
-            rt_set_slot(heap, selectors, last, interp.nil)?;
-            rt_set_slot(heap, methods, last, interp.nil)?;
+            let nil = interp.nil;
+            rt_set_slot(&mut stop, selectors, i, s)?;
+            rt_set_slot(&mut stop, methods, i, m)?;
+            rt_set_slot(&mut stop, selectors, last, nil)?;
+            rt_set_slot(&mut stop, methods, last, nil)?;
             rt_set_slot(
-                heap,
+                &mut stop,
                 dictionary,
                 method_dictionary::SIZE,
                 small(last as i64),
             )?;
             interp.bump_code_epoch();
-            return ret(class);
+            drop(stop);
+            return ret(call.receiver(process));
         }
     }
     Ok(PrimResult::Fail)
@@ -928,7 +987,7 @@ pub fn value_from_fields(
     let Ok(index) = interp.class_index_of_class(heap, class) else {
         return Ok(PrimResult::Fail);
     };
-    let Some(record) = heap.classes().get(index).copied() else {
+    let Some(record) = heap.classes().get(index) else {
         return Ok(PrimResult::Fail);
     };
     let expected = interp

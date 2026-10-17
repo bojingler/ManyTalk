@@ -159,6 +159,21 @@ one task per connection (WS-E), the parallel executor with the 1000-seed soak an
 futures demo (WS-A2), the two-thread shared-cell stress test and `Task priority:` (after the
 heap sharing of A.2).
 
+Parallel executor measurements (WS-A2, 2026-10-17; ADR-011 Evidence has the details):
+the parallel executor (slice 2) passes the whole suite with the reference counts (504 tests,
+497 passing, 7 skipped, 76 s on 15 workers) and the 1000-seed soak of every stage-1/2 test
+(168 tests, 168 000 runs, 524 s); the full stage-2 gate is `conformance_results.py ...
+--stage 2 --require-mode reference,parallel --require-soak 1000` (`docs/conformance.md`). The
+16-core futures demo (§34.4, medians of three runs, load average about 2) shows three regimes:
+
+- 1 ms futures scale to 7.0× on 8 workers and 10.7× on 15;
+- 100 µs futures reach 7.2× on 15 workers;
+- 10 µs futures peak at 2.4× on 4 workers and lose on 8 or more, because one producer and
+  one-task steals from its deque saturate.
+
+The overhead of one independent future (creation, settlement, `value`) is 3.2 µs. Batch
+stealing and bulk spawn are needed before short futures scale.
+
 Exit: every stage-2 matrix row green — the §34.3 groups for futures, transfers, closures, safe
 callables, outcome observation, endpoints and handles, plus the escape-schema bullets that do not
 involve transactions; Companion §6 termination and shareability bullets; injection rows 1–2; 100%

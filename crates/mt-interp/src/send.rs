@@ -179,15 +179,15 @@ impl Interpreter {
         selector: Oop,
     ) -> Result<Option<(Oop, Resolved)>, VmError> {
         let key = self.class_index_of_class(heap, class)?.get();
-        if let Some(hit) = self.cache.get(key, selector, self.code_epoch) {
+        let epoch = self.code_epoch();
+        if let Some(hit) = self.cache.get(key, selector, epoch) {
             return Ok(Some(hit));
         }
         let Some(method) = self.lookup_method(heap, class, selector)? else {
             return Ok(None);
         };
         let resolved = self.resolve_primitive(heap, method)?;
-        self.cache
-            .put(key, selector, method, resolved, self.code_epoch);
+        self.cache.put(key, selector, method, resolved, epoch);
         Ok(Some((method, resolved)))
     }
 

@@ -191,6 +191,22 @@ unchanged. `tables.check` still answers `Ok` for `Domain::Shared`; the `Escrow`/
 verdicts arrive with the ledger (WS-A). `write_cell` takes `&mut Heap` until A.2 step 2 of
 ADR-011 makes the heap's slot stores `&self` atomics.
 
+## Implementation notes (M2 slice 2, WS-A2, 2026-10-17)
+
+The quiescence handshake is real under the parallel executor (ADR-011 A.2). A grant change calls
+`Interpreter::quiesce`, which proceeds in three steps:
+
+1. The caller flushes its own process's caches.
+2. `Heap::quiesce` stops the world. Every other worker reaches a safepoint, where the executor
+   flushes the authority caches of the process it runs, and parks or is held idle.
+3. The scheduler's `Quiescer::quiesce` flushes the caches of parked processes.
+
+A retained alias therefore reaches the slow path on every worker before the grant becomes active.
+`AuthorityTables` is shared as `SharedTables` (`RwLock`): the slow path reads under the read lock,
+and grant changes take the write lock. `write_cell` and `write_slot` take `&Heap` now that heap
+stores are `&self` atomics; `write_cell` claims the orec with a real compare-exchange (ADR-011
+E.2).
+
 ## Open questions
 
 - Cache placement: direct-mapped by `tag & 15` is the default; if real workloads show > 0.5 %

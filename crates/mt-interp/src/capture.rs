@@ -298,7 +298,6 @@ fn admissible(
     boundary::validate(
         heap,
         &interp.authority,
-        interp.authority.boundary_kinds(),
         value,
         recipient,
         Mode::RepeatedSharing,

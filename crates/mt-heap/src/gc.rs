@@ -1,13 +1,18 @@
 //! Roots and the stop-the-world semispace copying collector (Cheney) that keeps the chunk
-//! partition, rebuilds the `IdTable` and clears weak and discarded references.
+//! partition, rebuilds the `IdTable` and clears weak and discarded references. Since M2 slice 2
+//! it runs over the atomic words of `crate::space` while every other worker is parked
+//! (`crate::handshake`) and traces, beside the leader's own roots, the roots every parked or idle
+//! worker has lent.
 
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 use mt_core::{AttemptId, Format, Header0, ObjectId, Oop};
 
-use crate::Heap;
+use crate::SharedHeap;
+use crate::handshake::WorkerSlot;
 use crate::ids::IdTable;
-use crate::space::{Chunk, Space, chunk_of, copy_chunk_words_for, shape_at};
+use crate::space::{Chunk, Space, chunk_of, copy_chunk_words_for};
 
 /// Something outside the heap that holds references: process stacks, ledgers, caches, and later
 /// transaction logs, witnesses and checkpoints (ADR-006 hook 11). The collector calls
@@ -89,10 +94,10 @@ pub struct GcStats {
     pub total_pause: Duration,
 }
 
-/// The copier: from-space and to-space are disjoint fields of the heap, so they borrow apart.
-struct Copier<'a> {
-    from: &'a mut Space,
-    to: &'a mut Space,
+/// The copier: from-space and to-space are two spaces at disjoint virtual bases.
+pub(crate) struct Copier<'a> {
+    from: &'a Space,
+    to: &'a Space,
     from_chunks: &'a [Chunk],
     has_attempts: bool,
     chunk_words: usize,
@@ -161,7 +166,7 @@ impl Copier<'_> {
             return w;
         }
         let i = self.from.index(w);
-        let h0 = Header0::from_raw(self.from.words[i]);
+        let h0 = Header0::from_raw(self.from.load(i));
         if let Some(addr) = h0.forwarding_address() {
             if addr == 0 {
                 self.discarded_cleared += 1;
@@ -169,8 +174,10 @@ impl Copier<'_> {
             }
             return Oop::from_address(addr);
         }
-        let shape =
-            shape_at(&self.from.words, i).expect("heap invariant: every object has a valid header");
+        let shape = self
+            .from
+            .shape_at(i)
+            .expect("heap invariant: every object has a valid header");
         let n = shape.total_words();
         let attempt = if self.has_attempts {
             self.from_chunks[chunk_of(self.from_chunks, i).expect("every object lies in a chunk")]
@@ -179,10 +186,12 @@ impl Copier<'_> {
             None
         };
         let dst = self.copy_target(attempt, n);
-        self.to.words[dst..dst + n].copy_from_slice(&self.from.words[i..i + n]);
-        self.to.words[dst] = h0.without_gc_bits().raw();
+        for k in 1..n {
+            self.to.store(dst + k, self.from.load(i + k));
+        }
+        self.to.store(dst, h0.without_gc_bits().raw());
         let nref = self.to.address(dst);
-        self.from.words[i] = Header0::forwarding(nref.raw()).raw();
+        self.from.store(i, Header0::forwarding(nref.raw()).raw());
         self.objects += 1;
         if h0.has_id() {
             self.new_ids
@@ -203,12 +212,14 @@ impl Copier<'_> {
             while ci < self.chunks.len() {
                 while self.scan[ci] < self.chunks[ci].top {
                     let at = self.scan[ci];
-                    let shape =
-                        shape_at(&self.to.words, at).expect("copied objects have valid headers");
+                    let shape = self
+                        .to
+                        .shape_at(at)
+                        .expect("copied objects have valid headers");
                     if shape.format.holds_oops() && shape.format != Format::Weak {
                         for s in at + shape.body_offset..at + shape.total_words() {
-                            let f = self.fwd(Oop::from_raw(self.to.words[s]));
-                            self.to.words[s] = f.raw();
+                            let f = self.fwd(Oop::from_raw(self.to.load(s)));
+                            self.to.store(s, f.raw());
                         }
                     }
                     self.scan[ci] = at + shape.total_words();
@@ -226,17 +237,20 @@ impl Copier<'_> {
     fn process_weak(&mut self) {
         for k in 0..self.weak.len() {
             let at = self.weak[k];
-            let shape = shape_at(&self.to.words, at).expect("copied objects have valid headers");
+            let shape = self
+                .to
+                .shape_at(at)
+                .expect("copied objects have valid headers");
             for s in at + shape.body_offset..at + shape.total_words() {
-                let w = Oop::from_raw(self.to.words[s]);
+                let w = Oop::from_raw(self.to.load(s));
                 if !w.is_reference() {
                     continue;
                 }
-                let h0 = Header0::from_raw(self.from.words[self.from.index(w)]);
+                let h0 = Header0::from_raw(self.from.load(self.from.index(w)));
                 match h0.forwarding_address() {
-                    Some(addr) if addr != 0 => self.to.words[s] = addr,
+                    Some(addr) if addr != 0 => self.to.store(s, addr),
                     _ => {
-                        self.to.words[s] = self.nil.raw();
+                        self.to.store(s, self.nil.raw());
                         self.weak_cleared += 1;
                     }
                 }
@@ -245,105 +259,125 @@ impl Copier<'_> {
     }
 }
 
-impl Heap {
-    /// Stop-the-world semispace collection. Every oop reachable from `roots`, from the heap's
-    /// own roots (`nil`, the image root, the class table) is copied to the other semispace;
-    /// `IdTable` is rebuilt for the survivors with HAS_ID; weak slots and references into
-    /// discarded chunks are cleared to `nil`; every worker starts a fresh chunk afterwards.
-    ///
-    /// Opens a safepoint epoch first. In M1 the caller is the only worker and is at a safepoint
-    /// by calling, so the heap acknowledges on behalf of every worker; in M2 the scheduler's
-    /// quiescence handshake runs before this is called.
-    pub fn collect(&mut self, roots: &mut [&mut dyn Roots]) {
-        let started = Instant::now();
-        let epoch = self.safepoint.request();
-        for _ in 0..self.workers.len() {
-            self.safepoint.acknowledge();
-        }
-        assert!(
-            self.safepoint.all_acknowledged(),
-            "every worker acknowledged epoch {epoch}"
-        );
+/// What one collection produced, for the caller to install.
+pub(crate) struct Collected {
+    pub(crate) chunks: Vec<Chunk>,
+    pub(crate) ids: IdTable,
+    pub(crate) objects: u64,
+    pub(crate) weak_cleared: u64,
+    pub(crate) discarded_cleared: u64,
+}
 
-        let chunk_words = copy_chunk_words_for(self.config.max_words);
-        std::mem::swap(&mut self.space, &mut self.spare);
-        self.space.reset();
-        if self.space.capacity() < self.spare.top {
-            self.space.words.resize(self.spare.top, 0);
-        }
-        let from_chunks = std::mem::take(&mut self.chunks);
+impl SharedHeap {
+    /// Copies everything reachable from the heap's own roots (`nil`, the image root, the class
+    /// table), from `roots` and from the roots lent by `lent` out of `from` into `to`;
+    /// `from_chunks` is the chunk partition of `from` (discarded chunks are dropped, attempt
+    /// labels preserved), `old_ids` the `IdTable` to rebuild. The caller has stopped the world.
+    /// Every root location must be visited once: a second visit finds a to-space reference and
+    /// fails the from-space check of the copier (a holder traced twice is a bug).
+    pub(crate) fn copy(
+        &self,
+        from: &Space,
+        to: &Space,
+        from_chunks: &[Chunk],
+        old_ids: &IdTable,
+        roots: &mut [&mut dyn Roots],
+        lent: &[&WorkerSlot],
+    ) -> Collected {
+        to.reset();
         for c in from_chunks.iter().filter(|c| c.discarded) {
             let mut i = c.start;
             while i < c.top {
-                let n = shape_at(&self.spare.words, i)
+                let n = from
+                    .shape_at(i)
                     .expect("heap invariant: valid header")
                     .total_words();
-                self.spare.words[i] = Header0::FORWARDED;
+                from.store(i, Header0::FORWARDED);
                 i += n;
             }
         }
-        let old_ids = std::mem::take(&mut self.ids);
-        let mut new_ids = std::mem::take(&mut self.spare_ids);
+        let mut new_ids =
+            std::mem::take(&mut *self.spare_ids.lock().unwrap_or_else(|e| e.into_inner()));
         new_ids.clear_for(old_ids.len());
         let mut cp = Copier {
-            from: &mut self.spare,
-            to: &mut self.space,
+            from,
+            to,
             has_attempts: from_chunks
                 .iter()
                 .any(|c| c.attempt.is_some() && !c.discarded),
-            from_chunks: &from_chunks,
-            chunk_words,
+            from_chunks,
+            chunk_words: copy_chunk_words_for(self.config.max_words),
             chunks: Vec::new(),
             scan: Vec::new(),
             frames: Vec::new(),
             weak: Vec::new(),
-            old_ids: &old_ids,
+            old_ids,
             new_ids,
             nil: Oop::NULL,
             objects: 0,
             weak_cleared: 0,
             discarded_cleared: 0,
         };
-        self.nil = cp.fwd(self.nil);
-        cp.nil = self.nil;
-        self.image_root = cp.fwd(self.image_root);
+        let mut nil = self.nil();
+        nil = cp.fwd(nil);
+        self.nil.store(nil.raw(), Ordering::Relaxed);
+        cp.nil = nil;
+        let root = cp.fwd(self.image_root());
+        self.image_root.store(root.raw(), Ordering::Relaxed);
         self.classes.trace(&mut |o| *o = cp.fwd(*o));
         for r in roots.iter_mut() {
             r.trace(&mut |o| *o = cp.fwd(*o));
         }
+        for slot in lent {
+            slot.trace_lent(&mut |o| *o = cp.fwd(*o));
+        }
         cp.scan_all();
         cp.process_weak();
-        let Copier {
-            chunks,
-            new_ids,
-            objects,
-            weak_cleared,
-            discarded_cleared,
-            ..
-        } = cp;
-        self.chunks = chunks;
-        self.ids = new_ids;
-        self.spare_ids = old_ids;
-        self.workers
-            .iter_mut()
-            .for_each(crate::alloc::WorkerState::forget_chunks);
-        let (used, capacity) = (self.space.top, self.space.capacity());
+        Collected {
+            chunks: cp.chunks,
+            ids: cp.new_ids,
+            objects: cp.objects,
+            weak_cleared: cp.weak_cleared,
+            discarded_cleared: cp.discarded_cleared,
+        }
+    }
+
+    /// One stop-the-world collection of the active space into the other one. The leader has
+    /// stopped the world (every other worker is parked or held with its roots lent in `lent`);
+    /// `roots` are the leader's own holders. Rebuilds the chunk table and the `IdTable`, flips
+    /// the active space, grows the GC threshold when the survivors fill more than half of it.
+    pub(crate) fn collect_world(&self, roots: &mut [&mut dyn Roots], lent: &[&WorkerSlot]) {
+        let started = Instant::now();
+        let from_i = self.active.load(Ordering::Acquire);
+        let (from, to) = (&self.spaces[from_i], &self.spaces[1 - from_i]);
+        let from_chunks =
+            std::mem::take(&mut *self.chunks.lock().unwrap_or_else(|e| e.into_inner()));
+        let old_ids = std::mem::take(&mut *self.ids.lock().unwrap_or_else(|e| e.into_inner()));
+        let collected = self.copy(from, to, &from_chunks, &old_ids, roots, lent);
+        *self.chunks.lock().unwrap_or_else(|e| e.into_inner()) = collected.chunks;
+        *self.ids.lock().unwrap_or_else(|e| e.into_inner()) = collected.ids;
+        *self.spare_ids.lock().unwrap_or_else(|e| e.into_inner()) = old_ids;
+        self.active.store(1 - from_i, Ordering::Release);
+        from.reset();
+        let used = to.top();
+        let capacity = self.capacity_words();
         if used > capacity / 2 {
             let target = (capacity * 2)
                 .max(used * 2)
                 .min(self.config.max_words)
                 .max(capacity);
-            self.space.words.resize(target, 0);
+            self.threshold.store(target, Ordering::Release);
         }
         let pause = started.elapsed();
-        self.stats.collections += 1;
-        self.stats.objects_copied += objects;
-        self.stats.words_copied += used as u64;
-        self.stats.weak_refs_cleared += weak_cleared;
-        self.stats.discarded_refs_cleared += discarded_cleared;
-        self.stats.last_pause = pause;
-        self.stats.total_pause += pause;
-        self.safepoint.release();
-        debug_assert!(self.safepoint.released(epoch));
+        let mut stats = self.stats.lock().unwrap_or_else(|e| e.into_inner());
+        stats.collections += 1;
+        stats.objects_copied += collected.objects;
+        stats.words_copied += used as u64;
+        stats.weak_refs_cleared += collected.weak_cleared;
+        stats.discarded_refs_cleared += collected.discarded_cleared;
+        stats.last_pause = pause;
+        stats.total_pause += pause;
+        drop(stats);
+        self.collections.fetch_add(1, Ordering::Release);
     }
 }

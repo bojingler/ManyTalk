@@ -5,7 +5,10 @@
 //! The executor lives here rather than in `mt-sched` because it steps the [`Interpreter`]
 //! (`mt-interp` is above `mt-sched` in the layer list); the scheduling state and every decision
 //! are the [`Scheduler`]'s. Slice 2 runs one executor per worker thread over the same
-//! `Arc<Scheduler>`.
+//! `Arc<Scheduler>`, each with its own interpreter and heap handle: the loop lends its roots to
+//! the handshake whenever it waits for work (`Heap::idle`) and parks at the handshake when the
+//! worker's attention word is set (`Heap::safepoint`, after flushing the running process's
+//! authority caches), then steps the same process on.
 //!
 //! # Admission of host processes (ADR-011 G)
 //!
@@ -61,7 +64,7 @@ use mt_core::{
 use mt_heap::{AllocRequest, Heap, Roots};
 use mt_ledger::{
     ChildInit, EndpointState, MinimalFailure, Plan, Reason, Recipient as EndpointRecipient,
-    ResultMode, Settled, flags as failure_flags,
+    ResultMode, Settled, WaitList, flags as failure_flags,
 };
 use mt_process::{Process, Termination, WaitReason};
 use mt_sched::{DEFAULT_BAND, Reach, Scheduler, SlotState};
@@ -131,6 +134,11 @@ enum Assembled {
 /// How long an idle executor waits for a service completion before re-checking the scheduler.
 const IDLE_SLICE: Duration = Duration::from_millis(20);
 
+/// The idle slice of a parallel worker: short, because a requeue wakes nobody unless there is
+/// surplus work (`Scheduler::requeue`), so an idle worker finds the rest of the work by looking
+/// again, and because parallel mode runs timers on the real clock.
+const PARALLEL_IDLE_SLICE: Duration = Duration::from_millis(2);
+
 /// How a run ended for the process a host waits on.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Run {
@@ -163,7 +171,8 @@ enum Progress {
     Quiescent,
 }
 
-/// The reference executor over one interpreter and heap (ADR-011 A.1).
+/// The executor over one interpreter and heap (ADR-011 A.1, A.2): the host's loop in reference
+/// mode and on worker 0 in parallel mode, or a pool worker's loop ([`Executor::pool_worker`]).
 pub struct Executor<'vm> {
     sched: Arc<Scheduler>,
     /// The interpreter being driven.
@@ -171,19 +180,89 @@ pub struct Executor<'vm> {
     /// The heap.
     pub heap: &'vm mut Heap,
     worker: WorkerId,
+    /// A pool worker never reports a deadlock or quiescence: it waits for work until its stop
+    /// bit is set.
+    pool_worker: bool,
+    /// Parallel mode: the claimers of the settling producer's endpoint, woken only after the
+    /// producer's own outcome is published, so that a claimer woken on another worker sees the
+    /// producer settled (one worker steps a settlement atomically, so reference mode wakes them
+    /// in place). A moved `WaitList`: settlement allocates nothing.
+    deferred_wake: Option<WaitList>,
 }
 
 impl<'vm> Executor<'vm> {
-    /// An executor over `interp` (whose scheduler and ledger it shares) and `heap`.
+    /// An executor over `interp` (whose scheduler and ledger it shares) and `heap`. In parallel
+    /// mode the calling thread becomes the worker of `heap`'s handle for the scheduler.
     pub fn new(interp: &'vm mut Interpreter, heap: &'vm mut Heap) -> Executor<'vm> {
         let sched = Arc::clone(&interp.sched);
-        let worker = interp.worker;
+        let worker = heap.worker();
+        interp.worker = worker;
+        if !matches!(sched.mode(), mt_sched::Mode::Reference { .. }) {
+            sched.enter_worker(worker);
+        }
         Executor {
             sched,
             interp,
             heap,
             worker,
+            pool_worker: false,
+            deferred_wake: None,
         }
+    }
+
+    /// The executor of a pool worker thread (ADR-011 A.2): [`Executor::run_worker`] is its loop.
+    pub fn pool_worker(interp: &'vm mut Interpreter, heap: &'vm mut Heap) -> Executor<'vm> {
+        let mut executor = Executor::new(interp, heap);
+        executor.pool_worker = true;
+        executor
+    }
+
+    /// The loop of a pool worker: steps whatever the scheduler hands it (its own deque, the
+    /// injection queue, a steal), waits for work with its roots lent to the handshake, and
+    /// returns once the worker's stop bit is set (`ATTN_STOP`).
+    pub fn run_worker(&mut self) {
+        loop {
+            if self.heap.worker_slot().stop_requested() {
+                return;
+            }
+            match self.run_one() {
+                Progress::Ran(_) | Progress::Idle => {}
+                Progress::Deadlock(_) | Progress::Quiescent => self.idle_wait(),
+            }
+        }
+    }
+
+    /// The deadlock report of ADR-011 A.1, exact in both modes: with one worker the scheduler's
+    /// state cannot change under the check; with several, a suspected deadlock is confirmed with
+    /// the world stopped (every other worker parked or idle, so no wake or park is half done:
+    /// a process between publishing `Waiting` and taking a wake that arrived meanwhile would
+    /// otherwise look parked for good).
+    fn deadlock(&mut self) -> Option<String> {
+        self.sched.deadlock_report()?;
+        if matches!(self.sched.mode(), mt_sched::Mode::Reference { .. }) {
+            return self.sched.deadlock_report();
+        }
+        let sched = Arc::clone(&self.sched);
+        let mut report = None;
+        let interp: &mut Interpreter = self.interp;
+        let mut roots: [&mut dyn Roots; 1] = [interp];
+        self.heap
+            .quiesce(&mut roots, |_, _| report = sched.deadlock_report());
+        report
+    }
+
+    /// Waits for work with the interpreter's roots lent (another worker may collect meanwhile).
+    fn idle_wait(&mut self) {
+        let sched = Arc::clone(&self.sched);
+        let interp: &mut Interpreter = self.interp;
+        let mut roots: [&mut dyn Roots; 1] = [interp];
+        let slice = if matches!(sched.mode(), mt_sched::Mode::Reference { .. }) {
+            IDLE_SLICE
+        } else {
+            PARALLEL_IDLE_SLICE
+        };
+        self.heap
+            .idle(&mut roots, || sched.wait_for_runnable(slice));
     }
 
     /// The scheduler.
@@ -237,7 +316,8 @@ impl<'vm> Executor<'vm> {
         process.child = Some(idx);
         process.wait_edge = None;
         process.last_wait = None;
-        self.interp.outcomes.remove(&pid.0);
+        self.interp.world_outcomes().remove(&pid.0);
+        self.interp.world.note_hosted(pid.0);
         self.sched.spawn(process, band, PoolId::DEFAULT);
         Ok(pid)
     }
@@ -277,8 +357,26 @@ impl<'vm> Executor<'vm> {
                     }
                 }
                 Progress::Idle => {}
-                Progress::Deadlock(report) => return Run::Deadlock(report),
-                Progress::Quiescent => return Run::Missing,
+                Progress::Deadlock(report) => {
+                    // Parallel mode: the target may have settled on another worker since the
+                    // check at the top of the loop, and a process parked for good elsewhere
+                    // (one a failed test left behind) then makes the world look deadlocked.
+                    if self
+                        .sched
+                        .slot(target)
+                        .is_some_and(|slot| slot.state() == SlotState::Terminal)
+                    {
+                        return self.outcome(target);
+                    }
+                    return Run::Deadlock(report);
+                }
+                Progress::Quiescent => {
+                    // Every process settled; the target's outcome is read at the top of the
+                    // loop unless it has no slot at all.
+                    if self.sched.slot(target).is_none() {
+                        return Run::Missing;
+                    }
+                }
             }
         }
     }
@@ -302,6 +400,22 @@ impl<'vm> Executor<'vm> {
         }
     }
 
+    /// Forgets a settled host process that will not be re-armed: its raw outcome, its host mark
+    /// and its slot (`Scheduler::forget_settled`). A process that has not settled is left alone.
+    /// A test runner calls this after every test, so a long run keeps nothing per finished test
+    /// (ADR-011 A.2).
+    pub fn forget(&mut self, pid: Pid) {
+        if self
+            .sched
+            .slot(pid)
+            .is_some_and(|slot| slot.state() == SlotState::Terminal)
+        {
+            self.interp.world_outcomes().remove(&pid.0);
+            self.interp.world.forget_hosted(pid.0);
+            self.sched.forget_settled(pid);
+        }
+    }
+
     /// The raw outcome of a settled process as a [`Run`].
     pub fn outcome(&self, pid: Pid) -> Run {
         match self.interp.outcome_of(pid.0) {
@@ -316,23 +430,30 @@ impl<'vm> Executor<'vm> {
     fn run_one(&mut self) -> Progress {
         self.sched.fire_timers();
         let Some(pid) = self.sched.pick(self.worker) else {
+            if self.pool_worker {
+                self.idle_wait();
+                return Progress::Idle;
+            }
             if self.sched.live_count() == 0 {
                 return Progress::Quiescent;
             }
-            if let Some(report) = self.sched.deadlock_report() {
+            if let Some(report) = self.deadlock() {
                 return Progress::Deadlock(report);
             }
             if self.sched.pending_services() == 0 && self.sched.advance_to_next_timer() {
                 self.sched.fire_timers();
                 return Progress::Ran(0);
             }
-            self.sched.wait_for_runnable(IDLE_SLICE);
+            // A managed wait: the interpreter's roots are lent to the handshake meanwhile
+            // (another worker may collect while this one waits).
+            self.idle_wait();
             return Progress::Idle;
         };
         let Some(mut process) = self.sched.take(pid) else {
             return Progress::Ran(0);
         };
-        if let Some(pending) = self.interp.pending_settlements.remove(&pid.0) {
+        let pending = self.interp.world_pending_settlements().remove(&pid.0);
+        if let Some(pending) = pending {
             // A settlement released from a checkpoint hold (C.3): the process has no frames
             // to run, only its settlement to finish.
             self.settle_from(pid, process, pending.raw, pending.phase);
@@ -343,7 +464,25 @@ impl<'vm> Executor<'vm> {
         }
         let quantum = self.sched.next_quantum();
         let before = process.steps;
-        let step = self.interp.run_for(self.heap, &mut process, quantum);
+        let mut budget = quantum;
+        let step = loop {
+            let step = self.interp.run_for(self.heap, &mut process, budget);
+            // The attention word ended the quantum (ADR-011 A.2): park at the handshake with
+            // the process's caches flushed, then step the same process on with what is left of
+            // its quantum. The executor's stop request ends the run like a yield.
+            if step == Step::Yield && self.heap.attention() & mt_heap::ATTN_SAFEPOINT != 0 {
+                process.authority.flush();
+                let interp: &mut Interpreter = self.interp;
+                let mut roots: [&mut dyn Roots; 2] = [&mut *process, interp];
+                self.heap.safepoint(&mut roots);
+                let used = process.steps.saturating_sub(before) as u32;
+                if used < quantum && self.heap.attention() & mt_heap::ATTN_STOP == 0 {
+                    budget = quantum - used;
+                    continue;
+                }
+            }
+            break step;
+        };
         let ran = process.steps.saturating_sub(before);
         match step {
             Step::Continue | Step::Yield => self.sched.requeue(pid, process),
@@ -404,7 +543,7 @@ impl<'vm> Executor<'vm> {
             Assembled::Settled(settled) => settled,
             Assembled::Hold { id, resume } => {
                 self.interp
-                    .pending_settlements
+                    .world_pending_settlements()
                     .insert(pid.0, PendingSettlement { raw, phase: resume });
                 // A wake that arrived meanwhile makes the process runnable again at once; the
                 // loop then resumes the settlement from the stash.
@@ -415,6 +554,17 @@ impl<'vm> Executor<'vm> {
         // Settlement proper (§27.6.8): nothing below allocates.
         let ledger = Arc::clone(&self.interp.ledger);
         self.interp.settling = true;
+        // Recipient termination first (§4.20.4, Companion §1.5): the endpoints this process
+        // receives are abandoned before its outcome becomes observable, so an observer woken on
+        // another worker never sees them still `Ready` (ADR-011 A.2). Their handshake is a GC
+        // point: the outcome's oops ride in the scratch holder across it.
+        let mark = self.interp.scratch.len();
+        self.interp.scratch.push(settled.payload());
+        self.interp.scratch.push(raw_oop(&raw));
+        self.abandon_endpoints_of(pid, &mut process);
+        let settled = with_payload(settled, self.interp.scratch[mark]);
+        let raw = with_raw_oop(raw, self.interp.scratch[mark + 1]);
+        self.interp.scratch.truncate(mark);
         if let Some(idx) = process.child {
             if let Some(ResultMode::Transfer(ep)) = ledger.child(idx).map(|c| c.result_mode) {
                 self.settle_endpoint(ep, &settled);
@@ -429,11 +579,22 @@ impl<'vm> Executor<'vm> {
                 |waiters| sched.wake_all(waiters),
             );
         }
-        self.abandon_endpoints_of(pid);
+        if let Some(mut waiters) = self.deferred_wake.take() {
+            // Still settlement (§27.6.8): the wakes allocate nothing.
+            let _zone = mt_core::no_alloc::NoAllocZone::enter();
+            self.sched.wake_all(&mut waiters);
+        }
         self.interp.settling = false;
         process.child = None;
-        self.interp.outcomes.insert(pid.0, raw);
-        self.sched.terminal(pid, Some(process));
+        if self.interp.world.is_hosted(pid.0) {
+            // A host's process: kept with its raw outcome for the host to read and re-arm.
+            self.interp.world_outcomes().insert(pid.0, raw);
+            self.sched.terminal(pid, Some(process));
+        } else {
+            // A child: its handle carries the outcome; the process and its slot go.
+            drop(process);
+            self.sched.forget_settled(pid);
+        }
     }
 
     /// Result assembly (C.3, F): the outcome to settle, or a checkpoint hold.
@@ -448,7 +609,6 @@ impl<'vm> Executor<'vm> {
                 ResultMode::Repeated => match validate(
                     self.heap,
                     &self.interp.authority,
-                    self.interp.authority.boundary_kinds(),
                     v,
                     Recipient::Repeated,
                     Mode::RepeatedSharing,
@@ -643,7 +803,6 @@ impl<'vm> Executor<'vm> {
         ep: EndpointIdx,
     ) -> Assembled {
         let ledger = Arc::clone(&self.interp.ledger);
-        let nil = self.interp.nil;
         let Some((state, recipient)) = ledger.with_endpoint(ep, |r| (r.state(), r.recipient))
         else {
             // The endpoint bookkeeping outlives the producer (§4.20.4); a missing record is a
@@ -676,8 +835,10 @@ impl<'vm> Executor<'vm> {
                 if self.interp.authority.discard(region, unit).is_ok() {
                     ledger.note_discarded_unit();
                 }
-                self.interp.quiesce(process, &[Domain::Process(pid.0)]);
-                return Assembled::Settled(Settled::Succeeded(nil));
+                self.interp
+                    .quiesce(self.heap, process, &[Domain::Process(pid.0)]);
+                // The handshake is a GC point: `nil` is read afresh.
+                return Assembled::Settled(Settled::Succeeded(self.interp.nil));
             }
             EndpointState::Pending => {}
             _ => {
@@ -695,7 +856,6 @@ impl<'vm> Executor<'vm> {
         if let Err(violation) = validate(
             self.heap,
             &self.interp.authority,
-            self.interp.authority.boundary_kinds(),
             root,
             Recipient::Transfer {
                 unit: region,
@@ -744,11 +904,31 @@ impl<'vm> Executor<'vm> {
                 self.state_failure(process, "the unit could not enter escrow"),
             );
         }
-        self.interp.quiesce(process, &[Domain::Process(pid.0)]);
+        // The handshake is a GC point: the root is re-read from the scratch holder afterwards.
+        let mark = self.interp.scratch.len();
+        self.interp.scratch.push(root);
+        self.interp
+            .quiesce(self.heap, process, &[Domain::Process(pid.0)]);
+        let root = self.interp.scratch[mark];
+        self.interp.scratch.truncate(mark);
+        let nil = self.interp.nil;
         let symbols = self.interp.outcome_symbols;
+        let parallel = self.is_parallel();
+        let role = self.interp.process_name(self.heap, process);
+        let context = self.interp.frame_context(self.heap, process);
+        let sched = Arc::clone(&self.sched);
         let heap: &mut Heap = self.heap;
-        let mut waiters = None;
+        // The endpoint becomes `Ready` only if it is still `Pending` (§4.20.2): the recipient
+        // may have abandoned it on another worker since the state was read above (ADR-011 A.2).
+        // In parallel mode `#escrowPublished` is arrived at under the same lock, so its pass
+        // precedes every claim (a claimer reads the state under this lock) and the trace keeps
+        // the causal order; one worker arrives after waking the claimers, as slice 1 did, so
+        // the seeded decisions of reference mode are unchanged.
+        let mut published = None;
         ledger.with_endpoint_mut(ep, |r| {
+            if r.state() != EndpointState::Pending {
+                return;
+            }
             r.state.store(EndpointState::Ready as u8, Ordering::Release);
             r.unit = Some(unit.0);
             r.region = Some(region.0);
@@ -761,17 +941,42 @@ impl<'vm> Executor<'vm> {
                 };
                 let _ = rt_set_slot(heap, r.handle, transfer_receiver::STATE, state);
             }
-            waiters = Some(std::mem::take(&mut r.waiters));
+            let waiters = std::mem::take(&mut r.waiters);
+            let reach =
+                parallel.then(|| sched.reach(pid, "escrowPublished", role.as_deref(), &context));
+            published = Some((waiters, reach));
         });
-        if let Some(mut waiters) = waiters {
+        let Some((mut waiters, reach)) = published else {
+            // Abandoned between validation and acceptance: the unit, already in escrow, goes to
+            // managed discard and the producer's outcome stays success (§4.20.2, F-34.3-031).
+            if self.interp.authority.discard(region, unit).is_ok() {
+                ledger.note_discarded_unit();
+            }
+            self.interp
+                .quiesce(self.heap, process, &[Domain::Process(pid.0)]);
+            return Assembled::Settled(Settled::Succeeded(self.interp.nil));
+        };
+        let reach = match reach {
+            Some(reach) => reach,
+            None => {
+                self.sched.wake_all(&mut waiters);
+                match self.settlement_checkpoint(pid, process, "escrowPublished") {
+                    Some(id) => Reach::Hold(id),
+                    None => Reach::Proceed,
+                }
+            }
+        };
+        if let Reach::Hold(id) = reach {
+            // A hold keeps the producer parked inside masked publication: the claimers must be
+            // able to claim meanwhile (F-34.3-032), so they are woken now.
             self.sched.wake_all(&mut waiters);
-        }
-        if let Some(id) = self.settlement_checkpoint(pid, process, "escrowPublished") {
             return Assembled::Hold {
                 id,
                 resume: SettlePhase::Record(Settled::Succeeded(nil)),
             };
         }
+        // Parallel mode: the claimers wake once the producer's outcome is published too.
+        self.wake_after_publication(&mut waiters);
         Assembled::Settled(Settled::Succeeded(nil))
     }
 
@@ -827,23 +1032,37 @@ impl<'vm> Executor<'vm> {
             })
             .unwrap_or(false);
         if let Some(mut waiters) = waiters {
-            self.sched.wake_all(&mut waiters);
+            self.wake_after_publication(&mut waiters);
         }
         if terminal {
             ledger.free_endpoint(ep);
         }
     }
 
+    /// Wakes the claimers of the settling producer's endpoint: at once with one worker, after
+    /// the producer's own outcome is published with several (see `deferred_wake`).
+    fn wake_after_publication(&mut self, waiters: &mut WaitList) {
+        if self.is_parallel() && self.deferred_wake.is_none() {
+            self.deferred_wake = Some(std::mem::take(waiters));
+        } else {
+            self.sched.wake_all(waiters);
+        }
+    }
+
+    fn is_parallel(&self) -> bool {
+        !matches!(self.sched.mode(), mt_sched::Mode::Reference { .. })
+    }
+
     /// Recipient termination (§4.20.4, Companion §1.5; allocation-free): every unclaimed
     /// endpoint bound to `pid` is abandoned; a `Ready` unit goes to managed discard (§4.20.1:
     /// authority revoked forever, counted in `ledgerCounts`); records whose producer has settled
     /// are freed, the others stay for the late offer.
-    fn abandon_endpoints_of(&mut self, pid: Pid) {
+    fn abandon_endpoints_of(&mut self, pid: Pid, process: &mut Process) {
         let ledger = Arc::clone(&self.interp.ledger);
         let symbols = self.interp.outcome_symbols;
         let nil = self.interp.nil;
         let heap: &mut Heap = self.heap;
-        let authority = &mut self.interp.authority;
+        let authority = Arc::clone(&self.interp.authority);
         let mut discarded = false;
         ledger.abandon_endpoints_of(
             pid,
@@ -869,7 +1088,7 @@ impl<'vm> Executor<'vm> {
             },
         );
         if discarded {
-            mt_authority::Quiescer::quiesce(&*self.sched, &[Domain::Escrow]);
+            self.interp.quiesce(self.heap, process, &[Domain::Escrow]);
         }
     }
 
@@ -878,6 +1097,34 @@ impl<'vm> Executor<'vm> {
             .well_known_class(position)
             .and_then(|index| self.interp.class_object(self.heap, index).ok())
             .unwrap_or(Oop::NULL)
+    }
+}
+
+/// The oop a raw outcome carries (`Oop::NULL` when none).
+fn raw_oop(raw: &Step) -> Oop {
+    match raw {
+        Step::Done(v) | Step::Terminated(Termination::Unhandled(v)) => *v,
+        _ => Oop::NULL,
+    }
+}
+
+/// `raw` with its oop replaced by `oop` (after a GC point relocated it).
+fn with_raw_oop(raw: Step, oop: Oop) -> Step {
+    match raw {
+        Step::Done(_) => Step::Done(oop),
+        Step::Terminated(Termination::Unhandled(_)) => {
+            Step::Terminated(Termination::Unhandled(oop))
+        }
+        other => other,
+    }
+}
+
+/// `settled` with its payload replaced by `payload` (after a GC point relocated it).
+fn with_payload(settled: Settled, payload: Oop) -> Settled {
+    match settled {
+        Settled::Succeeded(_) => Settled::Succeeded(payload),
+        Settled::Failed(_, minimal) => Settled::Failed(payload, minimal),
+        Settled::Cancelled(_) => Settled::Cancelled(payload),
     }
 }
 
@@ -990,10 +1237,14 @@ impl Interpreter {
         };
         // Trusted writes into a runtime-protected object; a layout error here would be a bug
         // in the handle's construction, and settlement cannot report it: the slots stay as
-        // they were.
-        let _ = rt_set_slot(heap, handle, future_object::STATE, state);
+        // they were. `STATE` goes last, behind a release fence: an observer on another worker
+        // that reads a terminal `STATE` (with an acquire fence, `mt-facilities` `futures`)
+        // also sees the outcome and everything the producer wrote before settling (ADR-011
+        // A.2; the single-word stores themselves are `Relaxed`, §3.2).
         let _ = rt_set_slot(heap, handle, future_object::OUTCOME, payload);
         let _ = rt_set_slot(heap, handle, future_object::CHILD, nil);
+        std::sync::atomic::fence(std::sync::atomic::Ordering::Release);
+        let _ = rt_set_slot(heap, handle, future_object::STATE, state);
     }
 }
 

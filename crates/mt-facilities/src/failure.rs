@@ -174,7 +174,6 @@ impl Encoder<'_> {
         boundary::validate(
             heap,
             &interp.authority,
-            interp.authority.boundary_kinds(),
             value,
             self.recipient,
             Mode::RepeatedSharing,

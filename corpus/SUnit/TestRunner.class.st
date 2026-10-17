@@ -15,8 +15,8 @@ skipped test is read from its description's tag #TestSkipped the same way. A tes
 forever would park the runner at its awaitOutcome (the reference executor reports the deadlock);
 the independent tasks of M2 become a TaskScope in M4.
 
-manytalk test keeps its host-side driver — one process per test under the reference executor,
-crates/manytalk/src/test.rs — which already isolates tests this way and writes the results schema
+manytalk test keeps its host-side driver — one process per test under the reference or the
+parallel executor, crates/manytalk/src/test.rs — which already isolates tests this way and writes the results schema
 of docs/conformance.md; the isolated in-image runner is the corpus-side API with the same
 isolation, for a workspace or a tool (TestRunner isolated runAll). Future >> awaitOutcome lands
 with WS-F2; until then the isolated mode fails with MessageNotUnderstood at the first case."

@@ -50,7 +50,7 @@ layout. Every tool answers `--help`.
 | `python3 tools/conformance_sync.py --sync` | Write those selectors into the `tests` fields, flip `missing → planned` (and `planned → missing` when a row's tests all disappeared), regenerate `docs/coverage.md` |
 | `python3 tools/conformance_sync.py --check` | Fail when a selector in the matrix is not defined in the corpus, a pragma names an unknown ID, a pragma is malformed, a selector is defined twice, or `--sync` would change the matrix; hand-linked Rust test names (`mt-conformance::<module>::<test>`) are kept by `--sync` and exempt from the corpus lookup |
 | `python3 tools/conformance_sync.py --report` | Per-stage counts of rows with and without tests and their statuses |
-| `python3 tools/conformance_results.py RESULTS.json [...]` | Set `passing`/`failing` from one or more results files (schema below); a `skipped` test is listed with its reason and never counts as passing; `--stage N` additionally fails unless every row of stage 1..N is passing; `--require-mode reference\|parallel` fails unless every file declares that `run.mode`; `--require-soak N` fails unless every test of the gated stages passed with `seeds_run >= N` or is skipped with a message; `--dry-run` reports without writing |
+| `python3 tools/conformance_results.py RESULTS.json [...]` | Set `passing`/`failing` from one or more results files (schema below); a `skipped` test is listed with its reason and never counts as passing; `--stage N` additionally fails unless every row of stage 1..N is passing; `--require-mode reference\|parallel` fails unless every file declares that `run.mode`, and the comma list `reference,parallel` admits either mode and requires each to be present (both executors ran; the worst outcome over both decides every row); `--require-soak N` fails unless every test of the gated stages passed with `seeds_run >= N` or is skipped with a message; `--dry-run` reports without writing |
 | `python3 tools/stage2_plan.py [--check]` | Report the stage-2 plan (`conformance/stage2-plan.toml`, section "Stage 2 plan" below) per test form, package, facility and stream; `--check` fails when the plan and the stage-2 rows of the matrix disagree or an entry is malformed (covered by the tools' tests) |
 | `python3 -B -m unittest discover -s tools/tests` | The tools' own tests (fixtures with small corpus trees and matrices; gate in `scripts/check.sh`) |
 
@@ -190,7 +190,10 @@ how the fault-injection rows (X-27.6.10-01, X-27.6.10-02, F-34.3-027) become `pa
 fault-injection build's results file beside the plain build's. `withdrawn` rows never change.
 Exit codes: 0, 1 when a gate fails, 2 on an invalid file; every gate runs and reports before the
 tool exits. `--require-mode reference|parallel` fails unless every ingested file declares that
-`run.mode` (each offending file is named). `--require-soak N` fails unless every test listed by a
+`run.mode` (each offending file is named); `--require-mode reference,parallel` admits files of
+either mode and additionally fails unless each mode is declared by at least one file, so that with
+the worst-outcome rule a row passes only when both executors pass its tests — the "both modes
+must agree" of reference mode below. `--require-soak N` fails unless every test listed by a
 non-withdrawn row of the gated stages (1..N of `--stage`; every assigned stage without it)
 appears `passed` with `seeds_run >= N`, or `skipped` with a message — each skip is printed, so a
 fault-injection test skipped in a build without the feature stays visible, never silent; an
@@ -228,11 +231,18 @@ Race requirements are written as scripted interleavings against those checkpoint
 scheduler and production transactional memory then run the suite as an N-seed soak; both modes
 must agree. From stage 7 reference mode is the differential oracle for Level 0 (§21.4).
 
-Since M2 slice 1 (ADR-011 A.1) reference mode is the default and only executor: `manytalk test
---seed N` fixes the quantum, the band, the wake order and the yield at an unscripted checkpoint;
-`--seeds A..B` aggregates over seeds; the corpus harness is `Checkpoint`, `ScheduleScript`,
-`TestCase >> runSchedule:during:` and `RuntimeFaultInjection` (`corpus/System`, `corpus/SUnit`);
-`Kernel-Tests.SchedulerTest` exercises it.
+Since M2 slice 1 (ADR-011 A.1) reference mode is the default executor. `manytalk test --seed N`
+fixes the quantum, the band, the wake order and the yield at an unscripted checkpoint, and
+`--seeds A..B` aggregates over seeds. The corpus harness is `Checkpoint`, `ScheduleScript`,
+`TestCase >> runSchedule:during:` and `RuntimeFaultInjection` (`corpus/System`, `corpus/SUnit`),
+and `Kernel-Tests.SchedulerTest` exercises it.
+
+Since M2 slice 2 (ADR-011 A.2) the parallel executor exists: `manytalk test --parallel`
+(`--workers N`, default cores − 1) runs the same tests on N workers over the shared heap.
+Installed scripts are honoured and unscripted checkpoints proceed without a decision. A seed is a
+repetition: the label of one run, not a schedule. A suspected deadlock is confirmed with the world
+stopped, and a test is limited to 10 s of wall clock unless `--timeout` says otherwise. The
+1000-seed soak of the stage-2 gate (below) runs in this mode.
 
 ### Schedule scripts
 
@@ -597,7 +607,9 @@ that cross as results are non-authorizing (`Process` references, observation han
 descriptors, and — requirement 3 — transfer receivers for state observation).
 
 **Seeds and replay.** `manytalk test --reference --seed N` fixes every scheduling decision; the
-default seed is 1 and the seed is printed in every failure message. `--seeds 1..1000` runs each
+default seed is 1 and the seed is printed in every failure message. A parallel-mode failure names
+its seed too, but replaying that seed repeats the test, not its interleaving: a reproduction is
+a loop over seeds (`--parallel --seeds 1..5000 --filter ...`). `--seeds 1..1000` runs each
 selected test once per seed and aggregates. A failure reproduces with the same seed, image and
 filter; the optional `checkpoints` trace in the results entry lists the reached names in order for
 the failing seed.
@@ -636,8 +648,9 @@ keys, so existing files remain valid.
   (the same test repeated) stays legal and aggregates the same way.
 
 `conformance_results.py` has both options: `--require-mode reference|parallel` (in since M2
-slice 1) fails unless every ingested file declares that `run.mode`; `--require-soak N` (in since
-WS-D round 2; the soak file that satisfies it arrives with the parallel executor, WS-A2) fails
+slice 1; the comma list `reference,parallel` since slice 2) fails unless every ingested file
+declares that `run.mode` (with the list: one of them, and each by some file); `--require-soak N`
+(in since WS-D round 2; the soak files that satisfy it come from the parallel executor, WS-A2) fails
 unless every test listed by a row of the gated stages appears with `seeds_run >= N` and
 `passed`, or `skipped` with a message (each skip is listed, so fault-injection tests skipped in
 the parallel build are visible, not silent). `manytalk test` writes every addition above:
@@ -659,24 +672,65 @@ cargo build --release --features fault-injection -p manytalk --target-dir target
 # 2. The Rust rows, through the cargo test adapter (a relative path is taken from the root)
 MT_RESULTS=build/rust.json cargo test -p mt-conformance --test ledger_rows
 python3 tools/conformance_results.py build/results.json build/results-fi.json build/rust.json --stage 2 --require-mode reference
-# 3. The soak (parallel executor, WS-A2): every stage-2 test over 1000 seeds, Rust rows included
-./target/release/manytalk test --workers 15 --seeds 1..1000 --coverage -o build/results-soak.json
-MT_RESULTS=build/results-soak.json MT_RESULTS_MODE=parallel cargo test -p mt-conformance --test ledger_rows
-python3 tools/conformance_results.py build/results-soak.json --stage 2 --require-mode parallel --require-soak 1000
+# 3. The soak (parallel executor, ADR-011 A.2): the packages that hold every stage-1 and stage-2
+#    test, plus the scheduler and facility suites, over 1000 seeds; the injection tests in the
+#    fault-injection build; the Rust rows over 1000 seeds, merged into the soak file
+./target/release/manytalk test --parallel --seeds 1..1000 --filter Conformance- \
+    --filter Examples-ProgrammingModel --filter SchedulerTest --filter ConcurrencyFacilitiesTest \
+    --filter HandOverTest --filter SharedCellLitmusTest --coverage -o build/results-soak.json
+./target/fi/release/manytalk test --parallel --seeds 1..1000 --filter ConformanceExhaustionTest \
+    --coverage -o build/results-fi-soak.json
+MT_RESULTS=build/results-soak.json MT_SOAK_SEEDS=1000 cargo test -p mt-conformance --test ledger_rows
+# 4. The gate: both executors, every row of stages 1 and 2, every test over 1000 seeds
+python3 tools/conformance_results.py build/results.json build/results-fi.json build/rust.json \
+    build/results-soak.json build/results-fi-soak.json --stage 2 --require-mode reference,parallel \
+    --require-soak 1000
 python3 tools/stage2_plan.py --check
 python3 tools/conformance_sync.py --check
 ```
 
-`--stage 2` keeps its meaning (every row of stages 1 and 2 `passing`, `withdrawn` exempt): 100%
-in reference mode first, then the soak clean. The Rust rows are reported through the `cargo test`
-adapter into the same schema and gated the same way; merging them into the corpus run's file
-(`MT_RESULTS=build/results.json`) works as well. The fault-injection tests are `skipped` in
-`build/results.json` and `passed` in `build/results-fi.json`; the worst-outcome rule makes the
-pass count, so the three injection rows are `passing` only when the fault-injection file is on
-the command line. Step 3 fails until WS-A2 produces the soak file — `--require-soak` exists so
-that the gate is one command on the day it does. Interleaving tests are additionally run under
-`--seed 7` and `--seeds 1..20` in reference mode to show that their scripted orders hold under
-every seed (a fully constrained script is seed-independent, ADR-011 A.1 rule 4).
+`--stage 2` keeps its meaning (every row of stages 1 and 2 `passing`, `withdrawn` exempt). Step 2
+is the reference half on its own: 100% in reference mode. Step 4 ingests the reference files and
+the soak files together, which states the whole gate in one command:
+
+- `--require-mode reference,parallel` requires both executors to be present;
+- the worst-outcome rule fails a row that either executor fails;
+- `--require-soak 1000` requires every test of the gated rows to have passed over 1000 seeds.
+
+At equal outcome the entry with the larger `seeds_run` wins, so the soak files' entries carry the
+seed count. A single-seed reference entry never satisfies the soak, and a soak entry never hides a
+reference failure.
+
+**Why a selection.** The soak runs the packages that hold every test a stage-1 or stage-2 row
+lists — `Conformance-*` (the fault-injection tests skip in the plain build and run in the
+fault-injection build's soak) and `Examples-ProgrammingModel`. It adds four classes of
+`Kernel-Tests`:
+
+- `SchedulerTest` and `ConcurrencyFacilitiesTest`, the executor's and the facilities' own suites;
+- `HandOverTest`, ADR-015's cross-worker visibility tests for the hand-overs H1, H2, H4 and H6;
+- `SharedCellLitmusTest`, the store-buffering, message-passing and IRIW litmus tests on executor
+  workers.
+
+The 168 tests take 524 s over 1000 seeds under 15 workers, about 0.5 s per seed (load
+average 3–8 while other jobs ran). The whole suite takes 76 s per seed in parallel mode,
+because a few Kernel and Web-Server tests run for seconds, so 1000 seeds of it would take a day.
+The full suite runs once under each executor instead: `manytalk test --parallel --timeout 120`
+must report the same counts as `manytalk test`. `WebSocketFrameTest>>testSixtyFourBitLength` alone
+runs for more than the 10 s default limit of parallel mode.
+
+**The Rust rows.** The cargo test adapter writes the Rust rows (`MT_SOAK_SEEDS=1000` makes every
+row test run 1000 seeds, a deterministic body repeated) into the same schema, and they are gated
+the same way. Merging them into the corpus run's file (`MT_RESULTS=build/results.json`) works as
+well.
+
+**The fault-injection tests.** They are `skipped` in the plain build's files and `passed` in the
+fault-injection build's files. The worst-outcome rule makes the pass count, so the three
+injection rows are `passing` only when the fault-injection files are on the command line.
+
+**Interleaving tests.** They additionally run under `--seed 7` and `--seeds 1..20` in reference
+mode, to show that their scripted orders hold under every seed: a fully constrained script is
+seed-independent (ADR-011 A.1 rule 4). In parallel mode a seed is a repetition, not a schedule.
+Installed scripts are honoured, and the real interleaving of the workers explores the rest.
 
 ### The harness in use
 

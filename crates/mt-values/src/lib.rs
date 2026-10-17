@@ -276,8 +276,8 @@ impl Values {
         self.ctx
     }
 
-    pub(crate) fn generator_mut(&mut self) -> &mut DomainGenerator {
-        &mut self.generator
+    pub(crate) fn generator(&self) -> &DomainGenerator {
+        &self.generator
     }
 }
 

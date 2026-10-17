@@ -5,7 +5,7 @@ use mt_authority::Recipient;
 use mt_bytecode::layout::{block, method};
 use mt_core::layout::{block_closure, context, safe_callable, well_known_classes};
 use mt_core::{Oop, Tag};
-use mt_heap::{AllocRequest, Heap};
+use mt_heap::{AllocRequest, Heap, Roots};
 use mt_process::{Frame, FrameKind, Process};
 
 use super::{PrimCall, PrimResult};
@@ -349,6 +349,18 @@ pub(crate) fn activate_safe_callable(
     process: &mut Process,
     nargs: usize,
 ) -> Result<(), VmError> {
+    activate_safe_callable_for(interp, heap, process, nargs, None)
+}
+
+/// [`activate_safe_callable`] for a process other than the running one (`childCreate`'s child):
+/// `creator`, the running process, stays rooted across the allocations (each is a GC point).
+pub(crate) fn activate_safe_callable_for(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    nargs: usize,
+    mut creator: Option<&mut Process>,
+) -> Result<(), VmError> {
     let base = process.stack.len() - nargs;
     let callable = process.stack[base - 1];
     let template = rt_slot(heap, callable, safe_callable::TEMPLATE)?;
@@ -375,12 +387,15 @@ pub(crate) fn activate_safe_callable(
     let mark = interp.scratch.len();
     // Outermost first so each level can point at the one outside it.
     for level in (0..levels).rev() {
-        let ctx = interp.alloc(
-            heap,
-            process,
-            AllocRequest::pointers(class, context::NAMED_SLOTS + width[level])
-                .with_tag(Tag::RUNTIME),
-        )?;
+        let request = AllocRequest::pointers(class, context::NAMED_SLOTS + width[level])
+            .with_tag(Tag::RUNTIME);
+        let ctx = match creator.as_deref_mut() {
+            Some(creator) => {
+                let mut roots: [&mut dyn Roots; 2] = [creator, &mut *process];
+                interp.alloc_rooted(heap, &mut roots, request)?
+            }
+            None => interp.alloc(heap, process, request)?,
+        };
         rt_set_slot(heap, ctx, context::PROCESS, process.object)?;
         if let Some(&outer) = interp.scratch.get(mark..).and_then(|s| s.last()) {
             rt_set_slot(heap, ctx, context::OUTER, outer)?;

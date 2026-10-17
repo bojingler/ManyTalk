@@ -78,63 +78,106 @@ pub fn global_at_put(
     if let Err(f) = mt_authority::shared_store_check(&interp.authority, heap, value) {
         return Ok(fault(interp, heap, process, call, f));
     }
-    if let Some(i) = global_index(interp, heap, key)? {
-        let globals = special(heap, interp, special_objects::GLOBALS)?;
-        let bindings = rt_slot(heap, globals, globals_table::BINDINGS)?;
-        let binding = rt_slot(heap, bindings, i)?;
-        rt_set_slot(heap, binding, global_binding::VALUE, value)?;
-        interp.epoch_store_hook(0);
-        return Ok(PrimResult::Return(value));
-    }
-    let array_class = interp.require_class(well_known_classes::ARRAY)?;
-    let binding = interp.alloc(
-        heap,
-        process,
-        AllocRequest::pointers(array_class, global_binding::SLOT_COUNT)
-            .with_tag(Tag(IMAGE_SHARED_TAG)),
-    )?;
-    rt_set_slot(heap, binding, global_binding::KEY, call.arg(process, 0))?;
-    rt_set_slot(heap, binding, global_binding::VALUE, call.arg(process, 1))?;
-    let mark = interp.scratch.len();
-    interp.scratch.push(binding);
-    let globals = special(heap, interp, special_objects::GLOBALS)?;
-    let keys = rt_slot(heap, globals, globals_table::KEYS)?;
-    let size = rt_int(heap, globals, globals_table::SIZE)? as usize;
-    if size >= heap.len(keys) {
-        let capacity = (size * 2).max(8);
-        for slot in [globals_table::KEYS, globals_table::BINDINGS] {
+    // The code-modification boundary (§28.3, ADR-015 H7): the binding and larger tables are
+    // allocated first, then the table is re-read and changed with the world stopped, so no worker
+    // reads a global half rebound or a table half shifted; preparation made stale by another
+    // worker's change meanwhile is done again.
+    loop {
+        let mark = interp.scratch.len();
+        if global_index(interp, heap, call.arg(process, 0))?.is_none() {
+            let array_class = interp.require_class(well_known_classes::ARRAY)?;
+            let binding = interp.alloc(
+                heap,
+                process,
+                AllocRequest::pointers(array_class, global_binding::SLOT_COUNT)
+                    .with_tag(Tag(IMAGE_SHARED_TAG)),
+            )?;
+            rt_set_slot(heap, binding, global_binding::KEY, call.arg(process, 0))?;
+            rt_set_slot(heap, binding, global_binding::VALUE, call.arg(process, 1))?;
+            interp.scratch.push(binding);
             let globals = special(heap, interp, special_objects::GLOBALS)?;
-            let array = rt_slot(heap, globals, slot)?;
-            let grown = interp.grow_array(heap, process, array, capacity)?;
-            let globals = special(heap, interp, special_objects::GLOBALS)?;
-            rt_set_slot(heap, globals, slot, grown)?;
+            let size = rt_int(heap, globals, globals_table::SIZE)? as usize;
+            if size >= heap.len(rt_slot(heap, globals, globals_table::KEYS)?) {
+                for slot in [globals_table::KEYS, globals_table::BINDINGS] {
+                    let globals = special(heap, interp, special_objects::GLOBALS)?;
+                    let array = rt_slot(heap, globals, slot)?;
+                    let class = heap.class_index(array);
+                    let tag = heap.tag(array);
+                    let larger = interp.alloc(
+                        heap,
+                        process,
+                        AllocRequest::pointers(class, (size * 2).max(8)).with_tag(tag),
+                    )?;
+                    interp.scratch.push(larger);
+                }
+            }
         }
-    }
-    let binding = interp.scratch[mark];
-    interp.scratch.truncate(mark);
-    let globals = special(heap, interp, special_objects::GLOBALS)?;
-    let keys = rt_slot(heap, globals, globals_table::KEYS)?;
-    let bindings = rt_slot(heap, globals, globals_table::BINDINGS)?;
-    // The builder leaves KEYS sorted by byte order; keep it that way.
-    let name = crate::runtime::rt_bytes(heap, call.arg(process, 0))?.to_vec();
-    let mut at = size;
-    for i in 0..size {
-        let k = rt_slot(heap, keys, i)?;
-        if crate::runtime::rt_bytes(heap, k)? > name.as_slice() {
-            at = i;
-            break;
+        let mut stop = interp.stop_world(heap, process);
+        let (key, value) = (call.arg(process, 0), call.arg(process, 1));
+        let globals = special(&stop, interp, special_objects::GLOBALS)?;
+        let mut keys = rt_slot(&stop, globals, globals_table::KEYS)?;
+        let mut bindings = rt_slot(&stop, globals, globals_table::BINDINGS)?;
+        if let Some(i) = global_index(interp, &stop, key)? {
+            let binding = rt_slot(&stop, bindings, i)?;
+            rt_set_slot(&mut stop, binding, global_binding::VALUE, value)?;
+            interp.epoch_store_hook(0);
+            drop(stop);
+            interp.scratch.truncate(mark);
+            return Ok(PrimResult::Return(value));
         }
+        if interp.scratch.len() == mark {
+            // Another worker removed the binding meanwhile: prepare one.
+            drop(stop);
+            continue;
+        }
+        let binding = interp.scratch[mark];
+        let size = rt_int(&stop, globals, globals_table::SIZE)? as usize;
+        if size >= stop.len(keys) {
+            let prepared = (interp.scratch.len() == mark + 3)
+                .then(|| (interp.scratch[mark + 1], interp.scratch[mark + 2]))
+                .filter(|(k, _)| stop.len(*k) > size);
+            let Some((larger_keys, larger_bindings)) = prepared else {
+                drop(stop);
+                interp.scratch.truncate(mark);
+                continue;
+            };
+            for i in 0..size {
+                let (k, b) = (rt_slot(&stop, keys, i)?, rt_slot(&stop, bindings, i)?);
+                rt_set_slot(&mut stop, larger_keys, i, k)?;
+                rt_set_slot(&mut stop, larger_bindings, i, b)?;
+            }
+            rt_set_slot(&mut stop, globals, globals_table::KEYS, larger_keys)?;
+            rt_set_slot(&mut stop, globals, globals_table::BINDINGS, larger_bindings)?;
+            (keys, bindings) = (larger_keys, larger_bindings);
+        }
+        // The builder leaves KEYS sorted by byte order; keep it that way.
+        let name = crate::runtime::rt_bytes(&stop, key)?.to_vec();
+        let mut at = size;
+        for i in 0..size {
+            let k = rt_slot(&stop, keys, i)?;
+            if crate::runtime::rt_bytes(&stop, k)? > name.as_slice() {
+                at = i;
+                break;
+            }
+        }
+        for i in (at..size).rev() {
+            let (k, b) = (rt_slot(&stop, keys, i)?, rt_slot(&stop, bindings, i)?);
+            rt_set_slot(&mut stop, keys, i + 1, k)?;
+            rt_set_slot(&mut stop, bindings, i + 1, b)?;
+        }
+        rt_set_slot(&mut stop, keys, at, key)?;
+        rt_set_slot(&mut stop, bindings, at, binding)?;
+        rt_set_slot(
+            &mut stop,
+            globals,
+            globals_table::SIZE,
+            small(size as i64 + 1),
+        )?;
+        interp.bump_code_epoch();
+        drop(stop);
+        interp.scratch.truncate(mark);
+        return Ok(PrimResult::Return(call.arg(process, 1)));
     }
-    for i in (at..size).rev() {
-        let (k, b) = (rt_slot(heap, keys, i)?, rt_slot(heap, bindings, i)?);
-        rt_set_slot(heap, keys, i + 1, k)?;
-        rt_set_slot(heap, bindings, i + 1, b)?;
-    }
-    rt_set_slot(heap, keys, at, call.arg(process, 0))?;
-    rt_set_slot(heap, bindings, at, binding)?;
-    rt_set_slot(heap, globals, globals_table::SIZE, small(size as i64 + 1))?;
-    interp.bump_code_epoch();
-    Ok(PrimResult::Return(call.arg(process, 1)))
 }
 
 /// `SystemDictionary >> includesKey:`.

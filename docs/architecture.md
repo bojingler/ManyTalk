@@ -23,7 +23,7 @@ mt-process             Process, segmented stacks, frames, cancellation, checkpoi
 mt-authority           domains, regions, footprints, leases, escrow, access barrier (consumes Quiescer)
 mt-ledger              admission records, minimal failure representation, settlement walkers
 mt-values              descriptors, equality domains, completion, semantic =/hash
-mt-heap                TLABs, chunks, moving GC, safepoints, IdTable, image I/O
+mt-heap                shared heap, worker handles + TLABs, chunks, moving GC, safepoint handshake, IdTable, image I/O
 mt-core                Oop tagging, header layout, IDs, error categories
 mt-syntax → mt-compiler → mt-bytecode      (compiler side; mt-bytecode is shared with the runtime)
 mt-net                 external effects: sockets, files, clock, entropy
@@ -110,11 +110,40 @@ Cancellation requests are set by capability holders and delivered only at `park(
 checks and safepoint polls when `mask_depth == 0`; only the runtime masks, during continuation
 establishment, publication, authority return and settlement.
 
-The scheduler runs N workers per pool over Chase–Lev deques and a global injection queue, with
-stealing filtered by pool eligibility and three priority bands under weighted round-robin. A
-per-worker `attention` word polled at sends and backward branches carries GC, quiescence and
-cancellation. `--reference` replaces this with one deterministic seedable worker and named
-checkpoints.
+The scheduler runs N workers (default cores − 1) over per-worker deques and a global injection
+queue, with stealing filtered by pool eligibility and three priority bands under weighted
+round-robin. A per-worker `attention` word polled at sends and backward branches stops the
+worker at a safepoint for a collection, a quiescence or a stop. `--reference` replaces this with
+one deterministic seedable worker and named checkpoints. As built in M2 slice 2 (ADR-011 A.2 and
+its implementation notes):
+
+- The deques are mutex-protected band queues; Chase–Lev waits for a measurement that shows the
+  lock.
+- Cancellation reaches a parked target by a wake, not through the attention word.
+- `--reference` stays the default.
+- `--parallel`/`--workers N` select the parallel executor.
+
+**The shared heap (M2 slice 2).** One `SharedHeap` serves every worker:
+
+- *Semispaces.* Two semispaces of atomic words are reserved at their maximum size, so a word
+  never moves and every access is a single-word atomic (§3.2); shared cells use SeqCst (§3.3).
+- *Worker handles.* Each worker holds a `Heap` handle with its own TLAB, attempt chunks,
+  identity-hash stream and ID block.
+- *Rounds.* An allocation that finds the space above the threshold leads a round of the
+  safepoint handshake (`mt_heap::handshake`). The leader sets every other worker's attention
+  word and waits until each slot is `PARKED` (or takes an `IDLE` slot to `HELD`). It then copies
+  the live graph, tracing the roots the parked workers *lent* in place, and releases the round.
+  Authority quiescence and image save are the same round without a copy. A code modification
+  (§28.3) rewrites its method dictionary or the globals table inside such a round (a *world
+  stop*, ADR-015 H7).
+- *Hand-overs.* Owned words are plain relaxed atomics with no fence (ADR-015). Every movement of
+  a process or of authority between workers is a synchronizing hand-over: the scheduler's slot
+  and queue mutexes, the round's acknowledge and release, the ledger's locks, the service
+  queue. ADR-011's slice-2 notes list each with its ordering.
+- *Shared state.* State every worker must see lives in the session's `World` (code epoch,
+  outcomes, fault scope, symbol lock) and in `SharedTables` (`RwLock<AuthorityTables>`).
+  Facility handles are published with release/acquire ordering: settlement writes `STATE` last,
+  and observers read it first.
 
 The **admission ledger** (§27.6) holds fixed-capacity slabs of `ChildRecord`, `LeaseRecord`,
 `EndpointRecord` and `AggregateRecord`, reserved at VM start and grown only outside acceptance.

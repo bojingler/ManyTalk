@@ -15,7 +15,9 @@ use mt_core::layout::RUNTIME_LAYOUT_VERSION;
 
 use crate::run::RunArgs;
 use crate::serve::ServeArgs;
-use crate::session::{RuntimeOptions, primitive_effects, primitive_registry};
+use crate::session::{
+    ExecutorMode, RuntimeOptions, default_workers, primitive_effects, primitive_registry,
+};
 use crate::test::TestArgs;
 
 /// The general help text.
@@ -39,10 +41,14 @@ Commands:
   version                         print the version
   help [command]                  print this text, or the help of one command
 
-Runtime options (before or after the command; ADR-011 A.1):
-  --reference               the deterministic single-worker reference executor (the default and
-                            only executor of M2; the parallel executor arrives with slice 2)
-  --seed <n>                the seed of every scheduling decision (default 1)
+Runtime options (before or after the command; ADR-011 A):
+  --reference               the deterministic single-worker reference executor (the default):
+                            every scheduling decision is drawn from the seed
+  --parallel                the parallel executor: cores − 1 worker threads over the shared heap
+                            (ADR-011 A.2); the real clock, no seeded decision
+  --workers <n>             the parallel executor with <n> worker threads (the calling thread is
+                            one of them; 1 runs the parallel scheduler on one thread)
+  --seed <n>                the seed of every scheduling decision (default 1; reference mode)
   --seeds <a>..<b>          `test`: run each selected test once per seed and aggregate
   --timeout <seconds>       `test`: wall-clock limit of one test (none by default in reference
                             mode, whose deadlock detection is structural; 10 s in parallel mode)
@@ -123,14 +129,19 @@ its seed.
 
 Options:
   --image <image>            the image to load
-  --filter <substring>       run only the tests whose Package.Class>>selector contains it
+  --filter <substring>       run only the tests whose Package.Class>>selector contains it;
+                             repeatable, a test runs when it matches any of them
   --coverage -o <file>       write the version-1 results file of docs/conformance.md (with
                              run.mode, run.seed or run.seeds, and per test seed or
                              seeds_run/failed_seeds, orders and checkpoints)
   --seed <n>                 the seed of every scheduling decision (default 1)
   --seeds <a>..<b>           run every selected test once per seed; the worst outcome counts
-  --timeout <seconds>        wall-clock limit of one test (none by default: a parked test is a
-                             structural deadlock, a runaway one exhausts the step budget)
+                             (a parallel soak: `--parallel --seeds 1..1000`)
+  --timeout <seconds>        wall-clock limit of one test (none by default in reference mode: a
+                             parked test is a structural deadlock, a runaway one exhausts the
+                             step budget; 10 s in parallel mode)
+  --parallel, --workers <n>  run under the parallel executor (run.mode \"parallel\" in the
+                             results file)
 ";
 
 /// Help of `manytalk serve`.
@@ -244,7 +255,22 @@ fn parse_runtime_flag(
     runtime: &mut RuntimeOptions,
 ) -> Result<bool, String> {
     match args[*i].as_str() {
-        "--reference" => {}
+        "--reference" => runtime.executor = ExecutorMode::Reference,
+        "--parallel" => {
+            if !runtime.is_parallel() {
+                runtime.executor = ExecutorMode::Parallel {
+                    workers: default_workers(),
+                };
+            }
+        }
+        "--workers" => {
+            let text = value(args, i, "--workers")?;
+            let workers = u32::try_from(parse_u64(&text)?)
+                .ok()
+                .filter(|n| (1..=4096).contains(n))
+                .ok_or_else(|| format!("`{text}` is not a worker count between 1 and 4096"))?;
+            runtime.executor = ExecutorMode::Parallel { workers };
+        }
         "--seed" => runtime.seed = parse_u64(&value(args, i, "--seed")?)?,
         "--seeds" => runtime.seeds = Some(parse_seeds(&value(args, i, "--seeds")?)?),
         "--timeout" => {
@@ -287,6 +313,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
             "--version" | "-V" => return Ok(Command::Version),
             "--reference" => {
                 reference = true;
+                runtime.executor = ExecutorMode::Reference;
                 i += 1;
             }
             other if other.starts_with('-') => {
@@ -423,7 +450,7 @@ fn parse_test(args: &[&String], runtime: RuntimeOptions) -> Result<Command, Stri
     while i < args.len() {
         match args[i].as_str() {
             "--image" => test.image = Some(PathBuf::from(value(args, &mut i, "--image")?)),
-            "--filter" => test.filter = Some(value(args, &mut i, "--filter")?),
+            "--filter" => test.filters.push(value(args, &mut i, "--filter")?),
             "--coverage" => test.coverage = true,
             "-o" | "--output" => test.output = Some(PathBuf::from(value(args, &mut i, "-o")?)),
             flag if is_help(flag) => return Ok(Command::Help(Some("test".into()))),
@@ -881,10 +908,24 @@ mod tests {
             .unwrap(),
             Command::Test(TestArgs {
                 image: None,
-                filter: Some("Safe".into()),
+                filters: vec!["Safe".into()],
                 coverage: true,
                 output: Some(PathBuf::from("r.json")),
                 runtime: RuntimeOptions::default(),
+            })
+        );
+        assert_eq!(
+            parse(&args(&[
+                "test",
+                "--filter",
+                "Conformance-",
+                "--filter",
+                "SchedulerTest"
+            ]))
+            .unwrap(),
+            Command::Test(TestArgs {
+                filters: vec!["Conformance-".into(), "SchedulerTest".into()],
+                ..TestArgs::default()
             })
         );
         assert_eq!(

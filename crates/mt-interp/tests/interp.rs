@@ -2148,14 +2148,14 @@ fn method_installation_bumps_the_epoch_and_protects_value_semantics() {
     );
 
     w.finish();
-    let epoch_before = w.interp().code_epoch;
+    let epoch_before = w.interp().code_epoch();
     let (r, log) = w.script("installAndCall");
     assert!(
         w.is_symbol(log[0], "base") && w.is_symbol(log[1], "alt"),
         "the cached describe was invalidated by the install"
     );
     assert!(w.is_symbol(r, "gone"));
-    assert!(w.interp().code_epoch >= epoch_before + 2);
+    assert!(w.interp().code_epoch() >= epoch_before + 2);
     let r = w.eval("Script", "protectedInstall");
     assert!(w.is_symbol(r, "protected"), "{r:?}");
     let r = w.eval("Script", "identityInstall");

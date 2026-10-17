@@ -172,6 +172,41 @@ included, has a `ChildRecord` and a `Future` handle; the record dies at settleme
 carries the outcome. Lease and aggregate records, the Chase–Lev deque and the attention word
 arrive with M4 and slice 2.
 
+## Implementation notes (M2 slice 2, WS-A2, 2026-10-17)
+
+The parallel executor of ADR-011 A.2 implements the scheduler paragraph above, with these
+adjustments:
+
+- **Workers.** `--parallel`/`--workers N` start N workers (default cores − 1); the CLI's thread
+  is worker 0. Each worker has its own `Interpreter` (method cache, scratch, special oops) and
+  its own heap handle. They share the scheduler, the ledger, the authority tables and the
+  interpreter `World`.
+- **Deques.** Each worker's deque is three band queues under one mutex (`WorkDeque`). The owner
+  pops the front and requeues at the back (FIFO within a band, the service guarantee of §27.2
+  per worker). Thieves take the back, high band first, pool-checked. The global injection queue
+  takes wakes and spawns from threads that are not workers. Chase–Lev stays behind ADR-007.
+- **Bands and pools.** The band is chosen by a deterministic weighted round-robin. One default
+  pool is served by every worker; the second pool and `Task priority:` are not built.
+- **Helping and parking.** Helping is `Scheduler::prefer` (B.5): the waiting worker takes the
+  producer to the front of its own deque. `park()` releases the worker, and an idle worker
+  waits on the scheduler's condition variable with its roots lent to the handshake.
+- **The attention word.** It is `WorkerSlot.attention` in `mt-heap` and carries `SAFEPOINT`
+  (collection or quiescence) and `STOP`. A request to cancel a waiting process wakes it instead:
+  the request word is per process, and delivery stays at the reissued send's safepoint
+  (ADR-011 B.4).
+- **Parallel-mode differences.** Parallel mode uses the real clock and draws nothing from the
+  seed. It confirms a suspected deadlock with the world stopped, and the per-test timeout
+  defaults to 10 s.
+
+The two open questions below are answered:
+
+- *Collection inside allocation.* The discipline was kept and extended: allocation sites,
+  quiescence sites and parks are GC points, and no oop lives in a Rust local across one.
+  `MANYTALK_GC_STRESS=N` checks it in either mode.
+- *Safepoint handshake.* It lives in `mt_heap::handshake`. A collection is led by the allocating
+  worker; quiescence is led through `Interpreter::quiesce`, which runs `Heap::quiesce` and then
+  the scheduler's `Quiescer::quiesce`, which flushes the parked processes' caches.
+
 ## Evidence
 
 `spikes/flat-loop` (2026-10-17; `RESULTS.md` there has the details). A throwaway flat interpreter

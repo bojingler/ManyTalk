@@ -7,7 +7,9 @@ clock, the explicit cancellation point, the diagnostics and the fault hook witho
 A deadlock cannot be a passing test (the test itself would be parked): manytalk run --eval
 'Checkpoint await: #never' shows the report, and the Rust tests of mt-sched cover its shape.
 Delivering a cancelled future's cancellation to the observer terminates the observer, so that
-leg is covered by the Rust executor tests too."
+leg is covered by the Rust executor tests too. The same tests pass under the parallel executor
+(manytalk test --parallel, ADR-011 A.2), which honours installed scripts and lets unscripted
+checkpoints proceed; only reference mode replays an interleaving from its seed."
 Class {
 	#name : #SchedulerTest,
 	#superclass : #TestCase,
@@ -185,15 +187,29 @@ SchedulerTest >> testCancellationIsDeliveredAtThePark [
 
 { #category : #tests }
 SchedulerTest >> testCancellationRunsTheCleanups [
+	"The task is cancelled while it waits inside ensure:, so the cleanup runs. It is cancelled
+	only once it waits: under the parallel executor a few yields of this process do not make
+	another worker run the task that far, and a task cancelled before it entered ensure: has no
+	cleanup to run (ADR-011 A.2)."
 	| task future witness |
-	witness := [ [ Checkpoint await: #neverArrivesEither. #unreachable ] ensure: [ Checkpoint reach: #cleanupRan ]. nil ].
+	witness := [
+		Processor activeProcess name: 'cleanupWitness'.
+		[ Checkpoint await: #neverArrivesEither. #unreachable ] ensure: [ Checkpoint reach: #cleanupRan ].
+		nil ].
 	task := Task execute: witness.
 	future := task observation.
-	5 timesRepeat: [ Processor yield ].
+	[ self isWaitingAtACheckpoint: 'cleanupWitness' ] whileFalse: [ Processor yield ].
 	task cancel.
 	[ future isPending ] whileTrue: [ Processor yield ].
 	self assert: future isCancelled.
 	self assert: (RuntimeDiagnostics checkpointTrace includes: #cleanupRan)
+]
+
+{ #category : #fixture }
+SchedulerTest >> isWaitingAtACheckpoint: aName [
+	"Whether the process named aName waits at a checkpoint (RuntimeDiagnostics processes, §31)."
+	^ RuntimeDiagnostics processes anySatisfy: [ :each |
+		(each at: 2) = aName and: [ (each at: 4) == #waiting and: [ (each at: 5) == #checkpoint ] ] ]
 ]
 
 { #category : #tests }
