@@ -1,0 +1,380 @@
+//! Blocks, compiled code and safe callables (`corpus/PRIMITIVES.md` "Blocks, compiled code,
+//! safe callables").
+
+use mt_bytecode::layout::{block, method};
+use mt_core::layout::{block_closure, context, safe_callable, well_known_classes};
+use mt_core::{Oop, Tag};
+use mt_heap::{AllocRequest, Heap};
+use mt_process::{Frame, FrameKind, Process};
+
+use super::{PrimCall, PrimResult};
+use crate::placeholders::{
+    association_object, global_names, pragma_object, safe_callable_template,
+};
+use crate::runtime::{rt_int, rt_set_slot, rt_slot, small};
+use crate::{Interpreter, VmError};
+
+type Out = Result<PrimResult, VmError>;
+
+fn ret(v: Oop) -> Out {
+    Ok(PrimResult::Return(v))
+}
+
+fn is_block(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
+    interp.is_instance_of_well_known(heap, oop, well_known_classes::BLOCK_CLOSURE)
+}
+
+/// `BlockClosure >> value` ... `value:value:value:value:` (arity from the sending method).
+pub fn block_value(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let closure = call.receiver(process);
+    if !is_block(interp, heap, closure) {
+        return Ok(PrimResult::Fail);
+    }
+    match interp.activate_block(heap, process, closure, call.arity) {
+        Ok(()) => Ok(PrimResult::Pushed),
+        Err(VmError::WrongArity { .. }) => Ok(PrimResult::Fail),
+        Err(e) => Err(e),
+    }
+}
+
+/// `BlockClosure >> valueWithArguments:`.
+pub fn block_value_with_arguments(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let (closure, array) = (call.receiver(process), call.arg(process, 0));
+    if !is_block(interp, heap, closure)
+        || !interp.is_instance_of_well_known(heap, array, well_known_classes::ARRAY)
+    {
+        return Ok(PrimResult::Fail);
+    }
+    let n = heap.len(array);
+    if interp.block_arity(heap, closure) != Some(n) {
+        return Ok(PrimResult::Fail);
+    }
+    process.stack.truncate(call.base);
+    for i in 0..n {
+        let v = rt_slot(heap, array, i)?;
+        process.stack.push(v);
+    }
+    interp.activate_block(heap, process, closure, n)?;
+    Ok(PrimResult::Pushed)
+}
+
+/// `BlockClosure >> numArgs`.
+pub fn block_num_args(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    match interp.block_arity(heap, call.receiver(process)) {
+        Some(n) => ret(small(n as i64)),
+        None => Ok(PrimResult::Fail),
+    }
+}
+
+/// `BlockClosure >> compiledBlock`.
+pub fn block_compiled_block(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let closure = call.receiver(process);
+    if !is_block(interp, heap, closure) {
+        return Ok(PrimResult::Fail);
+    }
+    ret(rt_slot(heap, closure, block_closure::COMPILED_BLOCK)?)
+}
+
+fn compiled_block_slot(
+    interp: &Interpreter,
+    heap: &Heap,
+    call: &PrimCall,
+    process: &Process,
+    slot: usize,
+) -> Out {
+    let cb = call.receiver(process);
+    if !interp.is_instance_of_well_known(heap, cb, well_known_classes::COMPILED_BLOCK) {
+        return Ok(PrimResult::Fail);
+    }
+    ret(rt_slot(heap, cb, slot)?)
+}
+
+/// `CompiledBlock >> numArgs`.
+pub fn compiled_block_num_args(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    compiled_block_slot(interp, heap, call, process, block::NUM_ARGS)
+}
+
+/// `CompiledBlock >> method`.
+pub fn compiled_block_method(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    compiled_block_slot(interp, heap, call, process, block::HOME_METHOD)
+}
+
+/// `CompiledBlock >> captureManifest`.
+pub fn compiled_block_manifest(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    compiled_block_slot(interp, heap, call, process, block::MANIFEST)
+}
+
+fn method_slot(
+    interp: &Interpreter,
+    heap: &Heap,
+    call: &PrimCall,
+    process: &Process,
+    slot: usize,
+) -> Out {
+    let m = call.receiver(process);
+    if !interp.is_instance_of_well_known(heap, m, well_known_classes::COMPILED_METHOD) {
+        return Ok(PrimResult::Fail);
+    }
+    ret(rt_slot(heap, m, slot)?)
+}
+
+/// `CompiledMethod >> selector`.
+pub fn method_selector(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    method_slot(interp, heap, call, process, method::SELECTOR)
+}
+
+/// `CompiledMethod >> methodClass`.
+pub fn method_class(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    method_slot(interp, heap, call, process, method::CLASS)
+}
+
+/// `CompiledMethod >> numArgs`.
+pub fn method_num_args(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    method_slot(interp, heap, call, process, method::NUM_ARGS)
+}
+
+/// `CompiledMethod >> pragmas`: a fresh Array of `selector -> arguments` Associations.
+pub fn method_pragmas(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let m = call.receiver(process);
+    if !interp.is_instance_of_well_known(heap, m, well_known_classes::COMPILED_METHOD) {
+        return Ok(PrimResult::Fail);
+    }
+    let Some(association) = interp.global_class(heap, global_names::ASSOCIATION) else {
+        return Ok(PrimResult::Fail);
+    };
+    let pragmas = rt_slot(heap, m, method::PRAGMAS)?;
+    let count = if pragmas.is_null() || pragmas == interp.nil {
+        0
+    } else {
+        heap.len(pragmas)
+    };
+    let result = interp.new_array(heap, process, count)?;
+    let mark = interp.scratch.len();
+    interp.scratch.push(result);
+    for i in 0..count {
+        let tag = interp.alloc_tag(process);
+        let pair = interp.alloc_instance(heap, process, association, 0, tag)?;
+        let pragmas = rt_slot(heap, call.receiver(process), method::PRAGMAS)?;
+        let pragma = rt_slot(heap, pragmas, i)?;
+        let selector = rt_slot(heap, pragma, pragma_object::PLACEHOLDER_SELECTOR)?;
+        let arguments = rt_slot(heap, pragma, pragma_object::PLACEHOLDER_ARGUMENTS)?;
+        if heap.len(pair) < association_object::PLACEHOLDER_SLOT_COUNT {
+            interp.scratch.truncate(mark);
+            return Err(VmError::Layout("Association fields"));
+        }
+        rt_set_slot(heap, pair, association_object::PLACEHOLDER_KEY, selector)?;
+        rt_set_slot(heap, pair, association_object::PLACEHOLDER_VALUE, arguments)?;
+        if interp.values.complete(heap, pair).is_err() {
+            interp.scratch.truncate(mark);
+            return Ok(PrimResult::Fail);
+        }
+        let result = interp.scratch[mark];
+        rt_set_slot(heap, result, i, pair)?;
+    }
+    let result = interp.scratch[mark];
+    interp.scratch.truncate(mark);
+    ret(result)
+}
+
+fn is_safe_callable(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
+    interp.is_instance_of_well_known(heap, oop, well_known_classes::SAFE_CALLABLE)
+}
+
+/// `SafeCallable >> value` ... `value:value:value:` (§6.9.4–6.9.5).
+pub fn safe_callable_value(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let callable = call.receiver(process);
+    if !is_safe_callable(interp, heap, callable)
+        || rt_int(heap, callable, safe_callable::ARITY)? != call.arity as i64
+    {
+        return Ok(PrimResult::Fail);
+    }
+    activate_safe_callable(interp, heap, process, call.arity)?;
+    Ok(PrimResult::Pushed)
+}
+
+/// `SafeCallable >> valueWithArguments:`.
+pub fn safe_callable_value_with_arguments(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let (callable, array) = (call.receiver(process), call.arg(process, 0));
+    if !is_safe_callable(interp, heap, callable)
+        || !interp.is_instance_of_well_known(heap, array, well_known_classes::ARRAY)
+    {
+        return Ok(PrimResult::Fail);
+    }
+    let n = heap.len(array);
+    if rt_int(heap, callable, safe_callable::ARITY)? != n as i64 {
+        return Ok(PrimResult::Fail);
+    }
+    process.stack.truncate(call.base);
+    for i in 0..n {
+        let v = rt_slot(heap, array, i)?;
+        process.stack.push(v);
+    }
+    activate_safe_callable(interp, heap, process, n)?;
+    Ok(PrimResult::Pushed)
+}
+
+/// `SafeCallable >> numArgs`.
+pub fn safe_callable_num_args(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let callable = call.receiver(process);
+    if !is_safe_callable(interp, heap, callable) {
+        return Ok(PrimResult::Fail);
+    }
+    ret(rt_slot(heap, callable, safe_callable::ARITY)?)
+}
+
+/// Builds a fresh private environment from the template (one synthetic `Context` per captured
+/// scope level, chained through `OUTER`, `HOME` nil so no non-local return can target it) and
+/// pushes the block activation over the callable and its `nargs` arguments.
+fn activate_safe_callable(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    nargs: usize,
+) -> Result<(), VmError> {
+    let base = process.stack.len() - nargs;
+    let callable = process.stack[base - 1];
+    let template = rt_slot(heap, callable, safe_callable::TEMPLATE)?;
+    let entries = if template.is_null() || template == interp.nil {
+        0
+    } else {
+        heap.len(template) / safe_callable_template::PLACEHOLDER_STRIDE
+    };
+    let mut levels = 0usize;
+    let mut width: Vec<usize> = Vec::new();
+    for e in 0..entries {
+        let level = rt_int(heap, template, e * 3)? as usize;
+        let index = rt_int(heap, template, e * 3 + 1)? as usize;
+        if level == 0 {
+            return Err(VmError::Layout("safe callable template level 0"));
+        }
+        levels = levels.max(level);
+        if width.len() < level {
+            width.resize(level, 0);
+        }
+        width[level - 1] = width[level - 1].max(index + 1);
+    }
+    let class = interp.require_class(well_known_classes::CONTEXT)?;
+    let mark = interp.scratch.len();
+    // Outermost first so each level can point at the one outside it.
+    for level in (0..levels).rev() {
+        let ctx = interp.alloc(
+            heap,
+            process,
+            AllocRequest::pointers(class, context::NAMED_SLOTS + width[level])
+                .with_tag(Tag::RUNTIME),
+        )?;
+        rt_set_slot(heap, ctx, context::PROCESS, process.object)?;
+        if let Some(&outer) = interp.scratch.get(mark..).and_then(|s| s.last()) {
+            rt_set_slot(heap, ctx, context::OUTER, outer)?;
+        }
+        rt_set_slot(heap, ctx, context::FRAME_ID, small(-1))?;
+        rt_set_slot(heap, ctx, context::GENERATION, small(0))?;
+        interp.scratch.push(ctx);
+    }
+    // scratch[mark + k] is the context for level `levels - k`.
+    let callable = process.stack[base - 1];
+    let template = rt_slot(heap, callable, safe_callable::TEMPLATE)?;
+    for e in 0..entries {
+        let level = rt_int(heap, template, e * 3)? as usize;
+        let index = rt_int(heap, template, e * 3 + 1)? as usize;
+        let value = rt_slot(heap, template, e * 3 + 2)?;
+        let ctx = interp.scratch[mark + levels - level];
+        rt_set_slot(heap, ctx, context::NAMED_SLOTS + index, value)?;
+    }
+    let outer = if levels == 0 {
+        Oop::NULL
+    } else {
+        interp.scratch[mark + levels - 1]
+    };
+    interp.scratch.truncate(mark);
+    let code = rt_slot(heap, callable, safe_callable::COMPILED_BLOCK)?;
+    let receiver = rt_slot(heap, callable, safe_callable::RECEIVER)?;
+    let num_args = rt_int(heap, code, block::NUM_ARGS)?;
+    if num_args != nargs as i64 {
+        return Err(VmError::WrongArity {
+            expected: num_args as u16,
+            actual: nargs as u16,
+        });
+    }
+    let num_temps = rt_int(heap, code, block::NUM_TEMPS)? as u16;
+    let bytecodes = rt_slot(heap, code, block::BYTECODES)?;
+    let nil = interp.nil;
+    for _ in nargs..num_temps as usize {
+        process.stack.push(nil);
+    }
+    let mut frame = Frame::new(FrameKind::Block, code, base, num_temps, receiver);
+    frame.bytecodes = bytecodes;
+    frame.outer = outer;
+    process.push_frame(frame);
+    Ok(())
+}

@@ -1,0 +1,858 @@
+//! Objects, reflection, behaviours and values (`corpus/PRIMITIVES.md` "Objects and reflection",
+//! "Values").
+
+use mt_authority::{AccessFault, read_slot_resolving, write_slot_resolving};
+use mt_bytecode::layout::method;
+use mt_core::layout::{class_object, global_binding, method_dictionary, well_known_classes};
+use mt_core::{Branch, Format, Oop, Tag};
+use mt_heap::{AllocRequest, Heap};
+use mt_process::{FaultCompletion, Marker, NativeKind, Process};
+
+use super::{PrimCall, PrimResult, fault, int_arg};
+use crate::placeholders::global_names;
+use crate::runtime::{rt_int, rt_set_slot, rt_slot, small, symbol_is};
+use crate::{Interpreter, VmError};
+
+type Out = Result<PrimResult, VmError>;
+
+fn ret(v: Oop) -> Out {
+    Ok(PrimResult::Return(v))
+}
+
+fn is_completed_value(heap: &Heap, oop: Oop) -> bool {
+    oop.is_reference() && heap.branch(oop) == Branch::Value && heap.is_completed(oop)
+}
+
+/// `Object >> ==`: identity for identity objects, value equality for value receivers (§1.1).
+pub fn identity_equal(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let (a, b) = (call.receiver(process), call.arg(process, 0));
+    let equal = a == b
+        || ((a.is_immediate() || is_completed_value(heap, a))
+            && interp.values.semantic_equal(heap, a, b));
+    ret(interp.boolean(equal))
+}
+
+/// `Object >> =`: identity equality for identity receivers, descriptor-driven equality for
+/// values (§1.7.3).
+pub fn semantic_equal(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    identity_equal(interp, heap, process, call)
+}
+
+/// `Object >> hash`: the identity hash, which is the semantic hash for completed values
+/// (§1.7.5). Construction storage (an uncompleted value) has no definitive hash yet: the
+/// primitive fails and the body signals.
+pub fn semantic_hash(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let a = call.receiver(process);
+    if a.is_reference() && heap.branch(a) == Branch::Value && !heap.is_completed(a) {
+        return Ok(PrimResult::Fail);
+    }
+    identity_hash(interp, heap, process, call)
+}
+
+/// `Object >> identityHash` (§2.2): the header hash of a heap object, the value hash of an
+/// immediate.
+pub fn identity_hash(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let a = call.receiver(process);
+    let h = if a.is_reference() {
+        heap.ident_hash(a)
+    } else {
+        interp.values.semantic_hash(heap, a)
+    };
+    ret(small(i64::from(h)))
+}
+
+/// `Object >> class`.
+pub fn object_class(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    ret(interp.class_of(heap, call.receiver(process))?)
+}
+
+/// `Object >> isReadOnly`: completed values, literal arrays and other `Tag::VALUE` objects.
+pub fn object_is_read_only(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let a = call.receiver(process);
+    let read_only = a.is_immediate() || (a.is_reference() && heap.tag(a) == Tag::VALUE);
+    ret(interp.boolean(read_only))
+}
+
+/// `Object >> perform:withArguments:`: a flat re-dispatch.
+pub fn perform_with_arguments(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let (selector, array) = (call.arg(process, 0), call.arg(process, 1));
+    if !interp.is_instance_of_well_known(heap, selector, well_known_classes::SYMBOL)
+        || !interp.is_instance_of_well_known(heap, array, well_known_classes::ARRAY)
+    {
+        return Ok(PrimResult::Fail);
+    }
+    let arity = interp.selector_arity(heap, selector)?;
+    if heap.len(array) != arity {
+        return Ok(PrimResult::Fail);
+    }
+    process.stack.truncate(call.base);
+    for i in 0..arity {
+        let v = rt_slot(heap, array, i)?;
+        process.stack.push(v);
+    }
+    Ok(PrimResult::Control(
+        interp.send(heap, process, selector, arity, None),
+    ))
+}
+
+fn instance_size(heap: &Heap, oop: Oop) -> usize {
+    heap.class_index_of(oop)
+        .and_then(|c| heap.classes().get(c))
+        .map_or(0, |r| r.instance_size as usize)
+}
+
+/// `Object >> instVarAt:` through the barrier.
+pub fn inst_var_at(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let receiver = call.receiver(process);
+    let Some(index) = int_arg(call, process, 0) else {
+        return Ok(PrimResult::Fail);
+    };
+    if !receiver.is_reference() || index < 1 || index as usize > instance_size(heap, receiver) {
+        return Ok(PrimResult::Fail);
+    }
+    match read_slot_resolving(
+        &interp.authority,
+        &mut process.authority,
+        heap,
+        receiver,
+        index as usize - 1,
+    ) {
+        Ok(v) => ret(v),
+        Err(AccessFault::NoSuchSlot) => Ok(PrimResult::Fail),
+        Err(f) => Ok(fault(interp, heap, process, call, f)),
+    }
+}
+
+/// `Object >> instVarAt:put:` through the barrier.
+pub fn inst_var_at_put(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let receiver = call.receiver(process);
+    let value = call.arg(process, 1);
+    let Some(index) = int_arg(call, process, 0) else {
+        return Ok(PrimResult::Fail);
+    };
+    if !receiver.is_reference() || index < 1 || index as usize > instance_size(heap, receiver) {
+        return Ok(PrimResult::Fail);
+    }
+    match write_slot_resolving(
+        &interp.authority,
+        &mut process.authority,
+        heap,
+        receiver,
+        index as usize - 1,
+        value,
+    ) {
+        Ok(()) => {
+            interp.epoch_store_hook(0);
+            ret(value)
+        }
+        Err(AccessFault::NoSuchSlot) => Ok(PrimResult::Fail),
+        Err(f) => Ok(fault(interp, heap, process, call, f)),
+    }
+}
+
+/// Number of indexed slots of `oop` (0 for immediates and objects without indexed part).
+fn indexed_size(heap: &Heap, oop: Oop) -> usize {
+    if !oop.is_reference() {
+        return 0;
+    }
+    match heap.format(oop) {
+        Format::Bytes | Format::Words => heap.len(oop),
+        _ => heap.len(oop).saturating_sub(instance_size(heap, oop)),
+    }
+}
+
+/// `Object >> basicAt:` through the barrier (bytes and words answer Integers).
+pub fn basic_at(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let receiver = call.receiver(process);
+    let Some(index) = int_arg(call, process, 0) else {
+        return Ok(PrimResult::Fail);
+    };
+    if !receiver.is_reference() || index < 1 || index as usize > indexed_size(heap, receiver) {
+        return Ok(PrimResult::Fail);
+    }
+    let i = index as usize - 1;
+    let result = match heap.format(receiver) {
+        Format::Bytes => {
+            mt_authority::read_byte(&interp.authority, &mut process.authority, heap, receiver, i)
+                .map(|b| small(i64::from(b)))
+        }
+        Format::Words => {
+            mt_authority::read_word(&interp.authority, &mut process.authority, heap, receiver, i)
+                .map(|w| Oop::small_integer(w as i64).unwrap_or(Oop::NULL))
+        }
+        _ => mt_authority::read_slot(
+            &interp.authority,
+            &mut process.authority,
+            heap,
+            receiver,
+            instance_size(heap, receiver) + i,
+        ),
+    };
+    match result {
+        Ok(v) if v.is_null() => Ok(PrimResult::Fail),
+        Ok(v) => ret(v),
+        Err(mt_authority::Denied::Retry) => basic_at(interp, heap, process, call),
+        Err(mt_authority::Denied::Fault(AccessFault::NoSuchSlot)) => Ok(PrimResult::Fail),
+        Err(mt_authority::Denied::Fault(f)) => Ok(fault(interp, heap, process, call, f)),
+    }
+}
+
+/// `Object >> basicAt:put:` through the barrier.
+pub fn basic_at_put(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let receiver = call.receiver(process);
+    let value = call.arg(process, 1);
+    let Some(index) = int_arg(call, process, 0) else {
+        return Ok(PrimResult::Fail);
+    };
+    if !receiver.is_reference() || index < 1 || index as usize > indexed_size(heap, receiver) {
+        return Ok(PrimResult::Fail);
+    }
+    let i = index as usize - 1;
+    let result = match heap.format(receiver) {
+        Format::Bytes => match value.small_integer_value() {
+            Some(b @ 0..=255) => mt_authority::write_byte(
+                &interp.authority,
+                &mut process.authority,
+                heap,
+                receiver,
+                i,
+                b as u8,
+            ),
+            _ => return Ok(PrimResult::Fail),
+        },
+        Format::Words => match value.small_integer_value() {
+            Some(w) if w >= 0 => mt_authority::write_word(
+                &interp.authority,
+                &mut process.authority,
+                heap,
+                receiver,
+                i,
+                w as u64,
+            ),
+            _ => return Ok(PrimResult::Fail),
+        },
+        _ => mt_authority::write_slot(
+            &interp.authority,
+            &mut process.authority,
+            heap,
+            receiver,
+            instance_size(heap, receiver) + i,
+            value,
+        ),
+    };
+    match result {
+        Ok(()) => {
+            interp.epoch_store_hook(0);
+            ret(value)
+        }
+        Err(mt_authority::Denied::Retry) => basic_at_put(interp, heap, process, call),
+        Err(mt_authority::Denied::Fault(AccessFault::NoSuchSlot)) => Ok(PrimResult::Fail),
+        Err(mt_authority::Denied::Fault(f)) => Ok(fault(interp, heap, process, call, f)),
+    }
+}
+
+/// `Object >> basicSize`.
+pub fn basic_size(
+    _: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    ret(small(indexed_size(heap, call.receiver(process)) as i64))
+}
+
+/// `Object >> shallowCopy`: a writable copy in the current allocation domain; values and
+/// immediates answer themselves.
+pub fn shallow_copy(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let receiver = call.receiver(process);
+    if !receiver.is_reference() || heap.tag(receiver) == Tag::VALUE {
+        return ret(receiver);
+    }
+    // Authority check on the contents before copying (protected receivers fail).
+    if let Err(f) = mt_authority::resolve(
+        &interp.authority,
+        &mut process.authority,
+        heap.tag(receiver),
+        mt_authority::Access::Read,
+    ) {
+        return Ok(fault(interp, heap, process, call, f));
+    }
+    let request = AllocRequest::new(
+        heap.class_index(receiver),
+        heap.format(receiver),
+        heap.len(receiver),
+    )
+    .in_branch(heap.branch(receiver))
+    .with_tag(interp.alloc_tag(process));
+    let copy = interp.alloc(heap, process, request)?;
+    let receiver = call.receiver(process);
+    match heap.format(receiver) {
+        Format::Bytes => {
+            let bytes = heap.bytes(receiver).to_vec();
+            heap.set_bytes(copy, &bytes);
+        }
+        Format::Words => {
+            for i in 0..heap.len(receiver) {
+                let w = heap.word(receiver, i);
+                heap.set_word(copy, i, w);
+            }
+        }
+        _ => {
+            for i in 0..heap.len(receiver) {
+                let v = rt_slot(heap, receiver, i)?;
+                rt_set_slot(heap, copy, i, v)?;
+            }
+        }
+    }
+    ret(copy)
+}
+
+fn class_kind(heap: &Heap, class: Oop) -> Result<i64, VmError> {
+    rt_int(heap, class, class_object::KIND)
+}
+
+/// `Behavior >> basicNew`.
+pub fn basic_new(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    new_instance(interp, heap, process, call, 0)
+}
+
+/// `Behavior >> basicNew:`.
+pub fn basic_new_size(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    match int_arg(call, process, 0) {
+        Some(n) if n >= 0 => new_instance(interp, heap, process, call, n as usize),
+        _ => Ok(PrimResult::Fail),
+    }
+}
+
+fn new_instance(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    indexed: usize,
+) -> Out {
+    let class = call.receiver(process);
+    if !class.is_reference() || heap.len(class) < class_object::SLOT_COUNT {
+        return Ok(PrimResult::Fail);
+    }
+    let Ok(index) = interp.class_index_of_class(heap, class) else {
+        return Ok(PrimResult::Fail);
+    };
+    let abstract_root = interp.well_known_class(well_known_classes::OBJECT) == Some(index);
+    if abstract_root
+        || class_kind(heap, class)? == class_object::KIND_ABSTRACT
+        || heap.classes().get(index).is_none()
+    {
+        return Ok(PrimResult::Fail);
+    }
+    let tag = interp.alloc_tag(process);
+    if interp.authority.is_sealed(tag) {
+        return Ok(PrimResult::Fail);
+    }
+    let object = interp.alloc_instance(heap, process, index, indexed, tag)?;
+    ret(object)
+}
+
+/// `Behavior >> superclass`.
+pub fn behavior_superclass(
+    _: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    ret(rt_slot(
+        heap,
+        call.receiver(process),
+        class_object::SUPERCLASS,
+    )?)
+}
+
+/// `Behavior >> name`: the name Symbol, or `'Foo class'` for a metaclass.
+pub fn behavior_name(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let class = call.receiver(process);
+    let name = rt_slot(heap, class, class_object::NAME)?;
+    if !name.is_null() && name != interp.nil {
+        return ret(name);
+    }
+    let this_class = rt_slot(heap, class, class_object::THIS_CLASS)?;
+    if this_class.is_null() || this_class == interp.nil {
+        return Ok(PrimResult::Fail);
+    }
+    let base = rt_slot(heap, this_class, class_object::NAME)?;
+    let mut text = String::from_utf8_lossy(crate::runtime::rt_bytes(heap, base)?).into_owned();
+    text.push_str(" class");
+    ret(interp.new_string(heap, process, &text)?)
+}
+
+fn fresh_copy_of_array_slot(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    class: Oop,
+    slot: usize,
+) -> Out {
+    let array = rt_slot(heap, class, slot)?;
+    if array.is_null() || array == interp.nil {
+        return ret(interp.new_array(heap, process, 0)?);
+    }
+    let len = heap.len(array);
+    ret(interp.copy_array(heap, process, array, len)?)
+}
+
+/// `Behavior >> instanceVariableNames`.
+pub fn behavior_inst_var_names(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let class = call.receiver(process);
+    fresh_copy_of_array_slot(
+        interp,
+        heap,
+        process,
+        class,
+        class_object::INSTANCE_VARIABLE_NAMES,
+    )
+}
+
+/// `Behavior >> subclasses`.
+pub fn behavior_subclasses(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let class = call.receiver(process);
+    fresh_copy_of_array_slot(interp, heap, process, class, class_object::SUBCLASSES)
+}
+
+/// `Behavior >> methodDictionary`: a fresh `IdentityDictionary` snapshot, built by a native
+/// continuation frame (`IdentityDictionary new`, then one `at:put:` per entry).
+pub fn behavior_method_dictionary(
+    interp: &mut Interpreter,
+    _: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    process.push_native(
+        NativeKind::BuildDictionary {
+            dictionary: Oop::NULL,
+            cursor: 0,
+        },
+        Marker::None,
+        0,
+    );
+    process.frames.last_mut().expect("just pushed").code = call.method(interp);
+    Ok(PrimResult::Pushed)
+}
+
+/// `Behavior >> primMethodAt:`.
+pub fn behavior_method_at(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let (class, selector) = (call.receiver(process), call.arg(process, 0));
+    if !interp.is_instance_of_well_known(heap, selector, well_known_classes::SYMBOL) {
+        return Ok(PrimResult::Fail);
+    }
+    ret(interp
+        .own_method(heap, class, selector)?
+        .unwrap_or(interp.nil))
+}
+
+const PROTECTED_SELECTORS: [&[u8]; 4] = [b"=", b"==", b"hash", b"identityHash"];
+
+/// `Behavior >> addSelector:withMethod:` with the code-modification epoch bump (§28.3) and the
+/// `ProtectedSemanticsError` rule for value classes.
+pub fn behavior_install_method(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let (class, selector, new_method) = (
+        call.receiver(process),
+        call.arg(process, 0),
+        call.arg(process, 1),
+    );
+    if !interp.is_instance_of_well_known(heap, selector, well_known_classes::SYMBOL)
+        || !interp.is_instance_of_well_known(heap, new_method, well_known_classes::COMPILED_METHOD)
+        || !class.is_reference()
+        || heap.len(class) < class_object::SLOT_COUNT
+    {
+        return Ok(PrimResult::Fail);
+    }
+    if interp.selector_arity(heap, selector)? as i64 != rt_int(heap, new_method, method::NUM_ARGS)?
+    {
+        return Ok(PrimResult::Fail);
+    }
+    if class_kind(heap, class)? == class_object::KIND_VALUE
+        && PROTECTED_SELECTORS
+            .iter()
+            .any(|s| symbol_is(heap, selector, s))
+    {
+        process.stack.truncate(call.base - 1);
+        return Ok(
+            match interp.signal_named(
+                heap,
+                process,
+                global_names::PROTECTED_SEMANTICS_ERROR,
+                "the equality and hashing of a value class are protected semantics",
+                FaultCompletion::PushValue,
+            ) {
+                Some(step) => PrimResult::Control(step),
+                None => PrimResult::Fail,
+            },
+        );
+    }
+    let mut dictionary = rt_slot(heap, class, class_object::METHOD_DICTIONARY)?;
+    if dictionary.is_null() || dictionary == interp.nil {
+        dictionary = new_method_dictionary(interp, heap, process, call)?;
+    }
+    // Re-read after the possible allocation above.
+    let (selector, new_method) = (call.arg(process, 0), call.arg(process, 1));
+    let selectors = rt_slot(heap, dictionary, method_dictionary::SELECTORS)?;
+    let size = rt_int(heap, dictionary, method_dictionary::SIZE)? as usize;
+    for i in 0..size {
+        if rt_slot(heap, selectors, i)? == selector {
+            let methods = rt_slot(heap, dictionary, method_dictionary::METHODS)?;
+            rt_set_slot(heap, methods, i, new_method)?;
+            interp.bump_code_epoch();
+            return ret(call.receiver(process));
+        }
+    }
+    if size >= heap.len(selectors) {
+        let capacity = (size * 2).max(4);
+        let grown = interp.grow_array(heap, process, selectors, capacity)?;
+        let dictionary = rt_slot(
+            heap,
+            call.receiver(process),
+            class_object::METHOD_DICTIONARY,
+        )?;
+        rt_set_slot(heap, dictionary, method_dictionary::SELECTORS, grown)?;
+        let methods = rt_slot(heap, dictionary, method_dictionary::METHODS)?;
+        let grown = interp.grow_array(heap, process, methods, capacity)?;
+        let dictionary = rt_slot(
+            heap,
+            call.receiver(process),
+            class_object::METHOD_DICTIONARY,
+        )?;
+        rt_set_slot(heap, dictionary, method_dictionary::METHODS, grown)?;
+    }
+    let dictionary = rt_slot(
+        heap,
+        call.receiver(process),
+        class_object::METHOD_DICTIONARY,
+    )?;
+    let selectors = rt_slot(heap, dictionary, method_dictionary::SELECTORS)?;
+    let methods = rt_slot(heap, dictionary, method_dictionary::METHODS)?;
+    rt_set_slot(heap, selectors, size, call.arg(process, 0))?;
+    rt_set_slot(heap, methods, size, call.arg(process, 1))?;
+    rt_set_slot(
+        heap,
+        dictionary,
+        method_dictionary::SIZE,
+        small(size as i64 + 1),
+    )?;
+    interp.bump_code_epoch();
+    ret(call.receiver(process))
+}
+
+/// A fresh, empty method dictionary installed in the receiver class (runtime-protected; its
+/// class is `Array` because the corpus has no class for it).
+fn new_method_dictionary(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Result<Oop, VmError> {
+    let array_class = interp.require_class(well_known_classes::ARRAY)?;
+    let dictionary = interp.alloc(
+        heap,
+        process,
+        AllocRequest::pointers(array_class, method_dictionary::SLOT_COUNT).with_tag(Tag::RUNTIME),
+    )?;
+    rt_set_slot(
+        heap,
+        call.receiver(process),
+        class_object::METHOD_DICTIONARY,
+        dictionary,
+    )?;
+    for slot in [method_dictionary::SELECTORS, method_dictionary::METHODS] {
+        let array = interp.alloc(
+            heap,
+            process,
+            AllocRequest::pointers(array_class, 4).with_tag(Tag::RUNTIME),
+        )?;
+        let dictionary = rt_slot(
+            heap,
+            call.receiver(process),
+            class_object::METHOD_DICTIONARY,
+        )?;
+        rt_set_slot(heap, dictionary, slot, array)?;
+    }
+    let dictionary = rt_slot(
+        heap,
+        call.receiver(process),
+        class_object::METHOD_DICTIONARY,
+    )?;
+    rt_set_slot(heap, dictionary, method_dictionary::SIZE, small(0))?;
+    Ok(dictionary)
+}
+
+/// `Behavior >> removeSelector:` with the epoch bump.
+pub fn behavior_remove_selector(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let (class, selector) = (call.receiver(process), call.arg(process, 0));
+    if !class.is_reference() || heap.len(class) < class_object::SLOT_COUNT {
+        return Ok(PrimResult::Fail);
+    }
+    let dictionary = rt_slot(heap, class, class_object::METHOD_DICTIONARY)?;
+    if dictionary.is_null() || dictionary == interp.nil {
+        return Ok(PrimResult::Fail);
+    }
+    let selectors = rt_slot(heap, dictionary, method_dictionary::SELECTORS)?;
+    let methods = rt_slot(heap, dictionary, method_dictionary::METHODS)?;
+    let size = rt_int(heap, dictionary, method_dictionary::SIZE)? as usize;
+    for i in 0..size {
+        if rt_slot(heap, selectors, i)? == selector {
+            let last = size - 1;
+            let (s, m) = (
+                rt_slot(heap, selectors, last)?,
+                rt_slot(heap, methods, last)?,
+            );
+            rt_set_slot(heap, selectors, i, s)?;
+            rt_set_slot(heap, methods, i, m)?;
+            rt_set_slot(heap, selectors, last, interp.nil)?;
+            rt_set_slot(heap, methods, last, interp.nil)?;
+            rt_set_slot(
+                heap,
+                dictionary,
+                method_dictionary::SIZE,
+                small(last as i64),
+            )?;
+            interp.bump_code_epoch();
+            return ret(class);
+        }
+    }
+    Ok(PrimResult::Fail)
+}
+
+/// `Behavior >> isAbstract`: `Object`, the branch roots, `#kind : #abstract` classes.
+pub fn behavior_is_abstract(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let class = call.receiver(process);
+    if !class.is_reference() || heap.len(class) < class_object::SLOT_COUNT {
+        return Ok(PrimResult::Fail);
+    }
+    let index = interp.class_index_of_class(heap, class).ok();
+    let name = rt_slot(heap, class, class_object::NAME)?;
+    let is_abstract = class_kind(heap, class)? == class_object::KIND_ABSTRACT
+        || index.is_some() && index == interp.well_known_class(well_known_classes::OBJECT)
+        || symbol_is(heap, name, b"IdentityObject")
+        || symbol_is(heap, name, b"ValueObject");
+    ret(interp.boolean(is_abstract))
+}
+
+/// `ClassDescription >> category`.
+pub fn behavior_category(
+    _: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    ret(rt_slot(
+        heap,
+        call.receiver(process),
+        class_object::CATEGORY,
+    )?)
+}
+
+/// `ClassDescription >> comment` (`''` when none).
+pub fn behavior_comment(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let comment = rt_slot(heap, call.receiver(process), class_object::COMMENT)?;
+    if comment.is_null() || comment == interp.nil {
+        return ret(interp.new_string(heap, process, "")?);
+    }
+    ret(comment)
+}
+
+/// `Class >> classVariableNames`.
+pub fn class_variable_names(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let class = call.receiver(process);
+    let bindings = rt_slot(heap, class, class_object::CLASS_VARIABLES)?;
+    if bindings.is_null() || bindings == interp.nil {
+        return ret(interp.new_array(heap, process, 0)?);
+    }
+    let len = heap.len(bindings);
+    let names = interp.new_array(heap, process, len)?;
+    let bindings = rt_slot(heap, call.receiver(process), class_object::CLASS_VARIABLES)?;
+    for i in 0..len {
+        let binding = rt_slot(heap, bindings, i)?;
+        let key = rt_slot(heap, binding, global_binding::KEY)?;
+        rt_set_slot(heap, names, i, key)?;
+    }
+    ret(names)
+}
+
+/// `Metaclass >> soleInstance`.
+pub fn metaclass_sole_instance(
+    _: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    ret(rt_slot(
+        heap,
+        call.receiver(process),
+        class_object::THIS_CLASS,
+    )?)
+}
+
+/// `ValueObject >> complete` (§1.9.1).
+pub fn value_complete(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let receiver = call.receiver(process);
+    if receiver.is_immediate() || is_completed_value(heap, receiver) {
+        return ret(receiver);
+    }
+    if !receiver.is_reference() || heap.branch(receiver) != Branch::Value {
+        return Ok(PrimResult::Fail);
+    }
+    let result = if heap.format(receiver).holds_oops() {
+        interp.values.complete(heap, receiver)
+    } else {
+        interp.values.complete_bytes(heap, receiver)
+    };
+    match result {
+        Ok(()) => ret(receiver),
+        Err(_) => Ok(PrimResult::Fail),
+    }
+}
+
+/// `ValueObject class >> valueDescriptor`.
+pub fn value_descriptor(
+    _: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    ret(rt_slot(
+        heap,
+        call.receiver(process),
+        class_object::DESCRIPTOR,
+    )?)
+}
+
+/// `ValueObject >> isCompleted`.
+pub fn value_is_completed(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let receiver = call.receiver(process);
+    ret(interp.boolean(
+        receiver.is_immediate() || (receiver.is_reference() && heap.is_completed(receiver)),
+    ))
+}

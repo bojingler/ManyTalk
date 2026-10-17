@@ -1,0 +1,291 @@
+//! Frames of the logical stack (ADR-003 "Continuation"): method and block activations, native
+//! continuation frames of primitives, markers, and the pending control transfer an unwind
+//! carries.
+
+use mt_core::Oop;
+
+/// One incarnation of one frame slot of one process: the `ContextRef` of ADR-003 without the
+/// pid (a reference never leaves its process except inside a heap `Context`, which records the
+/// process object). A stale `generation` means the frame has returned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct FrameRef {
+    /// Index into the process's frame stack.
+    pub index: u32,
+    /// Generation stamp of the frame at that index when the reference was taken.
+    pub generation: u64,
+}
+
+/// What kind of activation a frame is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FrameKind {
+    /// A method activation (`code` is a `CompiledMethod`).
+    Method,
+    /// A block activation (`code` is a `CompiledBlock`, `closure` the `BlockClosure`).
+    Block,
+    /// A native continuation frame: the remaining work of a primitive that re-entered
+    /// Smalltalk, stepped by the interpreter when it is on top.
+    Native(NativeKind),
+}
+
+/// Frame markers (ADR-003). `Unwind` and `Handler` are set on the activations of methods whose
+/// primitive is `unwindMarker` / `handlerMarker` (`ensure:`, `ifCurtailed:`, `on:do:`);
+/// `RuntimeCleanup` marks native frames with a bounded, non-allocating hook that runs when the
+/// frame is discarded; `AbortBoundary` makes handler search interceptable (§18.2, M5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Marker {
+    /// No marker.
+    None,
+    /// An `ensure:` / `ifCurtailed:` activation; `done` once its cleanup has started (by the
+    /// unwinder) or its protected block has completed (normal path), so it never runs twice.
+    Unwind {
+        /// Whether the cleanup block must no longer be run by the unwinder.
+        done: bool,
+    },
+    /// An `on:do:` activation; `active` while its handler block runs (such a frame is skipped by
+    /// handler search).
+    Handler {
+        /// Whether the handler block is currently running.
+        active: bool,
+    },
+    /// A native frame whose discard runs a runtime hook (`Process::run_drop_hook`).
+    RuntimeCleanup,
+    /// A transaction abort boundary (M5); handler search stops here.
+    AbortBoundary,
+}
+
+/// What a runtime-raised fault completion does with the value a resumed exception answers.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FaultCompletion {
+    /// The faulting bytecode was a read: push the resumption value as its result.
+    PushValue,
+    /// The faulting bytecode was a store or a boolean test: discard the value, continue.
+    Discard,
+    /// The faulting bytecode was a non-local return: return the value locally from the block.
+    BlockReturn,
+}
+
+/// Why a process is terminated by an unwind to the bottom of its stack.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Termination {
+    /// External cancellation was delivered (§8.3).
+    Cancelled,
+    /// An unhandled exception reached `defaultAction` (`unhandledException`); the exception.
+    Unhandled(Oop),
+}
+
+/// The control transfer an unwind completes once every intervening cleanup has run. Stored in
+/// the `UnwindContinue` native frame above the cleanup that is running, so the unwind itself
+/// needs no native state.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Pending {
+    /// Non-local return of `value` from the home method frame `home` (§5.4, §6.8.8).
+    Return {
+        /// The home method frame.
+        home: FrameRef,
+        /// The value.
+        value: Oop,
+    },
+    /// `exceptionReturn`: `value` becomes the value of the `on:do:` frame `handler`.
+    HandlerReturn {
+        /// The `on:do:` frame.
+        handler: FrameRef,
+        /// The value.
+        value: Oop,
+    },
+    /// `exceptionRetry` / `exceptionRetryUsing:`: re-evaluate the protected block of `handler`
+    /// (or `block` when it is not null) with the handler re-established.
+    Retry {
+        /// The `on:do:` frame.
+        handler: FrameRef,
+        /// Replacement for the protected block, or `Oop::NULL`.
+        block: Oop,
+    },
+    /// `exceptionResume`: discard everything above the `HandlerRun` frame `run` and make
+    /// `value` the value of the waiting `signal` / `outer`.
+    Resume {
+        /// The `HandlerRun` native frame.
+        run: FrameRef,
+        /// The resumption value.
+        value: Oop,
+    },
+    /// Unwind everything and terminate the process.
+    Terminate(Termination),
+}
+
+/// The state of a native continuation frame.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum NativeKind {
+    /// `exceptionSignal` / `exceptionOuter`: searching handler frames below `cursor` for one
+    /// whose `exceptionSelector handles: exception`; `code` holds the method to activate when
+    /// no handler accepts (the primitive then fails into its body).
+    HandlerSearch {
+        /// The exception being signalled.
+        exception: Oop,
+        /// Frames at or above this index are not searched.
+        cursor: u32,
+    },
+    /// The runtime continuation above the signal context while a handler block runs; a normal
+    /// return of the handler block becomes `exceptionReturn` of its value, a resumption makes
+    /// this frame answer the resumption value.
+    HandlerRun {
+        /// The exception.
+        exception: Oop,
+        /// The `on:do:` frame whose handler runs.
+        handler: FrameRef,
+    },
+    /// Pushed above an `Unwind` frame whose cleanup is running; when the cleanup returns, the
+    /// unwind continues with the pending transfer. Decrements the cancellation mask on discard.
+    UnwindContinue(Pending),
+    /// Pushed before the runtime signals an exception from the middle of a bytecode; completes
+    /// the bytecode's stack effect with the resumption value.
+    AfterFault(FaultCompletion),
+    /// A native `allocateDuring:`: restores the allocation-domain stack to `depth` on every
+    /// exit (`RuntimeCleanup` hook).
+    AllocateDuring {
+        /// Depth of the selection stack to restore.
+        depth: u32,
+    },
+    /// `behaviorMethodDictionary`: filling `dictionary` with `at:put:` sends, one per step,
+    /// `cursor` entries done.
+    BuildDictionary {
+        /// The dictionary under construction (`Oop::NULL` until `new` answered).
+        dictionary: Oop,
+        /// Entries already stored.
+        cursor: u32,
+    },
+}
+
+/// A frame record. Temporaries and operands live in the process's value stack from `base`
+/// (the receiver slot is `base - 1`; arguments are the first temporaries, in place) until the
+/// frame is materialised as a heap `Context`, after which the temporaries live in the context's
+/// indexed part and `base..base + num_temps` is unused. The caller is always the frame below.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Frame {
+    /// The kind.
+    pub kind: FrameKind,
+    /// The marker.
+    pub marker: Marker,
+    /// The `CompiledMethod` or `CompiledBlock` executing; for a native frame the method the
+    /// primitive belongs to (or `Oop::NULL`).
+    pub code: Oop,
+    /// The `Bytes` object holding the bytecodes (`Oop::NULL` for native frames).
+    pub bytecodes: Oop,
+    /// The program counter: offset of the next instruction.
+    pub pc: u32,
+    /// Index of the first temporary in the value stack.
+    pub base: u32,
+    /// Number of temporaries, arguments included (the operand area starts at `base + num_temps`).
+    pub num_temps: u16,
+    /// The receiver.
+    pub receiver: Oop,
+    /// The `BlockClosure` of a block frame, else `Oop::NULL`.
+    pub closure: Oop,
+    /// The defining `Context` of a block frame (the closure's outer context), else `Oop::NULL`.
+    pub outer: Oop,
+    /// The home method `Context` of a block frame, else `Oop::NULL` (a method frame is its own
+    /// home).
+    pub home: Oop,
+    /// The materialised `Context` of this frame, or `Oop::NULL`.
+    pub context: Oop,
+    /// Generation stamp; a `FrameRef` with another stamp is stale.
+    pub generation: u64,
+    /// Attempt epoch at activation (ADR-006 hook 3; 0 outside transactions).
+    pub epoch: u64,
+}
+
+impl Frame {
+    /// A frame of `kind` for `code` whose temporaries start at `base`.
+    pub fn new(kind: FrameKind, code: Oop, base: usize, num_temps: u16, receiver: Oop) -> Frame {
+        Frame {
+            kind,
+            marker: Marker::None,
+            code,
+            bytecodes: Oop::NULL,
+            pc: 0,
+            base: base as u32,
+            num_temps,
+            receiver,
+            closure: Oop::NULL,
+            outer: Oop::NULL,
+            home: Oop::NULL,
+            context: Oop::NULL,
+            generation: 0,
+            epoch: 0,
+        }
+    }
+
+    /// Whether the frame is a native continuation frame.
+    pub fn is_native(&self) -> bool {
+        matches!(self.kind, FrameKind::Native(_))
+    }
+
+    /// Whether the temporaries live in a heap `Context`.
+    pub fn is_materialised(&self) -> bool {
+        !self.context.is_null()
+    }
+
+    /// Index of the receiver slot in the value stack.
+    pub fn receiver_slot(&self) -> usize {
+        self.base as usize - 1
+    }
+
+    /// Index of the first operand slot in the value stack.
+    pub fn operand_base(&self) -> usize {
+        self.base as usize + self.num_temps as usize
+    }
+
+    /// Visits every oop the frame holds.
+    pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        visitor(&mut self.code);
+        visitor(&mut self.bytecodes);
+        visitor(&mut self.receiver);
+        visitor(&mut self.closure);
+        visitor(&mut self.outer);
+        visitor(&mut self.home);
+        visitor(&mut self.context);
+        if let FrameKind::Native(kind) = &mut self.kind {
+            kind.trace(visitor);
+        }
+    }
+}
+
+impl NativeKind {
+    /// Visits every oop the state holds.
+    pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        match self {
+            NativeKind::HandlerSearch { exception, .. }
+            | NativeKind::HandlerRun { exception, .. } => visitor(exception),
+            NativeKind::UnwindContinue(pending) => pending.trace(visitor),
+            NativeKind::BuildDictionary { dictionary, .. } => visitor(dictionary),
+            NativeKind::AfterFault(_) | NativeKind::AllocateDuring { .. } => {}
+        }
+    }
+}
+
+impl Pending {
+    /// Visits every oop the transfer holds.
+    pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        match self {
+            Pending::Return { value, .. }
+            | Pending::HandlerReturn { value, .. }
+            | Pending::Resume { value, .. } => visitor(value),
+            Pending::Retry { block, .. } => visitor(block),
+            Pending::Terminate(Termination::Unhandled(exception)) => visitor(exception),
+            Pending::Terminate(Termination::Cancelled) => {}
+        }
+    }
+}
+
+/// Where a temporary of a frame lives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TempLocation {
+    /// In the process's value stack at this index.
+    Stack(usize),
+    /// In the indexed part of a materialised `Context`.
+    Context {
+        /// The context object.
+        context: Oop,
+        /// The absolute slot index inside it.
+        slot: usize,
+    },
+}

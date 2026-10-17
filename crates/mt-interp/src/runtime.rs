@@ -1,0 +1,397 @@
+//! Access to the runtime structures of the image: trusted slot wrappers, symbols, globals,
+//! classes and the allocation helpers that create runtime objects (strings, arrays, symbols).
+
+use mt_authority::{AccessFault, Trusted, bytes_trusted, read_slot_trusted, write_slot_trusted};
+use mt_core::layout::{
+    class_object, globals_table, special_objects, symbol_table, well_known_classes,
+};
+use mt_core::{Branch, ClassIndex, Oop, Tag};
+use mt_heap::{AllocRequest, Heap};
+use mt_process::Process;
+
+use crate::{Interpreter, VmError};
+
+/// The trusted token the interpreter's runtime paths use.
+pub(crate) const T: Trusted = Trusted::primitive();
+
+/// Trusted slot read of a runtime structure; a wrong format or index is a layout error.
+#[inline]
+pub(crate) fn rt_slot(heap: &Heap, oop: Oop, index: usize) -> Result<Oop, VmError> {
+    read_slot_trusted(heap, oop, index, T).map_err(|_| VmError::Layout("slot read"))
+}
+
+/// Trusted slot write of a runtime structure.
+#[inline]
+pub(crate) fn rt_set_slot(
+    heap: &mut Heap,
+    oop: Oop,
+    index: usize,
+    value: Oop,
+) -> Result<(), VmError> {
+    write_slot_trusted(heap, oop, index, value, T).map_err(|f| match f {
+        AccessFault::Immutable => VmError::Layout("write into a completed value"),
+        _ => VmError::Layout("slot write"),
+    })
+}
+
+/// Trusted read of the bytes of a byte object.
+#[inline]
+pub(crate) fn rt_bytes(heap: &Heap, oop: Oop) -> Result<&[u8], VmError> {
+    bytes_trusted(heap, oop, T).map_err(|_| VmError::Layout("byte object"))
+}
+
+/// A SmallInteger slot value.
+#[inline]
+pub(crate) fn rt_int(heap: &Heap, oop: Oop, index: usize) -> Result<i64, VmError> {
+    rt_slot(heap, oop, index)?
+        .small_integer_value()
+        .ok_or(VmError::Layout("SmallInteger slot"))
+}
+
+/// `Oop::small_integer` for values that always fit (counts, indices, ids).
+pub(crate) fn small(v: i64) -> Oop {
+    Oop::small_integer(v).expect("value fits a SmallInteger")
+}
+
+/// Whether `oop` is a Symbol (or String) whose bytes are `name`.
+pub(crate) fn symbol_is(heap: &Heap, oop: Oop, name: &[u8]) -> bool {
+    oop.is_reference() && heap.format(oop) == mt_core::Format::Bytes && heap.bytes(oop) == name
+}
+
+/// The selectors the runtime sends itself, resolved once from the symbol table. A missing
+/// selector stays `Oop::NULL`; the paths that need it then fail with
+/// [`VmError::MissingSelector`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct KnownSelectors {
+    /// `doesNotUnderstand:`
+    pub does_not_understand: Oop,
+    /// `handles:`
+    pub handles: Oop,
+    /// `mustBeBoolean`
+    pub must_be_boolean: Oop,
+    /// `signal`
+    pub signal: Oop,
+    /// `value`
+    pub value: Oop,
+    /// `value:`
+    pub value1: Oop,
+    /// `new`
+    pub new: Oop,
+    /// `at:put:`
+    pub at_put: Oop,
+}
+
+impl KnownSelectors {
+    /// Looks every selector up in the symbol table of `interp.special`.
+    pub fn resolve(heap: &Heap, interp: &Interpreter) -> KnownSelectors {
+        let find = |name: &str| find_symbol(heap, interp, name).unwrap_or(Oop::NULL);
+        KnownSelectors {
+            does_not_understand: find("doesNotUnderstand:"),
+            handles: find("handles:"),
+            must_be_boolean: find("mustBeBoolean"),
+            signal: find("signal"),
+            value: find("value"),
+            value1: find("value:"),
+            new: find("new"),
+            at_put: find("at:put:"),
+        }
+    }
+
+    /// Visits every selector oop.
+    pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        for s in [
+            &mut self.does_not_understand,
+            &mut self.handles,
+            &mut self.must_be_boolean,
+            &mut self.signal,
+            &mut self.value,
+            &mut self.value1,
+            &mut self.new,
+            &mut self.at_put,
+        ] {
+            visitor(s);
+        }
+    }
+}
+
+/// A required selector, or the error naming it.
+pub(crate) fn require(selector: Oop, name: &'static str) -> Result<Oop, VmError> {
+    if selector.is_null() {
+        Err(VmError::MissingSelector(name))
+    } else {
+        Ok(selector)
+    }
+}
+
+/// Slot `index` of the special-objects array.
+pub(crate) fn special(heap: &Heap, interp: &Interpreter, index: usize) -> Result<Oop, VmError> {
+    rt_slot(heap, interp.special, index)
+}
+
+/// The interned Symbol spelled `name`, if any (a linear scan of the symbol table).
+pub fn find_symbol(heap: &Heap, interp: &Interpreter, name: &str) -> Option<Oop> {
+    let table = special(heap, interp, special_objects::SYMBOL_TABLE).ok()?;
+    if table.is_null() || table == interp.nil {
+        return None;
+    }
+    let symbols = rt_slot(heap, table, symbol_table::SYMBOLS).ok()?;
+    let size = rt_int(heap, table, symbol_table::SIZE).ok()? as usize;
+    (0..size)
+        .filter_map(|i| rt_slot(heap, symbols, i).ok())
+        .find(|&s| symbol_is(heap, s, name.as_bytes()))
+}
+
+/// Resolves the class indices of the well-known classes from the special-objects array (each
+/// entry is a class object whose `CLASS_INDEX` slot is read).
+pub fn resolve_well_known(heap: &Heap, interp: &Interpreter) -> Vec<Option<ClassIndex>> {
+    let Ok(array) = special(heap, interp, special_objects::WELL_KNOWN_CLASSES) else {
+        return vec![None; well_known_classes::COUNT];
+    };
+    (0..well_known_classes::COUNT)
+        .map(|i| {
+            let class = rt_slot(heap, array, i).ok()?;
+            if class.is_null() || class == interp.nil {
+                return None;
+            }
+            let index = rt_int(heap, class, class_object::CLASS_INDEX).ok()?;
+            ClassIndex::new(u32::try_from(index).ok()?)
+        })
+        .collect()
+}
+
+impl Interpreter {
+    /// The class object of class `index`: the class table record, or the `CLASS_TABLE` array of
+    /// the special objects when the record has none.
+    pub fn class_object(&self, heap: &Heap, index: ClassIndex) -> Result<Oop, VmError> {
+        if let Some(record) = heap.classes().get(index)
+            && !record.class_object.is_null()
+        {
+            return Ok(record.class_object);
+        }
+        let table = special(heap, self, special_objects::CLASS_TABLE)?;
+        rt_slot(heap, table, index.get() as usize)
+    }
+
+    /// The class object of any oop (§28.1 `object class`).
+    pub fn class_of(&self, heap: &Heap, oop: Oop) -> Result<Oop, VmError> {
+        let index = heap
+            .class_index_of(oop)
+            .ok_or(VmError::Layout("oop without a class"))?;
+        self.class_object(heap, index)
+    }
+
+    /// The class index of a class object (its `CLASS_INDEX` slot).
+    pub fn class_index_of_class(&self, heap: &Heap, class: Oop) -> Result<ClassIndex, VmError> {
+        let index = rt_int(heap, class, class_object::CLASS_INDEX)?;
+        u32::try_from(index)
+            .ok()
+            .and_then(ClassIndex::new)
+            .ok_or(VmError::Layout("CLASS_INDEX"))
+    }
+
+    /// Whether `oop` is an instance of well-known class `position`.
+    pub fn is_instance_of_well_known(&self, heap: &Heap, oop: Oop, position: usize) -> bool {
+        match (heap.class_index_of(oop), self.well_known_class(position)) {
+            (Some(a), Some(b)) => a == b,
+            _ => false,
+        }
+    }
+
+    /// The well-known class index or the error naming the class.
+    pub fn require_class(&self, position: usize) -> Result<ClassIndex, VmError> {
+        self.well_known_class(position)
+            .ok_or(VmError::MissingClass(well_known_classes::NAMES[position]))
+    }
+
+    /// The value of the global `name` (`Smalltalk at: #name`), if bound.
+    pub fn global(&self, heap: &Heap, name: &str) -> Option<Oop> {
+        let binding = self.global_binding(heap, name)?;
+        rt_slot(heap, binding, mt_core::layout::global_binding::VALUE).ok()
+    }
+
+    /// The binding object of the global `name`, if any.
+    pub fn global_binding(&self, heap: &Heap, name: &str) -> Option<Oop> {
+        let globals = special(heap, self, special_objects::GLOBALS).ok()?;
+        if globals.is_null() || globals == self.nil {
+            return None;
+        }
+        let keys = rt_slot(heap, globals, globals_table::KEYS).ok()?;
+        let bindings = rt_slot(heap, globals, globals_table::BINDINGS).ok()?;
+        let size = rt_int(heap, globals, globals_table::SIZE).ok()? as usize;
+        (0..size)
+            .find(|&i| rt_slot(heap, keys, i).is_ok_and(|k| symbol_is(heap, k, name.as_bytes())))
+            .and_then(|i| rt_slot(heap, bindings, i).ok())
+    }
+
+    /// The class index of the global class `name`, if bound to a class object.
+    pub fn global_class(&self, heap: &Heap, name: &str) -> Option<ClassIndex> {
+        let class = self.global(heap, name)?;
+        self.class_index_of_class(heap, class).ok()
+    }
+
+    /// The tag fresh application allocations of `process` receive right now.
+    pub fn alloc_tag(&self, process: &Process) -> Tag {
+        process.authority.alloc_tag()
+    }
+
+    /// Allocates a pointer object of well-known class `position` with `len` slots in the
+    /// process's allocation domain.
+    pub fn new_object(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        position: usize,
+        len: usize,
+    ) -> Result<Oop, VmError> {
+        let class = self.require_class(position)?;
+        let tag = self.alloc_tag(process);
+        self.alloc(
+            heap,
+            process,
+            AllocRequest::pointers(class, len).with_tag(tag),
+        )
+    }
+
+    /// A fresh `Array` of `len` nils in the process's allocation domain.
+    pub fn new_array(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        len: usize,
+    ) -> Result<Oop, VmError> {
+        self.new_object(heap, process, well_known_classes::ARRAY, len)
+    }
+
+    /// A completed byte value (String, Symbol, ByteArray) of well-known class `position`.
+    pub fn new_byte_value(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        position: usize,
+        bytes: &[u8],
+    ) -> Result<Oop, VmError> {
+        let class = self.require_class(position)?;
+        let tag = self.alloc_tag(process);
+        let oop = self.alloc(
+            heap,
+            process,
+            AllocRequest::bytes(class, bytes.len())
+                .in_branch(Branch::Value)
+                .with_tag(tag),
+        )?;
+        heap.set_bytes(oop, bytes);
+        self.values
+            .complete_bytes(heap, oop)
+            .map_err(|_| VmError::Layout("completion of a fresh byte value"))?;
+        Ok(oop)
+    }
+
+    /// A completed String.
+    pub fn new_string(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        text: &str,
+    ) -> Result<Oop, VmError> {
+        self.new_byte_value(heap, process, well_known_classes::STRING, text.as_bytes())
+    }
+
+    /// The Symbol spelled `name`, interned in the symbol table (created when absent; the table
+    /// stays sorted by UTF-8 bytes, as the image builder leaves it, and grows by doubling).
+    pub fn intern(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        name: &[u8],
+    ) -> Result<Oop, VmError> {
+        if let Some(existing) = find_symbol(heap, self, std::str::from_utf8(name).unwrap_or("")) {
+            return Ok(existing);
+        }
+        let symbol = self.new_byte_value(heap, process, well_known_classes::SYMBOL, name)?;
+        self.scratch.push(symbol);
+        let table = special(heap, self, special_objects::SYMBOL_TABLE)?;
+        let symbols = rt_slot(heap, table, symbol_table::SYMBOLS)?;
+        let size = rt_int(heap, table, symbol_table::SIZE)? as usize;
+        if size >= heap.len(symbols) {
+            let grown = self.grow_array(heap, process, symbols, (size * 2).max(8))?;
+            let table = special(heap, self, special_objects::SYMBOL_TABLE)?;
+            rt_set_slot(heap, table, symbol_table::SYMBOLS, grown)?;
+        }
+        let table = special(heap, self, special_objects::SYMBOL_TABLE)?;
+        let symbols = rt_slot(heap, table, symbol_table::SYMBOLS)?;
+        let symbol = self.scratch.pop().expect("pushed above");
+        // Insertion point in byte order; entries after it shift up by one.
+        let mut at = size;
+        for i in 0..size {
+            let entry = rt_slot(heap, symbols, i)?;
+            if rt_bytes(heap, entry)? > name {
+                at = i;
+                break;
+            }
+        }
+        for i in (at..size).rev() {
+            let entry = rt_slot(heap, symbols, i)?;
+            rt_set_slot(heap, symbols, i + 1, entry)?;
+        }
+        rt_set_slot(heap, symbols, at, symbol)?;
+        rt_set_slot(heap, table, symbol_table::SIZE, small(size as i64 + 1))?;
+        Ok(symbol)
+    }
+
+    /// A copy of the pointer object `array` with `new_len` slots (the extra ones nil), allocated
+    /// as a runtime-protected Array (tables of the image).
+    pub fn grow_array(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        array: Oop,
+        new_len: usize,
+    ) -> Result<Oop, VmError> {
+        self.scratch.push(array);
+        let class = heap.class_index(array);
+        let tag = heap.tag(array);
+        let grown = self.alloc(
+            heap,
+            process,
+            AllocRequest::pointers(class, new_len).with_tag(tag),
+        )?;
+        let array = self.scratch.pop().expect("pushed above");
+        for i in 0..heap.len(array).min(new_len) {
+            let v = rt_slot(heap, array, i)?;
+            rt_set_slot(heap, grown, i, v)?;
+        }
+        Ok(grown)
+    }
+
+    /// Copies `array`'s first `len` slots into a fresh application `Array`.
+    pub fn copy_array(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        array: Oop,
+        len: usize,
+    ) -> Result<Oop, VmError> {
+        self.scratch.push(array);
+        let copy = self.new_array(heap, process, len)?;
+        let array = self.scratch.pop().expect("pushed above");
+        for i in 0..len {
+            let v = rt_slot(heap, array, i)?;
+            rt_set_slot(heap, copy, i, v)?;
+        }
+        Ok(copy)
+    }
+
+    /// The arity a selector Symbol implies: keyword selectors count their colons, binary
+    /// selectors take one argument, unary selectors none.
+    pub fn selector_arity(&self, heap: &Heap, selector: Oop) -> Result<usize, VmError> {
+        let bytes = rt_bytes(heap, selector)?;
+        let Some(&first) = bytes.first() else {
+            return Ok(0);
+        };
+        if first.is_ascii_alphabetic() || first == b'_' {
+            Ok(bytes.iter().filter(|&&b| b == b':').count())
+        } else {
+            Ok(1)
+        }
+    }
+}

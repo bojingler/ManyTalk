@@ -1,0 +1,127 @@
+//! The exception primitives (`corpus/PRIMITIVES.md` "Exceptions and unwinding"); the machinery
+//! lives in [`crate::unwind`].
+
+use mt_core::Oop;
+use mt_heap::Heap;
+use mt_process::{Pending, Process};
+
+use super::{PrimCall, PrimResult};
+use crate::{Interpreter, VmError};
+
+type Out = Result<PrimResult, VmError>;
+
+/// `Exception >> signal`.
+pub fn exception_signal(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    Ok(interp.begin_signal(heap, process, call))
+}
+
+/// `Exception >> return:`.
+pub fn exception_return(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let value = call.arg(process, 0);
+    let Some(activation) = process.find_handler(call.receiver(process)) else {
+        return Ok(PrimResult::Fail);
+    };
+    Ok(PrimResult::Control(interp.unwind(
+        heap,
+        process,
+        Pending::HandlerReturn {
+            handler: activation.handler,
+            value,
+        },
+    )))
+}
+
+/// `Exception >> retry`.
+pub fn exception_retry(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let Some(activation) = process.find_handler(call.receiver(process)) else {
+        return Ok(PrimResult::Fail);
+    };
+    Ok(PrimResult::Control(interp.unwind(
+        heap,
+        process,
+        Pending::Retry {
+            handler: activation.handler,
+            block: Oop::NULL,
+        },
+    )))
+}
+
+/// `Exception >> retryUsing:`.
+pub fn exception_retry_using(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let block = call.arg(process, 0);
+    let Some(activation) = process.find_handler(call.receiver(process)) else {
+        return Ok(PrimResult::Fail);
+    };
+    Ok(PrimResult::Control(interp.unwind(
+        heap,
+        process,
+        Pending::Retry {
+            handler: activation.handler,
+            block,
+        },
+    )))
+}
+
+/// `Exception >> primResume:`.
+pub fn exception_resume(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let value = call.arg(process, 0);
+    let Some(activation) = process.find_handler(call.receiver(process)) else {
+        return Ok(PrimResult::Fail);
+    };
+    Ok(PrimResult::Control(interp.unwind(
+        heap,
+        process,
+        Pending::Resume {
+            run: activation.run,
+            value,
+        },
+    )))
+}
+
+/// `Exception >> outer`.
+pub fn exception_outer(
+    interp: &mut Interpreter,
+    _: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    Ok(interp.begin_outer(process, call))
+}
+
+/// `Error >> defaultAction`: report and terminate the process after its cleanups (§8.3).
+pub fn unhandled_exception(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let exception = call.receiver(process);
+    Ok(PrimResult::Control(
+        interp.unhandled(heap, process, exception),
+    ))
+}

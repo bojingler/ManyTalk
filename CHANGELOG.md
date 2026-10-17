@@ -80,6 +80,15 @@ once 0.1.0 is cut at milestone M7.
   3 ms; 32 tests. `mt-values` is wired in as the real value completer: all 20 corpus value classes
   declare, every image value is completed by `mt-values`, the value-domain state is persisted as
   root 0 and restored by `mt_boot::open_image`; literal arrays and capture manifests carry tag 1.
+- Interpreter core (work stream A, M1c slice 1): `mt-authority` region tables, `AuthorityContext`
+  with per-operation tag-set caches and the total access barrier (refill-then-retry slow path,
+  trusted primitive accessors); `mt-process` frames with markers and native continuation kinds,
+  lazy context materialisation, cancellation state; `mt-interp` flat interpreter over the ADR-005
+  bytecode (sends, super, special selectors, DNU, blocks and non-local return, `on:do:`/`ensure:`
+  machinery per the corpus primitive contract, `thisContext`, regions and allocation domains),
+  method cache with code epoch, 130 primitive entries of which 105 are implemented, `primitive_table()`
+  export; 42 tests, every scenario under GC stress. `mt-core::layout` gains the exception,
+  message, primitive-declaration, pragma, region and association object layouts.
 
 ### Specification
 

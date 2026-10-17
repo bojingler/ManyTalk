@@ -1,0 +1,651 @@
+//! Unwinding and exceptions: the pending control transfers of ADR-003 run `ensure:` cleanups one
+//! at a time through `UnwindContinue` frames; the native continuation frames of the exception
+//! primitives (`corpus/PRIMITIVES.md` "Exceptions and unwinding") are stepped here; runtime
+//! faults become Smalltalk exceptions signalled from the middle of a bytecode.
+
+use mt_authority::AccessFault;
+use mt_core::layout::{class_object, context, method_dictionary, well_known_classes};
+use mt_core::{ClassIndex, Oop};
+use mt_heap::Heap;
+use mt_process::{
+    FaultCompletion, FrameKind, HandlerActivation, Marker, NativeKind, Pending, Process,
+    ProcessState, Termination,
+};
+
+use crate::placeholders::{exception_object, global_names};
+use crate::primitives::{PrimCall, PrimResult};
+use crate::runtime::{require, rt_bytes, rt_int, rt_set_slot, rt_slot, small};
+use crate::send::activate_method;
+use crate::{Interpreter, Step, VmError};
+
+/// The value on top of frame `index`'s operand area, if any.
+fn pop_operand(process: &mut Process, index: usize) -> Option<Oop> {
+    if process.stack.len() > process.frames[index].operand_base() {
+        process.stack.pop()
+    } else {
+        None
+    }
+}
+
+impl Interpreter {
+    /// Finishes the process when its last frame returned.
+    pub(crate) fn finish(&mut self, process: &mut Process, value: Oop) -> Step {
+        process.state = ProcessState::Finished(value);
+        Step::Done(value)
+    }
+
+    /// Local return of `value` from the top frame: writes the pc back into a materialised
+    /// context, marks an `Unwind` frame below as `done` when its protected block completed
+    /// normally (the `ensure:` body runs the cleanup itself from here on), and delivers the
+    /// value into the receiver slot.
+    pub(crate) fn return_from_top(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        value: Oop,
+    ) -> Step {
+        let Some(top) = process.top_index() else {
+            return Step::Error(VmError::NotRunnable);
+        };
+        let f = process.frames[top];
+        if f.is_materialised()
+            && let Err(e) = rt_set_slot(heap, f.context, context::PC, small(i64::from(f.pc)))
+        {
+            return Step::Error(e);
+        }
+        process.return_value(value);
+        match process.top_index() {
+            None => self.finish(process, value),
+            Some(below) => {
+                if let Marker::Unwind { done: false } = process.frames[below].marker
+                    && !process.frames[below].is_native()
+                {
+                    process.frames[below].marker = Marker::Unwind { done: true };
+                }
+                Step::Continue
+            }
+        }
+    }
+
+    /// Starts or continues the unwind of `pending`: runs the innermost pending cleanup above the
+    /// transfer's floor (one per call, through an `UnwindContinue` frame), or completes the
+    /// transfer when none is left.
+    pub fn unwind(&mut self, heap: &mut Heap, process: &mut Process, pending: Pending) -> Step {
+        let floor = match pending {
+            Pending::Return { home, .. } => match process.live_index(home) {
+                Some(i) => i,
+                None => return self.cannot_return(heap, process, FaultCompletion::Discard),
+            },
+            Pending::HandlerReturn { handler, .. } => match process.live_index(handler) {
+                Some(i) => i,
+                None => return Step::Error(VmError::Layout("handler frame vanished")),
+            },
+            Pending::Retry { handler, .. } => match process.live_index(handler) {
+                Some(i) => i + 1,
+                None => return Step::Error(VmError::Layout("handler frame vanished")),
+            },
+            Pending::Resume { run, .. } => match process.live_index(run) {
+                Some(i) => i,
+                None => return Step::Error(VmError::Layout("handler continuation vanished")),
+            },
+            Pending::Terminate(_) => 0,
+        };
+        if let Some(i) = process.next_cleanup_above(floor) {
+            let location = process.arm_cleanup(i, pending, self.nil, context::NAMED_SLOTS);
+            let block = match self.read_location(heap, process, location) {
+                Ok(b) => b,
+                Err(e) => return Step::Error(e),
+            };
+            return self.invoke_block(heap, process, block, &[]);
+        }
+        self.complete_unwind(heap, process, pending)
+    }
+
+    fn complete_unwind(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        pending: Pending,
+    ) -> Step {
+        match pending {
+            Pending::Return { home, value } => {
+                let Some(i) = process.live_index(home) else {
+                    return self.cannot_return(heap, process, FaultCompletion::Discard);
+                };
+                process.drop_frames_above(i);
+                self.return_from_top(heap, process, value)
+            }
+            Pending::HandlerReturn { handler, value } => {
+                let Some(i) = process.live_index(handler) else {
+                    return Step::Error(VmError::Layout("handler frame vanished"));
+                };
+                process.drop_frames_above(i);
+                self.return_from_top(heap, process, value)
+            }
+            Pending::Retry { handler, block } => {
+                let Some(i) = process.live_index(handler) else {
+                    return Step::Error(VmError::Layout("handler frame vanished"));
+                };
+                process.drop_frames_above(i);
+                let f = &mut process.frames[i];
+                f.pc = 0;
+                f.marker = Marker::Handler { active: false };
+                let operand_base = f.operand_base();
+                let receiver_slot = f.receiver_slot();
+                let ctx = f.context;
+                if !block.is_null() {
+                    f.receiver = block;
+                    process.stack[receiver_slot] = block;
+                    if !ctx.is_null()
+                        && let Err(e) = rt_set_slot(heap, ctx, context::RECEIVER, block)
+                    {
+                        return Step::Error(e);
+                    }
+                }
+                process.stack.truncate(operand_base);
+                process.prune_handlers();
+                Step::Continue
+            }
+            Pending::Resume { run, value } => {
+                let Some(i) = process.live_index(run) else {
+                    return Step::Error(VmError::Layout("handler continuation vanished"));
+                };
+                process.drop_frames_above(i);
+                self.return_from_top(heap, process, value)
+            }
+            Pending::Terminate(termination) => {
+                process.drop_all_frames();
+                process.state = ProcessState::Terminated(termination);
+                Step::Terminated(termination)
+            }
+        }
+    }
+
+    /// Steps the native continuation frame `index` (which is on top).
+    pub(crate) fn step_native(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        kind: NativeKind,
+    ) -> Step {
+        match kind {
+            NativeKind::HandlerSearch { exception, cursor } => {
+                self.step_handler_search(heap, process, index, exception, cursor as usize)
+            }
+            NativeKind::HandlerRun { handler, .. } => {
+                let Some(value) = pop_operand(process, index) else {
+                    return Step::Error(VmError::StackUnderflow);
+                };
+                self.unwind(heap, process, Pending::HandlerReturn { handler, value })
+            }
+            NativeKind::UnwindContinue(pending) => {
+                let Some(f) = process.pop_frame() else {
+                    return Step::Error(VmError::NotRunnable);
+                };
+                process.stack.truncate(f.receiver_slot());
+                self.unwind(heap, process, pending)
+            }
+            NativeKind::AfterFault(completion) => {
+                let value = pop_operand(process, index).unwrap_or(self.nil);
+                let Some(f) = process.pop_frame() else {
+                    return Step::Error(VmError::NotRunnable);
+                };
+                process.stack.truncate(f.receiver_slot());
+                match completion {
+                    FaultCompletion::PushValue => {
+                        process.stack.push(value);
+                        Step::Continue
+                    }
+                    FaultCompletion::Discard => Step::Continue,
+                    FaultCompletion::BlockReturn => self.return_from_top(heap, process, value),
+                }
+            }
+            NativeKind::AllocateDuring { .. } => {
+                let value = pop_operand(process, index).unwrap_or(self.nil);
+                self.return_from_top(heap, process, value)
+            }
+            NativeKind::BuildDictionary { dictionary, cursor } => {
+                self.step_build_dictionary(heap, process, index, dictionary, cursor as usize)
+            }
+        }
+    }
+
+    /// The primitive behind a native frame fails after all: pop the frame and activate the
+    /// method body over the receiver and arguments that are still in place.
+    fn native_fail_into_body(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+    ) -> Step {
+        let f = process.frames[index];
+        process.drop_frames_above(index);
+        process.pop_frame();
+        process.stack.truncate(f.operand_base());
+        match activate_method(
+            self,
+            heap,
+            process,
+            f.code,
+            f.num_temps as usize,
+            Marker::None,
+        ) {
+            Ok(()) => Step::Continue,
+            Err(e) => Step::Error(e),
+        }
+    }
+
+    fn step_handler_search(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        exception: Oop,
+        cursor: usize,
+    ) -> Step {
+        if let Some(answer) = pop_operand(process, index)
+            && answer == self.true_object
+        {
+            return self.accept_handler(heap, process, index, exception, cursor);
+        }
+        let mut candidate = None;
+        let mut i = cursor;
+        while i > 0 {
+            i -= 1;
+            match process.frames[i].marker {
+                Marker::Handler { active: false } => {
+                    candidate = Some(i);
+                    break;
+                }
+                Marker::AbortBoundary => break,
+                _ => {}
+            }
+        }
+        let Some(i) = candidate else {
+            return self.native_fail_into_body(heap, process, index);
+        };
+        if let FrameKind::Native(NativeKind::HandlerSearch { cursor, .. }) =
+            &mut process.frames[index].kind
+        {
+            *cursor = i as u32;
+        }
+        let selector_object = match self.read_temp(heap, process, i, 0) {
+            Ok(s) => s,
+            Err(e) => return Step::Error(e),
+        };
+        let handles = match require(self.selectors.handles, "handles:") {
+            Ok(s) => s,
+            Err(e) => return Step::Error(e),
+        };
+        process.stack.push(selector_object);
+        process.stack.push(exception);
+        self.send(heap, process, handles, 1, None)
+    }
+
+    /// Handler frame `handler_index` accepted `exception`: record the activation, turn the
+    /// search frame into the `HandlerRun` continuation and run the handler block with `cull:`
+    /// semantics above the signal context.
+    fn accept_handler(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        exception: Oop,
+        handler_index: usize,
+    ) -> Step {
+        let handler = process.frame_ref(handler_index);
+        let run = process.frame_ref(index);
+        process.frames[index].kind =
+            FrameKind::Native(NativeKind::HandlerRun { exception, handler });
+        process.frames[handler_index].marker = Marker::Handler { active: true };
+        process.push_handler(HandlerActivation {
+            exception,
+            handler,
+            run,
+        });
+        let block = match self.read_temp(heap, process, handler_index, 1) {
+            Ok(b) => b,
+            Err(e) => return Step::Error(e),
+        };
+        match self.block_arity(heap, block) {
+            Some(0) => self.invoke_block(heap, process, block, &[]),
+            _ => self.invoke_block(heap, process, block, &[exception]),
+        }
+    }
+
+    /// `exceptionSignal`: records the signal context, pushes the handler search over the
+    /// `signal` send.
+    pub(crate) fn begin_signal(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        call: &PrimCall,
+    ) -> PrimResult {
+        // The signalling activation is the nearest Smalltalk frame: a runtime-raised exception
+        // sits above an `AfterFault` continuation.
+        let Some(top) = (0..process.frames.len())
+            .rev()
+            .find(|&i| !process.frames[i].is_native())
+        else {
+            return PrimResult::Control(Step::Error(VmError::NotRunnable));
+        };
+        let ctx = match self.materialise(heap, process, top) {
+            Ok(c) => c,
+            Err(e) => return PrimResult::Control(Step::Error(e)),
+        };
+        let exception = call.receiver(process);
+        if exception.is_reference()
+            && heap.format(exception).holds_oops()
+            && heap.len(exception) > exception_object::PLACEHOLDER_SIGNAL_CONTEXT
+            && let Err(e) = rt_set_slot(
+                heap,
+                exception,
+                exception_object::PLACEHOLDER_SIGNAL_CONTEXT,
+                ctx,
+            )
+        {
+            return PrimResult::Control(Step::Error(e));
+        }
+        let cursor = process.frames.len() as u32;
+        process.push_native(
+            NativeKind::HandlerSearch { exception, cursor },
+            Marker::None,
+            0,
+        );
+        process.frames.last_mut().expect("just pushed").code = call.method(self);
+        PrimResult::Pushed
+    }
+
+    /// `exceptionOuter`: continues the search below the active handler's `on:do:` frame.
+    pub(crate) fn begin_outer(&mut self, process: &mut Process, call: &PrimCall) -> PrimResult {
+        let exception = call.receiver(process);
+        let Some(activation) = process.find_handler(exception) else {
+            return PrimResult::Fail;
+        };
+        let Some(handler_index) = process.live_index(activation.handler) else {
+            return PrimResult::Fail;
+        };
+        process.push_native(
+            NativeKind::HandlerSearch {
+                exception,
+                cursor: handler_index as u32,
+            },
+            Marker::None,
+            0,
+        );
+        process.frames.last_mut().expect("just pushed").code = call.method(self);
+        PrimResult::Pushed
+    }
+
+    /// `behaviorMethodDictionary` continuation: `IdentityDictionary new`, then one `at:put:` per
+    /// entry of the receiver's method dictionary, then the dictionary.
+    fn step_build_dictionary(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        mut dictionary: Oop,
+        cursor: usize,
+    ) -> Step {
+        let class = process.frames[index].receiver;
+        let answer = pop_operand(process, index);
+        if dictionary.is_null() {
+            match answer {
+                None => {
+                    let Some(dict_class) = self.global(heap, global_names::IDENTITY_DICTIONARY)
+                    else {
+                        return self.native_fail_into_body(heap, process, index);
+                    };
+                    let new = match require(self.selectors.new, "new") {
+                        Ok(s) => s,
+                        Err(e) => return Step::Error(e),
+                    };
+                    process.stack.push(dict_class);
+                    return self.send(heap, process, new, 0, None);
+                }
+                Some(d) => dictionary = d,
+            }
+        }
+        let (selectors, methods, size) = match (|| -> Result<_, VmError> {
+            let md = rt_slot(heap, class, class_object::METHOD_DICTIONARY)?;
+            if md.is_null() || md == self.nil {
+                return Ok((Oop::NULL, Oop::NULL, 0));
+            }
+            Ok((
+                rt_slot(heap, md, method_dictionary::SELECTORS)?,
+                rt_slot(heap, md, method_dictionary::METHODS)?,
+                rt_int(heap, md, method_dictionary::SIZE)? as usize,
+            ))
+        })() {
+            Ok(x) => x,
+            Err(e) => return Step::Error(e),
+        };
+        if cursor >= size {
+            return self.return_from_top(heap, process, dictionary);
+        }
+        process.frames[index].kind = FrameKind::Native(NativeKind::BuildDictionary {
+            dictionary,
+            cursor: cursor as u32 + 1,
+        });
+        let (selector, method) = match (
+            rt_slot(heap, selectors, cursor),
+            rt_slot(heap, methods, cursor),
+        ) {
+            (Ok(s), Ok(m)) => (s, m),
+            _ => return Step::Error(VmError::Layout("method dictionary entry")),
+        };
+        let at_put = match require(self.selectors.at_put, "at:put:") {
+            Ok(s) => s,
+            Err(e) => return Step::Error(e),
+        };
+        process.stack.push(dictionary);
+        process.stack.push(selector);
+        process.stack.push(method);
+        self.send(heap, process, at_put, 2, None)
+    }
+
+    /// Signals `CannotReturn` (§5.4) from the current point.
+    pub(crate) fn cannot_return(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        completion: FaultCompletion,
+    ) -> Step {
+        self.signal_well_known(
+            heap,
+            process,
+            well_known_classes::CANNOT_RETURN,
+            "non-local return from a dead or foreign home activation",
+            completion,
+        )
+    }
+
+    /// Turns a barrier fault into the corresponding Smalltalk exception.
+    pub(crate) fn raise_fault(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        fault: AccessFault,
+        completion: FaultCompletion,
+    ) -> Step {
+        let (position, message) = match fault {
+            AccessFault::Ownership => (
+                well_known_classes::OWNERSHIP_ERROR,
+                "no authority to access the protected contents",
+            ),
+            AccessFault::Immutable => (
+                well_known_classes::IMMUTABLE_ERROR,
+                "write to a completed value or read-only object",
+            ),
+            AccessFault::NoSuchSlot => {
+                (well_known_classes::SUBSCRIPT_OUT_OF_BOUNDS, "no such slot")
+            }
+        };
+        self.signal_well_known(heap, process, position, message, completion)
+    }
+
+    /// Signals an instance of well-known class `position` with `message`; the resumption value
+    /// (if any) is handled by `completion`.
+    pub(crate) fn signal_well_known(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        position: usize,
+        message: &str,
+        completion: FaultCompletion,
+    ) -> Step {
+        let class = match self.require_class(position) {
+            Ok(c) => c,
+            Err(e) => return Step::Error(e),
+        };
+        self.signal_class(heap, process, class, message, completion)
+    }
+
+    /// Signals an instance of the global class `name`, or `None` when the image has no such
+    /// class (the caller then falls back to a primitive failure).
+    pub(crate) fn signal_named(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        name: &str,
+        message: &str,
+        completion: FaultCompletion,
+    ) -> Option<Step> {
+        let class = self.global_class(heap, name)?;
+        Some(self.signal_class(heap, process, class, message, completion))
+    }
+
+    fn signal_class(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        class: ClassIndex,
+        message: &str,
+        completion: FaultCompletion,
+    ) -> Step {
+        let nil = self.nil;
+        process.push_native_fresh(NativeKind::AfterFault(completion), Marker::None, nil);
+        let exception = match self.new_exception(heap, process, class, message) {
+            Ok(e) => e,
+            Err(e) => return Step::Error(e),
+        };
+        process.stack.push(exception);
+        let signal = match require(self.selectors.signal, "signal") {
+            Ok(s) => s,
+            Err(e) => return Step::Error(e),
+        };
+        self.send(heap, process, signal, 0, None)
+    }
+
+    /// A fresh instance of exception `class` whose `messageText` is `message`.
+    pub fn new_exception(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        class: ClassIndex,
+        message: &str,
+    ) -> Result<Oop, VmError> {
+        let text = self.new_string(heap, process, message)?;
+        let mark = self.scratch.len();
+        self.scratch.push(text);
+        let tag = self.alloc_tag(process);
+        let exception = self.alloc_instance(heap, process, class, 0, tag)?;
+        let text = self.scratch[mark];
+        self.scratch.truncate(mark);
+        if heap.len(exception) > exception_object::PLACEHOLDER_MESSAGE_TEXT {
+            rt_set_slot(
+                heap,
+                exception,
+                exception_object::PLACEHOLDER_MESSAGE_TEXT,
+                text,
+            )?;
+        }
+        Ok(exception)
+    }
+
+    /// Allocates an instance of `class` from its class record (format, branch, named slots)
+    /// with `indexed` further elements.
+    pub fn alloc_instance(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        class: ClassIndex,
+        indexed: usize,
+        tag: mt_core::Tag,
+    ) -> Result<Oop, VmError> {
+        let record = *heap
+            .classes()
+            .get(class)
+            .ok_or(VmError::Layout("class record"))?;
+        let request = mt_heap::AllocRequest {
+            class,
+            format: record.format,
+            branch: record.branch,
+            tag,
+            len: record.instance_size as usize + indexed,
+            alloc_class: mt_core::AllocationClass::Application,
+        };
+        self.alloc(heap, process, request)
+    }
+
+    /// `unhandledException`: reports through the host and terminates the process after its
+    /// cleanups (§8.3).
+    pub(crate) fn unhandled(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        exception: Oop,
+    ) -> Step {
+        let report = self.describe_exception(heap, process, exception);
+        self.host.report_unhandled(&report);
+        self.unwind(
+            heap,
+            process,
+            Pending::Terminate(Termination::Unhandled(exception)),
+        )
+    }
+
+    /// `ClassName: messageText` plus the logical stack of the process, for diagnostics.
+    pub fn describe_exception(&self, heap: &Heap, process: &Process, exception: Oop) -> String {
+        let mut out = String::from("Unhandled ");
+        out.push_str(&self.class_name_of(heap, exception));
+        if exception.is_reference()
+            && heap.format(exception).holds_oops()
+            && heap.len(exception) > exception_object::PLACEHOLDER_MESSAGE_TEXT
+            && let Ok(text) = rt_slot(heap, exception, exception_object::PLACEHOLDER_MESSAGE_TEXT)
+            && let Ok(bytes) = rt_bytes(heap, text)
+        {
+            out.push_str(": ");
+            out.push_str(&String::from_utf8_lossy(bytes));
+        }
+        for f in process.frames.iter().rev() {
+            if f.is_native() {
+                continue;
+            }
+            out.push_str("\n  ");
+            out.push_str(&self.class_name_of(heap, f.receiver));
+            out.push_str(">>");
+            out.push_str(&self.code_name(heap, f.code));
+        }
+        out
+    }
+
+    /// The name of `oop`'s class, for diagnostics.
+    pub fn class_name_of(&self, heap: &Heap, oop: Oop) -> String {
+        self.class_of(heap, oop)
+            .and_then(|c| rt_slot(heap, c, class_object::NAME))
+            .and_then(|n| rt_bytes(heap, n).map(|b| String::from_utf8_lossy(b).into_owned()))
+            .unwrap_or_else(|_| "?".to_string())
+    }
+
+    /// The selector of a method (or `[]` for a block), for diagnostics.
+    pub fn code_name(&self, heap: &Heap, code: Oop) -> String {
+        if self.is_instance_of_well_known(heap, code, well_known_classes::COMPILED_BLOCK) {
+            return "[]".to_string();
+        }
+        rt_slot(heap, code, mt_bytecode::layout::method::SELECTOR)
+            .and_then(|s| rt_bytes(heap, s).map(|b| String::from_utf8_lossy(b).into_owned()))
+            .unwrap_or_else(|_| "?".to_string())
+    }
+}

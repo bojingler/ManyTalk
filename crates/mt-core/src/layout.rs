@@ -338,6 +338,94 @@ pub mod safe_callable {
     pub const SLOT_COUNT: usize = 4;
 }
 
+/// `Exception` instances: the corpus `#instVars : [ 'messageText', 'signalContext' ]`
+/// (`corpus/Kernel-Exceptions/Exception.class.st`); the runtime reads them when it reports an
+/// unhandled exception and records the signal context.
+pub mod exception_object {
+    /// `messageText`: a String or `nil`.
+    pub const MESSAGE_TEXT: usize = 0;
+    /// `signalContext`: the `Context` of the activation that sent `signal`.
+    pub const SIGNAL_CONTEXT: usize = 1;
+}
+
+/// `Message` instances (`doesNotUnderstand:` argument): `#instVars : [ 'selector', 'arguments' ]`.
+pub mod message_object {
+    /// The selector Symbol.
+    pub const SELECTOR: usize = 0;
+    /// The Array of arguments.
+    pub const ARGUMENTS: usize = 1;
+    /// Number of named slots.
+    pub const SLOT_COUNT: usize = 2;
+}
+
+/// The primitive declaration stored in `mt_bytecode::layout::method::PRIMITIVE`: a 4-slot
+/// `Array`.
+pub mod primitive_declaration {
+    /// The primitive name Symbol.
+    pub const NAME: usize = 0;
+    /// The module Symbol, or `nil`.
+    pub const MODULE: usize = 1;
+    /// The effect-category Symbol (§30.1).
+    pub const EFFECT: usize = 2;
+    /// SmallInteger slot index of the `error:` temporary, or `nil`.
+    pub const ERROR_VARIABLE: usize = 3;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 4;
+}
+
+/// One entry of `mt_bytecode::layout::method::PRAGMAS`: a 2-slot `Array`.
+pub mod pragma_object {
+    /// The pragma selector Symbol.
+    pub const SELECTOR: usize = 0;
+    /// The Array of literal arguments.
+    pub const ARGUMENTS: usize = 1;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 2;
+}
+
+/// `OwnedRegion` instances: `#instVars : [ 'descriptor', 'control' ]`.
+pub mod owned_region_object {
+    /// The `RegionDescriptor`.
+    pub const DESCRIPTOR: usize = 0;
+    /// The `RegionControl`.
+    pub const CONTROL: usize = 1;
+}
+
+/// `RegionDescriptor` instances: `#instVars : [ 'regionId' ]`.
+pub mod region_descriptor_object {
+    /// SmallInteger: the region id.
+    pub const REGION_ID: usize = 0;
+}
+
+/// `RegionControl` instances have no instance variables; the runtime gives them two
+/// runtime-protected indexed slots (tag [`crate::Tag::RUNTIME`], so Smalltalk never reads them).
+pub mod region_control_object {
+    /// SmallInteger: the region id.
+    pub const REGION_ID: usize = 0;
+    /// The `RegionDescriptor` of the region.
+    pub const DESCRIPTOR: usize = 1;
+    /// Number of indexed slots.
+    pub const SLOT_COUNT: usize = 2;
+}
+
+/// `Association` values: fields `key` and `value`.
+pub mod association_object {
+    /// The key.
+    pub const KEY: usize = 0;
+    /// The value.
+    pub const VALUE: usize = 1;
+    /// Number of fields.
+    pub const SLOT_COUNT: usize = 2;
+}
+
+/// The capture template of a `SafeCallable` ([`safe_callable::TEMPLATE`]): a flat `Array` of
+/// `(scope level, slot index, value)` triples, one per captured outer binding; a fresh
+/// environment is built from it on every invocation (§6.9.4).
+pub mod safe_callable_template {
+    /// Entries per captured binding.
+    pub const STRIDE: usize = 3;
+}
+
 /// Representations of the privileged value classes that the corpus declares without fields.
 pub mod value_representation {
     /// `Float`: `Format::Words`, one word holding the IEEE 754 binary64 bits.

@@ -72,8 +72,11 @@ landed. M1b slice 1 landed: the Tonel reader reads all packages, `mt-bytecode` d
 errors (and 89 262 Pharo methods with 0 panics). M1a slice 2 landed (`mt-values`, 30 tests).
 M1b slice 2 landed: `manytalk build` lowers the corpus into a 1.08 MB image, `inspect` and
 `verify` work with `mt-values` as the real completer (20 value classes declared, state persisted
-and restored). In flight: M1c (interpreter, processes, authority minimum, primitive table); then
-the host glue and `manytalk run --eval`.
+and restored). M1c slice 1 landed: `mt-authority`, `mt-process` and `mt-interp` (105 of 130
+primitives implemented, 42 GC-stressed tests). Next: the host glue in `manytalk` (`Compiler
+evaluate:`, transcript, net) and `manytalk run --eval` against the kernel image; then M1c slice 2
+(remaining primitives: floats, string builder, region registration, safe-callable construction,
+value class declaration) and the SUnit runner behind `manytalk test`.
 M1d increment 2 landed: Conformance-Execution, -Ownership, -ValueEvolution and -SafeCallables
 (27 tests, 18 more rows), binding blocks in use in the kernel, `basicResize:` and
 `registeredFootprints` added (119 primitives); 26 of 28 stage-1 rows have planned tests, the two

@@ -88,6 +88,39 @@ admission is `AdmissionExhausted`, reported through the facility's pre-acceptanc
 - A debug `#[global_allocator]` wrapper asserts that no allocation happens inside settlement
   paths.
 
+## Implementation notes (M1c slice 1, 2026-10-17)
+
+`mt-process` and `mt-interp` implement the single-worker core:
+
+- `Process { pid, object, state, frames: Vec<Frame>, stack: Vec<Oop>, authority, cancel
+  { requested: Arc<AtomicBool>, mask_depth }, dyn_bindings, proc_local, handlers, txn, epoch }`
+  implements `Roots`. `Frame { kind: Method | Block | Native(NativeKind), marker: None | Unwind
+  { done } | Handler { active } | RuntimeCleanup | AbortBoundary, code, pc, base, receiver,
+  closure, outer, home, context, generation, epoch }`; `FrameRef { index, generation }` is the
+  `ContextRef`. Native continuation kinds: `HandlerSearch`, `HandlerRun`, `UnwindContinue
+  (Pending)`, `AfterFault`, `AllocateDuring`, `BuildDictionary`.
+- Contexts materialise lazily into heap `Context` objects (tag `RUNTIME`) exactly when a block is
+  created in the frame, `thisContext` is pushed, `exceptionSignal` records the signal context, or
+  a `Context` primitive asks for a sender; arguments and temporaries then live in the context's
+  indexed part for the rest of the frame's life. Closures copy nothing; `pushOuterTemporary`
+  walks `OUTER`; `HOME` is the method context; `CannotReturn` fires for a stale `(FRAME_ID,
+  GENERATION)` or a foreign `PROCESS`.
+- Handler blocks run above the signal context under a `HandlerRun` continuation (so `ensure:`
+  cleanups run when the `on:do:` frame unwinds, after the handler); active handler frames are
+  skipped by searches; `Unwind` frames are marked done when armed or when the protected block
+  returns normally, so a cleanup never runs twice; runtime-raised exceptions (`CannotReturn`,
+  `OwnershipError`, `ImmutableError`, `SubscriptOutOfBounds`, `ProtectedSemanticsError`,
+  `TransactionEffectError`, `mustBeBoolean`) are signalled mid-bytecode through an `AfterFault`
+  frame whose resumption value completes the bytecode.
+- `Interpreter::step` / `run` with `Step = Continue | Yield | Done | Terminated | Error`; a
+  1 024-entry direct-mapped method cache keyed `(ClassIndex, selector)` stamped with the
+  code-modification epoch and emptied on every collection; cancellation delivered at sends and
+  backward jumps when `mask_depth == 0`, masked while a cleanup runs; `park`/`unpark` keep every
+  non-running process traced. 130 primitive entries (105 implemented, 2 markers, 23 failing
+  stubs) with a `primitive_table()` export of name → effect category.
+- Measured (debug build, GC at every allocation): 100 000 nested sends = 1 200 010 steps in
+  0.51 s on a 256 KB native stack; 42 tests.
+
 ## Evidence
 
 `spikes/flat-loop` (2026-10-17; `RESULTS.md` there has the details). A throwaway flat interpreter

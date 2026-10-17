@@ -1,0 +1,204 @@
+//! The per-process authority context: home domain, allocation-domain stack and the two
+//! per-operation tag-set caches (ADR-002).
+
+use mt_core::Tag;
+
+use crate::tables::{RegionId, SubdivisionId};
+
+/// Number of entries of each cache; direct-mapped by `tag & (CACHE_WAYS - 1)`.
+pub const CACHE_WAYS: usize = 16;
+
+/// A read or a write (the two operations the caches distinguish).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Access {
+    /// A read of protected contents.
+    Read,
+    /// A write of protected contents.
+    Write,
+}
+
+/// One entry of the allocation-domain stack: the region and subdivision fresh allocations are
+/// tagged with while it is selected.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Selection {
+    /// The destination region.
+    pub region: RegionId,
+    /// The subdivision whose tag fresh objects receive.
+    pub subdivision: SubdivisionId,
+}
+
+impl Selection {
+    /// The H1 tag of allocations under this selection.
+    pub const fn tag(self) -> Tag {
+        self.subdivision.tag()
+    }
+}
+
+/// The authority a logical process executes with (ADR-002 `AuthorityContext`). Leases arrive
+/// with M4; the two caches are flushed by the quiescence handshake (M2) and may be flushed at
+/// any time without affecting correctness: a flush only costs slow-path refills.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AuthorityContext {
+    /// The owning process.
+    pub pid: u32,
+    /// The process's own region and root subdivision (§4.3 default allocation).
+    pub home: Selection,
+    /// Selected allocation domains, innermost last (`allocateDuring:`, §4.12.2).
+    pub alloc_stack: Vec<Selection>,
+    /// Tags that may be read: a hit at `tag & 15` equal to `tag` means "read allowed".
+    pub cache_rd: [u32; CACHE_WAYS],
+    /// Tags that may be written.
+    pub cache_wr: [u32; CACHE_WAYS],
+}
+
+/// The value of an empty cache entry: no subdivision ever carries it (the table would need
+/// 2^32 entries), and the two reserved tags 0 and 1 are dispatched before any probe.
+const EMPTY: u32 = u32::MAX;
+
+impl AuthorityContext {
+    /// A context for process `pid` whose home region is `region` with root subdivision
+    /// `subdivision`. Both caches start empty; the home tag is admitted at the first access.
+    pub fn new(pid: u32, region: RegionId, subdivision: SubdivisionId) -> AuthorityContext {
+        AuthorityContext {
+            pid,
+            home: Selection {
+                region,
+                subdivision,
+            },
+            alloc_stack: Vec::new(),
+            cache_rd: [EMPTY; CACHE_WAYS],
+            cache_wr: [EMPTY; CACHE_WAYS],
+        }
+    }
+
+    /// The tag of the process's own region.
+    pub fn home_tag(&self) -> Tag {
+        self.home.tag()
+    }
+
+    /// The selected allocation domain: the innermost selection, or the home region.
+    pub fn current_selection(&self) -> Selection {
+        self.alloc_stack.last().copied().unwrap_or(self.home)
+    }
+
+    /// The tag fresh allocations receive right now.
+    pub fn alloc_tag(&self) -> Tag {
+        self.current_selection().tag()
+    }
+
+    /// Pushes a selection (`allocateDuring:` entry); answers the depth to restore on exit.
+    pub fn push_selection(&mut self, selection: Selection) -> usize {
+        let depth = self.alloc_stack.len();
+        self.alloc_stack.push(selection);
+        depth
+    }
+
+    /// Restores the stack to `depth` (mandatory cleanup on every exit, §4.12.2). Idempotent.
+    pub fn restore_selection_depth(&mut self, depth: usize) {
+        self.alloc_stack.truncate(depth);
+    }
+
+    /// Replaces the current selection (`AllocationDomain privateSelect:`): `None` restores the
+    /// process's own region, `Some` replaces the innermost selection or pushes the first one.
+    /// The Smalltalk side nests these through `ensure:`, so a replace-and-restore pair leaves
+    /// the stack as it was.
+    pub fn set_selection(&mut self, selection: Option<Selection>) {
+        match selection {
+            None => self.alloc_stack.clear(),
+            Some(s) => match self.alloc_stack.last_mut() {
+                Some(top) => *top = s,
+                None => self.alloc_stack.push(s),
+            },
+        }
+    }
+
+    /// Whether an explicit selection is active (`AllocationDomain current` answers non-nil).
+    pub fn has_selection(&self) -> bool {
+        !self.alloc_stack.is_empty()
+    }
+
+    /// Admits `tag` for `op` after a successful slow-path check (a write verdict also admits
+    /// reads; a read verdict never admits writes; denials are never admitted).
+    #[inline]
+    pub fn admit(&mut self, tag: Tag, op: Access) {
+        let way = (tag.0 as usize) & (CACHE_WAYS - 1);
+        self.cache_rd[way] = tag.0;
+        if op == Access::Write {
+            self.cache_wr[way] = tag.0;
+        }
+    }
+
+    /// The fast-path probe: two loads and one compare.
+    #[inline]
+    pub fn permits(&self, tag: Tag, op: Access) -> bool {
+        let way = (tag.0 as usize) & (CACHE_WAYS - 1);
+        let set = match op {
+            Access::Read => &self.cache_rd,
+            Access::Write => &self.cache_wr,
+        };
+        set[way] == tag.0
+    }
+
+    /// Empties both caches (quiescence handshake, grant acceptance, registration, sealing).
+    pub fn flush(&mut self) {
+        self.cache_rd = [EMPTY; CACHE_WAYS];
+        self.cache_wr = [EMPTY; CACHE_WAYS];
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn caches_are_per_operation_tag_sets() {
+        let mut c = AuthorityContext::new(7, RegionId(1), SubdivisionId(3));
+        assert_eq!(c.home_tag(), Tag(3));
+        assert!(!c.permits(Tag(3), Access::Read) && !c.permits(Tag(3), Access::Write));
+        c.admit(Tag(3), Access::Read);
+        assert!(c.permits(Tag(3), Access::Read));
+        assert!(
+            !c.permits(Tag(3), Access::Write),
+            "a read verdict never admits writes"
+        );
+        c.admit(Tag(3), Access::Write);
+        assert!(c.permits(Tag(3), Access::Write) && c.permits(Tag(3), Access::Read));
+        // A colliding tag evicts (direct-mapped by tag & 15).
+        c.admit(Tag(19), Access::Write);
+        assert!(c.permits(Tag(19), Access::Write) && !c.permits(Tag(3), Access::Write));
+        c.flush();
+        assert!(!c.permits(Tag(19), Access::Read) && !c.permits(Tag(19), Access::Write));
+        // The empty marker never matches a reserved tag.
+        assert!(!c.permits(Tag::RUNTIME, Access::Read) && !c.permits(Tag::VALUE, Access::Read));
+    }
+
+    #[test]
+    fn selection_stack_push_pop_and_replace() {
+        let mut c = AuthorityContext::new(1, RegionId(1), SubdivisionId(3));
+        let a = Selection {
+            region: RegionId(2),
+            subdivision: SubdivisionId(4),
+        };
+        let b = Selection {
+            region: RegionId(3),
+            subdivision: SubdivisionId(5),
+        };
+        assert_eq!(c.alloc_tag(), Tag(3));
+        assert!(!c.has_selection());
+        let depth = c.push_selection(a);
+        assert_eq!((depth, c.alloc_tag()), (0, Tag(4)));
+        c.push_selection(b);
+        assert_eq!(c.alloc_tag(), Tag(5));
+        c.restore_selection_depth(depth);
+        assert_eq!(c.alloc_tag(), Tag(3));
+        c.restore_selection_depth(depth);
+        c.set_selection(Some(a));
+        c.set_selection(Some(b));
+        assert_eq!((c.alloc_stack.len(), c.alloc_tag()), (1, Tag(5)));
+        c.set_selection(Some(a));
+        assert_eq!(c.alloc_tag(), Tag(4));
+        c.set_selection(None);
+        assert_eq!((c.alloc_tag(), c.has_selection()), (Tag(3), false));
+        assert_eq!(c.current_selection(), c.home);
+    }
+}

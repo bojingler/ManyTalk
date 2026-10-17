@@ -1,0 +1,290 @@
+//! Closures and contexts: lazy materialisation of frames as heap `Context` objects, temporary
+//! access through the stack or the context, the outer-context chain, block activation and the
+//! home check of non-local returns (§5.4, §6.8.1, §6.8.8, ADR-005 "Closures copy nothing").
+//!
+//! # Materialisation rules
+//!
+//! A frame becomes a `Context` (layout `mt_core::layout::context`, tagged `Tag::RUNTIME`)
+//! exactly when (1) a block is created in it (`createBlock`: the closure's `OUTER_CONTEXT`),
+//! (2) `thisContext` is pushed, (3) it is recorded as a `signalContext` by `exceptionSignal`,
+//! or (4) a `Context` primitive asks for its sender. At that moment its arguments and
+//! temporaries move into the context's indexed part and the frame reads and writes them there
+//! for the rest of its life; a block created later in the same frame shares the same context. A
+//! method context's `HOME` is itself; a block context's `HOME` is its outer context's `HOME`,
+//! so a block frame's home is known from its closure at activation (`closure.OUTER_CONTEXT.HOME`).
+//! `CannotReturn` fires when the home's `PROCESS` is not the executing process (§5.4) or when
+//! its `(FRAME_ID, GENERATION)` no longer denotes a live frame.
+
+use mt_bytecode::layout::{block, method};
+use mt_core::layout::{block_closure, context, well_known_classes};
+use mt_core::{Oop, Tag};
+use mt_heap::{AllocRequest, Heap};
+use mt_process::{Frame, FrameKind, FrameRef, Process, TempLocation};
+
+use crate::runtime::{require, rt_int, rt_set_slot, rt_slot, small};
+use crate::{Interpreter, Step, VmError};
+
+/// Whether a block's home activation can still receive a non-local return.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HomeStatus {
+    /// Live in the executing process.
+    Live(FrameRef),
+    /// Returned already (stale generation) or never materialised.
+    Dead,
+    /// Belongs to another process (§5.4).
+    Foreign,
+}
+
+impl Interpreter {
+    /// The `Context` of frame `index`, created on first request (see the module documentation).
+    pub fn materialise(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+    ) -> Result<Oop, VmError> {
+        let existing = process.frames[index].context;
+        if !existing.is_null() {
+            return Ok(existing);
+        }
+        if process.frames[index].is_native() {
+            return Err(VmError::Layout("a native frame has no context"));
+        }
+        let class = self.require_class(well_known_classes::CONTEXT)?;
+        let num_temps = process.frames[index].num_temps as usize;
+        let ctx = self.alloc(
+            heap,
+            process,
+            AllocRequest::pointers(class, context::NAMED_SLOTS + num_temps).with_tag(Tag::RUNTIME),
+        )?;
+        // Re-read the frame: the collector may have moved everything it refers to.
+        let f = process.frames[index];
+        rt_set_slot(heap, ctx, context::PROCESS, process.object)?;
+        rt_set_slot(heap, ctx, context::CODE, f.code)?;
+        rt_set_slot(heap, ctx, context::PC, small(i64::from(f.pc)))?;
+        rt_set_slot(heap, ctx, context::RECEIVER, f.receiver)?;
+        rt_set_slot(heap, ctx, context::CLOSURE, f.closure)?;
+        rt_set_slot(heap, ctx, context::OUTER, f.outer)?;
+        let home = if f.home.is_null() { ctx } else { f.home };
+        rt_set_slot(heap, ctx, context::HOME, home)?;
+        rt_set_slot(heap, ctx, context::FRAME_ID, small(index as i64))?;
+        rt_set_slot(heap, ctx, context::GENERATION, small(f.generation as i64))?;
+        for i in 0..num_temps {
+            let v = process.stack[f.base as usize + i];
+            rt_set_slot(heap, ctx, context::NAMED_SLOTS + i, v)?;
+        }
+        process.frames[index].context = ctx;
+        Ok(ctx)
+    }
+
+    /// Reads a temporary of frame `index` from the stack or its context.
+    pub fn read_temp(
+        &self,
+        heap: &Heap,
+        process: &Process,
+        index: usize,
+        i: usize,
+    ) -> Result<Oop, VmError> {
+        self.read_location(
+            heap,
+            process,
+            process.temp_location(index, i, context::NAMED_SLOTS),
+        )
+    }
+
+    /// Writes a temporary of frame `index` (the epoch store hook of ADR-006 hook 4 is a no-op
+    /// here until M5a).
+    pub fn write_temp(
+        &self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        i: usize,
+        value: Oop,
+    ) -> Result<(), VmError> {
+        match process.temp_location(index, i, context::NAMED_SLOTS) {
+            TempLocation::Stack(s) => {
+                process.stack[s] = value;
+                Ok(())
+            }
+            TempLocation::Context { context, slot } => rt_set_slot(heap, context, slot, value),
+        }
+    }
+
+    /// Reads the value at a temporary location.
+    pub fn read_location(
+        &self,
+        heap: &Heap,
+        process: &Process,
+        location: TempLocation,
+    ) -> Result<Oop, VmError> {
+        match location {
+            TempLocation::Stack(s) => process.stack.get(s).copied().ok_or(VmError::StackUnderflow),
+            TempLocation::Context { context, slot } => rt_slot(heap, context, slot),
+        }
+    }
+
+    /// The context `level` lexical scopes out of block frame `frame` (level 1 is the closure's
+    /// defining context).
+    pub fn outer_context(&self, heap: &Heap, frame: &Frame, level: u16) -> Result<Oop, VmError> {
+        if level == 0 {
+            return Err(VmError::Layout("outer level 0"));
+        }
+        let mut ctx = frame.outer;
+        for _ in 1..level {
+            if ctx.is_null() || ctx == self.nil {
+                return Err(VmError::Layout("outer context chain too short"));
+            }
+            ctx = rt_slot(heap, ctx, context::OUTER)?;
+        }
+        if ctx.is_null() || ctx == self.nil {
+            return Err(VmError::Layout("no outer context"));
+        }
+        Ok(ctx)
+    }
+
+    /// Creates a closure over block literal `literal` of frame `index`'s code: materialises the
+    /// frame and allocates `BlockClosure { COMPILED_BLOCK, OUTER_CONTEXT, RECEIVER }` in the
+    /// process's allocation domain. Nothing is copied.
+    pub fn create_block(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        literal: usize,
+    ) -> Result<Oop, VmError> {
+        self.materialise(heap, process, index)?;
+        let class = self.require_class(well_known_classes::BLOCK_CLOSURE)?;
+        let tag = self.alloc_tag(process);
+        let closure = self.alloc(
+            heap,
+            process,
+            AllocRequest::pointers(class, block_closure::SLOT_COUNT).with_tag(tag),
+        )?;
+        let f = process.frames[index];
+        let compiled_block = rt_slot(heap, f.code, method::LITERALS_START + literal)?;
+        rt_set_slot(heap, closure, block_closure::COMPILED_BLOCK, compiled_block)?;
+        rt_set_slot(heap, closure, block_closure::OUTER_CONTEXT, f.context)?;
+        rt_set_slot(heap, closure, block_closure::RECEIVER, f.receiver)?;
+        Ok(closure)
+    }
+
+    /// The arity of a `BlockClosure`, or `None` for anything else.
+    pub fn block_arity(&self, heap: &Heap, block: Oop) -> Option<usize> {
+        if !self.is_instance_of_well_known(heap, block, well_known_classes::BLOCK_CLOSURE) {
+            return None;
+        }
+        let cb = rt_slot(heap, block, block_closure::COMPILED_BLOCK).ok()?;
+        usize::try_from(rt_int(heap, cb, block::NUM_ARGS).ok()?).ok()
+    }
+
+    /// Pushes the activation of `closure` over its receiver slot and `nargs` arguments already
+    /// on the stack (`WrongArity` when the block takes another number).
+    pub fn activate_block(
+        &mut self,
+        heap: &Heap,
+        process: &mut Process,
+        closure: Oop,
+        nargs: usize,
+    ) -> Result<(), VmError> {
+        let cb = rt_slot(heap, closure, block_closure::COMPILED_BLOCK)?;
+        let num_args = rt_int(heap, cb, block::NUM_ARGS)?;
+        if num_args != nargs as i64 {
+            return Err(VmError::WrongArity {
+                expected: num_args as u16,
+                actual: nargs as u16,
+            });
+        }
+        let num_temps = rt_int(heap, cb, block::NUM_TEMPS)? as u16;
+        let bytecodes = rt_slot(heap, cb, block::BYTECODES)?;
+        let outer = rt_slot(heap, closure, block_closure::OUTER_CONTEXT)?;
+        let receiver = rt_slot(heap, closure, block_closure::RECEIVER)?;
+        let home = if outer.is_null() || outer == self.nil {
+            Oop::NULL
+        } else {
+            rt_slot(heap, outer, context::HOME)?
+        };
+        let base = process.stack.len() - nargs;
+        let nil = self.nil;
+        for _ in nargs..num_temps as usize {
+            process.stack.push(nil);
+        }
+        let mut frame = Frame::new(FrameKind::Block, cb, base, num_temps, receiver);
+        frame.bytecodes = bytecodes;
+        frame.closure = closure;
+        frame.outer = outer;
+        frame.home = home;
+        process.push_frame(frame);
+        Ok(())
+    }
+
+    /// Native code "calls" a block: pushes `block` and `args`, then activates it directly when it
+    /// is a `BlockClosure` of that arity, or sends `value` / `value:` otherwise (which reaches
+    /// `blockValue` and its `numArgsError:` fallback).
+    pub fn invoke_block(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        block: Oop,
+        args: &[Oop],
+    ) -> Step {
+        process.stack.push(block);
+        process.stack.extend_from_slice(args);
+        if self.is_instance_of_well_known(heap, block, well_known_classes::BLOCK_CLOSURE) {
+            match self.activate_block(heap, process, block, args.len()) {
+                Ok(()) => return Step::Continue,
+                Err(VmError::WrongArity { .. }) => {}
+                Err(e) => return Step::Error(e),
+            }
+        }
+        let selector = match args.len() {
+            0 => require(self.selectors.value, "value"),
+            1 => require(self.selectors.value1, "value:"),
+            _ => Err(VmError::MissingSelector("value:value:")),
+        };
+        match selector {
+            Ok(s) => self.send(heap, process, s, args.len(), None),
+            Err(e) => Step::Error(e),
+        }
+    }
+
+    /// Whether the home context `home` can receive a non-local return from `process`.
+    pub fn home_status(
+        &self,
+        heap: &Heap,
+        process: &Process,
+        home: Oop,
+    ) -> Result<HomeStatus, VmError> {
+        if home.is_null() || home == self.nil {
+            return Ok(HomeStatus::Dead);
+        }
+        if rt_slot(heap, home, context::PROCESS)? != process.object {
+            return Ok(HomeStatus::Foreign);
+        }
+        Ok(match self.live_frame_of_context(heap, process, home)? {
+            Some(index) => HomeStatus::Live(process.frame_ref(index)),
+            None => HomeStatus::Dead,
+        })
+    }
+
+    /// The index of the live frame `ctx` denotes in `process`, if its stamp still matches.
+    pub fn live_frame_of_context(
+        &self,
+        heap: &Heap,
+        process: &Process,
+        ctx: Oop,
+    ) -> Result<Option<usize>, VmError> {
+        if rt_slot(heap, ctx, context::PROCESS)? != process.object {
+            return Ok(None);
+        }
+        let index = rt_int(heap, ctx, context::FRAME_ID)?;
+        let generation = rt_int(heap, ctx, context::GENERATION)?;
+        let r = FrameRef {
+            index: u32::try_from(index).map_err(|_| VmError::Layout("FRAME_ID"))?,
+            generation: generation as u64,
+        };
+        Ok(process
+            .live_index(r)
+            .filter(|&i| process.frames[i].context == ctx))
+    }
+}

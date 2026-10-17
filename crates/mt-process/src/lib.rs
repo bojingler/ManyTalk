@@ -1,6 +1,668 @@
-//! Logical Process, segmented stacks, frames with epochs, contexts, unwinding, cancellation state, dynamic bindings, checkpoints.
+//! The logical process (§5.2): a managed schedulable continuation with a logical stack of
+//! explicit frames, handler state, dynamic bindings, process-local storage, cancellation state
+//! and its access authority; the unwinding helpers that run `ensure:` cleanups one at a time.
 //!
-//! Specification: §5–6, §8, §17.1; ADR-003.
+//! Specification: §5.1–5.4 (sequential semantics, logical process, workers, non-local
+//! returns), §6.2–6.4 (inheritance of dynamic bindings and process-local state), §8.1–8.5
+//! (cancellation stages, delivery, masking), §17.1 (checkpoints, later slice), §28.1 (logical
+//! reflection). ADR-003 fixes the frame record, the markers, the native continuation frames and
+//! the rule that no native frame lives across a logical suspension point; ADR-002 the per-process
+//! [`AuthorityContext`]; ADR-006 hook 3 the epoch stamp on every frame.
 //!
-//! Milestone M0 skeleton: this crate fixes its place in the dependency graph; its
-//! contents arrive with the milestones listed in `docs/roadmap.md`.
+//! # Invariants maintained
+//!
+//! - **The continuation is plain data.** `frames: Vec<Frame>` and `stack: Vec<Oop>` hold the
+//!   whole logical stack; nothing about an activation lives on the Rust stack between two
+//!   interpreter steps, so a process can be parked after any step and resumed by any worker.
+//!   Deep recursion grows the vectors, never the native stack.
+//! - **Receiver-slot convention.** A caller pushes receiver and arguments; the callee's `base`
+//!   is the first argument, the receiver sits at `base - 1`, and a return truncates the stack to
+//!   `base - 1` and pushes the result there. Native continuation frames follow the same
+//!   convention, which is what lets a callee's result land in the primitive's operand area.
+//! - **Generations.** Every push stamps a fresh generation; a [`FrameRef`] is live iff the
+//!   frame at its index carries the same stamp. `CannotReturn` for a dead home is a stale
+//!   stamp; for a foreign home it is a different process object in the home `Context` (§5.4).
+//! - **Every oop the process holds is a root** ([`Roots`]): stack, frame fields, native frame
+//!   state, pending transfers, handler activations, dynamic bindings, process-local values and
+//!   the selected allocation authorities. Allocation may collect at any time (ADR-003), so the
+//!   interpreter keeps live oops in these places, never in Rust locals across an allocation.
+//! - **Markers drive unwinding.** [`Process::next_cleanup_above`] finds the innermost
+//!   `Unwind` frame whose cleanup has not run; [`Process::arm_cleanup`] marks it done, raises the
+//!   cancellation mask, pushes an `UnwindContinue` frame carrying the pending transfer and hands
+//!   back the location of the cleanup block for the interpreter to invoke. Dropping frames runs
+//!   the `RuntimeCleanup` hooks of native frames (allocation-domain restore, mask release) in
+//!   stack order and prunes handler activations whose frames are gone.
+//! - **Cancellation** (§8): `requested` is set by anyone, delivered only when `mask_depth == 0`
+//!   at a safepoint; the runtime raises the mask while a cleanup runs.
+
+mod frame;
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use mt_authority::AuthorityContext;
+use mt_core::{AttemptId, Oop};
+use mt_heap::Roots;
+
+pub use frame::{
+    FaultCompletion, Frame, FrameKind, FrameRef, Marker, NativeKind, Pending, TempLocation,
+    Termination,
+};
+
+/// Lifecycle state of a process (§8.5: exactly one terminal outcome).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProcessState {
+    /// Has frames to run (or is waiting to be stepped).
+    Runnable,
+    /// The entry activation returned this value.
+    Finished(Oop),
+    /// Unwound to the bottom by cancellation or an unhandled exception.
+    Terminated(Termination),
+}
+
+/// External cancellation state (§8.1–8.4, ADR-003): the request word is shared with capability
+/// holders; delivery happens at the process's own safepoints when unmasked.
+#[derive(Debug)]
+pub struct Cancellation {
+    requested: Arc<AtomicBool>,
+    /// Delivery is deferred while this is non-zero (§8.4); only the runtime raises it.
+    pub mask_depth: u32,
+}
+
+impl Cancellation {
+    /// Fresh, unrequested, unmasked.
+    pub fn new() -> Cancellation {
+        Cancellation {
+            requested: Arc::new(AtomicBool::new(false)),
+            mask_depth: 0,
+        }
+    }
+
+    /// The shared request word (a capability holder's handle).
+    pub fn handle(&self) -> Arc<AtomicBool> {
+        self.requested.clone()
+    }
+
+    /// Records a request (§8.1 stage 1).
+    pub fn request(&self) {
+        self.requested.store(true, Ordering::Relaxed);
+    }
+
+    /// Whether a request is recorded.
+    pub fn is_requested(&self) -> bool {
+        self.requested.load(Ordering::Relaxed)
+    }
+
+    /// Accepts delivery at a cancellation point: `true` (and the request is consumed) iff a
+    /// request is recorded and delivery is not masked.
+    pub fn accept(&mut self) -> bool {
+        if self.mask_depth == 0 && self.requested.load(Ordering::Relaxed) {
+            self.requested.store(false, Ordering::Relaxed);
+            return true;
+        }
+        false
+    }
+}
+
+impl Default for Cancellation {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// The runtime-protected per-exception handler bookkeeping: which `on:do:` frame is handling
+/// `exception` and which `HandlerRun` continuation waits for a resumption.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct HandlerActivation {
+    /// The exception being handled.
+    pub exception: Oop,
+    /// The `on:do:` frame (marker `Handler { active: true }`).
+    pub handler: FrameRef,
+    /// The `HandlerRun` native frame above the signal context.
+    pub run: FrameRef,
+}
+
+/// A logical process: identity, state, the logical stack, authority and the per-process state of
+/// §5.2.
+#[derive(Debug)]
+pub struct Process {
+    /// The logical process id.
+    pub pid: u32,
+    /// The application-visible `Process` object (layout `mt_core::layout::process_object`), or
+    /// `Oop::NULL` before one exists.
+    pub object: Oop,
+    /// Lifecycle state.
+    pub state: ProcessState,
+    /// The frames, bottom first.
+    pub frames: Vec<Frame>,
+    /// Temporaries and operands of every frame.
+    pub stack: Vec<Oop>,
+    /// The access authority the process executes with (ADR-002).
+    pub authority: AuthorityContext,
+    /// The authority objects (`RegionControl`s) of `authority.alloc_stack`, parallel to it, for
+    /// `AllocationDomain current`.
+    pub alloc_authorities: Vec<Oop>,
+    /// External cancellation state.
+    pub cancel: Cancellation,
+    /// Dynamic bindings: `(DynamicBinding object, value)` (§6.3).
+    pub dyn_bindings: Vec<(Oop, Oop)>,
+    /// Process-local storage: `(ProcessLocal object, value)` (§6.4).
+    pub proc_local: Vec<(Oop, Oop)>,
+    /// Active handler activations, innermost last.
+    pub handlers: Vec<HandlerActivation>,
+    /// The transaction attempt the process runs in (`None` outside transactions; M5).
+    pub txn: Option<AttemptId>,
+    /// The attempt epoch stamped on new frames (ADR-006 hook 3).
+    pub epoch: u64,
+    /// Interpreter steps executed (diagnostics).
+    pub steps: u64,
+    generation: u64,
+}
+
+impl Process {
+    /// A runnable process with an empty stack.
+    pub fn new(pid: u32, object: Oop, authority: AuthorityContext) -> Process {
+        Process {
+            pid,
+            object,
+            state: ProcessState::Runnable,
+            frames: Vec::new(),
+            stack: Vec::new(),
+            authority,
+            alloc_authorities: Vec::new(),
+            cancel: Cancellation::new(),
+            dyn_bindings: Vec::new(),
+            proc_local: Vec::new(),
+            handlers: Vec::new(),
+            txn: None,
+            epoch: 0,
+            steps: 0,
+            generation: 0,
+        }
+    }
+
+    /// A reference to the frame at `index` (which must exist).
+    pub fn frame_ref(&self, index: usize) -> FrameRef {
+        FrameRef {
+            index: index as u32,
+            generation: self.frames[index].generation,
+        }
+    }
+
+    /// Whether `r` still denotes a frame on the stack.
+    pub fn is_live(&self, r: FrameRef) -> bool {
+        self.live_index(r).is_some()
+    }
+
+    /// The index of the frame `r` denotes, if it is live.
+    pub fn live_index(&self, r: FrameRef) -> Option<usize> {
+        let index = r.index as usize;
+        self.frames
+            .get(index)
+            .filter(|f| f.generation == r.generation)
+            .map(|_| index)
+    }
+
+    /// Index of the top frame, if any.
+    pub fn top_index(&self) -> Option<usize> {
+        self.frames.len().checked_sub(1)
+    }
+
+    /// Pushes a frame, stamping its generation and epoch; answers its reference.
+    pub fn push_frame(&mut self, mut frame: Frame) -> FrameRef {
+        self.generation += 1;
+        frame.generation = self.generation;
+        frame.epoch = self.epoch;
+        self.frames.push(frame);
+        self.frame_ref(self.frames.len() - 1)
+    }
+
+    /// Where temporary `i` of frame `index` lives (`context_named_slots` is the number of named
+    /// slots of a `Context`, `mt_core::layout::context::NAMED_SLOTS`).
+    pub fn temp_location(
+        &self,
+        index: usize,
+        i: usize,
+        context_named_slots: usize,
+    ) -> TempLocation {
+        let f = &self.frames[index];
+        if f.context.is_null() {
+            TempLocation::Stack(f.base as usize + i)
+        } else {
+            TempLocation::Context {
+                context: f.context,
+                slot: context_named_slots + i,
+            }
+        }
+    }
+
+    /// Pops the top frame, running its drop hook; the value stack is left to the caller.
+    pub fn pop_frame(&mut self) -> Option<Frame> {
+        let frame = self.frames.pop()?;
+        self.run_drop_hook(&frame);
+        Some(frame)
+    }
+
+    /// The bounded, non-allocating hook of a native frame that is leaving the stack: releases
+    /// the cancellation mask held for a running cleanup, restores the allocation domain of a
+    /// native `allocateDuring:` (§4.12.2 mandatory cleanup).
+    pub fn run_drop_hook(&mut self, frame: &Frame) {
+        if let FrameKind::Native(kind) = frame.kind {
+            match kind {
+                NativeKind::UnwindContinue(_) => {
+                    self.cancel.mask_depth = self.cancel.mask_depth.saturating_sub(1);
+                }
+                NativeKind::AllocateDuring { depth } => self.restore_allocation(depth as usize),
+                _ => {}
+            }
+        }
+    }
+
+    /// Restores the selection stack and its authority objects to `depth`.
+    pub fn restore_allocation(&mut self, depth: usize) {
+        self.authority.restore_selection_depth(depth);
+        self.alloc_authorities.truncate(depth);
+    }
+
+    /// Local return: pops the top frame, truncates the stack to its receiver slot and pushes
+    /// `value` there. Answers the popped frame, or `None` when there was none.
+    pub fn return_value(&mut self, value: Oop) -> Option<Frame> {
+        let frame = self.pop_frame()?;
+        self.stack.truncate(frame.receiver_slot());
+        self.stack.push(value);
+        self.prune_handlers();
+        Some(frame)
+    }
+
+    /// Pops every frame above `index` (keeping `index`), innermost first, running drop hooks,
+    /// and truncates the value stack to the receiver slot of the lowest dropped frame.
+    pub fn drop_frames_above(&mut self, index: usize) {
+        let mut lowest = None;
+        while self.frames.len() > index + 1 {
+            if let Some(f) = self.pop_frame() {
+                lowest = Some(f.receiver_slot());
+            }
+        }
+        if let Some(slot) = lowest {
+            self.stack.truncate(slot);
+        }
+        self.prune_handlers();
+    }
+
+    /// Pops every frame, running drop hooks, and empties the stack.
+    pub fn drop_all_frames(&mut self) {
+        while self.pop_frame().is_some() {}
+        self.stack.clear();
+        self.handlers.clear();
+    }
+
+    /// The innermost `Unwind` frame at or above `floor` whose cleanup has not yet run.
+    pub fn next_cleanup_above(&self, floor: usize) -> Option<usize> {
+        (floor..self.frames.len())
+            .rev()
+            .find(|&i| matches!(self.frames[i].marker, Marker::Unwind { done: false }))
+    }
+
+    /// Arms the cleanup of the `Unwind` frame `index` for the pending transfer: drops the frames
+    /// above it, marks it done, raises the cancellation mask and pushes an `UnwindContinue`
+    /// native frame (receiver slot `nil`) that will continue `pending` when the cleanup returns.
+    /// Answers the location of the frame's first argument, the cleanup block.
+    pub fn arm_cleanup(
+        &mut self,
+        index: usize,
+        pending: Pending,
+        nil: Oop,
+        context_named_slots: usize,
+    ) -> TempLocation {
+        self.drop_frames_above(index);
+        self.frames[index].marker = Marker::Unwind { done: true };
+        self.cancel.mask_depth += 1;
+        let location = self.temp_location(index, 0, context_named_slots);
+        self.push_native_fresh(
+            NativeKind::UnwindContinue(pending),
+            Marker::RuntimeCleanup,
+            nil,
+        );
+        location
+    }
+
+    /// Pushes a native continuation frame over the receiver and `nargs` arguments already on
+    /// the stack (the receiver-slot convention: the receiver sits below the arguments). Answers
+    /// the frame's reference.
+    pub fn push_native(&mut self, kind: NativeKind, marker: Marker, nargs: usize) -> FrameRef {
+        let base = self.stack.len() - nargs;
+        let receiver = self.stack[base - 1];
+        let mut frame = Frame::new(
+            FrameKind::Native(kind),
+            Oop::NULL,
+            base,
+            nargs as u16,
+            receiver,
+        );
+        frame.marker = marker;
+        self.push_frame(frame)
+    }
+
+    /// Pushes `receiver` to form a fresh receiver slot and a native continuation frame with no
+    /// arguments above it (for continuations that do not replace a send).
+    pub fn push_native_fresh(
+        &mut self,
+        kind: NativeKind,
+        marker: Marker,
+        receiver: Oop,
+    ) -> FrameRef {
+        self.stack.push(receiver);
+        self.push_native(kind, marker, 0)
+    }
+
+    /// Records a handler activation.
+    pub fn push_handler(&mut self, activation: HandlerActivation) {
+        self.handlers.push(activation);
+    }
+
+    /// The innermost activation handling `exception`.
+    pub fn find_handler(&self, exception: Oop) -> Option<HandlerActivation> {
+        self.handlers
+            .iter()
+            .rev()
+            .copied()
+            .find(|h| h.exception == exception)
+    }
+
+    /// Removes activations whose `HandlerRun` frame is gone, and re-arms their handler frames.
+    pub fn prune_handlers(&mut self) {
+        let mut i = 0;
+        while i < self.handlers.len() {
+            let h = self.handlers[i];
+            if self.is_live(h.run) {
+                i += 1;
+                continue;
+            }
+            if let Some(hi) = self.live_index(h.handler)
+                && let Marker::Handler { active } = &mut self.frames[hi].marker
+            {
+                *active = false;
+            }
+            self.handlers.remove(i);
+        }
+    }
+
+    /// Whether cancellation is to be delivered now (consumes the request).
+    pub fn accept_cancellation(&mut self) -> bool {
+        self.cancel.accept()
+    }
+
+    /// The dynamic binding of `key` in this process (§6.3).
+    pub fn binding(&self, key: Oop) -> Option<Oop> {
+        self.dyn_bindings
+            .iter()
+            .rev()
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| *v)
+    }
+
+    /// Establishes or replaces the dynamic binding of `key`.
+    pub fn bind(&mut self, key: Oop, value: Oop) {
+        match self.dyn_bindings.iter_mut().find(|(k, _)| *k == key) {
+            Some(entry) => entry.1 = value,
+            None => self.dyn_bindings.push((key, value)),
+        }
+    }
+
+    /// Removes the dynamic binding of `key`.
+    pub fn unbind(&mut self, key: Oop) {
+        self.dyn_bindings.retain(|(k, _)| *k != key);
+    }
+
+    /// The process-local value stored for `key` (§6.4).
+    pub fn local(&self, key: Oop) -> Option<Oop> {
+        self.proc_local
+            .iter()
+            .find(|(k, _)| *k == key)
+            .map(|(_, v)| *v)
+    }
+
+    /// Stores the process-local value of `key`.
+    pub fn set_local(&mut self, key: Oop, value: Oop) {
+        match self.proc_local.iter_mut().find(|(k, _)| *k == key) {
+            Some(entry) => entry.1 = value,
+            None => self.proc_local.push((key, value)),
+        }
+    }
+
+    /// A snapshot of the dynamic bindings for a child (§6.2: inheritance initialises state,
+    /// it does not link).
+    pub fn snapshot_bindings(&self) -> Vec<(Oop, Oop)> {
+        self.dyn_bindings.clone()
+    }
+
+    /// The current generation counter (diagnostics and tests).
+    pub fn generation(&self) -> u64 {
+        self.generation
+    }
+}
+
+impl Roots for Process {
+    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        visitor(&mut self.object);
+        self.stack.iter_mut().for_each(&mut *visitor);
+        self.frames.iter_mut().for_each(|f| f.trace(visitor));
+        self.alloc_authorities.iter_mut().for_each(&mut *visitor);
+        for (k, v) in &mut self.dyn_bindings {
+            visitor(k);
+            visitor(v);
+        }
+        for (k, v) in &mut self.proc_local {
+            visitor(k);
+            visitor(v);
+        }
+        for h in &mut self.handlers {
+            visitor(&mut h.exception);
+        }
+        if let ProcessState::Finished(v) = &mut self.state {
+            visitor(v);
+        }
+        if let ProcessState::Terminated(Termination::Unhandled(e)) = &mut self.state {
+            visitor(e);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mt_authority::{RegionId, SubdivisionId};
+
+    fn process() -> Process {
+        Process::new(
+            1,
+            Oop::small_integer(1).unwrap(),
+            AuthorityContext::new(1, RegionId(1), SubdivisionId(3)),
+        )
+    }
+
+    fn method_frame(p: &mut Process, nargs: usize, ntemps: u16) -> FrameRef {
+        let base = p.stack.len() - nargs;
+        let receiver = p.stack[base - 1];
+        for _ in nargs..ntemps as usize {
+            p.stack.push(Oop::NULL);
+        }
+        p.push_frame(Frame::new(
+            FrameKind::Method,
+            Oop::small_integer(9).unwrap(),
+            base,
+            ntemps,
+            receiver,
+        ))
+    }
+
+    fn int(v: i64) -> Oop {
+        Oop::small_integer(v).unwrap()
+    }
+
+    #[test]
+    fn frames_follow_the_receiver_slot_convention_and_generations() {
+        let mut p = process();
+        p.stack.extend([int(10), int(1), int(2)]);
+        let outer = method_frame(&mut p, 2, 3);
+        assert_eq!(p.frames[0].receiver, int(10));
+        assert_eq!(p.frames[0].base, 1);
+        assert_eq!(p.frames[0].operand_base(), 4);
+        assert_eq!(p.stack.len(), 4);
+        assert_eq!(p.temp_location(0, 1, 10), TempLocation::Stack(2));
+        p.stack.extend([int(20), int(3)]);
+        let inner = method_frame(&mut p, 1, 1);
+        assert!(p.is_live(outer) && p.is_live(inner));
+        assert_eq!(p.live_index(inner), Some(1));
+        assert_eq!(p.frames[1].generation, 2);
+        let popped = p.return_value(int(99)).unwrap();
+        assert_eq!(popped.generation, inner.generation);
+        assert!(!p.is_live(inner));
+        assert_eq!(p.stack, vec![int(10), int(1), int(2), Oop::NULL, int(99)]);
+        // A new frame in the same slot has a different generation.
+        p.stack.push(int(4));
+        let again = method_frame(&mut p, 1, 1);
+        assert_eq!(again.index, inner.index);
+        assert_ne!(again.generation, inner.generation);
+        assert!(!p.is_live(inner) && p.is_live(again));
+        p.frames[1].context = int(77);
+        assert_eq!(
+            p.temp_location(1, 0, 10),
+            TempLocation::Context {
+                context: int(77),
+                slot: 10
+            }
+        );
+        assert!(p.frames[1].is_materialised() && !p.frames[1].is_native());
+        assert_eq!(p.generation(), 3);
+    }
+
+    #[test]
+    fn dropping_frames_runs_hooks_and_prunes_handlers() {
+        let mut p = process();
+        p.stack.push(int(0));
+        let bottom = method_frame(&mut p, 0, 0);
+        p.frames[0].marker = Marker::Handler { active: true };
+        let depth = p.authority.push_selection(p.authority.home);
+        p.alloc_authorities.push(int(5));
+        let alloc = p.push_native_fresh(
+            NativeKind::AllocateDuring {
+                depth: depth as u32,
+            },
+            Marker::RuntimeCleanup,
+            int(1),
+        );
+        let run = p.push_native_fresh(
+            NativeKind::HandlerRun {
+                exception: int(2),
+                handler: bottom,
+            },
+            Marker::RuntimeCleanup,
+            int(2),
+        );
+        p.push_handler(HandlerActivation {
+            exception: int(2),
+            handler: bottom,
+            run,
+        });
+        assert_eq!(p.find_handler(int(2)).map(|h| h.run), Some(run));
+        assert_eq!(p.find_handler(int(3)), None);
+        p.cancel.mask_depth = 1;
+        p.push_native_fresh(
+            NativeKind::UnwindContinue(Pending::Terminate(Termination::Cancelled)),
+            Marker::RuntimeCleanup,
+            Oop::NULL,
+        );
+        assert_eq!(p.frames.len(), 4);
+        p.drop_frames_above(0);
+        assert_eq!(p.frames.len(), 1);
+        assert_eq!(
+            p.stack,
+            vec![int(0)],
+            "truncated to the lowest dropped receiver slot"
+        );
+        assert_eq!(p.cancel.mask_depth, 0, "UnwindContinue released the mask");
+        assert!(!p.authority.has_selection() && p.alloc_authorities.is_empty());
+        assert!(
+            p.handlers.is_empty(),
+            "activation pruned with its run frame"
+        );
+        assert_eq!(p.frames[0].marker, Marker::Handler { active: false });
+        assert!(!p.is_live(alloc) && !p.is_live(run));
+        p.drop_all_frames();
+        assert!(p.frames.is_empty() && p.stack.is_empty());
+    }
+
+    #[test]
+    fn arming_a_cleanup_marks_done_masks_and_pushes_the_continuation() {
+        let mut p = process();
+        p.stack.extend([int(0), int(42)]);
+        let ensure = method_frame(&mut p, 1, 1);
+        p.frames[0].marker = Marker::Unwind { done: false };
+        p.stack.push(int(1));
+        method_frame(&mut p, 0, 0);
+        assert_eq!(p.next_cleanup_above(0), Some(0));
+        assert_eq!(p.next_cleanup_above(1), None);
+        let pending = Pending::Return {
+            home: ensure,
+            value: int(7),
+        };
+        let location = p.arm_cleanup(0, pending, Oop::NULL, 10);
+        assert_eq!(location, TempLocation::Stack(1));
+        assert_eq!(p.stack[1], int(42), "the cleanup block is argument 1");
+        assert_eq!(p.frames.len(), 2);
+        assert_eq!(p.frames[0].marker, Marker::Unwind { done: true });
+        assert_eq!(p.cancel.mask_depth, 1);
+        assert_eq!(
+            p.frames[1].kind,
+            FrameKind::Native(NativeKind::UnwindContinue(pending))
+        );
+        assert_eq!(p.frames[1].receiver, Oop::NULL);
+        assert_eq!(p.next_cleanup_above(0), None);
+        let f = p.pop_frame().unwrap();
+        assert!(f.is_native());
+        assert_eq!(p.cancel.mask_depth, 0);
+    }
+
+    #[test]
+    fn cancellation_bindings_locals_and_roots() {
+        let mut p = process();
+        let handle = p.cancel.handle();
+        assert!(!p.accept_cancellation());
+        handle.store(true, Ordering::Relaxed);
+        p.cancel.mask_depth = 1;
+        assert!(!p.accept_cancellation(), "masked");
+        assert!(
+            p.cancel.is_requested(),
+            "masking defers delivery, not the request"
+        );
+        p.cancel.mask_depth = 0;
+        assert!(p.accept_cancellation());
+        assert!(!p.accept_cancellation());
+        p.cancel.request();
+        assert!(p.cancel.is_requested());
+        p.bind(int(1), int(10));
+        p.bind(int(1), int(11));
+        p.bind(int(2), int(20));
+        assert_eq!(
+            (p.binding(int(1)), p.binding(int(3))),
+            (Some(int(11)), None)
+        );
+        assert_eq!(p.snapshot_bindings().len(), 2);
+        p.unbind(int(1));
+        assert_eq!(p.binding(int(1)), None);
+        p.set_local(int(5), int(50));
+        p.set_local(int(5), int(51));
+        assert_eq!((p.local(int(5)), p.local(int(6))), (Some(int(51)), None));
+        p.stack.push(int(0));
+        method_frame(&mut p, 0, 0);
+        p.alloc_authorities.push(int(8));
+        p.state = ProcessState::Terminated(Termination::Unhandled(int(9)));
+        let mut visited = 0;
+        p.trace(&mut |_| visited += 1);
+        // object + 1 stack slot + 7 frame fields + 1 authority + 1 binding pair (2) + 1 local
+        // pair (2) + the terminating exception.
+        assert_eq!(visited, 1 + 1 + 7 + 1 + 2 + 2 + 1);
+        assert_eq!(Cancellation::default().mask_depth, 0);
+    }
+}

@@ -1,0 +1,349 @@
+//! Sends: method lookup through class objects, the method cache with its code-modification
+//! epoch, primitive dispatch, `doesNotUnderstand:` and method activation.
+
+use mt_bytecode::layout::method;
+use mt_core::Oop;
+use mt_core::layout::{class_object, method_dictionary, well_known_classes};
+use mt_heap::Heap;
+use mt_process::{Frame, FrameKind, Marker, Process};
+
+use crate::placeholders::{message_object, primitive_declaration};
+use crate::primitives::{self, PrimCall, PrimResult};
+use crate::runtime::{require, rt_bytes, rt_int, rt_set_slot, rt_slot};
+use crate::{Interpreter, Step, VmError};
+
+/// What a method's `PRIMITIVE` header resolved to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Resolved {
+    /// No primitive: run the body.
+    Body,
+    /// A marker primitive: always fails, stamps the activation with this marker.
+    Marker(Marker),
+    /// Index into the primitive table.
+    Primitive(u16),
+    /// A primitive name the table does not know: behaves as an always-failing primitive.
+    Unknown,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct CacheEntry {
+    class: u32,
+    selector: Oop,
+    method: Oop,
+    resolved: Resolved,
+    epoch: u64,
+}
+
+const CACHE_SIZE: usize = 1024;
+
+/// The global method cache: direct-mapped by `(ClassIndex, selector oop)`, every entry stamped
+/// with the code-modification epoch it was filled under (ADR-006 hook 8, §28.3). Emptied on
+/// every collection because selectors and methods are oops.
+pub struct MethodCache {
+    entries: Vec<Option<CacheEntry>>,
+    /// Hits and misses since creation (diagnostics).
+    pub hits: u64,
+    /// Misses since creation.
+    pub misses: u64,
+}
+
+impl Default for MethodCache {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl MethodCache {
+    /// An empty cache.
+    pub fn new() -> MethodCache {
+        MethodCache {
+            entries: vec![None; CACHE_SIZE],
+            hits: 0,
+            misses: 0,
+        }
+    }
+
+    fn index(class: u32, selector: Oop) -> usize {
+        let h = u64::from(class)
+            .wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            .wrapping_add(selector.raw() >> 3)
+            .wrapping_mul(0xD6E8_FEB8_6659_FD93);
+        (h >> 40) as usize & (CACHE_SIZE - 1)
+    }
+
+    fn get(&mut self, class: u32, selector: Oop, epoch: u64) -> Option<(Oop, Resolved)> {
+        let e = self.entries[Self::index(class, selector)]?;
+        if e.class == class && e.selector == selector && e.epoch == epoch {
+            self.hits += 1;
+            Some((e.method, e.resolved))
+        } else {
+            None
+        }
+    }
+
+    fn put(&mut self, class: u32, selector: Oop, method: Oop, resolved: Resolved, epoch: u64) {
+        self.misses += 1;
+        self.entries[Self::index(class, selector)] = Some(CacheEntry {
+            class,
+            selector,
+            method,
+            resolved,
+            epoch,
+        });
+    }
+
+    /// Empties the cache.
+    pub fn clear(&mut self) {
+        self.entries.iter_mut().for_each(|e| *e = None);
+    }
+}
+
+/// Pushes the activation of `method` (a `CompiledMethod`) over the receiver and `arity`
+/// arguments already on the stack, with `marker`.
+pub(crate) fn activate_method(
+    interp: &mut Interpreter,
+    heap: &Heap,
+    process: &mut Process,
+    method: Oop,
+    arity: usize,
+    marker: Marker,
+) -> Result<(), VmError> {
+    let num_args = rt_int(heap, method, method::NUM_ARGS)?;
+    if num_args != arity as i64 {
+        return Err(VmError::WrongArity {
+            expected: num_args as u16,
+            actual: arity as u16,
+        });
+    }
+    let num_temps = rt_int(heap, method, method::NUM_TEMPS)? as u16;
+    let bytecodes = rt_slot(heap, method, method::BYTECODES)?;
+    let base = process.stack.len() - arity;
+    let receiver = process.stack[base - 1];
+    let nil = interp.nil;
+    for _ in arity..num_temps as usize {
+        process.stack.push(nil);
+    }
+    let mut frame = Frame::new(FrameKind::Method, method, base, num_temps, receiver);
+    frame.bytecodes = bytecodes;
+    frame.marker = marker;
+    process.push_frame(frame);
+    Ok(())
+}
+
+impl Interpreter {
+    /// Looks `selector` up in `class` and its superclasses (`class_object::SUPERCLASS`,
+    /// `METHOD_DICTIONARY`), uncached.
+    pub fn lookup_method(
+        &self,
+        heap: &Heap,
+        class: Oop,
+        selector: Oop,
+    ) -> Result<Option<Oop>, VmError> {
+        let mut c = class;
+        while !c.is_null() && c != self.nil {
+            if let Some(m) = self.own_method(heap, c, selector)? {
+                return Ok(Some(m));
+            }
+            c = rt_slot(heap, c, class_object::SUPERCLASS)?;
+        }
+        Ok(None)
+    }
+
+    /// The method `class` itself defines for `selector`, if any.
+    pub fn own_method(
+        &self,
+        heap: &Heap,
+        class: Oop,
+        selector: Oop,
+    ) -> Result<Option<Oop>, VmError> {
+        let dictionary = rt_slot(heap, class, class_object::METHOD_DICTIONARY)?;
+        if dictionary.is_null() || dictionary == self.nil {
+            return Ok(None);
+        }
+        let selectors = rt_slot(heap, dictionary, method_dictionary::SELECTORS)?;
+        let size = rt_int(heap, dictionary, method_dictionary::SIZE)? as usize;
+        for i in 0..size {
+            if rt_slot(heap, selectors, i)? == selector {
+                let methods = rt_slot(heap, dictionary, method_dictionary::METHODS)?;
+                return Ok(Some(rt_slot(heap, methods, i)?));
+            }
+        }
+        Ok(None)
+    }
+
+    /// Cached lookup: the method and its resolved primitive.
+    pub(crate) fn lookup_cached(
+        &mut self,
+        heap: &Heap,
+        class: Oop,
+        selector: Oop,
+    ) -> Result<Option<(Oop, Resolved)>, VmError> {
+        let key = self.class_index_of_class(heap, class)?.get();
+        if let Some(hit) = self.cache.get(key, selector, self.code_epoch) {
+            return Ok(Some(hit));
+        }
+        let Some(method) = self.lookup_method(heap, class, selector)? else {
+            return Ok(None);
+        };
+        let resolved = self.resolve_primitive(heap, method)?;
+        self.cache
+            .put(key, selector, method, resolved, self.code_epoch);
+        Ok(Some((method, resolved)))
+    }
+
+    /// Resolves the `PRIMITIVE` header of `method` against the primitive table.
+    pub fn resolve_primitive(&self, heap: &Heap, method: Oop) -> Result<Resolved, VmError> {
+        let declaration = rt_slot(heap, method, method::PRIMITIVE)?;
+        if declaration.is_null() || declaration == self.nil {
+            return Ok(Resolved::Body);
+        }
+        let name = rt_slot(heap, declaration, primitive_declaration::PLACEHOLDER_NAME)?;
+        let bytes = rt_bytes(heap, name)?;
+        Ok(match bytes {
+            b"unwindMarker" => Resolved::Marker(Marker::Unwind { done: false }),
+            b"handlerMarker" => Resolved::Marker(Marker::Handler { active: false }),
+            _ => match primitives::lookup(bytes) {
+                Some(id) => Resolved::Primitive(id),
+                None => Resolved::Unknown,
+            },
+        })
+    }
+
+    /// Sends `selector` to the receiver below the `arity` arguments on top of the stack, looking
+    /// the method up in `lookup_class` (super sends) or the receiver's class.
+    pub(crate) fn send(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        selector: Oop,
+        arity: usize,
+        lookup_class: Option<Oop>,
+    ) -> Step {
+        let base = process.stack.len() - arity;
+        let receiver = process.stack[base - 1];
+        let class = match lookup_class {
+            Some(c) => c,
+            None => match self.class_of(heap, receiver) {
+                Ok(c) => c,
+                Err(e) => return Step::Error(e),
+            },
+        };
+        let found = match self.lookup_cached(heap, class, selector) {
+            Ok(f) => f,
+            Err(e) => return Step::Error(e),
+        };
+        let Some((method, resolved)) = found else {
+            return self.does_not_understand(heap, process, selector, arity);
+        };
+        let marker = match resolved {
+            Resolved::Body | Resolved::Unknown => Marker::None,
+            Resolved::Marker(m) => m,
+            Resolved::Primitive(id) => {
+                let entry = &primitives::PRIMITIVES[id as usize];
+                // The primitive may allocate: the method and selector stay reachable (and
+                // current) in the scratch holder, which every collection traces.
+                let mark = self.scratch.len();
+                self.scratch.push(method);
+                self.scratch.push(selector);
+                let call = PrimCall {
+                    name: entry.name,
+                    method_slot: mark,
+                    selector_slot: mark + 1,
+                    base,
+                    arity,
+                };
+                let result = (entry.fun)(self, heap, process, &call);
+                let method = self.scratch[mark];
+                self.scratch.truncate(mark);
+                let result = match result {
+                    Ok(r) => r,
+                    Err(e) => return Step::Error(e),
+                };
+                match result {
+                    PrimResult::Return(value) => {
+                        process.stack.truncate(base - 1);
+                        process.stack.push(value);
+                        return Step::Continue;
+                    }
+                    PrimResult::Pushed => return Step::Continue,
+                    PrimResult::Control(step) => return step,
+                    PrimResult::Fail => {
+                        return match activate_method(
+                            self,
+                            heap,
+                            process,
+                            method,
+                            arity,
+                            Marker::None,
+                        ) {
+                            Ok(()) => Step::Continue,
+                            Err(e) => Step::Error(e),
+                        };
+                    }
+                }
+            }
+        };
+        match activate_method(self, heap, process, method, arity, marker) {
+            Ok(()) => Step::Continue,
+            Err(e) => Step::Error(e),
+        }
+    }
+
+    /// Lookup failed: wrap the arguments in a `Message` and send `doesNotUnderstand:`.
+    fn does_not_understand(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        selector: Oop,
+        arity: usize,
+    ) -> Step {
+        let dnu = match require(self.selectors.does_not_understand, "doesNotUnderstand:") {
+            Ok(s) => s,
+            Err(e) => return Step::Error(e),
+        };
+        if selector == dnu {
+            return Step::Error(VmError::DoesNotUnderstandRecursion);
+        }
+        let mark = self.scratch.len();
+        self.scratch.push(selector);
+        let built = (|| -> Result<Oop, VmError> {
+            let arguments = self.new_array(heap, process, arity)?;
+            let base = process.stack.len() - arity;
+            for i in 0..arity {
+                rt_set_slot(heap, arguments, i, process.stack[base + i])?;
+            }
+            self.scratch.push(arguments);
+            let message = self.new_object(
+                heap,
+                process,
+                well_known_classes::MESSAGE,
+                message_object::PLACEHOLDER_SLOT_COUNT,
+            )?;
+            let arguments = self.scratch[mark + 1];
+            let selector = self.scratch[mark];
+            rt_set_slot(
+                heap,
+                message,
+                message_object::PLACEHOLDER_SELECTOR,
+                selector,
+            )?;
+            rt_set_slot(
+                heap,
+                message,
+                message_object::PLACEHOLDER_ARGUMENTS,
+                arguments,
+            )?;
+            Ok(message)
+        })();
+        self.scratch.truncate(mark);
+        let message = match built {
+            Ok(m) => m,
+            Err(e) => return Step::Error(e),
+        };
+        let base = process.stack.len() - arity;
+        process.stack.truncate(base);
+        process.stack.push(message);
+        let dnu = self.selectors.does_not_understand;
+        self.send(heap, process, dnu, 1, None)
+    }
+}

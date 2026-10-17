@@ -1,0 +1,296 @@
+//! The traits through which the interpreter reaches value semantics (`mt-values`, WS-A1),
+//! arbitrary-precision arithmetic and the hosting tool, with the stubs used until those arrive.
+
+use mt_core::{Branch, Oop, Tag, WorkerId};
+use mt_heap::{Heap, Roots};
+
+/// Why a completion was refused (§1.9.1); the primitive then fails and the Smalltalk body
+/// signals `ValueConstructionError`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompletionFailure {
+    /// The object is not in the value branch or is already completed.
+    NotConstructionStorage,
+    /// A required field is missing, a component is not completed, or a constraint fails.
+    Invalid,
+}
+
+/// Value semantics (§1.1, §1.7–1.10): equality, hashing and completion of values. `mt-values`
+/// implements this; [`StubValues`] stands in until it is wired at integration.
+pub trait ValueSemantics {
+    /// `=` / `==` for a value receiver `a`: descriptor-driven equality or the privileged domain
+    /// relation (§1.7.3, §1.8); never dispatches to methods. `b` may be anything.
+    fn semantic_equal(&self, heap: &Heap, a: Oop, b: Oop) -> bool;
+    /// The definitive semantic hash of a value (§1.7.5); for a completed heap value this is the
+    /// hash cached in its header.
+    fn semantic_hash(&self, heap: &Heap, value: Oop) -> u32;
+    /// Completes construction storage of a pointer value (§1.9.1): validates, computes and
+    /// caches the hash, sets COMPLETED and `Tag::VALUE`.
+    fn complete(&self, heap: &mut Heap, value: Oop) -> Result<(), CompletionFailure>;
+    /// Completes a fresh byte or word value the runtime created (strings, symbols, byte arrays,
+    /// large integers, floats).
+    fn complete_bytes(&self, heap: &mut Heap, value: Oop) -> Result<(), CompletionFailure>;
+}
+
+/// FNV-1a over bytes, mixed with the class index so equal bytes of different classes differ.
+fn fnv(class: u32, bytes: impl Iterator<Item = u8>) -> u32 {
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325 ^ u64::from(class);
+    for b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    ((h >> 32) as u32) ^ (h as u32)
+}
+
+/// The stand-in value semantics for tests: identity for pointer values, byte-wise equality for
+/// byte and word objects of the same class, FNV hashing, completion without validation.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StubValues;
+
+impl StubValues {
+    fn raw_hash(heap: &Heap, oop: Oop) -> Option<u32> {
+        let class = heap.class_index(oop).get();
+        match heap.format(oop) {
+            mt_core::Format::Bytes => Some(fnv(class, heap.bytes(oop).iter().copied())),
+            mt_core::Format::Words => Some(fnv(
+                class,
+                (0..heap.len(oop)).flat_map(|i| heap.word(oop, i).to_le_bytes()),
+            )),
+            _ => None,
+        }
+    }
+}
+
+impl ValueSemantics for StubValues {
+    fn semantic_equal(&self, heap: &Heap, a: Oop, b: Oop) -> bool {
+        if a == b {
+            return true;
+        }
+        if !(a.is_reference() && b.is_reference()) {
+            return false;
+        }
+        if heap.class_index(a) != heap.class_index(b) || heap.format(a) != heap.format(b) {
+            return false;
+        }
+        match heap.format(a) {
+            mt_core::Format::Bytes => heap.bytes(a) == heap.bytes(b),
+            mt_core::Format::Words => {
+                heap.len(a) == heap.len(b)
+                    && (0..heap.len(a)).all(|i| heap.word(a, i) == heap.word(b, i))
+            }
+            _ => false,
+        }
+    }
+
+    fn semantic_hash(&self, heap: &Heap, value: Oop) -> u32 {
+        if !value.is_reference() {
+            return (value.raw() ^ (value.raw() >> 32)) as u32;
+        }
+        if heap.is_completed(value) {
+            return heap.ident_hash(value);
+        }
+        Self::raw_hash(heap, value).unwrap_or_else(|| heap.ident_hash(value))
+    }
+
+    fn complete(&self, heap: &mut Heap, value: Oop) -> Result<(), CompletionFailure> {
+        if !value.is_reference() || heap.branch(value) != Branch::Value || heap.is_completed(value)
+        {
+            return Err(CompletionFailure::NotConstructionStorage);
+        }
+        let hash = heap.ident_hash(value);
+        heap.complete_value(value, hash)
+            .map_err(|_| CompletionFailure::NotConstructionStorage)
+    }
+
+    fn complete_bytes(&self, heap: &mut Heap, value: Oop) -> Result<(), CompletionFailure> {
+        if !value.is_reference() || heap.branch(value) != Branch::Value || heap.is_completed(value)
+        {
+            return Err(CompletionFailure::NotConstructionStorage);
+        }
+        let hash = Self::raw_hash(heap, value).ok_or(CompletionFailure::Invalid)?;
+        heap.complete_value(value, hash)
+            .map_err(|_| CompletionFailure::NotConstructionStorage)
+    }
+}
+
+/// The arithmetic selectors of `integerArithmetic` (`corpus/PRIMITIVES.md`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IntegerOp {
+    /// `+`
+    Add,
+    /// `-`
+    Sub,
+    /// `*`
+    Mul,
+    /// `//` (floor)
+    FloorDiv,
+    /// `\\` (floor)
+    FloorMod,
+    /// `quo:` (truncate)
+    Quo,
+    /// `rem:` (truncate)
+    Rem,
+    /// `bitAnd:`
+    BitAnd,
+    /// `bitOr:`
+    BitOr,
+    /// `bitXor:`
+    BitXor,
+    /// `bitShift:` (arithmetic)
+    BitShift,
+}
+
+/// The comparison selectors of `integerCompare`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CompareOp {
+    /// `<`
+    Less,
+    /// `>`
+    Greater,
+    /// `<=`
+    LessOrEqual,
+    /// `>=`
+    GreaterOrEqual,
+}
+
+/// Where a `BigIntegerOps` implementation allocates its results.
+#[derive(Clone, Copy, Debug)]
+pub struct AllocContext {
+    /// The worker allocating.
+    pub worker: WorkerId,
+    /// The ownership tag of fresh objects (values are completed afterwards).
+    pub tag: Tag,
+}
+
+/// Arbitrary-precision integer arithmetic over `LargeInteger` byte objects (and the Fraction
+/// results of `/`), implemented by `mt-values` (WS-A1). The interpreter calls it when a
+/// SmallInteger fast path overflows or an operand is a LargeInteger.
+pub trait BigIntegerOps {
+    /// `a op b` for Integers `a` and `b`; `None` when the implementation declines (the primitive
+    /// fails and the Smalltalk body coerces or signals).
+    fn arithmetic(
+        &self,
+        heap: &mut Heap,
+        roots: &mut dyn Roots,
+        alloc: AllocContext,
+        op: IntegerOp,
+        a: Oop,
+        b: Oop,
+    ) -> Option<Oop>;
+    /// Exact ordering of two Integers; `None` when the implementation declines.
+    fn compare(&self, heap: &Heap, op: CompareOp, a: Oop, b: Oop) -> Option<bool>;
+}
+
+/// The stand-in that declines everything beyond SmallIntegers.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct StubBigIntegers;
+
+impl BigIntegerOps for StubBigIntegers {
+    fn arithmetic(
+        &self,
+        _heap: &mut Heap,
+        _roots: &mut dyn Roots,
+        _alloc: AllocContext,
+        _op: IntegerOp,
+        _a: Oop,
+        _b: Oop,
+    ) -> Option<Oop> {
+        None
+    }
+
+    fn compare(&self, _heap: &Heap, _op: CompareOp, _a: Oop, _b: Oop) -> Option<bool> {
+        None
+    }
+}
+
+/// Why the host declined a request; the primitive fails.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HostError {
+    /// The host does not implement the operation.
+    Unsupported,
+    /// Compilation failed with this message.
+    Compilation(String),
+    /// An I/O or network failure with this message.
+    Io(String),
+}
+
+/// A `compilerEvaluate` request: compile `source` as a doit whose `self` is `receiver`.
+#[derive(Clone, Copy, Debug)]
+pub struct CompileRequest {
+    /// The receiver the doit runs on (`nil` for `Compiler evaluate:`).
+    pub receiver: Oop,
+    /// The class object whose scope the doit is compiled in, or `Oop::NULL` for the global
+    /// scope.
+    pub class: Oop,
+}
+
+/// The hosting tool: transcript sink, compiler access and the blocking-service operations of
+/// the `Web-*` packages (`mt-net`). The interpreter never performs I/O itself.
+pub trait Host {
+    /// `transcriptWrite`: hands UTF-8 bytes to the transcript sink.
+    fn transcript_write(&mut self, bytes: &[u8]);
+    /// `transcriptFlush`: makes everything written so far visible.
+    fn transcript_flush(&mut self) {}
+    /// `unhandledException`: reports an exception the process is about to be terminated for.
+    fn report_unhandled(&mut self, report: &str) {
+        self.transcript_write(report.as_bytes());
+        self.transcript_write(b"\n");
+    }
+    /// `compilerEvaluate`: compiles `source` into a `CompiledMethod` heap object (a doit taking
+    /// no arguments) and answers it; the interpreter then activates it on the receiver. The
+    /// implementation allocates through `heap` with `roots` kept alive.
+    fn compile_and_install(
+        &mut self,
+        heap: &mut Heap,
+        roots: &mut dyn Roots,
+        source: &str,
+        request: CompileRequest,
+    ) -> Result<Oop, HostError>;
+    /// The `Web-*` host primitives (`netListen`, `clockWallMillis`, ...): `op` is the primitive
+    /// name, `args` the receiver and arguments; the answer is pushed as the primitive's result.
+    fn net_operation(
+        &mut self,
+        heap: &mut Heap,
+        roots: &mut dyn Roots,
+        op: &str,
+        args: &[Oop],
+    ) -> Result<Oop, HostError>;
+}
+
+/// A host that records transcript output and declines compilation and networking.
+#[derive(Debug, Default)]
+pub struct NullHost {
+    /// Everything written to the transcript.
+    pub transcript: Vec<u8>,
+    /// Number of flushes.
+    pub flushes: u32,
+}
+
+impl Host for NullHost {
+    fn transcript_write(&mut self, bytes: &[u8]) {
+        self.transcript.extend_from_slice(bytes);
+    }
+
+    fn transcript_flush(&mut self) {
+        self.flushes += 1;
+    }
+
+    fn compile_and_install(
+        &mut self,
+        _heap: &mut Heap,
+        _roots: &mut dyn Roots,
+        _source: &str,
+        _request: CompileRequest,
+    ) -> Result<Oop, HostError> {
+        Err(HostError::Unsupported)
+    }
+
+    fn net_operation(
+        &mut self,
+        _heap: &mut Heap,
+        _roots: &mut dyn Roots,
+        _op: &str,
+        _args: &[Oop],
+    ) -> Result<Oop, HostError> {
+        Err(HostError::Unsupported)
+    }
+}

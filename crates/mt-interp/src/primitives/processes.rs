@@ -1,0 +1,318 @@
+//! Processes, contexts, dynamic bindings and process-local state (`corpus/PRIMITIVES.md`
+//! "Processes, contexts, dynamic bindings, process-local state").
+
+use mt_authority::AccessFault;
+use mt_bytecode::layout::block;
+use mt_core::Oop;
+use mt_core::layout::{context, process_object, well_known_classes};
+use mt_heap::Heap;
+use mt_process::Process;
+
+use super::{PrimCall, PrimResult, fault, int_arg};
+use crate::runtime::{rt_int, rt_set_slot, rt_slot, small};
+use crate::{Interpreter, VmError};
+
+type Out = Result<PrimResult, VmError>;
+
+fn ret(v: Oop) -> Out {
+    Ok(PrimResult::Return(v))
+}
+
+/// `ProcessorScheduler >> activeProcess`.
+pub fn active_process(
+    _: &mut Interpreter,
+    _: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    if process.object.is_null() {
+        return Ok(PrimResult::Fail);
+    }
+    ret(process.object)
+}
+
+/// `ProcessorScheduler >> yield`: a scheduling safe point; the step answers `Yield`.
+pub fn process_yield(
+    interp: &mut Interpreter,
+    _: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    interp.yield_requested = true;
+    ret(call.receiver(process))
+}
+
+fn is_process(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
+    interp.is_instance_of_well_known(heap, oop, well_known_classes::PROCESS)
+}
+
+/// `Process >> name`.
+pub fn process_name(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let receiver = call.receiver(process);
+    if !is_process(interp, heap, receiver) {
+        return Ok(PrimResult::Fail);
+    }
+    ret(rt_slot(heap, receiver, process_object::NAME)?)
+}
+
+/// `Process >> name:` (the receiver itself only).
+pub fn process_set_name(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let (receiver, name) = (call.receiver(process), call.arg(process, 0));
+    if receiver != process.object
+        || !is_process(interp, heap, receiver)
+        || !interp.is_instance_of_well_known(heap, name, well_known_classes::STRING)
+    {
+        return Ok(PrimResult::Fail);
+    }
+    rt_set_slot(heap, receiver, process_object::NAME, name)?;
+    ret(receiver)
+}
+
+/// `Process >> isTerminated`: the active process answers `false`; other processes require an
+/// inspection capability (stage 2) and fail into `OwnershipError`.
+pub fn process_is_terminated(
+    interp: &mut Interpreter,
+    _: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    if call.receiver(process) != process.object {
+        return Ok(PrimResult::Fail);
+    }
+    ret(interp.false_object)
+}
+
+fn context_receiver_of(
+    interp: &Interpreter,
+    heap: &Heap,
+    call: &PrimCall,
+    process: &Process,
+) -> Option<Oop> {
+    let ctx = call.receiver(process);
+    interp
+        .is_instance_of_well_known(heap, ctx, well_known_classes::CONTEXT)
+        .then_some(ctx)
+}
+
+/// `Context >> sender`: the next non-native frame below a live context (materialised on
+/// demand), the recorded sender for a dead one, `nil` at the bottom.
+pub fn context_sender(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let Some(ctx) = context_receiver_of(interp, heap, call, process) else {
+        return Ok(PrimResult::Fail);
+    };
+    let Some(index) = interp.live_frame_of_context(heap, process, ctx)? else {
+        return ret(rt_slot(heap, ctx, context::SENDER)?);
+    };
+    let Some(sender) = (0..index).rev().find(|&j| !process.frames[j].is_native()) else {
+        return ret(interp.nil);
+    };
+    let sender_ctx = interp.materialise(heap, process, sender)?;
+    let ctx = call.receiver(process);
+    rt_set_slot(heap, ctx, context::SENDER, sender_ctx)?;
+    ret(sender_ctx)
+}
+
+/// `Context >> method`.
+pub fn context_method(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let Some(ctx) = context_receiver_of(interp, heap, call, process) else {
+        return Ok(PrimResult::Fail);
+    };
+    ret(rt_slot(heap, ctx, context::CODE)?)
+}
+
+/// `Context >> receiver`.
+pub fn context_receiver(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let Some(ctx) = context_receiver_of(interp, heap, call, process) else {
+        return Ok(PrimResult::Fail);
+    };
+    ret(rt_slot(heap, ctx, context::RECEIVER)?)
+}
+
+/// `Context >> pc`.
+pub fn context_pc(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let Some(ctx) = context_receiver_of(interp, heap, call, process) else {
+        return Ok(PrimResult::Fail);
+    };
+    match interp.live_frame_of_context(heap, process, ctx)? {
+        Some(index) => ret(small(i64::from(process.frames[index].pc))),
+        None => ret(rt_slot(heap, ctx, context::PC)?),
+    }
+}
+
+/// `Context >> home`.
+pub fn context_home(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let Some(ctx) = context_receiver_of(interp, heap, call, process) else {
+        return Ok(PrimResult::Fail);
+    };
+    ret(rt_slot(heap, ctx, context::HOME)?)
+}
+
+fn temp_count(heap: &Heap, ctx: Oop) -> usize {
+    heap.len(ctx).saturating_sub(context::NAMED_SLOTS)
+}
+
+/// `Context >> tempAt:` (arguments first, 1-based).
+pub fn context_temp_at(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let Some(ctx) = context_receiver_of(interp, heap, call, process) else {
+        return Ok(PrimResult::Fail);
+    };
+    match int_arg(call, process, 0) {
+        Some(i) if i >= 1 && (i as usize) <= temp_count(heap, ctx) => {
+            ret(rt_slot(heap, ctx, context::NAMED_SLOTS + i as usize - 1)?)
+        }
+        _ => Ok(PrimResult::Fail),
+    }
+}
+
+/// `Context >> tempAt:put:`; an argument slot answers `ImmutableError` (§6.8.4, ADR-004).
+pub fn context_temp_at_put(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let Some(ctx) = context_receiver_of(interp, heap, call, process) else {
+        return Ok(PrimResult::Fail);
+    };
+    let value = call.arg(process, 1);
+    let Some(i) = int_arg(call, process, 0) else {
+        return Ok(PrimResult::Fail);
+    };
+    if i < 1 || i as usize > temp_count(heap, ctx) {
+        return Ok(PrimResult::Fail);
+    }
+    let code = rt_slot(heap, ctx, context::CODE)?;
+    let num_args = rt_int(heap, code, block::NUM_ARGS)?;
+    if i <= num_args {
+        return Ok(fault(interp, heap, process, call, AccessFault::Immutable));
+    }
+    rt_set_slot(heap, ctx, context::NAMED_SLOTS + i as usize - 1, value)?;
+    interp.epoch_store_hook(0);
+    ret(value)
+}
+
+/// `DynamicBinding >> isBound`.
+pub fn dynamic_binding_is_bound(
+    interp: &mut Interpreter,
+    _: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let bound = process.binding(call.receiver(process)).is_some();
+    ret(interp.boolean(bound))
+}
+
+/// `DynamicBinding >> privateValue`.
+pub fn dynamic_binding_value(
+    _: &mut Interpreter,
+    _: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    Ok(match process.binding(call.receiver(process)) {
+        Some(v) => PrimResult::Return(v),
+        None => PrimResult::Fail,
+    })
+}
+
+/// `DynamicBinding >> privateBind:`.
+pub fn dynamic_binding_bind(
+    interp: &mut Interpreter,
+    _: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let (key, value) = (call.receiver(process), call.arg(process, 0));
+    process.bind(key, value);
+    interp.epoch_store_hook(0);
+    ret(value)
+}
+
+/// `DynamicBinding >> privateUnbind`.
+pub fn dynamic_binding_unbind(
+    _: &mut Interpreter,
+    _: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let key = call.receiver(process);
+    process.unbind(key);
+    ret(key)
+}
+
+/// `ProcessLocal >> isBound`.
+pub fn process_local_is_bound(
+    interp: &mut Interpreter,
+    _: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let bound = process.local(call.receiver(process)).is_some();
+    ret(interp.boolean(bound))
+}
+
+/// `ProcessLocal >> privateValue`.
+pub fn process_local_value(
+    _: &mut Interpreter,
+    _: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    Ok(match process.local(call.receiver(process)) {
+        Some(v) => PrimResult::Return(v),
+        None => PrimResult::Fail,
+    })
+}
+
+/// `ProcessLocal >> value:`.
+pub fn process_local_set(
+    interp: &mut Interpreter,
+    _: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let (key, value) = (call.receiver(process), call.arg(process, 0));
+    process.set_local(key, value);
+    interp.epoch_store_hook(0);
+    ret(value)
+}

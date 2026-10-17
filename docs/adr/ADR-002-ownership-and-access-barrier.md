@@ -130,6 +130,23 @@ to 14–19 % through register spills; refill-then-re-execute removes that. Cavea
 the slow path was a HashMap stand-in; the baseline has no bounds checks or sends, so the
 percentages are conservative upper bounds.
 
+## Implementation notes (M1c slice 1, 2026-10-17)
+
+`mt-authority` implements the tables (`Domain`, `Region`, `Subdivision`, `Footprint`, typed
+stubs for leases, shared references, transfer units and endpoints), `AuthorityContext { pid,
+home, alloc_stack, cache_rd: [u32; 16], cache_wr: [u32; 16] }` and the barrier: `read_slot` /
+`write_slot` (fast path exactly as decided: tag 1 read ok / write `ImmutableError`, tag 0
+`OwnershipError`, `IMAGE_SHARED_TAG` plain single-worker access marked for M2's versioned
+cells, else the per-operation cache probe; a miss enters a `#[cold]` refill and answers `Retry`
+so the interpreter re-executes the bytecode), `*_resolving` variants for primitives, `*_trusted`
+variants behind a `Trusted` token that only primitives can construct (no ownership check; writes
+to tag 1 still fail), byte and word accessors, and a `Quiescer` trait with a single-worker no-op.
+Every accessor is total: a bad index or format answers `NoSuchSlot`, never a panic. One deliberate
+override: class-side methods reach class-instance variables (slots ≥ 15 of a `RUNTIME`-tagged
+class object) through `pushReceiverVariable`/`storeReceiverVariable`; the 15 runtime slots stay
+protected (`instVarAt:` on a class → `OwnershipError`). Registration and sealing exist in the
+tables; their primitives arrive with the next slice.
+
 ## Open questions
 
 - Cache placement: direct-mapped by `tag & 15` is the default; if real workloads show > 0.5 %

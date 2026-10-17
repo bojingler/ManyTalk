@@ -1,0 +1,520 @@
+//! The bytecode loop: one instruction per `step`, every slot access through the barrier,
+//! safepoints at sends and backward jumps (cancellation delivery), special-selector fast paths
+//! with ordinary-send fallback.
+
+use mt_authority::{AccessFault, Denied, read_slot, write_slot};
+use mt_bytecode::layout::{block, method};
+use mt_bytecode::{Instruction, SpecialSelector};
+use mt_core::Oop;
+use mt_core::layout::{class_object, context, global_binding, special_objects};
+use mt_heap::Heap;
+use mt_process::{FaultCompletion, FrameKind, Pending, Process, ProcessState};
+
+use crate::blocks::HomeStatus;
+use crate::runtime::{require, rt_bytes, rt_slot, special};
+use crate::{Interpreter, Step, VmError};
+
+/// How an instruction ended.
+enum Exec {
+    /// Fall through; `pc` was already advanced.
+    Next,
+    /// A barrier miss refilled the cache: re-execute the instruction.
+    Retry,
+    /// Control transferred; the step result.
+    Control(Step),
+}
+
+/// One bytecode, or one native-frame transition.
+pub(crate) fn step(interp: &mut Interpreter, heap: &mut Heap, process: &mut Process) -> Step {
+    process.steps += 1;
+    match process.state {
+        ProcessState::Finished(v) => return Step::Done(v),
+        ProcessState::Terminated(t) => return Step::Terminated(t),
+        ProcessState::Runnable => {}
+    }
+    let Some(fi) = process.top_index() else {
+        return Step::Error(VmError::NotRunnable);
+    };
+    if let FrameKind::Native(kind) = process.frames[fi].kind {
+        return interp.step_native(heap, process, fi, kind);
+    }
+    let (bytecodes, pc) = (process.frames[fi].bytecodes, process.frames[fi].pc as usize);
+    let (instruction, next) =
+        match rt_bytes(heap, bytecodes).map(|code| Instruction::decode(code, pc)) {
+            Ok(Ok(decoded)) => decoded,
+            Ok(Err(e)) => return Step::Error(VmError::Decode(e)),
+            Err(e) => return Step::Error(e),
+        };
+    process.frames[fi].pc = next as u32;
+    match exec(interp, heap, process, fi, instruction) {
+        Exec::Next => {}
+        Exec::Retry => process.frames[fi].pc = pc as u32,
+        Exec::Control(step) => return step,
+    }
+    if std::mem::take(&mut interp.yield_requested) {
+        return Step::Yield;
+    }
+    Step::Continue
+}
+
+/// A safepoint: deliver external cancellation when unmasked (§8.2–8.3).
+fn safepoint(interp: &mut Interpreter, heap: &mut Heap, process: &mut Process) -> Option<Step> {
+    if process.accept_cancellation() {
+        return Some(interp.unwind(
+            heap,
+            process,
+            Pending::Terminate(mt_process::Termination::Cancelled),
+        ));
+    }
+    None
+}
+
+fn pop(process: &mut Process) -> Result<Oop, VmError> {
+    process.stack.pop().ok_or(VmError::StackUnderflow)
+}
+
+fn peek(process: &Process) -> Result<Oop, VmError> {
+    process.stack.last().copied().ok_or(VmError::StackUnderflow)
+}
+
+fn exec(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    fi: usize,
+    instruction: Instruction,
+) -> Exec {
+    use Instruction as I;
+    let frame = process.frames[fi];
+    let result: Result<Exec, VmError> = (|| match instruction {
+        I::PushReceiverVariable(n) => {
+            match read_slot(
+                &interp.authority,
+                &mut process.authority,
+                heap,
+                frame.receiver,
+                n as usize,
+            ) {
+                Ok(v) => {
+                    process.stack.push(v);
+                    Ok(Exec::Next)
+                }
+                Err(Denied::Retry) => Ok(Exec::Retry),
+                Err(Denied::Fault(f)) => {
+                    if f == AccessFault::Ownership
+                        && interp.is_class_side_slot(heap, frame.receiver, n as usize)
+                    {
+                        let v = rt_slot(heap, frame.receiver, n as usize)?;
+                        process.stack.push(v);
+                        return Ok(Exec::Next);
+                    }
+                    Ok(Exec::Control(interp.raise_fault(
+                        heap,
+                        process,
+                        f,
+                        FaultCompletion::PushValue,
+                    )))
+                }
+            }
+        }
+        I::PushTemporary(n) => {
+            let v = interp.read_temp(heap, process, fi, n as usize)?;
+            process.stack.push(v);
+            Ok(Exec::Next)
+        }
+        I::PushOuterTemporary { level, index } => {
+            let ctx = interp.outer_context(heap, &frame, level)?;
+            let v = rt_slot(heap, ctx, context::NAMED_SLOTS + index as usize)?;
+            process.stack.push(v);
+            Ok(Exec::Next)
+        }
+        I::PushLiteral(n) => {
+            let v = rt_slot(heap, frame.code, method::LITERALS_START + n as usize)?;
+            process.stack.push(v);
+            Ok(Exec::Next)
+        }
+        I::PushGlobal(n) => {
+            let binding = rt_slot(heap, frame.code, method::LITERALS_START + n as usize)?;
+            match read_slot(
+                &interp.authority,
+                &mut process.authority,
+                heap,
+                binding,
+                global_binding::VALUE,
+            ) {
+                Ok(v) => {
+                    process.stack.push(v);
+                    Ok(Exec::Next)
+                }
+                Err(Denied::Retry) => Ok(Exec::Retry),
+                Err(Denied::Fault(f)) => Ok(Exec::Control(interp.raise_fault(
+                    heap,
+                    process,
+                    f,
+                    FaultCompletion::PushValue,
+                ))),
+            }
+        }
+        I::PushSelf => {
+            process.stack.push(frame.receiver);
+            Ok(Exec::Next)
+        }
+        I::PushNil => {
+            process.stack.push(interp.nil);
+            Ok(Exec::Next)
+        }
+        I::PushTrue => {
+            process.stack.push(interp.true_object);
+            Ok(Exec::Next)
+        }
+        I::PushFalse => {
+            process.stack.push(interp.false_object);
+            Ok(Exec::Next)
+        }
+        I::PushThisContext => {
+            let ctx = interp.materialise(heap, process, fi)?;
+            process.stack.push(ctx);
+            Ok(Exec::Next)
+        }
+        I::StoreReceiverVariable(n) | I::PopStoreReceiverVariable(n) => {
+            let pops = matches!(instruction, I::PopStoreReceiverVariable(_));
+            let value = peek(process)?;
+            match write_slot(
+                &interp.authority,
+                &mut process.authority,
+                heap,
+                frame.receiver,
+                n as usize,
+                value,
+            ) {
+                Ok(()) => {
+                    interp.epoch_store_hook(frame.epoch);
+                    if pops {
+                        process.stack.pop();
+                    }
+                    Ok(Exec::Next)
+                }
+                Err(Denied::Retry) => Ok(Exec::Retry),
+                Err(Denied::Fault(f)) => {
+                    if f == AccessFault::Ownership
+                        && interp.is_class_side_slot(heap, frame.receiver, n as usize)
+                    {
+                        crate::runtime::rt_set_slot(heap, frame.receiver, n as usize, value)?;
+                        interp.epoch_store_hook(frame.epoch);
+                        if pops {
+                            process.stack.pop();
+                        }
+                        return Ok(Exec::Next);
+                    }
+                    if pops {
+                        process.stack.pop();
+                    }
+                    Ok(Exec::Control(interp.raise_fault(
+                        heap,
+                        process,
+                        f,
+                        FaultCompletion::Discard,
+                    )))
+                }
+            }
+        }
+        I::StoreTemporary(n) | I::PopStoreTemporary(n) => {
+            let value = peek(process)?;
+            interp.write_temp(heap, process, fi, n as usize, value)?;
+            interp.epoch_store_hook(frame.epoch);
+            if matches!(instruction, I::PopStoreTemporary(_)) {
+                process.stack.pop();
+            }
+            Ok(Exec::Next)
+        }
+        I::StoreOuterTemporary { level, index } | I::PopStoreOuterTemporary { level, index } => {
+            let value = peek(process)?;
+            let ctx = interp.outer_context(heap, &frame, level)?;
+            crate::runtime::rt_set_slot(heap, ctx, context::NAMED_SLOTS + index as usize, value)?;
+            interp.epoch_store_hook(frame.epoch);
+            if matches!(instruction, I::PopStoreOuterTemporary { .. }) {
+                process.stack.pop();
+            }
+            Ok(Exec::Next)
+        }
+        I::StoreGlobal(n) | I::PopStoreGlobal(n) => {
+            let pops = matches!(instruction, I::PopStoreGlobal(_));
+            let value = peek(process)?;
+            let binding = rt_slot(heap, frame.code, method::LITERALS_START + n as usize)?;
+            match write_slot(
+                &interp.authority,
+                &mut process.authority,
+                heap,
+                binding,
+                global_binding::VALUE,
+                value,
+            ) {
+                Ok(()) => {
+                    interp.epoch_store_hook(frame.epoch);
+                    if pops {
+                        process.stack.pop();
+                    }
+                    Ok(Exec::Next)
+                }
+                Err(Denied::Retry) => Ok(Exec::Retry),
+                Err(Denied::Fault(f)) => {
+                    if pops {
+                        process.stack.pop();
+                    }
+                    Ok(Exec::Control(interp.raise_fault(
+                        heap,
+                        process,
+                        f,
+                        FaultCompletion::Discard,
+                    )))
+                }
+            }
+        }
+        I::PopBindTemporary(n) => {
+            let value = pop(process)?;
+            interp.write_temp(heap, process, fi, n as usize, value)?;
+            Ok(Exec::Next)
+        }
+        I::Send { selector, arity } => {
+            if let Some(step) = safepoint(interp, heap, process) {
+                return Ok(Exec::Control(step));
+            }
+            let selector = rt_slot(heap, frame.code, method::LITERALS_START + selector as usize)?;
+            Ok(Exec::Control(interp.send(
+                heap,
+                process,
+                selector,
+                arity as usize,
+                None,
+            )))
+        }
+        I::SuperSend { selector, arity } => {
+            if let Some(step) = safepoint(interp, heap, process) {
+                return Ok(Exec::Control(step));
+            }
+            let selector = rt_slot(heap, frame.code, method::LITERALS_START + selector as usize)?;
+            let home_method = match frame.kind {
+                FrameKind::Block => rt_slot(heap, frame.code, block::HOME_METHOD)?,
+                _ => frame.code,
+            };
+            let class = rt_slot(heap, home_method, method::CLASS)?;
+            let superclass = rt_slot(heap, class, class_object::SUPERCLASS)?;
+            if superclass.is_null() || superclass == interp.nil {
+                return Err(VmError::Layout("super send from a root class"));
+            }
+            Ok(Exec::Control(interp.send(
+                heap,
+                process,
+                selector,
+                arity as usize,
+                Some(superclass),
+            )))
+        }
+        I::SendSpecial(s) => {
+            if let Some(step) = safepoint(interp, heap, process) {
+                return Ok(Exec::Control(step));
+            }
+            let n = process.stack.len();
+            if n < 2 {
+                return Err(VmError::StackUnderflow);
+            }
+            let (a, b) = (process.stack[n - 2], process.stack[n - 1]);
+            if let Some(v) = special_fast_path(interp, s, a, b) {
+                process.stack.truncate(n - 2);
+                process.stack.push(v);
+                return Ok(Exec::Next);
+            }
+            let selectors = special(heap, interp, special_objects::SPECIAL_SELECTORS)?;
+            let selector = rt_slot(heap, selectors, s.index() as usize)?;
+            Ok(Exec::Control(interp.send(heap, process, selector, 1, None)))
+        }
+        I::Jump(d) => {
+            process.frames[fi].pc += u32::from(d);
+            Ok(Exec::Next)
+        }
+        I::JumpIfTrue(d) | I::JumpIfFalse(d) => {
+            let v = pop(process)?;
+            let want = matches!(instruction, I::JumpIfTrue(_));
+            if v == interp.true_object {
+                if want {
+                    process.frames[fi].pc += u32::from(d);
+                }
+                Ok(Exec::Next)
+            } else if v == interp.false_object {
+                if !want {
+                    process.frames[fi].pc += u32::from(d);
+                }
+                Ok(Exec::Next)
+            } else {
+                Ok(Exec::Control(must_be_boolean(interp, heap, process, v)))
+            }
+        }
+        I::JumpBackward(d) => {
+            if let Some(step) = safepoint(interp, heap, process) {
+                return Ok(Exec::Control(step));
+            }
+            process.frames[fi].pc -= u32::from(d);
+            Ok(Exec::Next)
+        }
+        I::ReturnMethod | I::ReturnBlock => {
+            let v = pop(process)?;
+            Ok(Exec::Control(interp.return_from_top(heap, process, v)))
+        }
+        I::ReturnNonLocal => {
+            let value = pop(process)?;
+            match interp.home_status(heap, process, frame.home)? {
+                HomeStatus::Live(home) => Ok(Exec::Control(interp.unwind(
+                    heap,
+                    process,
+                    Pending::Return { home, value },
+                ))),
+                HomeStatus::Dead | HomeStatus::Foreign => Ok(Exec::Control(interp.cannot_return(
+                    heap,
+                    process,
+                    FaultCompletion::BlockReturn,
+                ))),
+            }
+        }
+        I::CreateBlock { block, copied } => {
+            if copied != 0 {
+                return Err(VmError::CopiedValuesUnsupported);
+            }
+            let closure = interp.create_block(heap, process, fi, block as usize)?;
+            process.stack.push(closure);
+            Ok(Exec::Next)
+        }
+        I::Pop => {
+            pop(process)?;
+            Ok(Exec::Next)
+        }
+        I::Dup => {
+            let v = peek(process)?;
+            process.stack.push(v);
+            Ok(Exec::Next)
+        }
+    })();
+    match result {
+        Ok(e) => e,
+        Err(e) => Exec::Control(Step::Error(e)),
+    }
+}
+
+/// A non-boolean reached a conditional jump: send `mustBeBoolean` to it and continue after the
+/// jump without jumping (the answer is discarded).
+fn must_be_boolean(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    value: Oop,
+) -> Step {
+    let selector = match require(interp.selectors.must_be_boolean, "mustBeBoolean") {
+        Ok(s) => s,
+        Err(e) => return Step::Error(e),
+    };
+    let nil = interp.nil;
+    process.push_native_fresh(
+        mt_process::NativeKind::AfterFault(FaultCompletion::Discard),
+        mt_process::Marker::None,
+        nil,
+    );
+    process.stack.push(value);
+    interp.send(heap, process, selector, 0, None)
+}
+
+/// The SmallInteger and identity fast paths of `sendSpecial`; `None` falls back to a send.
+fn special_fast_path(interp: &Interpreter, s: SpecialSelector, a: Oop, b: Oop) -> Option<Oop> {
+    use SpecialSelector as S;
+    match s {
+        S::Identical | S::NotIdentical => {
+            // Equal words are always identical; two different immediates are always different;
+            // anything involving a heap object defers to `identityEqual` (value equality for
+            // completed values, §1.1).
+            let identical = if a == b {
+                true
+            } else if a.is_immediate() && b.is_immediate() {
+                false
+            } else {
+                return None;
+            };
+            Some(interp.boolean(identical == (s == S::Identical)))
+        }
+        _ => {
+            let (x, y) = (a.small_integer_value()?, b.small_integer_value()?);
+            let int = |v: Option<i64>| v.and_then(Oop::small_integer);
+            match s {
+                S::Plus => int(x.checked_add(y)),
+                S::Minus => int(x.checked_sub(y)),
+                S::Times => int(x.checked_mul(y)),
+                S::Divide => (y != 0 && x % y == 0)
+                    .then(|| int(x.checked_div(y)))
+                    .flatten(),
+                S::IntegerDivide => (y != 0)
+                    .then(|| floor_div(x, y))
+                    .flatten()
+                    .and_then(Oop::small_integer),
+                S::Modulo => (y != 0).then(|| int(Some(floor_mod(x, y)))).flatten(),
+                S::Less => Some(interp.boolean(x < y)),
+                S::Greater => Some(interp.boolean(x > y)),
+                S::LessOrEqual => Some(interp.boolean(x <= y)),
+                S::GreaterOrEqual => Some(interp.boolean(x >= y)),
+                S::Equal => Some(interp.boolean(x == y)),
+                S::NotEqual => Some(interp.boolean(x != y)),
+                S::Identical | S::NotIdentical => None,
+            }
+        }
+    }
+}
+
+/// Floor modulo (`\\`): the result has the sign of the divisor.
+pub(crate) fn floor_mod(x: i64, y: i64) -> i64 {
+    let r = x % y;
+    if r != 0 && ((r < 0) != (y < 0)) {
+        r + y
+    } else {
+        r
+    }
+}
+
+/// Floor division (`//`).
+pub(crate) fn floor_div(x: i64, y: i64) -> Option<i64> {
+    let q = x.checked_div(y)?;
+    let r = x % y;
+    Some(if r != 0 && ((r < 0) != (y < 0)) {
+        q - 1
+    } else {
+        q
+    })
+}
+
+impl Interpreter {
+    /// Whether `receiver` is a class object and `slot` one of its class-instance variables
+    /// (slot ≥ `class_object::SLOT_COUNT`). Class objects are runtime-protected, but their
+    /// class-side state is ordinary state of class-side methods (ADR-006: shared/class-side
+    /// state becomes versioned cells in M2), so the bytecodes of those methods reach it
+    /// directly; the runtime slots below stay reachable only through the `Behavior` primitives.
+    pub fn is_class_side_slot(&self, heap: &Heap, receiver: Oop, slot: usize) -> bool {
+        if slot < class_object::SLOT_COUNT
+            || !receiver.is_reference()
+            || heap.tag(receiver) != mt_core::Tag::RUNTIME
+        {
+            return false;
+        }
+        let Some(class_of_receiver) = heap.class_index_of(receiver) else {
+            return false;
+        };
+        let Ok(class_object) = self.class_object(heap, class_of_receiver) else {
+            return false;
+        };
+        self.is_instance_of_well_known(
+            heap,
+            class_object,
+            mt_core::layout::well_known_classes::METACLASS,
+        )
+    }
+
+    /// The store hook of ADR-006 hook 4 for outer temporaries, captured cells, dynamic bindings,
+    /// process-local state and the allocation-domain binding: a no-op until M5a logs old values
+    /// and restamps frames older than the current attempt.
+    #[inline]
+    pub(crate) fn epoch_store_hook(&self, _frame_epoch: u64) {}
+}
