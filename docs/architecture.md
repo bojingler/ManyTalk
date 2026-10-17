@@ -179,7 +179,7 @@ slot reads, rolls back, establishes the receiving continuation and reconstructs 
 every process reserves a receiving-domain `TransactionFailure` per outstanding boundary so
 reporting never needs allocation.
 
-## 6. Syntax, sources, image (ADR-004, ADR-005) ADR-012 (accepted 2026-10-17) inverts the default for temporaries: `| x |` is an assign-once immutable binding, `| x := expr |` an initialised one, and only `| var y |` is a mutable cell, so captures of once-assigned temporaries need no snapshot plan; classic code loads under a package policy or is converted on import.
+## 6. Syntax, sources, image (ADR-004, ADR-005) ADR-012 (accepted 2026-10-17) inverts the default for temporaries: `| x |` is an assign-once immutable binding, `| x := expr |` an initialised one, and only `| var y |` is a mutable cell, so captures of once-assigned temporaries need no snapshot plan; classic code loads under a package policy or is converted on import. ADR-013 passes every capture and authority plan with one `under:` keyword: a `CapturePlan` value of snapshot names, borrow requests and allocation requests, composed with `,`, validated whole before acceptance and never ambient.
 
 Standard Smalltalk-80/ANSI syntax, unextended (decision D6). Immutable bindings are method and
 block arguments; an immutable local is a binding block `[:x | ...] value: expr` that the compiler

@@ -1769,6 +1769,15 @@ observed numbers). Where the code departs from H.5 and H.10:
   by default. Releasing a child's slot after settlement (the `Future` carries the outcome) or a
   `release` the acceptor could call from `pruneFinished` would close this.
 
+## Amendment (ADR-013, 2026-10-17)
+
+The façades of H.1–H.3 and H.7 are renamed to one `under:` keyword per operation
+(`futureUnder:`, `futureTransferTo:under:`, `asSafeCallableUnder:`, `Task execute:under:`,
+`execute:transferTo:under:`, `Generator on:under:` with `capacity:`); the primitive façade becomes
+`privateSpawnUnder:transferTo:on:controlled:`. `childCreate` and `capture::resolve_plan` are
+unchanged: they already take a `CapturePlan` value or a Symbol Array. Independent children reject
+borrow and allocation requests in a plan with `InvalidCapture` before acceptance.
+
 ## Open questions
 
 - **Transcript fan-out through the host device** (H.5) is an interim until the M3 actor; the

@@ -364,6 +364,17 @@ once 0.1.0 is cut at milestone M7.
   and `<immutable:>` are not adopted. Measured motivation: 82 % of the corpus's temporaries and
   83 % of Pharo 12's are assigned exactly once, and nearly every capture-plan clause names one.
   Compatibility row 30. The compiler stream and the corpus migration follow.
+- ADR-013 (accepted 2026-10-17; the keyword confirmed by the owner): one capture-and-authority
+  plan per operation, passed with `under:` — every boundary-crossing operation has a plain form
+  and one `under:` form (`futureUnder:`, `futureTransferTo:under:`, `Task execute:under:`,
+  `asSafeCallableUnder:`, `Generator on:under:`; in M4 `fork:under:` and the parallel collection
+  operations), whose argument is a `CapturePlan` value composed with `,` from snapshot names,
+  `BorrowRequest`s and `AllocationRequest`s or built with a cascade (`CapturePlan build:`); a
+  literal Symbol array is the snapshot shorthand resolved at compile time; the transfer receiver
+  stays in the operation (§8.11.3); plans are inert, validated whole before acceptance, determine
+  the ledger reservation, and are never ambient. The specification's keyword-per-facet selectors
+  become compatibility-parcel aliases (row 31). Façade renames follow the ADR-012 corpus
+  migration.
 
 ### Changed
 

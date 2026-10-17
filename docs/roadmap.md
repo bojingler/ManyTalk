@@ -19,6 +19,7 @@ and the production VM must agree on every row.
 | D8 | Bootstrap in three phases — Rust lowering, in-image boot (`Smalltalk bootstrap` in the shared boot process), self-hosting boot — and a corpus that uses ManyTalk's facilities itself (ADR-009, accepted 2026-10-17) |
 | D10 | Collections and streams share the Iterable contract: `do:` required, the derived protocol in terms of it, enumeration may consume, repeatability by tier (value sequence always, owned collection while unmutated, stream never); two roots because of the branch rule, `Iterable` (identity) and `ValueSequence` (value), aligned by a contract test (ADR-010; requested 2026-10-17 after GNU Smalltalk) | Done 2026-10-17: `Iterable`, `Stream`, `CollectStream`, `SelectStream`, `Kernel-Tests` (`IterableContractTest` over 12 classes, `StreamTest`), compatibility rows 20–23; `WriteStream` is not iterable (decided in ADR-010); open: `Generator` over a logical process (M2) |
 | D11 | Temporaries are immutable bindings by default: `| x |` assign-once, `| x := expr |` initialised, `| var y |` a mutable cell; one syntactic rule enforced by the compiler; classic packages load under `#temporaries : #classic` or are converted by `manytalk convert` (ADR-012; requested 2026-10-17 after M2 showed 95 capture-plan clauses, nearly all naming temporaries assigned once) |
+| D12 | One capture-and-authority plan per operation, passed with `under:`: `CapturePlan` values (snapshot names, `BorrowRequest`s, `AllocationRequest`s) composed with `,` or built with a cascade (`CapturePlan build:`); plain and `under:` forms only, no keyword per facet; the transfer receiver stays in the operation; no ambient plans (ADR-013; requested 2026-10-17, keyword confirmed by the owner) |
 
 ## Milestones
 
@@ -185,6 +186,7 @@ Scope: §4.15–4.16 ordinary grants, §4.21–4.23 allocation leases and tempor
 suspended authority through aliases, allocation-free mandatory return, task scopes, parallel
 collections incl. `parallelCollectTransfer:`, reductions, bounded aggregates, fault-injection
 governor, required corpus patterns, region/lease inspector.
+Every structured operation takes its capture and authority plan with one `under:` keyword (`scope fork: aBlock under: aPlan`, `items parallelCollect: aBlock under: aPlan`; ADR-013).
 
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;

@@ -181,6 +181,12 @@ of redundant plan clauses; every omission is a compile error with the fix in its
    commands), `docs/getting-started.md` (the forms), class comments that mention capture plans,
    compatibility row 30, CHANGELOG, README status.
 
+## Amendment (ADR-013, 2026-10-17)
+
+Plans are passed with `under:` (ADR-013). The lint of §7 also covers `under:` arguments: in a
+literal Symbol array or a `CapturePlan snapshotting:` with a literal array, it reports names that
+denote immutable bindings (redundant) and names the manifest does not have (unknown).
+
 ## Open questions
 
 - Flow-based definite assignment (an inlined conditional assigning in both branches) — deferred

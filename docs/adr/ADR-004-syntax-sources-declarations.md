@@ -165,6 +165,15 @@ options (`let`, `::=`, `<immutable:>`) are not adopted. Classic code loads under
 policy `#temporaries : #classic` or is converted by `manytalk convert`. The sentence "Ordinary
 `| x |` temporaries remain mutable cells" above is superseded.
 
+## Amendment (ADR-013, 2026-10-17)
+
+Capture plans stay ordinary messages, but each operation takes its plan through one keyword,
+`under:`, whose argument is a `CapturePlan` value (or an element answering one: a `BorrowRequest`,
+an `AllocationRequest`, or an Array of Symbols as the snapshot shorthand). The keyword-per-facet
+selectors above (`futureSnapshotting:`, `parallelCollectTransfer:snapshotting:borrowing:allocating:`)
+are replaced; a literal Symbol array passed to `under:` keeps the compile-time resolution
+described here.
+
 ## Open questions
 
 - Whether nested literal arrays inside `#(...)` are also read-only identity arrays (default yes).

@@ -10,6 +10,7 @@ The specification uses a precise vocabulary. Section references are to
 | Admission ledger | Pre-reserved runtime records (child, lease, endpoint, aggregate) that make settlement possible without allocation | §27.6.9 |
 | Allocation lease | Authority for a designated structured child to allocate fresh storage into a specified owned region during a bounded lifetime | §4.21 |
 | Arrive-and-hold | The semantics of a named checkpoint under a schedule script: the arrival is recorded at once, then the process holds (a managed wait) while a declared predecessor has not been arrived at; an undeclared name is unconstrained | ADR-011 A.1, ADR-003 (schedule-injection hook), §27.1 |
+| Authority plan | The borrow and allocation requests of one structured operation, validated together at its compound acceptance; part of the `CapturePlan` passed with `under:` (ADR-013) | §4.21.3 |
 | Bearer capability | A capability whose passage delegates its permission (shared references, cancellation capabilities) | §4.14.3, §8.11.4 |
 | Barrier (Level 0) | An operation at which speculation must settle before proceeding (observation, control, publication, transaction entry) | §22.3–22.6 |
 | Base view / cut | The committed state at one serialization position from which a transaction reads | §16.7.2 |
@@ -18,7 +19,7 @@ The specification uses a precise vocabulary. Section references are to
 | Candidate outcome | A proposed result, failure or cancellation under unresolved assumptions; not application-visible | §16.7.8, §20.5 |
 | Cancellation (request / delivery / accepted / masking) | Staged cooperative cancellation: a persistent request, delivery pending, acceptance at a cancellation point, unwinding, terminal outcome; the runtime may mask delivery during mandatory settlement | §8.1–8.4 |
 | Capture manifest | The compiler-established list of lexical dependencies a block needs for boundary invocation | §6.8.3 |
-| Capture plan | An explicit, descriptive request for non-default capture treatment (snapshot, live shared, borrowed) | §6.8.6 |
+| Capture plan | An explicit, descriptive request for non-default capture treatment (snapshot, live shared, borrowed); in the corpus the `CapturePlan` value passed with `under:`, which also carries the authority plan (ADR-013) | §6.8.6 |
 | Claim | The one-shot operation by which a transfer receiver takes ownership of an escrowed unit | §4.19 |
 | Closed child transaction | A per-callback transaction inside a parallel collection; merges into the parent in logical order, cannot publish globally | §20 |
 | Completion | The runtime step that turns construction storage into an immutable, hashable value | §1.3, §1.9 |
