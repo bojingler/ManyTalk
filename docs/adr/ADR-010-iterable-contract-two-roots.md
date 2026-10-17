@@ -87,6 +87,12 @@ be the superclass of both an identity collection and a value sequence.
 ## Open questions
 
 - A `Generator` stream over a logical process (milestone M2, with the scheduler).
+  *Closed 2026-10-17 (ADR-011 H.7):* `Generator on: [ :yielder | … yielder yield: x … ]` runs the
+  block in a `Task` created under `futureSnapshotting:` rules; elements cross through a
+  `SharedQueue` (producer: the task; consumer: the enumerating process), so a generator supplies
+  values — a process-owned element fails at `yield:` with `BoundaryViolation`; `do:` consumes
+  (tier "stream"); `close` cancels the task through its control handle. The class comment states
+  the tier and the restriction.*
 
 ## Decided (2026-10-17, with the contract test)
 

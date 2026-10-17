@@ -35,10 +35,20 @@ Runtime-protected structures (header tag 0; cross-references by id, never by add
   ledger links, wait_queue }`
 - `SharedRef { region, mode: RW | RO }` — bearer capability; the management capability is
   owner-bound (§4.14).
+  *Amended 2026-10-17 (ADR-011 E.1):* replaced by the heap object `shared_reference { STORAGE, MODE }`
+  over a runtime-protected `shared_storage_object { STATE, MANAGER, SIZE; 2·SIZE indexed cells }`
+  that has no region record — a shared storage created at boot needs no persisted region table;
+  the management capability is `shared_storage_control { STORAGE, PRINCIPAL }`
+  (`mt_core::layout`).*
 - `TransferUnit { region }` sets `region.sealed`; `Endpoint { state: Pending | Ready | Claimed |
   Abandoned | Failed | Cancelled, recipient_domain, unit, disposition_link }`. Escrow is
   `region.domain := Escrow`; claim sets the recipient domain; managed discard sets `Discarded`
   forever (§4.20.1).
+  *Amended 2026-10-17 (ADR-011 C.1–C.3, E.3):* the typed `Endpoint` and `TransferUnit` stubs become
+  `mt-ledger` `EndpointRecord`s (alive until the endpoint is terminal *and* the producer has
+  settled, §4.20.4) and read-only `transfer_unit` descriptors; `check` gains the verdicts for
+  `Domain::Escrow` and `Domain::Discarded` — an alias into an escrowed or discarded unit fails
+  with `OwnershipError` before touching contents (F-34.3-033).*
 
 Per logical process: `AuthorityContext { home_domain, alloc_stack: [(RegionId, SubdivisionId)],
 leases: SmallVec<LeaseId>, cache_rd: [Tag; 16], cache_wr: [Tag; 16] }`. The two caches are
@@ -58,6 +68,13 @@ paths, and reflection and managed native access use the same entry point:
 3. shared region: bypass the cache; follow the versioned-cell protocol (ADR-006), which also
    reads one region state word (`exclusive_active`, `readonly_count`); stores additionally run
    boundary validation (§4.14.2).
+   *Amended 2026-10-17 (ADR-011 E.3):* restated — for region 0 (the image's shared domain:
+   globals, class-side state, `#globals` instances) reads proceed and writes are boundary
+   validated (`boundary::validate(value, Recipient::Shared, RepeatedSharing)`,
+   `AccessFault::Boundary` → `BoundaryViolation`) before the store; the cells of a
+   `SharedStorage` are never reached by this dispatch — the `shared*` primitives are their
+   barrier and follow the versioned-cell protocol with the `STATE` word of the storage object
+   (E.2).*
 4. private region: probe `cache_rd[tag & 15]` (or `cache_wr` for a store) for equality with the
    tag — two loads, one compare, no verdict decode; a miss calls the slow path in one `#[cold]`
    call that refills the sets and **returns to the loop, which re-executes the bytecode**. Doing
@@ -79,6 +96,10 @@ then the grant becomes `Active`. Any later alias access by a non-principal reach
 and fails. Read-only grants block *all* writers from the storage side, never by inspecting the
 borrower (§4.15.5). The same handshake serves transfer acceptance, registration (§4.13.2
 rewrites members' H1), sealing and GC.
+
+*Amended 2026-10-17 (ADR-011 A.1–A.2):* `Quiescer::quiesce` is implemented by `mt_sched::Scheduler`:
+slice 1 flushes the running process's caches; slice 2 runs the handshake over the per-worker
+attention words with the per-slot state as the acknowledgement.*
 
 `boundary::validate(oop, recipient_domain, mode)` (§7) walks value representations via
 BRANCH / COMPLETED / tag until it reaches a protocol object (actor reference, shared reference,
@@ -165,3 +186,6 @@ header-size setter, and invalidates the ranges it cannot preserve atomically.
 - A binary per-method "all accesses are home-tag" flag could remove the remaining +0.3 ns in
   tight loops; measure in M1c once real sends exist.
 - Exact layout of the shared-region state word shared with ADR-006's orecs.
+  *Answered 2026-10-17 (ADR-011 C.2):* `shared_storage_object.STATE` — `readonly_count` in 30
+  bits, `exclusive_active` and `pending_external` above — plus one orec word per cell (low two
+  bits the state `Unlocked | TxLocked | Granted`, the rest the version, attempt or lease id).*

@@ -17,6 +17,18 @@ server is by design a remote-code-execution endpoint for whoever can reach it.
   (`corpus/Web-Server`) over `mt-net`'s byte primitives; one logical process per connection; the
   listener is owned by a process in stages 1–2 and becomes an actor in stage 3; sessions live in
   `SharedStorage` from stage 4. Rust serves bytes only.
+  *Amended 2026-10-17 (ADR-011 H.5):* the M2 process model is accept-and-spawn — `netAccept` parks the
+  server process (B.3); for each connection it spawns `Task execute: [ (ToolSession onHandle: h
+  token: t queue: q) run ] snapshotting: #(h t q)`, where the socket handle crosses as a
+  SmallInteger, the token as a `String` and the per-session transcript queue as a `SharedQueue`
+  reference, so the session is built inside its task; the server records `handle -> (task,
+  queue)` in a single-writer `SharedDictionary` and polls each task's `state` to drop finished
+  sessions. Transcript output reaches the host device through `transcriptWrite` and comes back to
+  the server task through `transcriptTake`, which fans it out to the sessions' queues — the
+  in-image listener registry is not needed, and M3's Transcript actor replaces the device round
+  trip. The processes tool exposes `diag.processes` (labelled diagnostics) and `lifecycle.self`
+  (the session task's own `Future state` and name), never worker identity, record indices or
+  another process's priority.*
 - **Binding and authentication.** Bind `127.0.0.1` on a configurable port (default 8765). A
   per-launch random session token (16 bytes of entropy, hex) is printed to the console once, as
   the URL `http://127.0.0.1:PORT/?token=…`; the tool page itself is served only with that query
@@ -96,7 +108,8 @@ What landed with `manytalk serve` (work stream E2), and the interim it records:
   run` remains the loop a `Task` per connection will run in M2, and `EchoSession` is the test
   session. This replaces the earlier "one connection to completion" interim; the design of the
   Decision (one logical process per connection, listener and sessions as actors, sessions in
-  `SharedStorage`) is unchanged and arrives with M2–M4.
+  `SharedStorage`) is unchanged and arrives with M2–M4 (the M2 step is the accept-and-spawn
+  model of ADR-011 H.5, see the amendment of the Decision).
 - **Token on the page.** The URL carries `?token=` (see the amended Decision); `GET /` and
   `/index.html` answer 403 without it; `/web/*` is public. `SessionToken>>urlForPort:` is the one
   method that spells the token out; `HttpServer>>url` answers it and the CLI prints it.

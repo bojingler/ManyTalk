@@ -1,0 +1,1212 @@
+# ADR-011: M2 runtime interfaces — reference executor, wait protocol, facilities, shared storage, boundary validation, failure publication, ledger
+
+Status: Proposed (design round of milestone M2, 2026-10-17; defaults apply until the owner
+decides otherwise; the four implementation streams start from this record)
+Date: 2026-10-17
+Spec: §4.9 (globals are shared managed storage), §4.14 (minimum shared-storage protocol),
+§4.17–4.20 (transfer units, endpoints, claim, abandonment), §5.3 (physical workers), §6.1–6.2
+(creation is a semantic boundary, inheritance), §6.8 (closures and execution boundaries), §6.9
+(safe callables), §7 (boundary validation), §8 (cancellation, terminal outcomes, §8.11 handles),
+§9 (futures, tasks, outcome observation), §19.2–19.11 (failure export, escape schemas), §27.1–27.6
+(scheduling, admission ledger), §28.2 (protected runtime objects), §30.1 (effect categories), §31
+(diagnostics), §33.5 (`TransferResult build:`), §34.3 stage 2; Companion §1 (termination and
+owned storage), §2.2 (nontransactional callback identity), §3 (the waiting model, shared with M3),
+§5 (preliminary shareability queries)
+
+## Context
+
+Milestone M1 delivered one logical process at a time: the CLI `Session` owns the `Heap`, the
+`Interpreter` steps one `Process`, every other process is parked inside the interpreter, and a
+primitive that would block the worker (`netRead`) blocks the only thread. Stage 2 adds the
+second process and everything that follows from it: a scheduler, waits that release the worker,
+independent children with validated captures, repeatedly observable results, exclusive results
+in transfer escrow, shared storage, the handle table of §8.11, safe failure publication and the
+admission ledger that makes settlement possible without allocation.
+
+Four streams implement M2 in parallel (`docs/development.md`): WS-A (scheduler, ledger, wait
+protocol, interpreter changes), WS-F (facilities, shared storage, endpoints, boundary validation,
+encoder), WS-C (corpus), WS-D (conformance), WS-E (processes tool and the task-per-connection
+server), with WS-A2 (the parallel executor) following the reference executor. Each of them
+consumes interfaces another one provides. This record fixes those interfaces — layouts, Rust
+signatures, primitive contracts, corpus class and selector names — so that the streams can run
+without re-negotiating, in the order given in "Implementation sequence".
+
+Constraints that are not up for discussion here: standard Smalltalk-80 syntax only (ADR-004);
+std-only Rust with `unsafe` confined to `mt-core` and `mt-heap` (ADR-007); no primitive exposes an
+address or a worker identity (ADR-006 hook 10); one access barrier per logical location (hook 1);
+ordinary shared writes do not tick the global clock (ADR-006 Evidence); every allocation carries
+an `AllocationClass`; settlement never allocates (§27.6.8); the reference executor — one seedable
+worker with named checkpoints — is the product until stage 7; build-time initialisation lives in
+the corpus (ADR-009); the corpus stays Level 0-friendly and uses the specification's illustrative
+selectors. Where the specification leaves a choice, this record picks the simplest option that
+keeps M3–M6 open and says why.
+
+What already exists and is reused unchanged: the flat interpreter loop with native continuation
+frames (ADR-003), `Cancellation { requested, mask_depth }` delivered at sends and backward jumps,
+`AuthorityContext` with the per-operation tag caches and the `Shared` domain of region 0
+(`IMAGE_SHARED_TAG`), capture manifests in every `CompiledBlock`, `SafeCallable` construction and
+invocation, escape schemas lowered into class objects, `ScheduleScript`/`ScheduleProgress` and
+the `Governor` shapes in `mt-conformance`, the `Safepoint` handshake primitive, `mt-net`'s
+`ServicePool` with its `CompletionQueue`, and `AllocationClass` on every `AllocRequest`.
+
+## Decision
+
+### A. Execution model in two slices
+
+#### A.1 Slice 1 — the reference executor (`mt-sched`, one OS thread)
+
+The heap stays single-threaded. `mt-sched` owns every `Process`; the interpreter steps the one
+the scheduler hands it. The CLI's `Session` becomes a thin driver over `Executor::run`.
+
+```rust
+// mt-core (new id newtypes beside ObjectId, AttemptId, WorkerId)
+pub struct Pid(pub u32);
+pub struct ChildIdx { pub slot: u32, pub gen: u32 }      // packs into one SmallInteger (62 bits)
+pub struct EndpointIdx { pub slot: u32, pub gen: u32 }
+pub struct PoolId(pub u8);
+pub struct CheckpointId(pub u16);
+pub struct ServiceId(pub u64);                           // mt-net OperationId as the interpreter sees it
+
+// mt-sched
+pub enum Mode { Reference { seed: u64 }, Parallel { workers: u32 } }
+
+pub struct Scheduler {                 // shared scheduling state; every method takes &self
+    mode: Mode,
+    bands: [RunQueue; 3],              // priority bands 0 low, 1 normal (default), 2 high
+    weights: [u32; 3],                 // weighted round-robin, default [1, 4, 16]; flag --band-weights
+    rng: Mutex<Xorshift64Star>,        // every choice the seed decides goes through here
+    quantum: u32,                      // steps before a forced yield; reference mode draws it from rng
+    slots: Vec<ProcessSlot>,           // indexed by Pid; grows outside acceptance
+    checkpoints: Mutex<Option<CheckpointState>>,
+    services: Mutex<HashMap<ServiceId, Pid>>,
+    timers: Mutex<BinaryHeap<(Deadline, Pid)>>,
+    pools: Vec<Pool>,                  // PoolId → eligible workers; one default pool in M2
+    world: WorldRoots,                 // see slice 2; in slice 1 the Executor's tables
+}
+
+pub struct ProcessSlot {
+    process: Mutex<Option<Box<Process>>>, // None while a worker runs it
+    state: AtomicU8,                      // Runnable | Running | Waiting | Terminal
+    wake_pending: AtomicBool,             // a wake that arrived before the park was recorded
+    band: AtomicU8,
+    pool: PoolId,
+}
+
+pub struct Executor<'vm> { sched: &'vm Scheduler, interp: &'vm mut Interpreter, heap: &'vm mut Heap }
+
+impl Scheduler {
+    pub fn spawn(&self, process: Box<Process>, band: u8, pool: PoolId) -> Pid;
+    pub fn pick(&self, worker: WorkerId) -> Option<Pid>;          // weighted RR, seeded ties
+    pub fn requeue(&self, pid: Pid);                                // after Step::Yield
+    pub fn park(&self, pid: Pid, process: Box<Process>, reason: WaitReason) -> Parked; // Parked::Waiting | Parked::WokenMeanwhile
+    pub fn wake(&self, pid: Pid) -> bool;                           // idempotent; false if not Waiting
+    pub fn wake_all(&self, waiters: &mut WaitList);                 // drains, allocates nothing
+    pub fn reach(&self, pid: Pid, name: &[u8], frame: FrameContext) -> Reach; // Reach::Proceed | Hold | Mismatch
+    pub fn helper_hint(&self, reason: &WaitReason) -> Option<Pid>;  // §27.3, see B
+    pub fn terminal(&self, pid: Pid);
+}
+impl Quiescer for Scheduler { fn quiesce(&mut self, affected: &[Domain]) { /* slice 1: flush the running process's caches; slice 2: the handshake */ } }
+```
+
+The executor loop, which is the whole of reference-mode scheduling:
+
+```text
+loop
+  pid := sched.pick(worker) or (service/timer completions; if none and no process is Waiting → exit)
+  process := slots[pid].take()
+  step := interp.run_for(heap, process, quantum)          -- a budget of steps, then Step::Yield
+  match step
+    Yield                → sched.requeue(pid); slots[pid].put(process)
+    Parked(reason)       → if sched.park(pid, process, reason) == WokenMeanwhile then requeue
+    Done(v)              → settle(pid, process, Succeeded(v))        -- see C.3
+    Terminated(t)        → settle(pid, process, t)
+    Error(e)             → settle(pid, process, VmFault(e)); report
+```
+
+`run_for` is `Session::run_bounded` moved into `Interpreter` with the budget as an argument;
+`Step::Yield` is answered when the budget is spent or `processYield` ran. The quantum is the
+reference mode's preemption model: with the same seed the same preemption points, the same
+tie-breaks and the same wake order recur, so a failing interleaving replays from its seed.
+
+**Checkpoints** (the schedule-injection hook of ADR-003 and ADR-006 hook 12; harness
+requirements 1, 2, 5, 7 of `docs/conformance.md` "Stage 2 plan"). A checkpoint is a named point
+with *arrive-and-hold* semantics:
+
+- `Checkpoint class >> reach: aSymbol` (primitive `checkpointReach`, effect *suspension*):
+  the process **arrives** — the arrival is recorded at once — and then **holds** while any
+  declared predecessor of the name has not yet been arrived at. Holding is a managed wait
+  (`WaitReason::Checkpoint(id)`) and therefore a cancellation point when unmasked (B.4). Every
+  arrival re-checks the held processes in declaration order and wakes those whose predecessors
+  are complete. A process re-arriving at a name it already arrived at passes through (this is
+  what makes re-executed primitives, B.2, work); a *second process* arriving at an arrived name
+  is the script error `AlreadyReached` and fails the run. `ScheduleProgress` gains
+  `arrive(name) -> Arrival { proceed: bool }` beside `reach`; `is_complete` means every declared
+  checkpoint has been arrived at, so a process cancelled while holding still completes the script.
+- `Checkpoint class >> await: aSymbol` (primitive `checkpointAwait`, *suspension*): parks until
+  the name has been arrived at by anyone; records nothing. This is how a test waits for a
+  runtime-internal checkpoint before acting.
+- **Runtime-internal checkpoints** are arrived at by the facilities, with the frame context
+  ADR-003 asks for (`FrameContext { kind, selector }` of the top non-native frame; a script may
+  pin it with `checkpoint:in:`, a mismatch fails the run): `#regionCreateBeforeAcceptance`
+  (`regionCreate`), `#childAccepted` (`childCreate`, in the creator after acceptance),
+  `#claimBeforeAcceptance` and `#claimAccepted` (`transferClaim`), `#abandonBeforeAcceptance`
+  (`transferAbandon`), `#awaitOutcomeParked` (`futureValue`/`futureAwaitOutcome`, right before
+  parking on the future), `#sharedWriteBeforeAcceptance` (`sharedAtPut`),
+  `#escrowPublishBeforeAcceptance` and `#escrowPublished` (inside masked settlement, C.3; a hold
+  there keeps the mask, so cancellation is not delivered and F-34.3-032's late publication can be
+  built). Holding before acceptance leaves the operation unperformed; the operation re-executes
+  from its send when released (B.2).
+- **Scripts.** `ScheduleScript` is a corpus class (package `System`; `named:`, `checkpoint:`,
+  `checkpoint:in:`, `checkpoint:for:` (binds a name to a process role, see the rules below),
+  `order:before:`, `sequence:`, `thread:` (a per-role sequence)) whose `install` primitive (`scheduleInstall`,
+  *diagnostics*) hands the names, contexts and orders to `mt_conformance::ScheduleScript::validate`
+  — unknown, duplicate, self-ordered and cyclic names fail before anything runs — and installs the
+  resulting `ScheduleProgress` runtime-wide; `scheduleUninstall` removes it, `scheduleStatus`
+  answers `{ isComplete. remaining }`. `TestCase >> runSchedule: aScript during: aBlock` (SUnit)
+  validates, installs, evaluates, fails unless the script is complete, and uninstalls on every
+  exit. One test method per scripted order. **Both executors honour an installed script**: the
+  parallel scheduler parks on the same `ScheduleProgress` behind a mutex.
+- **Unscripted checkpoints** — no script installed, or a name the script does not declare — are
+  a no-op in parallel mode and a **seeded decision point** in reference mode: the RNG decides
+  whether the process yields there, so multi-process `sunit` tests are explored across seeds
+  without scripts. Production code may therefore carry checkpoints that only tests constrain.
+- **Deadlock.** When nothing is runnable, no service or timer wait is pending and a process is
+  parked, the executor reports `deadlock: parked at #x waiting for #y` from the wait edges and
+  `ScheduleProgress::remaining`; `manytalk test` records the test as `error` with that message.
+  In parallel mode a per-test wall-clock timeout (`--timeout`, default 10 s) yields `error:
+  timeout`.
+- **Rules from the spike** (`spikes/multi-worker-heap/RESULTS.md` §5.3; added 2026-10-17 when
+  slice 0 landed):
+  1. A checkpoint name is consumed by one arrival. Real scenarios run the same code in several
+     processes, so a script binds a name to a *process role* (`checkpoint: #beforeClaim for:
+     #recipient`); the hook receives the current process, the scheduler matches `(role, name)`,
+     and an unbound name matches the first arrival only (a second one is `AlreadyReached`).
+  2. Program order must be visible to validation: a script declares per-role sequences
+     (`thread: #recipient sequence: #(beforeClaim afterClaim)`, or `sequence:` per role) that
+     `validate` adds as edges, so `order: #afterClaim before: #beforeClaim` — a valid DAG and a
+     certain deadlock — is rejected before the run.
+  3. Unknown names are unconstrained, never errors: the corpus is full of `Checkpoint reach:`
+     and a script names three of them (`ScheduleProgress::arrive` answers `proceed` and records
+     nothing for an undeclared name; the trace may log it).
+  4. Randomness is consumed only on real choices, so a fully constrained script is
+     seed-independent and a trace diff between two seeds points at the first unconstrained
+     choice.
+  5. A checkpoint sits before or after an acceptance, never inside it: every effectful
+     operation exposes a `before*`/`after*` pair (the runtime-internal names above), and the
+     frame-context check catches a hook reached from a cleanup instead of the body.
+
+**Seeds.** `manytalk [--reference] test --seed N` (default 1) fixes every scheduling decision:
+the quantum, the band when several have runnable work (weighted by `weights`), the yield at an
+unscripted checkpoint and the order of simultaneous wakes; `--seeds A..B` runs each selected
+test once per seed and aggregates; every failure message names the seed. The results schema
+(version 1, optional keys, `docs/conformance.md`) gains `run.mode` (required for stage gating),
+`run.seed`, `run.seeds`, `run.schedules`, and per result `seed`, `seeds_run`, `failed_seeds`,
+`orders` (scripts completed by the test, recorded by the host from `scheduleInstall`/
+`scheduleUninstall`) and `checkpoints` (names arrived at, for a failing entry). `--reference` is
+the default executor of M2 until slice 2 lands; afterwards the default is `--workers <cores − 1>`
+(the spike's number, Evidence) and `--reference` selects slice 1.
+
+**Yield, park, unpark, cancellation points, masking, safepoint poll.** `processYield` stays
+`Step::Yield`. Parking and waking are B below. Cancellation points (§8.2) are the sends and
+backward jumps that already poll `Cancellation`, every park (B.4), and the explicit check
+`Processor checkCancellation` (primitive `processCheckCancellation`, effect *process state*).
+Masking stays `mask_depth`, raised by the runtime only (unwinding cleanups, settlement). The
+safepoint poll of slice 1 is the existing `safepoint()` in `exec.rs`.
+
+#### A.2 Slice 2 — the parallel executor (WS-A2, after slice 1 is green)
+
+N worker OS threads (default: cores − 1, leaving a core to the OS and `mt-net`'s blocking-service
+pool — the spike's number, Evidence; `--workers N`), each with its own `Interpreter`
+(method cache, scratch, special oops are per worker), one `Allocator` (TLAB) over the shared
+`Heap`, and one `WorkDeque`. `Scheduler` keeps the signature above; its fields become
+thread-safe: run queues are per-worker `WorkDeque`s (owner push/pop LIFO at one end, stealers
+FIFO at the other) plus one global injection queue for wakes and spawns from other workers;
+stealing is filtered by pool eligibility (§6.6); the `attention: AtomicU32` word per worker
+carries `GC | QUIESCE | STOP`, polled where `safepoint()` already polls (one extra load);
+helping (§27.3) is the `helper_hint` the parking worker follows; migration is the move of a
+`Box<Process>` through a deque.
+
+`WorkDeque` starts as `Mutex<VecDeque<Pid>>` behind the API `push/pop/steal`. ADR-003 named a
+Chase–Lev deque, but a lock-free deque needs `unsafe` outside `mt-heap` (ADR-007). The mutex deque
+is contended only by stealers of one worker; the Chase–Lev deque replaces it behind the same API
+if the 16-core soak shows the lock, with an ADR-007 amendment for the one `unsafe` module.
+
+**Quiescence handshake** (`Quiescer for Scheduler`, ADR-002): set `QUIESCE` on every worker's
+attention word, request a `Safepoint` epoch, wait until every slot is `PARKED` or `HELD` (step 6);
+each worker, at its next safepoint, flushes the authority caches of the process it runs
+(`AuthorityContext::flush`) and parks — spinning, never sleeping, for the handshake (Evidence);
+parked processes have their caches flushed at `park` (cheap, and it removes a case). Filtering by
+affected principal is an optimisation the soak may add.
+
+**Stop-the-world GC across workers.** An allocation that finds the space above the GC threshold
+returns `AllocError::CollectFirst`; the interpreter's `alloc` then runs the handshake with `GC`
+set, becomes the collector, traces `WorldRoots` (every `ProcessSlot`, run queues hold pids only,
+the `Ledger`, `AuthorityTables`, each worker's `Interpreter` roots and the CLI's pinned oops),
+releases, and retries the allocation once. Collection never happens outside the handshake.
+
+**What `Heap` must become.** The list WS-A2 executes, in order (each step keeps M1 behaviour
+with one worker):
+
+1. `Space.words: Vec<u64>` → `Box<[AtomicU64]>` of `max_words` reserved at creation (virtual;
+   the OS commits lazily) so no reallocation ever moves the words; `capacity` becomes the GC
+   threshold. `Relaxed` loads and stores compile to plain `ldr`/`str`; this makes every slot
+   access single-word atomic (§3.2) in safe code and removes the aliasing question entirely.
+   Default `max_words` drops to `1 << 30` per semispace (8 GB virtual); flag `--heap-max`.
+2. Every reader and plain writer takes `&self`: `slot`, `set_slot` (Relaxed; process-owned
+   storage has one writer by authority), `set_slot_seqcst` and `compare_exchange_slot`
+   (SeqCst; shared cells, see E), `set_tag`, `complete_value`, `object_id` (over
+   `Mutex<IdTable>`), `set_byte`/`set_bytes` (atomic word read-modify-write; byte storage is
+   either a value under construction by its allocator or process-owned). `bytes()` keeps its
+   one `unsafe` view; `bytes_mut` is removed in favour of `set_bytes`.
+3. `WorkerState` (hash stream, ID block, attempt frames, TLAB) leaves `Heap.workers` and becomes
+   the worker thread's `WorkerHeap { heap: Arc<Heap>, slot: Arc<WorkerSlot>, state: WorkerState,
+   tlab }` (`Send`, not `Sync`), which replaces both `&mut Heap` and `Allocator<'h>` in the
+   interpreter and primitive signatures: `WorkerHeap::alloc(&mut self, req)`; reads and writes go
+   through `Arc<Heap>`'s `&self` physical accessors. The fast path bumps the owned TLAB chunk with
+   no atomic beyond the header stores; the slow path acquires a chunk with `space.bump.fetch_add`
+   and pushes it onto `Mutex<Vec<Chunk>>`. (Amended 2026-10-17 with the spike: `Allocator<'h>` was
+   the M1 borrow trick; roots are published at the safepoint, not passed to `alloc`.)
+4. `Heap::collect(&self, roots: &mut dyn Roots)` runs only under the handshake; the Cheney
+   copier works on the atomic words with Relaxed accesses. `gc_stress` is a reference-mode
+   feature (one worker).
+5. `ClassTable` behind `RwLock` (class definition is a reflective modification under the
+   structured-op lock); `nil` and `image_root` are immutable after boot; `GcStats`/`AllocStats`
+   atomics.
+6. `Safepoint` is driven by the scheduler, not by `collect`, and its four counters become the
+   per-slot state protocol of the spike: `WorkerSlot { attention: AtomicU32, state: AtomicU32
+   (RUNNING | PARKED | IDLE | HELD), mailbox }` on its own cache line plus `Heap { leader, epoch,
+   released }`. A parked worker's state *is* its acknowledgement; the leader takes an idle worker
+   by CAS `IDLE → HELD` and traces its mailbox; every requester (collector, authority quiescence,
+   image save) takes the `leader` CAS and a loser parks like a worker. `Heap::collect` asserts in
+   debug builds that no slot is `RUNNING`, and code running under quiescence must not allocate
+   (`NoAllocZone` armed while leading). (Amended 2026-10-17 with the spike.)
+7. Per-attempt chunks stay per worker (`begin_attempt`/`end_attempt` on the worker's
+   `Allocator`); `discard_attempt` is a handshake operation.
+8. Image save requires quiescence (the boot process only, until M10).
+
+The spike `spikes/multi-worker-heap` runs in parallel with this record and measures exactly
+these steps; its `RESULTS.md` goes into the Evidence section when it lands.
+
+### B. The wait protocol
+
+#### B.1 Wait reasons and wait edges
+
+```rust
+// mt-process (ids from mt-core; usable by mt-sched, mt-facilities, diagnostics)
+pub enum WaitReason {
+    Future(ChildIdx),          // value / join / exception / awaitOutcome on a pending child
+    Claim(EndpointIdx),        // TransferReceiver claim on a Pending endpoint
+    Lease(LeaseId),            // M4: lease return
+    Mailbox(ActorId),          // M3: waiting admission (Companion §3)
+    Checkpoint(CheckpointId),
+    Service(ServiceId),        // a blocking-service completion (mt-net)
+    Sleep(Deadline),           // clockSleepMillis; reference mode advances a virtual clock when idle
+}
+pub struct Process { ..., pub wait_edge: Option<WaitReason>, pub last_wait: Option<WaitReason>, ... }
+pub struct WaitList(Vec<Pid>);  // embedded in ledger records; push at park, drained at wake
+```
+
+`wait_edge` is the §31.1 wait edge: set by the scheduler at park, cleared at wake, reported by
+`diag.processes` as the logical kind of the wait ("waiting on a future") without exposing
+record indices or worker identity. `last_wait` is the reason just woken from; the resumed
+primitive consumes it (`Process::take_last_wait`) — the service primitives need it (B.3).
+
+#### B.2 How a primitive parks, and how it resumes
+
+A primitive that finds its condition unsatisfied answers `PrimResult::Park(reason)` after
+registering the waiter where completion will find it (the record's `WaitList`, the service
+table, the timer heap, the checkpoint hold list). It leaves receiver and arguments on the stack
+untouched. `Interpreter::send` turns `Park` into:
+
+1. push `NativeKind::Resend { selector, arity, lookup_class }` over the receiver and arguments
+   (receiver-slot convention, `push_native(kind, Marker::None, arity)`);
+2. set `process.wait_edge`, answer `Step::Parked(reason)`.
+
+When the process runs again, stepping the `Resend` frame (a) runs `safepoint()` — this is where
+cancellation requested while waiting is delivered (§8.3, B.4) —, (b) pops the frame without
+truncating the stack, and (c) reissues the send. The primitive therefore **re-executes** and
+re-validates its condition (Companion §3.5 revalidation before acceptance); if the condition is
+still unsatisfied — a spurious wake — it parks again. A runtime-internal checkpoint (A.1) that
+holds is the same thing: the primitive arrives before acceptance, answers
+`Park(WaitReason::Checkpoint(id))`, and on release re-executes from its send, passing through
+the already-arrived checkpoint and reaching acceptance only then. The pattern is uniform for sends issued by
+bytecodes, by `perform:` and by native frames, and it is the existing `continue_with`/`start_send`
+shape (the stack is rebuilt, the send reissued). No Rust frame lives across the suspension
+(ADR-003): the `Resend` frame is a logical frame like `UnwindContinue`.
+
+Spurious wakes are tolerated by construction: `wake(pid)` of a process that is not `Waiting`
+is a no-op; a stale pid left in a `WaitList` (the process was cancelled or woke for another
+reason) wakes a process that re-parks on whatever it is now waiting for. Wakers therefore never
+need to remove entries.
+
+```rust
+// mt-interp
+pub enum Step { Continue, Yield, Parked(WaitReason), Done(Oop), Terminated(Termination), Error(VmError) }
+pub enum PrimResult { Return(Oop), Fail, Pushed, Control(Step), Park(WaitReason) }
+pub enum NativeKind { ..., Resend { selector: Oop, arity: u16, lookup_class: Oop } }
+impl Interpreter { pub fn run_for(&mut self, heap: &mut Heap, process: &mut Process, budget: u32) -> Step; }
+```
+
+Slice 2 adds `Step::Attention` (the worker's attention word is set; the worker handles the
+handshake and steps the same process on).
+
+#### B.3 Completion wakes the waiter
+
+- A facility that establishes a terminal outcome (C.3) calls `sched.wake_all(&mut
+  record.waiters)` after the write-once outcome is visible. Draining allocates nothing.
+- A blocking-service operation (`netAccept`, `netRead`, `netWrite` with a timeout,
+  `clockSleepMillis`, `fileRead`) is submitted, not performed: the `Host` trait splits
+  `net_operation` into `submit(op, args) -> ServiceId` and `completion(id) -> Option<Result<Oop,
+  HostError>>`; the primitive submits on first execution, records `(id → pid)` in
+  `Scheduler.services` and parks with `WaitReason::Service(id)`; on re-execution it finds
+  `last_wait == Some(Service(id))`, takes the completion and answers. The `CompletionQueue` of
+  `mt-net` gets `set_waker(Box<dyn Fn(OperationId) + Send + Sync>)`, which the scheduler installs
+  to call `wake(pid)`; in slice 1 the executor additionally drains the queue when nothing is
+  runnable (`pop_timeout`). Interpreter workers never block in the operating system (§27.1).
+- `clockWallMillis`, `clockMonotonicMillis`, `entropyBytes`, `netListen`, `netLocalPort`,
+  `netClose`, `netShutdown` stay synchronous external effects.
+- Timers: `Sleep(deadline)`; the executor wakes expired timers before `pick`. In reference mode
+  the clock is virtual: when nothing is runnable and no service is pending, it jumps to the
+  earliest deadline, so sleeps are deterministic and instantaneous in tests.
+
+#### B.4 Cancellation delivered at park
+
+`Ledger::request_cancel(child)` sets the child's `requested` word (shared with its
+`Process.cancel`) and calls `sched.wake(pid)`. A waiting process thus runs its `Resend` frame,
+whose first act is `safepoint()`; with `mask_depth == 0` the request is accepted and
+`unwind(Pending::Terminate(Cancelled))` runs the `ensure:` cleanups — the wait is left
+unperformed (§4.14.2, §4.19.1, §9.8.3, Companion §3.4). A cancellation requested while the
+process runs is delivered at its next send or backward jump as today.
+
+#### B.5 Helping
+
+`Scheduler::park` consults `helper_hint(reason)`: for `Future(child)` whose producer is
+`Runnable` and pool-eligible for this worker, the worker dequeues and runs the producer next
+("run the awaited process now", §27.3). The scheduler decides — never the facility —, so M3 can
+add the actor `active_turn` check in one place and helping can never start a second turn. In
+reference mode the hint is followed deterministically.
+
+### C. Facilities as heap objects plus ledger records
+
+#### C.1 Division of state
+
+A facility object the application can hold is a runtime-protected heap object (`Tag::RUNTIME`,
+no corpus instance variables, slots reached only by primitives; `mt_core::layout` is the single
+source of truth, replacing the `placeholders.rs` interface requests). The obligation it stands
+for while pending is a **ledger record**, keyed by `ChildIdx`/`EndpointIdx` (slot plus
+generation, packed into one SmallInteger in the heap object). **A record lives from acceptance
+to settlement**; settlement copies the terminal outcome into the heap object and frees the
+record — so settlement writes existing slots and allocates nothing (§27.6.8), and after
+settlement a handle needs no record. A stale index (generation mismatch) means "terminal, read
+the handle". Endpoint records live until the endpoint is terminal *and* the producer child has
+settled (§4.20.4: a late offer must still find `Abandoned`).
+
+Well-known classes added to `mt_core::layout::well_known_classes` (and therefore an image layout
+change: `RUNTIME_LAYOUT_VERSION` 2, ADR-005 amendment): `FUTURE`, `TASK`,
+`CANCELLATION_CAPABILITY`, `OUTCOME`, `FAILURE_DESCRIPTION`, `CANCELLATION_DESCRIPTION`,
+`SHARED_STORAGE`, `SHARED_REFERENCE`, `SHARED_STORAGE_CONTROL`, `TRANSFER_UNIT`,
+`TRANSFER_RESULT`, `TRANSFER_RECEIVER`, `BOUNDARY_VIOLATION`, `INDEPENDENT_FAILURE`,
+`RESOURCE_EXHAUSTED`, `TRANSFER_STATE_ERROR`, `ALREADY_CLAIMED`, `INVALID_CAPTURE`.
+
+#### C.2 Layouts (`mt_core::layout`, all `Tag::RUNTIME` unless stated)
+
+```text
+future_object            CHILD (SmallInteger ChildIdx or nil once terminal), STATE (#pending #completed
+                         #failed #cancelled), OUTCOME (result oop | FailureDescription | CancellationDescription
+                         | SmallInteger-encoded MinimalFailure), KIND (#future | #task)
+task_object              CHILD, PRINCIPAL (SmallInteger pid), OBSERVATION (the future_object), PERMISSIONS
+                         (SmallInteger bits: PRIORITY = 1), PRIORITY_RANGE (Array of two SmallIntegers)
+cancellation_capability  CHILD (nil once terminal), TARGET_HASH (SmallInteger identity hash of the target
+                         Process object: identity only), STATUS (#active | #ended)
+outcome_object           VARIANT (#succeeded #failed #cancelled), PAYLOAD        -- tag VALUE (read-only identity)
+failure_description      TAG (Symbol), SCHEMA (ExceptionEscapeSchema or nil), CLASS_NAME (Symbol), DELIVERY
+                         (#typed #descriptive #minimal), MESSAGE_TEXT (String or nil), FIELDS (Array of
+                         (Symbol, value) pairs or nil), CAUSES (Array of FailureDescription), OMITTED (Boolean),
+                         TRUNCATED (Boolean), REASON (Symbol), ORIGIN (SmallInteger)   -- tag VALUE
+cancellation_description REASON (value or nil), ORIGIN (SmallInteger)                       -- tag VALUE
+shared_storage_object    STATE (SmallInteger: readonly_count 30 bits, exclusive_active bit, pending_external bit),
+                         MANAGER (SmallInteger pid or nil), SIZE (SmallInteger),
+                         indexed: 2·SIZE words, cell i = (value at 2i, orec at 2i+1)   -- never application-visible
+shared_reference         STORAGE (shared_storage_object), MODE (#readWrite | #readOnly)
+shared_storage_control   STORAGE, PRINCIPAL (SmallInteger pid)                  -- owner-bound
+transfer_unit            REGION (RegionDescriptor), UNIT (SmallInteger UnitId)     -- tag VALUE, descriptor
+transfer_result          UNIT (transfer_unit), ROOT                                 -- tag VALUE, descriptor
+transfer_receiver        ENDPOINT (SmallInteger EndpointIdx or nil once terminal), RECIPIENT (SmallInteger pid),
+                         STATE (#pending #ready #claimed #abandoned #failed #cancelled), RESULT (root oop after
+                         claim, FailureDescription, CancellationDescription or nil)
+process_object           PID, NAME (unchanged); M2 adds BAND (SmallInteger) for the own-process accessors
+```
+
+The orec word is a SmallInteger whose low two bits are the state (`00 Unlocked(v)`, `01
+TxLocked(attempt)`, `10 Granted(lease)`) and whose upper 61 bits are the version, attempt or
+lease id; being an immediate it is invisible to the collector and never a reference.
+
+#### C.3 Ledger records (`mt-ledger`)
+
+```rust
+pub struct ChildRecord {
+    pub state: AtomicU8,                 // Reserved | Accepted | Running | Settling | Terminal
+    pub outcome: OutcomeSlot,            // write-once: kind: AtomicU8 { Pending, Succeeded, Failed, Cancelled }, payload: Oop,
+                                         //             minimal: MinimalFailure  (payload written before kind, Release/Acquire)
+    pub requested: Arc<AtomicBool>,      // the external cancellation word shared with Process.cancel
+    pub derived_cancel: DerivedCancel,   // M6; { epoch: u64, cause: u32 }
+    pub minimal_failure: MinimalFailure, // 16 bytes, no references
+    pub waiters: WaitList,
+    pub handle: Oop,                     // the future_object (a ledger root); settlement writes STATE/OUTCOME there
+    pub pid: Pid, pub hash: u32, pub id: Option<ObjectId>,   // logical identity from acceptance (Companion §2.2)
+    pub pool: PoolId, pub base_priority: u8, pub control_principal: Pid,
+    pub result_mode: ResultMode,         // Repeated | Transfer(EndpointIdx)
+    pub parent: Option<ChildIdx>, pub scope: Option<ScopeIdx>, pub settle_next: Option<ChildIdx>,  // M4
+}
+pub struct EndpointRecord {
+    pub state: AtomicU8,                 // Pending | Ready | Claimed | Abandoned | Failed | Cancelled
+    pub recipient: Domain,               // Process(pid) in M2; Actor(aid) in M3
+    pub producer: Option<ChildIdx>,
+    pub unit: Option<UnitId>, pub region: Option<RegionId>,
+    pub root: Oop,                       // ledger root while Ready
+    pub failure: Oop,                    // FailureDescription or SmallInteger MinimalFailure
+    pub waiters: WaitList,
+    pub handle: Oop,                     // the transfer_receiver
+    pub disposition_next: Option<EndpointIdx>,
+}
+pub struct MinimalFailure { pub category: u8, pub reason: u8, pub flags: u8, pub _pad: u8, pub origin: u32, pub position: u64 }
+pub enum Reason { ApplicationExhaustion, AdmissionExhaustion, EncodingExhaustion, ReconstructionExhaustion,
+                  ResultAssemblyExhaustion, CleanupFailureNoDetail, VmFault }           // §27.6.4
+// flags: CANCEL_INCORPORATED | DETAIL_OMITTED | MORE_FAILURES
+
+pub struct Ledger { children: Slab<ChildRecord>, endpoints: Slab<EndpointRecord>, capacities: Capacities, governor: Option<Arc<dyn FaultGovernor>> }
+impl Ledger {
+    pub fn reserve(&self, plan: Plan) -> Result<Reservation, AdmissionExhausted>;   // Plan { children: u16, endpoints: u16 }
+    pub fn release(&self, r: Reservation);                                           // pre-acceptance failure; also on Drop
+    pub fn accept_child(&self, r: &mut Reservation, init: ChildInit) -> ChildIdx;    // flips Reserved → Accepted
+    pub fn accept_endpoint(&self, r: &mut Reservation, init: EndpointInit) -> EndpointIdx;
+    pub fn child(&self, idx: ChildIdx) -> Option<&ChildRecord>;                      // None for a stale index
+    pub fn request_cancel(&self, idx: ChildIdx, sched: &Scheduler) -> CancelOutcome; // NoOpTerminal | Requested
+    pub fn settle_child(&self, idx: ChildIdx, outcome: Settled, heap: &Heap, sched: &Scheduler);  // writes handle slots, drains waiters, frees the record
+    pub fn abandon_endpoints_of(&self, pid: Pid, tables: &mut AuthorityTables);      // Companion §1.5, allocation-free
+}
+```
+
+`Slab` is a fixed-capacity vector with an intrusive free list and a generation per slot;
+`reserve` takes the slab mutex (admission is never on the hot path), settlement touches atomics
+only. Capacities are VM flags with ADR-003's defaults (`--ledger-children 65536`,
+`--ledger-endpoints 16384`; leases and aggregates arrive in M4). `AdmissionExhausted` is
+reported through the facility's pre-acceptance path: the creating primitive fails and the body
+signals `ResourceExhausted`; no child, endpoint or authority change exists (X-27.6.10-01).
+
+A `MinimalFailure` packs into 56 bits, so the `OUTCOME` slot of a handle can carry it as a
+SmallInteger when the `FailureDescription` could not be allocated (reason
+`EncodingExhaustion`) — the no-allocation reporting path of §27.6.4 and X-27.6.10-02.
+
+**Settlement of a child** (`Executor::settle`, native, `mask_depth > 0`, allocation-free
+except the Reporting-class description that may fail into the minimal record):
+
+```text
+Done(v), Repeated      → boundary::validate(v, Recipient::Repeated)  ok → Succeeded(v)
+                                                                      err → Failed(description of BoundaryViolation)   (§9.4, F-34.3-006)
+Done(v), Transfer(ep)  → v is a transfer_result whose unit the producer owns → escrow publication (§4.18.3):
+                         validate outgoing references and root; region.domain := Escrow; quiesce; endpoint Ready
+                         (or Abandoned-then-discard if the receiver abandoned first, §4.20.2); Succeeded(nil) on the
+                         child record; else Failed(description)
+Terminated(Unhandled e)→ Failed(encode(e))                          (F)
+Terminated(Cancelled)  → Cancelled(description of the request)      -- an exception escaping cancellation cleanup already
+                                                                       arrives as Unhandled: failure over cancellation (§8.5)
+Error(e)               → Failed(minimal VmFault)
+then: write STATE/OUTCOME of the handle; drain waiters; abandon_endpoints_of(pid); the process's region stays
+      Domain::Process(pid) and becomes inaccessible (Companion §1.2); free the record; slot Terminal.
+```
+
+Exactly one terminal outcome is published (§8.5) because the outcome slot is write-once and
+written by the settling worker alone.
+
+Settlement is a resumable native state machine, not a straight-line function: `Settle { phase:
+Validate | Publish | Record | Done }` lives in the `ProcessSlot` of the terminated process
+(state `Settling`, `mask_depth` conceptually raised: cancellation requests are recorded, never
+delivered). Escrow publication arrives at `#escrowPublishBeforeAcceptance` before revoking the
+producer's authority and at `#escrowPublished` after; a hold parks the slot with
+`WaitReason::Checkpoint` and `settle` resumes at the same phase on wake, re-validating the
+endpoint state — a receiver that abandoned meanwhile sends the unit to managed discard and the
+producer's outcome stays `Succeeded(nil)`, never `Failed` (F-34.3-011, F-34.3-031, F-34.3-032).
+
+#### C.4 Primitive contracts (`mt-facilities::PRIMITIVES`, registered into the interpreter's `PrimitiveRegistry`)
+
+`mt-interp` exposes `PrimitiveRegistry::with(&[&PRIMITIVES, &mt_facilities::PRIMITIVES])`;
+`manytalk` assembles the registry for the interpreter and for `BootOptions::primitive_effects`
+(the compiler resolves `<primitive: #name>` by name, the interpreter by registry index).
+Effect categories are those of §30.1 as `mt_bytecode::EffectCategory`. "Fails" means fall-through
+to the method body, which signals the named exception; "signals" means the primitive raises it
+before any effect. Every creation primitive fails with `TransactionEffectError` inside a
+transaction (`process.txn.is_some()`), as `regionCreate` does today.
+
+| Name | Receiver / arguments | Semantics | Failure (body signals) | Effect |
+|---|---|---|---|---|
+| `childCreate` | `BlockClosure >> privateSpawnSnapshotting: names transferTo: receiverOrNil on: poolOrNil controlled: aBoolean` | Independent creation (§6.1): resolve the manifest and plan (D), snapshot, validate (`Recipient::Child`), `ledger.reserve`, create the child region and `Process`, build the one-shot environment template, accept; answers a `Future` (observation handle, §8.11.3) or, with `controlled`, a `Task` (owner-bound control handle whose `observation` is the Future). With a `TransferReceiver` the result mode is transfer and the receiver's endpoint is bound to this child (one producer per endpoint). | boundary → `BoundaryViolation`; plan → `InvalidCapture`; admission → `ResourceExhausted`; bound receiver → `TransferStateError` | independent creation |
+| `futureState` | `Future >> state` | `#pending`, `#completed`, `#failed` or `#cancelled` (a Level 0 observation barrier). | never | process state |
+| `futureValue` | `Future >> value`, `Future >> join`, `Future >> result` | Parks while pending (`WaitReason::Future`); then: completed → the result; failed → signals the typed reconstruction (F) or `IndependentFailure` carrying the description; cancelled → outcome-mediated cancellation (`Pending::Terminate(Cancelled)`, §8.8). Repeated observation re-delivers (§9.3). | — | suspension |
+| `futureException` | `Future >> exception` | Parks while pending; `nil` when completed; a fresh typed reconstruction or the `FailureDescription` when failed; delivers cancellation when cancelled. | — | suspension |
+| `futureAwaitOutcome` | `Future >> awaitOutcome` | Parks while pending; answers an `Outcome` (fresh read-only wrapper, same payload identity, §9.8.4); never signals the producer's failure or delivers its cancellation. Forbidden in a transaction even for a terminal producer. | transaction → `TransactionEffectError` | suspension |
+| `taskObservation` | `Task >> observation` | The attenuated `Future` (§8.11.5). Principal only. | not the principal → `OwnershipError` | process state |
+| `taskCancel` | `Task >> cancel` | Records the request and wakes the target (B.4); terminal target → no-op. Principal only. | `OwnershipError` | process state |
+| `taskCancellation` | `Task >> cancellation` | Issues a bearer `CancellationCapability` for the task (§8.11.5). Principal only; forbidden in a transaction. | `OwnershipError` | authority |
+| `taskPriority`, `taskSetPriority` | `Task >> priority`, `priority:` | Base band within `PRIORITY_RANGE` (§8.11.6); the record and the scheduler slot are updated. Principal only. | out of range → `InvalidPriority`; `OwnershipError` | process state |
+| `cancellationCancel` | `CancellationCapability >> cancel` | As `taskCancel`, by possession (bearer). | never | process state |
+| `cancellationIsActive` | `CancellationCapability >> isActive` | Whether the target is not yet terminal (its own status only, §8.11.2). | never | process state |
+| `outcomeVariant`, `outcomePayload` | `Outcome >> variant`, `payload` | Plain reads of the read-only wrapper; the corpus derives `isSucceeded isFailed isCancelled result failureDescription cancellationDescription`. | never | immutable read |
+| `sharedStorageCreate` | `SharedStorage class >> managedSize: count initial: initialValue` | Validates `initialValue` for repeated sharing, allocates the storage with every cell `Unlocked(0)`, answers the owner-bound `SharedStorageControl` (`readWrite`, `readOnly` derive the references). `SharedStorage class >> size:initial:` answers `(self managedSize: … initial: …) readWrite`. | boundary → `BoundaryViolation`; exhaustion → `ResourceExhausted` | managed write |
+| `sharedAt` | `SharedReference >> at: index` | Versioned-cell read (E). | bounds → `SubscriptOutOfBounds` | managed read |
+| `sharedAtPut` | `SharedReference >> at: index put: value` | Read-only reference → `OwnershipError` before contents; validate `value` for repeated sharing before touching the cell (F-34.3-017); versioned-cell write. | `OwnershipError`, `BoundaryViolation`, `SubscriptOutOfBounds` | managed write |
+| `sharedReadOnly` | `SharedReference >> readOnly` | A read-only reference to the same storage (not reversible, §4.14.3). | never | managed write |
+| `sharedSize` | `SharedReference >> size` | The slot count. | never | immutable read |
+| `sharedControlReference` | `SharedStorageControl >> readWrite`, `readOnly` | The references; principal only. | `OwnershipError` | managed write |
+| `transferUnitDefine` | `TransferUnit class >> define: anOwnedRegion` | Owner, unsealed, no incompatible borrow, no shared or runtime storage → `tables.seal`; answers the descriptor. | `OwnershipError`, `RegionSealed`, `TransactionEffectError` | authority |
+| `transferUnitUnseal` | `TransferUnit >> unseal` | §4.17.3: not in escrow, no acceptance in progress → `tables.unseal`. | `TransferStateError`, `OwnershipError` | authority |
+| `transferReceiverCreate` | `TransferReceiver class >> new` | An endpoint record `Pending` bound to the current process domain; answers the receiver (§4.18.1: the minimum receiver is bound to one domain). | admission → `ResourceExhausted` | authority |
+| `transferState` | `TransferReceiver >> state` | The endpoint state Symbol (§4.18.4); an ordinary lifecycle observation open to **any holder** (harness requirement 3). | never | process state |
+| `transferClaim` | `TransferReceiver >> claim` | Recipient domain only (`RECIPIENT == pid`, else `OwnershipError` before inspection). Pending → park (`WaitReason::Claim`); Ready → `#claimBeforeAcceptance`, claim acceptance (§4.19.2: `region.domain := Process(recipient)`, quiesce, Claimed, root written into `RESULT`), `#claimAccepted`, answers the root; Claimed → `AlreadyClaimed`; Abandoned → `TransferAbandoned`; Failed → the safe failure (F.3); Cancelled → cancellation. | as listed; `OwnershipError`; `TransactionEffectError` | suspension |
+| `transferAbandon` | `TransferReceiver >> abandon` | Recipient domain only. `#abandonBeforeAcceptance`; Ready → Abandoned and managed discard (`region.domain := Discarded`, quiesce); Pending → Abandoned and `request_cancel(producer)`; Abandoned → no-op; Claimed → `TransferStateError`; Failed/Cancelled → no-op (§4.20.2–4.20.3). | `TransferStateError`, `OwnershipError`, `TransactionEffectError` | authority |
+| `boundaryAssess` | `Object >> boundaryAssessmentFor: recipient mode: mode` | Companion §5: `#admissible`, `#inadmissible` or `#requiresValidation`, running the engine of D in assessment mode (no grant, no reservation; indeterminate when it would need another process's authority). `recipient` is `#child`, `#shared` or a `Future`/`Task`; `mode` is `#repeatedSharing` or `#transfer`. | unknown mode → `InvalidArgument` | process state |
+| `checkpointReach`, `checkpointAwait` | `Checkpoint class >> reach: aSymbol`, `await: aSymbol` | A.1. | never | suspension |
+| `scheduleInstall`, `scheduleUninstall`, `scheduleStatus` | `ScheduleScript >> install`, `uninstall`, `status` | A.1; `install` fails on an invalid script. | invalid → `InvalidSchedule` | diagnostics |
+| `processCheckCancellation` | `ProcessorScheduler >> checkCancellation` | An explicit cancellation point (§8.2). | never | process state |
+| `processesSnapshot` | `RuntimeDiagnostics class >> processes` | Array of read-only records `{ pid, name, band, state, waitKind, steps }` for every live process; a §31 diagnostic (no worker ids, no record indices). | never | diagnostics |
+| `ledgerCounts` | `RuntimeDiagnostics class >> ledgerCounts` | Read-only record `{ children, childrenCapacity, endpoints, endpointsCapacity, pendingEndpoints, readyEndpoints, abandonedEndpoints, discardedUnits, regions, sharedStorages }` (harness requirement 10; X-27.6.10-01/02, C-6-004). | never | diagnostics |
+| `faultInject` | `RuntimeFaultInjection class >> failAt: point class: class operation: op nth: n during: aBlock` (and the form without `operation:`, meaning any) | Installs a `CountingGovernor` runtime-wide for the dynamic extent of the block under a `RuntimeCleanup` native frame (uninstalled on every exit), evaluates the block and answers whether the governor fired (G); development images with the `fault-injection` feature only, `#notAvailable` otherwise so the test can skip. | unknown symbol → `InvalidArgument` | diagnostics |
+| `transcriptTake` | `TranscriptStream >> privateTake` (host) | Answers the text accumulated in the host's transcript device since the last take, or `nil`; the server task fans it out (H). | never | external |
+
+Primitives that re-enter Smalltalk (`futureValue` signalling a reconstructed exception) push
+frames and answer `Pushed` exactly as `exceptionSignal` does.
+
+#### C.5 Handles and their boundary classification (§8.11.2, §7.5)
+
+| Object | Observe | Result | Cancel | Scheduling | Passage (boundary engine verdict) |
+|---|---|---|---|---|---|
+| `Future` | state | `value`/`join`/`exception`/`awaitOutcome` | no | no | **Pass** (protocol object, repeatedly shareable) |
+| `Task` | via `observation` | via `observation` | `cancel` | `priority:` within range | **Reject** (owner-bound; principal checked at every use, `OwnershipError`, F-34.3-132) |
+| `CancellationCapability` | `isActive` | no | `cancel` | no | **Pass** (bearer; explicit passage delegates, E-33.6-22) |
+| `Process` | identity, `name` | no | no | no | **Pass** (non-authorizing; `priority`/`isTerminated` only for the active process, F-34.3-133) |
+| `TransferReceiver` | `state`, by any holder | one-shot `claim`, recipient domain only | `abandon`, recipient domain only | no | **Pass** as a non-authorizing reference (like a `Process` reference): §8.11.2's "bound to its receiving ownership domain" binds the *authority* (`claim`, `abandon` check `RECIPIENT` and fail with `OwnershipError` before inspection, §8.11.8); state observation is the ordinary lifecycle observation of §4.18.4 (harness requirement 3) |
+| `SharedReference` | — | `at:` (`at:put:` if read-write) | — | — | **Pass** (bearer, keeps its mode) |
+| `SharedStorageControl`, `RegionControl`, `OwnedRegion` | — | — | — | — | **Reject** (owner-bound) |
+| `Outcome`, `FailureDescription`, `CancellationDescription`, descriptors (`RegionDescriptor`, `FootprintDescriptor`, `TransferUnit`), `ExceptionEscapeSchema`, `ValueDescriptor`, `CaptureManifest`, classes, compiled code, `SafeCallable` | — | — | — | — | **Pass** (read-only or protocol objects; descriptors grant nothing) |
+| `TransferResult` | — | — | — | — | **Reject** except as the result of a transfer-mode child (§7.5) |
+| `BlockClosure`, `Context` | — | — | — | — | **Reject** (ordinary closure, unrestricted activation; F-34.3-143) |
+
+Observation handles cannot be upgraded (§8.11.5): there is no primitive from a `Future` to a
+`Task` or a `CancellationCapability`; reflection sees only the slots above (F-34.3-131).
+
+#### C.6 Who creates the endpoint (harness requirement 4)
+
+The recipient creates its receiver (`TransferReceiver new`, bound to the creating process) and
+spawns the producer with `futureTransferTo:`/`futureSnapshotting:transferTo:`, which binds the
+receiver's endpoint to the new child (one producer per endpoint; a second binding fails with
+`TransferStateError`). A `Task` body can therefore be the receiving domain, and the recipient's
+termination abandons every endpoint bound to its pid (Companion §1.5, `abandon_endpoints_of`).
+Designating another process's domain, and transferring an endpoint, are not provided in M2
+(§4.18.1).
+
+### D. Boundary invocation and validation
+
+#### D.1 Capture plans in M2
+
+`snapshotting:` is the only policy; `borrowing:` and `allocating:` (M4) fail with
+`InvalidCapture` ("not available before stage 4"). The engine that `childCreate` and
+`safeCallableCreate` share moves from `primitives/blocks.rs` into `mt_interp::capture`:
+
+```rust
+pub struct ResolvedPlan { pub entries: Vec<(Oop /*name*/, u16 /*level*/, u16 /*index*/, Policy)>, pub references_self: bool, pub has_nlr: bool }
+pub fn resolve_plan(interp, heap, closure: Oop, plan: Oop) -> Result<ResolvedPlan, PlanError>; // PlanError: MutableWithoutPolicy(name) | UnknownName(name) | Conflicting(name) | Borrowing | Allocating
+pub fn build_template(interp, heap, process, closure, &ResolvedPlan, recipient: Recipient, reject_nlr: bool) -> Result<Oop /*template array, tag VALUE*/, Violation>;
+```
+
+`resolve_plan` is today's manifest walk: every mutable cell of the manifest (including nested
+dependencies, §6.8.3) must be named by the plan (`MutableWithoutPolicy` otherwise, F-34.3-036),
+every plan name must resolve to exactly one binding (`UnknownName`, `Conflicting`), unused source
+receivers and locals are not imported (F-34.3-035). `build_template` reads each capture under the
+creator's authority (snapshot reads, §6.8.6), validates it with the boundary engine and records
+`(level, index, value)` in a read-only template — the same template `SafeCallable` uses, so the
+child's entry activation **is** `activate_safe_callable` on a one-shot template: a fresh
+environment per invocation (§6.8.2), invocation-private cells (F-34.3-037), no copying of
+referents (F-34.3-038), reflection sees only the imported bindings (F-34.3-041).
+
+The one difference between the two constructions is `reject_nlr`: safe-callable construction
+rejects a lexical non-local return (§6.9.6); boundary invocation does not. A `^` executed in the
+child finds a frame whose `home` is null and therefore `HomeStatus::Dead` → `CannotReturn` in the
+child (§6.8.8; F-34.3-042 "after successful capture import"). `self` is an immutable binding
+like any other: a process-owned receiver fails validation (F-34.3-034, E-33.6-09).
+
+#### D.2 The validation engine (`mt-authority::boundary`)
+
+```rust
+pub enum Recipient { Child(Pid) /*independent child*/, Shared /*a shared-storage cell or a globally accessible slot*/,
+                     Repeated /*a future result: every observer*/, Transfer { unit: RegionId, recipient: Domain }, Assessment }
+pub enum Mode { RepeatedSharing, Transfer }
+pub enum Violation { ProcessOwned { tag: Tag }, ActorOwned, OwnerBound(ClassIndex), OrdinaryClosure, Context,
+                     TransferDescriptorOutsidePublication, Escrowed, Discarded, TooDeep, Indeterminate }
+pub fn validate(heap: &Heap, tables: &AuthorityTables, kinds: &BoundaryKinds, root: Oop, recipient: Recipient, mode: Mode) -> Result<(), Violation>;
+pub struct BoundaryKinds { pass: Vec<ClassIndex>, owner_bound: Vec<ClassIndex>, reject: Vec<ClassIndex> }  // from well_known_classes at start-up
+```
+
+The walk is an explicit-stack DFS (no Rust recursion) bounded by a depth and node limit
+(`TooDeep` is a boundary failure, never a stack overflow):
+
+- an immediate: pass;
+- `Tag::VALUE` (completed values, read-only identity objects): pass the object, push every
+  pointer field — a value may embed restricted identity references (§1.6, §6.8.4), a read-only
+  literal array only literals;
+- `Tag::RUNTIME`: decide by class through `BoundaryKinds` (table C.5); `Pass` stops the walk
+  (a protocol object is a boundary, §7.2 — the engine never traverses *through* a `Future` or a
+  `SharedReference`), `OwnerBound`/`Reject` fail;
+- `IMAGE_SHARED_TAG` (region 0, shared domain): pass (globals and their instances are shared
+  managed storage, §4.9) — the walk does not descend, their slots are the shared domain's own
+  responsibility (E.3);
+- any other tag: the region's domain decides — `Process(_)` fails with `ProcessOwned` unless
+  `mode == Transfer` and the tag's region is `unit` (an internal reference moves with the unit,
+  §7.5); `Actor(_)` fails (`ActorOwned`, F-34.3-146); `Escrow`/`Discarded` fail; `Runtime` is
+  unreachable here.
+
+A process-owned reference is rejected even when the recipient process owns it: a future result
+must be admissible for *repeated* sharing (§9.4), and a child's capture of an object owned by
+the child does not arise (the child does not exist yet). The engine does not inspect contents
+behind a protocol object, so it never needs another process's authority; in M2 the captured
+objects are the creator's and the stored values the writer's, so there is no intervening
+mutation to synchronise against — the acceptance lock covers the table mutations only. M4's
+borrowed footprints add `Recipient::Borrow` and run under the handshake (ADR-002).
+
+Where it runs: in `childCreate` before `ledger.reserve`; in `sharedAtPut` and in the shared
+branch of the barrier (E.3) before the store; in settlement on a child's result (C.3); in escrow
+publication on every outgoing reference of the unit (§4.17.2 — the unit's objects are enumerated
+by tag through the chunk table, which is why units are whole regions); in the encoder (F) for
+every `survivingReference` and every identity reference embedded in a `completedValue`; in
+`boundaryAssess` with `Recipient::Assessment`, where a verdict that would require inspecting
+protected contents the caller lacks authority for is `Indeterminate` →
+`#requiresValidation` (C-6-010, C-6-015, C-6-016: the assessment is never authority).
+
+Safe callables keep their own construction rules on top of the engine: their captured
+`SharedReference`s retain their mode (F-34.3-147) and their invocation results undergo their own
+later validation (F-34.3-157: a result that reaches a future boundary is validated there).
+
+### E. Shared storage as versioned cells
+
+#### E.1 The storage object
+
+`SharedStorage` storage is a runtime-protected heap object (C.2) with `2·SIZE` indexed words,
+never application-visible (§4.14.1 "no unrestricted application-visible backing reference",
+§28.2). Its cells are reached only through the `shared*` primitives, which are therefore the
+one access barrier of those locations (ADR-006 hook 1): there is no second path, reflection
+included (`basicAt:` on a `SharedReference` reaches the reference's own two slots and fails with
+`OwnershipError`). ADR-002 described `SharedRef { region, mode }` and a per-region state word;
+with the storage object carrying `STATE` and the reference carrying `STORAGE`, no region record
+and no persisted region table is needed for a shared storage created at boot (the `#globals`
+initialisation of ADR-009 creates the first ones), which is the reason for the change
+("Amendments", ADR-002).
+
+#### E.2 The cell protocol (`mt-authority::shared`, used by both executors)
+
+```rust
+pub static GVC: AtomicU64;                       // the global clock of ADR-006; never advanced before M5
+pub enum Orec { Unlocked(u64), TxLocked(u64), Granted(u32) }   // ⇄ SmallInteger, low 2 bits the state
+pub fn read_cell(heap: &Heap, storage: Oop, i: usize) -> Oop;
+pub fn write_cell(heap: &Heap, storage: Oop, i: usize, value: Oop);   // after validation and the STATE check
+```
+
+`read_cell`: load the orec (SeqCst), spin-yield while `TxLocked` (never in M2), load the value,
+reload the orec; equal → return the value, else retry. `write_cell`: CAS the orec from
+`Unlocked(v)` to `TxLocked(me)`, store the value, store `Unlocked(max(GVC, v) + 1)` — **without
+advancing `GVC`** (ADR-006 Evidence: a per-write tick serialises every shared write
+machine-wide). Every access is one linearizable event (§3.3) and partial publication is never
+observed (§3.4). `STATE` is read before the CAS: a non-zero `readonly_count` or
+`exclusive_active` (M4 borrows) sends the writer to the grant wait of §4.16.6; `pending_external`
+is the anti-starvation bit of ADR-006. In slice 1 the CAS is uncontended and costs a few
+nanoseconds; the same code runs in both executors, so reference mode tests the production
+protocol (ADR-006's "one global mutex" reference TM is M5a's transaction manager, not needed
+here).
+
+Bounds: `index` is 1-based in the corpus and checked before any cell access
+(`SubscriptOutOfBounds`); a read-only reference fails before any cell access
+(`OwnershipError`); the value of a write is validated before any cell access
+(`BoundaryViolation`, F-34.3-017). Failure leaves the slot unchanged (§4.14.2).
+
+#### E.3 The shared branch of the barrier (region 0) completed
+
+`mt_authority::barrier::dispatch` step 3 (`IMAGE_SHARED_TAG`) becomes: reads proceed
+(single-word atomic in slice 2, plain in slice 1); **writes validate the stored value** with
+`boundary::validate(value, Recipient::Shared, RepeatedSharing)` and fail with the new
+`AccessFault::Boundary` → `BoundaryViolation` before the store. This implements §4.9 ("a globally
+accessible binding must not expose an exclusively owned reference") for global bindings
+(`storeGlobal`, `globalAtPut`), class-side state (the `is_class_side_slot` path) and the slots of
+the `#globals` instances. Consequence for the corpus: a class-side cache or a global can hold
+values, read-only objects, protocol objects and objects allocated by the boot process — never a
+process-owned object; lazily built class-side caches must be built in `bootstrapClasses` or live
+in `SharedStorage` (ADR-009 P1). M1's `Transcript addListener:` storing a process-owned block into
+a shared `OrderedCollection` is exactly what this rejects (H.4 replaces it).
+
+Compound operations on region-0 objects stay unsynchronised (§4.14.2 last sentence); the
+corpus moves concurrently written state to `SharedStorage` (P1). How globals and class-side
+state become transactional is decision-queue item 8, with `global_binding { KEY, VALUE, OREC }`
+as the planned route (M5).
+
+`tables.check` keeps `Domain::Shared => Ok(())` for reads and writes (the validation is in the
+barrier, not in the authority verdict), and `region_of_tag` gains `Domain::Escrow` and
+`Domain::Discarded` verdicts: an alias into an escrowed or discarded unit fails with
+`OwnershipError` before touching contents (F-34.3-033: managed discard without authority
+revival; the quiescence handshake at escrow and discard flushes the producer's caches so the
+retained alias reaches the slow path).
+
+### F. Failure publication
+
+#### F.1 Where
+
+`mt-facilities::failure` — it needs `mt-values` (descriptors), `mt-heap`, `mt-authority::boundary`
+and `mt-ledger::MinimalFailure`, all below it; `mt-tx` (M5) sits above `mt-facilities` in the
+layer list and reuses it. If M5 prefers not to depend on the facilities crate, the module moves
+to a crate `mt-failure` between `mt-authority` and `mt-facilities` without changing its API.
+
+#### F.2 The trusted encoder
+
+```rust
+pub struct Limits { pub causal_depth: u8 /*from the schema, default 16*/, pub text_bytes: usize, pub sequence_len: usize, pub payload_nodes: usize }
+pub enum Encoded { Description(Oop /*failure_description, tag VALUE*/), Minimal(MinimalFailure) }
+pub fn encode(interp: &mut Interpreter, heap: &mut Heap, process: &mut Process /*the producer, at settlement*/,
+              exception: Oop, recipient: Recipient, limits: &Limits) -> Encoded;
+pub fn reconstruct(interp: &mut Interpreter, heap: &mut Heap, process: &mut Process /*the observer*/,
+                   description: Oop) -> Reconstructed;   // Typed(Oop /*fresh exception*/) | Descriptive(Oop /*the description*/)
+```
+
+`encode` reads the exception's class object's `DESCRIPTOR` slot: an `ExceptionEscapeSchema` of
+exactly that class (not inherited, §19.11.2; F-34.3-174) or `nil`. For each declared field it
+reads the instance variable by position through `rt_slot` — no accessor, printer, serializer,
+equality or hash method runs (§19.11.5; F-34.3-175) — and checks the declared kind:
+
+| Kind (corpus Symbol) | Accepted representation | Encoded as |
+|---|---|---|
+| `#scalar` | immediate; `Float`, `LargeInteger` value | the value itself |
+| `#immutableText`, `#immutableBytes` | completed `String`/`Symbol`; `ByteArray` | the value (text bounded by `text_bytes`, `TRUNCATED` set) |
+| `#completedValue` | a completed value whose embedded identity references each pass `boundary::validate(recipient)` | the value itself (complete representation, non-key fields included, §19.3; F-34.3-179) |
+| `#survivingReference` | an identity reference passing `boundary::validate(recipient)` | the reference |
+| `#optional` | `nil` or the inner kind | as such |
+| `#boundedSequence` | a read-only `Array` or value sequence of at most `sequence_len` elements under the element kind | a fresh read-only Array of encoded elements |
+
+An omitted field is not read (`OMITTED := true`; F-34.3-178). A field violating its kind makes
+the export fall back to **descriptive delivery** of the same tag with the offending field
+omitted and `OMITTED` set — never silently treated as faithful (§19.8, §19.11.6). A class without
+a schema is delivered descriptively with `TAG := class name`, no payload (§33.3). Causes: the
+corpus `Exception` has no `cause` in M1; the encoder reserves `CAUSES` (bounded by
+`causal_depth`, cycles cut by identity and marked `TRUNCATED`; F-34.3-183) for the M5 export,
+where abort boundaries produce chains. The description is allocated in the producer's context
+with `AllocationClass::Reporting` and tag `VALUE` (read-only: every observer may read it); if
+allocation fails, `Encoded::Minimal` with reason `EncodingExhaustion` goes into the handle's
+`OUTCOME` as a SmallInteger — no allocation, no rejected reference retained (§27.6.4; X-27.6.10-03
+is M5's row, its mechanism exists from here).
+
+Tag identity: `TAG` is the schema's `tagName` Symbol **and** `SCHEMA` is the schema object,
+which *is* the fresh nominal tag identity of §19.11.2; `ExceptionEscapeSchema >> tagIdentity`
+answers the receiver (the accessor exists so that tests and tools name the concept, harness
+requirement 11) and `FailureDescription >> schema` answers it, so two schemas with the same
+`tagName` compare unequal with `==` (F-34.3-173), and class-based handling recognises a typed
+reconstruction by the class the schema names (F-34.3-177).
+
+**Cause protocol** (harness requirement 11, F-34.3-183). `Exception` gains the instance
+variable `cause` (`mt_core::layout::exception_object::CAUSE = 2`; `Exception >> cause`,
+`cause:`, `Exception class >> signal:cause:`). Like `signalContext`, `cause` is a
+**runtime-handled exception-control field** (§19.11.1): schemas do not declare it, the lowering
+validator exempts it, and the encoder encodes the chain into `CAUSES` under the schema's
+`causalLimit` (depth; each cause through its own schema or descriptively), cutting cycles by
+identity and setting `TRUNCATED`. M5's abort boundaries produce the same chains.
+
+**Schema-changing edits** (F-34.3-186). M2 has no redefinition protocol for identity classes
+(M7's §28.3 code-modification and §28.6.1 classification); the testable legs now are: the
+descriptor is frozen (`instVarAt:put:` → `ImmutableError`), `behaviorInstallMethod` and
+`compilerEvaluate` leave schema, tag and version untouched, rebinding a class name through
+`Smalltalk at:put:` leaves existing descriptions and tags unchanged, and a value class declared
+at run time under an existing name gets a fresh tag. The layout-change leg is appended in M7.
+
+#### F.3 Delivery
+
+- `awaitOutcome` answers the description as data: `Outcome { #failed, FailureDescription }`
+  (§9.8.2, §19.11.10; F-34.3-107, F-34.3-188). Repeated observations answer wrappers over the
+  same description object (F-34.3-110).
+- `value`/`join` on a failed producer with `DELIVERY == #typed` reconstructs: allocate the
+  declared class with `basicNew`-equivalent raw allocation in the observer's region, install the
+  decoded fields and the omission defaults by position, `signalContext := nil`, no constructor
+  or `initialize` (§19.11.8; F-34.3-176), record the oop in `Interpreter.non_resumable` (a traced
+  `Vec<Oop>` like `resized`) so that `exceptionResume` on it fails with
+  `ProtectedSemanticsError` (fresh identity, no resumption authority; F-34.3-185), then signal it
+  by pushing the `signal` send. `#descriptive` or `#minimal` → signal `IndependentFailure`
+  carrying the description (`description`, `tag`, `isDescriptive` — never an instance of the
+  original class, F-34.3-182).
+- `TransferReceiver claim` on a `Failed` endpoint delivers the same way.
+- Schema-changing class edits are rejected or routed to a new class (§19.11.12; F-34.3-186): the
+  `ExceptionEscapeSchema` object is frozen, `behaviorInstallMethod` does not touch it, and
+  class-header edits are M7's classification — the M2 test shows that rebinding a class name
+  leaves existing descriptions and tags unchanged.
+
+### G. Ledger skeleton, capacities, fault injection
+
+Records, `reserve`/accept/release and settlement are C.3. In M2 every spawned process has a
+`ChildRecord` (independent children; the root process the CLI creates has one too, so
+termination bookkeeping is uniform) and every `TransferReceiver` an `EndpointRecord`. Lease and
+aggregate records arrive in M4 with the same slab.
+
+Every allocation the runtime makes on behalf of an obligation is tagged: records are Rust slab
+slots (no heap allocation), the `Process` object and the first stack segment of an accepted
+child are `AllocationClass::Application` in the child's context (their failure is
+X-27.6.10-02: the accepted record settles with `Minimal(ApplicationExhaustion)`, the child
+never runs application code, waiters are woken, the region is dropped), the `FailureDescription`
+is `Reporting`, the handle objects are `Admission` (allocated before acceptance; their failure
+is a pre-acceptance failure, X-27.6.10-01).
+
+The fault hook: `InjectionPoint` moves from `mt-conformance` to `mt-core::categories` beside
+`AllocationClass` (plain data; `mt-conformance` re-exports it and drops its duplicate
+`AllocationClass` in favour of `mt_core::AllocationClass`); `mt-ledger` defines
+
+```rust
+// mt-core
+pub enum FaultOperation { ChildCreate, EndpointCreate, EscrowPublish, Claim, Abandon, RegionCreate, SharedStorageCreate,
+                          SafeCallableCreate, FailureEncode, Any }
+// mt-ledger
+pub trait FaultGovernor: Send + Sync {
+    fn should_fail(&self, point: InjectionPoint, class: AllocationClass, operation: FaultOperation) -> bool;
+    fn fired(&self) -> bool;
+}
+#[cfg(feature = "fault-injection")] pub fn set_governor(governor: Option<Arc<dyn FaultGovernor>>);
+pub fn check(point: InjectionPoint, class: AllocationClass, operation: FaultOperation) -> Result<(), InjectedFailure>;   // a no-op without the feature
+```
+
+The **operation discriminator** (harness requirement 9) lets F-34.3-027 target the publication's
+compound acceptance rather than the creation's. `mt-conformance`'s `Governor`/`CountingGovernor`
+implement the trait with an `operation` filter (`Any` matches every operation); `childCreate`
+calls `check(BeforeCompoundAcceptance, Admission, ChildCreate)` before `reserve` and
+`check(BeforeCompoundAcceptance, Application, ChildCreate)` before allocating the handle, the
+child's materialisation calls `check(AfterChildAcceptance, Application, ChildCreate)`, escrow
+publication calls `check(BeforeCompoundAcceptance, Admission | Application, EscrowPublish)`
+before revoking the producer's authority (reason `AdmissionExhaustion` or
+`ApplicationExhaustion` in the minimal failure, state `Failed`, no escrow), and so on for every
+operation of the enum; the `Heap`'s existing `inject_allocation_failure` stays as the
+allocator-level injection. The corpus-facing form is `RuntimeFaultInjection failAt:
+#beforeCompoundAcceptance class: #admission operation: #escrowPublish nth: 1 during: [ … ]`
+(primitive `faultInject`, C.4): the governor is installed runtime-wide for the block's dynamic
+extent under a mandatory cleanup frame, reference mode runs nothing else, and the answer says
+whether it fired, so an injection test can never pass vacuously. Without the `fault-injection`
+feature the primitive answers `#notAvailable` and the test records `skipped` with the message
+`needs feature fault-injection`.
+
+**Requirements on WS-A from the spike** (`spikes/multi-worker-heap/RESULTS.md` §5.4, §2.3; added
+2026-10-17 when slice 0 landed): (1) the injection point and the class are explicit arguments at
+every allocation site (`check(point, class, operation)` precedes the heap allocation whose
+`AllocRequest` carries the class) — never a scoped "current phase", which would leak across nested
+operations such as a child spawn inside the encoder; (2) counting is per `(point, class)` pair
+(and operation) with `seen`/`fired`, so an unrelated `Reporting` allocation never advances a
+count and no row test passes vacuously; (3) no shared per-allocation counter exists on the
+production path — statistics, ID blocks and fault counting are per worker, and governor counting
+is test-only (a single contended line costs 1 µs per allocation at 16 workers); (4) the ledger
+keeps an attempt log `(point, class, granted)` (or per-class `AllocStats`) so a row can assert what
+was *not* attempted after the injected failure (X-27.6.10-01: one denied admission attempt and
+nothing else; -02: nothing after the denied application attempt); (5) settlement capacity is
+reserved at admission and a `settling` guard (`NoAllocZone`) turns any allocation during
+settlement into a debug panic — a `Settlement`-class allocation is a bug to assert on, not an
+event to inject; (6) a ledger footprint snapshot (children, endpoints, authority, reserved
+capacity) is comparable before and after an operation, so X-27.6.10-01 is one equality (the
+`ledgerCounts` record of C.4 is its in-image form).
+
+### H. Corpus and tools adoption (interface requirements for WS-C and WS-E)
+
+The corpus stream designs the methods; this section fixes the classes, their packages, the
+primitives they call and the rules they must follow. Standard Smalltalk-80 syntax throughout;
+the selectors are the specification's illustrative ones.
+
+1. **Package `Kernel-Concurrency`** (`#requires : [ #'Kernel-Closures', #'Kernel-Exceptions' ]`):
+   `Future` (observation handle: `state isPending isCompleted isFailed isCancelled value join
+   result exception awaitOutcome`), `Task` (control handle: `Task class >> execute:`,
+   `execute:on:`, `execute:snapshotting:`, `execute:snapshotting:on:`; `observation cancel
+   cancellation priority priority:` and the conveniences `join value awaitOutcome` forwarding
+   to `observation`), `CancellationCapability` (`cancel isActive`), `Outcome` (`isSucceeded
+   isFailed isCancelled result failureDescription cancellationDescription`),
+   `FailureDescription`, `CancellationDescription`, `IndependentFailure` (an `Error` carrying a
+   description, with its own escape schema); `Task execute:on:` takes a pool designator,
+   `#default` or `#secondary` (the latter only when the VM flag configures a second pool); a
+   `Pool` class waits for M4's task scopes (Open questions); and the `BlockClosure` extension
+   `future`, `futureSnapshotting:`, `futureTransferTo:`,
+   `futureSnapshotting:transferTo:` over `childCreate`. `Processor fork:` and `Process
+   terminate` are **not** provided (ADR-009 P9: concurrency only through the spec's facilities;
+   compatibility-plan rows); `Processor yield`, `activeProcess`, `checkCancellation` are the
+   scheduler protocol.
+2. **Package `Kernel-Shared`**: `SharedStorage` (class side: `size:initial:`,
+   `managedSize:initial:`), `SharedReference` (`at: at:put: readOnly size isReadOnly`),
+   `SharedStorageControl` (`readWrite readOnly`), `SharedDictionary` (over a `SharedStorage` of
+   value keys: `at: at:ifAbsent: at:put: removeKey: keys`), `SharedQueue` (a bounded
+   single-producer single-consumer queue over a `SharedStorage`: `nextPut:` by the producer,
+   `next`/`nextOrNil`/`isEmpty` by the consumer, indices in two cells each written by one side).
+   Class comments state the discipline: in M2 `SharedDictionary` has **one writer** (the
+   creating principal by convention) and any number of readers, because compound updates are not
+   atomic until `atomic:` (M5); `SharedQueue` is correct for one producer and one consumer by
+   construction (publication order through the versioned cells). Every stored value is boundary
+   validated by the primitive: identity objects of a process are rejected, values and protocol
+   objects pass.
+3. **Package `Kernel-Transfer`**: `TransferUnit` (`define:`, `unseal`, `region`),
+   `TransferResult` (`root:unit:`, `build:` per §33.5: `OwnedRegion create`,
+   `allocateDuring:`, `define:`, `root:unit:`; forbidden in a transaction), `TransferReceiver`
+   (`new state isPending isReady claim abandon`), `TransferAbandoned` (`Error`).
+4. **`TestRunner` and `TestResult`**: the in-image runner runs each test in its own `Task`:
+   `Task execute: [ (testClass selector: selector) runCase ] snapshotting: #(testClass
+   selector)` — the class is a shared object and the selector a value, so the task constructs
+   the case itself (a `TestCase` instance would be process-owned and rejected); `awaitOutcome`
+   records `testName -> outcome failureDescription` (safe descriptions, never exceptions; P6).
+   `manytalk test` may keep its host-side driver (one process per test under the scheduler) or
+   send `TestRunner runAll`; both produce the results schema.
+5. **Web server** (WS-E, ADR-008): `HttpServer run` becomes accept-and-spawn: `netAccept` parks
+   (B.3); for each connection the server creates a `SharedQueue` for transcript fan-out, records
+   `handle -> (task, queue)` in a `SharedDictionary` it alone writes, and spawns `Task execute: [
+   (ToolSession onHandle: h token: t queue: q) run ] snapshotting: #(h t q)` — the socket handle
+   is a SmallInteger, the token a `String`, the queue a `SharedReference`; the task performs the
+   HTTP read, token check and WebSocket upgrade itself, then `ToolSession run`. The server polls
+   each task's `state` to drop finished sessions. Transcript output from any task reaches the
+   host device through `transcriptWrite` as today; the server task reads it back with
+   `transcriptTake` and puts it on every subscribed session's queue, whose session task writes
+   it to its own socket. The in-image Transcript listener registry of the roadmap's M2 row is
+   therefore not needed: a multi-writer registry cannot be built safely from M2's facilities
+   alone (no compare-and-swap, no actor), and M3's Transcript actor replaces the device round
+   trip ("Amendments", ADR-008/ADR-009).
+6. **Sort blocks and predicates** (ADR-009 P3): `Collection >> sorted:` and the enumeration
+   protocol accept any object answering `value:value:`/`value:`; kernel methods that hand a
+   block to another process (none before M4's `parallelSort:`) take a `SafeCallable`. Every
+   higher-order kernel method states its executable-input kind in its comment (§6.9.11).
+7. **`Generator`** (ADR-010's open question): `Generator on: [ :yielder | … yielder yield: x
+   … ]` runs the block in a `Task` created with `futureSnapshotting:` rules; elements cross
+   through a `SharedQueue` (producer: the task; consumer: the enumerating process), so a
+   generator supplies **values** — a process-owned element fails at `yield:` with
+   `BoundaryViolation`; `do:` consumes (tier "stream"); `close` cancels the task through its
+   control handle. The class comment states the tier and the restriction.
+8. **`Checkpoint`** (`System`): `reach:` and `await:` over `checkpointReach`/`checkpointAwait`;
+   **`ScheduleScript`** (`System`): `named:`, `checkpoint:`, `checkpoint:in:`, `order:before:`,
+   `sequence:`, `install`, `uninstall`, `isComplete`, `remaining`; **`TestCase >> runSchedule:
+   during:`** (SUnit) as A.1. **`RuntimeDiagnostics class >> processes`** and `ledgerCounts` over
+   `processesSnapshot`/`ledgerCounts`. **`RuntimeFaultInjection`** (`System`) over `faultInject`
+   (`failAt:class:nth:during:` and `failAt:class:operation:nth:during:`). **`Exception >> cause`,
+   `cause:`, `Exception class >> signal:cause:`**; **`ExceptionEscapeSchema >> tagIdentity`**;
+   **`FailureDescription >> schema`** (F). The conformance packages of the stage-2 plan are
+   adopted as named there: `Conformance-Concurrency`, `Conformance-Transfer` (shared storage
+   included), `Conformance-Closures`, `Conformance-SafeCallables`, `Conformance-Schemas`,
+   `Conformance-Exhaustion`, `Examples-ProgrammingModel`, and `mt-conformance` for the Rust forms.
+9. **Programming-model examples** (`Examples-ProgrammingModel`, WS-C): `Example05AwaitOutcome`
+   (E-33.6-05), `Example09CapturedBlockRejected` (E-33.6-09), `Example11SharedCallableState`
+   (E-33.6-11, a `SafeCallable` capturing a `SharedReference`), `Example21ObservationHandle`
+   (E-33.6-21), `Example22CancellationDelegation` (E-33.6-22), with narratives in
+   `docs/programming-model/`.
+10. **The `<mt-processes>` tool** (WS-E): the operation `diag.processes` returns
+    `RuntimeDiagnostics processes` (pid, name, band, state, wait kind, steps) and is labelled
+    *diagnostics* in the UI (§31); `lifecycle.self` returns the session task's own `Future
+    state` and name — the only lifecycle facts the session holds authority for (§8.11.7). No
+    operation exposes worker identity, record indices or another process's priority.
+
+### I. Implementation sequence and ownership
+
+| Slice | Stream | Touches | Consumes | Delivers (interfaces of this record) |
+|---|---|---|---|---|
+| 0 | integrator | `mt-core` (ids, `InjectionPoint`, layouts of C.2, well-known classes), `mt-process` (`WaitReason`, `wait_edge`, `last_wait`, `take_last_wait`), `mt-bytecode` (none), ADR amendments below | — | the shared vocabulary; `RUNTIME_LAYOUT_VERSION` 2 |
+| 1 | **WS-A** | `mt-sched` (A.1, incl. checkpoints and scripts), `mt-ledger` (C.3, G), `mt-interp` (B.2: `Step::Parked`, `PrimResult::Park`, `Resend`, `run_for`, `PrimitiveRegistry`, `non_resumable`, barrier `AccessFault::Boundary`; the `checkpoint*`, `schedule*`, `ledgerCounts`, `processesSnapshot`, `faultInject` primitives), `mt-authority` (`Quiescer for Scheduler`, `Domain::Escrow/Discarded` verdicts), `mt-net` (`set_waker`), `manytalk` (`Session` → `Executor`; `--reference`, `--seed`, `--seeds`, `--timeout`; host `submit`/`completion`; results-schema additions) | slice 0 | a scheduled image: `Processor yield` across two processes, `Checkpoint reach:`/`await:` under an installed script in reference mode, deadlock reporting, service waits park, cancellation at park, ledger reserve/settle, the `childCreate` skeleton (template from `capture`, settlement into a `Future`) |
+| 1 | **WS-F** | `mt-authority::boundary` (D.2), `mt-authority::shared` (E.2), `mt-interp::capture` (D.1, refactored out of `blocks.rs`), `mt-facilities` (C.4 primitives, `failure` F) | slice 0; WS-A's `Scheduler` and `Ledger` APIs (signatures above; a stub executor until slice 1 lands) | the facility primitives, shared storage, endpoints, the encoder |
+| 2 | **WS-C** | `corpus/Kernel-Concurrency`, `Kernel-Shared`, `Kernel-Transfer`, `Kernel-Exceptions` (`cause`, `tagIdentity`), `SUnit` (`TestRunner` over tasks), `Kernel-Collections` (`Generator`), `Examples-ProgrammingModel`, `System` (`RuntimeDiagnostics`), class comments, `corpus/PRIMITIVES.md`, `docs/compatibility-plan.md` | slices 0–1 | the classes of H with their comments; the five examples |
+| 2 | **WS-D** | the harness classes `System` (`Checkpoint`, `ScheduleScript`, `RuntimeFaultInjection`) and `SUnit` (`TestCase >> runSchedule:during:`); `corpus/Conformance-Concurrency`, `Conformance-Transfer`, `Conformance-Closures`, `Conformance-SafeCallables` (4 new rows), `Conformance-Schemas`, `Conformance-Exhaustion`; `mt-conformance` (`FaultGovernor` adapter with the operation filter, `ScheduleProgress::arrive`, the Rust-harness rows, the `ResultsFile` adapter); `tools/` (`conformance_results.py --require-mode`, `--require-soak`; `stage2_plan.py` kept in step with I) | slices 0–1, the corpus classes of WS-C as they land | every stage-2 row planned, then passing in reference mode; the stage-2 gate of `docs/conformance.md` |
+| 2 | **WS-E** | `corpus/Web-Server`, `Web-Tools`, `web/` (`<mt-processes>`), `mt-net`, `manytalk serve`, `docs/web-tools.md`, SECURITY notes | slices 0–1, `SharedQueue` and `SharedDictionary` from WS-C | one task per connection, `diag.processes`, `transcriptTake` |
+| 3 | **WS-A2** | `mt-heap` (A.2 list), `mt-sched` (workers, deques, attention word, handshake), `mt-interp` (`Step::Attention`, per-worker interpreter), `manytalk` (`--workers`) | slices 1–2 green in reference mode | the parallel executor; the 1000-seed soak; the 16-core future scaling measurement |
+
+Order: slice 0 is a day of mechanical additions and lands first (it is what makes the streams
+independent). WS-A and WS-F run in parallel against the signatures above; WS-F compiles against
+a stub `Scheduler`/`Ledger` until WS-A's land. WS-C, WS-D and WS-E start as soon as slice 0
+exists (class comments, test skeletons with `<conforms:>` pragmas, the server's accept-and-spawn
+restructuring behind `HttpServer` flags) and finish against the real primitives. WS-A2 starts
+after `manytalk test --reference` is green on every stage-2 row. Documentation is part of every
+slice (`README.md` status, `CHANGELOG.md`, `docs/roadmap.md`, `docs/architecture.md`, rustdoc,
+class comments); the integrator applies the ADR amendments of this record when slice 0 lands.
+
+**Order inside the slices** (harness requirement 8): WS-F's first deliverable is
+`SharedStorage` (`sharedStorageCreate`, `sharedAt`, `sharedAtPut`, `sharedReadOnly`), because
+it is the observation channel of every multi-process test and the fixture of eight rows; then
+`childCreate`/`Future`/`awaitOutcome`, then endpoints, then the encoder. WS-A's first
+deliverable is the executor with `Checkpoint reach:`/`await:` and the script primitives, so
+that WS-D can write interleaving tests against two `Processor yield`ing processes before any
+facility exists.
+
+**Stage-2 rows per stream.** This list is authoritative and supersedes the provisional lists of
+`docs/conformance.md` "Stage 2 plan" (which predate this record). The test of a row is written
+by WS-D (or WS-C for the E rows and R-33.5-01); the stream named first is the one whose code
+makes it pass, the others are consumed interfaces. Where this record differs from the plan: the
+plan made WS-A primary for shared storage, boundary validation, the barrier verdicts of
+discarded units and the encoder's boundary-relative validation; here those live in
+`mt-authority::shared`, `mt-authority::boundary` and `mt-facilities::failure`, which are WS-F's
+(F-34.3-017, F-34.3-033, F-34.3-041, F-34.3-147, F-34.3-186, C-6-003 move to WS-F; the encoder
+is WS-F's, not WS-G's, until M5 reuses it). F-34.3-013 stays WS-A's with WS-F adding the
+`#regionCreateBeforeAcceptance` checkpoint to the existing `regionCreate`.
+
+- WS-A (10): F-34.3-013, F-34.3-106, F-34.3-108, F-34.3-109 (cancellation at managed waits,
+  observer independence), C-6-001, C-6-002 (termination), C-6-004 (automatic abandonment, a
+  ledger assertion), X-27.6.10-01, X-27.6.10-02 (ledger admission and post-acceptance failure),
+  F-34.3-027 (fault hook in publication, with WS-F).
+- WS-F (38): F-34.3-006, F-34.3-011, F-34.3-017, F-34.3-026, F-34.3-028 to F-34.3-033
+  (transfer, escrow, claim, abandonment, races, discard), F-34.3-034 to F-34.3-038, F-34.3-041,
+  F-34.3-042 (boundary invocation and validation), F-34.3-107, F-34.3-110, F-34.3-112 (outcome
+  observation), F-34.3-131 to F-34.3-133 (handles), F-34.3-143, F-34.3-146, F-34.3-147,
+  F-34.3-157 (safe callables at boundaries), F-34.3-173 to F-34.3-179, F-34.3-182, F-34.3-183,
+  F-34.3-185, F-34.3-186, F-34.3-188 (encoder), C-6-003, C-6-010, C-6-015, C-6-016.
+- WS-C (6 primary, plus the corpus side of every row above): E-33.6-05, E-33.6-09, E-33.6-11,
+  E-33.6-21, E-33.6-22, R-33.5-01; the fixture exception classes of `Conformance-Schemas`, the
+  `Exception cause` protocol, `boundaryAssessmentFor:mode:`, `TransferResult build:`.
+- WS-D: every row has a `<conforms:>` test or a `// conforms:` Rust test; the 11 interleaving
+  rows (F-34.3-011, -013, -028, -031, -032, -106, -108, -109, C-6-002, C-6-015, C-6-016) use
+  `runSchedule:during:` with one method per order; the 3 fault-injection rows run under
+  `--features fault-injection`; the 3 `rust-harness` rows (F-34.3-030, F-34.3-033, C-6-004) are
+  `mt-conformance` tests reported through the **`cargo test` adapter** (harness requirement 13):
+  the tests write the version-1 results schema themselves through a `ResultsFile` guard
+  (`MT_RESULTS=<path>`; one entry `mt-conformance::<module>::<test>` per `// conforms:` test),
+  and the matrix lists those names by hand, so `conformance_results.py` ingests Rust and corpus
+  results alike.
+- WS-E: no matrix row; the exit criterion is `tools/browser_check.py` with two tabs evaluating
+  concurrently and the processes tool showing both tasks.
+
+**Rows the plan found ambiguous — decisions:** F-34.3-030 (claim racing with abandonment): the
+race is not constructible inside one process domain in M2 and this record does **not** add
+endpoint transfer (§4.18.1 "not required"; it would need principal replacement, retained aliases
+and termination races the spec reserves for an extension) — the Rust harness races `claim` and
+`abandon` through the ledger API from two workers over seeds, the SUnit companion asserts the
+two sequential orders, and the in-image race arrives with actor turns in M3. F-34.3-033 and
+C-6-004: Rust-level assertions as the plan says, with `ledgerCounts` giving C-6-004 an in-image
+companion. C-6-001: a global may **not** hold a process-owned reference (E.3), so the alias leg
+waits for borrows (M4). C-6-015/016: abandonment and unit dissolution are the revocations a
+holder can observe in M2 — accepted. F-34.3-146: owned and owner-bound legs now, borrowed (M4)
+and actor (M3) legs later. F-34.3-183 and F-34.3-186: F.2. R-33.5-01: the transaction leg in M5.
+
+## Consequences
+
+- One wait mechanism (`Park` → `Resend` → re-execute) serves futures, claims, services, timers,
+  checkpoints and, in M3/M4, mailboxes and leases; cancellation at park falls out of the
+  existing safepoint. Every blocking primitive is rewritten as submit/park/take; a primitive
+  that blocks the worker is a bug (ADR-003).
+- Interleaving tests are ordinary SUnit methods over `ScheduleScript`s that both executors
+  honour; the reference executor explores unscripted multi-process tests across seeds and turns
+  a hang into a `deadlock:` report; every failure replays from its seed.
+- Facility records die at settlement; handles carry their outcome. Settlement writes slots,
+  drains vectors and never allocates; the no-allocation reporting path is a SmallInteger.
+- Shared storage is runtime-protected and region-less; the versioned-cell layout and the
+  `GVC` word exist from the first `SharedStorage`, so M5 changes the protocol's transactional
+  branches, not the layout. Region-0 writes are boundary validated: the corpus must initialise
+  class-side state at boot or in shared storage, which is ADR-009's rule made enforceable.
+- The reference executor is deterministic per seed and is M2's product; the parallel executor
+  reuses every API with `&self` signatures that were thread-safe on paper from slice 1.
+- The image layout version becomes 2 (new well-known classes and runtime layouts); images are
+  rebuilt by `manytalk build` as part of the slice-0 landing.
+- `SharedDictionary` is single-writer and `Generator` carries values only until M5 and M3 lift
+  the restrictions; both are stated in class comments and compatibility-plan rows.
+- Costs accepted: a `Resend` frame per wait (one frame push/pop), a boundary walk per shared
+  write and per child creation (bounded DFS; results are not cached in M2), two words per shared
+  cell, one SeqCst CAS and two SeqCst stores per shared write.
+
+## Evidence
+
+`spikes/multi-worker-heap/RESULTS.md` (2026-10-17; Apple Silicon, 12 P + 4 E cores), headline
+numbers:
+
+- **Quiescence handshake** across 16 spinning workers: request → all parked 1.4 µs median, → all
+  resumed 4.0 µs median (0.2 / 0.5 µs at 4 workers, 1.0 / 2.8 µs at 8–12); p99 equals the median
+  up to 12 workers and is 45 / 66 µs at 16 (max 8.8 / 9.3 ms) — the tail is the OS preempting one
+  of 16 busy threads, not the protocol. Parking instead of spinning for the handshake costs 98–136
+  µs median and 3.5–6.3 ms p99 at 15–16 workers.
+- **Attention poll** at sends and backward branches: unmeasurable (−0.03…+0.08 ns per poll in a
+  loop running 1.19 G steps/s).
+- **Allocation**: TLAB bump 6.7 ns per allocation, flat from 1 to 16 workers (1.70 G objects/s
+  aggregate); a shared `fetch_add` bump pointer 1 137 ns at 16 workers (170× slower), a mutex 322
+  ns.
+- **Stop-the-world collection** under 16 allocating workers: 80 MB / 2.0 M live objects copied in
+  65 ms median (1.23 GB/s, 32 ns per object), request → all parked 4.9 µs median; 304 full graph
+  verifications over 36 M objects with zero mismatches.
+- **Work stealing**, 100 k tasks spawned from one worker: 12.2–13.5× on 16 threads for 10 µs tasks
+  (85–95 % of the ≈ 14× this SoC allows); 4.1× at 16 for 1 µs tasks (peak 5.8–6.4× at 8), a
+  single hot deque with one-task steals saturating.
+
+Adjustments to A.2 these numbers imply (applied above where they change a sentence):
+
+- default pool size **cores − 1**, keeping the OS and `mt-net`'s blocking-service pool off the
+  worker cores (ADR-003 amendment);
+- workers **spin at safepoints** and never park for the handshake; a leader that predicts a long
+  pause may announce it and let workers park;
+- the per-slot **`RUNNING | PARKED | IDLE | HELD` state is the acknowledgement** instead of a
+  counter (the leader CASes `IDLE → HELD`); step 6 above;
+- **primitives bound the work between polls** to about 10 µs or are flat continuations that return
+  to the loop (ADR-003): a non-polling stretch stretches everyone's handshake (measured: 322 µs
+  and 3.8 ms medians); bulk copies and hashing poll in chunks;
+- **no per-allocation shared counter anywhere**, statistics and fault counting included
+  (governor counting is test-only; G);
+- **parallel copying by the parked workers** is the next lever after slice 2 (the pause is the
+  copy, not the handshake; 15 workers idle during 65 ms);
+- **batch stealing** (half the victim's queue) and **bulk spawn** into the stealers' deques or the
+  injector before promising scaling for ~1 µs futures; the M2 exit criterion states the task
+  granularity (≥ 10 µs, or ≥ 1 µs with batch stealing);
+- the A.2 step list stays; step 3 becomes `WorkerHeap { Arc<Heap>, slot, state, tlab }` replacing
+  `&mut Heap`/`Allocator<'h>`, and step 6 adopts the per-slot state protocol.
+
+From M0: the versioned-cell budget of ADR-006 (shared read ≤ 1 ns, write without tick ≤ 2 ns
+in-cluster) and the barrier budget of ADR-002 (2.2–2.4 % in dispatch-bound code) are the
+numbers E.2 and E.3 must stay within.
+
+## Amendments to earlier ADRs (for the integrator, same change as slice 0)
+
+- **ADR-002.** Replace `SharedRef { region, mode }` by the heap `shared_reference { STORAGE,
+  MODE }` and make shared storage a runtime-protected object without a region (E.1); restate
+  dispatch rule 3 as E.3 (reads proceed; writes boundary validated; the `shared*` primitives are
+  the barrier of shared-storage cells); answer the open question "layout of the shared-region
+  state word" with `shared_storage_object.STATE`; note that `Endpoint`/`TransferUnit` typed
+  stubs become ledger records and `transfer_unit` descriptors; add `Domain::Escrow` and
+  `Domain::Discarded` verdicts in `check`; `Quiescer::quiesce` is implemented by `mt_sched::Scheduler`.
+- **ADR-003.** `Step` gains `Parked`; `Interpreter::park/unpark/parked` move to
+  `mt_sched::ProcessSlot`; `wait_edge: Option<WaitReason>` as B.1; cancellation "delivered at
+  `park()`" is delivered at the safepoint of the reissued send on wake (equivalent, B.4);
+  `ChildRecord` and `EndpointRecord` fields as C.3, records freed at settlement, outcomes
+  copied into the handles; band weights default `[1, 4, 16]`; `Process` objects of children are
+  created eagerly at acceptance in both modes (open question closed); the scheduler starts with
+  a mutex `WorkDeque` and adopts Chase–Lev only with an ADR-007 amendment; the quantum and the
+  seeded choices define reference mode.
+- **ADR-005.** `RUNTIME_LAYOUT_VERSION` 2: the well-known classes and runtime layouts of C.1–C.2,
+  `process_object.BAND` and `exception_object.CAUSE` (F.2; the lowering validator treats `cause`
+  as a runtime-handled field that schemas do not declare).
+- **ADR-006.** Hook 1: shared-storage cells are reached through their primitives (E.1–E.2),
+  region-0 ordinary slots are single-word atomic with validated writes (E.3), `GVC` is a static
+  from M2; hook 7: the encoder lives in `mt-facilities::failure` (F.1); hook 12: the semantics of
+  `Checkpoint reach:` are A.1; the reference TM's "global mutex" is an M5a device, not used by M2.
+- **ADR-007.** No change in M2 (the deque is a mutex); the Chase–Lev deque, if adopted, needs the
+  `unsafe` amendment for `mt-sched::deque`.
+- **ADR-008.** M2 process model as H.5: accept-and-spawn, the socket handle crosses as a
+  SmallInteger, the session is built inside its task, transcript fan-out through
+  `transcriptTake` and per-session `SharedQueue`s; `diag.processes` and `lifecycle.self`; the
+  Transcript actor of M3 replaces the device round trip.
+- **ADR-009.** M2 row: "`SharedStorage`-backed `SharedDictionary` for the web session table
+  (single writer) and `SharedQueue` for transcript fan-out" instead of a listener registry in
+  shared storage; P1 gains the enforcement note of E.3.
+- **ADR-010.** Open question closed: `Generator` as H.7.
+- **`mt-conformance`.** `AllocationClass` is `mt_core::AllocationClass`; `InjectionPoint` moves
+  to `mt-core` beside the new `FaultOperation`; `Governor` implements `mt_ledger::FaultGovernor`
+  with the operation filter; `ScheduleProgress` gains `arrive` (arrival recorded, hold decided
+  separately) beside `reach`, and `is_complete`/`remaining` count arrivals (A.1).
+- **`docs/conformance.md` "Stage 2 plan".** Its 13 harness requirements are answered in A.1
+  (1, 2, 5, 6, 7), C.4/C.5 (3), C.2/C.4 `transferReceiverCreate`/`childCreate` (4), I (8, 13), G
+  (9, 10), F.2 (11), E.3 (12); its per-stream lists are superseded by I; its example `recipient
+  control cancel` reads `recipient cancel` because `Task execute:` answers the control handle
+  (§8.11.3).
+
+## Open questions
+
+- **Transcript fan-out through the host device** (H.5) is an interim until the M3 actor; the
+  alternative — the host delivering transcript text to browser sessions directly — was rejected
+  because it moves tool logic into Rust (ADR-008 "Rust serves bytes only"). The owner may prefer
+  to pull the Transcript actor forward into M2's tail instead.
+- **Pools in M2**: one default pool plus a flag-configured second pool is the minimum that lets
+  `Task execute:on:` exist; a `Pool` class with creation protocol is deferred to M4's task scopes.
+- **`SharedDictionary` single-writer discipline** is convention, not enforcement; an
+  owner-bound write path (`SharedStorageControl` as the only writer) would enforce it at the cost
+  of making the control a non-bearer argument of every `at:put:`. Decide with WS-C's first use.
+- **Boundary verdict caching**: the engine walks on every shared write and every child creation;
+  if the soak shows it, immutable verdicts can be cached per completed value (Companion §5.5).
+- **`RwLock<AuthorityTables>` versus a seqlock** for the slow-path reads in slice 2 — measure in
+  the spike.
+- **Reserved failure pool** (decision-queue item 5): M2 needs none because the minimal failure
+  fits a SmallInteger; M5's per-boundary `TransactionFailure` reservation stays open.
+- **Deterministic service completions in reference mode**: external I/O is non-deterministic by
+  nature; a recorded-completion replay (`--replay`) is M10's replay contract (§32), not M2.

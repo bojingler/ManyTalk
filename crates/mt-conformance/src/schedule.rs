@@ -11,6 +11,19 @@
 //! checkpoint with itself and cyclic constraints are rejected, because such a script could never
 //! complete and the test would hang instead of failing. [`ScheduleProgress`] then tracks a run.
 //!
+//! Checkpoints have *arrive-and-hold* semantics (ADR-011 A.1): [`ScheduleProgress::arrive`]
+//! records the arrival at once and answers whether the process may proceed or must hold while a
+//! predecessor has not been arrived at; the scheduler parks a holding process and, after every
+//! arrival, wakes the held ones whose predecessors are complete
+//! ([`ScheduleProgress::is_released`]). `is_complete` and `remaining` count arrivals, so a
+//! process cancelled while holding still completes the script. A name the script does not
+//! declare is *unconstrained*: arriving at it proceeds and records nothing (the reference
+//! executor treats it as a seeded decision point, the parallel one as a no-op; ADR-011 A.1), so
+//! production code may carry checkpoints that only some tests constrain. Each declared name is
+//! consumed by one arrival, which is why a script binds names to process roles. [`ScheduleProgress::reach`]
+//! is the strict form that fails instead of holding and rejects unknown names; both record the
+//! same arrivals.
+//!
 //! ADR-003 records a gotcha: "park inside primitive X" is ambiguous once cleanups run, so a
 //! checkpoint may carry a [`context`](Checkpoint::context) naming the expected frame kind and
 //! method; the scheduler can check it when the checkpoint is reached.
@@ -54,18 +67,28 @@ impl Checkpoint {
     }
 }
 
+/// The result of an arrival (ADR-011 A.1): the arrival has been recorded; `proceed` says whether
+/// the process continues now or holds (a managed wait, `WaitReason::Checkpoint`) until every
+/// predecessor has been arrived at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Arrival {
+    /// Whether the arriving process may proceed; `false` means hold.
+    pub proceed: bool,
+}
+
 /// Why a script is unusable, or why a checkpoint cannot be reached now.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ScheduleError {
     /// The same name was declared twice.
     DuplicateCheckpoint(String),
-    /// An order or a `reach` names a checkpoint the script does not declare.
+    /// An order, a `reach` or an `arrive` names a checkpoint the script does not declare.
     UnknownCheckpoint(String),
     /// A checkpoint was ordered before itself.
     SelfOrder(String),
     /// The orders contain a cycle; the listed checkpoints (sorted) take part in one.
     Cycle(Vec<String>),
-    /// The checkpoint was already reached in this run.
+    /// The checkpoint was already reached (arrived at) in this run: a second process arrived at
+    /// it. The scheduler lets the holding process itself re-arrive without asking (ADR-011 B.2).
     AlreadyReached(String),
     /// The checkpoint cannot be reached before the listed predecessors (in script order).
     NotReady {
@@ -290,7 +313,8 @@ impl ValidatedScript {
     }
 }
 
-/// The state of one run against a [`ValidatedScript`]: which checkpoints have been reached.
+/// The state of one run against a [`ValidatedScript`]: which checkpoints have been arrived at
+/// (by [`arrive`](Self::arrive) or [`reach`](Self::reach)).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScheduleProgress<'a> {
     script: &'a ValidatedScript,
@@ -298,7 +322,7 @@ pub struct ScheduleProgress<'a> {
 }
 
 impl ScheduleProgress<'_> {
-    /// Whether `name` has been reached.
+    /// Whether `name` has been arrived at (reached).
     pub fn is_reached(&self, name: &str) -> bool {
         self.script
             .index
@@ -331,7 +355,53 @@ impl ScheduleProgress<'_> {
             && self.pending_predecessors(name).is_empty()
     }
 
-    /// Records that `name` was reached; fails when it is unknown, already reached or not ready.
+    /// Records that a process arrived at `name` (arrive-and-hold, ADR-011 A.1): the arrival
+    /// counts for [`is_complete`](Self::is_complete) and [`remaining`](Self::remaining) at once;
+    /// `proceed` is `false` while a predecessor has not been arrived at, and the caller then
+    /// parks the process until [`is_released`](Self::is_released) answers `true`. A name the
+    /// script does not declare is unconstrained: `proceed` is `true` and nothing is recorded
+    /// (see [`is_declared`](Self::is_declared) for the seeded decision point). Fails for a second
+    /// arrival at a declared name (`AlreadyReached`); a re-arrival of the holding process itself
+    /// is for the scheduler to recognise before asking.
+    pub fn arrive(&mut self, name: &str) -> Result<Arrival, ScheduleError> {
+        let Some(&i) = self.script.index.get(name) else {
+            return Ok(Arrival { proceed: true });
+        };
+        if self.reached[i] {
+            return Err(ScheduleError::AlreadyReached(name.to_owned()));
+        }
+        self.reached[i] = true;
+        Ok(Arrival {
+            proceed: self.pending_predecessors(name).is_empty(),
+        })
+    }
+
+    /// Whether the script declares `name`; an undeclared name is unconstrained (a seeded
+    /// decision point in reference mode, a no-op in parallel mode).
+    pub fn is_declared(&self, name: &str) -> bool {
+        self.script.index.contains_key(name)
+    }
+
+    /// Whether a process holding at `name` may be released: the name has been arrived at and
+    /// every predecessor too. `false` for an unknown name.
+    pub fn is_released(&self, name: &str) -> bool {
+        self.is_reached(name) && self.pending_predecessors(name).is_empty()
+    }
+
+    /// The checkpoints arrived at but still held (a predecessor is pending), in declaration
+    /// order — the ones the scheduler re-checks after every arrival.
+    pub fn held(&self) -> Vec<&str> {
+        self.script
+            .script
+            .checkpoints
+            .iter()
+            .filter(|c| self.is_reached(&c.name) && !self.is_released(&c.name))
+            .map(|c| c.name.as_str())
+            .collect()
+    }
+
+    /// Records that `name` was reached; fails when it is unknown, already reached or not ready
+    /// (the strict form: it never holds).
     pub fn reach(&mut self, name: &str) -> Result<(), ScheduleError> {
         let &i = self
             .script
@@ -352,7 +422,7 @@ impl ScheduleProgress<'_> {
         Ok(())
     }
 
-    /// Checkpoints not reached yet, in topological order.
+    /// Checkpoints not arrived at yet, in topological order.
     pub fn remaining(&self) -> Vec<&str> {
         self.script
             .topological
@@ -362,7 +432,7 @@ impl ScheduleProgress<'_> {
             .collect()
     }
 
-    /// Whether every checkpoint has been reached.
+    /// Whether every checkpoint has been arrived at (a held process counts).
     pub fn is_complete(&self) -> bool {
         self.reached.iter().all(|&r| r)
     }
@@ -539,6 +609,68 @@ mod tests {
         progress.reach("afterClaim").unwrap();
         assert!(progress.is_complete());
         assert!(!progress.is_ready("claim"));
+    }
+
+    #[test]
+    fn arrive_records_the_arrival_and_decides_the_hold_separately() {
+        // §20.11's C1-before-C0 as a script: the process arriving at c0Commit first holds.
+        let script = ScheduleScript::new()
+            .sequence(&["c1BeforeCommit", "c0Commit", "done"])
+            .validate()
+            .unwrap();
+        let mut progress = script.progress();
+        assert_eq!(
+            progress.arrive("c0Commit"),
+            Ok(Arrival { proceed: false }),
+            "arrived, but must hold for c1BeforeCommit"
+        );
+        assert!(progress.is_reached("c0Commit"));
+        assert!(!progress.is_released("c0Commit"));
+        assert_eq!(progress.held(), vec!["c0Commit"]);
+        assert_eq!(
+            progress.remaining(),
+            vec!["c1BeforeCommit", "done"],
+            "an arrival counts even while holding"
+        );
+        assert_eq!(
+            progress.arrive("c0Commit"),
+            Err(ScheduleError::AlreadyReached("c0Commit".to_owned())),
+            "a second process at an arrived name is a script error"
+        );
+        assert_eq!(
+            progress.arrive("nowhere"),
+            Ok(Arrival { proceed: true }),
+            "an undeclared name is unconstrained, never an error"
+        );
+        assert!(!progress.is_declared("nowhere") && progress.is_declared("done"));
+        assert!(!progress.is_reached("nowhere"), "and records nothing");
+        assert_eq!(
+            progress.arrive("c1BeforeCommit"),
+            Ok(Arrival { proceed: true })
+        );
+        assert!(
+            progress.is_released("c0Commit"),
+            "the arrival of its predecessor releases the held process"
+        );
+        assert!(progress.held().is_empty());
+        assert!(!progress.is_complete());
+        // A process cancelled while holding has still arrived: the script completes.
+        assert_eq!(progress.arrive("done"), Ok(Arrival { proceed: true }));
+        assert!(progress.is_complete());
+        assert!(progress.remaining().is_empty());
+        assert!(!progress.is_released("nowhere"));
+        // reach and arrive share the record of arrivals.
+        let mut strict = script.progress();
+        strict.reach("c1BeforeCommit").unwrap();
+        assert_eq!(
+            strict.arrive("c1BeforeCommit"),
+            Err(ScheduleError::AlreadyReached("c1BeforeCommit".to_owned()))
+        );
+        assert_eq!(strict.arrive("c0Commit"), Ok(Arrival { proceed: true }));
+        assert_eq!(
+            strict.reach("c0Commit"),
+            Err(ScheduleError::AlreadyReached("c0Commit".to_owned()))
+        );
     }
 
     #[test]

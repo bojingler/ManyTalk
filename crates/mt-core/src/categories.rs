@@ -1,4 +1,8 @@
-//! Error categories (§4.11.4) and allocation classes (§27.6, ADR-003) as plain data.
+//! Error categories (§4.11.4), allocation classes (§27.6, ADR-003) and the fault-injection
+//! vocabulary (§27.6.10, ADR-011 G) as plain data.
+
+use std::fmt;
+use std::str::FromStr;
 
 /// The programmatically distinguishable failure categories of the minimum ownership protocol
 /// (§4.11.4). Exact exception class names are a corpus choice; this enum is what the runtime
@@ -55,24 +59,45 @@ impl ErrorCategory {
     }
 }
 
-impl std::fmt::Display for ErrorCategory {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+impl fmt::Display for ErrorCategory {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.name())
     }
 }
 
+/// A symbol that names no [`InjectionPoint`], [`AllocationClass`] or [`FaultOperation`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnknownSymbol {
+    /// What was being parsed: `"injection point"`, `"allocation class"` or `"fault operation"`.
+    pub kind: &'static str,
+    /// The rejected input.
+    pub symbol: String,
+}
+
+impl fmt::Display for UnknownSymbol {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "unknown {} #{}", self.kind, self.symbol)
+    }
+}
+
+impl std::error::Error for UnknownSymbol {}
+
 /// The class of resource an allocation serves (§27.6.1, ADR-003). Every runtime allocation
-/// carries one so that accounting and fault injection can tell them apart.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+/// carries one so that accounting and fault injection can tell them apart: tests must
+/// distinguish application allocation failure from failure of admission bookkeeping (§27.6.10).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 #[repr(u8)]
 pub enum AllocationClass {
-    /// Ordinary application execution.
+    /// Ordinary application execution (objects the program allocates).
     Application = 0,
-    /// Resources required to admit an operation (ledger records, reservations).
+    /// Resources required to admit an operation (ledger records, reservations secured before
+    /// acceptance).
     Admission = 1,
-    /// Resources required for mandatory settlement and disposition.
+    /// Resources required for mandatory settlement and disposition. Settlement must never
+    /// allocate (§27.6.8); an allocation of this class is a runtime bug that debug builds assert
+    /// on.
     Settlement = 2,
-    /// Optional detailed reporting.
+    /// Optional detailed reporting: failure encoding, reconstruction, aggregate detail.
     Reporting = 3,
 }
 
@@ -89,11 +114,271 @@ impl AllocationClass {
     pub const fn index(self) -> usize {
         self as usize
     }
+
+    /// The Smalltalk symbol naming the class (`RuntimeFaultInjection failAt:class:nth:during:`
+    /// takes `class: #admission`).
+    pub const fn symbol(self) -> &'static str {
+        match self {
+            AllocationClass::Application => "application",
+            AllocationClass::Admission => "admission",
+            AllocationClass::Settlement => "settlement",
+            AllocationClass::Reporting => "reporting",
+        }
+    }
+}
+
+impl fmt::Display for AllocationClass {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.symbol())
+    }
+}
+
+impl FromStr for AllocationClass {
+    type Err = UnknownSymbol;
+
+    /// Parses a [`symbol`](Self::symbol), with or without a leading `#`.
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let name = s.strip_prefix('#').unwrap_or(s);
+        AllocationClass::ALL
+            .into_iter()
+            .find(|c| c.symbol() == name)
+            .ok_or_else(|| UnknownSymbol {
+                kind: "allocation class",
+                symbol: name.to_owned(),
+            })
+    }
+}
+
+/// The injection points of §27.6.10, one per table row (matrix IDs `X-27.6.10-01` to `-07`).
+///
+/// Before every allocation it makes on behalf of an accepted obligation the runtime asks the
+/// fault hook (`mt_ledger::check`, ADR-011 G) with the point, the [`AllocationClass`] and the
+/// [`FaultOperation`]; a positive answer means the allocation must behave exactly as if the
+/// allocator had failed, and the test then checks the required result of that table row.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum InjectionPoint {
+    /// Row 1, immediately before compound acceptance. Required: no child, lease, endpoint or
+    /// partial authority change is established.
+    BeforeCompoundAcceptance,
+    /// Row 2, after child acceptance but before application execution. Required: the accepted
+    /// child records a safe failure, settles, and returns its authority.
+    AfterChildAcceptance,
+    /// Row 3, during failure encoding or reconstruction. Required: correct rollback and
+    /// settlement; minimal safe failure without rejected references.
+    DuringFailureEncoding,
+    /// Row 4, during transfer-result collection assembly. Required: no partial claim; all
+    /// unclaimed escrowed units undergo required abandonment and managed discard.
+    DuringTransferCollectionAssembly,
+    /// Row 5, during nested lease return. Required: complete descendant-first return and
+    /// consolidation without new bookkeeping allocation.
+    DuringNestedLeaseReturn,
+    /// Row 6, after an ordinary Level 0 effect is published. Required: preserve the irrevocable
+    /// prefix; do not repeat or retract the effect.
+    AfterLevel0EffectPublished,
+    /// Row 7, during aggregate construction. Required: deliver a bounded, explicitly truncated
+    /// aggregate preserving failure-over-cancellation arbitration.
+    DuringAggregateConstruction,
+}
+
+impl InjectionPoint {
+    /// Every injection point, in table order.
+    pub const ALL: [InjectionPoint; 7] = [
+        InjectionPoint::BeforeCompoundAcceptance,
+        InjectionPoint::AfterChildAcceptance,
+        InjectionPoint::DuringFailureEncoding,
+        InjectionPoint::DuringTransferCollectionAssembly,
+        InjectionPoint::DuringNestedLeaseReturn,
+        InjectionPoint::AfterLevel0EffectPublished,
+        InjectionPoint::DuringAggregateConstruction,
+    ];
+
+    /// The 1-based row of the §27.6.10 table.
+    pub const fn row(self) -> u8 {
+        match self {
+            InjectionPoint::BeforeCompoundAcceptance => 1,
+            InjectionPoint::AfterChildAcceptance => 2,
+            InjectionPoint::DuringFailureEncoding => 3,
+            InjectionPoint::DuringTransferCollectionAssembly => 4,
+            InjectionPoint::DuringNestedLeaseReturn => 5,
+            InjectionPoint::AfterLevel0EffectPublished => 6,
+            InjectionPoint::DuringAggregateConstruction => 7,
+        }
+    }
+
+    /// The conformance-matrix requirement ID of the row, e.g. `X-27.6.10-01`.
+    pub const fn requirement_id(self) -> &'static str {
+        match self {
+            InjectionPoint::BeforeCompoundAcceptance => "X-27.6.10-01",
+            InjectionPoint::AfterChildAcceptance => "X-27.6.10-02",
+            InjectionPoint::DuringFailureEncoding => "X-27.6.10-03",
+            InjectionPoint::DuringTransferCollectionAssembly => "X-27.6.10-04",
+            InjectionPoint::DuringNestedLeaseReturn => "X-27.6.10-05",
+            InjectionPoint::AfterLevel0EffectPublished => "X-27.6.10-06",
+            InjectionPoint::DuringAggregateConstruction => "X-27.6.10-07",
+        }
+    }
+
+    /// The Smalltalk symbol naming the point (`failAt: #beforeCompoundAcceptance`).
+    pub const fn symbol(self) -> &'static str {
+        match self {
+            InjectionPoint::BeforeCompoundAcceptance => "beforeCompoundAcceptance",
+            InjectionPoint::AfterChildAcceptance => "afterChildAcceptance",
+            InjectionPoint::DuringFailureEncoding => "duringFailureEncoding",
+            InjectionPoint::DuringTransferCollectionAssembly => "duringTransferCollectionAssembly",
+            InjectionPoint::DuringNestedLeaseReturn => "duringNestedLeaseReturn",
+            InjectionPoint::AfterLevel0EffectPublished => "afterLevel0EffectPublished",
+            InjectionPoint::DuringAggregateConstruction => "duringAggregateConstruction",
+        }
+    }
+
+    /// The "Required result" cell of the row, verbatim from the specification.
+    pub const fn required_result(self) -> &'static str {
+        match self {
+            InjectionPoint::BeforeCompoundAcceptance => {
+                "No child, lease, endpoint, or partial authority change is established"
+            }
+            InjectionPoint::AfterChildAcceptance => {
+                "Accepted child records a safe failure, settles, and returns its authority"
+            }
+            InjectionPoint::DuringFailureEncoding => {
+                "Correct rollback and settlement; minimal safe failure without rejected references"
+            }
+            InjectionPoint::DuringTransferCollectionAssembly => {
+                "No partial claim; all unclaimed escrowed units undergo required abandonment and managed discard"
+            }
+            InjectionPoint::DuringNestedLeaseReturn => {
+                "Complete descendant-first return and consolidation without new bookkeeping allocation"
+            }
+            InjectionPoint::AfterLevel0EffectPublished => {
+                "Preserve the irrevocable prefix; do not repeat or retract the effect"
+            }
+            InjectionPoint::DuringAggregateConstruction => {
+                "Deliver a bounded, explicitly truncated aggregate preserving failure-over-cancellation arbitration"
+            }
+        }
+    }
+}
+
+impl fmt::Display for InjectionPoint {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.symbol())
+    }
+}
+
+impl FromStr for InjectionPoint {
+    type Err = UnknownSymbol;
+
+    /// Parses a [`symbol`](Self::symbol), with or without a leading `#`.
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let name = s.strip_prefix('#').unwrap_or(s);
+        InjectionPoint::ALL
+            .into_iter()
+            .find(|p| p.symbol() == name)
+            .ok_or_else(|| UnknownSymbol {
+                kind: "injection point",
+                symbol: name.to_owned(),
+            })
+    }
+}
+
+/// The runtime operation on whose behalf an allocation or admission step is attempted
+/// (ADR-011 G): the operation discriminator of the fault hook, which lets a test target the
+/// compound acceptance of a publication rather than that of the creation before it
+/// (F-34.3-027; harness requirement 9 of `docs/conformance.md`).
+///
+/// `Any` plays two roles: as a governor's filter it matches every operation; as the operation
+/// a call site passes it means "not operation-specific" and is matched only by an `Any` filter
+/// (see [`matches`](Self::matches)).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum FaultOperation {
+    /// Independent creation (`childCreate`): reservation, handle allocation, materialisation.
+    ChildCreate,
+    /// Endpoint creation (`transferReceiverCreate`).
+    EndpointCreate,
+    /// Escrow publication of a transfer result inside settlement (ADR-011 C.3).
+    EscrowPublish,
+    /// Claim acceptance (`transferClaim`).
+    Claim,
+    /// Abandonment (`transferAbandon`).
+    Abandon,
+    /// Region creation (`regionCreate`).
+    RegionCreate,
+    /// Shared-storage creation (`sharedStorageCreate`).
+    SharedStorageCreate,
+    /// Safe-callable construction (`safeCallableCreate`).
+    SafeCallableCreate,
+    /// Failure encoding by the trusted encoder (ADR-011 F.2).
+    FailureEncode,
+    /// Every operation (filter), or no specific operation (call site).
+    Any,
+}
+
+impl FaultOperation {
+    /// Every operation, `Any` last.
+    pub const ALL: [FaultOperation; 10] = [
+        FaultOperation::ChildCreate,
+        FaultOperation::EndpointCreate,
+        FaultOperation::EscrowPublish,
+        FaultOperation::Claim,
+        FaultOperation::Abandon,
+        FaultOperation::RegionCreate,
+        FaultOperation::SharedStorageCreate,
+        FaultOperation::SafeCallableCreate,
+        FaultOperation::FailureEncode,
+        FaultOperation::Any,
+    ];
+
+    /// The Smalltalk symbol naming the operation (`operation: #escrowPublish`; `#any` is the
+    /// value of the form without `operation:`).
+    pub const fn symbol(self) -> &'static str {
+        match self {
+            FaultOperation::ChildCreate => "childCreate",
+            FaultOperation::EndpointCreate => "endpointCreate",
+            FaultOperation::EscrowPublish => "escrowPublish",
+            FaultOperation::Claim => "claim",
+            FaultOperation::Abandon => "abandon",
+            FaultOperation::RegionCreate => "regionCreate",
+            FaultOperation::SharedStorageCreate => "sharedStorageCreate",
+            FaultOperation::SafeCallableCreate => "safeCallableCreate",
+            FaultOperation::FailureEncode => "failureEncode",
+            FaultOperation::Any => "any",
+        }
+    }
+
+    /// Whether this filter accepts a call site's `operation`: an `Any` filter accepts
+    /// everything, a specific filter only the same operation (so a call site passing `Any` is
+    /// accepted by an `Any` filter alone).
+    pub const fn matches(self, operation: FaultOperation) -> bool {
+        matches!(self, FaultOperation::Any) || (self as u8) == (operation as u8)
+    }
+}
+
+impl fmt::Display for FaultOperation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(self.symbol())
+    }
+}
+
+impl FromStr for FaultOperation {
+    type Err = UnknownSymbol;
+
+    /// Parses a [`symbol`](Self::symbol), with or without a leading `#`.
+    fn from_str(s: &str) -> Result<Self, Self::Err> {
+        let name = s.strip_prefix('#').unwrap_or(s);
+        FaultOperation::ALL
+            .into_iter()
+            .find(|o| o.symbol() == name)
+            .ok_or_else(|| UnknownSymbol {
+                kind: "fault operation",
+                symbol: name.to_owned(),
+            })
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::collections::HashSet;
 
     #[test]
     fn categories_and_classes_are_distinct_plain_data() {
@@ -107,5 +392,92 @@ mod tests {
             [0, 1, 2, 3]
         );
         assert_eq!(ErrorCategory::ResourceFailure.name(), "ResourceFailure");
+    }
+
+    #[test]
+    fn allocation_class_symbols_round_trip() {
+        for class in AllocationClass::ALL {
+            assert_eq!(class.symbol().parse::<AllocationClass>(), Ok(class));
+            assert_eq!(format!("#{class}").parse::<AllocationClass>(), Ok(class));
+        }
+        assert_eq!(
+            "#bookkeeping".parse::<AllocationClass>(),
+            Err(UnknownSymbol {
+                kind: "allocation class",
+                symbol: "bookkeeping".to_owned()
+            })
+        );
+        assert_eq!(AllocationClass::Admission.to_string(), "admission");
+    }
+
+    #[test]
+    fn the_seven_rows_are_distinct_and_numbered_in_table_order() {
+        let rows: Vec<u8> = InjectionPoint::ALL.iter().map(|p| p.row()).collect();
+        assert_eq!(rows, vec![1, 2, 3, 4, 5, 6, 7]);
+        let ids: HashSet<&str> = InjectionPoint::ALL
+            .iter()
+            .map(|p| p.requirement_id())
+            .collect();
+        assert_eq!(ids.len(), 7);
+        for point in InjectionPoint::ALL {
+            assert_eq!(
+                point.requirement_id(),
+                format!("X-27.6.10-{:02}", point.row())
+            );
+            assert!(!point.required_result().is_empty());
+        }
+    }
+
+    #[test]
+    fn injection_point_symbols_round_trip() {
+        for point in InjectionPoint::ALL {
+            assert_eq!(point.symbol().parse::<InjectionPoint>(), Ok(point));
+            assert_eq!(format!("#{point}").parse::<InjectionPoint>(), Ok(point));
+        }
+        assert_eq!(
+            "#duringCoffeeBreak".parse::<InjectionPoint>(),
+            Err(UnknownSymbol {
+                kind: "injection point",
+                symbol: "duringCoffeeBreak".to_owned()
+            })
+        );
+        assert_eq!(
+            "#duringCoffeeBreak"
+                .parse::<InjectionPoint>()
+                .unwrap_err()
+                .to_string(),
+            "unknown injection point #duringCoffeeBreak"
+        );
+    }
+
+    #[test]
+    fn fault_operations_round_trip_and_any_is_the_wildcard_filter() {
+        let symbols: HashSet<&str> = FaultOperation::ALL.iter().map(|o| o.symbol()).collect();
+        assert_eq!(symbols.len(), FaultOperation::ALL.len());
+        for operation in FaultOperation::ALL {
+            assert_eq!(operation.symbol().parse::<FaultOperation>(), Ok(operation));
+            assert_eq!(
+                format!("#{operation}").parse::<FaultOperation>(),
+                Ok(operation)
+            );
+            assert!(
+                FaultOperation::Any.matches(operation),
+                "Any matches {operation}"
+            );
+            assert!(operation.matches(operation));
+        }
+        assert!(!FaultOperation::EscrowPublish.matches(FaultOperation::ChildCreate));
+        assert!(
+            !FaultOperation::EscrowPublish.matches(FaultOperation::Any),
+            "a call site that is not operation-specific is matched by an Any filter only"
+        );
+        assert_eq!(
+            "#teleport"
+                .parse::<FaultOperation>()
+                .unwrap_err()
+                .to_string(),
+            "unknown fault operation #teleport"
+        );
+        assert_eq!(FaultOperation::ALL.last(), Some(&FaultOperation::Any));
     }
 }

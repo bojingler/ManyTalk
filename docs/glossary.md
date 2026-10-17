@@ -9,6 +9,7 @@ The specification uses a precise vocabulary. Section references are to
 | Admission | The decision to accept a logical obligation (child, lease, endpoint, message) after securing the capacity to settle it | §27.6, Companion §3–4 |
 | Admission ledger | Pre-reserved runtime records (child, lease, endpoint, aggregate) that make settlement possible without allocation | §27.6.9 |
 | Allocation lease | Authority for a designated structured child to allocate fresh storage into a specified owned region during a bounded lifetime | §4.21 |
+| Arrive-and-hold | The semantics of a named checkpoint under a schedule script: the arrival is recorded at once, then the process holds (a managed wait) while a declared predecessor has not been arrived at; an undeclared name is unconstrained | ADR-011 A.1, ADR-003 (schedule-injection hook), §27.1 |
 | Bearer capability | A capability whose passage delegates its permission (shared references, cancellation capabilities) | §4.14.3, §8.11.4 |
 | Barrier (Level 0) | An operation at which speculation must settle before proceeding (observation, control, publication, transaction entry) | §22.3–22.6 |
 | Base view / cut | The committed state at one serialization position from which a transaction reads | §16.7.2 |
@@ -37,6 +38,7 @@ The specification uses a precise vocabulary. Section references are to
 | Footprint | Registered storage (subregion, range or union) that a borrow covers; never a transitive graph | §4.13.1 |
 | Fresh-storage footprint | The storage allocated under an allocation lease, accessible only to its designated child until return | §4.21.5 |
 | Grant (ordinary / transaction-local) | An accepted borrow; ordinary grants cause `BorrowConflict`/`OwnershipError` on conflict, transaction-local grants coordinate transparently with external operations | §4.11.6, §4.16.6 |
+| Handle | A runtime-protected object standing for an obligation or an authority over one: the observation handle (`Future`), the owner-bound control handle (`Task`), the bearer cancellation capability, the transfer receiver; the §8.11.2 table says what each permits and how it crosses a boundary | §8.11, ADR-011 C.5 |
 | Helping | A worker running another process's continuation with that process's context and authority | §27.3 |
 | Hypothetical predecessor summary | A recorded prediction of an unresolved predecessor's contribution; authorises a candidate attempt only | §16.7.5 |
 | Identity object / value object | The two branches of `Object`; identity objects have allocation identity, values have none | §1 |
@@ -62,4 +64,5 @@ The specification uses a precise vocabulary. Section references are to
 | Transfer-result endpoint | The single-recipient endpoint (Pending/Ready/Claimed/Abandoned/Failed/Cancelled) through which exclusive results move | §4.18–4.20 |
 | Turn | One execution of an actor message in a fresh logical process holding actor authority; at most one active per actor | §13 |
 | Value descriptor | The immutable, runtime-protected description of a value class's fields, equality key, domain and constraints | §1.7.1 |
+| Wait edge | What a parked process waits for (a future, a claim, a lease, a mailbox, a checkpoint, a service completion, a deadline), recorded by the scheduler at park and reported by diagnostics as a kind, never as a record index or a worker | §31.1, ADR-011 B.1 |
 | Witness (execution) | Evidence that a recorded execution is a permitted execution from its claimed entry state | §16.7.6 |

@@ -15,7 +15,7 @@ coverage in a conformance matrix.
 |---|---|---|
 | M0 Foundation | — | done (2026-10-17) |
 | M1 Executable reference core | 1 | done (2026-10-17) |
-| M2 Scheduler and independent concurrency | 2 | in progress (started 2026-10-17) |
+| M2 Scheduler and independent concurrency | 2 | in progress (started 2026-10-17; ADR-011 design round and slice 0 — shared vocabulary, runtime layout version 2 — landed) |
 | M3 Actors | 3 | planned |
 | M4 Structured execution | 4 | planned |
 | M5 Transactions | 5 | planned |

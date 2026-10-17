@@ -15,7 +15,11 @@
 use crate::Format;
 
 /// Version of the runtime object layouts, recorded in the image flags by the builder.
-pub const RUNTIME_LAYOUT_VERSION: u16 = 1;
+///
+/// 2 since milestone M2 slice 0 (ADR-011 C.1–C.2, ADR-005 amendment): the well-known classes
+/// 32–49, the facility layouts ([`future_object`] to [`transfer_receiver`]),
+/// [`process_object::BAND`] and [`exception_object::CAUSE`].
+pub const RUNTIME_LAYOUT_VERSION: u16 = 2;
 
 /// Ownership tags (H1 LEAF_SUBDIVISION, ADR-002) of the objects an image contains. `0` is
 /// runtime-protected and `1` a completed value (`crate::Tag`); this is the first ordinary
@@ -125,8 +129,44 @@ pub mod well_known_classes {
     pub const IMMUTABLE_ERROR: usize = 30;
     /// `SubscriptOutOfBounds`.
     pub const SUBSCRIPT_OUT_OF_BOUNDS: usize = 31;
+    /// `Future` (ADR-011 C.1; positions 32–49 are M2's, layout version 2).
+    pub const FUTURE: usize = 32;
+    /// `Task`.
+    pub const TASK: usize = 33;
+    /// `CancellationCapability`.
+    pub const CANCELLATION_CAPABILITY: usize = 34;
+    /// `Outcome`.
+    pub const OUTCOME: usize = 35;
+    /// `FailureDescription`.
+    pub const FAILURE_DESCRIPTION: usize = 36;
+    /// `CancellationDescription`.
+    pub const CANCELLATION_DESCRIPTION: usize = 37;
+    /// `SharedStorage`.
+    pub const SHARED_STORAGE: usize = 38;
+    /// `SharedReference`.
+    pub const SHARED_REFERENCE: usize = 39;
+    /// `SharedStorageControl`.
+    pub const SHARED_STORAGE_CONTROL: usize = 40;
+    /// `TransferUnit`.
+    pub const TRANSFER_UNIT: usize = 41;
+    /// `TransferResult`.
+    pub const TRANSFER_RESULT: usize = 42;
+    /// `TransferReceiver`.
+    pub const TRANSFER_RECEIVER: usize = 43;
+    /// `BoundaryViolation` (§7).
+    pub const BOUNDARY_VIOLATION: usize = 44;
+    /// `IndependentFailure` (§9.5, ADR-011 F.3).
+    pub const INDEPENDENT_FAILURE: usize = 45;
+    /// `ResourceExhausted` (§27.6).
+    pub const RESOURCE_EXHAUSTED: usize = 46;
+    /// `TransferStateError` (§4.18.4).
+    pub const TRANSFER_STATE_ERROR: usize = 47;
+    /// `AlreadyClaimed` (§4.19).
+    pub const ALREADY_CLAIMED: usize = 48;
+    /// `InvalidCapture` (§6.9.9).
+    pub const INVALID_CAPTURE: usize = 49;
     /// Number of well-known classes.
-    pub const COUNT: usize = 32;
+    pub const COUNT: usize = 50;
 
     /// Corpus class name at each position.
     pub const NAMES: [&str; COUNT] = [
@@ -162,6 +202,24 @@ pub mod well_known_classes {
         "OwnershipError",
         "ImmutableError",
         "SubscriptOutOfBounds",
+        "Future",
+        "Task",
+        "CancellationCapability",
+        "Outcome",
+        "FailureDescription",
+        "CancellationDescription",
+        "SharedStorage",
+        "SharedReference",
+        "SharedStorageControl",
+        "TransferUnit",
+        "TransferResult",
+        "TransferReceiver",
+        "BoundaryViolation",
+        "IndependentFailure",
+        "ResourceExhausted",
+        "TransferStateError",
+        "AlreadyClaimed",
+        "InvalidCapture",
     ];
 }
 
@@ -277,8 +335,11 @@ pub mod process_object {
     pub const PID: usize = 0;
     /// String naming the process, or `nil`.
     pub const NAME: usize = 1;
+    /// SmallInteger: the base priority band (0 low, 1 normal, 2 high; §6.6, ADR-011 A.1) for the
+    /// own-process accessors; `nil` until the scheduler records it (M2).
+    pub const BAND: usize = 2;
     /// Number of slots.
-    pub const SLOT_COUNT: usize = 2;
+    pub const SLOT_COUNT: usize = 3;
 }
 
 /// A materialised frame (`thisContext`, or the defining context captured by a block). Frames
@@ -340,14 +401,20 @@ pub mod safe_callable {
     pub const SLOT_COUNT: usize = 5;
 }
 
-/// `Exception` instances: the corpus `#instVars : [ 'messageText', 'signalContext' ]`
+/// `Exception` instances: the corpus `#instVars : [ 'messageText', 'signalContext', 'cause' ]`
 /// (`corpus/Kernel-Exceptions/Exception.class.st`); the runtime reads them when it reports an
-/// unhandled exception and records the signal context.
+/// unhandled exception, records the signal context and encodes the cause chain (ADR-011 F.2).
+/// `signalContext` and `cause` are runtime-handled exception-control fields (§19.11.1): escape
+/// schemas do not declare them as payload and need not list them among their omissions.
 pub mod exception_object {
     /// `messageText`: a String or `nil`.
     pub const MESSAGE_TEXT: usize = 0;
     /// `signalContext`: the `Context` of the activation that sent `signal`.
     pub const SIGNAL_CONTEXT: usize = 1;
+    /// `cause`: the Exception the receiver was signalled because of (`signal:cause:`), or
+    /// `nil`; the trusted encoder encodes the chain into [`super::failure_description::CAUSES`]
+    /// under the schema's `causalLimit`.
+    pub const CAUSE: usize = 2;
 }
 
 /// `Message` instances (`doesNotUnderstand:` argument): `#instVars : [ 'selector', 'arguments' ]`.
@@ -507,6 +574,252 @@ pub mod value_representation {
     pub const TEXT_FORMAT: super::Format = super::Format::Bytes;
 }
 
+/// A `Future` (ADR-011 C.2; §8.11.3, §9): the observation handle of an independent child.
+/// Runtime-protected; the corpus declares no instance variables and reaches the slots through
+/// the `future*` primitives. While the child is pending, [`future_object::CHILD`] indexes its
+/// ledger record; settlement copies the terminal outcome into [`future_object::STATE`] and
+/// [`future_object::OUTCOME`] and frees the record,
+/// so a settled handle needs no record and settlement allocates nothing (§27.6.8). A `Future`
+/// passes every boundary (ADR-011 C.5: a protocol object, repeatedly shareable).
+pub mod future_object {
+    /// SmallInteger: the packed `ChildIdx` of the pending child's record (`mt_core::ChildIdx`),
+    /// or `nil` once terminal.
+    pub const CHILD: usize = 0;
+    /// Symbol: `#pending`, `#completed`, `#failed` or `#cancelled`.
+    pub const STATE: usize = 1;
+    /// The result oop (completed), a `FailureDescription` or a SmallInteger-encoded minimal
+    /// failure (failed), or a `CancellationDescription` (cancelled); `nil` while pending.
+    pub const OUTCOME: usize = 2;
+    /// Symbol: `#future` or `#task`, the handle kind the child was created with.
+    pub const KIND: usize = 3;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 4;
+}
+
+/// A `Task` (ADR-011 C.2; §8.11.3, §8.11.5–8.11.6): the owner-bound control handle of an
+/// independent child; every use checks [`task_object::PRINCIPAL`] against the active process and fails with
+/// `OwnershipError` otherwise, and a boundary rejects it (ADR-011 C.5). Runtime-protected, no
+/// corpus instance variables.
+pub mod task_object {
+    /// SmallInteger: the packed `ChildIdx`, or `nil` once terminal.
+    pub const CHILD: usize = 0;
+    /// SmallInteger: the pid of the controlling principal.
+    pub const PRINCIPAL: usize = 1;
+    /// The [`super::future_object`] that `observation` answers.
+    pub const OBSERVATION: usize = 2;
+    /// SmallInteger: permission bits; [`PERMISSION_PRIORITY`] allows `priority:`.
+    pub const PERMISSIONS: usize = 3;
+    /// Array of two SmallIntegers: the inclusive band range `priority:` accepts.
+    pub const PRIORITY_RANGE: usize = 4;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 5;
+    /// [`PERMISSIONS`] bit: the holder may change the base priority within [`PRIORITY_RANGE`].
+    pub const PERMISSION_PRIORITY: i64 = 1;
+}
+
+/// A `CancellationCapability` (ADR-011 C.2; §8.11.4): a bearer capability to request the
+/// cancellation of one child. It holds no reference to the target `Process`, only its identity
+/// hash, so possession grants nothing beyond `cancel` and `isActive`; passage delegates
+/// (E-33.6-22). Runtime-protected.
+pub mod cancellation_capability {
+    /// SmallInteger: the packed `ChildIdx`, or `nil` once terminal.
+    pub const CHILD: usize = 0;
+    /// SmallInteger: the identity hash of the target `Process` object (identity only).
+    pub const TARGET_HASH: usize = 1;
+    /// Symbol: `#active` or `#ended`.
+    pub const STATUS: usize = 2;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 3;
+}
+
+/// `Outcome` instances (ADR-011 C.2; §9.8): the corpus `#instVars : [ 'variant', 'payload' ]`.
+/// A fresh read-only identity object (tag [`crate::Tag::VALUE`], like
+/// [`footprint_descriptor_object`]) per `awaitOutcome`, wrapping the same payload identity
+/// (§9.8.4); it never signals the producer's failure or delivers its cancellation.
+pub mod outcome_object {
+    /// Symbol: `#succeeded`, `#failed` or `#cancelled`.
+    pub const VARIANT: usize = 0;
+    /// The result, the `FailureDescription` (or SmallInteger-encoded minimal failure) or the
+    /// `CancellationDescription`.
+    pub const PAYLOAD: usize = 1;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 2;
+}
+
+/// `FailureDescription` instances (ADR-011 C.2, F.2; §19.11): the corpus `#instVars : [ 'tag',
+/// 'schema', 'className', 'delivery', 'messageText', 'fields', 'causes', 'omitted', 'truncated',
+/// 'reason', 'origin' ]`. The safe failure description the trusted encoder produces at
+/// settlement with `AllocationClass::Reporting`; read-only (tag [`crate::Tag::VALUE`]) so that
+/// every observer may read it (§19.11.10).
+pub mod failure_description {
+    /// Symbol: the schema's tag name, or the class name when delivered descriptively.
+    pub const TAG: usize = 0;
+    /// The `ExceptionEscapeSchema` whose identity is the nominal tag (§19.11.2), or `nil`.
+    pub const SCHEMA: usize = 1;
+    /// Symbol: the name of the exception class.
+    pub const CLASS_NAME: usize = 2;
+    /// Symbol: `#typed`, `#descriptive` or `#minimal`.
+    pub const DELIVERY: usize = 3;
+    /// String: the encoded `messageText`, or `nil`.
+    pub const MESSAGE_TEXT: usize = 4;
+    /// Array of `(field Symbol, encoded value)` pairs in schema order, or `nil`.
+    pub const FIELDS: usize = 5;
+    /// Array of `FailureDescription`s: the encoded `cause` chain, bounded by the schema's
+    /// `causalLimit` (F-34.3-183).
+    pub const CAUSES: usize = 6;
+    /// Boolean: a declared field was omitted (not read, or found inadmissible; §19.11.6).
+    pub const OMITTED: usize = 7;
+    /// Boolean: text, a sequence or the cause chain was cut.
+    pub const TRUNCATED: usize = 8;
+    /// Symbol: the §27.6.4 reason when the description stands for a minimal failure, else `nil`.
+    pub const REASON: usize = 9;
+    /// SmallInteger: the origin code of the failure.
+    pub const ORIGIN: usize = 10;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 11;
+}
+
+/// `CancellationDescription` instances (ADR-011 C.2; §8.5, §8.8): the corpus `#instVars : [
+/// 'reason', 'origin' ]`; the read-only payload of a cancelled outcome.
+pub mod cancellation_description {
+    /// The reason value the cancellation request carried, or `nil`.
+    pub const REASON: usize = 0;
+    /// SmallInteger: the origin code of the request.
+    pub const ORIGIN: usize = 1;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 2;
+}
+
+/// The storage object behind a `SharedStorage` (ADR-011 C.2, E; §4.14, §28.2): runtime-protected,
+/// never application-visible. [`shared_storage_object::NAMED_SLOTS`] named slots are followed by
+/// `2 · SIZE` indexed words, cell `i` being `(value, orec)` at
+/// [`shared_storage_object::value_slot`]`(i)` and [`shared_storage_object::orec_slot`]`(i)`. The
+/// cells are reached only through the `shared*` primitives, which are therefore the one access
+/// barrier of those locations (ADR-006 hook 1). The orec is a SmallInteger — an immediate,
+/// invisible to the collector and never a reference — whose low
+/// [`shared_storage_object::OREC_STATE_BITS`] bits are the
+/// state and whose remaining bits are the version, attempt or lease id (ADR-006).
+pub mod shared_storage_object {
+    /// SmallInteger: `readonly_count` in the low [`READONLY_COUNT_BITS`] bits,
+    /// [`EXCLUSIVE_ACTIVE`] and [`PENDING_EXTERNAL`] above (§4.16.6; ADR-006 anti-starvation).
+    pub const STATE: usize = 0;
+    /// SmallInteger: the pid of the managing principal (the holder of the control), or `nil`.
+    pub const MANAGER: usize = 1;
+    /// SmallInteger: the number of cells.
+    pub const SIZE: usize = 2;
+    /// Number of named slots; the indexed cells start here.
+    pub const NAMED_SLOTS: usize = 3;
+    /// Words per cell: the value and its orec.
+    pub const CELL_STRIDE: usize = 2;
+    /// Bits of [`STATE`] holding the read-only grant count.
+    pub const READONLY_COUNT_BITS: u32 = 30;
+    /// Mask of the read-only grant count in [`STATE`].
+    pub const READONLY_COUNT_MASK: i64 = (1 << READONLY_COUNT_BITS) - 1;
+    /// [`STATE`] bit: an exclusive grant is active (M4 borrows).
+    pub const EXCLUSIVE_ACTIVE: i64 = 1 << READONLY_COUNT_BITS;
+    /// [`STATE`] bit: an external writer waits for the grant to end, so a re-grant must not
+    /// starve it.
+    pub const PENDING_EXTERNAL: i64 = 1 << (READONLY_COUNT_BITS + 1);
+    /// Low bits of an orec word holding its state.
+    pub const OREC_STATE_BITS: u32 = 2;
+    /// Mask of the orec state.
+    pub const OREC_STATE_MASK: i64 = (1 << OREC_STATE_BITS) - 1;
+    /// Orec state `Unlocked(version)`; every cell starts as `Unlocked(0)`.
+    pub const OREC_UNLOCKED: i64 = 0b00;
+    /// Orec state `TxLocked(attempt)` (never observed before M5).
+    pub const OREC_TX_LOCKED: i64 = 0b01;
+    /// Orec state `Granted(lease)` (M4).
+    pub const OREC_GRANTED: i64 = 0b10;
+
+    /// The slot of the value of cell `i` (0-based; the corpus index is `i + 1`).
+    pub const fn value_slot(i: usize) -> usize {
+        NAMED_SLOTS + CELL_STRIDE * i
+    }
+
+    /// The slot of the orec of cell `i`.
+    pub const fn orec_slot(i: usize) -> usize {
+        value_slot(i) + 1
+    }
+
+    /// The total slot count of a storage of `size` cells.
+    pub const fn slot_count(size: usize) -> usize {
+        NAMED_SLOTS + CELL_STRIDE * size
+    }
+}
+
+/// A `SharedReference` (ADR-011 C.2, E.1; §4.14.3): a bearer capability for the cells of one
+/// storage, read-write or read-only; `readOnly` derives a read-only reference and is not
+/// reversible. Runtime-protected; it replaces ADR-002's `SharedRef { region, mode }` — a shared
+/// storage has no region record. A boundary passes it with its mode (ADR-011 C.5, F-34.3-147).
+pub mod shared_reference {
+    /// The [`super::shared_storage_object`].
+    pub const STORAGE: usize = 0;
+    /// Symbol: `#readWrite` or `#readOnly`.
+    pub const MODE: usize = 1;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 2;
+}
+
+/// A `SharedStorageControl` (ADR-011 C.2; §4.14): the owner-bound management capability of a
+/// storage, answered by `SharedStorage class >> managedSize:initial:`; `readWrite` and
+/// `readOnly` derive the references for the principal only. Runtime-protected; a boundary
+/// rejects it (owner-bound).
+pub mod shared_storage_control {
+    /// The [`super::shared_storage_object`].
+    pub const STORAGE: usize = 0;
+    /// SmallInteger: the pid of the principal.
+    pub const PRINCIPAL: usize = 1;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 2;
+}
+
+/// `TransferUnit` instances (ADR-011 C.2; §4.17): the corpus `#instVars : [ 'region', 'unit' ]`;
+/// a read-only descriptor (tag [`crate::Tag::VALUE`]) of a sealed region that grants nothing
+/// (§4.11.2). The unit itself is the region; the sealing and escrow state live in the authority
+/// tables and the endpoint record, not here.
+pub mod transfer_unit {
+    /// The `RegionDescriptor` of the sealed region.
+    pub const REGION: usize = 0;
+    /// SmallInteger: the runtime `UnitId`.
+    pub const UNIT: usize = 1;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 2;
+}
+
+/// `TransferResult` instances (ADR-011 C.2; §4.18, §33.5): the corpus `#instVars : [ 'unit',
+/// 'root' ]`; the read-only descriptor a transfer-mode child answers, naming the unit and the
+/// root object inside it. A boundary rejects it except as the result of a transfer-mode child
+/// (§7.5, ADR-011 C.5).
+pub mod transfer_result {
+    /// The [`super::transfer_unit`] descriptor.
+    pub const UNIT: usize = 0;
+    /// The root object of the unit.
+    pub const ROOT: usize = 1;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 2;
+}
+
+/// A `TransferReceiver` (ADR-011 C.2, C.5; §4.18–4.20): the single-recipient endpoint through
+/// which an exclusive result moves. Runtime-protected; while the endpoint record lives,
+/// [`transfer_receiver::ENDPOINT`] indexes it, and the terminal state and result are copied here
+/// at settlement. `state` is open to any holder (§4.18.4); `claim` and `abandon` check
+/// [`transfer_receiver::RECIPIENT`] against the
+/// active process before inspecting anything (§8.11.8). The reference passes a boundary as a
+/// non-authorising reference, like a `Process` reference.
+pub mod transfer_receiver {
+    /// SmallInteger: the packed `EndpointIdx` (`mt_core::EndpointIdx`), or `nil` once terminal.
+    pub const ENDPOINT: usize = 0;
+    /// SmallInteger: the pid of the recipient domain.
+    pub const RECIPIENT: usize = 1;
+    /// Symbol: `#pending`, `#ready`, `#claimed`, `#abandoned`, `#failed` or `#cancelled`.
+    pub const STATE: usize = 2;
+    /// The root oop after a claim, a `FailureDescription`, a `CancellationDescription`, or
+    /// `nil`.
+    pub const RESULT: usize = 3;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 4;
+}
+
 /// The format of the special-objects array and the other plain pointer objects of this module.
 pub const POINTER_FORMAT: Format = Format::Pointers;
 
@@ -551,6 +864,11 @@ mod tests {
         assert_eq!(NAMES[OBJECT], "Object");
         assert_eq!(NAMES[SMALL_INTEGER], "SmallInteger");
         assert_eq!(NAMES[SUBSCRIPT_OUT_OF_BOUNDS], "SubscriptOutOfBounds");
+        // Layout version 2 appended ADR-011's classes after the 32 of version 1.
+        assert_eq!(FUTURE, 32);
+        assert_eq!(NAMES[FUTURE], "Future");
+        assert_eq!(NAMES[INVALID_CAPTURE], "InvalidCapture");
+        assert_eq!(COUNT, 50);
         let mut sorted = NAMES.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
@@ -591,6 +909,141 @@ mod tests {
             }
         }
         assert_eq!(class_object::decode(0xFF), None);
+    }
+
+    #[test]
+    fn facility_layouts_are_dense() {
+        distinct(
+            &[
+                future_object::CHILD,
+                future_object::STATE,
+                future_object::OUTCOME,
+                future_object::KIND,
+            ],
+            future_object::SLOT_COUNT,
+        );
+        distinct(
+            &[
+                task_object::CHILD,
+                task_object::PRINCIPAL,
+                task_object::OBSERVATION,
+                task_object::PERMISSIONS,
+                task_object::PRIORITY_RANGE,
+            ],
+            task_object::SLOT_COUNT,
+        );
+        distinct(
+            &[
+                cancellation_capability::CHILD,
+                cancellation_capability::TARGET_HASH,
+                cancellation_capability::STATUS,
+            ],
+            cancellation_capability::SLOT_COUNT,
+        );
+        distinct(
+            &[outcome_object::VARIANT, outcome_object::PAYLOAD],
+            outcome_object::SLOT_COUNT,
+        );
+        distinct(
+            &[
+                failure_description::TAG,
+                failure_description::SCHEMA,
+                failure_description::CLASS_NAME,
+                failure_description::DELIVERY,
+                failure_description::MESSAGE_TEXT,
+                failure_description::FIELDS,
+                failure_description::CAUSES,
+                failure_description::OMITTED,
+                failure_description::TRUNCATED,
+                failure_description::REASON,
+                failure_description::ORIGIN,
+            ],
+            failure_description::SLOT_COUNT,
+        );
+        distinct(
+            &[
+                cancellation_description::REASON,
+                cancellation_description::ORIGIN,
+            ],
+            cancellation_description::SLOT_COUNT,
+        );
+        distinct(
+            &[
+                shared_storage_object::STATE,
+                shared_storage_object::MANAGER,
+                shared_storage_object::SIZE,
+            ],
+            shared_storage_object::NAMED_SLOTS,
+        );
+        distinct(
+            &[shared_reference::STORAGE, shared_reference::MODE],
+            shared_reference::SLOT_COUNT,
+        );
+        distinct(
+            &[
+                shared_storage_control::STORAGE,
+                shared_storage_control::PRINCIPAL,
+            ],
+            shared_storage_control::SLOT_COUNT,
+        );
+        distinct(
+            &[transfer_unit::REGION, transfer_unit::UNIT],
+            transfer_unit::SLOT_COUNT,
+        );
+        distinct(
+            &[transfer_result::UNIT, transfer_result::ROOT],
+            transfer_result::SLOT_COUNT,
+        );
+        distinct(
+            &[
+                transfer_receiver::ENDPOINT,
+                transfer_receiver::RECIPIENT,
+                transfer_receiver::STATE,
+                transfer_receiver::RESULT,
+            ],
+            transfer_receiver::SLOT_COUNT,
+        );
+        distinct(
+            &[
+                process_object::PID,
+                process_object::NAME,
+                process_object::BAND,
+            ],
+            process_object::SLOT_COUNT,
+        );
+    }
+
+    #[test]
+    fn shared_storage_cells_follow_the_named_slots() {
+        use shared_storage_object::*;
+        assert_eq!(value_slot(0), NAMED_SLOTS);
+        assert_eq!(orec_slot(0), NAMED_SLOTS + 1);
+        assert_eq!(value_slot(5), NAMED_SLOTS + 10);
+        assert_eq!(orec_slot(5), NAMED_SLOTS + 11);
+        assert_eq!(slot_count(0), NAMED_SLOTS);
+        assert_eq!(slot_count(4), NAMED_SLOTS + 8);
+        assert_eq!(EXCLUSIVE_ACTIVE & READONLY_COUNT_MASK, 0);
+        assert_eq!(
+            PENDING_EXTERNAL & (READONLY_COUNT_MASK | EXCLUSIVE_ACTIVE),
+            0
+        );
+        let mut states = vec![OREC_UNLOCKED, OREC_TX_LOCKED, OREC_GRANTED];
+        for state in &states {
+            assert_eq!(state & !OREC_STATE_MASK, 0);
+        }
+        states.sort_unstable();
+        states.dedup();
+        assert_eq!(states.len(), 3, "orec states are distinct");
+    }
+
+    #[test]
+    fn layout_version_2_adds_cause_and_band() {
+        assert_eq!(RUNTIME_LAYOUT_VERSION, 2);
+        assert_eq!(
+            exception_object::CAUSE,
+            exception_object::SIGNAL_CONTEXT + 1
+        );
+        assert_eq!(process_object::BAND, 2);
     }
 
     #[test]

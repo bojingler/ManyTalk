@@ -191,7 +191,8 @@ module documentation is the authoritative table. Essentials:
   object and the global's value.
 - Special objects per `mt_core::layout::special_objects` (CLASS_TABLE holds class objects at
   `0..n` and metaclass objects at `n..2n`; SYMBOL_TABLE sorted by UTF-8 bytes; WELL_KNOWN_CLASSES
-  by name, all 32 present). Image flags: `RUNTIME_LAYOUT_VERSION` in bits 0–15, `HAS_SOURCES`
+  by name, all 32 present — *amended 2026-10-17 (ADR-011): 50 from layout version 2, see the
+  notes below*). Image flags: `RUNTIME_LAYOUT_VERSION` in bits 0–15, `HAS_SOURCES`
   in bit 16, `BOOTED` in bit 17 (set once the in-image boot phase has run, ADR-009). Exactly one
   persisted root: the value-domain state bytes (`ValuesState`, 16 bytes) as
   a completed ByteArray; `mt_boot::open_image` restores `mt_values::Values` from it. Boot order:
@@ -226,6 +227,37 @@ module documentation is the authoritative table. Essentials:
   process per test, against the post-boot image (no initialisation in Rust), and writes the
   version-1 results schema of `docs/conformance.md` (`mode: reference`, test names
   `Package.Class>>selector`). The whole corpus suite runs in about a minute in release.
+
+## Implementation notes (runtime layout version 2: M2 slice 0, 2026-10-17; ADR-011 amendment)
+
+`mt_core::layout::RUNTIME_LAYOUT_VERSION` is **2** (image flag bits 0–15; `manytalk verify`
+compares it, `manytalk inspect` prints `layout version:   2`, `crates/manytalk/tests/cli.rs` and
+`crates/mt-boot/tests/image_round_trip.rs` assert it). The bytecode version stays 2. What changed:
+
+- **Well-known classes 32–49** (ADR-011 C.1), appended after the 32 of version 1 so that no
+  existing position moves: `Future`, `Task`, `CancellationCapability`, `Outcome`,
+  `FailureDescription`, `CancellationDescription`, `SharedStorage`, `SharedReference`,
+  `SharedStorageControl`, `TransferUnit`, `TransferResult`, `TransferReceiver`,
+  `BoundaryViolation`, `IndependentFailure`, `ResourceExhausted`, `TransferStateError`,
+  `AlreadyClaimed`, `InvalidCapture`; `inspect` reports `well-known classes: 50 of 50 present`.
+  The corpus packages `Kernel-Concurrency`, `Kernel-Shared` and `Kernel-Transfer` declare them.
+- **Runtime layouts** of ADR-011 C.2 in `mt_core::layout`: `future_object`, `task_object`,
+  `cancellation_capability`, `outcome_object`, `failure_description`, `cancellation_description`,
+  `shared_storage_object` (three named slots and `2·SIZE` indexed cells of value and orec),
+  `shared_reference`, `shared_storage_control`, `transfer_unit`, `transfer_result`,
+  `transfer_receiver`. The handles are `Tag::RUNTIME` objects without corpus instance variables;
+  `Outcome`, `FailureDescription`, `CancellationDescription`, `TransferUnit` and `TransferResult`
+  are read-only identity objects declared with `#instVars` in layout order, like
+  `RegionDescriptor`.
+- **`process_object.BAND`** (slot 2; `SLOT_COUNT` 3) for the own-process accessors, `nil` until
+  the scheduler records it.
+- **`exception_object.CAUSE`** (slot 2): `Exception` gains the instance variable `cause`
+  (`signal:cause:`, `cause`, `cause:`; ADR-011 F.2). `signalContext` and `cause` are
+  runtime-handled exception-control fields (§19.11.1): the boot plan's schema validator
+  (`BootErrorKind::Schema`, `mt_boot::plan`) accepts a schema that does not list them, rejects
+  them as payload fields, and otherwise requires every stored instance variable to be a declared
+  field or an explicit omission. Images built before this change are refused by `verify` (layout
+  version mismatch) and rebuilt by `manytalk build`.
 
 ## Consequences
 

@@ -34,20 +34,69 @@
 //!   stack order and prunes handler activations whose frames are gone.
 //! - **Cancellation** (§8): `requested` is set by anyone, delivered only when `mask_depth == 0`
 //!   at a safepoint; the runtime raises the mask while a cleanup runs.
+//! - **Wait edges** (ADR-011 B.1, §31.1): a parked process carries the [`WaitReason`] it waits
+//!   for in [`Process::wait_edge`]; the scheduler sets it at park and clears it at wake, moving it
+//!   to [`Process::last_wait`], which the re-executed primitive consumes
+//!   ([`Process::take_last_wait`]). Diagnostics report the reason's kind only, never a record
+//!   index or a worker.
 
 mod frame;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use mt_authority::AuthorityContext;
-use mt_core::{AttemptId, Oop};
+use mt_authority::{AuthorityContext, LeaseId};
+use mt_core::{ActorId, AttemptId, CheckpointId, ChildIdx, Deadline, EndpointIdx, Oop, ServiceId};
 use mt_heap::Roots;
 
 pub use frame::{
     FaultCompletion, Frame, FrameKind, FrameRef, Marker, NativeKind, Pending, TempLocation,
     Termination,
 };
+pub use mt_ledger::WaitList;
+
+/// Why a process is parked (ADR-011 B.1): the §31.1 wait edge, carried by
+/// [`Process::wait_edge`] while the process waits and by [`Process::last_wait`] once woken.
+///
+/// A primitive whose condition is unsatisfied registers the process where completion will find
+/// it (a record's [`WaitList`], the service table, the timer heap, a checkpoint's hold list) and
+/// answers `Park(reason)`; the interpreter pushes a `Resend` frame and the process re-executes
+/// the send on wake, re-validating its condition (B.2). Every park is a cancellation point when
+/// unmasked (B.4). The payloads are ids, never heap references, so a reason is plain data the
+/// collector ignores.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum WaitReason {
+    /// `value`, `join`, `exception` or `awaitOutcome` on a pending child.
+    Future(ChildIdx),
+    /// A `TransferReceiver` claim on a `Pending` endpoint.
+    Claim(EndpointIdx),
+    /// A lease return (M4).
+    Lease(LeaseId),
+    /// Waiting for mailbox admission (M3, Companion §3).
+    Mailbox(ActorId),
+    /// Holding at a scripted checkpoint whose predecessors have not been arrived at (A.1).
+    Checkpoint(CheckpointId),
+    /// A submitted blocking-service operation (`mt-net`) whose completion has not arrived.
+    Service(ServiceId),
+    /// `clockSleepMillis`; reference mode advances a virtual clock when idle (B.3).
+    Sleep(Deadline),
+}
+
+impl WaitReason {
+    /// The logical kind of the wait, as `diag.processes` reports it ("waiting on a future"):
+    /// `future`, `claim`, `lease`, `mailbox`, `checkpoint`, `service` or `sleep`.
+    pub const fn kind(self) -> &'static str {
+        match self {
+            WaitReason::Future(_) => "future",
+            WaitReason::Claim(_) => "claim",
+            WaitReason::Lease(_) => "lease",
+            WaitReason::Mailbox(_) => "mailbox",
+            WaitReason::Checkpoint(_) => "checkpoint",
+            WaitReason::Service(_) => "service",
+            WaitReason::Sleep(_) => "sleep",
+        }
+    }
+}
 
 /// Lifecycle state of a process (§8.5: exactly one terminal outcome).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -159,6 +208,12 @@ pub struct Process {
     /// The base priority band (§6.6, ADR-003: three bands; 1 is the normal band). Never
     /// starves and never overrides mandatory settlement.
     pub priority: u8,
+    /// The wait edge (§31.1, ADR-011 B.1): what the process is parked on, set by the scheduler
+    /// at park and cleared at wake; `None` while runnable or running.
+    pub wait_edge: Option<WaitReason>,
+    /// The reason the process was just woken from, for the re-executed primitive to consume
+    /// with [`take_last_wait`](Self::take_last_wait); `None` otherwise.
+    pub last_wait: Option<WaitReason>,
     generation: u64,
 }
 
@@ -181,8 +236,17 @@ impl Process {
             epoch: 0,
             steps: 0,
             priority: 1,
+            wait_edge: None,
+            last_wait: None,
             generation: 0,
         }
+    }
+
+    /// Takes the reason the process was just woken from (ADR-011 B.1): the resumed primitive
+    /// finds its completion by it (a service primitive takes `Service(id)`'s result, B.3) and
+    /// the slot is cleared, so a later unrelated park sees `None`.
+    pub fn take_last_wait(&mut self) -> Option<WaitReason> {
+        self.last_wait.take()
     }
 
     /// A reference to the frame at `index` (which must exist).
@@ -626,6 +690,50 @@ mod tests {
         let f = p.pop_frame().unwrap();
         assert!(f.is_native());
         assert_eq!(p.cancel.mask_depth, 0);
+    }
+
+    #[test]
+    fn wait_edges_are_plain_data_consumed_once() {
+        let mut p = process();
+        assert_eq!((p.wait_edge, p.last_wait), (None, None));
+        let reason = WaitReason::Future(ChildIdx::new(4, 1));
+        // At park the scheduler records the edge; at wake it moves it to last_wait.
+        p.wait_edge = Some(reason);
+        assert_eq!(p.wait_edge.map(WaitReason::kind), Some("future"));
+        p.last_wait = p.wait_edge.take();
+        assert_eq!(p.take_last_wait(), Some(reason));
+        assert_eq!(p.take_last_wait(), None, "consumed once");
+        let kinds: Vec<&str> = [
+            WaitReason::Future(ChildIdx::new(0, 0)),
+            WaitReason::Claim(EndpointIdx::new(0, 0)),
+            WaitReason::Lease(LeaseId(0)),
+            WaitReason::Mailbox(ActorId(0)),
+            WaitReason::Checkpoint(CheckpointId(0)),
+            WaitReason::Service(ServiceId(0)),
+            WaitReason::Sleep(Deadline(0)),
+        ]
+        .iter()
+        .map(|r| r.kind())
+        .collect();
+        assert_eq!(
+            kinds,
+            [
+                "future",
+                "claim",
+                "lease",
+                "mailbox",
+                "checkpoint",
+                "service",
+                "sleep"
+            ]
+        );
+        let mut waiters = WaitList::new();
+        waiters.push(mt_core::Pid(p.pid));
+        assert_eq!(waiters.drain().count(), 1);
+        // No oop lives in a wait reason, so the roots are unchanged by parking.
+        let mut visited = 0;
+        p.trace(&mut |_| visited += 1);
+        assert_eq!(visited, 1, "the Process object only");
     }
 
     #[test]

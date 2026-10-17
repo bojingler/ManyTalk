@@ -22,6 +22,10 @@ requests — kept apart from attempt-local derived cancellation, which lives in 
 (§16.7.12) — `pool`, `base_priority`, `trace`, `authority: AuthorityContext`, `child: LedgerIdx`,
 `txn: Option<AttemptId>`, `wait_edge` (§31.1).
 
+*Amended 2026-10-17 (ADR-011 B.1):* `wait_edge: Option<WaitReason>` with `mt_process::WaitReason =
+Future | Claim | Lease | Mailbox | Checkpoint | Service | Sleep` (ids only), set by the scheduler
+at park and cleared at wake into `last_wait`, which the re-executed primitive consumes.*
+
 **Continuation**: a heap-allocated segmented logical stack (linked 8 KB segments) of frames
 `{ method, pc, receiver, temps, operands, home: FrameId, epoch: AttemptEpoch, marker: None |
 Unwind | Handler | RuntimeCleanup | AbortBoundary }`. The interpreter is a flat loop; no native
@@ -41,6 +45,10 @@ mandatory settlement (§8.4). Delivery runs `Unwind` frames (`ensure:`), skips `
 (§8.3), then settles. The terminal outcome is a write-once slot in the ledger child record with
 failure-over-cancellation arbitration (§8.5, §8.9).
 
+*Amended 2026-10-17 (ADR-011 B.2, B.4):* a request that arrives while the process waits is delivered at
+the safepoint of the reissued send when it wakes (the `Resend` frame the park left behind), which
+is equivalent to delivery at `park()`; the wait is left unperformed.*
+
 **Scheduler**: N workers per pool (default N = cores), Chase–Lev deques plus a global injection
 queue, stealing filtered by pool eligibility (§6.6), three priority bands under weighted
 round-robin so base priority affects latency but never starves (§27.2). `park(p, reason)`
@@ -50,6 +58,15 @@ satisfied by running it (helping, §27.3); the scheduler — not the helper — 
 at sends and backward branches, carries GC, quiescence and cancellation. A schedule-injection
 hook (`Checkpoint reach: #name`) lets tests force orders. `--reference` replaces all of this with
 one deterministic seedable worker.
+
+*Amended 2026-10-17 (ADR-011 A.1–A.2):* `Step` gains `Parked(WaitReason)` and `Interpreter::park/unpark/
+parked` move to `mt_sched::ProcessSlot`; band weights default `[1, 4, 16]`; the scheduler starts
+with a mutex `WorkDeque` behind `push/pop/steal` and adopts Chase–Lev only with an ADR-007
+amendment; the quantum and the seeded choices (band, quantum, unscripted checkpoints, wake order)
+define reference mode. The multi-worker spike (`spikes/multi-worker-heap/RESULTS.md`) sets the
+default pool size to cores − 1 rather than N = cores and has workers spin at safepoints instead of
+parking for the handshake: at 15–16 busy threads the handshake p99 is OS preemption (45–66 µs,
+ms tail) while at 12 it equals the median, and parking costs 98–136 µs median with a ms p99.*
 
 **Admission ledger** (§27.6): fixed-capacity slabs reserved at VM start, grown only outside
 acceptance, intrusive links, registered as GC roots.
@@ -71,6 +88,15 @@ lives in `ChildRecord` from acceptance; the `Process` object and stack materiali
 (§27.6.7). Settlement is native code walking ledger links, descendant-first for lease trees
 (§27.6.8), under `mask_depth > 0`. Every allocation carries an `AllocationClass { Application,
 Admission, Settlement, Reporting }`.
+
+*Amended 2026-10-17 (ADR-011 C.1, C.3, G):* `ChildRecord` and `EndpointRecord` carry the fields of
+ADR-011 C.3 (write-once `OutcomeSlot`, the shared `requested` word, `MinimalFailure`, `WaitList`,
+the handle oop, result mode, control principal; endpoint recipient, producer, unit, root,
+failure); a record lives from acceptance to settlement, which copies the terminal outcome into
+the handle object and frees the record, so a settled handle needs no record. `Process` objects of
+children are created eagerly at acceptance in both modes (the open question below is closed).
+`AllocationClass` is `mt_core::AllocationClass`; the fault hook is `mt_ledger::check(point,
+class, operation)`.*
 
 **Published capacities (defaults, VM flags)**: 65 536 child records, 16 384 lease records,
 16 384 endpoint records, 4 096 aggregate records, aggregate retention `K = 16` keeping the
@@ -171,5 +197,8 @@ expected frame kind and method, because "park inside primitive X" is ambiguous o
   itself (one worker in M1); in M2 `mt-sched`'s `Quiescer` runs the real handshake and calls a
   collect variant that assumes quiescence.
 - Priority band weights and the default pool configuration.
+  *Closed 2026-10-17 (ADR-011 A.1, Evidence):* weights `[1, 4, 16]`; one default pool of cores − 1
+  workers plus a flag-configured second pool.*
 - Whether `Process` objects for parallel-collection callbacks are materialised eagerly in
   reference mode for simpler debugging.
+  *Closed 2026-10-17 (ADR-011 C.3):* eagerly at acceptance in both modes.*

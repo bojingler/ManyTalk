@@ -120,7 +120,13 @@ versioned cells, endpoints, failure publication, ledger skeleton, the Checkpoint
 collection across workers and work stealing on 16 cores, and the stage-2 conformance plan
 (`docs/conformance.md`, `conformance/stage2-plan.toml`) assigns the 59 rows their test form and
 package. Implementation streams follow the ADR: reference executor (WS-A), facilities (WS-F),
-corpus (WS-C), conformance (WS-D), processes tool (WS-E), parallel executor (WS-A2).
+corpus (WS-C), conformance (WS-D), processes tool (WS-E), parallel executor (WS-A2). Slice 0 of
+ADR-011 I landed the same day: the id newtypes, `InjectionPoint`/`FaultOperation` and the C.2
+layouts in `mt-core` (runtime layout version 2, 50 well-known classes), `WaitReason`/`wait_edge`
+in `mt-process`, the fault hook in `mt-ledger`, `ScheduleProgress::arrive` and the
+`FaultGovernor` adapter in `mt-conformance`, the corpus skeletons `Kernel-Concurrency`,
+`Kernel-Shared`, `Kernel-Transfer` with `Exception cause`, and the ADR amendments; the spike's
+numbers are in ADR-011's Evidence.
 
 Exit: every stage-2 matrix row green — the §34.3 groups for futures, transfers, closures, safe
 callables, outcome observation, endpoints and handles, plus the escape-schema bullets that do not
@@ -196,7 +202,7 @@ with the facilities of work streams A and F in the same milestone.
 | Milestone | The corpus starts to use |
 |---|---|
 | M1 | `Smalltalk bootstrap`: `#globals` instances and class-side `initialize` run in the shared boot process during `manytalk build`; value classes for all immutable kernel data; escape schemas on every exception |
-| M2 | `Future`/`Task` facilities; `TestRunner` runs each test in its own `Task` and records outcomes through `awaitOutcome` (safe descriptions, not exceptions); one task per web connection; `SharedStorage`-backed `SharedDictionary` for the web session table and the Transcript listener registry; sort blocks and predicates offered to other processes as `SafeCallable`s |
+| M2 | `Future`/`Task` facilities; `TestRunner` runs each test in its own `Task` and records outcomes through `awaitOutcome` (safe descriptions, not exceptions); one task per web connection; `SharedStorage`-backed `SharedDictionary` for the web session table (single writer) and `SharedQueue` for transcript fan-out (ADR-011 H.5 — the listener registry in shared storage is dropped: a multi-writer registry cannot be built safely from M2's facilities); sort blocks and predicates offered to other processes as `SafeCallable`s |
 | M3 | `Transcript` as an actor (`show:` asynchronous, `addListener:` a request); listener and session actors in the web server; `ToolSession` actor; wait-chain diagnostics in `RuntimeDiagnostics` |
 | M4 | `Collection` parallel protocols (`parallelCollect:`, `parallelDo:`, `parallelFold:`, `parallelReduceFixed:`, `parallelCollectTransfer:`) with authority plans, used by the kernel (`parallelSort:` via safe callables); `TestRunner` under a `TaskScope`; allocation leases and temporary footprints in the graph-building examples as kernel patterns; the in-image compiler compiles packages with `parallelCollect:` |
 | M5–M6 | `atomic:` for compound updates of `SharedDictionary` and of data globals; transactional collection operations in the examples |

@@ -3,9 +3,12 @@
 //!
 //! Specification: §1 (object model — the identity/value branch and completion bits), §2 (identity
 //! hashes and stable 64-bit object IDs), §3.2 (a tagged word is the atomic reference unit),
-//! §4.11.4 (error categories), §27.6 (allocation classes). ADR-001 fixes the header layout and the
-//! ID encoding (binding), ADR-002 the semantics of the H1 ownership tag, ADR-006 hook 2 the
-//! reserved header bits and the reserved oop tag for deferred references (§25).
+//! §4.11.4 (error categories), §27.6 (allocation classes), §27.6.10 (injection points). ADR-001
+//! fixes the header layout and the ID encoding (binding), ADR-002 the semantics of the H1
+//! ownership tag, ADR-006 hook 2 the reserved header bits and the reserved oop tag for deferred
+//! references (§25), ADR-011 the M2 ids ([`Pid`], [`ChildIdx`], [`EndpointIdx`], [`PoolId`],
+//! [`CheckpointId`], [`ServiceId`]), the fault vocabulary ([`InjectionPoint`],
+//! [`FaultOperation`]) and the runtime layouts of the concurrency facilities (`layout`).
 //!
 //! # Invariants maintained
 //!
@@ -17,6 +20,8 @@
 //!   Nothing in this crate can produce a deferred reference; only [`Oop::is_deferred`] exists.
 //! - An [`ObjectId`] is a 48-bit counter value plus 16 reserved high bits that are stored and
 //!   returned verbatim and never interpreted (decision D5).
+//! - A packed record index ([`ChildIdx::pack`], [`EndpointIdx::pack`]) is a non-negative
+//!   SmallInteger and unpacks to the same slot and generation.
 //!
 //! This crate performs no allocation, no I/O and no `unsafe` operations; it only names bits.
 // The workspace denies `unsafe_code`; this crate is one of the two allowed to opt in (ADR-007),
@@ -28,7 +33,12 @@ mod ids;
 pub mod layout;
 mod oop;
 
-pub use categories::{AllocationClass, ErrorCategory};
+pub use categories::{
+    AllocationClass, ErrorCategory, FaultOperation, InjectionPoint, UnknownSymbol,
+};
 pub use header::{Branch, ClassIndex, Format, Header0, Header1, Tag};
-pub use ids::{AttemptId, InvalidObjectId, ObjectId, WorkerId};
+pub use ids::{
+    ActorId, AttemptId, CheckpointId, ChildIdx, Deadline, EndpointIdx, INDEX_HALF_BITS,
+    INDEX_HALF_MAX, INDEX_MAX, InvalidObjectId, ObjectId, Pid, PoolId, ServiceId, WorkerId,
+};
 pub use oop::{Oop, OopKind};

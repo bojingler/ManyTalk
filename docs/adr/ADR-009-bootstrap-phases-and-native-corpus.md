@@ -64,6 +64,13 @@ remains the stage-0 compiler for the kernel and the oracle of the fixpoint test.
   state with concurrent writers becomes `SharedStorage` (§4.14, M2) or an actor (§13, M3) —
   `Transcript` becomes an actor whose `show:` is an asynchronous send and whose `addListener:` is
   a request; compound updates of shared structures use `atomic:` (M5).
+  *Amended 2026-10-17 (ADR-011 E.3):* enforced from M2 — a write into region 0 (a global binding, a
+  class-side slot, a slot of a `#globals` instance) is boundary validated and rejects a
+  process-owned reference with `BoundaryViolation`, so a class-side cache or a global holds values,
+  read-only objects, protocol objects and objects the boot process allocated, never a
+  process-owned object; lazily built class-side caches are built in `bootstrapClasses` or live in
+  `SharedStorage`. M1's `Transcript addListener:` storing a process-owned block into a shared
+  `OrderedCollection` is exactly what this rejects (ADR-011 H.5 replaces it).*
 - **P2 Immutable by default.** Data that crosses processes is a value (`String`, `Symbol`,
   `ByteArray`, `Association`, `Interval`, `Fraction`; later `Point`, `Rectangle`, `Date`, `Time`,
   `Message`) or a read-only literal; identity collections stay process-owned. An indexed value
@@ -77,6 +84,11 @@ remains the stage-0 compiler for the kernel and the oracle of the fixpoint test.
   `TaskScope` (M4; independent `Task`s with `awaitOutcome` as the M2 step); the web server runs a
   task per connection (M2) and an actor per listener and session (M3); the in-image compiler
   compiles packages in parallel (phase 3).
+  *Amended 2026-10-17 (ADR-011 H.5):* the M2 row of the roadmap's corpus table reads
+  "`SharedStorage`-backed `SharedDictionary` for the web session table (single writer) and
+  `SharedQueue` for transcript fan-out" instead of a Transcript listener registry in shared
+  storage — a multi-writer registry cannot be built safely from M2's facilities alone (no
+  compare-and-swap, no actor).*
 - **P5 Ownership-aware builders.** `StringBuilder` and `ByteBuffer` grow inside the owner's
   allocation domain (already); graph builders use allocation leases and temporary footprints
   where the specification prescribes them (§4.21–4.23) — the required examples become kernel

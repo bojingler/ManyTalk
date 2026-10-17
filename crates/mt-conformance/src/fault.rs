@@ -1,230 +1,39 @@
 //! Fault injection at the resource-exhaustion points of §27.6.10.
 //!
-//! Before every allocation it makes on behalf of an accepted obligation the runtime asks its
-//! [`FaultInjection`] handle, which defers to a [`Governor`]: `should_fail(point, class)`.
-//! `true` means the allocation must behave exactly as if the allocator had failed, and the test
-//! then checks the required result of that table row (no partial acceptance, safe failure and
-//! settlement, allocation-free lease return, ...). Tests must distinguish application allocation
-//! failure from failure of admission bookkeeping (§27.6.10), which is why every decision carries
-//! an [`AllocationClass`].
+//! The vocabulary is `mt-core`'s — [`InjectionPoint`] (the seven table rows),
+//! [`AllocationClass`] and the operation discriminator [`FaultOperation`] — and the runtime-side
+//! hook is `mt-ledger`'s ([`FaultGovernor`], `mt_ledger::check`, [`InjectedFailure`]; ADR-011 G).
+//! Both are re-exported here. This module holds the test side: the allocator-level [`Governor`]
+//! decision and the [`FaultInjection`] handle the heap's allocation path consults before every
+//! allocation it makes on behalf of an accepted obligation, and the [`CountingGovernor`] ("fail
+//! the n-th allocation of class C at point P during operation O"), which implements both traits
+//! so one governor can be installed runtime-wide with `mt_ledger::set_governor` under the
+//! `fault-injection` feature and asked whether it [`fired`](CountingGovernor::fired).
+//!
+//! `true` from a governor means the allocation must behave exactly as if the allocator had
+//! failed, and the test then checks the required result of that table row (no partial
+//! acceptance, safe failure and settlement, allocation-free lease return, ...). Tests must
+//! distinguish application allocation failure from failure of admission bookkeeping (§27.6.10),
+//! which is why every decision carries an [`AllocationClass`]; the operation lets F-34.3-027
+//! target a publication's compound acceptance rather than the creation's (harness requirement 9).
 //!
 //! The corpus-facing form is `RuntimeFaultInjection failAt: #beforeCompoundAcceptance
-//! class: #admission nth: 1 during: [...]`; the symbol names are those of
-//! [`InjectionPoint::symbol`] and [`AllocationClass::symbol`].
+//! class: #admission operation: #escrowPublish nth: 1 during: [...]` (and the form without
+//! `operation:`, meaning any); the symbol names are those of [`InjectionPoint::symbol`],
+//! [`AllocationClass::symbol`] and [`FaultOperation::symbol`].
 
 use std::fmt;
-use std::str::FromStr;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
-/// The injection points of §27.6.10, one per table row (matrix IDs `X-27.6.10-01` to `-07`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum InjectionPoint {
-    /// Row 1, immediately before compound acceptance. Required: no child, lease, endpoint or
-    /// partial authority change is established.
-    BeforeCompoundAcceptance,
-    /// Row 2, after child acceptance but before application execution. Required: the accepted
-    /// child records a safe failure, settles, and returns its authority.
-    AfterChildAcceptance,
-    /// Row 3, during failure encoding or reconstruction. Required: correct rollback and
-    /// settlement; minimal safe failure without rejected references.
-    DuringFailureEncoding,
-    /// Row 4, during transfer-result collection assembly. Required: no partial claim; all
-    /// unclaimed escrowed units undergo required abandonment and managed discard.
-    DuringTransferCollectionAssembly,
-    /// Row 5, during nested lease return. Required: complete descendant-first return and
-    /// consolidation without new bookkeeping allocation.
-    DuringNestedLeaseReturn,
-    /// Row 6, after an ordinary Level 0 effect is published. Required: preserve the irrevocable
-    /// prefix; do not repeat or retract the effect.
-    AfterLevel0EffectPublished,
-    /// Row 7, during aggregate construction. Required: deliver a bounded, explicitly truncated
-    /// aggregate preserving failure-over-cancellation arbitration.
-    DuringAggregateConstruction,
-}
+pub use mt_core::{AllocationClass, FaultOperation, InjectionPoint, UnknownSymbol};
+pub use mt_ledger::{FaultGovernor, InjectedFailure};
 
-impl InjectionPoint {
-    /// Every injection point, in table order.
-    pub const ALL: [InjectionPoint; 7] = [
-        InjectionPoint::BeforeCompoundAcceptance,
-        InjectionPoint::AfterChildAcceptance,
-        InjectionPoint::DuringFailureEncoding,
-        InjectionPoint::DuringTransferCollectionAssembly,
-        InjectionPoint::DuringNestedLeaseReturn,
-        InjectionPoint::AfterLevel0EffectPublished,
-        InjectionPoint::DuringAggregateConstruction,
-    ];
-
-    /// The 1-based row of the §27.6.10 table.
-    pub const fn row(self) -> u8 {
-        match self {
-            InjectionPoint::BeforeCompoundAcceptance => 1,
-            InjectionPoint::AfterChildAcceptance => 2,
-            InjectionPoint::DuringFailureEncoding => 3,
-            InjectionPoint::DuringTransferCollectionAssembly => 4,
-            InjectionPoint::DuringNestedLeaseReturn => 5,
-            InjectionPoint::AfterLevel0EffectPublished => 6,
-            InjectionPoint::DuringAggregateConstruction => 7,
-        }
-    }
-
-    /// The conformance-matrix requirement ID of the row, e.g. `X-27.6.10-01`.
-    pub const fn requirement_id(self) -> &'static str {
-        match self {
-            InjectionPoint::BeforeCompoundAcceptance => "X-27.6.10-01",
-            InjectionPoint::AfterChildAcceptance => "X-27.6.10-02",
-            InjectionPoint::DuringFailureEncoding => "X-27.6.10-03",
-            InjectionPoint::DuringTransferCollectionAssembly => "X-27.6.10-04",
-            InjectionPoint::DuringNestedLeaseReturn => "X-27.6.10-05",
-            InjectionPoint::AfterLevel0EffectPublished => "X-27.6.10-06",
-            InjectionPoint::DuringAggregateConstruction => "X-27.6.10-07",
-        }
-    }
-
-    /// The Smalltalk symbol naming the point (`failAt: #beforeCompoundAcceptance`).
-    pub const fn symbol(self) -> &'static str {
-        match self {
-            InjectionPoint::BeforeCompoundAcceptance => "beforeCompoundAcceptance",
-            InjectionPoint::AfterChildAcceptance => "afterChildAcceptance",
-            InjectionPoint::DuringFailureEncoding => "duringFailureEncoding",
-            InjectionPoint::DuringTransferCollectionAssembly => "duringTransferCollectionAssembly",
-            InjectionPoint::DuringNestedLeaseReturn => "duringNestedLeaseReturn",
-            InjectionPoint::AfterLevel0EffectPublished => "afterLevel0EffectPublished",
-            InjectionPoint::DuringAggregateConstruction => "duringAggregateConstruction",
-        }
-    }
-
-    /// The "Required result" cell of the row, verbatim from the specification.
-    pub const fn required_result(self) -> &'static str {
-        match self {
-            InjectionPoint::BeforeCompoundAcceptance => {
-                "No child, lease, endpoint, or partial authority change is established"
-            }
-            InjectionPoint::AfterChildAcceptance => {
-                "Accepted child records a safe failure, settles, and returns its authority"
-            }
-            InjectionPoint::DuringFailureEncoding => {
-                "Correct rollback and settlement; minimal safe failure without rejected references"
-            }
-            InjectionPoint::DuringTransferCollectionAssembly => {
-                "No partial claim; all unclaimed escrowed units undergo required abandonment and managed discard"
-            }
-            InjectionPoint::DuringNestedLeaseReturn => {
-                "Complete descendant-first return and consolidation without new bookkeeping allocation"
-            }
-            InjectionPoint::AfterLevel0EffectPublished => {
-                "Preserve the irrevocable prefix; do not repeat or retract the effect"
-            }
-            InjectionPoint::DuringAggregateConstruction => {
-                "Deliver a bounded, explicitly truncated aggregate preserving failure-over-cancellation arbitration"
-            }
-        }
-    }
-}
-
-impl fmt::Display for InjectionPoint {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.symbol())
-    }
-}
-
-/// A symbol that names no [`InjectionPoint`] or [`AllocationClass`].
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct UnknownSymbol {
-    /// What was being parsed: `"injection point"` or `"allocation class"`.
-    pub kind: &'static str,
-    /// The rejected input.
-    pub symbol: String,
-}
-
-impl fmt::Display for UnknownSymbol {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "unknown {} #{}", self.kind, self.symbol)
-    }
-}
-
-impl std::error::Error for UnknownSymbol {}
-
-impl FromStr for InjectionPoint {
-    type Err = UnknownSymbol;
-
-    /// Parses a [`symbol`](Self::symbol), with or without a leading `#`.
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let name = s.strip_prefix('#').unwrap_or(s);
-        InjectionPoint::ALL
-            .into_iter()
-            .find(|p| p.symbol() == name)
-            .ok_or_else(|| UnknownSymbol {
-                kind: "injection point",
-                symbol: name.to_owned(),
-            })
-    }
-}
-
-/// The class of a runtime allocation (§27.6.1, ADR-003).
-///
-/// Declared here for the M1 slice so that the governor API has a type to speak about; it moves
-/// to `mt-core` once WS-A lands the ledger's allocation plumbing, and this definition becomes a
-/// re-export. Do not add logic to it here.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum AllocationClass {
-    /// Ordinary application execution resources (objects the program allocates).
-    Application,
-    /// Resources required to admit an operation: ledger records secured before acceptance.
-    Admission,
-    /// Resources for mandatory settlement and disposition. Settlement must never allocate
-    /// (§27.6.8); an allocation of this class is a runtime bug that debug builds assert on.
-    Settlement,
-    /// Optional detailed reporting: failure encoding, reconstruction, aggregate detail.
-    Reporting,
-}
-
-impl AllocationClass {
-    /// Every class, in the order of §27.6.1.
-    pub const ALL: [AllocationClass; 4] = [
-        AllocationClass::Application,
-        AllocationClass::Admission,
-        AllocationClass::Settlement,
-        AllocationClass::Reporting,
-    ];
-
-    /// The Smalltalk symbol naming the class (`class: #admission`).
-    pub const fn symbol(self) -> &'static str {
-        match self {
-            AllocationClass::Application => "application",
-            AllocationClass::Admission => "admission",
-            AllocationClass::Settlement => "settlement",
-            AllocationClass::Reporting => "reporting",
-        }
-    }
-}
-
-impl fmt::Display for AllocationClass {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.symbol())
-    }
-}
-
-impl FromStr for AllocationClass {
-    type Err = UnknownSymbol;
-
-    /// Parses a [`symbol`](Self::symbol), with or without a leading `#`.
-    fn from_str(s: &str) -> Result<Self, Self::Err> {
-        let name = s.strip_prefix('#').unwrap_or(s);
-        AllocationClass::ALL
-            .into_iter()
-            .find(|c| c.symbol() == name)
-            .ok_or_else(|| UnknownSymbol {
-                kind: "allocation class",
-                symbol: name.to_owned(),
-            })
-    }
-}
-
-/// Decides whether an allocation must fail.
+/// Decides whether an allocation must fail, at the allocator level where no operation is known.
 ///
 /// The runtime calls `should_fail` on the worker performing the allocation, so implementations
 /// are shared between threads (`Send + Sync`) and keep any state behind interior mutability.
+/// The operation-aware form is [`FaultGovernor`]; the governors of this module implement both.
 pub trait Governor: Send + Sync {
     /// `true` when the allocation of `class` at `point` must behave as an allocator failure.
     fn should_fail(&self, point: InjectionPoint, class: AllocationClass) -> bool;
@@ -240,27 +49,61 @@ impl Governor for NeverFail {
     }
 }
 
-/// Fails the `nth` allocation (1-based) of one class at one point, exactly once.
+impl FaultGovernor for NeverFail {
+    fn should_fail(
+        &self,
+        _point: InjectionPoint,
+        _class: AllocationClass,
+        _operation: FaultOperation,
+    ) -> bool {
+        false
+    }
+
+    fn fired(&self) -> bool {
+        false
+    }
+}
+
+/// Fails the `nth` allocation (1-based) of one class at one point, during one operation (or
+/// any), exactly once.
 ///
-/// Allocations of other classes or at other points are never counted. [`seen`](Self::seen) and
-/// [`fired`](Self::fired) let a test assert that the injection point was actually reached, so a
-/// test cannot pass vacuously because the scenario never allocated.
+/// Allocations of other classes, at other points or during other operations are never counted.
+/// [`seen`](Self::seen) and [`fired`](Self::fired) let a test assert that the injection point
+/// was actually reached, so a test cannot pass vacuously because the scenario never allocated.
 #[derive(Debug)]
 pub struct CountingGovernor {
     point: InjectionPoint,
     class: AllocationClass,
+    operation: FaultOperation,
     nth: u64,
     seen: AtomicU64,
     fired: AtomicBool,
 }
 
 impl CountingGovernor {
-    /// A governor failing the `nth` allocation of `class` at `point`.
+    /// A governor failing the `nth` allocation of `class` at `point`, whatever the operation
+    /// ([`FaultOperation::Any`]).
     ///
     /// # Panics
     ///
     /// When `nth == 0`: the count is 1-based and a zeroth allocation would never fire.
     pub fn new(point: InjectionPoint, class: AllocationClass, nth: u64) -> Self {
+        Self::for_operation(point, class, FaultOperation::Any, nth)
+    }
+
+    /// A governor failing the `nth` allocation of `class` at `point` during `operation`
+    /// (`Any` matches every operation; a specific operation is matched only by call sites
+    /// naming it).
+    ///
+    /// # Panics
+    ///
+    /// When `nth == 0`.
+    pub fn for_operation(
+        point: InjectionPoint,
+        class: AllocationClass,
+        operation: FaultOperation,
+        nth: u64,
+    ) -> Self {
         assert!(
             nth >= 1,
             "CountingGovernor: nth is 1-based, 0 would never fire"
@@ -268,6 +111,7 @@ impl CountingGovernor {
         CountingGovernor {
             point,
             class,
+            operation,
             nth,
             seen: AtomicU64::new(0),
             fired: AtomicBool::new(false),
@@ -282,6 +126,11 @@ impl CountingGovernor {
     /// The allocation class this governor watches.
     pub const fn class(&self) -> AllocationClass {
         self.class
+    }
+
+    /// The operation filter (`Any` for every operation).
+    pub const fn operation(&self) -> FaultOperation {
+        self.operation
     }
 
     /// Which matching allocation fails (1-based).
@@ -304,13 +153,8 @@ impl CountingGovernor {
         self.seen.store(0, Ordering::Release);
         self.fired.store(false, Ordering::Release);
     }
-}
 
-impl Governor for CountingGovernor {
-    fn should_fail(&self, point: InjectionPoint, class: AllocationClass) -> bool {
-        if point != self.point || class != self.class {
-            return false;
-        }
+    fn count_match(&self) -> bool {
         let n = self.seen.fetch_add(1, Ordering::AcqRel) + 1;
         if n == self.nth {
             self.fired.store(true, Ordering::Release);
@@ -321,34 +165,37 @@ impl Governor for CountingGovernor {
     }
 }
 
-/// An allocator failure a governor injected.
-///
-/// The runtime converts it into the facility's resource failure through the minimal
-/// representation of §27.6.4; the class tells the reason code apart (application resource
-/// exhaustion versus admission or reporting exhaustion).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct InjectedFailure {
-    /// Where the allocation was attempted.
-    pub point: InjectionPoint,
-    /// What kind of allocation failed.
-    pub class: AllocationClass,
-}
-
-impl fmt::Display for InjectedFailure {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(
-            f,
-            "injected allocation failure: {} allocation at #{}",
-            self.class, self.point
-        )
+impl Governor for CountingGovernor {
+    /// The allocator-level form: the call site names no operation, so only a governor whose
+    /// filter is `Any` can match.
+    fn should_fail(&self, point: InjectionPoint, class: AllocationClass) -> bool {
+        FaultGovernor::should_fail(self, point, class, FaultOperation::Any)
     }
 }
 
-impl std::error::Error for InjectedFailure {}
+impl FaultGovernor for CountingGovernor {
+    fn should_fail(
+        &self,
+        point: InjectionPoint,
+        class: AllocationClass,
+        operation: FaultOperation,
+    ) -> bool {
+        if point != self.point || class != self.class || !self.operation.matches(operation) {
+            return false;
+        }
+        self.count_match()
+    }
 
-/// The runtime's handle on fault injection: disabled in production, a governor under test.
+    fn fired(&self) -> bool {
+        CountingGovernor::fired(self)
+    }
+}
+
+/// The runtime's allocator-level handle on fault injection: disabled in production, a governor
+/// under test.
 ///
-/// Cloning shares the governor, so one handle per worker is cheap.
+/// Cloning shares the governor, so one handle per worker is cheap. Operation-specific checks go
+/// through `mt_ledger::check` (ADR-011 G); this handle reports [`FaultOperation::Any`].
 #[derive(Clone, Default)]
 pub struct FaultInjection {
     governor: Option<Arc<dyn Governor>>,
@@ -379,9 +226,11 @@ impl FaultInjection {
         class: AllocationClass,
     ) -> Result<(), InjectedFailure> {
         match &self.governor {
-            Some(governor) if governor.should_fail(point, class) => {
-                Err(InjectedFailure { point, class })
-            }
+            Some(governor) if governor.should_fail(point, class) => Err(InjectedFailure {
+                point,
+                class,
+                operation: FaultOperation::Any,
+            }),
             _ => Ok(()),
         }
     }
@@ -398,57 +247,29 @@ impl fmt::Debug for FaultInjection {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::collections::HashSet;
     use std::thread;
 
     #[test]
-    fn the_seven_rows_are_distinct_and_numbered_in_table_order() {
-        let rows: Vec<u8> = InjectionPoint::ALL.iter().map(|p| p.row()).collect();
-        assert_eq!(rows, vec![1, 2, 3, 4, 5, 6, 7]);
-        let ids: HashSet<&str> = InjectionPoint::ALL
-            .iter()
-            .map(|p| p.requirement_id())
-            .collect();
-        assert_eq!(ids.len(), 7);
-        for point in InjectionPoint::ALL {
-            assert_eq!(
-                point.requirement_id(),
-                format!("X-27.6.10-{:02}", point.row())
-            );
-            assert!(!point.required_result().is_empty());
-        }
-    }
-
-    #[test]
-    fn injection_point_symbols_round_trip() {
-        for point in InjectionPoint::ALL {
-            assert_eq!(point.symbol().parse::<InjectionPoint>(), Ok(point));
-            assert_eq!(format!("#{point}").parse::<InjectionPoint>(), Ok(point));
-        }
+    fn the_vocabulary_is_mt_core_s() {
+        // The re-exports are the single definitions: a conformance governor and the ledger hook
+        // speak about the same types.
+        let point: mt_core::InjectionPoint = InjectionPoint::BeforeCompoundAcceptance;
+        let class: mt_core::AllocationClass = AllocationClass::Admission;
+        let operation: mt_core::FaultOperation = FaultOperation::EscrowPublish;
+        assert_eq!(point.requirement_id(), "X-27.6.10-01");
+        assert_eq!(class.symbol(), "admission");
+        assert_eq!(operation.symbol(), "escrowPublish");
         assert_eq!(
-            "#duringCoffeeBreak".parse::<InjectionPoint>(),
-            Err(UnknownSymbol {
-                kind: "injection point",
-                symbol: "duringCoffeeBreak".to_owned()
-            })
+            "#afterChildAcceptance".parse::<InjectionPoint>(),
+            Ok(InjectionPoint::AfterChildAcceptance)
         );
         assert_eq!(
-            "#duringCoffeeBreak"
+            "#nowhere"
                 .parse::<InjectionPoint>()
                 .unwrap_err()
                 .to_string(),
-            "unknown injection point #duringCoffeeBreak"
+            "unknown injection point #nowhere"
         );
-    }
-
-    #[test]
-    fn allocation_class_symbols_round_trip() {
-        for class in AllocationClass::ALL {
-            assert_eq!(class.symbol().parse::<AllocationClass>(), Ok(class));
-            assert_eq!(format!("#{class}").parse::<AllocationClass>(), Ok(class));
-        }
-        assert!("#bookkeeping".parse::<AllocationClass>().is_err());
-        assert_eq!(AllocationClass::Admission.to_string(), "admission");
     }
 
     #[test]
@@ -460,7 +281,8 @@ mod tests {
         );
         let decisions: Vec<bool> = (0..5)
             .map(|_| {
-                governor.should_fail(
+                Governor::should_fail(
+                    &governor,
                     InjectionPoint::BeforeCompoundAcceptance,
                     AllocationClass::Admission,
                 )
@@ -470,10 +292,16 @@ mod tests {
         assert_eq!(governor.seen(), 5);
         assert!(governor.fired());
         assert_eq!(
-            (governor.point(), governor.class(), governor.nth()),
+            (
+                governor.point(),
+                governor.class(),
+                governor.operation(),
+                governor.nth()
+            ),
             (
                 InjectionPoint::BeforeCompoundAcceptance,
                 AllocationClass::Admission,
+                FaultOperation::Any,
                 3
             )
         );
@@ -486,21 +314,114 @@ mod tests {
             AllocationClass::Admission,
             1,
         );
-        assert!(!governor.should_fail(
+        assert!(!Governor::should_fail(
+            &governor,
             InjectionPoint::DuringNestedLeaseReturn,
             AllocationClass::Application
         ));
-        assert!(!governor.should_fail(
+        assert!(!Governor::should_fail(
+            &governor,
             InjectionPoint::AfterChildAcceptance,
             AllocationClass::Admission
         ));
         assert_eq!(governor.seen(), 0);
         assert!(!governor.fired());
-        assert!(governor.should_fail(
+        assert!(Governor::should_fail(
+            &governor,
             InjectionPoint::DuringNestedLeaseReturn,
             AllocationClass::Admission
         ));
         assert!(governor.fired());
+    }
+
+    #[test]
+    fn counting_governor_filters_by_operation() {
+        // F-34.3-027: target the publication's compound acceptance, not the creation's.
+        let governor = CountingGovernor::for_operation(
+            InjectionPoint::BeforeCompoundAcceptance,
+            AllocationClass::Admission,
+            FaultOperation::EscrowPublish,
+            1,
+        );
+        assert_eq!(governor.operation(), FaultOperation::EscrowPublish);
+        assert!(!FaultGovernor::should_fail(
+            &governor,
+            InjectionPoint::BeforeCompoundAcceptance,
+            AllocationClass::Admission,
+            FaultOperation::ChildCreate
+        ));
+        assert!(
+            !Governor::should_fail(
+                &governor,
+                InjectionPoint::BeforeCompoundAcceptance,
+                AllocationClass::Admission
+            ),
+            "an allocator-level check names no operation and cannot match a specific filter"
+        );
+        assert_eq!(
+            governor.seen(),
+            0,
+            "non-matching operations are not counted"
+        );
+        assert!(FaultGovernor::should_fail(
+            &governor,
+            InjectionPoint::BeforeCompoundAcceptance,
+            AllocationClass::Admission,
+            FaultOperation::EscrowPublish
+        ));
+        assert!(FaultGovernor::fired(&governor));
+        assert!(!FaultGovernor::should_fail(
+            &governor,
+            InjectionPoint::BeforeCompoundAcceptance,
+            AllocationClass::Admission,
+            FaultOperation::EscrowPublish
+        ));
+        assert_eq!(governor.seen(), 2);
+
+        // `Any` matches every operation, including an unspecific call site.
+        let any = CountingGovernor::new(
+            InjectionPoint::AfterChildAcceptance,
+            AllocationClass::Application,
+            2,
+        );
+        assert!(!FaultGovernor::should_fail(
+            &any,
+            InjectionPoint::AfterChildAcceptance,
+            AllocationClass::Application,
+            FaultOperation::ChildCreate
+        ));
+        assert!(Governor::should_fail(
+            &any,
+            InjectionPoint::AfterChildAcceptance,
+            AllocationClass::Application
+        ));
+        assert_eq!(any.seen(), 2);
+    }
+
+    #[test]
+    fn governors_are_fault_governor_trait_objects() {
+        let counting: Arc<dyn FaultGovernor> = Arc::new(CountingGovernor::for_operation(
+            InjectionPoint::DuringFailureEncoding,
+            AllocationClass::Reporting,
+            FaultOperation::FailureEncode,
+            1,
+        ));
+        assert!(!counting.fired());
+        assert!(counting.should_fail(
+            InjectionPoint::DuringFailureEncoding,
+            AllocationClass::Reporting,
+            FaultOperation::FailureEncode
+        ));
+        assert!(counting.fired());
+        let never: Arc<dyn FaultGovernor> = Arc::new(NeverFail);
+        for operation in FaultOperation::ALL {
+            assert!(!never.should_fail(
+                InjectionPoint::BeforeCompoundAcceptance,
+                AllocationClass::Admission,
+                operation
+            ));
+        }
+        assert!(!never.fired());
     }
 
     #[test]
@@ -510,17 +431,20 @@ mod tests {
             AllocationClass::Application,
             1,
         );
-        assert!(governor.should_fail(
+        assert!(Governor::should_fail(
+            &governor,
             InjectionPoint::AfterChildAcceptance,
             AllocationClass::Application
         ));
-        assert!(!governor.should_fail(
+        assert!(!Governor::should_fail(
+            &governor,
             InjectionPoint::AfterChildAcceptance,
             AllocationClass::Application
         ));
         governor.reset();
         assert_eq!((governor.seen(), governor.fired()), (0, false));
-        assert!(governor.should_fail(
+        assert!(Governor::should_fail(
+            &governor,
             InjectionPoint::AfterChildAcceptance,
             AllocationClass::Application
         ));
@@ -549,7 +473,8 @@ mod tests {
                 thread::spawn(move || {
                     (0..25)
                         .filter(|_| {
-                            governor.should_fail(
+                            Governor::should_fail(
+                                &*governor,
                                 InjectionPoint::DuringAggregateConstruction,
                                 AllocationClass::Reporting,
                             )
@@ -608,6 +533,7 @@ mod tests {
             InjectedFailure {
                 point: InjectionPoint::DuringTransferCollectionAssembly,
                 class: AllocationClass::Application,
+                operation: FaultOperation::Any,
             }
         );
         assert_eq!(
@@ -635,5 +561,39 @@ mod tests {
             ),
             Ok(())
         );
+    }
+
+    #[cfg(feature = "fault-injection")]
+    #[test]
+    fn a_counting_governor_can_be_installed_runtime_wide() {
+        let governor = Arc::new(CountingGovernor::for_operation(
+            InjectionPoint::BeforeCompoundAcceptance,
+            AllocationClass::Admission,
+            FaultOperation::EscrowPublish,
+            1,
+        ));
+        mt_ledger::set_governor(Some(governor.clone()));
+        assert_eq!(
+            mt_ledger::check(
+                InjectionPoint::BeforeCompoundAcceptance,
+                AllocationClass::Admission,
+                FaultOperation::ChildCreate
+            ),
+            Ok(())
+        );
+        assert_eq!(
+            mt_ledger::check(
+                InjectionPoint::BeforeCompoundAcceptance,
+                AllocationClass::Admission,
+                FaultOperation::EscrowPublish
+            ),
+            Err(InjectedFailure {
+                point: InjectionPoint::BeforeCompoundAcceptance,
+                class: AllocationClass::Admission,
+                operation: FaultOperation::EscrowPublish,
+            })
+        );
+        assert!(governor.fired());
+        mt_ledger::set_governor(None);
     }
 }

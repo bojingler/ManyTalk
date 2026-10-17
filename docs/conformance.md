@@ -220,6 +220,15 @@ assertion sketch); `tools/stage2_plan.py --check` keeps it in step with the matr
 written before ADR-011 (the M2 interface record) existed: blockers name facilities, never
 primitives, and the per-stream lists are provisional until that ADR is accepted.
 
+*Amended 2026-10-17 (ADR-011):* the record exists. Its section I supersedes the per-stream lists
+below (the stage-2 rows per stream are listed there and are authoritative), and its sections
+answer the 13 harness requirements: A.1 (1, 2, 5, 6, 7), C.4/C.5 (3), C.2/C.4
+`transferReceiverCreate`/`childCreate` (4), I (8, 13), G (9, 10), F.2 (11), E.3 (12). In the
+scripted-interleaving example, `recipient control cancel` reads `recipient cancel`, because
+`Task execute:` answers the control handle (§8.11.3). Checkpoint names are consumed once and
+bound to process roles, undeclared names are unconstrained, and scripts declare per-role
+sequences (ADR-011 A.1, rules from the spike).
+
 ### Vocabulary
 
 Facilities (what a row exercises): `futures-tasks`, `outcome-observation`, `handles` (§8.11
@@ -391,7 +400,7 @@ data, `value` for the control-delivering reconstruction, §19.11.10)
   §28.3 code-modification protocol or a declarative route named by ADR-011. The
   descriptor-immutability leg is testable now.
 
-### Rows per implementation stream (provisional until ADR-011)
+### Rows per implementation stream (provisional until ADR-011; superseded by ADR-011 section I on 2026-10-17)
 
 A row appears under every stream whose deliverable it waits for; the TOML lists the primary stream
 first. WS-D (this stream) owns the harness, the `RuntimeFaultInjection` corpus class and the

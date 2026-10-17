@@ -63,6 +63,9 @@ cancellation, IDs, ledger — is protocol state, never snapshot data (§16.7.2).
   the runtime creates no wait cycles.
 - Reference mode (`--reference`): one global mutex on every shared-domain access, eager undo
   everywhere, same tests.
+  *Amended 2026-10-17 (ADR-011 E.2):* the global mutex is M5a's reference transaction manager; M2's
+  reference executor runs the production versioned-cell protocol (one uncontended CAS per shared
+  write), so reference mode tests the real protocol from the first `SharedStorage`.*
 
 ### Closed children (§20)
 
@@ -110,6 +113,11 @@ Both ship only with a measured §34.4 win.
    release with `Unlocked(max(GVC, old) + 1)` without ticking the clock, exactly as they will
    once transactions exist; reflection uses the same barrier; no raw fast paths. Frequently
    written class-side state is padded onto its own 128-byte line.
+   *Amended 2026-10-17 (ADR-011 E.1–E.3):* shared-storage cells are reached through the `shared*`
+   primitives alone (`mt_authority::shared::read_cell`/`write_cell` over the
+   `shared_storage_object` layout); region-0 ordinary slots are single-word atomic with
+   boundary-validated writes; `GVC` is a `static AtomicU64` in `mt_authority::shared` from M2,
+   never advanced before M5.*
 2. Header reserves: address-independent identity hash at allocation; lazy numeric ID behind a
    reservation primitive (§2.5); subdivision tag; reserved attempt/barrier bits; one oop tag for
    deferred references.
@@ -123,6 +131,10 @@ Both ship only with a measured §34.4 win.
 6. Grant table with `grant_class ∈ { Ordinary, TransactionLocal(attempt) }`, `Granted` orecs,
    lease wait queues as managed waits.
 7. Trusted encoder, schema descriptors and `MinimalFailure` built for futures and actors in M2.
+   *Amended 2026-10-17 (ADR-011 F.1–F.2):* the encoder lives in `mt-facilities::failure` (`encode`/
+   `reconstruct`; movable to an `mt-failure` crate between `mt-authority` and `mt-facilities` if
+   M5 prefers), `MinimalFailure` in `mt-ledger`, and the description is the `failure_description`
+   layout of `mt_core::layout`.*
 8. Code-modification epoch (§28.3) recorded by method caches and attempts.
 9. Effect category on every primitive (§30.1); `TransactionEffectError` before effect; clocks and
    entropy classified as external effects (§30.4).
@@ -131,6 +143,10 @@ Both ship only with a measured §34.4 win.
     roots.
 12. Scheduler schedule-injection hook (`Checkpoint reach:`) so tests can force orders such as
     §20.11's C1-before-C0.
+    *Amended 2026-10-17 (ADR-011 A.1):* the semantics of `Checkpoint reach:` are arrive-and-hold: the
+    arrival is recorded at once, the process holds (a managed wait and cancellation point) while
+    a declared predecessor is pending, an undeclared name is unconstrained, and `Checkpoint
+    await:` waits for a name without arriving.*
 
 ## Consequences
 

@@ -10,6 +10,11 @@ description = "Rust-side conformance suites: GC stress, randomised scheduling, l
 [lints]
 workspace = true
 
+[features]
+# Enables `mt_ledger::set_governor`, so the governors of this crate can be installed runtime-wide
+# in fault-injection tests (ADR-011 G).
+fault-injection = ["mt-ledger/fault-injection"]
+
 [dependencies]
 mt-core = { path = "../mt-core" }
 mt-heap = { path = "../mt-heap" }

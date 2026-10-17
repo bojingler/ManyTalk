@@ -28,6 +28,9 @@ would write ourselves.
   `stateright` (model checking of protocols). Anything else requires an amendment.
 - **`unsafe`**: denied workspace-wide by lint; `mt-core` and `mt-heap` opt in at crate level,
   and every `unsafe` block carries a `// SAFETY:` comment. Other crates may not use `unsafe`.
+  *Note 2026-10-17 (ADR-011 A.2):* no change in M2 — `mt-sched`'s work deque is a
+  `Mutex<VecDeque<Pid>>` behind `push/pop/steal`; a Chase–Lev deque, if the 16-core soak shows
+  the lock, needs an amendment of this record for the one `unsafe` module `mt-sched::deque`.*
 - **Auditing**: `cargo tree` is reviewed when a dependency changes; a `cargo deny` configuration
   is added once the first third-party normal dependency lands.
 

@@ -172,9 +172,18 @@ pub enum BootErrorKind {
     Hierarchy,
     /// A class or method defined twice in the corpus.
     Duplicate,
+    /// An escape schema that names a field the class does not store, declares a runtime-handled
+    /// field as payload, or leaves a stored field unaccounted for (§19.11.1, ADR-011 F.2).
+    Schema,
     /// A method that does not compile.
     Compile(CompileErrorKind),
 }
+
+/// The runtime exception-control fields of `Exception` (§19.11.1; `mt_core::layout::
+/// exception_object`): handled by the runtime alone, never declared as schema payload, and not
+/// required among a schema's omissions (ADR-011 F.2). Listing one under `#omitting` is accepted
+/// and redundant.
+pub const RUNTIME_HANDLED_EXCEPTION_FIELDS: [&str; 2] = ["signalContext", "cause"];
 
 /// A problem found while planning; the plan continues past it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -404,6 +413,7 @@ impl<'a> Planner<'a> {
                 self.instance_layout(name);
                 self.class_side_layout(name);
                 self.class_variables(name);
+                self.validate_escape_schema(name);
             }
         }
         let classes = self.planned_classes();
@@ -658,6 +668,57 @@ impl<'a> Planner<'a> {
             }
         }
         result
+    }
+
+    /// Checks an exception class's `#escapeSchema` against its instance layout (§19.11.1): every
+    /// declared field and omission names a stored instance variable, no runtime-handled field
+    /// ([`RUNTIME_HANDLED_EXCEPTION_FIELDS`]) is payload, nothing is both a field and an omission,
+    /// and every other stored variable is a field or an explicit omission.
+    fn validate_escape_schema(&mut self, name: &'a str) {
+        let def = self.def(name);
+        let Some(schema) = &def.escape_schema else {
+            return;
+        };
+        let layout = self.instance_layout(name);
+        let path = def.path.clone();
+        let is_runtime_handled = |field: &str| RUNTIME_HANDLED_EXCEPTION_FIELDS.contains(&field);
+        let mut problems = Vec::new();
+        for (field, _) in &schema.fields {
+            if is_runtime_handled(field) {
+                problems.push(format!(
+                    "escape schema of {name} declares the runtime-handled field {field} as payload (§19.11.1)"
+                ));
+            } else if !layout.iter().any(|slot| slot == field) {
+                problems.push(format!(
+                    "escape schema of {name} declares the field {field}, which is not an instance variable"
+                ));
+            }
+            if schema.omitting.iter().any(|(omitted, _)| omitted == field) {
+                problems.push(format!(
+                    "escape schema of {name} both declares and omits {field}"
+                ));
+            }
+        }
+        for (field, _) in &schema.omitting {
+            if !layout.iter().any(|slot| slot == field) {
+                problems.push(format!(
+                    "escape schema of {name} omits {field}, which is not an instance variable"
+                ));
+            }
+        }
+        for slot in &layout {
+            let accounted = is_runtime_handled(slot)
+                || schema.fields.iter().any(|(field, _)| field == slot)
+                || schema.omitting.iter().any(|(field, _)| field == slot);
+            if !accounted {
+                problems.push(format!(
+                    "escape schema of {name} does not account for the instance variable {slot}: declare it as a field or omit it explicitly (§19.11.1)"
+                ));
+            }
+        }
+        for message in problems {
+            self.error(BootErrorKind::Schema, &path, message);
+        }
     }
 
     fn planned_class(&mut self, name: &'a str) -> PlannedClass {
@@ -1441,5 +1502,59 @@ mod tests {
         let error = plan_corpus(&dir, &BootOptions::default()).unwrap_err();
         assert!(error.message.contains("missing header key #name"));
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn escape_schemas_account_for_stored_fields_and_exempt_runtime_handled_ones() {
+        let packages = vec![package(
+            "Kernel",
+            &[],
+            &[],
+            &[
+                "Class { #name : #Object, #superclass : nil }",
+                "Class { #name : #Exception, #superclass : #Object, #instVars : [ 'messageText', 'signalContext', 'cause' ], #escapeSchema : { #tag : #Exception, #delivery : #descriptive, #fields : { #messageText : #immutableText } } }",
+                // Listing a runtime-handled field under #omitting is redundant but accepted.
+                "Class { #name : #Error, #superclass : #Exception, #escapeSchema : { #tag : #Error, #delivery : #typed, #fields : { #messageText : #immutableText }, #omitting : { #signalContext : nil } } }",
+                "Class { #name : #Complete, #superclass : #Error, #instVars : [ 'code', 'working' ], #escapeSchema : { #tag : #Complete, #delivery : #typed, #fields : { #messageText : #immutableText, #code : #scalar }, #omitting : { #working : nil } } }",
+                "Class { #name : #Unaccounted, #superclass : #Error, #instVars : [ 'payload' ], #escapeSchema : { #tag : #Unaccounted, #delivery : #typed, #fields : { #messageText : #immutableText } } }",
+                "Class { #name : #Ghost, #superclass : #Error, #escapeSchema : { #tag : #Ghost, #delivery : #typed, #fields : { #messageText : #immutableText, #ghost : #scalar }, #omitting : { #phantom : nil } } }",
+                "Class { #name : #CausePayload, #superclass : #Error, #escapeSchema : { #tag : #CausePayload, #delivery : #typed, #fields : { #messageText : #immutableText, #cause : #completedValue } } }",
+                "Class { #name : #Both, #superclass : #Error, #escapeSchema : { #tag : #Both, #delivery : #typed, #fields : { #messageText : #immutableText }, #omitting : { #messageText : nil } } }",
+                // No schema: nothing to validate (delivered descriptively, §33.3).
+                "Class { #name : #Plain, #superclass : #Error, #instVars : [ 'anything' ] }",
+            ],
+            &[],
+        )];
+        let plan = BootPlan::build(&packages, &BootOptions::default());
+        let schema_errors: Vec<&BootError> = plan
+            .errors
+            .iter()
+            .filter(|e| e.kind == BootErrorKind::Schema)
+            .collect();
+        let messages: Vec<String> = schema_errors.iter().map(ToString::to_string).collect();
+        let expect = |fragment: &str| {
+            assert!(
+                schema_errors.iter().any(|e| e.message.contains(fragment)),
+                "no schema error containing {fragment:?} in {messages:#?}"
+            );
+        };
+        expect("escape schema of Unaccounted does not account for the instance variable payload");
+        expect(
+            "escape schema of Ghost declares the field ghost, which is not an instance variable",
+        );
+        expect("escape schema of Ghost omits phantom, which is not an instance variable");
+        expect("escape schema of CausePayload declares the runtime-handled field cause as payload");
+        expect("escape schema of Both both declares and omits messageText");
+        for valid in ["Exception", "Error", "Complete", "Plain"] {
+            assert!(
+                !schema_errors
+                    .iter()
+                    .any(|e| e.message.contains(&format!("of {valid} "))),
+                "{valid} is valid: {messages:#?}"
+            );
+        }
+        assert_eq!(schema_errors.len(), 5, "{messages:#?}");
+        assert!(plan.classes.iter().any(|c| c.name == "Complete"));
+        assert_eq!(RUNTIME_HANDLED_EXCEPTION_FIELDS, ["signalContext", "cause"]);
     }
 }

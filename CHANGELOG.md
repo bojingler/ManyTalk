@@ -192,6 +192,35 @@ once 0.1.0 is cut at milestone M7.
   deadlock detection) and the results-schema additions for seeds and orders, and lists the 11 rows
   that are ambiguous or only partly testable as written; `conformance/stage2-plan.toml` is the
   machine-readable form, `tools/stage2_plan.py --check` keeps it consistent with the matrix (gate).
+- M2 slice 0 (integrator, ADR-011 I): the shared vocabulary that makes the M2 streams independent.
+  `mt-core` gains the ids `Pid`, `ChildIdx`/`EndpointIdx` (slot and generation packed into one
+  SmallInteger), `PoolId`, `CheckpointId`, `ServiceId` (plus the placeholders `ActorId`,
+  `Deadline`), `InjectionPoint` (moved from `mt-conformance`) and the operation discriminator
+  `FaultOperation`, and the runtime layouts of ADR-011 C.2 (`future_object`, `task_object`,
+  `cancellation_capability`, `outcome_object`, `failure_description`, `cancellation_description`,
+  `shared_storage_object` with its two-word cells, `shared_reference`, `shared_storage_control`,
+  `transfer_unit`, `transfer_result`, `transfer_receiver`, `process_object::BAND`,
+  `exception_object::CAUSE`); 18 well-known classes are appended (50 in all) and
+  `RUNTIME_LAYOUT_VERSION` is 2 (`verify`/`inspect` report it; images are rebuilt). `mt-process`
+  gains `WaitReason`, `Process::wait_edge`/`last_wait`/`take_last_wait` and re-exports
+  `mt_ledger::WaitList` (push at park, allocation-free drain). `mt-ledger` carries the fault hook
+  of ADR-011 G — `FaultGovernor`, `check(point, class, operation)`, `InjectedFailure`, and
+  `set_governor` under the new cargo feature `fault-injection`. `mt-conformance` drops its
+  duplicate `AllocationClass`, re-exports the `mt-core` vocabulary, makes `CountingGovernor` and
+  `NeverFail` implement `FaultGovernor` with an operation filter (`Any` matches everything), and
+  `ScheduleProgress` gains `arrive` (arrive-and-hold; undeclared names are unconstrained) beside
+  `reach`. The corpus gains the skeleton packages `Kernel-Concurrency` (`Future`, `Task`,
+  `CancellationCapability`, `Outcome`, `FailureDescription`, `CancellationDescription`,
+  `IndependentFailure`), `Kernel-Shared` (`SharedStorage`, `SharedReference`,
+  `SharedStorageControl`) and `Kernel-Transfer` (`TransferUnit`, `TransferResult`,
+  `TransferReceiver`, `TransferAbandoned`), the exception classes `InvalidSchedule`,
+  `InvalidPriority`, `InvalidArgument`, `Exception cause` (`cause`, `cause:`, `signal:cause:`)
+  and `ExceptionEscapeSchema >> tagIdentity`; the image builder validates every `#escapeSchema`
+  against the class's stored fields (§19.11.1; `BootErrorKind::Schema`), exempting the
+  runtime-handled `signalContext` and `cause`. ADR-002, -003, -005, -006, -007, -008, -009 and
+  -010 carry dated ADR-011 amendment notes; ADR-011 records the multi-worker spike's numbers in
+  its Evidence section and the checkpoint and fault-hook rules the spike found. The whole suite
+  stays at 328 tests; the stage-1 gate stays 28 of 28.
 
 ### Fixed
 

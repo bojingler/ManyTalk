@@ -12,7 +12,11 @@ and ifCurtailed: blocks (§8.3). A language exception never undoes preceding ord
 When no handler accepts the exception, defaultAction runs in the signalling context and its
 result is the value of signal. The control transfers are primitives of the interpreter; the
 per-exception handler bookkeeping is runtime-protected state, not an instance variable.
-signalContext is the activation that sent signal.
+signalContext is the activation that sent signal. cause is the exception the receiver was
+signalled because of (signal:cause:, cause:), nil otherwise; like signalContext it is a
+runtime-handled exception-control field (§19.11.1) that escape schemas do not declare, and the
+trusted encoder encodes the chain into a FailureDescription under the schema's causalLimit,
+cutting cycles by identity (ADR-011 F.2, F-34.3-183).
 
 Crossing an abort boundary (§18) converts an exception through its escape schema (§19.11),
 declared in the class header as #escapeSchema with a tag, a delivery mode (#typed or
@@ -25,7 +29,7 @@ established schemas."
 Class {
 	#name : #Exception,
 	#superclass : #IdentityObject,
-	#instVars : [ 'messageText', 'signalContext' ],
+	#instVars : [ 'messageText', 'signalContext', 'cause' ],
 	#escapeSchema : { #tag : #Exception, #delivery : #descriptive, #fields : { #messageText : #immutableText }, #omitting : { #signalContext : nil }, #causalLimit : 16 },
 	#category : 'Kernel-Exceptions'
 }
@@ -38,6 +42,13 @@ Exception class >> signal [
 { #category : #signalling }
 Exception class >> signal: aString [
 	^ self new signal: aString
+]
+
+{ #category : #signalling }
+Exception class >> signal: aString cause: anException [
+	"Signal a new instance whose cause is anException (ADR-011 F.2): the failure this one is
+	reported because of, encoded as its cause chain across a boundary."
+	^ self new cause: anException; signal: aString
 ]
 
 { #category : #'handler selection' }
@@ -161,6 +172,18 @@ Exception >> signalerContext [
 { #category : #accessing }
 Exception >> signalContext [
 	^ signalContext
+]
+
+{ #category : #accessing }
+Exception >> cause [
+	"The exception the receiver was signalled because of, or nil (ADR-011 F.2)."
+	^ cause
+]
+
+{ #category : #accessing }
+Exception >> cause: anException [
+	"Record anException as the receiver's cause; usually through signal:cause:."
+	cause := anException
 ]
 
 { #category : #testing }

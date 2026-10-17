@@ -19,6 +19,9 @@ into an image and `manytalk verify` proves the image matches them.
 | `Kernel-Closures` | `BlockClosure`, `CompiledMethod` (selector, class, pragmas, protocol `category`, `sourceCode`, `primitiveName`), `CompiledBlock`, `CaptureManifest`, `CapturePlan`, `SafeCallable` |
 | `Kernel-Exceptions` | `Exception`, `Error`, `Notification`, `Warning`, the kernel errors, the §4.11.4 categories, `ExceptionSet`, `ExceptionEscapeSchema`, `BlockClosure` handler extension |
 | `Kernel-Ownership` | `OwnedRegion`, `RegionControl`, `RegionDescriptor`, `FootprintDescriptor`, `AllocationDomain` |
+| `Kernel-Concurrency` | M2 slice-0 skeletons (ADR-011 C, H.1; class comments only, the protocol arrives with WS-C): `Future`, `Task`, `CancellationCapability` (runtime-protected handles), `Outcome`, `FailureDescription`, `CancellationDescription` (read-only descriptions), `IndependentFailure` |
+| `Kernel-Shared` | M2 slice-0 skeletons (ADR-011 E, H.2): `SharedStorage`, `SharedReference`, `SharedStorageControl` |
+| `Kernel-Transfer` | M2 slice-0 skeletons (ADR-011 C, H.3): `TransferUnit`, `TransferResult` (read-only descriptors), `TransferReceiver` (the endpoint), `TransferAbandoned` |
 | `System` | `SystemDictionary` (`Smalltalk`: globals, `allClasses`, `classNamed:`, the boot phase), `TranscriptStream` (`Transcript`), `Compiler`, `CompilationError`, `RuntimeDiagnostics` |
 | `SUnit` | `TestCase`, `TestResult`, `TestRunner`, `TestFailure` |
 | `Kernel-Tests` | the kernel's own unit tests: `IterableContractTest` (the ADR-010 contract, parameterised by fixture hooks; concrete, its own fixture the literal `Array`) with one subclass per concrete iterable (`OrderedCollectionIterableTest`, `SetIterableTest`, `DictionaryIterableTest`, `IntervalIterableTest`, `StringIterableTest`, `SymbolIterableTest`, `ByteArrayIterableTest`, `ReadStreamIterableTest`, `ReadWriteStreamIterableTest`, `CollectStreamIterableTest`, `SelectStreamIterableTest`), and `StreamTest` (lazy transformation streams, the shared read protocol, the `WriteStream` decision) |
@@ -51,7 +54,11 @@ into an image and `manytalk verify` proves the image matches them.
   #text | #symbol | #bytes | #character` (their descriptor comes from the runtime, `#fields` only
   names slots the compiler must know); exception classes `#escapeSchema : { #tag : #Name,
   #delivery : #typed | #descriptive, #fields : { #field : #kind }, #omitting : { #field : default },
-  #causalLimit : 16 }`.
+  #causalLimit : 16 }`. A schema accounts for every stored instance variable of the class as a
+  field or an explicit omission (§19.11.1; the image builder checks it, `BootErrorKind::Schema`),
+  except the runtime-handled exception-control fields `signalContext` and `cause`, which are
+  never payload and need no omission (ADR-011 F.2; listing `signalContext` under `#omitting`, as
+  the M1 classes do, is accepted and redundant).
 - Every method is preceded by `{ #category : #accessing }`; the pattern follows Tonel:
   `Point >> + aPoint [ ... ]`, `Point class >> x: ax y: ay [ ... ]`.
 - Standard Smalltalk-80 syntax only (ADR-004): immutable locals are binding blocks

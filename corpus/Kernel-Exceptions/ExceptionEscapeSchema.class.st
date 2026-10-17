@@ -66,6 +66,14 @@ ExceptionEscapeSchema >> causalLimit [
 	^ causalLimit
 ]
 
+{ #category : #accessing }
+ExceptionEscapeSchema >> tagIdentity [
+	"The nominal tag identity of the schema (§19.11.2): the schema object itself, so two schemas
+	with the same tagName are distinct tags under == (F-34.3-173) and FailureDescription >> schema
+	answers it (ADR-011 F.2)."
+	^ self
+]
+
 { #category : #testing }
 ExceptionEscapeSchema >> isTyped [
 	^ delivery == #typed

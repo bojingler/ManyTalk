@@ -10,5 +10,10 @@ description = "Admission slabs and records, minimal failure representation, sett
 [lints]
 workspace = true
 
+[features]
+# Development images only: lets tests install a process-wide `FaultGovernor` that `check`
+# consults (ADR-011 G). Off by default, so production images carry no injection state.
+fault-injection = []
+
 [dependencies]
 mt-core = { path = "../mt-core" }

@@ -137,7 +137,11 @@
 //! lowered items, or an Array of 2-slot `[key, value]` Arrays for a dictionary);
 //! `causalLimit` = SmallInteger or `nil`. The instance and every Array are read-only (tag 1,
 //! `freeze`). Only the class's own header is lowered — a subclass without `#escapeSchema` has
-//! `DESCRIPTOR` `nil` (§19.11.2: schemas are not inherited).
+//! `DESCRIPTOR` `nil` (§19.11.2: schemas are not inherited). The plan validates the header
+//! before lowering (`BootPlan`, `BootErrorKind::Schema`; §19.11.1, ADR-011 F.2): every field
+//! and omission names a stored instance variable, the runtime-handled `signalContext` and
+//! `cause` are never payload and need no omission, and every other stored variable is a field
+//! or an explicit omission.
 //!
 //! # Globals (`mt_core::layout::globals_table`, `global_binding`)
 //!

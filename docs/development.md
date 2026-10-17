@@ -104,3 +104,11 @@ Cross-stream interfaces are fixed by ADRs before parallel work starts on both si
 Filled in as the tools appear: `--reference` deterministic mode with named checkpoints,
 `RuntimeFaultInjection failAt:class:nth:during:`, `NoAllocZone` debug guard, GC-at-every-allocation
 stress mode.
+
+- **Fault hook (ADR-011 G, M2 slice 0).** `mt_ledger::check(point, class, operation)` is the hook
+  the runtime calls before an allocation on behalf of an obligation; it is a no-op unless the cargo
+  feature `fault-injection` is enabled (`cargo test -p mt-ledger --features fault-injection`,
+  `cargo test -p mt-conformance --features fault-injection`), in which case
+  `mt_ledger::set_governor` installs a `FaultGovernor` — `mt_conformance::CountingGovernor` with
+  its `(point, class, operation)` filter — process-wide. Production images are built without the
+  feature and the corpus primitive answers `#notAvailable`.
