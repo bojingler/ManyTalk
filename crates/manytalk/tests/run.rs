@@ -115,10 +115,6 @@ fn the_transcript_global_is_bound() {
 }
 
 #[test]
-#[ignore = "TranscriptStream>>nextPutAll: reads `listeners`, which is nil on the boot-created \
-instance (the image builder cannot run `initialize`); a collection created by any process is \
-owned by that process and denied to others (OwnershipError), so the fix is a shared-region \
-boot initialisation (runtime) or a nil guard in the corpus"]
 fn transcript_output_precedes_the_result() {
     let Some(image) = kernel("transcript") else {
         return;
@@ -183,4 +179,101 @@ fn compile_errors_and_missing_images_are_reported() {
     assert_eq!(entry.status.code(), Some(2), "{}", stderr(&entry));
     assert!(stdout(&entry).contains("no entry point"));
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+#[test]
+fn value_classes_can_be_declared_at_run_time() {
+    let Some(image) = kernel("value-class") else {
+        return;
+    };
+    expect(
+        &image,
+        "(ValueClass named: #P2 fields: #(x y) equalityKey: #(x y)) name",
+        "#P2",
+    );
+    // Instances come from factories; `new` is refused by `ValueObject class >> new` itself.
+    expect(
+        &image,
+        "(ValueClass named: #P2 fields: #(x y) equalityKey: #(x y)) fromFields: #(1 2)",
+        "a P2",
+    );
+    let output = eval(
+        &image,
+        "(ValueClass named: #P2 fields: #(x y) equalityKey: #(x y)) new",
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    assert!(
+        stderr(&output).contains("shouldNotImplement"),
+        "{}",
+        stderr(&output)
+    );
+    expect(
+        &image,
+        "(ValueClass named: #P2 fields: #(x y) equalityKey: #(x y)) superclass name",
+        "#ValueObject",
+    );
+    expect(
+        &image,
+        "(ValueClass named: #P2 fields: #(x y) equalityKey: #(x y)) valueDescriptor fieldNames",
+        "#(#x #y)",
+    );
+    expect(
+        &image,
+        "(ValueClass named: #P2 fields: #(x y) equalityKey: #(x y)) == (ValueClass named: #P2 fields: #(x y) equalityKey: #(x y))",
+        "false",
+    );
+    expect(
+        &image,
+        "((ValueEqualityTest selector: #testIdenticalFieldsUnequal) runCase; yourself) class name",
+        "#ValueEqualityTest",
+    );
+    expect(
+        &image,
+        "((ValueEqualityTest selector: #testDescriptorChangesRejected) runCase; yourself) class name",
+        "#ValueEqualityTest",
+    );
+    // A rejected declaration is an InvalidDeclaration, not a crash.
+    let output = eval(
+        &image,
+        "ValueClass named: #Bad fields: #(x x) equalityKey: #(x)",
+    );
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    assert!(
+        stderr(&output).contains("InvalidDeclaration"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn pre_boot_images_run_with_a_warning() {
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
+    if !corpus.is_dir() {
+        return;
+    }
+    let dir = std::env::temp_dir().join(format!("manytalk-run-preboot-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let image = dir.join("preboot.mtimage");
+    let built = manytalk(&[
+        "build",
+        corpus.to_str().unwrap(),
+        "-o",
+        image.to_str().unwrap(),
+        "--no-boot",
+    ]);
+    assert!(built.status.success(), "{}", stderr(&built));
+    assert!(
+        stdout(&built).contains("boot: skipped"),
+        "{}",
+        stdout(&built)
+    );
+    let output = eval(&image, "3 + 4");
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(stdout(&output), "7\n");
+    assert!(stderr(&output).contains("pre-boot"), "{}", stderr(&output));
+    // Without the boot, Transcript's listener list is nil and show: fails.
+    let output = eval(&image, "Transcript show: 'hi'. 42");
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -15,22 +15,27 @@
 //! - **Bindings** are looked up in the image: a `Global` literal resolves to the globals
 //!   table's binding, a `ClassVariable` literal to the declaring class's `CLASS_VARIABLES`
 //!   entry. An unknown name is a compile error ("undeclared"); no binding is ever created.
-//! - **Values** complete through `mt_values::Values` directly.
-//! - **Classes** cannot be defined and the image cannot be written; those builder operations
-//!   answer [`HeapBuildError::NotAtRunTime`].
+//! - **Values** complete through `mt_values::Values` directly (shared with the host through a
+//!   `RefCell`, because a declaration draws a domain id).
+//! - **Classes** are not defined through the builder trait (those operations answer
+//!   [`HeapBuildError::NotAtRunTime`]); [`define_value_class`] creates a value class and its
+//!   metaclass at run time for `valueClassDeclare`, and the image cannot be written.
 //!
 //! Every oop the lowering holds lives in the builder's handle stack, which is traced together
 //! with the caller's roots by every allocation; a collection may run inside any allocation.
 
+use std::cell::RefCell;
 use std::collections::BTreeMap;
 use std::fmt;
 
 use mt_bytecode::EffectCategory;
 use mt_compiler::{ClassContext, ClassVariable, GlobalNames, compile_doit};
-use mt_core::layout::{class_object, global_binding, special_objects, symbol_table};
+use mt_core::layout::{
+    class_object, global_binding, method_dictionary, special_objects, symbol_table,
+};
 use mt_core::{AllocationClass, Branch, ClassIndex, Format, Oop, Tag, WorkerId};
-use mt_heap::{AllocRequest, Heap, ImageMeta, Roots};
-use mt_values::Values;
+use mt_heap::{AllocRequest, ClassRecord, Heap, ImageMeta, Roots};
+use mt_values::{Declaration, DeclarationError, DeclaredDomain, Values};
 
 use crate::heap_builder::{Handle, HeapBuildError};
 use crate::image::{ClassSpec, CoreClasses, ImageBuilder, WellKnownObjects};
@@ -59,7 +64,7 @@ impl Roots for LiveRoots<'_> {
 pub struct LiveHeap<'h> {
     heap: &'h mut Heap,
     roots: &'h mut dyn Roots,
-    values: &'h Values,
+    values: &'h RefCell<Values>,
     handles: Vec<Oop>,
     symbol_class: ClassIndex,
     array_class: ClassIndex,
@@ -71,7 +76,7 @@ impl<'h> LiveHeap<'h> {
     pub fn new(
         heap: &'h mut Heap,
         roots: &'h mut dyn Roots,
-        values: &'h Values,
+        values: &'h RefCell<Values>,
     ) -> Result<Self, HeapBuildError> {
         let (symbol_class, array_class) = {
             let view = ImageView::new(heap).map_err(|_| HeapBuildError::Layout("image root"))?;
@@ -133,8 +138,117 @@ impl<'h> LiveHeap<'h> {
 
     fn complete_bytes(&mut self, oop: Oop) -> Result<(), HeapBuildError> {
         self.values
+            .borrow()
             .complete_bytes(self.heap, oop)
             .map_err(|e| HeapBuildError::Completer(CompleterError::Values(e)))
+    }
+
+    /// Slot `index` of the special-objects array as a handle.
+    fn special_handle(&mut self, index: usize) -> Handle {
+        let oop = self.special(index);
+        self.handle(oop)
+    }
+
+    /// Element count of the object behind a handle.
+    fn len_of(&self, handle: Handle) -> Result<usize, HeapBuildError> {
+        Ok(self.heap.len(self.object(handle)?))
+    }
+
+    /// Appends a class record (no objects yet).
+    fn define_record(&mut self, record: ClassRecord) -> Result<ClassIndex, HeapBuildError> {
+        Ok(self.heap.classes_mut().define(record)?)
+    }
+
+    /// Patches the name symbol and class object of a record.
+    fn set_record_objects(
+        &mut self,
+        index: ClassIndex,
+        name: Handle,
+        class_object: Handle,
+    ) -> Result<(), HeapBuildError> {
+        let (name, class_object) = (self.object(name)?, self.object(class_object)?);
+        let mut record = *self
+            .heap
+            .classes()
+            .get(index)
+            .ok_or(HeapBuildError::Layout("class record"))?;
+        record.name_symbol = name;
+        record.class_object = class_object;
+        self.heap.classes_mut().set(index, record)?;
+        Ok(())
+    }
+
+    /// A copy of the array behind `array` with `item` appended (runtime-protected `Array`).
+    fn appended(&mut self, array: Handle, item: Handle) -> Result<Handle, HeapBuildError> {
+        let len = self.len_of(array)?;
+        let grown = self.allocate(self.array_class, Format::Pointers, len + 1, Tag::RUNTIME)?;
+        for i in 0..len {
+            let value = self.slot(array, i)?;
+            self.set_slot(grown, i, value)?;
+        }
+        self.set_slot(grown, len, item)?;
+        Ok(grown)
+    }
+
+    /// An empty method dictionary (`mt_core::layout::method_dictionary`).
+    fn empty_method_dictionary(&mut self) -> Result<Handle, HeapBuildError> {
+        let dictionary = self.allocate(
+            self.array_class,
+            Format::Pointers,
+            method_dictionary::SLOT_COUNT,
+            Tag::RUNTIME,
+        )?;
+        let selectors = self.allocate(self.array_class, Format::Pointers, 1, Tag::RUNTIME)?;
+        let methods = self.allocate(self.array_class, Format::Pointers, 1, Tag::RUNTIME)?;
+        let zero = self.small_integer(0)?;
+        self.set_slot(dictionary, method_dictionary::SELECTORS, selectors)?;
+        self.set_slot(dictionary, method_dictionary::METHODS, methods)?;
+        self.set_slot(dictionary, method_dictionary::SIZE, zero)?;
+        Ok(dictionary)
+    }
+
+    /// Declares the value class `index` through `mt-values`; the Symbols are read from their
+    /// handles at the call, and `mt-values` roots them while it allocates.
+    fn declare(
+        &mut self,
+        index: ClassIndex,
+        fields: &[Handle],
+        equality_key: Option<&[Handle]>,
+        constraints: &[(Handle, Handle)],
+    ) -> Result<Handle, LiveError> {
+        let resolve = |live: &Self, handles: &[Handle]| -> Result<Vec<Oop>, HeapBuildError> {
+            handles.iter().map(|h| live.object(*h)).collect()
+        };
+        let fields = resolve(self, fields).map_err(|e| LiveError::Lower(e.into()))?;
+        let key = equality_key
+            .map(|k| resolve(self, k))
+            .transpose()
+            .map_err(|e| LiveError::Lower(e.into()))?;
+        let constraints = constraints
+            .iter()
+            .map(|(f, c)| Ok((self.object(*f)?, self.object(*c)?)))
+            .collect::<Result<Vec<(Oop, Oop)>, HeapBuildError>>()
+            .map_err(|e| LiveError::Lower(e.into()))?;
+        let declaration = Declaration {
+            fields: &fields,
+            equality_key: key.as_deref(),
+            constraints: &constraints,
+            domain: DeclaredDomain::Nominal,
+        };
+        let descriptor = {
+            let mut roots = LiveRoots {
+                caller: &mut *self.roots,
+                handles: &mut self.handles,
+            };
+            self.values.borrow_mut().declare_value_class(
+                self.heap,
+                WORKER,
+                &mut roots,
+                index,
+                &declaration,
+            )?
+        };
+        Ok(self.handle(descriptor))
     }
 
     fn special(&self, index: usize) -> Oop {
@@ -326,6 +440,7 @@ impl ImageBuilder for LiveHeap<'_> {
     fn complete_pointer_value(&mut self, object: Handle) -> Result<(), HeapBuildError> {
         let oop = self.object(object)?;
         self.values
+            .borrow()
             .complete(self.heap, oop)
             .map_err(|e| HeapBuildError::Completer(CompleterError::Values(e)))
     }
@@ -429,6 +544,8 @@ pub enum LiveError {
     Layout(String),
     /// Lowering into the heap failed.
     Lower(LowerError<HeapBuildError>),
+    /// `mt-values` rejected a run-time value declaration (§1.7.1).
+    Declaration(DeclarationError),
 }
 
 impl fmt::Display for LiveError {
@@ -441,6 +558,7 @@ impl fmt::Display for LiveError {
             } => write!(f, "{line}:{column}: {message}"),
             LiveError::Layout(what) => write!(f, "unexpected image layout: {what}"),
             LiveError::Lower(e) => write!(f, "{e}"),
+            LiveError::Declaration(e) => write!(f, "invalid value declaration: {e}"),
         }
     }
 }
@@ -450,6 +568,12 @@ impl std::error::Error for LiveError {}
 impl From<LowerError<HeapBuildError>> for LiveError {
     fn from(e: LowerError<HeapBuildError>) -> Self {
         LiveError::Lower(e)
+    }
+}
+
+impl From<DeclarationError> for LiveError {
+    fn from(e: DeclarationError) -> Self {
+        LiveError::Declaration(e)
     }
 }
 
@@ -555,7 +679,7 @@ pub fn code_classes(view: &ImageView<'_>) -> Result<CodeClasses, LiveError> {
 pub fn compile_doit_into_image(
     heap: &mut Heap,
     roots: &mut dyn Roots,
-    values: &Values,
+    values: &RefCell<Values>,
     source: &str,
     receiver: Oop,
     class: Option<Oop>,
@@ -613,4 +737,259 @@ pub fn compile_doit_into_image(
         code.lower_method(&method, owner, keep_source.then_some(source))?
     };
     live.oop(handle).map_err(|e| LiveError::Lower(e.into()))
+}
+
+/// Creates a concrete value class and its metaclass in a loaded image (`valueClassDeclare`,
+/// `ValueClass named:fields:equalityKey:constraints:`): class-table records for both, class
+/// and metaclass objects with the `mt_core::layout::class_object` slots (empty method
+/// dictionaries, `KIND_VALUE`, `PACKAGE` and `CATEGORY` `nil` — a run-time class belongs to
+/// no package), the superclass's and its metaclass's `SUBCLASSES` extended, the `CLASS_TABLE`
+/// special array grown to hold the two new entries, and the value descriptor established
+/// through `mt_values::Values::declare_value_class` (fields = the superclass chain's fields
+/// followed by `own_fields`, a fresh nominal domain). Answers the class object; **the name is
+/// not bound** — the corpus façade decides about `Smalltalk` (§1.10). Nothing is created
+/// when the declaration is rejected.
+///
+/// `name` is the class-name Symbol, `superclass` a value class object (`ValueObject` for the
+/// façade), `own_fields`, `equality_key` and `constraints` interned Symbols of the image.
+#[allow(clippy::too_many_arguments)]
+pub fn define_value_class(
+    heap: &mut Heap,
+    roots: &mut dyn Roots,
+    values: &RefCell<Values>,
+    name: Oop,
+    superclass: Oop,
+    own_fields: &[Oop],
+    equality_key: Option<&[Oop]>,
+    constraints: &[(Oop, Oop)],
+) -> Result<Oop, LiveError> {
+    let (metaclass_class, super_index, super_meta, super_meta_index, chain_fields, name_text) = {
+        let view = ImageView::new(heap).map_err(|e| LiveError::Layout(e.to_string()))?;
+        let metaclass_class = view
+            .class_named("Metaclass")
+            .and_then(|c| class_index_of(&view, c))
+            .ok_or_else(|| LiveError::Layout("the image has no class Metaclass".into()))?;
+        let super_index = class_index_of(&view, superclass)
+            .ok_or_else(|| LiveError::Layout("the superclass is not a class object".into()))?;
+        let super_meta = view
+            .class_of(superclass)
+            .ok_or_else(|| LiveError::Layout("the superclass has no metaclass".into()))?;
+        let super_meta_index = class_index_of(&view, super_meta)
+            .ok_or_else(|| LiveError::Layout("the metaclass has no class index".into()))?;
+        let chain_fields: Vec<Oop> = view
+            .superclass_chain(superclass)
+            .into_iter()
+            .filter_map(|c| view.slot(c, class_object::INSTANCE_VARIABLE_NAMES))
+            .flat_map(|names| view.slots(names))
+            .collect();
+        let name_text = view
+            .text(name)
+            .ok_or_else(|| LiveError::Layout("the class name is not a Symbol".into()))?;
+        (
+            metaclass_class,
+            super_index,
+            super_meta,
+            super_meta_index,
+            chain_fields,
+            name_text,
+        )
+    };
+    // Validate the declaration before anything is created: a dry run of mt-values' checks
+    // against a record that does not exist is impossible, so check the cheap structural
+    // facts here and let `declare` reject the rest after the records exist (see below).
+    let mut live = LiveHeap::new(heap, roots, values).map_err(|e| LiveError::Lower(e.into()))?;
+    let name_h = live.handle(name);
+    let super_h = live.handle(superclass);
+    let super_meta_h = live.handle(super_meta);
+    let mut all_fields: Vec<Handle> = chain_fields.iter().map(|f| live.handle(*f)).collect();
+    let own: Vec<Handle> = own_fields.iter().map(|f| live.handle(*f)).collect();
+    all_fields.extend(own.iter().copied());
+    let key: Option<Vec<Handle>> =
+        equality_key.map(|k| k.iter().map(|f| live.handle(*f)).collect());
+    let constraint_handles: Vec<(Handle, Handle)> = constraints
+        .iter()
+        .map(|(f, c)| (live.handle(*f), live.handle(*c)))
+        .collect();
+    let class_side_len = live
+        .len_of(super_h)
+        .map_err(|e| LiveError::Lower(e.into()))?;
+    let metaclass_slots = live
+        .len_of(super_meta_h)
+        .map_err(|e| LiveError::Lower(e.into()))?;
+
+    let lower = |e: HeapBuildError| LiveError::Lower(e.into());
+    // Records.
+    let class_index = live
+        .define_record(ClassRecord {
+            name_symbol: name,
+            class_object: Oop::NULL,
+            format: Format::Pointers,
+            branch: Branch::Value,
+            instance_size: all_fields.len() as u32,
+            superclass: Some(super_index),
+            descriptor: None,
+        })
+        .map_err(lower)?;
+    let meta_name_h = live
+        .intern_symbol(&format!("{name_text} class"))
+        .map_err(lower)?;
+    let meta_name = live.object(meta_name_h).map_err(lower)?;
+    let meta_index = live
+        .define_record(ClassRecord {
+            name_symbol: meta_name,
+            class_object: Oop::NULL,
+            format: Format::Pointers,
+            branch: Branch::Identity,
+            instance_size: class_side_len as u32,
+            superclass: Some(super_meta_index),
+            descriptor: None,
+        })
+        .map_err(lower)?;
+    // Objects.
+    let metaclass = live
+        .allocate(
+            metaclass_class,
+            Format::Pointers,
+            metaclass_slots,
+            Tag::RUNTIME,
+        )
+        .map_err(lower)?;
+    let class = live
+        .allocate(meta_index, Format::Pointers, class_side_len, Tag::RUNTIME)
+        .map_err(lower)?;
+    let nil_h = {
+        let nil = live.heap().nil();
+        live.handle(nil)
+    };
+    let fill = |live: &mut LiveHeap<'_>,
+                object: Handle,
+                superclass: Handle,
+                dictionary: Handle,
+                format: i64,
+                name: Handle,
+                names: Handle,
+                class_variables: Handle,
+                this_class: Handle,
+                index: ClassIndex,
+                kind: i64|
+     -> Result<(), HeapBuildError> {
+        live.set_slot(object, class_object::SUPERCLASS, superclass)?;
+        live.set_slot(object, class_object::METHOD_DICTIONARY, dictionary)?;
+        let value = live.small_integer(format)?;
+        live.set_slot(object, class_object::FORMAT, value)?;
+        live.set_slot(object, class_object::NAME, name)?;
+        live.set_slot(object, class_object::INSTANCE_VARIABLE_NAMES, names)?;
+        live.set_slot(object, class_object::CLASS_VARIABLES, class_variables)?;
+        live.set_slot(object, class_object::THIS_CLASS, this_class)?;
+        let value = live.small_integer(i64::from(index.get()))?;
+        live.set_slot(object, class_object::CLASS_INDEX, value)?;
+        let value = live.small_integer(kind)?;
+        live.set_slot(object, class_object::KIND, value)?;
+        let empty = live.allocate(live.array_class, Format::Pointers, 0, Tag::RUNTIME)?;
+        live.set_slot(object, class_object::SUBCLASSES, empty)?;
+        Ok(())
+    };
+    let dictionary = live.empty_method_dictionary().map_err(lower)?;
+    let names = live
+        .allocate(live.array_class, Format::Pointers, own.len(), Tag::RUNTIME)
+        .map_err(lower)?;
+    for (i, field) in own.iter().enumerate() {
+        live.set_slot(names, i, *field).map_err(lower)?;
+    }
+    let class_variables = live
+        .allocate(live.array_class, Format::Pointers, 0, Tag::RUNTIME)
+        .map_err(lower)?;
+    fill(
+        &mut live,
+        class,
+        super_h,
+        dictionary,
+        class_object::encode(Format::Pointers, all_fields.len() as u32),
+        name_h,
+        names,
+        class_variables,
+        nil_h,
+        class_index,
+        class_object::KIND_VALUE,
+    )
+    .map_err(lower)?;
+    let meta_dictionary = live.empty_method_dictionary().map_err(lower)?;
+    let no_names = live
+        .allocate(live.array_class, Format::Pointers, 0, Tag::RUNTIME)
+        .map_err(lower)?;
+    fill(
+        &mut live,
+        metaclass,
+        super_meta_h,
+        meta_dictionary,
+        class_object::encode(Format::Pointers, class_side_len as u32),
+        nil_h,
+        no_names,
+        nil_h,
+        class,
+        meta_index,
+        class_object::KIND_IDENTITY,
+    )
+    .map_err(lower)?;
+    live.set_record_objects(class_index, name_h, class)
+        .map_err(lower)?;
+    live.set_record_objects(meta_index, meta_name_h, metaclass)
+        .map_err(lower)?;
+    // The descriptor (mt-values validates the whole declaration first; on rejection the two
+    // records and objects stay unreferenced — the class table keeps the records, nothing
+    // points at them and `Smalltalk` never learns the name).
+    let descriptor = live.declare(
+        class_index,
+        &all_fields,
+        key.as_deref(),
+        &constraint_handles,
+    )?;
+    live.set_slot(class, class_object::DESCRIPTOR, descriptor)
+        .map_err(lower)?;
+    // Subclass lists and the class-table array.
+    let subclasses = live
+        .slot(super_h, class_object::SUBCLASSES)
+        .map_err(lower)?;
+    let grown = live.appended(subclasses, class).map_err(lower)?;
+    live.set_slot(super_h, class_object::SUBCLASSES, grown)
+        .map_err(lower)?;
+    let meta_subclasses = live
+        .slot(super_meta_h, class_object::SUBCLASSES)
+        .map_err(lower)?;
+    let grown = live.appended(meta_subclasses, metaclass).map_err(lower)?;
+    live.set_slot(super_meta_h, class_object::SUBCLASSES, grown)
+        .map_err(lower)?;
+    let table = live.special_handle(special_objects::CLASS_TABLE);
+    let needed = meta_index.get() as usize + 1;
+    let table = if live.len_of(table).map_err(lower)? < needed {
+        let old_len = live.len_of(table).map_err(lower)?;
+        let new_table = live
+            .allocate(
+                live.array_class,
+                Format::Pointers,
+                needed.max(old_len * 2),
+                Tag::RUNTIME,
+            )
+            .map_err(lower)?;
+        for i in 0..old_len {
+            let entry = live.slot(table, i).map_err(lower)?;
+            live.set_slot(new_table, i, entry).map_err(lower)?;
+        }
+        let special = live.special_handle(0);
+        let root = live.heap().image_root();
+        let _ = special;
+        live.heap.set_slot(
+            root,
+            special_objects::CLASS_TABLE,
+            live.object(new_table).map_err(lower)?,
+        );
+        new_table
+    } else {
+        table
+    };
+    live.set_slot(table, class_index.get() as usize, class)
+        .map_err(lower)?;
+    live.set_slot(table, meta_index.get() as usize, metaclass)
+        .map_err(lower)?;
+    live.oop(class).map_err(lower)
 }

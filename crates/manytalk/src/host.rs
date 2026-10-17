@@ -24,6 +24,12 @@
 //! A `NetError` becomes `HostError::Io` (the primitive fails and the corpus signals
 //! `NetError`); a wrong argument type `HostError::Unsupported`; an unknown name
 //! `HostError::Unsupported`.
+//!
+//! `define_value_class` (`valueClassDeclare`) creates the class through
+//! `mt_boot::define_value_class`: `fields` and `equality_key` are Arrays of Symbols
+//! (`equality_key` `nil` = every field), `constraints` `nil`, a corpus `Dictionary` (its
+//! `array` of Associations) or a sequence of 2-slot `(field, constraint)` pairs; a rejected
+//! declaration makes the primitive fail, and the corpus signals `InvalidDeclaration`.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -31,7 +37,7 @@ use std::io::Write;
 use std::rc::Rc;
 use std::time::Duration;
 
-use mt_boot::{ImageView, class_index_of, compile_doit_into_image};
+use mt_boot::{ImageView, class_index_of, compile_doit_into_image, define_value_class};
 use mt_bytecode::EffectCategory;
 use mt_core::{Branch, ClassIndex, Format, Oop, WorkerId};
 use mt_heap::{AllocRequest, Heap, Roots};
@@ -53,15 +59,15 @@ pub struct ReportSink {
     pub quiet: Cell<bool>,
     /// The most recent report.
     pub last: RefCell<Option<String>>,
+    /// Everything written to the transcript.
+    pub transcript: RefCell<Vec<u8>>,
 }
 
 /// The CLI host.
 pub struct CliHost {
-    values: Rc<Values>,
+    values: Rc<RefCell<Values>>,
     primitive_effects: BTreeMap<String, EffectCategory>,
     echo: bool,
-    /// Everything written to the transcript.
-    pub transcript: Vec<u8>,
     reports: Rc<ReportSink>,
     net: Option<SyncNet>,
 }
@@ -70,7 +76,7 @@ impl CliHost {
     /// A host over the image's values; `echo` copies the transcript to standard output;
     /// `reports` receives unhandled-exception reports.
     pub fn new(
-        values: Rc<Values>,
+        values: Rc<RefCell<Values>>,
         primitive_effects: BTreeMap<String, EffectCategory>,
         echo: bool,
         reports: Rc<ReportSink>,
@@ -79,7 +85,6 @@ impl CliHost {
             values,
             primitive_effects,
             echo,
-            transcript: Vec::new(),
             reports,
             net: None,
         }
@@ -106,6 +111,7 @@ impl CliHost {
             .map_err(|e| HostError::Io(e.to_string()))?;
         heap.set_bytes(oop, bytes);
         self.values
+            .borrow()
             .complete_bytes(heap, oop)
             .map_err(|e| HostError::Io(e.to_string()))?;
         Ok(oop)
@@ -117,6 +123,25 @@ fn byte_array_class(heap: &Heap) -> Result<ClassIndex, HostError> {
     view.class_named("ByteArray")
         .and_then(|c| class_index_of(&view, c))
         .ok_or_else(|| HostError::Io("the image has no ByteArray class".to_string()))
+}
+
+/// The `array` slot of a corpus `HashedCollection` (`Dictionary`, `Set`), or `None` when
+/// `oop` is not one.
+fn hashed_collection_array(heap: &Heap, oop: Oop) -> Option<Oop> {
+    let view = ImageView::new(heap).ok()?;
+    let class = view.class_of(oop)?;
+    let chain = view.superclass_chain(class);
+    if !chain
+        .iter()
+        .any(|c| view.class_name(*c).as_deref() == Some("HashedCollection"))
+    {
+        return None;
+    }
+    let position = chain
+        .iter()
+        .flat_map(|c| view.instance_variable_names(*c))
+        .position(|name| name == "array")?;
+    view.slot(oop, position)
 }
 
 fn integer(oop: Oop) -> Result<i64, HostError> {
@@ -161,10 +186,23 @@ fn io(error: mt_net::NetError) -> HostError {
 
 impl Host for CliHost {
     fn transcript_write(&mut self, bytes: &[u8]) {
-        self.transcript.extend_from_slice(bytes);
+        self.reports
+            .transcript
+            .borrow_mut()
+            .extend_from_slice(bytes);
         if self.echo {
+            // Smalltalk's `Character cr` is a bare carriage return; the terminal gets a line
+            // feed for it (a CR LF pair stays as it is).
+            let mut text = Vec::with_capacity(bytes.len());
+            for (i, byte) in bytes.iter().enumerate() {
+                if *byte == b'\r' && bytes.get(i + 1) != Some(&b'\n') {
+                    text.push(b'\n');
+                } else {
+                    text.push(*byte);
+                }
+            }
             let mut out = std::io::stdout().lock();
-            let _ = out.write_all(bytes);
+            let _ = out.write_all(&text);
             let _ = out.flush();
         }
     }
@@ -200,6 +238,66 @@ impl Host for CliHost {
             class,
             &self.primitive_effects,
             true,
+        )
+        .map_err(|e| HostError::Compilation(e.to_string()))
+    }
+
+    fn define_value_class(
+        &mut self,
+        heap: &mut Heap,
+        roots: &mut dyn Roots,
+        name: Oop,
+        superclass: Oop,
+        fields: Oop,
+        equality_key: Oop,
+        constraints: Oop,
+    ) -> Result<Oop, HostError> {
+        let nil = heap.nil();
+        let elements = |oop: Oop| -> Result<Vec<Oop>, HostError> {
+            if oop.is_reference() && heap.format(oop) == Format::Pointers {
+                Ok((0..heap.len(oop)).map(|i| heap.slot(oop, i)).collect())
+            } else {
+                Err(HostError::Unsupported)
+            }
+        };
+        let fields = elements(fields)?;
+        let key = if equality_key == nil {
+            None
+        } else {
+            Some(elements(equality_key)?)
+        };
+        // Constraints: nil, a corpus Dictionary (a HashedCollection whose `array` holds
+        // Associations and nils), or a sequence of 2-slot pairs `(field, constraint)`.
+        let pairs = if constraints == nil {
+            Vec::new()
+        } else {
+            let entries = match hashed_collection_array(heap, constraints) {
+                Some(array) => elements(array)?
+                    .into_iter()
+                    .filter(|e| *e != nil && e.is_reference())
+                    .collect(),
+                None => elements(constraints)?,
+            };
+            entries
+                .into_iter()
+                .map(|pair| {
+                    let slots = elements(pair)?;
+                    match slots.as_slice() {
+                        [field, constraint] => Ok((*field, *constraint)),
+                        _ => Err(HostError::Unsupported),
+                    }
+                })
+                .collect::<Result<Vec<(Oop, Oop)>, HostError>>()?
+        };
+        define_value_class(
+            heap,
+            roots,
+            &self.values,
+            name,
+            superclass,
+            &fields,
+            key.as_deref(),
+            &pairs,
         )
         .map_err(|e| HostError::Compilation(e.to_string()))
     }

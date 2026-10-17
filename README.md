@@ -45,10 +45,11 @@ target/release/manytalk build corpus -o build/kernel.mtimage   # compile the cor
 target/release/manytalk run --eval '100 factorial'             # evaluate an expression in that image
 target/release/manytalk inspect build/kernel.mtimage           # describe the image
 target/release/manytalk verify corpus build/kernel.mtimage     # prove the image matches the sources
+target/release/manytalk test --coverage -o build/results.json  # run the image's SUnit suite, write the results
 ```
 
-`manytalk test` (the conformance suite) and `manytalk serve` (the web tools) arrive later in
-milestone M1. `scripts/check.sh` runs the build, test, lint and documentation gates.
+`manytalk serve` (the web tools) arrives later in milestone M1. `scripts/check.sh` runs the
+build, test, lint and documentation gates.
 
 ## Documentation
 

@@ -69,6 +69,11 @@ impl ImageHeader {
         image_flags::has_sources(self.meta.flags)
     }
 
+    /// Whether the in-image boot phase has run (ADR-009).
+    pub fn booted(&self) -> bool {
+        image_flags::booted(self.meta.flags)
+    }
+
     /// The corpus hash in hexadecimal.
     pub fn corpus_hash_hex(&self) -> String {
         hex(&self.meta.corpus_content_hash)
@@ -617,6 +622,11 @@ impl fmt::Display for ImageReport {
             "flags:            {:#x} ({}sources)",
             h.meta.flags,
             if h.has_sources() { "with " } else { "no " }
+        )?;
+        writeln!(
+            f,
+            "boot:             {}",
+            if h.booted() { "done" } else { "not run" }
         )?;
         writeln!(f, "file size:        {} bytes", self.file_bytes)?;
         for s in &h.segments {

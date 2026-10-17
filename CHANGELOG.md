@@ -115,6 +115,18 @@ once 0.1.0 is cut at milestone M7.
   with `bootstrapGlobals`, `bootstrapClasses`, `bootstrapCheck` added to the corpus. Decision 3 adds
   Level 0-friendly code, reconsidered class concepts under familiar names, modernisations and the
   deferred compatibility parcel; `docs/compatibility-plan.md` is the running list of bridges.
+- Boot phase, run-time value classes and the test runner (work stream B, M1b slice 3): `manytalk
+  build` is lower → boot → save; it runs `Smalltalk bootstrap` in a shared-region process on the
+  lowered heap and marks the image `BOOTED` (flag bit 17; `--no-boot` writes a pre-boot image,
+  which `run` and `test` warn about), so `Transcript show:` works everywhere. `Session`
+  (`crates/manytalk/src/session.rs`) is the heap-plus-interpreter shared by `build`, `run` and
+  `test`; results are printed inside the process that owns them. `Host::define_value_class` over
+  `mt_boot::define_value_class` makes `ValueClass named:fields:equalityKey:constraints:` work at
+  run time; `#escapeSchema` headers are lowered into `ExceptionEscapeSchema` instances in the
+  class object's `DESCRIPTOR` slot (ADR-005). `manytalk test [--image] [--filter] [--coverage -o]`
+  runs every SUnit test of the image in its own process and writes the version-1 results
+  schema; `inspect` reports the boot state and the descriptors. 130 of 130 primitives
+  implemented.
 
 ### Specification
 

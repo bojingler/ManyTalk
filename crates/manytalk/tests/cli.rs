@@ -60,7 +60,17 @@ fn build_inspect_verify_the_corpus() {
     let out = stdout(&built);
     assert!(out.contains("methods"), "{out}");
     assert!(out.contains("corpus hash"), "{out}");
+    assert!(out.contains("boot: Smalltalk bootstrap done"), "{out}");
     assert!(image.is_file());
+    // Byte-identical across builds, boot phase included.
+    let again = dir.join("again.mtimage");
+    let built = manytalk(&["build", corpus_text, "-o", again.to_str().unwrap()]);
+    assert!(built.status.success(), "{}", stderr(&built));
+    assert_eq!(
+        std::fs::read(&image).unwrap(),
+        std::fs::read(&again).unwrap(),
+        "two builds differ"
+    );
 
     let inspected = manytalk(&["inspect", image_text]);
     assert!(inspected.status.success(), "{}", stderr(&inspected));
@@ -68,6 +78,7 @@ fn build_inspect_verify_the_corpus() {
     assert!(out.contains("bytecode version: 1"), "{out}");
     assert!(out.contains("corpus hash:"), "{out}");
     assert!(out.contains("with sources"), "{out}");
+    assert!(out.contains("boot:             done"), "{out}");
     assert!(
         out.contains("well-known classes: 32 of 32 present"),
         "{out}"
@@ -98,6 +109,21 @@ fn build_inspect_verify_the_corpus() {
     let inspected = manytalk(&["inspect", small.to_str().unwrap()]);
     let out = stdout(&inspected);
     assert!(out.contains("no sources"), "{out}");
+    let preboot = dir.join("preboot.mtimage");
+    let built = manytalk(&[
+        "build",
+        corpus_text,
+        "-o",
+        preboot.to_str().unwrap(),
+        "--no-boot",
+    ]);
+    assert!(built.status.success(), "{}", stderr(&built));
+    let inspected = manytalk(&["inspect", preboot.to_str().unwrap()]);
+    assert!(
+        stdout(&inspected).contains("boot:             not run"),
+        "{}",
+        stdout(&inspected)
+    );
     assert!(
         out.contains("hash salt:        0x0000000000001234"),
         "{out}"
@@ -163,7 +189,7 @@ fn usage_and_unimplemented_commands() {
     assert_eq!(serve.status.code(), Some(2));
     assert!(stderr(&serve).contains("not implemented yet"));
     assert!(stderr(&serve).contains("reference mode"));
-    for command in ["serve", "test", "pack"] {
+    for command in ["serve", "pack"] {
         assert_eq!(manytalk(&[command]).status.code(), Some(2));
     }
 

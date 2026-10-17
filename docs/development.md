@@ -27,11 +27,11 @@
 | `MANYTALK_PHARO_SOURCES=<file> cargo test -p mt-syntax --release -- pharo` | Parser acceptance over the Pharo 12 sources (skipped without the variable) |
 | `MANYTALK_PHARO_SOURCES=<file> cargo test -p mt-compiler --test pharo_sources --release` | Compiler property test over the Pharo 12 sources |
 | `MANYTALK_UPDATE_GOLDEN=1 cargo test -p mt-compiler --test golden` | Rewrite the compiler's golden disassembly file after an intended change |
-| `manytalk build corpus -o build/kernel.mtimage [--no-sources]` | Compile the corpus into an image: lower, run `Smalltalk bootstrap` in the shared boot process (ADR-009), save |
+| `manytalk build corpus -o build/kernel.mtimage [--no-sources] [--no-boot]` | Compile the corpus into an image: lower, run `Smalltalk bootstrap` in the shared boot process (ADR-009), save; `--no-boot` writes a pre-boot image |
 | `manytalk verify corpus build/kernel.mtimage` | Recompile and compare against the image |
 | `manytalk run --eval '3+4' [--image PATH]` | Evaluate an expression headlessly in the image (built from `corpus/` when missing) |
 | `manytalk inspect build/kernel.mtimage` | Describe an image: header, segments, classes, primitives, well-known classes |
-| `manytalk test [--coverage] [--reference]` | Conformance suite; `--reference` selects the deterministic reference executor (from M1/M2) |
+| `manytalk test [--image PATH] [--filter TEXT] [--coverage -o build/results.json]` | Run the image's SUnit tests, one logical process per test; `--coverage` writes the results schema that `tools/conformance_results.py` ingests; `--reference` (deterministic executor) from M2 |
 | `manytalk serve` | Web tools on 127.0.0.1 with a session token (from M1) |
 
 ## Repository map

@@ -25,8 +25,10 @@ target/release/manytalk build corpus -o build/kernel.mtimage
 ```
 
 The command reads the Tonel packages, compiles every method, lowers classes, methods and literals
-into a heap and writes `build/kernel.mtimage` (about 1 MB, in about 20 ms). Two builds of the same
-sources are byte-identical.
+into a heap, runs the in-image boot phase (`Smalltalk bootstrap` in the privileged shared-region
+process, ADR-009: it initialises `Processor`, `Transcript` and the class-side state) and writes
+`build/kernel.mtimage` (about 1.1 MB, in about 20 ms). Two builds of the same sources are
+byte-identical.
 
 ```sh
 target/release/manytalk inspect build/kernel.mtimage      # header, segments, classes, symbols, primitives
@@ -53,7 +55,16 @@ $ target/release/manytalk run --eval '1.5 + 1'
 2.5
 $ target/release/manytalk run --eval '| n | n := 0. 1 to: 10 do: [ :i | n := n + i ]. n'
 55
+$ target/release/manytalk run --eval "Transcript show: 'hi'; cr. 42"
+hi
+42
+$ target/release/manytalk run --eval "(ValueClass named: #P2 fields: #(x y) equalityKey: #(x y)) fromFields: #(1 2)"
+a P2
 ```
+
+`Transcript` output goes to stdout; the last line is the expression's value. The value class
+declared in the last example exists only in that process's image copy: declarations at run time
+are the §28.6 new-version route, declarations in Tonel headers the ordinary one.
 
 An unhandled exception prints a safe report (class, signal context, the sending methods) to
 stderr and exits with status 1:
@@ -89,10 +100,8 @@ image inspector lists which ones this binary implements.
 
 ## 5. Not yet available
 
-- `Transcript show:` fails until the `#globals` instances are initialised in the shared region
-  (in progress); use the expression's value instead.
-- `manytalk test` (the SUnit-based conformance suite with `--coverage`) and `manytalk serve` (the
-  browser tools) are the remaining milestone-1 deliverables.
+- `manytalk serve` (the browser tools) is the remaining milestone-1 deliverable: the web server
+  and the transcript and workspace tools exist in the corpus but are not yet started from the CLI.
 - Futures, tasks, actors, structured scopes and transactions arrive with milestones M2–M6; see
   [roadmap.md](roadmap.md).
 

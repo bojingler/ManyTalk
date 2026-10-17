@@ -26,7 +26,9 @@
 //!    documented in [`lower`].
 //! 3. [`build_image`] writes the result with [`image_meta`]: bytecode version, corpus hash,
 //!    runtime layout version and the sources flag ([`image_flags`]), and persists the value
-//!    state as root 0. [`inspect`] reads images back: [`open_image`] restores the heap and
+//!    state as root 0. This is the **pre-boot** image; `manytalk build` runs the in-image boot
+//!    phase (`Smalltalk bootstrap`, ADR-009) on the lowered heap and saves through
+//!    [`save_heap`] with `image_flags::IMAGE_FLAG_BOOTED` set. [`inspect`] reads images back: [`open_image`] restores the heap and
 //!    its `Values` for the interpreter's host, [`inspect_image`] reports for `manytalk
 //!    inspect`.
 //! 4. [`live`] compiles and lowers code into a loaded image at run time
@@ -59,7 +61,7 @@ pub mod values;
 
 pub use heap_builder::{
     BuildError, BuildReport, Handle, HeapBuildError, HeapImageBuilder, build_image,
-    build_image_bytes,
+    build_image_bytes, save_heap,
 };
 pub use image::{
     ClassHandles, ClassSpec, CoreClasses, ImageBuilder, WellKnownObjects, heap_format, image_flags,
@@ -70,10 +72,10 @@ pub use inspect::{
     known_classes, open_image, open_image_bytes, persisted_values_state, read_header,
     restore_values,
 };
-pub use live::{LiveBindings, LiveError, LiveHeap, compile_doit_into_image};
+pub use live::{LiveBindings, LiveError, LiveHeap, compile_doit_into_image, define_value_class};
 pub use lower::{
-    Bindings, CodeClasses, CodeLowerer, LowerError, LowerStats, ManifestSlots, MapBindings,
-    lower_plan,
+    Bindings, CodeClasses, CodeLowerer, ESCAPE_SCHEMA_SLOTS, ESCAPE_SCHEMA_VERSION,
+    EscapeSchemaSlots, LowerError, LowerStats, ManifestSlots, MapBindings, lower_plan,
 };
 pub use plan::{
     BootError, BootErrorKind, BootOptions, BootPlan, BootSummary, CLASS_OBJECT_SLOT_NAMES,

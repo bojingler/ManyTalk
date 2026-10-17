@@ -150,15 +150,18 @@ module documentation is the authoritative table. Essentials:
 - `class_object::DESCRIPTOR` holds the value descriptor of a value class *or*, for an exception
   class, its escape-schema descriptor (an `ExceptionEscapeSchema` instance with the corpus slots
   `exceptionClass tagName version delivery fields omissions causalLimit`, tag 1); decided
-  2026-10-17 so `escapeSchemaFor` needs no new class-object slot — the lowering lands with the
-  next builder slice.
+  2026-10-17 so `escapeSchemaFor` needs no new class-object slot. The lowering fills the slots
+  from the class's own `#escapeSchema` header (slot indices resolved from the corpus class's
+  layout, schema version 1, `fields` and `omissions` as read-only Arrays of pairs); schemas are
+  not inherited (§19.11.2), so a subclass without a header holds `nil`.
 - Globals: one `global_binding` per class name, `#globals` entry (a fresh instance of the named
   identity class) and `extra_globals` entry, sorted by name; `Smalltalk` is both the special
   object and the global's value.
 - Special objects per `mt_core::layout::special_objects` (CLASS_TABLE holds class objects at
   `0..n` and metaclass objects at `n..2n`; SYMBOL_TABLE sorted by UTF-8 bytes; WELL_KNOWN_CLASSES
   by name, all 32 present). Image flags: `RUNTIME_LAYOUT_VERSION` in bits 0–15, `HAS_SOURCES`
-  in bit 16. Exactly one persisted root: the value-domain state bytes (`ValuesState`, 16 bytes) as
+  in bit 16, `BOOTED` in bit 17 (set once the in-image boot phase has run, ADR-009). Exactly one
+  persisted root: the value-domain state bytes (`ValuesState`, 16 bytes) as
   a completed ByteArray; `mt_boot::open_image` restores `mt_values::Values` from it. Boot order:
   class records → completer installed and nil/true/false allocated uncompleted → symbols → class
   objects → value-class declarations (interned field, key and constraint Symbols) → nil/true/false
@@ -166,6 +169,31 @@ module documentation is the authoritative table. Essentials:
 - Measured on the corpus (19 packages, 144 classes, 1 387 methods, 361 blocks): 1 078 208 bytes
   with sources (794 112 without), 15 705 objects, 288 class records, 1 674 symbols; lowering and
   saving take 3 ms in release; two builds are byte-identical.
+
+## Implementation notes (M1b slice 3: boot phase, run-time declarations, test runner, 2026-10-17)
+
+- `manytalk build` is lower → boot → save. The boot phase starts the interpreter on the lowered
+  heap and sends `Smalltalk bootstrap` from a shared-region process
+  (`Interpreter::new_shared_process`; its allocations carry `IMAGE_SHARED_TAG`); the process is
+  dropped before the save, so the image keeps only what the boot made reachable. The boot is
+  deterministic (two builds stay byte-identical), takes about 1 ms and sets `IMAGE_FLAG_BOOTED`;
+  `--no-boot` writes a pre-boot image, and `run`/`test` warn when they open one. An unhandled
+  exception, a fatal interpreter error or an exhausted step budget fails the build with the
+  report. `inspect` prints `boot: done` or `boot: pre-boot`.
+- Run-time value classes (`valueClassDeclare`, `ValueClass named:fields:equalityKey:constraints:`):
+  `mt_boot::define_value_class` adds class-table records and class/metaclass objects with the
+  `class_object` slots (`KIND_VALUE`; `PACKAGE` and `CATEGORY` `nil`, a run-time class belongs to
+  no package), extends the superclass's `SUBCLASSES`, grows the `CLASS_TABLE` special array and
+  establishes the descriptor through `mt_values::Values::declare_value_class` (fields = inherited
+  fields followed by the class's own, a fresh nominal domain). The class is answered, not bound;
+  a rejected declaration creates nothing and the corpus signals `InvalidDeclaration`.
+- Results are printed inside their process: a process's allocations belong to its region, so
+  `run` re-arms the same process with `printString` instead of reading the result from another.
+- `manytalk test [--image] [--filter] [--coverage -o results.json]` runs every `test*` selector
+  of every `TestCase` subclass in the image as `(Class selector: #sel) runCase`, one fresh
+  process per test, against the post-boot image (no initialisation in Rust), and writes the
+  version-1 results schema of `docs/conformance.md` (`mode: reference`, test names
+  `Package.Class>>selector`). The whole corpus suite runs in about a minute in release.
 
 ## Consequences
 

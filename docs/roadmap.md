@@ -77,17 +77,18 @@ and restored). M1c slice 1 landed: `mt-authority`, `mt-process` and `mt-interp`.
 2026-10-17**: `manytalk run --eval '3 + 4'` prints `7` against the kernel image — the host glue
 (values adapters, `Compiler evaluate:` through a runtime lowering of doits into the live heap,
 transcript, network) is in place and integers, big integers, floats, fractions, strings,
-collections, closures and unhandled-error reporting work. Remaining for the M1 exit: the in-image boot
-phase of ADR-009 (`manytalk build` runs `Smalltalk bootstrap` in the shared boot process, so
-`Transcript show:` works everywhere), `Host::define_value_class`
-(two value-equality tests need it), the SUnit runner behind `manytalk test --coverage`, every
-stage-1 matrix row green, `manytalk serve` with the browser transcript, and `docs/web-tools.md`.
+collections, closures and unhandled-error reporting work. Remaining for the M1 exit: every stage-1 matrix row
+green, `manytalk serve` with the browser transcript, and `docs/web-tools.md`.
 M1c slice 2 landed: 127 of 130 primitives; from the kernel image the ownership suite passes 6/6,
 safe callables 9/9 and the numeric-agreement value test runs after the corpus coercion fix.
 M1d increment 2 landed: Conformance-Execution, -Ownership, -ValueEvolution and -SafeCallables
 (27 tests, 18 more rows), binding blocks in use in the kernel, `basicResize:` and
 `registeredFootprints` added (119 primitives); 26 of 28 stage-1 rows have planned tests, the two
-left are the programming-model examples E-33.6-07 and E-33.6-10.
+left are the programming-model examples E-33.6-07 and E-33.6-10. M1b slice 3 landed: `manytalk
+build` boots the image (`Smalltalk bootstrap` in the shared boot process, `BOOTED` flag),
+`Transcript show:` works from the CLI, value classes can be declared at run time, escape schemas
+are lowered into the class objects, and `manytalk test --coverage` runs the whole corpus suite
+from the image (111 tests, 109 passing before the corpus fixes that follow).
 
 ### M2 Scheduler and independent concurrency
 

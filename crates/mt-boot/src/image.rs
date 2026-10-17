@@ -70,6 +70,10 @@ pub mod image_flags {
     pub const LAYOUT_VERSION_MASK: u64 = 0xFFFF;
     /// Set when the `CompiledMethod` objects carry their source text.
     pub const HAS_SOURCES: u64 = 1 << 16;
+    /// Set once the in-image boot phase (`Smalltalk bootstrap`, ADR-009) has run on the heap
+    /// before it was saved: the image is post-boot. `manytalk build` sets it; `mt-boot`'s own
+    /// [`crate::build_image`] produces pre-boot images.
+    pub const IMAGE_FLAG_BOOTED: u64 = 1 << 17;
 
     /// The runtime layout version recorded in `flags`.
     pub fn layout_version(flags: u64) -> u16 {
@@ -79,6 +83,11 @@ pub mod image_flags {
     /// Whether `flags` says the image carries sources.
     pub fn has_sources(flags: u64) -> bool {
         flags & HAS_SOURCES != 0
+    }
+
+    /// Whether `flags` says the in-image boot phase has run (ADR-009).
+    pub fn booted(flags: u64) -> bool {
+        flags & IMAGE_FLAG_BOOTED != 0
     }
 
     /// The flags of an image built by this crate.
@@ -349,6 +358,17 @@ mod tests {
         );
         assert!(image_flags::has_sources(meta.flags));
         assert!(meta_is_compatible(&meta));
+        assert!(
+            !image_flags::booted(meta.flags),
+            "mt-boot builds pre-boot images"
+        );
+        assert!(image_flags::booted(
+            meta.flags | image_flags::IMAGE_FLAG_BOOTED
+        ));
+        assert!(meta_is_compatible(&ImageMeta {
+            flags: meta.flags | image_flags::IMAGE_FLAG_BOOTED,
+            ..meta
+        }));
         let without = image_meta(&plan, false);
         assert!(!image_flags::has_sources(without.flags));
         assert_eq!(

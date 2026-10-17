@@ -8,18 +8,17 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
-use mt_boot::{
-    BootOptions, ValueCompleter, build_image, inspect_image, meta_is_compatible, plan_corpus,
-    read_header,
-};
+use mt_boot::{BootOptions, inspect_image, meta_is_compatible, plan_corpus, read_header};
 use mt_core::layout::RUNTIME_LAYOUT_VERSION;
 use mt_interp::primitives::{PRIMITIVES, PrimFn, lookup, not_implemented};
 
-use crate::run::{RunArgs, primitive_effects};
+use crate::run::RunArgs;
+use crate::session::primitive_effects;
+use crate::test::TestArgs;
 
 /// The general help text.
 pub const USAGE: &str = "\
-manytalk — a parallel Smalltalk (milestone M1: build, inspect, verify and run images)
+manytalk — a parallel Smalltalk (milestone M1: build, inspect, verify, run and test images)
 
 Usage: manytalk [--reference] <command> [args]
 
@@ -29,8 +28,9 @@ Commands:
   verify <corpus-dir> <image>     recompile the corpus and compare with the image
   run --eval <expression>         evaluate an expression against the kernel image
   run [--image <image>] [<image>] run an image's entry point
+  test [--image <image>] [--filter <text>] [--coverage -o <file>]
+                                  run the image's SUnit tests, one process per test
   serve [--assets-dir <dir>]      serve the web tools on 127.0.0.1            (from M1c)
-  test [--coverage] [--reference] run the conformance suite                   (from M1c)
   pack                            build a parcel                              (from M10)
   version                         print the version
   help [command]                  print this text, or the help of one command
@@ -44,12 +44,15 @@ pub const BUILD_USAGE: &str = "\
 Usage: manytalk build <corpus-dir> -o <image> [options]
 
 Reads the Tonel packages under <corpus-dir>, compiles every method, lowers the result into a
-heap and writes the image. Compile errors are reported as file:line:column: message and no
-image is written. Primitive effect categories come from this binary's primitive table.
+heap, runs the in-image boot phase (`Smalltalk bootstrap` in the privileged shared-region
+process, ADR-009) and writes the image. Compile errors are reported as file:line:column:
+message and no image is written; a failing boot fails the build with its report. Primitive
+effect categories come from this binary's primitive table.
 
 Options:
   -o, --output <image>       the image file to write (required)
   --no-sources               do not keep method sources in the image
+  --no-boot                  skip the boot phase (a pre-boot image, for tests of the boot)
   --salt <n>                 hash salt of the image (decimal or 0x hex)
   --id-key <n>               object-ID bijection key (decimal or 0x hex)
   --extra-global <name>      declare a global defined outside the corpus (repeatable)
@@ -88,6 +91,22 @@ Options:
   --image <image>            the image to load
 ";
 
+/// Help of `manytalk test`.
+pub const TEST_USAGE: &str = "\
+Usage: manytalk test [--image <image>] [--filter <substring>] [--coverage -o <results.json>]
+
+Loads the image (default build/kernel.mtimage, built from corpus/ when it does not exist),
+initialises the #globals, enumerates every TestCase subclass of the image and runs each of its
+test* methods as `(Class selector: #sel) runCase` in a fresh process. Prints one line per test
+(`Package.Class>>selector ... ok | FAIL: message | ERROR: message`) and a summary; exit status 1
+when any test failed or errored.
+
+Options:
+  --image <image>            the image to load
+  --filter <substring>       run only the tests whose Package.Class>>selector contains it
+  --coverage -o <file>       write the version-1 results file of docs/conformance.md
+";
+
 /// The subcommands the CLI knows about, in the order they become available.
 pub const COMMANDS: &[&str] = &["build", "inspect", "verify", "run", "serve", "test", "pack"];
 
@@ -100,6 +119,8 @@ pub struct BuildArgs {
     pub output: PathBuf,
     /// Planner and builder options.
     pub options: BootOptions,
+    /// `--no-boot`: write the pre-boot image.
+    pub no_boot: bool,
 }
 
 /// A parsed command line.
@@ -122,6 +143,8 @@ pub enum Command {
     },
     /// `run`.
     Run(RunArgs),
+    /// `test`.
+    Test(TestArgs),
     /// A known command that a later milestone implements.
     NotImplemented {
         /// The command.
@@ -168,6 +191,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         "version" => Ok(Command::Version),
         "build" => parse_build(&rest),
         "run" => parse_run(&rest),
+        "test" => parse_test(&rest),
         "inspect" => match rest.as_slice() {
             [image] if !image.starts_with('-') => Ok(Command::Inspect(PathBuf::from(image))),
             [flag] if is_help(flag) => Ok(Command::Help(Some("inspect".into()))),
@@ -206,11 +230,13 @@ fn parse_build(args: &[&String]) -> Result<Command, String> {
     let mut corpus = None;
     let mut output = None;
     let mut options = BootOptions::default();
+    let mut no_boot = false;
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "-o" | "--output" => output = Some(PathBuf::from(value(args, &mut i, "-o")?)),
             "--no-sources" => options.include_sources = false,
+            "--no-boot" => no_boot = true,
             "--salt" => options.hash_salt = parse_u64(&value(args, &mut i, "--salt")?)?,
             "--id-key" => options.id_key = parse_u64(&value(args, &mut i, "--id-key")?)?,
             "--extra-global" => options
@@ -235,6 +261,7 @@ fn parse_build(args: &[&String]) -> Result<Command, String> {
         corpus,
         output,
         options,
+        no_boot,
     }))
 }
 
@@ -259,8 +286,25 @@ fn parse_run(args: &[&String]) -> Result<Command, String> {
     Ok(Command::Run(run))
 }
 
-/// Runs a parsed command. `completer` completes the values of a built image.
-pub fn run(command: Command, completer: Box<dyn ValueCompleter>) -> ExitCode {
+fn parse_test(args: &[&String]) -> Result<Command, String> {
+    let mut test = TestArgs::default();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--image" => test.image = Some(PathBuf::from(value(args, &mut i, "--image")?)),
+            "--filter" => test.filter = Some(value(args, &mut i, "--filter")?),
+            "--coverage" => test.coverage = true,
+            "-o" | "--output" => test.output = Some(PathBuf::from(value(args, &mut i, "-o")?)),
+            flag if is_help(flag) => return Ok(Command::Help(Some("test".into()))),
+            flag => return Err(format!("unknown test option `{flag}`")),
+        }
+        i += 1;
+    }
+    Ok(Command::Test(test))
+}
+
+/// Runs a parsed command.
+pub fn run(command: Command) -> ExitCode {
     match command {
         Command::Help(None) => {
             print!("{USAGE}");
@@ -283,6 +327,10 @@ pub fn run(command: Command, completer: Box<dyn ValueCompleter>) -> ExitCode {
                 print!("{RUN_USAGE}");
                 ExitCode::SUCCESS
             }
+            "test" => {
+                print!("{TEST_USAGE}");
+                ExitCode::SUCCESS
+            }
             other if COMMANDS.contains(&other) => {
                 println!("manytalk {other}: not implemented yet; see docs/roadmap.md");
                 ExitCode::SUCCESS
@@ -297,10 +345,11 @@ pub fn run(command: Command, completer: Box<dyn ValueCompleter>) -> ExitCode {
             println!("manytalk {}", env!("CARGO_PKG_VERSION"));
             ExitCode::SUCCESS
         }
-        Command::Build(args) => build(&args, completer),
+        Command::Build(args) => build(&args),
         Command::Inspect(image) => inspect(&image),
         Command::Verify { corpus, image } => verify(&corpus, &image),
         Command::Run(args) => crate::run::run(&args),
+        Command::Test(args) => crate::test::run(&args),
         Command::NotImplemented { name, reference } => {
             let mode = if reference { " (reference mode)" } else { "" };
             eprintln!("manytalk {name}{mode}: not implemented yet; see docs/roadmap.md");
@@ -309,7 +358,7 @@ pub fn run(command: Command, completer: Box<dyn ValueCompleter>) -> ExitCode {
     }
 }
 
-fn build(args: &BuildArgs, completer: Box<dyn ValueCompleter>) -> ExitCode {
+fn build(args: &BuildArgs) -> ExitCode {
     let started = Instant::now();
     let options = BootOptions {
         primitive_effects: primitive_effects(),
@@ -335,8 +384,9 @@ fn build(args: &BuildArgs, completer: Box<dyn ValueCompleter>) -> ExitCode {
         );
         return ExitCode::from(1);
     }
-    match build_image(&plan, &options, completer, &args.output) {
-        Ok(report) => {
+    match crate::build::build(&plan, &options, !args.no_boot, &args.output) {
+        Ok(outcome) => {
+            let report = &outcome.report;
             println!(
                 "{}: {} bytes ({} heap words, {} objects allocated), {}",
                 args.output.display(),
@@ -345,6 +395,17 @@ fn build(args: &BuildArgs, completer: Box<dyn ValueCompleter>) -> ExitCode {
                 report.objects_allocated,
                 report.stats
             );
+            if outcome.booted {
+                println!(
+                    "boot: Smalltalk bootstrap done in {:.3} s",
+                    outcome.boot_elapsed.as_secs_f64()
+                );
+            } else {
+                println!("boot: skipped (--no-boot); the image is pre-boot");
+            }
+            if !outcome.boot_transcript.is_empty() {
+                println!("boot transcript:\n{}", outcome.boot_transcript.trim_end());
+            }
             println!(
                 "corpus hash {}; built in {:.3} s",
                 plan.corpus_hash_hex(),
@@ -516,7 +577,11 @@ mod tests {
         assert_eq!(build.options.id_key, 7);
         assert_eq!(build.options.extra_globals, ["Zork"]);
         let command = parse(&args(&["build", "--output", "x", "corpus"])).unwrap();
-        assert!(matches!(command, Command::Build(b) if b.options == BootOptions::default()));
+        assert!(
+            matches!(command, Command::Build(ref b) if b.options == BootOptions::default() && !b.no_boot)
+        );
+        let command = parse(&args(&["build", "corpus", "-o", "x", "--no-boot"])).unwrap();
+        assert!(matches!(command, Command::Build(b) if b.no_boot));
         assert_eq!(
             parse(&args(&["build", "corpus"])).unwrap_err(),
             "build needs -o <image>"
@@ -629,11 +694,43 @@ mod tests {
             }
         );
         assert_eq!(
-            parse(&args(&["test"])).unwrap(),
+            parse(&args(&["pack"])).unwrap(),
             Command::NotImplemented {
-                name: "test".into(),
+                name: "pack".into(),
                 reference: false,
             }
+        );
+        assert_eq!(
+            parse(&args(&[
+                "test",
+                "--filter",
+                "Safe",
+                "--coverage",
+                "-o",
+                "r.json"
+            ]))
+            .unwrap(),
+            Command::Test(TestArgs {
+                image: None,
+                filter: Some("Safe".into()),
+                coverage: true,
+                output: Some(PathBuf::from("r.json")),
+            })
+        );
+        assert_eq!(
+            parse(&args(&["test", "--image", "k.mtimage"])).unwrap(),
+            Command::Test(TestArgs {
+                image: Some(PathBuf::from("k.mtimage")),
+                ..TestArgs::default()
+            })
+        );
+        assert_eq!(
+            parse(&args(&["test", "--bogus"])).unwrap_err(),
+            "unknown test option `--bogus`"
+        );
+        assert_eq!(
+            parse(&args(&["test", "--help"])).unwrap(),
+            Command::Help(Some("test".into()))
         );
         assert_eq!(parse(&args(&["help"])).unwrap(), Command::Help(None));
         assert_eq!(

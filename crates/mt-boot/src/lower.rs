@@ -118,6 +118,22 @@
 //! binding objects.
 //! Scaled decimals are rejected (no corpus class yet).
 //!
+//! # Escape schemas
+//!
+//! An exception class's `#escapeSchema` header becomes an `ExceptionEscapeSchema` instance in
+//! the class object's `DESCRIPTOR` slot (the slot holds the value descriptor of a value class
+//! or the escape-schema descriptor of an exception class). Its slots follow the corpus class's
+//! instance variables by name ([`ESCAPE_SCHEMA_SLOTS`]): `exceptionClass` = the class object;
+//! `tagName` = the `#tag` Symbol; `version` = SmallInteger 1 ([`ESCAPE_SCHEMA_VERSION`]);
+//! `delivery` = `#typed` / `#descriptive` Symbol or `nil`; `fields` = Array of 2-slot Arrays
+//! `[field Symbol, representation-kind Symbol]` in header order; `omissions` = Array of
+//! 2-slot Arrays `[field Symbol, reconstruction default]` where the default is the lowered
+//! STON literal (`nil`, `true`, `false`, SmallInteger, String value, Symbol, Array of
+//! lowered items, or an Array of 2-slot `[key, value]` Arrays for a dictionary);
+//! `causalLimit` = SmallInteger or `nil`. The instance and every Array are read-only (tag 1,
+//! `freeze`). Only the class's own header is lowered — a subclass without `#escapeSchema` has
+//! `DESCRIPTOR` `nil` (§19.11.2: schemas are not inherited).
+//!
 //! # Globals (`mt_core::layout::globals_table`, `global_binding`)
 //!
 //! One binding `[KEY Symbol, VALUE]` per name of [`BootPlan::globals`]; the value is the
@@ -156,7 +172,7 @@ use mt_core::layout::{
     special_objects, symbol_table, well_known_classes,
 };
 use mt_core::{Branch, ClassIndex, Format, Oop, Tag};
-use mt_syntax::tonel::{ClassKind, InstanceShape};
+use mt_syntax::tonel::{ClassKind, EscapeSchema, InstanceShape, StonValue};
 
 use crate::bigint::BigInt;
 use crate::image::{
@@ -178,6 +194,60 @@ pub const CAPTURE_MANIFEST_SLOTS: [&str; 6] = [
     "nestedDependencies",
     "hasNonLocalReturn",
 ];
+
+/// The instance variables of the corpus class `ExceptionEscapeSchema` whose slots a lowered
+/// `#escapeSchema` fills.
+pub const ESCAPE_SCHEMA_SLOTS: [&str; 7] = [
+    "exceptionClass",
+    "tagName",
+    "version",
+    "delivery",
+    "fields",
+    "omissions",
+    "causalLimit",
+];
+
+/// The schema version written into every lowered escape schema (§19.11.2).
+pub const ESCAPE_SCHEMA_VERSION: i64 = 1;
+
+/// Slot indices of an `ExceptionEscapeSchema` instance.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct EscapeSchemaSlots {
+    /// Number of named slots of the class.
+    pub len: usize,
+    /// `exceptionClass`.
+    pub exception_class: usize,
+    /// `tagName`.
+    pub tag_name: usize,
+    /// `version`.
+    pub version: usize,
+    /// `delivery`.
+    pub delivery: usize,
+    /// `fields`.
+    pub fields: usize,
+    /// `omissions`.
+    pub omissions: usize,
+    /// `causalLimit`.
+    pub causal_limit: usize,
+}
+
+impl EscapeSchemaSlots {
+    /// The slots of an `ExceptionEscapeSchema` class whose whole instance layout is `layout`;
+    /// `Err(name)` names the first instance variable the layout lacks.
+    pub fn from_layout(layout: &[String]) -> Result<EscapeSchemaSlots, &'static str> {
+        let index = |slot: &'static str| layout.iter().position(|name| name == slot).ok_or(slot);
+        Ok(EscapeSchemaSlots {
+            len: layout.len(),
+            exception_class: index(ESCAPE_SCHEMA_SLOTS[0])?,
+            tag_name: index(ESCAPE_SCHEMA_SLOTS[1])?,
+            version: index(ESCAPE_SCHEMA_SLOTS[2])?,
+            delivery: index(ESCAPE_SCHEMA_SLOTS[3])?,
+            fields: index(ESCAPE_SCHEMA_SLOTS[4])?,
+            omissions: index(ESCAPE_SCHEMA_SLOTS[5])?,
+            causal_limit: index(ESCAPE_SCHEMA_SLOTS[6])?,
+        })
+    }
+}
 
 /// Capacity of a table array for `size` entries: a power of two with at least one trailing
 /// `nil`.
@@ -310,6 +380,8 @@ pub struct LowerStats {
     pub classes: usize,
     /// Value classes declared through the completer (`#kind : #value`).
     pub value_classes: usize,
+    /// Exception classes with a lowered `#escapeSchema`.
+    pub escape_schemas: usize,
     /// Methods installed.
     pub methods: usize,
     /// Compiled blocks.
@@ -344,9 +416,10 @@ impl fmt::Display for LowerStats {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} classes ({} value classes declared), {} methods, {} blocks, {} symbols, {} globals, {} literal arrays, {} large integers, {} floats, {} strings",
+            "{} classes ({} value classes declared, {} escape schemas), {} methods, {} blocks, {} symbols, {} globals, {} literal arrays, {} large integers, {} floats, {} strings",
             self.classes,
             self.value_classes,
+            self.escape_schemas,
             self.methods,
             self.blocks,
             self.symbols,
@@ -499,6 +572,8 @@ struct Core {
     capture_manifest: Option<ClassIndex>,
     value_descriptor: Option<ClassIndex>,
     manifest_slots: Option<ManifestSlots>,
+    escape_schema: Option<ClassIndex>,
+    escape_schema_slots: Option<EscapeSchemaSlots>,
 }
 
 impl Core {
@@ -523,6 +598,17 @@ impl Core {
             )?),
             None => None,
         };
+        let escape_schema_slots = match plan.class("ExceptionEscapeSchema") {
+            Some(class) => Some(
+                EscapeSchemaSlots::from_layout(&class.layout.instance).map_err(|slot| {
+                    LowerError::MissingSlot {
+                        class: class.name.clone(),
+                        slot: slot.to_string(),
+                    }
+                })?,
+            ),
+            None => None,
+        };
         Ok(Core {
             undefined_object: required("UndefinedObject", "nil")?,
             true_class: required("True", "true")?,
@@ -545,6 +631,8 @@ impl Core {
             capture_manifest: optional("CaptureManifest"),
             value_descriptor: optional("ValueDescriptor"),
             manifest_slots,
+            escape_schema: optional("ExceptionEscapeSchema"),
+            escape_schema_slots,
         })
     }
 
@@ -937,6 +1025,10 @@ impl<B: ImageBuilder> Lowering<'_, B> {
             } else {
                 None
             };
+            let descriptor = match (&descriptor, &class.escape_schema) {
+                (None, Some(schema)) => Some(self.escape_schema(h.class, schema)?),
+                _ => descriptor,
+            };
             let value = descriptor.unwrap_or(self.nil());
             self.set(h.class, class_object::DESCRIPTOR, value)?;
             let items: Vec<B::Handle> = subclasses.iter().map(|s| s.class).collect();
@@ -976,6 +1068,98 @@ impl<B: ImageBuilder> Lowering<'_, B> {
                 .complete_class_record(h.meta_index, meta_name, h.metaclass)?;
         }
         Ok(())
+    }
+
+    /// A read-only identity array: filled, then tagged `VALUE`.
+    fn frozen_array_of(&mut self, items: &[B::Handle]) -> Res<B::Handle, B> {
+        let array = self.array_of(items, Tag::RUNTIME)?;
+        self.b.freeze(array)?;
+        Ok(array)
+    }
+
+    /// Lowers a STON literal of a class header into a value or read-only array.
+    fn ston(&mut self, value: &StonValue) -> Res<B::Handle, B> {
+        match value {
+            StonValue::Nil => Ok(self.nil()),
+            StonValue::True => Ok(self.boolean(true)),
+            StonValue::False => Ok(self.boolean(false)),
+            StonValue::Integer(i) => self.int(*i),
+            StonValue::String(text) => self.string(text, "escape-schema defaults"),
+            StonValue::Symbol(name) => self.sym(name),
+            StonValue::Array(items) => {
+                let mut lowered = Vec::with_capacity(items.len());
+                for item in items {
+                    lowered.push(self.ston(item)?);
+                }
+                self.frozen_array_of(&lowered)
+            }
+            StonValue::Dictionary(pairs) => {
+                let mut lowered = Vec::with_capacity(pairs.len());
+                for (key, value) in pairs {
+                    let key = self.ston(key)?;
+                    let value = self.ston(value)?;
+                    lowered.push(self.frozen_array_of(&[key, value])?);
+                }
+                self.frozen_array_of(&lowered)
+            }
+        }
+    }
+
+    /// The `ExceptionEscapeSchema` instance of an exception class (see the module doc).
+    fn escape_schema(
+        &mut self,
+        class_object: B::Handle,
+        schema: &EscapeSchema,
+    ) -> Res<B::Handle, B> {
+        let class = self.required(
+            self.core.escape_schema,
+            "ExceptionEscapeSchema",
+            "escape schemas",
+        )?;
+        let slots = self
+            .core
+            .escape_schema_slots
+            .ok_or_else(|| LowerError::MissingClass {
+                name: "ExceptionEscapeSchema".to_string(),
+                needed_for: "escape schemas".to_string(),
+            })?;
+        let object = self
+            .b
+            .allocate(class, Format::Pointers, slots.len, Tag::RUNTIME)?;
+        self.set(object, slots.exception_class, class_object)?;
+        let value = self.sym(&schema.tag)?;
+        self.set(object, slots.tag_name, value)?;
+        let value = self.int(ESCAPE_SCHEMA_VERSION)?;
+        self.set(object, slots.version, value)?;
+        let value = match &schema.delivery {
+            Some(delivery) => self.sym(delivery)?,
+            None => self.nil(),
+        };
+        self.set(object, slots.delivery, value)?;
+        let mut fields = Vec::with_capacity(schema.fields.len());
+        for (name, kind) in &schema.fields {
+            let name = self.sym(name)?;
+            let kind = self.sym(kind)?;
+            fields.push(self.frozen_array_of(&[name, kind])?);
+        }
+        let value = self.frozen_array_of(&fields)?;
+        self.set(object, slots.fields, value)?;
+        let mut omissions = Vec::with_capacity(schema.omitting.len());
+        for (name, default) in &schema.omitting {
+            let name = self.sym(name)?;
+            let default = self.ston(default)?;
+            omissions.push(self.frozen_array_of(&[name, default])?);
+        }
+        let value = self.frozen_array_of(&omissions)?;
+        self.set(object, slots.omissions, value)?;
+        let value = match schema.causal_limit {
+            Some(limit) => self.int(i64::from(limit))?,
+            None => self.nil(),
+        };
+        self.set(object, slots.causal_limit, value)?;
+        self.b.freeze(object)?;
+        self.stats.escape_schemas += 1;
+        Ok(object)
     }
 
     fn create_method_dictionaries(&mut self) -> Res<(), B> {
@@ -1656,7 +1840,7 @@ mod tests {
         assert!(
             stats
                 .to_string()
-                .starts_with("1 classes (0 value classes declared), 0 methods")
+                .starts_with("1 classes (0 value classes declared, 0 escape schemas), 0 methods")
         );
     }
 }

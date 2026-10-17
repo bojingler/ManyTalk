@@ -4,15 +4,16 @@
 //!
 //! | Command | Milestone |
 //! |---|---|
-//! | `build <corpus-dir> -o <image> [--no-sources] [--salt N] [--id-key N]` | M1b |
+//! | `build <corpus-dir> -o <image> [--no-sources] [--no-boot] [--salt N] [--id-key N]` | M1 |
 //! | `inspect <image>` | M1b |
 //! | `verify <corpus-dir> <image>` | M1b |
 //! | `run --eval <expression> [--image <image>]` / `run <image>` | M1 |
 //! | `serve [--assets-dir <dir>]` | M1c |
-//! | `test [--coverage] [--reference]` | M1c |
+//! | `test [--image <image>] [--filter <substring>] [--coverage -o <results.json>]` | M1 |
 //! | `pack` | M10 |
 //!
-//! `build` compiles a Tonel corpus with `mt-boot` and writes an `.mtimage`; `inspect` reads
+//! `build` compiles a Tonel corpus with `mt-boot`, runs the in-image boot phase
+//! (`Smalltalk bootstrap`, ADR-009) and writes an `.mtimage`; `inspect` reads
 //! one back; `verify` recompiles the corpus and compares the content hash and the versions
 //! with the image header; `run` loads the image into `mt-interp` with the `mt-values`
 //! adapters ([`services`]) and the CLI host ([`host`]) and evaluates an expression or the
@@ -23,19 +24,20 @@
 //! [`mt_boot::ValuesCompleter`], the [`mt_boot::ValueCompleter`] over `mt_values::Values`
 //! (§1.7–1.9); the image persists the value-domain state as its first root.
 
+mod build;
 mod cli;
 mod host;
 mod run;
 mod services;
+mod session;
+mod test;
 
 use std::process::ExitCode;
-
-use mt_boot::ValuesCompleter;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match cli::parse(&args) {
-        Ok(command) => cli::run(command, Box::new(ValuesCompleter::new())),
+        Ok(command) => cli::run(command),
         Err(message) => {
             eprintln!("manytalk: {message}\n");
             eprint!("{}", cli::USAGE);

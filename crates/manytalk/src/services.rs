@@ -3,6 +3,7 @@
 //! `mt_interp::BigIntegerOps`. Both share one `mt_values::Values` (the image's restored
 //! value-domain state) with the host.
 
+use std::cell::RefCell;
 use std::cmp::Ordering;
 use std::rc::Rc;
 
@@ -14,7 +15,7 @@ use mt_interp::{
 use mt_values::{Values, integer_arithmetic, integer_compare};
 
 /// Value semantics over `mt-values` (§1.1, §1.7–1.10).
-pub struct ValuesAdapter(pub Rc<Values>);
+pub struct ValuesAdapter(pub Rc<RefCell<Values>>);
 
 /// Maps `mt-values`' completion errors onto the interpreter's two failure kinds: an object
 /// that is not construction storage, or storage whose contents are not admissible.
@@ -30,25 +31,25 @@ fn failure(error: mt_values::CompletionError) -> CompletionFailure {
 
 impl ValueSemantics for ValuesAdapter {
     fn semantic_equal(&self, heap: &Heap, a: Oop, b: Oop) -> bool {
-        self.0.semantic_equal(heap, a, b)
+        self.0.borrow().semantic_equal(heap, a, b)
     }
 
     fn semantic_hash(&self, heap: &Heap, value: Oop) -> u32 {
-        self.0.semantic_hash(heap, value)
+        self.0.borrow().semantic_hash(heap, value)
     }
 
     fn complete(&self, heap: &mut Heap, value: Oop) -> Result<(), CompletionFailure> {
-        self.0.complete(heap, value).map_err(failure)
+        self.0.borrow().complete(heap, value).map_err(failure)
     }
 
     fn complete_bytes(&self, heap: &mut Heap, value: Oop) -> Result<(), CompletionFailure> {
-        self.0.complete_bytes(heap, value).map_err(failure)
+        self.0.borrow().complete_bytes(heap, value).map_err(failure)
     }
 }
 
 /// Arbitrary-precision Integer arithmetic over `mt-values` (`integerArithmetic`,
 /// `integerCompare`).
-pub struct BigIntegerAdapter(pub Rc<Values>);
+pub struct BigIntegerAdapter(pub Rc<RefCell<Values>>);
 
 /// The two `IntegerOp` enums name the same operations.
 fn map_op(op: IntegerOp) -> mt_values::IntegerOp {
@@ -78,17 +79,19 @@ impl BigIntegerOps for BigIntegerAdapter {
         a: Oop,
         b: Oop,
     ) -> Option<Oop> {
-        let a = self.0.integer_of(heap, a)?;
-        let b = self.0.integer_of(heap, b)?;
+        let values = self.0.borrow();
+        let a = values.integer_of(heap, a)?;
+        let b = values.integer_of(heap, b)?;
         let result = integer_arithmetic(map_op(op), &a, &b).ok()?;
-        self.0
+        values
             .alloc_integer(heap, alloc.worker, roots, &result)
             .ok()
     }
 
     fn compare(&self, heap: &Heap, op: CompareOp, a: Oop, b: Oop) -> Option<bool> {
-        let a = self.0.integer_of(heap, a)?;
-        let b = self.0.integer_of(heap, b)?;
+        let values = self.0.borrow();
+        let a = values.integer_of(heap, a)?;
+        let b = values.integer_of(heap, b)?;
         let ordering = integer_compare(&a, &b);
         Some(match op {
             CompareOp::Less => ordering == Ordering::Less,

@@ -212,16 +212,14 @@ impl HeapImageBuilder {
         let state = self.completer.state_bytes();
         self.roots.handles.clear();
         self.roots.symbols.clear();
-        let mut persisted = RootSet::new();
-        let oop = self.heap.alloc(
-            WORKER,
-            &mut persisted,
-            AllocRequest::bytes(core.byte_array, state.len()).in_branch(Branch::Value),
-        )?;
-        self.heap.set_bytes(oop, &state);
-        self.completer.complete_bytes_value(&mut self.heap, oop)?;
-        persisted.push(oop);
-        Ok(self.heap.save(&mut [&mut persisted], meta)?)
+        let completer = &mut *self.completer;
+        save_heap(
+            &mut self.heap,
+            core.byte_array,
+            &state,
+            &mut |heap, oop| completer.complete_bytes_value(heap, oop),
+            meta,
+        )
     }
 
     fn push(&mut self, oop: Oop) -> Handle {
@@ -477,6 +475,31 @@ impl ImageBuilder for HeapImageBuilder {
         })?;
         Ok(bytes.len())
     }
+}
+
+/// Saves a heap whose image root is installed: `state` (the value-domain state,
+/// `mt_values::ValuesState::to_bytes`) is allocated as a completed `ByteArray` value of
+/// class `byte_array` — completed by `complete` — and persisted as root 0, then `Heap::save`
+/// collects and writes. Every external root the caller still needs must already be reachable
+/// from the image root: this is the last step of a build, after the in-image boot phase
+/// (`manytalk build`, ADR-009) when there is one.
+pub fn save_heap(
+    heap: &mut Heap,
+    byte_array: ClassIndex,
+    state: &[u8],
+    complete: &mut dyn FnMut(&mut Heap, Oop) -> Result<(), CompleterError>,
+    meta: &ImageMeta,
+) -> Result<Vec<u8>, HeapBuildError> {
+    let mut persisted = RootSet::new();
+    let oop = heap.alloc(
+        WORKER,
+        &mut persisted,
+        AllocRequest::bytes(byte_array, state.len()).in_branch(Branch::Value),
+    )?;
+    heap.set_bytes(oop, state);
+    complete(heap, oop)?;
+    persisted.push(oop);
+    Ok(heap.save(&mut [&mut persisted], meta)?)
 }
 
 /// What [`build_image`] reports about a build.
