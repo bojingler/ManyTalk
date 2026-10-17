@@ -169,6 +169,11 @@ once 0.1.0 is cut at milestone M7.
   `Smalltalk allClasses`/`allClassesDo:`, `Collection >> sorted:`/`sorted` (stable merge sort
   answering a new Array; `SortedCollection` and in-place sorting deferred, compatibility row 19).
 
+- ADR-010 (accepted 2026-10-17): the Iterable contract of collections and streams with two
+  roots (`Iterable` in the identity branch over `Collection` and a new abstract `Stream`;
+  `ValueSequence` in the value branch), repeatability by tier, lazy stream transformations,
+  a shared contract test; the corpus change follows.
+
 ### Fixed
 
 - `CompiledMethod >> primitiveName` always answered `nil` (the lowering excludes `primitive:`

@@ -1,0 +1,91 @@
+# ADR-010: Iterable, the common contract of collections and streams, with two roots
+
+Status: Accepted (owner approval 2026-10-17)
+Date: 2026-10-17
+Spec: §1 (every application-visible object belongs to exactly one branch; subclass creation
+preserves the division), §30.1 (effect categories), §33.1 (immutable sequences versus owned
+mutable collections), §33.2 (collection protocol contracts, parallel protocols); ADR-009
+Decision 3 (class concepts reconsidered under the well-known names)
+
+## Context
+
+GNU Smalltalk consolidates collections and streams under one abstract class, `Iterable`, whose
+only required method is `do:`; the rest of the enumeration protocol is defined in terms of it,
+and `collect:`/`select:` on a stream answer lazy streams. The owner asked for the same
+consolidation in ManyTalk (2026-10-17), with the contract "the receiver can supply elements to a
+block; enumeration may consume input; repeatability is not guaranteed".
+
+The corpus today has `Collection` (identity branch, under `IdentityObject`) as the root of the
+owned mutable collections and `ValueSequence` (value branch, under `ValueObject`) as the root of
+the immutable sequences `String`, `Symbol`, `ByteArray` and `Interval`; `ValueSequence` repeats
+the enumeration protocol of `SequenceableCollection` method by method. Streams
+(`PositionableStream` and its subclasses) descend from `IdentityObject` directly, and only
+`ReadStream` understands `do:`.
+
+ManyTalk cannot copy the GNU hierarchy literally: the specification puts every object in exactly
+one branch and requires ordinary subclassing to preserve that division, so no abstract class can
+be the superclass of both an identity collection and a value sequence.
+
+## Decision
+
+1. **Iterable is a contract with two class roots.** The identity branch gains the abstract class
+   `Iterable`, superclass of `Collection` and of a new abstract `Stream`. The value branch keeps
+   `ValueSequence` as its root. Both roots implement the same contract, and one shared contract
+   test (`IterableContractTest`, run against every concrete class of both roots) keeps them from
+   drifting. The duplication left in `ValueSequence` is the price of the branch model and is kept
+   to the dozen methods defined in terms of `do:`.
+
+2. **The contract.** An Iterable supplies its elements one at a time to a block, evaluated in the
+   enumerating process under that process's authority; enumeration never shares or transfers
+   elements. `do:` is the only required method; the derived protocol is defined in terms of it
+   and inherits its effects. Enumeration may consume the receiver's input, so repeating it is not
+   guaranteed to supply the same elements, or any. Repeatability comes in three tiers:
+
+   | Receiver | Effect of `do:` (§30.1) | Repeatable |
+   |---|---|---|
+   | value sequence | pure | always |
+   | owned collection | immutable read of the receiver | while the receiver is not mutated |
+   | stream | mutates the receiver's own position | no |
+
+   A client that needs repetition asks for a collection (`isCollection`) or materialises one
+   (`asArray`, `upToEnd`).
+
+3. **Protocol placement.** In `Iterable` and `ValueSequence`: required `do:`; derived
+   `do:separatedBy:`, `detect:`, `detect:ifNone:`, `inject:into:`, `anySatisfy:`, `allSatisfy:`,
+   `noneSatisfy:`, `count:`, `includes:`; and the kind-preserving `collect:`, `select:`,
+   `reject:`, abstract in `Iterable`: collections answer collections of their species, streams
+   answer lazy read streams that pull from the source as they are read. Not part of the contract,
+   and therefore defined on `Collection` and below: `size`, `isEmpty`, `notEmpty`, random access,
+   `add:`/`remove:`, `readStream`, and the parallel protocols of §33.2 (`parallelCollect:`,
+   `parallelDo:` and the reductions need a partitionable, repeatable receiver).
+
+4. **Streams.** `Stream` is abstract under `Iterable`; `PositionableStream`, `ReadStream`,
+   `WriteStream` and `ReadWriteStream` descend from it. `Stream >> do:` supplies the remaining
+   elements until `atEnd` (the ANSI gettable-stream `do:`), so `detect:` and `includes:` consume
+   as the contract says. The lazy transformation streams (`CollectStream`, `SelectStream`; reject
+   is select with the negated block) are read-only streams over a source, owned by the process like
+   any stream, and are Level 0-friendly because they allocate no intermediate collection.
+
+5. **Names.** `Iterable`, `Collection`, `Stream` and `ValueSequence` are the well-known names; no
+   selector of Smalltalk-80 or ANSI changes meaning for collections. Where a stream now answers
+   differently from a classic image (a lazy stream from `select:`/`collect:`, a consuming
+   `detect:`/`includes:`, no inherited `size`/`isEmpty` on the contract), the classic behaviour is
+   a row of `docs/compatibility-plan.md`, not a kernel feature (ADR-009 Decision 3).
+
+## Consequences
+
+- One contract test instead of two hand-aligned protocols; new iterables (a `Generator` fed by a
+  logical process in M2, shared collections over `SharedStorage` in M2) implement `do:` and get
+  the derived protocol, stating their tier in the class comment.
+- Effect summaries stay per method (§30.1): `Collection >> detect:` is an immutable read,
+  `Stream >> detect:` a mutation of process-owned state; nothing in the contract makes an
+  operation an external effect.
+- The remaining duplication between `Iterable` and `ValueSequence` could only disappear with a
+  shared-protocol mechanism, which would be a syntax extension and therefore a decision-queue
+  item under D6 (standard Smalltalk first), not part of this change.
+
+## Open questions
+
+- A `Generator` stream over a logical process (milestone M2, with the scheduler).
+- Whether `WriteStream` should answer `false` to `isIterable`-style queries rather than inherit a
+  consuming `do:` that supplies nothing; decided when the contract test is written.

@@ -17,6 +17,7 @@ and the production VM must agree on every row.
 | D6 | Standard Smalltalk first; syntax extensions only as shortcuts that desugar to a standard form |
 | D7 | Claude Code artifacts excluded from git |
 | D8 | Bootstrap in three phases — Rust lowering, in-image boot (`Smalltalk bootstrap` in the shared boot process), self-hosting boot — and a corpus that uses ManyTalk's facilities itself (ADR-009, accepted 2026-10-17) |
+| D10 | Collections and streams share the Iterable contract: `do:` required, the derived protocol in terms of it, enumeration may consume, repeatability by tier (value sequence always, owned collection while unmutated, stream never); two roots because of the branch rule, `Iterable` (identity) and `ValueSequence` (value), aligned by a contract test (ADR-010; requested 2026-10-17 after GNU Smalltalk) | Corpus work stream: abstract `Stream`, lazy `collect:`/`select:` streams, compatibility rows for consuming stream enumeration |
 
 ## Milestones
 
