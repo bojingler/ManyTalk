@@ -96,6 +96,16 @@ cache at its next safepoint, then the grant becomes active. The same handshake s
 acceptance, registration, sealing and GC. Boundary validation (§7) runs under the acceptance
 lock and handshake so mutation cannot invalidate it.
 
+**Memory model (ADR-015).** Ownership pays for the memory model: owned and actor-owned storage,
+completed values and sealed bindings are accessed with plain loads and stores (relaxed single-word
+atomics, no fence, no log), because another process is refused before it touches the contents
+(§4.2); only shared cells use sequentially consistent operations (§3.3–3.4). Privacy belongs to
+the logical process, not the thread: a process, its authority or an actor turn moves between
+workers only through a synchronizing hand-over — the scheduler's queue, a handshake round, borrow
+and lease acceptance and settlement, escrow publication and claim, the mailbox, the
+code-modification boundary — each a release on one side and an acquire on the other, once per
+hand-over.
+
 ## 4. Processes, scheduler, ledger (ADR-003)
 
 A `Process` is a runtime-protected identity object with state, continuation, dynamic bindings,

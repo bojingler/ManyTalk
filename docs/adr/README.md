@@ -20,6 +20,7 @@ Decision, Consequences and, where a spike produced numbers, Evidence.
 | [ADR-012](ADR-012-immutable-temporaries-by-default.md) | Immutable temporaries by default (`\| x \|` assign-once, `\| x := expr \|`, `\| var y \|` cells), the package policy for classic code, conversion on import | Accepted (2026-10-17) |
 | [ADR-013](ADR-013-one-plan-per-operation-under.md) | One capture-and-authority plan per operation, passed with `under:` (`CapturePlan` value composed with `,` or built with a cascade) | Accepted (2026-10-17) |
 | [ADR-014](ADR-014-sealed-class-side-state-and-system-services.md) | Sealed class-side state (constants after boot, `var` for mutable class variables, rebinding only through code modification) and system services (actors from M3) | Accepted (2026-10-17) |
+| [ADR-015](ADR-015-memory-model-race-freedom-through-ownership.md) | Memory model: data-race freedom through ownership (plain access for owned and immutable data, sequentially consistent access only for shared cells, synchronizing hand-overs) | Accepted (2026-10-17) |
 
 Template:
 

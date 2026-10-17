@@ -1785,6 +1785,15 @@ global bindings are sealed (ADR-014), so the boundary-validated stores of E.3 ar
 `var` class variables, the stores of the code-modification path (`Smalltalk at:put:`, class
 redefinition), and the stores during the boot phase itself.
 
+## Amendment (ADR-015, 2026-10-17)
+
+The shared heap of A.2 follows ADR-015: object words are relaxed single-word atomics, sequentially
+consistent operations appear only in the shared-cell accessors, and every movement of a process,
+authority or turn between workers is one of ADR-015's hand-overs (H1 scheduler, H2 handshake
+rounds, H3 borrows and leases, H4 transfers, H7 code modification, H8 service completions). Slice
+2 records the code and ordering of each in its implementation notes and adds the cross-worker
+visibility tests and shared-cell litmus tests of ADR-015 §6 to its soak.
+
 ## Open questions
 
 - **Transcript fan-out through the host device** (H.5) is an interim until the M3 actor; the

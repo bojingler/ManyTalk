@@ -1,0 +1,145 @@
+# ADR-015: Memory model — data-race freedom through ownership
+
+Status: Accepted (owner approval 2026-10-17: "Yes, please go ahead with ADR-015", after the
+owner's observation that process-owned and actor-owned accesses need neither fences nor logging
+because cross-domain access is forbidden without an explicit protocol)
+Date: 2026-10-17
+Spec: §3.2–3.4 (single-word atomicity, strong isolation, sequential consistency of shared
+accesses), §4.1–4.2 (authority is checked before protected contents are touched; cross-domain
+access needs an explicit protocol), §4.10 (static analysis may remove checks), §4.15.6
+(suspension of retained aliases), §5.2–5.3 (logical processes and workers), §13–14 (actor turns),
+§16 (transactions), §21–26 (Level 0), §27.3 (helping), §28.3 (code modification), §29 (collection)
+Related: ADR-002 (the access barrier), ADR-006 (instrumentation follows authority), ADR-011 A.2
+(the shared heap of slice 2), ADR-012 and ADR-014 (immutable bindings, sealed class-side state),
+`spikes/multi-worker-heap`
+
+## Context
+
+Ownership makes every access to owned storage free of data races: a process that does not hold
+authority over an object is refused before it touches the contents (§4.2, ADR-002). For accesses
+that cannot race, the language memory models give sequential consistency for free (the
+data-race-free guarantee of C++ and Rust), so the strong-isolation and sequential-consistency
+machinery that §3.3–3.4 requires is needed only where two executions can hold authority at the
+same time. ADR-006 already states this as "instrumentation follows authority", ADR-002 gives
+private regions a process-local authority cache instead of any shared metadata, and the heap of
+slice 2 implements object words as single-word atomics accessed with relaxed ordering, which
+compile to plain loads and stores. The rule existed only in pieces; this record states it whole,
+together with the invariant that makes it sound, so that every later facility, optimisation and
+review can be checked against it.
+
+The invariant needs one refinement of the intuition that "private data is invisible to other
+threads": the unit of privacy is the logical process, not the thread. A process migrates between
+workers (§5.2–5.3), a waiting worker may run another process's continuation (§27.3), and an
+actor's turns run on whichever worker picks them up (§14). Owned memory is therefore touched by
+several threads over time — never at the same time, and never without a synchronizing hand-over
+in between.
+
+## Decision
+
+### 1. Access classes
+
+| Storage | Accessed by | Memory operation |
+|---|---|---|
+| Process-owned region, no live range grant | the owning process, or its borrower while a borrow is active | plain access: a relaxed single-word atomic load or store, no fence, no log |
+| Actor-owned region | the actor's active turn process | plain access |
+| Completed values, read-only identity objects (tag 1), sealed bindings (ADR-014) | any process | plain loads; immutable after publication |
+| Shared storage cells, `var` class variables, live-shared cells | any process holding the reference or the class | the versioned-cell protocol: sequentially consistent operations on the orec and the value (§3.3–3.4; ADR-006; ADR-011 E.2) |
+| Runtime-protected metadata (class table, method dictionaries, scheduler, ledger, region and grant tables) | the runtime | its own locks and atomics; changed only behind a handshake round or the code-modification boundary |
+| Object headers | the allocating worker; afterwards the runtime | written at allocation and at value completion; changed afterwards only inside a handshake round (registration, sealing, transfer retagging, collection) |
+
+The authority check stays on the plain path: a probe of the process's own per-operation tag cache
+(two loads and a compare, ADR-002; measured at about 2 % in dispatch-bound code by the M0 spike).
+It touches only process-local memory and is no fence. The per-worker attention word is polled at
+sends and backward branches with a relaxed load. §4.10 lets static ownership analysis remove the
+authority check later; ADR-012's immutable bindings make such proofs easier.
+
+### 2. The hand-over invariant
+
+Every movement of a logical process, of authority over storage, of an actor turn, or of a
+reference to data another thread will read plainly, passes through a **synchronizing hand-over**:
+a release by the giving side and an acquire by the receiving side, once per hand-over, never per
+access. The hand-overs are exhaustive:
+
+| # | Hand-over | Synchronization |
+|---|---|---|
+| H1 | Scheduler: a process parks, is woken and is picked up by another worker; helping; migration | the run queue or deque and the process slot (a mutex in slice 2; release/acquire if Chase–Lev deques replace it) |
+| H2 | Collection and quiescence rounds | every worker acknowledges at a safepoint before the leader proceeds, and resumes only after the leader releases the round |
+| H3 | Authority: borrow and allocation-lease acceptance; return and settlement | the ledger's locks plus the quiescence round of the affected principals at acceptance; settlement and the parent's wake at return |
+| H4 | Ownership: transfer publication into escrow and the claim | the endpoint transition under the ledger lock and the quiescence round |
+| H5 | Actor turns (M3) | the mailbox enqueue and dequeue, and the turn end |
+| H6 | Value publication | through H1–H5, or by a shared-cell write, whose sequentially consistent store publishes every earlier plain write of the writer |
+| H7 | Code modification (§28.3) | the code-modification boundary: epoch advance and a handshake round before other workers run the new code |
+| H8 | Service completions (I/O) | the host's completion queue, handed to the scheduler as part of H1's wake |
+
+Any path that moves a process, authority, a turn or a reference to plainly accessed mutable data
+between threads without one of these is a defect, whatever its tests show.
+
+### 3. Borrows, grants and the slow path
+
+- During an **exclusive borrow**, the lender's retained aliases take the slow path and fault
+  (§4.15.6); the borrower keeps the plain path, since exclusivity holds.
+- During a **read-only borrow**, every party reads plainly and every write faults.
+- Objects with **live range grants** are not cached; each access is checked per object and index.
+- Leaving or entering one of these states is itself an H3 hand-over (cache flush at the next
+  safepoint of every affected principal).
+
+### 4. Attempt modes
+
+Transactions (M5) and Level 0 (M8–M9) add logging and validation only inside an attempt. A process
+switches its store and read handlers when it enters or leaves an attempt (mode-specialised
+dispatch), so ordinary execution carries no per-access attempt test; the day-one epoch hook of
+ADR-006 stays a no-op outside attempts. Restricted Level 0 (stage 7) runs only sends whose checked
+summaries are pure or immutable-read, so it reads only data covered by the plain-load row of §1;
+broader Level 0 (stage 8) tracks private storage inside the speculative attempt only.
+
+### 5. Forbidden patterns
+
+1. **Reader-side writes** into an object, such as caching a hash, an ID or a lookup result on first
+   use by another process. Hashes are fixed at allocation or completion; IDs live in a locked side
+   table.
+2. **Header or region-domain changes outside a handshake round.**
+3. **Mutation of shared code objects** (compiled methods, method dictionaries, future inline caches
+   or JIT code) by executing threads; caches are per worker or published atomically under H7.
+4. **Access to another process's owned objects by tools** (inspectors, debuggers) without first
+   stopping that process (M7's debug authority).
+5. **Plain non-atomic Rust accesses to object words.** Object words stay `AtomicU64` accessed with
+   relaxed ordering (plain instructions on arm64 and x86-64), so a defect that lets two threads
+   touch a word is a semantic error, not undefined behaviour; sequentially consistent operations
+   appear only in the shared-cell accessors.
+
+### 6. Verification
+
+- **Cross-worker visibility per hand-over kind**: a process writes owned data plainly, is handed
+  over (H1 migration, H2 a collection round, H3 a borrow and its return, H4 a transfer and claim;
+  H5 in M3), and the receiving side checks every word; run under the multi-seed soak of the
+  parallel executor.
+- **Model checks** of the hand-over primitives (the run queue, the handshake, the escrow and claim
+  transitions) with a loom-style checker as a dev-dependency (ADR-007).
+- **Litmus tests** for shared cells (store buffering, message passing, IRIW) on real workers.
+- **Measurement**: the §34.4 category "ownership checks" on the parallel executor, against the
+  risk register's budget of 10 %.
+
+## Consequences
+
+- Ownership pays for the memory model: owned and immutable data run at plain-memory speed on any
+  number of cores, and the sequentially consistent machinery of §3.3–3.4 is spent only on shared
+  storage, which the corpus keeps rare (ADR-014 seals class-side state).
+- The cost of ordinary execution is the authority probe and the safepoint poll, both process- or
+  worker-local; neither is a fence.
+- Every facility, optimisation and tool is reviewed against §2 and §5; a new way to move a
+  process, authority or a turn between threads needs a row in the hand-over table first.
+- ADR-002, ADR-006 and ADR-011 carry amendment notes pointing here.
+
+## Implementation
+
+- Slice 2 of M2 (the parallel executor, ADR-011 A.2, in progress) implements §1's heap rule and
+  H1, H2, H7 and H8, and records in its implementation notes the concrete code and ordering of each
+  hand-over; the visibility tests of §6 for H1–H4 and the shared-cell litmus tests join its soak.
+- H3 and H4 exist since round 2 of the facilities (the ledger locks, the quiescence round,
+  settlement wakes); their visibility tests come with slice 2.
+- H5 arrives with actors in M3; the attempt-mode switch of §4 with transactions in M5.
+
+## Open questions
+
+- Whether the authority probe can be hoisted out of loops over one owned object before static
+  analysis exists (a per-activation cache hit), and what §34.4 shows it is worth.

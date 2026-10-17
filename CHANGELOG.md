@@ -401,6 +401,17 @@ once 0.1.0 is cut at milestone M7.
   methods convert and compile under `#immutable` with identical bytecode; 18.5 % of plain
   temporaries gained `var`. Suite 507 tests, 500 passing, 7 skipped without the fault-injection
   feature.
+- ADR-015 (accepted 2026-10-17, on the owner's observation that ownership can subsidise the
+  memory model): owned and actor-owned storage, completed values and sealed bindings are accessed
+  plainly — relaxed single-word atomics, no fence, no log — because another process is refused
+  before it touches the contents (§4.2); only shared cells use sequentially consistent operations
+  (§3.3–3.4); every movement of a process, authority, an actor turn or a published reference
+  between workers passes one of eight listed synchronizing hand-overs; attempts (M5, Level 0)
+  switch handlers instead of testing per access; forbidden patterns (reader-side writes, header
+  changes outside handshakes, mutation of shared code, unsynchronised tool access, non-atomic Rust
+  word access) and the verification plan (visibility tests per hand-over under the soak, model
+  checks, litmus tests, the §34.4 ownership-check measurement) are recorded. Amendments to ADR-002,
+  ADR-006 and ADR-011; roadmap D14; glossary.
 
 ### Changed
 

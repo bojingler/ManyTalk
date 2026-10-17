@@ -40,6 +40,7 @@ The specification uses a precise vocabulary. Section references are to
 | Footprint | Registered storage (subregion, range or union) that a borrow covers; never a transitive graph | §4.13.1 |
 | Fresh-storage footprint | The storage allocated under an allocation lease, accessible only to its designated child until return | §4.21.5 |
 | Grant (ordinary / transaction-local) | An accepted borrow; ordinary grants cause `BorrowConflict`/`OwnershipError` on conflict, transaction-local grants coordinate transparently with external operations | §4.11.6, §4.16.6 |
+| Hand-over | A synchronizing transfer of a logical process, authority, an actor turn or a published reference between workers (release by the giver, acquire by the receiver); ADR-015 lists them | §5.3, §27.3 |
 | Handle | A runtime-protected object standing for an obligation or an authority over one: the observation handle (`Future`), the owner-bound control handle (`Task`), the bearer cancellation capability, the transfer receiver; the §8.11.2 table says what each permits and how it crosses a boundary | §8.11, ADR-011 C.5 |
 | Helping | A worker running another process's continuation with that process's context and authority | §27.3 |
 | Hypothetical predecessor summary | A recorded prediction of an unresolved predecessor's contribution; authorises a candidate attempt only | §16.7.5 |
@@ -54,6 +55,7 @@ The specification uses a precise vocabulary. Section references are to
 | Outcome-mediated cancellation | Cancellation delivered by observing a cancelled producer rather than by a request against the observer | §8.8 |
 | Owner-bound capability | A capability usable only by its recorded principal; copying it does not change that | §4.11.2 |
 | Physical worker | An OS thread executing logical work; may migrate processes and help | §5.3 |
+| Plain access | A relaxed single-word load or store with no fence and no log: the access path of owned, actor-owned and immutable data after the authority probe (ADR-015) | §3.2, §4.2 |
 | Publication | Making effects visible outside the tentative domain (transaction publication, escrow publication, actor publication) | §16.1, §4.18.3, §22.2 |
 | Quiescence | Coordinating in-flight accesses before an authority change takes effect | §4.8, §4.15.3 |
 | Reference language / executor | ManyTalk with Level 0 disabled; the oracle against which speculation is judged | §21.1, §34.2 |

@@ -191,6 +191,13 @@ unchanged. `tables.check` still answers `Ok` for `Domain::Shared`; the `Escrow`/
 verdicts arrive with the ledger (WS-A). `write_cell` takes `&mut Heap` until A.2 step 2 of
 ADR-011 makes the heap's slot stores `&self` atomics.
 
+## Amendment (ADR-015, 2026-10-17)
+
+The barrier's private-region path is the plain path of ADR-015: after the process-local tag-cache
+probe, the access is a relaxed single-word load or store with no fence and no log. Entering or
+leaving a borrow, a range grant or a transfer is a synchronizing hand-over (ADR-015 H3, H4), which
+is why the cache flush at the next safepoint suffices.
+
 ## Open questions
 
 - Cache placement: direct-mapped by `tag & 15` is the default; if real workloads show > 0.5 %
