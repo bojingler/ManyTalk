@@ -177,7 +177,12 @@ with the facilities of work streams A and F in the same milestone.
 | M4 | `Collection` parallel protocols (`parallelCollect:`, `parallelDo:`, `parallelFold:`, `parallelReduceFixed:`, `parallelCollectTransfer:`) with authority plans, used by the kernel (`parallelSort:` via safe callables); `TestRunner` under a `TaskScope`; allocation leases and temporary footprints in the graph-building examples as kernel patterns; the in-image compiler compiles packages with `parallelCollect:` |
 | M5–M6 | `atomic:` for compound updates of `SharedDictionary` and of data globals; transactional collection operations in the examples |
 | M7 | Tools classify class-header edits through the §28.6 value-evolution workflow; `Smalltalk bootstrap` compiles the corpus with the in-image compiler (fixpoint) |
-| M10 | Parcels loaded as transfer units (§4.17–4.20) |
+| M10 | Parcels loaded as transfer units (§4.17–4.20); the compatibility parcel (`docs/compatibility-plan.md`) |
+
+Corpus rules from ADR-009 Decision 3: Level 0-friendly methods (pure or immutable-read wherever
+possible, barrier-free hot paths, precise effect summaries), reconsidered class concepts under the
+well-known names, modernisations recorded per protocol, and compatibility bridges deferred to the
+parcel — `docs/compatibility-plan.md` is the running list.
 
 ## Decision queue (defaults apply until decided)
 

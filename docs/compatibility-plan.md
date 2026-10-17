@@ -1,0 +1,35 @@
+# Compatibility plan (running document)
+
+Purpose: ManyTalk keeps the well-known Smalltalk class and method names so existing application
+code stays recognisable, but its semantics are ManyTalk's (ADR-009, principles P9–P11). Where
+classic behaviour is deliberately absent, a **bridge** may later re-create it in the
+**compatibility parcel** (`Compatibility-*` packages, milestone M10). Bridges are never part of
+the kernel and their implementation is deferred; this document is the plan.
+
+How to use it: whenever a work stream meets a compatibility question — a classic protocol the
+kernel will not have, a semantic difference an application could trip over, a modern form adopted
+under a familiar name — append a row and move on. Decisions are made when the parcel is built.
+
+Status values: `deferred` (bridge wanted, not built), `kernel` (adopted in the kernel under the
+familiar name), `none` (no bridge: the difference is intentional and documented), `open`.
+
+| # | Area | Classic behaviour | ManyTalk behaviour | Bridge idea (compatibility parcel) | Status |
+|---|---|---|---|---|---|
+| 1 | Mutable strings | `String new: n`, `at:put:`, `WriteStream on: String new` | `String` is a value; building uses `StringBuilder` / `WriteStream on: StringBuilder new` | `MutableString` class with the classic protocol, `String new:` answering it in compatibility mode | deferred |
+| 2 | Literal arrays | `#(1 2 3)` is mutable | read-only identity `Array`; `at:put:` → `ImmutableError` (ADR-004) | `copy` before mutation; compatibility compiler mode copying literals on load | deferred |
+| 3 | Symbol vs String equality | Pharo: `#abc = 'abc'` is true | distinct value domains: false (§1.7.2) | `sameAs:` conventions; documented difference | none |
+| 4 | Compiler leniencies | statements after `^`, `true`/`false`/`nil` as selectors, `super` as a value, numbered primitives | rejected by the ManyTalk policy (ADR-004) | a permissive compiler mode for loading legacy code with warnings | deferred |
+| 5 | Classic process primitives | `Semaphore`, `Delay`, `[ ] fork`, `Processor yield` loops, `Mutex` | tasks, futures, task scopes, actors (§9–15); no semaphores in the kernel | emulations of `Semaphore`/`Delay`/`fork` on shared storage and actors | deferred |
+| 6 | `become:` | identity swap | optional extension only (§28.5) | provide in the parcel if ever needed, under its own ADR | deferred |
+| 7 | Reflective writes to values | `instVarAt:put:` works on anything | `ImmutableError` on completed values and read-only literals | none — intentional | none |
+| 8 | Globals as variables | `Smalltalk at: #Foo put: 3` | allowed (shared bindings); class-side state is shared storage | none | none |
+| 9 | `Interval` identity | `(1 to: 3) == (1 to: 3)` false | `Interval` is a value: true | none — documented | none |
+| 10 | Float printing | dialect-specific formats | shortest round-trip (`0.1`, `1.0e100`, `Infinity`, `NaN`) | `printString:`/`printShowingDecimalPlaces:` in the parcel if missing from the kernel | open |
+| 11 | Time and dates | `Date today`, `Time now` as ordinary sends | external-effect primitives answering values (`Date`, `Time`, `Duration` as values, §30) | classic class-side selectors delegating to the clock interface | open |
+| 12 | Random numbers | `Random new next` | process-local generator (transactional state) distinct from `EntropySource` (§30.4) | `Random` class name kept in the kernel; seeding from entropy explicit | open |
+| 13 | Context tricks | `thisContext sender` inspection, `sender receiver` access | logical contexts without unrestricted source access (§6.8.8, §28.1) | none | none |
+| 14 | Modern conveniences | absent or dialect-specific | adopt under familiar names: `sum`, `max`, `detectSum:`, `ifEmpty:ifNotEmpty:`, `at:ifAbsentPut:`, `join:`, `format:` | decide per protocol; record here | open |
+| 15 | `Transcript` from any process | works | works (actor from M3); classic `Transcript show:` kept | none | kernel |
+| 16 | Fraction with denominator 1 | `Fraction numerator: 3 denominator: 1` answers a Fraction | normalises to the Integer (canonical numeric domain) | none — intentional | none |
+| 17 | Mutable collection literals and `#(...)` of strings | elements mutable | strings inside literal arrays are values | as row 2 | deferred |
+| 18 | `Object>>initialize` on `new` | dialect-specific | `Behavior>>new` sends `initialize` (as Pharo) | none | kernel |

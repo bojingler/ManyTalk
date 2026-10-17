@@ -112,7 +112,9 @@ once 0.1.0 is cut at milestone M7.
 - ADR-009: the bootstrap gets three phases (Rust lowering, in-image boot through `Smalltalk
   bootstrap` in the privileged shared-region process, self-hosting boot) and the corpus gets the
   principles and per-milestone table of a ManyTalk-native kernel; `SystemDictionary >> bootstrap`
-  with `bootstrapGlobals`, `bootstrapClasses`, `bootstrapCheck` added to the corpus.
+  with `bootstrapGlobals`, `bootstrapClasses`, `bootstrapCheck` added to the corpus. Decision 3 adds
+  Level 0-friendly code, reconsidered class concepts under familiar names, modernisations and the
+  deferred compatibility parcel; `docs/compatibility-plan.md` is the running list of bridges.
 
 ### Specification
 

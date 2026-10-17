@@ -42,7 +42,8 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
   `// SAFETY:` comment.
 - Every crate has a `//!` crate-level comment naming the specification sections it implements
   and the invariants it maintains.
-- Every corpus class has a class comment; every package a package comment.
+- Every corpus class has a class comment; every package a package comment. Kernel code is
+  Level 0-friendly and uses ManyTalk's facilities (ADR-009 Decision 3); a compatibility question
+  becomes a row in `docs/compatibility-plan.md`, not a kernel feature.
 - Commit messages: imperative subject line, body explaining the why, references to spec sections
   (`§4.16.3`) and conformance IDs (`F-34.3-017`) where relevant.
-- Claude Code artifacts (`.claude/`, `.remember/`, `CLAUDE.md`, `plans/`) are git-ignored.

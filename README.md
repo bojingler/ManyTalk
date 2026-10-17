@@ -58,6 +58,7 @@ milestone M1. `scripts/check.sh` runs the build, test, lint and documentation ga
 - [Architecture decision records](docs/adr/README.md)
 - [Roadmap](docs/roadmap.md)
 - [Conformance](docs/conformance.md) — how the specification is turned into tests
+- [Compatibility plan](docs/compatibility-plan.md) — classic behaviour the kernel deliberately lacks, and the deferred bridges
 - [Glossary](docs/glossary.md) — the specification's vocabulary
 - [Contributing](CONTRIBUTING.md), [Security](SECURITY.md), [Changelog](CHANGELOG.md)
 

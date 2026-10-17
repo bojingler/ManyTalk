@@ -87,6 +87,48 @@ remains the stage-0 compiler for the kernel and the oracle of the fixpoint test.
 - **P7 Reflection respects descriptors.** Tools classify class-header edits through the §28.6
   workflow (M7).
 
+## Decision 3 — Level 0-friendly code, reconsidered class concepts, deferred compatibility
+
+Added 2026-10-17 at the owner's request. The corpus is **not an import of the Standard Smalltalk
+library**: every class concept is reconsidered from the ManyTalk perspective and methods are
+written so that the later stages — Level 0 ordered speculation above all — can profit from them.
+
+- **P8 Level 0-friendly methods.** Restricted Level 0 (§21–26, ADR-006) speculatively executes
+  sends whose checked effect summary is *pure computation* or *immutable read* (§30.1) and whose
+  operands are resolved; everything else is a barrier or must wait. Kernel code therefore keeps
+  computation pure wherever it can: it operates on values and read-only data, returns new values
+  instead of mutating arguments, separates pure computation from the managed writes that publish
+  it, and keeps hot paths free of barriers (§22.4–22.6: no observation of futures or lifecycle
+  state, no cancellation requests, no synchronisation, no reflection, no diagnostics, no external
+  effects, no `thisContext`, no dynamic-binding or process-local reads inside computational
+  methods). Methods stay small so their effect summaries stay precise, primitives declare their
+  effect category exactly (`corpus/PRIMITIVES.md`), and unknown effects are avoided because §30.2
+  forces the conservative choice on them. A method's effect profile is part of its design, named
+  in its comment when it is not obvious.
+- **P9 Reconsidered class concepts.** Each area is redesigned from the ManyTalk perspective while
+  keeping the well-known class and method names: numbers as one canonical privileged domain;
+  strings, symbols and byte sequences as values with owned builders (`StringBuilder`,
+  `ByteBuffer`) instead of mutable strings; the two collection roots (owned `Collection`,
+  immutable `ValueSequence`) with shared variants on `SharedStorage`; streams as positionable
+  readers over values and owned writers, with pure `collect:`-style pipelines preferred in kernel
+  code; exceptions with escape schemas and in-domain resumability; `Transcript` as an actor;
+  `Smalltalk` as shared bindings; `Processor` as a runtime-protected object; time and entropy as
+  external-effect interfaces with value results (`Date`, `Time`, `Duration` as values; a
+  process-local generator distinct from `EntropySource`, §30.4); concurrency only through the
+  spec's facilities (no `Semaphore`, `Delay` or `fork` in the kernel).
+- **P10 Modernisation with familiar names.** Where a well-known protocol has a clearer modern
+  form, the kernel provides the modern form under the familiar names (`detect:ifNone:`,
+  `at:ifAbsentPut:`, `ifEmpty:ifNotEmpty:`, `sum`, `max`, `join:`, `format:` are candidates),
+  keeping application code recognisable while the semantics are ManyTalk's. The decision per
+  protocol is recorded in `docs/compatibility-plan.md`.
+- **P11 Compatibility is a parcel, deferred.** Bridges that re-create classic behaviour the kernel
+  deliberately does not have — mutable strings and literal arrays, `Symbol`/`String` equality,
+  classic process primitives, `become:`, permissive compiler modes for legacy code, and the like
+  — live in a separate **compatibility parcel** (`Compatibility-*` packages, M10), never in the
+  kernel, and their implementation is deferred. `docs/compatibility-plan.md` is the running plan:
+  whenever a work stream meets a compatibility question it appends a row (classic behaviour,
+  ManyTalk behaviour, bridge idea, status) and moves on.
+
 ## Consequences
 
 - `manytalk build` = lower → boot → save; `run` initialises nothing; `test` drives one process
@@ -98,6 +140,9 @@ remains the stage-0 compiler for the kernel and the oracle of the fixpoint test.
   ADR-005 amendment).
 - Decision D2 (self-contained bootstrap, sources are the truth) stands; this record changes how the
   image is *finished*, not where it comes from.
+- Corpus reviews check Level 0-friendliness (P8) and the familiar-names rule (P10) the way they
+  check class comments; compatibility questions are logged in `docs/compatibility-plan.md`, not
+  solved in the kernel.
 
 ## Migration from the current state (M1)
 

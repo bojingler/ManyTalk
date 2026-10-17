@@ -60,6 +60,11 @@ into an image and `manytalk verify` proves the image matches them.
   cross-checks together with the syntax of every method.
 - Conformance tests are SUnit `test*` methods carrying `<conforms: 'F-34.3-047'>` pragmas
   (docs/conformance.md).
+- The corpus is not an import of a standard library (ADR-009 Decision 3): class concepts are
+  reconsidered from the ManyTalk perspective under the well-known names, methods are written to be
+  Level 0-friendly (pure or immutable-read wherever possible; no barriers in hot paths; effects
+  stated), and classic behaviour the kernel deliberately lacks is logged in
+  `docs/compatibility-plan.md` for the deferred compatibility parcel.
 - Boot phase (ADR-009): the image builder runs `Smalltalk bootstrap` in the privileged boot process
   before saving; initialisation of `#globals` instances and class-side `initialize` methods belong
   there, never in Rust.
