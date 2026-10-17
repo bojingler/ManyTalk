@@ -71,7 +71,7 @@ Conventions:
 | `valueFromFields` | `ValueObject class >> fromFields: anArray` | Allocates construction storage, stores `anArray`'s elements into the declared fields in order, completes; one acceptance. | size or kind mismatch, completion failure (body signals `ValueConstructionError`) | managed write |
 | `valueDescriptor` | `ValueObject class >> valueDescriptor` | The ValueDescriptor of the concrete value class (an immutable-content identity object created once per descriptor); nil for an abstract class. | never (abstract classes answer nil through the body) | immutable read |
 | `valueIsCompleted` | `ValueObject >> isCompleted` | Whether the COMPLETED bit is set (immediates are always completed). | never | immutable read |
-| `valueClassDeclare` | `ValueClass class >> named: aSymbol fields: fieldSymbols equalityKey: keySymbols constraints: aDictionaryOrNil` | Validates and establishes a descriptor (distinct fields, key entries name fields without repetition, constraints from `#number #integer #text #value #identity`), creates a fresh nominal domain and a concrete subclass of ValueObject with `#kind : #value`, returns the class without binding its name. Forbidden in a transaction. | invalid declaration → body signals `InvalidDeclaration` | reflective modification |
+| `valueClassDeclare` | `ValueClass class >> named: aSymbol fields: fieldSymbols equalityKey: keySymbols constraints: aDictionaryOrNil` | Validates and establishes a descriptor (distinct fields, key entries name fields without repetition, constraints from `#number #integer #text #value #identity`), creates a fresh nominal domain and a concrete subclass of ValueObject with `#kind : #value`, sealed (ADR-014 §1: no class-side variables, no class-side `initialize`), returns the class without binding its name. Forbidden in a transaction. | invalid declaration → body signals `InvalidDeclaration` | reflective modification |
 
 ## Numbers (privileged `#numeric` domain, §1.8)
 
@@ -195,9 +195,11 @@ values from their kind.
 | Name | Receiver / arguments | Semantics | Failure | Effect |
 |---|---|---|---|---|
 | `globalAt` | `SystemDictionary >> primAt: aSymbol` | The value bound to the global `aSymbol`. | unbound | managed read |
-| `globalAtPut` | `SystemDictionary >> at: aSymbol put: anObject` | Binds `aSymbol` (creating the binding) through the synchronised binding-modification protocol (§1.10, §28.3); existing objects, descriptors and hashes are untouched. Forbidden in a transaction. | not a Symbol | reflective modification |
+| `globalAtPut` | `SystemDictionary >> at: aSymbol put: anObject` | Binds `aSymbol` (creating the binding) or rebinds it, sealed or not, through the synchronised binding-modification protocol (§1.10, §28.3): code modification (ADR-014 §3). Signals `TransactionEffectError` inside a transaction and `BoundaryViolation` for a value that may not be shared (ADR-011 E.3), both before any effect; then the binding holds the value and is sealed (read-only: an assignment to the global signals `ImmutableError`) and the code-modification epoch advances. Existing objects, descriptors and hashes are untouched. | not a Symbol | reflective modification |
 | `globalIncludesKey` | `SystemDictionary >> includesKey: aSymbol` | Whether `aSymbol` is bound. | never | managed read |
 | `globalKeys` | `SystemDictionary >> keys` | Fresh Array of the bound Symbols. | never | managed read |
+| `bindingsSeal` | `Class >> privateSealClassSide`, `SystemDictionary >> privateSealGlobals` | Seals class-side state and global bindings (ADR-014 §1, §3; §4.9), answering the receiver; idempotent. A class: every class-variable binding not declared `var` becomes read-only (an ordinary or reflective store signals `ImmutableError`, a read is a plain load), and the class side's declarations record becomes read-only, after which a store into a class-side instance variable not declared `var` signals `ImmutableError` before the ADR-011 E.3 validation. `Smalltalk`: every global binding (the manifests' `#globals`, the class names) becomes read-only. Privileged: only the boot process (`Smalltalk bootstrapSeal`, ADR-009) may seal; the run-time code-modification paths (`globalAtPut`, `valueClassDeclare`) seal without it. | another process, inside a transaction, a receiver that is neither a class nor the system dictionary | reflective modification |
+| `codeModificationState` | `RuntimeDiagnostics class >> codeModificationEpoch`, `isSealed: aClassOrSymbol` | The code-modification epoch of §28.3 as an Integer (it advances with every method installation and removal and every `Smalltalk at:put:`), or whether the class side of a class or the global binding a Symbol names is sealed (ADR-014). Implementation observations (§31). | an argument that is neither a class nor a bound Symbol (the body signals `KeyNotFound` or `InvalidArgument`) | diagnostics |
 | `transcriptWrite` | `TranscriptStream >> primWrite: aString` | Hands the String to the hosting tool's transcript sink (terminal or browser). Inside a transaction signals `TransactionEffectError` (§6.7). | not a String | external |
 | `transcriptFlush` | `TranscriptStream >> flush` | Makes everything written so far visible. | never | external |
 | `transcriptTake` | `TranscriptStream >> privateTake` | Answers a fresh String with the text the hosting tool's transcript device accumulated since the last take, or `nil` when there is none (ADR-011 C.4, H.5): an external input, like reading a clock. The device is a single-taker mailbox — the in-image web server takes and fans the text out to its browser sessions over per-connection `SharedQueue`s; the CLI device retains at most 1 MiB of untaken text and drops the oldest beyond it. | never | external |
@@ -228,7 +230,10 @@ order. Every write into shared storage is boundary validated before any cell is 
 (F-34.3-017), and region-0 stores (`storeGlobal`, `globalAtPut`, class-side slots, slots of
 `#globals` instances) are validated by the access barrier itself: a process-owned object,
 an ordinary block or an owner-bound capability stored into shared storage signals
-`BoundaryViolation` before the store (ADR-011 E.3).
+`BoundaryViolation` before the store (ADR-011 E.3). A sealed binding (ADR-014: every global and
+every class variable not declared `var`, after the boot phase) or a sealed class-side instance
+variable refuses an ordinary store with `ImmutableError` first; only `globalAtPut` rebinds a
+sealed global, as code modification.
 
 | Name | Receiver / arguments | Semantics | Failure | Effect |
 |---|---|---|---|---|

@@ -432,6 +432,20 @@ once 0.1.0 is cut at milestone M7.
   `unknown-snapshot` and `plan-selector` — its `--fix` rewrites keyword-per-facet selectors,
   the bridge of compatibility row 31 — and treats an empty literal plan as redundant; 39 call
   sites migrated. Suite 516 tests, 509 passing, 7 skipped without the fault-injection feature.
+- ADR-014 implemented (work stream B4): class-side state is sealed after the boot phase — `var`
+  markers in `#classVars`/`#classInstVars` (`'var Armed'`) and the package policy
+  `#classVariables : #immutable | #classic`; `Smalltalk bootstrapSeal` (privileged primitive
+  `bindingsSeal`, boot process only) makes every class variable not declared `var` and every
+  global binding read-only (`ImmutableError` for assignments and `classVarNamed:put:`) and seals
+  class-side instance variables through the metaclass's declarations record (no layout, header or
+  bytecode version change); run-time value classes are sealed by their definition; `Smalltalk
+  at:put:` is code modification (`TransactionEffectError` inside a transaction, re-sealed binding,
+  code-modification epoch advanced); `RuntimeDiagnostics codeModificationEpoch` and `isSealed:`;
+  `manytalk convert` marks class-side variables assigned outside class-side `initialize`;
+  `manytalk inspect` reports the sealing and the policy (234 of 234 class sides, 4 of 6 class
+  variables, 237 of 237 globals sealed); corpus `'var Armed'`; `ClassSideStateTest` (10 tests).
+  With ADR-012 and ADR-013 merged: suite 526 tests, 519 passing, 7 skipped without the
+  fault-injection feature.
 
 ### Changed
 

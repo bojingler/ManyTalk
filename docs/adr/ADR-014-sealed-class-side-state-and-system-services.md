@@ -4,7 +4,9 @@ Status: Accepted (owner approval 2026-10-17: "I confirm var for mutable class va
 proceed with ADR-014 as suggested" — constants by default, `var` for mutable class variables,
 rebinding through code modification; the treatment of `Smalltalk at:put:` as code modification
 (§3) was added while recording, to keep the §28.6.2 workflow, and is overturnable until the
-implementing stream lands)
+implementing stream lands); §1–§4 and §6 implemented 2026-10-17 by WS-B4 (see "Implementation
+notes (WS-B4)": where the sealed state lives, the sealing primitive, the converter); §5's services
+are M3
 Date: 2026-10-17
 Spec: §3.3–3.4 (strong isolation and sequential consistency of shared accesses), §4.9 ("Global-
 binding cells and class-side shared state are shared managed storage. A globally accessible
@@ -162,9 +164,135 @@ behaviour and the bridge.
    if a pre-M3 service process appears first.
 3. **M7 and M10**: `PackageManager`.
 
+## Implementation notes (WS-B4, 2026-10-17)
+
+What the record left to the stream, the choices made and what the implementation found.
+
+- **Declarations** (`mt-syntax`, `mt_syntax::tonel`). An entry of `#classVars` or
+  `#classInstVars` is `name` or `var name` — a string or a symbol, any whitespace around and
+  between the words; `'var'` alone declares a variable named `var`, `'var var'` a `var` one named
+  `var`, as in a temporaries bar. `ClassDef::class_side` keeps every entry as a
+  `ClassSideDeclaration` (list, name, marker, the entry's file span, its content and the name's
+  span; the converter edits by them), `class_vars` and `class_inst_vars` keep the bare names. An
+  entry that is not a variable name (`'a b'`, `'var a b'`, `'1x'`, `'self'`) is a read error that
+  names this record; a name declared twice in a list stays one (`'X', 'var X'`); `var` in
+  `#instVars` is refused (an instance variable is always mutable). The span-recording header
+  reader (`ston_dictionary_spanned`) records the item spans of every array value of the header.
+- **The classic definition message.** The corpus has no class-definition protocol (classes are
+  Tonel headers; the chunk reader yields definitions as doits), so the form applies when one
+  arrives: `mt_syntax::tonel::parse_variable_names` reads the name string of
+  `classVariableNames:` / `instanceVariableNames:` (`'Count var Armed'` → `Count`, `var Armed`;
+  `var` at the end of the string is a name) and is the contract for the in-image class definition
+  of M7 and for chunk-format imports. It is tested; nothing calls it yet.
+- **Package policy.** `#classVariables : #immutable | #classic` (`ClassVariablesPolicy`,
+  `PackageHeader` and `TonelPackage::class_variables`, default `#immutable`, any other symbol a
+  read error). The planner treats every class-side variable of a `#classic` package as declared
+  `var` (`PlannedClass::var_declarations`), so sealing changes none of its bindings and the
+  runtime needs no notion of the policy. `manytalk inspect <corpus-dir>` prints the policy per
+  package and the `var` declarations of the corpus.
+- **Where the sealed state lives** (open question 1, answered): neither a header bit nor the
+  protected-metadata segment, and no new slot. The metaclass object's slot `CLASS_VARIABLES`,
+  `nil` for every metaclass until now (class variables belong to the class), holds the class
+  side's **declarations record** (`mt_core::layout::class_object::CLASS_SIDE_DECLARATIONS`, an
+  alias of slot 5): an Array of the Symbols the class declares `var`, possibly empty, lowered for
+  every class. The record's H1 tag *is* the class side's sealed state — runtime-protected (tag 0)
+  as lowered, read-only (tag 1) once sealed. Only trusted reads of a runtime-protected metaclass
+  reach the record, so its tag exposes nothing (§28.2). A class-variable binding carries its own
+  state in its tag as §1 decided (`IMAGE_SHARED_TAG` → tag 1). H0 bits 6–7 stay reserved
+  (ADR-001 note); `RUNTIME_LAYOUT_VERSION` stays 2 (ADR-005 note: no slot index, object size or
+  header field changed, and an image without records reads as "no `var`, unsealed").
+- **The sealing primitive** `bindingsSeal` (reflective modification; `Class >>
+  privateSealClassSide`, `SystemDictionary >> privateSealGlobals`). Privileged: it fails into the
+  method body unless the calling process's home region is the image-shared region — which only
+  the boot process of `Smalltalk bootstrap` has (`Interpreter::new_shared_process`) — and outside
+  transactions. On a class: every binding of the class's `CLASS_VARIABLES` whose KEY the record
+  does not list becomes tag 1, then the record does (a metaclass without one gets an empty one).
+  On `Smalltalk`: every binding of the globals table becomes tag 1 — the manifests' `#globals`
+  and also the class names and any other boot-time global, so that every rebinding of a global is
+  `at:put:` (§3). Idempotent; no quiescence handshake, since only the boot process runs and a tag-1
+  object is dispatched before any authority-cache probe (ADR-002). The run-time code-modification
+  paths seal without it (below).
+- **`SystemDictionary >> bootstrapSeal`**: `Object withAllSubclasses do: [ :class | class
+  privateSealClassSide ]. self privateSealGlobals`, run by `bootstrap` between
+  `bootstrapClasses` and `bootstrapCheck`. On the corpus image `manytalk inspect` prints
+  `sealed: 232 of 232 class sides, 4 of 6 class variables, 235 of 235 globals (ADR-014)`; the two
+  unsealed class variables are the `var` ones, `TestRunnerFixture`'s `Armed` and the test
+  fixture's `Hits`. Two builds stay byte-identical.
+- **The class-side store path** (`mt-interp` `exec.rs`, `Interpreter::is_sealed_class_side_slot`).
+  In the override of `storeReceiverVariable` for class-side slots, before the ADR-011 E.3
+  validation: when the receiver's metaclass record is tag 1, the slot's variable is located by
+  walking the metaclass chain (a metaclass's FORMAT counts the named slots of its instance, its
+  INSTANCE_VARIABLE_NAMES are the last of them) and the store fails with `ImmutableError`, leaving
+  the value, unless the declaring metaclass's record lists the name. A slot no metaclass of the
+  chain names — an instance variable of `Class` itself, none in the corpus — is sealed with its
+  class side. An unsealed class side (the boot phase, the hand-built classes of the interpreter's
+  tests) answers at once; reads are unchanged.
+- **Classes defined at run time.** `mt_boot::define_value_class` (behind `valueClassDeclare`,
+  `ValueClass named:fields:equalityKey:` and `Host::define_value_class`) creates the metaclass's
+  record empty and freezes it when the definition completes: a run-time value class declares no
+  class-side variables and has no class-side `initialize`. No other run-time class definition
+  exists yet.
+- **`Smalltalk at:put:`** (`globalAtPut`): not a Symbol → failure into the body; inside a
+  transaction → `TransactionEffectError` before any effect (the primitive failed into `self
+  error:` before); a value that may not be shared → `BoundaryViolation` before any effect; then an
+  existing binding is rebound by a physical store (`Heap::set_slot`) and left (or made) tag 1, and
+  a new binding is created with the shared tag, filled and retagged 1 before it is inserted. Both
+  advance the code-modification epoch through `Interpreter::bump_code_epoch`, which also empties
+  the method cache (a rebinding did not advance it before). The physical store keeps the binding
+  read-only to every other path throughout, so the parallel executor needs no unsealed window. The
+  §28.6.2 tests (`Example07ValueVersions` E-33.6-07, `ValueEvolutionTest`, `ConformanceSchemasTest`
+  F-34.3-186) pass unchanged.
+- **Observables.** A second new primitive beside the privileged one, `codeModificationState`
+  (diagnostics, §31): `RuntimeDiagnostics codeModificationEpoch` answers the epoch of §28.3 (the
+  observable for "`at:put:` advances the epoch") and `RuntimeDiagnostics isSealed: aClassOrSymbol`
+  whether a class side or a global binding is sealed (the observable for run-time classes, whose
+  class side has nothing to store into). Both are implementation observations; the logical
+  observable of sealing remains a store that fails.
+- **Reflection.** The corpus had no reflective store into a class variable. `Class >>
+  classVarNamed:` and `classVarNamed:put:` (an extension in `System`) check that the name is a
+  declared class variable of the class or a superclass (`KeyNotFound` otherwise) and compile the
+  read or the assignment in the class's scope with `Compiler evaluate:for:`, so a reflective store
+  meets exactly the barrier an assignment meets (§4.9: reflection does not bypass it) —
+  `ImmutableError` when sealed, the E.3 validation when `var` — and is refused inside a transaction
+  like every compilation. A class object refuses `instVarAt:put:` altogether (`OwnershipError`,
+  §28.2), so a class-side instance variable has no reflective write path.
+- **Re-running a class-side `initialize` after a change** has no path today (no class
+  redefinition exists; `addSelector:withMethod:` installs methods and `valueClassDeclare` makes a
+  new class). It hooks in where M7 installs a changed class (the browser's save, then
+  `PackageManager`): that code-modification path receives the boot process's privilege for the
+  class — unseal its bindings for the duration of `initialize`, re-seal them through
+  `bindingsSeal` — and advances the epoch as `at:put:` does. Until then a class-side `initialize`
+  sent at run time by ordinary code fails at its first store into a constant, as §3 says it must.
+- **The converter** (`mt_compiler::class_side`, behind `manytalk convert`): a class-side
+  declaration without the marker is marked `var` when a method of its class, of a subclass or of
+  an extension of either, among the converted packages, assigns it outside a class-side
+  `initialize` (a class-side instance variable: class-side methods only; a name the method
+  declares or an instance variable of the method's side shadows does not count). Any class-side
+  `initialize` of the hierarchy counts as initialisation: the boot phase runs them all, superclass
+  first, before it seals. `--to-classic` removes the markers; the converted text is read back and
+  scanned again (a remaining mark is a converter defect); converting converted code changes
+  nothing; the round trip is exact for string entries, and a marked unquoted symbol `#X` comes back
+  as `'X'`. Run over the corpus in its `--to-classic` form it marks exactly `Armed` and the
+  fixture's `Hits` and `visits`; over the migrated corpus it marks nothing and leaves 5 constants
+  (`Current`, the two `Log`s, the fixture's `Limit` and `origin`).
+- **Corpus.** `TestRunnerFixture` declares `'var Armed'` (its comment names the writers: the
+  class-side `initialize`, `arm` and `disarm`, which `TestRunnerTest` sends);
+  `ConformanceDynamicContext`'s `Current` and the two `Log`s of `Conformance-Schemas` are constants
+  and their tests pass. No lazy initialisation exists: the four class variables above were the
+  only class-side variables assigned anywhere, all in a class-side `initialize` except `Armed`.
+  The tests are `Kernel-Tests` `ClassSideStateTest` (ten tests citing §4.9 and §28.3, with the
+  fixtures `ClassSideStateFixture` and `ClassSideStateFixtureChild`) and
+  `crates/mt-interp/tests/image.rs` `rebinding_a_global_is_code_modification` (the transaction leg
+  of `at:put:`: no corpus code can open a transaction before M5, so the test sets
+  `Process::txn` by hand). The suite: 517 tests, 510 passing, 7 skipped without fault injection.
+- **Not done here**: the browser renders class definitions from `classVariableNames`, which
+  answers names, so `var` markers do not show in `code.class` (a reflective query of the record
+  would need a primitive); §5 (M3).
+
 ## Open questions
 
-- Where the sealed state of class-side instance variables lives (header bit or metadata).
+- ~~Where the sealed state of class-side instance variables lives (header bit or metadata).~~
+  Answered by the implementation (above): the H1 tag of the metaclass's declarations record.
 - A first-writer-wins once cell for lazily computed shared values.
 - Whether some service protocols may join a transaction in M5 (deferred effects) or all stay
   refused.

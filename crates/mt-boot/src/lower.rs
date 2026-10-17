@@ -33,10 +33,10 @@
 //! | the argument Array of a pragma | `Array` | `Pointers`, identity branch | `VALUE` (read-only, like a literal array: the corpus reads it through `CompiledMethod >> pragmas`) |
 //! | `CaptureManifest` and its arrays (entry triples, home descriptor, nested manifests) | `CaptureManifest` / `Array` | `Pointers`, identity branch | `VALUE` (read-only, set with `freeze` after filling) |
 //! | literal `#( )` array (nested ones too) | `Array` | `Pointers`, identity branch | `VALUE` (read-only, set with `freeze` after filling) |
-//! | global binding, class-variable binding | `Array` (2 slots, `global_binding` layout) | `Pointers` | [`IMAGE_SHARED_TAG`] |
+//! | global binding, class-variable binding | `Array` (2 slots, `global_binding` layout) | `Pointers` | [`IMAGE_SHARED_TAG`] (tag 1 once the boot phase seals it, ADR-014) |
 //! | globals table and its two arrays | `Array` | `Pointers` | [`IMAGE_SHARED_TAG`] |
 //! | instances bound to `#globals` (`Processor`, `Smalltalk`, `Transcript`) | the named class | the class's format, named slots `nil` | [`IMAGE_SHARED_TAG`] |
-//! | special-objects array, class-table array, well-known-classes array, special-selectors array, symbol table and its array, INSTANCE_VARIABLE_NAMES, CLASS_VARIABLES and SUBCLASSES arrays | `Array` | `Pointers` | `RUNTIME` |
+//! | special-objects array, class-table array, well-known-classes array, special-selectors array, symbol table and its array, INSTANCE_VARIABLE_NAMES, CLASS_VARIABLES and SUBCLASSES arrays | `Array` | `Pointers` | `RUNTIME` (a metaclass's declarations record becomes tag 1 when its class side is sealed, ADR-014) |
 //! | value descriptor and its three arrays (`mt_values::layout`) | `ValueDescriptor` / `Array` | `Pointers`, 6 slots | `VALUE` (`DESCRIPTOR_TAG`) |
 //!
 //! Every "`Array`" above is an ordinary identity `Array` instance: the corpus has no class
@@ -72,9 +72,13 @@
 //! superclass's metaclass object, or for the root class the class object of `Class` (or
 //! `nil`); FORMAT is `encode(Pointers, class_side.len())`; NAME `nil`;
 //! INSTANCE_VARIABLE_NAMES the Symbols of the class-instance variables this class declares;
-//! CLASS_VARIABLES `nil` (class variables are reached through binding literals, never by
-//! lookup); CATEGORY and COMMENT `nil`; THIS_CLASS the class object; CLASS_INDEX the
-//! metaclass index; KIND `KIND_IDENTITY`; DESCRIPTOR `nil`; SUBCLASSES the direct
+//! CLASS_VARIABLES (`class_object::CLASS_SIDE_DECLARATIONS`) the class side's declarations
+//! record: an Array (possibly empty) of the Symbols of the class variables and class-instance
+//! variables the class declares `var` ([`crate::PlannedClass::var_declarations`]; every one
+//! under `#classVariables : #classic`), runtime-protected until `Smalltalk bootstrapSeal`
+//! seals the class side (ADR-014; class variables themselves are reached through binding
+//! literals, never by lookup); CATEGORY and COMMENT `nil`; THIS_CLASS the class object;
+//! CLASS_INDEX the metaclass index; KIND `KIND_IDENTITY`; DESCRIPTOR `nil`; SUBCLASSES the direct
 //! subclasses' metaclass objects; PACKAGE the package Symbol; DOMAIN `nil`.
 //!
 //! # Method dictionaries (`mt_core::layout::method_dictionary`)
@@ -1063,6 +1067,10 @@ impl<B: ImageBuilder> Lowering<'_, B> {
             self.set(h.metaclass, class_object::FORMAT, value)?;
             let value = self.symbols_array(&class.class_inst_vars, Tag::RUNTIME)?;
             self.set(h.metaclass, class_object::INSTANCE_VARIABLE_NAMES, value)?;
+            // The class side's declarations record (ADR-014): the `var` names; runtime-protected
+            // until the boot phase seals the class side (`Smalltalk bootstrapSeal`).
+            let value = self.symbols_array(&class.var_declarations, Tag::RUNTIME)?;
+            self.set(h.metaclass, class_object::CLASS_SIDE_DECLARATIONS, value)?;
             self.set(h.metaclass, class_object::THIS_CLASS, h.class)?;
             let value = self.int(i64::from(h.meta_index.get()))?;
             self.set(h.metaclass, class_object::CLASS_INDEX, value)?;

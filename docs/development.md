@@ -34,9 +34,9 @@
 | `manytalk build corpus -o build/kernel.mtimage [--no-sources] [--no-boot]` | Compile the corpus into an image: lower, run `Smalltalk bootstrap` in the shared boot process (ADR-009), save; `--no-boot` writes a pre-boot image |
 | `manytalk verify corpus build/kernel.mtimage` | Recompile and compare against the image |
 | `manytalk run --eval '3+4' [--image PATH] [--seed N]` | Evaluate an expression headlessly in the image (built from `corpus/` when missing) in a process under the reference executor; a deadlock prints `deadlock: parked at #x waiting for #y` and exits 1 |
-| `manytalk inspect build/kernel.mtimage` | Describe an image: header, segments, classes, primitives, well-known classes |
-| `manytalk inspect corpus` | Describe a corpus directory: the packages in load order with their temporaries policy (`#immutable` or `#classic`, ADR-012 §6), classes, methods and requirements |
-| `manytalk convert <dir> [--in-place \| --out DIR] [--to-classic] [--initialised] [--verbose]` | ADR-012 §7 converter over a corpus or one package: marks `var` on every plain temporary that breaks the assign-once rule or that a closure captures in a re-executed inlined block, nothing else; a dry run without `--in-place`/`--out`; `--to-classic` is the inverse (drops markers, expands `\| x := e \|`), `--initialised` folds a scope's first binding statement into `\| x := e \|`; idempotent, the output is re-read and re-analysed before it is written, manifests are never edited |
+| `manytalk inspect build/kernel.mtimage` | Describe an image: header, segments, classes, primitives, well-known classes, and what the boot phase sealed (`sealed: N of M class sides, … class variables, … globals`, ADR-014) |
+| `manytalk inspect corpus` | Describe a corpus directory: the packages in load order with their temporaries policy (`#immutable` or `#classic`, ADR-012 §6) and class-variables policy (`#classVariables`, ADR-014 §6), classes, methods and requirements, and the class-side variables declared `var` |
+| `manytalk convert <dir> [--in-place \| --out DIR] [--to-classic] [--initialised] [--verbose]` | ADR-012 §7 and ADR-014 §6 converter over a corpus or one package: marks `var` on every plain temporary that breaks the assign-once rule or that a closure captures in a re-executed inlined block, and on every class variable or class-side instance variable that a method of its class, a subclass or an extension assigns outside a class-side `initialize`; nothing else; a dry run without `--in-place`/`--out`; `--to-classic` is the inverse (drops markers, expands `\| x := e \|`), `--initialised` folds a scope's first binding statement into `\| x := e \|`; idempotent, the output is re-read and re-analysed before it is written, manifests are never edited |
 | `manytalk lint <corpus-dir> [--fix]` | Compiles the corpus as `build` does and reports (`file:line:column: <check>: …`, exit 1 on findings) the capture-plan findings of ADR-012 and ADR-013: `redundant-snapshot` (a literal plan entry that names an immutable binding, or an empty literal plan), `unknown-snapshot` (a name the block does not capture: `InvalidCapture` at run time) and `plan-selector` (a keyword-per-facet selector such as `futureSnapshotting:`); `--fix` removes redundant names, turns an empty plan into the plain message (`futureUnder: #()` → `future`, `execute: b under: #()` → `execute: b`, …) and rewrites the selectors into the `under:` forms (`futureSnapshotting: n transferTo: r` → `futureTransferTo: r under: n`, `on: b snapshotting: n capacity: c` → `(on: b under: n) capacity: c`), leaving unknown names and effect-reordering rewrites to the author (exit 1 while findings remain) |
 | `manytalk test [--image PATH] [--filter TEXT] [--coverage -o build/results.json] [--seed N \| --seeds A..B] [--timeout S]` | Run the image's SUnit tests, one logical process per test under the reference executor (ADR-011 A.1), once per seed; `--coverage` writes the results schema that `tools/conformance_results.py` ingests (`run.mode`, `run.seed`/`run.seeds`, per test `seed` or `seeds_run`/`failed_seeds`, `orders`, `checkpoints`); every failure message names its seed; a deadlock is an `error`; an unhandled `TestSkipped` (`TestCase >> skip:`) is `skipped` with its reason |
 | `manytalk serve [--image PATH] [--port N] [--assets-dir web/]` | Start the image's web server on 127.0.0.1: prints `serving http://127.0.0.1:<port>/?token=…` once and serves the browser transcript and workspace until Ctrl-C; `--assets-dir` serves the page from disk while developing `web/` (docs/web-tools.md). The server process runs under the reference executor and parks on its socket operations instead of blocking the thread |
@@ -72,8 +72,8 @@ spikes/          throwaway experiments with their own Cargo workspaces; results 
 | `mt-interp` | interpreter loop, send/method cache with code-modification epoch, closures and capture manifests, primitive registry with effect classification, the wait protocol (`Step::Parked`, `Resend`), the reference executor (`mt_interp::executor`), the concurrency primitives of M2 slice 1 | §5–6, §28, §30 |
 | `mt-facilities` | the facility primitives joined to the registry after the kernel table: shared storage as versioned cells, transfer units, boundary assessment, the trusted failure encoder (M2 slice 1); endpoints, cancellation capabilities, actors, task scopes, parallel collections, reductions follow | §4.14, §4.17, §7, §9–15, §19.11 |
 | `mt-tx` | transaction attempts, undo/redo/read-set, acceptor loop, witnesses, failure export | §16–20 |
-| `mt-syntax` | lexer, parser, AST (temporaries with their ADR-012 form), Tonel reader (incl. the package policy `#temporaries`), chunk-format reader | ADR-004, ADR-012 |
-| `mt-compiler` | scope analysis, the assign-once rule (`bindings`), capture manifests, non-local-return analysis, declarative-form validation, codegen, the converter (`convert`) and the capture-plan checks of `manytalk lint` (`plans`: redundant and unknown snapshot names, keyword-per-facet selectors and their rewrite) | §6.8–6.9, ADR-004, ADR-012 |
+| `mt-syntax` | lexer, parser, AST (temporaries with their ADR-012 form), Tonel reader (incl. the package policies `#temporaries` and `#classVariables`, class-side declarations with their `var` markers), chunk-format reader | ADR-004, ADR-012, ADR-014 |
+| `mt-compiler` | scope analysis, the assign-once rule (`bindings`), capture manifests, non-local-return analysis, declarative-form validation, codegen, the converter (`convert`, and `class_side` for class-side declarations) and the capture-plan checks of `manytalk lint` (`plans`: redundant and unknown snapshot names, keyword-per-facet selectors and their rewrite) | §6.8–6.9, ADR-004, ADR-012, ADR-014 |
 | `mt-net` | sockets, files, clock, entropy on a bounded blocking-service pool | §27.1, §30 |
 | `mt-boot` | corpus → image builder, verify, pack | ADR-005 |
 | `mt-conformance` | Rust-side suites: GC stress, randomised scheduling, ledger invariants, injection, SC litmus, model checks | §34.3 |
@@ -116,13 +116,18 @@ Cross-stream interfaces are fixed by ADRs before parallel work starts on both si
   one `under:` argument — `[ ... ] futureUnder: #(total)` for a `var` cell, `scope fork: [ ... ]
   under: (BorrowRequest exclusive: footprint)` from M4 — never in a scope, a process or a global.
 - Class-side state is constants (ADR-014): bind it in the class-side `initialize`, which runs in
-  the boot phase and is sealed afterwards; declare a class variable `var` only for a cell with a
-  named writer; no lazy initialisation; mutable system state belongs to a service, an actor from
-  M3, reached through a sealed reference.
-- The compiler enforces the temporaries rule (ADR-012), and the corpus passes plans with
-  `under:` only (ADR-013, implemented 2026-10-17; `manytalk lint` reports a keyword-per-facet
-  selector). ADR-014 is decided and its stream follows: until then class-side state is not
-  sealed.
+  the boot phase (`Smalltalk bootstrapClasses`) and is sealed afterwards (`bootstrapSeal`); an
+  assignment or a reflective store (`classVarNamed:put:`) into it after that fails with
+  `ImmutableError`. Declare a class-side variable `var` (`#classVars : [ 'var Armed' ]`,
+  `#classInstVars : [ 'var cache' ]`) only for a cell with a named writer — it stays a shared
+  cell, boundary validated (ADR-011 E.3); no lazy initialisation; every global binding is
+  sealed, and `Smalltalk at:put:` rebinds one as code modification (it advances the
+  code-modification epoch and is refused inside a transaction); mutable system state belongs to
+  a service, an actor from M3, reached through a sealed reference. Unconverted classic code
+  declares `#classVariables : #classic` in `package.st` or is converted with `manytalk convert`.
+- The compiler enforces the temporaries rule (ADR-012), the corpus passes plans with `under:`
+  only (ADR-013; `manytalk lint` reports a keyword-per-facet selector), and the boot phase seals
+  class-side state and global bindings (ADR-014).
 
 ## Debugging and fault injection
 

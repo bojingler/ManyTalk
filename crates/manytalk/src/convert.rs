@@ -1,11 +1,15 @@
-//! `manytalk convert`: the source converter of ADR-012 §7 over Tonel packages.
+//! `manytalk convert`: the source converter of ADR-012 §7 and ADR-014 §6 over Tonel packages.
 //!
 //! Every method of every class and extension file is converted by
 //! [`mt_compiler::convert::convert_method`] (textual edits from the span-carrying AST and the
-//! compiler's own analysis); the edits are moved to file offsets and applied per file. Package
-//! manifests are not touched. The converted text of every changed file is read back and, for
-//! the `#immutable` direction, every method is analysed again: a remaining violation is a
-//! converter defect and nothing is written.
+//! compiler's own analysis); the edits are moved to file offsets and applied per file. The
+//! class-side declarations of the class headers are converted by
+//! [`mt_compiler::class_side::convert_class_side`] over all the packages at once (a class
+//! variable may be assigned by a subclass or an extension in another package). Package manifests
+//! are not touched. The converted text of every changed file is read back and, for the
+//! `#immutable` direction, every method is analysed again and the class-side scan is run again
+//! over the converted packages: a remaining violation is a converter defect and nothing is
+//! written.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -13,8 +17,10 @@ use std::process::ExitCode;
 
 use mt_compiler::TemporariesPolicy;
 use mt_compiler::bindings::analyse_method;
+use mt_compiler::class_side::convert_class_side;
 use mt_compiler::convert::{ConvertMode, MarkReason, TextEdit, apply_edits, convert_method};
-use mt_syntax::tonel::parse_file;
+use mt_syntax::ClassVariablesPolicy;
+use mt_syntax::tonel::{ClassSideList, TonelFile, TonelPackage, parse_file};
 
 use crate::packages::{file_edits, package_dirs, position, read_packages, source_files};
 
@@ -22,21 +28,25 @@ use crate::packages::{file_edits, package_dirs, position, read_packages, source_
 pub const CONVERT_USAGE: &str = "\
 Usage: manytalk convert <dir> [--in-place | --out <dir>] [--to-classic] [--initialised] [--verbose]
 
-Converts the methods of the Tonel packages in <dir> (a corpus or one package directory)
-between classic temporaries and the ADR-012 default, method by method, with the compiler's own
-analysis. To #immutable (the default direction) a plain temporary that is reassigned, assigned
-inside a block or an expression, read or captured before its assignment, never assigned, or
-captured in a loop body the classic compile shares between iterations, is marked `var`; every
-other temporary stays an assign-once binding and nothing else changes. Converting converted
-code changes nothing. Package manifests are not touched.
+Converts the Tonel packages in <dir> (a corpus or one package directory) between classic
+Smalltalk and the ManyTalk defaults, with the compiler's own analysis. To #immutable (the
+default direction) a plain temporary that is reassigned, assigned inside a block or an
+expression, read or captured before its assignment, never assigned, or captured in a loop body
+the classic compile shares between iterations, is marked `var` (ADR-012); so is a class
+variable or class-side instance variable that a method of its class, of a subclass or of an
+extension assigns outside a class-side `initialize` (ADR-014: the rest are sealed after the
+boot phase). Every other temporary stays an assign-once binding, every other class-side
+variable a constant, and nothing else changes. Converting converted code changes nothing.
+Package manifests are not touched.
 
 Without --in-place or --out nothing is written: the changes are listed and counted.
 
 Options:
   --in-place                 rewrite the changed files
   --out <dir>                write a converted copy of the packages (all their files) to <dir>
-  --to-classic               the inverse: drop `var` markers and expand `| x := e |` into
-                             `| x | x := e.` (for export; round-trips with the default direction)
+  --to-classic               the inverse: drop `var` markers (temporaries and class-side
+                             declarations) and expand `| x := e |` into `| x | x := e.` (for
+                             export; round-trips with the default direction)
   --initialised              also fold a scope's first binding statement into `| x := e |`
   --verbose                  list every marked temporary with its reason
 ";
@@ -111,6 +121,10 @@ struct Totals {
     unmarked: usize,
     expanded: usize,
     classic_packages: Vec<String>,
+    class_side_marked: usize,
+    class_side_constants: usize,
+    class_side_unmarked: usize,
+    classic_class_variables: Vec<String>,
 }
 
 /// Runs `manytalk convert`.
@@ -130,6 +144,33 @@ pub fn run(args: &ConvertArgs) -> ExitCode {
         }
     };
     let mut totals = Totals::default();
+    // ADR-014 §6: the class-side declarations, over every package at once.
+    let class_side = convert_class_side(&packages, mode);
+    totals.class_side_marked = class_side.marked.len();
+    totals.class_side_constants = class_side.constants;
+    totals.class_side_unmarked = class_side.unmarked;
+    if args.verbose {
+        for mark in &class_side.marked {
+            let list = match mark.declaration.list {
+                ClassSideList::ClassVars => "class variable",
+                ClassSideList::ClassInstVars => "class-side instance variable",
+            };
+            let declared = position(
+                &mark.path,
+                source_text(&packages, &mark.path),
+                mark.declaration.span.start,
+            );
+            let assigned = position(
+                &mark.writer_path,
+                source_text(&packages, &mark.writer_path),
+                mark.writer_span.start,
+            );
+            println!(
+                "{declared}: var {} ({list} assigned outside the class-side initialize, in {} at {assigned})",
+                mark.declaration.name, mark.writer
+            );
+        }
+    }
     // (file, new text) for every changed file.
     let mut rewritten: Vec<(PathBuf, String)> = Vec::new();
     let mut failures = 0usize;
@@ -137,8 +178,11 @@ pub fn run(args: &ConvertArgs) -> ExitCode {
         if package.temporaries == TemporariesPolicy::Classic {
             totals.classic_packages.push(package.name.clone());
         }
+        if package.class_variables == ClassVariablesPolicy::Classic {
+            totals.classic_class_variables.push(package.name.clone());
+        }
         for file in source_files(package) {
-            let mut edits: Vec<TextEdit> = Vec::new();
+            let mut edits: Vec<TextEdit> = class_side.edits_for(file.path).cloned().collect();
             for method in file.methods {
                 totals.methods += 1;
                 let conversion = convert_method(&method.node, &method.source, mode);
@@ -188,6 +232,13 @@ pub fn run(args: &ConvertArgs) -> ExitCode {
             rewritten.push((file.path.to_path_buf(), text));
         }
     }
+    if failures == 0
+        && matches!(mode, ConvertMode::ToImmutable { .. })
+        && let Err(problem) = check_class_side(&packages, &rewritten)
+    {
+        eprintln!("manytalk convert: {problem}");
+        failures += 1;
+    }
     report(&totals, mode, &rewritten, args);
     if failures > 0 {
         eprintln!("manytalk convert: {failures} file(s) failed the check; nothing written");
@@ -213,6 +264,53 @@ pub fn run(args: &ConvertArgs) -> ExitCode {
         println!("dry run: nothing written (use --in-place or --out <dir>)");
     }
     ExitCode::SUCCESS
+}
+
+/// The text of a class or extension file of `packages`.
+fn source_text<'p>(packages: &'p [TonelPackage], path: &Path) -> &'p str {
+    packages
+        .iter()
+        .flat_map(source_files)
+        .find(|file| file.path == path)
+        .map_or("", |file| file.text)
+}
+
+/// ADR-014 §6 on the converted packages: the class-side scan finds nothing more to mark.
+fn check_class_side(
+    packages: &[TonelPackage],
+    rewritten: &[(PathBuf, String)],
+) -> Result<(), String> {
+    let mut converted = packages.to_vec();
+    for (path, text) in rewritten {
+        let file = parse_file(path, text).map_err(|error| {
+            format!("converted text does not read back ({error}); this is a converter defect")
+        })?;
+        for package in &mut converted {
+            match &file {
+                TonelFile::Class(class) => {
+                    if let Some(slot) = package.classes.iter_mut().find(|c| c.path == *path) {
+                        *slot = (**class).clone();
+                    }
+                }
+                TonelFile::Extension(extension) => {
+                    if let Some(slot) = package.extensions.iter_mut().find(|e| e.path == *path) {
+                        *slot = extension.clone();
+                    }
+                }
+                TonelFile::Package(_) => {}
+            }
+        }
+    }
+    let again = convert_class_side(&converted, ConvertMode::ToImmutable { initialised: false });
+    match again.marked.first() {
+        None => Ok(()),
+        Some(mark) => Err(format!(
+            "{}: {} still needs `var` after conversion (assigned in {}); this is a converter defect",
+            mark.path.display(),
+            mark.declaration.name,
+            mark.writer
+        )),
+    }
 }
 
 /// Reads a converted file back; in the `#immutable` direction every method must satisfy
@@ -284,11 +382,27 @@ fn report(totals: &Totals, mode: ConvertMode, rewritten: &[(PathBuf, String)], a
                     totals.classic_packages.join(", ")
                 );
             }
+            println!(
+                "class-side variables: {} marked `var` (assigned outside the class-side initialize), {} left constants (sealed after the boot phase)",
+                totals.class_side_marked, totals.class_side_constants
+            );
+            if !totals.classic_class_variables.is_empty() {
+                println!(
+                    "note: {} declare #classVariables : #classic; the converted sources also run sealed — remove the key to adopt the default",
+                    totals.classic_class_variables.join(", ")
+                );
+            }
         }
-        ConvertMode::ToClassic => println!(
-            "{} `var` markers removed, {} initialisers expanded into statements",
-            totals.unmarked, totals.expanded
-        ),
+        ConvertMode::ToClassic => {
+            println!(
+                "{} `var` markers removed, {} initialisers expanded into statements",
+                totals.unmarked, totals.expanded
+            );
+            println!(
+                "class-side variables: {} `var` markers removed",
+                totals.class_side_unmarked
+            );
+        }
     }
 }
 

@@ -26,7 +26,8 @@ target/release/manytalk build corpus -o build/kernel.mtimage
 
 The command reads the Tonel packages, compiles every method, lowers classes, methods and literals
 into a heap, runs the in-image boot phase (`Smalltalk bootstrap` in the privileged shared-region
-process, ADR-009: it initialises `Processor`, `Transcript` and the class-side state) and writes
+process, ADR-009: it initialises `Processor`, `Transcript` and the class-side state, then seals
+class-side state and global bindings, ADR-014) and writes
 `build/kernel.mtimage` (about 1.1 MB, in about 20 ms). Two builds of the same sources are
 byte-identical.
 
@@ -127,6 +128,15 @@ The plan is inert data; futures, tasks, generators and safe callables take snaps
 lists plan entries that are redundant (an immutable binding, or an empty plan: write `future`) or
 unknown to the block, and `--fix` also rewrites the keyword-per-facet selectors of the
 specification's examples (`futureSnapshotting: #(total)` → `futureUnder: #(total)`).
+
+Class-side state is constants (ADR-014). A class variable (`#classVars : [ 'Limit' ]`) or a
+class-side instance variable (`#classInstVars`) is bound by the class-side `initialize`, which the
+boot phase runs, and sealed afterwards: an assignment anywhere else — a method, a doit,
+`classVarNamed:put:` — fails with `ImmutableError`, so there is no lazy initialisation. Declare
+`'var Hits'` for a variable that must change at run time (its stores accept shareable values
+only) and name its writer in the class comment. Every global binding is sealed too:
+`Smalltalk at: #Name put: value` is the one way to rebind a name. `manytalk convert` marks the
+class-side variables that classic code assigns outside `initialize`.
 
 ## 5. Run the tests
 

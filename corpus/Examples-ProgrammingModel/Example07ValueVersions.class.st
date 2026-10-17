@@ -15,7 +15,7 @@ values it wants to carry over (§28.6.3). The workflow has five steps:
    fromFields:, descriptor reflection, = and hash; methods of its own go through the ordinary
    code-modification protocol of §28.3, which the browser tools expose);
 4. optionally rebind selected source-level names, so that code compiled afterwards means the new
-   version;
+   version (Smalltalk at:put:, code modification: the binding is sealed, ADR-014 §3);
 5. leave existing values associated with their original descriptors.
 
 Migration is ordinary application computation: it reads old values through their accessors,
