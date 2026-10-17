@@ -8,6 +8,7 @@ Class {
 	#superclass : #Integer,
 	#kind : #value,
 	#domain : #numeric,
+	#type : #immediate,
 	#category : 'Kernel-Numbers'
 }
 

@@ -7,6 +7,7 @@ Class {
 	#superclass : #Magnitude,
 	#kind : #value,
 	#domain : #character,
+	#type : #immediate,
 	#category : 'Kernel-Values'
 }
 
