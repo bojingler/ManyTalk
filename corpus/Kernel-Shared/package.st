@@ -1,8 +1,12 @@
-"Shared managed storage (spec §4.14; ADR-011 C.2, E): SharedStorage as versioned cells behind
-one access barrier, the bearer SharedReference (read-write or read-only), the owner-bound
+"Shared managed storage (spec §4.14; ADR-011 C.2, E, H.2): SharedStorage as versioned cells
+behind one access barrier, the bearer SharedReference (read-write or read-only), the owner-bound
 SharedStorageControl, and the preliminary shareability assessment Object >>
 boundaryAssessmentFor:mode: (Companion §5). Every stored value is boundary validated for repeated
 sharing; every read and write is one linearizable event; compound operations over several cells
-are unsynchronised until atomic: (M5). SharedDictionary (single writer) and SharedQueue (one
-producer, one consumer) arrive with the M2 corpus stream (ADR-011 H.2)."
-Package { #name : #'Kernel-Shared', #requires : [ #'Kernel-Exceptions' ] }
+are unsynchronised until atomic: (M5). On the cells, two disciplined structures whose facades are
+process-owned and whose SharedReference is what crosses: SharedDictionary (one writer by
+convention, any number of readers; buckets of immutable SharedDictionaryEntry chains, so a
+reader never sees a half-updated bucket) and SharedQueue (one producer, one consumer, bounded;
+correct by construction through two single-writer counters). The waits of SharedQueue are
+Processor yield polling until a wait primitive for shared cells exists."
+Package { #name : #'Kernel-Shared', #requires : [ #'Kernel-Exceptions', #'Kernel-Collections' ] }
