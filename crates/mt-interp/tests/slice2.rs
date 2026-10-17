@@ -709,11 +709,28 @@ fn basic_resize_invalidates_the_ranges_it_cannot_preserve() {
         block(&["e"], &[], vec![sym("foreign")], &[pl(0), retb()]),
     );
     script(&mut w, "resizeForeign", &[], &[], l, &c);
+    // An owned Array never becomes reachable through a global (ADR-011 E.3): the store is a
+    // BoundaryViolation before the binding changes, so a foreign process cannot even reach the
+    // object the `resizeForeign` script would meet OwnershipError on.
     let a = w.run("Script", "share");
-    assert_eq!(a.step, Step::Done(w.nil()));
-    w.interp().park(a.process);
-    let r = w.eval("Script", "resizeForeign");
-    assert!(w.is_symbol(r, "foreign"), "{r:?}");
+    assert!(
+        matches!(
+            a.step,
+            Step::Terminated(mt_process::Termination::Unhandled(_))
+        ),
+        "{:?}",
+        a.step
+    );
+    assert!(
+        w.transcript().contains("BoundaryViolation"),
+        "{}",
+        w.transcript()
+    );
+    assert_eq!(
+        w.interp.as_ref().unwrap().global(&w.heap, "Shared"),
+        Some(w.nil()),
+        "the global keeps its contents"
+    );
 }
 
 #[test]

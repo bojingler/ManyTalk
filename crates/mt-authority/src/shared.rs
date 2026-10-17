@@ -1,0 +1,380 @@
+//! Shared storage as versioned cells (§4.14, §3.3–3.4; ADR-006 "TL2-hybrid transactional
+//! memory" and hook 1; ADR-011 E.2): the one access barrier of the cells of a
+//! `shared_storage_object` (`mt_core::layout::shared_storage_object`).
+//!
+//! A cell is two words, the value and its *orec*: a SmallInteger whose low two bits are the state
+//! (`Unlocked`, `TxLocked`, `Granted`) and whose remaining bits are the version, the attempt id or
+//! the lease id ([`Orec`]). Being an immediate the orec is invisible to the collector and never a
+//! reference. [`GVC`] is the global clock of ADR-006; it exists from the first `SharedStorage` and
+//! is **never advanced before M5**: an ordinary write releases its cell with
+//! `Unlocked(max(GVC, old) + 1)` without ticking the clock (ADR-006 Evidence: a per-write tick on
+//! one global clock serialises every shared write machine-wide).
+//!
+//! The protocol (`read_cell`, `write_cell`) is the production protocol both executors run. In
+//! slice 1 the heap is single-threaded and its accessors take `&mut Heap` for stores, so the
+//! compare-and-swap of the write is a load, a compare and a store of the same word; slice 2
+//! (ADR-011 A.2 step 2) replaces the three stores by `Heap::compare_exchange_slot` and
+//! `Heap::set_slot_seqcst` and the signature of [`write_cell`] takes `&Heap`. Nothing else
+//! changes: every access is one linearizable event (§3.3) and partial publication is never
+//! observed (§3.4) because a reader that sees a different orec after loading the value retries.
+//!
+//! Bounds, the read-only mode of a reference and boundary validation of the stored value are the
+//! callers' business (the `shared*` primitives of `mt-facilities`): this module touches a cell
+//! only after they have all passed, so a failed write leaves the cell unchanged (§4.14.2).
+
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use mt_core::Oop;
+use mt_core::layout::shared_storage_object as so;
+use mt_heap::Heap;
+
+/// The global version clock of ADR-006 (`GVC`). Read by every shared write, advanced by no
+/// one before M5's transactional commits.
+pub static GVC: AtomicU64 = AtomicU64::new(0);
+
+/// The state word of one cell (ADR-006, ADR-011 C.2), encoded as a SmallInteger whose low
+/// [`so::OREC_STATE_BITS`] bits are the state and whose remaining bits the payload.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Orec {
+    /// Nobody holds the cell; the payload is its version.
+    Unlocked(u64),
+    /// A transactional commit holds the cell (M5); the payload is the attempt id.
+    TxLocked(u64),
+    /// A lease covers the cell (M4); the payload is the lease id.
+    Granted(u32),
+}
+
+impl Orec {
+    /// Bits available for the payload: a SmallInteger has 62, the state takes 2.
+    pub const PAYLOAD_BITS: u32 = 62 - so::OREC_STATE_BITS;
+    /// The largest payload an orec can carry.
+    pub const PAYLOAD_MAX: u64 = (1 << Self::PAYLOAD_BITS) - 1;
+
+    /// The SmallInteger word; a payload above [`Orec::PAYLOAD_MAX`] is truncated, which a
+    /// version reaches after 2⁶⁰ writes of one cell.
+    pub fn to_oop(self) -> Oop {
+        let (state, payload) = match self {
+            Orec::Unlocked(v) => (so::OREC_UNLOCKED, v),
+            Orec::TxLocked(a) => (so::OREC_TX_LOCKED, a),
+            Orec::Granted(l) => (so::OREC_GRANTED, u64::from(l)),
+        };
+        let word = ((payload & Self::PAYLOAD_MAX) as i64) << so::OREC_STATE_BITS | state;
+        Oop::small_integer(word).expect("an orec fits a SmallInteger by construction")
+    }
+
+    /// Decodes a cell's orec word; `None` for anything that is not a non-negative SmallInteger
+    /// with a known state (a corrupt cell).
+    pub fn from_oop(oop: Oop) -> Option<Orec> {
+        let word = oop.small_integer_value()?;
+        if word < 0 {
+            return None;
+        }
+        let payload = (word >> so::OREC_STATE_BITS) as u64;
+        match word & so::OREC_STATE_MASK {
+            so::OREC_UNLOCKED => Some(Orec::Unlocked(payload)),
+            so::OREC_TX_LOCKED => Some(Orec::TxLocked(payload)),
+            so::OREC_GRANTED => Some(Orec::Granted(payload as u32)),
+            _ => None,
+        }
+    }
+
+    /// The version of an unlocked cell.
+    pub const fn version(self) -> Option<u64> {
+        match self {
+            Orec::Unlocked(v) => Some(v),
+            _ => None,
+        }
+    }
+}
+
+/// Why a cell access was refused.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CellError {
+    /// The cell index is outside `0..SIZE`, or the object is not a storage object.
+    Bounds,
+    /// The storage's `STATE` word records a read-only grant: writers wait for the grant to end
+    /// (§4.16.6; M4).
+    ReadOnlyGranted,
+    /// The storage's `STATE` word records an exclusive grant (§4.16.6; M4).
+    ExclusiveActive,
+    /// The cell is held by a transactional commit (`TxLocked`) or a lease (`Granted`) and did
+    /// not become free within the spin budget (never in M2).
+    Locked,
+    /// The orec word is not a valid state word.
+    Corrupt,
+}
+
+/// How often a reader re-examines a `TxLocked` cell before giving up with
+/// [`CellError::Locked`]. In slice 1 nobody else can hold a cell, so the budget only bounds a
+/// corrupt image; slice 2 spins on a real lock holder.
+const SPIN_BUDGET: u32 = 1 << 12;
+
+/// Whether `storage` has the layout of a storage object and `i` indexes one of its cells.
+fn cell_ok(heap: &Heap, storage: Oop, i: usize) -> bool {
+    storage.is_reference()
+        && heap.format(storage).holds_oops()
+        && heap.len(storage) >= so::NAMED_SLOTS
+        && cell_count(heap, storage).is_some_and(|n| i < n)
+        && heap.len(storage) >= so::slot_count(i + 1)
+}
+
+/// The number of cells of `storage` (its `SIZE` slot), or `None` for anything else.
+pub fn cell_count(heap: &Heap, storage: Oop) -> Option<usize> {
+    if !storage.is_reference()
+        || !heap.format(storage).holds_oops()
+        || heap.len(storage) < so::NAMED_SLOTS
+    {
+        return None;
+    }
+    let size = heap.slot(storage, so::SIZE).small_integer_value()?;
+    usize::try_from(size).ok()
+}
+
+/// The `STATE` word of `storage` (§4.16.6; ADR-011 C.2): `readonly_count` in the low bits,
+/// `EXCLUSIVE_ACTIVE` and `PENDING_EXTERNAL` above.
+pub fn state(heap: &Heap, storage: Oop) -> Option<i64> {
+    if !storage.is_reference()
+        || !heap.format(storage).holds_oops()
+        || heap.len(storage) < so::NAMED_SLOTS
+    {
+        return None;
+    }
+    heap.slot(storage, so::STATE).small_integer_value()
+}
+
+/// The `STATE` check a writer performs before touching a cell: a non-zero `readonly_count` or
+/// an active exclusive grant sends it to the grant wait of §4.16.6 (M4; reported as an error
+/// until leases exist).
+pub fn state_permits_write(heap: &Heap, storage: Oop) -> Result<(), CellError> {
+    let state = state(heap, storage).ok_or(CellError::Bounds)?;
+    if state & so::EXCLUSIVE_ACTIVE != 0 {
+        return Err(CellError::ExclusiveActive);
+    }
+    if state & so::READONLY_COUNT_MASK != 0 {
+        return Err(CellError::ReadOnlyGranted);
+    }
+    Ok(())
+}
+
+/// Loads the orec of cell `i` (SeqCst in slice 2).
+fn load_orec(heap: &Heap, storage: Oop, i: usize) -> Result<Orec, CellError> {
+    Orec::from_oop(heap.slot(storage, so::orec_slot(i))).ok_or(CellError::Corrupt)
+}
+
+/// Reads cell `i` of `storage` (ADR-011 E.2): load the orec, spin while `TxLocked`, load the
+/// value, reload the orec; equal and unlocked → the value, else retry. One linearizable event.
+pub fn read_cell(heap: &Heap, storage: Oop, i: usize) -> Result<Oop, CellError> {
+    if !cell_ok(heap, storage, i) {
+        return Err(CellError::Bounds);
+    }
+    let mut spins = 0u32;
+    loop {
+        let before = load_orec(heap, storage, i)?;
+        if matches!(before, Orec::TxLocked(_)) {
+            spins += 1;
+            if spins > SPIN_BUDGET {
+                return Err(CellError::Locked);
+            }
+            std::hint::spin_loop();
+            continue;
+        }
+        let value = heap.slot(storage, so::value_slot(i));
+        let after = load_orec(heap, storage, i)?;
+        if before == after {
+            return Ok(value);
+        }
+        spins += 1;
+        if spins > SPIN_BUDGET {
+            return Err(CellError::Locked);
+        }
+    }
+}
+
+/// Writes `value` into cell `i` of `storage` after the caller validated it and checked the
+/// reference's mode (ADR-011 E.2): check `STATE`, take the orec from `Unlocked(v)` to
+/// `TxLocked(0)` (the ordinary writer's pseudo-attempt), store the value, release with
+/// `Unlocked(max(GVC, v) + 1)` **without advancing `GVC`**. Answers the new version. A refused
+/// write leaves value and orec unchanged (§4.14.2).
+pub fn write_cell(heap: &mut Heap, storage: Oop, i: usize, value: Oop) -> Result<u64, CellError> {
+    if !cell_ok(heap, storage, i) {
+        return Err(CellError::Bounds);
+    }
+    state_permits_write(heap, storage)?;
+    let orec_slot = so::orec_slot(i);
+    // CAS Unlocked(v) → TxLocked(me): a load, a compare and a store in slice 1 (one worker).
+    let old = match load_orec(heap, storage, i)? {
+        Orec::Unlocked(v) => v,
+        Orec::TxLocked(_) | Orec::Granted(_) => return Err(CellError::Locked),
+    };
+    heap.set_slot(storage, orec_slot, Orec::TxLocked(0).to_oop());
+    heap.set_slot(storage, so::value_slot(i), value);
+    let clock = GVC.load(Ordering::SeqCst);
+    let version = clock.max(old) + 1;
+    heap.set_slot(storage, orec_slot, Orec::Unlocked(version).to_oop());
+    Ok(version)
+}
+
+/// Initialises the cells of a freshly allocated storage object: every value `initial`, every
+/// orec `Unlocked(0)`, `STATE` zero, `SIZE` the cell count and `MANAGER` as given. The caller
+/// validated `initial` for repeated sharing.
+pub fn initialise(heap: &mut Heap, storage: Oop, size: usize, initial: Oop, manager: Oop) {
+    heap.set_slot(storage, so::STATE, Oop::small_integer(0).expect("zero"));
+    heap.set_slot(storage, so::MANAGER, manager);
+    heap.set_slot(
+        storage,
+        so::SIZE,
+        Oop::small_integer(size as i64).expect("a cell count fits"),
+    );
+    for i in 0..size {
+        heap.set_slot(storage, so::value_slot(i), initial);
+        heap.set_slot(storage, so::orec_slot(i), Orec::Unlocked(0).to_oop());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use mt_core::{ClassIndex, Format, Tag, WorkerId};
+    use mt_heap::{AllocRequest, HeapConfig, RootSet};
+
+    fn heap() -> Heap {
+        Heap::new(HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 16,
+            ..HeapConfig::default()
+        })
+    }
+
+    fn storage(heap: &mut Heap, roots: &mut RootSet, size: usize, initial: Oop) -> Oop {
+        let req = AllocRequest::new(
+            ClassIndex::new(1).unwrap(),
+            Format::Pointers,
+            so::slot_count(size),
+        )
+        .with_tag(Tag::RUNTIME);
+        let oop = heap.alloc(WorkerId(0), roots, req).unwrap();
+        roots.push(oop);
+        initialise(heap, oop, size, initial, Oop::NULL);
+        oop
+    }
+
+    fn int(v: i64) -> Oop {
+        Oop::small_integer(v).unwrap()
+    }
+
+    #[test]
+    fn orec_round_trips_through_small_integers() {
+        for orec in [
+            Orec::Unlocked(0),
+            Orec::Unlocked(1),
+            Orec::Unlocked(Orec::PAYLOAD_MAX),
+            Orec::TxLocked(7),
+            Orec::Granted(u32::MAX),
+        ] {
+            let oop = orec.to_oop();
+            assert!(oop.is_small_integer());
+            assert_eq!(Orec::from_oop(oop), Some(orec), "{orec:?}");
+        }
+        assert_eq!(Orec::Unlocked(0).to_oop(), int(so::OREC_UNLOCKED));
+        assert_eq!(Orec::TxLocked(0).to_oop(), int(so::OREC_TX_LOCKED));
+        assert_eq!(Orec::Granted(0).to_oop(), int(so::OREC_GRANTED));
+        assert_eq!(Orec::Unlocked(5).version(), Some(5));
+        assert_eq!(Orec::TxLocked(5).version(), None);
+        assert_eq!(Orec::from_oop(int(-4)), None, "negative words are corrupt");
+        assert_eq!(Orec::from_oop(int(0b11)), None, "state 3 is unassigned");
+        assert_eq!(Orec::from_oop(Oop::NULL), None);
+        assert_eq!(Orec::PAYLOAD_BITS, 60);
+    }
+
+    #[test]
+    fn reads_and_writes_are_versioned_and_never_tick_the_clock() {
+        let mut heap = heap();
+        let mut roots = RootSet::new();
+        let s = storage(&mut heap, &mut roots, 3, int(0));
+        assert_eq!(cell_count(&heap, s), Some(3));
+        assert_eq!(state(&heap, s), Some(0));
+        let clock = GVC.load(Ordering::SeqCst);
+        for i in 0..3 {
+            assert_eq!(read_cell(&heap, s, i), Ok(int(0)));
+            assert_eq!(load_orec(&heap, s, i), Ok(Orec::Unlocked(0)));
+        }
+        assert_eq!(write_cell(&mut heap, s, 1, int(42)), Ok(clock + 1));
+        assert_eq!(read_cell(&heap, s, 1), Ok(int(42)));
+        assert_eq!(read_cell(&heap, s, 0), Ok(int(0)), "neighbours untouched");
+        assert_eq!(load_orec(&heap, s, 1), Ok(Orec::Unlocked(clock + 1)));
+        // Versions are strictly monotonic per cell and independent across cells.
+        let mut last = clock + 1;
+        for v in 1..20 {
+            let version = write_cell(&mut heap, s, 1, int(v)).unwrap();
+            assert!(version > last, "{version} > {last}");
+            last = version;
+            assert_eq!(read_cell(&heap, s, 1), Ok(int(v)));
+        }
+        assert_eq!(load_orec(&heap, s, 2), Ok(Orec::Unlocked(0)));
+        assert_eq!(
+            GVC.load(Ordering::SeqCst),
+            clock,
+            "ordinary writes never advance the global clock"
+        );
+        // A write releases above the clock when the clock is ahead of the cell.
+        let high = Orec::Unlocked(1_000).to_oop();
+        heap.set_slot(s, so::orec_slot(2), high);
+        assert_eq!(write_cell(&mut heap, s, 2, int(9)), Ok(1_001));
+    }
+
+    #[test]
+    fn refused_writes_leave_the_cell_unchanged() {
+        let mut heap = heap();
+        let mut roots = RootSet::new();
+        let s = storage(&mut heap, &mut roots, 2, int(5));
+        assert_eq!(write_cell(&mut heap, s, 2, int(1)), Err(CellError::Bounds));
+        assert_eq!(read_cell(&heap, s, 2), Err(CellError::Bounds));
+        assert_eq!(
+            write_cell(&mut heap, int(3), 0, int(1)),
+            Err(CellError::Bounds)
+        );
+        assert_eq!(cell_count(&heap, int(3)), None);
+        assert_eq!(state(&heap, int(3)), None);
+        // A read-only grant count or an exclusive grant refuses before touching anything.
+        heap.set_slot(s, so::STATE, int(1));
+        assert_eq!(
+            write_cell(&mut heap, s, 0, int(1)),
+            Err(CellError::ReadOnlyGranted)
+        );
+        heap.set_slot(s, so::STATE, int(so::EXCLUSIVE_ACTIVE));
+        assert_eq!(
+            write_cell(&mut heap, s, 0, int(1)),
+            Err(CellError::ExclusiveActive)
+        );
+        heap.set_slot(s, so::STATE, int(so::PENDING_EXTERNAL));
+        assert_eq!(
+            write_cell(&mut heap, s, 0, int(1)),
+            Ok(1),
+            "the anti-starvation bit alone refuses nothing"
+        );
+        heap.set_slot(s, so::STATE, int(0));
+        assert_eq!(read_cell(&heap, s, 0), Ok(int(1)));
+        assert_eq!(read_cell(&heap, s, 1), Ok(int(5)));
+        // A locked or granted cell refuses the writer and reads of a locked cell time out.
+        heap.set_slot(s, so::orec_slot(1), Orec::Granted(3).to_oop());
+        assert_eq!(write_cell(&mut heap, s, 1, int(8)), Err(CellError::Locked));
+        assert_eq!(
+            read_cell(&heap, s, 1),
+            Ok(int(5)),
+            "a granted cell still reads"
+        );
+        heap.set_slot(s, so::orec_slot(1), Orec::TxLocked(9).to_oop());
+        assert_eq!(write_cell(&mut heap, s, 1, int(8)), Err(CellError::Locked));
+        assert_eq!(read_cell(&heap, s, 1), Err(CellError::Locked));
+        assert_eq!(heap.slot(s, so::value_slot(1)), int(5), "value untouched");
+        assert_eq!(
+            load_orec(&heap, s, 1),
+            Ok(Orec::TxLocked(9)),
+            "orec untouched"
+        );
+        // A corrupt orec is reported, never interpreted.
+        heap.set_slot(s, so::orec_slot(0), int(-1));
+        assert_eq!(read_cell(&heap, s, 0), Err(CellError::Corrupt));
+        assert_eq!(write_cell(&mut heap, s, 0, int(1)), Err(CellError::Corrupt));
+    }
+}

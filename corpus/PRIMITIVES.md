@@ -200,3 +200,29 @@ values from their kind.
 | `transcriptWrite` | `TranscriptStream >> primWrite: aString` | Hands the String to the hosting tool's transcript sink (terminal or browser). Inside a transaction signals `TransactionEffectError` (§6.7). | not a String | external |
 | `transcriptFlush` | `TranscriptStream >> flush` | Makes everything written so far visible. | never | external |
 | `compilerEvaluate` | `Compiler class >> evaluate: aString`, `evaluate: aString for: anObject` | Compiles the String as a doit with the host compiler (mt-compiler; `self` is `anObject`, scope its class, or nil and the global scope), installs nothing, and evaluates it in the current process with the caller's authority and allocation domain; answers the value of the last statement. Forbidden in a transaction (code modification). | syntax, scope or policy error → body signals `CompilationError` | reflective modification, (that of the code) |
+
+## Shared storage, transfer units, boundary assessment, failure publication (M2, ADR-011 C.4)
+
+Implemented in `mt-facilities` (ADR-011 E, F) and reached through the interpreter's primitive
+table. "Fails" is the fall-through of the conventions above; the method bodies derive the
+documented exception from the observable state (read-only mode, bounds, admissibility), in that
+order. Every write into shared storage is boundary validated before any cell is touched
+(F-34.3-017), and region-0 stores (`storeGlobal`, `globalAtPut`, class-side slots, slots of
+`#globals` instances) are validated by the access barrier itself: a process-owned object,
+an ordinary block or an owner-bound capability stored into shared storage signals
+`BoundaryViolation` before the store (ADR-011 E.3).
+
+| Name | Receiver / arguments | Semantics | Failure | Effect |
+|---|---|---|---|---|
+| `sharedStorageCreate` | `SharedStorage class >> managedSize: count initial: initialValue` | Validates `initialValue` for repeated sharing, allocates a runtime-protected storage of `count` versioned cells each `Unlocked(0)` holding it, and answers the owner-bound `SharedStorageControl` (§4.14; ADR-011 E.1). Forbidden in a transaction. | bad count → body signals `InvalidArgument`; inadmissible value → `BoundaryViolation`; exhaustion → `ResourceExhausted` | managed write |
+| `sharedAt` | `SharedReference >> at: index` | One linearizable versioned-cell read (1-based; ADR-011 E.2). | index outside `1..size` → body signals `SubscriptOutOfBounds` | managed read |
+| `sharedAtPut` | `SharedReference >> at: index put: anObject` | A read-only reference fails first (`OwnershipError`), then the bounds, then `anObject` is validated for repeated sharing (`BoundaryViolation`, F-34.3-017); only then the cell is written (CAS to `TxLocked`, store, release `Unlocked(max(GVC, old) + 1)` without ticking the clock). Answers `anObject`; the cell is unchanged after any failure. | as listed | managed write |
+| `sharedReadOnly` | `SharedReference >> readOnly` | A read-only reference to the same storage; not reversible (§4.14.3). | never | managed write |
+| `sharedSize` | `SharedReference >> size` | The cell count. | never | immutable read |
+| `sharedMode` | `SharedReference >> mode` | `#readWrite` or `#readOnly` (`isReadOnly` derives from it). | never | immutable read |
+| `sharedControlReference` | `SharedStorageControl >> readWrite`, `readOnly` | The references, for the principal only (dispatches on the selector). | not the principal → body signals `OwnershipError` | managed write |
+| `transferUnitDefine` | `TransferUnit class >> define: anOwnedRegion` | Seals the region for a transfer unit (`tables.seal`, §4.17.1) and answers the read-only `TransferUnit` descriptor naming the region and the unit id. Forbidden in a transaction. | not an `OwnedRegion` → body signals `InvalidArgument`; sealed → `RegionSealed`; not the owner → `OwnershipError` | authority |
+| `transferUnitUnseal` | `TransferUnit >> unseal` | Dissolves the unit while the region is neither in escrow nor being accepted (§4.17.3); owner only. | dissolved → body signals `TransferStateError`; not the owner → `OwnershipError` | authority |
+| `boundaryAssess` | `Object >> boundaryAssessmentFor: recipient mode: mode` | `#admissible`, `#inadmissible` or `#requiresValidation` from the boundary engine in assessment mode (Companion §5; ADR-011 D.2): `recipient` is `#child`, `#shared` or a `Future`/`Task`; `mode` is `#repeatedSharing` or `#transfer`. No grant, no reservation. | unknown recipient or mode → body signals `InvalidArgument` | process state |
+| `failureEncode` | `FailureDescription class >> of: anException` | The trusted encoder (ADR-011 F.2): the description for repeated observation through the exact class's escape schema, fields read by position, values and surviving references admitted, texts, sequences and the cause chain bounded; a SmallInteger-encoded minimal failure when the description cannot be allocated (§27.6.4). | not an Exception the caller may read → body signals `InvalidArgument` | managed write |
+| `failureReconstruct` | `FailureDescription >> reconstruct` | A fresh, non-resumable exception of the schema's class with the decoded fields and omission defaults installed by position and `signalContext` nil (ADR-011 F.3); `nil` for a descriptive or minimal description. | never | managed write |

@@ -9,6 +9,7 @@ use mt_core::layout::IMAGE_SHARED_TAG;
 use mt_core::{Format, Oop, Tag};
 use mt_heap::Heap;
 
+use crate::boundary::{self, Mode, Recipient, Violation};
 use crate::context::{Access, AuthorityContext};
 use crate::tables::AuthorityTables;
 
@@ -37,6 +38,9 @@ pub enum AccessFault {
     Immutable,
     /// No such slot: an immediate receiver, a wrong format or an index out of bounds.
     NoSuchSlot,
+    /// A store into shared storage (region 0) of a value that may not be shared (§4.9, §7;
+    /// ADR-011 E.3): the corpus signals `BoundaryViolation`; nothing was stored.
+    Boundary(Violation),
 }
 
 /// The outcome of a barrier miss.
@@ -83,13 +87,35 @@ fn dispatch(
         return Err(Denied::Fault(AccessFault::Ownership));
     }
     if tag.0 == IMAGE_SHARED_TAG {
-        // M2: versioned cell (ADR-006 hook 1); one worker in M1, plain access.
+        // Region 0 (ADR-011 E.3): reads proceed; writes are boundary validated by the caller
+        // (`write_slot`) before the store. Single-word atomic in slice 2.
         return Ok(());
     }
     if ctx.permits(tag, op) {
         return Ok(());
     }
     Err(barrier_miss(tables, ctx, tag, op))
+}
+
+/// The shared branch of the barrier for writes (ADR-011 E.3): a value stored into a region-0
+/// object — a global binding, a class-side slot, a slot of a `#globals` instance — must be
+/// admissible for repeated sharing (§4.9: a globally accessible binding must not expose an
+/// exclusively owned reference). Immediates and shared objects pass without a walk.
+#[inline]
+pub fn shared_store_check(
+    tables: &AuthorityTables,
+    heap: &Heap,
+    value: Oop,
+) -> Result<(), AccessFault> {
+    boundary::validate(
+        heap,
+        tables,
+        tables.boundary_kinds(),
+        value,
+        Recipient::Shared,
+        Mode::RepeatedSharing,
+    )
+    .map_err(AccessFault::Boundary)
 }
 
 /// The slow path: one cold out-of-line call that refills the per-operation set and reports
@@ -154,7 +180,11 @@ pub fn write_slot(
     if !slot_ok(heap, oop, index) {
         return Err(Denied::Fault(AccessFault::NoSuchSlot));
     }
-    dispatch(tables, ctx, heap.tag(oop), Access::Write)?;
+    let tag = heap.tag(oop);
+    dispatch(tables, ctx, tag, Access::Write)?;
+    if tag.0 == IMAGE_SHARED_TAG {
+        shared_store_check(tables, heap, value).map_err(Denied::Fault)?;
+    }
     heap.set_slot(oop, index, value);
     Ok(())
 }
@@ -420,7 +450,8 @@ mod tests {
         let (tables, mut ca, mut cb) = world();
         let mut heap = heap();
         let mut roots = RootSet::new();
-        let nil = object(&mut heap, &mut roots, Tag::RUNTIME, Format::Pointers, 0);
+        // `nil` is a completed value in a real image (tag 1).
+        let nil = object(&mut heap, &mut roots, Tag::VALUE, Format::Pointers, 0);
         heap.set_nil(nil);
         let value = object(&mut heap, &mut roots, Tag::VALUE, Format::Pointers, 2);
         let runtime = object(&mut heap, &mut roots, Tag::RUNTIME, Format::Pointers, 2);
@@ -452,13 +483,42 @@ mod tests {
             write_slot_trusted(&mut heap, value, 0, one, t),
             Err(AccessFault::Immutable)
         );
-        // 3. image-shared: plain access, no cache involvement.
+        // 3. image-shared: plain access, no cache involvement; a store is boundary validated
+        //    (ADR-011 E.3): an owned object is refused and the slot keeps its contents.
         assert_eq!(
             write_slot(&tables, &mut ca, &mut heap, shared, 1, one),
             Ok(())
         );
         assert_eq!(read_slot(&tables, &mut ca, &heap, shared, 1), Ok(one));
         assert!(!ca.permits(Tag(IMAGE_SHARED_TAG), Access::Read));
+        let owned_for_store = object(&mut heap, &mut roots, ca.home_tag(), Format::Pointers, 1);
+        assert_eq!(
+            write_slot(&tables, &mut ca, &mut heap, shared, 1, owned_for_store),
+            Err(Denied::Fault(AccessFault::Boundary(
+                Violation::ProcessOwned { tag: ca.home_tag() }
+            )))
+        );
+        assert_eq!(read_slot(&tables, &mut ca, &heap, shared, 1), Ok(one));
+        assert_eq!(
+            write_slot_resolving(&tables, &mut ca, &mut heap, shared, 1, owned_for_store),
+            Err(AccessFault::Boundary(Violation::ProcessOwned {
+                tag: ca.home_tag()
+            }))
+        );
+        assert_eq!(
+            write_slot(&tables, &mut ca, &mut heap, shared, 1, value),
+            Ok(()),
+            "a read-only object of literals is shareable"
+        );
+        assert_eq!(
+            write_slot(&tables, &mut ca, &mut heap, shared, 1, shared),
+            Ok(()),
+            "a shared object is shareable"
+        );
+        assert_eq!(
+            write_slot(&tables, &mut ca, &mut heap, shared, 1, one),
+            Ok(())
+        );
         // 4. private region: miss → refill → retry → hit.
         assert_eq!(
             read_slot(&tables, &mut ca, &heap, owned, 0),

@@ -1,0 +1,239 @@
+"Conformance tests for escape schemas and the trusted encoder (spec §19.11; ADR-011 F) through
+FailureDescription class >> of: (the encoder) and FailureDescription >> reconstruct (typed
+delivery): tag identity (F-34.3-173), schemaless subclasses (174), extraction without running
+methods of the exception (175), reconstruction without constructors (176), typed delivery caught
+by class with its payload (177), omissions (178), complete value payloads and the admissibility
+of embedded references (179), descriptive delivery and truncation (182), bounded causal chains
+(183) and fresh non-resumable reconstructions (185). The rows' future legs (awaitOutcome, value)
+arrive with childCreate."
+Class {
+	#name : #ConformanceSchemasTest,
+	#superclass : #TestCase,
+	#category : 'Conformance-Schemas'
+}
+
+{ #category : #tests }
+ConformanceSchemasTest >> testSameTagNameDistinctTagIdentity [
+	<conforms: 'F-34.3-173'>
+	| schemaA schemaB dA dB caught |
+	schemaA := ExceptionEscapeSchema for: ConformanceTwinA.
+	schemaB := ExceptionEscapeSchema for: ConformanceTwinB.
+	self assert: schemaA tagName == #Twin.
+	self assert: schemaB tagName == #Twin.
+	self assert: schemaA tagIdentity == schemaA.
+	self deny: schemaA tagIdentity == schemaB tagIdentity.
+	dA := FailureDescription of: (ConformanceTwinA new messageText: 'a'; yourself).
+	dB := FailureDescription of: (ConformanceTwinB new messageText: 'b'; yourself).
+	self assert: dA tag == #Twin.
+	self assert: dB tag == #Twin.
+	self assert: dA schema == schemaA.
+	self assert: dB schema == schemaB.
+	self deny: dA schema == dB schema.
+	self assert: dA isTyped.
+	self assert: dA className == #ConformanceTwinA.
+	self assert: dA reconstruct class == ConformanceTwinA.
+	self assert: dB reconstruct class == ConformanceTwinB.
+	"Only the handler on the right class catches the reconstruction."
+	caught := [ [ dA reconstruct signal ] on: ConformanceTwinB do: [ :e | #wrong ] ] on: ConformanceTwinA do: [ :e | #right ].
+	self assert: caught == #right.
+	caught := [ dB reconstruct signal ] on: ConformanceTwinB do: [ :e | e messageText ].
+	self assert: caught equals: 'b'
+]
+
+{ #category : #tests }
+ConformanceSchemasTest >> testSubclassWithoutSchemaIsDeliveredDescriptively [
+	<conforms: 'F-34.3-174'>
+	| d caught |
+	self assert: (ExceptionEscapeSchema for: ConformanceSchemaless) isNil.
+	self assert: (ExceptionEscapeSchema for: ConformanceTwinA) notNil.
+	d := FailureDescription of: (ConformanceSchemaless new messageText: 'sub'; yourself).
+	self assert: d isDescriptive.
+	self assert: d tag == #ConformanceSchemaless.
+	self assert: d className == #ConformanceSchemaless.
+	self assert: d schema isNil.
+	self assert: d fields isNil.
+	self assert: d messageText equals: 'sub'.
+	self assert: d reconstruct isNil.
+	"Delivered as IndependentFailure: the superclass handler does not catch it."
+	caught := [ [ (IndependentFailure on: d) signal ] on: ConformanceTwinA do: [ :e | #wrong ] ] on: IndependentFailure do: [ :e | e tag ].
+	self assert: caught == #ConformanceSchemaless
+]
+
+{ #category : #tests }
+ConformanceSchemasTest >> testExtractionRunsNoMethodOfTheException [
+	<conforms: 'F-34.3-175'>
+	| ex d |
+	ex := ConformanceNoisyFailure new setPayload: 'stored'; yourself.
+	ConformanceNoisyFailure resetLog.
+	d := FailureDescription of: ex.
+	"The encoder read the fields by position: no accessor, printer, = or hash ran."
+	self assert: ConformanceNoisyFailure touches equals: 0.
+	self assert: (d fieldAt: #payload ifAbsent: [ nil ]) equals: 'stored'.
+	self assert: d messageText isNil.
+	self assert: d isTyped.
+	self assert: d reconstruct class == ConformanceNoisyFailure.
+	self assert: ConformanceNoisyFailure touches equals: 0.
+	ex payload.
+	self assert: ConformanceNoisyFailure touches equals: 1
+]
+
+{ #category : #tests }
+ConformanceSchemasTest >> testReconstructionRunsNoConstructor [
+	<conforms: 'F-34.3-176'>
+	| ex d r |
+	ConformanceCountingFailure resetLog.
+	ex := ConformanceCountingFailure new.
+	self assert: ConformanceCountingFailure creations equals: 1.
+	self assert: ConformanceCountingFailure initializations equals: 1.
+	d := FailureDescription of: ex.
+	r := d reconstruct.
+	self assert: r class == ConformanceCountingFailure.
+	self deny: r == ex.
+	self assert: ConformanceCountingFailure creations equals: 1.
+	self assert: ConformanceCountingFailure initializations equals: 1
+]
+
+{ #category : #tests }
+ConformanceSchemasTest >> testTypedReconstructionIsCaughtByClassWithPayload [
+	<conforms: 'F-34.3-177'>
+	| d caught |
+	d := FailureDescription of: (ConformanceValidationFailure new setCode: 42; messageText: 'bad'; yourself).
+	self assert: d isTyped.
+	self assert: (d fieldAt: #code ifAbsent: [ nil ]) equals: 42.
+	caught := [ d reconstruct signal ] on: ConformanceValidationFailure do: [ :e | e code ].
+	self assert: caught equals: 42.
+	caught := [ d reconstruct signal ] on: ConformanceValidationFailure do: [ :e | e messageText ].
+	self assert: caught equals: 'bad'.
+	caught := [ d reconstruct signal ] on: Error do: [ :e | e class ].
+	self assert: caught == ConformanceValidationFailure
+]
+
+{ #category : #tests }
+ConformanceSchemasTest >> testOmittedFieldIsReconstructedAsDefault [
+	<conforms: 'F-34.3-178'>
+	| owned ex d r |
+	owned := OrderedCollection new.
+	ex := ConformanceValidationFailure new setCode: 1 working: owned; yourself.
+	d := FailureDescription of: ex.
+	self assert: d isTyped.
+	self assert: d isOmitted.
+	"The omitted field was never read and the description references nothing of it."
+	self assert: (d fieldAt: #workingObject ifAbsent: [ #absent ]) == #absent.
+	self assert: (d fieldAt: #code ifAbsent: [ nil ]) equals: 1.
+	self assert: (d fields allSatisfy: [ :pair | (pair at: 2) ~~ owned ]).
+	r := d reconstruct.
+	self assert: r workingObject isNil.
+	self assert: r code equals: 1
+]
+
+{ #category : #tests }
+ConformanceSchemasTest >> testValuePayloadSurvivesWithNonKeyField [
+	<conforms: 'F-34.3-179'>
+	| note ex d r shared |
+	note := ConformanceNoteValue key: 1 note: 'x'.
+	ex := ConformanceValueCarrier new setNote: note; yourself.
+	d := FailureDescription of: ex.
+	self assert: d isTyped.
+	r := d reconstruct.
+	self assert: r note class == ConformanceNoteValue.
+	self assert: r note note equals: 'x'.
+	self assert: r note = note.
+	"A value payload embedding a process-owned identity reference is not faithful: the export
+	falls back to descriptive delivery with the field omitted (§19.11.6)."
+	d := FailureDescription of: (ConformancePayloadFailure new setPayload: 1 -> OrderedCollection new reference: nil items: #(); yourself).
+	self assert: d isDescriptive.
+	self assert: d isOmitted.
+	self assert: d reconstruct isNil.
+	"A surviving reference must pass the boundary, a bounded sequence of admissible elements is
+	copied read-only, and an owned reference or a mutable sequence makes the export descriptive."
+	shared := SharedStorage size: 1 initial: nil.
+	d := FailureDescription of: (ConformancePayloadFailure new setPayload: 1 -> 2 reference: shared items: #(1 2 3); yourself).
+	self assert: d isTyped.
+	self deny: d isOmitted.
+	self assert: (d fieldAt: #payload ifAbsent: [ nil ]) equals: 1 -> 2.
+	self assert: (d fieldAt: #reference ifAbsent: [ nil ]) == shared.
+	self assert: (d fieldAt: #items ifAbsent: [ nil ]) equals: #(1 2 3).
+	self assert: (d fieldAt: #items ifAbsent: [ nil ]) isReadOnly.
+	self assert: d reconstruct reference == shared.
+	d := FailureDescription of: (ConformancePayloadFailure new setPayload: 1 -> 2 reference: OrderedCollection new items: #(); yourself).
+	self assert: d isDescriptive.
+	self assert: d isOmitted.
+	d := FailureDescription of: (ConformancePayloadFailure new setPayload: 1 -> 2 reference: nil items: (Array new: 2); yourself).
+	self assert: d isDescriptive.
+	self assert: d isOmitted
+]
+
+{ #category : #tests }
+ConformanceSchemasTest >> testDescriptiveSchemaDeliversTheTag [
+	<conforms: 'F-34.3-182'>
+	| d caught text |
+	d := FailureDescription of: (ConformanceDescriptiveFailure new messageText: 'm'; yourself).
+	self assert: d isDescriptive.
+	self assert: d tag == #Described.
+	self assert: d schema == (ExceptionEscapeSchema for: ConformanceDescriptiveFailure).
+	self assert: d messageText equals: 'm'.
+	self assert: d reconstruct isNil.
+	"Delivered as IndependentFailure carrying the tag; a handler on the class does not catch."
+	caught := [ [ (IndependentFailure on: d) signal ] on: ConformanceDescriptiveFailure do: [ :e | #wrong ] ]
+		on: IndependentFailure
+		do: [ :e | e isDescriptive ifTrue: [ e tag ] ifFalse: [ #typed ] ].
+	self assert: caught == #Described.
+	"Truncation is marked, never silent."
+	text := 'abcdefghij'.
+	10 timesRepeat: [ text := text , text ].
+	d := FailureDescription of: (ConformanceDescriptiveFailure new messageText: text; yourself).
+	self assert: d isTruncated.
+	self assert: d messageText size < text size.
+	self assert: (text beginsWith: d messageText)
+]
+
+{ #category : #tests }
+ConformanceSchemasTest >> testCausalChainIsBounded [
+	<conforms: 'F-34.3-183'>
+	| e2 e3 e4 e5 root d a b |
+	e5 := Error new messageText: 'five'; yourself.
+	e4 := Error new messageText: 'four'; cause: e5; yourself.
+	e3 := Error new messageText: 'three'; cause: e4; yourself.
+	e2 := Error new messageText: 'two'; cause: e3; yourself.
+	root := ConformanceChainFailure new messageText: 'one'; cause: e2; yourself.
+	"causalLimit 2: the first two causes are encoded, the rest is cut and marked."
+	d := FailureDescription of: root.
+	self assert: d causes size equals: 2.
+	self assert: d isTruncated.
+	self assert: (d causes at: 1) messageText equals: 'two'.
+	self assert: (d causes at: 2) messageText equals: 'three'.
+	self assert: (d causes at: 1) tag == #Error.
+	self assert: (d causes at: 1) causes isEmpty.
+	"A short chain is complete."
+	d := FailureDescription of: (ConformanceChainFailure new cause: e5; yourself).
+	self assert: d causes size equals: 1.
+	self deny: d isTruncated.
+	self assert: (FailureDescription of: Error new) causes isEmpty.
+	"A cycle is cut by identity and marked; the encoder terminates."
+	a := ConformanceChainFailure new messageText: 'a'; yourself.
+	b := Error new messageText: 'b'; cause: a; yourself.
+	a cause: b.
+	d := FailureDescription of: a.
+	self assert: d causes size equals: 1.
+	self assert: d isTruncated.
+	self assert: (d causes at: 1) messageText equals: 'b'
+]
+
+{ #category : #tests }
+ConformanceSchemasTest >> testReconstructionIsFreshAndNotResumable [
+	<conforms: 'F-34.3-185'>
+	| ex d r resumed |
+	ex := ConformanceResumableFailure new messageText: 'r'; yourself.
+	d := FailureDescription of: ex.
+	r := d reconstruct.
+	self deny: r == ex.
+	self deny: r identityHash = ex identityHash.
+	self assert: r signalContext isNil.
+	self assert: r messageText equals: 'r'.
+	self assert: r isResumable.
+	"The original resumes; the reconstruction has no resumption authority."
+	resumed := [ ex signal ] on: ConformanceResumableFailure do: [ :e | e resume: 7 ].
+	self assert: resumed equals: 7.
+	self should: [ [ r signal ] on: ConformanceResumableFailure do: [ :e | e resume: 7 ] ] raise: ProtectedSemanticsError.
+	self deny: d reconstruct == r
+]

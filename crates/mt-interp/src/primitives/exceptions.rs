@@ -82,7 +82,8 @@ pub fn exception_retry_using(
     )))
 }
 
-/// `Exception >> primResume:`.
+/// `Exception >> primResume:`. A reconstructed exception (ADR-011 F.3: a fresh identity without
+/// resumption authority) signals `ProtectedSemanticsError` instead (F-34.3-185).
 pub fn exception_resume(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -90,6 +91,21 @@ pub fn exception_resume(
     call: &PrimCall,
 ) -> Out {
     let value = call.arg(process, 0);
+    if interp.is_non_resumable(call.receiver(process)) {
+        process.stack.truncate(call.base - 1);
+        let step = interp
+            .signal_named(
+                heap,
+                process,
+                "ProtectedSemanticsError",
+                "a reconstructed exception cannot be resumed",
+                mt_process::FaultCompletion::PushValue,
+            )
+            .unwrap_or(crate::Step::Error(VmError::MissingClass(
+                "ProtectedSemanticsError",
+            )));
+        return Ok(PrimResult::Control(step));
+    }
     let Some(activation) = process.find_handler(call.receiver(process)) else {
         return Ok(PrimResult::Fail);
     };

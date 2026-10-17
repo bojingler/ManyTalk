@@ -199,6 +199,21 @@ fn exec(
                     if f == AccessFault::Ownership
                         && interp.is_class_side_slot(heap, frame.receiver, n as usize)
                     {
+                        // Class-side state is shared storage (ADR-011 E.3): the stored value
+                        // must be admissible for repeated sharing.
+                        if let Err(f) =
+                            mt_authority::shared_store_check(&interp.authority, heap, value)
+                        {
+                            if pops {
+                                process.stack.pop();
+                            }
+                            return Ok(Exec::Control(interp.raise_fault(
+                                heap,
+                                process,
+                                f,
+                                FaultCompletion::Discard,
+                            )));
+                        }
                         crate::runtime::rt_set_slot(heap, frame.receiver, n as usize, value)?;
                         interp.epoch_store_hook(frame.epoch);
                         if pops {

@@ -6,6 +6,7 @@
 
 mod blocks;
 mod exceptions;
+pub mod facilities;
 mod numbers;
 mod objects;
 mod ownership;
@@ -531,6 +532,33 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ReflectiveModification,
         system::compiler_evaluate,
     ),
+    // Shared storage, transfer units, boundary assessment and failure publication (ADR-011 C.4,
+    // E, F): implemented in `mt-facilities`, reached through the `facilities` stand-in until the
+    // primitive registry lands (see `primitives::facilities`).
+    entry(
+        "sharedStorageCreate",
+        E::ManagedReadWrite,
+        facilities::forward,
+    ),
+    entry("sharedAt", E::ManagedReadWrite, facilities::forward),
+    entry("sharedAtPut", E::ManagedReadWrite, facilities::forward),
+    entry("sharedReadOnly", E::ManagedReadWrite, facilities::forward),
+    entry("sharedSize", E::ImmutableRead, facilities::forward),
+    entry("sharedMode", E::ImmutableRead, facilities::forward),
+    entry(
+        "sharedControlReference",
+        E::ManagedReadWrite,
+        facilities::forward,
+    ),
+    entry("transferUnitDefine", E::Authority, facilities::forward),
+    entry("transferUnitUnseal", E::Authority, facilities::forward),
+    entry("boundaryAssess", E::ProcessState, facilities::forward),
+    entry("failureEncode", E::ManagedReadWrite, facilities::forward),
+    entry(
+        "failureReconstruct",
+        E::ManagedReadWrite,
+        facilities::forward,
+    ),
     // Web-* host primitives (corpus/Web-Server/PRIMITIVES.md), served by `Host::net_operation`.
     entry("clockMonotonicMillis", E::External, system::host_operation),
     entry("clockSleepMillis", E::Suspension, system::host_operation),
@@ -604,7 +632,15 @@ mod tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(sorted.len(), names.len(), "duplicate primitive names");
-        assert_eq!(PRIMITIVES.len(), 123 + 12);
+        assert_eq!(PRIMITIVES.len(), 123 + 12 + 12);
+        assert!(
+            PRIMITIVES
+                .iter()
+                .filter(|e| std::ptr::fn_addr_eq(e.fun, facilities::forward as PrimFn))
+                .count()
+                == 12,
+            "the facility rows forward to mt-facilities"
+        );
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         assert_eq!(
             lookup(b"blockValue"),

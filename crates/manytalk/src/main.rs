@@ -38,6 +38,9 @@ mod test;
 use std::process::ExitCode;
 
 fn main() -> ExitCode {
+    // The facility primitives (ADR-011 C.4) reach the interpreter through the stand-in dispatch
+    // until the primitive registry lands; installing is idempotent per process.
+    let _ = mt_facilities::install();
     let args: Vec<String> = std::env::args().skip(1).collect();
     match cli::parse(&args) {
         Ok(command) => cli::run(command),

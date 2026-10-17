@@ -1191,6 +1191,91 @@ numbers E.2 and E.3 must stay within.
   control cancel` reads `recipient cancel` because `Task execute:` answers the control handle
   (§8.11.3).
 
+## Implementation notes (round 1, WS-F, 2026-10-17)
+
+The scheduler-independent half of row "1 | WS-F" of section I landed as `mt_authority::boundary`
+(D.2), `mt_authority::shared` (E.2), `mt_interp::capture` (D.1), the shared branch of the barrier
+(E.3) and the `mt-facilities` crate with `PRIMITIVES` (`sharedStorageCreate`, `sharedAt`,
+`sharedAtPut`, `sharedReadOnly`, `sharedSize`, `sharedMode`, `sharedControlReference`,
+`transferUnitDefine`, `transferUnitUnseal`, `boundaryAssess`, `failureEncode`,
+`failureReconstruct`) and `mt_facilities::failure::{Limits, Encoded, MinimalFailure, encode,
+reconstruct}` (F). The corpus gained the `Kernel-Shared` protocol, `TransferUnit define:`/`unseal`,
+`FailureDescription` accessors with `of:` and `reconstruct`, `IndependentFailure on:`,
+`Object >> boundaryAssessmentFor:mode:`, and the packages `Conformance-Transfer`,
+`Conformance-Closures` and `Conformance-Schemas`. Deviations and decisions:
+
+- **Stand-in dispatch instead of `PrimitiveRegistry`** (C.4). `mt-facilities` sits above
+  `mt-interp`, so its implementations cannot appear in the static table; every facility
+  primitive has a row in `mt_interp::primitives::PRIMITIVES` whose implementation is
+  `primitives::facilities::forward`, which dispatches by name to the table `mt_facilities::install`
+  hands over at start-up (`manytalk`'s `main`, the kernel-image tests). The registry of B.2
+  replaces this: delete the `forward` rows and `primitives/facilities.rs`, register
+  `mt_facilities::PRIMITIVES` directly. Row names, effects and the `PrimCall` contract are
+  unchanged. The `mt-interp` kernel-image tests therefore dev-depend on `mt-facilities` (a
+  dev-dependency cycle cargo permits).
+- **`Recipient::Assessment { by: Pid }`** carries the assessing process, so the engine can answer
+  `ProcessOwned` for the caller's own objects (`#inadmissible`) and `Indeterminate`
+  (`#requiresValidation`) only for another process's; in `Mode::Transfer` an owned object of the
+  caller is also `Indeterminate`, because whether it moves with the unit is decided at
+  publication. `Violation` gained `Runtime(ClassIndex)` for runtime-protected objects whose class
+  the table does not list (method dictionaries, the storage object of a `SharedStorage`): they
+  never cross. Class objects are recognised structurally (an instance of a metaclass) and pass;
+  `Process` objects pass whatever their tag; `BlockClosure`, `Context`, `TransferResult`,
+  `OwnedRegion` and the owner-bound capabilities are judged by class before the tag rules.
+  `BoundaryKinds` lives in `AuthorityTables` (`set_boundary_kinds`/`boundary_kinds`), built by
+  `Interpreter::with_services` from the well-known classes plus the global `RegionControl`.
+- **`AccessFault::Boundary(Violation)`** carries the violation so `raise_fault` can give
+  `BoundaryViolation` a specific message text. The shared branch runs in `write_slot` (after
+  `dispatch`), in the class-side-slot override of `storeReceiverVariable` and in `globalAtPut`
+  (`mt_authority::shared_store_check`); `tables.check` is unchanged (`Domain::Shared => Ok`).
+  Corpus fallout fixed to ADR-009 P1: `ConformanceDynamicContext` builds its `DynamicBinding` in a
+  class-side `initialize` (boot), `TranscriptStream >> addListener:` signals `BoundaryViolation`
+  for anything not admissible for repeated sharing (a `SafeCallable` is), and
+  `ToolSession >> subscribeTranscript` tolerates the rejection until WS-E's `transcriptTake`
+  fan-out (its test asserts no pushed output meanwhile). The hand-built interpreter tests
+  allocate script receivers in the running process's region (they were shared) and assert the
+  new rule where they used to pass a block or a `RegionControl` through a global.
+- **`shared::write_cell` takes `&mut Heap`** in slice 1 (`Heap::set_slot` needs it); the CAS is a
+  load-compare-store of one word until A.2 step 2 gives the heap `compare_exchange_slot`. The
+  two-thread stress test waits for that step: a `Heap` cannot be written through `Arc` today.
+  `TxLocked` and `Granted` cells refuse writers with `CellError::Locked`; a reader spins a bounded
+  number of times on `TxLocked` (never observed in M2). `sharedMode` is an extra primitive (not in
+  C.4) so the corpus can answer `isReadOnly` without a second runtime slot. The
+  `#sharedWriteBeforeAcceptance` checkpoint of A.1 is added by WS-A with the checkpoint primitive.
+- **`capture::build_template`** answers `Result<Result<BuiltTemplate, TemplateError>, VmError>`:
+  `TemplateError::NonLocalReturn` (with `reject_nlr`) or `TemplateError::Boundary(Violation)`,
+  and `BuiltTemplate { template, names, receiver }` rather than the template alone — the names
+  array is what `captureNames` and F-34.3-041 need. `resolve_plan` accepts `nil`, an Array of
+  Symbols or a `CapturePlan` value (`borrowing:`/`allocating:` → `PlanError::Borrowing` /
+  `Allocating` → `InvalidCapture`). Safe-callable construction validates with
+  `Recipient::Repeated`; the engine is stricter than M1's tag check for a value embedding an
+  owned identity reference (§6.8.4) and more permissive for protocol objects (a
+  `SharedReference`, F-34.3-147); the nine M1 rows and the kernel tests stayed green.
+- **Encoder.** `MinimalFailure` is defined in `mt_facilities::failure` until the ledger records
+  land (`pub use mt_ledger::MinimalFailure` then); it packs into 56 bits. `nil` is admissible
+  under every kind (an unset `messageText`). `#optional` and `#boundedSequence` take no inner
+  kind in the header syntax, so an element is admissible when it satisfies any kind. A sequence
+  longer than `sequence_len` is cut and marked `TRUNCATED` rather than rejected. Causes are
+  encoded flat: `CAUSES` of the root holds one description per link up to the limit, each with
+  an empty `CAUSES`; a cycle or an over-long chain sets `TRUNCATED` on the root. A truncated text
+  is a fresh `String` of `AllocationClass::Application` (the only non-Reporting allocation; the
+  value completer is crate-private). `reconstruct` answers `Reconstructed` and never signals;
+  `futureValue` (round 2) pushes the `signal` send. `Interpreter::mark_non_resumable` /
+  `is_non_resumable` over a traced `non_resumable: Vec<Oop>` stand in for WS-A's field, and
+  `exceptionResume` checks it before the handler search. `failureEncode` requires read
+  authority over the exception (the encoder reads by trusted access); `ORIGIN` is the encoding
+  process's pid.
+- **Declared omissions set `OMITTED`** (F-34.3-178: the description says it is incomplete); the
+  runtime-handled `signalContext` and `cause` never count.
+- **`transferUnitDefine`** checks owner and seal only; "no incompatible borrow, no shared or
+  runtime storage" is M4's lease table and the region's chunk enumeration of escrow
+  publication (round 2). The `TransactionEffectError` leg is a primitive failure the body cannot
+  tell from `OwnershipError` until M5 (no transaction exists in M2).
+- **Forward-written tests.** The `future` legs of F-34.3-034 to 038, 041, 042 and 157 are
+  written against H.1 in `Conformance-Closures` (`ConformanceClosuresTest`) and fail with
+  `MessageNotUnderstood` until `childCreate` lands; every other package stays green, which the
+  CLI's `test_cmd` test over `SafeCallableTest` relies on.
+
 ## Open questions
 
 - **Transcript fan-out through the host device** (H.5) is an interim until the M3 actor; the

@@ -417,6 +417,33 @@ pub mod exception_object {
     pub const CAUSE: usize = 2;
 }
 
+/// `ExceptionEscapeSchema` instances (§19.11.2; `corpus/Kernel-Exceptions/ExceptionEscapeSchema.class.st`):
+/// the corpus `#instVars : [ 'exceptionClass', 'tagName', 'version', 'delivery', 'fields',
+/// 'omissions', 'causalLimit' ]`, lowered from a class header's `#escapeSchema` by the image
+/// builder (`mt_boot::ESCAPE_SCHEMA_SLOTS` names the same slots) into a read-only identity object
+/// (tag [`crate::Tag::VALUE`]) held in [`class_object::DESCRIPTOR`]. The trusted encoder
+/// (ADR-011 F.2) reads it by position.
+pub mod exception_escape_schema {
+    /// The exception class object the schema serves (exactly that class, not its subclasses).
+    pub const EXCEPTION_CLASS: usize = 0;
+    /// Symbol: the `#tag` of the header.
+    pub const TAG_NAME: usize = 1;
+    /// SmallInteger: the schema version.
+    pub const VERSION: usize = 2;
+    /// Symbol: `#typed` or `#descriptive`, or `nil`.
+    pub const DELIVERY: usize = 3;
+    /// Read-only Array of 2-slot read-only Arrays `[field Symbol, representation-kind Symbol]`
+    /// in header order.
+    pub const FIELDS: usize = 4;
+    /// Read-only Array of 2-slot read-only Arrays `[omitted field Symbol, reconstruction
+    /// default]` in header order.
+    pub const OMISSIONS: usize = 5;
+    /// SmallInteger: the causal limit, or `nil` (the encoder's default applies).
+    pub const CAUSAL_LIMIT: usize = 6;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 7;
+}
+
 /// `Message` instances (`doesNotUnderstand:` argument): `#instVars : [ 'selector', 'arguments' ]`.
 pub mod message_object {
     /// The selector Symbol.
@@ -1044,6 +1071,23 @@ mod tests {
             exception_object::SIGNAL_CONTEXT + 1
         );
         assert_eq!(process_object::BAND, 2);
+    }
+
+    #[test]
+    fn escape_schema_slots_are_dense() {
+        use exception_escape_schema::*;
+        distinct(
+            &[
+                EXCEPTION_CLASS,
+                TAG_NAME,
+                VERSION,
+                DELIVERY,
+                FIELDS,
+                OMISSIONS,
+                CAUSAL_LIMIT,
+            ],
+            SLOT_COUNT,
+        );
     }
 
     #[test]

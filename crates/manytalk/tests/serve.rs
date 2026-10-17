@@ -314,9 +314,10 @@ fn serves_the_page_with_the_token_and_evaluates_over_the_websocket() {
         &mut socket,
         r#"{"id": 2, "op": "eval.evaluate", "args": {"source": "Transcript show: 'hi'. 3 + 4"}}"#,
     );
-    let event = read_text(&mut socket);
-    assert!(event.contains("\"event\":\"transcript.output\""), "{event}");
-    assert!(event.contains("\"text\":\"hi\""), "{event}");
+    // Interim (ADR-011 E.3, H.5): the Transcript registry is shared storage and rejects the
+    // session's listener block, so no `transcript.output` event precedes the reply until the
+    // server's `transcriptTake` fan-out over per-session `SharedQueue`s lands (WS-E); then this
+    // test again expects `{"event":"transcript.output", ... "text":"hi"}` first.
     let reply = read_text(&mut socket);
     assert!(reply.contains("\"id\":2"), "{reply}");
     assert!(reply.contains("\"printString\":\"7\""), "{reply}");

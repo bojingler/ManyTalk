@@ -69,6 +69,9 @@ ToolSessionTest >> testAnswersPings [
 
 { #category : #tests }
 ToolSessionTest >> testPushesTranscriptOutputWhileSubscribed [
+	"Interim (ADR-011 E.3, H.5): the Transcript registry rejects the session's listener block,
+	so subscribing succeeds but pushes nothing until the transcriptTake fan-out lands (WS-E);
+	then this test asserts one transcript.output event carrying 'first light' again."
 	| replies events |
 	connection queue: '{"id": 1, "op": "transcript.subscribe", "args": {}}'.
 	connection queue: '{"id": 2, "op": "eval.evaluate", "args": {"source": "Transcript show: ''first light''"}}'.
@@ -77,9 +80,7 @@ ToolSessionTest >> testPushesTranscriptOutputWhileSubscribed [
 	replies := self runSession.
 	self assert: ((replies at: 1) at: 'result') equals: true.
 	events := replies select: [:each | each includesKey: 'event'].
-	self assert: events size equals: 1.
-	self assert: ((events at: 1) at: 'event') equals: 'transcript.output'.
-	self assert: (((events at: 1) at: 'data') at: 'text') equals: 'first light'.
+	self assert: events size equals: 0.
 	self assert: (replies select: [:each | each includesKey: 'id']) size equals: 4
 ]
 

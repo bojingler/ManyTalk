@@ -176,6 +176,53 @@ SafeCallableTest >> testReflectionCannotRecoverSourceCellsOrOmittedBindings [
 ]
 
 { #category : #tests }
+SafeCallableTest >> testCapturedSharedReferenceKeepsItsMode [
+	<conforms: 'F-34.3-147'>
+	| shared ro writer reader rwWriter |
+	shared := SharedStorage size: 2 initial: 0.
+	ro := shared readOnly.
+	"A read-only SharedReference is a protocol object a safe callable may capture (§6.9.3,
+	ADR-011 C.5); the capture keeps its mode: a write through it fails with OwnershipError
+	before the slot is touched."
+	writer := [ :i | ro at: i put: 9 ] asSafeCallableSnapshotting: #(ro).
+	self should: [ writer value: 1 ] raise: OwnershipError.
+	self assert: (shared at: 1) equals: 0.
+	reader := [ :i | ro at: i ] asSafeCallableSnapshotting: #(ro).
+	shared at: 1 put: 5.
+	self assert: (reader value: 1) equals: 5.
+	"A read-write capture still writes."
+	rwWriter := [ :i | shared at: i put: 7 ] asSafeCallableSnapshotting: #(shared).
+	rwWriter value: 2.
+	self assert: (shared at: 2) equals: 7.
+	self assert: (reader value: 2) equals: 7.
+	"The callable itself is repeatedly shareable: it may be stored in shared storage."
+	shared at: 1 put: reader.
+	self assert: ((shared at: 1) value: 2) equals: 7.
+	self assert: (writer boundaryAssessmentFor: #shared mode: #repeatedSharing) == #admissible
+]
+
+{ #category : #tests }
+SafeCallableTest >> testCallableResultsAreValidatedAtTheBoundary [
+	<conforms: 'F-34.3-157'>
+	| producer sizer shared |
+	producer := [ OrderedCollection new ] asSafeCallable.
+	sizer := [ OrderedCollection new size ] asSafeCallable.
+	"Invocation results are ordinary results of the invoking process: an owned collection is
+	fine locally ..."
+	self assert: producer value isEmpty.
+	self assert: producer value class == OrderedCollection.
+	"... and undergoes the boundary validation of whatever boundary it later reaches (§6.9.8):
+	the preliminary assessment and the shared-storage write agree."
+	self assert: (producer value boundaryAssessmentFor: #shared mode: #repeatedSharing) == #inadmissible.
+	self assert: (sizer value boundaryAssessmentFor: #shared mode: #repeatedSharing) == #admissible.
+	shared := SharedStorage size: 1 initial: nil.
+	self should: [ shared at: 1 put: producer value ] raise: BoundaryViolation.
+	self assert: (shared at: 1) isNil.
+	shared at: 1 put: sizer value.
+	self assert: (shared at: 1) equals: 0
+]
+
+{ #category : #tests }
 SafeCallableTest >> testInvocationArityIsChecked [
 	| callable |
 	callable := [ :x | x ] asSafeCallable.

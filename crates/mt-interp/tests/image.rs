@@ -21,6 +21,9 @@ static IMAGE: OnceLock<Vec<u8>> = OnceLock::new();
 
 fn image_bytes() -> &'static [u8] {
     IMAGE.get_or_init(|| {
+        // The facility primitives (shared storage, the encoder; ADR-011 C.4) reach the
+        // interpreter through the stand-in dispatch until the primitive registry lands.
+        let _ = mt_facilities::install();
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
         let options = BootOptions {
             primitive_effects: primitive_table()
@@ -161,6 +164,26 @@ impl Session {
         let transcript = Rc::new(RefCell::new(String::new()));
         interp.set_host(Box::new(ReportHost(transcript.clone())));
         let mut heap = heap;
+        // The in-image boot phase (ADR-009), as `manytalk build` runs it: `Smalltalk bootstrap`
+        // in a shared process initialises the `#globals` instances and the class-side state
+        // that must live in shared storage (ADR-011 E.3).
+        let smalltalk = heap.slot(
+            heap.image_root(),
+            mt_core::layout::special_objects::SMALLTALK,
+        );
+        let bootstrap = mt_interp::runtime::find_symbol(&heap, &interp, "bootstrap")
+            .expect("SystemDictionary>>bootstrap is in the image");
+        let mut boot = interp.new_shared_process(&mut heap).unwrap();
+        interp
+            .start_send(&mut heap, &mut boot, smalltalk, bootstrap, &[])
+            .unwrap();
+        loop {
+            match interp.step(&mut heap, &mut boot) {
+                Step::Continue => {}
+                Step::Done(_) => break,
+                other => panic!("Smalltalk bootstrap: {other:?}\n{}", transcript.borrow()),
+            }
+        }
         let process = interp.new_process(&mut heap).unwrap();
         Session {
             heap,

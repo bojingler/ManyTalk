@@ -152,8 +152,8 @@ group = "general"
 text = "shared writes rejecting owned references before mutation"
 source = "spec/foundation_specification.md:8150"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Transfer.ConformanceTransferTest>>testSharedWriteRejectsOwnedReferenceBeforeMutation"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-018"
@@ -305,8 +305,8 @@ group = "general"
 text = "process-owned `self` rejected at independent closure acceptance"
 source = "spec/foundation_specification.md:8167"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Closures.ConformanceClosuresTest>>testOwnedReceiverIsRejectedAtCreation"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-035"
@@ -314,8 +314,8 @@ group = "general"
 text = "unused source receivers not implicitly imported"
 source = "spec/foundation_specification.md:8168"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Closures.ConformanceClosuresTest>>testUnusedBindingsAreNotImportedByFuture", "Conformance-Closures.ConformanceClosuresTest>>testUnusedBindingsAreNotImportedBySafeCallable"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-036"
@@ -323,8 +323,8 @@ group = "general"
 text = "mutable capture rejected without an explicit policy"
 source = "spec/foundation_specification.md:8169"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Closures.ConformanceClosuresTest>>testMutableCellNeedsASnapshotPolicy", "Conformance-Closures.ConformanceClosuresTest>>testMutableCellNeedsASnapshotPolicyForFuture"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-037"
@@ -332,8 +332,8 @@ group = "general"
 text = "snapshot assignment isolated from the source cell"
 source = "spec/foundation_specification.md:8170"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Closures.ConformanceClosuresTest>>testSnapshotIsReadAtCreation"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-038"
@@ -341,8 +341,8 @@ group = "general"
 text = "snapshotting an owned reference not granting referent authority"
 source = "spec/foundation_specification.md:8171"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Closures.ConformanceClosuresTest>>testSnapshotCopiesNoReferents"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-039"
@@ -368,8 +368,8 @@ group = "general"
 text = "reflection unable to recover omitted source bindings"
 source = "spec/foundation_specification.md:8174"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Closures.ConformanceClosuresTest>>testReflectionInsideTheChildSeesImportedBindingsOnly", "Conformance-Closures.ConformanceClosuresTest>>testReflectionSeesImportedBindingsOnly"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-042"
@@ -377,8 +377,8 @@ group = "general"
 text = "cross-process non-local return after successful capture import"
 source = "spec/foundation_specification.md:8175"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Closures.ConformanceClosuresTest>>testNonLocalReturnInTheChildFailsAfterImport"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-043"
@@ -1322,8 +1322,8 @@ group = "Safe callables"
 text = "safe-callable captures of shared references retaining their restrictions"
 source = "spec/foundation_specification.md:8330"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-SafeCallables.SafeCallableTest>>testCapturedSharedReferenceKeepsItsMode"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-148"
@@ -1412,8 +1412,8 @@ group = "Safe callables"
 text = "invocation results undergoing their own later boundary validation"
 source = "spec/foundation_specification.md:8340"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Closures.ConformanceClosuresTest>>testCallableResultCrossingAFutureBoundary", "Conformance-SafeCallables.SafeCallableTest>>testCallableResultsAreValidatedAtTheBoundary"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-158"
@@ -1556,8 +1556,8 @@ group = "Declarative exception schemas"
 text = "independently declared tags remaining distinct despite matching names"
 source = "spec/foundation_specification.md:8362"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceSchemasTest>>testSameTagNameDistinctTagIdentity"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-174"
@@ -1565,8 +1565,8 @@ group = "Declarative exception schemas"
 text = "subclass instances not implicitly using a superclass schema"
 source = "spec/foundation_specification.md:8363"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceSchemasTest>>testSubclassWithoutSchemaIsDeliveredDescriptively"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-175"
@@ -1574,8 +1574,8 @@ group = "Declarative exception schemas"
 text = "extraction invoking no application accessor, printer, serializer, equality, or hash method"
 source = "spec/foundation_specification.md:8364"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceSchemasTest>>testExtractionRunsNoMethodOfTheException"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-176"
@@ -1583,8 +1583,8 @@ group = "Declarative exception schemas"
 text = "typed reconstruction invoking no application constructor"
 source = "spec/foundation_specification.md:8365"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceSchemasTest>>testReconstructionRunsNoConstructor"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-177"
@@ -1592,8 +1592,8 @@ group = "Declarative exception schemas"
 text = "class-based handling recognizing a valid typed reconstruction"
 source = "spec/foundation_specification.md:8366"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceSchemasTest>>testTypedReconstructionIsCaughtByClassWithPayload"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-178"
@@ -1601,8 +1601,8 @@ group = "Declarative exception schemas"
 text = "omission defaults being explicit and omitted references not being retained"
 source = "spec/foundation_specification.md:8367"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceSchemasTest>>testOmittedFieldIsReconstructedAsDefault"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-179"
@@ -1610,8 +1610,8 @@ group = "Declarative exception schemas"
 text = "complete value representations, including non-key fields, surviving supported encoding"
 source = "spec/foundation_specification.md:8368"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceSchemasTest>>testValuePayloadSurvivesWithNonKeyField"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-180"
@@ -1637,8 +1637,8 @@ group = "Declarative exception schemas"
 text = "descriptive conversions being marked and not presented as original exception instances"
 source = "spec/foundation_specification.md:8371"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceSchemasTest>>testDescriptiveSchemaDeliversTheTag"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-183"
@@ -1646,8 +1646,8 @@ group = "Declarative exception schemas"
 text = "bounded causal encoding handling truncation and cycles safely"
 source = "spec/foundation_specification.md:8372"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceSchemasTest>>testCausalChainIsBounded"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-184"
@@ -1664,8 +1664,8 @@ group = "Declarative exception schemas"
 text = "reconstructed exceptions having fresh identity and no resumption authority"
 source = "spec/foundation_specification.md:8374"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceSchemasTest>>testReconstructionIsFreshAndNotResumable"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-186"

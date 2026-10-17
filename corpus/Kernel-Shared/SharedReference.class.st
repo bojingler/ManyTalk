@@ -8,8 +8,9 @@ Possession is the authority: I pass every boundary keeping my mode (F-34.3-147),
 may capture me (E-33.6-11), and reflection reaches my two slots only, never a cell (basicAt:
 fails with OwnershipError). I replace the SharedRef of ADR-002: a shared storage has no region.
 Created by SharedStorageControl >> readWrite and readOnly and by SharedStorage class >>
-size:initial:; the protocol (at: at:put: readOnly size isReadOnly) arrives with the M2 corpus
-stream (ADR-011 H.2)."
+size:initial:. Each at: and at:put: is one linearizable event; a compound operation over several
+cells is unsynchronised until atomic: (M5), so protocols over me state their discipline
+(SharedDictionary: one writer; SharedQueue: one producer and one consumer)."
 Class {
 	#name : #SharedReference,
 	#superclass : #IdentityObject,
@@ -20,4 +21,61 @@ Class {
 SharedReference class >> new [
 	"References are derived from a SharedStorageControl or answered by SharedStorage class >> size:initial:, never created directly."
 	^ self shouldNotImplement
+]
+
+{ #category : #accessing }
+SharedReference >> at: index [
+	"The value of cell index (1-based): one linearizable read of the versioned cell."
+	<primitive: #sharedAt>
+	^ SubscriptOutOfBounds signalFor: index
+]
+
+{ #category : #accessing }
+SharedReference >> at: index put: anObject [
+	"Store anObject into cell index (1-based) and answer it. A read-only reference fails with
+	OwnershipError before anything is inspected; an index outside 1..size fails with
+	SubscriptOutOfBounds; a value that is not admissible for repeated sharing — a process-owned
+	identity object, an ordinary block, an owner-bound capability — fails with BoundaryViolation
+	before the cell is touched (F-34.3-017). The cell is unchanged after any failure."
+	<primitive: #sharedAtPut>
+	self isReadOnly ifTrue: [ ^ OwnershipError signal: 'the shared reference is read-only' ].
+	(index isInteger and: [ index between: 1 and: self size ]) ifFalse: [ ^ SubscriptOutOfBounds signalFor: index ].
+	^ BoundaryViolation signal: 'the value is not admissible for repeated sharing: only values, shared objects and protocol objects may be stored'
+]
+
+{ #category : #accessing }
+SharedReference >> size [
+	"The number of cells."
+	<primitive: #sharedSize>
+	self primitiveFailed
+]
+
+{ #category : #accessing }
+SharedReference >> mode [
+	"#readWrite or #readOnly."
+	<primitive: #sharedMode>
+	self primitiveFailed
+]
+
+{ #category : #converting }
+SharedReference >> readOnly [
+	"A read-only reference to the same storage (§4.14.3). Not reversible: nothing derives a
+	read-write reference from a read-only one."
+	<primitive: #sharedReadOnly>
+	self primitiveFailed
+]
+
+{ #category : #testing }
+SharedReference >> isReadOnly [
+	^ self mode == #readOnly
+]
+
+{ #category : #testing }
+SharedReference >> isReadWrite [
+	^ self mode == #readWrite
+]
+
+{ #category : #printing }
+SharedReference >> printOn: aStream [
+	aStream nextPutAll: 'a SharedReference('; print: self size; space; nextPutAll: self mode; nextPut: $)
 ]

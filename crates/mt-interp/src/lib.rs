@@ -52,6 +52,7 @@
 //! roots survive collections; host handles live in [`Interpreter::pinned`].
 
 pub mod blocks;
+pub mod capture;
 pub mod exec;
 pub mod placeholders;
 pub mod primitives;
@@ -183,6 +184,12 @@ pub struct Interpreter {
     /// (it cannot shrink an object in place), so the keys are traced and consulted by every
     /// primitive that reads an indexed size.
     pub(crate) resized: Vec<(Oop, u32)>,
+    /// Exceptions reconstructed from a `FailureDescription` (ADR-011 F.3): fresh identities
+    /// without resumption authority, so `exceptionResume` on one signals
+    /// `ProtectedSemanticsError` (F-34.3-185). Traced like `resized`. **Stand-in for WS-A's
+    /// `non_resumable` field**: the merge keeps [`Interpreter::mark_non_resumable`] and
+    /// [`Interpreter::is_non_resumable`] and may replace the storage.
+    pub(crate) non_resumable: Vec<Oop>,
     pub(crate) cache: MethodCache,
     /// The code-modification epoch (§28.3); bumped by method installation and removal.
     pub code_epoch: u64,
@@ -230,6 +237,7 @@ impl Interpreter {
             parked: Vec::new(),
             known: None,
             resized: Vec::new(),
+            non_resumable: Vec::new(),
             cache: MethodCache::new(),
             code_epoch: 0,
             next_pid: 1,
@@ -238,6 +246,15 @@ impl Interpreter {
         interp.selectors = KnownSelectors::resolve(heap, &interp);
         interp.well_known = runtime::resolve_well_known(heap, &interp);
         interp.known = runtime::known_classes(&interp);
+        // The class table of the boundary engine (ADR-011 D.2, C.5): the well-known classes plus
+        // the owner-bound `RegionControl`, which is not well known.
+        let mut kinds = mt_authority::BoundaryKinds::from_well_known(&|position| {
+            interp.well_known_class(position)
+        });
+        if let Some(control) = interp.global_class(heap, "RegionControl") {
+            kinds.add_owner_bound(control);
+        }
+        interp.authority.set_boundary_kinds(kinds);
         interp
     }
 
@@ -527,6 +544,19 @@ impl Interpreter {
         (self.cache.hits, self.cache.misses)
     }
 
+    /// Records a reconstructed exception (ADR-011 F.3): a fresh identity with no resumption
+    /// authority, so `exceptionResume` on it signals `ProtectedSemanticsError` (F-34.3-185).
+    pub fn mark_non_resumable(&mut self, exception: Oop) {
+        if exception.is_reference() && !self.non_resumable.contains(&exception) {
+            self.non_resumable.push(exception);
+        }
+    }
+
+    /// Whether `exception` was reconstructed from a failure description.
+    pub fn is_non_resumable(&self, exception: Oop) -> bool {
+        exception.is_reference() && self.non_resumable.contains(&exception)
+    }
+
     /// Parks a process that is not running: its roots are traced until it is unparked. Every
     /// process that exists but is not being stepped must be parked (or otherwise rooted) while
     /// another one runs.
@@ -564,6 +594,7 @@ impl Roots for Interpreter {
         self.parked.iter_mut().for_each(|p| p.trace(visitor));
         self.authority.trace(visitor);
         self.resized.iter_mut().for_each(|(o, _)| visitor(o));
+        self.non_resumable.iter_mut().for_each(&mut *visitor);
         // Entries are keyed by selector oops and hold method oops: cheaper to drop than to
         // relocate; the next sends refill them.
         self.cache.clear();

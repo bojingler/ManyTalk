@@ -1,0 +1,385 @@
+//! The capture engine shared by safe-callable construction and boundary invocation (§6.8.3,
+//! §6.8.6, §6.9.3; ADR-011 D.1): resolving a block's capture manifest against a capture plan,
+//! reading the captured bindings under the creator's authority, validating them with the
+//! boundary engine and recording them in a read-only template.
+//!
+//! The template is the flat `(scope level, slot index, value)` Array of
+//! `mt_core::layout::safe_callable_template`; `SafeCallable` invocation builds a fresh private
+//! environment from it on every call (`primitives::blocks::activate_safe_callable`), and an
+//! independent child's entry activation is the same activation on a one-shot template: a fresh
+//! environment per invocation (§6.8.2), invocation-private cells (F-34.3-037), no copying of
+//! referents (F-34.3-038), reflection seeing only the imported bindings (F-34.3-041).
+//!
+//! `snapshotting:` is the only policy in M2; a plan that borrows or allocates fails with
+//! [`PlanError::Borrowing`] / [`PlanError::Allocating`] ("not available before stage 4"), which
+//! the corpus reports as `InvalidCapture`.
+//!
+//! # For WS-A's `childCreate`
+//!
+//! The child-creation primitive calls [`resolve_plan`] and then
+//! `build_template(interp, heap, process, closure, &plan, Recipient::Child(pid), false)`: the
+//! same walk as safe-callable construction except that a lexical non-local return is **not**
+//! rejected (`reject_nlr == false`, §6.8.8: a `^` executed in the child finds a dead home and
+//! signals `CannotReturn` there, F-34.3-042). The `boundary_stand_in` of the skeleton is replaced
+//! by this pair of functions; a [`PlanError`] becomes `InvalidCapture`, a
+//! [`TemplateError::Boundary`] becomes `BoundaryViolation` (`Violation::describe` gives the
+//! message text), and the returned [`BuiltTemplate`] holds the template, the capture names and
+//! the validated receiver, all of which the caller must root (push on `Interpreter::scratch`)
+//! before it allocates again.
+
+use mt_bytecode::layout::block;
+use mt_core::layout::{block_closure, capture_manifest_object as cm, context, manifest_entry};
+use mt_core::layout::{safe_callable_template, well_known_classes};
+use mt_core::{Oop, Tag};
+use mt_heap::Heap;
+use mt_process::Process;
+
+use crate::runtime::{rt_int, rt_set_slot, rt_slot, small};
+use crate::{Interpreter, VmError};
+use mt_authority::boundary::{self, Mode, Recipient, Violation};
+
+/// The capture treatment of one binding.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Policy {
+    /// An immutable binding: copied after validation (§6.8.4).
+    Immutable,
+    /// A mutable cell named by the plan: its contents are read once, at creation (§6.8.6).
+    Snapshot,
+}
+
+/// A manifest resolved against a plan: every binding the template will hold, in manifest order
+/// (immutable bindings first, then the snapshotted cells). The name oops are valid until the
+/// next allocation; [`build_template`] re-reads them from the manifest after it allocates.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResolvedPlan {
+    /// `(name Symbol, scope level, slot index, policy)` per captured binding.
+    pub entries: Vec<(Oop, u16, u16, Policy)>,
+    /// The block or a nested block uses `self`, `super` or an instance variable: the receiver
+    /// is an immutable binding like any other and is validated as one.
+    pub references_self: bool,
+    /// A lexical non-local return exists in the block or a nested block.
+    pub has_nlr: bool,
+}
+
+/// Why a plan does not resolve (the corpus signals `InvalidCapture`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlanError {
+    /// A mutable cell the block (or a nested block, §6.8.3) uses is not named by the plan
+    /// (F-34.3-036).
+    MutableWithoutPolicy(Oop),
+    /// A plan name that resolves to no binding of the manifest.
+    UnknownName(Oop),
+    /// A plan name that resolves to more than one binding.
+    Conflicting(Oop),
+    /// The plan borrows (M4).
+    Borrowing,
+    /// The plan allocates under a lease (M4).
+    Allocating,
+    /// The plan is neither `nil`, an Array of Symbols nor a `CapturePlan`.
+    NotAPlan,
+}
+
+/// Why a template could not be built.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TemplateError {
+    /// `reject_nlr` was asked and the block has a lexical non-local return (§6.9.6).
+    NonLocalReturn,
+    /// A captured binding (or the receiver) may not cross to the recipient (§7).
+    Boundary(Violation),
+}
+
+/// What [`build_template`] produced. The three oops are fresh or re-read and **not rooted**: the
+/// caller pushes them on the scratch holder before its next allocation.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BuiltTemplate {
+    /// The read-only `(level, index, value)` template Array (tag `VALUE`).
+    pub template: Oop,
+    /// The read-only Array of the captured binding names in template order (tag `VALUE`).
+    pub names: Oop,
+    /// The validated receiver, or `nil` when the block does not reference `self`.
+    pub receiver: Oop,
+}
+
+/// Fields of the corpus value class `CapturePlan` (`#fields : [ #snapshotting, #borrowing,
+/// #allocating ]`).
+mod capture_plan {
+    pub const SNAPSHOTTING: usize = 0;
+    pub const BORROWING: usize = 1;
+    pub const ALLOCATING: usize = 2;
+}
+
+fn is_nil(interp: &Interpreter, oop: Oop) -> bool {
+    oop.is_null() || oop == interp.nil
+}
+
+/// `(name, level, index)` of the entries in a manifest Array (none for `nil`).
+fn manifest_entries(
+    interp: &Interpreter,
+    heap: &Heap,
+    entries: Oop,
+) -> Result<Vec<(Oop, u16, u16)>, VmError> {
+    if is_nil(interp, entries) {
+        return Ok(Vec::new());
+    }
+    (0..heap.len(entries))
+        .map(|i| {
+            let e = rt_slot(heap, entries, i)?;
+            let name = rt_slot(heap, e, manifest_entry::NAME)?;
+            let level = rt_int(heap, e, manifest_entry::LEVEL)?;
+            let index = rt_int(heap, e, manifest_entry::INDEX)?;
+            Ok((name, level as u16, index as u16))
+        })
+        .collect()
+}
+
+/// The names of an Array of Symbols, or `None` when `plan` is not an Array.
+fn names_of(interp: &Interpreter, heap: &Heap, plan: Oop) -> Result<Option<Vec<Oop>>, VmError> {
+    if is_nil(interp, plan) {
+        return Ok(Some(Vec::new()));
+    }
+    if !interp.is_instance_of_well_known(heap, plan, well_known_classes::ARRAY) {
+        return Ok(None);
+    }
+    (0..heap.len(plan))
+        .map(|i| rt_slot(heap, plan, i))
+        .collect::<Result<Vec<_>, _>>()
+        .map(Some)
+}
+
+/// Resolves the manifest of `closure` (a `BlockClosure`) against `plan` — `nil`, an Array of
+/// Symbols naming the cells to snapshot, or a `CapturePlan` value (ADR-011 D.1, §6.8.3, §6.9.3):
+/// every mutable cell of the manifest must be named ([`PlanError::MutableWithoutPolicy`],
+/// F-34.3-036), every plan name must resolve to exactly one binding
+/// ([`PlanError::UnknownName`], [`PlanError::Conflicting`]); unused source receivers and locals
+/// are not in the manifest and are therefore never imported (F-34.3-035). `Err(VmError)` is a
+/// broken layout; `Ok(Err(_))` a plan the corpus rejects with `InvalidCapture`.
+pub fn resolve_plan(
+    interp: &Interpreter,
+    heap: &Heap,
+    closure: Oop,
+    plan: Oop,
+) -> Result<Result<ResolvedPlan, PlanError>, VmError> {
+    let cb = rt_slot(heap, closure, block_closure::COMPILED_BLOCK)?;
+    let mut has_nlr = rt_slot(heap, cb, block::CONTAINS_NLR)? == interp.true_object;
+    let manifest = rt_slot(heap, cb, block::MANIFEST)?;
+    let (immutable, mutable, references_self) = if is_nil(interp, manifest) {
+        (Vec::new(), Vec::new(), false)
+    } else {
+        if heap.len(manifest) <= cm::HAS_NON_LOCAL_RETURN {
+            return Err(VmError::Layout("CaptureManifest slots"));
+        }
+        has_nlr |= rt_slot(heap, manifest, cm::HAS_NON_LOCAL_RETURN)? == interp.true_object;
+        (
+            manifest_entries(
+                interp,
+                heap,
+                rt_slot(heap, manifest, cm::IMMUTABLE_BINDINGS)?,
+            )?,
+            manifest_entries(interp, heap, rt_slot(heap, manifest, cm::MUTABLE_CELLS)?)?,
+            rt_slot(heap, manifest, cm::REFERENCES_SELF)? == interp.true_object,
+        )
+    };
+    // The plan: an Array of names, or a CapturePlan whose borrowing and allocating parts must
+    // be empty in M2.
+    let plan_names = match names_of(interp, heap, plan)? {
+        Some(names) => names,
+        None => {
+            let Some(plan_class) = interp.global_class(heap, "CapturePlan") else {
+                return Ok(Err(PlanError::NotAPlan));
+            };
+            if heap.class_index_of(plan) != Some(plan_class)
+                || !heap.format(plan).holds_oops()
+                || heap.len(plan) <= capture_plan::ALLOCATING
+            {
+                return Ok(Err(PlanError::NotAPlan));
+            }
+            let borrowing = rt_slot(heap, plan, capture_plan::BORROWING)?;
+            if !is_nil(interp, borrowing)
+                && interp.is_instance_of_well_known(heap, borrowing, well_known_classes::ARRAY)
+                && heap.len(borrowing) > 0
+            {
+                return Ok(Err(PlanError::Borrowing));
+            }
+            if !is_nil(interp, rt_slot(heap, plan, capture_plan::ALLOCATING)?) {
+                return Ok(Err(PlanError::Allocating));
+            }
+            match names_of(
+                interp,
+                heap,
+                rt_slot(heap, plan, capture_plan::SNAPSHOTTING)?,
+            )? {
+                Some(names) => names,
+                None => return Ok(Err(PlanError::NotAPlan)),
+            }
+        }
+    };
+    for &(name, ..) in &mutable {
+        if !plan_names.contains(&name) {
+            return Ok(Err(PlanError::MutableWithoutPolicy(name)));
+        }
+    }
+    for &name in &plan_names {
+        let matches = immutable
+            .iter()
+            .chain(mutable.iter())
+            .filter(|(n, ..)| *n == name)
+            .count();
+        match matches {
+            0 => return Ok(Err(PlanError::UnknownName(name))),
+            1 => {}
+            _ => return Ok(Err(PlanError::Conflicting(name))),
+        }
+    }
+    let entries = immutable
+        .into_iter()
+        .map(|(n, l, i)| (n, l, i, Policy::Immutable))
+        .chain(
+            mutable
+                .into_iter()
+                .map(|(n, l, i)| (n, l, i, Policy::Snapshot)),
+        )
+        .collect();
+    Ok(Ok(ResolvedPlan {
+        entries,
+        references_self,
+        has_nlr,
+    }))
+}
+
+/// The binding names of `closure`'s manifest in plan order (immutable bindings, then mutable
+/// cells), read now — the callers re-read them after allocating.
+fn entry_names(interp: &Interpreter, heap: &Heap, closure: Oop) -> Result<Vec<Oop>, VmError> {
+    let cb = rt_slot(heap, closure, block_closure::COMPILED_BLOCK)?;
+    let manifest = rt_slot(heap, cb, block::MANIFEST)?;
+    if is_nil(interp, manifest) {
+        return Ok(Vec::new());
+    }
+    let immutable = manifest_entries(
+        interp,
+        heap,
+        rt_slot(heap, manifest, cm::IMMUTABLE_BINDINGS)?,
+    )?;
+    let mutable = manifest_entries(interp, heap, rt_slot(heap, manifest, cm::MUTABLE_CELLS)?)?;
+    Ok(immutable
+        .into_iter()
+        .chain(mutable)
+        .map(|(name, ..)| name)
+        .collect())
+}
+
+/// The current contents of the outer binding `level`/`index` of `closure` (a snapshot read under
+/// the creator's authority, §6.8.6).
+fn captured_value(
+    interp: &Interpreter,
+    heap: &Heap,
+    closure: Oop,
+    level: u16,
+    index: u16,
+) -> Result<Oop, VmError> {
+    let mut ctx = rt_slot(heap, closure, block_closure::OUTER_CONTEXT)?;
+    for _ in 1..level {
+        if is_nil(interp, ctx) {
+            return Err(VmError::Layout("captured binding beyond the context chain"));
+        }
+        ctx = rt_slot(heap, ctx, context::OUTER)?;
+    }
+    if is_nil(interp, ctx) {
+        return Err(VmError::Layout("captured binding without a context"));
+    }
+    rt_slot(heap, ctx, context::NAMED_SLOTS + index as usize)
+}
+
+fn admissible(
+    interp: &Interpreter,
+    heap: &Heap,
+    value: Oop,
+    recipient: Recipient,
+) -> Result<(), Violation> {
+    boundary::validate(
+        heap,
+        &interp.authority,
+        interp.authority.boundary_kinds(),
+        value,
+        recipient,
+        Mode::RepeatedSharing,
+    )
+}
+
+/// Reads every binding of `plan` from `closure`'s context chain, validates it (and the receiver,
+/// when the block references `self`) with the boundary engine for `recipient`, and records
+/// `(level, index, value)` in a read-only template together with the names (ADR-011 D.1).
+/// With `reject_nlr` a lexical non-local return fails construction before anything is
+/// allocated (§6.9.6); without it the child meets `CannotReturn` when the `^` runs (§6.8.8).
+/// Nothing is allocated before every validation has passed, so a rejection leaves no handle.
+pub fn build_template(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    closure: Oop,
+    plan: &ResolvedPlan,
+    recipient: Recipient,
+    reject_nlr: bool,
+) -> Result<Result<BuiltTemplate, TemplateError>, VmError> {
+    if reject_nlr && plan.has_nlr {
+        return Ok(Err(TemplateError::NonLocalReturn));
+    }
+    let receiver = if plan.references_self {
+        let r = rt_slot(heap, closure, block_closure::RECEIVER)?;
+        if let Err(v) = admissible(interp, heap, r, recipient) {
+            return Ok(Err(TemplateError::Boundary(v)));
+        }
+        r
+    } else {
+        interp.nil
+    };
+    for &(_, level, index, _) in &plan.entries {
+        let value = captured_value(interp, heap, closure, level, index)?;
+        if let Err(v) = admissible(interp, heap, value, recipient) {
+            return Ok(Err(TemplateError::Boundary(v)));
+        }
+    }
+    let mark = interp.scratch.len();
+    interp.scratch.push(closure);
+    interp.scratch.push(receiver);
+    let template = interp.new_array(
+        heap,
+        process,
+        plan.entries.len() * safe_callable_template::STRIDE,
+    )?;
+    interp.scratch.push(template);
+    let names = interp.new_array(heap, process, plan.entries.len())?;
+    interp.scratch.push(names);
+    // Nothing allocates below: the oops read from scratch stay current. The name Symbols of
+    // `plan.entries` were read before the allocations, so they are re-read from the manifest
+    // (the collector may have moved them); the order is the plan's (immutable, then mutable).
+    let (closure, receiver, template, names) = (
+        interp.scratch[mark],
+        interp.scratch[mark + 1],
+        interp.scratch[mark + 2],
+        interp.scratch[mark + 3],
+    );
+    let current_names = entry_names(interp, heap, closure)?;
+    if current_names.len() != plan.entries.len() {
+        interp.scratch.truncate(mark);
+        return Err(VmError::Layout(
+            "capture manifest changed under construction",
+        ));
+    }
+    for (k, &(_, level, index, _)) in plan.entries.iter().enumerate() {
+        let value = captured_value(interp, heap, closure, level, index)?;
+        let base = k * safe_callable_template::STRIDE;
+        rt_set_slot(heap, template, base, small(i64::from(level)))?;
+        rt_set_slot(heap, template, base + 1, small(i64::from(index)))?;
+        rt_set_slot(heap, template, base + 2, value)?;
+        rt_set_slot(heap, names, k, current_names[k])?;
+    }
+    interp.scratch.truncate(mark);
+    // The template and its names are immutable (§6.9.4): read-only identity arrays.
+    heap.set_tag(template, Tag::VALUE);
+    heap.set_tag(names, Tag::VALUE);
+    Ok(Ok(BuiltTemplate {
+        template,
+        names,
+        receiver,
+    }))
+}
