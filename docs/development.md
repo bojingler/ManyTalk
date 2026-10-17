@@ -12,7 +12,7 @@
 
 | Command | Purpose |
 |---|---|
-| `scripts/check.sh` | All gates: build, test, clippy, rustdoc, conformance-matrix check, tool tests |
+| `scripts/check.sh` | All gates: rustfmt, build, test, clippy, rustdoc, conformance-matrix check, tool tests |
 | `cargo build --workspace` | Build every crate |
 | `cargo test --workspace` | Rust-side tests |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Lint |

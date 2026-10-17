@@ -5,6 +5,9 @@ cd "$(dirname "$0")/.."
 
 step() { printf '\n==> %s\n' "$*"; }
 
+step "cargo fmt --check"
+cargo fmt --all --check
+
 step "cargo build"
 cargo build --workspace --quiet
 

@@ -29,6 +29,7 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
 
 `scripts/check.sh` must pass before a change is considered complete:
 
+- `cargo fmt --all --check`
 - `cargo build --workspace`
 - `cargo test --workspace`
 - `cargo clippy --workspace --all-targets -- -D warnings`

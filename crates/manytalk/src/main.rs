@@ -68,7 +68,9 @@ fn main() -> ExitCode {
         }
         c if COMMANDS.contains(&c) => {
             let mode = if reference { " (reference mode)" } else { "" };
-            eprintln!("manytalk {c}{mode}: not implemented yet in milestone M0; see docs/roadmap.md");
+            eprintln!(
+                "manytalk {c}{mode}: not implemented yet in milestone M0; see docs/roadmap.md"
+            );
             ExitCode::from(2)
         }
         other => {
