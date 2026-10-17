@@ -4,7 +4,10 @@ Status: Accepted (owner approval 2026-10-17: the keyword `under:` confirmed, "pl
 ADR-013 accordingly"; the two remaining choices — the combined value keeps the spec name
 `CapturePlan`, and the specification's illustrative combinatorial selectors survive only as
 aliases in the compatibility parcel — were recorded as recommended and stay overturnable until
-the implementing stream lands)
+the implementing stream lands); implemented for M2 on 2026-10-17 by the corpus and tooling stream
+WS-C4 (see "Implementation notes (WS-C4)": a fourth, derived field carries the plan's equality
+key, `Object >> asCapturePlan` signals `InvalidArgument`, and a composed plan is not deeply
+shareable in M2)
 Date: 2026-10-17
 Spec: §4.11.3 (one acceptance point per effectful operation), §4.13 (descriptors grant nothing),
 §4.15–4.16 (borrows), §4.21.2 (allocation requests: "Creating the request grants no authority";
@@ -180,7 +183,147 @@ the parcel may define them as aliases that build the plan and forward.
 2. **M4**: `BorrowRequest` and `AllocationRequest` as plan elements, `fork:under:` and the parallel
    collection operations with `under:`, compound acceptance and reservation from the plan.
 
+## Implementation notes (WS-C4, 2026-10-17)
+
+Step 1 of the sequence, for M2. Everything the record left open, and what the implementation found.
+
+- **The plan value** (`corpus/Kernel-Closures/CapturePlan.class.st`). The name and the three Array
+  fields `snapshotting`, `borrowing`, `allocating` stay; `allocating` is an Array like the others,
+  and every empty facet holds one shared empty literal Array (`CapturePlan class >> noEntries`).
+  **Deviation: a fourth field, `snapshotKey`.** A value's equality is the runtime's (§1.7.3–1.7.4:
+  `=` and `hash` cannot be overridden), and an Array is an identity object, which contributes its
+  identity to a value's key (§1.4), so two plans over equal but distinct name Arrays would be
+  unequal and "both forms answer equal values" (§2) would not hold. `snapshotKey` — the distinct
+  names in ascending order, separated by spaces, a `String` value — is the equality key together
+  with the two request Arrays (`#equalityKey : [ #snapshotKey, #borrowing, #allocating ]`); the
+  resolver reads fields 0–2 only and accepts the longer object. Consequences: plans naming the same
+  cells are equal whatever the order or repetition of the names (a set, as §6.8.6's compatible
+  repeated policy says; the stored Array keeps the first occurrence, so equal plans may print their
+  names in different orders), and plans holding requests are equal only when they share the request
+  Arrays — M4 gives the requests a value key when `BorrowRequest` and `AllocationRequest` exist.
+- **Construction.** `CapturePlan snapshotting: names` and `snapshotting:borrowing:allocating:` (each
+  facet `nil`, an Array or any collection) validate the names (Symbols only, `InvalidArgument`
+  otherwise, with a hint for a bare Symbol), merge repeated names at construction, and copy any
+  facet that is not a read-only Array, so a literal stays a shareable constant and no caller can
+  change a plan after the fact; the accessors hand out copies of a plan's own (owned) Arrays for the
+  same reason. `isEmpty`, `hasRequests` and `asIndependentPlan` are the testing protocol the façades
+  use.
+- **`asCapturePlan`**: `CapturePlan` answers itself, `Array` the snapshot shorthand
+  (`InvalidArgument` for an element that is not a Symbol), and — **left open by the record** — every
+  other object signals `InvalidArgument` (`Object >> asCapturePlan`, Kernel-Closures), so a non-plan
+  `under:` argument (`3`, `nil`, an `OrderedCollection` of Symbols) is a typed failure before any
+  effect. Consequence: `asSafeCallableUnder: 3` is `InvalidArgument` where
+  `asSafeCallableSnapshotting: 3` was `InvalidCapture` (the resolver's `NotAPlan`), and an Array
+  with a non-Symbol element fails in the conversion with `InvalidArgument` instead of the resolver's
+  `UnknownName`; `ConformanceClosuresTest >> testMutableCellNeedsASnapshotPolicy` asserts the new
+  class. Nothing else changed behaviour.
+- **`,`** answers a new plan (names merged, first occurrence kept; request facets concatenated) and
+  takes anything that answers `asCapturePlan`. **Clarification:** `Array >> ,` stays the collection
+  concatenation, so §2's "`aPlanOrElement , anotherPlanOrElement`" holds for a plan (and from M4 a
+  request) on the left: `#(a) , #(b)` is the shorthand `#(a b)`, and a composition that starts with
+  the shorthand writes `#(a) asCapturePlan , other`. Binary messages bind tighter than keywords, so
+  `futureUnder: #(a) asCapturePlan , other` needs no parentheses.
+- **`build:` and `CapturePlanBuilder`**: an `IdentityObject` owned by the building process with
+  `snapshot: aSymbol` and `snapshotAll: anArray` (repeated names not added again, a non-Symbol
+  `InvalidArgument` at once) and `isClosed`; `build:` evaluates the block with a fresh builder and
+  answers `builder plan`, which closes it — a builder kept beyond the block signals `Error` ("used
+  only inside the block"). The borrow and allocation messages are M4's (open question 1). Names
+  given here are resolved at boundary setup, as the Consequences say.
+- **`printOn:`**: `CapturePlan(#counter #total)`; a non-empty request facet follows after its
+  keyword, `CapturePlan(#a borrowing: #(#x) allocating: #(#z))`; the empty plan prints
+  `CapturePlan()`.
+- **Shareability (deviation from §3, "a plan holding only Symbols is deeply shareable").** True for
+  a plan over a literal Array: every reference it holds is read-only (`literal
+  boundaryAssessmentFor: #child mode: #repeatedSharing` answers `#admissible`, and the plan crosses
+  into a future and back). A composed or built plan holds an Array its creating process allocated,
+  and M2 has no primitive that makes a fresh Array read-only, so such a plan is process-owned data
+  at a boundary (`#inadmissible`, `BoundaryViolation` when captured into a child or stored in shared
+  storage): it is used by its creator, like a plan holding footprints. A freeze primitive or a value
+  sequence class would close this; the constant form is the literal shorthand.
+- **The façades** (`BlockClosure` in Kernel-Closures and Kernel-Concurrency, `Task`, `Generator`):
+  exactly the table of §1; the keyword-per-facet selectors are deleted. The plain forms pass the
+  empty Array straight to the primitive, as before (no plan is allocated); every `under:` form
+  converts its argument with `asCapturePlan` and then `asIndependentPlan`, which signals
+  `InvalidCapture` for a plan with requests before acceptance with a message that names the
+  structured operations (§4.21.2–4.21.3), and passes the `CapturePlan` itself to the primitive.
+  `#childAccepted` is still reached by each public façade after the primitive. The primitive of
+  `asSafeCallableUnder:` moved to the private `privateSafeCallableUnder:` (the conversion has to run
+  first); `safeCallableCreate` and `childCreate` are unchanged, the latter behind
+  `privateSpawnUnder:transferTo:on:controlled:`.
+- **`capture::resolve_plan`** (the one `mt-interp` change): a request facet that is `nil` or an
+  empty Array requests nothing; any other value is `Borrowing` / `Allocating` (a non-Array
+  `borrowing` used to be ignored; no corpus code built one). The primitive's own message for those
+  (`concurrency.rs`, "borrowing and allocating capture plans arrive with structured execution") is
+  unchanged; the façades' message comes first.
+- **`Generator >> capacity:`** answers the receiver, so `(Generator on: b under: n) capacity: c` is
+  the generator; a derived generator (`collect:`, `select:`) shares the producer and its capacity.
+  It is valid until the first pull — the first `atEnd`, `next`, `peek` or `do:` spawns the producer
+  and creates its queue. **Afterwards it signals `Error`** ("a generator's capacity is set before
+  the first pull: its producer has started") and changes nothing: the mistake is one of protocol
+  order, local to the creating process (a generator never crosses a boundary), neither an argument
+  outside a vocabulary (`InvalidArgument` stays the error for a capacity that is not a positive
+  Integer, checked first) nor a barrier-rejected write (`ImmutableError`), and the kernel has no
+  generic state-error category. A generator closed before its first pull never starts and accepts
+  `capacity:` without using it.
+- **The rewrite tool** is `manytalk lint --fix`, check **`plan-selector`** (no new command:
+  `crates/manytalk/src/lint.rs` and `mt_compiler::plans`). It recognises a `snapshotting:` keyword
+  after an operation keyword — the `borrowing:` and `allocating:` parts of such a selector are
+  facets too — and the merged first keywords `futureSnapshotting:`, `asSafeCallableSnapshotting:`
+  and `privateSpawnSnapshotting:`; a selector that starts with a facet keyword builds a plan, and
+  `borrowing:` or `allocating:` without a snapshot facet stay ordinary keywords (`TreeBuilder build:
+  plan allocating: growth`, §4.22). It rewrites from the span-carrying AST: the operation's own
+  keyword parts keep their order, the plan becomes the last argument (`under:`), a merged first
+  keyword becomes `<operation>Under:` or merges with the next operation keyword
+  (`futureSnapshotting: n transferTo: r` → `futureTransferTo: r under: n`), several facets become
+  `(CapturePlan snapshotting: n borrowing: q allocating: a)` (the alias definition of compatibility
+  row 31), `capacity:` leaves the plan form (`(Generator on: b under: n) capacity: c`), the private
+  façade is renamed in place, a `nil` or literal-empty facet counts as absent, and an empty plan
+  becomes the plain message. Moved keyword parts take the line break and indentation of the position
+  they move to; comments travel with their part. It offers no fix — only the report — when two
+  arguments with possible effects would change their evaluation order, when `capacity:` sits in a
+  cascade or follows an argument with possible effects, or for a facet M4 has still to define
+  (`borrowingDisjoint:`, `allocatingFrom:`, §11); M4's forms without a snapshot facet
+  (`fork:borrowing:`, §4.15.3) are left to M4's record. Fixes that nest are applied over further
+  passes on the re-planned corpus.
+- **The lint** (ADR-012's amendment): `redundant-snapshot` covers the `under:` forms — a literal
+  Symbol array, or `CapturePlan snapshotting:` with one, as the `under:` argument, decided by the
+  manifest of the literal block the plan applies to (the receiver, else the first block argument); a
+  literal plan that is empty is redundant as a whole. The new **`unknown-snapshot`** reports names
+  the manifest does not have (`self`, a cell the block does not use, a typo: `InvalidCapture` at run
+  time) and is never fixed. `--fix` removes redundant names, turns an empty plan into the plain
+  message (`futureUnder: #()` → `future`, `execute: b under: #()` → `execute: b`, `(Generator on: b
+  under: #()) capacity: c` → `(Generator on: b) capacity: c`) and applies the selector rewrite, one
+  combined edit per message; it exits 1 when findings remain. Plans on blocks held in variables and
+  non-literal plans are not checked; private selectors are not operations.
+- **Migration**: `manytalk lint corpus --fix` rewrote **39** call sites in 9 files —
+  `asSafeCallableSnapshotting:` 21, `futureSnapshotting:` 11, `execute:snapshotting:` 4,
+  `on:snapshotting:capacity:` 3 — of which 7 empty plans became plain messages (`future` once,
+  `asSafeCallable` 4 times, `(Generator on: b) capacity: c` twice); the façades and their internal
+  sends were rewritten by hand. The one test whose subject is an unknown plan name now holds that
+  plan in a binding, which the lint does not check. Afterwards the lint is clean and `manytalk
+  convert` changes nothing.
+- **Not renamed**: the hand-built kernels of `crates/mt-interp/tests` (`common/kernel.rs`,
+  `slice2.rs`) define their own method `asSafeCallableSnapshotting:` over `safeCallableCreate` and
+  keep it; the boundary engine's message for an ordinary closure (`mt_authority::boundary`, "convert
+  it with asSafeCallableSnapshotting:", asserted in its unit test) and the rustdoc of
+  `mt_interp::primitives::{blocks, concurrency}` still name the old selectors — owned by the
+  executor stream, left for the integrator.
+- **Tests**: `Kernel-Tests/CapturePlanTest` (shorthand, `InvalidArgument` for what is not a plan,
+  equality over the set of names, composition, builder, `printOn:`, inert values and shareability,
+  and `InvalidCapture` for a borrowing and an allocating plan on `futureUnder:`,
+  `futureTransferTo:under:`, `Task execute:under:`, `execute:transferTo:under:`,
+  `asSafeCallableUnder:` and `Generator on:under:` with no child, no ledger record and the receiver
+  still unbound), `GeneratorTest >> testCapacityIsSetBeforeTheFirstPull`, an allocating leg in
+  `ConformanceClosuresTest >> testMutableCellNeedsASnapshotPolicy`, the unit tests of
+  `mt_compiler::plans` and `lint_rewrites_plan_selectors_and_reports_unknown_names` in
+  `crates/manytalk/tests/convert.rs`. The suite has 516 tests: 509 pass and the 7 exhaustion tests
+  skip without `--features fault-injection` (7 of 7 pass with it).
+
 ## Open questions
 
 - The read-only borrow constructor's name and the allocation limits' names (M4's record).
 - Whether diagnostics show the accepted plan per task in the processes tool (§31; WS-E).
+- Value equality of the request facets (M4): a value key for `BorrowRequest`s and
+  `AllocationRequest`s, as `snapshotKey` is for the names (WS-C4's notes).
+- Deeply shareable composed plans: a primitive that freezes a fresh Array, or a value sequence
+  class, would let `#(a) asCapturePlan , #(b)` be a constant like the literal shorthand.

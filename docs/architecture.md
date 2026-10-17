@@ -196,7 +196,7 @@ records bindings as `#binding` slots written only by `popBindTemporary` and impo
 binding is never rebound (a re-executed inlined block that would rebind one compiles as a real
 block). Classic code loads under the package policy `#temporaries : #classic` or is converted by
 `manytalk convert`, whose result compiles to the classic bytecode up to the reclassification;
-`manytalk lint` reports plan entries that name bindings.
+`manytalk lint` reports plan entries that name bindings or names the block does not capture.
 
 **Capture and authority plans are values (ADR-013).** Every boundary-crossing operation has a
 plain form and one `under:` form (`futureUnder:`, `Task execute:under:`, `asSafeCallableUnder:`,
@@ -205,6 +205,9 @@ composed with `,` from snapshot names, `BorrowRequest`s and `AllocationRequest`s
 cascade (`CapturePlan build:`); a literal Symbol array is the snapshot shorthand, resolved against
 the compiler's capture manifest at compile time. A plan is inert, validated whole before
 acceptance, determines the ledger reservation, and is never read from a scope or a process.
+In M2 a plan carries snapshot names only: futures, tasks, generators and safe callables reject
+borrow and allocation requests with `InvalidCapture` before acceptance (§4.21.2), and the
+runtime resolves the `CapturePlan` value itself (`mt_interp::capture::resolve_plan`).
 
 **Class-side state is sealed (ADR-014).** Class variables, class-side instance variables and the
 `#globals` bindings are bound during their class's initialisation — the boot phase for the corpus
@@ -214,9 +217,9 @@ class redefinition, re-initialisation after a change, `Smalltalk at:put:`. Mutab
 lives behind services, which are actors from M3 (`Transcript`, `SystemChangeNotifier`, later
 `PackageManager`).
 
-ADR-012 is implemented; ADR-013 and ADR-014 are accepted and their streams follow, so until
-then the corpus still shows the M2 plan selectors (`futureSnapshotting:` and relatives) and
-unsealed class-side state.
+ADR-012 and ADR-013 are implemented (the corpus passes every plan with `under:`; `manytalk
+lint` rewrites a keyword-per-facet selector); ADR-014 is accepted and its stream follows, so
+until then the corpus still shows unsealed class-side state.
 
 Declarations (value classes, escape schemas) are data in the Tonel
 class header, loaded through privileged primitives. The image format carries a header (format

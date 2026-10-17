@@ -1,6 +1,7 @@
 //! The ADR-012 source commands on the built binary: `convert` (dry run, `--out`, `--in-place`,
-//! idempotence, `--to-classic` round trip), `lint` (report, `--fix`) and `inspect <corpus-dir>`
-//! (the temporaries policy per package), and `build` naming the fix for classic code.
+//! idempotence, `--to-classic` round trip), `lint` (report, `--fix`; with ADR-013 the
+//! keyword-per-facet selector rewrite and unknown plan names) and `inspect <corpus-dir>` (the
+//! temporaries policy per package), and `build` naming the fix for classic code.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -170,6 +171,104 @@ fn lint_reports_and_fixes_redundant_snapshot_plans() {
     assert!(clean.status.success(), "{}", stdout(&clean));
     assert!(stdout(&clean).contains("0 redundant snapshot plans"));
     assert!(stdout(&manytalk(&["help", "lint"])).contains("Usage: manytalk lint"));
+}
+
+/// Plans in the keyword-per-facet style of the specification and the M2 façades (ADR-013,
+/// compatibility row 31), and a literal plan with a name its block does not capture.
+const PLANS: &str = "\"Plans written one keyword per facet.\"
+Class { #name : #Planner, #superclass : nil }
+
+{ #category : #examples }
+Planner >> spawn: aNumber into: aReceiver [
+	| var total |
+	total := aNumber.
+	^ self
+		execute: [ total + 1 ]
+		snapshotting: #(total)
+		transferTo: aReceiver
+]
+
+{ #category : #examples }
+Planner >> generate [
+	| var count |
+	count := 0.
+	^ self on: [ :yielder | yielder yield: count ] snapshotting: #(count) capacity: 4
+]
+
+{ #category : #examples }
+Planner >> plain [
+	^ [ 3 ] futureSnapshotting: #()
+]
+
+{ #category : #examples }
+Planner >> unknown [
+	| var count |
+	count := 0.
+	^ [ count ] futureUnder: #(count nope)
+]
+";
+
+#[test]
+fn lint_rewrites_plan_selectors_and_reports_unknown_names() {
+    let dir = temp_dir("plans");
+    let package = dir.join("Planners");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(
+        package.join("package.st"),
+        "Package { #name : #Planners }\n",
+    )
+    .unwrap();
+    let file = package.join("Planner.class.st");
+    std::fs::write(&file, PLANS).unwrap();
+    let root = dir.to_str().unwrap();
+
+    let linted = manytalk(&["lint", root]);
+    assert_eq!(linted.status.code(), Some(1), "{}", stderr(&linted));
+    let report = stdout(&linted);
+    for expected in [
+        "Planner.class.st:10:3: plan-selector: execute:snapshotting:transferTo: puts the plan in the selector (ADR-013: one under: argument); write execute:transferTo:under: #(total)",
+        "Planner.class.st:18:49: plan-selector: on:snapshotting:capacity: puts the plan in the selector (ADR-013: one under: argument); write (on:under: #(count)) capacity:",
+        "Planner.class.st:23:10: plan-selector: futureSnapshotting: puts the plan in the selector (ADR-013: one under: argument); write future",
+        "Planner.class.st:30:27: unknown-snapshot: futureUnder: names nope, which the block does not capture (InvalidCapture at run time)",
+        "0 redundant snapshot plans, 1 plan with unknown names, 3 keyword-per-facet plan selectors",
+    ] {
+        assert!(report.contains(expected), "{expected}\n{report}");
+    }
+
+    // --fix rewrites the selectors; the unknown name stays, so the exit status is 1.
+    let fixed = manytalk(&["lint", root, "--fix"]);
+    assert_eq!(fixed.status.code(), Some(1), "{}", stdout(&fixed));
+    assert!(
+        stdout(&fixed).contains("fixed 3 plan(s) in 1 file(s)"),
+        "{}",
+        stdout(&fixed)
+    );
+    assert!(
+        stdout(&fixed).contains("1 finding(s) remain"),
+        "{}",
+        stdout(&fixed)
+    );
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(
+        text.contains(
+            "\t^ self\n\t\texecute: [ total + 1 ]\n\t\ttransferTo: aReceiver\n\t\tunder: #(total)\n"
+        ),
+        "{text}"
+    );
+    assert!(
+        text.contains(
+            "\t^ (self on: [ :yielder | yielder yield: count ] under: #(count)) capacity: 4\n"
+        ),
+        "{text}"
+    );
+    assert!(text.contains("\t^ [ 3 ] future\n"), "{text}");
+    assert!(text.contains("futureUnder: #(count nope)"), "{text}");
+    let again = manytalk(&["lint", root]);
+    assert!(
+        stdout(&again).contains("0 keyword-per-facet plan selectors"),
+        "{}",
+        stdout(&again)
+    );
 }
 
 #[test]

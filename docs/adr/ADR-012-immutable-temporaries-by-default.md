@@ -298,6 +298,12 @@ Everything the record left to the stream, and what the implementation found.
 Plans are passed with `under:` (ADR-013). The lint of §7 also covers `under:` arguments: in a
 literal Symbol array or a `CapturePlan snapshotting:` with a literal array, it reports names that
 denote immutable bindings (redundant) and names the manifest does not have (unknown).
+Implemented by WS-C4 (ADR-013, "Implementation notes (WS-C4)"): `manytalk lint` runs the checks
+`redundant-snapshot` (now also an empty literal plan, whose fix is the plain message),
+`unknown-snapshot` (reported, never fixed) and `plan-selector`, whose `--fix` rewrites the
+keyword-per-facet selectors of M2 and of the specification's illustrative style into the `under:`
+forms (compatibility row 31); `mt_compiler::plans::plan_findings` computes all three with one
+combined fix per message.
 
 ## Amendment (ADR-014, 2026-10-17)
 

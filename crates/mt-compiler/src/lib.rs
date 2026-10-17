@@ -21,7 +21,9 @@
 //!   ([`TemporariesPolicy`], ADR-012 §6). The default is `#immutable`; doits always compile
 //!   under it (`Compiler evaluate:`, the workspace).
 //! - [`bindings`] is the ADR-012 rule analysis, [`convert`] the method-level converter behind
-//!   `manytalk convert` and [`plans`] the redundant-snapshot check behind `manytalk lint`.
+//!   `manytalk convert` and [`plans`] the capture-plan checks behind `manytalk lint` (redundant
+//!   and unknown snapshot names, keyword-per-facet selectors and their rewrite into the `under:`
+//!   forms of ADR-013).
 //!
 //! Every result has passed [`mt_bytecode::verify_method`]; a verifier rejection is
 //! reported as [`CompileErrorKind::Verifier`] and indicates a compiler defect.

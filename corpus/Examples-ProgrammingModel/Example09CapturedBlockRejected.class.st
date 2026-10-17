@@ -35,13 +35,13 @@ Example09CapturedBlockRejected >> testOrdinaryBlockIsRejectedDespiteSnapshotCapt
 	block := [ :x | x * 2 ].
 	"The cell block is snapshotted as the plan asks; the value it holds is an ordinary closure,
 	which the boundary rejects before acceptance (§6.8.11, F-34.3-143): no handle exists."
-	self should: [ [ block value: 3 ] futureSnapshotting: #(block) ] raise: BoundaryViolation.
+	self should: [ [ block value: 3 ] futureUnder: #(block) ] raise: BoundaryViolation.
 	self assert: #inadmissible equals: (block boundaryAssessmentFor: #child mode: #repeatedSharing).
 	"An immutable binding to the block fares no better: the rule is about the closure, not the
 	cell (§6.8.11: immutability of the binding establishes nothing)."
 	[ :twice | self should: [ [ twice value: 3 ] future ] raise: BoundaryViolation ] value: block.
 	"Nor does wrapping the block in a value: validation follows embedded references (§7.2)."
-	self should: [ [ (1 -> block) value value: 3 ] futureSnapshotting: #(block) ] raise: BoundaryViolation.
+	self should: [ [ (1 -> block) value value: 3 ] futureUnder: #(block) ] raise: BoundaryViolation.
 	"Explicit conversion establishes the protected callable protocol (§6.9): the safe callable
 	crosses as a repeatedly shareable handle and is invoked in the child's process (§6.9.5)."
 	callable := block asSafeCallable.

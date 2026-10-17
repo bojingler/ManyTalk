@@ -17,14 +17,15 @@ activation (§6.8.5), and a cell-based attempt is rejected at construction:
 | var counter |
 counter := 0.
 [ counter := counter + 1 ] asSafeCallable.                        "InvalidCapture: no policy"
-bump := [ counter := counter + 1 ] asSafeCallableSnapshotting: #(counter).
+bump := [ counter := counter + 1 ] asSafeCallableUnder: #(counter).
 [ bump value ] future value.                                      "1"
 [ bump value ] future value.                                      "1 again: private cells"
 counter.                                                          "0: the creator's cell is untouched"
 ```
 
-`counter` is a `var` cell; `bump`, assigned once, is an assign-once binding that the futures import
-by copy without a plan (ADR-012).
+`counter` is a `var` cell, snapshotted under the plan `#(counter)` — the one `under:` argument of
+ADR-013; `bump`, assigned once, is an assign-once binding that the futures import by copy without
+a plan (ADR-012).
 
 ## The answer: explicit shared storage
 

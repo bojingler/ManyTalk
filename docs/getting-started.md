@@ -103,10 +103,30 @@ statement `x := expr.` in its own method or block assigns it, before any read an
 block uses it. `| x := expr |` binds it before the first statement (the initialiser is a literal,
 a variable, a block or a parenthesised expression), and `| var total |` declares a classic mutable
 cell for accumulators, loop counters and anything a block assigns. Bindings cross into futures and
-safe callables by copy without a capture plan; only `var` cells need `futureSnapshotting:`. The
-compiler names the fix when a temporary breaks the rule (`declare | var x |`);
-`manytalk convert <dir> --in-place` adds the markers to classic code, and `manytalk lint corpus`
-lists snapshot-plan entries that have become redundant.
+safe callables by copy without a capture plan; only `var` cells need one. The compiler names the
+fix when a temporary breaks the rule (`declare | var x |`); `manytalk convert <dir> --in-place`
+adds the markers to classic code.
+
+A capture plan is one value passed with the operation's one `under:` keyword (ADR-013): every
+operation that crosses a process boundary has a plain form and an `under:` form, and a literal
+Array of Symbols is the snapshot shorthand.
+
+```smalltalk
+| var total |
+total := 100.
+[ total + 1 ] futureUnder: #(total).                    "a Future answering 101"
+[ :x | total := total + x. total ] asSafeCallableUnder: #(total).
+Task execute: [ total * 2 ] under: #(total).            "and execute:transferTo:under:"
+(Generator on: [ :yielder | yielder yield: total ] under: #(total)) capacity: 4.
+#(total) asCapturePlan , #(count).                      "CapturePlan(#total #count)"
+CapturePlan build: [ :plan | plan snapshot: #total ].   "the cascade form"
+```
+
+The plan is inert data; futures, tasks, generators and safe callables take snapshot entries only
+(borrow and allocation requests are for the structured operations of M4). `manytalk lint corpus`
+lists plan entries that are redundant (an immutable binding, or an empty plan: write `future`) or
+unknown to the block, and `--fix` also rewrites the keyword-per-facet selectors of the
+specification's examples (`futureSnapshotting: #(total)` → `futureUnder: #(total)`).
 
 ## 5. Run the tests
 

@@ -44,7 +44,7 @@ Example11SharedCallableState >> testSharedStateThroughAnExplicitSharedCapability
 	self should: [ [ counter := counter + 1 ] asSafeCallable ] raise: InvalidCapture.
 	"... and with a snapshot plan each invocation increments its own private cell (§6.9.4): two
 	invocations in two processes both answer 1 and the creator's cell stays 0."
-	bump := [ counter := counter + 1 ] asSafeCallableSnapshotting: #(counter).
+	bump := [ counter := counter + 1 ] asSafeCallableUnder: #(counter).
 	self assert: 1 equals: ([ bump value ] future) value.
 	self assert: 1 equals: ([ bump value ] future) value.
 	self assert: 0 equals: counter.

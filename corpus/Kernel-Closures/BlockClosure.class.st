@@ -6,8 +6,9 @@ inlines the literal-block forms, as it inlines a literal block receiver of value
 (binding blocks, ADR-004).
 
 Crossing an execution boundary as code uses my compiled block's capture manifest (§6.8.3); as
-data I am rejected (§6.8.11) unless converted first with asSafeCallableSnapshotting:, which
-constructs a SafeCallable (§6.9) and rejects a lexical non-local return anywhere in my body."
+data I am rejected (§6.8.11) unless converted first with asSafeCallable or asSafeCallableUnder:
+(a CapturePlan naming the var cells to snapshot, ADR-013), which construct a SafeCallable (§6.9)
+and reject a lexical non-local return anywhere in my body."
 Class {
 	#name : #BlockClosure,
 	#superclass : #IdentityObject,
@@ -107,20 +108,36 @@ BlockClosure >> repeat [
 ]
 
 { #category : #converting }
-BlockClosure >> asSafeCallableSnapshotting: bindingNames [
-	"Construct a SafeCallable from the receiver (§6.9.3, §6.9.9): immutable bindings are copied
-	after validation, the mutable cells named in bindingNames (an Array of Symbols resolved
-	against the capture manifest) are snapshotted, any other mutable cell, captured source
-	closure, borrowed binding, lease, capability or context is rejected, as is a lexical
-	non-local return in the receiver's body (§6.9.6). The handle is established as one
-	operation or not at all; failure is InvalidCapture."
-	<primitive: #safeCallableCreate>
-	^ InvalidCapture signal: 'the block cannot be made a safe callable with plan ', bindingNames printString
+BlockClosure >> asSafeCallable [
+	"Construct a SafeCallable from the receiver without a plan (§6.9.3, §6.9.9): every binding
+	it captures is an immutable binding (ADR-012), copied after validation for repeated
+	sharing; a mutable cell needs asSafeCallableUnder:. InvalidCapture otherwise, before any
+	handle exists."
+	^ self privateSafeCallableUnder: #()
 ]
 
 { #category : #converting }
-BlockClosure >> asSafeCallable [
-	^ self asSafeCallableSnapshotting: #()
+BlockClosure >> asSafeCallableUnder: aPlan [
+	"Construct a SafeCallable from the receiver under aPlan (ADR-013: anything that answers
+	asCapturePlan — a CapturePlan, or the shorthand Array of Symbols naming var cells):
+	immutable bindings are copied after validation, the mutable cells the plan names are
+	snapshotted into the template (§6.9.3–6.9.4), and any other mutable cell, captured source
+	closure, borrowed binding, lease, capability or context is rejected, as is a lexical
+	non-local return in the receiver's body (§6.9.6), and a plan name the capture manifest does
+	not have. A safe callable is not a structured child: a plan with borrow or allocation
+	requests is InvalidCapture before construction (CapturePlan >> asIndependentPlan,
+	§4.21.2). The handle is established as one operation or not at all."
+	^ self privateSafeCallableUnder: aPlan asCapturePlan asIndependentPlan
+]
+
+{ #category : #private }
+BlockClosure >> privateSafeCallableUnder: aCapturePlan [
+	"The safeCallableCreate primitive (§6.9.9): resolve aCapturePlan — a CapturePlan, or the
+	empty Array of the plain form — against the receiver's capture manifest (ADR-011 D.1),
+	validate the captures, record them in an immutable template and allocate the handle; any
+	rejection fails into InvalidCapture."
+	<primitive: #safeCallableCreate>
+	^ InvalidCapture signal: 'the block cannot be made a safe callable under ', aCapturePlan printString
 ]
 
 { #category : #testing }

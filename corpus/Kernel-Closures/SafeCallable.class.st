@@ -1,5 +1,6 @@
 "I am a runtime-protected, repeatedly shareable handle to code plus an immutable capture
-template (spec §6.9). I am constructed from a block with asSafeCallableSnapshotting: and
+template (spec §6.9). I am constructed from a block with asSafeCallable, or asSafeCallableUnder:
+with a CapturePlan naming the var cells to snapshot (ADR-013; snapshot entries only), and
 invoked with value, value:, value:value:, value:value:value: or valueWithArguments:, always
 synchronously in the invoking process (§6.9.5): the invocation uses the caller's dynamic
 bindings, handlers, process-local state, cancellation state, transaction domain, allocation

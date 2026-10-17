@@ -43,7 +43,7 @@ SchedulerTest >> testSnapshotCrossesAsAValue [
 	| var counter future |
 	counter := 0.
 	counter := counter + 41.
-	future := [ counter + 1 ] futureSnapshotting: #(counter).
+	future := [ counter + 1 ] futureUnder: #(counter).
 	self assert: 42 equals: future value
 ]
 

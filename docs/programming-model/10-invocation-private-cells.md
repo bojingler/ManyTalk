@@ -17,12 +17,15 @@ cell (§6.8.3, §6.9.3):
 ```smalltalk
 total := 100.
 [ :amount | total := total + amount ] asSafeCallable.                        "InvalidCapture"
-template := [ :amount | total := total + amount. total ] asSafeCallableSnapshotting: #(total).
+template := [ :amount | total := total + amount. total ] asSafeCallableUnder: #(total).
 ```
 
 Without a policy, construction fails before any handle exists. With the **snapshot** policy,
 construction reads the cell once, under the creator's authority, and records the value in the
-template (§6.9.4).
+template (§6.9.4). The policy is the capture plan, passed as the one `under:` argument of the
+operation (ADR-013; the specification writes `asSafeCallableSnapshotting: #(total)`, §6.9.1):
+`#(total)` is the shorthand for `CapturePlan snapshotting: #(total)`, and `total` is declared
+`| var total |`, a mutable cell (ADR-012).
 
 ## One template, one fresh cell per invocation
 
@@ -41,7 +44,7 @@ Two invocation environments can be alive at the same time. A callable that answe
 each closure the cell of the invocation that created it:
 
 ```smalltalk
-accumulator := [ [ :amount | total := total + amount. total ] ] asSafeCallableSnapshotting: #(total).
+accumulator := [ [ :amount | total := total + amount. total ] ] asSafeCallableUnder: #(total).
 first := accumulator value.  second := accumulator value.
 first value: 1.   "1"      first value: 2.    "3"
 second value: 10. "10"     first value: 3.    "6"      second value: 10.  "20"

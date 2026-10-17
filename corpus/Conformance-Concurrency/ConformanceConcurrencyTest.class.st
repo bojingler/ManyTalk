@@ -14,12 +14,12 @@ harness: values, Symbols and protocol objects only); scripted interleavings use
 runSchedule:during: with one method per order and bind checkpoint names to process roles with
 checkpoint:for:, the role being the process name a body sets with Processor activeProcess name:
 (ADR-011 A.1). Spawned blocks import their temporaries as assign-once bindings, by copy and
-without a plan (ADR-012), or through binding blocks — a `var` cell is snapshotted by name
-(execute:snapshotting:, futureSnapshotting:) where a test needs one — and never mention self, whose
-storage is process-owned (F-34.3-034). A child's failure reaches an observer typed when its class has a
-typed escape schema (ADR-011 F.3, §19.11.8): the safe boundary failure of an inadmissible result
-arrives as BoundaryViolation, not as IndependentFailure. Every test passes since WS-F2 and WS-C
-landed (M2 round 2)."
+without a plan (ADR-012), or through binding blocks — a `var` cell is snapshotted by name in the
+plan of the operation (execute:under:, futureUnder:, ADR-013) where a test needs one — and never
+mention self, whose storage is process-owned (F-34.3-034). A child's failure reaches an observer
+typed when its class has a typed escape schema (ADR-011 F.3, §19.11.8): the safe boundary failure
+of an inadmissible result arrives as BoundaryViolation, not as IndependentFailure. Every test
+passes since WS-F2 and WS-C landed (M2 round 2)."
 Class {
 	#name : #ConformanceConcurrencyTest,
 	#superclass : #TestCase,
@@ -249,7 +249,7 @@ ConformanceConcurrencyTest >> testObserverCancelledWhileParkedInAwaitOutcome [
 			execute: [
 				Processor activeProcess name: 'observer'.
 				[ producer awaitOutcome ] ensure: [ log at: 1 put: #observerCleanup ] ]
-			snapshotting: #(producer).
+			under: #(producer).
 		Checkpoint await: #awaitOutcomeParked.
 		observer cancel.
 		Checkpoint reach: #cancelObserver.
@@ -291,7 +291,7 @@ ConformanceConcurrencyTest >> testObserverCancelledBeforeTheWait [
 				[ Checkpoint reach: #observerStarts.
 				  log at: 2 put: producer awaitOutcome isSucceeded ]
 					ensure: [ log at: 1 put: #observerCleanup ] ]
-			snapshotting: #(producer).
+			under: #(producer).
 		Checkpoint await: #observerStarts.
 		observer cancel.
 		Checkpoint reach: #cancelObserver.
@@ -370,7 +370,7 @@ ConformanceConcurrencyTest >> testCopiedControlHandleIsUnusableByOtherExecutions
 	safe boundary failure, delivered typed (BoundaryViolation, ADR-011 F.3)."
 	task := Task execute: [ 1 ].
 	log := SharedStorage size: 1 initial: nil.
-	self should: [ [ task observation ] futureSnapshotting: #(task) ] raise: BoundaryViolation.
+	self should: [ [ task observation ] futureUnder: #(task) ] raise: BoundaryViolation.
 	self should: [ [ :handle | [ handle cancel ] future ] value: task ] raise: BoundaryViolation.
 	self should: [ log at: 1 put: task ] raise: BoundaryViolation.
 	self assert: (log at: 1) isNil.

@@ -16,13 +16,13 @@ SafeCallableTest >> testImmutableBindingsDoNotBypassValidation [
 	| scaled |
 	"An immutable binding is copied after validation (§6.8.4, §6.9.3): a value or a read-only
 	literal is admissible, process-owned mutable storage is not, however immutable the binding."
-	scaled := [ :factor | [ :x | x * factor ] asSafeCallableSnapshotting: #() ] value: 3.
+	scaled := [ :factor | [ :x | x * factor ] asSafeCallable ] value: 3.
 	self assert: (scaled value: 2) = 6.
 	self assert: (scaled captureNames includes: #factor).
 	self assert: ([ :text | [ text size ] asSafeCallable ] value: 'abc') value = 3.
 	self assert: ([ :items | [ items size ] asSafeCallable ] value: #(1 2 3)) value = 3.
-	self should: [ [ :cell | [ cell add: 1 ] asSafeCallableSnapshotting: #() ] value: OrderedCollection new ] raise: InvalidCapture.
-	self should: [ [ :cell | [ cell size ] asSafeCallableSnapshotting: #() ] value: (Array new: 2) ] raise: InvalidCapture.
+	self should: [ [ :cell | [ cell add: 1 ] asSafeCallable ] value: OrderedCollection new ] raise: InvalidCapture.
+	self should: [ [ :cell | [ cell size ] asSafeCallable ] value: (Array new: 2) ] raise: InvalidCapture.
 	self should: [ [ :cell | [ cell at: 1 ] asSafeCallable ] value: (Array with: 'abc') ] raise: InvalidCapture.
 	"Lexical self is an immutable binding to a process-owned receiver and is rejected alike."
 	self should: [ [ self selector ] asSafeCallable ] raise: InvalidCapture
@@ -35,13 +35,13 @@ SafeCallableTest >> testMutableCapturesRequireExplicitSnapshots [
 	counter := 5.
 	"A mutable lexical cell without a snapshot policy fails construction before any handle
 	exists (§6.9.3, §6.9.9)."
-	self should: [ [ counter ] asSafeCallableSnapshotting: #() ] raise: InvalidCapture.
+	self should: [ [ counter ] asSafeCallable ] raise: InvalidCapture.
 	self should: [ [ counter + 1 ] asSafeCallable ] raise: InvalidCapture.
 	self should: [ [ counter := 9 ] asSafeCallable ] raise: InvalidCapture.
 	"A nested block's dependency on the cell needs the same policy."
 	self should: [ [ #(1) collect: [ :each | each + counter ] ] asSafeCallable ] raise: InvalidCapture.
 	self assert: counter = 5.
-	callable := [ counter * 2 ] asSafeCallableSnapshotting: #(counter).
+	callable := [ counter * 2 ] asSafeCallableUnder: #(counter).
 	self assert: callable value = 10.
 	self assert: callable captureNames = #(counter)
 ]
@@ -51,7 +51,7 @@ SafeCallableTest >> testEachInvocationReceivesPrivateCells [
 	<conforms: 'F-34.3-148'>
 	| var counter callable maker first second |
 	counter := 0.
-	callable := [ counter := counter + 1. counter ] asSafeCallableSnapshotting: #(counter).
+	callable := [ counter := counter + 1. counter ] asSafeCallableUnder: #(counter).
 	"Every invocation starts with its own cell: the increment of one invocation reaches
 	neither another invocation nor the source cell (§6.9.4)."
 	self assert: callable value = 1.
@@ -59,7 +59,7 @@ SafeCallableTest >> testEachInvocationReceivesPrivateCells [
 	self assert: counter = 0.
 	"Two environments alive at once are distinct as well: the closures answered by two
 	invocations each count in their own cell."
-	maker := [ [ :increment | counter := counter + increment. counter ] ] asSafeCallableSnapshotting: #(counter).
+	maker := [ [ :increment | counter := counter + increment. counter ] ] asSafeCallableUnder: #(counter).
 	first := maker value.
 	second := maker value.
 	self assert: (first value: 1) = 1.
@@ -76,7 +76,7 @@ SafeCallableTest >> testRepeatedInvocationStartsFromTemplate [
 	<conforms: 'F-34.3-149'>
 	| var counter callable |
 	counter := 0.
-	callable := [ counter := counter + 1. counter ] asSafeCallableSnapshotting: #(counter).
+	callable := [ counter := counter + 1. counter ] asSafeCallableUnder: #(counter).
 	"The template recorded the cell's contents at construction; later changes of the source
 	cell and assignments inside invocations leave it alone (§6.9.4)."
 	counter := 100.
@@ -153,7 +153,7 @@ SafeCallableTest >> testReflectionCannotRecoverSourceCellsOrOmittedBindings [
 	| secret var counter callable mutator |
 	secret := OrderedCollection new.
 	counter := 3.
-	callable := [ :increment | counter + increment ] asSafeCallableSnapshotting: #(counter).
+	callable := [ :increment | counter + increment ] asSafeCallableUnder: #(counter).
 	self assert: (callable value: 1) = 4.
 	"Reflection exposes the callable kind, the arity and the capture names (§6.9.7) ..."
 	self assert: callable class == SafeCallable.
@@ -168,7 +168,7 @@ SafeCallableTest >> testReflectionCannotRecoverSourceCellsOrOmittedBindings [
 	self should: [ callable instVarAt: 1 put: secret ] raise: Error.
 	"The source cell is not reachable through an invocation either: private assignments
 	stay private."
-	mutator := [ counter := counter + 10. counter ] asSafeCallableSnapshotting: #(counter).
+	mutator := [ counter := counter + 10. counter ] asSafeCallableUnder: #(counter).
 	self assert: mutator value = 13.
 	self assert: mutator value = 13.
 	self assert: counter = 3.
@@ -234,7 +234,7 @@ SafeCallableTest >> testOrdinaryCapturedBlockIsInadmissibleWithoutConversion [
 	ADR-011 F.3) — while its asSafeCallable conversion crosses and answers the same value, as a
 	capture and as a result."
 	block := [ :x | x + 1 ].
-	self should: [ [ block value: 1 ] futureSnapshotting: #(block) ] raise: BoundaryViolation.
+	self should: [ [ block value: 1 ] futureUnder: #(block) ] raise: BoundaryViolation.
 	self should: [ (SharedStorage size: 1 initial: nil) at: 1 put: block ] raise: BoundaryViolation.
 	self assert: (block boundaryAssessmentFor: #child mode: #repeatedSharing) == #inadmissible.
 	future := [ [ 1 ] ] future.
@@ -259,9 +259,9 @@ SafeCallableTest >> testOwnedAndOwnerBoundCapturesAreRejected [
 	owned := OrderedCollection with: 1.
 	control := OwnedRegion create control.
 	task := Task execute: [ 2 ].
-	self should: [ [ owned size ] asSafeCallableSnapshotting: #(owned) ] raise: InvalidCapture.
-	self should: [ [ control descriptor ] asSafeCallableSnapshotting: #(control) ] raise: InvalidCapture.
-	self should: [ [ task observation ] asSafeCallableSnapshotting: #(task) ] raise: InvalidCapture.
+	self should: [ [ owned size ] asSafeCallableUnder: #(owned) ] raise: InvalidCapture.
+	self should: [ [ control descriptor ] asSafeCallableUnder: #(control) ] raise: InvalidCapture.
+	self should: [ [ task observation ] asSafeCallableUnder: #(task) ] raise: InvalidCapture.
 	self should: [ [ :c | [ c size ] asSafeCallable ] value: owned ] raise: InvalidCapture.
 	self should: [ [ :t | [ t cancel ] asSafeCallable ] value: task ] raise: InvalidCapture.
 	self assert: owned size = 1.

@@ -2,17 +2,18 @@
 of the third tier of ADR-010 (consuming: a second enumeration supplies nothing), closing the
 contract's open question as ADR-011 H.7 decided. Generator on: [ :yielder | ... yielder yield: x
 ... ] runs the producer in its own logical process: the block is made a SafeCallable at
-construction (asSafeCallableSnapshotting:, with the plan of on:snapshotting:; InvalidCapture for
-an unnamed mutable cell, an inadmissible capture or a lexical ^, before any process exists) and,
+construction (asSafeCallableUnder:, with the plan of on:under:, ADR-013; InvalidCapture for an
+unnamed mutable cell, an inadmissible capture, a plan with borrow or allocation requests or a
+lexical ^, before any process exists) and,
 when the first element is asked for, a Task invokes it with a GeneratorYielder over a bounded
 SharedQueue; the elements cross from the producer task to the enumerating process through the
 queue (spec §4.14; ADR-011 H.2), so a generator supplies VALUES and shared or protocol objects — a
 process-owned element fails yield: in the producer with BoundaryViolation, which ends the
 producer and reaches the consumer as the producer's safe failure (IndependentFailure or its typed
 reconstruction, §9.3) at the point of enumeration. The producer runs ahead of the consumer by at
-most the queue's capacity (on:snapshotting:capacity:, 16 by default) and waits otherwise; it may
-be infinite. A producer that ends by itself ends the enumeration; a cancelled one (close) ends it
-quietly.
+most the queue's capacity (16 by default; capacity: before the first pull, Error afterwards) and
+waits otherwise; it may be infinite. A producer that ends by itself ends the enumeration; a
+cancelled one (close) ends it quietly.
 
 Consumer protocol: do: (and the whole Iterable protocol derived from it), the pull protocol next,
 atEnd and peek for one element at a time, collect: and select: answering lazy generators over me
@@ -35,25 +36,21 @@ Class {
 { #category : #'instance creation' }
 Generator class >> on: aBlock [
 	"A generator over aBlock, a one-argument block receiving the yielder; the block must capture
-	no mutable cell (name them with on:snapshotting:)."
-	^ self on: aBlock snapshotting: #()
+	no mutable cell (name them in the plan of on:under:)."
+	^ self on: aBlock under: #()
 ]
 
 { #category : #'instance creation' }
-Generator class >> on: aBlock snapshotting: bindingNames [
-	"A generator over aBlock whose mutable cells named in bindingNames (an Array of Symbols,
-	§6.8.3) are snapshotted into the producer's template, with a queue of sixteen elements."
-	^ self on: aBlock snapshotting: bindingNames capacity: 16
-]
-
-{ #category : #'instance creation' }
-Generator class >> on: aBlock snapshotting: bindingNames capacity: anInteger [
-	"A generator over aBlock, snapshotting bindingNames, whose producer runs at most anInteger
-	elements ahead of the consumer. The block is converted to a SafeCallable here, so a capture
-	the boundary rejects fails now with InvalidCapture, before any process exists (§6.9.9)."
+Generator class >> on: aBlock under: aPlan [
+	"A generator over aBlock whose mutable cells named by aPlan (ADR-013: anything that answers
+	asCapturePlan, typically the shorthand #(count)) are snapshotted into the producer's
+	template, with a queue of sixteen elements (capacity: sets another before the first pull).
+	The block is converted to a SafeCallable here (asSafeCallableUnder:), so a capture the
+	boundary rejects, an unnamed mutable cell or a plan with borrow or allocation requests fails
+	now with InvalidCapture, before any process exists (§6.9.9, §4.21.2)."
 	aBlock numArgs = 1 ifFalse: [ ^ InvalidArgument signal: 'a generator block takes the yielder as its one argument' ].
 	^ [ :producer | self basicNew setSource: producer channel: producer ]
-		value: (GeneratorChannel callable: (aBlock asSafeCallableSnapshotting: bindingNames) capacity: anInteger)
+		value: (GeneratorChannel callable: (aBlock asSafeCallableUnder: aPlan) capacity: 16)
 ]
 
 { #category : #'instance creation' }
@@ -72,6 +69,20 @@ Generator class >> new [
 Generator >> setSource: aPullSource channel: aGeneratorChannel [
 	source := aPullSource.
 	channel := aGeneratorChannel
+]
+
+{ #category : #configuring }
+Generator >> capacity: anInteger [
+	"Let the producer run at most anInteger elements ahead of the consumer (the capacity of its
+	queue, 16 by default) and answer the receiver: (Generator on: aBlock under: aPlan)
+	capacity: 4 is the generator. A queue parameter is neither plan nor result contract, so it
+	is not part of the under: form (ADR-013 §1). Valid until the first pull: the producer and
+	its queue are created lazily by the first atEnd, next, peek or do:, and a queue keeps its
+	capacity, so afterwards capacity: signals Error and changes nothing (a closed generator that
+	never started accepts it and never uses it). A capacity that is not a positive Integer is
+	InvalidArgument. A derived generator (collect:, select:) shares the producer and sets the
+	same capacity."
+	channel capacity: anInteger
 ]
 
 { #category : #enumerating }

@@ -784,7 +784,7 @@ ConformanceTransferTest >> testNoImplicitClaimOfTransferResultStorage [
 			log at: 6 put: endpoint claim size.
 			log at: 7 put: endpoint state.
 			#done ]
-		snapshotting: #(log).
+		under: #(log).
 	self assert: recipient observation value == #done.
 	self assert: (log at: 8).
 	self assert: ((log at: 1) == #pending or: [ (log at: 1) == #ready ]).
@@ -807,7 +807,7 @@ ConformanceTransferTest >> testNoImplicitClaimOfTransferResultStorage [
 			log at: 4 put: endpoint claim size.
 			log at: 5 put: endpoint state.
 			#done ]
-		snapshotting: #(log).
+		under: #(log).
 	self assert: recipient observation value == #done.
 	self assert: (log at: 1) isNil.
 	self assert: (log at: 2).

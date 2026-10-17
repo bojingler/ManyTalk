@@ -1,49 +1,228 @@
-"I describe a request for non-default capture treatment of named lexical bindings (spec §6.8.6):
-which cells to snapshot, which to borrow, and the allocation lease to select. I am a value with
-three Array fields; the facilities take me (or the literal symbol arrays of their keyword
-messages, which the compiler resolves against the capture manifest at compile time, ADR-004).
-I am purely descriptive: I read nothing, grant no borrow, transfer nothing and create no child."
+"I am the capture-and-authority plan of one boundary-crossing operation (spec §6.8.6, the
+combined interface of §4.21.11; ADR-013): what enters a child or a safe callable beyond its
+immutable bindings, passed as the one under: argument of the operation — futureUnder:,
+futureTransferTo:under:, Task execute:under:, execute:transferTo:under:, asSafeCallableUnder:,
+Generator on:under:; from M4 fork:under: and the parallel collection operations. I am a value
+with three Array fields, each empty when its facet is absent:
+
+- snapshotting: the names (Symbols) of the mutable cells (| var x |, ADR-012) whose current
+  contents become invocation-private bindings at boundary setup (§6.8.5 snapshot policy,
+  §6.9.4); an immutable binding needs no entry, it is imported by copy;
+- borrowing: the borrow requests (BorrowRequest, M4);
+- allocating: the allocation requests (AllocationRequest, M4).
+
+Construction and composition. An Array of Symbols is the snapshot shorthand and answers me
+through asCapturePlan: [ ... ] futureUnder: #(total) — a literal array keeps the compile-time
+resolution of its names against the capture manifest (ADR-004) and the lint of ADR-012.
+CapturePlan snapshotting: #(total) is the same plan. plan , other answers a new plan with the
+snapshot names merged, first occurrence kept (a repeated name is the compatible repeated policy
+of §6.8.6), and the requests concatenated; other is anything that answers asCapturePlan. An
+Array on the left of , is the Array's own concatenation, so a composition starts from a plan
+(#(a) asCapturePlan , other). CapturePlan build: [ :plan | plan snapshot: #total ] is the
+cascade form over a CapturePlanBuilder; the two forms answer equal plans.
+snapshotting:borrowing:allocating: sets the three facets directly (nil for an empty one). A
+name that is not a Symbol is InvalidArgument.
+
+Equality. My equality key is the set of my snapshot names (snapshotKey: the distinct names in
+ascending order, a String value) and the two request Arrays, which contribute their identity
+(§1.4) and are one shared empty Array when empty: plans naming the same cells are equal
+whatever the order or repetition of the names. Value equality of plans holding requests waits
+for the request values of M4. printOn: lists the elements, CapturePlan(#counter #total), so a
+diagnostic can show the plan a child was accepted under (§31).
+
+I am inert data: creating, composing or holding me reads no protected contents, grants no
+borrow, transfers nothing, creates no child and makes no closure shareable (§6.8.6, §4.21.2).
+The accepting operation validates me whole before acceptance — every mutable cell named, every
+name resolving to exactly one binding (ADR-011 D.1), the captures admissible — and authority is
+checked there, against the process applying me. Independent operations (futures, tasks,
+generators) and safe callables take snapshot entries only: a plan with a borrow or allocation
+request is InvalidCapture before acceptance (asIndependentPlan; §4.21.2, §6.8.7, §6.9.3). A plan
+over a literal Array of Symbols holds read-only data only and is deeply shareable, a constant; a
+composed or built plan holds Arrays its creating process owns and is used by that process."
 Class {
 	#name : #CapturePlan,
 	#superclass : #ValueObject,
 	#kind : #value,
-	#fields : [ #snapshotting, #borrowing, #allocating ],
+	#fields : [ #snapshotting, #borrowing, #allocating, #snapshotKey ],
+	#equalityKey : [ #snapshotKey, #borrowing, #allocating ],
 	#category : 'Kernel-Closures'
 }
 
 { #category : #'instance creation' }
-CapturePlan class >> snapshotting: bindingNames [
-	^ self snapshotting: bindingNames borrowing: #() allocating: nil
+CapturePlan class >> snapshotting: cellNames [
+	"The plan that snapshots the mutable cells named in cellNames (an Array of Symbols, or nil
+	for none) and requests nothing else; cellNames asCapturePlan is the same plan. Repeated
+	names merge; a name that is not a Symbol is InvalidArgument."
+	^ self snapshotting: cellNames borrowing: nil allocating: nil
 ]
 
 { #category : #'instance creation' }
-CapturePlan class >> snapshotting: snapshotNames borrowing: borrowNames allocating: aLeaseOrNil [
-	^ self basicNew setSnapshotting: snapshotNames borrowing: borrowNames allocating: aLeaseOrNil; complete
+CapturePlan class >> snapshotting: cellNames borrowing: borrowRequests allocating: allocationRequests [
+	"The plan with its three facets given directly, each an Array (any collection is copied
+	into one) or nil for an empty facet. The request facets hold BorrowRequests and
+	AllocationRequests from M4; no operation of M2 accepts a plan that has any (InvalidCapture
+	before acceptance, asIndependentPlan)."
+	| names |
+	names := self namesFrom: cellNames.
+	^ self basicNew
+		setSnapshotting: names
+			borrowing: (self requestsFrom: borrowRequests)
+			allocating: (self requestsFrom: allocationRequests)
+			key: (self keyOf: names);
+		complete
+]
+
+{ #category : #'instance creation' }
+CapturePlan class >> build: aBlock [
+	"The cascade form (ADR-013 §2): evaluate aBlock with a fresh CapturePlanBuilder and answer
+	the plan it describes — CapturePlan build: [ :plan | plan snapshot: #counter; snapshot:
+	#total ] equals #(counter total) asCapturePlan. The builder is owned by the current process
+	and used only inside aBlock: build: closes it."
+	| builder |
+	builder := CapturePlanBuilder new.
+	aBlock value: builder.
+	^ builder plan
+]
+
+{ #category : #private }
+CapturePlan class >> noEntries [
+	"The one empty Array every empty facet holds: a literal, read-only and identical on every
+	call, so that plans without requests have equal equality keys (§1.4: an Array contributes
+	its identity)."
+	^ #()
+]
+
+{ #category : #private }
+CapturePlan class >> namesFrom: cellNames [
+	"cellNames as an Array of distinct Symbols in first-occurrence order that no other object
+	can change: a read-only Array without repetitions is kept, so a literal stays a shareable
+	constant; anything else is copied; nil is the empty facet. InvalidArgument for anything but
+	a collection of Symbols."
+	| names distinct |
+	cellNames isNil ifTrue: [ ^ self noEntries ].
+	cellNames isSymbol ifTrue: [ ^ InvalidArgument signal: 'a capture plan names its cells with an Array of Symbols: write #(', cellNames, ')' ].
+	cellNames isCollection ifFalse: [ ^ InvalidArgument signal: 'a capture plan names its cells with an Array of Symbols, not ', cellNames printString ].
+	names := cellNames asArray.
+	names do: [ :each | each isSymbol ifFalse: [ ^ InvalidArgument signal: 'a capture plan names its cells with Symbols, not ', each printString ] ].
+	names isEmpty ifTrue: [ ^ self noEntries ].
+	distinct := OrderedCollection new.
+	names do: [ :each | (distinct includes: each) ifFalse: [ distinct add: each ] ].
+	(distinct size = names size and: [ names isReadOnly ]) ifTrue: [ ^ names ].
+	^ distinct asArray
+]
+
+{ #category : #private }
+CapturePlan class >> requestsFrom: requests [
+	"requests as an Array no other object can change (a read-only Array is kept, anything else
+	copied), or the empty facet for nil or an empty collection. The elements are M4's to
+	validate."
+	| array |
+	requests isNil ifTrue: [ ^ self noEntries ].
+	requests isCollection ifFalse: [ ^ InvalidArgument signal: 'a request facet of a capture plan is an Array, not ', requests printString ].
+	array := requests asArray.
+	array isEmpty ifTrue: [ ^ self noEntries ].
+	(array == requests and: [ array isReadOnly not ]) ifTrue: [ ^ array copy ].
+	^ array
+]
+
+{ #category : #private }
+CapturePlan class >> keyOf: names [
+	"The equality key of a snapshot facet: its distinct names in ascending order separated by
+	spaces, a String value — equal for equal sets of names, whatever their order."
+	| builder |
+	names isEmpty ifTrue: [ ^ '' ].
+	builder := StringBuilder new.
+	(names sorted: [ :a :b | a <= b ]) do: [ :each | builder nextPutAll: each ] separatedBy: [ builder space ].
+	^ builder contents
 ]
 
 { #category : #initialization }
-CapturePlan >> setSnapshotting: snapshotNames borrowing: borrowNames allocating: aLeaseOrNil [
-	snapshotting := snapshotNames.
-	borrowing := borrowNames.
-	allocating := aLeaseOrNil
+CapturePlan >> setSnapshotting: names borrowing: borrowRequests allocating: allocationRequests key: aString [
+	snapshotting := names.
+	borrowing := borrowRequests.
+	allocating := allocationRequests.
+	snapshotKey := aString
 ]
 
 { #category : #accessing }
 CapturePlan >> snapshotting [
-	^ snapshotting
+	"The names of the cells I snapshot: an Array of distinct Symbols in first-occurrence order."
+	^ self exposed: snapshotting
 ]
 
 { #category : #accessing }
 CapturePlan >> borrowing [
-	^ borrowing
+	"My borrow requests (M4), an Array, empty in every plan an M2 operation accepts."
+	^ self exposed: borrowing
 ]
 
 { #category : #accessing }
 CapturePlan >> allocating [
-	^ allocating
+	"My allocation requests (M4), an Array, empty in every plan an M2 operation accepts."
+	^ self exposed: allocating
+]
+
+{ #category : #private }
+CapturePlan >> exposed: anArray [
+	"anArray itself when it is read-only, otherwise a copy: an Array a composed plan holds is
+	owned by its creating process and must not change under the plan."
+	^ anArray isReadOnly ifTrue: [ anArray ] ifFalse: [ anArray copy ]
+]
+
+{ #category : #testing }
+CapturePlan >> isEmpty [
+	"Whether I request nothing: the operation's plain form then does the same (futureUnder: #()
+	is future)."
+	^ snapshotting isEmpty and: [ self hasRequests not ]
+]
+
+{ #category : #testing }
+CapturePlan >> hasRequests [
+	"Whether I hold borrow or allocation requests, which only structured operations accept
+	(§4.21.2, §4.21.3)."
+	^ borrowing notEmpty or: [ allocating notEmpty ]
+]
+
+{ #category : #converting }
+CapturePlan >> asCapturePlan [
+	^ self
+]
+
+{ #category : #converting }
+CapturePlan >> asIndependentPlan [
+	"Answer myself for an operation that is not a structured child — an independent future,
+	task or generator, or a safe callable — which takes snapshot entries only. A borrow or
+	allocation request is InvalidCapture, signalled before acceptance and before any effect:
+	allocation leases go to structured children only (§4.21.2), a planned future join does not
+	authorize borrowing (§6.8.7), a safe callable rejects borrowed bindings and leases (§6.9.3;
+	ADR-013 §3)."
+	self hasRequests ifTrue: [
+		^ InvalidCapture signal: 'borrow and allocation requests are accepted only by structured operations (TaskScope fork:under:, the parallel collection operations; spec §4.21.2-4.21.3): an independent future, task or generator and a safe callable take snapshot entries only, not ', self printString ].
+	^ self
+]
+
+{ #category : #composing }
+CapturePlan >> , aPlanOrElement [
+	"A new plan with my elements followed by those of aPlanOrElement (anything that answers
+	asCapturePlan): the snapshot names merged, first occurrence kept, and the request facets
+	concatenated (ADR-013 §2). Composing reads, grants and creates nothing."
+	| other |
+	other := aPlanOrElement asCapturePlan.
+	^ self class
+		snapshotting: snapshotting , other snapshotting
+		borrowing: borrowing , other borrowing
+		allocating: allocating , other allocating
 ]
 
 { #category : #printing }
 CapturePlan >> printOn: aStream [
-	aStream nextPutAll: 'CapturePlan(snapshotting: '; print: snapshotting; nextPutAll: ' borrowing: '; print: borrowing; nextPut: $)
+	"CapturePlan(#counter #total): the snapshot names, then each non-empty request facet after
+	its keyword — CapturePlan(#counter borrowing: #(...))."
+	aStream nextPutAll: 'CapturePlan('.
+	snapshotting do: [ :name | aStream print: name ] separatedBy: [ aStream space ].
+	(snapshotting notEmpty and: [ self hasRequests ]) ifTrue: [ aStream space ].
+	borrowing isEmpty ifFalse: [ aStream nextPutAll: 'borrowing: '; print: borrowing ].
+	(borrowing notEmpty and: [ allocating notEmpty ]) ifTrue: [ aStream space ].
+	allocating isEmpty ifFalse: [ aStream nextPutAll: 'allocating: '; print: allocating ].
+	aStream nextPut: $)
 ]
