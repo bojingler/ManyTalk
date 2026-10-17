@@ -73,7 +73,7 @@ WebSocketFrameTest >> testPingAndPong [
 
 { #category : #tests }
 WebSocketFrameTest >> testCloseFrames [
-	| frame |
+	| var frame |
 	frame := WebSocketFrame close: 1000 reason: 'bye'.
 	self assert: frame encode equals: #[136 5 3 232 98 121 101].
 	frame := self decode: #[136 5 3 232 98 121 101].

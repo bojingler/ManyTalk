@@ -11,14 +11,15 @@ The reason is §6.8.1: an ordinary closure has unrestricted access to its creato
 its receiver, its mutable cells, its handler and transaction context — and would carry that access
 into the child.
 
-Snapshotting the cell block := [ :x | x * 2 ] copies a reference to that closure; the boundary
-engine (ADR-011 D.2) rejects it before acceptance with BoundaryViolation (F-34.3-143): no future,
-no process, no partial effect. An immutable binding to the same block (a binding block's
+Snapshotting the cell block := [ :x | x * 2 ] (declared | var block |, a mutable cell, ADR-012)
+copies a reference to that closure; the boundary engine (ADR-011 D.2) rejects it before
+acceptance with BoundaryViolation (F-34.3-143): no future, no process, no partial effect. An immutable binding to the same block (a binding block's
 argument) is rejected the same way, and so is the block embedded in a value (an Association).
 What crosses is the explicit conversion of §6.9: block asSafeCallable validates a protected
 callable representation — no source closure, no activation, invocation in the invoker's process
 with the invoker's authority — and the safe callable is admissible for every boundary (§7.5), so
-[ callable value: 3 ] futureSnapshotting: #(callable) answers 6. The preliminary assessment
+[ callable value: 3 ] future answers 6 (callable is an assign-once binding, imported by copy
+without a plan, ADR-012). The preliminary assessment
 (Companion §5) agrees before any attempt: #inadmissible for the block, #admissible for the
 callable. See docs/programming-model/09-captured-block-rejected.md."
 Class {
@@ -30,7 +31,7 @@ Class {
 { #category : #examples }
 Example09CapturedBlockRejected >> testOrdinaryBlockIsRejectedDespiteSnapshotCapture [
 	<conforms: 'E-33.6-09'>
-	| block callable |
+	| var block callable |
 	block := [ :x | x * 2 ].
 	"The cell block is snapshotted as the plan asks; the value it holds is an ordinary closure,
 	which the boundary rejects before acceptance (§6.8.11, F-34.3-143): no handle exists."
@@ -45,11 +46,11 @@ Example09CapturedBlockRejected >> testOrdinaryBlockIsRejectedDespiteSnapshotCapt
 	crosses as a repeatedly shareable handle and is invoked in the child's process (§6.9.5)."
 	callable := block asSafeCallable.
 	self assert: #admissible equals: (callable boundaryAssessmentFor: #child mode: #repeatedSharing).
-	self assert: 6 equals: ([ callable value: 3 ] futureSnapshotting: #(callable)) value.
+	self assert: 6 equals: ([ callable value: 3 ] future) value.
 	"The converted callable does not make its arguments or results independently shareable
 	(§7.5): a process-owned result still fails the future at settlement (§9.4), and the safe
 	failure reaches the observer typed, as a fresh BoundaryViolation (§19.11.8; ADR-011 F.3)."
-	self should: [ ([ Array with: (callable value: 3) ] futureSnapshotting: #(callable)) value ] raise: BoundaryViolation.
+	self should: [ ([ Array with: (callable value: 3) ] future) value ] raise: BoundaryViolation.
 	"The original block is still an ordinary block for local use."
 	self assert: 6 equals: (block value: 3)
 ]

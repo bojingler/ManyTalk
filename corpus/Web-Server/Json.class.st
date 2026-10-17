@@ -47,7 +47,7 @@ Json class >> renderFloat: aFloat on: writer [
 
 { #category : #writing }
 Json class >> renderDictionary: aDictionary on: writer [
-	| first |
+	| var first |
 	writer nextPut: 123.
 	first := true.
 	aDictionary keysAndValuesDo: [:key :value |
@@ -68,7 +68,7 @@ Json class >> keyText: key [
 
 { #category : #writing }
 Json class >> renderCollection: aCollection on: writer [
-	| first |
+	| var first |
 	writer nextPut: 91.
 	first := true.
 	aCollection do: [:each |
@@ -190,7 +190,7 @@ Json >> parseValue [
 
 { #category : #reading }
 Json >> parseObject [
-	| result separator |
+	| result var separator |
 	result := Dictionary new.
 	self nextCode.
 	self skipWhitespace.
@@ -212,7 +212,7 @@ Json >> parseObject [
 
 { #category : #reading }
 Json >> parseArray [
-	| items separator |
+	| items var separator |
 	items := OrderedCollection new.
 	self nextCode.
 	self skipWhitespace.
@@ -229,7 +229,7 @@ Json >> parseArray [
 
 { #category : #reading }
 Json >> parseString [
-	| writer code |
+	| writer var code |
 	self nextCode.
 	writer := ByteWriter new.
 	code := self nextCode.
@@ -275,7 +275,7 @@ Json >> parseUnicodeEscape [
 
 { #category : #reading }
 Json >> parseHexQuad [
-	| value |
+	| var value |
 	value := 0.
 	4 timesRepeat: [ | digit |
 		digit := self hexValueOfCode: self nextCode.
@@ -295,7 +295,7 @@ Json >> hexValueOfCode: code [
 { #category : #reading }
 Json >> parseNumber [
 	"RFC 8259 section 6. Without a fraction or exponent the result is an Integer, otherwise a Float."
-	| negative integerStart integerPart fractionPart fractionDigits exponent isFloat value |
+	| var negative integerStart integerPart var fractionPart var fractionDigits var exponent var isFloat var value |
 	negative := false.
 	self peekCode = 45 ifTrue: [ negative := true. self nextCode ].
 	(self isDigitCode: self peekCode) ifFalse: [ ^ self error: 'digit expected in JSON number' ].
@@ -313,7 +313,7 @@ Json >> parseNumber [
 		(self isDigitCode: self peekCode) ifFalse: [ ^ self error: 'digit expected after the decimal point' ].
 		fractionPart := self parseDigits.
 		fractionDigits := position - start ].
-	(self peekCode = 101 or: [ self peekCode = 69 ]) ifTrue: [ | exponentNegative |
+	(self peekCode = 101 or: [ self peekCode = 69 ]) ifTrue: [ | var exponentNegative |
 		self nextCode.
 		isFloat := true.
 		exponentNegative := false.
@@ -332,7 +332,7 @@ Json >> parseNumber [
 
 { #category : #private }
 Json >> parseDigits [
-	| value |
+	| var value |
 	value := 0.
 	[ self isDigitCode: self peekCode ] whileTrue: [ value := value * 10 + (self nextCode - 48) ].
 	^ value

@@ -15,7 +15,7 @@ Class {
 
 { #category : #tests }
 GeneratorTest >> testSuppliesTheYieldedElementsInOrder [
-	| generator collected |
+	| generator var collected |
 	generator := Generator on: [ :yielder | 1 to: 5 do: [ :i | yielder yield: i * i ] ].
 	self assert: generator isIterable.
 	self deny: generator isCollection.
@@ -52,7 +52,7 @@ GeneratorTest >> testPullProtocol [
 GeneratorTest >> testProducerRunsAheadByTheCapacityOnly [
 	"With a queue of two the producer of twenty elements waits for the consumer; the
 	snapshotted counter is the producer's private cell (§6.9.4) and the creator's stays 0."
-	| count generator collected |
+	| var count generator collected |
 	count := 0.
 	generator := Generator on: [ :yielder | 20 timesRepeat: [ count := count + 1. yielder yield: count ] ] snapshotting: #(count) capacity: 2.
 	collected := OrderedCollection new.
@@ -80,7 +80,7 @@ GeneratorTest >> testCollectAndSelectAreLazyGenerators [
 { #category : #tests }
 GeneratorTest >> testInfiniteProducerIsStoppedByDetectAndClose [
 	| generator |
-	generator := Generator on: [ :yielder | | n | n := 0. [ true ] whileTrue: [ n := n + 1. yielder yield: n ] ] snapshotting: #() capacity: 4.
+	generator := Generator on: [ :yielder | | var n | n := 0. [ true ] whileTrue: [ n := n + 1. yielder yield: n ] ] snapshotting: #() capacity: 4.
 	self assert: 8 equals: (generator detect: [ :each | each > 7 ]).
 	self assert: generator isProducing.
 	self deny: generator isClosed.
@@ -110,7 +110,7 @@ GeneratorTest >> testProducerFailureReachesTheConsumer [
 
 { #category : #tests }
 GeneratorTest >> testConstructionIsRejectedBeforeAnyProcessExists [
-	| counter |
+	| var counter |
 	counter := 0.
 	self should: [ Generator on: [ :yielder | yielder yield: (counter := counter + 1) ] ] raise: InvalidCapture.
 	self should: [ Generator on: [ 1 ] ] raise: InvalidArgument.

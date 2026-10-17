@@ -20,6 +20,12 @@
 //!   compiler should report them as unreachable.
 //! - `true`, `false` and `nil` may appear as *unary selectors* (`RBCondition true`), in
 //!   which case they are ordinary [`Expression::Send`]s.
+//! - Temporaries are [`Temporary`] declarations carrying their form (ADR-012 §1): `| x |`
+//!   ([`TemporaryForm::Plain`]: an assign-once binding under the default `#immutable` package
+//!   policy, a mutable cell under `#classic`), `| var x |` ([`TemporaryForm::Var`]: a mutable
+//!   lexical cell) and `| x := expr |` ([`TemporaryForm::Initialised`]: a binding bound to
+//!   `expr` before the first statement, in declaration order). The parser records forms only;
+//!   what they mean is the compiler's scope analysis.
 
 use crate::Span;
 
@@ -31,7 +37,7 @@ pub struct MethodNode {
     /// The argument names, one per keyword part or one for a binary selector.
     pub arguments: Vec<Variable>,
     /// The declared temporaries.
-    pub temporaries: Vec<Variable>,
+    pub temporaries: Vec<Temporary>,
     /// Pragmas, in source order, whether written before or after the temporaries.
     pub pragmas: Vec<Pragma>,
     /// The body.
@@ -46,7 +52,7 @@ pub struct MethodNode {
 #[derive(Clone, Debug, PartialEq)]
 pub struct DoItNode {
     /// The declared temporaries.
-    pub temporaries: Vec<Variable>,
+    pub temporaries: Vec<Temporary>,
     /// The statements.
     pub statements: Vec<Statement>,
     /// Spans of all comments, in source order.
@@ -61,7 +67,7 @@ pub struct BlockNode {
     /// The block parameters (`:x`).
     pub arguments: Vec<Variable>,
     /// The declared temporaries.
-    pub temporaries: Vec<Variable>,
+    pub temporaries: Vec<Temporary>,
     /// The body.
     pub statements: Vec<Statement>,
     /// From `[` to `]` inclusive.
@@ -75,6 +81,66 @@ pub struct Variable {
     pub name: String,
     /// The span of the name.
     pub span: Span,
+}
+
+/// One declaration inside a temporaries bar (ADR-012 §1).
+#[derive(Clone, Debug, PartialEq)]
+pub struct Temporary {
+    /// The declared name and the span of the name.
+    pub variable: Variable,
+    /// How the temporary is declared.
+    pub form: TemporaryForm,
+    /// The whole declaration: from the `var` marker or the name to the end of the name or of
+    /// the initialiser.
+    pub span: Span,
+}
+
+impl Temporary {
+    /// A plain declaration `x` covering `variable`'s span.
+    pub fn plain(variable: Variable) -> Self {
+        let span = variable.span;
+        Self {
+            variable,
+            form: TemporaryForm::Plain,
+            span,
+        }
+    }
+
+    /// The declared name.
+    pub fn name(&self) -> &str {
+        &self.variable.name
+    }
+
+    /// The initialiser of an initialised declaration.
+    pub fn initialiser(&self) -> Option<&Expression> {
+        match &self.form {
+            TemporaryForm::Initialised { initialiser } => Some(initialiser),
+            _ => None,
+        }
+    }
+}
+
+/// The form of a temporary declaration (ADR-012 §1). Each form is defined by its binding-block
+/// desugaring (ADR-012 §3): a plain temporary bound by its one assignment statement is
+/// `[:x | rest] value: expr` at that statement, an initialised one is the same at the start of
+/// the body, and a `var` cell is the classic Smalltalk-80 temporary.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TemporaryForm {
+    /// `| x |`: an assign-once binding (a mutable cell under the `#classic` package policy).
+    Plain,
+    /// `| var x |`: a mutable lexical cell; `marker` is the span of the word `var`.
+    Var {
+        /// The span of the contextual marker `var`.
+        marker: Span,
+    },
+    /// `| x := expr |`: an immutable binding initialised before the first statement. The
+    /// initialiser is a primary — a literal, a variable, a block, a brace array or a
+    /// parenthesised expression — so that the next declaration cannot be mistaken for a
+    /// unary message (`| a := 0 b |` declares `a` and `b`).
+    Initialised {
+        /// The initialiser expression.
+        initialiser: Expression,
+    },
 }
 
 /// A method pragma such as `<primitive: 60>`.

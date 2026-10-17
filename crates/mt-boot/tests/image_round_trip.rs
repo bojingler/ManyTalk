@@ -170,7 +170,7 @@ const TEST_CLASSES: &[(&str, &str)] = &[
     ),
     (
         "Literals",
-        "Class { #name : #Literals, #superclass : #IdentityObject }\nLiterals >> literals [ ^ #(1 $a 'str' #sym #(nested 2) #[1 2 3] nil true false 1.5 123456789012345678901234567890 -5000000000000000000000 16r7FFFFFFFFFFFFFFF) ]\nLiterals >> big [ ^ 4611686018427387904 ]\nLiterals >> blocks [ | x | x := 1. ^ [ :y | x := x + y. [ ^ x ] ] ]\nLiterals >> withPrimitive [ <primitive: #yourself module: #Kernel effect: #pure error: code> ^ code ]\nLiterals >> pragma [ <conforms: 'F-1'> ^ Transcript ]\nLiterals >> arithmetic: n [ ^ n + 1 < 3 ]",
+        "Class { #name : #Literals, #superclass : #IdentityObject }\nLiterals >> literals [ ^ #(1 $a 'str' #sym #(nested 2) #[1 2 3] nil true false 1.5 123456789012345678901234567890 -5000000000000000000000 16r7FFFFFFFFFFFFFFF) ]\nLiterals >> big [ ^ 4611686018427387904 ]\nLiterals >> blocks [ | var x | x := 1. ^ [ :y | x := x + y. [ ^ x ] ] ]\nLiterals >> withPrimitive [ <primitive: #yourself module: #Kernel effect: #pure error: code> ^ code ]\nLiterals >> pragma [ <conforms: 'F-1'> ^ Transcript ]\nLiterals >> arithmetic: n [ ^ n + 1 < 3 ]",
     ),
 ];
 

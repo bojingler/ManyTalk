@@ -18,7 +18,7 @@ Class {
 { #category : #tests }
 ConformanceSchemasTest >> testSameTagNameDistinctTagIdentity [
 	<conforms: 'F-34.3-173'>
-	| schemaA schemaB dA dB caught |
+	| schemaA schemaB dA dB var caught |
 	schemaA := ExceptionEscapeSchema for: ConformanceTwinA.
 	schemaB := ExceptionEscapeSchema for: ConformanceTwinB.
 	self assert: schemaA tagName == #Twin.
@@ -99,7 +99,7 @@ ConformanceSchemasTest >> testReconstructionRunsNoConstructor [
 { #category : #tests }
 ConformanceSchemasTest >> testTypedReconstructionIsCaughtByClassWithPayload [
 	<conforms: 'F-34.3-177'>
-	| d caught |
+	| d var caught |
 	d := FailureDescription of: (ConformanceValidationFailure new setCode: 42; messageText: 'bad'; yourself).
 	self assert: d isTyped.
 	self assert: (d fieldAt: #code ifAbsent: [ nil ]) equals: 42.
@@ -132,7 +132,7 @@ ConformanceSchemasTest >> testOmittedFieldIsReconstructedAsDefault [
 { #category : #tests }
 ConformanceSchemasTest >> testValuePayloadSurvivesWithNonKeyField [
 	<conforms: 'F-34.3-179'>
-	| note ex d r shared |
+	| note ex var d r shared |
 	note := ConformanceNoteValue key: 1 note: 'x'.
 	ex := ConformanceValueCarrier new setNote: note; yourself.
 	d := FailureDescription of: ex.
@@ -169,7 +169,7 @@ ConformanceSchemasTest >> testValuePayloadSurvivesWithNonKeyField [
 { #category : #tests }
 ConformanceSchemasTest >> testDescriptiveSchemaDeliversTheTag [
 	<conforms: 'F-34.3-182'>
-	| d caught text |
+	| var d caught var text |
 	d := FailureDescription of: (ConformanceDescriptiveFailure new messageText: 'm'; yourself).
 	self assert: d isDescriptive.
 	self assert: d tag == #Described.
@@ -193,7 +193,7 @@ ConformanceSchemasTest >> testDescriptiveSchemaDeliversTheTag [
 { #category : #tests }
 ConformanceSchemasTest >> testCausalChainIsBounded [
 	<conforms: 'F-34.3-183'>
-	| e2 e3 e4 e5 root d a b |
+	| e2 e3 e4 e5 root var d a b |
 	e5 := Error new messageText: 'five'; yourself.
 	e4 := Error new messageText: 'four'; cause: e5; yourself.
 	e3 := Error new messageText: 'three'; cause: e4; yourself.
@@ -290,7 +290,7 @@ ConformanceSchemasTest >> testRepeatedOutcomeObservationsExposeSafeRecords [
 	producer's signal activation (§19.11.8 'no continuation back to the original signal'); it is
 	not resumable."
 	log := SharedStorage size: 1 initial: nil.
-	future := [ | ex | ex := ConformanceValidationFailure new setCode: 7. log at: 1 put: ex identityHash. ex signal ] futureSnapshotting: #(log).
+	future := [ | ex | ex := ConformanceValidationFailure new setCode: 7. log at: 1 put: ex identityHash. ex signal ] future.
 	first := future awaitOutcome.
 	second := future awaitOutcome.
 	self assert: first isFailed.

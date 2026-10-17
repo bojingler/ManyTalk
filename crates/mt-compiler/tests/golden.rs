@@ -1,6 +1,11 @@
 //! Golden-disassembly suite: representative methods compiled against a fixed class context
 //! and compared, as disassembly text, with `tests/golden/methods.txt`.
 //!
+//! The cases written before ADR-012 compile under the `#classic` policy, so their output is the
+//! pre-ADR-012 compiler's to the byte; the `ADR-012` cases compile under `#immutable` (the
+//! default) and show assign-once bindings (`popBindTemporary`), `var` cells, initialised
+//! bindings and the re-executed inlined blocks that become real sends (ADR-012 §3, §5).
+//!
 //! Run with `MANYTALK_UPDATE_GOLDEN=1` to rewrite the golden file after an intended change
 //! to the compiler or the disassembler, then review the diff.
 
@@ -8,8 +13,8 @@ use std::path::PathBuf;
 
 use mt_bytecode::EffectCategory;
 use mt_compiler::{
-    ClassContext, ClassVariable, GlobalNames, compile_doit_source, compile_method_source,
-    disassemble_method,
+    ClassContext, ClassVariable, CompileOptions, GlobalNames, TemporariesPolicy,
+    compile_doit_source_with, compile_method_source_with, disassemble_method,
 };
 
 #[derive(Clone, Copy)]
@@ -23,6 +28,7 @@ struct Case {
     name: &'static str,
     side: Side,
     source: &'static str,
+    policy: TemporariesPolicy,
 }
 
 const fn case(name: &'static str, source: &'static str) -> Case {
@@ -30,6 +36,7 @@ const fn case(name: &'static str, source: &'static str) -> Case {
         name,
         side: Side::Instance,
         source,
+        policy: TemporariesPolicy::Classic,
     }
 }
 
@@ -38,6 +45,7 @@ const fn class_side(name: &'static str, source: &'static str) -> Case {
         name,
         side: Side::Class,
         source,
+        policy: TemporariesPolicy::Classic,
     }
 }
 
@@ -46,6 +54,27 @@ const fn doit(name: &'static str, source: &'static str) -> Case {
         name,
         side: Side::DoIt,
         source,
+        policy: TemporariesPolicy::Classic,
+    }
+}
+
+/// An instance-side case under `#immutable` (ADR-012).
+const fn immutable(name: &'static str, source: &'static str) -> Case {
+    Case {
+        name,
+        side: Side::Instance,
+        source,
+        policy: TemporariesPolicy::Immutable,
+    }
+}
+
+/// A doit; doits compile under `#immutable` (ADR-012 §6).
+const fn immutable_doit(name: &'static str, source: &'static str) -> Case {
+    Case {
+        name,
+        side: Side::DoIt,
+        source,
+        policy: TemporariesPolicy::Immutable,
     }
 }
 
@@ -173,6 +202,50 @@ const CASES: &[Case] = &[
     ),
     doit("doit with explicit return", "^ Transcript"),
     doit("empty doit", ""),
+    immutable(
+        "ADR-012 assign-once temporary bound by its statement",
+        "setX: ax y: ay | old | old := x. x := ax. y := ay. ^ old",
+    ),
+    immutable(
+        "ADR-012 initialised binding and a var cell",
+        "count: n | total := 0 var sum | sum := total. 1 to: n do: [ :i | sum := sum + i ]. ^ sum",
+    ),
+    immutable(
+        "ADR-012 captured temporary is an immutable binding",
+        "adder: n | k | k := n * 2. ^ [ :a | a + k ]",
+    ),
+    immutable(
+        "ADR-012 captured var cell is a mutable cell",
+        "counter | var n | n := 0. ^ [ n := n + 1 ]",
+    ),
+    immutable(
+        "ADR-012 binding statement as the value of a block",
+        "last ^ [ :a | | t | t := a + 1 ]",
+    ),
+    immutable(
+        "ADR-012 inlined block bindings are reset and bound by popBindTemporary",
+        "nested: a ^ a ifTrue: [ | t | t := 1. t + 1 ] ifFalse: [ | u := 2 | u ]",
+    ),
+    immutable(
+        "ADR-012 to:do: body binding captured by a closure is a real send",
+        "collectBlocks | blocks | blocks := OrderedCollection new. 1 to: 3 do: [ :i | | t | t := i * 2. blocks add: [ t ] ]. ^ blocks",
+    ),
+    immutable(
+        "ADR-012 while body binding captured by a closure is a real send",
+        "drain: q | out | out := OrderedCollection new. [ q isEmpty ] whileFalse: [ | e | e := q next. out add: [ e ] ]. ^ out",
+    ),
+    immutable(
+        "ADR-012 conditional inside a loop with a captured binding is a real send",
+        "keep: q | out | out := OrderedCollection new. [ q isEmpty ] whileFalse: [ q next > 0 ifTrue: [ | e | e := q next. out add: [ e ] ] ]. ^ out",
+    ),
+    immutable(
+        "ADR-012 loop body binding not captured stays inlined",
+        "sumTo: n | var sum | sum := 0. 1 to: n do: [ :i | | t | t := i * i. sum := sum + t ]. ^ sum",
+    ),
+    immutable_doit(
+        "ADR-012 doit with a binding and a cell",
+        "| a var b | a := 3. b := a. b := b + 1. b",
+    ),
 ];
 
 fn class_context(side: Side) -> ClassContext {
@@ -207,9 +280,10 @@ fn render() -> String {
     let mut out = String::new();
     for case in CASES {
         let class = class_context(case.side);
+        let options = CompileOptions::with_temporaries(case.policy);
         let compiled = match case.side {
-            Side::DoIt => compile_doit_source(case.source, &class, &globals),
-            _ => compile_method_source(case.source, &class, &globals),
+            Side::DoIt => compile_doit_source_with(case.source, &class, &globals, options),
+            _ => compile_method_source_with(case.source, &class, &globals, options),
         };
         let method =
             compiled.unwrap_or_else(|e| panic!("{}: {}", case.name, e.describe(case.source)));

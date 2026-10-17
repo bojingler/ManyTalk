@@ -115,7 +115,7 @@ Dictionary >> = aDictionary [
 
 { #category : #comparing }
 Dictionary >> hash [
-	| hash |
+	| var hash |
 	hash := self size.
 	self keysDo: [ :key | hash := hash bitXor: key hash ].
 	^ hash bitAnd: 16r3FFFFFFF
@@ -184,7 +184,7 @@ Dictionary >> printElementsOn: aStream [
 
 { #category : #enumerating }
 Dictionary >> associationsDo: aBlock separatedBy: separatorBlock [
-	| first |
+	| var first |
 	first := true.
 	self associationsDo: [ :each |
 		first ifTrue: [ first := false ] ifFalse: [ separatorBlock value ].

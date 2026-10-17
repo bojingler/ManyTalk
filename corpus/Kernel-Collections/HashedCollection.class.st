@@ -56,7 +56,7 @@ HashedCollection >> keyOfSlot: slotContents [
 { #category : #private }
 HashedCollection >> scanFor: aKey [
 	"The index of the slot holding aKey, or of the empty slot where it would go."
-	| capacity index start |
+	| capacity var index start |
 	capacity := array size.
 	start := (self hashOf: aKey) \\ capacity + 1.
 	index := start.
@@ -93,7 +93,7 @@ HashedCollection >> storeSlot: slotContents [
 { #category : #private }
 HashedCollection >> removeSlotAt: index [
 	"Empty the slot and re-insert the following members of its probe chain."
-	| next slot |
+	| var next var slot |
 	array at: index put: nil.
 	tally := tally - 1.
 	next := index \\ array size + 1.

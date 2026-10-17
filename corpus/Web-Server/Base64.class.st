@@ -12,7 +12,7 @@ Base64 class >> alphabet [
 
 { #category : #encoding }
 Base64 class >> encode: aByteArray [
-	| alphabet writer size index |
+	| alphabet writer size var index |
 	alphabet := self alphabet.
 	writer := ByteWriter new.
 	size := aByteArray size.
@@ -45,7 +45,7 @@ Base64 class >> decode: aString [
 	writer := ByteWriter new.
 	size := aString size.
 	size \\ 4 = 0 ifFalse: [ ^ self error: 'Base64 text length is not a multiple of four' ].
-	1 to: size by: 4 do: [:index | | first second third fourth value |
+	1 to: size by: 4 do: [:index | | first second third fourth var value |
 		first := self valueOf: (aString at: index).
 		second := self valueOf: (aString at: index + 1).
 		third := self paddingOrValueOf: (aString at: index + 2).

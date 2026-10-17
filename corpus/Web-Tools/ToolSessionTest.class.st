@@ -286,7 +286,7 @@ ToolSessionTest >> testListsProtocolsWithSortedSelectors [
 
 { #category : #tests }
 ToolSessionTest >> testAnswersMethodSources [
-	| result pragmas |
+	| var result pragmas |
 	result := (self replyTo: '{"id": 1, "op": "code.source", "args": {"class": "Integer", "side": "instance", "selector": "+"}}') at: 'result'.
 	self assert: ((result at: 'source') beginsWith: '+ aNumber').
 	self assert: (result at: 'category') equals: 'arithmetic'.

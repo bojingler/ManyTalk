@@ -31,7 +31,7 @@ SafeCallableTest >> testImmutableBindingsDoNotBypassValidation [
 { #category : #tests }
 SafeCallableTest >> testMutableCapturesRequireExplicitSnapshots [
 	<conforms: 'F-34.3-145'>
-	| counter callable |
+	| var counter callable |
 	counter := 5.
 	"A mutable lexical cell without a snapshot policy fails construction before any handle
 	exists (§6.9.3, §6.9.9)."
@@ -49,7 +49,7 @@ SafeCallableTest >> testMutableCapturesRequireExplicitSnapshots [
 { #category : #tests }
 SafeCallableTest >> testEachInvocationReceivesPrivateCells [
 	<conforms: 'F-34.3-148'>
-	| counter callable maker first second |
+	| var counter callable maker first second |
 	counter := 0.
 	callable := [ counter := counter + 1. counter ] asSafeCallableSnapshotting: #(counter).
 	"Every invocation starts with its own cell: the increment of one invocation reaches
@@ -74,7 +74,7 @@ SafeCallableTest >> testEachInvocationReceivesPrivateCells [
 { #category : #tests }
 SafeCallableTest >> testRepeatedInvocationStartsFromTemplate [
 	<conforms: 'F-34.3-149'>
-	| counter callable |
+	| var counter callable |
 	counter := 0.
 	callable := [ counter := counter + 1. counter ] asSafeCallableSnapshotting: #(counter).
 	"The template recorded the cell's contents at construction; later changes of the source
@@ -103,7 +103,7 @@ SafeCallableTest >> testSynchronousInvocationPreservesProcessIdentity [
 { #category : #tests }
 SafeCallableTest >> testInvocationUsesCallerDynamicBindingsHandlersAndAllocationDomain [
 	<conforms: 'F-34.3-151'>
-	| reader signaller resumer domainReader allocator region outer member stranger |
+	| reader signaller resumer domainReader allocator region outer var member stranger |
 	"Dynamic bindings: the body reads the binding the invoking process has established."
 	reader := [ ConformanceDynamicContext current value ] asSafeCallable.
 	self assert: reader value == #unbound.
@@ -150,7 +150,7 @@ SafeCallableTest >> testLexicalNonLocalReturnRejectedBeforeConstruction [
 { #category : #tests }
 SafeCallableTest >> testReflectionCannotRecoverSourceCellsOrOmittedBindings [
 	<conforms: 'F-34.3-153'>
-	| secret counter callable mutator |
+	| secret var counter callable mutator |
 	secret := OrderedCollection new.
 	counter := 3.
 	callable := [ :increment | counter + increment ] asSafeCallableSnapshotting: #(counter).
@@ -184,14 +184,14 @@ SafeCallableTest >> testCapturedSharedReferenceKeepsItsMode [
 	"A read-only SharedReference is a protocol object a safe callable may capture (§6.9.3,
 	ADR-011 C.5); the capture keeps its mode: a write through it fails with OwnershipError
 	before the slot is touched."
-	writer := [ :i | ro at: i put: 9 ] asSafeCallableSnapshotting: #(ro).
+	writer := [ :i | ro at: i put: 9 ] asSafeCallable.
 	self should: [ writer value: 1 ] raise: OwnershipError.
 	self assert: (shared at: 1) equals: 0.
-	reader := [ :i | ro at: i ] asSafeCallableSnapshotting: #(ro).
+	reader := [ :i | ro at: i ] asSafeCallable.
 	shared at: 1 put: 5.
 	self assert: (reader value: 1) equals: 5.
 	"A read-write capture still writes."
-	rwWriter := [ :i | shared at: i put: 7 ] asSafeCallableSnapshotting: #(shared).
+	rwWriter := [ :i | shared at: i put: 7 ] asSafeCallable.
 	rwWriter value: 2.
 	self assert: (shared at: 2) equals: 7.
 	self assert: (reader value: 2) equals: 7.
@@ -225,7 +225,7 @@ SafeCallableTest >> testCallableResultsAreValidatedAtTheBoundary [
 { #category : #tests }
 SafeCallableTest >> testOrdinaryCapturedBlockIsInadmissibleWithoutConversion [
 	<conforms: 'F-34.3-143'>
-	| block callable future |
+	| var block callable future |
 	"§34.3 'ordinary captured blocks remaining inadmissible without explicit conversion'
 	(§6.9.1–6.9.2, §7.5; ADR-011 C.5 'BlockClosure: reject'): an ordinary block is rejected at
 	every boundary however it is bound — snapshotted into a child (BoundaryViolation before
@@ -241,7 +241,7 @@ SafeCallableTest >> testOrdinaryCapturedBlockIsInadmissibleWithoutConversion [
 	self should: [ future value ] raise: BoundaryViolation.
 	self assert: future isFailed.
 	callable := block asSafeCallable.
-	self assert: ([ callable value: 1 ] futureSnapshotting: #(callable)) value = 2.
+	self assert: ([ callable value: 1 ] future) value = 2.
 	self assert: [ [ 1 ] asSafeCallable ] future value value = 1.
 	self assert: (callable boundaryAssessmentFor: #child mode: #repeatedSharing) == #admissible
 ]
@@ -249,7 +249,7 @@ SafeCallableTest >> testOrdinaryCapturedBlockIsInadmissibleWithoutConversion [
 { #category : #tests }
 SafeCallableTest >> testOwnedAndOwnerBoundCapturesAreRejected [
 	<conforms: 'F-34.3-146'>
-	| owned control task |
+	| var owned var control var task |
 	"§34.3 'owned, borrowed, and actor-exclusive captures being rejected' (§6.9.3; ADR-011
 	C.5): a snapshotted process-owned collection, a region control capability and a task
 	control handle each fail construction with InvalidCapture before any handle exists, and the

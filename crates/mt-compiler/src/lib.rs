@@ -6,7 +6,9 @@
 //! `self`, nested dependencies), §6.8.4 (enforced immutable-binding form), §6.9.6 (lexical
 //! non-local returns), §5.4; ADR-004 (syntax policy, binding blocks, literal policy,
 //! brace arrays), ADR-005 (bytecode), ADR-006 hooks 4 and 9 (every store is a store
-//! instruction; every primitive is declared with an effect category).
+//! instruction; every primitive is declared with an effect category), ADR-012 (temporaries
+//! are assign-once bindings by default, `var` cells, initialised bindings, the package policy
+//! and the converter).
 //!
 //! # Entry points
 //!
@@ -15,6 +17,11 @@
 //! - [`compile_doit`] compiles an expression sequence into a `DoIt` method answering the
 //!   value of its last statement.
 //! - [`compile_method_source`] parses and compiles in one step.
+//! - The `_with` variants take [`CompileOptions`]: the package policy for plain temporaries
+//!   ([`TemporariesPolicy`], ADR-012 §6). The default is `#immutable`; doits always compile
+//!   under it (`Compiler evaluate:`, the workspace).
+//! - [`bindings`] is the ADR-012 rule analysis, [`convert`] the method-level converter behind
+//!   `manytalk convert` and [`plans`] the redundant-snapshot check behind `manytalk lint`.
 //!
 //! Every result has passed [`mt_bytecode::verify_method`]; a verifier rejection is
 //! reported as [`CompileErrorKind::Verifier`] and indicates a compiler defect.
@@ -33,6 +40,12 @@
 //! | `self := 1` (also from hand-built ASTs) | [`PolicyRule::CannotStoreIntoReservedWord`] |
 //! | `<primitive: 60>` | [`PolicyRule::NumberedPrimitive`] |
 //! | `t := super` | [`PolicyRule::SuperAsValue`] |
+//! | `\| x \| x := 1. x := 2` (under `#immutable`) | [`PolicyRule::ReassignedBinding`] |
+//! | `\| x \| c ifTrue: [ x := 1 ]` | [`PolicyRule::AssignmentInsideBlock`] |
+//! | `\| x \| ^ x := 1` | [`PolicyRule::AssignmentInExpression`] |
+//! | `\| x \| x foo. x := 1` | [`PolicyRule::UseBeforeAssignment`] |
+//! | `\| x \| b := [ x ]. x := 1` | [`PolicyRule::CaptureBeforeAssignment`] |
+//! | `\| x \| ^ 1` | [`PolicyRule::UnassignedBinding`] |
 //!
 //! Undeclared variables ([`CompileErrorKind::UndeclaredVariable`]), duplicate declarations
 //! and malformed primitive pragmas are errors as well.
@@ -41,7 +54,9 @@
 //!
 //! - Arguments occupy the first temporary slots; declared temporaries follow; inlined
 //!   blocks append their parameters (as [`mt_bytecode::TempKind::Binding`] slots) and
-//!   temporaries to the enclosing real scope.
+//!   temporaries to the enclosing real scope. An assign-once or initialised temporary is a
+//!   `Binding` slot written only by `popBindTemporary` (ADR-012 §3, §5); a `var` cell (and,
+//!   under `#classic`, every plain temporary) is a `Temporary` slot.
 //! - `ifTrue:`, `ifFalse:`, `ifTrue:ifFalse:`, `ifFalse:ifTrue:`, `and:`, `or:`,
 //!   `whileTrue:`, `whileFalse:`, `whileTrue`, `whileFalse`, `repeat` and `to:do:` with
 //!   literal blocks compile to jumps, as in every classic Smalltalk compiler; `to:do:`
@@ -51,7 +66,8 @@
 //!   immutable bindings of the enclosing scope, initialised by `popBindTemporary`.
 //!   Non-literal receivers and arity mismatches are ordinary sends. A binding block or a
 //!   `to:do:` whose parameter a closure captures inside a loop is also an ordinary send, so
-//!   that a captured immutable binding is never rebound (§6.8.4).
+//!   that a captured immutable binding is never rebound (§6.8.4); so is any inline form whose
+//!   re-executed block declares a binding temporary that a closure captures (ADR-012).
 //! - `{ a. b }` compiles to `Array with: a with: b` (up to six elements) or `Array new: n`
 //!   plus `at:put:`; `#( )` is a read-only identity array literal (ADR-004).
 //! - Arithmetic and comparison selectors use `sendSpecial`; `super` sends use `superSend`.
@@ -67,49 +83,105 @@
 //!   sources, see `tests/pharo_sources.rs`).
 //! - Every compiled method verifies; the verifier runs on every result.
 //! - A store into an argument, binding or reserved word is a compile error, never code.
+//! - Under `#immutable`, every temporary the compiler accepts satisfies ADR-012 §2; under
+//!   `#classic` the output is that of the pre-ADR-012 compiler.
 
+pub mod bindings;
 pub mod codegen;
+pub mod convert;
 pub mod error;
+pub mod plans;
 pub mod scope;
 
 pub use error::{CompileError, CompileErrorKind, PolicyRule};
+pub use mt_syntax::TemporariesPolicy;
 pub use scope::{ClassContext, ClassVariable, GlobalNames, GlobalScope, PermissiveGlobals};
 
 pub use mt_bytecode::{CompiledBlock, CompiledMethod, disassemble_method};
 
-use mt_syntax::ast::{DoItNode, MethodNode};
+use std::collections::BTreeSet;
+
+use mt_syntax::Span;
+use mt_syntax::ast::{DoItNode, Expression, MethodNode, Statement};
 
 use codegen::Compiler;
 
-/// Compiles a parsed method.
+/// How to compile: the package policy for plain temporaries (ADR-012 §6).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct CompileOptions {
+    /// `#immutable` (the default) or `#classic`.
+    pub temporaries: TemporariesPolicy,
+}
+
+impl CompileOptions {
+    /// Options with the given policy.
+    pub fn with_temporaries(temporaries: TemporariesPolicy) -> Self {
+        Self { temporaries }
+    }
+}
+
+/// Compiles a parsed method under the default policy (`#immutable`).
 pub fn compile_method(
     node: &MethodNode,
     class: &ClassContext,
     globals: &dyn GlobalScope,
 ) -> Result<CompiledMethod, CompileError> {
-    Compiler::new(class, globals, &node.selector).compile_method(node)
+    compile_method_with(node, class, globals, CompileOptions::default())
+}
+
+/// Compiles a parsed method under `options`.
+pub fn compile_method_with(
+    node: &MethodNode,
+    class: &ClassContext,
+    globals: &dyn GlobalScope,
+    options: CompileOptions,
+) -> Result<CompiledMethod, CompileError> {
+    Compiler::new(class, globals, &node.selector, options.temporaries).compile_method(node)
 }
 
 /// Compiles a doit into a `DoIt` method without arguments that answers the value of its
-/// last statement (or nil when empty).
+/// last statement (or nil when empty). Doits compile under `#immutable` (ADR-012 §6).
 pub fn compile_doit(
     node: &DoItNode,
     class: &ClassContext,
     globals: &dyn GlobalScope,
 ) -> Result<CompiledMethod, CompileError> {
-    Compiler::new(class, globals, "DoIt").compile_doit(node)
+    compile_doit_with(node, class, globals, CompileOptions::default())
 }
 
-/// Parses and compiles a method; a parse error becomes a [`CompileErrorKind::Syntax`]
-/// error with the parser's span and message.
+/// Compiles a doit under `options`; see [`compile_doit`].
+pub fn compile_doit_with(
+    node: &DoItNode,
+    class: &ClassContext,
+    globals: &dyn GlobalScope,
+    options: CompileOptions,
+) -> Result<CompiledMethod, CompileError> {
+    Compiler::new(class, globals, "DoIt", options.temporaries).compile_doit(node)
+}
+
+fn syntax_error(error: mt_syntax::ParseError) -> CompileError {
+    CompileError::new(CompileErrorKind::Syntax, error.message, error.span)
+}
+
+/// Parses and compiles a method under the default policy; a parse error becomes a
+/// [`CompileErrorKind::Syntax`] error with the parser's span and message.
 pub fn compile_method_source(
     source: &str,
     class: &ClassContext,
     globals: &dyn GlobalScope,
 ) -> Result<CompiledMethod, CompileError> {
-    let node = mt_syntax::parse_method(source)
-        .map_err(|e| CompileError::new(CompileErrorKind::Syntax, e.message, e.span))?;
-    compile_method(&node, class, globals)
+    compile_method_source_with(source, class, globals, CompileOptions::default())
+}
+
+/// Parses and compiles a method under `options`; see [`compile_method_source`].
+pub fn compile_method_source_with(
+    source: &str,
+    class: &ClassContext,
+    globals: &dyn GlobalScope,
+    options: CompileOptions,
+) -> Result<CompiledMethod, CompileError> {
+    let node = mt_syntax::parse_method(source).map_err(syntax_error)?;
+    compile_method_with(&node, class, globals, options)
 }
 
 /// Parses and compiles a doit; see [`compile_method_source`].
@@ -118,7 +190,104 @@ pub fn compile_doit_source(
     class: &ClassContext,
     globals: &dyn GlobalScope,
 ) -> Result<CompiledMethod, CompileError> {
-    let node = mt_syntax::parse_doit(source)
-        .map_err(|e| CompileError::new(CompileErrorKind::Syntax, e.message, e.span))?;
-    compile_doit(&node, class, globals)
+    compile_doit_source_with(source, class, globals, CompileOptions::default())
+}
+
+/// Parses and compiles a doit under `options`; see [`compile_doit_source`].
+pub fn compile_doit_source_with(
+    source: &str,
+    class: &ClassContext,
+    globals: &dyn GlobalScope,
+    options: CompileOptions,
+) -> Result<CompiledMethod, CompileError> {
+    let node = mt_syntax::parse_doit(source).map_err(syntax_error)?;
+    compile_doit_with(&node, class, globals, options)
+}
+
+/// The temporaries of `node` that the classic compile shares between evaluations of a
+/// re-executed inlined block (a loop body or condition, or an inlined block inside one) while
+/// a closure captures them: the converter keeps them `var`, because as bindings they would
+/// make the block a real closure with one binding per evaluation (ADR-012, codegen module
+/// documentation). Each is reported by the span of its name in the declaration.
+///
+/// The method is compiled under `#classic` against a context in which every name it uses
+/// without declaring it is an instance variable (capitalised names are globals), so no class
+/// context is needed; a method that does not compile under `#classic` for another reason
+/// returns that error.
+pub fn loop_shared_temporaries(node: &MethodNode) -> Result<Vec<Span>, CompileError> {
+    let mut names = BTreeSet::new();
+    collect_free_names(&node.statements, &mut names);
+    for temporary in &node.temporaries {
+        if let Some(initialiser) = temporary.initialiser() {
+            collect_names(initialiser, &mut names);
+        }
+    }
+    let names: Vec<&str> = names.iter().map(String::as_str).collect();
+    let class = ClassContext::new("Converted", &names, &[], false);
+    let mut compiler = Compiler::new(
+        &class,
+        &PermissiveGlobals,
+        &node.selector,
+        TemporariesPolicy::Classic,
+    );
+    compiler.record_findings = true;
+    compiler.compile_method(node)?;
+    Ok(compiler.findings.loop_shared)
+}
+
+/// Every lower-case variable name used in `statements` (declared or not; a declared name
+/// shadows the instance variable of the same name, so declared ones do no harm).
+fn collect_free_names(statements: &[Statement], names: &mut BTreeSet<String>) {
+    for statement in statements {
+        match statement {
+            Statement::Expression(value) | Statement::Return { value, .. } => {
+                collect_names(value, names)
+            }
+        }
+    }
+}
+
+fn collect_names(expression: &Expression, names: &mut BTreeSet<String>) {
+    let mut add = |name: &str| {
+        let lower = name.chars().next().is_some_and(|c| !c.is_uppercase());
+        if lower && !mt_syntax::lexer::is_reserved_word(name) {
+            names.insert(name.to_string());
+        }
+    };
+    match expression {
+        Expression::Literal { .. } => {}
+        Expression::Variable(variable) => add(&variable.name),
+        Expression::Assignment { target, value, .. } => {
+            add(&target.name);
+            collect_names(value, names);
+        }
+        Expression::Send {
+            receiver,
+            arguments,
+            ..
+        } => {
+            collect_names(receiver, names);
+            arguments.iter().for_each(|a| collect_names(a, names));
+        }
+        Expression::Cascade {
+            receiver, messages, ..
+        } => {
+            collect_names(receiver, names);
+            for message in messages {
+                message
+                    .arguments
+                    .iter()
+                    .for_each(|a| collect_names(a, names));
+            }
+        }
+        Expression::Block(block) => {
+            for temporary in &block.temporaries {
+                if let Some(initialiser) = temporary.initialiser() {
+                    collect_names(initialiser, names);
+                }
+            }
+            collect_free_names(&block.statements, names);
+        }
+        Expression::BraceArray { elements, .. } => collect_free_names(elements, names),
+    }
 }

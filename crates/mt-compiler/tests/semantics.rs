@@ -1,12 +1,14 @@
 //! Structural checks on compiled output: capture manifests (§6.8.3), non-local-return
-//! flags (§6.9.6), temporary kinds, special sends, inlining decisions and the verifier run.
+//! flags (§6.9.6), temporary kinds (ADR-012: assign-once bindings, `var` cells, initialised
+//! bindings), special sends, inlining decisions and the verifier run.
 
 use mt_bytecode::{
     CaptureEntry, CaptureKind, CompiledBlock, CompiledMethod, EffectCategory, Instruction, Literal,
     TempKind, verify_method,
 };
 use mt_compiler::{
-    ClassContext, GlobalNames, PermissiveGlobals, compile_doit_source, compile_method_source,
+    ClassContext, CompileOptions, GlobalNames, PermissiveGlobals, TemporariesPolicy,
+    compile_doit_source, compile_method_source, compile_method_source_with,
 };
 use mt_syntax::parse_doit;
 
@@ -16,6 +18,14 @@ fn class() -> ClassContext {
 
 fn compile(source: &str) -> CompiledMethod {
     let method = compile_method_source(source, &class(), &PermissiveGlobals)
+        .unwrap_or_else(|e| panic!("{source}: {}", e.describe(source)));
+    verify_method(&method).unwrap();
+    method
+}
+
+fn compile_classic(source: &str) -> CompiledMethod {
+    let options = CompileOptions::with_temporaries(TemporariesPolicy::Classic);
+    let method = compile_method_source_with(source, &class(), &PermissiveGlobals, options)
         .unwrap_or_else(|e| panic!("{source}: {}", e.describe(source)));
     verify_method(&method).unwrap();
     method
@@ -48,8 +58,8 @@ fn entry(name: &str, kind: CaptureKind, level: u16, index: u16) -> CaptureEntry 
 
 #[test]
 fn manifests_classify_dependencies_and_propagate_from_nested_blocks() {
-    // foo: arg | tmp | ^ [ :x | [ tmp := arg + x. self ] ]
-    let method = compile("foo: arg | tmp | ^ [ :x | [ tmp := arg + x. self ] ]");
+    // foo: arg | var tmp | ^ [ :x | [ tmp := arg + x. self ] ]
+    let method = compile("foo: arg | var tmp | ^ [ :x | [ tmp := arg + x. self ] ]");
     let outer = block(&method, 0);
     assert_eq!(outer.home_depth, 1);
     assert_eq!(
@@ -131,7 +141,7 @@ fn non_local_return_flags() {
 #[test]
 fn temporary_slot_kinds() {
     let method = compile(
-        "foo: a | t | 1 to: 2 do: [ :i | t := i ]. [ :b | t := b ] value: a. ^ [ :c | | u | u := c ]",
+        "foo: a | var t | 1 to: 2 do: [ :i | t := i ]. [ :b | t := b ] value: a. ^ [ :c | | u | u := c ]",
     );
     let kinds: Vec<(&str, TempKind)> = method
         .temps
@@ -157,7 +167,8 @@ fn temporary_slot_kinds() {
     assert_eq!(closure.num_args, 1);
     assert_eq!(closure.num_temps, 2);
     assert_eq!(closure.temps[0].kind, TempKind::Argument);
-    assert_eq!(closure.temps[1].kind, TempKind::Temporary);
+    // `u` is assigned once by its own statement: an assign-once binding (ADR-012).
+    assert_eq!(closure.temps[1].kind, TempKind::Binding);
     // Bindings are initialised with popBindTemporary, never stored.
     let code = instructions(&method.bytecodes);
     assert!(code.contains(&Instruction::PopBindTemporary(2)));
@@ -404,17 +415,184 @@ fn odd_but_legal_inputs_compile_and_verify() {
         "foo ^ true or: [ ^ 1 ]",
         "foo ^ [ [ [ ^ 1 ] ] ]",
         "foo ^ [ :a | [ :b | [ :c | a + b + c ] ] ]",
-        "foo | a | ^ [ a := [ a ] ]",
+        "foo | var a | ^ [ a := [ a ] ]",
         "foo ^ #(1 2 3) , #[1 2] , 'x' , #x",
         "foo ^ thisContext yourself; printString",
         "foo ^ super yourself; printString",
         "foo ^ self foo; bar; baz: [ :e | e ]",
         "foo ^ 1e100 + 2r1010 + 16rFF + 1.5s2 + -3",
         "foo ^ 100000000000000000000000",
-        "foo | a b c d e f g h | ^ { a. b. c. d. e. f. g. h }",
+        "foo | var a var b var c var d var e var f var g var h | ^ { a. b. c. d. e. f. g. h }",
+        "foo | a := 1 b := (a + 1) c := [ :x | x + b ] d := { a. b } | ^ c value: d size",
     ];
     for source in sources {
         let method = compile(source);
         assert!(!method.bytecodes.is_empty(), "{source}");
     }
+}
+
+/// ADR-012 §5: assign-once and initialised temporaries are `#binding` slots written only by
+/// `popBindTemporary`, imported as immutable bindings; `var` cells are `#temporary` slots and
+/// mutable cells; under `#classic` every plain temporary is a cell.
+#[test]
+fn temporaries_are_bindings_by_default() {
+    let source = "foo: a | b var c d := (a + 1) | b := a * 2. c := b. c := c + d. ^ [ b + c + d ]";
+    let method = compile(source);
+    let kinds: Vec<(&str, TempKind)> = method
+        .temps
+        .iter()
+        .map(|t| (t.name.as_str(), t.kind))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("a", TempKind::Argument),
+            ("b", TempKind::Binding),
+            ("c", TempKind::Temporary),
+            ("d", TempKind::Binding),
+        ]
+    );
+    let code = instructions(&method.bytecodes);
+    assert!(code.contains(&Instruction::PopBindTemporary(1)));
+    assert!(code.contains(&Instruction::PopBindTemporary(3)));
+    assert!(code.contains(&Instruction::PopStoreTemporary(2)));
+    assert!(!code.iter().any(|i| matches!(
+        i,
+        Instruction::StoreTemporary(1 | 3) | Instruction::PopStoreTemporary(1 | 3)
+    )));
+    // The initialiser runs before the first statement.
+    assert_eq!(
+        &code[..4],
+        &[
+            Instruction::PushTemporary(0),
+            Instruction::PushLiteral(0),
+            Instruction::SendSpecial(mt_bytecode::SpecialSelector::Plus),
+            Instruction::PopBindTemporary(3),
+        ]
+    );
+    assert_eq!(
+        block(&method, 2).manifest.entries,
+        vec![
+            entry("b", CaptureKind::ImmutableBinding, 1, 1),
+            entry("c", CaptureKind::MutableCell, 1, 2),
+            entry("d", CaptureKind::ImmutableBinding, 1, 3),
+        ]
+    );
+    // The same method in classic form: every plain temporary is a cell.
+    let classic = compile_classic(
+        "foo: a | b c d | d := a + 1. b := a * 2. c := b. c := c + d. ^ [ b + c + d ]",
+    );
+    assert!(
+        classic.temps[1..]
+            .iter()
+            .all(|t| t.kind == TempKind::Temporary)
+    );
+    let manifest = &classic
+        .literals
+        .iter()
+        .find_map(Literal::as_block)
+        .unwrap()
+        .manifest;
+    assert!(
+        manifest
+            .entries
+            .iter()
+            .all(|e| e.kind == CaptureKind::MutableCell)
+    );
+}
+
+/// A captured binding is never rebound (§6.8.4): an inlined block that runs more than once
+/// per activation and declares a binding a closure captures becomes a real block.
+#[test]
+fn reexecuted_inlined_blocks_with_captured_bindings_are_real_sends() {
+    let sends = |method: &CompiledMethod, selector: &str| {
+        method
+            .literals
+            .iter()
+            .any(|l| matches!(l, Literal::Symbol(s) if s == selector))
+    };
+    let real = [
+        (
+            "foo 1 to: 3 do: [ :i | | t | t := i. x add: [ t ] ]",
+            "to:do:",
+        ),
+        (
+            "foo [ x ] whileTrue: [ | t | t := y. x add: [ t ] ]",
+            "whileTrue:",
+        ),
+        (
+            "foo [ | t | t := y. x add: [ t ]. t ] whileTrue",
+            "whileTrue",
+        ),
+        ("foo [ | t | t := y. x add: [ t ] ] repeat", "repeat"),
+        (
+            "foo [ x ] whileTrue: [ y ifTrue: [ | t | t := y. x add: [ t ] ] ]",
+            "ifTrue:",
+        ),
+        (
+            "foo 1 to: 3 do: [ :i | y ifTrue: [ | t := i | x add: [ t ] ] ]",
+            "ifTrue:",
+        ),
+        (
+            "foo [ x ] whileTrue: [ [ :a | | t | t := a. x add: [ t ] ] value: y ]",
+            "value:",
+        ),
+    ];
+    for (source, selector) in real {
+        let method = compile(source);
+        assert!(sends(&method, selector), "{source} should send {selector}");
+    }
+    let inlined = [
+        // Not captured, a cell, or not re-executed: inlined as before.
+        ("foo 1 to: 3 do: [ :i | | t | t := i. x add: t ]", "to:do:"),
+        (
+            "foo 1 to: 3 do: [ :i | | var t | t := i. x add: [ t ] ]",
+            "to:do:",
+        ),
+        ("foo ^ y ifTrue: [ | t | t := y. [ t ] ]", "ifTrue:"),
+        (
+            "foo [ x ] whileTrue: [ y ifTrue: [ | t | t := y. x add: t ] ]",
+            "ifTrue:",
+        ),
+        (
+            "foo [ x ] whileTrue: [ x do: [ :e | | t | t := e. y add: [ t ] ] ]",
+            "whileTrue:",
+        ),
+    ];
+    for (source, selector) in inlined {
+        let method = compile(source);
+        assert!(
+            !sends(&method, selector),
+            "{source} should inline {selector}"
+        );
+    }
+    // Under #classic the same loops stay inlined (the cell is shared, as before ADR-012).
+    let method = compile_classic("foo 1 to: 3 do: [ :i | | t | t := i. x add: [ t ] ]");
+    assert!(!sends(&method, "to:do:"));
+}
+
+/// In an inlined block every temporary without an initialiser is reset before any initialiser
+/// runs, so an initialiser that reads a later-declared `var` cell sees `nil` on every iteration,
+/// as in a real block's fresh frame (ADR-012 §3).
+#[test]
+fn inlined_cells_are_reset_before_initialisers_run() {
+    let method =
+        compile("foo: q [ q isEmpty ] whileFalse: [ | a := b var b | b := q next. self note: a ]");
+    let slot = |name: &str| method.temps.iter().position(|t| t.name == name).unwrap() as u16;
+    let (a, b) = (slot("a"), slot("b"));
+    let code = instructions(&method.bytecodes);
+    let reset = code
+        .windows(2)
+        .position(|w| w == [Instruction::PushNil, Instruction::PopStoreTemporary(b)])
+        .expect("the cell is reset");
+    let initialised = code
+        .windows(2)
+        .position(|w| {
+            w == [
+                Instruction::PushTemporary(b),
+                Instruction::PopBindTemporary(a),
+            ]
+        })
+        .expect("the initialiser binds a");
+    assert!(reset < initialised, "{code:?}");
 }

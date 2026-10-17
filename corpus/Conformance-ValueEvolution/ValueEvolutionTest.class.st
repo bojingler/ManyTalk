@@ -208,7 +208,7 @@ ValueEvolutionTest >> testContainerMigrationHandlesKeyCollisionsAndChangedDomain
 { #category : #tests }
 ValueEvolutionTest >> testOldDescriptorsRemainAvailableForReflectionAndReconstruction [
 	<conforms: 'F-34.3-126'>
-	| original old descriptor newVersion rebuilt |
+	| original old descriptor newVersion var rebuilt |
 	original := ConformanceVersioned.
 	old := ConformanceVersioned a: 3 b: 4.
 	descriptor := old class valueDescriptor.

@@ -6,7 +6,9 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use mt_bytecode::{CompiledMethod, EffectCategory, Literal};
-use mt_compiler::{ClassContext, ClassVariable, CompileErrorKind, GlobalNames, compile_method};
+use mt_compiler::{
+    ClassContext, ClassVariable, CompileErrorKind, CompileOptions, GlobalNames, compile_method_with,
+};
 use mt_syntax::Span;
 use mt_syntax::tonel::{
     ClassDef, ClassKind, EscapeSchema, InstanceShape, MethodDef, TonelError, TonelPackage,
@@ -782,7 +784,7 @@ impl<'a> Planner<'a> {
                     self.compile_one(
                         &class.name,
                         def,
-                        &package.name,
+                        package,
                         &class.path,
                         false,
                         &scope,
@@ -805,7 +807,7 @@ impl<'a> Planner<'a> {
                     self.compile_one(
                         class_name,
                         def,
-                        &package.name,
+                        package,
                         &extension.path,
                         true,
                         &scope,
@@ -818,12 +820,14 @@ impl<'a> Planner<'a> {
         methods
     }
 
+    /// Compiles one method under its package's policy for plain temporaries (ADR-012 §6; an
+    /// extension method follows the package that defines it).
     #[allow(clippy::too_many_arguments)]
     fn compile_one(
         &mut self,
         class_name: &'a str,
         def: &MethodDef,
-        package: &str,
+        package: &TonelPackage,
         path: &Path,
         extension: bool,
         scope: &GlobalNames,
@@ -859,13 +863,14 @@ impl<'a> Planner<'a> {
             class_variables: self.class_variables(class_name),
             is_meta: def.class_side,
         };
-        match compile_method(&def.node, &context, scope) {
+        let options = CompileOptions::with_temporaries(package.temporaries);
+        match compile_method_with(&def.node, &context, scope, options) {
             Ok(method) => methods.push(PlannedMethod {
                 class_name: class_name.to_string(),
                 class_side: def.class_side,
                 selector: def.selector.clone(),
                 category: def.category.clone(),
-                package: package.to_string(),
+                package: package.name.clone(),
                 extension,
                 source: def.source.clone(),
                 path,
@@ -954,6 +959,7 @@ mod tests {
         TonelPackage {
             name: name.to_string(),
             requires: requires.iter().map(|s| s.to_string()).collect(),
+            temporaries: mt_syntax::TemporariesPolicy::default(),
             globals: globals
                 .iter()
                 .map(|s| GlobalDecl {
@@ -1001,6 +1007,52 @@ mod tests {
                 ],
             ),
         ]
+    }
+
+    #[test]
+    fn methods_compile_under_their_package_policy() {
+        // ADR-012 §6: #immutable by default, #classic as the package's choice; an extension
+        // follows the package that defines it.
+        let reassigning = "Class { #name : #Counter, #superclass : nil, #instVars : [ 'n' ] }
+Counter >> bump [ | t | t := n. t := t + 1. n := t ]";
+        let extension = "Extension { #name : #Counter }
+Counter >> twice [ | t | t := 1. t := t + 1. ^ t ]";
+        let mut classic = package("Legacy-Thing", &[], &[], &[reassigning], &[]);
+        classic.temporaries = mt_syntax::TemporariesPolicy::Classic;
+        let plan = BootPlan::build(std::slice::from_ref(&classic), &BootOptions::default());
+        assert!(plan.is_ok(), "{:#?}", plan.errors);
+        let method = &plan.methods[0].method;
+        assert_eq!(method.temps[0].kind, mt_bytecode::TempKind::Temporary);
+
+        let immutable = package("Native-Thing", &[], &[], &[reassigning], &[]);
+        let plan = BootPlan::build(std::slice::from_ref(&immutable), &BootOptions::default());
+        assert_eq!(plan.errors.len(), 1, "{:#?}", plan.errors);
+        let error = &plan.errors[0];
+        assert_eq!(
+            error.kind,
+            BootErrorKind::Compile(CompileErrorKind::Policy(
+                mt_compiler::PolicyRule::ReassignedBinding
+            ))
+        );
+        assert!(error.message.contains("declare `| var t |`"), "{error}");
+
+        let host = package("Legacy-Thing", &[], &[], &[reassigning], &[]);
+        let mut host = host;
+        host.temporaries = mt_syntax::TemporariesPolicy::Classic;
+        let extending = package(
+            "Native-Extension",
+            &["Legacy-Thing"],
+            &[],
+            &[],
+            &[extension],
+        );
+        let plan = BootPlan::build(&[host, extending], &BootOptions::default());
+        assert_eq!(plan.errors.len(), 1, "{:#?}", plan.errors);
+        assert!(
+            plan.errors[0].message.contains("Counter >> twice"),
+            "{}",
+            plan.errors[0]
+        );
     }
 
     #[test]

@@ -264,7 +264,9 @@ compares it, `manytalk inspect` prints `layout version:   2`, `crates/manytalk/t
 The `TEMPS` table's kind `#binding` now also records assign-once and initialised temporaries
 (`| x |`, `| x := expr |`); `var` cells are `#temporary`. The runtime's refusal of reflective
 stores into `#binding` slots covers them unchanged, so `BYTECODE_VERSION` stays 2 and no layout
-changes. The capture manifest classifies the former as `#immutableBinding`.
+changes. The capture manifest classifies the former as `#immutableBinding`. (Implemented by
+WS-B3: `Context >> tempAt:put:` had refused argument slots only and now reads the slot's kind from
+`TEMPS`; a binding statement is `popBindTemporary`, the only writer of `#binding` slots.)
 
 ## Consequences
 

@@ -1,10 +1,12 @@
-//! Negative tests: every ManyTalk policy rule (ADR-004), undeclared and duplicate variables,
-//! `super` misuse, malformed primitive pragmas, syntax errors and resource limits.
+//! Negative tests: every ManyTalk policy rule (ADR-004), the immutable-binding rules of
+//! ADR-012 §2, undeclared and duplicate variables, `super` misuse, malformed primitive pragmas,
+//! syntax errors and resource limits.
 
 use mt_bytecode::EffectCategory;
 use mt_compiler::{
-    ClassContext, CompileError, CompileErrorKind, GlobalNames, PermissiveGlobals, PolicyRule,
-    compile_doit_source, compile_method, compile_method_source,
+    ClassContext, CompileError, CompileErrorKind, CompileOptions, GlobalNames, PermissiveGlobals,
+    PolicyRule, TemporariesPolicy, compile_doit_source, compile_method, compile_method_source,
+    compile_method_source_with,
 };
 use mt_syntax::Span;
 use mt_syntax::ast::{Expression, Literal, MethodNode, Statement, Variable};
@@ -106,9 +108,16 @@ fn stores_into_arguments_and_bindings() {
     assert!(err.message.contains("argument a"), "{}", err.message);
     let err = error("foo ^ [ :b | b := 2 ] value: 1");
     assert!(err.message.contains("binding"), "{}", err.message);
-    // A temporary of an inlined block is a mutable cell.
+    // A temporary of an inlined block is bound by its own statement (ADR-012), a `var` one
+    // is a mutable cell.
     compile_method_source(
         "foo ^ [ :b | | t | t := b. t ] value: 1",
+        &class(),
+        &PermissiveGlobals,
+    )
+    .unwrap();
+    compile_method_source(
+        "foo ^ [ :b | | var t | t := b. t := t + 1. t ] value: 1",
         &class(),
         &PermissiveGlobals,
     )
@@ -308,7 +317,7 @@ fn syntax_errors_are_reported_with_their_span() {
 #[test]
 fn limits_on_literals_and_jumps() {
     // 65 540 distinct literals need more than a u16 literal index.
-    let mut source = String::from("big | t | ");
+    let mut source = String::from("big | var t | ");
     for i in 0..65_540 {
         source.push_str(&format!("t := {i}. "));
     }
@@ -328,7 +337,7 @@ fn limits_on_literals_and_jumps() {
     assert!(error.message.contains("jump"), "{}", error.message);
 
     // Just below the limit everything is fine and the ext prefix is used for literals.
-    let mut source = String::from("many | t | ");
+    let mut source = String::from("many | var t | ");
     for i in 0..300 {
         source.push_str(&format!("t := {i}. "));
     }
@@ -337,6 +346,187 @@ fn limits_on_literals_and_jumps() {
     assert_eq!(method.literals.len(), 300);
     let text = mt_compiler::disassemble_method(&method);
     assert!(text.contains("pushLiteral 299"), "{text}");
+}
+
+/// ADR-012 §2: each rule with its error kind, the span it points at and the fix it names.
+#[test]
+fn immutable_binding_rules() {
+    let cases: &[(&str, PolicyRule, &str)] = &[
+        (
+            "foo | x | x := 1. x := 2. ^ x",
+            PolicyRule::ReassignedBinding,
+            "x := 2",
+        ),
+        (
+            "foo | x | x := 1. x := x + 1",
+            PolicyRule::ReassignedBinding,
+            "x := x + 1",
+        ),
+        (
+            "foo | x := 1 | x := 2. ^ x",
+            PolicyRule::ReassignedBinding,
+            "x := 2",
+        ),
+        (
+            "foo | x | true ifTrue: [ x := 1 ]. ^ x",
+            PolicyRule::AssignmentInsideBlock,
+            "x := 1",
+        ),
+        (
+            "foo | x | 1 to: 3 do: [ :i | x := i ]. ^ x",
+            PolicyRule::AssignmentInsideBlock,
+            "x := i",
+        ),
+        (
+            "foo | x | [ x < 3 ] whileTrue: [ x := 3 ]",
+            PolicyRule::AssignmentInsideBlock,
+            "x := 3",
+        ),
+        (
+            "foo | x | #(1) do: [ :e | x := e ]. ^ x",
+            PolicyRule::AssignmentInsideBlock,
+            "x := e",
+        ),
+        (
+            "foo | x | [ :a | x := a ] value: 1. ^ x",
+            PolicyRule::AssignmentInsideBlock,
+            "x := a",
+        ),
+        (
+            "foo | x | ^ x := 1",
+            PolicyRule::AssignmentInExpression,
+            "x := 1",
+        ),
+        (
+            "foo | x | (x := self bar) isNil ifTrue: [ ^ nil ]. ^ x",
+            PolicyRule::AssignmentInExpression,
+            "(x := self bar)",
+        ),
+        (
+            "foo | a b | a := b := 1. ^ a",
+            PolicyRule::AssignmentInExpression,
+            "b := 1",
+        ),
+        (
+            "foo | x | self bar: x. x := 1",
+            PolicyRule::UseBeforeAssignment,
+            "x",
+        ),
+        ("foo | x | x := x", PolicyRule::UseBeforeAssignment, "x"),
+        (
+            "foo | a := b b := 1 | ^ a",
+            PolicyRule::UseBeforeAssignment,
+            "b",
+        ),
+        (
+            "foo | x b | b := [ x ]. x := 1. ^ b",
+            PolicyRule::CaptureBeforeAssignment,
+            "x",
+        ),
+        (
+            "foo | x | true ifTrue: [ self bar: x ]. x := 1",
+            PolicyRule::CaptureBeforeAssignment,
+            "x",
+        ),
+        ("foo | x | ^ x", PolicyRule::UnassignedBinding, "x"),
+        ("foo | x | ^ 1", PolicyRule::UnassignedBinding, "x"),
+        (
+            "foo ^ [ :a | | t | a > 0 ifTrue: [ t := a ]. t ]",
+            PolicyRule::AssignmentInsideBlock,
+            "t := a",
+        ),
+    ];
+    for (source, rule, excerpt) in cases {
+        policy(source, *rule, excerpt);
+        let error = error(source);
+        assert!(error.is_binding_rule(), "{source}");
+        assert!(
+            error.message.contains("ADR-012"),
+            "{source}: {}",
+            error.message
+        );
+    }
+    for source in [
+        "foo | x | x := 1. x := 2. ^ x",
+        "foo | x | true ifTrue: [ x := 1 ]. ^ x",
+        "foo | x | ^ x := 1",
+        "foo | x | self bar: x. x := 1",
+        "foo | x b | b := [ x ]. x := 1. ^ b",
+        "foo | x | ^ x",
+    ] {
+        let message = error(source).message;
+        assert!(message.contains("| var x |"), "{source}: {message}");
+    }
+    // Other errors are reported before a binding violation.
+    kind(
+        "foo | x | x := zork. x := 2",
+        CompileErrorKind::UndeclaredVariable,
+        "zork",
+    );
+    policy(
+        "foo | t | t := super. ^ t",
+        PolicyRule::SuperAsValue,
+        "super",
+    );
+    // The first violation in source order wins.
+    let error = error("foo | a b | b := 1. a := 1. a := 2. b := 2");
+    assert_eq!(
+        error
+            .span
+            .slice("foo | a b | b := 1. a := 1. a := 2. b := 2"),
+        "a := 2"
+    );
+}
+
+/// The forms that satisfy the rule compile, and `#classic` accepts what `#immutable` rejects.
+#[test]
+fn conforming_forms_and_the_classic_policy() {
+    for source in [
+        "foo | x | x := 1. ^ x",
+        "foo | x | self bar. x := 1. ^ [ x ]",
+        "foo | var x | x := 1. x := 2. ^ [ x := 3 ]",
+        "foo | var x | ^ x",
+        "foo | x := 1 y := (x + 1) | ^ y",
+        "foo | count := 0  var total  item | total := count. item := 3. ^ total + item",
+        "foo ^ [ :a | | t | t := a + 1 ]",
+        "foo 1 to: 3 do: [ :i | | t | t := i * i. self bar: t ]",
+        "foo | ec | <primitive: #p error: ec> ^ ec",
+        "foo <primitive: #p error: ec> ^ ec",
+    ] {
+        compile_method_source(source, &class(), &PermissiveGlobals)
+            .unwrap_or_else(|e| panic!("{source}: {}", e.describe(source)));
+    }
+    let classic = CompileOptions::with_temporaries(TemporariesPolicy::Classic);
+    for source in [
+        "foo | x | x := 1. x := 2. ^ x",
+        "foo | x | true ifTrue: [ x := 1 ]. ^ x",
+        "foo | x | ^ x := 1",
+        "foo | x | ^ x",
+        "foo | var x x2 := 3 | x := 1. ^ x2",
+    ] {
+        compile_method_source_with(source, &class(), &PermissiveGlobals, classic)
+            .unwrap_or_else(|e| panic!("{source}: {}", e.describe(source)));
+    }
+    // An initialised binding stays a binding under #classic.
+    let error = compile_method_source_with(
+        "foo | x := 1 | x := 2",
+        &class(),
+        &PermissiveGlobals,
+        classic,
+    )
+    .unwrap_err();
+    assert_eq!(
+        error.kind,
+        CompileErrorKind::Policy(PolicyRule::ReassignedBinding)
+    );
+    // Doits compile under #immutable.
+    let error =
+        compile_doit_source("| a | a := 1. a := 2. a", &class(), &PermissiveGlobals).unwrap_err();
+    assert_eq!(
+        error.kind,
+        CompileErrorKind::Policy(PolicyRule::ReassignedBinding)
+    );
+    compile_doit_source("| var a | a := 1. a := 2. a", &class(), &PermissiveGlobals).unwrap();
 }
 
 #[test]

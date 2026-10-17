@@ -61,7 +61,7 @@ ValueSequence >> do: aBlock [
 ValueSequence >> do: aBlock separatedBy: separatorBlock [
 	"Evaluate aBlock with each element and separatorBlock between consecutive elements (as
 	Iterable >> do:separatedBy:)."
-	| first |
+	| var first |
 	first := true.
 	self do: [ :each |
 		first ifTrue: [ first := false ] ifFalse: [ separatorBlock value ].
@@ -118,7 +118,7 @@ ValueSequence >> detect: aBlock [
 
 { #category : #enumerating }
 ValueSequence >> inject: initialValue into: aBlock [
-	| accumulator |
+	| var accumulator |
 	accumulator := initialValue.
 	self do: [ :each | accumulator := aBlock value: accumulator value: each ].
 	^ accumulator

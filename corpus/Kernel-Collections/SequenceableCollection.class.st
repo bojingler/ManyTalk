@@ -60,7 +60,7 @@ SequenceableCollection >> = aCollection [
 
 { #category : #comparing }
 SequenceableCollection >> hash [
-	| hash |
+	| var hash |
 	hash := self class name hash.
 	1 to: (self size min: 8) do: [ :index | hash := (hash bitXor: (self at: index) hash) * 31 bitAnd: 16r3FFFFFFF ].
 	^ hash
@@ -197,7 +197,7 @@ SequenceableCollection >> sorted: sortBlock [
 SequenceableCollection >> mergeSorted: left with: right using: sortBlock [
 	"The stable merge of the two sorted Arrays left and right into a new Array: an element of
 	left precedes an element of right unless sortBlock says the right one may not follow it."
-	| result i j |
+	| result var i var j |
 	result := Array new: left size + right size.
 	i := 1.
 	j := 1.

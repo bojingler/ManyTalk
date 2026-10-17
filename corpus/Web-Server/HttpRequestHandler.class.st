@@ -67,7 +67,7 @@ HttpRequestHandler >> sessionClass: aClassOrNil [
 { #category : #serving }
 HttpRequestHandler >> handleConnection: aSocket [
 	"Serve one request on aSocket to completion: answer it and close the socket, answering nil, or upgrade it and answer the session the session class created, leaving the socket open. A failure concerns this connection only: a non-network error is answered with status 500 when the socket still works."
-	| session |
+	| var session |
 	session := nil.
 	[ [ session := self serve: aSocket ]
 		on: Error

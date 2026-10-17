@@ -7,7 +7,7 @@
 
 use crate::ast::{
     BlockNode, DoItNode, Expression, Literal, Message, MessageKind, MethodNode, Pragma, Statement,
-    Variable,
+    Temporary, TemporaryForm, Variable,
 };
 use crate::lexer::{Lexer, NumberKind, NumberParts, Token, TokenKind, is_reserved_word};
 use crate::{ParseError, Span};
@@ -296,7 +296,7 @@ impl<'a> Parser<'a> {
     }
 
     /// Parses `| a b |` (or `||`) if present.
-    fn temporaries(&mut self) -> Result<Vec<Variable>, ParseError> {
+    fn temporaries(&mut self) -> Result<Vec<Temporary>, ParseError> {
         if self.at_binary("||") {
             self.advance()?;
             return Ok(Vec::new());
@@ -308,11 +308,24 @@ impl<'a> Parser<'a> {
         self.temporaries_after_bar()
     }
 
-    /// Parses the names and closing bar of a temporaries list whose opening bar is consumed.
-    fn temporaries_after_bar(&mut self) -> Result<Vec<Variable>, ParseError> {
+    /// Parses the declarations and closing bar of a temporaries list whose opening bar is
+    /// consumed (ADR-012 §1): `x`, `var x` (`var` is a marker only when an identifier follows
+    /// it, so `| var |` still declares a temporary named `var`) and `x := primary`.
+    fn temporaries_after_bar(&mut self) -> Result<Vec<Temporary>, ParseError> {
         let mut temporaries = Vec::new();
         while self.at(TokenKind::Identifier) {
-            temporaries.push(self.variable_name("temporary name")?);
+            let declaration = self.temporary()?;
+            let initialised = matches!(declaration.form, TemporaryForm::Initialised { .. });
+            temporaries.push(declaration);
+            if initialised && !self.at(TokenKind::Identifier) && !self.at_binary("|") {
+                return self.err(
+                    format!(
+                        "'|' or a declaration expected after the initialiser, found {}: an initialiser is a literal, a variable, a block or a parenthesised expression (write `| x := (a foo: b) |`)",
+                        self.describe()
+                    ),
+                    self.tok.span,
+                );
+            }
         }
         if !self.at_binary("|") {
             return self.err(
@@ -325,6 +338,42 @@ impl<'a> Parser<'a> {
         }
         self.advance()?;
         Ok(temporaries)
+    }
+
+    /// Parses one declaration of a temporaries list; the current token is an identifier.
+    fn temporary(&mut self) -> Result<Temporary, ParseError> {
+        let start = self.tok.span;
+        if self.text(self.tok) == "var" && self.peek_kind() == Some(TokenKind::Identifier) {
+            let marker = self.advance()?.span;
+            let variable = self.variable_name("temporary name after 'var'")?;
+            if self.at(TokenKind::Assign) {
+                return self.err(
+                    format!(
+                        "a 'var' cell takes no initialiser: declare `| var {} |` and assign it in a statement",
+                        variable.name
+                    ),
+                    self.tok.span,
+                );
+            }
+            let span = marker.to(variable.span);
+            return Ok(Temporary {
+                variable,
+                form: TemporaryForm::Var { marker },
+                span,
+            });
+        }
+        let variable = self.variable_name("temporary name")?;
+        if !self.at(TokenKind::Assign) {
+            return Ok(Temporary::plain(variable));
+        }
+        self.advance()?;
+        let initialiser = self.primary()?;
+        let span = start.to(initialiser.span());
+        Ok(Temporary {
+            variable,
+            form: TemporaryForm::Initialised { initialiser },
+            span,
+        })
     }
 
     // ----- statements -----------------------------------------------------------------
@@ -1069,7 +1118,7 @@ mod tests {
     #[test]
     fn temporaries_and_pragmas_in_either_order() {
         let m = method("foo | a b | <primitive: 60> <foo> ^ a");
-        let names: Vec<_> = m.temporaries.iter().map(|t| t.name.as_str()).collect();
+        let names: Vec<_> = m.temporaries.iter().map(|t| t.name()).collect();
         assert_eq!(names, ["a", "b"]);
         assert_eq!(m.pragmas.len(), 2);
         assert_eq!(m.pragmas[0].selector, "primitive:");
@@ -1093,7 +1142,7 @@ mod tests {
                 symbol("ec")
             ]
         );
-        assert_eq!(m.temporaries[0].name, "x");
+        assert_eq!(m.temporaries[0].name(), "x");
 
         let m = method("foo <foo: #(a b) bar: -1> < + 3> <x: true y: nil z: $a w: #[1]> ^ nil");
         assert_eq!(
@@ -1168,6 +1217,167 @@ mod tests {
             method_error("foo x. <foo>")
                 .message
                 .contains("expression expected")
+        );
+    }
+
+    /// Renders a temporaries list as `name`, `var name` or `name := <initialiser>`.
+    fn render_temporaries(temporaries: &[Temporary]) -> Vec<String> {
+        temporaries
+            .iter()
+            .map(|t| match &t.form {
+                TemporaryForm::Plain => t.name().to_string(),
+                TemporaryForm::Var { .. } => format!("var {}", t.name()),
+                TemporaryForm::Initialised { initialiser } => {
+                    format!("{} := {}", t.name(), render(initialiser))
+                }
+            })
+            .collect()
+    }
+
+    /// Parser goldens for the declaration forms of ADR-012 §1.
+    #[test]
+    fn temporaries_declaration_forms() {
+        let cases: &[(&str, &[&str])] = &[
+            ("foo | a b | ^ a", &["a", "b"]),
+            ("foo | var a | ^ a", &["var a"]),
+            (
+                "foo | count := 0  var total  item | ^ item",
+                &["count := 0", "var total", "item"],
+            ),
+            (
+                "foo | a := -1 b := 1.5 c := $x d := 'it''s' e := #sym f := #(1 2) g := #[3] h := nil | ^ a",
+                &[
+                    "a := -1",
+                    "b := 1.5",
+                    "c := $x",
+                    "d := 'it's'",
+                    "e := #sym",
+                    "f := #(2)",
+                    "g := #[1]",
+                    "h := nil",
+                ],
+            ),
+            (
+                "foo | a := x b := self c := thisContext | ^ a",
+                &["a := x", "b := self", "c := thisContext"],
+            ),
+            (
+                "foo | a := [ :e | e ] b := { 1. 2 } c := (x foo: 1) d := (1 + 2) | ^ a",
+                &[
+                    "a := [1 args, 0 temps, 1 stmts]",
+                    "b := {2}",
+                    "c := (x foo: 1)",
+                    "d := (1 + 2)",
+                ],
+            ),
+            // `var` is a marker only when an identifier follows inside the bar.
+            ("foo | var | ^ var", &["var"]),
+            ("foo | var := 3 | ^ var", &["var := 3"]),
+            ("foo | var var | ^ var", &["var var"]),
+            ("foo | x var | ^ x", &["x", "var"]),
+            // The initialiser is a primary: the next identifier starts a declaration.
+            ("foo | x := self foo | ^ x", &["x := self", "foo"]),
+            (
+                "foo | x := 3 var y z := y | ^ x",
+                &["x := 3", "var y", "z := y"],
+            ),
+        ];
+        for (source, expected) in cases {
+            let m = method(source);
+            assert_eq!(render_temporaries(&m.temporaries), *expected, "{source}");
+        }
+        // Outside a temporaries bar `var` is an ordinary identifier.
+        assert_eq!(render(&expression("var := var foo")), "(var := (var foo))");
+        // Blocks and doits take the same forms, `||` included.
+        let e = expression("[ :a | | b := a var c | c := b. c ]");
+        let Expression::Block(block) = &e else {
+            panic!("{e:?}")
+        };
+        assert_eq!(render_temporaries(&block.temporaries), ["b := a", "var c"]);
+        let e = expression("[ :a || b := (a + 1) | b ]");
+        let Expression::Block(block) = &e else {
+            panic!("{e:?}")
+        };
+        assert_eq!(render_temporaries(&block.temporaries), ["b := (a + 1)"]);
+        let doit = parse_doit("| x := 3 var y | y := x. y + 1").unwrap();
+        assert_eq!(render_temporaries(&doit.temporaries), ["x := 3", "var y"]);
+        assert_eq!(doit.statements.len(), 2);
+    }
+
+    #[test]
+    fn temporaries_declaration_spans() {
+        let src = "foo | a var b c := (1 + 2) | ^ a";
+        let m = method(src);
+        assert_eq!(m.temporaries[0].span.slice(src), "a");
+        assert_eq!(m.temporaries[0].variable.span.slice(src), "a");
+        assert_eq!(m.temporaries[1].span.slice(src), "var b");
+        assert_eq!(m.temporaries[1].variable.span.slice(src), "b");
+        let TemporaryForm::Var { marker } = m.temporaries[1].form else {
+            panic!("{:?}", m.temporaries[1])
+        };
+        assert_eq!(marker.slice(src), "var");
+        assert_eq!(m.temporaries[2].span.slice(src), "c := (1 + 2)");
+        assert_eq!(
+            m.temporaries[2].initialiser().map(|e| e.span().slice(src)),
+            Some("(1 + 2)")
+        );
+        assert_eq!(m.temporaries[0].initialiser(), None);
+        assert_eq!(m.statements.len(), 1);
+    }
+
+    #[test]
+    fn temporaries_declaration_errors() {
+        let hint = "an initialiser is a literal, a variable, a block or a parenthesised expression";
+        for source in [
+            "foo | x := 3 + 4 | ^ x",
+            "foo | x := y foo: 3 | ^ x",
+            "foo | x := 3. y | ^ x",
+            "foo | x := 3 || ^ x",
+        ] {
+            let error = method_error(source);
+            assert!(error.message.contains(hint), "{source}: {}", error.message);
+        }
+        assert_eq!(
+            method_error("foo | x := 3 + 4 | ^ x")
+                .span
+                .slice("foo | x := 3 + 4 | ^ x"),
+            "+"
+        );
+        let error = method_error("foo | var x := 3 | ^ x");
+        assert!(
+            error.message.contains("a 'var' cell takes no initialiser"),
+            "{}",
+            error.message
+        );
+        assert!(
+            method_error("foo | x := | ^ x")
+                .message
+                .contains("expression expected, found binary selector '|'")
+        );
+        assert!(
+            method_error("foo | x := ^ 3 | ^ x")
+                .message
+                .contains("unexpected '^'")
+        );
+        assert!(
+            method_error("foo | var self | ^ 1")
+                .message
+                .contains("reserved word 'self'")
+        );
+        assert!(
+            method_error("foo | self := 3 | ^ 1")
+                .message
+                .contains("reserved word 'self'")
+        );
+        assert!(
+            method_error("foo | x := 3").message.contains(
+                "'|' or a declaration expected after the initialiser, found end of input"
+            )
+        );
+        assert!(
+            expression_error("[ :a | | b := a + 1 | b ]")
+                .message
+                .contains(hint)
         );
     }
 
@@ -1405,7 +1615,7 @@ mod tests {
         };
         let args: Vec<_> = block.arguments.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(args, ["a", "b"]);
-        assert_eq!(block.temporaries[0].name, "t");
+        assert_eq!(block.temporaries[0].name(), "t");
         assert_eq!(block.statements.len(), 2);
         assert_eq!(block.span, Span::new(0, 31));
 
@@ -1538,7 +1748,7 @@ mod tests {
         );
 
         let doit = parse_doit("| x | x := 3. x + 4.").unwrap();
-        assert_eq!(doit.temporaries[0].name, "x");
+        assert_eq!(doit.temporaries[0].name(), "x");
         assert_eq!(doit.statements.len(), 2);
         assert_eq!(doit.span, Span::new(0, 20));
         assert!(parse_doit("").unwrap().statements.is_empty());

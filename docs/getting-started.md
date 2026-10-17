@@ -98,6 +98,16 @@ target/release/manytalk run --eval '7 isPrime'
 Primitives are symbolic `<primitive: #name>` pragmas documented in `corpus/PRIMITIVES.md`; the
 image inspector lists which ones this binary implements.
 
+Temporaries come in three forms (ADR-012). A plain `| x |` is an assign-once binding: exactly one
+statement `x := expr.` in its own method or block assigns it, before any read and before any
+block uses it. `| x := expr |` binds it before the first statement (the initialiser is a literal,
+a variable, a block or a parenthesised expression), and `| var total |` declares a classic mutable
+cell for accumulators, loop counters and anything a block assigns. Bindings cross into futures and
+safe callables by copy without a capture plan; only `var` cells need `futureSnapshotting:`. The
+compiler names the fix when a temporary breaks the rule (`declare | var x |`);
+`manytalk convert <dir> --in-place` adds the markers to classic code, and `manytalk lint corpus`
+lists snapshot-plan entries that have become redundant.
+
 ## 5. Run the tests
 
 The conformance suite lives in the image: every `TestCase` subclass of the corpus. `manytalk test`

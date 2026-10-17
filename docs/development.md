@@ -28,12 +28,16 @@
 | `python3 web/embed.py [--check]` | Regenerate (or verify) `corpus/Web-Assets/WebAssets.class.st` from `web/` |
 | `cargo test -p mt-boot --test corpus` | Read and compile the whole corpus; fails on any read or compile error |
 | `MANYTALK_PHARO_SOURCES=<file> cargo test -p mt-syntax --release -- pharo` | Parser acceptance over the Pharo 12 sources (skipped without the variable) |
-| `MANYTALK_PHARO_SOURCES=<file> cargo test -p mt-compiler --test pharo_sources --release` | Compiler property test over the Pharo 12 sources |
+| `MANYTALK_PHARO_SOURCES=<file> cargo test -p mt-compiler --test pharo_sources --release` | Compiler property tests over the Pharo 12 sources: under `#classic` every method compiles or fails by policy; ADR-012 §8: every method that compiles is converted in memory and compiles under `#immutable` with zero rejections, bytecode equal up to the reclassified temporaries (prints how many gained `var`, by reason) |
+| `cargo test -p mt-boot --test temporaries` | ADR-012 on the corpus: converting it changes nothing, no redundant snapshot plan is left, and every method compiles under `#immutable` to the bytecode of its `--to-classic` form under `#classic` up to the reclassification |
 | `MANYTALK_UPDATE_GOLDEN=1 cargo test -p mt-compiler --test golden` | Rewrite the compiler's golden disassembly file after an intended change |
 | `manytalk build corpus -o build/kernel.mtimage [--no-sources] [--no-boot]` | Compile the corpus into an image: lower, run `Smalltalk bootstrap` in the shared boot process (ADR-009), save; `--no-boot` writes a pre-boot image |
 | `manytalk verify corpus build/kernel.mtimage` | Recompile and compare against the image |
 | `manytalk run --eval '3+4' [--image PATH] [--seed N]` | Evaluate an expression headlessly in the image (built from `corpus/` when missing) in a process under the reference executor; a deadlock prints `deadlock: parked at #x waiting for #y` and exits 1 |
 | `manytalk inspect build/kernel.mtimage` | Describe an image: header, segments, classes, primitives, well-known classes |
+| `manytalk inspect corpus` | Describe a corpus directory: the packages in load order with their temporaries policy (`#immutable` or `#classic`, ADR-012 §6), classes, methods and requirements |
+| `manytalk convert <dir> [--in-place \| --out DIR] [--to-classic] [--initialised] [--verbose]` | ADR-012 §7 converter over a corpus or one package: marks `var` on every plain temporary that breaks the assign-once rule or that a closure captures in a re-executed inlined block, nothing else; a dry run without `--in-place`/`--out`; `--to-classic` is the inverse (drops markers, expands `\| x := e \|`), `--initialised` folds a scope's first binding statement into `\| x := e \|`; idempotent, the output is re-read and re-analysed before it is written, manifests are never edited |
+| `manytalk lint <corpus-dir> [--fix]` | Compiles the corpus as `build` does and reports (`file:line:column: redundant-snapshot: …`, exit 1 on findings) every snapshot-plan entry that names an immutable binding; `--fix` removes them, an empty plan becoming the plain message (`futureSnapshotting: #()` → `future`, `asSafeCallableSnapshotting: #()` → `asSafeCallable`, `execute: b snapshotting: #()` → `execute: b`, …) |
 | `manytalk test [--image PATH] [--filter TEXT] [--coverage -o build/results.json] [--seed N \| --seeds A..B] [--timeout S]` | Run the image's SUnit tests, one logical process per test under the reference executor (ADR-011 A.1), once per seed; `--coverage` writes the results schema that `tools/conformance_results.py` ingests (`run.mode`, `run.seed`/`run.seeds`, per test `seed` or `seeds_run`/`failed_seeds`, `orders`, `checkpoints`); every failure message names its seed; a deadlock is an `error`; an unhandled `TestSkipped` (`TestCase >> skip:`) is `skipped` with its reason |
 | `manytalk serve [--image PATH] [--port N] [--assets-dir web/]` | Start the image's web server on 127.0.0.1: prints `serving http://127.0.0.1:<port>/?token=…` once and serves the browser transcript and workspace until Ctrl-C; `--assets-dir` serves the page from disk while developing `web/` (docs/web-tools.md). The server process runs under the reference executor and parks on its socket operations instead of blocking the thread |
 | `cargo build --features fault-injection -p manytalk` | A development binary whose `RuntimeFaultInjection failAt:class:operation:nth:during:` installs a governor (production binaries answer `#notAvailable`) |
@@ -68,8 +72,8 @@ spikes/          throwaway experiments with their own Cargo workspaces; results 
 | `mt-interp` | interpreter loop, send/method cache with code-modification epoch, closures and capture manifests, primitive registry with effect classification, the wait protocol (`Step::Parked`, `Resend`), the reference executor (`mt_interp::executor`), the concurrency primitives of M2 slice 1 | §5–6, §28, §30 |
 | `mt-facilities` | the facility primitives joined to the registry after the kernel table: shared storage as versioned cells, transfer units, boundary assessment, the trusted failure encoder (M2 slice 1); endpoints, cancellation capabilities, actors, task scopes, parallel collections, reductions follow | §4.14, §4.17, §7, §9–15, §19.11 |
 | `mt-tx` | transaction attempts, undo/redo/read-set, acceptor loop, witnesses, failure export | §16–20 |
-| `mt-syntax` | lexer, parser, AST, chunk-format reader (Tonel reader arrives in M1) | ADR-004 |
-| `mt-compiler` | scope analysis, capture manifests, non-local-return analysis, declarative-form validation, codegen | §6.8–6.9, ADR-004 |
+| `mt-syntax` | lexer, parser, AST (temporaries with their ADR-012 form), Tonel reader (incl. the package policy `#temporaries`), chunk-format reader | ADR-004, ADR-012 |
+| `mt-compiler` | scope analysis, the assign-once rule (`bindings`), capture manifests, non-local-return analysis, declarative-form validation, codegen, the converter (`convert`) and the redundant-snapshot check (`plans`) | §6.8–6.9, ADR-004, ADR-012 |
 | `mt-net` | sockets, files, clock, entropy on a bounded blocking-service pool | §27.1, §30 |
 | `mt-boot` | corpus → image builder, verify, pack | ADR-005 |
 | `mt-conformance` | Rust-side suites: GC stress, randomised scheduling, ledger invariants, injection, SC litmus, model checks | §34.3 |
@@ -100,6 +104,14 @@ Cross-stream interfaces are fixed by ADRs before parallel work starts on both si
 - Every runtime allocation carries an `AllocationClass` (Application, Admission, Settlement,
   Reporting) so fault injection can distinguish them.
 - Standard Smalltalk first: syntax extensions only as shortcuts that desugar to a standard form.
+- Temporaries (ADR-012): a plain `| x |` is an assign-once binding — exactly one assignment
+  statement at its declaring level, before any read or capture — `| x := expr |` an initialised
+  binding (the initialiser is a primary: parenthesise a message, `| x := (a foo: b) |`) and
+  `| var x |` a mutable cell. Bindings are captured by copy without a capture plan; a plan names
+  `var` cells only (`manytalk lint` reports redundant entries). Every rejection names the fix
+  (`declare | var x |`). A package of unconverted classic code declares `#temporaries : #classic`
+  in `package.st` (every plain temporary a cell) or is converted with `manytalk convert`; doits
+  always compile under `#immutable`.
 
 ## Debugging and fault injection
 

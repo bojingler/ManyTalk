@@ -68,7 +68,7 @@ Interval >> last [
 
 { #category : #enumerating }
 Interval >> do: aBlock [
-	| value |
+	| var value |
 	value := start.
 	step > 0
 		ifTrue: [ [ value <= stop ] whileTrue: [ aBlock value: value. value := value + step ] ]

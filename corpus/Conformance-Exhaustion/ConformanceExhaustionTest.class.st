@@ -51,7 +51,7 @@ ConformanceExhaustionTest >> footprint [
 { #category : #tests }
 ConformanceExhaustionTest >> testAdmissionFailureBeforeChildAcceptanceEstablishesNothing [
 	<conforms: 'X-27.6.10-01'>
-	| before signalled handle |
+	| before var signalled var handle |
 	"§27.6.10 row 1 'Immediately before compound acceptance → No child, lease, endpoint, or
 	partial authority change is established' (§27.6.3; ADR-011 G: childCreate consults the hook
 	with class #admission before reserve): [ 42 ] future signals ResourceExhausted
@@ -71,7 +71,7 @@ ConformanceExhaustionTest >> testAdmissionFailureBeforeChildAcceptanceEstablishe
 { #category : #tests }
 ConformanceExhaustionTest >> testApplicationFailureBeforeChildAcceptanceEstablishesNothing [
 	<conforms: 'X-27.6.10-01'>
-	| before signalled handle |
+	| before var signalled var handle |
 	"§27.6.10 row 1, the application allocation of the handle (ADR-011 G: childCreate consults
 	the hook with class #application before allocating the handle, after the admission step
 	reserved the record; the reservation is released): the creation signals ResourceExhausted,
@@ -89,7 +89,7 @@ ConformanceExhaustionTest >> testApplicationFailureBeforeChildAcceptanceEstablis
 { #category : #tests }
 ConformanceExhaustionTest >> testAdmissionFailureBeforeRegionAcceptanceEstablishesNothing [
 	<conforms: 'X-27.6.10-01'>
-	| before signalled answer |
+	| before var signalled var answer |
 	"§27.6.10 row 1 for region creation (§4.12.1; ADR-011 G 'and so on for every operation of
 	the enum', operation #regionCreate): OwnedRegion create signals ResourceExhausted, answers
 	nothing and leaves the footprint unchanged — the region count included, because the hook
@@ -108,7 +108,7 @@ ConformanceExhaustionTest >> testAdmissionFailureBeforeRegionAcceptanceEstablish
 { #category : #tests }
 ConformanceExhaustionTest >> testAdmissionFailureBeforeSharedStorageAcceptanceEstablishesNothing [
 	<conforms: 'X-27.6.10-01'>
-	| before signalled answer |
+	| before var signalled var answer |
 	"§27.6.10 row 1 for shared storage (§4.14.1; ADR-011 G, operation #sharedStorageCreate): a
 	shared storage has no ledger record (ADR-011 E.1), so the allocation the hook guards is the
 	storage object itself, an application-class allocation of the creating process;
@@ -128,7 +128,7 @@ ConformanceExhaustionTest >> testAdmissionFailureBeforeSharedStorageAcceptanceEs
 { #category : #tests }
 ConformanceExhaustionTest >> testAdmissionFailureBeforeEndpointAcceptanceEstablishesNothing [
 	<conforms: 'X-27.6.10-01'>
-	| before created endpoint spawned after |
+	| var before var created endpoint var spawned after |
 	"§27.6.10 row 1 for the transfer acceptances: TransferReceiver new (operation
 	#endpointCreate) and a transfer-mode future (operation #childCreate with a bound receiver)
 	each signal ResourceExhausted, answer nothing and leave the children and every endpoint count
@@ -161,7 +161,7 @@ ConformanceExhaustionTest >> testAdmissionFailureBeforeEndpointAcceptanceEstabli
 { #category : #tests }
 ConformanceExhaustionTest >> testApplicationFailureAfterChildAcceptanceSettlesSafely [
 	<conforms: 'X-27.6.10-02'>
-	| before log future error outcome |
+	| before log var future var error outcome |
 	"§27.6.10 row 2 'After child acceptance but before application execution → Accepted child
 	records a safe failure, settles, and returns its authority' (§27.6.7; ADR-011 G: the child's
 	materialisation consults the hook after acceptance): the handle exists, the body never runs,
@@ -173,7 +173,7 @@ ConformanceExhaustionTest >> testApplicationFailureAfterChildAcceptanceSettlesSa
 	log := SharedStorage size: 1 initial: nil.
 	future := nil.
 	self failAt: #afterChildAcceptance class: #application operation: #childCreate during: [
-		future := [ log at: 1 put: #ran. #done ] futureSnapshotting: #(log).
+		future := [ log at: 1 put: #ran. #done ] future.
 		error := [ future value. nil ] on: Error do: [ :e | e return: e ] ].
 	self assert: future notNil.
 	self assert: future isFailed.
@@ -192,7 +192,7 @@ ConformanceExhaustionTest >> testApplicationFailureAfterChildAcceptanceSettlesSa
 { #category : #tests }
 ConformanceExhaustionTest >> testResourceFailureBeforeEscrowPublicationFailsSafely [
 	<conforms: 'F-34.3-027'>
-	| before log recipient |
+	| before log var recipient |
 	"§34.3 'resource failure before escrow publication' (§4.18.3: 'resources needed for escrow
 	and disposition' are validated before acceptance, 'Failure before acceptance: the future or
 	task establishes a safe failure'; ADR-011 G: publication consults the hook with operation
@@ -213,8 +213,7 @@ ConformanceExhaustionTest >> testResourceFailureBeforeEscrowPublicationFailsSafe
 				log at: 2 put: endpoint state.
 				log at: 3 put: ([ endpoint claim. #claimed ] on: Error do: [ :e | e return: e class name ]).
 				log at: 4 put: producer awaitOutcome failureDescription reason.
-				#done ]
-			snapshotting: #(log).
+				#done ].
 		recipient observation value ].
 	self assert: (log at: 1).
 	self assert: (log at: 2) == #failed.

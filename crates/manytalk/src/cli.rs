@@ -28,6 +28,10 @@ Usage: manytalk [runtime options] <command> [args]
 Commands:
   build <corpus-dir> -o <image>   compile the corpus into an image
   inspect <image>                 describe an image
+  inspect <corpus-dir>            list the packages with their temporaries policy (ADR-012)
+  convert <dir> [--in-place | --out <dir>] [--to-classic] [--initialised]
+                                  convert classic temporaries to ADR-012 bindings (or back)
+  lint <corpus-dir> [--fix]       report snapshot-plan entries that name immutable bindings
   verify <corpus-dir> <image>     recompile the corpus and compare with the image
   run --eval <expression>         evaluate an expression against the kernel image
   run [--image <image>] [<image>] run an image's entry point
@@ -75,6 +79,10 @@ Options:
 /// Help of `manytalk inspect`.
 pub const INSPECT_USAGE: &str = "\
 Usage: manytalk inspect <image>
+       manytalk inspect <corpus-dir>
+
+With a corpus directory: the packages in load order with their temporaries policy
+(`#temporaries : #immutable | #classic`, ADR-012 §6), classes, methods and requirements.
 
 Prints the header (format, bytecode and layout versions, salt, corpus hash, flags), the
 segments, the counts of classes, methods, symbols, globals, objects and descriptors, the
@@ -153,7 +161,9 @@ Options:
 ";
 
 /// The subcommands the CLI knows about, in the order they become available.
-pub const COMMANDS: &[&str] = &["build", "inspect", "verify", "run", "serve", "test", "pack"];
+pub const COMMANDS: &[&str] = &[
+    "build", "inspect", "verify", "run", "serve", "test", "convert", "lint", "pack",
+];
 
 /// Arguments of `manytalk build`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -192,6 +202,10 @@ pub enum Command {
     Test(TestArgs),
     /// `serve`.
     Serve(ServeArgs),
+    /// `convert` (ADR-012 §7).
+    Convert(crate::convert::ConvertArgs),
+    /// `lint` (ADR-012 §7).
+    Lint(crate::lint::LintArgs),
     /// A known command that a later milestone implements.
     NotImplemented {
         /// The command.
@@ -313,6 +327,11 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         "run" => parse_run(&rest, runtime),
         "test" => parse_test(&rest, runtime),
         "serve" => parse_serve(&rest, runtime),
+        "convert" => Ok(crate::convert::parse(&rest)?
+            .map_or(Command::Help(Some("convert".into())), Command::Convert)),
+        "lint" => Ok(
+            crate::lint::parse(&rest)?.map_or(Command::Help(Some("lint".into())), Command::Lint)
+        ),
         "inspect" => match rest.as_slice() {
             [image] if !image.starts_with('-') => Ok(Command::Inspect(PathBuf::from(image))),
             [flag] if is_help(flag) => Ok(Command::Help(Some("inspect".into()))),
@@ -500,6 +519,14 @@ pub fn run(command: Command) -> ExitCode {
                 print!("{SERVE_USAGE}");
                 ExitCode::SUCCESS
             }
+            "convert" => {
+                print!("{}", crate::convert::CONVERT_USAGE);
+                ExitCode::SUCCESS
+            }
+            "lint" => {
+                print!("{}", crate::lint::LINT_USAGE);
+                ExitCode::SUCCESS
+            }
             other if COMMANDS.contains(&other) => {
                 println!("manytalk {other}: not implemented yet; see docs/roadmap.md");
                 ExitCode::SUCCESS
@@ -520,6 +547,8 @@ pub fn run(command: Command) -> ExitCode {
         Command::Run(args) => crate::run::run(&args),
         Command::Test(args) => crate::test::run(&args),
         Command::Serve(args) => crate::serve::run(&args),
+        Command::Convert(args) => crate::convert::run(&args),
+        Command::Lint(args) => crate::lint::run(&args),
         Command::NotImplemented { name, reference } => {
             let mode = if reference { " (reference mode)" } else { "" };
             eprintln!("manytalk {name}{mode}: not implemented yet; see docs/roadmap.md");
@@ -604,6 +633,9 @@ pub fn primitive_is_implemented(name: &str) -> bool {
 }
 
 fn inspect(image: &Path) -> ExitCode {
+    if image.is_dir() {
+        return crate::packages::inspect_corpus(image);
+    }
     let bytes = match read_image(image) {
         Ok(bytes) => bytes,
         Err(code) => return code,

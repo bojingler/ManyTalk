@@ -179,12 +179,21 @@ slot reads, rolls back, establishes the receiving continuation and reconstructs 
 every process reserves a receiving-domain `TransactionFailure` per outstanding boundary so
 reporting never needs allocation.
 
-## 6. Syntax, sources, image (ADR-004, ADR-005) ADR-012 (accepted 2026-10-17) inverts the default for temporaries: `| x |` is an assign-once immutable binding, `| x := expr |` an initialised one, and only `| var y |` is a mutable cell, so captures of once-assigned temporaries need no snapshot plan; classic code loads under a package policy or is converted on import.
+## 6. Syntax, sources, image (ADR-004, ADR-005, ADR-012)
 
-Standard Smalltalk-80/ANSI syntax, unextended (decision D6). Immutable bindings are method and
-block arguments; an immutable local is a binding block `[:x | ...] value: expr` that the compiler
-inlines like `ifTrue:`. Capture plans are ordinary keyword messages resolved against the
-compiler's capture manifests. Declarations (value classes, escape schemas) are data in the Tonel
+Standard Smalltalk-80/ANSI syntax (decision D6); the one convenience is defined by its
+desugaring. Immutable bindings are method and block arguments, binding-block parameters
+(`[:x | ...] value: expr`, inlined like `ifTrue:`) and — ADR-012 — temporaries: `| x |` is an
+assign-once binding (one assignment statement at its declaring level, before any read or
+capture; `[:x | rest] value: expr` at that statement), `| x := expr |` an initialised one, and
+only `| var y |` is a mutable cell. The compiler enforces the rule (`mt_compiler::bindings`),
+records bindings as `#binding` slots written only by `popBindTemporary` and imports them by copy
+(`#immutableBinding` in manifests), so captures of bindings need no snapshot plan; a captured
+binding is never rebound (a re-executed inlined block that would rebind one compiles as a real
+block). Classic code loads under the package policy `#temporaries : #classic` or is converted by
+`manytalk convert`, whose result compiles to the classic bytecode up to the reclassification;
+`manytalk lint` reports plan entries that name bindings. Capture plans are ordinary keyword
+messages resolved against the compiler's capture manifests. Declarations (value classes, escape schemas) are data in the Tonel
 class header, loaded through privileged primitives. The image format carries a header (format
 version, hash salt, corpus content hash), a protected-metadata segment (class table,
 region/subdivision tables, `IdTable` and generator state, value descriptors, equality domains,

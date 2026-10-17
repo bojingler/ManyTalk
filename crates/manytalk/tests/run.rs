@@ -96,7 +96,7 @@ fn blocks_and_closures() {
     expect(&image, "[ :x | x * 2 ] value: 21", "42");
     expect(
         &image,
-        "| n | n := 0. 1 to: 10 do: [ :i | n := n + i ]. n",
+        "| var n | n := 0. 1 to: 10 do: [ :i | n := n + i ]. n",
         "55",
     );
 }

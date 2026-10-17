@@ -26,7 +26,7 @@ into an image and `manytalk verify` proves the image matches them.
 | `SUnit` | `TestCase` (with `runSchedule:during:` for scripted interleavings and `skip:` for a test that cannot run in this image), `TestResult` (`runCase:` in-process; `recordOutcome:for:` from an `Outcome`; passes, failures, errors and skips apart), `TestRunner` (in-process by default; `TestRunner isolated` runs each test in its own `Task` and records outcomes through `awaitOutcome`, ADR-011 H.4 — the corpus-side API; `manytalk test` keeps its host driver), `TestFailure`, `TestSkipped` (the skip, with a typed escape schema carrying the reason; `manytalk test` reports it as the status `skipped`, which `tools/conformance_results.py` never counts as passing) |
 | `Kernel-Tests` | the kernel's own unit tests: `IterableContractTest` (the ADR-010 contract, parameterised by fixture hooks; concrete, its own fixture the literal `Array`) with one subclass per concrete iterable (`OrderedCollectionIterableTest`, `SetIterableTest`, `DictionaryIterableTest`, `IntervalIterableTest`, `StringIterableTest`, `SymbolIterableTest`, `ByteArrayIterableTest`, `ReadStreamIterableTest`, `ReadWriteStreamIterableTest`, `CollectStreamIterableTest`, `SelectStreamIterableTest`, `GeneratorIterableTest`), `StreamTest` (lazy transformation streams, the shared read protocol, the `WriteStream` decision), `SchedulerTest` (the reference executor: futures, scripted interleavings, role-bound checkpoints, cancellation at a park, the virtual clock, the diagnostics, the fault hook), and the M2 corpus protocol: `SharedQueueTest`, `SharedDictionaryTest`, `GeneratorTest`, `TestRunnerTest` (with `TestRunnerFixture`; the isolated leg waits for `awaitOutcome`), `ContextReflectionTest` (`tempNames`) |
 | `Conformance-Values` | `ValueEqualityTest` (rows F-34.3-047..054) and its fixture value classes |
-| `Conformance-Execution` | `ConformanceExecutionTest` (row F-34.3-001; `CannotReturn`, binding-block and reflective-store rejection) |
+| `Conformance-Execution` | `ConformanceExecutionTest` (row F-34.3-001; `CannotReturn`, binding-block and reflective-store rejection, the ADR-012 assign-once rule of plain temporaries through `Compiler evaluate:` and the reflective-store rejection for a binding slot) |
 | `Conformance-Ownership` | `ConformanceOwnershipTest` (rows F-34.3-015, F-34.3-016; region creation, allocation-domain restoration) |
 | `Conformance-ValueEvolution` | `ValueEvolutionTest` (rows F-34.3-119..123, F-34.3-125, F-34.3-126) and the fixtures `ConformanceVersioned`, `ConformanceAccount` |
 | `Conformance-SafeCallables` | `SafeCallableTest` (rows F-34.3-143..153, F-34.3-157: ordinary blocks inadmissible without `asSafeCallable` — a block answered as a future's result fails the future with a typed `BoundaryViolation` —, owned and owner-bound captures rejected, captured shared references keeping their mode, invocation-private cells, synchronous invocation, reflection limits, result validation) and the fixture `ConformanceDynamicContext`; every test passes (M2) |
@@ -46,7 +46,9 @@ into an image and `manytalk verify` proves the image matches them.
   double quotes), then `Package { #name : #'Kernel-Values', #requires : [ #'Kernel-Objects' ] }`.
   `#requires` is load order (superclasses first); references between methods are late bound.
   `#globals : { #Processor : #ProcessorScheduler }` asks the image builder to bind a global to a
-  new instance of the class.
+  new instance of the class. `#temporaries : #classic` compiles the package's plain temporaries
+  as Smalltalk-80 cells (ADR-012 §6, for unconverted code); the default `#immutable` applies to
+  every package of the corpus (`manytalk inspect corpus` lists the policies).
 - One class per file `<Name>.class.st`: the class comment first (a double-quoted string; `""` is
   an embedded quote), then the header dictionary, then the methods. Extensions live in
   `<Name>.extension.st` and start with `Extension { #name : #Name }`.
@@ -71,6 +73,15 @@ into an image and `manytalk verify` proves the image matches them.
   `HashedCollection>>growTo:` and `TestCase class>>run`); `#( )` literals are read-only identity
   Arrays; string, symbol and byte-array literals are values; brace arrays are `Array with:...`
   sugar.
+- Temporaries (ADR-012): a plain `| x |` is an assign-once binding (one assignment statement in
+  its own scope, before any read or capture — the binding block above at that statement),
+  `| x := expr |` an initialised binding, `| var x |` a mutable cell (accumulators, loop
+  counters, anything a block assigns). Bindings cross boundaries by copy without a capture plan;
+  plans (`futureSnapshotting:`, `asSafeCallableSnapshotting:`, `execute:snapshotting:`) name
+  `var` cells only — `manytalk lint corpus` reports an entry that names a binding. The corpus was
+  converted with `manytalk convert corpus --in-place` (2026-10-17); converting it again changes
+  nothing (`crates/mt-boot/tests/temporaries.rs`). Tests whose subject is a snapshot declare
+  their cells `var`.
 - Primitives are `<primitive: #symbolicName>` pragmas with a Smalltalk fallback body; every
   name is documented in `PRIMITIVES.md`, which the test `crates/mt-syntax/tests/corpus_syntax.rs`
   cross-checks together with the syntax of every method.
