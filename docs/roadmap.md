@@ -72,11 +72,14 @@ landed. M1b slice 1 landed: the Tonel reader reads all packages, `mt-bytecode` d
 errors (and 89 262 Pharo methods with 0 panics). M1a slice 2 landed (`mt-values`, 30 tests).
 M1b slice 2 landed: `manytalk build` lowers the corpus into a 1.08 MB image, `inspect` and
 `verify` work with `mt-values` as the real completer (20 value classes declared, state persisted
-and restored). M1c slice 1 landed: `mt-authority`, `mt-process` and `mt-interp` (105 of 130
-primitives implemented, 42 GC-stressed tests). Next: the host glue in `manytalk` (`Compiler
-evaluate:`, transcript, net) and `manytalk run --eval` against the kernel image; then M1c slice 2
-(remaining primitives: floats, string builder, region registration, safe-callable construction,
-value class declaration) and the SUnit runner behind `manytalk test`.
+and restored). M1c slice 1 landed: `mt-authority`, `mt-process` and `mt-interp`. **First light
+2026-10-17**: `manytalk run --eval '3 + 4'` prints `7` against the kernel image — the host glue
+(values adapters, `Compiler evaluate:` through a runtime lowering of doits into the live heap,
+transcript, network) is in place and integers, big integers, floats, fractions, strings,
+collections, closures and unhandled-error reporting work. Remaining for the M1 exit: initialising
+the `#globals` instances in the shared region so `Transcript show:` works, M1c slice 2 primitives
+(in flight), the SUnit runner behind `manytalk test --coverage`, every stage-1 matrix row green,
+`manytalk serve` with the browser transcript, and `docs/web-tools.md`.
 M1d increment 2 landed: Conformance-Execution, -Ownership, -ValueEvolution and -SafeCallables
 (27 tests, 18 more rows), binding blocks in use in the kernel, `basicResize:` and
 `registeredFootprints` added (119 primitives); 26 of 28 stage-1 rows have planned tests, the two

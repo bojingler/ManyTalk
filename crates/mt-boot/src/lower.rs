@@ -148,8 +148,8 @@ use std::fmt;
 
 use mt_bytecode::layout::{block, method};
 use mt_bytecode::{
-    CaptureEntry, CaptureKind, CaptureManifest, CompiledBlock, Literal, PragmaDecl, PrimitiveDecl,
-    SpecialSelector, TempDecl,
+    CaptureEntry, CaptureKind, CaptureManifest, CompiledBlock, CompiledMethod, Literal, PragmaDecl,
+    PrimitiveDecl, SpecialSelector, TempDecl,
 };
 use mt_core::layout::{
     IMAGE_SHARED_TAG, class_object, global_binding, globals_table, method_dictionary,
@@ -162,7 +162,7 @@ use crate::bigint::BigInt;
 use crate::image::{
     ClassHandles, ClassSpec, CoreClasses, ImageBuilder, WellKnownObjects, heap_format,
 };
-use crate::plan::{BootOptions, BootPlan, PlannedClass, PlannedMethod};
+use crate::plan::{BootOptions, BootPlan, PlannedClass};
 use crate::values::ValueClassDecl;
 
 /// The ownership tag of the identity objects the boot creates for application code: the
@@ -328,6 +328,18 @@ pub struct LowerStats {
     pub strings: usize,
 }
 
+impl LowerStats {
+    /// Adds the per-code counts (blocks, literal arrays, large integers, floats, strings) of a
+    /// [`CodeLowerer`].
+    pub fn add_code(&mut self, code: &LowerStats) {
+        self.blocks += code.blocks;
+        self.literal_arrays += code.literal_arrays;
+        self.large_integers += code.large_integers;
+        self.floats += code.floats;
+        self.strings += code.strings;
+    }
+}
+
 impl fmt::Display for LowerStats {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
@@ -399,7 +411,6 @@ pub fn lower_plan<B: ImageBuilder>(
         global_bindings: BTreeMap::new(),
         class_variable_bindings: BTreeMap::new(),
         dictionaries: BTreeMap::new(),
-        manifest_slots: None,
         smalltalk: None,
         stats: LowerStats::default(),
     }
@@ -487,6 +498,7 @@ struct Core {
     compiled_block: Option<ClassIndex>,
     capture_manifest: Option<ClassIndex>,
     value_descriptor: Option<ClassIndex>,
+    manifest_slots: Option<ManifestSlots>,
 }
 
 impl Core {
@@ -501,6 +513,15 @@ impl Core {
                 name: name.to_string(),
                 needed_for: needed_for.to_string(),
             })
+        };
+        let manifest_slots = match plan.class("CaptureManifest") {
+            Some(class) => Some(ManifestSlots::from_layout(&class.layout.instance).map_err(
+                |slot| LowerError::MissingSlot {
+                    class: class.name.clone(),
+                    slot: slot.to_string(),
+                },
+            )?),
+            None => None,
         };
         Ok(Core {
             undefined_object: required("UndefinedObject", "nil")?,
@@ -523,7 +544,23 @@ impl Core {
             compiled_block: optional("CompiledBlock"),
             capture_manifest: optional("CaptureManifest"),
             value_descriptor: optional("ValueDescriptor"),
+            manifest_slots,
         })
+    }
+
+    /// The classes the code lowering needs.
+    fn code_classes(&self) -> CodeClasses {
+        CodeClasses {
+            array: self.array,
+            byte_array: self.byte_array,
+            string: self.string,
+            large_integer: self.large_integer,
+            float: self.float,
+            compiled_method: self.compiled_method,
+            compiled_block: self.compiled_block,
+            capture_manifest: self.capture_manifest,
+            manifest_slots: self.manifest_slots,
+        }
     }
 
     /// The class index of an immediate class, when the corpus declares it as such.
@@ -539,16 +576,108 @@ impl Core {
     }
 }
 
-/// Slot indices of a `CaptureManifest` instance.
-#[derive(Clone, Copy)]
-struct ManifestSlots {
-    len: usize,
-    immutable_bindings: usize,
-    mutable_cells: usize,
-    references_self: usize,
-    home_descriptor: usize,
-    nested_dependencies: usize,
-    has_non_local_return: usize,
+/// Slot indices of a `CaptureManifest` instance, by the corpus class's instance variables
+/// ([`CAPTURE_MANIFEST_SLOTS`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ManifestSlots {
+    /// Number of named slots of the class.
+    pub len: usize,
+    /// `immutableBindings`.
+    pub immutable_bindings: usize,
+    /// `mutableCells`.
+    pub mutable_cells: usize,
+    /// `referencesSelf`.
+    pub references_self: usize,
+    /// `homeDescriptor`.
+    pub home_descriptor: usize,
+    /// `nestedDependencies`.
+    pub nested_dependencies: usize,
+    /// `hasNonLocalReturn`.
+    pub has_non_local_return: usize,
+}
+
+impl ManifestSlots {
+    /// The slots of a `CaptureManifest` class whose whole instance layout is `layout`;
+    /// `Err(name)` names the first instance variable the layout lacks.
+    pub fn from_layout(layout: &[String]) -> Result<ManifestSlots, &'static str> {
+        let index = |slot: &'static str| layout.iter().position(|name| name == slot).ok_or(slot);
+        Ok(ManifestSlots {
+            len: layout.len(),
+            immutable_bindings: index(CAPTURE_MANIFEST_SLOTS[0])?,
+            mutable_cells: index(CAPTURE_MANIFEST_SLOTS[1])?,
+            references_self: index(CAPTURE_MANIFEST_SLOTS[2])?,
+            home_descriptor: index(CAPTURE_MANIFEST_SLOTS[3])?,
+            nested_dependencies: index(CAPTURE_MANIFEST_SLOTS[4])?,
+            has_non_local_return: index(CAPTURE_MANIFEST_SLOTS[5])?,
+        })
+    }
+}
+
+/// The classes and layouts the code lowering ([`CodeLowerer`]) needs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CodeClasses {
+    /// `Array`.
+    pub array: ClassIndex,
+    /// `ByteArray` (bytecodes, byte-array literals).
+    pub byte_array: ClassIndex,
+    /// `String` (string literals, sources).
+    pub string: Option<ClassIndex>,
+    /// `LargeInteger`.
+    pub large_integer: Option<ClassIndex>,
+    /// `Float`.
+    pub float: Option<ClassIndex>,
+    /// `CompiledMethod`.
+    pub compiled_method: Option<ClassIndex>,
+    /// `CompiledBlock`.
+    pub compiled_block: Option<ClassIndex>,
+    /// `CaptureManifest`.
+    pub capture_manifest: Option<ClassIndex>,
+    /// The manifest slots, when the corpus defines `CaptureManifest`.
+    pub manifest_slots: Option<ManifestSlots>,
+}
+
+/// Where the binding objects of `Global` and `ClassVariable` literals come from: the boot's
+/// maps ([`MapBindings`]) or a loaded image (`crate::live`). A binding that does not exist is
+/// `None`; the lowering reports it as an unknown global or class variable — it never creates
+/// one.
+pub trait Bindings<B: ImageBuilder> {
+    /// The binding of the global `name`.
+    fn global_binding(&mut self, b: &mut B, name: &str) -> Result<Option<B::Handle>, B::Error>;
+
+    /// The binding of the class variable `name` declared by `class_name`.
+    fn class_variable_binding(
+        &mut self,
+        b: &mut B,
+        class_name: &str,
+        name: &str,
+    ) -> Result<Option<B::Handle>, B::Error>;
+}
+
+/// Bindings held in maps (the boot).
+pub struct MapBindings<'m, H> {
+    /// Global bindings by name.
+    pub globals: &'m BTreeMap<String, H>,
+    /// Class-variable bindings by declaring class, then name.
+    pub class_variables: &'m BTreeMap<String, BTreeMap<String, H>>,
+}
+
+impl<B: ImageBuilder> Bindings<B> for MapBindings<'_, B::Handle> {
+    fn global_binding(&mut self, _b: &mut B, name: &str) -> Result<Option<B::Handle>, B::Error> {
+        Ok(self.globals.get(name).copied())
+    }
+
+    fn class_variable_binding(
+        &mut self,
+        _b: &mut B,
+        class_name: &str,
+        name: &str,
+    ) -> Result<Option<B::Handle>, B::Error> {
+        Ok(self
+            .class_variables
+            .get(class_name)
+            .and_then(|variables| variables.get(name))
+            .copied())
+    }
 }
 
 struct Dictionary<H> {
@@ -569,7 +698,6 @@ struct Lowering<'a, B: ImageBuilder> {
     global_bindings: BTreeMap<String, B::Handle>,
     class_variable_bindings: BTreeMap<String, BTreeMap<String, B::Handle>>,
     dictionaries: BTreeMap<(String, bool), Dictionary<B::Handle>>,
-    manifest_slots: Option<ManifestSlots>,
     smalltalk: Option<B::Handle>,
     stats: LowerStats,
 }
@@ -627,13 +755,6 @@ impl<B: ImageBuilder> Lowering<'_, B> {
         for (i, item) in items.iter().enumerate() {
             self.set(array, i, *item)?;
         }
-        Ok(array)
-    }
-
-    /// A read-only identity array: filled, then tagged `VALUE`.
-    fn frozen_array_of(&mut self, items: &[B::Handle]) -> Res<B::Handle, B> {
-        let array = self.array_of(items, Tag::RUNTIME)?;
-        self.b.freeze(array)?;
         Ok(array)
     }
 
@@ -953,9 +1074,29 @@ impl<B: ImageBuilder> Lowering<'_, B> {
 
     fn lower_methods(&mut self) -> Res<(), B> {
         let plan = self.plan;
+        let classes = self.core.code_classes();
         for planned in &plan.methods {
             let mark = self.b.mark();
-            let method = self.lower_method(planned)?;
+            let h = self.handles(&planned.class_name);
+            let owner = if planned.class_side {
+                h.metaclass
+            } else {
+                h.class
+            };
+            let source = self
+                .options
+                .include_sources
+                .then_some(planned.source.as_str());
+            let (method, code_stats) = {
+                let mut bindings = MapBindings {
+                    globals: &self.global_bindings,
+                    class_variables: &self.class_variable_bindings,
+                };
+                let mut code = CodeLowerer::new(&mut *self.b, &mut bindings, classes, self.known);
+                let method = code.lower_method(&planned.method, owner, source)?;
+                (method, code.stats())
+            };
+            self.stats.add_code(&code_stats);
             let selector = self.sym(&planned.selector)?;
             let dictionary = self
                 .dictionaries
@@ -970,325 +1111,6 @@ impl<B: ImageBuilder> Lowering<'_, B> {
             self.stats.methods += 1;
         }
         Ok(())
-    }
-
-    fn lower_method(&mut self, planned: &PlannedMethod) -> Res<B::Handle, B> {
-        let m = &planned.method;
-        let reference = m.reference();
-        let class = self.required(
-            self.core.compiled_method,
-            "CompiledMethod",
-            "compiled methods",
-        )?;
-        let h = self.handles(&planned.class_name);
-        let owner = if planned.class_side {
-            h.metaclass
-        } else {
-            h.class
-        };
-        let object = self.b.allocate(
-            class,
-            Format::CompiledCode,
-            method::LITERALS_START + m.literals.len(),
-            Tag::RUNTIME,
-        )?;
-        let value = self.int(i64::from(m.num_args))?;
-        self.set(object, method::NUM_ARGS, value)?;
-        let value = self.int(i64::from(m.num_temps))?;
-        self.set(object, method::NUM_TEMPS, value)?;
-        let value = self.int(i64::from(m.max_stack))?;
-        self.set(object, method::MAX_STACK, value)?;
-        let value = self.sym(&m.selector)?;
-        self.set(object, method::SELECTOR, value)?;
-        self.set(object, method::CLASS, owner)?;
-        let value = match &m.primitive {
-            Some(primitive) => self.primitive_declaration(primitive, &m.temps)?,
-            None => self.nil(),
-        };
-        self.set(object, method::PRIMITIVE, value)?;
-        let value = self.b.value_bytes(self.core.byte_array, &m.bytecodes)?;
-        self.set(object, method::BYTECODES, value)?;
-        let value = self.temps_array(&m.temps)?;
-        self.set(object, method::TEMPS, value)?;
-        let value = if m.pragmas.is_empty() {
-            self.nil()
-        } else {
-            self.pragmas_array(&m.pragmas, object, &reference)?
-        };
-        self.set(object, method::PRAGMAS, value)?;
-        let value = if self.options.include_sources {
-            self.string(&planned.source, "method sources")?
-        } else {
-            self.nil()
-        };
-        self.set(object, method::SOURCE, value)?;
-        for (i, literal) in m.literals.iter().enumerate() {
-            let value = self.literal(literal, object, &reference)?;
-            self.set(object, method::LITERALS_START + i, value)?;
-        }
-        Ok(object)
-    }
-
-    fn lower_block(
-        &mut self,
-        compiled: &CompiledBlock,
-        home: B::Handle,
-        reference: &str,
-    ) -> Res<B::Handle, B> {
-        let class = self.required(self.core.compiled_block, "CompiledBlock", "blocks")?;
-        let object = self.b.allocate(
-            class,
-            Format::CompiledCode,
-            block::LITERALS_START + compiled.literals.len(),
-            Tag::RUNTIME,
-        )?;
-        let value = self.int(i64::from(compiled.num_args))?;
-        self.set(object, block::NUM_ARGS, value)?;
-        let value = self.int(i64::from(compiled.num_temps))?;
-        self.set(object, block::NUM_TEMPS, value)?;
-        let value = self.int(i64::from(compiled.max_stack))?;
-        self.set(object, block::MAX_STACK, value)?;
-        self.set(object, block::HOME_METHOD, home)?;
-        let value = self.int(i64::from(compiled.home_depth))?;
-        self.set(object, block::HOME_DEPTH, value)?;
-        let value = self.boolean(compiled.contains_lexical_nlr);
-        self.set(object, block::CONTAINS_NLR, value)?;
-        let value = self
-            .b
-            .value_bytes(self.core.byte_array, &compiled.bytecodes)?;
-        self.set(object, block::BYTECODES, value)?;
-        let value = self.temps_array(&compiled.temps)?;
-        self.set(object, block::TEMPS, value)?;
-        let value = if self.options.include_sources {
-            let start = self.int(compiled.source_span.start as i64)?;
-            let end = self.int(compiled.source_span.end as i64)?;
-            self.array_of(&[start, end], Tag::RUNTIME)?
-        } else {
-            self.nil()
-        };
-        self.set(object, block::SOURCE, value)?;
-        let mut nested = Vec::new();
-        for (i, literal) in compiled.literals.iter().enumerate() {
-            let value = self.literal(literal, home, reference)?;
-            self.set(object, block::LITERALS_START + i, value)?;
-            if matches!(literal, Literal::Block(_)) {
-                nested.push(self.b.slot(value, block::MANIFEST)?);
-            }
-        }
-        let manifest = self.manifest(&compiled.manifest, &nested)?;
-        self.set(object, block::MANIFEST, manifest)?;
-        self.stats.blocks += 1;
-        Ok(object)
-    }
-
-    fn manifest_slots(&mut self) -> Res<ManifestSlots, B> {
-        if let Some(slots) = self.manifest_slots {
-            return Ok(slots);
-        }
-        let class = self
-            .plan
-            .class("CaptureManifest")
-            .ok_or_else(|| LowerError::MissingClass {
-                name: "CaptureManifest".to_string(),
-                needed_for: "block manifests".to_string(),
-            })?;
-        let index = |slot: &str| {
-            class
-                .layout
-                .instance
-                .iter()
-                .position(|name| name == slot)
-                .ok_or_else(|| LowerError::MissingSlot {
-                    class: class.name.clone(),
-                    slot: slot.to_string(),
-                })
-        };
-        let slots = ManifestSlots {
-            len: class.layout.instance.len(),
-            immutable_bindings: index(CAPTURE_MANIFEST_SLOTS[0])?,
-            mutable_cells: index(CAPTURE_MANIFEST_SLOTS[1])?,
-            references_self: index(CAPTURE_MANIFEST_SLOTS[2])?,
-            home_descriptor: index(CAPTURE_MANIFEST_SLOTS[3])?,
-            nested_dependencies: index(CAPTURE_MANIFEST_SLOTS[4])?,
-            has_non_local_return: index(CAPTURE_MANIFEST_SLOTS[5])?,
-        };
-        self.manifest_slots = Some(slots);
-        Ok(slots)
-    }
-
-    fn manifest(&mut self, manifest: &CaptureManifest, nested: &[B::Handle]) -> Res<B::Handle, B> {
-        let class = self.required(
-            self.core.capture_manifest,
-            "CaptureManifest",
-            "block manifests",
-        )?;
-        let slots = self.manifest_slots()?;
-        let object = self
-            .b
-            .allocate(class, Format::Pointers, slots.len, Tag::RUNTIME)?;
-        let value = self.entries(&manifest.entries, CaptureKind::ImmutableBinding)?;
-        self.set(object, slots.immutable_bindings, value)?;
-        let value = self.entries(&manifest.entries, CaptureKind::MutableCell)?;
-        self.set(object, slots.mutable_cells, value)?;
-        let value = self.boolean(manifest.references_self());
-        self.set(object, slots.references_self, value)?;
-        let home = &manifest.home_descriptor;
-        let class_name = self.sym(&home.class_name)?;
-        let selector = self.sym(&home.selector)?;
-        let depth = self.int(i64::from(home.depth))?;
-        let has_nlr = self.boolean(home.has_non_local_return);
-        let value = self.frozen_array_of(&[class_name, selector, depth, has_nlr])?;
-        self.set(object, slots.home_descriptor, value)?;
-        let value = self.frozen_array_of(nested)?;
-        self.set(object, slots.nested_dependencies, value)?;
-        let value = self.boolean(home.has_non_local_return);
-        self.set(object, slots.has_non_local_return, value)?;
-        self.b.freeze(object)?;
-        Ok(object)
-    }
-
-    fn entries(&mut self, entries: &[CaptureEntry], kind: CaptureKind) -> Res<B::Handle, B> {
-        let mut items = Vec::new();
-        for entry in entries.iter().filter(|e| e.kind == kind) {
-            let name = self.sym(&entry.name)?;
-            let level = self.int(i64::from(entry.scope_level))?;
-            let index = self.int(i64::from(entry.index))?;
-            items.push(self.frozen_array_of(&[name, level, index])?);
-        }
-        self.frozen_array_of(&items)
-    }
-
-    fn temps_array(&mut self, temps: &[TempDecl]) -> Res<B::Handle, B> {
-        let array = self.array(temps.len(), Tag::RUNTIME)?;
-        for (i, temp) in temps.iter().enumerate() {
-            let name = self.sym(&temp.name)?;
-            let kind = self.sym(temp.kind.label())?;
-            let pair = self.array_of(&[name, kind], Tag::RUNTIME)?;
-            self.set(array, i, pair)?;
-        }
-        Ok(array)
-    }
-
-    fn pragmas_array(
-        &mut self,
-        pragmas: &[PragmaDecl],
-        home: B::Handle,
-        reference: &str,
-    ) -> Res<B::Handle, B> {
-        let array = self.array(pragmas.len(), Tag::RUNTIME)?;
-        for (i, pragma) in pragmas.iter().enumerate() {
-            let selector = self.sym(&pragma.selector)?;
-            let arguments = self.array(pragma.arguments.len(), Tag::RUNTIME)?;
-            for (j, argument) in pragma.arguments.iter().enumerate() {
-                let value = self.literal(argument, home, reference)?;
-                self.set(arguments, j, value)?;
-            }
-            let pair = self.array_of(&[selector, arguments], Tag::RUNTIME)?;
-            self.set(array, i, pair)?;
-        }
-        Ok(array)
-    }
-
-    fn primitive_declaration(
-        &mut self,
-        primitive: &PrimitiveDecl,
-        temps: &[TempDecl],
-    ) -> Res<B::Handle, B> {
-        let name = self.sym(&primitive.name)?;
-        let module = match &primitive.module {
-            Some(module) => self.sym(module)?,
-            None => self.nil(),
-        };
-        let effect = self.sym(primitive.effect.symbol())?;
-        let error_index = primitive
-            .error_variable
-            .as_ref()
-            .and_then(|variable| temps.iter().position(|t| t.name == *variable));
-        let error = match error_index {
-            Some(index) => self.int(index as i64)?,
-            None => self.nil(),
-        };
-        self.array_of(&[name, module, effect, error], Tag::RUNTIME)
-    }
-
-    fn literal(
-        &mut self,
-        literal: &Literal,
-        home: B::Handle,
-        reference: &str,
-    ) -> Res<B::Handle, B> {
-        match literal {
-            Literal::Integer { text, value } => {
-                if let Some(v) = value.filter(|v| Oop::fits_small_integer(*v)) {
-                    return self.int(v);
-                }
-                let number = match value {
-                    Some(v) => BigInt::from_i64(*v),
-                    None => {
-                        BigInt::parse_literal(text).ok_or_else(|| LowerError::IntegerLiteral {
-                            method: reference.to_string(),
-                            text: text.clone(),
-                        })?
-                    }
-                };
-                if let Some(v) = number.to_i64().filter(|v| Oop::fits_small_integer(*v)) {
-                    return self.int(v);
-                }
-                let class = self.required(
-                    self.core.large_integer,
-                    "LargeInteger",
-                    "integer literals beyond the SmallInteger range",
-                )?;
-                self.stats.large_integers += 1;
-                Ok(self.b.value_bytes(class, &number.to_twos_complement_le())?)
-            }
-            Literal::Float { value, .. } => {
-                let class = self.required(self.core.float, "Float", "float literals")?;
-                self.stats.floats += 1;
-                Ok(self.b.value_words(class, &[value.to_bits()])?)
-            }
-            Literal::ScaledDecimal { text, .. } => Err(LowerError::UnsupportedLiteral {
-                method: reference.to_string(),
-                literal: text.clone(),
-            }),
-            Literal::String(text) => self.string(text, "string literals"),
-            Literal::Symbol(name) => self.sym(name),
-            Literal::Character(c) => Ok(self.b.character(*c)?),
-            Literal::Array(items) => {
-                self.stats.literal_arrays += 1;
-                let array = self.array(items.len(), Tag::RUNTIME)?;
-                for (i, item) in items.iter().enumerate() {
-                    let value = self.literal(item, home, reference)?;
-                    self.set(array, i, value)?;
-                }
-                self.b.freeze(array)?;
-                Ok(array)
-            }
-            Literal::ByteArray(bytes) => Ok(self.b.value_bytes(self.core.byte_array, bytes)?),
-            Literal::Nil => Ok(self.nil()),
-            Literal::True => Ok(self.boolean(true)),
-            Literal::False => Ok(self.boolean(false)),
-            Literal::Block(compiled) => self.lower_block(compiled, home, reference),
-            Literal::Global(name) => {
-                self.global_bindings
-                    .get(name)
-                    .copied()
-                    .ok_or_else(|| LowerError::UnknownGlobal {
-                        method: reference.to_string(),
-                        name: name.clone(),
-                    })
-            }
-            Literal::ClassVariable { class_name, name } => self
-                .class_variable_bindings
-                .get(class_name)
-                .and_then(|variables| variables.get(name))
-                .copied()
-                .ok_or_else(|| LowerError::UnknownClassVariable {
-                    method: reference.to_string(),
-                    class: class_name.clone(),
-                    name: name.clone(),
-                }),
-        }
     }
 
     // ----- the image root -------------------------------------------------------------
@@ -1360,6 +1182,396 @@ impl<B: ImageBuilder> Lowering<'_, B> {
         self.set(table, symbol_table::SIZE, size)?;
         self.set(special, special_objects::SYMBOL_TABLE, table)?;
         Ok(special)
+    }
+}
+
+fn required<E>(
+    index: Option<ClassIndex>,
+    name: &str,
+    needed_for: &str,
+) -> Result<ClassIndex, LowerError<E>> {
+    index.ok_or_else(|| LowerError::MissingClass {
+        name: name.to_string(),
+        needed_for: needed_for.to_string(),
+    })
+}
+
+/// Lowers compiled methods and their blocks into a builder: the one code path of the boot
+/// ([`lower_plan`]) and of run-time compilation (`crate::live`), so that both produce the
+/// layouts described in this module.
+pub struct CodeLowerer<'a, B: ImageBuilder> {
+    b: &'a mut B,
+    bindings: &'a mut dyn Bindings<B>,
+    classes: CodeClasses,
+    known: WellKnownObjects<B::Handle>,
+    stats: LowerStats,
+}
+
+impl<'a, B: ImageBuilder> CodeLowerer<'a, B> {
+    /// A lowerer over `b`, resolving binding literals through `bindings`.
+    pub fn new(
+        b: &'a mut B,
+        bindings: &'a mut dyn Bindings<B>,
+        classes: CodeClasses,
+        known: WellKnownObjects<B::Handle>,
+    ) -> Self {
+        Self {
+            b,
+            bindings,
+            classes,
+            known,
+            stats: LowerStats::default(),
+        }
+    }
+
+    /// The counts of everything lowered so far (blocks, literal arrays, large integers,
+    /// floats, strings).
+    pub fn stats(&self) -> LowerStats {
+        self.stats
+    }
+
+    /// The builder.
+    pub fn builder(&mut self) -> &mut B {
+        self.b
+    }
+
+    fn nil(&self) -> B::Handle {
+        self.known.nil
+    }
+
+    fn boolean(&self, value: bool) -> B::Handle {
+        if value {
+            self.known.true_object
+        } else {
+            self.known.false_object
+        }
+    }
+
+    fn sym(&mut self, name: &str) -> Res<B::Handle, B> {
+        Ok(self.b.intern_symbol(name)?)
+    }
+
+    fn int(&mut self, value: i64) -> Res<B::Handle, B> {
+        Ok(self.b.small_integer(value)?)
+    }
+
+    fn set(&mut self, object: B::Handle, index: usize, value: B::Handle) -> Res<(), B> {
+        Ok(self.b.set_slot(object, index, value)?)
+    }
+
+    fn array(&mut self, len: usize, tag: Tag) -> Res<B::Handle, B> {
+        Ok(self
+            .b
+            .allocate(self.classes.array, Format::Pointers, len, tag)?)
+    }
+
+    fn array_of(&mut self, items: &[B::Handle], tag: Tag) -> Res<B::Handle, B> {
+        let array = self.array(items.len(), tag)?;
+        for (i, item) in items.iter().enumerate() {
+            self.set(array, i, *item)?;
+        }
+        Ok(array)
+    }
+
+    /// A read-only identity array: filled, then tagged `VALUE`.
+    fn frozen_array_of(&mut self, items: &[B::Handle]) -> Res<B::Handle, B> {
+        let array = self.array_of(items, Tag::RUNTIME)?;
+        self.b.freeze(array)?;
+        Ok(array)
+    }
+
+    fn string(&mut self, text: &str, needed_for: &str) -> Res<B::Handle, B> {
+        let class = required(self.classes.string, "String", needed_for)?;
+        self.stats.strings += 1;
+        Ok(self.b.value_bytes(class, text.as_bytes())?)
+    }
+
+    /// Lowers `m` as a method of the class or metaclass object `owner` (its `CLASS` slot).
+    /// `source` is stored in `SOURCE` when given; without it the blocks' `SOURCE` spans are
+    /// `nil` too.
+    pub fn lower_method(
+        &mut self,
+        m: &CompiledMethod,
+        owner: B::Handle,
+        source: Option<&str>,
+    ) -> Res<B::Handle, B> {
+        let reference = m.reference();
+        let class = required(
+            self.classes.compiled_method,
+            "CompiledMethod",
+            "compiled methods",
+        )?;
+        let object = self.b.allocate(
+            class,
+            Format::CompiledCode,
+            method::LITERALS_START + m.literals.len(),
+            Tag::RUNTIME,
+        )?;
+        let value = self.int(i64::from(m.num_args))?;
+        self.set(object, method::NUM_ARGS, value)?;
+        let value = self.int(i64::from(m.num_temps))?;
+        self.set(object, method::NUM_TEMPS, value)?;
+        let value = self.int(i64::from(m.max_stack))?;
+        self.set(object, method::MAX_STACK, value)?;
+        let value = self.sym(&m.selector)?;
+        self.set(object, method::SELECTOR, value)?;
+        self.set(object, method::CLASS, owner)?;
+        let value = match &m.primitive {
+            Some(primitive) => self.primitive_declaration(primitive, &m.temps)?,
+            None => self.nil(),
+        };
+        self.set(object, method::PRIMITIVE, value)?;
+        let value = self.b.value_bytes(self.classes.byte_array, &m.bytecodes)?;
+        self.set(object, method::BYTECODES, value)?;
+        let value = self.temps_array(&m.temps)?;
+        self.set(object, method::TEMPS, value)?;
+        let value = if m.pragmas.is_empty() {
+            self.nil()
+        } else {
+            self.pragmas_array(&m.pragmas, object, &reference, source.is_some())?
+        };
+        self.set(object, method::PRAGMAS, value)?;
+        let value = match source {
+            Some(text) => self.string(text, "method sources")?,
+            None => self.nil(),
+        };
+        self.set(object, method::SOURCE, value)?;
+        for (i, literal) in m.literals.iter().enumerate() {
+            let value = self.literal(literal, object, &reference, source.is_some())?;
+            self.set(object, method::LITERALS_START + i, value)?;
+        }
+        Ok(object)
+    }
+
+    fn lower_block(
+        &mut self,
+        compiled: &CompiledBlock,
+        home: B::Handle,
+        reference: &str,
+        with_source: bool,
+    ) -> Res<B::Handle, B> {
+        let class = required(self.classes.compiled_block, "CompiledBlock", "blocks")?;
+        let object = self.b.allocate(
+            class,
+            Format::CompiledCode,
+            block::LITERALS_START + compiled.literals.len(),
+            Tag::RUNTIME,
+        )?;
+        let value = self.int(i64::from(compiled.num_args))?;
+        self.set(object, block::NUM_ARGS, value)?;
+        let value = self.int(i64::from(compiled.num_temps))?;
+        self.set(object, block::NUM_TEMPS, value)?;
+        let value = self.int(i64::from(compiled.max_stack))?;
+        self.set(object, block::MAX_STACK, value)?;
+        self.set(object, block::HOME_METHOD, home)?;
+        let value = self.int(i64::from(compiled.home_depth))?;
+        self.set(object, block::HOME_DEPTH, value)?;
+        let value = self.boolean(compiled.contains_lexical_nlr);
+        self.set(object, block::CONTAINS_NLR, value)?;
+        let value = self
+            .b
+            .value_bytes(self.classes.byte_array, &compiled.bytecodes)?;
+        self.set(object, block::BYTECODES, value)?;
+        let value = self.temps_array(&compiled.temps)?;
+        self.set(object, block::TEMPS, value)?;
+        let value = if with_source {
+            let start = self.int(compiled.source_span.start as i64)?;
+            let end = self.int(compiled.source_span.end as i64)?;
+            self.array_of(&[start, end], Tag::RUNTIME)?
+        } else {
+            self.nil()
+        };
+        self.set(object, block::SOURCE, value)?;
+        let mut nested = Vec::new();
+        for (i, literal) in compiled.literals.iter().enumerate() {
+            let value = self.literal(literal, home, reference, with_source)?;
+            self.set(object, block::LITERALS_START + i, value)?;
+            if matches!(literal, Literal::Block(_)) {
+                nested.push(self.b.slot(value, block::MANIFEST)?);
+            }
+        }
+        let manifest = self.manifest(&compiled.manifest, &nested)?;
+        self.set(object, block::MANIFEST, manifest)?;
+        self.stats.blocks += 1;
+        Ok(object)
+    }
+
+    fn manifest(&mut self, manifest: &CaptureManifest, nested: &[B::Handle]) -> Res<B::Handle, B> {
+        let class = required(
+            self.classes.capture_manifest,
+            "CaptureManifest",
+            "block manifests",
+        )?;
+        let slots = self
+            .classes
+            .manifest_slots
+            .ok_or_else(|| LowerError::MissingClass {
+                name: "CaptureManifest".to_string(),
+                needed_for: "block manifests".to_string(),
+            })?;
+        let object = self
+            .b
+            .allocate(class, Format::Pointers, slots.len, Tag::RUNTIME)?;
+        let value = self.entries(&manifest.entries, CaptureKind::ImmutableBinding)?;
+        self.set(object, slots.immutable_bindings, value)?;
+        let value = self.entries(&manifest.entries, CaptureKind::MutableCell)?;
+        self.set(object, slots.mutable_cells, value)?;
+        let value = self.boolean(manifest.references_self());
+        self.set(object, slots.references_self, value)?;
+        let home = &manifest.home_descriptor;
+        let class_name = self.sym(&home.class_name)?;
+        let selector = self.sym(&home.selector)?;
+        let depth = self.int(i64::from(home.depth))?;
+        let has_nlr = self.boolean(home.has_non_local_return);
+        let value = self.frozen_array_of(&[class_name, selector, depth, has_nlr])?;
+        self.set(object, slots.home_descriptor, value)?;
+        let value = self.frozen_array_of(nested)?;
+        self.set(object, slots.nested_dependencies, value)?;
+        let value = self.boolean(home.has_non_local_return);
+        self.set(object, slots.has_non_local_return, value)?;
+        self.b.freeze(object)?;
+        Ok(object)
+    }
+
+    fn entries(&mut self, entries: &[CaptureEntry], kind: CaptureKind) -> Res<B::Handle, B> {
+        let mut items = Vec::new();
+        for entry in entries.iter().filter(|e| e.kind == kind) {
+            let name = self.sym(&entry.name)?;
+            let level = self.int(i64::from(entry.scope_level))?;
+            let index = self.int(i64::from(entry.index))?;
+            items.push(self.frozen_array_of(&[name, level, index])?);
+        }
+        self.frozen_array_of(&items)
+    }
+
+    fn temps_array(&mut self, temps: &[TempDecl]) -> Res<B::Handle, B> {
+        let array = self.array(temps.len(), Tag::RUNTIME)?;
+        for (i, temp) in temps.iter().enumerate() {
+            let name = self.sym(&temp.name)?;
+            let kind = self.sym(temp.kind.label())?;
+            let pair = self.array_of(&[name, kind], Tag::RUNTIME)?;
+            self.set(array, i, pair)?;
+        }
+        Ok(array)
+    }
+
+    fn pragmas_array(
+        &mut self,
+        pragmas: &[PragmaDecl],
+        home: B::Handle,
+        reference: &str,
+        with_source: bool,
+    ) -> Res<B::Handle, B> {
+        let array = self.array(pragmas.len(), Tag::RUNTIME)?;
+        for (i, pragma) in pragmas.iter().enumerate() {
+            let selector = self.sym(&pragma.selector)?;
+            let arguments = self.array(pragma.arguments.len(), Tag::RUNTIME)?;
+            for (j, argument) in pragma.arguments.iter().enumerate() {
+                let value = self.literal(argument, home, reference, with_source)?;
+                self.set(arguments, j, value)?;
+            }
+            let pair = self.array_of(&[selector, arguments], Tag::RUNTIME)?;
+            self.set(array, i, pair)?;
+        }
+        Ok(array)
+    }
+
+    fn primitive_declaration(
+        &mut self,
+        primitive: &PrimitiveDecl,
+        temps: &[TempDecl],
+    ) -> Res<B::Handle, B> {
+        let name = self.sym(&primitive.name)?;
+        let module = match &primitive.module {
+            Some(module) => self.sym(module)?,
+            None => self.nil(),
+        };
+        let effect = self.sym(primitive.effect.symbol())?;
+        let error_index = primitive
+            .error_variable
+            .as_ref()
+            .and_then(|variable| temps.iter().position(|t| t.name == *variable));
+        let error = match error_index {
+            Some(index) => self.int(index as i64)?,
+            None => self.nil(),
+        };
+        self.array_of(&[name, module, effect, error], Tag::RUNTIME)
+    }
+
+    fn literal(
+        &mut self,
+        literal: &Literal,
+        home: B::Handle,
+        reference: &str,
+        with_source: bool,
+    ) -> Res<B::Handle, B> {
+        match literal {
+            Literal::Integer { text, value } => {
+                if let Some(v) = value.filter(|v| Oop::fits_small_integer(*v)) {
+                    return self.int(v);
+                }
+                let number = match value {
+                    Some(v) => BigInt::from_i64(*v),
+                    None => {
+                        BigInt::parse_literal(text).ok_or_else(|| LowerError::IntegerLiteral {
+                            method: reference.to_string(),
+                            text: text.clone(),
+                        })?
+                    }
+                };
+                if let Some(v) = number.to_i64().filter(|v| Oop::fits_small_integer(*v)) {
+                    return self.int(v);
+                }
+                let class = required(
+                    self.classes.large_integer,
+                    "LargeInteger",
+                    "integer literals beyond the SmallInteger range",
+                )?;
+                self.stats.large_integers += 1;
+                Ok(self.b.value_bytes(class, &number.to_twos_complement_le())?)
+            }
+            Literal::Float { value, .. } => {
+                let class = required(self.classes.float, "Float", "float literals")?;
+                self.stats.floats += 1;
+                Ok(self.b.value_words(class, &[value.to_bits()])?)
+            }
+            Literal::ScaledDecimal { text, .. } => Err(LowerError::UnsupportedLiteral {
+                method: reference.to_string(),
+                literal: text.clone(),
+            }),
+            Literal::String(text) => self.string(text, "string literals"),
+            Literal::Symbol(name) => self.sym(name),
+            Literal::Character(c) => Ok(self.b.character(*c)?),
+            Literal::Array(items) => {
+                self.stats.literal_arrays += 1;
+                let array = self.array(items.len(), Tag::RUNTIME)?;
+                for (i, item) in items.iter().enumerate() {
+                    let value = self.literal(item, home, reference, with_source)?;
+                    self.set(array, i, value)?;
+                }
+                self.b.freeze(array)?;
+                Ok(array)
+            }
+            Literal::ByteArray(bytes) => Ok(self.b.value_bytes(self.classes.byte_array, bytes)?),
+            Literal::Nil => Ok(self.nil()),
+            Literal::True => Ok(self.boolean(true)),
+            Literal::False => Ok(self.boolean(false)),
+            Literal::Block(compiled) => self.lower_block(compiled, home, reference, with_source),
+            Literal::Global(name) => self.bindings.global_binding(self.b, name)?.ok_or_else(|| {
+                LowerError::UnknownGlobal {
+                    method: reference.to_string(),
+                    name: name.clone(),
+                }
+            }),
+            Literal::ClassVariable { class_name, name } => self
+                .bindings
+                .class_variable_binding(self.b, class_name, name)?
+                .ok_or_else(|| LowerError::UnknownClassVariable {
+                    method: reference.to_string(),
+                    class: class_name.clone(),
+                    name: name.clone(),
+                }),
+        }
     }
 }
 

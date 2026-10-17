@@ -16,25 +16,25 @@ NetListener class >> on: aPort [
 
 { #category : #primitives }
 NetListener class >> primListen: aPort [
-	<primitive: #netListen:>
+	<primitive: #netListen>
 	^ NetError signal: 'cannot listen on 127.0.0.1 port ', aPort printString
 ]
 
 { #category : #primitives }
 NetListener class >> primLocalPort: aHandle [
-	<primitive: #netLocalPort:>
+	<primitive: #netLocalPort>
 	^ NetError signal: 'not an open listener: ', aHandle printString
 ]
 
 { #category : #primitives }
 NetListener class >> primAccept: aHandle timeout: milliseconds [
-	<primitive: #netAccept:timeout:>
+	<primitive: #netAccept>
 	^ NetError signal: 'accept failed on listener ', aHandle printString
 ]
 
 { #category : #primitives }
 NetListener class >> primClose: aHandle [
-	<primitive: #netClose:>
+	<primitive: #netClose>
 	^ NetError signal: 'cannot close handle ', aHandle printString
 ]
 

@@ -3,6 +3,7 @@
 //! with its value-semantics state restored for the interpreter's host ([`open_image`]), and
 //! the report behind `manytalk inspect` ([`inspect_image`]).
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::path::{Path, PathBuf};
 
@@ -301,6 +302,66 @@ impl<'h> ImageView<'h> {
         Some(format!("{text} class"))
     }
 
+    /// The class object of `oop`'s class (`object class`), through the class table.
+    pub fn class_of(&self, oop: Oop) -> Option<Oop> {
+        let record = self.heap.classes().get(self.heap.class_index_of(oop)?)?;
+        let class = record.class_object;
+        self.has_slots(class).then_some(class)
+    }
+
+    /// The class and its superclasses, root first.
+    pub fn superclass_chain(&self, class: Oop) -> Vec<Oop> {
+        let mut chain = Vec::new();
+        let mut current = class;
+        while self.has_slots(current) && !chain.contains(&current) {
+            chain.push(current);
+            match self.slot(current, class_object::SUPERCLASS) {
+                Some(next) => current = next,
+                None => break,
+            }
+        }
+        chain.reverse();
+        chain
+    }
+
+    /// The instance variables a class adds (its INSTANCE_VARIABLE_NAMES), as text.
+    pub fn instance_variable_names(&self, class: Oop) -> Vec<String> {
+        self.slot(class, class_object::INSTANCE_VARIABLE_NAMES)
+            .map(|names| {
+                self.slots(names)
+                    .into_iter()
+                    .filter_map(|n| self.text(n))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// The class-variable binding objects a class declares (its CLASS_VARIABLES).
+    pub fn class_variable_bindings(&self, class: Oop) -> Vec<Oop> {
+        self.slot(class, class_object::CLASS_VARIABLES)
+            .map(|bindings| self.slots(bindings))
+            .unwrap_or_default()
+    }
+
+    /// The distinct primitive names declared by the methods of the image, sorted.
+    pub fn primitive_names(&self) -> BTreeSet<String> {
+        let mut names = BTreeSet::new();
+        for class in self.class_table() {
+            for selector in self.selectors(class) {
+                let Some(compiled) = self.method_at(class, &selector) else {
+                    continue;
+                };
+                let Some(declaration) = self.slot(compiled, method::PRIMITIVE) else {
+                    continue;
+                };
+                if let Some(name) = self.slot(declaration, 0).and_then(|n| self.text(n)) {
+                    names.insert(name);
+                }
+            }
+        }
+        names
+    }
+
     /// The class object of this name: the value of its global binding.
     pub fn class_named(&self, name: &str) -> Option<Oop> {
         let class = self.global(name)?;
@@ -539,6 +600,8 @@ pub struct ImageReport {
     pub well_known: Vec<(&'static str, bool)>,
     /// Whether `Smalltalk` is bound in the special objects.
     pub has_smalltalk: bool,
+    /// The distinct primitive names the image's methods declare, sorted.
+    pub primitive_names: Vec<String>,
 }
 
 impl fmt::Display for ImageReport {
@@ -589,6 +652,7 @@ impl fmt::Display for ImageReport {
             None => writeln!(f, "value domains:    state absent or not restorable")?,
         }
         writeln!(f, "descriptors:      {}", self.descriptors)?;
+        writeln!(f, "primitives used:  {}", self.primitive_names.len())?;
         writeln!(
             f,
             "Smalltalk:        {}",
@@ -662,6 +726,7 @@ pub fn inspect_image(bytes: &[u8]) -> Result<ImageReport, InspectError> {
         descriptors,
         well_known,
         has_smalltalk: view.special(special_objects::SMALLTALK) != view.nil(),
+        primitive_names: view.primitive_names().into_iter().collect(),
         header,
     })
 }

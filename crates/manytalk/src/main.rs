@@ -7,14 +7,16 @@
 //! | `build <corpus-dir> -o <image> [--no-sources] [--salt N] [--id-key N]` | M1b |
 //! | `inspect <image>` | M1b |
 //! | `verify <corpus-dir> <image>` | M1b |
-//! | `run --eval <expression>` / `run <image>` | M1c |
+//! | `run --eval <expression> [--image <image>]` / `run <image>` | M1 |
 //! | `serve [--assets-dir <dir>]` | M1c |
 //! | `test [--coverage] [--reference]` | M1c |
 //! | `pack` | M10 |
 //!
 //! `build` compiles a Tonel corpus with `mt-boot` and writes an `.mtimage`; `inspect` reads
 //! one back; `verify` recompiles the corpus and compares the content hash and the versions
-//! with the image header. The commands of later milestones report that they are not
+//! with the image header; `run` loads the image into `mt-interp` with the `mt-values`
+//! adapters ([`services`]) and the CLI host ([`host`]) and evaluates an expression or the
+//! entry point ([`run`]). The commands of later milestones report that they are not
 //! implemented and exit with status 2, so scripts fail loudly rather than silently.
 //!
 //! Values in a built image are completed and value classes declared by
@@ -22,6 +24,9 @@
 //! (§1.7–1.9); the image persists the value-domain state as its first root.
 
 mod cli;
+mod host;
+mod run;
+mod services;
 
 use std::process::ExitCode;
 

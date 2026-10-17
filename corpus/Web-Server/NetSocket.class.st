@@ -23,25 +23,25 @@ NetSocket class >> writeTimeoutMillis [
 
 { #category : #primitives }
 NetSocket class >> primRead: aHandle max: count timeout: milliseconds [
-	<primitive: #netRead:max:timeout:>
+	<primitive: #netRead>
 	^ NetError signal: 'read failed on connection ', aHandle printString
 ]
 
 { #category : #primitives }
 NetSocket class >> primWrite: aHandle bytes: aByteArray timeout: milliseconds [
-	<primitive: #netWrite:bytes:timeout:>
+	<primitive: #netWrite>
 	^ NetError signal: 'write failed on connection ', aHandle printString
 ]
 
 { #category : #primitives }
 NetSocket class >> primShutdown: aHandle [
-	<primitive: #netShutdown:>
+	<primitive: #netShutdown>
 	^ NetError signal: 'shutdown failed on connection ', aHandle printString
 ]
 
 { #category : #primitives }
 NetSocket class >> primClose: aHandle [
-	<primitive: #netClose:>
+	<primitive: #netClose>
 	^ NetError signal: 'cannot close handle ', aHandle printString
 ]
 

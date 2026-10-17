@@ -89,6 +89,14 @@ once 0.1.0 is cut at milestone M7.
   method cache with code epoch, 130 primitive entries of which 105 are implemented, `primitive_table()`
   export; 42 tests, every scenario under GC stress. `mt-core::layout` gains the exception,
   message, primitive-declaration, pragma, region and association object layouts.
+- **First light** (work stream B, 2026-10-17): `manytalk run --eval '3 + 4'` prints `7` against
+  the kernel image. `mt-boot::live` lowers compiled doits into a loaded heap through the same
+  `CodeLowerer` the boot uses; `manytalk` gains the `Host` (transcript to stdout, `Compiler
+  evaluate:`, network through `mt-net`), the `mt-values` adapters for the interpreter, `manytalk run
+  [--eval EXPR] [--image PATH]` (builds the image from `corpus/` when missing) and primitive
+  reporting in `inspect`; 8 end-to-end evaluation tests. The web primitives are renamed to plain
+  identifiers (`netAccept`, `netRead`, …) so the corpus, `mt-net` and the interpreter table agree;
+  all 130 primitives the image uses are now implemented or forwarded.
 
 ### Specification
 

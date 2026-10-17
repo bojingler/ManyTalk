@@ -9,7 +9,7 @@ semantics, failure, effect category (§30.1).
 ## Conventions
 
 - **Handles** are `SmallInteger`s in one namespace for listeners and connections; `0` is never
-  valid. A handle is valid from the primitive that answers it until `netClose:` on it; any
+  valid. A handle is valid from the primitive that answers it until `netClose` on it; any
   other use fails. Wrappers: `NetListener` (listener handles), `NetSocket` (connection handles).
 - **Timeouts** are milliseconds (`SmallInteger`) or `nil` for no limit. A timeout that passes is
   a normal outcome where the table says so (a `nil` answer, or a short count), never a failure.
@@ -18,12 +18,12 @@ semantics, failure, effect category (§30.1).
   classifies every failure (`mt_net::NetErrorKind`: invalid handle, connection closed, refused
   remote binding, …); in M1 the kind is not passed to the image, so the Smalltalk message text
   describes the operation, not the operating-system reason.
-- **Suspension**: `netAccept:timeout:`, `netRead:max:timeout:`, `netWrite:bytes:timeout:` and
-  `clockSleepMillis:` block in the operating system; the interpreter submits them to the
+- **Suspension**: `netAccept`, `netRead`, `netWrite` and
+  `clockSleepMillis` block in the operating system; the interpreter submits them to the
   bounded blocking-service pool (§27.1) and parks the invoking logical process until the
   completion arrives. In M1 the single interpreter thread waits on the completion
   (`mt_net::SyncNet`). Every other primitive completes in bounded time and may run inline.
-- **Address policy** (ADR-008, SECURITY.md): `netListen:` binds `127.0.0.1` only. `mt-net` can
+- **Address policy** (ADR-008, SECURITY.md): `netListen` binds `127.0.0.1` only. `mt-net` can
   bind another address only when the Rust caller passes `allow_remote`, and no primitive in the
   image exposes that flag.
 - **Logging**: no primitive prints or logs; error messages carry no addresses, tokens or data.
@@ -32,26 +32,26 @@ semantics, failure, effect category (§30.1).
 
 | Name | Arguments | Semantics | Failure | Effect category |
 |---|---|---|---|---|
-| `netListen:` | `port` (0–65535; 0 = any free port) | Binds `127.0.0.1:port` and answers the listener handle. | Port in use or not permitted → `NetError`. | external effect |
-| `netLocalPort:` | `listener` | Answers the port the listener is bound to (needed after `netListen: 0`). | Not an open listener → `NetError`. | external effect |
-| `netAccept:timeout:` | `listener`, `ms` or `nil` | Waits for a connection and answers its connection handle; answers `nil` when the timeout passes first. | Listener closed meanwhile → `NetError`. | external effect (suspends) |
-| `netRead:max:timeout:` | `connection`, `max` (1–1 048 576), `ms` or `nil` | Answers a `ByteArray` of 1 to `max` bytes as soon as any arrive; an empty `ByteArray` at end of file; `nil` when the timeout passes first. | Closed handle, reset connection, `max` out of range → `NetError`. | external effect (suspends) |
-| `netWrite:bytes:timeout:` | `connection`, `ByteArray`, `ms` or `nil` | Sends the bytes and answers how many were sent; fewer than the size only when the timeout passes. | Peer gone, closed handle → `NetError`. | external effect (suspends) |
-| `netShutdown:` | `connection` | Closes the sending direction; the peer reads end of file. | Closed handle → `NetError`. | external effect |
-| `netClose:` | `handle` | Releases a listener or connection and wakes any operation blocked on it (which then fails). | Unknown handle → `NetError`. | external effect |
+| `netListen` | `port` (0–65535; 0 = any free port) | Binds `127.0.0.1:port` and answers the listener handle. | Port in use or not permitted → `NetError`. | external effect |
+| `netLocalPort` | `listener` | Answers the port the listener is bound to (needed after `netListen: 0`). | Not an open listener → `NetError`. | external effect |
+| `netAccept` | `listener`, `ms` or `nil` | Waits for a connection and answers its connection handle; answers `nil` when the timeout passes first. | Listener closed meanwhile → `NetError`. | external effect (suspends) |
+| `netRead` | `connection`, `max` (1–1 048 576), `ms` or `nil` | Answers a `ByteArray` of 1 to `max` bytes as soon as any arrive; an empty `ByteArray` at end of file; `nil` when the timeout passes first. | Closed handle, reset connection, `max` out of range → `NetError`. | external effect (suspends) |
+| `netWrite` | `connection`, `ByteArray`, `ms` or `nil` | Sends the bytes and answers how many were sent; fewer than the size only when the timeout passes. | Peer gone, closed handle → `NetError`. | external effect (suspends) |
+| `netShutdown` | `connection` | Closes the sending direction; the peer reads end of file. | Closed handle → `NetError`. | external effect |
+| `netClose` | `handle` | Releases a listener or connection and wakes any operation blocked on it (which then fails). | Unknown handle → `NetError`. | external effect |
 | `clockMonotonicMillis` | — | Milliseconds on a monotonic clock with an arbitrary origin; never decreases. | Unavailable → `Error`. | external effect |
 | `clockWallMillis` | — | Milliseconds since 1970-01-01T00:00:00Z; may jump. | Unavailable → `Error`. | external effect |
-| `clockSleepMillis:` | `ms` | Suspends the calling process for `ms` milliseconds; answers `nil`. | Unavailable → `Error`. | suspension |
-| `entropyBytes:` | `count` (0–65 536) | Answers a `ByteArray` of `count` operating-system random bytes (§30.4: external entropy, not the process-local generator). | No source on this platform, `count` too large → `Error`. | external effect |
+| `clockSleepMillis` | `ms` | Suspends the calling process for `ms` milliseconds; answers `nil`. | Unavailable → `Error`. | suspension |
+| `entropyBytes` | `count` (0–65 536) | Answers a `ByteArray` of `count` operating-system random bytes (§30.4: external entropy, not the process-local generator). | No source on this platform, `count` too large → `Error`. | external effect |
 
 ## Who calls what
 
 | Class | Primitives |
 |---|---|
-| `NetListener` | `netListen:`, `netLocalPort:`, `netAccept:timeout:`, `netClose:` |
-| `NetSocket` | `netRead:max:timeout:`, `netWrite:bytes:timeout:`, `netShutdown:`, `netClose:` |
-| `SystemClock` | `clockMonotonicMillis`, `clockWallMillis`, `clockSleepMillis:` |
-| `SystemEntropy` | `entropyBytes:` |
+| `NetListener` | `netListen`, `netLocalPort`, `netAccept`, `netClose` |
+| `NetSocket` | `netRead`, `netWrite`, `netShutdown`, `netClose` |
+| `SystemClock` | `clockMonotonicMillis`, `clockWallMillis`, `clockSleepMillis` |
+| `SystemEntropy` | `entropyBytes` |
 
 Nothing else in `Web-Server`, `Web-Assets` or `Web-Tools` touches a primitive; everything above
 the four wrapper classes is ordinary Smalltalk (`Sha1`, `Base64`, `Json`, HTTP and WebSocket

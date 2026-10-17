@@ -29,6 +29,9 @@
 //!    state as root 0. [`inspect`] reads images back: [`open_image`] restores the heap and
 //!    its `Values` for the interpreter's host, [`inspect_image`] reports for `manytalk
 //!    inspect`.
+//! 4. [`live`] compiles and lowers code into a loaded image at run time
+//!    ([`compile_doit_into_image`]) through the same [`CodeLowerer`] as the boot, so
+//!    `Compiler evaluate:` and `manytalk run --eval` produce methods of the image's layouts.
 //!
 //! # Invariants
 //!
@@ -48,6 +51,7 @@ pub mod bigint;
 pub mod heap_builder;
 pub mod image;
 pub mod inspect;
+pub mod live;
 pub mod lower;
 pub mod plan;
 pub mod sha256;
@@ -66,7 +70,11 @@ pub use inspect::{
     known_classes, open_image, open_image_bytes, persisted_values_state, read_header,
     restore_values,
 };
-pub use lower::{LowerError, LowerStats, lower_plan};
+pub use live::{LiveBindings, LiveError, LiveHeap, compile_doit_into_image};
+pub use lower::{
+    Bindings, CodeClasses, CodeLowerer, LowerError, LowerStats, ManifestSlots, MapBindings,
+    lower_plan,
+};
 pub use plan::{
     BootError, BootErrorKind, BootOptions, BootPlan, BootSummary, CLASS_OBJECT_SLOT_NAMES,
     ClassLayout, PlannedClass, PlannedMethod, plan_corpus,

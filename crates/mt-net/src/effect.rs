@@ -69,28 +69,23 @@ impl PrimitiveEffect {
 /// pool operations are the variants of [`Operation`](crate::Operation), whose
 /// [`primitive_name`](crate::Operation::primitive_name) answers one of these names.
 pub static PRIMITIVES: &[(&str, PrimitiveEffect)] = &[
-    ("netListen:", PrimitiveEffect::ExternalEffect),
-    ("netLocalPort:", PrimitiveEffect::ExternalEffect),
-    ("netAccept:timeout:", PrimitiveEffect::ExternalEffect),
-    ("netRead:max:timeout:", PrimitiveEffect::ExternalEffect),
-    ("netWrite:bytes:timeout:", PrimitiveEffect::ExternalEffect),
-    ("netShutdown:", PrimitiveEffect::ExternalEffect),
-    ("netClose:", PrimitiveEffect::ExternalEffect),
+    ("netListen", PrimitiveEffect::ExternalEffect),
+    ("netLocalPort", PrimitiveEffect::ExternalEffect),
+    ("netAccept", PrimitiveEffect::ExternalEffect),
+    ("netRead", PrimitiveEffect::ExternalEffect),
+    ("netWrite", PrimitiveEffect::ExternalEffect),
+    ("netShutdown", PrimitiveEffect::ExternalEffect),
+    ("netClose", PrimitiveEffect::ExternalEffect),
     ("clockMonotonicMillis", PrimitiveEffect::ExternalEffect),
     ("clockWallMillis", PrimitiveEffect::ExternalEffect),
-    ("clockSleepMillis:", PrimitiveEffect::Suspension),
-    ("entropyBytes:", PrimitiveEffect::ExternalEffect),
+    ("clockSleepMillis", PrimitiveEffect::Suspension),
+    ("entropyBytes", PrimitiveEffect::ExternalEffect),
 ];
 
 /// The primitives whose completion is asynchronous: the logical process that invoked them is
 /// parked until the pool delivers the completion. Every other primitive in [`PRIMITIVES`]
 /// completes in bounded time and may be executed inline by the interpreter.
-pub static SUSPENDING: &[&str] = &[
-    "netAccept:timeout:",
-    "netRead:max:timeout:",
-    "netWrite:bytes:timeout:",
-    "clockSleepMillis:",
-];
+pub static SUSPENDING: &[&str] = &["netAccept", "netRead", "netWrite", "clockSleepMillis"];
 
 /// Looks a primitive up by its selector.
 pub fn primitive_effect(name: &str) -> Option<PrimitiveEffect> {
@@ -126,16 +121,16 @@ mod tests {
             );
         }
         assert_eq!(
-            primitive_effect("clockSleepMillis:"),
+            primitive_effect("clockSleepMillis"),
             Some(PrimitiveEffect::Suspension)
         );
         assert_eq!(
-            primitive_effect("entropyBytes:"),
+            primitive_effect("entropyBytes"),
             Some(PrimitiveEffect::ExternalEffect)
         );
         assert_eq!(primitive_effect("fileRead:"), None);
-        assert!(primitive_may_suspend("netRead:max:timeout:"));
-        assert!(!primitive_may_suspend("netListen:"));
+        assert!(primitive_may_suspend("netRead"));
+        assert!(!primitive_may_suspend("netListen"));
         assert!(PrimitiveEffect::ExternalEffect.is_irrevocable());
         assert!(!PrimitiveEffect::Suspension.is_irrevocable());
         assert_eq!(

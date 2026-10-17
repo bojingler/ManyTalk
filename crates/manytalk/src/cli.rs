@@ -1,7 +1,8 @@
 //! Argument parsing (hand-written, ADR-007: no dependencies) and the commands.
 //!
 //! Exit codes: 0 success, 1 the command ran and failed (compile errors, a mismatch, an
-//! unreadable image), 2 usage error or a command that is not implemented yet.
+//! unreadable image, an unhandled exception), 2 usage error, an image without an entry point,
+//! or a command that is not implemented yet.
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -12,10 +13,13 @@ use mt_boot::{
     read_header,
 };
 use mt_core::layout::RUNTIME_LAYOUT_VERSION;
+use mt_interp::primitives::{PRIMITIVES, PrimFn, lookup, not_implemented};
+
+use crate::run::{RunArgs, primitive_effects};
 
 /// The general help text.
 pub const USAGE: &str = "\
-manytalk — a parallel Smalltalk (milestone M1b: build, inspect and verify images)
+manytalk — a parallel Smalltalk (milestone M1: build, inspect, verify and run images)
 
 Usage: manytalk [--reference] <command> [args]
 
@@ -23,7 +27,8 @@ Commands:
   build <corpus-dir> -o <image>   compile the corpus into an image
   inspect <image>                 describe an image
   verify <corpus-dir> <image>     recompile the corpus and compare with the image
-  run --eval <expression>         evaluate an expression headlessly           (from M1c)
+  run --eval <expression>         evaluate an expression against the kernel image
+  run [--image <image>] [<image>] run an image's entry point
   serve [--assets-dir <dir>]      serve the web tools on 127.0.0.1            (from M1c)
   test [--coverage] [--reference] run the conformance suite                   (from M1c)
   pack                            build a parcel                              (from M10)
@@ -40,7 +45,7 @@ Usage: manytalk build <corpus-dir> -o <image> [options]
 
 Reads the Tonel packages under <corpus-dir>, compiles every method, lowers the result into a
 heap and writes the image. Compile errors are reported as file:line:column: message and no
-image is written.
+image is written. Primitive effect categories come from this binary's primitive table.
 
 Options:
   -o, --output <image>       the image file to write (required)
@@ -55,8 +60,9 @@ pub const INSPECT_USAGE: &str = "\
 Usage: manytalk inspect <image>
 
 Prints the header (format, bytecode and layout versions, salt, corpus hash, flags), the
-segments, the counts of classes, methods, symbols, globals and objects, and which well-known
-classes the image has.
+segments, the counts of classes, methods, symbols, globals, objects and descriptors, the
+value-domain state, which well-known classes the image has, and how many of the primitives its
+methods declare this binary implements.
 ";
 
 /// Help of `manytalk verify`.
@@ -65,6 +71,21 @@ Usage: manytalk verify <corpus-dir> <image>
 
 Recompiles the corpus and compares its content hash, the bytecode version and the runtime
 layout version with the image header. Exit status 1 on any mismatch.
+";
+
+/// Help of `manytalk run`.
+pub const RUN_USAGE: &str = "\
+Usage: manytalk run --eval <expression> [--image <image>]
+       manytalk run [--image <image>] [<image>]
+
+Loads the image (default build/kernel.mtimage, built from corpus/ when it does not exist),
+compiles <expression> as a doit on nil into the image, runs it in a fresh process and prints
+the result's printString. Without --eval the image's entry point runs (exit status 2 when it
+has none). An unhandled exception prints its report to standard error and exits with status 1.
+
+Options:
+  --eval <expression>        the expression to evaluate
+  --image <image>            the image to load
 ";
 
 /// The subcommands the CLI knows about, in the order they become available.
@@ -99,6 +120,8 @@ pub enum Command {
         /// The image.
         image: PathBuf,
     },
+    /// `run`.
+    Run(RunArgs),
     /// A known command that a later milestone implements.
     NotImplemented {
         /// The command.
@@ -144,6 +167,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         "help" => Ok(Command::Help(rest.first().map(|s| s.to_string()))),
         "version" => Ok(Command::Version),
         "build" => parse_build(&rest),
+        "run" => parse_run(&rest),
         "inspect" => match rest.as_slice() {
             [image] if !image.starts_with('-') => Ok(Command::Inspect(PathBuf::from(image))),
             [flag] if is_help(flag) => Ok(Command::Help(Some("inspect".into()))),
@@ -171,24 +195,27 @@ fn is_help(flag: &str) -> bool {
     matches!(flag, "--help" | "-h")
 }
 
+fn value(args: &[&String], i: &mut usize, flag: &str) -> Result<String, String> {
+    *i += 1;
+    args.get(*i)
+        .map(|s| s.to_string())
+        .ok_or_else(|| format!("{flag} needs a value"))
+}
+
 fn parse_build(args: &[&String]) -> Result<Command, String> {
     let mut corpus = None;
     let mut output = None;
     let mut options = BootOptions::default();
     let mut i = 0;
-    let value = |i: &mut usize, flag: &str| -> Result<String, String> {
-        *i += 1;
-        args.get(*i)
-            .map(|s| s.to_string())
-            .ok_or_else(|| format!("{flag} needs a value"))
-    };
     while i < args.len() {
         match args[i].as_str() {
-            "-o" | "--output" => output = Some(PathBuf::from(value(&mut i, "-o")?)),
+            "-o" | "--output" => output = Some(PathBuf::from(value(args, &mut i, "-o")?)),
             "--no-sources" => options.include_sources = false,
-            "--salt" => options.hash_salt = parse_u64(&value(&mut i, "--salt")?)?,
-            "--id-key" => options.id_key = parse_u64(&value(&mut i, "--id-key")?)?,
-            "--extra-global" => options.extra_globals.push(value(&mut i, "--extra-global")?),
+            "--salt" => options.hash_salt = parse_u64(&value(args, &mut i, "--salt")?)?,
+            "--id-key" => options.id_key = parse_u64(&value(args, &mut i, "--id-key")?)?,
+            "--extra-global" => options
+                .extra_globals
+                .push(value(args, &mut i, "--extra-global")?),
             flag if is_help(flag) => return Ok(Command::Help(Some("build".into()))),
             flag if flag.starts_with('-') => {
                 return Err(format!("unknown build option `{flag}`"));
@@ -211,8 +238,28 @@ fn parse_build(args: &[&String]) -> Result<Command, String> {
     }))
 }
 
-/// Runs a parsed command. `completer` completes the values of a built image (`mt-values`
-/// once wired; a deterministic placeholder until then).
+fn parse_run(args: &[&String]) -> Result<Command, String> {
+    let mut run = RunArgs::default();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--eval" | "-e" => run.eval = Some(value(args, &mut i, "--eval")?),
+            "--image" => run.image = Some(PathBuf::from(value(args, &mut i, "--image")?)),
+            flag if is_help(flag) => return Ok(Command::Help(Some("run".into()))),
+            flag if flag.starts_with('-') => return Err(format!("unknown run option `{flag}`")),
+            path => {
+                if run.image.is_some() {
+                    return Err(format!("unexpected argument `{path}`"));
+                }
+                run.image = Some(PathBuf::from(path));
+            }
+        }
+        i += 1;
+    }
+    Ok(Command::Run(run))
+}
+
+/// Runs a parsed command. `completer` completes the values of a built image.
 pub fn run(command: Command, completer: Box<dyn ValueCompleter>) -> ExitCode {
     match command {
         Command::Help(None) => {
@@ -232,6 +279,10 @@ pub fn run(command: Command, completer: Box<dyn ValueCompleter>) -> ExitCode {
                 print!("{VERIFY_USAGE}");
                 ExitCode::SUCCESS
             }
+            "run" => {
+                print!("{RUN_USAGE}");
+                ExitCode::SUCCESS
+            }
             other if COMMANDS.contains(&other) => {
                 println!("manytalk {other}: not implemented yet; see docs/roadmap.md");
                 ExitCode::SUCCESS
@@ -249,6 +300,7 @@ pub fn run(command: Command, completer: Box<dyn ValueCompleter>) -> ExitCode {
         Command::Build(args) => build(&args, completer),
         Command::Inspect(image) => inspect(&image),
         Command::Verify { corpus, image } => verify(&corpus, &image),
+        Command::Run(args) => crate::run::run(&args),
         Command::NotImplemented { name, reference } => {
             let mode = if reference { " (reference mode)" } else { "" };
             eprintln!("manytalk {name}{mode}: not implemented yet; see docs/roadmap.md");
@@ -259,7 +311,11 @@ pub fn run(command: Command, completer: Box<dyn ValueCompleter>) -> ExitCode {
 
 fn build(args: &BuildArgs, completer: Box<dyn ValueCompleter>) -> ExitCode {
     let started = Instant::now();
-    let plan = match plan_corpus(&args.corpus, &args.options) {
+    let options = BootOptions {
+        primitive_effects: primitive_effects(),
+        ..args.options.clone()
+    };
+    let plan = match plan_corpus(&args.corpus, &options) {
         Ok(plan) => plan,
         Err(error) => {
             eprintln!("{error}");
@@ -279,7 +335,7 @@ fn build(args: &BuildArgs, completer: Box<dyn ValueCompleter>) -> ExitCode {
         );
         return ExitCode::from(1);
     }
-    match build_image(&plan, &args.options, completer, &args.output) {
+    match build_image(&plan, &options, completer, &args.output) {
         Ok(report) => {
             println!(
                 "{}: {} bytes ({} heap words, {} objects allocated), {}",
@@ -310,6 +366,17 @@ fn read_image(path: &Path) -> Result<Vec<u8>, ExitCode> {
     })
 }
 
+/// Whether this binary implements the primitive `name` (it is in the table and not the
+/// always-failing placeholder).
+pub fn primitive_is_implemented(name: &str) -> bool {
+    lookup(name.as_bytes()).is_some_and(|index| {
+        !std::ptr::fn_addr_eq(
+            PRIMITIVES[usize::from(index)].fun,
+            not_implemented as PrimFn,
+        )
+    })
+}
+
 fn inspect(image: &Path) -> ExitCode {
     let bytes = match read_image(image) {
         Ok(bytes) => bytes,
@@ -319,6 +386,19 @@ fn inspect(image: &Path) -> ExitCode {
         Ok(report) => {
             println!("{}:", image.display());
             print!("{report}");
+            let (implemented, missing): (Vec<&String>, Vec<&String>) = report
+                .primitive_names
+                .iter()
+                .partition(|name| primitive_is_implemented(name));
+            println!(
+                "primitives:       {} used by the image, {} implemented by this binary",
+                report.primitive_names.len(),
+                implemented.len()
+            );
+            if !missing.is_empty() {
+                let names: Vec<&str> = missing.iter().map(|s| s.as_str()).collect();
+                println!("  not implemented: {}", names.join(" "));
+            }
             if !meta_is_compatible(&report.header.meta) {
                 println!(
                     "note: this build expects bytecode version {} and layout version {}",
@@ -468,6 +548,51 @@ mod tests {
     }
 
     #[test]
+    fn parses_run_options() {
+        assert_eq!(
+            parse(&args(&["run", "--eval", "3 + 4"])).unwrap(),
+            Command::Run(RunArgs {
+                image: None,
+                eval: Some("3 + 4".into()),
+            })
+        );
+        assert_eq!(
+            parse(&args(&["run", "-e", "x", "--image", "k.mtimage"])).unwrap(),
+            Command::Run(RunArgs {
+                image: Some(PathBuf::from("k.mtimage")),
+                eval: Some("x".into()),
+            })
+        );
+        assert_eq!(
+            parse(&args(&["run", "k.mtimage"])).unwrap(),
+            Command::Run(RunArgs {
+                image: Some(PathBuf::from("k.mtimage")),
+                eval: None,
+            })
+        );
+        assert_eq!(
+            parse(&args(&["run"])).unwrap(),
+            Command::Run(RunArgs::default())
+        );
+        assert_eq!(
+            parse(&args(&["run", "a", "b"])).unwrap_err(),
+            "unexpected argument `b`"
+        );
+        assert_eq!(
+            parse(&args(&["run", "--eval"])).unwrap_err(),
+            "--eval needs a value"
+        );
+        assert_eq!(
+            parse(&args(&["run", "--bogus"])).unwrap_err(),
+            "unknown run option `--bogus`"
+        );
+        assert_eq!(
+            parse(&args(&["run", "--help"])).unwrap(),
+            Command::Help(Some("run".into()))
+        );
+    }
+
+    #[test]
     fn parses_the_other_commands() {
         assert_eq!(
             parse(&args(&["inspect", "k.mtimage"])).unwrap(),
@@ -497,16 +622,16 @@ mod tests {
             Command::Help(Some("verify".into()))
         );
         assert_eq!(
-            parse(&args(&["--reference", "run", "--eval", "3+4"])).unwrap(),
+            parse(&args(&["--reference", "serve"])).unwrap(),
             Command::NotImplemented {
-                name: "run".into(),
+                name: "serve".into(),
                 reference: true,
             }
         );
         assert_eq!(
-            parse(&args(&["serve"])).unwrap(),
+            parse(&args(&["test"])).unwrap(),
             Command::NotImplemented {
-                name: "serve".into(),
+                name: "test".into(),
                 reference: false,
             }
         );
@@ -536,5 +661,12 @@ mod tests {
         assert_eq!(parse_u64("0XFF"), Ok(255));
         assert!(parse_u64("-1").is_err());
         assert!(parse_u64("").is_err());
+    }
+
+    #[test]
+    fn primitive_implementation_is_looked_up_in_the_table() {
+        assert!(primitive_is_implemented("identityEqual"));
+        assert!(!primitive_is_implemented("noSuchPrimitive"));
+        assert!(primitive_effects().contains_key("identityEqual"));
     }
 }

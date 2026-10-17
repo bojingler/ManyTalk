@@ -27,9 +27,10 @@
 | `MANYTALK_PHARO_SOURCES=<file> cargo test -p mt-syntax --release -- pharo` | Parser acceptance over the Pharo 12 sources (skipped without the variable) |
 | `MANYTALK_PHARO_SOURCES=<file> cargo test -p mt-compiler --test pharo_sources --release` | Compiler property test over the Pharo 12 sources |
 | `MANYTALK_UPDATE_GOLDEN=1 cargo test -p mt-compiler --test golden` | Rewrite the compiler's golden disassembly file after an intended change |
-| `manytalk build corpus/ -o build/kernel.mtimage` | Compile the corpus into an image (from M1) |
-| `manytalk verify` | Recompile and compare against the image (from M1) |
-| `manytalk run --eval '3+4'` | Evaluate an expression headlessly (from M1) |
+| `manytalk build corpus -o build/kernel.mtimage [--no-sources]` | Compile the corpus into an image |
+| `manytalk verify corpus build/kernel.mtimage` | Recompile and compare against the image |
+| `manytalk run --eval '3+4' [--image PATH]` | Evaluate an expression headlessly in the image (built from `corpus/` when missing) |
+| `manytalk inspect build/kernel.mtimage` | Describe an image: header, segments, classes, primitives, well-known classes |
 | `manytalk test [--coverage] [--reference]` | Conformance suite; `--reference` selects the deterministic reference executor (from M1/M2) |
 | `manytalk serve` | Web tools on 127.0.0.1 with a session token (from M1) |
 

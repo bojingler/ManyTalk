@@ -8,6 +8,6 @@ Class {
 { #category : #primitives }
 SystemEntropy class >> bytes: count [
 	"A ByteArray of count random bytes from the operating system."
-	<primitive: #entropyBytes:>
+	<primitive: #entropyBytes>
 	^ self error: 'no entropy source is available'
 ]

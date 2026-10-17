@@ -43,6 +43,10 @@ impl Handle {
     pub fn index(self) -> usize {
         self.0 as usize
     }
+
+    pub(crate) fn from_index(index: usize) -> Handle {
+        Handle(u32::try_from(index).expect("fewer than 2^32 handles"))
+    }
 }
 
 /// Why the heap side of a build failed.
@@ -72,6 +76,10 @@ pub enum HeapBuildError {
     StaleHandle(Handle),
     /// A slot operation on an immediate.
     NotAnObject(Handle),
+    /// A builder operation that only the boot performs (`crate::live` refuses it).
+    NotAtRunTime(&'static str),
+    /// A loaded image does not follow the boot layouts; the text names the expectation.
+    Layout(&'static str),
 }
 
 impl fmt::Display for HeapBuildError {
@@ -90,6 +98,13 @@ impl fmt::Display for HeapBuildError {
             }
             HeapBuildError::StaleHandle(h) => write!(f, "handle {} was released", h.0),
             HeapBuildError::NotAnObject(h) => write!(f, "handle {} is not a heap object", h.0),
+            HeapBuildError::NotAtRunTime(what) => {
+                write!(
+                    f,
+                    "{what} is a boot operation, not available on a loaded image"
+                )
+            }
+            HeapBuildError::Layout(what) => write!(f, "unexpected image layout: {what}"),
         }
     }
 }
@@ -210,9 +225,8 @@ impl HeapImageBuilder {
     }
 
     fn push(&mut self, oop: Oop) -> Handle {
-        let index = u32::try_from(self.roots.handles.len()).expect("fewer than 2^32 handles");
         self.roots.handles.push(oop);
-        Handle(index)
+        Handle::from_index(self.roots.handles.len() - 1)
     }
 
     fn alloc(&mut self, request: AllocRequest) -> Result<Oop, HeapBuildError> {

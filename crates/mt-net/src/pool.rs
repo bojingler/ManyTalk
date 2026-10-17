@@ -58,7 +58,7 @@ pub struct OperationId(pub u64);
 /// as the image sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Operation {
-    /// `netListen:` — bind a listening socket. Non-loopback addresses are refused unless
+    /// `netListen` — bind a listening socket. Non-loopback addresses are refused unless
     /// `allow_remote` is set (ADR-008; SECURITY.md says it is off by default).
     Listen {
         /// The address to bind; port `0` asks for an ephemeral port.
@@ -66,19 +66,19 @@ pub enum Operation {
         /// Explicit permission to bind an address other than loopback.
         allow_remote: bool,
     },
-    /// `netLocalPort:` — the port a listener is bound to.
+    /// `netLocalPort` — the port a listener is bound to.
     LocalPort {
         /// The listener.
         listener: Handle,
     },
-    /// `netAccept:timeout:` — wait for a connection; `None` waits indefinitely.
+    /// `netAccept` — wait for a connection; `None` waits indefinitely.
     Accept {
         /// The listener.
         listener: Handle,
         /// How long to wait before answering [`Outcome::AcceptTimedOut`].
         timeout: Option<Duration>,
     },
-    /// `netRead:max:timeout:` — read up to `max` bytes; `None` waits indefinitely.
+    /// `netRead` — read up to `max` bytes; `None` waits indefinitely.
     Read {
         /// The connection.
         connection: Handle,
@@ -87,7 +87,7 @@ pub enum Operation {
         /// How long to wait for the first byte before answering [`Outcome::ReadTimedOut`].
         timeout: Option<Duration>,
     },
-    /// `netWrite:bytes:timeout:` — write all of `bytes`, or as many as the deadline allows.
+    /// `netWrite` — write all of `bytes`, or as many as the deadline allows.
     Write {
         /// The connection.
         connection: Handle,
@@ -96,12 +96,12 @@ pub enum Operation {
         /// How long to keep trying before answering a short [`Outcome::Written`].
         timeout: Option<Duration>,
     },
-    /// `netShutdown:` — close the sending direction (the peer reads end of file).
+    /// `netShutdown` — close the sending direction (the peer reads end of file).
     Shutdown {
         /// The connection.
         connection: Handle,
     },
-    /// `netClose:` — release a listener or connection handle.
+    /// `netClose` — release a listener or connection handle.
     Close {
         /// The handle.
         handle: Handle,
@@ -110,12 +110,12 @@ pub enum Operation {
     MonotonicMillis,
     /// `clockWallMillis`.
     WallMillis,
-    /// `clockSleepMillis:` — suspend for a duration (no external effect).
+    /// `clockSleepMillis` — suspend for a duration (no external effect).
     Sleep {
         /// How long.
         duration: Duration,
     },
-    /// `entropyBytes:` — operating-system entropy (§30.4).
+    /// `entropyBytes` — operating-system entropy (§30.4).
     Entropy {
         /// How many bytes (`0..=MAX_ENTROPY_BYTES`).
         count: usize,
@@ -126,17 +126,17 @@ impl Operation {
     /// The selector of the primitive this operation implements.
     pub const fn primitive_name(&self) -> &'static str {
         match self {
-            Self::Listen { .. } => "netListen:",
-            Self::LocalPort { .. } => "netLocalPort:",
-            Self::Accept { .. } => "netAccept:timeout:",
-            Self::Read { .. } => "netRead:max:timeout:",
-            Self::Write { .. } => "netWrite:bytes:timeout:",
-            Self::Shutdown { .. } => "netShutdown:",
-            Self::Close { .. } => "netClose:",
+            Self::Listen { .. } => "netListen",
+            Self::LocalPort { .. } => "netLocalPort",
+            Self::Accept { .. } => "netAccept",
+            Self::Read { .. } => "netRead",
+            Self::Write { .. } => "netWrite",
+            Self::Shutdown { .. } => "netShutdown",
+            Self::Close { .. } => "netClose",
             Self::MonotonicMillis => "clockMonotonicMillis",
             Self::WallMillis => "clockWallMillis",
-            Self::Sleep { .. } => "clockSleepMillis:",
-            Self::Entropy { .. } => "entropyBytes:",
+            Self::Sleep { .. } => "clockSleepMillis",
+            Self::Entropy { .. } => "entropyBytes",
         }
     }
 

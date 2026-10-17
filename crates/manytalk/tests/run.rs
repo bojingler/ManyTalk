@@ -1,0 +1,186 @@
+//! `manytalk run --eval` on the built binary against a freshly built kernel image: first
+//! light.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn manytalk(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_manytalk"))
+        .args(args)
+        .output()
+        .expect("the manytalk binary runs")
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+/// Builds the kernel image into a per-test temporary directory; `None` without a corpus.
+fn kernel(name: &str) -> Option<PathBuf> {
+    let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
+    if !corpus.is_dir() {
+        println!("skipped: no corpus directory");
+        return None;
+    }
+    let dir = std::env::temp_dir().join(format!("manytalk-run-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let image = dir.join("kernel.mtimage");
+    let built = manytalk(&[
+        "build",
+        corpus.to_str().unwrap(),
+        "-o",
+        image.to_str().unwrap(),
+    ]);
+    assert!(built.status.success(), "{}", stderr(&built));
+    Some(image)
+}
+
+fn eval(image: &Path, expression: &str) -> Output {
+    let output = manytalk(&[
+        "run",
+        "--eval",
+        expression,
+        "--image",
+        image.to_str().unwrap(),
+    ]);
+    assert!(
+        !stderr(&output).contains("panicked"),
+        "{expression}: {}",
+        stderr(&output)
+    );
+    output
+}
+
+fn expect(image: &Path, expression: &str, printed: &str) {
+    let output = eval(image, expression);
+    assert!(
+        output.status.success(),
+        "{expression}: exit {:?}\nstdout: {}\nstderr: {}",
+        output.status.code(),
+        stdout(&output),
+        stderr(&output)
+    );
+    assert_eq!(stdout(&output), format!("{printed}\n"), "{expression}");
+}
+
+#[test]
+fn arithmetic_prints_seven() {
+    let Some(image) = kernel("arithmetic") else {
+        return;
+    };
+    expect(&image, "3 + 4", "7");
+    expect(&image, "7 - 10", "-3");
+    expect(&image, "6 * 7", "42");
+}
+
+#[test]
+fn strings_and_collections() {
+    let Some(image) = kernel("collections") else {
+        return;
+    };
+    expect(&image, "'hello' size", "5");
+    expect(&image, "#(3 1 2) size", "3");
+    expect(&image, "(1 to: 5) inject: 0 into: [ :a :b | a + b ]", "15");
+}
+
+#[test]
+fn blocks_and_closures() {
+    let Some(image) = kernel("blocks") else {
+        return;
+    };
+    expect(&image, "[ :x | x * 2 ] value: 21", "42");
+    expect(
+        &image,
+        "| n | n := 0. 1 to: 10 do: [ :i | n := n + i ]. n",
+        "55",
+    );
+}
+
+#[test]
+fn the_transcript_global_is_bound() {
+    let Some(image) = kernel("transcript-global") else {
+        return;
+    };
+    expect(&image, "Transcript class name", "#TranscriptStream");
+    expect(&image, "Transcript isNil", "false");
+    expect(&image, "Smalltalk class name", "#SystemDictionary");
+    expect(&image, "#(1 2 3) collect: [ :x | x * x ]", "#(1 4 9)");
+    expect(&image, "100 factorial printString size", "158");
+    expect(&image, "3 / 4", "(3/4)");
+}
+
+#[test]
+#[ignore = "TranscriptStream>>nextPutAll: reads `listeners`, which is nil on the boot-created \
+instance (the image builder cannot run `initialize`); a collection created by any process is \
+owned by that process and denied to others (OwnershipError), so the fix is a shared-region \
+boot initialisation (runtime) or a nil guard in the corpus"]
+fn transcript_output_precedes_the_result() {
+    let Some(image) = kernel("transcript") else {
+        return;
+    };
+    let output = eval(&image, "Transcript show: 'hi'; cr. 42");
+    assert!(output.status.success(), "{}", stderr(&output));
+    let out = stdout(&output);
+    assert!(out.contains("hi"), "{out}");
+    assert!(out.trim_end().ends_with("42"), "{out}");
+    assert!(out.find("hi") < out.find("42"), "{out}");
+}
+
+#[test]
+fn does_not_understand_is_an_unhandled_error() {
+    let Some(image) = kernel("dnu") else {
+        return;
+    };
+    let output = eval(&image, "nil foo");
+    assert_eq!(output.status.code(), Some(1), "{}", stderr(&output));
+    assert!(
+        stderr(&output).contains("doesNotUnderstand")
+            || stderr(&output).contains("MessageNotUnderstood"),
+        "{}",
+        stderr(&output)
+    );
+}
+
+#[test]
+fn adding_a_string_to_an_integer_is_an_error_not_a_panic() {
+    let Some(image) = kernel("type-error") else {
+        return;
+    };
+    let output = eval(&image, "3 + 'a'");
+    assert_ne!(output.status.code(), Some(0), "{}", stdout(&output));
+    assert!(!stderr(&output).is_empty());
+}
+
+#[test]
+fn compile_errors_and_missing_images_are_reported() {
+    let Some(image) = kernel("errors") else {
+        return;
+    };
+    let output = eval(&image, "3 +");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stderr(&output).contains("manytalk run: 1:"),
+        "{}",
+        stderr(&output)
+    );
+    let output = eval(&image, "zork + 1");
+    assert_eq!(output.status.code(), Some(1));
+    assert!(
+        stderr(&output).contains("undeclared"),
+        "{}",
+        stderr(&output)
+    );
+    let missing = manytalk(&["run", "--eval", "3", "--image", "/nonexistent/k.mtimage"]);
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(stderr(&missing).contains("does not exist"));
+    // Without --eval the kernel image has no entry point.
+    let entry = manytalk(&["run", image.to_str().unwrap()]);
+    assert_eq!(entry.status.code(), Some(2), "{}", stderr(&entry));
+    assert!(stdout(&entry).contains("no entry point"));
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}

@@ -159,10 +159,10 @@ fn usage_and_unimplemented_commands() {
     assert_eq!(incomplete.status.code(), Some(2));
     assert!(stderr(&incomplete).contains("build needs -o <image>"));
 
-    let run = manytalk(&["--reference", "run", "--eval", "3+4"]);
-    assert_eq!(run.status.code(), Some(2));
-    assert!(stderr(&run).contains("not implemented yet"));
-    assert!(stderr(&run).contains("reference mode"));
+    let serve = manytalk(&["--reference", "serve"]);
+    assert_eq!(serve.status.code(), Some(2));
+    assert!(stderr(&serve).contains("not implemented yet"));
+    assert!(stderr(&serve).contains("reference mode"));
     for command in ["serve", "test", "pack"] {
         assert_eq!(manytalk(&[command]).status.code(), Some(2));
     }

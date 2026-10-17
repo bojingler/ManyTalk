@@ -1,0 +1,616 @@
+//! Lowering compiled code into a *loaded* image at run time: the `compilerEvaluate` path of
+//! the interpreter's host (`manytalk run --eval`, `Compiler evaluate:`).
+//!
+//! [`LiveHeap`] is the [`ImageBuilder`] over a heap restored from an image. It uses the same
+//! [`CodeLowerer`] as the boot, so a method compiled at run time has exactly the layout of a
+//! method of the image: the `CompiledMethod`/`CompiledBlock` slots of `mt_bytecode::layout`,
+//! read-only literal arrays and manifests, binding literals that are the image's own binding
+//! objects. What differs from the boot:
+//!
+//! - **Symbols** are interned into the image's symbol table, which stays **sorted by UTF-8
+//!   bytes**: the builder writes it sorted, the interpreter inserts in order
+//!   (`Interpreter::intern`), and so does [`LiveHeap`]; a lookup may therefore binary-search.
+//!   The SYMBOLS array grows by doubling (a fresh runtime-protected `Array`, the old one is
+//!   garbage).
+//! - **Bindings** are looked up in the image: a `Global` literal resolves to the globals
+//!   table's binding, a `ClassVariable` literal to the declaring class's `CLASS_VARIABLES`
+//!   entry. An unknown name is a compile error ("undeclared"); no binding is ever created.
+//! - **Values** complete through `mt_values::Values` directly.
+//! - **Classes** cannot be defined and the image cannot be written; those builder operations
+//!   answer [`HeapBuildError::NotAtRunTime`].
+//!
+//! Every oop the lowering holds lives in the builder's handle stack, which is traced together
+//! with the caller's roots by every allocation; a collection may run inside any allocation.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use mt_bytecode::EffectCategory;
+use mt_compiler::{ClassContext, ClassVariable, GlobalNames, compile_doit};
+use mt_core::layout::{class_object, global_binding, special_objects, symbol_table};
+use mt_core::{AllocationClass, Branch, ClassIndex, Format, Oop, Tag, WorkerId};
+use mt_heap::{AllocRequest, Heap, ImageMeta, Roots};
+use mt_values::Values;
+
+use crate::heap_builder::{Handle, HeapBuildError};
+use crate::image::{ClassSpec, CoreClasses, ImageBuilder, WellKnownObjects};
+use crate::inspect::{ImageView, class_index_of};
+use crate::lower::{Bindings, CodeClasses, CodeLowerer, LowerError, ManifestSlots};
+use crate::plan::CLASS_OBJECT_SLOT_NAMES;
+use crate::values::{CompleterError, ValueClassDecl};
+
+/// The worker run-time lowering allocates for (the single worker of M1).
+const WORKER: WorkerId = WorkerId(0);
+
+/// The caller's roots and the builder's handle stack, presented as one.
+struct LiveRoots<'r> {
+    caller: &'r mut dyn Roots,
+    handles: &'r mut Vec<Oop>,
+}
+
+impl Roots for LiveRoots<'_> {
+    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        self.caller.trace(visitor);
+        self.handles.iter_mut().for_each(visitor);
+    }
+}
+
+/// An [`ImageBuilder`] over a loaded heap (see the module documentation).
+pub struct LiveHeap<'h> {
+    heap: &'h mut Heap,
+    roots: &'h mut dyn Roots,
+    values: &'h Values,
+    handles: Vec<Oop>,
+    symbol_class: ClassIndex,
+    array_class: ClassIndex,
+}
+
+impl<'h> LiveHeap<'h> {
+    /// A builder over `heap`, whose image must define `Symbol` and `Array`; `roots` are the
+    /// caller's (the interpreter and its process), traced by every allocation.
+    pub fn new(
+        heap: &'h mut Heap,
+        roots: &'h mut dyn Roots,
+        values: &'h Values,
+    ) -> Result<Self, HeapBuildError> {
+        let (symbol_class, array_class) = {
+            let view = ImageView::new(heap).map_err(|_| HeapBuildError::Layout("image root"))?;
+            let class = |name: &str, what: &'static str| {
+                view.class_named(name)
+                    .and_then(|c| class_index_of(&view, c))
+                    .ok_or(HeapBuildError::Layout(what))
+            };
+            (
+                class("Symbol", "no Symbol class")?,
+                class("Array", "no Array class")?,
+            )
+        };
+        Ok(Self {
+            heap,
+            roots,
+            values,
+            handles: Vec::new(),
+            symbol_class,
+            array_class,
+        })
+    }
+
+    /// The heap.
+    pub fn heap(&self) -> &Heap {
+        self.heap
+    }
+
+    /// Roots `oop` in the handle stack and answers its handle.
+    pub fn handle(&mut self, oop: Oop) -> Handle {
+        self.handles.push(oop);
+        Handle::from_index(self.handles.len() - 1)
+    }
+
+    /// The oop behind a handle, re-read at use time.
+    pub fn oop(&self, handle: Handle) -> Result<Oop, HeapBuildError> {
+        self.handles
+            .get(handle.index())
+            .copied()
+            .ok_or(HeapBuildError::StaleHandle(handle))
+    }
+
+    fn object(&self, handle: Handle) -> Result<Oop, HeapBuildError> {
+        let oop = self.oop(handle)?;
+        if oop.is_reference() {
+            Ok(oop)
+        } else {
+            Err(HeapBuildError::NotAnObject(handle))
+        }
+    }
+
+    fn alloc(&mut self, request: AllocRequest) -> Result<Oop, HeapBuildError> {
+        let mut roots = LiveRoots {
+            caller: &mut *self.roots,
+            handles: &mut self.handles,
+        };
+        Ok(self.heap.alloc(WORKER, &mut roots, request)?)
+    }
+
+    fn complete_bytes(&mut self, oop: Oop) -> Result<(), HeapBuildError> {
+        self.values
+            .complete_bytes(self.heap, oop)
+            .map_err(|e| HeapBuildError::Completer(CompleterError::Values(e)))
+    }
+
+    fn special(&self, index: usize) -> Oop {
+        self.heap.slot(self.heap.image_root(), index)
+    }
+
+    /// The symbol table, its array and its size, read afresh (the table may have moved).
+    fn symbol_table(&self) -> Result<(Oop, Oop, usize), HeapBuildError> {
+        let table = self.special(special_objects::SYMBOL_TABLE);
+        if !table.is_reference() {
+            return Err(HeapBuildError::Layout("symbol table"));
+        }
+        let symbols = self.heap.slot(table, symbol_table::SYMBOLS);
+        let size = self
+            .heap
+            .slot(table, symbol_table::SIZE)
+            .small_integer_value()
+            .and_then(|n| usize::try_from(n).ok())
+            .ok_or(HeapBuildError::Layout("symbol table size"))?;
+        if !symbols.is_reference() || size > self.heap.len(symbols) {
+            return Err(HeapBuildError::Layout("symbol table array"));
+        }
+        Ok((table, symbols, size))
+    }
+
+    /// Binary search over the sorted symbol table: `Ok(position)` of the symbol spelled
+    /// `name`, or `Err(insertion point)`.
+    fn search_symbol(&self, name: &[u8]) -> Result<Result<usize, usize>, HeapBuildError> {
+        let (_, symbols, size) = self.symbol_table()?;
+        let (mut low, mut high) = (0usize, size);
+        while low < high {
+            let mid = (low + high) / 2;
+            let entry = self.heap.slot(symbols, mid);
+            if !entry.is_reference() || self.heap.format(entry) != Format::Bytes {
+                return Err(HeapBuildError::Layout("symbol table entry"));
+            }
+            match self.heap.bytes(entry).cmp(name) {
+                std::cmp::Ordering::Less => low = mid + 1,
+                std::cmp::Ordering::Greater => high = mid,
+                std::cmp::Ordering::Equal => return Ok(Ok(mid)),
+            }
+        }
+        Ok(Err(low))
+    }
+
+    /// The binding of the global `name`, if the image has one.
+    pub fn find_global_binding(&mut self, name: &str) -> Result<Option<Handle>, HeapBuildError> {
+        let binding = ImageView::new(self.heap)
+            .map_err(|_| HeapBuildError::Layout("image root"))?
+            .global_binding(name);
+        Ok(binding.map(|b| self.handle(b)))
+    }
+
+    /// The binding of the class variable `name` declared by the class `class_name`, if any.
+    pub fn find_class_variable_binding(
+        &mut self,
+        class_name: &str,
+        name: &str,
+    ) -> Result<Option<Handle>, HeapBuildError> {
+        let binding = {
+            let view =
+                ImageView::new(self.heap).map_err(|_| HeapBuildError::Layout("image root"))?;
+            view.class_named(class_name).and_then(|class| {
+                view.class_variable_bindings(class).into_iter().find(|b| {
+                    view.slot(*b, global_binding::KEY)
+                        .and_then(|k| view.text(k))
+                        .is_some_and(|k| k == name)
+                })
+            })
+        };
+        Ok(binding.map(|b| self.handle(b)))
+    }
+
+    fn not_at_run_time<T>(what: &'static str) -> Result<T, HeapBuildError> {
+        Err(HeapBuildError::NotAtRunTime(what))
+    }
+}
+
+impl ImageBuilder for LiveHeap<'_> {
+    type Handle = Handle;
+    type Error = HeapBuildError;
+
+    fn define_class(&mut self, _spec: ClassSpec) -> Result<ClassIndex, HeapBuildError> {
+        Self::not_at_run_time("define_class")
+    }
+
+    fn set_immediate_classes(
+        &mut self,
+        _small_integer: Option<ClassIndex>,
+        _character: Option<ClassIndex>,
+        _small_float: Option<ClassIndex>,
+    ) -> Result<(), HeapBuildError> {
+        Self::not_at_run_time("set_immediate_classes")
+    }
+
+    fn install_well_known_objects(
+        &mut self,
+        _classes: &CoreClasses,
+    ) -> Result<WellKnownObjects<Handle>, HeapBuildError> {
+        Self::not_at_run_time("install_well_known_objects")
+    }
+
+    fn complete_class_record(
+        &mut self,
+        _index: ClassIndex,
+        _name: Handle,
+        _class_object: Handle,
+    ) -> Result<(), HeapBuildError> {
+        Self::not_at_run_time("complete_class_record")
+    }
+
+    fn small_integer(&mut self, value: i64) -> Result<Handle, HeapBuildError> {
+        let oop = Oop::small_integer(value).ok_or(HeapBuildError::SmallIntegerRange(value))?;
+        Ok(self.handle(oop))
+    }
+
+    fn character(&mut self, value: char) -> Result<Handle, HeapBuildError> {
+        let oop = Oop::character(u32::from(value)).expect("every char is a scalar value");
+        Ok(self.handle(oop))
+    }
+
+    fn intern_symbol(&mut self, name: &str) -> Result<Handle, HeapBuildError> {
+        let bytes = name.as_bytes();
+        let at = match self.search_symbol(bytes)? {
+            Ok(position) => {
+                let (_, symbols, _) = self.symbol_table()?;
+                let existing = self.heap.slot(symbols, position);
+                return Ok(self.handle(existing));
+            }
+            Err(at) => at,
+        };
+        // A fresh Symbol, rooted before the table may grow.
+        let symbol = self
+            .alloc(AllocRequest::bytes(self.symbol_class, bytes.len()).in_branch(Branch::Value))?;
+        self.heap.set_bytes(symbol, bytes);
+        self.complete_bytes(symbol)?;
+        let handle = self.handle(symbol);
+        let (_, symbols, size) = self.symbol_table()?;
+        if size == self.heap.len(symbols) {
+            let grown = self.alloc(
+                AllocRequest::pointers(self.array_class, (size * 2).max(8)).with_tag(Tag::RUNTIME),
+            )?;
+            let (table, symbols, _) = self.symbol_table()?;
+            for i in 0..size {
+                let entry = self.heap.slot(symbols, i);
+                self.heap.set_slot(grown, i, entry);
+            }
+            self.heap.set_slot(table, symbol_table::SYMBOLS, grown);
+        }
+        let (table, symbols, size) = self.symbol_table()?;
+        for i in (at..size).rev() {
+            let entry = self.heap.slot(symbols, i);
+            self.heap.set_slot(symbols, i + 1, entry);
+        }
+        let symbol = self.oop(handle)?;
+        self.heap.set_slot(symbols, at, symbol);
+        let new_size = Oop::small_integer(size as i64 + 1).expect("a table size");
+        self.heap.set_slot(table, symbol_table::SIZE, new_size);
+        Ok(handle)
+    }
+
+    fn interned_symbols(&mut self) -> Result<Vec<Handle>, HeapBuildError> {
+        Self::not_at_run_time("interned_symbols")
+    }
+
+    fn value_bytes(&mut self, class: ClassIndex, bytes: &[u8]) -> Result<Handle, HeapBuildError> {
+        let oop = self.alloc(AllocRequest::bytes(class, bytes.len()).in_branch(Branch::Value))?;
+        self.heap.set_bytes(oop, bytes);
+        self.complete_bytes(oop)?;
+        Ok(self.handle(oop))
+    }
+
+    fn value_words(&mut self, class: ClassIndex, words: &[u64]) -> Result<Handle, HeapBuildError> {
+        let oop = self.alloc(AllocRequest::words(class, words.len()).in_branch(Branch::Value))?;
+        for (i, word) in words.iter().enumerate() {
+            self.heap.set_word(oop, i, *word);
+        }
+        self.complete_bytes(oop)?;
+        Ok(self.handle(oop))
+    }
+
+    fn declare_value_class(
+        &mut self,
+        _decl: &ValueClassDecl<'_, Handle>,
+    ) -> Result<Handle, HeapBuildError> {
+        Self::not_at_run_time("declare_value_class")
+    }
+
+    fn complete_pointer_value(&mut self, object: Handle) -> Result<(), HeapBuildError> {
+        let oop = self.object(object)?;
+        self.values
+            .complete(self.heap, oop)
+            .map_err(|e| HeapBuildError::Completer(CompleterError::Values(e)))
+    }
+
+    fn freeze(&mut self, object: Handle) -> Result<(), HeapBuildError> {
+        let oop = self.object(object)?;
+        self.heap.set_tag(oop, Tag::VALUE);
+        Ok(())
+    }
+
+    fn allocate(
+        &mut self,
+        class: ClassIndex,
+        format: Format,
+        len: usize,
+        tag: Tag,
+    ) -> Result<Handle, HeapBuildError> {
+        let oop = self.alloc(
+            AllocRequest::new(class, format, len)
+                .with_tag(tag)
+                .in_class(AllocationClass::Application),
+        )?;
+        Ok(self.handle(oop))
+    }
+
+    fn set_slot(
+        &mut self,
+        object: Handle,
+        index: usize,
+        value: Handle,
+    ) -> Result<(), HeapBuildError> {
+        let target = self.object(object)?;
+        let value = self.oop(value)?;
+        self.heap.set_slot(target, index, value);
+        Ok(())
+    }
+
+    fn slot(&mut self, object: Handle, index: usize) -> Result<Handle, HeapBuildError> {
+        let target = self.object(object)?;
+        let value = self.heap.slot(target, index);
+        Ok(self.handle(value))
+    }
+
+    fn mark(&self) -> usize {
+        self.handles.len()
+    }
+
+    fn release_to(&mut self, mark: usize) {
+        self.handles.truncate(mark);
+    }
+
+    fn set_image_root(&mut self, _special_objects: Handle) -> Result<(), HeapBuildError> {
+        Self::not_at_run_time("set_image_root")
+    }
+
+    fn write_image(
+        &mut self,
+        _meta: &ImageMeta,
+        _path: &std::path::Path,
+    ) -> Result<usize, HeapBuildError> {
+        Self::not_at_run_time("write_image")
+    }
+}
+
+/// Binding literals resolved against the image behind a [`LiveHeap`].
+#[derive(Clone, Copy, Debug, Default)]
+pub struct LiveBindings;
+
+impl<'h> Bindings<LiveHeap<'h>> for LiveBindings {
+    fn global_binding(
+        &mut self,
+        b: &mut LiveHeap<'h>,
+        name: &str,
+    ) -> Result<Option<Handle>, HeapBuildError> {
+        b.find_global_binding(name)
+    }
+
+    fn class_variable_binding(
+        &mut self,
+        b: &mut LiveHeap<'h>,
+        class_name: &str,
+        name: &str,
+    ) -> Result<Option<Handle>, HeapBuildError> {
+        b.find_class_variable_binding(class_name, name)
+    }
+}
+
+/// Why a run-time compilation failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LiveError {
+    /// The source does not parse or compile; `line`/`column` are positions in the source.
+    Compile {
+        /// What went wrong.
+        message: String,
+        /// One-based line.
+        line: usize,
+        /// One-based column.
+        column: usize,
+    },
+    /// The image does not follow the boot layouts; the text names the expectation.
+    Layout(String),
+    /// Lowering into the heap failed.
+    Lower(LowerError<HeapBuildError>),
+}
+
+impl fmt::Display for LiveError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LiveError::Compile {
+                message,
+                line,
+                column,
+            } => write!(f, "{line}:{column}: {message}"),
+            LiveError::Layout(what) => write!(f, "unexpected image layout: {what}"),
+            LiveError::Lower(e) => write!(f, "{e}"),
+        }
+    }
+}
+
+impl std::error::Error for LiveError {}
+
+impl From<LowerError<HeapBuildError>> for LiveError {
+    fn from(e: LowerError<HeapBuildError>) -> Self {
+        LiveError::Lower(e)
+    }
+}
+
+/// The compiler's view of a class of the image: its name, the instance variables of the whole
+/// chain (with the runtime slots first for class-like receivers, as the boot lays them out)
+/// and the class variables of the chain with their declaring classes.
+pub fn class_context(view: &ImageView<'_>, class: Oop) -> Result<ClassContext, LiveError> {
+    let nil = view.nil();
+    let this_class = view
+        .slot(class, class_object::THIS_CLASS)
+        .ok_or_else(|| LiveError::Layout("the compile scope is not a class object".into()))?;
+    let is_meta = this_class != nil;
+    let instance_side = if is_meta { this_class } else { class };
+    let class_name = view
+        .class_name(instance_side)
+        .ok_or_else(|| LiveError::Layout("the class has no name".into()))?;
+    let chain = view.superclass_chain(class);
+    let class_like = is_meta
+        || chain.iter().any(|c| {
+            matches!(
+                view.class_name(*c).as_deref(),
+                Some("Behavior" | "Class" | "Metaclass")
+            )
+        });
+    let mut instance_variables: Vec<String> = if class_like {
+        CLASS_OBJECT_SLOT_NAMES
+            .iter()
+            .map(|s| s.to_string())
+            .collect()
+    } else {
+        Vec::new()
+    };
+    for c in &chain {
+        instance_variables.extend(view.instance_variable_names(*c));
+    }
+    let mut class_variables = Vec::new();
+    for c in view.superclass_chain(instance_side) {
+        let declaring_class = view.class_name(c).unwrap_or_default();
+        for binding in view.class_variable_bindings(c) {
+            if let Some(name) = view
+                .slot(binding, global_binding::KEY)
+                .and_then(|k| view.text(k))
+            {
+                class_variables.push(ClassVariable {
+                    name,
+                    declaring_class: declaring_class.clone(),
+                });
+            }
+        }
+    }
+    Ok(ClassContext {
+        class_name,
+        instance_variables,
+        class_variables,
+        is_meta,
+    })
+}
+
+/// The [`CodeClasses`] of a loaded image, by class name.
+pub fn code_classes(view: &ImageView<'_>) -> Result<CodeClasses, LiveError> {
+    let index = |name: &str| {
+        view.class_named(name)
+            .and_then(|class| class_index_of(view, class))
+    };
+    let required = |name: &str| {
+        index(name).ok_or_else(|| LiveError::Layout(format!("the image has no class {name}")))
+    };
+    let manifest_slots = match view.class_named("CaptureManifest") {
+        Some(class) => {
+            let layout: Vec<String> = view
+                .superclass_chain(class)
+                .into_iter()
+                .flat_map(|c| view.instance_variable_names(c))
+                .collect();
+            Some(ManifestSlots::from_layout(&layout).map_err(|slot| {
+                LiveError::Layout(format!("CaptureManifest has no instance variable {slot}"))
+            })?)
+        }
+        None => None,
+    };
+    Ok(CodeClasses {
+        array: required("Array")?,
+        byte_array: required("ByteArray")?,
+        string: index("String"),
+        large_integer: index("LargeInteger"),
+        float: index("Float"),
+        compiled_method: index("CompiledMethod"),
+        compiled_block: index("CompiledBlock"),
+        capture_manifest: index("CaptureManifest"),
+        manifest_slots,
+    })
+}
+
+/// Compiles `source` as a doit and lowers it into the image: the `CompiledMethod` object
+/// (selector `DoIt`, no arguments) is answered, rooted nowhere but reachable from nothing —
+/// the caller activates or roots it at once.
+///
+/// `receiver` is the object the doit will run on; `class` the class object whose scope the
+/// doit is compiled in, or `None` for the receiver's class. Globals are the image's globals
+/// table; `primitive_effects` is the runtime's primitive table (for pragmas). The source is
+/// kept in `SOURCE` when `keep_source` is set.
+#[allow(clippy::too_many_arguments)]
+pub fn compile_doit_into_image(
+    heap: &mut Heap,
+    roots: &mut dyn Roots,
+    values: &Values,
+    source: &str,
+    receiver: Oop,
+    class: Option<Oop>,
+    primitive_effects: &BTreeMap<String, EffectCategory>,
+    keep_source: bool,
+) -> Result<Oop, LiveError> {
+    let (owner, context, classes, known_oops, globals) = {
+        let view = ImageView::new(heap).map_err(|e| LiveError::Layout(e.to_string()))?;
+        let owner = match class {
+            Some(c) if c.is_reference() => c,
+            _ => view
+                .class_of(receiver)
+                .ok_or_else(|| LiveError::Layout("the receiver has no class object".into()))?,
+        };
+        let context = class_context(&view, owner)?;
+        let classes = code_classes(&view)?;
+        let known = (
+            view.nil(),
+            view.special(special_objects::TRUE),
+            view.special(special_objects::FALSE),
+        );
+        (owner, context, classes, known, view.global_names())
+    };
+    let mut scope = GlobalNames::new(globals);
+    for (name, effect) in primitive_effects {
+        scope.declare_primitive(name.clone(), *effect);
+    }
+    let position = |span: mt_syntax::Span| span.line_column(source);
+    let node = mt_syntax::parse_doit(source).map_err(|e| {
+        let (line, column) = position(e.span);
+        LiveError::Compile {
+            message: e.message,
+            line,
+            column,
+        }
+    })?;
+    let method = compile_doit(&node, &context, &scope).map_err(|e| {
+        let (line, column) = position(e.span);
+        LiveError::Compile {
+            message: e.message,
+            line,
+            column,
+        }
+    })?;
+    let mut live = LiveHeap::new(heap, roots, values).map_err(|e| LiveError::Lower(e.into()))?;
+    let known = WellKnownObjects {
+        nil: live.handle(known_oops.0),
+        true_object: live.handle(known_oops.1),
+        false_object: live.handle(known_oops.2),
+    };
+    let owner = live.handle(owner);
+    let mut bindings = LiveBindings;
+    let handle = {
+        let mut code = CodeLowerer::new(&mut live, &mut bindings, classes, known);
+        code.lower_method(&method, owner, keep_source.then_some(source))?
+    };
+    live.oop(handle).map_err(|e| LiveError::Lower(e.into()))
+}

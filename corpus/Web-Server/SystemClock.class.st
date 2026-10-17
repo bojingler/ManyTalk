@@ -22,6 +22,6 @@ SystemClock class >> wallMillis [
 { #category : #primitives }
 SystemClock class >> sleepMillis: milliseconds [
 	"Suspend the calling process for the given time."
-	<primitive: #clockSleepMillis:>
+	<primitive: #clockSleepMillis>
 	^ self error: 'sleeping is unavailable'
 ]

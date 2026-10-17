@@ -14,7 +14,7 @@ coverage in a conformance matrix.
 | Milestone | Spec stage | Status |
 |---|---|---|
 | M0 Foundation | — | done (2026-10-17) |
-| M1 Executable reference core | 1 | in progress |
+| M1 Executable reference core | 1 | in progress — first light 2026-10-17 |
 | M2 Scheduler and independent concurrency | 2 | planned |
 | M3 Actors | 3 | planned |
 | M4 Structured execution | 4 | planned |
@@ -37,20 +37,22 @@ Level 0 (ordered speculation, spec stages 7–8) is deferred past the first outc
   boundaries.
 - **Headless by default.** The image serves its own browser-based tools.
 
-## Quickstart (planned interface; available from milestone M1)
+## Quickstart
 
 ```sh
 cargo build --release
-manytalk build corpus/ -o build/kernel.mtimage   # compile the corpus into an image
-manytalk test                                     # run the conformance suite
-manytalk serve                                    # open the web tools on 127.0.0.1
+target/release/manytalk build corpus -o build/kernel.mtimage   # compile the corpus into an image (≈ 20 ms)
+target/release/manytalk run --eval '100 factorial'             # evaluate an expression in that image
+target/release/manytalk inspect build/kernel.mtimage           # describe the image
+target/release/manytalk verify corpus build/kernel.mtimage     # prove the image matches the sources
 ```
 
-Until then, `scripts/check.sh` runs the build, test, lint and documentation gates.
+`manytalk test` (the conformance suite) and `manytalk serve` (the web tools) arrive later in
+milestone M1. `scripts/check.sh` runs the build, test, lint and documentation gates.
 
 ## Documentation
 
-- [Getting started](docs/getting-started.md) (from M1)
+- [Getting started](docs/getting-started.md)
 - [Development guide](docs/development.md) — build, test, repository map, work streams
 - [Architecture](docs/architecture.md) — load-bearing layouts, kept consistent with the ADRs
 - [Architecture decision records](docs/adr/README.md)

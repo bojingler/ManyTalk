@@ -7,7 +7,7 @@
 
 use crate::error::{NetError, NetErrorKind};
 
-/// Largest number of bytes a single `entropyBytes:` call may request.
+/// Largest number of bytes a single `entropyBytes` call may request.
 pub const MAX_ENTROPY_BYTES: usize = 65_536;
 
 /// Bytes of entropy in a session token (128 bits).
@@ -52,7 +52,7 @@ pub fn hex_token(byte_count: usize) -> Result<String, NetError> {
 
 /// A fresh per-launch session token: [`SESSION_TOKEN_BYTES`] bytes as lowercase hexadecimal.
 ///
-/// The corpus generates its own token through the `entropyBytes:` primitive; this helper is
+/// The corpus generates its own token through the `entropyBytes` primitive; this helper is
 /// for the Rust-side CLI and tests. Callers must not log it (SECURITY.md).
 pub fn session_token() -> Result<String, NetError> {
     hex_token(SESSION_TOKEN_BYTES)
