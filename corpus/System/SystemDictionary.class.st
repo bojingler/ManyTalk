@@ -58,3 +58,43 @@ SystemDictionary >> primAt: aSymbol [
 SystemDictionary >> printOn: aStream [
 	aStream nextPutAll: 'Smalltalk'
 ]
+
+{ #category : #bootstrap }
+SystemDictionary >> bootstrap [
+	"The in-image boot phase (ADR-009). The image builder runs this once after lowering, in the
+	privileged boot process whose allocation domain is the image-shared region, and saves the
+	image afterwards. Everything allocated here is shared storage that every later process may
+	read: the instances declared by #globals get their initialize, classes get their class-side
+	initialize, and the result is checked before the image is written. Keep this small: it runs
+	with privileged allocation authority."
+	self bootstrapGlobals.
+	self bootstrapClasses.
+	self bootstrapCheck
+]
+
+{ #category : #bootstrap }
+SystemDictionary >> bootstrapGlobals [
+	"Initialise the instances the image builder created for the #globals declarations of the
+	package manifests. The builder cannot run Smalltalk, so their state is created here, in
+	shared storage."
+	#(#Processor #Transcript) do: [ :name |
+		| global |
+		global := self at: name ifAbsent: [ nil ].
+		global isNil ifFalse: [ global initialize ] ]
+]
+
+{ #category : #bootstrap }
+SystemDictionary >> bootstrapClasses [
+	"Run the class-side initialize of every class that defines one, superclasses first: the
+	place for class-side constants and caches, which thereby live in shared storage."
+	(Object class includesSelector: #initialize) ifTrue: [ Object initialize ].
+	Object allSubclasses do: [ :class |
+		(class class includesSelector: #initialize) ifTrue: [ class initialize ] ]
+]
+
+{ #category : #bootstrap }
+SystemDictionary >> bootstrapCheck [
+	"Invariants a saved image must satisfy."
+	(self at: #Smalltalk) == self ifFalse: [ self error: 'Smalltalk is not bound to the system dictionary' ].
+	((self at: #Transcript) respondsTo: #show:) ifFalse: [ self error: 'Transcript cannot show:' ]
+]

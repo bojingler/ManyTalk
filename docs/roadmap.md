@@ -16,6 +16,7 @@ and the production VM must agree on every row.
 | D5 | Object ID = 48-bit counter in the low bits + 16 high bits reserved for future use |
 | D6 | Standard Smalltalk first; syntax extensions only as shortcuts that desugar to a standard form |
 | D7 | Claude Code artifacts excluded from git |
+| D8 | Bootstrap in three phases — Rust lowering, in-image boot (`Smalltalk bootstrap` in the shared boot process), self-hosting boot — and a corpus that uses ManyTalk's facilities itself (ADR-009) |
 
 ## Milestones
 
@@ -76,8 +77,9 @@ and restored). M1c slice 1 landed: `mt-authority`, `mt-process` and `mt-interp`.
 2026-10-17**: `manytalk run --eval '3 + 4'` prints `7` against the kernel image — the host glue
 (values adapters, `Compiler evaluate:` through a runtime lowering of doits into the live heap,
 transcript, network) is in place and integers, big integers, floats, fractions, strings,
-collections, closures and unhandled-error reporting work. Remaining for the M1 exit: initialising
-the `#globals` instances in the shared region so `Transcript show:` works, `Host::define_value_class`
+collections, closures and unhandled-error reporting work. Remaining for the M1 exit: the in-image boot
+phase of ADR-009 (`manytalk build` runs `Smalltalk bootstrap` in the shared boot process, so
+`Transcript show:` works everywhere), `Host::define_value_class`
 (two value-equality tests need it), the SUnit runner behind `manytalk test --coverage`, every
 stage-1 matrix row green, `manytalk serve` with the browser transcript, and `docs/web-tools.md`.
 M1c slice 2 landed: 127 of 130 primitives; from the kernel image the ownership suite passes 6/6,
@@ -161,6 +163,21 @@ verified on a clean machine, CHANGELOG 0.1.0, getting-started walkthrough, web-t
   irrevocable prefix (§23.7.5), progress and fallback (§26).
 - **M10 Extensions** (stage 9): replay (§32), broader native integration, public `become:`,
   parcels, persisted non-quiescent images, Linux VM, debugger edit/restart.
+
+## ManyTalk-native corpus (ADR-009)
+
+Kernel protocols that adopt ManyTalk's own facilities, by milestone; work stream C delivers them
+with the facilities of work streams A and F in the same milestone.
+
+| Milestone | The corpus starts to use |
+|---|---|
+| M1 | `Smalltalk bootstrap`: `#globals` instances and class-side `initialize` run in the shared boot process during `manytalk build`; value classes for all immutable kernel data; escape schemas on every exception |
+| M2 | `Future`/`Task` facilities; `TestRunner` runs each test in its own `Task` and records outcomes through `awaitOutcome` (safe descriptions, not exceptions); one task per web connection; `SharedStorage`-backed `SharedDictionary` for the web session table and the Transcript listener registry; sort blocks and predicates offered to other processes as `SafeCallable`s |
+| M3 | `Transcript` as an actor (`show:` asynchronous, `addListener:` a request); listener and session actors in the web server; `ToolSession` actor; wait-chain diagnostics in `RuntimeDiagnostics` |
+| M4 | `Collection` parallel protocols (`parallelCollect:`, `parallelDo:`, `parallelFold:`, `parallelReduceFixed:`, `parallelCollectTransfer:`) with authority plans, used by the kernel (`parallelSort:` via safe callables); `TestRunner` under a `TaskScope`; allocation leases and temporary footprints in the graph-building examples as kernel patterns; the in-image compiler compiles packages with `parallelCollect:` |
+| M5–M6 | `atomic:` for compound updates of `SharedDictionary` and of data globals; transactional collection operations in the examples |
+| M7 | Tools classify class-header edits through the §28.6 value-evolution workflow; `Smalltalk bootstrap` compiles the corpus with the in-image compiler (fixpoint) |
+| M10 | Parcels loaded as transfer units (§4.17–4.20) |
 
 ## Decision queue (defaults apply until decided)
 

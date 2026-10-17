@@ -1,0 +1,110 @@
+# ADR-009: Bootstrap in phases and a ManyTalk-native corpus
+
+Status: Proposed
+Date: 2026-10-17
+Spec: §33 (the corpus is designed for these semantics rather than inherited), §4 (ownership
+domains), §4.14 (shared storage), §6.9 (safe callables), §9–12 (explicit and structured
+concurrency), §13–15 (actors), §16 (transactions), §19.11 (escape schemas), §28.6 (value
+evolution), §34 (implementation sequence)
+
+## Context
+
+Decision D2 made the image a pure product of the Rust-hosted compiler and image builder. The
+first milestone exposed two consequences:
+
+1. **The builder cannot run Smalltalk.** Image-resident shared state — the `#globals` instances
+   such as `Transcript`'s listener list, any class-side cache — is left uninitialised, and the
+   host improvised an initialisation at `manytalk run` start. Initialising from an ordinary
+   process does not even work: objects a process allocates belong to its own region (ADR-002), so
+   every other process gets `OwnershipError` when it touches them.
+2. **The stage-1 corpus is a classic Smalltalk-80 kernel.** ManyTalk's distinctive facilities —
+   ownership domains, values, safe callables, structured concurrency, actors, transactions, escape
+   schemas — appear in conformance tests and the web server, but the kernel itself does not yet
+   profit from them.
+
+The request behind this record: rework the bootstrap plan so that the corpus profits from
+ManyTalk's specific features — in how the image comes to be and in how the kernel is written.
+
+## Decision 1 — The bootstrap has three phases, each a product of the previous
+
+| Phase | Runs in | Produces | Status |
+|---|---|---|---|
+| **1. Lowering** | Rust (`mt-compiler`, `mt-boot`) | the pre-boot heap: classes, methods, literals, value descriptors, globals bound | done (M1b) |
+| **2. In-image boot** | ManyTalk, inside `manytalk build` | the post-boot image: `Smalltalk bootstrap` has run in the privileged boot process | M1 (this record) |
+| **3. Self-hosting boot** | ManyTalk | packages compiled and installed by the in-image compiler, in parallel; parcels loaded as transfer units | M4 onward, M7 fixpoint, M10 parcels |
+
+Phase 2 in detail: after lowering, `manytalk build` starts the interpreter on the fresh heap,
+creates the boot process whose allocation domain is the image-shared region
+(`Interpreter::new_shared_process`, ADR-003), sends `Smalltalk bootstrap` and runs it to
+completion, then saves the image. `SystemDictionary >> bootstrap` is ordinary corpus code
+(`corpus/System/SystemDictionary.class.st`):
+
+- `bootstrapGlobals` sends `initialize` to the instances the builder created for the `#globals`
+  declarations, so their state is allocated in shared storage that every later process may read;
+- `bootstrapClasses` runs the class-side `initialize` of every class that defines one
+  (superclasses first) — the place for class-side constants and caches from now on;
+- `bootstrapCheck` verifies invariants a saved image must satisfy.
+
+Rules: build-time initialisation logic lives in the corpus, never in Rust; the host performs no
+initialisation at `run` start; the boot runs in one process and is deterministic, so two builds
+stay byte-identical; the corpus hash that `verify` checks covers the boot code; `inspect` reports
+whether an image is pre- or post-boot; a conformance test boots a pre-boot heap and checks the
+invariants. The boot process is privileged (it allocates into the shared region), so `bootstrap`
+stays small and reviewed.
+
+Phase 3 reuses the same mechanism: once the corpus contains the ManyTalk compiler (M7 fixpoint),
+`bootstrap` compiles and installs packages itself — with `parallelCollect:` under a task scope
+from stage 4 — and later loads parcels as transfer units (§4.17–4.20, M10). The Rust compiler
+remains the stage-0 compiler for the kernel and the oracle of the fixpoint test.
+
+## Decision 2 — Principles of a ManyTalk-native corpus
+
+- **P1 Shared state is shared storage.** State reached through a global is never a process-owned
+  object: `#globals` instances are initialised by the boot process in the shared region (M1);
+  state with concurrent writers becomes `SharedStorage` (§4.14, M2) or an actor (§13, M3) —
+  `Transcript` becomes an actor whose `show:` is an asynchronous send and whose `addListener:` is
+  a request; compound updates of shared structures use `atomic:` (M5).
+- **P2 Immutable by default.** Data that crosses processes is a value (`String`, `Symbol`,
+  `ByteArray`, `Association`, `Interval`, `Fraction`; later `Point`, `Rectangle`, `Date`, `Time`,
+  `Message`) or a read-only literal; identity collections stay process-owned. An indexed value
+  collection (`ValueArray`) follows once `mt-values` completes indexed pointer values.
+- **P3 Blocks that cross processes are safe callables or follow capture plans** (§6.8–6.9):
+  predicates and sort blocks offered to parallel protocols are `SafeCallable`s; `TestRunner`,
+  the parallel collection protocols and the web tools use `snapshotting:` explicitly.
+- **P4 Concurrency is structured inside the corpus.** `Collection` gains `parallelCollect:`,
+  `parallelDo:`, `parallelFold:`, `parallelReduceFixed:` and `parallelCollectTransfer:` with
+  authority plans (stage 4) and the kernel uses them; `TestRunner` runs one task per test under a
+  `TaskScope` (M4; independent `Task`s with `awaitOutcome` as the M2 step); the web server runs a
+  task per connection (M2) and an actor per listener and session (M3); the in-image compiler
+  compiles packages in parallel (phase 3).
+- **P5 Ownership-aware builders.** `StringBuilder` and `ByteBuffer` grow inside the owner's
+  allocation domain (already); graph builders use allocation leases and temporary footprints
+  where the specification prescribes them (§4.21–4.23) — the required examples become kernel
+  patterns, not only tests.
+- **P6 Failure export everywhere.** Every kernel exception declares an escape schema (done);
+  `TestResult` records safe failure descriptions obtained through `awaitOutcome` (M2) instead of
+  exception objects.
+- **P7 Reflection respects descriptors.** Tools classify class-header edits through the §28.6
+  workflow (M7).
+
+## Consequences
+
+- `manytalk build` = lower → boot → save; `run` initialises nothing; `test` drives one process
+  per test from the host until M2 moves the runner into the corpus.
+- Work stream C adds, per milestone, the ManyTalk-native rewrites listed in `docs/roadmap.md`
+  ("ManyTalk-native corpus"); work streams A and F deliver the facilities those rewrites need in
+  the same milestone; work stream B owns the boot phase in the builder.
+- The image format is unchanged; an image additionally records whether the boot ran (a flag bit,
+  ADR-005 amendment).
+- Decision D2 (self-contained bootstrap, sources are the truth) stands; this record changes how the
+  image is *finished*, not where it comes from.
+
+## Migration from the current state (M1)
+
+1. Corpus: `SystemDictionary >> bootstrap` with `bootstrapGlobals`, `bootstrapClasses`,
+   `bootstrapCheck` (this record).
+2. Builder: run the boot phase in `manytalk build`, set the post-boot flag, report it in
+   `inspect`; remove the host-side initialisation from `run`.
+3. Conformance: a test that boots a pre-boot heap and checks `Transcript` is usable from a second
+   process; `manytalk run --eval 'Transcript show: ''hi''; cr. 42'` prints `hi` and `42`.
+4. Roadmap: the per-milestone table of kernel protocols that adopt ManyTalk facilities.

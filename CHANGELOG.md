@@ -109,6 +109,11 @@ once 0.1.0 is cut at milestone M7.
   normalises back to the Integer; `(ValueEqualityTest selector: #testNumericRepresentationsAgree)
   runCase` now completes.
 
+- ADR-009: the bootstrap gets three phases (Rust lowering, in-image boot through `Smalltalk
+  bootstrap` in the privileged shared-region process, self-hosting boot) and the corpus gets the
+  principles and per-milestone table of a ManyTalk-native kernel; `SystemDictionary >> bootstrap`
+  with `bootstrapGlobals`, `bootstrapClasses`, `bootstrapCheck` added to the corpus.
+
 ### Specification
 
 - 2026-10-17: `foundation_specification.md`, `companion.md` and `mission_statement.md` moved
