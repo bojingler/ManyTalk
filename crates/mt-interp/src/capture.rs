@@ -12,7 +12,11 @@
 //!
 //! `snapshotting:` is the only policy in M2; a plan that borrows or allocates fails with
 //! [`PlanError::Borrowing`] / [`PlanError::Allocating`] ("not available before stage 4"), which
-//! the corpus reports as `InvalidCapture`.
+//! the corpus reports as `InvalidCapture`. A `CapturePlan`'s request facets are Arrays, empty
+//! when absent (ADR-013 §2); `nil` and an empty Array request nothing. The corpus façades of
+//! independent operations (`futureUnder:`, `Task execute:under:`, `asSafeCallableUnder:`,
+//! `Generator on:under:`) already reject a plan with requests before calling a primitive
+//! (`CapturePlan >> asIndependentPlan`); this check is the runtime's own.
 //!
 //! # For WS-A's `childCreate`
 //!
@@ -101,7 +105,8 @@ pub struct BuiltTemplate {
 }
 
 /// Fields of the corpus value class `CapturePlan` (`#fields : [ #snapshotting, #borrowing,
-/// #allocating ]`).
+/// #allocating, #snapshotKey ]`; the fourth is the plan's derived equality key, ADR-013, which
+/// the resolver does not read).
 mod capture_plan {
     pub const SNAPSHOTTING: usize = 0;
     pub const BORROWING: usize = 1;
@@ -130,6 +135,15 @@ fn manifest_entries(
             Ok((name, level as u16, index as u16))
         })
         .collect()
+}
+
+/// Whether a request facet of a `CapturePlan` (`borrowing`, `allocating`) holds a request:
+/// `nil` and an empty Array hold none (ADR-013 §2: every facet is an Array, empty when
+/// absent; `nil` is the M2 spelling); anything else is a request, which M2 rejects.
+fn requests(interp: &Interpreter, heap: &Heap, facet: Oop) -> bool {
+    !(is_nil(interp, facet)
+        || (interp.is_instance_of_well_known(heap, facet, well_known_classes::ARRAY)
+            && heap.len(facet) == 0))
 }
 
 /// The names of an Array of Symbols, or `None` when `plan` is not an Array.
@@ -180,7 +194,7 @@ pub fn resolve_plan(
         )
     };
     // The plan: an Array of names, or a CapturePlan whose borrowing and allocating parts must
-    // be empty in M2.
+    // be empty (nil or an empty Array) in M2.
     let plan_names = match names_of(interp, heap, plan)? {
         Some(names) => names,
         None => {
@@ -193,14 +207,10 @@ pub fn resolve_plan(
             {
                 return Ok(Err(PlanError::NotAPlan));
             }
-            let borrowing = rt_slot(heap, plan, capture_plan::BORROWING)?;
-            if !is_nil(interp, borrowing)
-                && interp.is_instance_of_well_known(heap, borrowing, well_known_classes::ARRAY)
-                && heap.len(borrowing) > 0
-            {
+            if requests(interp, heap, rt_slot(heap, plan, capture_plan::BORROWING)?) {
                 return Ok(Err(PlanError::Borrowing));
             }
-            if !is_nil(interp, rt_slot(heap, plan, capture_plan::ALLOCATING)?) {
+            if requests(interp, heap, rt_slot(heap, plan, capture_plan::ALLOCATING)?) {
                 return Ok(Err(PlanError::Allocating));
             }
             match names_of(

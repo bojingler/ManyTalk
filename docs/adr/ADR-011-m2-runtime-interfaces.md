@@ -1777,6 +1777,11 @@ The façades of H.1–H.3 and H.7 are renamed to one `under:` keyword per operat
 `privateSpawnUnder:transferTo:on:controlled:`. `childCreate` and `capture::resolve_plan` are
 unchanged: they already take a `CapturePlan` value or a Symbol Array. Independent children reject
 borrow and allocation requests in a plan with `InvalidCapture` before acceptance.
+Implemented by WS-C4 (ADR-013, "Implementation notes (WS-C4)"): D.1's `resolve_plan` now reads a
+request facet that is `nil` or an empty Array as no request (`allocating` became an Array, empty
+when absent), the façades reject requests themselves before calling the primitive
+(`CapturePlan >> asIndependentPlan`), and the primitive of `asSafeCallableUnder:` is the private
+`privateSafeCallableUnder:` (`safeCallableCreate` unchanged).
 
 ## Amendment (ADR-014, 2026-10-17)
 

@@ -5,8 +5,10 @@ increments through a snapshotted cell stays private, the elements arrive in orde
 kind-preserving collect: and select:, an infinite producer stopped by detect: and close, the
 producer's failure re-delivered to the consumer (a process-owned element is a BoundaryViolation
 in the producer), construction rejected before any process exists (an unnamed mutable cell, a
-block of the wrong arity), and the snapshot plan. Every generator that may still be producing is
-closed, so no producer is left polling when the test ends."
+block of the wrong arity, a capacity that is not a positive Integer), the snapshot plan of
+on:under: (ADR-013), and capacity: — set before the first pull, Error afterwards, the enumeration
+unaffected. Every generator that may still be producing is closed, so no producer is left
+polling when the test ends."
 Class {
 	#name : #GeneratorTest,
 	#superclass : #TestCase,
@@ -54,7 +56,7 @@ GeneratorTest >> testProducerRunsAheadByTheCapacityOnly [
 	snapshotted counter is the producer's private cell (§6.9.4) and the creator's stays 0."
 	| var count generator collected |
 	count := 0.
-	generator := Generator on: [ :yielder | 20 timesRepeat: [ count := count + 1. yielder yield: count ] ] snapshotting: #(count) capacity: 2.
+	generator := (Generator on: [ :yielder | 20 timesRepeat: [ count := count + 1. yielder yield: count ] ] under: #(count)) capacity: 2.
 	collected := OrderedCollection new.
 	generator do: [ :each | collected add: each ].
 	self assert: 20 equals: collected size.
@@ -80,7 +82,7 @@ GeneratorTest >> testCollectAndSelectAreLazyGenerators [
 { #category : #tests }
 GeneratorTest >> testInfiniteProducerIsStoppedByDetectAndClose [
 	| generator |
-	generator := Generator on: [ :yielder | | var n | n := 0. [ true ] whileTrue: [ n := n + 1. yielder yield: n ] ] snapshotting: #() capacity: 4.
+	generator := (Generator on: [ :yielder | | var n | n := 0. [ true ] whileTrue: [ n := n + 1. yielder yield: n ] ]) capacity: 4.
 	self assert: 8 equals: (generator detect: [ :each | each > 7 ]).
 	self assert: generator isProducing.
 	self deny: generator isClosed.
@@ -114,7 +116,37 @@ GeneratorTest >> testConstructionIsRejectedBeforeAnyProcessExists [
 	counter := 0.
 	self should: [ Generator on: [ :yielder | yielder yield: (counter := counter + 1) ] ] raise: InvalidCapture.
 	self should: [ Generator on: [ 1 ] ] raise: InvalidArgument.
-	self should: [ Generator on: [ :yielder | yielder yield: 1 ] snapshotting: #() capacity: 0 ] raise: InvalidArgument.
+	self should: [ (Generator on: [ :yielder | yielder yield: 1 ]) capacity: 0 ] raise: InvalidArgument.
 	self should: [ Generator new ] raise: Error.
 	self assert: 0 equals: counter
+]
+
+{ #category : #tests }
+GeneratorTest >> testCapacityIsSetBeforeTheFirstPull [
+	"capacity: answers the generator and may be repeated until the first pull creates the
+	producer and its queue; afterwards it signals Error and changes nothing, and the enumeration
+	goes on (ADR-013 §1: the queue capacity is not part of the under: form)."
+	| var generator derived collected |
+	generator := (Generator on: [ :yielder | 1 to: 6 do: [ :i | yielder yield: i ] ]) capacity: 1.
+	self assert: (generator isKindOf: Generator).
+	generator capacity: 2.
+	derived := generator collect: [ :each | each * 10 ].
+	derived capacity: 3.
+	self deny: generator isProducing.
+	self should: [ generator capacity: 0 ] raise: InvalidArgument.
+	self should: [ generator capacity: nil ] raise: InvalidArgument.
+	self assert: 10 equals: derived next.
+	self should: [ generator capacity: 4 ] raise: Error.
+	self assert: (([ derived capacity: 4. 'accepted' ] on: Error do: [ :e | e return: e messageText ])
+		includesSubstring: 'before the first pull').
+	collected := OrderedCollection new.
+	derived do: [ :each | collected add: each ].
+	self assert: #(20 30 40 50 60) equals: collected asArray.
+	self assert: generator atEnd.
+	self should: [ generator capacity: 4 ] raise: Error.
+	"A generator closed before its first pull never starts; its capacity is never used."
+	generator := Generator on: [ :yielder | yielder yield: 1 ].
+	generator close.
+	self assert: (generator capacity: 5) == generator.
+	self assert: generator atEnd
 ]

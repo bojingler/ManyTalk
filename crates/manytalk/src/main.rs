@@ -11,7 +11,7 @@
 //! | `serve [--image <image>] [--port <n>] [--assets-dir <dir>]` | M1 |
 //! | `test [--image <image>] [--filter <substring>] [--coverage -o <results.json>]` | M1 |
 //! | `convert <dir> [--in-place \| --out <dir>] [--to-classic] [--initialised]` | ADR-012 |
-//! | `lint <corpus-dir> [--fix]` | ADR-012 |
+//! | `lint <corpus-dir> [--fix]` | ADR-012 / ADR-013 |
 //! | `pack` | M10 |
 //!
 //! `build` compiles a Tonel corpus with `mt-boot`, runs the in-image boot phase

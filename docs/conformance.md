@@ -413,9 +413,9 @@ orders of an interleaving row (one test method each).
 
 | ID | Facility | Form | Blocked by | Sketch |
 |---|---|---|---|---|
-| F-34.3-034 | capture-boundary | sunit | futures, capture plans, boundary validation of captures | `[ self helper ] future` and `[ self ] futureSnapshotting: #(self)` from an owned receiver fail at creation; a value receiver passes |
+| F-34.3-034 | capture-boundary | sunit | futures, capture plans, boundary validation of captures | `[ self helper ] future` and `[ self ] future` from an owned receiver fail at creation; a value receiver passes |
 | F-34.3-035 | capture-boundary | sunit | futures, capture manifests | `[ 3 + 4 ] future` from a method with owned receiver and unused owned temporaries is accepted; manifest names neither |
-| F-34.3-036 | capture-boundary | sunit | futures, capture plans | Mutable cell without policy → `InvalidCapture` before acceptance; `futureSnapshotting:` accepted |
+| F-34.3-036 | capture-boundary | sunit | futures, capture plans | Mutable cell without policy → `InvalidCapture` before acceptance; `futureUnder: #(count)` accepted (ADR-013; the specification's `futureSnapshotting:`) |
 | F-34.3-037 | capture-boundary | sunit | futures, capture plans | Snapshot read during setup: `f value = 6` and `count = 100` after a post-creation assignment |
 | F-34.3-038 | capture-boundary | sunit | futures, capture plans, SharedStorage | Snapshotting an owned collection rejected; snapshotting a read-only shared reference accepted and its write still fails |
 | F-34.3-041 | capture-boundary | sunit | futures, logical reflection on boundary environments | Reflection inside the child sees imported bindings only; home receiver and omitted temporaries unavailable |
@@ -559,7 +559,7 @@ ConformanceTransferTest >> testCancellationBeforeClaimAcceptance [
 	script sequence: #(#claimBeforeAcceptance #cancelRequested #claimResumes).
 	log := SharedStorage size: 2 initial: nil.
 	self runSchedule: script during: [
-		recipient := Task execute: [ ... receiver claim ... ] snapshotting: #(log).
+		recipient := Task execute: [ ... receiver claim ... ] under: #(log).
 		Checkpoint reach: #claimBeforeAcceptance.   "runtime-internal; the test waits for it"
 		recipient control cancel.
 		Checkpoint reach: #cancelRequested ].
@@ -682,8 +682,10 @@ every seed (a fully constrained script is seed-independent, ADR-011 A.1 rule 4).
 
 > ADR-012 is applied to the tests: a temporary assigned once (such as a test's `log`) is imported
 > by copy without any plan, and the snapshot plans that remain name `var` cells whose snapshot is
-> the test's subject. With ADR-013 those plans move to one `under:` argument (`Task execute:
-> [ ... ] under: #(counter)`); that stream migrates the tests and this section together.
+> the test's subject. ADR-013 is applied too: those plans are the one `under:` argument of the
+> operation (`Task execute: [ ... ] under: #(log)`, `[ ... ] futureUnder: #(counter)`), migrated by
+> `manytalk lint corpus --fix` (check `plan-selector`); the specification's `futureSnapshotting:`
+> is the same plan written one keyword per facet.
 
 The stage-2 tests of `corpus/Conformance-Concurrency`, `-Transfer`, `-Closures`,
 `-SafeCallables`, `-Schemas` and `-Exhaustion` share these patterns:
@@ -692,7 +694,7 @@ The stage-2 tests of `corpus/Conformance-Concurrency`, `-Transfer`, `-Closures`,
   the script binds the checkpoints of that process with `checkpoint: #name for: #producer`, so
   the same checkpoint name in another process (the test's own `awaitOutcome`, say) passes
   unconstrained. Recipients of transfers are tasks, so that a receiving domain can terminate
-  inside a test (`Task execute: [...] snapshotting: #(log)`).
+  inside a test (`Task execute: [...] under: #(log)` when `log` is a `var` cell).
 - **Holds and releases.** The test waits for a runtime-internal arrival with `Checkpoint await:`
   (not a declared edge), acts (`task cancel`, `receiver abandon`), then releases the held process
   by reaching the predecessor the script declared (`order: #cancelRequested before:

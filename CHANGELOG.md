@@ -420,8 +420,23 @@ once 0.1.0 is cut at milestone M7.
   changes owner, not what survives; escrow validation is scoped to the root's graph so publication
   never depends on collection timing; registrations are the one explicit retention; regions offer
   no member enumeration (§28.4).
+- ADR-013 implemented for M2 (work stream C4): one `under:` plan per operation — `futureUnder:`,
+  `futureTransferTo:under:`, `Task execute:under:`, `execute:transferTo:under:`,
+  `asSafeCallableUnder:`, `Generator on:under:` with `Generator >> capacity:` (before the first
+  pull; `Error` afterwards); the keyword-per-facet selectors are gone and the spawn façade is
+  `privateSpawnUnder:transferTo:on:controlled:`. `CapturePlan` gains `asCapturePlan` (an Array of
+  Symbols is the snapshot shorthand, other objects signal `InvalidArgument`), `,`, `build:` with
+  `CapturePlanBuilder`, value equality over the set of names (a derived `snapshotKey`), `printOn:`
+  and `asIndependentPlan` (futures, tasks, generators and safe callables reject borrow and
+  allocation requests with `InvalidCapture` before acceptance). `manytalk lint` gains
+  `unknown-snapshot` and `plan-selector` — its `--fix` rewrites keyword-per-facet selectors,
+  the bridge of compatibility row 31 — and treats an empty literal plan as redundant; 39 call
+  sites migrated. Suite 516 tests, 509 passing, 7 skipped without the fault-injection feature.
 
 ### Changed
+
+- `asSafeCallableUnder:` with an argument that is neither a plan nor an Array of Symbols signals
+  `InvalidArgument` (its predecessor `asSafeCallableSnapshotting:` signalled `InvalidCapture`).
 
 - `Transcript addListener:` rejects a listener that may not cross into shared storage (an
   ordinary block is process-owned); a `SafeCallable` is accepted. The web transcript's fan-out
