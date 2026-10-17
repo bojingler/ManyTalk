@@ -131,7 +131,11 @@ publication through the trusted encoder and `Exception cause` (F), the ledger sk
 fault hook with its operation discriminator (G), and the corpus classes of `Kernel-Concurrency`,
 `Kernel-Shared` and `Kernel-Transfer` (H). It is Proposed, so this document does not restate it;
 slice 0 (the shared vocabulary in `mt-core`, `mt-process`, `mt-ledger`, `mt-conformance`, the
-corpus skeletons and runtime layout version 2) landed on 2026-10-17.
+corpus skeletons and runtime layout version 2) landed on 2026-10-17, and slice 1 (WS-A: the
+reference executor in `mt-sched` and `mt_interp::executor`, the ledger records, the wait protocol
+— `Step::Parked`, the `Resend` frame, `run_for` —, the checkpoint and schedule primitives, the
+`childCreate` skeleton with `Future`/`Task`, `--seed`/`--seeds`) the same day; its deviations are
+listed in ADR-011 "Implementation notes".
 
 ## 5. Transactions (ADR-006)
 

@@ -1,0 +1,253 @@
+"The reference executor and the slice-1 concurrency façades (ADR-011 A.1, B, C.4): futures that
+yield to each other and answer values, repeatable observation, the boundary stand-in rejecting
+process-owned captures and results, failure delivery as IndependentFailure, scripted
+interleavings in both orders through runSchedule:during: (observed through the checkpoint
+trace), role-bound checkpoints, script validation, cancellation delivered at a park, the virtual
+clock, the explicit cancellation point, the diagnostics and the fault hook without its feature.
+A deadlock cannot be a passing test (the test itself would be parked): manytalk run --eval
+'Checkpoint await: #never' shows the report, and the Rust tests of mt-sched cover its shape.
+Delivering a cancelled future's cancellation to the observer terminates the observer, so that
+leg is covered by the Rust executor tests too."
+Class {
+	#name : #SchedulerTest,
+	#superclass : #TestCase,
+	#category : 'Kernel-Tests'
+}
+
+{ #category : #tests }
+SchedulerTest >> testFutureValueIsRepeatable [
+	| future |
+	future := [ 3 + 4 ] future.
+	self assert: 7 equals: future value.
+	self assert: 7 equals: future value.
+	self assert: future isCompleted.
+	self deny: future isPending.
+	self assert: #completed equals: future state.
+	self assert: 7 equals: future join.
+	self assert: 7 equals: future result
+]
+
+{ #category : #tests }
+SchedulerTest >> testTwoFuturesYieldToEachOther [
+	| left right |
+	left := [ 1 to: 5 do: [ :i | Processor yield ]. #left ] future.
+	right := [ 1 to: 5 do: [ :i | Processor yield ]. #right ] future.
+	self assert: #right equals: right value.
+	self assert: #left equals: left value.
+	self assert: left isCompleted.
+	self assert: right isCompleted
+]
+
+{ #category : #tests }
+SchedulerTest >> testSnapshotCrossesAsAValue [
+	| counter future |
+	counter := 0.
+	counter := counter + 41.
+	future := [ counter + 1 ] futureSnapshotting: #(counter).
+	self assert: 42 equals: future value
+]
+
+{ #category : #tests }
+SchedulerTest >> testCapturedProcessOwnedObjectIsRejected [
+	| owned |
+	owned := Array new: 3.
+	self should: [ [ owned size ] future ] raise: BoundaryViolation
+]
+
+{ #category : #tests }
+SchedulerTest >> testProcessOwnedResultFailsTheFuture [
+	| future |
+	future := [ Array new: 2 ] future.
+	self should: [ future value ] raise: IndependentFailure.
+	self assert: future isFailed.
+	self should: [ future value ] raise: IndependentFailure
+]
+
+{ #category : #tests }
+SchedulerTest >> testUnhandledErrorFailsTheFuture [
+	| future |
+	future := [ Error signal: 'boom' ] future.
+	self should: [ future value ] raise: IndependentFailure.
+	self assert: #failed equals: future state.
+	self assert: ([ future value. nil ] on: IndependentFailure do: [ :e | e return: e failureDescription ]) == Error
+]
+
+{ #category : #tests }
+SchedulerTest >> testScriptOrderLeftThenRight [
+	| script left right trace |
+	script := ScheduleScript named: #leftFirst.
+	script sequence: #(leftReady rightReady).
+	self runSchedule: script during: [
+		left := [ Checkpoint reach: #leftReady. #left ] future.
+		right := [ Checkpoint reach: #rightReady. #right ] future.
+		self assert: #right equals: right value.
+		self assert: #left equals: left value.
+		trace := RuntimeDiagnostics checkpointTrace ].
+	self assert: (trace indexOf: #leftReady) < (trace indexOf: #rightReady)
+]
+
+{ #category : #tests }
+SchedulerTest >> testScriptOrderRightThenLeft [
+	| script left right trace |
+	script := ScheduleScript named: #rightFirst.
+	script sequence: #(rightReady leftReady).
+	self runSchedule: script during: [
+		left := [ Checkpoint reach: #leftReady. #left ] future.
+		right := [ Checkpoint reach: #rightReady. #right ] future.
+		self assert: #left equals: left value.
+		self assert: #right equals: right value.
+		trace := RuntimeDiagnostics checkpointTrace ].
+	self assert: (trace indexOf: #rightReady) < (trace indexOf: #leftReady)
+]
+
+{ #category : #tests }
+SchedulerTest >> testRoleBoundCheckpointConstrainsOnlyTheNamedProcess [
+	| script recipient other |
+	script := ScheduleScript named: #roles.
+	script thread: #recipient sequence: #(stepOne stepTwo).
+	self runSchedule: script during: [
+		recipient := [ Processor activeProcess name: 'recipient'. Checkpoint reach: #stepOne. Checkpoint reach: #stepTwo. #done ] future.
+		other := [ Checkpoint reach: #stepTwo. Checkpoint reach: #stepOne. #other ] future.
+		self assert: #other equals: other value.
+		self assert: #done equals: recipient value ]
+]
+
+{ #category : #tests }
+SchedulerTest >> testScriptValidationRejectsCycles [
+	| script |
+	script := ScheduleScript named: #cyclic.
+	script sequence: #(a b).
+	script order: #b before: #a.
+	self should: [ script install ] raise: InvalidSchedule.
+	self assert: script isComplete.
+	self assert: script remaining isEmpty
+]
+
+{ #category : #tests }
+SchedulerTest >> testScriptValidationRejectsUnknownNames [
+	| script |
+	script := ScheduleScript named: #ghostly.
+	script checkpoint: #a.
+	script order: #a before: #ghost.
+	self should: [ script install ] raise: InvalidSchedule
+]
+
+{ #category : #tests }
+SchedulerTest >> testRunScheduleFailsWhenIncomplete [
+	| script |
+	script := ScheduleScript named: #never.
+	script checkpoint: #neverReachedInThisTest.
+	self should: [ self runSchedule: script during: [ nil ] ] raise: TestFailure.
+	self assert: script isComplete
+]
+
+{ #category : #tests }
+SchedulerTest >> testUnknownCheckpointIsUnconstrained [
+	Checkpoint reach: #nothingDeclaresThisName.
+	Checkpoint reach: #nothingDeclaresThisName.
+	self assert: (RuntimeDiagnostics checkpointTrace includes: #nothingDeclaresThisName)
+]
+
+{ #category : #tests }
+SchedulerTest >> testAwaitProceedsOnceAnyoneArrived [
+	| future |
+	future := [ Checkpoint reach: #arrivalForAwait. #arrived ] future.
+	Checkpoint await: #arrivalForAwait.
+	self assert: #arrived equals: future value
+]
+
+{ #category : #tests }
+SchedulerTest >> testCancellationIsDeliveredAtThePark [
+	| task future |
+	task := Task execute: [ Checkpoint await: #neverArrivesInThisTest. #unreachable ].
+	future := task observation.
+	5 timesRepeat: [ Processor yield ].
+	task cancel.
+	[ future isPending ] whileTrue: [ Processor yield ].
+	self assert: future isCancelled.
+	self assert: #cancelled equals: future state.
+	task cancel
+]
+
+{ #category : #tests }
+SchedulerTest >> testCancellationRunsTheCleanups [
+	| task future witness |
+	witness := [ [ Checkpoint await: #neverArrivesEither. #unreachable ] ensure: [ Checkpoint reach: #cleanupRan ]. nil ].
+	task := Task execute: witness.
+	future := task observation.
+	5 timesRepeat: [ Processor yield ].
+	task cancel.
+	[ future isPending ] whileTrue: [ Processor yield ].
+	self assert: future isCancelled.
+	self assert: (RuntimeDiagnostics checkpointTrace includes: #cleanupRan)
+]
+
+{ #category : #tests }
+SchedulerTest >> testTaskHandleDoesNotCrossABoundary [
+	| task |
+	task := Task execute: [ 1 ].
+	self should: [ [ task observation ] future ] raise: BoundaryViolation.
+	self assert: 1 equals: task observation value
+]
+
+{ #category : #tests }
+SchedulerTest >> testSeededTraceIsObservable [
+	| left right trace |
+	left := [ Checkpoint reach: #seededLeft. 1 ] future.
+	right := [ Checkpoint reach: #seededRight. 2 ] future.
+	self assert: 3 equals: left value + right value.
+	trace := RuntimeDiagnostics checkpointTrace.
+	self assert: (trace includes: #seededLeft).
+	self assert: (trace includes: #seededRight).
+	Transcript show: 'checkpointTrace: '; show: trace printString; cr
+]
+
+{ #category : #tests }
+SchedulerTest >> testSleepReturnsOnTheVirtualClock [
+	SystemClock sleepMillis: 5.
+	SystemClock sleepMillis: 0.
+	self assert: true
+]
+
+{ #category : #tests }
+SchedulerTest >> testCheckCancellationReturnsWithoutARequest [
+	self assert: Processor == Processor checkCancellation
+]
+
+{ #category : #tests }
+SchedulerTest >> testProcessesSnapshotListsTheRunningProcess [
+	| rows mine |
+	rows := RuntimeDiagnostics processes.
+	mine := rows detect: [ :each | (each at: 4) == #running ] ifNone: [ nil ].
+	self assert: mine notNil.
+	self assert: (mine at: 1) > 0.
+	self assert: (mine at: 6) > 0.
+	self assert: (mine at: 5) isNil
+]
+
+{ #category : #tests }
+SchedulerTest >> testLedgerCountsReportTheFootprint [
+	| counts |
+	counts := RuntimeDiagnostics ledgerCounts.
+	self assert: 10 equals: counts size.
+	self assert: (counts at: 1) >= 1.
+	self assert: (counts at: 2) >= (counts at: 1).
+	self assert: (counts at: 9) >= 1
+]
+
+{ #category : #tests }
+SchedulerTest >> testFaultInjectionAnswersNotAvailableWithoutTheFeature [
+	| answer |
+	answer := RuntimeFaultInjection
+		failAt: #beforeCompoundAcceptance
+		class: #admission
+		nth: 1
+		during: [ [ [ 3 ] future value ] on: ResourceExhausted do: [ :e | e return: nil ] ].
+	self assert: (answer == #notAvailable or: [ answer == true ])
+]
+
+{ #category : #tests }
+SchedulerTest >> testFaultInjectionRejectsUnknownSymbols [
+	self should: [ RuntimeFaultInjection failAt: #nowhere class: #admission nth: 1 during: [ nil ] ] raise: InvalidArgument.
+	self should: [ RuntimeFaultInjection failAt: #beforeCompoundAcceptance class: #admission nth: 0 during: [ nil ] ] raise: InvalidArgument
+]

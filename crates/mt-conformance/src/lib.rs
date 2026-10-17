@@ -15,10 +15,12 @@
 //!   [`CountingGovernor`] ("fail the n-th allocation of class C at point P during operation O")
 //!   implementing both, and the [`FaultInjection`] handle the runtime consults before allocating.
 //! - [`rng`]: [`Xorshift64Star`], the seeded generator behind randomised tests and the
-//!   `--reference` scheduler's deterministic choices.
+//!   `--reference` scheduler's deterministic choices (`mt_core::rng` since M2 slice 1).
 //! - [`schedule`]: [`ScheduleScript`], named checkpoints and the order a test wants them reached,
 //!   validated against cycles before a run starts; [`ScheduleProgress`] with `arrive` (the
-//!   arrival recorded, the hold decided separately) beside the strict `reach`.
+//!   arrival recorded, the hold decided separately) beside the strict `reach`; role bindings
+//!   (`checkpoint_for`, `thread`). The module is `mt_sched::schedule` since M2 slice 1 (the
+//!   scheduler installs scripts runtime-wide) and re-exported here under its old path.
 //!
 //! Requirement IDs follow `docs/conformance.md`. A Rust test that covers a matrix row names the
 //! row in a `// conforms: X-27.6.10-01` comment; the corpus side uses the `<conforms: 'ID'>`
@@ -26,7 +28,10 @@
 
 pub mod fault;
 pub mod rng;
-pub mod schedule;
+/// Schedule scripts (`mt_sched::schedule`, re-exported under the M1 path).
+pub mod schedule {
+    pub use mt_sched::schedule::*;
+}
 
 pub use fault::{
     AllocationClass, CountingGovernor, FaultGovernor, FaultInjection, FaultOperation, Governor,

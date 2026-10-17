@@ -7,9 +7,11 @@
 //! # Shape
 //!
 //! - [`ServicePool`] executes blocking [`Operation`]s on at most `max_threads` OS threads and
-//!   delivers every result as a [`Completion`] to its [`CompletionQueue`]; the scheduler polls
-//!   that queue to resume parked logical processes (M2).
-//! - [`SyncNet`] is the single-process façade of M1: submit, then block on the completion.
+//!   delivers every result as a [`Completion`] to its [`CompletionQueue`], whose
+//!   [`Waker`] (installed by the scheduler, ADR-011 B.3) wakes the parked logical process; the
+//!   re-executed primitive then takes its completion from the queue.
+//! - [`SyncNet`] is the blocking façade: submit, then block on the completion (the synchronous
+//!   externals of ADR-011 B.3, and hosts without a scheduler).
 //! - [`PRIMITIVES`] is the table of `<primitive: #...>` selectors and their §30.1 effect
 //!   categories that the interpreter imports; [`SUSPENDING`] names those whose completion is
 //!   asynchronous. The image-side contract of each primitive is in
@@ -41,6 +43,6 @@ pub use effect::{
 pub use error::{NetError, NetErrorKind};
 pub use pool::{
     ACCEPT_POLL, Completion, CompletionQueue, Handle, MAX_FILE_BYTES, MAX_READ_BYTES, Operation,
-    OperationId, Outcome, ServicePool, WAIT_SLICE,
+    OperationId, Outcome, ServicePool, WAIT_SLICE, Waker,
 };
 pub use sync::SyncNet;

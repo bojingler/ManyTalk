@@ -6,9 +6,10 @@
 //! Both are re-exported here. This module holds the test side: the allocator-level [`Governor`]
 //! decision and the [`FaultInjection`] handle the heap's allocation path consults before every
 //! allocation it makes on behalf of an accepted obligation, and the [`CountingGovernor`] ("fail
-//! the n-th allocation of class C at point P during operation O"), which implements both traits
-//! so one governor can be installed runtime-wide with `mt_ledger::set_governor` under the
-//! `fault-injection` feature and asked whether it [`fired`](CountingGovernor::fired).
+//! the n-th allocation of class C at point P during operation O"; `mt_ledger::CountingGovernor`
+//! since M2 slice 1, where the `faultInject` primitive installs it), which implements both
+//! traits so one governor can be installed runtime-wide with `mt_ledger::set_governor` under
+//! the `fault-injection` feature and asked whether it [`fired`](CountingGovernor::fired).
 //!
 //! `true` from a governor means the allocation must behave exactly as if the allocator had
 //! failed, and the test then checks the required result of that table row (no partial
@@ -24,10 +25,9 @@
 
 use std::fmt;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 pub use mt_core::{AllocationClass, FaultOperation, InjectionPoint, UnknownSymbol};
-pub use mt_ledger::{FaultGovernor, InjectedFailure};
+pub use mt_ledger::{CountingGovernor, FaultGovernor, InjectedFailure};
 
 /// Decides whether an allocation must fail, at the allocator level where no operation is known.
 ///
@@ -64,130 +64,11 @@ impl FaultGovernor for NeverFail {
     }
 }
 
-/// Fails the `nth` allocation (1-based) of one class at one point, during one operation (or
-/// any), exactly once.
-///
-/// Allocations of other classes, at other points or during other operations are never counted.
-/// [`seen`](Self::seen) and [`fired`](Self::fired) let a test assert that the injection point
-/// was actually reached, so a test cannot pass vacuously because the scenario never allocated.
-#[derive(Debug)]
-pub struct CountingGovernor {
-    point: InjectionPoint,
-    class: AllocationClass,
-    operation: FaultOperation,
-    nth: u64,
-    seen: AtomicU64,
-    fired: AtomicBool,
-}
-
-impl CountingGovernor {
-    /// A governor failing the `nth` allocation of `class` at `point`, whatever the operation
-    /// ([`FaultOperation::Any`]).
-    ///
-    /// # Panics
-    ///
-    /// When `nth == 0`: the count is 1-based and a zeroth allocation would never fire.
-    pub fn new(point: InjectionPoint, class: AllocationClass, nth: u64) -> Self {
-        Self::for_operation(point, class, FaultOperation::Any, nth)
-    }
-
-    /// A governor failing the `nth` allocation of `class` at `point` during `operation`
-    /// (`Any` matches every operation; a specific operation is matched only by call sites
-    /// naming it).
-    ///
-    /// # Panics
-    ///
-    /// When `nth == 0`.
-    pub fn for_operation(
-        point: InjectionPoint,
-        class: AllocationClass,
-        operation: FaultOperation,
-        nth: u64,
-    ) -> Self {
-        assert!(
-            nth >= 1,
-            "CountingGovernor: nth is 1-based, 0 would never fire"
-        );
-        CountingGovernor {
-            point,
-            class,
-            operation,
-            nth,
-            seen: AtomicU64::new(0),
-            fired: AtomicBool::new(false),
-        }
-    }
-
-    /// The point this governor watches.
-    pub const fn point(&self) -> InjectionPoint {
-        self.point
-    }
-
-    /// The allocation class this governor watches.
-    pub const fn class(&self) -> AllocationClass {
-        self.class
-    }
-
-    /// The operation filter (`Any` for every operation).
-    pub const fn operation(&self) -> FaultOperation {
-        self.operation
-    }
-
-    /// Which matching allocation fails (1-based).
-    pub const fn nth(&self) -> u64 {
-        self.nth
-    }
-
-    /// Matching allocations observed so far, including the one that failed.
-    pub fn seen(&self) -> u64 {
-        self.seen.load(Ordering::Acquire)
-    }
-
-    /// Whether the injection has happened.
-    pub fn fired(&self) -> bool {
-        self.fired.load(Ordering::Acquire)
-    }
-
-    /// Forgets every observation so the governor fires again on the next `nth` match.
-    pub fn reset(&self) {
-        self.seen.store(0, Ordering::Release);
-        self.fired.store(false, Ordering::Release);
-    }
-
-    fn count_match(&self) -> bool {
-        let n = self.seen.fetch_add(1, Ordering::AcqRel) + 1;
-        if n == self.nth {
-            self.fired.store(true, Ordering::Release);
-            true
-        } else {
-            false
-        }
-    }
-}
-
 impl Governor for CountingGovernor {
     /// The allocator-level form: the call site names no operation, so only a governor whose
     /// filter is `Any` can match.
     fn should_fail(&self, point: InjectionPoint, class: AllocationClass) -> bool {
         FaultGovernor::should_fail(self, point, class, FaultOperation::Any)
-    }
-}
-
-impl FaultGovernor for CountingGovernor {
-    fn should_fail(
-        &self,
-        point: InjectionPoint,
-        class: AllocationClass,
-        operation: FaultOperation,
-    ) -> bool {
-        if point != self.point || class != self.class || !self.operation.matches(operation) {
-            return false;
-        }
-        self.count_match()
-    }
-
-    fn fired(&self) -> bool {
-        CountingGovernor::fired(self)
     }
 }
 

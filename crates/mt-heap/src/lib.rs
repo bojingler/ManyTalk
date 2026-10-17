@@ -57,6 +57,7 @@
 mod alloc;
 mod classes;
 mod gc;
+pub mod guard;
 mod ids;
 mod image;
 mod safepoint;

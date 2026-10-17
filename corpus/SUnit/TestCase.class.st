@@ -2,7 +2,9 @@
 begins with test and takes no arguments; each test method runs on a fresh instance between
 setUp and tearDown. Assertions: assert:, assert:description:, assert:equals:, deny:,
 should:raise:, shouldnt:raise:, fail, signalFailure:. A failed assertion signals TestFailure;
-any other exception is an error.
+any other exception is an error. runSchedule:during: runs a scripted interleaving (ADR-011
+A.1): it installs a ScheduleScript for the block, fails unless the script completed and
+uninstalls it on every exit.
 
 Conformance convention: a test method that covers a requirement of conformance/matrix.toml
 carries one pragma per requirement, each a string literal, written as the first lines of the
@@ -88,6 +90,20 @@ TestCase >> runCase [
 { #category : #running }
 TestCase >> performTest [
 	self perform: testSelector
+]
+
+{ #category : #scheduling }
+TestCase >> runSchedule: aScript during: aBlock [
+	"Install aScript (validating it: InvalidSchedule before anything runs), evaluate aBlock,
+	fail unless every checkpoint of the script was arrived at, and uninstall the script on every
+	exit (ADR-011 A.1; docs/conformance.md 'Scripted-interleaving harness'). One test method per
+	scripted order."
+	| remaining |
+	aScript install.
+	remaining := [ aBlock value. aScript remaining ] ensure: [ aScript uninstall ].
+	self
+		assert: remaining isEmpty
+		description: 'schedule ', aScript name printString, ' incomplete: ', remaining printString
 ]
 
 { #category : #asserting }

@@ -443,6 +443,11 @@ impl Allocator<'_> {
     /// caller still needs must be reachable from the handle's roots: the interpreter spills its
     /// registers into the frame before allocating.
     pub fn alloc(&mut self, request: AllocRequest) -> Result<Oop, AllocError> {
+        debug_assert!(
+            !mt_core::no_alloc::is_active(),
+            "settlement must never allocate (§27.6.8): a {:?} heap allocation inside a NoAllocZone",
+            request.alloc_class
+        );
         if request.len > MAX_LEN {
             return Err(AllocError::LengthTooLarge(request.len));
         }

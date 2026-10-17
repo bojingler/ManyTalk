@@ -5,10 +5,10 @@ use mt_bytecode::layout::method;
 use mt_core::Oop;
 use mt_core::layout::{class_object, method_dictionary, well_known_classes};
 use mt_heap::Heap;
-use mt_process::{Frame, FrameKind, Marker, Process};
+use mt_process::{Frame, FrameKind, Marker, NativeKind, Process};
 
 use crate::placeholders::{message_object, primitive_declaration};
-use crate::primitives::{self, PrimCall, PrimResult};
+use crate::primitives::{PrimCall, PrimResult};
 use crate::runtime::{require, rt_bytes, rt_int, rt_set_slot, rt_slot};
 use crate::{Interpreter, Step, VmError};
 
@@ -202,7 +202,7 @@ impl Interpreter {
         Ok(match bytes {
             b"unwindMarker" => Resolved::Marker(Marker::Unwind { done: false }),
             b"handlerMarker" => Resolved::Marker(Marker::Handler { active: false }),
-            _ => match primitives::lookup(bytes) {
+            _ => match self.registry.lookup(bytes) {
                 Some(id) => Resolved::Primitive(id),
                 None => Resolved::Unknown,
             },
@@ -239,7 +239,7 @@ impl Interpreter {
             Resolved::Body | Resolved::Unknown => Marker::None,
             Resolved::Marker(m) => m,
             Resolved::Primitive(id) => {
-                let entry = &primitives::PRIMITIVES[id as usize];
+                let entry = self.registry.entry(id);
                 // The primitive may allocate: the method and selector stay reachable (and
                 // current) in the scratch holder, which every collection traces.
                 let mark = self.scratch.len();
@@ -254,11 +254,16 @@ impl Interpreter {
                 };
                 let result = (entry.fun)(self, heap, process, &call);
                 let method = self.scratch[mark];
-                self.scratch.truncate(mark);
                 let result = match result {
                     Ok(r) => r,
-                    Err(e) => return Step::Error(e),
+                    Err(e) => {
+                        self.scratch.truncate(mark);
+                        return Step::Error(e);
+                    }
                 };
+                if !matches!(result, PrimResult::Park(_)) {
+                    self.scratch.truncate(mark);
+                }
                 match result {
                     PrimResult::Return(value) => {
                         process.stack.truncate(base - 1);
@@ -267,6 +272,23 @@ impl Interpreter {
                     }
                     PrimResult::Pushed => return Step::Continue,
                     PrimResult::Control(step) => return step,
+                    PrimResult::Park(reason) => {
+                        // ADR-011 B.2: receiver and arguments stay in place under a `Resend`
+                        // frame; the scheduler records the wait edge.
+                        let selector = self.scratch[mark + 1];
+                        self.scratch.truncate(mark);
+                        process.push_native(
+                            NativeKind::Resend {
+                                selector,
+                                arity: arity as u16,
+                                lookup_class: lookup_class.unwrap_or(Oop::NULL),
+                            },
+                            Marker::None,
+                            arity,
+                        );
+                        process.frames.last_mut().expect("just pushed").code = method;
+                        return Step::Parked(reason);
+                    }
                     PrimResult::Fail => {
                         return match activate_method(
                             self,

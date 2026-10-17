@@ -208,6 +208,41 @@ impl Interpreter {
             NativeKind::BuildDictionary { dictionary, cursor } => {
                 self.step_build_dictionary(heap, process, index, dictionary, cursor as usize)
             }
+            NativeKind::Resend {
+                selector,
+                arity,
+                lookup_class,
+            } => {
+                // ADR-011 B.2/B.4: (a) the safepoint delivers a cancellation requested while the
+                // process waited (the wait is left unperformed); (b) the frame goes without
+                // truncating the stack, receiver and arguments are still in place; (c) the send
+                // is reissued, so the primitive re-validates its condition.
+                if let Some(step) = crate::exec::safepoint(self, heap, process) {
+                    process.last_wait = None;
+                    return step;
+                }
+                if process.pop_frame().is_none() {
+                    return Step::Error(VmError::NotRunnable);
+                }
+                let lookup = (!lookup_class.is_null()).then_some(lookup_class);
+                self.send(heap, process, selector, arity as usize, lookup)
+            }
+            NativeKind::FaultScope => {
+                // The block of `faultInject` completed: the drop hook removes the governor; the
+                // answer is whether it fired (ADR-011 G: an injection test never passes
+                // vacuously).
+                let fired = self
+                    .fault_scope
+                    .take()
+                    .is_some_and(|governor| governor.fired());
+                let Some(f) = process.pop_frame() else {
+                    return Step::Error(VmError::NotRunnable);
+                };
+                process.stack.truncate(f.receiver_slot());
+                let answer = self.boolean(fired);
+                process.stack.push(answer);
+                Step::Continue
+            }
         }
     }
 

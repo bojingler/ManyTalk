@@ -1,7 +1,7 @@
 //! The traits through which the interpreter reaches value semantics (`mt-values`, WS-A1),
 //! arbitrary-precision arithmetic and the hosting tool, with the stubs used until those arrive.
 
-use mt_core::{Branch, Oop, Tag, WorkerId};
+use mt_core::{Branch, Oop, ServiceId, Tag, WorkerId};
 use mt_heap::{Heap, Roots};
 
 /// Why a completion was refused (§1.9.1); the primitive then fails and the Smalltalk body
@@ -273,8 +273,11 @@ pub trait Host {
         );
         Err(HostError::Unsupported)
     }
-    /// The `Web-*` host primitives (`netListen`, `clockWallMillis`, ...): `op` is the primitive
-    /// name, `args` the receiver and arguments; the answer is pushed as the primitive's result.
+    /// The synchronous `Web-*` host primitives (`netListen`, `clockWallMillis`, ...; ADR-011
+    /// B.3 "stay synchronous external effects"): `op` is the primitive name, `args` the receiver
+    /// and arguments; the answer is pushed as the primitive's result. Also the fallback of the
+    /// suspending primitives when [`submit`](Self::submit) is not supported, so a host without
+    /// a service pool still works for a process stepped outside the scheduler.
     fn net_operation(
         &mut self,
         heap: &mut Heap,
@@ -282,6 +285,31 @@ pub trait Host {
         op: &str,
         args: &[Oop],
     ) -> Result<Oop, HostError>;
+    /// Submits a blocking-service operation (`netAccept`, `netRead`, `netWrite`, `fileRead`;
+    /// ADR-011 B.3) and answers its id at once; the primitive parks on
+    /// `WaitReason::Service(id)` and the host's completion waker wakes it. The default declines,
+    /// which makes the primitive fall back to [`net_operation`](Self::net_operation).
+    fn submit(
+        &mut self,
+        heap: &mut Heap,
+        roots: &mut dyn Roots,
+        op: &str,
+        args: &[Oop],
+    ) -> Result<ServiceId, HostError> {
+        let _ = (heap, roots, op, args);
+        Err(HostError::Unsupported)
+    }
+    /// Takes the completion of a submitted operation, converted to the primitive's answer, or
+    /// `None` while it has not arrived (the re-executed primitive then parks again).
+    fn completion(
+        &mut self,
+        heap: &mut Heap,
+        roots: &mut dyn Roots,
+        id: ServiceId,
+    ) -> Option<Result<Oop, HostError>> {
+        let _ = (heap, roots, id);
+        None
+    }
 }
 
 /// A host that records transcript output and declines compilation and networking.

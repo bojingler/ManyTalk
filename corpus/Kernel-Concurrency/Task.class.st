@@ -11,8 +11,10 @@ waits for M4). observation answers the attenuated Future; cancel records a cance
 and wakes the target (§8.1, ADR-011 B.4); cancellation issues a bearer CancellationCapability;
 priority: moves the base band within my range (InvalidPriority outside it). join, value and
 awaitOutcome forward to observation. Being owner-bound I never cross a boundary (rejected by the
-boundary engine, ADR-011 C.5). Creation is a primitive; the protocol arrives with the M2 corpus
-stream (ADR-011 H.1)."
+boundary engine, ADR-011 C.5).
+
+M2 slice 1 provides execute:, execute:snapshotting:, observation and cancel; execute:on:,
+cancellation, priority and priority: arrive with the M2 corpus stream (ADR-011 H.1)."
 Class {
 	#name : #Task,
 	#superclass : #IdentityObject,
@@ -23,4 +25,40 @@ Class {
 Task class >> new [
 	"Tasks are created by Task class >> execute: and its variants (the childCreate primitive), never directly."
 	^ self shouldNotImplement
+]
+
+{ #category : #'instance creation' }
+Task class >> execute: aBlock [
+	"Run aBlock as an independent child controlled by the current process; answers the Task."
+	^ self execute: aBlock snapshotting: #()
+]
+
+{ #category : #'instance creation' }
+Task class >> execute: aBlock snapshotting: bindingNames [
+	"As execute:, snapshotting the mutable cells named in bindingNames. The runtime-internal
+	checkpoint #childAccepted follows the acceptance (ADR-011 A.1)."
+	| task |
+	task := aBlock privateSpawnSnapshotting: bindingNames transferTo: nil on: nil controlled: true.
+	Checkpoint reach: #childAccepted.
+	^ task
+]
+
+{ #category : #accessing }
+Task >> observation [
+	"The attenuated Future (§8.11.5); principal only."
+	<primitive: #taskObservation>
+	^ OwnershipError signal: 'only the principal of a task may observe it through the task'
+]
+
+{ #category : #controlling }
+Task >> cancel [
+	"Record a cancellation request and wake the target (§8.1, ADR-011 B.4): a waiting child
+	runs its cleanups and settles as cancelled; a terminal target is a no-op. Principal only."
+	<primitive: #taskCancel>
+	^ OwnershipError signal: 'only the principal of a task may cancel it'
+]
+
+{ #category : #printing }
+Task >> printOn: aStream [
+	aStream nextPutAll: 'a Task'
 ]

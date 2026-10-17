@@ -39,6 +39,18 @@
 //! - **Primitive failure falls through** to the method body; a marker primitive
 //!   (`unwindMarker`, `handlerMarker`) always fails and stamps the activation with its marker.
 //!
+//! - **Waits are re-executed sends** (ADR-011 B.2). A primitive whose condition is unsatisfied
+//!   registers the waiter and answers [`PrimResult::Park`]; `send` pushes a
+//!   `NativeKind::Resend` frame over receiver and arguments and the step answers
+//!   [`Step::Parked`]. Stepping the `Resend` frame runs the safepoint (cancellation requested
+//!   while waiting is delivered here, B.4), pops the frame without truncating the stack and
+//!   reissues the send, so the primitive re-validates its condition.
+//! - **Scheduling is the scheduler's.** The interpreter holds the shared
+//!   [`mt_sched::Scheduler`] and [`mt_ledger::Ledger`] (`Arc`s, one per worker in slice 2);
+//!   [`executor::Executor`] is the loop of ADR-011 A.1 over [`Interpreter::run_for`]; every
+//!   process the scheduler holds and every ledger record is traced through the interpreter's
+//!   [`Roots`].
+//!
 //! # Hosts
 //!
 //! The objects a process allocates belong to its own region (§4.3): another process meets
@@ -47,12 +59,13 @@
 //! re-arming it with [`Interpreter::start_send`] (ordinary dispatch of a selector) or
 //! [`Interpreter::continue_with`] (activation of a compiled doit) — or through a shared region.
 //! The `#globals` instances of the image are initialised in a
-//! [`Interpreter::new_shared_process`], whose allocations carry `IMAGE_SHARED_TAG`. Every
-//! process that exists but is not being stepped must be parked ([`Interpreter::park`]) so its
-//! roots survive collections; host handles live in [`Interpreter::pinned`].
+//! [`Interpreter::new_shared_process`], whose allocations carry `IMAGE_SHARED_TAG`. A host
+//! drives processes through [`executor::Executor`]; a process a host steps itself outside the
+//! scheduler is rooted with [`Interpreter::park`]; host handles live in [`Interpreter::pinned`].
 
 pub mod blocks;
 pub mod exec;
+pub mod executor;
 pub mod placeholders;
 pub mod primitives;
 pub mod runtime;
@@ -60,14 +73,20 @@ pub mod send;
 pub mod traits;
 pub mod unwind;
 
+use std::collections::HashMap;
+use std::sync::Arc;
+
 use mt_authority::AuthorityTables;
 use mt_core::layout::special_objects;
 use mt_core::{ClassIndex, Oop, WorkerId};
 use mt_heap::{AllocError, Heap, Roots};
-use mt_process::{Process, Termination};
+use mt_ledger::{Capacities, CountingGovernor, Ledger};
+use mt_process::{Process, Termination, WaitReason};
+use mt_sched::{Mode, Scheduler};
 use mt_values::{KnownClasses, Values};
 
-pub use primitives::{PrimCall, PrimResult, PrimitiveEntry, primitive_table};
+pub use executor::{Executor, Run};
+pub use primitives::{PrimCall, PrimResult, PrimitiveEntry, PrimitiveRegistry, primitive_table};
 pub use runtime::KnownSelectors;
 pub use send::MethodCache;
 pub use traits::{
@@ -80,8 +99,12 @@ pub use traits::{
 pub enum Step {
     /// More to do.
     Continue,
-    /// The process asked to yield (`processYield`); step it again later.
+    /// The process asked to yield (`processYield`), or the budget of `run_for` is spent; step
+    /// it again later.
     Yield,
+    /// A primitive parked the process on this wait (ADR-011 B.2); the scheduler records the
+    /// edge and a wake makes the process runnable again.
+    Parked(WaitReason),
     /// The process's entry activation returned this value.
     Done(Oop),
     /// The process was unwound to the bottom by cancellation or an unhandled exception.
@@ -119,6 +142,8 @@ pub enum VmError {
     NotRunnable,
     /// A value was expected on the operand stack and was missing.
     StackUnderflow,
+    /// The admission ledger refused the record of a host-created process (§27.6.3).
+    AdmissionExhausted,
 }
 
 impl From<AllocError> for VmError {
@@ -146,18 +171,101 @@ impl std::fmt::Display for VmError {
             }
             VmError::NotRunnable => f.write_str("the process has nothing to run"),
             VmError::StackUnderflow => f.write_str("operand stack underflow"),
+            VmError::AdmissionExhausted => f.write_str("the admission ledger is exhausted"),
         }
     }
 }
 
 impl std::error::Error for VmError {}
 
-/// The single-worker interpreter of M1: the authority tables, the pluggable semantics
-/// ([`ValueSemantics`], [`BigIntegerOps`], [`Host`]), the cached special objects and the method
-/// cache. One interpreter steps any number of processes, one at a time.
+/// The Symbols settlement writes into a handle (`future_object::STATE`, `KIND`), resolved
+/// once so that settlement allocates nothing (§27.6.8); `Oop::NULL` when the image lacks one.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct OutcomeSymbols {
+    /// `#pending`
+    pub pending: Oop,
+    /// `#completed`
+    pub completed: Oop,
+    /// `#failed`
+    pub failed: Oop,
+    /// `#cancelled`
+    pub cancelled: Oop,
+    /// `#future`
+    pub future: Oop,
+    /// `#task`
+    pub task: Oop,
+}
+
+impl OutcomeSymbols {
+    const NAMES: [&'static str; 6] = [
+        "pending",
+        "completed",
+        "failed",
+        "cancelled",
+        "future",
+        "task",
+    ];
+
+    fn slots(&mut self) -> [&mut Oop; 6] {
+        [
+            &mut self.pending,
+            &mut self.completed,
+            &mut self.failed,
+            &mut self.cancelled,
+            &mut self.future,
+            &mut self.task,
+        ]
+    }
+
+    /// Whether every symbol is resolved.
+    pub fn is_complete(&self) -> bool {
+        [
+            self.pending,
+            self.completed,
+            self.failed,
+            self.cancelled,
+            self.future,
+            self.task,
+        ]
+        .iter()
+        .all(|s| !s.is_null())
+    }
+
+    /// The `STATE` symbol of an outcome kind.
+    pub fn state(&self, kind: mt_ledger::OutcomeKind) -> Oop {
+        match kind {
+            mt_ledger::OutcomeKind::Pending => self.pending,
+            mt_ledger::OutcomeKind::Succeeded => self.completed,
+            mt_ledger::OutcomeKind::Failed => self.failed,
+            mt_ledger::OutcomeKind::Cancelled => self.cancelled,
+        }
+    }
+}
+
+/// The interpreter of one worker: the authority tables, the pluggable semantics
+/// ([`ValueSemantics`], [`BigIntegerOps`], [`Host`]), the cached special objects, the method
+/// cache, and the shared [`Scheduler`] and [`Ledger`] handles. One interpreter steps any
+/// number of processes, one at a time.
 pub struct Interpreter {
     /// The ownership tables (ADR-002), shared by every process this interpreter runs.
     pub authority: AuthorityTables,
+    /// The scheduler (ADR-011 A.1); shared with the executor and, in slice 2, the other
+    /// workers.
+    pub sched: Arc<Scheduler>,
+    /// The admission ledger (ADR-011 C.3).
+    pub ledger: Arc<Ledger>,
+    /// The raw outcome of every settled process by pid, for hosts (`Run`).
+    pub(crate) outcomes: HashMap<u32, Step>,
+    /// Exceptions reconstructed from failure descriptions: `exceptionResume` on one fails
+    /// with `ProtectedSemanticsError` (ADR-011 F.3; traced like `resized`).
+    pub non_resumable: Vec<Oop>,
+    /// The Symbols settlement writes.
+    pub(crate) outcome_symbols: OutcomeSymbols,
+    /// The governor `faultInject` installed for the running block.
+    pub(crate) fault_scope: Option<Arc<CountingGovernor>>,
+    /// Set while a settlement runs: `alloc` asserts against it in debug builds.
+    pub(crate) settling: bool,
+    pub(crate) registry: PrimitiveRegistry,
     pub(crate) values: Box<dyn ValueSemantics>,
     pub(crate) bigints: Box<dyn BigIntegerOps>,
     pub(crate) host: Box<dyn Host>,
@@ -172,9 +280,8 @@ pub struct Interpreter {
     pub(crate) scratch: Vec<Oop>,
     /// Oops an embedder keeps alive across runs (its handles), traced with the interpreter.
     pinned: Vec<Oop>,
-    /// Processes that are not running (the single worker's run queue until `mt-sched` takes
-    /// over in M2); traced as roots so their stacks survive collections triggered by the
-    /// running process.
+    /// Processes a host holds outside the scheduler (tests stepping a process themselves);
+    /// traced as roots so their stacks survive collections triggered by the running process.
     parked: Vec<Process>,
     /// The class indices of the privileged value classes (`mt_values::KnownClasses`), for the
     /// numeric primitives; `None` when the image lacks one of them.
@@ -186,7 +293,6 @@ pub struct Interpreter {
     pub(crate) cache: MethodCache,
     /// The code-modification epoch (§28.3); bumped by method installation and removal.
     pub code_epoch: u64,
-    pub(crate) next_pid: u32,
     pub(crate) yield_requested: bool,
 }
 
@@ -215,6 +321,14 @@ impl Interpreter {
             |i: usize| mt_authority::read_slot_trusted(heap, special, i, t).unwrap_or(Oop::NULL);
         let mut interp = Interpreter {
             authority: AuthorityTables::new(),
+            sched: Arc::new(Scheduler::new(Mode::Reference { seed: 1 })),
+            ledger: Arc::new(Ledger::new(Capacities::default())),
+            outcomes: HashMap::new(),
+            non_resumable: Vec::new(),
+            outcome_symbols: OutcomeSymbols::default(),
+            fault_scope: None,
+            settling: false,
+            registry: PrimitiveRegistry::default(),
             values,
             bigints,
             host,
@@ -232,13 +346,80 @@ impl Interpreter {
             resized: Vec::new(),
             cache: MethodCache::new(),
             code_epoch: 0,
-            next_pid: 1,
             yield_requested: false,
         };
         interp.selectors = KnownSelectors::resolve(heap, &interp);
         interp.well_known = runtime::resolve_well_known(heap, &interp);
         interp.known = runtime::known_classes(&interp);
+        interp.resolve_outcome_symbols(heap);
         interp
+    }
+
+    /// Looks the outcome symbols up in the symbol table (missing ones stay null until
+    /// [`ensure_outcome_symbols`](Self::ensure_outcome_symbols) interns them).
+    fn resolve_outcome_symbols(&mut self, heap: &Heap) {
+        let mut symbols = self.outcome_symbols;
+        for (slot, name) in symbols.slots().into_iter().zip(OutcomeSymbols::NAMES) {
+            if slot.is_null() {
+                *slot = runtime::find_symbol(heap, self, name).unwrap_or(Oop::NULL);
+            }
+        }
+        self.outcome_symbols = symbols;
+    }
+
+    /// Interns the outcome symbols the image lacks (allocates in `process`'s context; called
+    /// before an acceptance so that settlement finds them without allocating).
+    pub fn ensure_outcome_symbols(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+    ) -> Result<(), VmError> {
+        if self.outcome_symbols.is_complete()
+            || self
+                .well_known_class(mt_core::layout::well_known_classes::SYMBOL)
+                .is_none()
+        {
+            return Ok(());
+        }
+        for (i, name) in OutcomeSymbols::NAMES.iter().enumerate() {
+            if self.outcome_symbols.slots()[i].is_null() {
+                let symbol = self.intern(heap, process, name.as_bytes())?;
+                *self.outcome_symbols.slots()[i] = symbol;
+            }
+        }
+        Ok(())
+    }
+
+    /// The outcome symbols.
+    pub fn outcome_symbols(&self) -> OutcomeSymbols {
+        self.outcome_symbols
+    }
+
+    /// Shares another scheduler (the CLI's, configured from its flags).
+    pub fn set_scheduler(&mut self, sched: Arc<Scheduler>) {
+        self.sched = sched;
+    }
+
+    /// Shares another ledger (capacities from the CLI's flags).
+    pub fn set_ledger(&mut self, ledger: Arc<Ledger>) {
+        self.ledger = ledger;
+    }
+
+    /// Installs the primitive registry the methods resolve against (`manytalk` assembles it
+    /// from this crate's table and the facilities'); the method cache is emptied.
+    pub fn set_registry(&mut self, registry: PrimitiveRegistry) {
+        self.registry = registry;
+        self.cache.clear();
+    }
+
+    /// The primitive registry.
+    pub fn registry(&self) -> &PrimitiveRegistry {
+        &self.registry
+    }
+
+    /// The raw outcome of the settled process `pid`, if it settled under an executor.
+    pub fn outcome_of(&self, pid: u32) -> Option<Step> {
+        self.outcomes.get(&pid).copied()
     }
 
     /// The host (transcript sink and services).
@@ -293,11 +474,22 @@ impl Interpreter {
     /// Creates a process with a fresh process-owned region (§4.3) and its `Process` object,
     /// without any activation. [`Interpreter::spawn`] adds the entry activation.
     pub fn new_process(&mut self, heap: &mut Heap) -> Result<Process, VmError> {
-        let pid = self.next_pid;
+        self.new_process_rooted(heap, None)
+    }
+
+    /// [`new_process`](Self::new_process) with `creator` kept alive across the allocation of
+    /// the child's `Process` object (`childCreate` runs in the creator, whose stack holds the
+    /// template and the handles).
+    pub fn new_process_rooted(
+        &mut self,
+        heap: &mut Heap,
+        creator: Option<&mut Process>,
+    ) -> Result<Process, VmError> {
+        let pid = self.sched.next_pid();
         let region = self
             .authority
             .create_region(mt_authority::Domain::Process(pid));
-        self.new_process_in(heap, region)
+        self.new_process_in(heap, region, pid, creator)
     }
 
     /// **Privileged boot machinery for hosts.** A process whose home and default allocation
@@ -309,27 +501,32 @@ impl Interpreter {
     /// it (the shared region has no owning process).
     pub fn new_shared_process(&mut self, heap: &mut Heap) -> Result<Process, VmError> {
         let region = self.authority.shared_region();
-        self.new_process_in(heap, region)
+        let pid = self.sched.next_pid();
+        self.new_process_in(heap, region, pid, None)
     }
 
     fn new_process_in(
         &mut self,
         heap: &mut Heap,
         region: mt_authority::RegionId,
+        pid: u32,
+        creator: Option<&mut Process>,
     ) -> Result<Process, VmError> {
-        let pid = self.next_pid;
-        self.next_pid += 1;
         let tag = self.authority.root_tag(region);
         let ctx =
             mt_authority::AuthorityContext::new(pid, region, mt_authority::SubdivisionId(tag.0));
         let mut process = Process::new(pid, Oop::NULL, ctx);
         if let Some(class) = self.well_known_class(mt_core::layout::well_known_classes::PROCESS) {
-            let object = self.alloc(
-                heap,
-                &mut process,
+            let request =
                 mt_heap::AllocRequest::pointers(class, mt_core::layout::process_object::SLOT_COUNT)
-                    .with_tag(tag),
-            )?;
+                    .with_tag(tag);
+            let object = match creator {
+                Some(creator) => {
+                    let mut roots: [&mut dyn Roots; 2] = [creator, &mut process];
+                    self.alloc_rooted(heap, &mut roots, request)?
+                }
+                None => self.alloc(heap, &mut process, request)?,
+            };
             runtime::rt_set_slot(
                 heap,
                 object,
@@ -438,8 +635,9 @@ impl Interpreter {
         process.state = mt_process::ProcessState::Runnable;
         process.stack.push(receiver);
         process.stack.extend_from_slice(args);
+        process.last_wait = None;
         match self.send(heap, process, selector, args.len(), None) {
-            Step::Continue | Step::Yield => {}
+            Step::Continue | Step::Yield | Step::Parked(_) => {}
             Step::Done(v) => process.state = mt_process::ProcessState::Finished(v),
             Step::Terminated(t) => process.state = mt_process::ProcessState::Terminated(t),
             Step::Error(e) => return Err(e),
@@ -453,7 +651,7 @@ impl Interpreter {
         Ok(())
     }
 
-    /// Runs `process` until it yields, finishes, terminates or fails.
+    /// Runs `process` until it yields, parks, finishes, terminates or fails.
     pub fn run(&mut self, heap: &mut Heap, process: &mut Process) -> Step {
         loop {
             match self.step(heap, process) {
@@ -461,6 +659,20 @@ impl Interpreter {
                 other => return other,
             }
         }
+    }
+
+    /// Runs `process` for at most `budget` steps (ADR-011 A.1): answers `Step::Yield` when the
+    /// budget is spent or `processYield` ran, else the step that ended the run. A stale yield
+    /// request from another process is discarded first.
+    pub fn run_for(&mut self, heap: &mut Heap, process: &mut Process, budget: u32) -> Step {
+        self.yield_requested = false;
+        for _ in 0..budget.max(1) {
+            match self.step(heap, process) {
+                Step::Continue => {}
+                other => return other,
+            }
+        }
+        Step::Yield
     }
 
     /// One bytecode, or one transition of the native continuation frame on top.
@@ -475,9 +687,41 @@ impl Interpreter {
         process: &mut Process,
         request: mt_heap::AllocRequest,
     ) -> Result<Oop, VmError> {
+        debug_assert!(!self.settling, "settlement must never allocate (§27.6.8)");
         let worker = self.worker;
         let mut roots: [&mut dyn Roots; 2] = [process, self];
         Ok(heap.allocator(worker, &mut roots).alloc(request)?)
+    }
+
+    /// Allocates with `roots` and the interpreter as roots (two processes at once, e.g. a
+    /// creator and its child).
+    pub fn alloc_rooted(
+        &mut self,
+        heap: &mut Heap,
+        roots: &mut [&mut dyn Roots],
+        request: mt_heap::AllocRequest,
+    ) -> Result<Oop, VmError> {
+        debug_assert!(!self.settling, "settlement must never allocate (§27.6.8)");
+        let worker = self.worker;
+        struct Both<'a, 'b>(&'a mut [&'b mut dyn Roots], &'a mut Interpreter);
+        impl Roots for Both<'_, '_> {
+            fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+                for r in self.0.iter_mut() {
+                    r.trace(visitor);
+                }
+                self.1.trace(visitor);
+            }
+        }
+        let mut both = Both(roots, self);
+        let mut all: [&mut dyn Roots; 1] = [&mut both];
+        Ok(heap.allocator(worker, &mut all).alloc(request)?)
+    }
+
+    /// The quiescence handshake of ADR-002 as slice 1 performs it: the caller's process
+    /// flushes its authority caches, the scheduler flushes the parked ones.
+    pub fn quiesce(&self, process: &mut Process, affected: &[mt_authority::Domain]) {
+        process.authority.flush();
+        mt_authority::Quiescer::quiesce(&*self.sched, affected);
     }
 
     /// The class index of well-known class `position` (`mt_core::layout::well_known_classes`),
@@ -527,9 +771,8 @@ impl Interpreter {
         (self.cache.hits, self.cache.misses)
     }
 
-    /// Parks a process that is not running: its roots are traced until it is unparked. Every
-    /// process that exists but is not being stepped must be parked (or otherwise rooted) while
-    /// another one runs.
+    /// Roots a process a host steps itself, outside the scheduler: its roots are traced until it
+    /// is unparked. (Scheduled processes live in the scheduler's slots, ADR-011 A.1.)
     pub fn park(&mut self, process: Process) {
         self.parked.push(process);
     }
@@ -564,6 +807,20 @@ impl Roots for Interpreter {
         self.parked.iter_mut().for_each(|p| p.trace(visitor));
         self.authority.trace(visitor);
         self.resized.iter_mut().for_each(|(o, _)| visitor(o));
+        self.non_resumable.iter_mut().for_each(&mut *visitor);
+        let mut symbols = self.outcome_symbols;
+        for slot in symbols.slots() {
+            visitor(slot);
+        }
+        self.outcome_symbols = symbols;
+        for step in self.outcomes.values_mut() {
+            match step {
+                Step::Done(v) | Step::Terminated(Termination::Unhandled(v)) => visitor(v),
+                _ => {}
+            }
+        }
+        self.sched.trace_roots(visitor);
+        self.ledger.trace_roots(visitor);
         // Entries are keyed by selector oops and hold method oops: cheaper to drop than to
         // relocate; the next sends refill them.
         self.cache.clear();

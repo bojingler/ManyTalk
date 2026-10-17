@@ -5,11 +5,11 @@ use mt_authority::{AccessFault, Denied, read_bytes};
 use mt_core::layout::{
     IMAGE_SHARED_TAG, global_binding, globals_table, special_objects, well_known_classes,
 };
-use mt_core::{Oop, Tag};
+use mt_core::{Oop, Pid, Tag};
 use mt_heap::{AllocRequest, Heap, Roots};
-use mt_process::{FaultCompletion, Marker, Process};
+use mt_process::{FaultCompletion, Marker, Process, WaitReason};
 
-use super::{PrimCall, PrimResult, fault};
+use super::{PrimCall, PrimResult, fault, int_arg};
 use crate::placeholders::global_names;
 use crate::runtime::{rt_int, rt_set_slot, rt_slot, small, special};
 use crate::send::activate_method;
@@ -297,8 +297,8 @@ pub fn compiler_evaluate(
     Ok(PrimResult::Pushed)
 }
 
-/// The `Web-*` host primitives: forwarded to `Host::net_operation` by name; a declined
-/// operation fails into the method body.
+/// The synchronous `Web-*` host primitives: forwarded to `Host::net_operation` by name; a
+/// declined operation fails into the method body.
 pub fn host_operation(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -316,4 +316,83 @@ pub fn host_operation(
         Ok(v) => PrimResult::Return(v),
         Err(_) => PrimResult::Fail,
     })
+}
+
+/// The blocking-service primitives (`netAccept`, `netRead`, `netWrite`, `fileRead`; ADR-011
+/// B.3): submitted, not performed. The first execution submits through `Host::submit`, records
+/// the service against the process and parks on `WaitReason::Service`; the re-executed send
+/// finds `last_wait == Service(id)`, takes the completion and answers. A host without a pool
+/// (`submit` unsupported) and a process outside the scheduler fall back to the synchronous
+/// `net_operation`.
+pub fn host_service(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let pid = Pid(process.pid);
+    if let Some(WaitReason::Service(id)) = process.last_wait {
+        process.last_wait = None;
+        let completion = with_host(interp, heap, process, |host, heap, roots| {
+            host.completion(heap, roots, id)
+        });
+        return Ok(match completion {
+            Some(Ok(v)) => PrimResult::Return(v),
+            Some(Err(_)) => PrimResult::Fail,
+            None => {
+                // A spurious wake: the completion has not arrived; wait for it again.
+                interp.sched.register_service(id, pid);
+                PrimResult::Park(WaitReason::Service(id))
+            }
+        });
+    }
+    process.last_wait = None;
+    let args: Vec<Oop> = (0..=call.arity)
+        .map(|i| process.stack[call.base - 1 + i])
+        .collect();
+    let name = call.name;
+    if interp.sched.slot(pid).is_some() {
+        let submitted = with_host(interp, heap, process, |host, heap, roots| {
+            host.submit(heap, roots, name, &args)
+        });
+        match submitted {
+            Ok(id) => {
+                interp.sched.register_service(id, pid);
+                return Ok(PrimResult::Park(WaitReason::Service(id)));
+            }
+            Err(crate::traits::HostError::Unsupported) => {}
+            Err(_) => return Ok(PrimResult::Fail),
+        }
+    }
+    host_operation(interp, heap, process, call)
+}
+
+/// `SystemClock class >> sleepMillis:` (ADR-011 B.3): `WaitReason::Sleep` on the scheduler's
+/// clock — virtual in reference mode, so the sleep ends when nothing else can run. A process
+/// outside the scheduler sleeps synchronously through the host.
+pub fn clock_sleep(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    if let Some(WaitReason::Sleep(deadline)) = process.last_wait {
+        process.last_wait = None;
+        if interp.sched.now() >= deadline.0 {
+            return Ok(PrimResult::Return(interp.nil));
+        }
+        return Ok(PrimResult::Park(WaitReason::Sleep(deadline)));
+    }
+    process.last_wait = None;
+    let Some(millis) = int_arg(call, process, 0).filter(|m| *m >= 0) else {
+        return Ok(PrimResult::Fail);
+    };
+    if interp.sched.slot(Pid(process.pid)).is_none() {
+        return host_operation(interp, heap, process, call);
+    }
+    if millis == 0 {
+        return Ok(PrimResult::Return(interp.nil));
+    }
+    let deadline = interp.sched.deadline_in(millis as u64);
+    Ok(PrimResult::Park(WaitReason::Sleep(deadline)))
 }

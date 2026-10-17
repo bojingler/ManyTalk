@@ -27,7 +27,20 @@
 //! ADR-003 records a gotcha: "park inside primitive X" is ambiguous once cleanups run, so a
 //! checkpoint may carry a [`context`](Checkpoint::context) naming the expected frame kind and
 //! method; the scheduler can check it when the checkpoint is reached.
+//!
+//! **Roles** (ADR-011 A.1, rules 1 and 2 from the spike). Real scenarios run the same code in
+//! several processes, so a declared name would be consumed by whichever process arrives first.
+//! A script therefore binds a name to a *process role* ([`ScheduleScript::checkpoint_for`],
+//! [`ScheduleScript::thread`]): the role is matched against the arriving process's name
+//! (`Process >> name:`), and a process whose name is not the role passes the checkpoint as if
+//! it were undeclared. [`ScheduleScript::thread`] also declares the program order of one role
+//! as edges, so `order(afterClaim, beforeClaim)` against `thread(recipient, [beforeClaim,
+//! afterClaim])` is a cycle at validation instead of a certain deadlock at run time.
+//!
+//! This module moved from `mt-conformance` to `mt-sched` with M2 slice 1 (the scheduler is
+//! below the conformance crate in the layer list); `mt_conformance::schedule` re-exports it.
 
+use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
 
@@ -36,14 +49,16 @@ use std::fmt;
 pub struct Checkpoint {
     name: String,
     context: Option<String>,
+    role: Option<String>,
 }
 
 impl Checkpoint {
-    /// A checkpoint without frame context.
+    /// A checkpoint without frame context, bound to no role.
     pub fn new(name: impl Into<String>) -> Self {
         Checkpoint {
             name: name.into(),
             context: None,
+            role: None,
         }
     }
 
@@ -53,7 +68,32 @@ impl Checkpoint {
         Checkpoint {
             name: name.into(),
             context: Some(context.into()),
+            role: None,
         }
+    }
+
+    /// A checkpoint bound to the process role `role` (matched against the arriving process's
+    /// name); other processes pass it unconstrained.
+    pub fn for_role(name: impl Into<String>, role: impl Into<String>) -> Self {
+        Checkpoint {
+            name: name.into(),
+            context: None,
+            role: Some(role.into()),
+        }
+    }
+
+    /// A checkpoint with an optional frame context and an optional role.
+    pub fn full(name: impl Into<String>, context: Option<String>, role: Option<String>) -> Self {
+        Checkpoint {
+            name: name.into(),
+            context,
+            role,
+        }
+    }
+
+    /// The process role the checkpoint is bound to, if any.
+    pub fn role(&self) -> Option<&str> {
+        self.role.as_deref()
     }
 
     /// The checkpoint's name as the corpus spells it (`#beforeClaim` is `"beforeClaim"`).
@@ -157,6 +197,41 @@ impl ScheduleScript {
     pub fn checkpoint_in(mut self, name: impl Into<String>, context: impl Into<String>) -> Self {
         self.checkpoints
             .push(Checkpoint::with_context(name, context));
+        self
+    }
+
+    /// Declares a checkpoint bound to a process role (see the module documentation).
+    pub fn checkpoint_for(mut self, name: impl Into<String>, role: impl Into<String>) -> Self {
+        self.checkpoints.push(Checkpoint::for_role(name, role));
+        self
+    }
+
+    /// Declares a checkpoint with an optional frame context and an optional role (the form
+    /// the `scheduleInstall` primitive uses).
+    pub fn checkpoint_full(
+        mut self,
+        name: impl Into<String>,
+        context: Option<String>,
+        role: Option<String>,
+    ) -> Self {
+        self.checkpoints.push(Checkpoint::full(name, context, role));
+        self
+    }
+
+    /// The program order of one role: declares the names that are not yet declared, binding
+    /// them to `role`, and orders them in the given sequence.
+    pub fn thread<S: AsRef<str>>(mut self, role: impl Into<String>, names: &[S]) -> Self {
+        let role = role.into();
+        for name in names {
+            if !self.checkpoints.iter().any(|c| c.name == name.as_ref()) {
+                self.checkpoints
+                    .push(Checkpoint::for_role(name.as_ref(), role.clone()));
+            }
+        }
+        for pair in names.windows(2) {
+            self.orders
+                .push((pair[0].as_ref().to_owned(), pair[1].as_ref().to_owned()));
+        }
         self
     }
 
@@ -283,6 +358,12 @@ impl ValidatedScript {
         self.index.get(name).map(|&i| &self.script.checkpoints[i])
     }
 
+    /// The declaration position of `name` (the payload of `WaitReason::Checkpoint`), if
+    /// declared.
+    pub fn index_of(&self, name: &str) -> Option<usize> {
+        self.index.get(name).copied()
+    }
+
     /// One complete order consistent with every constraint (ties broken by declaration order).
     pub fn topological_order(&self) -> Vec<&str> {
         self.topological
@@ -304,11 +385,19 @@ impl ValidatedScript {
         )
     }
 
-    /// A fresh run with nothing reached yet.
+    /// A fresh run with nothing reached yet, borrowing the script.
     pub fn progress(&self) -> ScheduleProgress<'_> {
         ScheduleProgress {
-            script: self,
             reached: vec![false; self.script.checkpoints.len()],
+            script: Cow::Borrowed(self),
+        }
+    }
+
+    /// A fresh run that owns the script (what the scheduler installs runtime-wide).
+    pub fn into_progress(self) -> ScheduleProgress<'static> {
+        ScheduleProgress {
+            reached: vec![false; self.script.checkpoints.len()],
+            script: Cow::Owned(self),
         }
     }
 }
@@ -317,11 +406,16 @@ impl ValidatedScript {
 /// (by [`arrive`](Self::arrive) or [`reach`](Self::reach)).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScheduleProgress<'a> {
-    script: &'a ValidatedScript,
+    script: Cow<'a, ValidatedScript>,
     reached: Vec<bool>,
 }
 
 impl ScheduleProgress<'_> {
+    /// The validated script this run is against.
+    pub fn validated(&self) -> &ValidatedScript {
+        &self.script
+    }
+
     /// Whether `name` has been arrived at (reached).
     pub fn is_reached(&self, name: &str) -> bool {
         self.script
@@ -728,7 +822,8 @@ mod tests {
             Checkpoint::with_context("x", "y"),
             Checkpoint {
                 name: "x".into(),
-                context: Some("y".into())
+                context: Some("y".into()),
+                role: None,
             }
         );
     }
@@ -745,5 +840,74 @@ mod tests {
             script.checkpoint("a").and_then(Checkpoint::context),
             Some("ctx")
         );
+    }
+
+    #[test]
+    fn roles_bind_names_to_processes_and_threads_add_program_order() {
+        // Spike pitfall 1 and 2 (ADR-011 A.1 rules 1, 2): a per-role sequence is an edge set.
+        let script = ScheduleScript::new()
+            .thread("recipient", &["beforeClaim", "afterClaim"])
+            .checkpoint_for("beforeAbandon", "producer")
+            .order("afterClaim", "beforeAbandon")
+            .validate()
+            .unwrap();
+        assert_eq!(
+            script.checkpoint("beforeClaim").and_then(Checkpoint::role),
+            Some("recipient")
+        );
+        assert_eq!(
+            script
+                .checkpoint("beforeAbandon")
+                .and_then(Checkpoint::role),
+            Some("producer")
+        );
+        assert_eq!(script.index_of("afterClaim"), Some(1));
+        assert_eq!(script.index_of("nowhere"), None);
+        assert_eq!(
+            script.topological_order(),
+            vec!["beforeClaim", "afterClaim", "beforeAbandon"]
+        );
+        // The impossible order against program order is a cycle, not a deadlock.
+        let err = ScheduleScript::new()
+            .thread("recipient", &["beforeClaim", "afterClaim"])
+            .order("afterClaim", "beforeClaim")
+            .validate()
+            .unwrap_err();
+        assert_eq!(
+            err,
+            ScheduleError::Cycle(names(&["afterClaim", "beforeClaim"]))
+        );
+        // `thread` does not redeclare a name that already exists (its role stays).
+        let script = ScheduleScript::new()
+            .checkpoint("a")
+            .thread("r", &["a", "b"])
+            .validate()
+            .unwrap();
+        assert_eq!(script.checkpoint("a").and_then(Checkpoint::role), None);
+        assert_eq!(script.checkpoint("b").and_then(Checkpoint::role), Some("r"));
+        assert_eq!(
+            Checkpoint::full("n", Some("ctx".into()), Some("role".into())),
+            Checkpoint {
+                name: "n".into(),
+                context: Some("ctx".into()),
+                role: Some("role".into()),
+            }
+        );
+    }
+
+    #[test]
+    fn an_owned_progress_behaves_like_a_borrowed_one() {
+        let validated = ScheduleScript::new()
+            .sequence(&["a", "b"])
+            .validate()
+            .unwrap();
+        let mut borrowed = validated.progress();
+        let mut owned = validated.clone().into_progress();
+        assert_eq!(borrowed.arrive("b"), owned.arrive("b"));
+        assert_eq!(borrowed.held(), owned.held());
+        assert_eq!(owned.validated().topological_order(), vec!["a", "b"]);
+        assert_eq!(borrowed.arrive("a"), Ok(Arrival { proceed: true }));
+        assert_eq!(owned.arrive("a"), Ok(Arrival { proceed: true }));
+        assert!(owned.is_complete() && borrowed.is_complete());
     }
 }

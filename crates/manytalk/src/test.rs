@@ -1,14 +1,23 @@
-//! `manytalk test`: run the image's SUnit tests, one fresh process per test method, and
-//! optionally write the version-1 results file of `docs/conformance.md`.
+//! `manytalk test`: run the image's SUnit tests, one fresh process per test method under the
+//! reference executor, once per seed, and optionally write the version-1 results file of
+//! `docs/conformance.md` with the M2 additions (ADR-011 A.1 "Seeds").
 //!
 //! Test classes are the class objects of the `CLASS_TABLE` whose superclass chain contains
 //! `TestCase` (not `TestCase` itself); their test selectors are the unary `test*` selectors of
 //! every class in the chain except `TestCase` (as `TestCase class >> testSelectors` does). A
 //! test runs as `(Class selector: #sel) runCase` in a process of its own against the post-boot
-//! image (no initialisation here, ADR-009). Outcomes: `Done` → passed; an unhandled `TestFailure` → failed with the
-//! exception's `messageText`; any other unhandled exception, a fatal interpreter error or an
-//! exhausted step budget → error with the host's report. Tests are named
-//! `Package.Class>>selector`, the package from the class object's `PACKAGE` slot.
+//! image (no initialisation here, ADR-009); other processes the test creates (futures, tasks)
+//! run interleaved under the scheduler with the quantum and the choices the seed decides.
+//! Outcomes: `Done` → passed; an unhandled `TestFailure` → failed with the exception's
+//! `messageText`; any other unhandled exception, a fatal interpreter error, an exhausted step
+//! budget, a deadlock (`deadlock: parked at #x waiting for #y`) or a wall-clock timeout
+//! (`--timeout`) → error with the message. Every failure message names the seed. Tests are
+//! named `Package.Class>>selector`, the package from the class object's `PACKAGE` slot.
+//!
+//! `--seeds A..B` runs every selected test once per seed and reports the worst outcome per test
+//! with `seeds_run` and `failed_seeds`; `--seed N` is a single-seed run. Per result the host
+//! records `orders` (the schedule scripts the test completed) and, for a failing entry,
+//! `checkpoints` (the names passed, in order).
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -21,7 +30,7 @@ use mt_core::layout::class_object;
 use mt_interp::Step;
 use mt_process::Termination;
 
-use crate::session::{Outcome, Session, ensure_image};
+use crate::session::{Outcome, RuntimeOptions, Session, ensure_image};
 
 /// Arguments of `manytalk test`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -34,6 +43,8 @@ pub struct TestArgs {
     pub coverage: bool,
     /// `-o FILE`: where the results go.
     pub output: Option<PathBuf>,
+    /// The runtime flags (`--seed`, `--seeds`, `--timeout`, ...).
+    pub runtime: RuntimeOptions,
 }
 
 /// One test method of the image. The class is kept as its class-table index, never as an
@@ -46,7 +57,7 @@ struct TestMethod {
 }
 
 /// The status of one run.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Status {
     Passed,
     Failed,
@@ -61,6 +72,30 @@ impl Status {
             Status::Error => "error",
         }
     }
+}
+
+/// What one test produced under one seed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct SeedResult {
+    seed: u64,
+    status: Status,
+    message: String,
+    /// Scripts the test completed (`orders`).
+    orders: Vec<String>,
+    /// Checkpoints passed, recorded for a failing entry.
+    checkpoints: Vec<String>,
+}
+
+/// The aggregate of one test over every seed (worst outcome; ADR-011 "Seeds").
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct TestResult {
+    name: String,
+    status: Status,
+    message: String,
+    seeds_run: usize,
+    failed_seeds: Vec<u64>,
+    orders: Vec<String>,
+    checkpoints: Vec<String>,
 }
 
 /// Every test method of the image, sorted by name.
@@ -116,8 +151,35 @@ fn test_methods(session: &Session) -> Vec<TestMethod> {
     methods
 }
 
-/// Runs one test in a fresh process.
-fn run_test(session: &mut Session, test: &TestMethod) -> (Status, String) {
+/// Runs one test in a fresh process under `seed`.
+fn run_test(session: &mut Session, test: &TestMethod, seed: u64) -> SeedResult {
+    let (status, message) = run_test_once(session, test);
+    // A test that left a script installed (it ended inside `runSchedule:during:` without the
+    // ensure block running) must not constrain the next one.
+    if session.sched.has_script() {
+        session.sched.uninstall_script();
+    }
+    let orders = session.sched.take_completed_scripts();
+    let checkpoints = if status == Status::Passed {
+        Vec::new()
+    } else {
+        session.sched.script_status().trace
+    };
+    let message = if status == Status::Passed {
+        message
+    } else {
+        format!("[seed {seed}] {message}")
+    };
+    SeedResult {
+        seed,
+        status,
+        message,
+        orders,
+        checkpoints,
+    }
+}
+
+fn run_test_once(session: &mut Session, test: &TestMethod) -> (Status, String) {
     let Some(selector_selector) = session.symbol("selector:") else {
         return (Status::Error, "the image has no #selector:".to_string());
     };
@@ -138,19 +200,24 @@ fn run_test(session: &mut Session, test: &TestMethod) -> (Status, String) {
     };
     session.reports.quiet.set(true);
     *session.reports.last.borrow_mut() = None;
-    let mut process =
-        match session
-            .interp
-            .spawn_send(&mut session.heap, class, selector_selector, &[selector])
-        {
-            Ok(process) => process,
-            Err(error) => return (Status::Error, format!("cannot start: {error}")),
-        };
-    let case = match session.run_bounded(&mut process) {
+    session.sched.clear_trace();
+    let deadline = session.options.timeout.map(|limit| Instant::now() + limit);
+    let pid = match session.spawn_send(class, selector_selector, &[selector]) {
+        Ok(pid) => pid,
+        Err(error) => return (Status::Error, format!("cannot start: {error}")),
+    };
+    let case = match session.run(pid, Some(crate::session::STEP_BUDGET), deadline) {
         Outcome::Step(Step::Done(case)) => case,
         other => return (Status::Error, format!("selector: ended with {other:?}")),
     };
-    let outcome = session.send(&mut process, case, "runCase", &[]);
+    let outcome = session.send_with(
+        pid,
+        case,
+        "runCase",
+        &[],
+        Some(crate::session::STEP_BUDGET),
+        deadline,
+    );
     session.reports.quiet.set(false);
     match outcome {
         Ok(Outcome::Step(Step::Done(_))) => (Status::Passed, String::new()),
@@ -161,11 +228,12 @@ fn run_test(session: &mut Session, test: &TestMethod) -> (Status, String) {
                     .unwrap_or_else(|| "test failure".to_string());
                 (Status::Failed, message)
             } else {
-                let report = session.reports.last.borrow().clone().unwrap_or_else(|| {
-                    session
-                        .interp
-                        .describe_exception(&session.heap, &process, exception)
-                });
+                let report = session
+                    .reports
+                    .last
+                    .borrow()
+                    .clone()
+                    .unwrap_or_else(|| session.describe_exception(pid, exception));
                 (Status::Error, report)
             }
         }
@@ -176,10 +244,54 @@ fn run_test(session: &mut Session, test: &TestMethod) -> (Status, String) {
             (Status::Error, format!("fatal interpreter error: {error}"))
         }
         Ok(Outcome::Looped) => (Status::Error, "step budget exhausted".to_string()),
-        Ok(Outcome::Step(Step::Continue | Step::Yield)) => {
-            unreachable!("run_bounded steps through these")
+        Ok(Outcome::Deadlock(report)) => (Status::Error, report),
+        Ok(Outcome::Timeout) => (
+            Status::Error,
+            format!(
+                "timeout after {} s",
+                session
+                    .options
+                    .timeout
+                    .map_or(0.0, |limit| limit.as_secs_f64())
+            ),
+        ),
+        Ok(Outcome::Step(Step::Continue | Step::Yield | Step::Parked(_))) => {
+            unreachable!("the executor runs through these")
         }
         Err(error) => (Status::Error, format!("cannot send runCase: {error}")),
+    }
+}
+
+/// The worst outcome of `runs` (all of one test), with the message of the first failing seed.
+fn aggregate(name: &str, runs: &[SeedResult]) -> TestResult {
+    let worst = runs
+        .iter()
+        .max_by_key(|r| r.status)
+        .map_or(Status::Error, |r| r.status);
+    let first_bad = runs
+        .iter()
+        .find(|r| r.status == worst && worst != Status::Passed);
+    let failed_seeds: Vec<u64> = runs
+        .iter()
+        .filter(|r| r.status != Status::Passed)
+        .map(|r| r.seed)
+        .collect();
+    let mut orders: Vec<String> = Vec::new();
+    for run in runs {
+        for order in &run.orders {
+            if !orders.contains(order) {
+                orders.push(order.clone());
+            }
+        }
+    }
+    TestResult {
+        name: name.to_owned(),
+        status: worst,
+        message: first_bad.map(|r| r.message.clone()).unwrap_or_default(),
+        seeds_run: runs.len(),
+        failed_seeds,
+        orders,
+        checkpoints: first_bad.map(|r| r.checkpoints.clone()).unwrap_or_default(),
     }
 }
 
@@ -225,12 +337,19 @@ fn json_string(text: &str) -> String {
     out
 }
 
-/// The version-1 results document of `docs/conformance.md`.
+/// A JSON array of string literals.
+fn json_strings(items: &[String]) -> String {
+    let inner: Vec<String> = items.iter().map(|s| json_string(s)).collect();
+    format!("[{}]", inner.join(", "))
+}
+
+/// The version-1 results document of `docs/conformance.md` with the M2 additions.
 fn results_json(
     image: &str,
     started: &str,
     duration_ms: u128,
-    results: &[(String, Status, String)],
+    options: &RuntimeOptions,
+    results: &[TestResult],
 ) -> String {
     let mut out = String::new();
     out.push_str("{\n  \"version\": 1,\n  \"run\": {\n");
@@ -241,18 +360,41 @@ fn results_json(
     ));
     out.push_str(&format!("    \"image\": {},\n", json_string(image)));
     out.push_str("    \"mode\": \"reference\",\n");
-    out.push_str("    \"seed\": 1,\n");
+    match options.seeds {
+        Some((a, b)) => out.push_str(&format!("    \"seeds\": \"{a}..{b}\",\n")),
+        None => out.push_str(&format!("    \"seed\": {},\n", options.seed)),
+    }
+    out.push_str("    \"schedules\": true,\n");
     out.push_str(&format!("    \"started\": {},\n", json_string(started)));
     out.push_str(&format!("    \"duration_ms\": {duration_ms}\n"));
     out.push_str("  },\n  \"results\": [\n");
-    for (i, (name, status, message)) in results.iter().enumerate() {
+    for (i, result) in results.iter().enumerate() {
         out.push_str("    {\"test\": ");
-        out.push_str(&json_string(name));
+        out.push_str(&json_string(&result.name));
         out.push_str(", \"status\": ");
-        out.push_str(&json_string(status.label()));
-        if *status != Status::Passed {
+        out.push_str(&json_string(result.status.label()));
+        if result.status != Status::Passed {
             out.push_str(", \"message\": ");
-            out.push_str(&json_string(message));
+            out.push_str(&json_string(&result.message));
+        }
+        match options.seeds {
+            Some(_) => {
+                out.push_str(&format!(", \"seeds_run\": {}", result.seeds_run));
+                let shown: Vec<String> = result
+                    .failed_seeds
+                    .iter()
+                    .take(10)
+                    .map(u64::to_string)
+                    .collect();
+                out.push_str(&format!(", \"failed_seeds\": [{}]", shown.join(", ")));
+            }
+            None => out.push_str(&format!(", \"seed\": {}", options.seed)),
+        }
+        out.push_str(", \"orders\": ");
+        out.push_str(&json_strings(&result.orders));
+        if result.status != Status::Passed && !result.checkpoints.is_empty() {
+            out.push_str(", \"checkpoints\": ");
+            out.push_str(&json_strings(&result.checkpoints));
         }
         out.push('}');
         out.push_str(if i + 1 < results.len() { ",\n" } else { "\n" });
@@ -274,7 +416,7 @@ pub fn run(args: &TestArgs) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let mut session = match Session::open(&image, false) {
+    let mut session = match Session::open_with(&image, false, &args.runtime) {
         Ok(session) => session,
         Err(message) => {
             eprintln!("manytalk test: {message}");
@@ -298,21 +440,33 @@ pub fn run(args: &TestArgs) -> ExitCode {
         eprintln!("manytalk test: no test matches");
         return ExitCode::from(1);
     }
-    let mut results = Vec::with_capacity(tests.len());
+    let seeds: Vec<u64> = args.runtime.seed_range().collect();
+    let soak = args.runtime.seeds.is_some();
+    let mut results: Vec<TestResult> = Vec::with_capacity(tests.len());
     let (mut passed, mut failed, mut errors) = (0usize, 0usize, 0usize);
     for test in &tests {
-        let (status, message) = run_test(&mut session, test);
-        match status {
+        let mut runs = Vec::with_capacity(seeds.len());
+        for &seed in &seeds {
+            session.reseed(seed);
+            runs.push(run_test(&mut session, test, seed));
+        }
+        let result = aggregate(&test.name, &runs);
+        let seeds_note = if soak {
+            format!(" [{} seeds]", result.seeds_run)
+        } else {
+            String::new()
+        };
+        match result.status {
             Status::Passed => {
                 passed += 1;
-                println!("{} ... ok", test.name);
+                println!("{} ... ok{seeds_note}", test.name);
             }
             Status::Failed => {
                 failed += 1;
                 println!(
                     "{} ... FAIL: {}",
                     test.name,
-                    message.lines().next().unwrap_or("")
+                    result.message.lines().next().unwrap_or("")
                 );
             }
             Status::Error => {
@@ -320,11 +474,11 @@ pub fn run(args: &TestArgs) -> ExitCode {
                 println!(
                     "{} ... ERROR: {}",
                     test.name,
-                    message.lines().next().unwrap_or("")
+                    result.message.lines().next().unwrap_or("")
                 );
             }
         }
-        results.push((test.name.clone(), status, message));
+        results.push(result);
     }
     let transcript = session.reports.transcript.borrow();
     if !transcript.is_empty() {
@@ -332,8 +486,12 @@ pub fn run(args: &TestArgs) -> ExitCode {
         println!("{}", String::from_utf8_lossy(&transcript).trim_end());
     }
     drop(transcript);
+    let seeds_summary = match args.runtime.seeds {
+        Some((a, b)) => format!(", seeds {a}..{b}"),
+        None => format!(", seed {}", args.runtime.seed),
+    };
     println!(
-        "{} tests: {passed} passed, {failed} failed, {errors} errors ({:.3} s)",
+        "{} tests: {passed} passed, {failed} failed, {errors} errors ({:.3} s{seeds_summary})",
         tests.len(),
         clock.elapsed().as_secs_f64()
     );
@@ -344,6 +502,7 @@ pub fn run(args: &TestArgs) -> ExitCode {
             &image.display().to_string(),
             &iso8601(started_at),
             clock.elapsed().as_millis(),
+            &args.runtime,
             &results,
         );
         if let Some(parent) = output.parent()
@@ -377,22 +536,105 @@ mod tests {
         assert_eq!(iso8601(1_792_229_400), "2026-10-17T09:30:00Z");
     }
 
+    fn result(name: &str, status: Status, message: &str) -> TestResult {
+        TestResult {
+            name: name.into(),
+            status,
+            message: message.into(),
+            seeds_run: 1,
+            failed_seeds: if status == Status::Passed {
+                vec![]
+            } else {
+                vec![1]
+            },
+            orders: vec![],
+            checkpoints: vec![],
+        }
+    }
+
     #[test]
-    fn json_strings_are_escaped() {
+    fn json_strings_are_escaped_and_the_run_names_its_seed() {
         assert_eq!(json_string("a\"b\\c\n"), "\"a\\\"b\\\\c\\n\"");
         assert_eq!(json_string("\u{1}"), "\"\\u0001\"");
+        assert_eq!(json_strings(&["a".into(), "b".into()]), "[\"a\", \"b\"]");
+        let mut failing = result("P.C>>testB", Status::Failed, "[seed 1] boom");
+        failing.orders = vec!["aThenB".into()];
+        failing.checkpoints = vec!["a".into(), "b".into()];
         let doc = results_json(
             "k.mtimage",
             "2026-10-17T09:30:00Z",
             12,
-            &[
-                ("P.C>>testA".into(), Status::Passed, String::new()),
-                ("P.C>>testB".into(), Status::Failed, "boom".into()),
-            ],
+            &RuntimeOptions::default(),
+            &[result("P.C>>testA", Status::Passed, ""), failing],
         );
         assert!(doc.contains("\"version\": 1"));
-        assert!(doc.contains("{\"test\": \"P.C>>testA\", \"status\": \"passed\"}"));
-        assert!(doc.contains("\"status\": \"failed\", \"message\": \"boom\"}"));
         assert!(doc.contains("\"mode\": \"reference\""));
+        assert!(doc.contains("\"seed\": 1,\n"));
+        assert!(doc.contains("\"schedules\": true"));
+        assert!(
+            doc.contains(
+                "{\"test\": \"P.C>>testA\", \"status\": \"passed\", \"seed\": 1, \"orders\": []}"
+            ),
+            "{doc}"
+        );
+        assert!(doc.contains("\"status\": \"failed\", \"message\": \"[seed 1] boom\", \"seed\": 1, \"orders\": [\"aThenB\"], \"checkpoints\": [\"a\", \"b\"]}"), "{doc}");
+    }
+
+    #[test]
+    fn soak_results_aggregate_the_worst_outcome_over_seeds() {
+        let runs = vec![
+            SeedResult {
+                seed: 3,
+                status: Status::Passed,
+                message: String::new(),
+                orders: vec!["x".into()],
+                checkpoints: vec![],
+            },
+            SeedResult {
+                seed: 4,
+                status: Status::Error,
+                message: "[seed 4] deadlock: parked at #a waiting for #b".into(),
+                orders: vec!["x".into(), "y".into()],
+                checkpoints: vec!["a".into()],
+            },
+            SeedResult {
+                seed: 5,
+                status: Status::Failed,
+                message: "[seed 5] Assertion failed".into(),
+                orders: vec![],
+                checkpoints: vec!["a".into(), "b".into()],
+            },
+        ];
+        let aggregated = aggregate("P.C>>testX", &runs);
+        assert_eq!(aggregated.status, Status::Error);
+        assert_eq!(aggregated.seeds_run, 3);
+        assert_eq!(aggregated.failed_seeds, vec![4, 5]);
+        assert_eq!(aggregated.orders, vec!["x", "y"]);
+        assert_eq!(aggregated.checkpoints, vec!["a"]);
+        assert!(aggregated.message.starts_with("[seed 4] deadlock"));
+        let options = RuntimeOptions {
+            seeds: Some((3, 5)),
+            ..RuntimeOptions::default()
+        };
+        let doc = results_json("k", "t", 1, &options, &[aggregated]);
+        assert!(doc.contains("\"seeds\": \"3..5\""), "{doc}");
+        assert!(
+            doc.contains("\"seeds_run\": 3, \"failed_seeds\": [4, 5]"),
+            "{doc}"
+        );
+        assert!(!doc.contains("\"seed\": "), "{doc}");
+        let all_passed = aggregate(
+            "P.C>>testY",
+            &[SeedResult {
+                seed: 1,
+                status: Status::Passed,
+                message: String::new(),
+                orders: vec![],
+                checkpoints: vec![],
+            }],
+        );
+        assert_eq!(all_passed.status, Status::Passed);
+        assert!(all_passed.failed_seeds.is_empty() && all_passed.message.is_empty());
+        assert_eq!(aggregate("P.C>>testZ", &[]).status, Status::Error);
     }
 }

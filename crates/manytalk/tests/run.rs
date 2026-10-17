@@ -277,3 +277,34 @@ fn pre_boot_images_run_with_a_warning() {
     assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn futures_run_under_the_reference_executor_and_deadlocks_are_reported() {
+    let Some(image) = kernel("futures") else {
+        return;
+    };
+    expect(&image, "([ 3 + 4 ] future) value", "7");
+    expect(
+        &image,
+        "| a b | a := [ 1 to: 3 do: [ :i | Processor yield ]. 20 ] future. b := [ 22 ] future. a value + b value",
+        "42",
+    );
+    let output = eval(&image, "Checkpoint await: #never");
+    assert_eq!(output.status.code(), Some(1), "{}", stdout(&output));
+    assert!(
+        stderr(&output).contains("deadlock: process 1 awaiting #never (seed 1)"),
+        "{}",
+        stderr(&output)
+    );
+    let seeded = manytalk(&[
+        "run",
+        "--seed",
+        "5",
+        "--image",
+        image.to_str().unwrap(),
+        "--eval",
+        "Checkpoint await: #never",
+    ]);
+    assert!(stderr(&seeded).contains("(seed 5)"), "{}", stderr(&seeded));
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}

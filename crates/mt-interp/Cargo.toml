@@ -10,6 +10,10 @@ description = "Interpreter loop, send and method cache with code-modification ep
 [lints]
 workspace = true
 
+[features]
+# Development images: `faultInject` installs a `CountingGovernor` runtime-wide (ADR-011 G).
+fault-injection = ["mt-ledger/fault-injection"]
+
 [dependencies]
 mt-core = { path = "../mt-core" }
 mt-heap = { path = "../mt-heap" }

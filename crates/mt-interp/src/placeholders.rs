@@ -16,6 +16,14 @@ pub mod exception_object {
     pub const PLACEHOLDER_SIGNAL_CONTEXT: usize = super::layout::exception_object::SIGNAL_CONTEXT;
 }
 
+/// `IndependentFailure` instances (`corpus/Kernel-Concurrency/IndependentFailure.class.st`:
+/// `Exception`'s three slots then `failureDescription`). **Interface request.**
+pub mod independent_failure {
+    /// `failureDescription`: the `FailureDescription` (or the slice-1 stand-in, the failing
+    /// exception's class object).
+    pub const PLACEHOLDER_FAILURE_DESCRIPTION: usize = super::layout::exception_object::CAUSE + 1;
+}
+
 /// `Message` instances (`corpus/Kernel-Objects/Message.class.st`).
 pub mod message_object {
     /// The selector Symbol.
@@ -195,4 +203,9 @@ pub mod global_names {
     pub const TRANSACTION_EFFECT_ERROR: &str = "TransactionEffectError";
     /// Signalled by structural operations on a sealed region (§4.17.1).
     pub const REGION_SEALED: &str = "RegionSealed";
+    /// Signalled by `scheduleInstall` for an unusable script and by a checkpoint reached out of
+    /// script (ADR-011 A.1).
+    pub const INVALID_SCHEDULE: &str = "InvalidSchedule";
+    /// Signalled by `faultInject` for an unknown point, class or operation symbol (ADR-011 C.4).
+    pub const INVALID_ARGUMENT: &str = "InvalidArgument";
 }

@@ -233,11 +233,16 @@ fn pool_shut_down() -> NetError {
     )
 }
 
+/// What the scheduler installs to be told of every completion (ADR-011 B.3): called on the
+/// pool thread that produced the completion, after it is in the queue.
+pub type Waker = Box<dyn Fn(OperationId) + Send + Sync>;
+
 /// Completions waiting to be collected by the scheduler, in completion order.
 #[derive(Default)]
 pub struct CompletionQueue {
     queue: Mutex<VecDeque<Completion>>,
     ready: Condvar,
+    waker: Mutex<Option<Waker>>,
 }
 
 impl CompletionQueue {
@@ -246,10 +251,27 @@ impl CompletionQueue {
         Self::default()
     }
 
-    /// Appends a completion and wakes one waiter.
+    /// Installs (or replaces) the waker [`push`](Self::push) calls with the id of every
+    /// completion once it is queued: the scheduler's `service_completed`, which wakes the parked
+    /// process (ADR-011 B.3). The completion itself stays in the queue for the re-executed
+    /// primitive to [`take`](Self::take).
+    pub fn set_waker(&self, waker: Waker) {
+        *lock(&self.waker) = Some(waker);
+    }
+
+    /// Removes the waker.
+    pub fn clear_waker(&self) {
+        *lock(&self.waker) = None;
+    }
+
+    /// Appends a completion, wakes every waiter and calls the waker.
     pub fn push(&self, completion: Completion) {
+        let id = completion.id;
         lock(&self.queue).push_back(completion);
         self.ready.notify_all();
+        if let Some(waker) = lock(&self.waker).as_ref() {
+            waker(id);
+        }
     }
 
     /// The oldest completion, if any, without waiting.
@@ -900,6 +922,22 @@ mod tests {
             None
         );
         assert_eq!(queue.pop_timeout(Duration::from_millis(5)), None);
+        // The waker is told of every push, after the completion is in the queue.
+        let woken = Arc::new(Mutex::new(Vec::new()));
+        let seen = Arc::clone(&woken);
+        queue.set_waker(Box::new(move |id| lock(&seen).push(id)));
+        queue.push(Completion {
+            id: OperationId(7),
+            result: Ok(Outcome::Slept),
+        });
+        assert_eq!(*lock(&woken), vec![OperationId(7)]);
+        assert_eq!(queue.take(OperationId(7)).unwrap().id, OperationId(7));
+        queue.clear_waker();
+        queue.push(Completion {
+            id: OperationId(8),
+            result: Ok(Outcome::Slept),
+        });
+        assert_eq!(lock(&woken).len(), 1);
     }
 
     #[test]

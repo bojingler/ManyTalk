@@ -342,7 +342,7 @@ pub fn safe_callable_num_args(
 /// Builds a fresh private environment from the template (one synthetic `Context` per captured
 /// scope level, chained through `OUTER`, `HOME` nil so no non-local return can target it) and
 /// pushes the block activation over the callable and its `nargs` arguments.
-fn activate_safe_callable(
+pub(crate) fn activate_safe_callable(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
@@ -435,7 +435,7 @@ fn admissible(heap: &Heap, oop: Oop) -> bool {
 }
 
 /// `(name, level, index)` of the entries in a manifest Array (or none for `nil`).
-fn manifest_entries(
+pub(crate) fn manifest_entries(
     interp: &Interpreter,
     heap: &Heap,
     entries: Oop,
@@ -455,7 +455,7 @@ fn manifest_entries(
 }
 
 /// The current contents of the outer binding `level`/`index` of `closure`.
-fn captured_value(
+pub(crate) fn captured_value(
     interp: &Interpreter,
     heap: &Heap,
     closure: Oop,

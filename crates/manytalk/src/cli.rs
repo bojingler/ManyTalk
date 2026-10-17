@@ -8,20 +8,22 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Instant;
 
+use std::time::Duration;
+
 use mt_boot::{BootOptions, inspect_image, meta_is_compatible, plan_corpus, read_header};
 use mt_core::layout::RUNTIME_LAYOUT_VERSION;
-use mt_interp::primitives::{PRIMITIVES, PrimFn, lookup, not_implemented};
 
 use crate::run::RunArgs;
 use crate::serve::ServeArgs;
-use crate::session::primitive_effects;
+use crate::session::{RuntimeOptions, primitive_effects, primitive_registry};
 use crate::test::TestArgs;
 
 /// The general help text.
 pub const USAGE: &str = "\
-manytalk — a parallel Smalltalk (milestone M1: build, inspect, verify, run, test and serve images)
+manytalk — a parallel Smalltalk (milestone M2: build, inspect, verify, run, test and serve images
+under the reference executor)
 
-Usage: manytalk [--reference] <command> [args]
+Usage: manytalk [runtime options] <command> [args]
 
 Commands:
   build <corpus-dir> -o <image>   compile the corpus into an image
@@ -29,16 +31,26 @@ Commands:
   verify <corpus-dir> <image>     recompile the corpus and compare with the image
   run --eval <expression>         evaluate an expression against the kernel image
   run [--image <image>] [<image>] run an image's entry point
-  test [--image <image>] [--filter <text>] [--coverage -o <file>]
-                                  run the image's SUnit tests, one process per test
+  test [--image <image>] [--filter <text>] [--coverage -o <file>] [--seed <n> | --seeds <a>..<b>]
+                                  run the image's SUnit tests, one process per test and seed
   serve [--image <image>] [--port <n>] [--assets-dir <dir>]
                                   serve the browser tools on 127.0.0.1 and print their URL
   pack                            build a parcel                              (from M10)
   version                         print the version
   help [command]                  print this text, or the help of one command
 
-Global options:
-  --reference   deterministic single-worker reference executor (Level 0 off, serialized transactions)
+Runtime options (before or after the command; ADR-011 A.1):
+  --reference               the deterministic single-worker reference executor (the default and
+                            only executor of M2; the parallel executor arrives with slice 2)
+  --seed <n>                the seed of every scheduling decision (default 1)
+  --seeds <a>..<b>          `test`: run each selected test once per seed and aggregate
+  --timeout <seconds>       `test`: wall-clock limit of one test (none by default in reference
+                            mode, whose deadlock detection is structural; 10 s in parallel mode)
+  --band-weights <a>,<b>,<c>
+                            weighted round-robin weights of the low, normal and high band
+                            (default 1,4,16)
+  --ledger-children <n>     admission-ledger capacity for child records (default 65536)
+  --ledger-endpoints <n>    admission-ledger capacity for endpoint records (default 16384)
 ";
 
 /// Help of `manytalk build`.
@@ -80,33 +92,45 @@ layout version with the image header. Exit status 1 on any mismatch.
 
 /// Help of `manytalk run`.
 pub const RUN_USAGE: &str = "\
-Usage: manytalk run --eval <expression> [--image <image>]
+Usage: manytalk run --eval <expression> [--image <image>] [runtime options]
        manytalk run [--image <image>] [<image>]
 
 Loads the image (default build/kernel.mtimage, built from corpus/ when it does not exist),
-compiles <expression> as a doit on nil into the image, runs it in a fresh process and prints
-the result's printString. Without --eval the image's entry point runs (exit status 2 when it
-has none). An unhandled exception prints its report to standard error and exits with status 1.
+compiles <expression> as a doit on nil into the image, runs it in a fresh process under the
+reference executor and prints the result's printString. Without --eval the image's entry point
+runs (exit status 2 when it has none). An unhandled exception prints its report to standard
+error and exits with status 1; so does a deadlock (every process parked), with its
+`deadlock: parked at #x waiting for #y` report.
 
 Options:
   --eval <expression>        the expression to evaluate
   --image <image>            the image to load
+  --seed <n>                 the seed of every scheduling decision (default 1)
 ";
 
 /// Help of `manytalk test`.
 pub const TEST_USAGE: &str = "\
 Usage: manytalk test [--image <image>] [--filter <substring>] [--coverage -o <results.json>]
+                     [--seed <n> | --seeds <a>..<b>] [--timeout <seconds>]
 
 Loads the image (default build/kernel.mtimage, built from corpus/ when it does not exist),
-initialises the #globals, enumerates every TestCase subclass of the image and runs each of its
-test* methods as `(Class selector: #sel) runCase` in a fresh process. Prints one line per test
-(`Package.Class>>selector ... ok | FAIL: message | ERROR: message`) and a summary; exit status 1
-when any test failed or errored.
+enumerates every TestCase subclass of the image and runs each of its test* methods as
+`(Class selector: #sel) runCase` in a fresh process under the reference executor, once per
+seed. Prints one line per test (`Package.Class>>selector ... ok | FAIL: message | ERROR:
+message`) and a summary; exit status 1 when any test failed or errored. A deadlock is an
+error with the `deadlock: parked at #x waiting for #y` report; every failure message names
+its seed.
 
 Options:
   --image <image>            the image to load
   --filter <substring>       run only the tests whose Package.Class>>selector contains it
-  --coverage -o <file>       write the version-1 results file of docs/conformance.md
+  --coverage -o <file>       write the version-1 results file of docs/conformance.md (with
+                             run.mode, run.seed or run.seeds, and per test seed or
+                             seeds_run/failed_seeds, orders and checkpoints)
+  --seed <n>                 the seed of every scheduling decision (default 1)
+  --seeds <a>..<b>           run every selected test once per seed; the worst outcome counts
+  --timeout <seconds>        wall-clock limit of one test (none by default: a parked test is a
+                             structural deadlock, a runaway one exhausts the step budget)
 ";
 
 /// Help of `manytalk serve`.
@@ -186,21 +210,94 @@ pub fn parse_u64(text: &str) -> Result<u64, String> {
     parsed.map_err(|_| format!("`{text}` is not an unsigned 64-bit number"))
 }
 
+/// Parses `--seeds A..B`.
+pub fn parse_seeds(text: &str) -> Result<(u64, u64), String> {
+    let (a, b) = text
+        .split_once("..")
+        .ok_or_else(|| format!("`{text}` is not a seed range A..B"))?;
+    let (a, b) = (parse_u64(a)?, parse_u64(b)?);
+    if a > b {
+        return Err(format!("`{text}`: the first seed is after the last"));
+    }
+    Ok((a, b))
+}
+
+/// Parses `--band-weights a,b,c`.
+pub fn parse_weights(text: &str) -> Result<[u32; 3], String> {
+    let parts: Vec<&str> = text.split(',').collect();
+    if parts.len() != 3 {
+        return Err(format!("`{text}` is not three band weights a,b,c"));
+    }
+    let mut weights = [0u32; 3];
+    for (slot, part) in weights.iter_mut().zip(parts) {
+        *slot = u32::try_from(parse_u64(part.trim())?)
+            .map_err(|_| format!("`{part}` is too large for a band weight"))?;
+    }
+    Ok(weights)
+}
+
+/// Parses one runtime option at `args[*i]` into `runtime`; `Ok(false)` when the flag is not a
+/// runtime option.
+fn parse_runtime_flag(
+    args: &[&String],
+    i: &mut usize,
+    runtime: &mut RuntimeOptions,
+) -> Result<bool, String> {
+    match args[*i].as_str() {
+        "--reference" => {}
+        "--seed" => runtime.seed = parse_u64(&value(args, i, "--seed")?)?,
+        "--seeds" => runtime.seeds = Some(parse_seeds(&value(args, i, "--seeds")?)?),
+        "--timeout" => {
+            let text = value(args, i, "--timeout")?;
+            let seconds: f64 = text
+                .parse()
+                .ok()
+                .filter(|s: &f64| *s > 0.0)
+                .ok_or_else(|| format!("`{text}` is not a positive number of seconds"))?;
+            runtime.timeout = Some(Duration::from_secs_f64(seconds));
+        }
+        "--band-weights" => {
+            runtime.band_weights = parse_weights(&value(args, i, "--band-weights")?)?;
+        }
+        "--ledger-children" => {
+            runtime.capacities.children =
+                u32::try_from(parse_u64(&value(args, i, "--ledger-children")?)?)
+                    .map_err(|_| "--ledger-children is too large".to_string())?;
+        }
+        "--ledger-endpoints" => {
+            runtime.capacities.endpoints =
+                u32::try_from(parse_u64(&value(args, i, "--ledger-endpoints")?)?)
+                    .map_err(|_| "--ledger-endpoints is too large".to_string())?;
+        }
+        _ => return Ok(false),
+    }
+    Ok(true)
+}
+
 /// Parses the arguments after the program name.
 pub fn parse(args: &[String]) -> Result<Command, String> {
-    let mut rest = args.iter();
+    let mut runtime = RuntimeOptions::default();
     let mut reference = false;
     let mut command = None;
-    for arg in rest.by_ref() {
-        match arg.as_str() {
-            "--reference" => reference = true,
+    let all: Vec<&String> = args.iter().collect();
+    let mut i = 0;
+    while i < all.len() {
+        match all[i].as_str() {
             "--help" | "-h" => return Ok(Command::Help(None)),
             "--version" | "-V" => return Ok(Command::Version),
+            "--reference" => {
+                reference = true;
+                i += 1;
+            }
             other if other.starts_with('-') => {
-                return Err(format!("unknown global option `{other}`"));
+                if !parse_runtime_flag(&all, &mut i, &mut runtime)? {
+                    return Err(format!("unknown global option `{other}`"));
+                }
+                i += 1;
             }
             _ => {
-                command = Some(arg.clone());
+                command = Some(all[i].clone());
+                i += 1;
                 break;
             }
         }
@@ -208,14 +305,14 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
     let Some(command) = command else {
         return Err("a command is required".to_string());
     };
-    let rest: Vec<&String> = rest.collect();
+    let rest: Vec<&String> = all[i..].to_vec();
     match command.as_str() {
         "help" => Ok(Command::Help(rest.first().map(|s| s.to_string()))),
         "version" => Ok(Command::Version),
         "build" => parse_build(&rest),
-        "run" => parse_run(&rest),
-        "test" => parse_test(&rest),
-        "serve" => parse_serve(&rest),
+        "run" => parse_run(&rest, runtime),
+        "test" => parse_test(&rest, runtime),
+        "serve" => parse_serve(&rest, runtime),
         "inspect" => match rest.as_slice() {
             [image] if !image.starts_with('-') => Ok(Command::Inspect(PathBuf::from(image))),
             [flag] if is_help(flag) => Ok(Command::Help(Some("inspect".into()))),
@@ -289,15 +386,22 @@ fn parse_build(args: &[&String]) -> Result<Command, String> {
     }))
 }
 
-fn parse_run(args: &[&String]) -> Result<Command, String> {
-    let mut run = RunArgs::default();
+fn parse_run(args: &[&String], runtime: RuntimeOptions) -> Result<Command, String> {
+    let mut run = RunArgs {
+        runtime,
+        ..RunArgs::default()
+    };
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
             "--eval" | "-e" => run.eval = Some(value(args, &mut i, "--eval")?),
             "--image" => run.image = Some(PathBuf::from(value(args, &mut i, "--image")?)),
             flag if is_help(flag) => return Ok(Command::Help(Some("run".into()))),
-            flag if flag.starts_with('-') => return Err(format!("unknown run option `{flag}`")),
+            flag if flag.starts_with('-') => {
+                if !parse_runtime_flag(args, &mut i, &mut run.runtime)? {
+                    return Err(format!("unknown run option `{flag}`"));
+                }
+            }
             path => {
                 if run.image.is_some() {
                     return Err(format!("unexpected argument `{path}`"));
@@ -310,8 +414,11 @@ fn parse_run(args: &[&String]) -> Result<Command, String> {
     Ok(Command::Run(run))
 }
 
-fn parse_test(args: &[&String]) -> Result<Command, String> {
-    let mut test = TestArgs::default();
+fn parse_test(args: &[&String], runtime: RuntimeOptions) -> Result<Command, String> {
+    let mut test = TestArgs {
+        runtime,
+        ..TestArgs::default()
+    };
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -320,15 +427,22 @@ fn parse_test(args: &[&String]) -> Result<Command, String> {
             "--coverage" => test.coverage = true,
             "-o" | "--output" => test.output = Some(PathBuf::from(value(args, &mut i, "-o")?)),
             flag if is_help(flag) => return Ok(Command::Help(Some("test".into()))),
-            flag => return Err(format!("unknown test option `{flag}`")),
+            flag => {
+                if !parse_runtime_flag(args, &mut i, &mut test.runtime)? {
+                    return Err(format!("unknown test option `{flag}`"));
+                }
+            }
         }
         i += 1;
     }
     Ok(Command::Test(test))
 }
 
-fn parse_serve(args: &[&String]) -> Result<Command, String> {
-    let mut serve = ServeArgs::default();
+fn parse_serve(args: &[&String], runtime: RuntimeOptions) -> Result<Command, String> {
+    let mut serve = ServeArgs {
+        runtime,
+        ..ServeArgs::default()
+    };
     let mut i = 0;
     while i < args.len() {
         match args[i].as_str() {
@@ -343,7 +457,11 @@ fn parse_serve(args: &[&String]) -> Result<Command, String> {
                 serve.assets_dir = Some(PathBuf::from(value(args, &mut i, "--assets-dir")?));
             }
             flag if is_help(flag) => return Ok(Command::Help(Some("serve".into()))),
-            flag => return Err(format!("unknown serve option `{flag}`")),
+            flag => {
+                if !parse_runtime_flag(args, &mut i, &mut serve.runtime)? {
+                    return Err(format!("unknown serve option `{flag}`"));
+                }
+            }
         }
         i += 1;
     }
@@ -479,15 +597,10 @@ fn read_image(path: &Path) -> Result<Vec<u8>, ExitCode> {
     })
 }
 
-/// Whether this binary implements the primitive `name` (it is in the table and not the
+/// Whether this binary implements the primitive `name` (it is in the registry and not the
 /// always-failing placeholder).
 pub fn primitive_is_implemented(name: &str) -> bool {
-    lookup(name.as_bytes()).is_some_and(|index| {
-        !std::ptr::fn_addr_eq(
-            PRIMITIVES[usize::from(index)].fun,
-            not_implemented as PrimFn,
-        )
-    })
+    primitive_registry().is_implemented(name)
 }
 
 fn inspect(image: &Path) -> ExitCode {
@@ -672,6 +785,7 @@ mod tests {
             Command::Run(RunArgs {
                 image: None,
                 eval: Some("3 + 4".into()),
+                runtime: RuntimeOptions::default(),
             })
         );
         assert_eq!(
@@ -679,6 +793,7 @@ mod tests {
             Command::Run(RunArgs {
                 image: Some(PathBuf::from("k.mtimage")),
                 eval: Some("x".into()),
+                runtime: RuntimeOptions::default(),
             })
         );
         assert_eq!(
@@ -686,6 +801,7 @@ mod tests {
             Command::Run(RunArgs {
                 image: Some(PathBuf::from("k.mtimage")),
                 eval: None,
+                runtime: RuntimeOptions::default(),
             })
         );
         assert_eq!(
@@ -768,6 +884,7 @@ mod tests {
                 filter: Some("Safe".into()),
                 coverage: true,
                 output: Some(PathBuf::from("r.json")),
+                runtime: RuntimeOptions::default(),
             })
         );
         assert_eq!(
@@ -826,6 +943,7 @@ mod tests {
                 image: Some(PathBuf::from("k.mtimage")),
                 port: 0,
                 assets_dir: Some(PathBuf::from("web")),
+                runtime: RuntimeOptions::default(),
             })
         );
         assert_eq!(
@@ -849,6 +967,63 @@ mod tests {
             Command::Help(Some("serve".into()))
         );
         assert!(SERVE_USAGE.contains("--assets-dir"));
+    }
+
+    #[test]
+    fn runtime_flags_parse_before_and_after_the_command() {
+        let command = parse(&args(&[
+            "--reference",
+            "--seed",
+            "7",
+            "test",
+            "--seeds",
+            "1..3",
+            "--timeout",
+            "2.5",
+            "--band-weights",
+            "1,2,3",
+            "--ledger-children",
+            "100",
+            "--ledger-endpoints",
+            "10",
+        ]))
+        .unwrap();
+        let Command::Test(test) = command else {
+            panic!("{command:?}");
+        };
+        assert_eq!(test.runtime.seed, 7);
+        assert_eq!(test.runtime.seeds, Some((1, 3)));
+        assert_eq!(test.runtime.timeout, Some(Duration::from_secs_f64(2.5)));
+        assert_eq!(test.runtime.band_weights, [1, 2, 3]);
+        assert_eq!(test.runtime.capacities.children, 100);
+        assert_eq!(test.runtime.capacities.endpoints, 10);
+        let command = parse(&args(&["run", "--seed", "9", "--eval", "x"])).unwrap();
+        assert!(matches!(command, Command::Run(ref r) if r.runtime.seed == 9));
+        let command = parse(&args(&["serve", "--seed", "3"])).unwrap();
+        assert!(matches!(command, Command::Serve(ref s) if s.runtime.seed == 3));
+        assert_eq!(
+            parse(&args(&["test", "--seeds", "5..2"])).unwrap_err(),
+            "`5..2`: the first seed is after the last"
+        );
+        assert_eq!(
+            parse(&args(&["test", "--seeds", "5"])).unwrap_err(),
+            "`5` is not a seed range A..B"
+        );
+        assert_eq!(
+            parse(&args(&["test", "--band-weights", "1,2"])).unwrap_err(),
+            "`1,2` is not three band weights a,b,c"
+        );
+        assert_eq!(
+            parse(&args(&["test", "--timeout", "0"])).unwrap_err(),
+            "`0` is not a positive number of seconds"
+        );
+        assert_eq!(
+            parse(&args(&["test", "--seed"])).unwrap_err(),
+            "--seed needs a value"
+        );
+        assert_eq!(parse_seeds("1..1000"), Ok((1, 1000)));
+        assert_eq!(parse_weights("1, 4, 16"), Ok([1, 4, 16]));
+        assert!(USAGE.contains("--seeds") && TEST_USAGE.contains("--timeout"));
     }
 
     #[test]

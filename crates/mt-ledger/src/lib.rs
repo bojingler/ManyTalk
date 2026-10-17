@@ -1,34 +1,68 @@
-//! Admission slabs and records, minimal failure representation, settlement walkers, fault
-//! injection.
+//! The admission ledger: slabs of child and endpoint records with generations, reservation
+//! before acceptance, write-once outcomes, the minimal failure representation, settlement
+//! without allocation, and the fault hook.
 //!
-//! Specification: §27.6 (admission ledger, minimal failure representation, settlement without
-//! allocation), §27.6.10 (required exhaustion tests); ADR-003 (ledger shape), ADR-011 C.3 (the
-//! records: `ChildRecord`, `EndpointRecord`, `MinimalFailure`, `Slab`, `Ledger` with
-//! `reserve`/`accept_child`/`accept_endpoint`/`settle_child`/`abandon_endpoints_of`) and G (the
-//! fault hook).
+//! Specification: §27.6 (admission ledger, §27.6.4 minimal failure representation, §27.6.8
+//! settlement without allocation), §27.6.10 (required exhaustion tests), §8.5 (exactly one
+//! terminal outcome), §4.20.4 (endpoint records outlive the endpoint); ADR-003 (ledger shape),
+//! ADR-011 C.1 (a record lives from acceptance to settlement), C.3 (the records), G (the fault
+//! hook, the requirements from the spike).
 //!
-//! Milestone M2 slice 0 (ADR-011 I) lands the vocabulary that the implementation streams share:
-//! the fault hook of ADR-011 G — [`FaultGovernor`], [`check`], [`InjectedFailure`] and, under the
-//! `fault-injection` cargo feature, `set_governor` — and [`WaitList`], the waiter list a record
-//! embeds (ADR-011 B.1). The records themselves are WS-A's slice 1.
+//! # Shape (M2 slice 1)
+//!
+//! - [`Slab`]: a vector with an intrusive free list and a generation per slot; an index
+//!   ([`ChildIdx`], [`EndpointIdx`]) carries the generation, so a stale index means "terminal,
+//!   read the handle". Slabs grow only in [`Ledger::reserve`] (outside acceptance); accepting
+//!   and settling never allocate.
+//! - [`Ledger::reserve`] secures capacity for a [`Plan`] against the [`Capacities`] (VM flags,
+//!   ADR-003 defaults) and answers a [`Reservation`] that releases what was not accepted when
+//!   dropped; [`Ledger::accept_child`] / [`Ledger::accept_endpoint`] flip reserved capacity into
+//!   records.
+//! - [`ChildRecord`] carries the write-once [`OutcomeSlot`], the cancellation word shared with
+//!   the process (`Process.cancel`), the [`WaitList`] of observers and the handle oop
+//!   (`future_object`); [`Ledger::settle_child`] publishes the outcome into the handle through
+//!   a caller-supplied writer, drains the waiters through a caller-supplied waker and frees the
+//!   record, all inside a [`NoAllocZone`].
+//! - [`MinimalFailure`] packs into 56 bits, so a handle's `OUTCOME` can carry it as a
+//!   SmallInteger when nothing can be allocated (§27.6.4).
+//! - The fault hook of ADR-011 G: [`check`] with the explicit `(point, class, operation)` at
+//!   every allocation site; [`Ledger::check`] additionally logs the attempt
+//!   ([`Ledger::attempts`]) so a test can assert what was *not* attempted after an injected
+//!   failure (X-27.6.10-01/02). [`CountingGovernor`] fails the n-th matching attempt once.
 //!
 //! # Invariants maintained
 //!
 //! - Without the `fault-injection` feature [`check`] is a constant `Ok(())` and no governor can
 //!   be installed: a production image carries no injection state, and the corpus primitive
 //!   `faultInject` answers `#notAvailable`.
-//! - With the feature, one process-wide governor is consulted on every [`check`]; `set_governor
-//!   (None)` disables injection again. Governors are `Send + Sync` because the worker performing
-//!   the operation calls them. Installation is a test-time action, never on the hot path.
-//! - [`WaitList::drain`] allocates nothing: settlement wakes waiters from a vector that keeps its
-//!   capacity (§27.6.8); only `push` at park may grow it.
+//! - `live + reserved <= capacity` for each slab; `accept_*` is only called with a reservation
+//!   that still holds capacity (a panic otherwise: a programming error, never exhaustion).
+//! - An outcome slot is written once (§8.5); a second write is ignored and reported.
+//! - [`Ledger::settle_child`] and [`Ledger::abandon_endpoints_of`] allocate nothing: debug
+//!   builds prove it with the [`NoAllocZone`] guard (`mt_heap::guard`).
+//! - [`WaitList::drain`] allocates nothing: the vector keeps its capacity; only `push` at park
+//!   may grow it.
+//! - This crate depends on `mt-core` alone: scheduler and heap effects are closures the caller
+//!   (the executor) supplies, which keeps the layering of `docs/development.md`.
 
 use std::fmt;
 #[cfg(feature = "fault-injection")]
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::PoisonError;
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
 
-use mt_core::Pid;
-pub use mt_core::{AllocationClass, FaultOperation, InjectionPoint};
+use mt_core::{ActorId, ChildIdx, EndpointIdx, ErrorCategory, ObjectId, Oop, Pid, PoolId};
+pub use mt_core::{AllocationClass, FaultOperation, InjectionPoint, NoAllocZone};
+
+fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Fault hook (ADR-011 G)
+// ---------------------------------------------------------------------------------------------
 
 /// Decides whether a runtime allocation or admission step must fail (ADR-011 G).
 ///
@@ -66,6 +100,18 @@ pub struct InjectedFailure {
     pub operation: FaultOperation,
 }
 
+impl InjectedFailure {
+    /// The minimal failure reason the class implies (§27.6.4).
+    pub const fn reason(&self) -> Reason {
+        match self.class {
+            AllocationClass::Application => Reason::ApplicationExhaustion,
+            AllocationClass::Admission => Reason::AdmissionExhaustion,
+            AllocationClass::Settlement => Reason::VmFault,
+            AllocationClass::Reporting => Reason::EncodingExhaustion,
+        }
+    }
+}
+
 impl fmt::Display for InjectedFailure {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
@@ -88,7 +134,7 @@ static GOVERNOR: Mutex<Option<Arc<dyn FaultGovernor>>> = Mutex::new(None);
 /// Installs the process-wide governor that [`check`] consults, or removes it with `None`.
 ///
 /// Available with the `fault-injection` cargo feature only (development images); the corpus
-/// primitive `faultInject` installs a `CountingGovernor` for the dynamic extent of a block and
+/// primitive `faultInject` installs a [`CountingGovernor`] for the dynamic extent of a block and
 /// removes it on every exit.
 #[cfg(feature = "fault-injection")]
 pub fn set_governor(governor: Option<Arc<dyn FaultGovernor>>) {
@@ -102,6 +148,13 @@ pub fn governor() -> Option<Arc<dyn FaultGovernor>> {
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .clone()
+}
+
+/// Removes the installed governor; a no-op without the feature (the `RuntimeCleanup` hook of
+/// the `faultInject` frame calls this on every exit).
+pub fn clear_governor() {
+    #[cfg(feature = "fault-injection")]
+    set_governor(None);
 }
 
 /// Whether this build can inject faults (the `fault-injection` feature is enabled).
@@ -133,6 +186,135 @@ pub fn check(
     let _ = (point, class, operation);
     Ok(())
 }
+
+/// Fails the `nth` matching step (1-based) of one class at one point, during one operation (or
+/// any), exactly once; counts per `(point, class, operation)` pair, so an unrelated allocation
+/// never advances the count (ADR-011 G requirement 2). [`seen`](Self::seen) and
+/// [`fired`](Self::fired) let a test prove the injection point was reached.
+#[derive(Debug)]
+pub struct CountingGovernor {
+    point: InjectionPoint,
+    class: AllocationClass,
+    operation: FaultOperation,
+    nth: u64,
+    seen: AtomicU64,
+    fired: AtomicBool,
+}
+
+impl CountingGovernor {
+    /// A governor failing the `nth` allocation of `class` at `point`, whatever the operation
+    /// ([`FaultOperation::Any`]).
+    ///
+    /// # Panics
+    ///
+    /// When `nth == 0`: the count is 1-based and a zeroth allocation would never fire.
+    pub fn new(point: InjectionPoint, class: AllocationClass, nth: u64) -> Self {
+        Self::for_operation(point, class, FaultOperation::Any, nth)
+    }
+
+    /// A governor failing the `nth` allocation of `class` at `point` during `operation`
+    /// (`Any` matches every operation; a specific operation is matched only by call sites
+    /// naming it).
+    ///
+    /// # Panics
+    ///
+    /// When `nth == 0`.
+    pub fn for_operation(
+        point: InjectionPoint,
+        class: AllocationClass,
+        operation: FaultOperation,
+        nth: u64,
+    ) -> Self {
+        assert!(
+            nth >= 1,
+            "CountingGovernor: nth is 1-based, 0 would never fire"
+        );
+        CountingGovernor {
+            point,
+            class,
+            operation,
+            nth,
+            seen: AtomicU64::new(0),
+            fired: AtomicBool::new(false),
+        }
+    }
+
+    /// The point this governor watches.
+    pub const fn point(&self) -> InjectionPoint {
+        self.point
+    }
+
+    /// The allocation class this governor watches.
+    pub const fn class(&self) -> AllocationClass {
+        self.class
+    }
+
+    /// The operation filter (`Any` for every operation).
+    pub const fn operation(&self) -> FaultOperation {
+        self.operation
+    }
+
+    /// Which matching allocation fails (1-based).
+    pub const fn nth(&self) -> u64 {
+        self.nth
+    }
+
+    /// Matching allocations observed so far, including the one that failed.
+    pub fn seen(&self) -> u64 {
+        self.seen.load(Ordering::Acquire)
+    }
+
+    /// Whether the injection has happened.
+    pub fn fired(&self) -> bool {
+        self.fired.load(Ordering::Acquire)
+    }
+
+    /// Forgets every observation so the governor fires again on the next `nth` match.
+    pub fn reset(&self) {
+        self.seen.store(0, Ordering::Release);
+        self.fired.store(false, Ordering::Release);
+    }
+
+    /// Whether `(point, class, operation)` is what this governor watches.
+    pub fn matches(
+        &self,
+        point: InjectionPoint,
+        class: AllocationClass,
+        operation: FaultOperation,
+    ) -> bool {
+        point == self.point && class == self.class && self.operation.matches(operation)
+    }
+
+    /// Counts one matching step; `true` iff it is the `nth`.
+    pub fn count_match(&self) -> bool {
+        let n = self.seen.fetch_add(1, Ordering::AcqRel) + 1;
+        if n == self.nth {
+            self.fired.store(true, Ordering::Release);
+            true
+        } else {
+            false
+        }
+    }
+}
+
+impl FaultGovernor for CountingGovernor {
+    fn should_fail(
+        &self,
+        point: InjectionPoint,
+        class: AllocationClass,
+        operation: FaultOperation,
+    ) -> bool {
+        self.matches(point, class, operation) && self.count_match()
+    }
+
+    fn fired(&self) -> bool {
+        CountingGovernor::fired(self)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Wait lists (ADR-011 B.1)
+// ---------------------------------------------------------------------------------------------
 
 /// The processes waiting on a ledger record (ADR-011 B.1, B.3): pushed at park, drained at
 /// settlement by the scheduler's `wake_all`. Draining allocates nothing (the vector keeps its
@@ -172,11 +354,1260 @@ impl WaitList {
     pub fn as_slice(&self) -> &[Pid] {
         &self.0
     }
+
+    /// The recorded waiters for an in-place reordering (the seeded wake order of reference
+    /// mode shuffles here without allocating).
+    pub fn as_mut_slice(&mut self) -> &mut [Pid] {
+        &mut self.0
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Minimal failure (§27.6.4)
+// ---------------------------------------------------------------------------------------------
+
+/// The reason codes of the minimal failure representation (§27.6.4, ADR-011 C.3).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum Reason {
+    /// Application storage could not be allocated (X-27.6.10-02).
+    ApplicationExhaustion = 0,
+    /// Admission bookkeeping could not be allocated (X-27.6.10-01).
+    AdmissionExhaustion = 1,
+    /// The failure description could not be encoded (X-27.6.10-03).
+    EncodingExhaustion = 2,
+    /// A typed reconstruction could not be allocated.
+    ReconstructionExhaustion = 3,
+    /// A transfer-result collection could not be assembled (X-27.6.10-04).
+    ResultAssemblyExhaustion = 4,
+    /// A cleanup failed and no detail could be kept.
+    CleanupFailureNoDetail = 5,
+    /// A fatal interpreter error ended the process (`Step::Error`).
+    VmFault = 6,
+}
+
+impl Reason {
+    /// Every reason, in numeric order.
+    pub const ALL: [Reason; 7] = [
+        Reason::ApplicationExhaustion,
+        Reason::AdmissionExhaustion,
+        Reason::EncodingExhaustion,
+        Reason::ReconstructionExhaustion,
+        Reason::ResultAssemblyExhaustion,
+        Reason::CleanupFailureNoDetail,
+        Reason::VmFault,
+    ];
+
+    /// The reason with numeric value `v`.
+    pub const fn from_u8(v: u8) -> Option<Reason> {
+        if (v as usize) < Reason::ALL.len() {
+            Some(Reason::ALL[v as usize])
+        } else {
+            None
+        }
+    }
+
+    /// The Smalltalk symbol naming the reason.
+    pub const fn symbol(self) -> &'static str {
+        match self {
+            Reason::ApplicationExhaustion => "applicationExhaustion",
+            Reason::AdmissionExhaustion => "admissionExhaustion",
+            Reason::EncodingExhaustion => "encodingExhaustion",
+            Reason::ReconstructionExhaustion => "reconstructionExhaustion",
+            Reason::ResultAssemblyExhaustion => "resultAssemblyExhaustion",
+            Reason::CleanupFailureNoDetail => "cleanupFailureNoDetail",
+            Reason::VmFault => "vmFault",
+        }
+    }
+}
+
+/// Flag bits of a [`MinimalFailure`].
+pub mod flags {
+    /// A cancellation request was incorporated into the failure (§8.5 arbitration).
+    pub const CANCEL_INCORPORATED: u8 = 1;
+    /// Detail was dropped to stay within the minimal representation.
+    pub const DETAIL_OMITTED: u8 = 2;
+    /// More failures existed than the representation carries.
+    pub const MORE_FAILURES: u8 = 4;
+}
+
+/// The no-allocation failure record of §27.6.4 (ADR-011 C.3): 16 bytes, no references.
+/// [`pack`](Self::pack) fits category, reason, flags and origin into 56 bits — a non-negative
+/// SmallInteger — for the `OUTCOME` slot of a handle when no description could be allocated;
+/// `position` is a per-aggregate detail (M4) that the packed form drops.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[repr(C)]
+pub struct MinimalFailure {
+    /// The index of the [`ErrorCategory`] in `ErrorCategory::ALL`.
+    pub category: u8,
+    /// The [`Reason`] code.
+    pub reason: u8,
+    /// Bits of [`flags`].
+    pub flags: u8,
+    /// Padding.
+    pub _pad: u8,
+    /// Where the failure arose: an opaque origin code (the pid in M2).
+    pub origin: u32,
+    /// Position within an aggregate (M4), not packed.
+    pub position: u64,
+}
+
+impl MinimalFailure {
+    /// Bits of the packed form.
+    pub const PACKED_BITS: u32 = 56;
+
+    /// A failure of `reason` arising at `origin`, in the `ResourceFailure` category.
+    pub fn new(reason: Reason, origin: u32) -> MinimalFailure {
+        MinimalFailure {
+            category: ErrorCategory::ALL
+                .iter()
+                .position(|c| *c == ErrorCategory::ResourceFailure)
+                .unwrap_or(0) as u8,
+            reason: reason as u8,
+            flags: 0,
+            _pad: 0,
+            origin,
+            position: 0,
+        }
+    }
+
+    /// The same failure with `flag` set.
+    pub const fn with_flag(mut self, flag: u8) -> MinimalFailure {
+        self.flags |= flag;
+        self
+    }
+
+    /// The reason code, if valid.
+    pub const fn reason(&self) -> Option<Reason> {
+        Reason::from_u8(self.reason)
+    }
+
+    /// The error category, if valid.
+    pub fn category(&self) -> Option<ErrorCategory> {
+        ErrorCategory::ALL.get(self.category as usize).copied()
+    }
+
+    /// The 56-bit SmallInteger payload: `category | reason << 8 | flags << 16 | origin << 24`.
+    pub const fn pack(self) -> i64 {
+        (self.category as i64)
+            | ((self.reason as i64) << 8)
+            | ((self.flags as i64) << 16)
+            | ((self.origin as i64) << 24)
+    }
+
+    /// The failure a payload written by [`pack`](Self::pack) denotes (`position` 0), or `None`
+    /// for a value outside the 56 bits.
+    pub const fn unpack(packed: i64) -> Option<MinimalFailure> {
+        if packed < 0 || packed >= (1_i64 << Self::PACKED_BITS) {
+            return None;
+        }
+        Some(MinimalFailure {
+            category: (packed & 0xFF) as u8,
+            reason: ((packed >> 8) & 0xFF) as u8,
+            flags: ((packed >> 16) & 0xFF) as u8,
+            _pad: 0,
+            origin: ((packed >> 24) & 0xFFFF_FFFF) as u32,
+            position: 0,
+        })
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Records (ADR-011 C.3)
+// ---------------------------------------------------------------------------------------------
+
+/// Lifecycle of a [`ChildRecord`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum ChildState {
+    /// Capacity reserved, nothing established (the slot is not yet a record).
+    Reserved = 0,
+    /// Accepted: the obligation exists; the process may not have run yet.
+    Accepted = 1,
+    /// The process has been stepped at least once.
+    Running = 2,
+    /// Settlement in progress (masked).
+    Settling = 3,
+    /// Settled; the record is about to be freed.
+    Terminal = 4,
+}
+
+impl ChildState {
+    const fn from_u8(v: u8) -> ChildState {
+        match v {
+            0 => ChildState::Reserved,
+            1 => ChildState::Accepted,
+            2 => ChildState::Running,
+            3 => ChildState::Settling,
+            _ => ChildState::Terminal,
+        }
+    }
+}
+
+/// The variant of a terminal outcome (§8.5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum OutcomeKind {
+    /// Not settled yet.
+    Pending = 0,
+    /// The body returned a result admissible for repeated sharing.
+    Succeeded = 1,
+    /// An unhandled exception, a boundary violation of the result, or a fault.
+    Failed = 2,
+    /// Cancellation was delivered.
+    Cancelled = 3,
+}
+
+impl OutcomeKind {
+    const fn from_u8(v: u8) -> OutcomeKind {
+        match v {
+            1 => OutcomeKind::Succeeded,
+            2 => OutcomeKind::Failed,
+            3 => OutcomeKind::Cancelled,
+            _ => OutcomeKind::Pending,
+        }
+    }
+
+    /// The Symbol the handle's `STATE` slot carries.
+    pub const fn state_symbol(self) -> &'static str {
+        match self {
+            OutcomeKind::Pending => "pending",
+            OutcomeKind::Succeeded => "completed",
+            OutcomeKind::Failed => "failed",
+            OutcomeKind::Cancelled => "cancelled",
+        }
+    }
+}
+
+/// A settled outcome as the executor establishes it (ADR-011 C.3 "Settlement of a child").
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Settled {
+    /// The result, validated for repeated sharing.
+    Succeeded(Oop),
+    /// A `FailureDescription`, a stand-in, or `Oop::NULL` when only the minimal record exists.
+    Failed(Oop, MinimalFailure),
+    /// A `CancellationDescription` or `Oop::NULL`.
+    Cancelled(Oop),
+}
+
+impl Settled {
+    /// The variant.
+    pub const fn kind(&self) -> OutcomeKind {
+        match self {
+            Settled::Succeeded(_) => OutcomeKind::Succeeded,
+            Settled::Failed(..) => OutcomeKind::Failed,
+            Settled::Cancelled(_) => OutcomeKind::Cancelled,
+        }
+    }
+
+    /// The payload oop (`Oop::NULL` when there is none).
+    pub const fn payload(&self) -> Oop {
+        match self {
+            Settled::Succeeded(v) | Settled::Failed(v, _) | Settled::Cancelled(v) => *v,
+        }
+    }
+}
+
+/// The write-once terminal outcome of a child (§8.5): the payload is written before the kind
+/// (Release) and read after it (Acquire), so a reader that sees a non-pending kind sees the
+/// payload. Plain atomics only: a `Mutex` would allocate its lock lazily on first use, which on
+/// this path is settlement (§27.6.8).
+#[derive(Debug)]
+pub struct OutcomeSlot {
+    kind: AtomicU8,
+    payload: AtomicU64,
+    minimal: AtomicU64,
+    position: AtomicU64,
+}
+
+impl Default for OutcomeSlot {
+    fn default() -> Self {
+        OutcomeSlot::new()
+    }
+}
+
+impl OutcomeSlot {
+    /// Pending.
+    pub fn new() -> OutcomeSlot {
+        OutcomeSlot {
+            kind: AtomicU8::new(OutcomeKind::Pending as u8),
+            payload: AtomicU64::new(Oop::NULL.raw()),
+            minimal: AtomicU64::new(0),
+            position: AtomicU64::new(0),
+        }
+    }
+
+    /// The variant written so far.
+    pub fn kind(&self) -> OutcomeKind {
+        OutcomeKind::from_u8(self.kind.load(Ordering::Acquire))
+    }
+
+    /// Writes the outcome once; `false` (and nothing changes) when one is already written.
+    /// The settling worker is the only writer (ADR-011 C.3), so the check-then-write needs no
+    /// further synchronisation; readers see the payload once they see the kind.
+    pub fn write(&self, outcome: &Settled) -> bool {
+        if self.kind() != OutcomeKind::Pending {
+            return false;
+        }
+        self.payload
+            .store(outcome.payload().raw(), Ordering::Release);
+        if let Settled::Failed(_, minimal) = outcome {
+            self.minimal.store(minimal.pack() as u64, Ordering::Release);
+            self.position.store(minimal.position, Ordering::Release);
+        }
+        self.kind
+            .compare_exchange(
+                OutcomeKind::Pending as u8,
+                outcome.kind() as u8,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_ok()
+    }
+
+    fn payload(&self) -> Oop {
+        Oop::from_raw(self.payload.load(Ordering::Acquire))
+    }
+
+    fn minimal(&self) -> MinimalFailure {
+        let mut minimal =
+            MinimalFailure::unpack(self.minimal.load(Ordering::Acquire) as i64).unwrap_or_default();
+        minimal.position = self.position.load(Ordering::Acquire);
+        minimal
+    }
+
+    /// The outcome, if written.
+    pub fn read(&self) -> Option<Settled> {
+        match self.kind() {
+            OutcomeKind::Pending => None,
+            OutcomeKind::Succeeded => Some(Settled::Succeeded(self.payload())),
+            OutcomeKind::Failed => Some(Settled::Failed(self.payload(), self.minimal())),
+            OutcomeKind::Cancelled => Some(Settled::Cancelled(self.payload())),
+        }
+    }
+
+    /// Visits the payload oop (a GC root while the record lives).
+    pub fn trace(&self, visitor: &mut dyn FnMut(&mut Oop)) {
+        let mut oop = self.payload();
+        visitor(&mut oop);
+        self.payload.store(oop.raw(), Ordering::Release);
+    }
+}
+
+/// Attempt-local derived cancellation (M6 placeholder, ADR-011 C.3).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct DerivedCancel {
+    /// The attempt epoch the derivation belongs to.
+    pub epoch: u64,
+    /// The cause code.
+    pub cause: u32,
+}
+
+/// How a child's result is delivered (§9, §4.18).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResultMode {
+    /// A future result: validated for repeated sharing, observable by every holder.
+    Repeated,
+    /// A transfer result: published into escrow for the endpoint (WS-F2).
+    Transfer(EndpointIdx),
+}
+
+/// A task-scope index (M4 placeholder).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct ScopeIdx(pub u32);
+
+/// The obligation of an independent child from acceptance to settlement (ADR-011 C.3).
+#[derive(Debug)]
+pub struct ChildRecord {
+    /// Lifecycle ([`ChildState`]).
+    pub state: AtomicU8,
+    /// The write-once terminal outcome.
+    pub outcome: OutcomeSlot,
+    /// The external cancellation word shared with `Process.cancel`.
+    pub requested: Arc<AtomicBool>,
+    /// Attempt-local derived cancellation (M6).
+    pub derived_cancel: DerivedCancel,
+    /// Observers parked on the outcome.
+    pub waiters: WaitList,
+    /// The `future_object` (a ledger root); settlement writes `STATE`/`OUTCOME` there.
+    pub handle: Oop,
+    /// The child's pid.
+    pub pid: Pid,
+    /// Logical identity from acceptance (Companion §2.2): the identity hash of the `Process`.
+    pub hash: u32,
+    /// Logical identity from acceptance: the object id, when one was taken.
+    pub id: Option<ObjectId>,
+    /// The pool the child is eligible for.
+    pub pool: PoolId,
+    /// The base priority band.
+    pub base_priority: u8,
+    /// The principal that controls the child through a `Task` (the creator).
+    pub control_principal: Pid,
+    /// How the result is delivered.
+    pub result_mode: ResultMode,
+    /// The creating child, if the creator is itself a child (M4 scopes).
+    pub parent: Option<ChildIdx>,
+    /// The task scope (M4).
+    pub scope: Option<ScopeIdx>,
+    /// The next record of a settlement chain (M4).
+    pub settle_next: Option<ChildIdx>,
+}
+
+impl ChildRecord {
+    /// The lifecycle state.
+    pub fn state(&self) -> ChildState {
+        ChildState::from_u8(self.state.load(Ordering::Acquire))
+    }
+
+    /// Visits the record's oops.
+    pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        visitor(&mut self.handle);
+        self.outcome.trace(visitor);
+    }
+}
+
+/// What `accept_child` needs to establish a record.
+#[derive(Clone, Debug)]
+pub struct ChildInit {
+    /// The child's pid.
+    pub pid: Pid,
+    /// The handle object.
+    pub handle: Oop,
+    /// The cancellation word the child's `Process` will share.
+    pub requested: Arc<AtomicBool>,
+    /// Identity hash of the child's `Process` object.
+    pub hash: u32,
+    /// Object id, if taken.
+    pub id: Option<ObjectId>,
+    /// The pool.
+    pub pool: PoolId,
+    /// The base band.
+    pub base_priority: u8,
+    /// The controlling principal.
+    pub control_principal: Pid,
+    /// The result mode.
+    pub result_mode: ResultMode,
+    /// The parent child, if any.
+    pub parent: Option<ChildIdx>,
+}
+
+/// A plain copy of a record's observable fields (what [`Ledger::child`] answers; the record
+/// itself stays behind the slab lock).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChildInfo {
+    /// Lifecycle.
+    pub state: ChildState,
+    /// The outcome kind written so far.
+    pub outcome: OutcomeKind,
+    /// The pid.
+    pub pid: Pid,
+    /// The handle.
+    pub handle: Oop,
+    /// The controlling principal.
+    pub control_principal: Pid,
+    /// The result mode.
+    pub result_mode: ResultMode,
+    /// Whether cancellation has been requested.
+    pub cancel_requested: bool,
+    /// Number of waiters.
+    pub waiters: usize,
+}
+
+/// Endpoint states (§4.18).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum EndpointState {
+    /// Not yet ready.
+    Pending = 0,
+    /// Ready to be claimed.
+    Ready = 1,
+    /// Claimed once.
+    Claimed = 2,
+    /// Abandoned by the recipient (or by its termination).
+    Abandoned = 3,
+    /// Failed before readiness.
+    Failed = 4,
+    /// Cancelled.
+    Cancelled = 5,
+}
+
+impl EndpointState {
+    const fn from_u8(v: u8) -> EndpointState {
+        match v {
+            0 => EndpointState::Pending,
+            1 => EndpointState::Ready,
+            2 => EndpointState::Claimed,
+            3 => EndpointState::Abandoned,
+            4 => EndpointState::Failed,
+            _ => EndpointState::Cancelled,
+        }
+    }
+
+    /// The Symbol `transferState` answers.
+    pub const fn symbol(self) -> &'static str {
+        match self {
+            EndpointState::Pending => "pending",
+            EndpointState::Ready => "ready",
+            EndpointState::Claimed => "claimed",
+            EndpointState::Abandoned => "abandoned",
+            EndpointState::Failed => "failed",
+            EndpointState::Cancelled => "cancelled",
+        }
+    }
+}
+
+/// The receiving domain of an endpoint (`mt_authority::Domain` restricted to recipients; the
+/// ledger does not depend on the authority crate).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Recipient {
+    /// A logical process (M2).
+    Process(Pid),
+    /// An actor (M3).
+    Actor(ActorId),
+}
+
+/// A transfer endpoint from creation until the endpoint is terminal *and* its producer has
+/// settled (§4.20.4; ADR-011 C.3). WS-F2 builds the transfer protocol on it; slice 1 provides
+/// the record, acceptance and the automatic abandonment of Companion §1.5.
+#[derive(Debug)]
+pub struct EndpointRecord {
+    /// Lifecycle ([`EndpointState`]).
+    pub state: AtomicU8,
+    /// The receiving domain.
+    pub recipient: Recipient,
+    /// The producer child bound to this endpoint (one producer per endpoint).
+    pub producer: Option<ChildIdx>,
+    /// The transfer unit in escrow (`mt_authority::UnitId` as a raw id).
+    pub unit: Option<u32>,
+    /// The unit's region (`mt_authority::RegionId` as a raw id).
+    pub region: Option<u32>,
+    /// The root of the unit while `Ready` (a ledger root).
+    pub root: Oop,
+    /// A `FailureDescription` or a SmallInteger `MinimalFailure`.
+    pub failure: Oop,
+    /// Recipients parked on a claim.
+    pub waiters: WaitList,
+    /// The `transfer_receiver` handle.
+    pub handle: Oop,
+    /// Disposition chain (M4).
+    pub disposition_next: Option<EndpointIdx>,
+}
+
+impl EndpointRecord {
+    /// The lifecycle state.
+    pub fn state(&self) -> EndpointState {
+        EndpointState::from_u8(self.state.load(Ordering::Acquire))
+    }
+
+    /// Visits the record's oops.
+    pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        visitor(&mut self.root);
+        visitor(&mut self.failure);
+        visitor(&mut self.handle);
+    }
+}
+
+/// What `accept_endpoint` needs.
+#[derive(Clone, Copy, Debug)]
+pub struct EndpointInit {
+    /// The receiving domain.
+    pub recipient: Recipient,
+    /// The handle object.
+    pub handle: Oop,
+}
+
+// ---------------------------------------------------------------------------------------------
+// Slab
+// ---------------------------------------------------------------------------------------------
+
+#[derive(Debug)]
+struct Entry<T> {
+    generation: u32,
+    value: Option<T>,
+    next_free: Option<u32>,
+}
+
+/// A fixed-capacity vector with an intrusive free list and a generation per slot (ADR-011
+/// C.3). Growth happens only through [`Slab::ensure_capacity`], which the ledger calls at
+/// reservation time; inserting and removing never allocate.
+#[derive(Debug)]
+pub struct Slab<T> {
+    entries: Vec<Entry<T>>,
+    free_head: Option<u32>,
+    live: u32,
+}
+
+impl<T> Default for Slab<T> {
+    fn default() -> Self {
+        Slab::new()
+    }
+}
+
+impl<T> Slab<T> {
+    /// An empty slab with no capacity.
+    pub const fn new() -> Slab<T> {
+        Slab {
+            entries: Vec::new(),
+            free_head: None,
+            live: 0,
+        }
+    }
+
+    /// Number of live records.
+    pub fn len(&self) -> usize {
+        self.live as usize
+    }
+
+    /// Whether no record lives.
+    pub fn is_empty(&self) -> bool {
+        self.live == 0
+    }
+
+    /// Number of slots (live plus free).
+    pub fn capacity(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Grows the slab so that at least `total` records fit (outside acceptance).
+    pub fn ensure_capacity(&mut self, total: usize) {
+        while self.entries.len() < total {
+            let index = self.entries.len() as u32;
+            self.entries.push(Entry {
+                generation: 0,
+                value: None,
+                next_free: self.free_head,
+            });
+            self.free_head = Some(index);
+        }
+    }
+
+    /// Stores `value` in a free slot and answers `(slot, generation)`; `None` when the slab
+    /// is full (the caller reserved capacity, so this is a programming error there).
+    pub fn insert(&mut self, value: T) -> Option<(u32, u32)> {
+        let index = self.free_head?;
+        let entry = &mut self.entries[index as usize];
+        self.free_head = entry.next_free.take();
+        entry.value = Some(value);
+        self.live += 1;
+        Some((index, entry.generation))
+    }
+
+    /// The record at `slot` if its generation is `generation`.
+    pub fn get(&self, slot: u32, generation: u32) -> Option<&T> {
+        let entry = self.entries.get(slot as usize)?;
+        (entry.generation == generation)
+            .then_some(entry.value.as_ref())
+            .flatten()
+    }
+
+    /// The record at `slot`, mutably, if its generation is `generation`.
+    pub fn get_mut(&mut self, slot: u32, generation: u32) -> Option<&mut T> {
+        let entry = self.entries.get_mut(slot as usize)?;
+        if entry.generation != generation {
+            return None;
+        }
+        entry.value.as_mut()
+    }
+
+    /// Frees the record at `slot` (generation `generation`), advancing the slot's generation so
+    /// that the stale index is recognised; answers the record.
+    pub fn remove(&mut self, slot: u32, generation: u32) -> Option<T> {
+        let entry = self.entries.get_mut(slot as usize)?;
+        if entry.generation != generation {
+            return None;
+        }
+        let value = entry.value.take()?;
+        entry.generation = entry.generation.wrapping_add(1);
+        entry.next_free = self.free_head;
+        self.free_head = Some(slot);
+        self.live -= 1;
+        Some(value)
+    }
+
+    /// Every live record, mutably, in slot order.
+    pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.entries.iter_mut().filter_map(|e| e.value.as_mut())
+    }
+
+    /// Every live record in slot order.
+    pub fn iter(&self) -> impl Iterator<Item = &T> {
+        self.entries.iter().filter_map(|e| e.value.as_ref())
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Ledger
+// ---------------------------------------------------------------------------------------------
+
+/// Published capacities (ADR-003 defaults; VM flags `--ledger-children`, `--ledger-endpoints`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Capacities {
+    /// Child records.
+    pub children: u32,
+    /// Endpoint records.
+    pub endpoints: u32,
+}
+
+impl Default for Capacities {
+    fn default() -> Self {
+        Capacities {
+            children: 65_536,
+            endpoints: 16_384,
+        }
+    }
+}
+
+/// What a compound acceptance will establish (§27.6.2).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Plan {
+    /// Child records to accept.
+    pub children: u16,
+    /// Endpoint records to accept.
+    pub endpoints: u16,
+}
+
+impl Plan {
+    /// One child, nothing else.
+    pub const ONE_CHILD: Plan = Plan {
+        children: 1,
+        endpoints: 0,
+    };
+    /// One endpoint, nothing else.
+    pub const ONE_ENDPOINT: Plan = Plan {
+        children: 0,
+        endpoints: 1,
+    };
+}
+
+/// A reservation could not be made (§27.6.3): reported through the facility's pre-acceptance
+/// failure path (`ResourceExhausted`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AdmissionExhausted {
+    /// `"children"` or `"endpoints"`.
+    pub kind: &'static str,
+    /// Records requested.
+    pub requested: u16,
+    /// Records still available.
+    pub available: u32,
+}
+
+impl fmt::Display for AdmissionExhausted {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "admission exhausted: {} {} record(s) requested, {} available",
+            self.requested, self.kind, self.available
+        )
+    }
+}
+
+impl std::error::Error for AdmissionExhausted {}
+
+/// Reserved capacity (Companion §4.1–4.3): accepted record by record, released on drop.
+#[derive(Debug)]
+pub struct Reservation<'l> {
+    ledger: &'l Ledger,
+    children: u16,
+    endpoints: u16,
+}
+
+impl Reservation<'_> {
+    /// Child records still reserved.
+    pub fn children(&self) -> u16 {
+        self.children
+    }
+
+    /// Endpoint records still reserved.
+    pub fn endpoints(&self) -> u16 {
+        self.endpoints
+    }
+}
+
+impl Drop for Reservation<'_> {
+    fn drop(&mut self) {
+        if self.children > 0 || self.endpoints > 0 {
+            let mut reserved = lock(&self.ledger.reserved);
+            reserved.0 = reserved.0.saturating_sub(u32::from(self.children));
+            reserved.1 = reserved.1.saturating_sub(u32::from(self.endpoints));
+        }
+    }
+}
+
+/// The answer of [`Ledger::request_cancel`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CancelOutcome {
+    /// The child has settled (or the index is stale): nothing to do.
+    NoOpTerminal,
+    /// The request is recorded; the caller wakes `pid` (ADR-011 B.4).
+    Requested(Pid),
+}
+
+/// One entry of the attempt log (ADR-011 G requirement 4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Attempt {
+    /// Where.
+    pub point: InjectionPoint,
+    /// What class.
+    pub class: AllocationClass,
+    /// For which operation.
+    pub operation: FaultOperation,
+    /// Whether the step was allowed.
+    pub granted: bool,
+}
+
+/// Entries the attempt log keeps (a preallocated ring; logging allocates nothing).
+pub const ATTEMPT_LOG_LIMIT: usize = 256;
+
+struct AttemptLog {
+    entries: Vec<Attempt>,
+    next: usize,
+    total: usize,
+}
+
+/// The footprint snapshot of ADR-011 G requirement 6 (`ledgerCounts`, harness requirement
+/// 10): comparable before and after an operation, so X-27.6.10-01 is one equality.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LedgerCounts {
+    /// Live child records.
+    pub children: u32,
+    /// Child capacity.
+    pub children_capacity: u32,
+    /// Live endpoint records.
+    pub endpoints: u32,
+    /// Endpoint capacity.
+    pub endpoints_capacity: u32,
+    /// Endpoints `Pending`.
+    pub pending_endpoints: u32,
+    /// Endpoints `Ready`.
+    pub ready_endpoints: u32,
+    /// Endpoints `Abandoned`.
+    pub abandoned_endpoints: u32,
+    /// Units sent to managed discard (WS-F2 increments).
+    pub discarded_units: u32,
+    /// Child capacity reserved but not accepted.
+    pub reserved_children: u32,
+    /// Endpoint capacity reserved but not accepted.
+    pub reserved_endpoints: u32,
+}
+
+/// The admission ledger (ADR-011 C.3, G).
+pub struct Ledger {
+    children: Mutex<Slab<ChildRecord>>,
+    endpoints: Mutex<Slab<EndpointRecord>>,
+    capacities: Capacities,
+    /// `(children, endpoints)` reserved but not yet accepted.
+    reserved: Mutex<(u32, u32)>,
+    attempts: Mutex<AttemptLog>,
+    discarded_units: AtomicU32,
+}
+
+impl fmt::Debug for Ledger {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("Ledger")
+            .field("counts", &self.counts())
+            .finish()
+    }
+}
+
+impl Default for Ledger {
+    fn default() -> Self {
+        Ledger::new(Capacities::default())
+    }
+}
+
+impl Ledger {
+    /// An empty ledger with the given capacities; the slabs grow as reservations need them.
+    pub fn new(capacities: Capacities) -> Ledger {
+        Ledger {
+            children: Mutex::new(Slab::new()),
+            endpoints: Mutex::new(Slab::new()),
+            capacities,
+            reserved: Mutex::new((0, 0)),
+            attempts: Mutex::new(AttemptLog {
+                entries: Vec::with_capacity(ATTEMPT_LOG_LIMIT),
+                next: 0,
+                total: 0,
+            }),
+            discarded_units: AtomicU32::new(0),
+        }
+    }
+
+    /// The published capacities.
+    pub fn capacities(&self) -> Capacities {
+        self.capacities
+    }
+
+    /// The fault hook with the attempt log (ADR-011 G requirements 1, 4): asks [`check`] and
+    /// records `(point, class, operation, granted)`.
+    pub fn check(
+        &self,
+        point: InjectionPoint,
+        class: AllocationClass,
+        operation: FaultOperation,
+    ) -> Result<(), InjectedFailure> {
+        let result = check(point, class, operation);
+        let mut log = lock(&self.attempts);
+        let attempt = Attempt {
+            point,
+            class,
+            operation,
+            granted: result.is_ok(),
+        };
+        if log.entries.len() < ATTEMPT_LOG_LIMIT {
+            log.entries.push(attempt);
+        } else {
+            let at = log.next;
+            log.entries[at] = attempt;
+        }
+        log.next = (log.next + 1) % ATTEMPT_LOG_LIMIT;
+        log.total += 1;
+        result
+    }
+
+    /// The attempts logged since the last [`clear_attempts`](Self::clear_attempts), oldest
+    /// first (at most [`ATTEMPT_LOG_LIMIT`]).
+    pub fn attempts(&self) -> Vec<Attempt> {
+        let log = lock(&self.attempts);
+        if log.entries.len() < ATTEMPT_LOG_LIMIT {
+            return log.entries.clone();
+        }
+        let mut out = Vec::with_capacity(ATTEMPT_LOG_LIMIT);
+        out.extend_from_slice(&log.entries[log.next..]);
+        out.extend_from_slice(&log.entries[..log.next]);
+        out
+    }
+
+    /// Attempts logged since creation, the ring's overflow included.
+    pub fn attempt_total(&self) -> usize {
+        lock(&self.attempts).total
+    }
+
+    /// Forgets the attempt log.
+    pub fn clear_attempts(&self) {
+        let mut log = lock(&self.attempts);
+        log.entries.clear();
+        log.next = 0;
+        log.total = 0;
+    }
+
+    /// Secures capacity for `plan` (§27.6.2–27.6.3); the slabs grow here, outside acceptance.
+    pub fn reserve(&self, plan: Plan) -> Result<Reservation<'_>, AdmissionExhausted> {
+        let mut reserved = lock(&self.reserved);
+        let mut children = lock(&self.children);
+        let mut endpoints = lock(&self.endpoints);
+        let child_total = children.len() as u32 + reserved.0 + u32::from(plan.children);
+        if child_total > self.capacities.children {
+            return Err(AdmissionExhausted {
+                kind: "children",
+                requested: plan.children,
+                available: self
+                    .capacities
+                    .children
+                    .saturating_sub(children.len() as u32 + reserved.0),
+            });
+        }
+        let endpoint_total = endpoints.len() as u32 + reserved.1 + u32::from(plan.endpoints);
+        if endpoint_total > self.capacities.endpoints {
+            return Err(AdmissionExhausted {
+                kind: "endpoints",
+                requested: plan.endpoints,
+                available: self
+                    .capacities
+                    .endpoints
+                    .saturating_sub(endpoints.len() as u32 + reserved.1),
+            });
+        }
+        children.ensure_capacity(child_total as usize);
+        endpoints.ensure_capacity(endpoint_total as usize);
+        reserved.0 += u32::from(plan.children);
+        reserved.1 += u32::from(plan.endpoints);
+        Ok(Reservation {
+            ledger: self,
+            children: plan.children,
+            endpoints: plan.endpoints,
+        })
+    }
+
+    /// Releases a reservation before acceptance (also what dropping it does).
+    pub fn release(&self, reservation: Reservation<'_>) {
+        drop(reservation);
+    }
+
+    /// Flips one reserved child into an `Accepted` record.
+    ///
+    /// # Panics
+    ///
+    /// When `reservation` holds no child capacity (a programming error, never exhaustion).
+    pub fn accept_child(&self, reservation: &mut Reservation<'_>, init: ChildInit) -> ChildIdx {
+        assert!(
+            reservation.children > 0,
+            "accept_child without a reserved child record"
+        );
+        let record = ChildRecord {
+            state: AtomicU8::new(ChildState::Accepted as u8),
+            outcome: OutcomeSlot::new(),
+            requested: init.requested,
+            derived_cancel: DerivedCancel::default(),
+            waiters: WaitList::new(),
+            handle: init.handle,
+            pid: init.pid,
+            hash: init.hash,
+            id: init.id,
+            pool: init.pool,
+            base_priority: init.base_priority,
+            control_principal: init.control_principal,
+            result_mode: init.result_mode,
+            parent: init.parent,
+            scope: None,
+            settle_next: None,
+        };
+        let mut reserved = lock(&self.reserved);
+        let (slot, generation) = lock(&self.children)
+            .insert(record)
+            .expect("reserved capacity is present");
+        reservation.children -= 1;
+        reserved.0 = reserved.0.saturating_sub(1);
+        ChildIdx::new(slot, generation)
+    }
+
+    /// Flips one reserved endpoint into a `Pending` record.
+    ///
+    /// # Panics
+    ///
+    /// When `reservation` holds no endpoint capacity.
+    pub fn accept_endpoint(
+        &self,
+        reservation: &mut Reservation<'_>,
+        init: EndpointInit,
+    ) -> EndpointIdx {
+        assert!(
+            reservation.endpoints > 0,
+            "accept_endpoint without a reserved endpoint record"
+        );
+        let record = EndpointRecord {
+            state: AtomicU8::new(EndpointState::Pending as u8),
+            recipient: init.recipient,
+            producer: None,
+            unit: None,
+            region: None,
+            root: Oop::NULL,
+            failure: Oop::NULL,
+            waiters: WaitList::new(),
+            handle: init.handle,
+            disposition_next: None,
+        };
+        let mut reserved = lock(&self.reserved);
+        let (slot, generation) = lock(&self.endpoints)
+            .insert(record)
+            .expect("reserved capacity is present");
+        reservation.endpoints -= 1;
+        reserved.1 = reserved.1.saturating_sub(1);
+        EndpointIdx::new(slot, generation)
+    }
+
+    /// A copy of the observable fields of child `idx`, or `None` for a stale index
+    /// ("terminal, read the handle").
+    pub fn child(&self, idx: ChildIdx) -> Option<ChildInfo> {
+        self.with_child(idx, |r| ChildInfo {
+            state: r.state(),
+            outcome: r.outcome.kind(),
+            pid: r.pid,
+            handle: r.handle,
+            control_principal: r.control_principal,
+            result_mode: r.result_mode,
+            cancel_requested: r.requested.load(Ordering::Relaxed),
+            waiters: r.waiters.len(),
+        })
+    }
+
+    /// Runs `f` on child `idx` under the slab lock.
+    pub fn with_child<R>(&self, idx: ChildIdx, f: impl FnOnce(&ChildRecord) -> R) -> Option<R> {
+        lock(&self.children).get(idx.slot, idx.generation).map(f)
+    }
+
+    /// Runs `f` on child `idx`, mutably, under the slab lock.
+    pub fn with_child_mut<R>(
+        &self,
+        idx: ChildIdx,
+        f: impl FnOnce(&mut ChildRecord) -> R,
+    ) -> Option<R> {
+        lock(&self.children)
+            .get_mut(idx.slot, idx.generation)
+            .map(f)
+    }
+
+    /// Records `pid` as waiting on child `idx` (at park); `false` for a stale index, in which
+    /// case the caller reads the handle instead of parking.
+    pub fn push_waiter(&self, idx: ChildIdx, pid: Pid) -> bool {
+        self.with_child_mut(idx, |r| r.waiters.push(pid)).is_some()
+    }
+
+    /// Marks the child as having run (the executor, at its first pick).
+    pub fn mark_running(&self, idx: ChildIdx) {
+        self.with_child(idx, |r| {
+            let _ = r.state.compare_exchange(
+                ChildState::Accepted as u8,
+                ChildState::Running as u8,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            );
+        });
+    }
+
+    /// `Task >> cancel` / `CancellationCapability >> cancel` (B.4): sets the shared request
+    /// word; the caller wakes the pid so the request is delivered at its park.
+    pub fn request_cancel(&self, idx: ChildIdx) -> CancelOutcome {
+        self.with_child(idx, |r| {
+            if r.state() == ChildState::Terminal {
+                return CancelOutcome::NoOpTerminal;
+            }
+            r.requested.store(true, Ordering::Release);
+            CancelOutcome::Requested(r.pid)
+        })
+        .unwrap_or(CancelOutcome::NoOpTerminal)
+    }
+
+    /// The pid of child `idx`, if the record lives (the helper hint of B.5).
+    pub fn producer_of(&self, idx: ChildIdx) -> Option<Pid> {
+        self.with_child(idx, |r| r.pid)
+    }
+
+    /// Settlement (ADR-011 C.3, §27.6.8): writes the outcome once, hands the handle and the
+    /// outcome to `publish` (which writes `STATE`/`OUTCOME` into the handle), drains the waiters
+    /// through `wake`, frees the record. Allocation-free: the whole call runs inside a
+    /// [`NoAllocZone`]. Answers `false` for a stale index (already settled).
+    pub fn settle_child(
+        &self,
+        idx: ChildIdx,
+        outcome: Settled,
+        publish: impl FnOnce(Oop, &Settled),
+        wake: impl FnOnce(&mut WaitList),
+    ) -> bool {
+        let _zone = NoAllocZone::enter();
+        let mut children = lock(&self.children);
+        let Some(record) = children.get_mut(idx.slot, idx.generation) else {
+            return false;
+        };
+        record
+            .state
+            .store(ChildState::Settling as u8, Ordering::Release);
+        record.outcome.write(&outcome);
+        publish(record.handle, &outcome);
+        let mut waiters = std::mem::take(&mut record.waiters);
+        record
+            .state
+            .store(ChildState::Terminal as u8, Ordering::Release);
+        children.remove(idx.slot, idx.generation);
+        drop(children);
+        wake(&mut waiters);
+        true
+    }
+
+    /// Companion §1.5: the termination of `pid` abandons every endpoint bound to its domain
+    /// that is still `Pending` or `Ready`; answers how many. Allocation-free.
+    pub fn abandon_endpoints_of(&self, pid: Pid) -> usize {
+        let _zone = NoAllocZone::enter();
+        let mut endpoints = lock(&self.endpoints);
+        let mut abandoned = 0;
+        for record in endpoints.iter_mut() {
+            if record.recipient != Recipient::Process(pid) {
+                continue;
+            }
+            match record.state() {
+                EndpointState::Pending | EndpointState::Ready => {
+                    record
+                        .state
+                        .store(EndpointState::Abandoned as u8, Ordering::Release);
+                    abandoned += 1;
+                }
+                _ => {}
+            }
+        }
+        abandoned
+    }
+
+    /// Runs `f` on endpoint `idx` under the slab lock.
+    pub fn with_endpoint<R>(
+        &self,
+        idx: EndpointIdx,
+        f: impl FnOnce(&EndpointRecord) -> R,
+    ) -> Option<R> {
+        lock(&self.endpoints).get(idx.slot, idx.generation).map(f)
+    }
+
+    /// Runs `f` on endpoint `idx`, mutably, under the slab lock.
+    pub fn with_endpoint_mut<R>(
+        &self,
+        idx: EndpointIdx,
+        f: impl FnOnce(&mut EndpointRecord) -> R,
+    ) -> Option<R> {
+        lock(&self.endpoints)
+            .get_mut(idx.slot, idx.generation)
+            .map(f)
+    }
+
+    /// Frees an endpoint record (once terminal and its producer settled, §4.20.4).
+    pub fn free_endpoint(&self, idx: EndpointIdx) -> bool {
+        lock(&self.endpoints)
+            .remove(idx.slot, idx.generation)
+            .is_some()
+    }
+
+    /// Counts a unit sent to managed discard (WS-F2).
+    pub fn note_discarded_unit(&self) {
+        self.discarded_units.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// The footprint snapshot (`ledgerCounts`).
+    pub fn counts(&self) -> LedgerCounts {
+        let reserved = *lock(&self.reserved);
+        let children = lock(&self.children);
+        let endpoints = lock(&self.endpoints);
+        let count_state =
+            |s: EndpointState| endpoints.iter().filter(|e| e.state() == s).count() as u32;
+        LedgerCounts {
+            children: children.len() as u32,
+            children_capacity: self.capacities.children,
+            endpoints: endpoints.len() as u32,
+            endpoints_capacity: self.capacities.endpoints,
+            pending_endpoints: count_state(EndpointState::Pending),
+            ready_endpoints: count_state(EndpointState::Ready),
+            abandoned_endpoints: count_state(EndpointState::Abandoned),
+            discarded_units: self.discarded_units.load(Ordering::Relaxed),
+            reserved_children: reserved.0,
+            reserved_endpoints: reserved.1,
+        }
+    }
+
+    /// Visits every oop the records hold (the ledger is a GC root, ADR-003).
+    pub fn trace_roots(&self, visitor: &mut dyn FnMut(&mut Oop)) {
+        for record in lock(&self.children).iter_mut() {
+            record.trace(visitor);
+        }
+        for record in lock(&self.endpoints).iter_mut() {
+            record.trace(visitor);
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn init(pid: u32, handle: i64) -> ChildInit {
+        ChildInit {
+            pid: Pid(pid),
+            handle: Oop::small_integer(handle).unwrap(),
+            requested: Arc::new(AtomicBool::new(false)),
+            hash: 7,
+            id: None,
+            pool: PoolId::DEFAULT,
+            base_priority: 1,
+            control_principal: Pid(1),
+            result_mode: ResultMode::Repeated,
+            parent: None,
+        }
+    }
 
     #[test]
     fn wait_list_drains_without_reallocating() {
@@ -187,9 +1618,11 @@ mod tests {
         waiters.push(Pid(3));
         assert_eq!(waiters.len(), 3);
         assert_eq!(waiters.as_slice(), &[Pid(3), Pid(1), Pid(3)]);
+        waiters.as_mut_slice().swap(0, 1);
+        assert_eq!(waiters.as_slice(), &[Pid(1), Pid(3), Pid(3)]);
         let capacity = waiters.0.capacity();
         let drained: Vec<Pid> = waiters.drain().collect();
-        assert_eq!(drained, vec![Pid(3), Pid(1), Pid(3)]);
+        assert_eq!(drained, vec![Pid(1), Pid(3), Pid(3)]);
         assert!(waiters.is_empty());
         assert_eq!(waiters.0.capacity(), capacity, "drain keeps the capacity");
         for _ in 0..capacity {
@@ -214,14 +1647,472 @@ mod tests {
             failure.to_string(),
             "injected allocation failure: admission allocation at #beforeCompoundAcceptance"
         );
+        assert_eq!(failure.reason(), Reason::AdmissionExhaustion);
         let specific = InjectedFailure {
             operation: FaultOperation::EscrowPublish,
+            class: AllocationClass::Application,
             ..failure
         };
         assert_eq!(
             specific.to_string(),
-            "injected allocation failure: admission allocation at #beforeCompoundAcceptance during #escrowPublish"
+            "injected allocation failure: application allocation at #beforeCompoundAcceptance during #escrowPublish"
         );
+        assert_eq!(specific.reason(), Reason::ApplicationExhaustion);
+    }
+
+    #[test]
+    fn counting_governor_fires_on_the_nth_match_per_pair() {
+        let governor = CountingGovernor::for_operation(
+            InjectionPoint::BeforeCompoundAcceptance,
+            AllocationClass::Admission,
+            FaultOperation::EscrowPublish,
+            2,
+        );
+        let ask = |class, op| {
+            FaultGovernor::should_fail(
+                &governor,
+                InjectionPoint::BeforeCompoundAcceptance,
+                class,
+                op,
+            )
+        };
+        assert!(!ask(
+            AllocationClass::Reporting,
+            FaultOperation::EscrowPublish
+        ));
+        assert!(!ask(
+            AllocationClass::Admission,
+            FaultOperation::ChildCreate
+        ));
+        assert_eq!(governor.seen(), 0, "other pairs never advance the count");
+        assert!(!ask(
+            AllocationClass::Admission,
+            FaultOperation::EscrowPublish
+        ));
+        assert!(ask(
+            AllocationClass::Admission,
+            FaultOperation::EscrowPublish
+        ));
+        assert!(!ask(
+            AllocationClass::Admission,
+            FaultOperation::EscrowPublish
+        ));
+        assert!(FaultGovernor::fired(&governor) && governor.seen() == 3);
+        governor.reset();
+        assert_eq!((governor.seen(), governor.fired()), (0, false));
+        assert_eq!(
+            (
+                governor.point(),
+                governor.class(),
+                governor.operation(),
+                governor.nth()
+            ),
+            (
+                InjectionPoint::BeforeCompoundAcceptance,
+                AllocationClass::Admission,
+                FaultOperation::EscrowPublish,
+                2
+            )
+        );
+        let any = CountingGovernor::new(
+            InjectionPoint::AfterChildAcceptance,
+            AllocationClass::Application,
+            1,
+        );
+        assert!(any.matches(
+            InjectionPoint::AfterChildAcceptance,
+            AllocationClass::Application,
+            FaultOperation::ChildCreate
+        ));
+        assert!(any.count_match());
+    }
+
+    #[test]
+    #[should_panic(expected = "nth is 1-based")]
+    fn counting_governor_rejects_zero() {
+        let _ = CountingGovernor::new(
+            InjectionPoint::AfterChildAcceptance,
+            AllocationClass::Application,
+            0,
+        );
+    }
+
+    #[test]
+    fn minimal_failures_pack_into_fifty_six_bits() {
+        let failure = MinimalFailure::new(Reason::EncodingExhaustion, 0xDEAD_BEEF)
+            .with_flag(flags::DETAIL_OMITTED)
+            .with_flag(flags::MORE_FAILURES);
+        let packed = failure.pack();
+        assert!((0..(1_i64 << 56)).contains(&packed));
+        assert!(
+            Oop::small_integer(packed).is_some(),
+            "a SmallInteger payload"
+        );
+        let back = MinimalFailure::unpack(packed).unwrap();
+        assert_eq!(back, failure);
+        assert_eq!(back.reason(), Some(Reason::EncodingExhaustion));
+        assert_eq!(back.category(), Some(ErrorCategory::ResourceFailure));
+        assert_eq!(back.flags, flags::DETAIL_OMITTED | flags::MORE_FAILURES);
+        assert_eq!(back.origin, 0xDEAD_BEEF);
+        assert_eq!(MinimalFailure::unpack(-1), None);
+        assert_eq!(MinimalFailure::unpack(1 << 56), None);
+        assert_eq!(std::mem::size_of::<MinimalFailure>(), 16);
+        for reason in Reason::ALL {
+            assert_eq!(Reason::from_u8(reason as u8), Some(reason));
+            assert!(!reason.symbol().is_empty());
+        }
+        assert_eq!(Reason::from_u8(42), None);
+        assert_eq!(
+            MinimalFailure::default().reason(),
+            Some(Reason::ApplicationExhaustion)
+        );
+        // The position is not part of the packed form.
+        let positioned = MinimalFailure {
+            position: 9,
+            ..failure
+        };
+        assert_eq!(positioned.pack(), packed);
+    }
+
+    #[test]
+    fn slab_generations_make_stale_indices_recognisable() {
+        let mut slab: Slab<&str> = Slab::new();
+        assert!(slab.is_empty() && slab.capacity() == 0);
+        assert_eq!(
+            slab.insert("full"),
+            None,
+            "no capacity without a reservation"
+        );
+        slab.ensure_capacity(2);
+        assert_eq!(slab.capacity(), 2);
+        let (a, ga) = slab.insert("a").unwrap();
+        let (b, gb) = slab.insert("b").unwrap();
+        assert_ne!(a, b);
+        assert_eq!(slab.insert("c"), None);
+        assert_eq!(slab.get(a, ga), Some(&"a"));
+        assert_eq!(slab.remove(a, ga), Some("a"));
+        assert_eq!(slab.remove(a, ga), None, "already freed");
+        assert_eq!(slab.get(a, ga), None, "stale");
+        let (a2, ga2) = slab.insert("a2").unwrap();
+        assert_eq!(
+            (a2, ga2),
+            (a, ga + 1),
+            "the slot is reused under the next generation"
+        );
+        assert_eq!(slab.get(a, ga), None);
+        assert_eq!(slab.get_mut(a2, ga2), Some(&mut "a2"));
+        assert_eq!(slab.len(), 2);
+        assert_eq!(slab.iter().count(), 2);
+        assert_eq!(slab.remove(b, gb), Some("b"));
+        assert_eq!(slab.get(99, 0), None);
+        slab.ensure_capacity(1);
+        assert_eq!(slab.capacity(), 2, "never shrinks, grows only when asked");
+    }
+
+    #[test]
+    fn reservations_respect_capacities_and_release_on_drop() {
+        let ledger = Ledger::new(Capacities {
+            children: 2,
+            endpoints: 1,
+        });
+        let before = ledger.counts();
+        let err = ledger
+            .reserve(Plan {
+                children: 3,
+                endpoints: 0,
+            })
+            .unwrap_err();
+        assert_eq!(
+            err,
+            AdmissionExhausted {
+                kind: "children",
+                requested: 3,
+                available: 2
+            }
+        );
+        assert_eq!(
+            err.to_string(),
+            "admission exhausted: 3 children record(s) requested, 2 available"
+        );
+        assert_eq!(
+            ledger.counts(),
+            before,
+            "a refused reservation changes nothing"
+        );
+        let r = ledger
+            .reserve(Plan {
+                children: 2,
+                endpoints: 1,
+            })
+            .unwrap();
+        assert_eq!((r.children(), r.endpoints()), (2, 1));
+        assert_eq!(ledger.counts().reserved_children, 2);
+        assert_eq!(
+            ledger.reserve(Plan::ONE_CHILD).unwrap_err().kind,
+            "children"
+        );
+        assert_eq!(
+            ledger.reserve(Plan::ONE_ENDPOINT).unwrap_err(),
+            AdmissionExhausted {
+                kind: "endpoints",
+                requested: 1,
+                available: 0
+            }
+        );
+        ledger.release(r);
+        assert_eq!(
+            ledger.counts(),
+            before,
+            "released capacity is available again"
+        );
+        let mut r = ledger.reserve(Plan::ONE_CHILD).unwrap();
+        let idx = ledger.accept_child(&mut r, init(5, 50));
+        assert_eq!(r.children(), 0);
+        let counts = ledger.counts();
+        assert_eq!((counts.children, counts.reserved_children), (1, 0));
+        assert_eq!(counts.children_capacity, 2);
+        drop(r);
+        assert_eq!(ledger.counts().reserved_children, 0);
+        let info = ledger.child(idx).unwrap();
+        assert_eq!(info.state, ChildState::Accepted);
+        assert_eq!(info.outcome, OutcomeKind::Pending);
+        assert_eq!(info.pid, Pid(5));
+        assert_eq!(info.handle, Oop::small_integer(50).unwrap());
+        assert!(!info.cancel_requested);
+        assert_eq!(ledger.producer_of(idx), Some(Pid(5)));
+        ledger.mark_running(idx);
+        assert_eq!(ledger.child(idx).unwrap().state, ChildState::Running);
+        assert_eq!(ledger.capacities().endpoints, 1);
+        assert!(format!("{ledger:?}").contains("children: 1"));
+    }
+
+    #[test]
+    #[should_panic(expected = "without a reserved child record")]
+    fn accepting_beyond_the_reservation_is_a_programming_error() {
+        let ledger = Ledger::default();
+        let mut r = ledger.reserve(Plan::ONE_CHILD).unwrap();
+        ledger.accept_child(&mut r, init(1, 1));
+        ledger.accept_child(&mut r, init(2, 2));
+    }
+
+    #[test]
+    fn settlement_publishes_once_wakes_waiters_frees_the_record_and_allocates_nothing() {
+        let ledger = Ledger::default();
+        let mut r = ledger.reserve(Plan::ONE_CHILD).unwrap();
+        let idx = ledger.accept_child(&mut r, init(3, 30));
+        assert!(ledger.push_waiter(idx, Pid(8)));
+        assert!(ledger.push_waiter(idx, Pid(9)));
+        assert_eq!(ledger.child(idx).unwrap().waiters, 2);
+        let mut published = None;
+        let mut woken = Vec::new();
+        let result = Oop::small_integer(42).unwrap();
+        // The guard is armed inside settle_child: a Rust allocation there would panic in debug
+        // builds (mt_heap::guard); the closures below allocate nothing.
+        let settled = ledger.settle_child(
+            idx,
+            Settled::Succeeded(result),
+            |handle, outcome| {
+                published = Some((handle, *outcome));
+            },
+            |waiters| {
+                for pid in waiters.drain() {
+                    let _ = &mut woken;
+                    woken_push(&mut woken, pid);
+                }
+            },
+        );
+        assert!(settled);
+        assert_eq!(
+            published,
+            Some((Oop::small_integer(30).unwrap(), Settled::Succeeded(result)))
+        );
+        assert_eq!(woken, [Pid(8), Pid(9)]);
+        assert_eq!(ledger.child(idx), None, "the record is freed");
+        assert!(!ledger.push_waiter(idx, Pid(1)), "a stale index");
+        assert!(!ledger.settle_child(idx, Settled::Cancelled(Oop::NULL), |_, _| {}, |_| {}));
+        assert_eq!(ledger.request_cancel(idx), CancelOutcome::NoOpTerminal);
+        assert_eq!(ledger.counts().children, 0);
+        // The slot is reused under a new generation by the next acceptance.
+        let mut r = ledger.reserve(Plan::ONE_CHILD).unwrap();
+        let idx2 = ledger.accept_child(&mut r, init(4, 40));
+        assert_eq!(idx2.slot, idx.slot);
+        assert_eq!(idx2.generation, idx.generation + 1);
+        assert_eq!(ledger.child(idx), None);
+        assert!(ledger.child(idx2).is_some());
+    }
+
+    /// A push into a vector with spare capacity (the test preallocates) to show the closure
+    /// shape; settlement itself never pushes.
+    fn woken_push(out: &mut Vec<Pid>, pid: Pid) {
+        if out.capacity() == 0 {
+            out.reserve(8);
+        }
+        out.push(pid);
+    }
+
+    #[test]
+    fn outcome_slots_are_write_once_and_failures_carry_the_minimal_record() {
+        let slot = OutcomeSlot::new();
+        assert_eq!(slot.kind(), OutcomeKind::Pending);
+        assert_eq!(slot.read(), None);
+        let minimal = MinimalFailure {
+            position: 42,
+            ..MinimalFailure::new(Reason::VmFault, 3)
+        };
+        assert!(slot.write(&Settled::Failed(Oop::NULL, minimal)));
+        assert!(!slot.write(&Settled::Succeeded(Oop::small_integer(1).unwrap())));
+        assert_eq!(slot.read(), Some(Settled::Failed(Oop::NULL, minimal)));
+        assert_eq!(slot.kind().state_symbol(), "failed");
+        assert_eq!(OutcomeKind::Succeeded.state_symbol(), "completed");
+        assert_eq!(OutcomeKind::Pending.state_symbol(), "pending");
+        assert_eq!(OutcomeKind::Cancelled.state_symbol(), "cancelled");
+        let cancelled = Settled::Cancelled(Oop::NULL);
+        assert_eq!(cancelled.kind(), OutcomeKind::Cancelled);
+        assert_eq!(cancelled.payload(), Oop::NULL);
+        let mut visited = 0;
+        slot.trace(&mut |_| visited += 1);
+        assert_eq!(visited, 1);
+        assert_eq!(OutcomeSlot::default().kind(), OutcomeKind::Pending);
+    }
+
+    #[test]
+    fn cancellation_requests_share_the_process_word_and_wake_the_pid() {
+        let ledger = Ledger::default();
+        let word = Arc::new(AtomicBool::new(false));
+        let mut r = ledger.reserve(Plan::ONE_CHILD).unwrap();
+        let idx = ledger.accept_child(
+            &mut r,
+            ChildInit {
+                requested: Arc::clone(&word),
+                ..init(6, 60)
+            },
+        );
+        assert_eq!(ledger.request_cancel(idx), CancelOutcome::Requested(Pid(6)));
+        assert!(word.load(Ordering::Acquire), "the shared word is set");
+        assert!(ledger.child(idx).unwrap().cancel_requested);
+        assert_eq!(
+            ledger.with_child(idx, |r| r.derived_cancel),
+            Some(DerivedCancel::default())
+        );
+    }
+
+    #[test]
+    fn endpoints_are_accepted_abandoned_by_termination_and_freed() {
+        let ledger = Ledger::default();
+        let mut r = ledger
+            .reserve(Plan {
+                children: 0,
+                endpoints: 3,
+            })
+            .unwrap();
+        let handle = Oop::small_integer(1).unwrap();
+        let a = ledger.accept_endpoint(
+            &mut r,
+            EndpointInit {
+                recipient: Recipient::Process(Pid(2)),
+                handle,
+            },
+        );
+        let b = ledger.accept_endpoint(
+            &mut r,
+            EndpointInit {
+                recipient: Recipient::Process(Pid(2)),
+                handle,
+            },
+        );
+        let c = ledger.accept_endpoint(
+            &mut r,
+            EndpointInit {
+                recipient: Recipient::Actor(ActorId(1)),
+                handle,
+            },
+        );
+        assert_eq!(r.endpoints(), 0);
+        ledger.with_endpoint_mut(b, |e| {
+            e.state
+                .store(EndpointState::Claimed as u8, Ordering::Release)
+        });
+        ledger.with_endpoint_mut(c, |e| {
+            e.state.store(EndpointState::Ready as u8, Ordering::Release)
+        });
+        let counts = ledger.counts();
+        assert_eq!(
+            (
+                counts.endpoints,
+                counts.pending_endpoints,
+                counts.ready_endpoints
+            ),
+            (3, 1, 1)
+        );
+        assert_eq!(
+            ledger.abandon_endpoints_of(Pid(2)),
+            1,
+            "pending a; claimed b stays"
+        );
+        assert_eq!(
+            ledger.with_endpoint(a, |e| e.state()),
+            Some(EndpointState::Abandoned)
+        );
+        assert_eq!(
+            ledger.with_endpoint(b, |e| e.state()),
+            Some(EndpointState::Claimed)
+        );
+        assert_eq!(ledger.counts().abandoned_endpoints, 1);
+        assert_eq!(ledger.abandon_endpoints_of(Pid(2)), 0);
+        assert!(ledger.free_endpoint(a));
+        assert!(!ledger.free_endpoint(a));
+        assert_eq!(ledger.counts().endpoints, 2);
+        ledger.note_discarded_unit();
+        assert_eq!(ledger.counts().discarded_units, 1);
+        assert_eq!(EndpointState::Ready.symbol(), "ready");
+        let mut visited = 0;
+        ledger.trace_roots(&mut |_| visited += 1);
+        assert_eq!(visited, 2 * 3, "root, failure and handle of two endpoints");
+    }
+
+    #[test]
+    fn the_attempt_log_records_every_check_in_order() {
+        let ledger = Ledger::default();
+        assert!(ledger.attempts().is_empty());
+        for _ in 0..3 {
+            assert_eq!(
+                ledger.check(
+                    InjectionPoint::BeforeCompoundAcceptance,
+                    AllocationClass::Admission,
+                    FaultOperation::ChildCreate
+                ),
+                Ok(())
+            );
+        }
+        let attempts = ledger.attempts();
+        assert_eq!(attempts.len(), 3);
+        assert!(
+            attempts
+                .iter()
+                .all(|a| a.granted && a.operation == FaultOperation::ChildCreate)
+        );
+        for _ in 0..ATTEMPT_LOG_LIMIT {
+            let _ = ledger.check(
+                InjectionPoint::AfterChildAcceptance,
+                AllocationClass::Application,
+                FaultOperation::Any,
+            );
+        }
+        let attempts = ledger.attempts();
+        assert_eq!(
+            attempts.len(),
+            ATTEMPT_LOG_LIMIT,
+            "a ring of the newest entries"
+        );
+        assert!(
+            attempts
+                .iter()
+                .all(|a| a.point == InjectionPoint::AfterChildAcceptance)
+        );
+        assert_eq!(ledger.attempt_total(), 3 + ATTEMPT_LOG_LIMIT);
+        ledger.clear_attempts();
+        assert!(ledger.attempts().is_empty());
+        assert_eq!(ledger.attempt_total(), 0);
     }
 
     #[cfg(not(feature = "fault-injection"))]
@@ -235,58 +2126,28 @@ mod tests {
                 }
             }
         }
+        clear_governor();
     }
 
     #[cfg(feature = "fault-injection")]
     mod with_feature {
         use super::*;
-        use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-
-        struct FailEscrowOnce {
-            seen: AtomicU64,
-            fired: AtomicBool,
-        }
-
-        impl FaultGovernor for FailEscrowOnce {
-            fn should_fail(
-                &self,
-                point: InjectionPoint,
-                class: AllocationClass,
-                operation: FaultOperation,
-            ) -> bool {
-                self.seen.fetch_add(1, Ordering::AcqRel);
-                let fail = point == InjectionPoint::BeforeCompoundAcceptance
-                    && class == AllocationClass::Admission
-                    && operation == FaultOperation::EscrowPublish
-                    && !self.fired.swap(true, Ordering::AcqRel);
-                fail
-            }
-
-            fn fired(&self) -> bool {
-                self.fired.load(Ordering::Acquire)
-            }
-        }
 
         #[test]
-        fn the_installed_governor_decides_and_uninstalling_disables() {
+        fn the_installed_governor_decides_and_the_ledger_logs_denials() {
             assert!(is_available());
             set_governor(None);
+            let governor = Arc::new(CountingGovernor::for_operation(
+                InjectionPoint::BeforeCompoundAcceptance,
+                AllocationClass::Admission,
+                FaultOperation::EscrowPublish,
+                1,
+            ));
+            set_governor(Some(governor.clone()));
+            assert!(self::governor().is_some());
+            let ledger = Ledger::default();
             assert_eq!(
-                check(
-                    InjectionPoint::BeforeCompoundAcceptance,
-                    AllocationClass::Admission,
-                    FaultOperation::EscrowPublish
-                ),
-                Ok(())
-            );
-            let fail_once = Arc::new(FailEscrowOnce {
-                seen: AtomicU64::new(0),
-                fired: AtomicBool::new(false),
-            });
-            set_governor(Some(fail_once.clone()));
-            assert!(governor().is_some());
-            assert_eq!(
-                check(
+                ledger.check(
                     InjectionPoint::BeforeCompoundAcceptance,
                     AllocationClass::Admission,
                     FaultOperation::ChildCreate
@@ -294,9 +2155,9 @@ mod tests {
                 Ok(()),
                 "another operation is not targeted"
             );
-            assert!(!fail_once.fired());
+            assert!(!governor.fired());
             assert_eq!(
-                check(
+                ledger.check(
                     InjectionPoint::BeforeCompoundAcceptance,
                     AllocationClass::Admission,
                     FaultOperation::EscrowPublish
@@ -307,19 +2168,12 @@ mod tests {
                     operation: FaultOperation::EscrowPublish,
                 })
             );
-            assert!(fail_once.fired());
-            assert_eq!(
-                check(
-                    InjectionPoint::BeforeCompoundAcceptance,
-                    AllocationClass::Admission,
-                    FaultOperation::EscrowPublish
-                ),
-                Ok(()),
-                "exactly once"
-            );
-            assert_eq!(fail_once.seen.load(Ordering::Acquire), 3);
-            set_governor(None);
-            assert!(governor().is_none());
+            assert!(governor.fired());
+            let attempts = ledger.attempts();
+            assert_eq!(attempts.len(), 2);
+            assert!(attempts[0].granted && !attempts[1].granted);
+            clear_governor();
+            assert!(self::governor().is_none());
             assert_eq!(
                 check(
                     InjectionPoint::BeforeCompoundAcceptance,

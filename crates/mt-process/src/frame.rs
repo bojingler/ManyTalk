@@ -153,6 +153,22 @@ pub enum NativeKind {
         /// Entries already stored.
         cursor: u32,
     },
+    /// A parked send (ADR-011 B.2): pushed over the receiver and arguments of a primitive that
+    /// answered `Park`. Stepping it runs the safepoint (cancellation requested while waiting is
+    /// delivered here), pops the frame without truncating the stack and reissues the send, so
+    /// the primitive re-executes and re-validates its condition.
+    Resend {
+        /// The selector of the parked send.
+        selector: Oop,
+        /// Its argument count.
+        arity: u16,
+        /// The class the method was looked up in (`Oop::NULL` for the receiver's class).
+        lookup_class: Oop,
+    },
+    /// `faultInject`'s block runs above this frame; its `RuntimeCleanup` hook removes the
+    /// installed governor on every exit (ADR-011 G), and its normal completion answers whether
+    /// the governor fired.
+    FaultScope,
 }
 
 /// A frame record. Temporaries and operands live in the process's value stack from `base`
@@ -257,7 +273,17 @@ impl NativeKind {
             | NativeKind::HandlerRun { exception, .. } => visitor(exception),
             NativeKind::UnwindContinue(pending) => pending.trace(visitor),
             NativeKind::BuildDictionary { dictionary, .. } => visitor(dictionary),
-            NativeKind::AfterFault(_) | NativeKind::AllocateDuring { .. } => {}
+            NativeKind::Resend {
+                selector,
+                lookup_class,
+                ..
+            } => {
+                visitor(selector);
+                visitor(lookup_class);
+            }
+            NativeKind::AfterFault(_)
+            | NativeKind::AllocateDuring { .. }
+            | NativeKind::FaultScope => {}
         }
     }
 }

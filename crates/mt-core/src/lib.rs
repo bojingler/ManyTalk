@@ -8,7 +8,9 @@
 //! ownership tag, ADR-006 hook 2 the reserved header bits and the reserved oop tag for deferred
 //! references (§25), ADR-011 the M2 ids ([`Pid`], [`ChildIdx`], [`EndpointIdx`], [`PoolId`],
 //! [`CheckpointId`], [`ServiceId`]), the fault vocabulary ([`InjectionPoint`],
-//! [`FaultOperation`]) and the runtime layouts of the concurrency facilities (`layout`).
+//! [`FaultOperation`]), the seeded generator of reference mode ([`Xorshift64Star`]), the
+//! settlement guard ([`NoAllocZone`], §27.6.8) and the runtime layouts of the concurrency
+//! facilities (`layout`).
 //!
 //! # Invariants maintained
 //!
@@ -23,7 +25,8 @@
 //! - A packed record index ([`ChildIdx::pack`], [`EndpointIdx::pack`]) is a non-negative
 //!   SmallInteger and unpacks to the same slot and generation.
 //!
-//! This crate performs no allocation, no I/O and no `unsafe` operations; it only names bits.
+//! This crate performs no allocation, no I/O and no `unsafe` operations; it only names bits
+//! (the xorshift generator is integer arithmetic).
 // The workspace denies `unsafe_code`; this crate is one of the two allowed to opt in (ADR-007),
 // but its current contents need none and the allowance is left unused on purpose.
 
@@ -31,7 +34,9 @@ mod categories;
 mod header;
 mod ids;
 pub mod layout;
+pub mod no_alloc;
 mod oop;
+pub mod rng;
 
 pub use categories::{
     AllocationClass, ErrorCategory, FaultOperation, InjectionPoint, UnknownSymbol,
@@ -41,4 +46,6 @@ pub use ids::{
     ActorId, AttemptId, CheckpointId, ChildIdx, Deadline, EndpointIdx, INDEX_HALF_BITS,
     INDEX_HALF_MAX, INDEX_MAX, InvalidObjectId, ObjectId, Pid, PoolId, ServiceId, WorkerId,
 };
+pub use no_alloc::NoAllocZone;
 pub use oop::{Oop, OopKind};
+pub use rng::Xorshift64Star;

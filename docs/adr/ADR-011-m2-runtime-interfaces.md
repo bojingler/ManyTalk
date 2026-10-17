@@ -1,7 +1,8 @@
 # ADR-011: M2 runtime interfaces — reference executor, wait protocol, facilities, shared storage, boundary validation, failure publication, ledger
 
 Status: Proposed (design round of milestone M2, 2026-10-17; defaults apply until the owner
-decides otherwise; the four implementation streams start from this record)
+decides otherwise; the four implementation streams start from this record; slice 1 (WS-A)
+implemented 2026-10-17, see "Implementation notes")
 Date: 2026-10-17
 Spec: §4.9 (globals are shared managed storage), §4.14 (minimum shared-storage protocol),
 §4.17–4.20 (transfer units, endpoints, claim, abandonment), §5.3 (physical workers), §6.1–6.2
@@ -1190,6 +1191,119 @@ numbers E.2 and E.3 must stay within.
   (9, 10), F.2 (11), E.3 (12); its per-stream lists are superseded by I; its example `recipient
   control cancel` reads `recipient cancel` because `Task execute:` answers the control handle
   (§8.11.3).
+
+## Implementation notes (slice 1, WS-A, 2026-10-17)
+
+Slice 1 landed the reference executor, the ledger records, the wait protocol and the harness
+primitives against the signatures above. Where the code departs from the record, the departure
+and its reason:
+
+**Layering.**
+
+- `Executor` lives in `mt_interp::executor`, not in `mt-sched`: it steps the `Interpreter`,
+  which is above the scheduler in the layer list. `Scheduler`, `ProcessSlot`, the checkpoint
+  state and the deadlock report are `mt-sched`'s as written; `Executor::run_until(pid, budget,
+  deadline)` is the loop of A.1 plus the host's view (`Run::Done | Terminated | Error | Deadlock |
+  Looped | Timeout | Missing`).
+- `ScheduleScript`, `ValidatedScript` and `ScheduleProgress` moved from `mt-conformance` to
+  `mt_sched::schedule` (the scheduler installs them runtime-wide; `mt-conformance` depends on
+  `mt-sched`, not the reverse) and are re-exported under the old path. `ScheduleProgress<'a>`
+  holds its script in a `Cow`, so an installed progress owns it (`ValidatedScript::into_progress`).
+  `Xorshift64Star` moved to `mt_core::rng` (re-exported by `mt-conformance`), `CountingGovernor`
+  to `mt-ledger` (re-exported by `mt-conformance`, which keeps its allocator-level `Governor`
+  impl), both because the scheduler and the `faultInject` primitive need them below the
+  conformance crate.
+- `Quiescer::quiesce` takes `&self`: the scheduler is shared behind an `Arc`.
+- `mt-ledger` depends on `mt-core` alone. `settle_child(idx, outcome, publish, wake)` therefore
+  takes two closures (the executor writes the handle's slots and calls `Scheduler::wake_all`)
+  instead of `&Heap` and `&Scheduler`; `request_cancel(idx)` answers `Requested(pid)` for the
+  caller to wake; `abandon_endpoints_of(pid)` takes no `AuthorityTables` (the managed discard of a
+  `Ready` unit is WS-F2's, the state flip is here); `EndpointRecord.recipient` is a local
+  `Recipient { Process(Pid), Actor(ActorId) }` and `unit`/`region` are raw `u32` ids.
+- The slabs sit behind a `Mutex` each (`child(idx)` answers a plain copy, `ChildInfo`;
+  `with_child`/`with_child_mut` run a closure under the lock). Settlement therefore takes a lock
+  rather than "atomics only"; a lock allocates nothing and slice 2 may refine the record fields
+  into atomics behind the same API. `OutcomeSlot` keeps the write-once `kind` atomic.
+- The `NoAllocZone` flag is `mt_core::no_alloc` (safe, thread-local); the debug
+  `#[global_allocator]` that panics on an allocation inside a zone is `mt_heap::guard`, because
+  `GlobalAlloc` needs `unsafe` and ADR-007 confines it to `mt-heap`. `Interpreter::alloc` and
+  `Allocator::alloc` assert the same in debug builds. The run queues reserve one slot per live
+  process at `spawn`, so the wakes inside settlement never grow a queue.
+
+**Scheduler semantics.**
+
+- A role (rule 1) is the arriving process's name (`Process name:`); a checkpoint bound to a role
+  is *unconstrained* for every other process (it passes without consuming the name), so the same
+  code in several processes needs no renaming. `thread:sequence:` declares a role's program order
+  as edges (rule 2). The role of a runtime-internal checkpoint reached from inside a primitive is
+  the same process name.
+- The quantum is drawn from the seed only while another process is runnable; with one runnable
+  process the largest quantum (`DEFAULT_QUANTUM`, 1024 steps) is used without touching the RNG
+  (rule 4). The band is drawn only when several bands have work. Simultaneous wakes are shuffled
+  in place (`WaitList::as_mut_slice`). The checkpoint trace records *passes* (the order processes
+  proceed past names), which is the oracle a test compares; `ScheduleProgress` records arrivals.
+- `requeue(pid, process)` takes the process back (the `ProcessSlot::put` of the loop is folded
+  in); `terminal(pid, Some(process))` keeps the settled process in its slot for the host that
+  created it (`take_terminal`, then `Interpreter::start_send` and `Executor::readmit` under the
+  same pid: this is how `manytalk run` prints a result inside its process).
+- A service completion that arrives between the primitive's `submit` and its
+  `register_service` is remembered by the scheduler (`ServiceTable.early`) and wakes the process
+  when the registration comes, so no completion is lost; a wake of a `Running` process sets
+  `wake_pending` as written.
+- The virtual clock of reference mode starts at 0 and advances only when nothing is runnable and
+  no service is pending; `clockSleepMillis` is `WaitReason::Sleep` in the interpreter
+  (`primitives::system::clock_sleep`), not a host service; `netAccept`, `netRead`, `netWrite` and
+  `fileRead` are submitted; a host without `submit` and a process outside the scheduler fall back
+  to the synchronous `net_operation`. `Mode::Parallel` is accepted and treated as reference mode
+  with the real clock until slice 2.
+- In reference mode `--timeout` is opt-in: a parked test is a structural deadlock and a runaway
+  test exhausts the step budget (`WebSocketFrameTest>>testSixtyFourBitLength` alone needs a
+  minute); the parallel executor defaults to 10 s as written.
+- `scheduleStatus` answers `{ isComplete. remaining. trace }` (the third element is the pass
+  trace; `RuntimeDiagnostics checkpointTrace` exposes it). `scheduleInstall` clears the trace;
+  `manytalk test` clears it before every test and uninstalls a script a test left behind.
+
+**Interpreter and primitives.**
+
+- `childCreate` is the skeleton of C.4 with three stand-ins, each isolated for WS-F: the
+  boundary engine is `primitives::concurrency::boundary_stand_in` (immediates, values, read-only
+  and shared-region objects, protocol objects and classes pass; everything else is rejected); the
+  plan and the one-shot template come from the existing `blocks::safe_callable_create` (called,
+  not moved), so a block containing a lexical `^` cannot be spawned yet (`InvalidCapture`;
+  `capture::build_template(reject_nlr = false)` lifts this); a failed child's `OUTCOME` is the
+  failing exception's class object (no allocation at settlement) or a SmallInteger
+  `MinimalFailure` for a fatal error, and `futureValue` signals `IndependentFailure` whose
+  `failureDescription` is that stand-in (the encoder replaces it). The primitive signals
+  `BoundaryViolation`, `InvalidCapture`, `ResourceExhausted` and `TransactionEffectError`
+  itself (with messages) rather than failing into the body.
+- The after-acceptance checkpoint `#childAccepted` is reached from the corpus façade
+  (`BlockClosure >> futureSnapshotting:`, `Task class >> execute:snapshotting:`), one send after
+  the primitive, so a hold there can never re-execute the acceptance (rule 5). `futureValue`
+  reaches `#awaitOutcomeParked` before parking, as written.
+- `taskObservation` and `taskCancel` are implemented here (the minimum that makes cancellation at
+  a park testable end to end); if WS-F's table defines them too, the registry keeps the first
+  definition and the integrator drops one. `IndependentFailure >> failureDescription` was added
+  as the one accessor the stand-in needs.
+- Every scheduled process has a `ChildRecord` and a `Future` handle, the CLI's root processes
+  included (G); root admission does not consult the fault hook (a host process is not an
+  application obligation). A child's `hash` is 0 at acceptance (its `Process` object is
+  allocated after acceptance, Companion §2.2's identity-at-acceptance is the pid).
+- `faultInject` installs the governor under a `NativeKind::FaultScope` frame whose
+  `RuntimeCleanup` hook calls `mt_ledger::clear_governor`; `mt-interp` (and `manytalk`) gained
+  the cargo feature `fault-injection` forwarding to `mt-ledger`'s.
+- `exceptionResume` on a member of `Interpreter::non_resumable` signals
+  `ProtectedSemanticsError` from the primitive; nothing populates the list before WS-F's
+  reconstruction.
+- `Interpreter::park/unpark/parked` stay as the rooting facility for a process a host steps
+  itself outside the scheduler (the hand-built interpreter tests); scheduled processes live in
+  the scheduler's slots as written.
+- `PrimitiveRegistry::with(&[...])` resolves `<primitive:>` names at method-cache fill; the
+  interpreter's table is the first registry and `manytalk::session::primitive_registry()`
+  assembles it (and `BootOptions::primitive_effects` reads it).
+- The results schema: single-seed runs record `run.seed` and `seed` on every entry; `--seeds`
+  runs record `run.seeds` and `seeds_run`/`failed_seeds` (at most ten); `orders` is present on
+  every entry (empty for unscripted tests); `checkpoints` on failing entries. `run.schedules` is
+  `true`. `conformance_results.py --require-mode` is in; `--require-soak` waits for slice 2.
 
 ## Open questions
 

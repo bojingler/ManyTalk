@@ -170,6 +170,46 @@ class StageGateTests(ResultsCase):
             self.assertEqual(ctx.exception.code, 2)
 
 
+class ModeGateTests(ResultsCase):
+    def test_require_mode_passes_when_every_file_declares_it(self):
+        first = self.write_results([result(T_UNEQUAL, "passed")], name="a.json")
+        second = self.write_results([result(T_HASH, "passed")], name="b.json",
+                                    run={"mode": "reference", "seeds": "1..3"})
+        code, out, err = self.run_results(first, second, extra=["--require-mode", "reference"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("mode gate passed: every file ran in reference mode", out)
+        self.assertIn("run mode=reference seeds=1..3", out)
+        self.assertEqual(self.read_matrix()["F-34.3-047"].status, "passing")
+
+    def test_require_mode_fails_on_another_or_missing_mode(self):
+        wrong = self.write_results([result(T_UNEQUAL, "passed")], name="wrong.json",
+                                   run={"mode": "parallel", "seeds": "1..1000"})
+        missing = self.write_results([result(T_HASH, "passed")], name="missing.json", run={"tool": "x"})
+        code, out, err = self.run_results(wrong, missing, extra=["--require-mode", "reference"])
+        self.assertEqual(code, 1)
+        self.assertIn("wrong.json: run.mode 'parallel', 'reference' required", err)
+        self.assertIn("missing.json: no run.mode, 'reference' required", err)
+        self.assertIn("mode gate FAILED: 2 file(s) not in reference mode", err)
+        # The results are still applied; only the gate fails.
+        self.assertEqual(self.read_matrix()["F-34.3-047"].status, "passing")
+        self.assertEqual(results.mode_offenders([(Path("x.json"), {"mode": "reference"})], "reference"), [])
+        self.assertEqual(len(results.mode_offenders([(Path("x.json"), {})], "parallel")), 1)
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as ctx:
+            results.parse_args(["r.json", "--require-mode", "serial"])
+        self.assertEqual(ctx.exception.code, 2)
+
+    def test_require_mode_combines_with_the_stage_gate(self):
+        path = self.write_results([result(T_UNEQUAL, "passed"), result(T_HASH, "passed"), result(T_MUTABLE, "passed"),
+                                   result(T_MUTATION, "passed")])
+        code, out, _ = self.run_results(path, extra=["--stage", "1", "--require-mode", "reference"])
+        self.assertEqual(code, 0)
+        self.assertIn("mode gate passed", out)
+        self.assertIn("stage gate 1 passed", out)
+        code, _, err = self.run_results(path, extra=["--stage", "1", "--require-mode", "parallel"])
+        self.assertEqual(code, 1)
+        self.assertIn("mode gate FAILED", err)
+
+
 class SchemaTests(ResultsCase):
     def expect_schema_error(self, path: Path, *fragments: str):
         code, _, err = self.run_results(path)

@@ -1,7 +1,8 @@
 //! `manytalk run`: load (or build) the kernel image, compile an expression into it, run it on
-//! `nil` in a fresh process and print the result's `printString` from inside that process (see
-//! [`crate::session`]). The image is expected to be post-boot (ADR-009); `run` initialises
-//! nothing and warns on a pre-boot image.
+//! `nil` in a fresh process under the reference executor and print the result's `printString`
+//! from inside that process (see [`crate::session`]). The image is expected to be post-boot
+//! (ADR-009); `run` initialises nothing and warns on a pre-boot image. A deadlock (every process
+//! parked, ADR-011 A.1) is reported with its `deadlock:` line and exit status 1.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -10,7 +11,7 @@ use mt_core::layout::special_objects;
 use mt_interp::Step;
 use mt_process::Termination;
 
-use crate::session::{Outcome, Session, ensure_image};
+use crate::session::{Outcome, RuntimeOptions, Session, ensure_image};
 
 /// Arguments of `manytalk run`.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -19,6 +20,8 @@ pub struct RunArgs {
     pub image: Option<PathBuf>,
     /// `--eval EXPR`; without it the image's entry point runs.
     pub eval: Option<String>,
+    /// The runtime flags (`--seed`, ...).
+    pub runtime: RuntimeOptions,
 }
 
 /// Runs the command.
@@ -30,7 +33,7 @@ pub fn run(args: &RunArgs) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let mut session = match Session::open(&image, true) {
+    let mut session = match Session::open_with(&image, true, &args.runtime) {
         Ok(session) => session,
         Err(message) => {
             eprintln!("manytalk run: {message}");
@@ -61,27 +64,22 @@ pub fn run(args: &RunArgs) -> ExitCode {
             entry
         }
     };
-    let mut process = match session.interp.spawn(&mut session.heap, nil, method, &[]) {
-        Ok(process) => process,
+    let pid = match session.spawn_eval(method) {
+        Ok(pid) => pid,
         Err(error) => {
             eprintln!("manytalk run: {error}");
             return ExitCode::from(1);
         }
     };
-    let code = match session.run_bounded(&mut process) {
+    let code = match session.run_bounded(pid) {
         Outcome::Step(Step::Done(value)) => {
-            let text = session.print_string(&mut process, value);
+            let text = session.print_string(pid, value);
             println!("{text}");
             ExitCode::SUCCESS
         }
         Outcome::Step(Step::Terminated(Termination::Unhandled(exception))) => {
             if !session.reports.reported.get() {
-                eprintln!(
-                    "{}",
-                    session
-                        .interp
-                        .describe_exception(&session.heap, &process, exception)
-                );
+                eprintln!("{}", session.describe_exception(pid, exception));
             }
             ExitCode::from(1)
         }
@@ -97,8 +95,16 @@ pub fn run(args: &RunArgs) -> ExitCode {
             eprintln!("manytalk run: step budget exhausted; the expression does not finish");
             ExitCode::from(1)
         }
-        Outcome::Step(Step::Continue | Step::Yield) => {
-            unreachable!("run_bounded steps through these")
+        Outcome::Deadlock(report) => {
+            eprintln!("manytalk run: {report} (seed {})", args.runtime.seed);
+            ExitCode::from(1)
+        }
+        Outcome::Timeout => {
+            eprintln!("manytalk run: timeout");
+            ExitCode::from(1)
+        }
+        Outcome::Step(Step::Continue | Step::Yield | Step::Parked(_)) => {
+            unreachable!("the executor runs through these")
         }
     };
     session.interp.host_mut().transcript_flush();

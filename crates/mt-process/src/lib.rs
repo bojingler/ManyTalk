@@ -38,7 +38,8 @@
 //!   for in [`Process::wait_edge`]; the scheduler sets it at park and clears it at wake, moving it
 //!   to [`Process::last_wait`], which the re-executed primitive consumes
 //!   ([`Process::take_last_wait`]). Diagnostics report the reason's kind only, never a record
-//!   index or a worker.
+//!   index or a worker. The park itself is a `Resend` native frame ([`NativeKind::Resend`],
+//!   ADR-011 B.2): no Rust frame lives across the suspension.
 
 mod frame;
 
@@ -121,8 +122,15 @@ pub struct Cancellation {
 impl Cancellation {
     /// Fresh, unrequested, unmasked.
     pub fn new() -> Cancellation {
+        Cancellation::with_handle(Arc::new(AtomicBool::new(false)))
+    }
+
+    /// Unmasked cancellation state over an existing request word: the child record of the
+    /// admission ledger holds the same `Arc` (ADR-011 C.3 `ChildRecord.requested`), so
+    /// `Task >> cancel` and the process's own safepoints read one word.
+    pub fn with_handle(requested: Arc<AtomicBool>) -> Cancellation {
         Cancellation {
-            requested: Arc::new(AtomicBool::new(false)),
+            requested,
             mask_depth: 0,
         }
     }
@@ -214,6 +222,10 @@ pub struct Process {
     /// The reason the process was just woken from, for the re-executed primitive to consume
     /// with [`take_last_wait`](Self::take_last_wait); `None` otherwise.
     pub last_wait: Option<WaitReason>,
+    /// The admission-ledger record of this process (ADR-003 `child: LedgerIdx`; ADR-011 C.3):
+    /// every scheduled process has one from acceptance to settlement, `None` for a process a
+    /// host steps outside the scheduler.
+    pub child: Option<ChildIdx>,
     generation: u64,
 }
 
@@ -238,6 +250,7 @@ impl Process {
             priority: 1,
             wait_edge: None,
             last_wait: None,
+            child: None,
             generation: 0,
         }
     }
@@ -321,6 +334,8 @@ impl Process {
                     self.cancel.mask_depth = self.cancel.mask_depth.saturating_sub(1);
                 }
                 NativeKind::AllocateDuring { depth } => self.restore_allocation(depth as usize),
+                // The governor `faultInject` installed is removed on every exit of its block.
+                NativeKind::FaultScope => mt_ledger::clear_governor(),
                 _ => {}
             }
         }
@@ -776,5 +791,14 @@ mod tests {
         // pair (2) + the terminating exception.
         assert_eq!(visited, 1 + 1 + 7 + 1 + 2 + 2 + 1);
         assert_eq!(Cancellation::default().mask_depth, 0);
+        let word = Arc::new(AtomicBool::new(false));
+        let mut shared = Cancellation::with_handle(Arc::clone(&word));
+        word.store(true, Ordering::Relaxed);
+        assert!(shared.accept(), "the ledger's word is the process's word");
+        assert!(
+            !word.load(Ordering::Relaxed),
+            "and accepting consumes it there too"
+        );
+        assert_eq!(p.child, None);
     }
 }

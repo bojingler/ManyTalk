@@ -6,16 +6,20 @@
 //! sends `start` (which binds the listener; port 0 picks a free one) and `url` to the server
 //! inside that process, prints `serving <url>` once together with a hint how to stop, and
 //! finally re-arms the process with `run`, which it drives without a step budget
-//! ([`Session::run_unbounded`]) until the server returns or fails.
+//! ([`Session::send_with`]) until the server returns or fails.
 //!
 //! # Process model (interim, ADR-008 implementation notes)
 //!
 //! The whole server — listener, HTTP connections and WebSocket sessions — is one logical
-//! process that polls its sockets with short timeouts (`HttpServer` class comment). Nothing
-//! about connections or sessions lives in Rust: the oop of the server object is pinned
-//! ([`mt_interp::Interpreter::pinned`]) only so that it survives collections between the sends
-//! that read its URL and the send that runs it. Ctrl-C ends the process; the operating system
-//! closes the listener with it, and the image on disk is untouched.
+//! process that polls its sockets with short timeouts (`HttpServer` class comment). Since M2
+//! slice 1 the process runs under the reference executor: `netAccept` and `netRead` park it
+//! (ADR-011 B.3) and the pool's completion wakes it, so the interpreter thread never blocks in
+//! the operating system. Nothing about connections or sessions lives in Rust: the oop of the
+//! server object is pinned ([`mt_interp::Interpreter::pinned`]) only so that it survives
+//! collections between the sends that read its URL and the send that runs it. Ctrl-C ends the
+//! process; the operating system closes the listener with it, and the image on disk is
+//! untouched. WS-E's accept-and-spawn server (one task per connection) replaces the single
+//! process.
 //!
 //! # Output policy (SECURITY.md)
 //!
@@ -32,7 +36,7 @@ use mt_core::Format;
 use mt_interp::Step;
 use mt_process::Termination;
 
-use crate::session::{Outcome, Session, ensure_image};
+use crate::session::{Outcome, RuntimeOptions, Session, ensure_image};
 
 /// The port `manytalk serve` binds without `--port` (ADR-008).
 pub const DEFAULT_PORT: u16 = 8765;
@@ -47,6 +51,8 @@ pub struct ServeArgs {
     /// `--assets-dir DIR`: serve the browser assets from this directory instead of the ones
     /// embedded in the image.
     pub assets_dir: Option<PathBuf>,
+    /// The runtime flags.
+    pub runtime: RuntimeOptions,
 }
 
 impl Default for ServeArgs {
@@ -55,6 +61,7 @@ impl Default for ServeArgs {
             image: None,
             port: DEFAULT_PORT,
             assets_dir: None,
+            runtime: RuntimeOptions::default(),
         }
     }
 }
@@ -107,7 +114,7 @@ pub fn run(args: &ServeArgs) -> ExitCode {
 fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
     let assets_root = args.assets_dir.as_deref().map(assets_root).transpose()?;
     let image = ensure_image(args.image.as_deref(), "serve")?;
-    let mut session = Session::open(&image, false)?;
+    let mut session = Session::open_with(&image, false, &args.runtime)?;
     session.warn_if_pre_boot("serve");
     session.settings.discard_transcript.set(true);
     *session.settings.file_root.borrow_mut() = assets_root.clone();
@@ -116,12 +123,10 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
     let method = session
         .compile(&source)
         .map_err(|error| format!("{error} (does the image contain the Web-Tools package?)"))?;
-    let nil = session.interp.nil();
-    let mut process = session
-        .interp
-        .spawn(&mut session.heap, nil, method, &[])
+    let pid = session
+        .spawn_eval(method)
         .map_err(|error| error.to_string())?;
-    let server = match session.run_bounded(&mut process) {
+    let server = match session.run_bounded(pid) {
         Outcome::Step(Step::Done(server)) => server,
         other => return Err(format!("cannot create the server: {}", describe(&other))),
     };
@@ -129,13 +134,13 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
     let pin = session.interp.pinned().len();
     session.interp.pinned().push(server);
 
-    match session.send(&mut process, server, "start", &[]) {
+    match session.send(pid, server, "start", &[]) {
         Ok(Outcome::Step(Step::Done(_))) => {}
         Ok(other) => return Err(format!("the server could not start: {}", describe(&other))),
         Err(error) => return Err(format!("the server could not start: {error}")),
     }
     let server = session.interp.pinned_roots()[pin];
-    let url = match session.send(&mut process, server, "url", &[]) {
+    let url = match session.send(pid, server, "url", &[]) {
         Ok(Outcome::Step(Step::Done(text)))
             if text.is_reference() && session.heap.format(text) == Format::Bytes =>
         {
@@ -153,36 +158,37 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
         out.flush().map_err(|error| error.to_string())?;
     }
 
-    let run_selector = session
-        .symbol("run")
-        .ok_or_else(|| "the image has no #run selector".to_string())?;
-    session
-        .interp
-        .start_send(&mut session.heap, &mut process, server, run_selector, &[])
+    let outcome = session
+        .send_with(pid, server, "run", &[], None, None)
         .map_err(|error| format!("cannot start the server loop: {error}"))?;
-    let code = match session.run_unbounded(&mut process) {
-        Step::Done(_) => ExitCode::SUCCESS,
-        Step::Terminated(Termination::Unhandled(exception)) => {
+    let code = match outcome {
+        Outcome::Step(Step::Done(_)) => ExitCode::SUCCESS,
+        Outcome::Step(Step::Terminated(Termination::Unhandled(exception))) => {
             if !session.reports.reported.get() {
-                eprintln!(
-                    "{}",
-                    session
-                        .interp
-                        .describe_exception(&session.heap, &process, exception)
-                );
+                eprintln!("{}", session.describe_exception(pid, exception));
             }
             eprintln!("manytalk serve: the server stopped with an unhandled exception");
             ExitCode::from(1)
         }
-        Step::Terminated(Termination::Cancelled) => {
+        Outcome::Step(Step::Terminated(Termination::Cancelled)) => {
             eprintln!("manytalk serve: the server process was cancelled");
             ExitCode::from(1)
         }
-        Step::Error(error) => {
+        Outcome::Step(Step::Error(error)) => {
             eprintln!("manytalk serve: fatal interpreter error: {error}");
             ExitCode::from(1)
         }
-        Step::Continue | Step::Yield => unreachable!("run_unbounded steps through these"),
+        Outcome::Deadlock(report) => {
+            eprintln!("manytalk serve: {report}");
+            ExitCode::from(1)
+        }
+        Outcome::Looped | Outcome::Timeout => {
+            eprintln!("manytalk serve: the server loop was stopped");
+            ExitCode::from(1)
+        }
+        Outcome::Step(Step::Continue | Step::Yield | Step::Parked(_)) => {
+            unreachable!("the executor runs through these")
+        }
     };
     Ok(code)
 }
@@ -196,6 +202,8 @@ fn describe(outcome: &Outcome) -> String {
         Outcome::Step(Step::Terminated(Termination::Cancelled)) => "cancelled".to_string(),
         Outcome::Step(Step::Error(error)) => format!("fatal interpreter error: {error}"),
         Outcome::Looped => "the step budget was exhausted".to_string(),
+        Outcome::Deadlock(report) => report.clone(),
+        Outcome::Timeout => "timeout".to_string(),
         Outcome::Step(step) => format!("{step:?}"),
     }
 }

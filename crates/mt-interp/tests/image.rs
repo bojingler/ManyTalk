@@ -328,6 +328,11 @@ fn run_case(s: &mut Session, class: Oop, selector: &str) -> Outcome {
             }
             Step::Terminated(t) => return Outcome::Raised(format!("{t:?}")),
             Step::Yield => {}
+            // A process stepped outside the scheduler cannot be woken: a park is a fatal
+            // outcome here (the suites below never park; the executor tests cover waits).
+            Step::Parked(reason) => {
+                return Outcome::Fatal(format!("parked on {reason:?} at\n{}", describe(s)));
+            }
             Step::Error(e) => return Outcome::Fatal(format!("{e} at\n{}", describe(s))),
         }
     }

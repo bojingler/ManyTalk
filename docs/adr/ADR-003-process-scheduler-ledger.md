@@ -154,6 +154,24 @@ admission is `AdmissionExhausted`, reported through the facility's pre-acceptanc
   primitives are implemented; the corpus ownership and safe-callable conformance suites pass from
   the kernel image.
 
+## Implementation notes (M2 slice 1, 2026-10-17)
+
+`mt-sched` and `mt-ledger` implement the reference executor and the ledger of ADR-011 A.1 and
+C.3; `mt_interp::executor::Executor` is the loop. What this record described is now code, with
+these adjustments: the scheduler holds every `Process` that is not being stepped
+(`ProcessSlot`, indexed by pid, `Runnable | Running | Waiting | Terminal`, `wake_pending`);
+`park` is a `Resend` native frame and cancellation is delivered at the safepoint of the reissued
+send; the three bands are `VecDeque`s under weighted round-robin `[1, 4, 16]` with the band, the
+quantum (only while another process is runnable), the wake order and the yield at an unscripted
+checkpoint drawn from the seed; deadlock is structural (`deadlock: parked at #x waiting for
+#y`); sleeps run on a virtual clock. The ledger's `Slab` has generations and an intrusive free
+list, grows only at `reserve`, and `settle_child` runs inside a `NoAllocZone` (the debug
+`#[global_allocator]` of `mt_heap::guard` asserts the "settlement never allocates" consequence
+above, together with `Interpreter::alloc`). Every scheduled process, the CLI's root processes
+included, has a `ChildRecord` and a `Future` handle; the record dies at settlement and the handle
+carries the outcome. Lease and aggregate records, the Chase–Lev deque and the attention word
+arrive with M4 and slice 2.
+
 ## Evidence
 
 `spikes/flat-loop` (2026-10-17; `RESULTS.md` there has the details). A throwaway flat interpreter

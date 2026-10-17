@@ -371,7 +371,11 @@ impl AuthorityTables {
         match region.domain {
             Domain::Process(pid) if pid == ctx.pid => Ok(()),
             Domain::Shared => Ok(()),
-            _ => Err(AccessFault::Ownership),
+            // An alias into an escrowed or discarded unit fails before touching contents
+            // (§4.19, §4.20.1; F-34.3-033; ADR-011 E.3): the quiescence handshake at escrow and
+            // discard flushed the producer's caches, which is why the alias reaches this path.
+            Domain::Escrow | Domain::Discarded => Err(AccessFault::Ownership),
+            Domain::Process(_) | Domain::Actor(_) | Domain::Runtime => Err(AccessFault::Ownership),
         }
     }
 

@@ -58,7 +58,11 @@ pub(crate) fn step(interp: &mut Interpreter, heap: &mut Heap, process: &mut Proc
 }
 
 /// A safepoint: deliver external cancellation when unmasked (§8.2–8.3).
-fn safepoint(interp: &mut Interpreter, heap: &mut Heap, process: &mut Process) -> Option<Step> {
+pub(crate) fn safepoint(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+) -> Option<Step> {
     if process.accept_cancellation() {
         return Some(interp.unwind(
             heap,

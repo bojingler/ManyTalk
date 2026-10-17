@@ -1,26 +1,31 @@
 //! The CLI's `mt_interp::Host`: the transcript goes to standard output (and a buffer),
 //! unhandled-exception reports to standard error, `compilerEvaluate` compiles through
 //! `mt_boot::live` into the running image, and the `Web-*` host primitives run on a lazily
-//! created `mt_net::SyncNet`.
+//! created `mt_net` service pool.
 //!
 //! # Host primitive mapping
 //!
-//! `net_operation` receives the primitive's name and `args[0]` = receiver, `args[1..]` =
-//! arguments (`corpus/Web-Server/PRIMITIVES.md`):
+//! `net_operation` (the synchronous externals) receives the primitive's name and `args[0]` =
+//! receiver, `args[1..]` = arguments (`corpus/Web-Server/PRIMITIVES.md`); `submit` takes the
+//! same arguments for the blocking-service operations and answers the operation id, whose
+//! `completion` is converted to the same answer (ADR-011 B.3):
 //!
 //! | Name | Arguments | `mt_net` operation | Answer |
 //! |---|---|---|---|
 //! | `netListen` | port | `listen_loopback(port)` | listener handle (SmallInteger) |
 //! | `netLocalPort` | listener | `local_port` | SmallInteger |
-//! | `netAccept` | listener, ms or nil | `accept(listener, timeout)` | connection handle, or `nil` on timeout |
-//! | `netRead` | connection, max, ms or nil | `read(connection, max, timeout)` | `ByteArray` (empty at end of file), or `nil` on timeout |
-//! | `netWrite` | connection, bytes (ByteArray or String), ms or nil | `write` | SmallInteger count sent |
+//! | `netAccept` (submitted) | listener, ms or nil | `Operation::Accept` | connection handle, or `nil` on timeout |
+//! | `netRead` (submitted) | connection, max, ms or nil | `Operation::Read` | `ByteArray` (empty at end of file), or `nil` on timeout |
+//! | `netWrite` (submitted) | connection, bytes (ByteArray or String), ms or nil | `Operation::Write` | SmallInteger count sent |
 //! | `netShutdown` | connection | `shutdown` | `nil` |
 //! | `netClose` | handle | `close` | `nil` |
 //! | `clockMonotonicMillis`, `clockWallMillis` | — | `monotonic_millis` / `wall_millis` | SmallInteger |
-//! | `clockSleepMillis` | ms | `sleep` | `nil` |
+//! | `clockSleepMillis` | ms | the scheduler's virtual clock (`mt-interp`), not the host | `nil` |
 //! | `entropyBytes` | count | `entropy(count)` | `ByteArray` |
-//! | `fileRead` | path (String) | `read_file` | `ByteArray` |
+//! | `fileRead` (submitted) | path (String) | `Operation::ReadFile` | `ByteArray` |
+//!
+//! The pool's completion waker is the scheduler's `service_completed`, so a parked process
+//! wakes as soon as its completion is queued; the re-executed primitive then takes it.
 //!
 //! A `NetError` becomes `HostError::Io` (the primitive fails and the corpus signals
 //! `NetError`); a wrong argument type `HostError::Unsupported`; an unknown name
@@ -43,14 +48,16 @@ use std::collections::BTreeMap;
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::Duration;
 
 use mt_boot::{ImageView, class_index_of, compile_doit_into_image, define_value_class};
 use mt_bytecode::EffectCategory;
-use mt_core::{Branch, ClassIndex, Format, Oop, WorkerId};
+use mt_core::{Branch, ClassIndex, Format, Oop, ServiceId, WorkerId};
 use mt_heap::{AllocRequest, Heap, Roots};
 use mt_interp::{CompileRequest, Host, HostError};
-use mt_net::{Handle, SyncNet};
+use mt_net::{Handle, Operation, OperationId, Outcome, SyncNet};
+use mt_sched::Scheduler;
 use mt_values::Values;
 
 /// Threads of the blocking-service pool the CLI creates on first use.
@@ -91,19 +98,21 @@ pub struct CliHost {
     echo: bool,
     reports: Rc<ReportSink>,
     settings: Rc<HostSettings>,
+    sched: Arc<Scheduler>,
     net: Option<SyncNet>,
 }
 
 impl CliHost {
     /// A host over the image's values; `echo` copies the transcript to standard output;
     /// `reports` receives unhandled-exception reports; `settings` is the policy the command
-    /// may adjust later.
+    /// may adjust later; `sched` is woken when a submitted operation completes.
     pub fn new(
         values: Rc<RefCell<Values>>,
         primitive_effects: BTreeMap<String, EffectCategory>,
         echo: bool,
         reports: Rc<ReportSink>,
         settings: Rc<HostSettings>,
+        sched: Arc<Scheduler>,
     ) -> Self {
         Self {
             values,
@@ -111,12 +120,74 @@ impl CliHost {
             echo,
             reports,
             settings,
+            sched,
             net: None,
         }
     }
 
+    /// The service pool, created on first use with the scheduler as its completion waker.
     fn net(&mut self) -> &SyncNet {
-        self.net.get_or_insert_with(|| SyncNet::new(POOL_THREADS))
+        let sched = Arc::clone(&self.sched);
+        self.net.get_or_insert_with(|| {
+            let net = SyncNet::new(POOL_THREADS);
+            net.pool()
+                .completions()
+                .set_waker(Box::new(move |id: OperationId| {
+                    sched.service_completed(ServiceId(id.0));
+                }));
+            net
+        })
+    }
+
+    /// The operation a suspending primitive submits (`args[0]` is the receiver).
+    fn operation(&self, heap: &Heap, op: &str, args: &[Oop]) -> Result<Operation, HostError> {
+        let arg = |i: usize| args.get(i).copied().ok_or(HostError::Unsupported);
+        Ok(match op {
+            "netAccept" => Operation::Accept {
+                listener: handle(arg(1)?)?,
+                timeout: timeout(heap, arg(2)?)?,
+            },
+            "netRead" => Operation::Read {
+                connection: handle(arg(1)?)?,
+                max: usize::try_from(integer(arg(2)?)?).map_err(|_| HostError::Unsupported)?,
+                timeout: timeout(heap, arg(3)?)?,
+            },
+            "netWrite" => Operation::Write {
+                connection: handle(arg(1)?)?,
+                bytes: bytes_of(heap, arg(2)?)?,
+                timeout: timeout(heap, arg(3)?)?,
+            },
+            "fileRead" => {
+                let path = String::from_utf8(bytes_of(heap, arg(1)?)?)
+                    .map_err(|_| HostError::Unsupported)?;
+                Operation::ReadFile {
+                    path: self.permitted_file(&path)?,
+                }
+            }
+            _ => return Err(HostError::Unsupported),
+        })
+    }
+
+    /// A completion's outcome as the primitive's answer.
+    fn answer(
+        &self,
+        heap: &mut Heap,
+        roots: &mut dyn Roots,
+        outcome: Outcome,
+    ) -> Result<Oop, HostError> {
+        let nil = heap.nil();
+        match outcome {
+            Outcome::Accepted { connection, .. } => small(u64::from(connection.0)),
+            Outcome::AcceptTimedOut | Outcome::ReadTimedOut => Ok(nil),
+            Outcome::Data(bytes) | Outcome::FileContents(bytes) | Outcome::Entropy(bytes) => {
+                self.byte_array(heap, roots, &bytes)
+            }
+            Outcome::Written(count) => small(count as u64),
+            Outcome::Listening { listener, .. } => small(u64::from(listener.0)),
+            Outcome::LocalPort(port) => small(u64::from(port)),
+            Outcome::MonotonicMillis(ms) | Outcome::WallMillis(ms) => small(ms),
+            Outcome::ShutDown | Outcome::Closed | Outcome::Slept => Ok(nil),
+        }
     }
 
     /// The file `fileRead` may read for the image's `path`: the path resolved against the
@@ -440,6 +511,31 @@ impl Host for CliHost {
             }
             _ => Err(HostError::Unsupported),
         }
+    }
+
+    fn submit(
+        &mut self,
+        heap: &mut Heap,
+        _roots: &mut dyn Roots,
+        op: &str,
+        args: &[Oop],
+    ) -> Result<ServiceId, HostError> {
+        let operation = self.operation(heap, op, args)?;
+        let id = self.net().pool().submit(operation).map_err(io)?;
+        Ok(ServiceId(id.0))
+    }
+
+    fn completion(
+        &mut self,
+        heap: &mut Heap,
+        roots: &mut dyn Roots,
+        id: ServiceId,
+    ) -> Option<Result<Oop, HostError>> {
+        let completion = self.net().pool().completions().take(OperationId(id.0))?;
+        Some(match completion.result {
+            Ok(outcome) => self.answer(heap, roots, outcome),
+            Err(error) => Err(io(error)),
+        })
     }
 }
 

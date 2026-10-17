@@ -4,11 +4,13 @@
 
 use crate::tables::Domain;
 
-/// Implemented by the scheduler (`mt-sched`, M2). `mt-authority` only calls it.
+/// Implemented by the scheduler (`mt_sched::Scheduler`, ADR-011 A.1); `mt-authority` only
+/// calls it. The method takes `&self` because the scheduler is shared state behind interior
+/// mutability (one `Arc` per worker in slice 2).
 pub trait Quiescer {
     /// Runs the safepoint handshake with every worker executing one of the affected domains
     /// and returns once all of them have flushed their authority caches.
-    fn quiesce(&mut self, affected: &[Domain]);
+    fn quiesce(&self, affected: &[Domain]);
 }
 
 /// The M1 quiescer: one worker, which is the caller and therefore already at a safepoint.
@@ -16,7 +18,7 @@ pub trait Quiescer {
 pub struct SingleWorker;
 
 impl Quiescer for SingleWorker {
-    fn quiesce(&mut self, _affected: &[Domain]) {}
+    fn quiesce(&self, _affected: &[Domain]) {}
 }
 
 #[cfg(test)]
@@ -25,7 +27,7 @@ mod tests {
 
     #[test]
     fn single_worker_quiesces_immediately() {
-        let mut q = SingleWorker;
+        let q = SingleWorker;
         q.quiesce(&[Domain::Process(1), Domain::Shared]);
         assert_eq!(q, SingleWorker);
     }

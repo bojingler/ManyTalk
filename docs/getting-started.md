@@ -154,13 +154,35 @@ port; `--assets-dir web/` serves the page from the working copy while you edit i
 the server. [web-tools.md](web-tools.md) has the protocol, the security headers and the interim
 process model (one cooperative process: evaluations run one at a time).
 
-## 7. Not yet available
+## 7. Futures
 
-- Futures, tasks, actors, structured scopes and transactions arrive with milestones M2–M6; see
-  [roadmap.md](roadmap.md). Until then the web server runs as one cooperative process; the
+A block becomes an independent child with `future` (milestone M2, ADR-011): the child runs in
+its own process under the reference executor, and `value` on the `Future` parks the caller until
+the result is there. Only values and protocol objects may cross: a captured process-owned object
+is rejected with `BoundaryViolation`, and a process-owned result fails the future (observing it
+signals `IndependentFailure`).
+
+```sh
+$ target/release/manytalk run --eval "([ 3 + 4 ] future) value"
+7
+$ target/release/manytalk run --eval "| a b | a := [ 1 to: 3 do: [ :i | Processor yield ]. 20 ] future. b := [ 22 ] future. a value + b value"
+42
+```
+
+`Task execute: [ ... ]` answers the control handle (`observation`, `cancel`); `Checkpoint reach:
+#name` and a `ScheduleScript` installed with `TestCase >> runSchedule:during:` force an
+interleaving in a test; `manytalk test --seed N` replays a run and `--seeds 1..100` explores
+interleavings; a run in which every process is parked ends with `deadlock: parked at #x waiting
+for #y`. `Kernel-Tests/SchedulerTest.class.st` is the worked example.
+
+## 8. Not yet available
+
+- Shared storage, transfer results, `awaitOutcome`, actors, structured scopes and transactions
+  arrive with the rest of M2 and milestones M3–M6; see [roadmap.md](roadmap.md). The web server
+  still runs as one cooperative process (it now parks on its sockets instead of blocking); the
   browser is view-only (editing, the inspector and the debugger arrive with M7).
 
-## 8. Where to look next
+## 9. Where to look next
 
 - [development.md](development.md) — commands, repository map, work streams.
 - [web-tools.md](web-tools.md) — the browser tools: starting them, the protocol, adding a tool.

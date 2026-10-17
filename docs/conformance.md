@@ -130,7 +130,9 @@ the documentation; `docs/programming-model/` holds the narrative form.
 
 - `version` (optional, must be `1` when present).
 - `run` (required object): free-form metadata. Recommended keys: `tool`, `manytalk` (version),
-  `image`, `mode` (`parallel` or `reference`), `seed`, `started` (ISO 8601 UTC), `duration_ms`.
+  `image`, `mode` (`parallel` or `reference`; required by `--require-mode`, the stage-2 gate),
+  `seed` (a single-seed run) or `seeds` (`"A..B"`, a soak), `schedules` (whether installed
+  scripts were honoured), `started` (ISO 8601 UTC), `duration_ms`.
 - `results` (required array), one object per executed test method:
   - `test` (required): the selector in the matrix form `Package.Class>>selector`. Emit every
     test that ran; the tool ignores tests no row lists, so the runner needs no knowledge of the
@@ -138,14 +140,21 @@ the documentation; `docs/programming-model/` holds the narrative form.
   - `status` (required): `passed`, `failed` (an assertion failed), `error` (an unexpected
     exception) or `skipped` (not run, for example because the mode does not apply).
   - `message` (optional string or `null`): the failure reason; shown for `failed` and `error`.
+    `manytalk test` prefixes it with the seed (`[seed 7] ...`).
+  - `seed` (optional integer, single-seed runs), `seeds_run` and `failed_seeds` (optional, a soak:
+    how many seeds ran and at most ten that failed), `orders` (optional array of the schedule
+    scripts the test completed; empty for an unscripted test), `checkpoints` (optional array of
+    the checkpoint names passed, recorded for a failing entry) — the M2 additions of ADR-011 A.1,
+    written by `manytalk test` since slice 1.
   - Further keys (`duration_ms`, ...) are allowed and ignored.
 
 The same test may appear several times (seeds, modes, several files on one command line); its
 worst outcome counts (`error` > `failed` > `passed` > `skipped`). A row becomes `failing` when any
 of its tests failed or errored, `passing` when every listed test passed, and keeps its status
 otherwise (a listed test skipped or absent): a partial run never demotes a row silently, it warns.
-`withdrawn` rows never change. Exit codes: 0, 1 when the `--stage` gate fails, 2 on an invalid
-file.
+`withdrawn` rows never change. Exit codes: 0, 1 when the `--stage` or `--require-mode` gate
+fails, 2 on an invalid file. `--require-mode reference|parallel` fails unless every ingested file
+declares that `run.mode` (each offending file is named); the results are applied either way.
 
 ## From `missing` to `passing`
 
@@ -177,6 +186,12 @@ deterministic seedable scheduler with named checkpoints (`Checkpoint reach: #bef
 Race requirements are written as scripted interleavings against those checkpoints. The parallel
 scheduler and production transactional memory then run the suite as an N-seed soak; both modes
 must agree. From stage 7 reference mode is the differential oracle for Level 0 (§21.4).
+
+Since M2 slice 1 (ADR-011 A.1) reference mode is the default and only executor: `manytalk test
+--seed N` fixes the quantum, the band, the wake order and the yield at an unscripted checkpoint;
+`--seeds A..B` aggregates over seeds; the corpus harness is `Checkpoint`, `ScheduleScript`,
+`TestCase >> runSchedule:during:` and `RuntimeFaultInjection` (`corpus/System`, `corpus/SUnit`);
+`Kernel-Tests.SchedulerTest` exercises it.
 
 ### Schedule scripts
 
@@ -524,11 +539,14 @@ keys, so existing files remain valid.
 - A soak file holds one entry per test with the worst outcome over all seeds; a per-seed layout
   (the same test repeated) stays legal and aggregates the same way.
 
-`conformance_results.py` grows two options: `--require-mode reference|parallel` fails unless
-every ingested file declares that `run.mode`; `--require-soak N` fails unless every test listed by
-a row of the gated stages appears with `seeds_run >= N` and `passed`, or `skipped` with a message
-(each skip is listed, so fault-injection tests skipped in the parallel build are visible, not
-silent). Both are additions to the tool, to be made with the first stage-2 results.
+`conformance_results.py` grows two options: `--require-mode reference|parallel` (in since M2
+slice 1) fails unless every ingested file declares that `run.mode`; `--require-soak N` fails
+unless every test listed by a row of the gated stages appears with `seeds_run >= N` and
+`passed`, or `skipped` with a message (each skip is listed, so fault-injection tests skipped in
+the parallel build are visible, not silent). `--require-soak` arrives with the parallel executor
+(slice 2). `manytalk test` writes every addition above: `run.mode`, `run.seed` or `run.seeds`,
+`run.schedules`, and per entry `seed` or `seeds_run`/`failed_seeds`, `orders` (from
+`scheduleInstall`/`scheduleUninstall`) and `checkpoints` for failing entries.
 
 ### The stage-2 gate
 

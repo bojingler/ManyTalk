@@ -1,10 +1,17 @@
 //! The primitive table: every name of `corpus/PRIMITIVES.md` (and the `Web-*` host primitives)
 //! with its effect category (§30.1, ADR-006 hook 9) and implementation. A primitive answers
-//! [`PrimResult::Return`], fails into its method body ([`PrimResult::Fail`]), or transfers
-//! control after pushing frames ([`PrimResult::Pushed`] / [`PrimResult::Control`]); a fatal
-//! runtime error is an `Err`. No primitive exposes an address or a worker identity (hook 10).
+//! [`PrimResult::Return`], fails into its method body ([`PrimResult::Fail`]), transfers
+//! control after pushing frames ([`PrimResult::Pushed`] / [`PrimResult::Control`]) or parks the
+//! process on a wait ([`PrimResult::Park`], ADR-011 B.2); a fatal runtime error is an `Err`. No
+//! primitive exposes an address or a worker identity (hook 10).
+//!
+//! [`PrimitiveRegistry`] is the table the interpreter resolves `<primitive: #name>` against:
+//! this crate's [`PRIMITIVES`] first, then the tables other crates contribute
+//! (`mt-facilities`, ADR-011 C.4); `manytalk` assembles it for the interpreter and for the
+//! image builder's effect categories.
 
 mod blocks;
+pub mod concurrency;
 mod exceptions;
 mod numbers;
 mod objects;
@@ -20,7 +27,7 @@ use mt_authority::AccessFault;
 use mt_bytecode::EffectCategory as E;
 use mt_core::Oop;
 use mt_heap::Heap;
-use mt_process::{FaultCompletion, Process};
+use mt_process::{FaultCompletion, Process, WaitReason};
 
 use crate::{Interpreter, Step, VmError};
 
@@ -35,6 +42,9 @@ pub enum PrimResult {
     Pushed,
     /// The primitive transferred control; report this step.
     Control(Step),
+    /// The condition is unsatisfied: the waiter is registered, receiver and arguments stay in
+    /// place, the send is re-executed on wake (ADR-011 B.2).
+    Park(WaitReason),
 }
 
 /// The receiver and arguments of a primitive send: positions in the process's value stack
@@ -533,18 +543,152 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     ),
     // Web-* host primitives (corpus/Web-Server/PRIMITIVES.md), served by `Host::net_operation`.
     entry("clockMonotonicMillis", E::External, system::host_operation),
-    entry("clockSleepMillis", E::Suspension, system::host_operation),
+    entry("clockSleepMillis", E::Suspension, system::clock_sleep),
     entry("clockWallMillis", E::External, system::host_operation),
     entry("entropyBytes", E::External, system::host_operation),
-    entry("fileRead", E::External, system::host_operation),
-    entry("netAccept", E::Suspension, system::host_operation),
+    entry("fileRead", E::External, system::host_service),
+    entry("netAccept", E::Suspension, system::host_service),
     entry("netClose", E::External, system::host_operation),
     entry("netListen", E::External, system::host_operation),
     entry("netLocalPort", E::External, system::host_operation),
-    entry("netRead", E::Suspension, system::host_operation),
+    entry("netRead", E::Suspension, system::host_service),
     entry("netShutdown", E::External, system::host_operation),
-    entry("netWrite", E::External, system::host_operation),
+    entry("netWrite", E::External, system::host_service),
+    // Concurrency and scheduling (ADR-011 A.1, B, C.4, G; M2 slice 1)
+    entry(
+        "checkpointReach",
+        E::Suspension,
+        concurrency::checkpoint_reach,
+    ),
+    entry(
+        "checkpointAwait",
+        E::Suspension,
+        concurrency::checkpoint_await,
+    ),
+    entry(
+        "scheduleInstall",
+        E::Diagnostics,
+        concurrency::schedule_install,
+    ),
+    entry(
+        "scheduleUninstall",
+        E::Diagnostics,
+        concurrency::schedule_uninstall,
+    ),
+    entry(
+        "scheduleStatus",
+        E::Diagnostics,
+        concurrency::schedule_status,
+    ),
+    entry(
+        "processCheckCancellation",
+        E::ProcessState,
+        concurrency::process_check_cancellation,
+    ),
+    entry(
+        "processesSnapshot",
+        E::Diagnostics,
+        concurrency::processes_snapshot,
+    ),
+    entry("ledgerCounts", E::Diagnostics, concurrency::ledger_counts),
+    entry("faultInject", E::Diagnostics, concurrency::fault_inject),
+    entry(
+        "childCreate",
+        E::IndependentCreation,
+        concurrency::child_create,
+    ),
+    entry("futureState", E::ProcessState, concurrency::future_state),
+    entry("futureValue", E::Suspension, concurrency::future_value),
+    entry(
+        "taskObservation",
+        E::ProcessState,
+        concurrency::task_observation,
+    ),
+    entry("taskCancel", E::ProcessState, concurrency::task_cancel),
 ];
+
+/// The primitive registry of one interpreter (ADR-011 C.4): the tables in order, every name
+/// resolving to the first table that defines it (a later table may not redefine a kernel
+/// primitive; debug builds assert it).
+#[derive(Clone)]
+pub struct PrimitiveRegistry {
+    entries: Vec<&'static PrimitiveEntry>,
+    index: HashMap<&'static [u8], u16>,
+}
+
+impl Default for PrimitiveRegistry {
+    /// This crate's table alone.
+    fn default() -> Self {
+        PrimitiveRegistry::with(&[PRIMITIVES])
+    }
+}
+
+impl std::fmt::Debug for PrimitiveRegistry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("PrimitiveRegistry")
+            .field("entries", &self.entries.len())
+            .finish()
+    }
+}
+
+impl PrimitiveRegistry {
+    /// A registry over `tables`, in order.
+    pub fn with(tables: &[&'static [PrimitiveEntry]]) -> PrimitiveRegistry {
+        let mut entries = Vec::new();
+        let mut index = HashMap::new();
+        for table in tables {
+            for entry in table.iter() {
+                let id = entries.len() as u16;
+                let previous = index.insert(entry.name.as_bytes(), id);
+                debug_assert!(
+                    previous.is_none(),
+                    "primitive {} is defined by two tables",
+                    entry.name
+                );
+                if previous.is_none() {
+                    entries.push(entry);
+                }
+            }
+        }
+        PrimitiveRegistry { entries, index }
+    }
+
+    /// The registry index of the primitive named `name`.
+    pub fn lookup(&self, name: &[u8]) -> Option<u16> {
+        self.index.get(name).copied()
+    }
+
+    /// The entry at `id` (an index [`lookup`](Self::lookup) answered).
+    pub fn entry(&self, id: u16) -> &'static PrimitiveEntry {
+        self.entries[usize::from(id)]
+    }
+
+    /// Number of primitives.
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    /// Whether the registry is empty.
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// `name → effect` for every entry (`mt_boot::BootOptions::primitive_effects`).
+    pub fn table(&self) -> Vec<(&'static str, E)> {
+        self.entries.iter().map(|e| (e.name, e.effect)).collect()
+    }
+
+    /// Whether `name` is in the registry and implemented (not the always-failing placeholder).
+    pub fn is_implemented(&self, name: &str) -> bool {
+        self.lookup(name.as_bytes())
+            .is_some_and(|id| !std::ptr::fn_addr_eq(self.entry(id).fun, not_implemented as PrimFn))
+    }
+
+    /// Every primitive name, in registry order.
+    pub fn names(&self) -> impl Iterator<Item = &'static str> + '_ {
+        self.entries.iter().map(|e| e.name)
+    }
+}
 
 /// Number of entries that are implemented (not [`not_implemented`]).
 pub fn implemented_count() -> usize {
@@ -604,8 +748,31 @@ mod tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(sorted.len(), names.len(), "duplicate primitive names");
-        assert_eq!(PRIMITIVES.len(), 123 + 12);
+        assert_eq!(PRIMITIVES.len(), 123 + 12 + 14);
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
+        let registry = PrimitiveRegistry::default();
+        assert_eq!(registry.len(), PRIMITIVES.len());
+        assert!(!registry.is_empty());
+        assert_eq!(registry.lookup(b"childCreate"), lookup(b"childCreate"));
+        assert_eq!(
+            registry
+                .entry(registry.lookup(b"futureValue").unwrap())
+                .name,
+            "futureValue"
+        );
+        assert!(registry.is_implemented("checkpointReach"));
+        assert!(!registry.is_implemented("handlerMarker"));
+        assert!(!registry.is_implemented("nope"));
+        assert_eq!(registry.table().len(), PRIMITIVES.len());
+        assert_eq!(registry.names().count(), PRIMITIVES.len());
+        assert!(format!("{registry:?}").contains("entries"));
+        static EXTRA: &[PrimitiveEntry] = &[entry("extraPrimitive", E::Pure, not_implemented)];
+        let combined = PrimitiveRegistry::with(&[PRIMITIVES, EXTRA]);
+        assert_eq!(combined.len(), PRIMITIVES.len() + 1);
+        assert_eq!(
+            combined.lookup(b"extraPrimitive"),
+            Some(PRIMITIVES.len() as u16)
+        );
         assert_eq!(
             lookup(b"blockValue"),
             Some(names.iter().position(|n| *n == "blockValue").unwrap() as u16)

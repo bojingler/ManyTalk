@@ -82,7 +82,8 @@ pub fn exception_retry_using(
     )))
 }
 
-/// `Exception >> primResume:`.
+/// `Exception >> primResume:`. A reconstructed exception (`Interpreter::non_resumable`,
+/// ADR-011 F.3) has no resumption authority: `ProtectedSemanticsError` (F-34.3-185).
 pub fn exception_resume(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -90,7 +91,23 @@ pub fn exception_resume(
     call: &PrimCall,
 ) -> Out {
     let value = call.arg(process, 0);
-    let Some(activation) = process.find_handler(call.receiver(process)) else {
+    let receiver = call.receiver(process);
+    if interp.non_resumable.contains(&receiver) {
+        process.stack.truncate(call.base - 1);
+        return Ok(
+            match interp.signal_named(
+                heap,
+                process,
+                crate::placeholders::global_names::PROTECTED_SEMANTICS_ERROR,
+                "a reconstructed exception cannot be resumed",
+                mt_process::FaultCompletion::PushValue,
+            ) {
+                Some(step) => PrimResult::Control(step),
+                None => PrimResult::Fail,
+            },
+        );
+    }
+    let Some(activation) = process.find_handler(receiver) else {
         return Ok(PrimResult::Fail);
     };
     Ok(PrimResult::Control(interp.unwind(

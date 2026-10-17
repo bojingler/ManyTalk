@@ -20,7 +20,7 @@
 | `python3 tools/spec_matrix.py` | Regenerate `conformance/matrix.toml` skeleton and `docs/coverage.md` |
 | `python3 tools/spec_matrix.py --check` | Verify matrix against the specification (orphans, missing IDs) |
 | `python3 tools/conformance_sync.py [--sync\|--check\|--report]` | Link `<conforms: 'ID'>` pragmas in `corpus/` to matrix rows; `--sync` flips missing → planned |
-| `python3 tools/conformance_results.py RESULTS.json [--stage N]` | Record a test run (results schema in `docs/conformance.md`) as passing/failing; `--stage N` is the milestone gate |
+| `python3 tools/conformance_results.py RESULTS.json [--stage N] [--require-mode reference\|parallel]` | Record a test run (results schema in `docs/conformance.md`) as passing/failing; `--stage N` is the milestone gate; `--require-mode` fails unless every file declares that `run.mode` (the stage-2 gate) |
 | `python3 tools/stage2_plan.py [--check]` | Report the stage-2 conformance plan (`conformance/stage2-plan.toml`) per form, package, facility and stream; `--check` fails when it disagrees with the matrix |
 | `python3 -B -m unittest discover -s tools/tests` | Tests of the Python tools (gate in `scripts/check.sh`) |
 | `python3 tools/browser_check.py <url> <screenshot.png>` | Drive the served tool page in headless Chrome over DevTools: connection, main menu, evaluation, transcript, the system browser down to a method source, console problems, screenshot (`docs/web-tools.md`) |
@@ -31,10 +31,11 @@
 | `MANYTALK_UPDATE_GOLDEN=1 cargo test -p mt-compiler --test golden` | Rewrite the compiler's golden disassembly file after an intended change |
 | `manytalk build corpus -o build/kernel.mtimage [--no-sources] [--no-boot]` | Compile the corpus into an image: lower, run `Smalltalk bootstrap` in the shared boot process (ADR-009), save; `--no-boot` writes a pre-boot image |
 | `manytalk verify corpus build/kernel.mtimage` | Recompile and compare against the image |
-| `manytalk run --eval '3+4' [--image PATH]` | Evaluate an expression headlessly in the image (built from `corpus/` when missing) |
+| `manytalk run --eval '3+4' [--image PATH] [--seed N]` | Evaluate an expression headlessly in the image (built from `corpus/` when missing) in a process under the reference executor; a deadlock prints `deadlock: parked at #x waiting for #y` and exits 1 |
 | `manytalk inspect build/kernel.mtimage` | Describe an image: header, segments, classes, primitives, well-known classes |
-| `manytalk test [--image PATH] [--filter TEXT] [--coverage -o build/results.json]` | Run the image's SUnit tests, one logical process per test; `--coverage` writes the results schema that `tools/conformance_results.py` ingests; `--reference` (deterministic executor) from M2 |
-| `manytalk serve [--image PATH] [--port N] [--assets-dir web/]` | Start the image's web server on 127.0.0.1: prints `serving http://127.0.0.1:<port>/?token=…` once and serves the browser transcript and workspace until Ctrl-C; `--assets-dir` serves the page from disk while developing `web/` (docs/web-tools.md) |
+| `manytalk test [--image PATH] [--filter TEXT] [--coverage -o build/results.json] [--seed N \| --seeds A..B] [--timeout S]` | Run the image's SUnit tests, one logical process per test under the reference executor (ADR-011 A.1), once per seed; `--coverage` writes the results schema that `tools/conformance_results.py` ingests (`run.mode`, `run.seed`/`run.seeds`, per test `seed` or `seeds_run`/`failed_seeds`, `orders`, `checkpoints`); every failure message names its seed; a deadlock is an `error` |
+| `manytalk serve [--image PATH] [--port N] [--assets-dir web/]` | Start the image's web server on 127.0.0.1: prints `serving http://127.0.0.1:<port>/?token=…` once and serves the browser transcript and workspace until Ctrl-C; `--assets-dir` serves the page from disk while developing `web/` (docs/web-tools.md). The server process runs under the reference executor and parks on its socket operations instead of blocking the thread |
+| `cargo build --features fault-injection -p manytalk` | A development binary whose `RuntimeFaultInjection failAt:class:operation:nth:during:` installs a governor (production binaries answer `#notAvailable`) |
 
 ## Repository map
 
@@ -61,9 +62,9 @@ spikes/          throwaway experiments with their own Cargo workspaces; results 
 | `mt-ledger` | admission slabs and records, minimal failure representation, settlement walkers, fault injection | §27.6 |
 | `mt-authority` | ownership domains, regions, subdivisions, footprints, leases, grant table, transfer/escrow, shared storage, access barrier, boundary validation; consumes `Quiescer` | §4, §7 |
 | `mt-process` | `Process`, segmented stacks, frames with epochs, contexts, unwinding, cancellation state, dynamic bindings, checkpoints | §5–6, §8, §17.1 |
-| `mt-sched` | workers, pools, deques, park/unpark, helping, priorities, schedule injection; implements `Quiescer` | §27 |
+| `mt-sched` | the scheduler: process slots and bands, park/wake, the seeded decisions of reference mode, checkpoints and schedule scripts (`mt_sched::schedule`), services and timers, deadlock detection; implements `Quiescer` (M2 slice 1; workers, deques and the attention word in slice 2) | §27 |
 | `mt-bytecode` | opcode definitions and verifier | ADR-005 |
-| `mt-interp` | interpreter loop, send/method cache with code-modification epoch, closures and capture manifests, primitive table with effect classification | §5–6, §28, §30 |
+| `mt-interp` | interpreter loop, send/method cache with code-modification epoch, closures and capture manifests, primitive registry with effect classification, the wait protocol (`Step::Parked`, `Resend`), the reference executor (`mt_interp::executor`), the concurrency primitives of M2 slice 1 | §5–6, §28, §30 |
 | `mt-facilities` | futures, tasks, handles, transfer endpoints, actors, task scopes, parallel collections, reductions | §9–15 |
 | `mt-tx` | transaction attempts, undo/redo/read-set, acceptor loop, witnesses, failure export | §16–20 |
 | `mt-syntax` | lexer, parser, AST, chunk-format reader (Tonel reader arrives in M1) | ADR-004 |
@@ -101,14 +102,33 @@ Cross-stream interfaces are fixed by ADRs before parallel work starts on both si
 
 ## Debugging and fault injection
 
-Filled in as the tools appear: `--reference` deterministic mode with named checkpoints,
-`RuntimeFaultInjection failAt:class:nth:during:`, `NoAllocZone` debug guard, GC-at-every-allocation
-stress mode.
-
-- **Fault hook (ADR-011 G, M2 slice 0).** `mt_ledger::check(point, class, operation)` is the hook
-  the runtime calls before an allocation on behalf of an obligation; it is a no-op unless the cargo
-  feature `fault-injection` is enabled (`cargo test -p mt-ledger --features fault-injection`,
-  `cargo test -p mt-conformance --features fault-injection`), in which case
-  `mt_ledger::set_governor` installs a `FaultGovernor` — `mt_conformance::CountingGovernor` with
-  its `(point, class, operation)` filter — process-wide. Production images are built without the
-  feature and the corpus primitive answers `#notAvailable`.
+- **Reference mode (ADR-011 A.1, M2 slice 1).** `--reference` is the default (and only) executor
+  of M2: one worker, every scheduling decision drawn from `--seed N` (default 1) — the quantum
+  while another process is runnable, the band, the order of simultaneous wakes, the yield at a
+  checkpoint no script declares — so a failing run replays from its seed. `--seeds A..B` runs each
+  selected test once per seed and reports the worst outcome; `--band-weights a,b,c` sets the
+  weighted round-robin of the three bands (default `1,4,16`); `--ledger-children N` and
+  `--ledger-endpoints N` set the admission-ledger capacities (defaults 65536 and 16384);
+  `--timeout S` bounds one test by the wall clock (no limit by default in reference mode: a
+  parked test is reported as `deadlock: parked at #x waiting for #y` at once and a runaway one
+  exhausts the step budget).
+- **Checkpoints and scripts.** `Checkpoint reach: #name` is arrive-and-hold; a `ScheduleScript`
+  (`corpus/System`) installed through `TestCase >> runSchedule:during:` forces an order; names
+  bound to a role (`checkpoint:for:`, `thread:sequence:`) constrain only the process whose name
+  is the role. `RuntimeDiagnostics checkpointTrace` is the pass trace of the current test, the
+  oracle two runs of one seed must agree on; `RuntimeDiagnostics processes` and `ledgerCounts`
+  are the §31 diagnostics.
+- **Debug guards.** `mt_core::no_alloc::NoAllocZone` is armed by the ledger during settlement;
+  in debug builds the global allocator (`mt_heap::guard`) and `Interpreter::alloc` panic on an
+  allocation inside it, so `cargo test` proves §27.6.8. `Heap::set_gc_stress` collects at every
+  allocation (the interpreter's hand-built tests run under it).
+- **Fault hook (ADR-011 G).** `mt_ledger::check(point, class, operation)` is the hook the runtime
+  calls before an allocation on behalf of an obligation (`Ledger::check` also logs the attempt for
+  the exhaustion rows); it is a no-op unless the cargo feature `fault-injection` is enabled
+  (`cargo test -p mt-ledger --features fault-injection`, `cargo test -p mt-interp --features
+  fault-injection`, `cargo build --features fault-injection -p manytalk`), in which case
+  `mt_ledger::set_governor` installs a `FaultGovernor` — `mt_ledger::CountingGovernor` with its
+  `(point, class, operation)` filter — process-wide; the corpus form is `RuntimeFaultInjection
+  failAt:class:operation:nth:during:`, which installs it for the block's extent and answers
+  whether it fired. Production images are built without the feature and the primitive answers
+  `#notAvailable`.

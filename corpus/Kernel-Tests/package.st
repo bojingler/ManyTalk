@@ -8,6 +8,7 @@ ReadWriteStream, CollectStream, SelectStream) overrides the hooks; this keeps ev
 subclass runnable, because manytalk test enumerates all of them whether or not isAbstract says
 so. StreamTest covers what the contract leaves to streams: lazy collect:/select:, the read
 protocol of Stream on the transformation streams, consuming detect:, and the WriteStream
-decision. Kernel packages never require SUnit; this package does, so it loads after the kernel
-and the system."
+decision. SchedulerTest covers the reference executor and the slice-1 concurrency façades of
+ADR-011 (futures, scripted interleavings, cancellation at a park, the diagnostics). Kernel
+packages never require SUnit; this package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

@@ -127,3 +127,108 @@ fn usage_errors_and_empty_filters() {
     assert!(stderr(&output).contains("no test matches"));
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
+
+/// Runs the scheduler tests under `extra` flags and answers standard output.
+fn scheduler_run(image: &Path, extra: &[&str]) -> (Output, String) {
+    let output = manytalk(
+        &[
+            &[
+                "test",
+                "--image",
+                image.to_str().unwrap(),
+                "--filter",
+                "SchedulerTest",
+            ][..],
+            extra,
+        ]
+        .concat(),
+    );
+    let out = stdout(&output);
+    (output, out)
+}
+
+#[test]
+fn seeds_replay_and_soak_runs_aggregate() {
+    let Some(image) = kernel("seeds") else {
+        return;
+    };
+    // The same seed reproduces the same checkpoint trace (the test logs it to the Transcript).
+    let (first, out_a) = scheduler_run(&image, &["--seed", "7"]);
+    assert!(first.status.success(), "{out_a}\n{}", stderr(&first));
+    assert!(out_a.contains("0 failed, 0 errors"), "{out_a}");
+    assert!(out_a.contains("seed 7)"), "{out_a}");
+    let trace_a = out_a
+        .lines()
+        .find(|l| l.starts_with("checkpointTrace:"))
+        .expect("the seeded-trace test logs its trace")
+        .to_owned();
+    let (_, out_b) = scheduler_run(&image, &["--seed", "7"]);
+    let trace_b = out_b
+        .lines()
+        .find(|l| l.starts_with("checkpointTrace:"))
+        .unwrap()
+        .to_owned();
+    assert_eq!(trace_a, trace_b, "seed 7 replays");
+    // A soak over three seeds aggregates per test and writes the schema additions.
+    let results = image.with_file_name("soak.json");
+    let (soak, out) = scheduler_run(
+        &image,
+        &[
+            "--seeds",
+            "1..3",
+            "--coverage",
+            "-o",
+            results.to_str().unwrap(),
+        ],
+    );
+    assert!(soak.status.success(), "{out}\n{}", stderr(&soak));
+    assert!(out.contains("[3 seeds]"), "{out}");
+    assert!(out.contains("seeds 1..3)"), "{out}");
+    let json = std::fs::read_to_string(&results).unwrap();
+    assert!(json.contains("\"mode\": \"reference\""), "{json}");
+    assert!(json.contains("\"seeds\": \"1..3\""), "{json}");
+    assert!(json.contains("\"schedules\": true"), "{json}");
+    assert!(
+        json.contains("\"seeds_run\": 3, \"failed_seeds\": []"),
+        "{json}"
+    );
+    assert!(
+        json.contains("\"orders\": [\"leftFirst\"]"),
+        "the completed script is recorded: {json}"
+    );
+    let tool = repo_root().join("tools/conformance_results.py");
+    if tool.is_file() {
+        let checked = Command::new("python3")
+            .arg(&tool)
+            .arg(&results)
+            .arg("--dry-run")
+            .arg("--require-mode")
+            .arg("reference")
+            .current_dir(repo_root())
+            .output();
+        if let Ok(checked) = checked {
+            assert!(
+                matches!(checked.status.code(), Some(0) | Some(1)),
+                "{}\n{}",
+                String::from_utf8_lossy(&checked.stdout),
+                String::from_utf8_lossy(&checked.stderr)
+            );
+            assert!(
+                String::from_utf8_lossy(&checked.stdout).contains("mode gate passed"),
+                "{}",
+                String::from_utf8_lossy(&checked.stdout)
+            );
+        }
+    }
+    // A single-seed coverage file names the seed per entry.
+    let single = image.with_file_name("single.json");
+    let (run, _) = scheduler_run(
+        &image,
+        &["--seed", "4", "--coverage", "-o", single.to_str().unwrap()],
+    );
+    assert!(run.status.success());
+    let json = std::fs::read_to_string(&single).unwrap();
+    assert!(json.contains("\"seed\": 4,\n"), "{json}");
+    assert!(json.contains("\"seed\": 4, \"orders\""), "{json}");
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
