@@ -1,0 +1,15 @@
+[package]
+name = "versioned-cell"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Pre-M1 spike: TL2-hybrid VersionedCell (ADR-006) vs plain slot on arm64"
+
+[dependencies]
+
+# Standalone: keep this spike out of the parent workspace.
+[workspace]
+
+[profile.release]
+codegen-units = 1
+debug = false

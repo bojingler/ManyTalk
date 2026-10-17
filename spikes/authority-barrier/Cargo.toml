@@ -1,0 +1,15 @@
+[package]
+name = "authority-barrier"
+version = "0.0.0"
+edition = "2024"
+publish = false
+description = "Spike: cost of the ADR-002 access barrier inside an interpreter-shaped loop"
+
+[dependencies]
+
+[profile.release]
+opt-level = 3
+codegen-units = 1
+
+# Standalone spike: the empty table keeps it out of the parent workspace (`crates/*`).
+[workspace]
