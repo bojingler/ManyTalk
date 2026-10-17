@@ -20,6 +20,7 @@ and the production VM must agree on every row.
 | D10 | Collections and streams share the Iterable contract: `do:` required, the derived protocol in terms of it, enumeration may consume, repeatability by tier (value sequence always, owned collection while unmutated, stream never); two roots because of the branch rule, `Iterable` (identity) and `ValueSequence` (value), aligned by a contract test (ADR-010; requested 2026-10-17 after GNU Smalltalk) | Done 2026-10-17: `Iterable`, `Stream`, `CollectStream`, `SelectStream`, `Kernel-Tests` (`IterableContractTest` over 12 classes, `StreamTest`), compatibility rows 20–23; `WriteStream` is not iterable (decided in ADR-010); open: `Generator` over a logical process (M2) |
 | D11 | Temporaries are immutable bindings by default: `| x |` assign-once, `| x := expr |` initialised, `| var y |` a mutable cell; one syntactic rule enforced by the compiler; classic packages load under `#temporaries : #classic` or are converted by `manytalk convert` (ADR-012; requested 2026-10-17 after M2 showed 95 capture-plan clauses, nearly all naming temporaries assigned once) |
 | D12 | One capture-and-authority plan per operation, passed with `under:`: `CapturePlan` values (snapshot names, `BorrowRequest`s, `AllocationRequest`s) composed with `,` or built with a cascade (`CapturePlan build:`); plain and `under:` forms only, no keyword per facet; the transfer receiver stays in the operation; no ambient plans (ADR-013; requested 2026-10-17, keyword confirmed by the owner) |
+| D13 | Class-side state is sealed after its class's initialisation (the boot phase for the corpus): class variables and class-side instance variables are constants unless declared `var`, global bindings are sealed, and every rebinding is code modification (§28.3, `Smalltalk at:put:` for the §28.6.2 workflow); system state with several writers lives behind services, actors from M3 (`Transcript`, `SystemChangeNotifier`, later `PackageManager`) (ADR-014; requested 2026-10-17, `var` confirmed by the owner) |
 
 ## Milestones
 
@@ -175,6 +176,7 @@ Scope: §13–15, §15.9, §31.1, Companion §3, §34.1 restricted stage first. 
 regions, FIFO acceptance linearization, fresh turn process per turn, non-reentrant exclusion
 across waits enforced by the scheduler, requests, lifecycle, bounded mailboxes, wait-chain
 diagnostics, actor inspector.
+System services become actors (ADR-014): `Transcript` (buffer and subscribers; the host device and `transcriptTake` stay its I/O) and `SystemChangeNotifier` (immutable change records to subscribed actors and queues); an idle actor is quiescent and can be saved in the image.
 
 Exit: "actor waits with active-turn exclusion" and the six "Actors" bullets; §34.1 isolation;
 Companion §6 mailbox bullets.

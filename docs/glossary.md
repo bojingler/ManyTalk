@@ -56,11 +56,13 @@ The specification uses a precise vocabulary. Section references are to
 | Reference language / executor | ManyTalk with Level 0 disabled; the oracle against which speculation is judged | §21.1, §34.2 |
 | Region | A unit of owned storage with one ownership domain; may contain registered subregions and ranges | §4.2, §4.12 |
 | Safe callable | A runtime-protected, repeatedly shareable handle to code plus an immutable capture template, invoked synchronously in the caller's process | §6.9 |
+| Sealed binding | A class-side or global binding that ordinary execution can no longer rebind: sealed after its class's initialisation (the boot phase for the corpus); only code modification rebinds it (ADR-014) | §4.9, §28.3 |
 | Sequential lending | One footprint lent to an ordered sequence of invocations, one exclusive lease at a time | §4.16.4 |
 | Settlement | The end of a structured child's execution authority: execution ended, cleanup done, authority returned, terminal outcome established | §8.9, §10.2, Companion §1 |
 | Shared reference | A bearer capability for the slots of fixed-size shared storage, read-write or read-only | §4.14 |
 | Snapshot capture | Copying a binding's current contents into a fresh invocation-private binding | §6.8.5 |
 | Structured child | A child whose lifetime is bounded by a task scope or collection operation | §6.2, §10–12 |
+| System service | The single owner of system state with several writers or with effects (`Transcript`, change notification, packages); globals hold only a sealed reference to it; an actor from M3 (ADR-014) | §4.9, §13 |
 | Transfer unit | A sealed, explicitly created owned region that moves between owners as a whole | §4.17 |
 | Transfer-result endpoint | The single-recipient endpoint (Pending/Ready/Claimed/Abandoned/Failed/Cancelled) through which exclusive results move | §4.18–4.20 |
 | Turn | One execution of an actor message in a fresh logical process holding actor authority; at most one active per actor | §13 |

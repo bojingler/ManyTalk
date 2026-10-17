@@ -1778,6 +1778,13 @@ The façades of H.1–H.3 and H.7 are renamed to one `under:` keyword per operat
 unchanged: they already take a `CapturePlan` value or a Symbol Array. Independent children reject
 borrow and allocation requests in a plan with `InvalidCapture` before acceptance.
 
+## Amendment (ADR-014, 2026-10-17)
+
+E.3 stands for every store that remains possible: after the boot phase, class-side bindings and
+global bindings are sealed (ADR-014), so the boundary-validated stores of E.3 are those into
+`var` class variables, the stores of the code-modification path (`Smalltalk at:put:`, class
+redefinition), and the stores during the boot phase itself.
+
 ## Open questions
 
 - **Transcript fan-out through the host device** (H.5) is an interim until the M3 actor; the

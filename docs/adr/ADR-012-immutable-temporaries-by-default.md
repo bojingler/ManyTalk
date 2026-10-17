@@ -187,6 +187,14 @@ Plans are passed with `under:` (ADR-013). The lint of §7 also covers `under:` a
 literal Symbol array or a `CapturePlan snapshotting:` with a literal array, it reports names that
 denote immutable bindings (redundant) and names the manifest does not have (unknown).
 
+## Amendment (ADR-014, 2026-10-17)
+
+The `var` marker extends to class headers (`#classVars : [ 'var Armed' ]`, `#classInstVars`, and
+`classVariableNames: 'Count var Armed'` in the classic definition message): a class-side binding
+without it is sealed after its class's initialisation. The package policy gains
+`#classVariables : #classic`, and `manytalk convert` marks `var` on class-side variables assigned
+outside the class-side `initialize`.
+
 ## Open questions
 
 - Flow-based definite assignment (an inlined conditional assigning in both branches) — deferred

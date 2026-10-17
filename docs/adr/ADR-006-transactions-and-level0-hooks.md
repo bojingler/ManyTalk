@@ -148,6 +148,13 @@ Both ship only with a measured §34.4 win.
     a declared predecessor is pending, an undeclared name is unconstrained, and `Checkpoint
     await:` waits for a name without arriving.*
 
+## Amendment (ADR-014, 2026-10-17)
+
+Sealed class-side and global bindings (ADR-014) are immutable after the boot phase or their class's
+definition: they need no versioned cell and no read-set tracking. Decision 8 (globals and
+class-side state fully transactional, no carve-outs) applies to `var` class variables; rebinding a
+sealed binding is code modification, which §28.3 forbids inside transactions.
+
 ## Consequences
 
 - Shared-storage and global accesses pay an orec check even outside transactions; the budget is

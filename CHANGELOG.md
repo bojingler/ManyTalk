@@ -375,6 +375,17 @@ once 0.1.0 is cut at milestone M7.
   the ledger reservation, and are never ambient. The specification's keyword-per-facet selectors
   become compatibility-parcel aliases (row 31). Façade renames follow the ADR-012 corpus
   migration.
+- ADR-014 (accepted 2026-10-17; `var` for mutable class variables confirmed by the owner):
+  class-side state is sealed after its class's initialisation — the boot phase gains
+  `bootstrapSeal`, after which class variables, class-side instance variables and the `#globals`
+  bindings are read-only (`ImmutableError`, reflection included) unless declared `var`
+  (`#classVars : [ 'var Armed' ]`); every rebinding is code modification (§28.3): class
+  redefinition, re-initialisation after a change, and `Smalltalk at:put:` for the §28.6.2
+  value-version workflow, advancing the code-modification epoch and refused inside transactions;
+  no lazy initialisation of class-side state; system state with several writers lives behind
+  services that are actors from M3 (`Transcript`, `SystemChangeNotifier`, later `PackageManager`),
+  saved idle in the image; classic packages load under `#classVariables : #classic` or are
+  converted. Compatibility row 32. Implementation follows the ADR-012 compiler stream.
 
 ### Changed
 
