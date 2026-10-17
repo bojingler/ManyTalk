@@ -135,6 +135,10 @@ once 0.1.0 is cut at milestone M7.
   `ValueEvolutionTest` compares `equalityKeyNames` (a descriptor's `equalityKey` answers 0-based
   field indices). `manytalk test --coverage` over the whole image (113 tests, all passing) and
   `conformance_results.py --stage 1` flip all 28 stage-1 rows to passing.
+- ADR-009 accepted by the owner (2026-10-17); `docs/architecture.md` section 8 describes the
+  bootstrap phases and the corpus principles. The repository is published as a private GitHub
+  repository; the security contact is deferred until it becomes public; the MIT LICENSE is
+  confirmed.
 
 ### Specification
 

@@ -16,7 +16,7 @@ and the production VM must agree on every row.
 | D5 | Object ID = 48-bit counter in the low bits + 16 high bits reserved for future use |
 | D6 | Standard Smalltalk first; syntax extensions only as shortcuts that desugar to a standard form |
 | D7 | Claude Code artifacts excluded from git |
-| D8 | Bootstrap in three phases — Rust lowering, in-image boot (`Smalltalk bootstrap` in the shared boot process), self-hosting boot — and a corpus that uses ManyTalk's facilities itself (ADR-009) |
+| D8 | Bootstrap in three phases — Rust lowering, in-image boot (`Smalltalk bootstrap` in the shared boot process), self-hosting boot — and a corpus that uses ManyTalk's facilities itself (ADR-009, accepted 2026-10-17) |
 
 ## Milestones
 
@@ -204,5 +204,7 @@ parcel — `docs/compatibility-plan.md` is the running list.
 9. Vocabulary flavour where the spec leaves a choice (default: spec's illustrative selectors).
 10. Rust dependency policy (default: std-only in the runtime crates).
 11. Browser editor: textarea first (default) vs vendored CodeMirror 5.
-12. License: MIT (decided 2026-10-17). Still open: public repository timing and a security contact.
+12. License: MIT (decided 2026-10-17; LICENSE confirmed by the owner). Repository: private on GitHub
+    (2026-10-17); the timing of going public is open, and the security contact in `SECURITY.md` is
+    deferred until the repository becomes public.
 13. Quiescent-only image saves through stage 6 (default yes).

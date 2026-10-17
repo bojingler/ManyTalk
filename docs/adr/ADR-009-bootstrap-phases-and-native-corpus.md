@@ -1,6 +1,6 @@
 # ADR-009: Bootstrap in phases and a ManyTalk-native corpus
 
-Status: Proposed
+Status: Accepted (owner approval 2026-10-17)
 Date: 2026-10-17
 Spec: §33 (the corpus is designed for these semantics rather than inherited), §4 (ownership
 domains), §4.14 (shared storage), §6.9 (safe callables), §9–12 (explicit and structured

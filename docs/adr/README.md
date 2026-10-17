@@ -14,7 +14,7 @@ Decision, Consequences and, where a spike produced numbers, Evidence.
 | [ADR-006](ADR-006-transactions-and-level0-hooks.md) | Transaction design and day-one hooks for transactions and Level 0 | Proposed |
 | [ADR-007](ADR-007-rust-dependency-policy.md) | Rust dependency policy | Proposed |
 | [ADR-008](ADR-008-web-protocol-and-security.md) | Web protocol and security model | Proposed |
-| [ADR-009](ADR-009-bootstrap-phases-and-native-corpus.md) | Bootstrap in phases (lowering, in-image boot, self-hosting) and a ManyTalk-native corpus | Proposed |
+| [ADR-009](ADR-009-bootstrap-phases-and-native-corpus.md) | Bootstrap in phases (lowering, in-image boot, self-hosting) and a ManyTalk-native corpus | Accepted (2026-10-17) |
 
 Template:
 

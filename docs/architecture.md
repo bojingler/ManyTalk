@@ -173,3 +173,28 @@ effect summary is pure or immutable-read may run on a helper and yield a deferre
 the continuation waits at first observation. Broader Level 0 (stage 8) adds segments, conditional
 views, the irrevocable prefix and fallback. The hooks that keep both possible are listed in
 ADR-006.
+
+## 8. Bootstrap phases and the ManyTalk-native corpus (ADR-009, accepted 2026-10-17)
+
+The image is built from the Tonel sources in three phases, each handing a heap to the next:
+
+1. **Rust lowering** (`mt-boot`): the corpus is read, compiled and lowered into a pre-boot heap
+   (classes, methods, literals, descriptors, escape schemas, globals, special objects). Nothing in
+   this phase runs Smalltalk, so the instances bound to the packages' `#globals` have `nil` fields.
+2. **In-image boot** (`manytalk build`, ADR-009 phase 2): the interpreter starts on that heap and
+   sends `Smalltalk bootstrap` from a privileged shared-region process whose allocations carry
+   `IMAGE_SHARED_TAG` and are readable by every later process. The corpus method initialises the
+   globals (`bootstrapGlobals`), runs the class-side `initialize` methods (`bootstrapClasses`) and
+   checks the image (`bootstrapCheck`); the boot process is dropped and the image is saved with the
+   `BOOTED` flag. Build-time initialisation therefore lives in the corpus, never in Rust, and never
+   at run start; `run`, `test` and `serve` initialise nothing.
+3. **Self-hosting boot** (milestone M7): the in-image compiler recompiles the corpus; the bootstrap
+   fixpoint (byte-identical bytecode) is its acceptance test.
+
+The corpus itself is ManyTalk-native rather than an import of a standard library: kernel protocols
+adopt shared storage, values, safe callables, structured concurrency, actors and transactions as the
+milestones deliver them (the per-milestone table is in `docs/roadmap.md`); methods are written to be
+Level 0-friendly (pure or immutable-read wherever possible, barrier-free hot paths, stated
+effects); class concepts are reconsidered under the well-known class and method names so existing
+application code keeps working; and classic behaviour the kernel deliberately lacks is logged in
+`docs/compatibility-plan.md` for a deferred compatibility parcel rather than built into the kernel.
