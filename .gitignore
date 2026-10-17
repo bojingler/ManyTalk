@@ -1,0 +1,14 @@
+# Claude Code artifacts (decision D7)
+.claude/
+.remember/
+CLAUDE.md
+plans/
+
+# Build outputs
+/target/
+/build/
+*.mtimage
+spikes/*/target/
+
+# OS
+.DS_Store

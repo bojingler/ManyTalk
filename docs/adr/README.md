@@ -1,0 +1,32 @@
+# Architecture decision records
+
+One record per load-bearing decision. Statuses: **Proposed** (under discussion, defaults apply),
+**Accepted** (binding; code follows it), **Superseded by ADR-nnn**. Each record has Context,
+Decision, Consequences and, where a spike produced numbers, Evidence.
+
+| ADR | Title | Status |
+|---|---|---|
+| [ADR-001](ADR-001-object-header-ids-hashes.md) | Object header, formats, object IDs and identity hashes | Proposed |
+| [ADR-002](ADR-002-ownership-and-access-barrier.md) | Ownership representation and the access barrier | Proposed |
+| [ADR-003](ADR-003-process-scheduler-ledger.md) | Logical process, continuation, scheduler and admission ledger | Proposed |
+| [ADR-004](ADR-004-syntax-sources-declarations.md) | Syntax policy, Tonel sources, declarative forms, literals | Proposed |
+| [ADR-005](ADR-005-bytecode-and-image-format.md) | Bytecode set and image format | Proposed |
+| [ADR-006](ADR-006-transactions-and-level0-hooks.md) | Transaction design and day-one hooks for transactions and Level 0 | Proposed |
+| [ADR-007](ADR-007-rust-dependency-policy.md) | Rust dependency policy | Proposed |
+| [ADR-008](ADR-008-web-protocol-and-security.md) | Web protocol and security model | Proposed |
+
+Template:
+
+```markdown
+# ADR-nnn: Title
+
+Status: Proposed | Accepted | Superseded by ADR-mmm
+Date: YYYY-MM-DD
+Spec: §…
+
+## Context
+## Decision
+## Consequences
+## Evidence (optional)
+## Open questions (optional)
+```

@@ -1,0 +1,183 @@
+# ADR-006: Transaction design and day-one hooks for transactions and Level 0
+
+Status: Proposed (defaults apply; evidence from spike `spikes/versioned-cell` recorded below)
+Date: 2026-10-17
+Spec: §3.3–3.4 (memory model), §4.11.5–4.11.6 (classification, grant classes), §4.16.5–4.16.7
+(transaction-local grants), §16–20 (transactions, witnesses, closed children), §21–26 (Level 0),
+§27.6 (resources), §29 (GC), §30 (effects), Companion §2, §4.6
+
+## Context
+
+Stages 5–6 (transactions, closed parallel transactions) are part of the first outcome; Level 0
+(stages 7–8) is deferred (decision D3). Both must be implementable without rewriting stages 1–4.
+Strong isolation requires ordinary accesses to participate (§3.4); the witness model (§16.7) is
+the hardest part of the specification, and the spec permits conservative strategies ("retrying
+the entire parent transaction is always a permitted conservative recovery strategy", §16.7.11).
+
+## Decision
+
+### Instrumentation follows authority
+
+Conflict detection is needed only where two executions can hold authority at once: shared
+regions (`SharedStorage` slots), globals and class-side state (§4.9), and live-shared lexical
+cells (§6.8.5). Process-owned storage (its owner, or one exclusive borrower while the owner is
+suspended), actor-owned storage (one turn; a transaction cannot outlive its turn), plan-disjoint
+borrowed footprints, and tentative or delegated allocations are single-writer for the whole
+attempt. Values are immutable, and region kind cannot change mid-attempt because conversion,
+transfer and region creation are forbidden inside transactions (§16.6). Runtime state — grants,
+cancellation, IDs, ledger — is protocol state, never snapshot data (§16.7.2).
+
+### TL2-hybrid transactional memory
+
+- Shared-domain locations are `VersionedCell { value, orec }`, `orec ∈ { Unlocked(v) |
+  TxLocked(attempt) | Granted(lease) }` (SeqCst), with a global clock `GVC`. Entry records
+  `rv := GVC`, the base cut of §16.7.2. A shared read requires `Unlocked(v)` with `v ≤ rv`, reads,
+  rechecks, and records `(cell, v, datum)`; on `v > rv` it revalidates the read-set and extends
+  `rv`, otherwise the attempt retries internally (§16.5). A shared write goes to a redo buffer
+  keyed by `(object, index)` hashed on the identity hash (address-free). Commit try-locks the redo
+  cells, takes `wv := GVC + 1`, validates the read-set, writes back and releases `Unlocked(wv)`.
+- Private writes are in place with an eager undo log `(location, old)` recorded once per
+  attempt. Frames and captured cells carry an attempt epoch; a store into anything older than the
+  current attempt logs the old value and restamps — which is exactly §17.2's rule for outer
+  variables. Dynamic bindings, process-local state and the allocation-domain binding use the same
+  `bind` barrier. Allocation uses per-attempt chunks, so "allocated in the aborting scope" is a
+  chunk → attempt lookup and discard drops chunks once affected execution has parked (§29).
+- Strong isolation and sequential consistency: ordinary shared accesses use the same orec — a
+  write CASes the orec to `TxLocked(me)`, stores, and releases with `Unlocked(max(GVC, old) + 1)`
+  **without advancing the global clock**; a read loads the orec (SeqCst on arm64 — an Acquire
+  load compiles to RCpc `ldapr`, which may pass an earlier `stlr` and breaks the store-buffering
+  litmus), waits while `TxLocked`, reads the value, and rechecks the orec. Partial publication is
+  never observed (§3.4); every shared access is one linearizable event (§3.3). Because ordinary
+  writes do not tick the clock, two TL2 adjustments are mandatory: (i) a transactional read or
+  revalidation that meets a version above `GVC` first raises `GVC` to that version by CAS (lazy
+  clock, GV5-style) and then extends `rv`; (ii) the classic `wv == rv + 1` "skip read-set
+  validation" shortcut is dropped, since untracked ordinary writes make it unsound. The spike
+  below shows why: a per-write `fetch_add` on one global clock serialises every shared write
+  machine-wide.
+- Transaction-local grants set `Granted(lease)` on covered cells. An intra-family non-principal
+  access gets `OwnershipError` in its valid transactional execution (§4.15.6; the §20.13 case).
+  An external ordinary conflicting access performs a managed wait on the lease's return event (a
+  cancellation point; nothing performed), then revalidates fully (§4.16.6); a waiter sets
+  `pending_external` on the footprint so re-grant cannot starve it. An external transaction uses
+  its own retry (older attempt wins). Transactions never wait on application events (§16.6), so
+  the runtime creates no wait cycles.
+- Reference mode (`--reference`): one global mutex on every shared-domain access, eager undo
+  everywhere, same tests.
+
+### Closed children (§20)
+
+Each child is a nested attempt — own undo segment, redo layer, read-set, chunks — sharing the
+family `rv`. Read order: own redo → established predecessors' redo → parent redo → base at `rv`.
+A child running ahead of unestablished predecessors implicitly executes under the summary
+"success, empty delta" (§16.7.5); each base-sourced read is tagged with the highest established
+position at read time. A parent-local acceptor loop establishes outcomes in logical order (§12.5
+for reductions): validate each base/parent-sourced read of a cell written by an accepted
+predecessor against the identical datum (reference identity, not `=`); reads served by the
+child's own redo are not compared (§16.7.9). Invalid → discard and re-execute with the same
+`Process` (Companion §2.3; §20.11.3) — recovery, not failure. Valid → settle, return grants of
+failed/cancelled children; on success splice undo and merge redo; on failure encode before
+discarding and reconstruct in the parent domain; mark Established; only then raise derived
+sibling cancellation (§16.7.12). The minimum witness is `W_i = { reads (layer, cell, version,
+datum) over shared and predecessor layers; code-modification epoch; authority-plan epoch;
+exported record or validated result }`; private inputs are deterministic under ownership and
+effects are forbidden, so no branch or dispatch log is needed. Invalidation of an established
+outcome by an external write retries the whole outer attempt (§16.7.11).
+
+### Failure export (§18–19, §27.6)
+
+Intercept handler search at the `AbortBoundary` frame → tentative in-scope unwinding → settle
+children and stop candidates → encode through the immutable schema descriptor with raw slot reads,
+admitting an identity reference only if it lies outside the discarded chunks and is valid for the
+receiving boundary → rollback → receiving continuation → reconstruct fresh with completion
+validation → outside handler selection. Resumption → `TransactionBoundaryError`. Each process
+reserves one receiving-domain `TransactionFailure` per outstanding boundary at entry (entry fails
+before effect otherwise); `MinimalFailure` lives in every checkpoint and ledger record.
+
+### Level 0 staging
+
+Restricted Level 0 (stage 7) is speculative pure prefetch: a send whose checked effect summary is
+pure or immutable-read (§30.1) with resolved operands may run on a helper; its result is a
+deferred reference (§25); the continuation waits at first observation (§22.4); failed speculation
+is dropped and re-executed inline, which is legal because pure re-execution adds no observations
+(§23.7.3). Broader Level 0 (stage 8) adds tracking of private storage, continuation checkpoints
+with the irrevocable prefix (§23.7), conditional views (§24) and non-displaceable fallback (§26).
+Both ship only with a measured §34.4 win.
+
+### Day-one hooks (stages 1–4 must ship these)
+
+1. One access barrier per logical location dispatching on region kind; shared locations are
+   `VersionedCell`s from the first `SharedStorage` (M2); ordinary writes lock the orec and
+   release with `Unlocked(max(GVC, old) + 1)` without ticking the clock, exactly as they will
+   once transactions exist; reflection uses the same barrier; no raw fast paths. Frequently
+   written class-side state is padded onto its own 128-byte line.
+2. Header reserves: address-independent identity hash at allocation; lazy numeric ID behind a
+   reservation primitive (§2.5); subdivision tag; reserved attempt/barrier bits; one oop tag for
+   deferred references.
+3. Explicit logical frames with epoch stamps, markable `AbortBoundary` frames, truncation, a
+   non-resumable control transfer distinct from exceptions, handler search interceptable before
+   predicates, safepoints at sends and backward branches.
+4. Store hooks for captured cells, outer temporaries, dynamic bindings, process-local state and
+   the allocation-domain binding (no-ops until M5a).
+5. Admission ledger with pre-reserved records; external and derived cancellation kept apart;
+   `Process.txn` and `ChildRecord` fields real from M1.
+6. Grant table with `grant_class ∈ { Ordinary, TransactionLocal(attempt) }`, `Granted` orecs,
+   lease wait queues as managed waits.
+7. Trusted encoder, schema descriptors and `MinimalFailure` built for futures and actors in M2.
+8. Code-modification epoch (§28.3) recorded by method caches and attempts.
+9. Effect category on every primitive (§30.1); `TransactionEffectError` before effect; clocks and
+   entropy classified as external effects (§30.4).
+10. No primitive exposes addresses or worker identity.
+11. Per-attempt allocation chunks in `mt-heap`; logs, witnesses and checkpoints registered as GC
+    roots.
+12. Scheduler schedule-injection hook (`Checkpoint reach:`) so tests can force orders such as
+    §20.11's C1-before-C0.
+
+## Consequences
+
+- Shared-storage and global accesses pay an orec check even outside transactions; the budget is
+  set by the `versioned-cell` spike.
+- Stage 5 can ship in two halves (reference TM, then production TM) against one test suite.
+- Whole-outer-attempt retry trades throughput under contention for a witness model that is
+  implementable in the first outcome.
+
+## Evidence
+
+`spikes/versioned-cell` (2026-10-17, Apple M4 Max 12P+4E, rustc 1.99.1, release, median of 7,
+three full runs; `RESULTS.md` there has all tables, the objdump of the hot paths and the threats
+to validity). Single-threaded, L1-resident, 1 024 cells:
+
+| Access | plain `u64` | relaxed atomic | versioned cell |
+|---|---|---|---|
+| read (ns/op) | 0.35 | 0.34 | 0.76 (+0.42 ns ≈ 2 cycles; the recheck is free) |
+| dependent-read latency (ns) | 0.89 | 0.99 | 1.34 (equal to merely making the slot 16 bytes) |
+| write (ns/op) | 0.33 | 0.33 | 1.74 with clock tick, 1.38 without |
+
+Multi-threaded: versioned reads scale linearly (1 M cells: 468 → 3 033 Mops/s from 1 to 16
+threads, 2.5× a same-footprint 16-byte baseline because acquire loads throttle memory-level
+parallelism; 64 hot cells: 1 313 → 17 931 Mops/s). Versioned **writes with a clock tick collapse
+with zero data conflicts**: 1 M distinct cells go from 2.8 ns at 1 thread to 20 ns at 2, 62 ns at
+4, 325 ns at 8 and 961 ns at 16 — the only shared line is the clock. Without the tick: 3.2 ns and
+perfect scaling to 4 threads, ≈ 60 ns at 8–16 when the line last lived in another core cluster.
+Transactions (8 reads, read-modify-write of 4, commit): 26 ns per commit single-threaded with 0 %
+aborts, but the clock increment caps the machine at ≈ 14–28 M commits/s in aggregate. Global
+binding pattern (16 readers of 1 000 cells, one write per 10 000 reads): 1.7 ns per read per
+thread, stable. Lease wake-up after `Granted` release: median 84–125 ns, p99 0.2–2.9 µs.
+
+Sanity: strong isolation **passes** (8 transactional writers keeping `x + y = 0`, 8 ordinary
+readers, 0 torn pairs in 189 M consistent pairs over 570 k commits; a negative control bypassing
+the orec produced millions of torn pairs). Store-buffering litmus **passes** for versioned cells
+with and without the clock tick (the relaxed baseline shows 39–50 % reordered rounds). The
+128-bit single-load variant (`ldaxp`) is 2–2.6× slower and `AtomicU128` is unstable: rejected.
+
+Budget adopted: shared read ≤ 1 ns single-threaded and ≤ 2 ns per thread with 16 readers;
+shared write without tick ≤ 2 ns in-cluster; 8r/4w transaction ≤ 50 ns single-threaded;
+10–30 M commits/s machine-wide until the commit clock changes; lease wake-up < 1 µs median.
+
+## Open questions (decision queue items 6–8, plus the commit clock)
+
+- §4.16.6 default: wait on the grant (default) vs invalidate the granting attempt.
+- Whole-outer-attempt retry as the sole v1 recovery (default yes).
+- Globals and class-side state fully transactional with no carve-outs (default yes).
+- Commit clock before M5b: the single `GVC` increment bounds aggregate commits at ≈ 14–28 M/s.
+  Candidates: GV4 pass-on-failure (a failed CAS adopts the other thread's value), per-cluster or
+  thread-local clocks, or one clock per `SharedStorage` region. Decide with M5b measurements.

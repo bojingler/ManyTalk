@@ -1,0 +1,173 @@
+# Architecture
+
+This document narrates the load-bearing layouts of the ManyTalk VM. The architecture decision
+records in [adr/](adr/README.md) are authoritative; when this document and an accepted ADR
+disagree, the ADR wins and this document is corrected.
+
+ManyTalk is specified by `spec/foundation_specification.md` (§ references below) and
+`spec/companion.md`. The implementation principle is the specification's own foundational
+principle: ordinary code is logical sequential execution, concurrency is exposed through
+explicit facilities, and provisional parallel work is permitted only when its accepted behaviour
+remains justified by the reference language.
+
+## 1. Layers
+
+```
+manytalk (CLI)         build | run | serve | test | verify | pack        --reference
+mt-boot                corpus → image, verify, pack
+mt-tx                  transactions, closed children, failure export       (stages 5–6)
+mt-facilities          futures, tasks, scopes, collections, reductions, actors
+mt-interp              interpreter loop, method cache, closures, primitives
+mt-sched               workers, pools, waits, helping, schedule injection   (implements Quiescer)
+mt-process             Process, segmented stacks, frames, cancellation, checkpoints
+mt-authority           domains, regions, footprints, leases, escrow, access barrier (consumes Quiescer)
+mt-ledger              admission records, minimal failure representation, settlement walkers
+mt-values              descriptors, equality domains, completion, semantic =/hash
+mt-heap                TLABs, chunks, moving GC, safepoints, IdTable, image I/O
+mt-core                Oop tagging, header layout, IDs, error categories
+mt-syntax → mt-compiler → mt-bytecode      (compiler side; mt-bytecode is shared with the runtime)
+mt-net                 external effects: sockets, files, clock, entropy
+```
+
+Dependencies point downward. Three traits break the cycles the runtime would otherwise have:
+`Quiescer` (authority asks the scheduler for a safepoint handshake), `TxPolicy` (the interpreter
+and authority ask the transaction layer how to treat a store or conflict), and `Roots` (the heap
+asks every holder of references to enumerate them for GC).
+
+## 2. Object header (ADR-001)
+
+Two 64-bit words precede every heap object and travel with it through relocation and image save.
+
+| Word, bits | Field | Notes |
+|---|---|---|
+| H0 0–2, 6–7 | GC mark, FORWARDED, PINNED, reserved | the forwarding pointer overlays H0; reserved bits are for transaction and Level 0 barriers |
+| H0 3 | BRANCH | 0 identity, 1 value (§1) |
+| H0 4 | COMPLETED | construction storage vs completed value (§1.3) |
+| H0 5 | HAS_ID | a 64-bit object ID exists in the side table |
+| H0 8–15 | FORMAT | pointers, bytes, words, compiled code, weak, overflow length |
+| H0 16–39 | CLASS_INDEX | class table index; the class record holds the optional value descriptor |
+| H0 40–63 | SIZE | slot count; larger objects use a length word |
+| H1 0–31 | IDENT_HASH | assigned at allocation from a per-worker address-independent generator (§2.2); for values replaced at completion by the semantic hash so `identityHash = hash` (§1.1) |
+| H1 32–63 | LEAF_SUBDIVISION | ownership tag (§4.13.1): 0 runtime-protected, 1 completed value, otherwise an index into the subdivision table |
+
+Immediates (SmallInteger, Character, SmallFloat) are tagged words in the value branch. One tag
+pattern is reserved for internal deferred references (§25).
+
+**Object IDs** (§2.1) are separate from hashes. A 64-bit ID is a 48-bit counter value in the low
+bits plus 16 high bits reserved for future use (zero today, preserved verbatim, never
+interpreted). Counter values are assigned lazily, on first numeric observation, ledger use or
+image save, from a global 48-bit counter handed out in per-worker blocks and scrambled by a
+keyed 48-bit bijection so no order is encoded. The key, the high-water mark and the
+`IdTable: Oop → u64` form the identity domain saved with the image. Exhausting the 48-bit space
+is an allocation failure, never wrap-around.
+
+## 3. Ownership and authority (ADR-002)
+
+Authority is a function of (current logical process, storage tag, operation), never of the
+reference. Runtime-protected structures reference each other by id, never by address:
+
+- `Domain = Process(pid) | Actor(aid) | Shared | Escrow | Discarded | Runtime`
+- `Region { domain, root_sub, sealed, escrow, grant_tree, range_grants }`
+- `Subdivision { region, parent, children, kind: Registered | Fresh(LeaseId) }` — a fresh-storage
+  footprint is one subdivision per allocation lease; allocating under the lease writes its id into
+  H1, so the footprint grows only by fresh allocation; return re-parents the subdivision (O(1)).
+- `Footprint = Sub(id) | Range { obj, first, len, layout_ver } | Union(..)`
+- `Lease { kind: Exclusive | ReadOnly | Alloc { dest, depth, quota, fresh_sub }, footprint,
+  principal, issuer, lifetime, state, grant_class: Ordinary | TransactionLocal(attempt), ledger links, wait_queue }`
+- `SharedRef { region, RW | RO }`, `TransferUnit { region }`, `Endpoint { state, recipient_domain, unit, disposition }`
+
+Each process carries an `AuthorityContext { home_domain, alloc_stack, leases, cache_rd[16],
+cache_wr[16] }`; the two caches are per-operation tag sets (a hit means "this tag may be read" or
+"may be written"), which is what makes the fast path two loads and one compare.
+
+**One access barrier per logical location**, dispatching on the H1 tag: value → reads allowed,
+writes rejected; runtime-protected → rejected outside trusted primitives; shared region → the
+versioned-cell protocol of §5 below; private region → tag-set probe (two loads, one compare)
+then direct access. A miss refills the sets in one cold call and re-executes the bytecode; the
+slow path walks subdivision → region → grant tree → the process's leases and fails with
+`OwnershipError` before touching contents. Measured cost of the barrier: 2.2–2.4 % in
+dispatch-bound interpreter code (ADR-002 Evidence).
+
+Suspending authority through retained aliases (§4.15.6) uses a **quiescence handshake**: the
+grant is marked pending, every worker executing an affected principal flushes its authority
+cache at its next safepoint, then the grant becomes active. The same handshake serves transfer
+acceptance, registration, sealing and GC. Boundary validation (§7) runs under the acceptance
+lock and handshake so mutation cannot invalidate it.
+
+## 4. Processes, scheduler, ledger (ADR-003)
+
+A `Process` is a runtime-protected identity object with state, continuation, dynamic bindings,
+process-local storage, cancellation state (`requested`, `reason`, `mask_depth`), pool, base
+priority, trace, authority context, ledger link and transaction slot. Its continuation is a
+heap-allocated segmented logical stack of frames `{method, pc, receiver, temps, operands, home,
+epoch, marker}`; the interpreter is a flat loop and no native frame lives across a logical
+suspension point. Migration hands the `Process` to another worker; helping runs another process's
+continuation with that process's authority. `thisContext` is a lazy `ContextRef`.
+
+Cancellation requests are set by capability holders and delivered only at `park()`, explicit
+checks and safepoint polls when `mask_depth == 0`; only the runtime masks, during continuation
+establishment, publication, authority return and settlement.
+
+The scheduler runs N workers per pool over Chase–Lev deques and a global injection queue, with
+stealing filtered by pool eligibility and three priority bands under weighted round-robin. A
+per-worker `attention` word polled at sends and backward branches carries GC, quiescence and
+cancellation. `--reference` replaces this with one deterministic seedable worker and named
+checkpoints.
+
+The **admission ledger** (§27.6) holds fixed-capacity slabs of `ChildRecord`, `LeaseRecord`,
+`EndpointRecord` and `AggregateRecord`, reserved at VM start and grown only outside acceptance.
+`ledger.reserve(plan)` precedes every compound acceptance; acceptance flips the reserved records;
+settlement walks their intrusive links without allocating. Every allocation carries an
+`AllocationClass` (Application, Admission, Settlement, Reporting) for fault injection.
+
+## 5. Transactions (ADR-006)
+
+Instrumentation follows authority: only storage that two executions can hold authority over at
+once — shared regions, globals and class-side state, live-shared lexical cells — needs conflict
+detection. Process-owned, actor-owned and borrowed storage is single-writer for an attempt.
+
+Shared-domain locations are `VersionedCell { value, orec }` with `orec ∈ { Unlocked(v) |
+TxLocked(attempt) | Granted(lease) }` and a global clock (TL2-hybrid): transactional reads
+validate against the entry cut, writes go to a redo buffer keyed by identity hash, commit locks,
+validates and writes back; ordinary shared accesses use the same orec, so partial publication is
+never observed (§3.4) and every shared access is one linearizable event (§3.3). Ordinary writes
+release with `Unlocked(max(GVC, old) + 1)` and do not advance the global clock — a per-write
+clock tick serialises all shared writes machine-wide (ADR-006 Evidence) — so transactional reads
+raise the clock lazily when they meet a newer version. Private writes
+are in place with an eager undo log; frames and cells carry an attempt epoch, and a store into
+anything older than the current attempt logs the old value (§17.2). Allocation uses per-attempt
+chunks. Transaction-local grants set `Granted(lease)`; external conflicting access waits on the
+lease's return (a cancellation point) and revalidates (§4.16.6).
+
+Closed children (§20) are nested attempts sharing the family's entry cut. A parent-local acceptor
+loop establishes outcomes in logical order by validating each child's reads against accepted
+predecessors; invalid candidates are discarded and re-executed with the same `Process`; failures
+are encoded before discard; derived sibling cancellation is raised only after establishment.
+The minimum witness is the read-set over shared and predecessor layers plus the code-modification
+and authority-plan epochs. Invalidation of an established outcome retries the whole outer
+attempt.
+
+Failure export (§18–19) intercepts handler search at the abort-boundary frame, unwinds
+tentatively, settles children, encodes payloads through the immutable schema descriptor with raw
+slot reads, rolls back, establishes the receiving continuation and reconstructs a fresh exception;
+every process reserves a receiving-domain `TransactionFailure` per outstanding boundary so
+reporting never needs allocation.
+
+## 6. Syntax, sources, image (ADR-004, ADR-005)
+
+Standard Smalltalk-80/ANSI syntax, unextended (decision D6). Immutable bindings are method and
+block arguments; an immutable local is a binding block `[:x | ...] value: expr` that the compiler
+inlines like `ifTrue:`. Capture plans are ordinary keyword messages resolved against the
+compiler's capture manifests. Declarations (value classes, escape schemas) are data in the Tonel
+class header, loaded through privileged primitives. The image format carries a header (format
+version, hash salt, corpus content hash), a protected-metadata segment (class table,
+region/subdivision tables, `IdTable` and generator state, value descriptors, equality domains,
+escape-schema descriptors, code-modification epoch), the heap and the symbol table.
+
+## 7. Level 0 (deferred)
+
+Restricted Level 0 (stage 7) is planned as speculative pure prefetch: a send whose checked
+effect summary is pure or immutable-read may run on a helper and yield a deferred reference;
+the continuation waits at first observation. Broader Level 0 (stage 8) adds segments, conditional
+views, the irrevocable prefix and fallback. The hooks that keep both possible are listed in
+ADR-006.

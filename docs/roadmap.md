@@ -1,0 +1,157 @@
+# Roadmap
+
+The milestones follow the specification's own implementation sequence (§34). Each stage is
+usable without later ones. Sizes are relative (S/M/L/XL). Exit criteria cite specification
+sections and conformance groups (see [conformance.md](conformance.md)); from M5 on, reference mode
+and the production VM must agree on every row.
+
+## Decisions
+
+| # | Decision |
+|---|---|
+| D1 | VM in Rust |
+| D2 | Self-contained bootstrap: Rust-hosted compiler and image builder read Tonel sources; the image is a build artefact |
+| D3 | First outcome = spec stages 1–6; Level 0 (stages 7–8) deferred, not precluded |
+| D4 | Core web tools early, served by the image, no Node toolchain |
+| D5 | Object ID = 48-bit counter in the low bits + 16 high bits reserved for future use |
+| D6 | Standard Smalltalk first; syntax extensions only as shortcuts that desugar to a standard form |
+| D7 | Claude Code artifacts excluded from git |
+
+## Milestones
+
+| Milestone | Stage | Size | Status |
+|---|---|---|---|
+| [M0 Foundation](#m0-foundation) | — | S | done (2026-10-17) |
+| [M1 Executable reference core](#m1-executable-reference-core) | 1 | XL | next |
+| [M2 Scheduler and independent concurrency](#m2-scheduler-and-independent-concurrency) | 2 | L | planned |
+| [M3 Actors](#m3-actors) | 3 | M | planned |
+| [M4 Structured execution](#m4-structured-execution) | 4 | XL | planned |
+| [M5 Transactions](#m5-transactions) | 5 | L | planned |
+| [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | planned |
+| [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | M | planned |
+| M8 Restricted Level 0 | 7 | — | after first outcome |
+| M9 Broader Level 0 | 8 | — | after first outcome |
+| M10 Extensions | 9 | — | after first outcome |
+
+### M0 Foundation
+
+Repository, `.gitignore` (D7), `spec/`, documentation set, Cargo workspace skeleton, conformance
+matrix generator, ADR-001..008, check gates, four pre-M1 spikes (authority-barrier cost,
+flat-loop re-entrancy, toy heap with copying GC and ID/hash invariants, `VersionedCell` cost).
+
+Exit: workspace builds; `mt-syntax` parses the local Pharo 12 `.sources` file syntax-only with
+zero false rejections; matrix generated; spike numbers recorded in the ADRs; documentation set
+present.
+
+Status: **done 2026-10-17.** All gates pass; `mt-syntax` parses all 138,076 Pharo 12 methods in
+0.28 s; 249 matrix rows generated and staged; spike results recorded in ADR-001 (lazy side-table
+IDs confirmed), ADR-002 (per-operation tag-set cache adopted), ADR-003 (native continuation
+frames confirmed) and ADR-006 (ordinary shared writes must not tick the global clock). MIT
+license installed. Still open: a security contact.
+
+### M1 Executable reference core
+
+Scope: §1–3, §4.1–4.4, §4.9–4.13, §5, §6.1–6.7, §6.8 manifests, §6.9 safe callables, §8.1–8.5,
+§28.1–28.3, §29. Four parallel sub-milestones: M1a object memory (mt-core, mt-heap, mt-values);
+M1b compiler and bootstrap (mt-syntax, mt-compiler, mt-bytecode, mt-boot); M1c interpreter with
+one process and process-owned regions (mt-process, mt-interp, mt-authority minimum); M1d kernel
+corpus (~70 classes) and web transcript/workspace over an in-image HTTP/WebSocket server.
+
+Exit: `manytalk run --eval '3+4'`; save/restore round-trip preserving IDs, hashes and
+descriptors; `manytalk verify` green; every stage-1 matrix row green (§34.3 value block,
+§4.12–4.13 registration bullets, "ordinary mutation followed by exception", runtime value-evolution
+bullets, non-concurrent safe-callable bullets); browser transcript shows evaluation output;
+`docs/getting-started.md` and `docs/web-tools.md` created; every kernel class has a class comment.
+
+### M2 Scheduler and independent concurrency
+
+Scope: §5.3, §6.8 boundary invocation, §7, §8 incl. §8.11, §9, §4.14, §4.17–4.20, §27.1–27.5,
+§27.6 ledger skeleton, Companion §1 and §5. N workers with stealing, migration, helping,
+quiescence handshake, `--reference` deterministic scheduler with checkpoints, grant table and
+access barrier, `SharedStorage` as versioned cells, boundary validation, capture plans, futures
+and tasks with the §8.11.2 handle table, `awaitOutcome`, transfer results and endpoints,
+trusted failure encoder, process inspector.
+
+Exit: every stage-2 matrix row green — the §34.3 groups for futures, transfers, closures, safe
+callables, outcome observation, endpoints and handles, plus the escape-schema bullets that do not
+involve transactions; Companion §6 termination and shareability bullets; injection rows 1–2; 100%
+in reference mode, then a 1000-seed parallel soak; futures scale on 16 cores.
+
+### M3 Actors
+
+Scope: §13–15, §15.9, §31.1, Companion §3, §34.1 restricted stage first. Actor domain and
+regions, FIFO acceptance linearization, fresh turn process per turn, non-reentrant exclusion
+across waits enforced by the scheduler, requests, lifecycle, bounded mailboxes, wait-chain
+diagnostics, actor inspector.
+
+Exit: "actor waits with active-turn exclusion" and the six "Actors" bullets; §34.1 isolation;
+Companion §6 mailbox bullets.
+
+### M4 Structured execution
+
+Scope: §4.15–4.16 ordinary grants, §4.21–4.23 allocation leases and temporary footprints, §8.6,
+§8.9–8.10, §10–12, §27.6 full ledger, Companion §2 (ordinary) and §4. Compound acceptance,
+suspended authority through aliases, allocation-free mandatory return, task scopes, parallel
+collections incl. `parallelCollectTransfer:`, reductions, bounded aggregates, fault-injection
+governor, required corpus patterns, region/lease inspector.
+
+Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
+recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;
+Companion §6 structured-admission bullets; §33.6 examples 1–3, 8, 12–14, 23, 27–29;
+`parallelCollect:` scales on 16 cores.
+
+### M5 Transactions
+
+Scope: §3.3–3.4, §4.11.5–4.11.6, §4.16.5–4.16.7, §4.21.10, §8.7, §16.1–16.6, §17–19, §28.3,
+§30. M5a reference TM (global mutex, eager undo, rollback, abort boundaries, escape schemas);
+M5b production TM (TL2-hybrid versioned cells, transactional globals, transaction-local grants
+with transparent external coordination).
+
+Exit: every stage-5 matrix row green — §17.2 example; §34.3 transactional-state and
+transaction-local-grant groups and the "Required illustrative outcome"; the remaining escape-schema
+bullets; §27.6.10 row 3; §33.6 examples 16–19; strong-isolation stress, SC litmus and opacity
+tests; reference and production agree.
+
+### M6 Closed parallel transactions
+
+Scope: §12.5, §16.3–16.4, §16.7, §20 incl. §20.11 and §20.13, Companion §2.3–2.6 and §4.6.
+M6a serial children (ordered establishment, witnesses, aggregation, parent recovery, derived
+cancellation, whole-outer-attempt retry); M6b parallel children under forced schedules.
+
+Exit: every stage-6 matrix row green — §20.13.2 counterexample verbatim; §20.11 under a forced
+C1-before-C0 schedule; the §34.3 witness-model group; transactional delegated-allocation and
+recursive-delegation bullets; Companion §6 callback-identity bullets; §33.6 examples 4, 15, 24–26.
+
+### M7 First outcome: ManyTalk 0.1 for macOS
+
+All §33.6 examples except #20; §34.4 performance baseline; web core tools complete (transcript,
+workspace, class browser with edit classification, inspectors); staged-conformance statement;
+in-image compiler at the bootstrap fixpoint; packaging; release documentation (README quickstart
+verified on a clean machine, CHANGELOG 0.1.0, getting-started walkthrough, web-tools guide).
+
+### After the first outcome
+
+- **M8 Restricted Level 0** (stage 7), as a flagged experiment: speculative pure prefetch with
+  deferred references (§25); kept only with a measured §34.4 win.
+- **M9 Broader Level 0** (stage 8): segments and recovery (§23), conditional views (§24),
+  irrevocable prefix (§23.7.5), progress and fallback (§26).
+- **M10 Extensions** (stage 9): replay (§32), broader native integration, public `become:`,
+  parcels, persisted non-quiescent images, Linux VM, debugger edit/restart.
+
+## Decision queue (defaults apply until decided)
+
+1. Immutable-binding conveniences beyond binding blocks: none in M1 (default).
+2. Literal policy: `String`/`Symbol`/`ByteArray` literals are values; `#(...)` literals are
+   read-only identity `Array`s (default).
+3. Object IDs: 48-bit counter + 16 reserved bits (decided); lazy, bijection-scrambled, side-table
+   assignment (default) vs eager in-header.
+4. Immediate set and `identityHash` width (default 32-bit).
+5. Ledger capacities, aggregate retention `K` (default 16), causal depth, reserved failure pool.
+6. §4.16.6 external-conflict default: wait on the grant (default) vs invalidate the attempt.
+7. Whole-outer-attempt retry as the sole v1 invalidation recovery (default yes).
+8. Globals and class-side state fully transactional (default yes).
+9. Vocabulary flavour where the spec leaves a choice (default: spec's illustrative selectors).
+10. Rust dependency policy (default: std-only in the runtime crates).
+11. Browser editor: textarea first (default) vs vendored CodeMirror 5.
+12. License: MIT (decided 2026-10-17). Still open: public repository timing and a security contact.
+13. Quiescent-only image saves through stage 6 (default yes).

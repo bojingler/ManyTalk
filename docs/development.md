@@ -1,0 +1,94 @@
+# Development guide
+
+## Prerequisites
+
+- macOS on Apple Silicon (first target); the Rust code stays portable.
+- Rust 1.99 or newer on the stable channel (pinned by `rust-toolchain.toml`; `rustup` installs
+  it), edition 2024.
+- Python 3 for `tools/spec_matrix.py` (standard library only).
+- No Node.js toolchain: the web tools are plain HTML, CSS and ES modules served by the image.
+
+## Commands
+
+| Command | Purpose |
+|---|---|
+| `scripts/check.sh` | All gates: build, test, clippy, rustdoc, conformance-matrix check |
+| `cargo build --workspace` | Build every crate |
+| `cargo test --workspace` | Rust-side tests |
+| `cargo clippy --workspace --all-targets -- -D warnings` | Lint |
+| `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps` | Crate documentation |
+| `python3 tools/spec_matrix.py` | Regenerate `conformance/matrix.toml` skeleton and `docs/coverage.md` |
+| `python3 tools/spec_matrix.py --check` | Verify matrix against the specification (orphans, missing IDs) |
+| `manytalk build corpus/ -o build/kernel.mtimage` | Compile the corpus into an image (from M1) |
+| `manytalk verify` | Recompile and compare against the image (from M1) |
+| `manytalk run --eval '3+4'` | Evaluate an expression headlessly (from M1) |
+| `manytalk test [--coverage] [--reference]` | Conformance suite; `--reference` selects the deterministic reference executor (from M1/M2) |
+| `manytalk serve` | Web tools on 127.0.0.1 with a session token (from M1) |
+
+## Repository map
+
+```
+spec/            normative documents: mission, Foundation Specification, Companion
+docs/            development, architecture, roadmap, conformance, glossary, ADRs, generated coverage
+tools/           spec_matrix.py — specification bullet extractor
+conformance/     matrix.toml — requirement ID → stage → test → status
+crates/          Rust workspace (see below)
+corpus/          ManyTalk sources in Tonel format, one package per directory (from M1)
+web/             development copy of the browser UI assets, embedded into the image by mt-boot
+scripts/         check.sh and other repository scripts
+spikes/          throwaway experiments with their own Cargo workspaces; results in RESULTS.md files
+```
+
+### Crates (dependencies point downward; traits break cycles)
+
+| Crate | Responsibility | Spec |
+|---|---|---|
+| `mt-core` | Oop tagging, header layout, IDs, error categories; no logic | §1–2, §4.11.4 |
+| `mt-heap` | TLABs and per-attempt chunks, object formats, stop-the-world moving GC, safepoint handshake, IdTable, image save/restore | §2, §29 |
+| `mt-values` | value descriptors, nominal and exceptional equality domains, completion, semantic `=`/`hash` | §1.2–1.10 |
+| `mt-ledger` | admission slabs and records, minimal failure representation, settlement walkers, fault injection | §27.6 |
+| `mt-authority` | ownership domains, regions, subdivisions, footprints, leases, grant table, transfer/escrow, shared storage, access barrier, boundary validation; consumes `Quiescer` | §4, §7 |
+| `mt-process` | `Process`, segmented stacks, frames with epochs, contexts, unwinding, cancellation state, dynamic bindings, checkpoints | §5–6, §8, §17.1 |
+| `mt-sched` | workers, pools, deques, park/unpark, helping, priorities, schedule injection; implements `Quiescer` | §27 |
+| `mt-bytecode` | opcode definitions and verifier | ADR-005 |
+| `mt-interp` | interpreter loop, send/method cache with code-modification epoch, closures and capture manifests, primitive table with effect classification | §5–6, §28, §30 |
+| `mt-facilities` | futures, tasks, handles, transfer endpoints, actors, task scopes, parallel collections, reductions | §9–15 |
+| `mt-tx` | transaction attempts, undo/redo/read-set, acceptor loop, witnesses, failure export | §16–20 |
+| `mt-syntax` | lexer, parser, AST, chunk-format reader (Tonel reader arrives in M1) | ADR-004 |
+| `mt-compiler` | scope analysis, capture manifests, non-local-return analysis, declarative-form validation, codegen | §6.8–6.9, ADR-004 |
+| `mt-net` | sockets, files, clock, entropy on a bounded blocking-service pool | §27.1, §30 |
+| `mt-boot` | corpus → image builder, verify, pack | ADR-005 |
+| `mt-conformance` | Rust-side suites: GC stress, randomised scheduling, ledger invariants, injection, SC litmus, model checks | §34.3 |
+| `manytalk` | the CLI binary | — |
+
+## Work streams
+
+| WS | Name | Owns |
+|---|---|---|
+| A | VM core | mt-core, mt-heap, mt-values, mt-ledger, mt-authority, mt-process, mt-sched, mt-interp |
+| B | Compiler, bootstrap, image | mt-syntax, mt-compiler, mt-bytecode, mt-boot |
+| C | Corpus | corpus/*, programming-model docs |
+| D | Conformance and fault injection | tools/, conformance/, corpus/Conformance-*, mt-conformance |
+| E | Web tools | mt-net, corpus/Web-*, web/ |
+| F | Concurrency facilities | mt-facilities |
+| G | Transactions | mt-tx and the day-one hooks (ADR-006) |
+| H | Documentation | README, CHANGELOG, CONTRIBUTING, SECURITY, docs/, ADR index, doc gates |
+
+Cross-stream interfaces are fixed by ADRs before parallel work starts on both sides.
+
+## Conventions
+
+- The specification is the contract; see `CONTRIBUTING.md`.
+- One acceptance point per effectful operation: validate → reserve ledger capacity → accept
+  atomically under quiescence → settle without allocation.
+- No native frame lives across a logical suspension point; every primitive that re-enters
+  Smalltalk pushes frames and returns to the interpreter loop.
+- Every runtime allocation carries an `AllocationClass` (Application, Admission, Settlement,
+  Reporting) so fault injection can distinguish them.
+- Standard Smalltalk first: syntax extensions only as shortcuts that desugar to a standard form.
+
+## Debugging and fault injection
+
+Filled in as the tools appear: `--reference` deterministic mode with named checkpoints,
+`RuntimeFaultInjection failAt:class:nth:during:`, `NoAllocZone` debug guard, GC-at-every-allocation
+stress mode.

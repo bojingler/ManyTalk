@@ -1,0 +1,47 @@
+# Contributing to ManyTalk
+
+## The specification is the contract
+
+`spec/foundation_specification.md` and `spec/companion.md` define the language. Code implements
+them; it does not reinterpret them. When the implementation and the specification disagree, the
+disagreement is raised explicitly: either the code changes, or a specification revision is
+proposed, recorded in `CHANGELOG.md` under "Specification" and in an ADR.
+
+Every normative requirement has a stable identifier in `conformance/matrix.toml`
+(see [docs/conformance.md](docs/conformance.md)). A change that implements a requirement adds or
+updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix row.
+
+## How work is organised
+
+- **Milestones** follow the specification's own implementation sequence (§34). Scope and exit
+  criteria live in [docs/roadmap.md](docs/roadmap.md).
+- **Work streams** own crates and corpus packages; see
+  [docs/development.md](docs/development.md). Cross-stream interfaces are fixed by ADRs first.
+- **Architecture decision records** in `docs/adr/` record every load-bearing decision with
+  status Proposed, Accepted or Superseded. Changing a layout described in
+  [docs/architecture.md](docs/architecture.md) requires a new or amended ADR.
+- **Documentation is part of done.** A change that adds behaviour updates the relevant
+  documents in the same change: `README.md` status, `CHANGELOG.md`, `docs/roadmap.md`,
+  `docs/architecture.md`, rustdoc, corpus class comments. Generated documents
+  (`docs/coverage.md`) are never hand-edited.
+
+## Gates
+
+`scripts/check.sh` must pass before a change is considered complete:
+
+- `cargo build --workspace`
+- `cargo test --workspace`
+- `cargo clippy --workspace --all-targets -- -D warnings`
+- `cargo doc --workspace --no-deps` with `RUSTDOCFLAGS="-D warnings"`
+- `tools/spec_matrix.py --check` (no orphaned or missing conformance IDs)
+
+## Conventions
+
+- Rust edition 2024; `unsafe` only in `mt-core`, `mt-heap` and header access, each block with a
+  `// SAFETY:` comment.
+- Every crate has a `//!` crate-level comment naming the specification sections it implements
+  and the invariants it maintains.
+- Every corpus class has a class comment; every package a package comment.
+- Commit messages: imperative subject line, body explaining the why, references to spec sections
+  (`§4.16.3`) and conformance IDs (`F-34.3-017`) where relevant.
+- Claude Code artifacts (`.claude/`, `.remember/`, `CLAUDE.md`, `plans/`) are git-ignored.

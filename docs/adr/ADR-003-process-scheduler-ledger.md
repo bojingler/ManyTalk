@@ -1,0 +1,125 @@
+# ADR-003: Logical process, continuation, scheduler and admission ledger
+
+Status: Proposed (defaults apply; evidence from spike `spikes/flat-loop` recorded below)
+Date: 2026-10-17
+Spec: §5 (logical processes and workers), §6 (child creation), §8 (cancellation), §8.11
+(handles), §13.1 (turn exclusion), §27 (scheduling), §27.6 (admission resources), §28.1
+(logical reflection), Companion §2 (callback identity), §4 (structured admission)
+
+## Context
+
+A `Process` is a managed schedulable continuation, not an OS thread (§5.2). Processes migrate
+between workers and workers may help, without changing identity, context, handlers or authority
+(§5.3). Cancellation is staged and cooperative, with runtime masking during mandatory settlement
+(§8). Acceptance creates obligations that must be settleable even when allocation fails
+(§27.6); settlement must never allocate (§27.6.8).
+
+## Decision
+
+**Process record** (runtime-protected identity object): `state`, `continuation`, `dyn_bindings`
+(snapshot), `proc_local`, `cancel { requested: AtomicBool, reason, mask_depth }` for external
+requests — kept apart from attempt-local derived cancellation, which lives in the ledger
+(§16.7.12) — `pool`, `base_priority`, `trace`, `authority: AuthorityContext`, `child: LedgerIdx`,
+`txn: Option<AttemptId>`, `wait_edge` (§31.1).
+
+**Continuation**: a heap-allocated segmented logical stack (linked 8 KB segments) of frames
+`{ method, pc, receiver, temps, operands, home: FrameId, epoch: AttemptEpoch, marker: None |
+Unwind | Handler | RuntimeCleanup | AbortBoundary }`. The interpreter is a flat loop; no native
+frame lives across a logical suspension point; primitives that re-enter Smalltalk push frames and
+return to the loop. Migration hands the `Process` to another worker; helping runs another
+process's continuation with *that* process's `AuthorityContext`, so identity, context, handlers
+and authority are preserved by construction. `thisContext` is a lazy `ContextRef { pid,
+frame_id, generation }` (§28.1); a boundary home descriptor is `{ pid, frame_id }` and
+`CannotReturn` fires iff `pid ≠ active` (§5.4, §6.8.8). Handler search is interceptable at an
+`AbortBoundary` frame before any outside predicate runs (§18.2). Checkpoints (§17.1) are
+`{ entry frame, pc, log marks, rv }`, never a stack copy.
+
+**Cancellation**: capability holders set `requested`; delivery happens only at `park()` (every
+managed wait), explicit checks, and the safepoint poll when `mask_depth == 0`. Only the runtime
+raises `mask_depth`, during continuation establishment, atomic publication, authority return and
+mandatory settlement (§8.4). Delivery runs `Unwind` frames (`ensure:`), skips `Handler` frames
+(§8.3), then settles. The terminal outcome is a write-once slot in the ledger child record with
+failure-over-cancellation arbitration (§8.5, §8.9).
+
+**Scheduler**: N workers per pool (default N = cores), Chase–Lev deques plus a global injection
+queue, stealing filtered by pool eligibility (§6.6), three priority bands under weighted
+round-robin so base priority affects latency but never starves (§27.2). `park(p, reason)`
+releases the worker (§13.1). A wait on a runnable, not-running, pool-eligible process may be
+satisfied by running it (helping, §27.3); the scheduler — not the helper — checks actor
+`active_turn` so helping can never start a second turn. One per-worker `attention` word, polled
+at sends and backward branches, carries GC, quiescence and cancellation. A schedule-injection
+hook (`Checkpoint reach: #name`) lets tests force orders. `--reference` replaces all of this with
+one deterministic seedable worker.
+
+**Admission ledger** (§27.6): fixed-capacity slabs reserved at VM start, grown only outside
+acceptance, intrusive links, registered as GC roots.
+
+```
+ChildRecord     { position, state, outcome_slot, external_cancel, derived_cancel { epoch, cause },
+                  parent, scope, settle_next, hash, id, minimal_failure }
+LeaseRecord     { principal, footprint, kind, grant_class, return_state, parent, first_child, next_sibling }
+EndpointRecord  { state, recipient, unit, disposition_next }
+AggregateRecord { failure_present, cancel_info, entries: [FailureEntry; K], omitted: u32 (saturating), truncated }
+FailureEntry    { category, reason, origin, cancel_incorporated, detail_omitted, more_failures }   // 16 bytes, no references
+```
+
+`ledger.reserve(plan) -> Result<Reservation, AdmissionExhausted>` precedes every compound
+acceptance (§27.6.2–27.6.3); acceptance flips the reserved records under the structured-op lock;
+pre-acceptance failure releases them (Companion §4.1–4.3). Logical process identity (hash, id)
+lives in `ChildRecord` from acceptance; the `Process` object and stack materialise lazily
+(Companion §2.2); failure to materialise becomes a resource failure through the record
+(§27.6.7). Settlement is native code walking ledger links, descendant-first for lease trees
+(§27.6.8), under `mask_depth > 0`. Every allocation carries an `AllocationClass { Application,
+Admission, Settlement, Reporting }`.
+
+**Published capacities (defaults, VM flags)**: 65 536 child records, 16 384 lease records,
+16 384 endpoint records, 4 096 aggregate records, aggregate retention `K = 16` keeping the
+earliest entries in the facility's declared aggregation order (§27.6.6). Exceeding a capacity at
+admission is `AdmissionExhausted`, reported through the facility's pre-acceptance failure path.
+
+## Consequences
+
+- Deep recursion costs segment allocation, not native stack; stack overflow is an ordinary
+  resource failure.
+- Every blocking primitive must be written as park/unpark; a primitive that blocks a worker is a
+  bug.
+- Slab sizes bound the number of simultaneously accepted obligations; the corpus documents the
+  flags.
+- A debug `#[global_allocator]` wrapper asserts that no allocation happens inside settlement
+  paths.
+
+## Evidence
+
+`spikes/flat-loop` (2026-10-17; `RESULTS.md` there has the details). A throwaway flat interpreter
+over heap-allocated frames confirmed the rule and the mechanism:
+
+- **One mechanism covers all three hard cases.** A primitive that needs interpreted code pushes a
+  *native continuation frame* holding its remaining work (as `Value`s in ordinary slots, so frames
+  stay uniform and the GC sees them), pushes the callee, and returns to the loop; the callee's
+  result lands in the native frame's operand area by the ordinary receiver-slot convention and
+  the loop resumes the native frame. Unwinding is the same mechanism in reverse. Nothing recurses
+  on the Rust stack; migrating a process is a `move` of a plain `Send` struct.
+- `collect:` keeps its partial results *in its operand slots*; abandoning it on a non-local return
+  is just popping the frame (no result array ever materialises). `ensure:` is a native frame with
+  the `Unwind` marker and phases `Start | Body | After | Unwinding(pending)`; `unwind` runs one
+  cleanup per call, re-validating the home each time. Cancellation runs `Unwind` frames and
+  `RuntimeCleanup` hooks, walks through `Handler` frames, and is masked while a cleanup runs.
+  `perform:` is a flat re-dispatch. `CannotReturn` fires for a dead home (slot reused, generation
+  differs) and for a foreign process. Suspending after every step, round-robin of two processes
+  and moving a process to another thread mid-primitive-callback all produce the single-threaded
+  results.
+- Numbers (release, Apple M4 Max): ≈ 235 M interpreter steps/s on a send-heavy loop with a cancel
+  poll per step (static dispatch, so lookup cost excluded); 1 M-deep recursion in ≈ 70 ms with
+  on-demand stack growth (≈ 7 ns per frame for growth, the order the 8 KB-segment slow path will
+  cost); 100 000 nested sends on a 128 KB native stack.
+
+Gotchas carried into the design: native primitive state lives in the frame, never in Rust locals;
+segment boundaries break argument-in-place aliasing and need a copy slow path; stack-truncation
+invariants get a debug assertion after every step; schedule-injection checkpoints must name the
+expected frame kind and method, because "park inside primitive X" is ambiguous once cleanups run.
+
+## Open questions
+
+- Priority band weights and the default pool configuration.
+- Whether `Process` objects for parallel-collection callbacks are materialised eagerly in
+  reference mode for simpler debugging.

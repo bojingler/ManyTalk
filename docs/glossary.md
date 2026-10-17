@@ -1,0 +1,65 @@
+# Glossary
+
+The specification uses a precise vocabulary. Section references are to
+`spec/foundation_specification.md` unless marked *Companion*.
+
+| Term | Meaning | Where |
+|---|---|---|
+| Acceptance (point) | The single indivisible event at which an effectful operation takes effect; before it nothing has happened, after it the operation is never reported as a pre-acceptance failure | §4.11.3, Companion §0 |
+| Admission | The decision to accept a logical obligation (child, lease, endpoint, message) after securing the capacity to settle it | §27.6, Companion §3–4 |
+| Admission ledger | Pre-reserved runtime records (child, lease, endpoint, aggregate) that make settlement possible without allocation | §27.6.9 |
+| Allocation lease | Authority for a designated structured child to allocate fresh storage into a specified owned region during a bounded lifetime | §4.21 |
+| Bearer capability | A capability whose passage delegates its permission (shared references, cancellation capabilities) | §4.14.3, §8.11.4 |
+| Barrier (Level 0) | An operation at which speculation must settle before proceeding (observation, control, publication, transaction entry) | §22.3–22.6 |
+| Base view / cut | The committed state at one serialization position from which a transaction reads | §16.7.2 |
+| Boundary invocation | Executing a block as input for another logical process through a fresh environment built from its capture manifest | §6.8.2 |
+| Boundary validation | Recipient-relative check that crossing data reaches a defined boundary protocol | §7 |
+| Candidate outcome | A proposed result, failure or cancellation under unresolved assumptions; not application-visible | §16.7.8, §20.5 |
+| Cancellation (request / delivery / accepted / masking) | Staged cooperative cancellation: a persistent request, delivery pending, acceptance at a cancellation point, unwinding, terminal outcome; the runtime may mask delivery during mandatory settlement | §8.1–8.4 |
+| Capture manifest | The compiler-established list of lexical dependencies a block needs for boundary invocation | §6.8.3 |
+| Capture plan | An explicit, descriptive request for non-default capture treatment (snapshot, live shared, borrowed) | §6.8.6 |
+| Claim | The one-shot operation by which a transfer receiver takes ownership of an escrowed unit | §4.19 |
+| Closed child transaction | A per-callback transaction inside a parallel collection; merges into the parent in logical order, cannot publish globally | §20 |
+| Completion | The runtime step that turns construction storage into an immutable, hashable value | §1.3, §1.9 |
+| Deeply shareable value | A value every reference of which reaches a protocol permitting the passage | §1.6 |
+| Deferred reference | An internal Level 0 placeholder for a not-yet-validated result; never application-visible | §25 |
+| Definitive identity hash | A hash that is final before application code can observe it, including in tentative execution | §2.2 |
+| Derived cancellation | Attempt-local cancellation caused by an established child outcome; discarded on retry, unlike external requests | §16.7.12 |
+| Descriptor | A runtime-protected description (region, footprint, transfer unit, value, schema) that identifies but grants nothing | §4.11.2, §1.7 |
+| Diagnostics | Implementation observations (workers, attempts, grants) outside the logical lifecycle APIs and outside the Level 0 refinement guarantee | §31, §21.6 |
+| Disjoint-borrow plan | A complete partition plan validated all-or-none before any callback runs | §4.16.3 |
+| Effect classification | The category of a primitive or method (pure, managed read/write, external effect, …) that decides transaction legality and barriers | §30.1 |
+| Equality domain | The nominal or exceptional domain within which value equality is defined | §1.7.2, §1.8 |
+| Escape schema | A declarative description of how an exception's payload survives an abort boundary | §19.11 |
+| Escrow | The ownership domain of a transfer unit between publication and claim; nobody has application access | §4.18.3 |
+| Established outcome | A child outcome accepted at its logical position in the current parent attempt | §16.7.8 |
+| Failure witness | Evidence justifying a failed child's outcome that survives the child's rollback | §16.7.9 |
+| Footprint | Registered storage (subregion, range or union) that a borrow covers; never a transitive graph | §4.13.1 |
+| Fresh-storage footprint | The storage allocated under an allocation lease, accessible only to its designated child until return | §4.21.5 |
+| Grant (ordinary / transaction-local) | An accepted borrow; ordinary grants cause `BorrowConflict`/`OwnershipError` on conflict, transaction-local grants coordinate transparently with external operations | §4.11.6, §4.16.6 |
+| Helping | A worker running another process's continuation with that process's context and authority | §27.3 |
+| Hypothetical predecessor summary | A recorded prediction of an unresolved predecessor's contribution; authorises a candidate attempt only | §16.7.5 |
+| Identity object / value object | The two branches of `Object`; identity objects have allocation identity, values have none | §1 |
+| Irrevocable prefix | The reference-language events a process has established and can no longer discard | §23.7.3 |
+| Level 0 | Implicit ordered speculation; an optimisation of reference semantics, optional for usefulness | §0, §21–26 |
+| Logical process | A `Process`: stable identity, logical stack, bindings, handlers, authority; independent of physical workers | §5.2 |
+| Managed discard | The baseline disposition of unclaimed transfer results: authority revoked forever, no callbacks, eventual reclamation | §4.20.1 |
+| Minimal failure representation | A non-allocating failure record (category, reason, origin, flags) always available for safe reporting | §27.6.4 |
+| Outcome-mediated cancellation | Cancellation delivered by observing a cancelled producer rather than by a request against the observer | §8.8 |
+| Owner-bound capability | A capability usable only by its recorded principal; copying it does not change that | §4.11.2 |
+| Physical worker | An OS thread executing logical work; may migrate processes and help | §5.3 |
+| Publication | Making effects visible outside the tentative domain (transaction publication, escrow publication, actor publication) | §16.1, §4.18.3, §22.2 |
+| Quiescence | Coordinating in-flight accesses before an authority change takes effect | §4.8, §4.15.3 |
+| Reference language / executor | ManyTalk with Level 0 disabled; the oracle against which speculation is judged | §21.1, §34.2 |
+| Region | A unit of owned storage with one ownership domain; may contain registered subregions and ranges | §4.2, §4.12 |
+| Safe callable | A runtime-protected, repeatedly shareable handle to code plus an immutable capture template, invoked synchronously in the caller's process | §6.9 |
+| Sequential lending | One footprint lent to an ordered sequence of invocations, one exclusive lease at a time | §4.16.4 |
+| Settlement | The end of a structured child's execution authority: execution ended, cleanup done, authority returned, terminal outcome established | §8.9, §10.2, Companion §1 |
+| Shared reference | A bearer capability for the slots of fixed-size shared storage, read-write or read-only | §4.14 |
+| Snapshot capture | Copying a binding's current contents into a fresh invocation-private binding | §6.8.5 |
+| Structured child | A child whose lifetime is bounded by a task scope or collection operation | §6.2, §10–12 |
+| Transfer unit | A sealed, explicitly created owned region that moves between owners as a whole | §4.17 |
+| Transfer-result endpoint | The single-recipient endpoint (Pending/Ready/Claimed/Abandoned/Failed/Cancelled) through which exclusive results move | §4.18–4.20 |
+| Turn | One execution of an actor message in a fresh logical process holding actor authority; at most one active per actor | §13 |
+| Value descriptor | The immutable, runtime-protected description of a value class's fields, equality key, domain and constraints | §1.7.1 |
+| Witness (execution) | Evidence that a recorded execution is a permitted execution from its claimed entry state | §16.7.6 |

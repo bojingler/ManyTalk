@@ -1,0 +1,137 @@
+# ADR-002: Ownership representation and the access barrier
+
+Status: Proposed (defaults apply; evidence from spike `spikes/authority-barrier` recorded below)
+Date: 2026-10-17
+Spec: §4 (ownership and access authority, §4.11–4.23 minimum protocols), §7 (boundary
+validation), §14.1 (turn authority), Companion §1, §4, §5
+
+## Context
+
+"Possession of a reference and authority to access its protected state are separate. Every
+protected access must be justified by the current logical execution's authority" (§4.1), and
+ownership enforcement is a prerequisite, not an optimisation (§34). Ordinary access, reflection,
+retained aliases and managed native access must all meet the same check. Borrows must suspend
+authority through every alias (§4.15.4–4.15.6), and the check must be cheap enough to run on
+every slot access of a bytecode interpreter.
+
+## Decision
+
+**Invariant:** authority is a function of (current logical process, storage tag, operation),
+never of the reference.
+
+Runtime-protected structures (header tag 0; cross-references by id, never by address):
+
+- `Domain = Process(pid) | Actor(aid) | Shared | Escrow | Discarded | Runtime`
+- `Region { domain, root_sub, sealed: Option<UnitId>, escrow: Option<EndpointId>, grant_tree, range_grants: u32 }`
+- `Subdivision { region, parent, children, kind: Registered | Fresh(LeaseId) }` — a fresh-storage
+  footprint (§4.21.5, §4.22.5) is one subdivision per allocation lease; allocating under the
+  lease writes its id into H1, so the footprint grows only by fresh allocation. Return
+  consolidates by re-parenting the subdivision under the issuer's subdivision (§4.22.6); the
+  outermost return re-parents under `root_sub`. O(1), no relabelling of objects.
+- `Footprint = Sub(SubdivisionId) | Range { obj, first, len, layout_ver } | Union(Vec<Footprint>)`;
+  descriptors grant nothing (§4.11.2).
+- `Lease { kind: Exclusive | ReadOnly | Alloc { dest, depth, quota, fresh_sub }, footprint,
+  principal: pid, issuer, lifetime: OpId, state, grant_class: Ordinary | TransactionLocal(attempt),
+  ledger links, wait_queue }`
+- `SharedRef { region, mode: RW | RO }` — bearer capability; the management capability is
+  owner-bound (§4.14).
+- `TransferUnit { region }` sets `region.sealed`; `Endpoint { state: Pending | Ready | Claimed |
+  Abandoned | Failed | Cancelled, recipient_domain, unit, disposition_link }`. Escrow is
+  `region.domain := Escrow`; claim sets the recipient domain; managed discard sets `Discarded`
+  forever (§4.20.1).
+
+Per logical process: `AuthorityContext { home_domain, alloc_stack: [(RegionId, SubdivisionId)],
+leases: SmallVec<LeaseId>, cache_rd: [Tag; 16], cache_wr: [Tag; 16] }`. The two caches are
+*per-operation tag sets*, direct-mapped by `tag & 15`: a hit in `cache_rd` means "this tag may be
+read", a hit in `cache_wr` means "this tag may be written"; read-only verdicts live only in
+`cache_rd`; denials are never cached (a denial is an error path). A turn process's `home_domain`
+is its actor's domain (§14.1).
+
+**One access barrier per logical location**, dispatching on the H1 tag; there are no raw fast
+paths, and reflection and managed native access use the same entry point:
+
+1. tag `1` (completed value): reads succeed; writes fail with `ImmutableError`.
+2. tag `0` (runtime-protected): fail with `OwnershipError` unless inside a trusted primitive.
+3. shared region: bypass the cache; follow the versioned-cell protocol (ADR-006), which also
+   reads one region state word (`exclusive_active`, `readonly_count`); stores additionally run
+   boundary validation (§4.14.2).
+4. private region: probe `cache_rd[tag & 15]` (or `cache_wr` for a store) for equality with the
+   tag — two loads, one compare, no verdict decode; a miss calls the slow path in one `#[cold]`
+   call that refills the sets and **returns to the loop, which re-executes the bytecode**. Doing
+   the slow path inline with live values across the call makes LLVM spill the fetch registers
+   and triples the measured barrier cost.
+
+Slow path `authority::check(p, tag, op)`: subdivision → region → (a) `p` owns, or is the active
+turn of, `region.domain`, unless the grant tree holds a covering exclusive grant to another
+principal, or any read-only grant and `op` writes (§4.15.4–4.15.5); (b) otherwise a lease in
+`p.leases` covers this subdivision or an ancestor with the required mode; (c) otherwise
+`OwnershipError` before touching contents. Subdivisions with live range grants return
+`RangeChecked` and are never cached: each access is checked per object and index.
+
+**Suspension through retained aliases** (§4.15.6): acceptance marks a grant `Pending`, then
+`quiesce(affected)` runs a safepoint handshake (`Quiescer` trait, implemented by `mt-sched`) with
+every worker executing an affected principal (owner, lease holders over the footprint; shared
+regions bump their state word). Each flushes its authority cache at its next bytecode safepoint;
+then the grant becomes `Active`. Any later alias access by a non-principal reaches the slow path
+and fails. Read-only grants block *all* writers from the storage side, never by inspecting the
+borrower (§4.15.5). The same handshake serves transfer acceptance, registration (§4.13.2
+rewrites members' H1), sealing and GC.
+
+`boundary::validate(oop, recipient_domain, mode)` (§7) walks value representations via
+BRANCH / COMPLETED / tag until it reaches a protocol object (actor reference, shared reference,
+handle, transfer envelope, borrow); a raw reference with a foreign tag fails. It runs under the
+acceptance lock and the handshake so intervening mutation cannot invalidate it (§7.5).
+
+`allocateDuring:` pushes onto `alloc_stack` under a mandatory runtime cleanup frame popped on
+return, exception, cancellation and non-local return (§4.12.2, §4.21.4). Temporary footprints
+(§4.23) are `Range` entries owned by the lease record and die with it.
+
+## Consequences
+
+- Every protected slot access costs two loads and one compare on the fast path. Budget by regime
+  (§34.4 "ownership checks"): ≤ 5 % in dispatch-bound interpreter code (measured 2.2–2.4 %),
+  with an intrinsic floor of ≈ 0.25–0.35 ns per access on Apple M4 Max; in tight, well-predicted
+  loops the same check is ≈ +0.3 ns per access (+28 % of a 0.6 ns bytecode), which only a
+  per-method hoist or a later JIT can remove.
+- The caches are 16 entries each per process (128 bytes, one line) and are flushed by handshake,
+  so grant acceptance latency is bounded by the slowest worker's time to its next safepoint.
+- Slow-path misses cost 30–100 ns once the real subdivision → region → grant-tree walk exists;
+  at 1 % misses that alone is +0.3–1 ns per access, so hot code must stay below ≈ 0.5 % misses.
+- Range-granted storage is slower (uncached); the corpus steers bulk partitioning towards
+  subdivisions and temporary ranges within fresh storage.
+- Boundary validation is synchronous with acceptance by construction.
+
+## Evidence
+
+`spikes/authority-barrier` (2026-10-17, Apple M4 Max, rustc 1.99.1, release, medians of 61
+rounds; `RESULTS.md` there has the method, three result tables and the assembly analysis). A
+16-way jump-table interpreter over a 1 Mi-word pseudo-bytecode stream (70 % reads / 30 % writes,
+52 % of bytecodes touch a slot, receiver switch every ≈ 7 accesses) with two-word-header objects.
+Δ ns per slot access against unchecked access, and interpreter overhead:
+
+| Variant | random stream, 64 KB working set (5.40 ns/bytecode) | random, 2 MB | tight predictable loop (0.62 ns/bytecode) |
+|---|---|---|---|
+| ADR text: `(tag, verdict)` cache, all home tag | +0.43 (4.2 %) | +0.38 (3.7 %) | +0.88 (78 %) |
+| same, 8 distinct tags cached | +0.44 (4.2 %) | +0.36 (3.5 %) | +0.88 (78 %) |
+| same, ≈ 1 % cache misses | +0.52 (5.0 %) | +0.52 (5.0 %) | +0.93 (82 %) |
+| same, shared-region state word (`ldapr`) | +0.46 (4.4 %) | +0.42 (4.1 %) | +0.95 (84 %) |
+| `(tag, verdict)` packed in one word | +0.49 (4.8 %) | +0.49 (4.8 %) | +0.99 (88 %) |
+| 3-way verdict hoisted to the receiver switch | +0.26 (2.5 %) | −0.10 | +0.86 (77 %) |
+| **ADR order + per-operation tag sets** | **+0.25 (2.4 %)** | **+0.23 (2.2 %)** | **+0.32 (28 %)** |
+
+Findings adopted: the cost is neither the second header load (packing changes nothing) nor the
+three pre-checks (≤ 0.1 ns), but the dependent 3-way verdict decode and its extra branch; the
+binary per-operation layout is the only one that delivers "two loads, one compare". Hoisting a
+3-way verdict per method does not help. Calling the slow path inline inflated the apparent cost
+to 14–19 % through register spills; refill-then-re-execute removes that. Caveats: single-threaded;
+the slow path was a HashMap stand-in; the baseline has no bounds checks or sends, so the
+percentages are conservative upper bounds.
+
+## Open questions
+
+- Cache placement: direct-mapped by `tag & 15` is the default; if real workloads show > 0.5 %
+  misses from tag collisions, hash the tag into the slot (`(tag * K) >> 28`) or go 2-way before
+  growing the cache.
+- A binary per-method "all accesses are home-tag" flag could remove the remaining +0.3 ns in
+  tight loops; measure in M1c once real sends exist.
+- Exact layout of the shared-region state word shared with ADR-006's orecs.

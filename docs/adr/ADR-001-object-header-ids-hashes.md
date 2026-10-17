@@ -1,0 +1,96 @@
+# ADR-001: Object header, formats, object IDs and identity hashes
+
+Status: Proposed (defaults apply; evidence from spike `spikes/toy-heap` recorded below)
+Date: 2026-10-17
+Spec: §1 (object model), §1.7.5 (derived hashing), §2 (identity objects and hashing), §4.13.1
+(leaf subdivision), §29 (GC), §2.1 (image identity domain)
+
+## Context
+
+Every object needs, cheaply and at every access: its branch (value or identity), its class, its
+ownership tag for the access barrier (ADR-002), a definitive identity hash before application code
+can observe it (§2.2, including inside tentative execution), and a stable 64-bit object ID that
+encodes no order, address or ownership (§2.1). Hashes and IDs must survive relocation by a moving
+collector and image save/restore. Level 0 (stages 7–8) must later be able to defer ID reservation
+to valid frontiers (§2.5) without changing hashing.
+
+## Decision
+
+Two 64-bit header words precede every heap object.
+
+| Word, bits | Field | Notes |
+|---|---|---|
+| H0 0–2, 6–7 | GC mark, FORWARDED, PINNED, reserved | the forwarding pointer overlays H0 during compaction; reserved bits are for transaction and Level 0 barriers (ADR-006) |
+| H0 3 | BRANCH | 0 identity, 1 value |
+| H0 4 | COMPLETED | construction storage vs completed value (§1.3) |
+| H0 5 | HAS_ID | an object ID exists in the side table |
+| H0 8–15 | FORMAT | pointers, bytes, words, compiled code, weak, overflow-length |
+| H0 16–39 | CLASS_INDEX | 24-bit class-table index; the class record holds the optional value descriptor |
+| H0 40–63 | SIZE | slot count; larger objects store a length word |
+| H1 0–31 | IDENT_HASH | assigned at allocation from a per-worker, address-independent xorshift stream; for values replaced at completion by the cached semantic hash so `identityHash = hash` (§1.1) |
+| H1 32–63 | LEAF_SUBDIVISION | ownership tag: 0 runtime-protected, 1 completed value (no mutable domain, §4.3), otherwise an index into the subdivision table (ADR-002) |
+
+Immediates — SmallInteger, Character, SmallFloat — are tagged words in the value branch. One tag
+pattern is reserved for internal deferred references (§25) and is never produced before stage 7.
+
+**Object IDs (decision D5).** A 64-bit ID is a 48-bit counter value in bits 0–47 plus bits 48–63
+reserved for future use: zero today, never interpreted by the baseline, preserved verbatim across
+save/restore. Counter values are assigned lazily — on first numeric observation, on use as a
+ledger principal key, or at image save — from a global 48-bit counter handed out to workers in
+blocks and passed through a keyed 48-bit bijection (a four-round Feistel network over two 24-bit
+halves with a per-image key) so that no allocation order is recoverable. IDs live in
+`IdTable: Oop → u64`, rebuilt by the collector for objects with HAS_ID when they move. The key,
+the high-water mark and the table are the identity domain saved with the image. Abandoned block
+remainders are never reused. Exhausting the 48-bit space is an allocation failure (§2.1).
+
+Hashes and IDs are independent (§2.5 last paragraph): hashing is free in tentative execution,
+while ID reservation goes through a reservation primitive that Level 0 can defer to a valid
+frontier and that an abort can never recycle.
+
+## Consequences
+
+- 16 bytes of header per object; a 24-bit class index bounds the class table at 16 M classes.
+- The access barrier reads only H1 (tag) on the fast path; registration (§4.13.2) and lease
+  consolidation (§4.22.6) rewrite H1 of affected members under the quiescence handshake.
+- Values gain hash stability "for free": the semantic hash computed at completion is the
+  identity hash, and it never changes afterwards (§1.7.5).
+- The collector must keep `IdTable` consistent across relocation; GC-at-every-allocation stress
+  tests cover this.
+- Diagnostics that want "how many objects have IDs" read `IdTable`, not the heap.
+
+## Evidence
+
+`spikes/toy-heap` (2026-10-17, Apple M4 Max, release, median of 11 runs; `RESULTS.md` there has
+the full tables). A toy heap with this exact header, tagged words, semispace Cheney collection
+between *different* base addresses, lazy 48-bit Feistel IDs in a side table and a byte-level image
+round-trip to a third base address, driven by a fuzzer with a shadow model (1.16 M objects,
+~460 k IDs, two collections per round plus restores). All invariants held:
+
+- hashes and IDs unchanged across every collection and every save/restore;
+- IDs unique and never re-issued after an object dies (`IdTable` keys are weak roots: rewritten
+  when the object moves, dropped when it dies);
+- the Feistel network is a bijection on 2^20 consecutive inputs; Spearman ρ(allocation order, ID)
+  = −0.00067 over 100 k objects, so no order is recoverable;
+- the top 16 bits of every ID are zero; a counter started at 2^48 − 1500 yields exactly 1500 IDs
+  and then an error, never a wrap.
+
+| Measurement | Result |
+|---|---|
+| GC, 100 k live objects (4 MB) | 1.64 ms per collection, 2.4 GB/s, 16 ns per object (1 M live: 22.8 ms) |
+| ID first assignment / repeated lookup | 15.5 ns / 3.6 ns with an in-tree hasher (20.7 / 7.5 ns with SipHash) |
+| `IdTable` rebuild per GC, 100 k live, 1 % / 10 % / 100 % of objects with IDs | ≈ 0 / +69 µs (4 %) / +707 µs (43 %) |
+| `IdTable` rebuild per GC, 1 M live, 1 % / 10 % / 100 % | ≈ 0 / +1.8 ms (8–10 %) / +21.7 ms (≈ doubles the pause) |
+| Inline ID slot alternative (+1 word per object) | 4.5–5.8 ns per object, paid by every instance |
+
+Verdict: the lazy side-table design stands. Rebuild cost is linear in *live* objects that have
+IDs, invisible at 1 % density and a bounded ≈ 2× pause only when every live object carries an ID
+at the 1 M scale. Two recommendations adopted: the `IdTable` uses an in-tree hash function, not
+SipHash (also supports ADR-007), and the table is double-buffered like the semispaces.
+
+## Open questions
+
+- Hash width: 32 bits (default) versus full SmallInteger range.
+- Inline ID slot: not now. Quantitative trigger from the spike — consider an extended header with
+  an inline ID only for a class whose instances reach ≥ 27–60 % ID density among ≥ 10^5 live,
+  *moving* objects. A mostly non-moving old generation would make this moot for long-lived
+  ID-bearing classes such as `Process`.
