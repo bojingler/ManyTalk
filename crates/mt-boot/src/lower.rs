@@ -1,0 +1,1373 @@
+//! Lowering a [`BootPlan`] into heap objects through an [`ImageBuilder`].
+//!
+//! This module fixes how every planned entity appears in the heap. The interpreter reads
+//! exactly these layouts (through `mt_core::layout` and `mt_bytecode::layout`); anything not
+//! fixed by those two modules is fixed here and recorded in ADR-005.
+//!
+//! # Class table
+//!
+//! Class records are defined in plan order (superclasses first) and then the metaclass
+//! records in the same order: for `n` planned classes, class `k` has index `k` and its
+//! metaclass index `n + k`. A class record carries the heap format of the Tonel shape
+//! ([`heap_format`]), `Branch::Value` for `#value` and `#abstract` classes, the number of
+//! named instance slots and the superclass index; a metaclass record is `Pointers`,
+//! `Branch::Identity`, the class object's slot count, and its superclass is the superclass's
+//! metaclass — for the root class the record of `Class` (or none without a `Class`). The
+//! record's `name_symbol` is the class name, or `#'Foo class'` for a metaclass.
+//! `ClassTable::set_immediates` names `SmallInteger`, `Character` and `SmallFloat` when the
+//! corpus declares them with `#type : #immediate`.
+//!
+//! # Objects and their tags
+//!
+//! | Object | Class of the object | Format, length | H1 tag |
+//! |---|---|---|---|
+//! | `nil`, `true`, `false` | `UndefinedObject`, `True`, `False` | `Pointers`, 0 slots, value branch, completed | `VALUE` |
+//! | Symbol, String, ByteArray, LargeInteger | the corpus class | `Bytes`, value branch, completed | `VALUE` |
+//! | Float | `Float` | `Words`, 1 word (binary64 bits), completed | `VALUE` |
+//! | class object | its metaclass | `Pointers`, `class_side` slots (≥ 15) | `RUNTIME` |
+//! | metaclass object | `Metaclass` | `Pointers`, `Metaclass`'s instance slots (15) | `RUNTIME` |
+//! | method dictionary and its two arrays | `Array` | `Pointers` | `RUNTIME` |
+//! | `CompiledMethod`, `CompiledBlock` | the corpus class | `CompiledCode`, 10 + literals | `RUNTIME` |
+//! | bytecodes | `ByteArray` | `Bytes`, completed value | `VALUE` |
+//! | TEMPS array and its pairs, PRAGMAS array and its pairs, PRIMITIVE declaration, block SOURCE span | `Array` | `Pointers` | `RUNTIME` |
+//! | `CaptureManifest` and its arrays | `CaptureManifest` / `Array` | `Pointers` | `RUNTIME` |
+//! | literal `#( )` array (nested ones too) | `Array` | `Pointers` | [`IMAGE_SHARED_TAG`] |
+//! | global binding, class-variable binding | `Array` (2 slots, `global_binding` layout) | `Pointers` | [`IMAGE_SHARED_TAG`] |
+//! | globals table and its two arrays | `Array` | `Pointers` | [`IMAGE_SHARED_TAG`] |
+//! | instances bound to `#globals` (`Processor`, `Smalltalk`, `Transcript`) | the named class | the class's format, named slots `nil` | [`IMAGE_SHARED_TAG`] |
+//! | special-objects array, class-table array, well-known-classes array, special-selectors array, symbol table and its array, INSTANCE_VARIABLE_NAMES, CLASS_VARIABLES and SUBCLASSES arrays, value descriptors | `Array` (descriptors: `ValueDescriptor`) | `Pointers` | `RUNTIME` |
+//!
+//! Every "`Array`" above is an ordinary identity `Array` instance: the corpus has no class
+//! for these runtime structures and the interpreter addresses them by slot index only.
+//!
+//! # Class and metaclass objects (`mt_core::layout::class_object`)
+//!
+//! A class object has `class_side.len()` slots: the fifteen runtime slots, then the
+//! class-instance variables. SUPERCLASS is the superclass's class object or `nil`;
+//! FORMAT is `class_object::encode(heap format, instance layout length)`; NAME the class
+//! Symbol; INSTANCE_VARIABLE_NAMES an Array of the Symbols of the slots this class adds;
+//! CLASS_VARIABLES an Array (possibly empty) of binding objects for the class variables this
+//! class declares; CATEGORY a Symbol or `nil`; COMMENT a String or `nil`; THIS_CLASS `nil`;
+//! CLASS_INDEX the SmallInteger class index; KIND `KIND_IDENTITY` / `KIND_VALUE` /
+//! `KIND_ABSTRACT`; DESCRIPTOR the completer's descriptor for a `#value` class, else `nil`;
+//! SUBCLASSES an Array (possibly empty) of the direct subclasses' class objects in plan
+//! order; PACKAGE the package Symbol; DOMAIN the `#domain` Symbol or `nil`.
+//!
+//! A metaclass object has `Metaclass`'s instance slots (fifteen): SUPERCLASS is the
+//! superclass's metaclass object, or for the root class the class object of `Class` (or
+//! `nil`); FORMAT is `encode(Pointers, class_side.len())`; NAME `nil`;
+//! INSTANCE_VARIABLE_NAMES the Symbols of the class-instance variables this class declares;
+//! CLASS_VARIABLES `nil` (class variables are reached through binding literals, never by
+//! lookup); CATEGORY and COMMENT `nil`; THIS_CLASS the class object; CLASS_INDEX the
+//! metaclass index; KIND `KIND_IDENTITY`; DESCRIPTOR `nil`; SUBCLASSES the direct
+//! subclasses' metaclass objects; PACKAGE the package Symbol; DOMAIN `nil`.
+//!
+//! # Method dictionaries (`mt_core::layout::method_dictionary`)
+//!
+//! One per class and per metaclass, even when empty. SELECTORS and METHODS are parallel
+//! Arrays of capacity `(SIZE + 1).next_power_of_two()`; entries `0..SIZE` are filled in plan
+//! order (package, file, source order), the rest is `nil`. Lookup is a linear scan over the
+//! first SIZE entries comparing Symbol identity.
+//!
+//! # Compiled code (`mt_bytecode::layout`)
+//!
+//! Slots 0–9 are the header, slots 10.. the literals in literal-index order.
+//!
+//! - **PRIMITIVE**: `nil`, or a 4-slot Array `[name Symbol, module Symbol or nil, effect
+//!   Symbol (`EffectCategory::symbol`), error-variable temp index SmallInteger or nil]`.
+//! - **BYTECODES**: a completed `ByteArray` value holding the bytecodes.
+//! - **TEMPS**: an Array (possibly empty) with one 2-slot Array `[name Symbol, kind Symbol]`
+//!   per temporary slot, kind `#argument`, `#temporary` or `#binding` (`TempKind::label`).
+//! - **PRAGMAS** (methods): `nil` when the method has none, else an Array with one 2-slot
+//!   Array `[selector Symbol, Array of the lowered literal arguments]` per pragma in source
+//!   order; `primitive:` is not among them (it is PRIMITIVE).
+//! - **SOURCE**: for a method a completed String value with the `pattern body` source, or
+//!   `nil` when sources are omitted (`BootOptions::include_sources`); for a block a 2-slot
+//!   Array `[start, end]` of SmallIntegers, the block's byte range in its method's source, or
+//!   `nil` when sources are omitted.
+//! - **HOME_METHOD** (blocks): the `CompiledMethod` object; **HOME_DEPTH** a SmallInteger;
+//!   **CONTAINS_NLR** `true`/`false`.
+//! - **MANIFEST** (blocks): a `CaptureManifest` instance whose slots follow the corpus
+//!   class's instance variables by name: `immutableBindings` and `mutableCells` are Arrays
+//!   of 3-slot Arrays `[name Symbol, scope level SmallInteger, index SmallInteger]` for the
+//!   entries of that kind (the `self` entry is not listed); `referencesSelf` a Boolean;
+//!   `homeDescriptor` a 4-slot Array `[class name Symbol, selector Symbol, depth
+//!   SmallInteger, hasNonLocalReturn Boolean]`; `nestedDependencies` an Array of the
+//!   MANIFEST objects of the block's directly nested block literals in literal order;
+//!   `hasNonLocalReturn` a Boolean.
+//!
+//! Literals: SmallIntegers and Characters are immediates; an integer outside ±2⁶² is a
+//! `LargeInteger` byte value (two's complement, little-endian, minimal); a Float a one-word
+//! value; Strings, Symbols and ByteArrays byte values (Symbols interned); `nil`/`true`/`false`
+//! the well-known objects; a literal array an identity `Array` tagged
+//! [`IMAGE_SHARED_TAG`] (there is no read-only bit yet, see the ADR); a block its
+//! `CompiledBlock` object; `Global` and `ClassVariable` literals the binding objects.
+//! Scaled decimals are rejected (no corpus class yet).
+//!
+//! # Globals (`mt_core::layout::globals_table`, `global_binding`)
+//!
+//! One binding `[KEY Symbol, VALUE]` per name of [`BootPlan::globals`]; the value is the
+//! class object for a class name, a fresh instance for a package `#globals` entry (identity
+//! classes only, named slots `nil`), otherwise `nil`. KEYS and BINDINGS are parallel Arrays
+//! sorted by name (byte order) with capacity `(SIZE + 1).next_power_of_two()`.
+//!
+//! # Special objects (`mt_core::layout::special_objects`)
+//!
+//! NIL/TRUE/FALSE; SMALLTALK the instance bound to the global `Smalltalk` (or `nil`);
+//! CLASS_TABLE an Array of the class objects by class index (class objects at `0..n`,
+//! metaclass objects at `n..2n`); SYMBOL_TABLE a 2-slot object with SYMBOLS (every interned
+//! Symbol sorted by byte order, capacity `(SIZE + 1).next_power_of_two()`) and SIZE;
+//! ENTRY_POINT `nil`; GLOBALS the globals table; SPECIAL_SELECTORS the 14 Symbols in
+//! `SpecialSelector` index order; WELL_KNOWN_CLASSES the class objects by
+//! `well_known_classes::NAMES`, `nil` where the corpus lacks the class.
+//!
+//! # Required corpus classes
+//!
+//! `UndefinedObject`, `True`, `False`, `Symbol`, `Array`, `ByteArray` and `Metaclass`
+//! always; `String` for comments and sources; `CompiledMethod`/`CompiledBlock`/
+//! `CaptureManifest` for methods and blocks; `LargeInteger`/`Float` for such literals;
+//! `ValueDescriptor` is passed to the completer when present.
+
+use std::collections::BTreeMap;
+use std::fmt;
+
+use mt_bytecode::layout::{block, method};
+use mt_bytecode::{
+    CaptureEntry, CaptureKind, CaptureManifest, CompiledBlock, Literal, PragmaDecl, PrimitiveDecl,
+    SpecialSelector, TempDecl,
+};
+use mt_core::layout::{
+    IMAGE_SHARED_TAG, class_object, global_binding, globals_table, method_dictionary,
+    special_objects, symbol_table, well_known_classes,
+};
+use mt_core::{Branch, ClassIndex, Format, Oop, Tag};
+use mt_syntax::tonel::{ClassKind, InstanceShape};
+
+use crate::bigint::BigInt;
+use crate::image::{
+    ClassHandles, ClassSpec, CoreClasses, ImageBuilder, WellKnownObjects, heap_format,
+};
+use crate::plan::{BootOptions, BootPlan, PlannedClass, PlannedMethod};
+use crate::values::ValueClassDecl;
+
+/// The ownership tag of the identity objects the boot creates for application code: the
+/// boot-created shared region (`mt_core::layout::IMAGE_SHARED_TAG`).
+pub const SHARED: Tag = Tag(IMAGE_SHARED_TAG);
+
+/// The instance variables of the corpus class `CaptureManifest` whose slots a MANIFEST fills.
+pub const CAPTURE_MANIFEST_SLOTS: [&str; 6] = [
+    "immutableBindings",
+    "mutableCells",
+    "referencesSelf",
+    "homeDescriptor",
+    "nestedDependencies",
+    "hasNonLocalReturn",
+];
+
+/// Capacity of a table array for `size` entries: a power of two with at least one trailing
+/// `nil`.
+pub fn table_capacity(size: usize) -> usize {
+    (size + 1).next_power_of_two()
+}
+
+/// Why a plan could not be lowered. `E` is the builder's error.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LowerError<E> {
+    /// The plan has errors; nothing was lowered.
+    PlanErrors(usize),
+    /// The heap refused an operation.
+    Builder(E),
+    /// A class the lowering needs is not in the plan.
+    MissingClass {
+        /// The class name.
+        name: String,
+        /// What it was needed for.
+        needed_for: String,
+    },
+    /// A Tonel shape without a heap format (`#ephemeron`).
+    UnsupportedShape {
+        /// The class.
+        class: String,
+        /// The shape.
+        shape: InstanceShape,
+    },
+    /// A literal kind without a lowering (scaled decimals).
+    UnsupportedLiteral {
+        /// `Class>>selector`.
+        method: String,
+        /// The literal text.
+        literal: String,
+    },
+    /// The corpus class `CaptureManifest` lacks an instance variable the manifest needs.
+    MissingSlot {
+        /// The class.
+        class: String,
+        /// The instance variable.
+        slot: String,
+    },
+    /// A method refers to a global the plan does not list.
+    UnknownGlobal {
+        /// `Class>>selector`, or `#globals` for a package manifest.
+        method: String,
+        /// The global name.
+        name: String,
+    },
+    /// A method refers to a class variable no class declares.
+    UnknownClassVariable {
+        /// `Class>>selector`.
+        method: String,
+        /// The declaring class.
+        class: String,
+        /// The variable.
+        name: String,
+    },
+    /// A package `#globals` entry names a value class; only identity classes are
+    /// instantiated at boot.
+    ValueGlobal {
+        /// The global.
+        global: String,
+        /// The class.
+        class: String,
+    },
+    /// An integer literal the lowering cannot read.
+    IntegerLiteral {
+        /// `Class>>selector`.
+        method: String,
+        /// The literal text.
+        text: String,
+    },
+}
+
+impl<E> From<E> for LowerError<E> {
+    fn from(error: E) -> Self {
+        LowerError::Builder(error)
+    }
+}
+
+impl<E: fmt::Display> fmt::Display for LowerError<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            LowerError::PlanErrors(n) => write!(f, "the plan has {n} errors"),
+            LowerError::Builder(e) => write!(f, "{e}"),
+            LowerError::MissingClass { name, needed_for } => {
+                write!(
+                    f,
+                    "the corpus defines no class {name}, needed for {needed_for}"
+                )
+            }
+            LowerError::UnsupportedShape { class, shape } => {
+                write!(f, "{class}: the heap has no format for the {shape:?} shape")
+            }
+            LowerError::UnsupportedLiteral { method, literal } => {
+                write!(
+                    f,
+                    "{method}: the literal {literal} has no heap representation yet"
+                )
+            }
+            LowerError::MissingSlot { class, slot } => {
+                write!(f, "{class} has no instance variable {slot}")
+            }
+            LowerError::UnknownGlobal { method, name } => {
+                write!(f, "{method}: the global {name} is not in the plan")
+            }
+            LowerError::UnknownClassVariable {
+                method,
+                class,
+                name,
+            } => write!(f, "{method}: {class} declares no class variable {name}"),
+            LowerError::ValueGlobal { global, class } => write!(
+                f,
+                "the global {global} names the value class {class}; only identity classes are instantiated at boot"
+            ),
+            LowerError::IntegerLiteral { method, text } => {
+                write!(f, "{method}: cannot read the integer literal {text}")
+            }
+        }
+    }
+}
+
+impl<E: fmt::Debug + fmt::Display> std::error::Error for LowerError<E> {}
+
+/// Counts of a lowering.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LowerStats {
+    /// Classes (each with a metaclass).
+    pub classes: usize,
+    /// Methods installed.
+    pub methods: usize,
+    /// Compiled blocks.
+    pub blocks: usize,
+    /// Interned symbols.
+    pub symbols: usize,
+    /// Global bindings.
+    pub globals: usize,
+    /// Literal arrays (nested ones included).
+    pub literal_arrays: usize,
+    /// `LargeInteger` literals.
+    pub large_integers: usize,
+    /// Float literals.
+    pub floats: usize,
+    /// String literals, comments and sources.
+    pub strings: usize,
+}
+
+impl fmt::Display for LowerStats {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} classes, {} methods, {} blocks, {} symbols, {} globals, {} literal arrays, {} large integers, {} floats, {} strings",
+            self.classes,
+            self.methods,
+            self.blocks,
+            self.symbols,
+            self.globals,
+            self.literal_arrays,
+            self.large_integers,
+            self.floats,
+            self.strings
+        )
+    }
+}
+
+type Res<T, B> = Result<T, LowerError<<B as ImageBuilder>::Error>>;
+
+/// Lowers a plan without errors into `builder` and installs the image root; the caller then
+/// writes the image ([`ImageBuilder::write_image`]).
+pub fn lower_plan<B: ImageBuilder>(
+    plan: &BootPlan,
+    options: &BootOptions,
+    builder: &mut B,
+) -> Res<LowerStats, B> {
+    if !plan.is_ok() {
+        return Err(LowerError::PlanErrors(plan.errors.len()));
+    }
+    let positions: BTreeMap<&str, usize> = plan
+        .classes
+        .iter()
+        .enumerate()
+        .map(|(k, c)| (c.name.as_str(), k))
+        .collect();
+    let indices = define_records(plan, builder, &positions)?;
+    let core = Core::resolve(plan, &positions, &indices)?;
+    builder.set_immediate_classes(
+        core.immediate(plan, &positions, &indices, "SmallInteger"),
+        core.immediate(plan, &positions, &indices, "Character"),
+        core.immediate(plan, &positions, &indices, "SmallFloat"),
+    )?;
+    let known = builder.install_well_known_objects(&CoreClasses {
+        undefined_object: core.undefined_object,
+        true_class: core.true_class,
+        false_class: core.false_class,
+        symbol: core.symbol,
+        byte_array: core.byte_array,
+    })?;
+    Lowering {
+        plan,
+        options,
+        b: builder,
+        indices,
+        core,
+        known,
+        classes: BTreeMap::new(),
+        subclasses: BTreeMap::new(),
+        global_bindings: BTreeMap::new(),
+        class_variable_bindings: BTreeMap::new(),
+        dictionaries: BTreeMap::new(),
+        manifest_slots: None,
+        smalltalk: None,
+        stats: LowerStats::default(),
+    }
+    .run()
+}
+
+fn branch_of(kind: ClassKind) -> Branch {
+    match kind {
+        ClassKind::Identity => Branch::Identity,
+        ClassKind::Value | ClassKind::Abstract => Branch::Value,
+    }
+}
+
+fn kind_code(kind: ClassKind) -> i64 {
+    match kind {
+        ClassKind::Identity => class_object::KIND_IDENTITY,
+        ClassKind::Value => class_object::KIND_VALUE,
+        ClassKind::Abstract => class_object::KIND_ABSTRACT,
+    }
+}
+
+fn format_of<E>(class: &PlannedClass) -> Result<Format, LowerError<E>> {
+    heap_format(class.shape).ok_or_else(|| LowerError::UnsupportedShape {
+        class: class.name.clone(),
+        shape: class.shape,
+    })
+}
+
+/// Defines the class records, then the metaclass records; answers `(class, metaclass)`
+/// indices per plan position.
+fn define_records<B: ImageBuilder>(
+    plan: &BootPlan,
+    b: &mut B,
+    positions: &BTreeMap<&str, usize>,
+) -> Res<Vec<(ClassIndex, ClassIndex)>, B> {
+    let mut class_indices = Vec::with_capacity(plan.classes.len());
+    for class in &plan.classes {
+        let superclass = class
+            .superclass
+            .as_deref()
+            .map(|s| class_indices[positions[s]]);
+        let index = b.define_class(ClassSpec {
+            format: format_of(class)?,
+            branch: branch_of(class.kind),
+            instance_size: class.layout.instance.len() as u32,
+            superclass,
+        })?;
+        class_indices.push(index);
+    }
+    let class_class = positions.get("Class").map(|&p| class_indices[p]);
+    let mut meta_indices = Vec::with_capacity(plan.classes.len());
+    for class in &plan.classes {
+        let superclass = match class.superclass.as_deref() {
+            Some(s) => Some(meta_indices[positions[s]]),
+            None => class_class,
+        };
+        let index = b.define_class(ClassSpec {
+            format: Format::Pointers,
+            branch: Branch::Identity,
+            instance_size: class.layout.class_side.len() as u32,
+            superclass,
+        })?;
+        meta_indices.push(index);
+    }
+    Ok(class_indices.into_iter().zip(meta_indices).collect())
+}
+
+/// The class indices the lowering needs by name.
+struct Core {
+    undefined_object: ClassIndex,
+    true_class: ClassIndex,
+    false_class: ClassIndex,
+    symbol: ClassIndex,
+    byte_array: ClassIndex,
+    array: ClassIndex,
+    metaclass: ClassIndex,
+    metaclass_slots: usize,
+    string: Option<ClassIndex>,
+    large_integer: Option<ClassIndex>,
+    float: Option<ClassIndex>,
+    compiled_method: Option<ClassIndex>,
+    compiled_block: Option<ClassIndex>,
+    capture_manifest: Option<ClassIndex>,
+    value_descriptor: Option<ClassIndex>,
+}
+
+impl Core {
+    fn resolve<E>(
+        plan: &BootPlan,
+        positions: &BTreeMap<&str, usize>,
+        indices: &[(ClassIndex, ClassIndex)],
+    ) -> Result<Core, LowerError<E>> {
+        let optional = |name: &str| positions.get(name).map(|&p| indices[p].0);
+        let required = |name: &str, needed_for: &str| {
+            optional(name).ok_or_else(|| LowerError::MissingClass {
+                name: name.to_string(),
+                needed_for: needed_for.to_string(),
+            })
+        };
+        Ok(Core {
+            undefined_object: required("UndefinedObject", "nil")?,
+            true_class: required("True", "true")?,
+            false_class: required("False", "false")?,
+            symbol: required("Symbol", "the symbol table")?,
+            byte_array: required("ByteArray", "bytecodes and the value-domain state")?,
+            array: required("Array", "the special-objects array and the runtime tables")?,
+            metaclass: required("Metaclass", "the metaclass objects")?,
+            metaclass_slots: plan
+                .class("Metaclass")
+                .map_or(class_object::SLOT_COUNT, |c| c.layout.instance.len()),
+            string: optional("String"),
+            large_integer: optional("LargeInteger"),
+            float: optional("Float"),
+            compiled_method: optional("CompiledMethod"),
+            compiled_block: optional("CompiledBlock"),
+            capture_manifest: optional("CaptureManifest"),
+            value_descriptor: optional("ValueDescriptor"),
+        })
+    }
+
+    /// The class index of an immediate class, when the corpus declares it as such.
+    fn immediate(
+        &self,
+        plan: &BootPlan,
+        positions: &BTreeMap<&str, usize>,
+        indices: &[(ClassIndex, ClassIndex)],
+        name: &str,
+    ) -> Option<ClassIndex> {
+        let &position = positions.get(name)?;
+        (plan.classes[position].shape == InstanceShape::Immediate).then(|| indices[position].0)
+    }
+}
+
+/// Slot indices of a `CaptureManifest` instance.
+#[derive(Clone, Copy)]
+struct ManifestSlots {
+    len: usize,
+    immutable_bindings: usize,
+    mutable_cells: usize,
+    references_self: usize,
+    home_descriptor: usize,
+    nested_dependencies: usize,
+    has_non_local_return: usize,
+}
+
+struct Dictionary<H> {
+    selectors: H,
+    methods: H,
+    next: usize,
+}
+
+struct Lowering<'a, B: ImageBuilder> {
+    plan: &'a BootPlan,
+    options: &'a BootOptions,
+    b: &'a mut B,
+    indices: Vec<(ClassIndex, ClassIndex)>,
+    core: Core,
+    known: WellKnownObjects<B::Handle>,
+    classes: BTreeMap<String, ClassHandles<B::Handle>>,
+    subclasses: BTreeMap<String, Vec<String>>,
+    global_bindings: BTreeMap<String, B::Handle>,
+    class_variable_bindings: BTreeMap<String, BTreeMap<String, B::Handle>>,
+    dictionaries: BTreeMap<(String, bool), Dictionary<B::Handle>>,
+    manifest_slots: Option<ManifestSlots>,
+    smalltalk: Option<B::Handle>,
+    stats: LowerStats,
+}
+
+impl<B: ImageBuilder> Lowering<'_, B> {
+    fn run(mut self) -> Res<LowerStats, B> {
+        self.create_class_objects()?;
+        self.fill_class_objects()?;
+        self.create_method_dictionaries()?;
+        self.create_global_bindings()?;
+        self.lower_methods()?;
+        self.bind_globals()?;
+        let special = self.special_objects()?;
+        self.b.set_image_root(special)?;
+        self.stats.classes = self.plan.classes.len();
+        self.stats.globals = self.plan.globals.len();
+        Ok(self.stats)
+    }
+
+    // ----- small helpers --------------------------------------------------------------
+
+    fn nil(&self) -> B::Handle {
+        self.known.nil
+    }
+
+    fn boolean(&self, value: bool) -> B::Handle {
+        if value {
+            self.known.true_object
+        } else {
+            self.known.false_object
+        }
+    }
+
+    fn sym(&mut self, name: &str) -> Res<B::Handle, B> {
+        Ok(self.b.intern_symbol(name)?)
+    }
+
+    fn int(&mut self, value: i64) -> Res<B::Handle, B> {
+        Ok(self.b.small_integer(value)?)
+    }
+
+    fn set(&mut self, object: B::Handle, index: usize, value: B::Handle) -> Res<(), B> {
+        Ok(self.b.set_slot(object, index, value)?)
+    }
+
+    fn array(&mut self, len: usize, tag: Tag) -> Res<B::Handle, B> {
+        Ok(self
+            .b
+            .allocate(self.core.array, Format::Pointers, len, tag)?)
+    }
+
+    fn array_of(&mut self, items: &[B::Handle], tag: Tag) -> Res<B::Handle, B> {
+        let array = self.array(items.len(), tag)?;
+        for (i, item) in items.iter().enumerate() {
+            self.set(array, i, *item)?;
+        }
+        Ok(array)
+    }
+
+    fn symbols_array(&mut self, names: &[String], tag: Tag) -> Res<B::Handle, B> {
+        let array = self.array(names.len(), tag)?;
+        for (i, name) in names.iter().enumerate() {
+            let symbol = self.sym(name)?;
+            self.set(array, i, symbol)?;
+        }
+        Ok(array)
+    }
+
+    fn string(&mut self, text: &str, needed_for: &str) -> Res<B::Handle, B> {
+        let class = self.required(self.core.string, "String", needed_for)?;
+        self.stats.strings += 1;
+        Ok(self.b.value_bytes(class, text.as_bytes())?)
+    }
+
+    fn required(
+        &self,
+        index: Option<ClassIndex>,
+        name: &str,
+        needed_for: &str,
+    ) -> Res<ClassIndex, B> {
+        index.ok_or_else(|| LowerError::MissingClass {
+            name: name.to_string(),
+            needed_for: needed_for.to_string(),
+        })
+    }
+
+    /// A binding object `[KEY, nil]` in the boot-created shared region.
+    fn binding(&mut self, key: &str) -> Res<B::Handle, B> {
+        let binding = self.array(global_binding::SLOT_COUNT, SHARED)?;
+        let symbol = self.sym(key)?;
+        self.set(binding, global_binding::KEY, symbol)?;
+        Ok(binding)
+    }
+
+    fn handles(&self, class_name: &str) -> ClassHandles<B::Handle> {
+        self.classes[class_name]
+    }
+
+    // ----- classes --------------------------------------------------------------------
+
+    fn create_class_objects(&mut self) -> Res<(), B> {
+        let plan = self.plan;
+        for (k, class) in plan.classes.iter().enumerate() {
+            let (index, meta_index) = self.indices[k];
+            let class_object = self.b.allocate(
+                meta_index,
+                Format::Pointers,
+                class.layout.class_side.len(),
+                Tag::RUNTIME,
+            )?;
+            let metaclass = self.b.allocate(
+                self.core.metaclass,
+                Format::Pointers,
+                self.core.metaclass_slots,
+                Tag::RUNTIME,
+            )?;
+            self.classes.insert(
+                class.name.clone(),
+                ClassHandles {
+                    class: class_object,
+                    index,
+                    metaclass,
+                    meta_index,
+                },
+            );
+            if let Some(superclass) = &class.superclass {
+                self.subclasses
+                    .entry(superclass.clone())
+                    .or_default()
+                    .push(class.name.clone());
+            }
+        }
+        Ok(())
+    }
+
+    fn fill_class_objects(&mut self) -> Res<(), B> {
+        let plan = self.plan;
+        let class_class = self.classes.get("Class").map(|h| h.class);
+        for class in &plan.classes {
+            let h = self.handles(&class.name);
+            let superclass = class.superclass.as_deref().map(|s| self.handles(s));
+            let name = self.sym(&class.name)?;
+            let package = self.sym(&class.package)?;
+            let format = format_of(class)?;
+            let subclasses: Vec<ClassHandles<B::Handle>> = self
+                .subclasses
+                .get(&class.name)
+                .map(|names| names.iter().map(|n| self.handles(n)).collect())
+                .unwrap_or_default();
+
+            // The class object.
+            let value = superclass.map_or(self.nil(), |s| s.class);
+            self.set(h.class, class_object::SUPERCLASS, value)?;
+            let value = self.int(class_object::encode(
+                format,
+                class.layout.instance.len() as u32,
+            ))?;
+            self.set(h.class, class_object::FORMAT, value)?;
+            self.set(h.class, class_object::NAME, name)?;
+            let value = self.symbols_array(&class.own_slots, Tag::RUNTIME)?;
+            self.set(h.class, class_object::INSTANCE_VARIABLE_NAMES, value)?;
+            let mut bindings = Vec::with_capacity(class.class_vars.len());
+            for variable in &class.class_vars {
+                let binding = self.binding(variable)?;
+                self.class_variable_bindings
+                    .entry(class.name.clone())
+                    .or_default()
+                    .insert(variable.clone(), binding);
+                bindings.push(binding);
+            }
+            let value = self.array_of(&bindings, Tag::RUNTIME)?;
+            self.set(h.class, class_object::CLASS_VARIABLES, value)?;
+            let value = match &class.category {
+                Some(category) => self.sym(category)?,
+                None => self.nil(),
+            };
+            self.set(h.class, class_object::CATEGORY, value)?;
+            let value = match &class.comment {
+                Some(comment) => self.string(comment, "class comments")?,
+                None => self.nil(),
+            };
+            self.set(h.class, class_object::COMMENT, value)?;
+            let value = self.int(i64::from(h.index.get()))?;
+            self.set(h.class, class_object::CLASS_INDEX, value)?;
+            let value = self.int(kind_code(class.kind))?;
+            self.set(h.class, class_object::KIND, value)?;
+            let descriptor = if class.kind == ClassKind::Value {
+                let decl = ValueClassDecl {
+                    class_index: h.index,
+                    name: &class.name,
+                    kind: class.kind,
+                    fields: &class.layout.instance,
+                    own_fields: &class.own_slots,
+                    equality_key: &class.equality_key,
+                    constraints: &class.constraints,
+                    domain: class.domain.as_deref(),
+                    format,
+                    immediate: class.shape == InstanceShape::Immediate,
+                    superclass: superclass.map(|s| s.index),
+                    descriptor_class: self.core.value_descriptor,
+                };
+                Some(self.b.declare_value_class(&decl)?)
+            } else {
+                None
+            };
+            let value = descriptor.unwrap_or(self.nil());
+            self.set(h.class, class_object::DESCRIPTOR, value)?;
+            let items: Vec<B::Handle> = subclasses.iter().map(|s| s.class).collect();
+            let value = self.array_of(&items, Tag::RUNTIME)?;
+            self.set(h.class, class_object::SUBCLASSES, value)?;
+            self.set(h.class, class_object::PACKAGE, package)?;
+            let value = match &class.domain {
+                Some(domain) => self.sym(domain)?,
+                None => self.nil(),
+            };
+            self.set(h.class, class_object::DOMAIN, value)?;
+            self.b
+                .complete_class_record(h.index, name, h.class, descriptor)?;
+
+            // The metaclass object.
+            let value = superclass
+                .map(|s| s.metaclass)
+                .or(class_class)
+                .unwrap_or(self.nil());
+            self.set(h.metaclass, class_object::SUPERCLASS, value)?;
+            let value = self.int(class_object::encode(
+                Format::Pointers,
+                class.layout.class_side.len() as u32,
+            ))?;
+            self.set(h.metaclass, class_object::FORMAT, value)?;
+            let value = self.symbols_array(&class.class_inst_vars, Tag::RUNTIME)?;
+            self.set(h.metaclass, class_object::INSTANCE_VARIABLE_NAMES, value)?;
+            self.set(h.metaclass, class_object::THIS_CLASS, h.class)?;
+            let value = self.int(i64::from(h.meta_index.get()))?;
+            self.set(h.metaclass, class_object::CLASS_INDEX, value)?;
+            let value = self.int(class_object::KIND_IDENTITY)?;
+            self.set(h.metaclass, class_object::KIND, value)?;
+            let items: Vec<B::Handle> = subclasses.iter().map(|s| s.metaclass).collect();
+            let value = self.array_of(&items, Tag::RUNTIME)?;
+            self.set(h.metaclass, class_object::SUBCLASSES, value)?;
+            self.set(h.metaclass, class_object::PACKAGE, package)?;
+            let meta_name = self.sym(&format!("{} class", class.name))?;
+            self.b
+                .complete_class_record(h.meta_index, meta_name, h.metaclass, None)?;
+        }
+        Ok(())
+    }
+
+    fn create_method_dictionaries(&mut self) -> Res<(), B> {
+        let plan = self.plan;
+        let mut counts: BTreeMap<(&str, bool), usize> = BTreeMap::new();
+        for m in &plan.methods {
+            *counts
+                .entry((m.class_name.as_str(), m.class_side))
+                .or_default() += 1;
+        }
+        for class in &plan.classes {
+            let h = self.handles(&class.name);
+            for class_side in [false, true] {
+                let size = counts
+                    .get(&(class.name.as_str(), class_side))
+                    .copied()
+                    .unwrap_or(0);
+                let dictionary = self.array(method_dictionary::SLOT_COUNT, Tag::RUNTIME)?;
+                let selectors = self.array(table_capacity(size), Tag::RUNTIME)?;
+                let methods = self.array(table_capacity(size), Tag::RUNTIME)?;
+                self.set(dictionary, method_dictionary::SELECTORS, selectors)?;
+                self.set(dictionary, method_dictionary::METHODS, methods)?;
+                let value = self.int(size as i64)?;
+                self.set(dictionary, method_dictionary::SIZE, value)?;
+                let owner = if class_side { h.metaclass } else { h.class };
+                self.set(owner, class_object::METHOD_DICTIONARY, dictionary)?;
+                self.dictionaries.insert(
+                    (class.name.clone(), class_side),
+                    Dictionary {
+                        selectors,
+                        methods,
+                        next: 0,
+                    },
+                );
+            }
+        }
+        Ok(())
+    }
+
+    fn create_global_bindings(&mut self) -> Res<(), B> {
+        let plan = self.plan;
+        for name in &plan.globals {
+            let binding = self.binding(name)?;
+            self.global_bindings.insert(name.clone(), binding);
+        }
+        Ok(())
+    }
+
+    fn bind_globals(&mut self) -> Res<(), B> {
+        let plan = self.plan;
+        for class in &plan.classes {
+            let binding = self.global_bindings[&class.name];
+            let value = self.handles(&class.name).class;
+            self.set(binding, global_binding::VALUE, value)?;
+        }
+        for (global, class_name) in &plan.global_instances {
+            let binding = self.global_bindings.get(global).copied().ok_or_else(|| {
+                LowerError::UnknownGlobal {
+                    method: "#globals".to_string(),
+                    name: global.clone(),
+                }
+            })?;
+            let class = plan
+                .class(class_name)
+                .ok_or_else(|| LowerError::MissingClass {
+                    name: class_name.clone(),
+                    needed_for: format!("the global {global}"),
+                })?;
+            if class.kind != ClassKind::Identity {
+                return Err(LowerError::ValueGlobal {
+                    global: global.clone(),
+                    class: class_name.clone(),
+                });
+            }
+            let format = format_of(class)?;
+            let h = self.handles(class_name);
+            let instance = self.b.allocate(
+                h.index,
+                format,
+                if format == Format::Pointers {
+                    class.layout.instance.len()
+                } else {
+                    0
+                },
+                SHARED,
+            )?;
+            self.set(binding, global_binding::VALUE, instance)?;
+            if global == "Smalltalk" {
+                self.smalltalk = Some(instance);
+            }
+        }
+        Ok(())
+    }
+
+    // ----- methods --------------------------------------------------------------------
+
+    fn lower_methods(&mut self) -> Res<(), B> {
+        let plan = self.plan;
+        for planned in &plan.methods {
+            let mark = self.b.mark();
+            let method = self.lower_method(planned)?;
+            let selector = self.sym(&planned.selector)?;
+            let dictionary = self
+                .dictionaries
+                .get_mut(&(planned.class_name.clone(), planned.class_side))
+                .expect("every planned method belongs to a planned class");
+            let (selectors, methods, i) =
+                (dictionary.selectors, dictionary.methods, dictionary.next);
+            dictionary.next += 1;
+            self.set(selectors, i, selector)?;
+            self.set(methods, i, method)?;
+            self.b.release_to(mark);
+            self.stats.methods += 1;
+        }
+        Ok(())
+    }
+
+    fn lower_method(&mut self, planned: &PlannedMethod) -> Res<B::Handle, B> {
+        let m = &planned.method;
+        let reference = m.reference();
+        let class = self.required(
+            self.core.compiled_method,
+            "CompiledMethod",
+            "compiled methods",
+        )?;
+        let h = self.handles(&planned.class_name);
+        let owner = if planned.class_side {
+            h.metaclass
+        } else {
+            h.class
+        };
+        let object = self.b.allocate(
+            class,
+            Format::CompiledCode,
+            method::LITERALS_START + m.literals.len(),
+            Tag::RUNTIME,
+        )?;
+        let value = self.int(i64::from(m.num_args))?;
+        self.set(object, method::NUM_ARGS, value)?;
+        let value = self.int(i64::from(m.num_temps))?;
+        self.set(object, method::NUM_TEMPS, value)?;
+        let value = self.int(i64::from(m.max_stack))?;
+        self.set(object, method::MAX_STACK, value)?;
+        let value = self.sym(&m.selector)?;
+        self.set(object, method::SELECTOR, value)?;
+        self.set(object, method::CLASS, owner)?;
+        let value = match &m.primitive {
+            Some(primitive) => self.primitive_declaration(primitive, &m.temps)?,
+            None => self.nil(),
+        };
+        self.set(object, method::PRIMITIVE, value)?;
+        let value = self.b.value_bytes(self.core.byte_array, &m.bytecodes)?;
+        self.set(object, method::BYTECODES, value)?;
+        let value = self.temps_array(&m.temps)?;
+        self.set(object, method::TEMPS, value)?;
+        let value = if m.pragmas.is_empty() {
+            self.nil()
+        } else {
+            self.pragmas_array(&m.pragmas, object, &reference)?
+        };
+        self.set(object, method::PRAGMAS, value)?;
+        let value = if self.options.include_sources {
+            self.string(&planned.source, "method sources")?
+        } else {
+            self.nil()
+        };
+        self.set(object, method::SOURCE, value)?;
+        for (i, literal) in m.literals.iter().enumerate() {
+            let value = self.literal(literal, object, &reference)?;
+            self.set(object, method::LITERALS_START + i, value)?;
+        }
+        Ok(object)
+    }
+
+    fn lower_block(
+        &mut self,
+        compiled: &CompiledBlock,
+        home: B::Handle,
+        reference: &str,
+    ) -> Res<B::Handle, B> {
+        let class = self.required(self.core.compiled_block, "CompiledBlock", "blocks")?;
+        let object = self.b.allocate(
+            class,
+            Format::CompiledCode,
+            block::LITERALS_START + compiled.literals.len(),
+            Tag::RUNTIME,
+        )?;
+        let value = self.int(i64::from(compiled.num_args))?;
+        self.set(object, block::NUM_ARGS, value)?;
+        let value = self.int(i64::from(compiled.num_temps))?;
+        self.set(object, block::NUM_TEMPS, value)?;
+        let value = self.int(i64::from(compiled.max_stack))?;
+        self.set(object, block::MAX_STACK, value)?;
+        self.set(object, block::HOME_METHOD, home)?;
+        let value = self.int(i64::from(compiled.home_depth))?;
+        self.set(object, block::HOME_DEPTH, value)?;
+        let value = self.boolean(compiled.contains_lexical_nlr);
+        self.set(object, block::CONTAINS_NLR, value)?;
+        let value = self
+            .b
+            .value_bytes(self.core.byte_array, &compiled.bytecodes)?;
+        self.set(object, block::BYTECODES, value)?;
+        let value = self.temps_array(&compiled.temps)?;
+        self.set(object, block::TEMPS, value)?;
+        let value = if self.options.include_sources {
+            let start = self.int(compiled.source_span.start as i64)?;
+            let end = self.int(compiled.source_span.end as i64)?;
+            self.array_of(&[start, end], Tag::RUNTIME)?
+        } else {
+            self.nil()
+        };
+        self.set(object, block::SOURCE, value)?;
+        let mut nested = Vec::new();
+        for (i, literal) in compiled.literals.iter().enumerate() {
+            let value = self.literal(literal, home, reference)?;
+            self.set(object, block::LITERALS_START + i, value)?;
+            if matches!(literal, Literal::Block(_)) {
+                nested.push(self.b.slot(value, block::MANIFEST)?);
+            }
+        }
+        let manifest = self.manifest(&compiled.manifest, &nested)?;
+        self.set(object, block::MANIFEST, manifest)?;
+        self.stats.blocks += 1;
+        Ok(object)
+    }
+
+    fn manifest_slots(&mut self) -> Res<ManifestSlots, B> {
+        if let Some(slots) = self.manifest_slots {
+            return Ok(slots);
+        }
+        let class = self
+            .plan
+            .class("CaptureManifest")
+            .ok_or_else(|| LowerError::MissingClass {
+                name: "CaptureManifest".to_string(),
+                needed_for: "block manifests".to_string(),
+            })?;
+        let index = |slot: &str| {
+            class
+                .layout
+                .instance
+                .iter()
+                .position(|name| name == slot)
+                .ok_or_else(|| LowerError::MissingSlot {
+                    class: class.name.clone(),
+                    slot: slot.to_string(),
+                })
+        };
+        let slots = ManifestSlots {
+            len: class.layout.instance.len(),
+            immutable_bindings: index(CAPTURE_MANIFEST_SLOTS[0])?,
+            mutable_cells: index(CAPTURE_MANIFEST_SLOTS[1])?,
+            references_self: index(CAPTURE_MANIFEST_SLOTS[2])?,
+            home_descriptor: index(CAPTURE_MANIFEST_SLOTS[3])?,
+            nested_dependencies: index(CAPTURE_MANIFEST_SLOTS[4])?,
+            has_non_local_return: index(CAPTURE_MANIFEST_SLOTS[5])?,
+        };
+        self.manifest_slots = Some(slots);
+        Ok(slots)
+    }
+
+    fn manifest(&mut self, manifest: &CaptureManifest, nested: &[B::Handle]) -> Res<B::Handle, B> {
+        let class = self.required(
+            self.core.capture_manifest,
+            "CaptureManifest",
+            "block manifests",
+        )?;
+        let slots = self.manifest_slots()?;
+        let object = self
+            .b
+            .allocate(class, Format::Pointers, slots.len, Tag::RUNTIME)?;
+        let value = self.entries(&manifest.entries, CaptureKind::ImmutableBinding)?;
+        self.set(object, slots.immutable_bindings, value)?;
+        let value = self.entries(&manifest.entries, CaptureKind::MutableCell)?;
+        self.set(object, slots.mutable_cells, value)?;
+        let value = self.boolean(manifest.references_self());
+        self.set(object, slots.references_self, value)?;
+        let home = &manifest.home_descriptor;
+        let class_name = self.sym(&home.class_name)?;
+        let selector = self.sym(&home.selector)?;
+        let depth = self.int(i64::from(home.depth))?;
+        let has_nlr = self.boolean(home.has_non_local_return);
+        let value = self.array_of(&[class_name, selector, depth, has_nlr], Tag::RUNTIME)?;
+        self.set(object, slots.home_descriptor, value)?;
+        let value = self.array_of(nested, Tag::RUNTIME)?;
+        self.set(object, slots.nested_dependencies, value)?;
+        let value = self.boolean(home.has_non_local_return);
+        self.set(object, slots.has_non_local_return, value)?;
+        Ok(object)
+    }
+
+    fn entries(&mut self, entries: &[CaptureEntry], kind: CaptureKind) -> Res<B::Handle, B> {
+        let mut items = Vec::new();
+        for entry in entries.iter().filter(|e| e.kind == kind) {
+            let name = self.sym(&entry.name)?;
+            let level = self.int(i64::from(entry.scope_level))?;
+            let index = self.int(i64::from(entry.index))?;
+            items.push(self.array_of(&[name, level, index], Tag::RUNTIME)?);
+        }
+        self.array_of(&items, Tag::RUNTIME)
+    }
+
+    fn temps_array(&mut self, temps: &[TempDecl]) -> Res<B::Handle, B> {
+        let array = self.array(temps.len(), Tag::RUNTIME)?;
+        for (i, temp) in temps.iter().enumerate() {
+            let name = self.sym(&temp.name)?;
+            let kind = self.sym(temp.kind.label())?;
+            let pair = self.array_of(&[name, kind], Tag::RUNTIME)?;
+            self.set(array, i, pair)?;
+        }
+        Ok(array)
+    }
+
+    fn pragmas_array(
+        &mut self,
+        pragmas: &[PragmaDecl],
+        home: B::Handle,
+        reference: &str,
+    ) -> Res<B::Handle, B> {
+        let array = self.array(pragmas.len(), Tag::RUNTIME)?;
+        for (i, pragma) in pragmas.iter().enumerate() {
+            let selector = self.sym(&pragma.selector)?;
+            let arguments = self.array(pragma.arguments.len(), Tag::RUNTIME)?;
+            for (j, argument) in pragma.arguments.iter().enumerate() {
+                let value = self.literal(argument, home, reference)?;
+                self.set(arguments, j, value)?;
+            }
+            let pair = self.array_of(&[selector, arguments], Tag::RUNTIME)?;
+            self.set(array, i, pair)?;
+        }
+        Ok(array)
+    }
+
+    fn primitive_declaration(
+        &mut self,
+        primitive: &PrimitiveDecl,
+        temps: &[TempDecl],
+    ) -> Res<B::Handle, B> {
+        let name = self.sym(&primitive.name)?;
+        let module = match &primitive.module {
+            Some(module) => self.sym(module)?,
+            None => self.nil(),
+        };
+        let effect = self.sym(primitive.effect.symbol())?;
+        let error_index = primitive
+            .error_variable
+            .as_ref()
+            .and_then(|variable| temps.iter().position(|t| t.name == *variable));
+        let error = match error_index {
+            Some(index) => self.int(index as i64)?,
+            None => self.nil(),
+        };
+        self.array_of(&[name, module, effect, error], Tag::RUNTIME)
+    }
+
+    fn literal(
+        &mut self,
+        literal: &Literal,
+        home: B::Handle,
+        reference: &str,
+    ) -> Res<B::Handle, B> {
+        match literal {
+            Literal::Integer { text, value } => {
+                if let Some(v) = value.filter(|v| Oop::fits_small_integer(*v)) {
+                    return self.int(v);
+                }
+                let number = match value {
+                    Some(v) => BigInt::from_i64(*v),
+                    None => {
+                        BigInt::parse_literal(text).ok_or_else(|| LowerError::IntegerLiteral {
+                            method: reference.to_string(),
+                            text: text.clone(),
+                        })?
+                    }
+                };
+                if let Some(v) = number.to_i64().filter(|v| Oop::fits_small_integer(*v)) {
+                    return self.int(v);
+                }
+                let class = self.required(
+                    self.core.large_integer,
+                    "LargeInteger",
+                    "integer literals beyond the SmallInteger range",
+                )?;
+                self.stats.large_integers += 1;
+                Ok(self.b.value_bytes(class, &number.to_twos_complement_le())?)
+            }
+            Literal::Float { value, .. } => {
+                let class = self.required(self.core.float, "Float", "float literals")?;
+                self.stats.floats += 1;
+                Ok(self.b.value_words(class, &[value.to_bits()])?)
+            }
+            Literal::ScaledDecimal { text, .. } => Err(LowerError::UnsupportedLiteral {
+                method: reference.to_string(),
+                literal: text.clone(),
+            }),
+            Literal::String(text) => self.string(text, "string literals"),
+            Literal::Symbol(name) => self.sym(name),
+            Literal::Character(c) => Ok(self.b.character(*c)?),
+            Literal::Array(items) => {
+                self.stats.literal_arrays += 1;
+                let array = self.array(items.len(), SHARED)?;
+                for (i, item) in items.iter().enumerate() {
+                    let value = self.literal(item, home, reference)?;
+                    self.set(array, i, value)?;
+                }
+                Ok(array)
+            }
+            Literal::ByteArray(bytes) => Ok(self.b.value_bytes(self.core.byte_array, bytes)?),
+            Literal::Nil => Ok(self.nil()),
+            Literal::True => Ok(self.boolean(true)),
+            Literal::False => Ok(self.boolean(false)),
+            Literal::Block(compiled) => self.lower_block(compiled, home, reference),
+            Literal::Global(name) => {
+                self.global_bindings
+                    .get(name)
+                    .copied()
+                    .ok_or_else(|| LowerError::UnknownGlobal {
+                        method: reference.to_string(),
+                        name: name.clone(),
+                    })
+            }
+            Literal::ClassVariable { class_name, name } => self
+                .class_variable_bindings
+                .get(class_name)
+                .and_then(|variables| variables.get(name))
+                .copied()
+                .ok_or_else(|| LowerError::UnknownClassVariable {
+                    method: reference.to_string(),
+                    class: class_name.clone(),
+                    name: name.clone(),
+                }),
+        }
+    }
+
+    // ----- the image root -------------------------------------------------------------
+
+    fn special_objects(&mut self) -> Res<B::Handle, B> {
+        let plan = self.plan;
+        let special = self.array(special_objects::COUNT, Tag::RUNTIME)?;
+        let (nil, t, f) = (self.nil(), self.boolean(true), self.boolean(false));
+        self.set(special, special_objects::NIL, nil)?;
+        self.set(special, special_objects::TRUE, t)?;
+        self.set(special, special_objects::FALSE, f)?;
+        let smalltalk = self.smalltalk.unwrap_or(nil);
+        self.set(special, special_objects::SMALLTALK, smalltalk)?;
+        self.set(special, special_objects::ENTRY_POINT, nil)?;
+
+        // Class table: class objects at 0..n, metaclass objects at n..2n.
+        let n = plan.classes.len();
+        let table = self.array(2 * n, Tag::RUNTIME)?;
+        for (k, class) in plan.classes.iter().enumerate() {
+            let h = self.handles(&class.name);
+            self.set(table, k, h.class)?;
+            self.set(table, n + k, h.metaclass)?;
+        }
+        self.set(special, special_objects::CLASS_TABLE, table)?;
+
+        // Special selectors.
+        let selectors = self.array(SpecialSelector::ALL.len(), Tag::RUNTIME)?;
+        for (i, selector) in SpecialSelector::ALL.iter().enumerate() {
+            let symbol = self.sym(selector.selector())?;
+            self.set(selectors, i, symbol)?;
+        }
+        self.set(special, special_objects::SPECIAL_SELECTORS, selectors)?;
+
+        // Well-known classes.
+        let well_known = self.array(well_known_classes::COUNT, Tag::RUNTIME)?;
+        for (i, name) in well_known_classes::NAMES.iter().enumerate() {
+            let value = self.classes.get(*name).map_or(nil, |h| h.class);
+            self.set(well_known, i, value)?;
+        }
+        self.set(special, special_objects::WELL_KNOWN_CLASSES, well_known)?;
+
+        // Globals table.
+        let globals = self.array(globals_table::SLOT_COUNT, SHARED)?;
+        let capacity = table_capacity(plan.globals.len());
+        let keys = self.array(capacity, SHARED)?;
+        let bindings = self.array(capacity, SHARED)?;
+        for (i, name) in plan.globals.iter().enumerate() {
+            let key = self.sym(name)?;
+            self.set(keys, i, key)?;
+            let binding = self.global_bindings[name];
+            self.set(bindings, i, binding)?;
+        }
+        self.set(globals, globals_table::KEYS, keys)?;
+        self.set(globals, globals_table::BINDINGS, bindings)?;
+        let size = self.int(plan.globals.len() as i64)?;
+        self.set(globals, globals_table::SIZE, size)?;
+        self.set(special, special_objects::GLOBALS, globals)?;
+
+        // Symbol table, last: nothing interns a symbol after this point.
+        let symbols = self.b.interned_symbols()?;
+        self.stats.symbols = symbols.len();
+        let table = self.array(symbol_table::SLOT_COUNT, Tag::RUNTIME)?;
+        let array = self.array(table_capacity(symbols.len()), Tag::RUNTIME)?;
+        for (i, symbol) in symbols.iter().enumerate() {
+            self.set(array, i, *symbol)?;
+        }
+        self.set(table, symbol_table::SYMBOLS, array)?;
+        let size = self.int(symbols.len() as i64)?;
+        self.set(table, symbol_table::SIZE, size)?;
+        self.set(special, special_objects::SYMBOL_TABLE, table)?;
+        Ok(special)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn capacities_leave_a_trailing_nil() {
+        assert_eq!(table_capacity(0), 1);
+        assert_eq!(table_capacity(1), 2);
+        assert_eq!(table_capacity(3), 4);
+        assert_eq!(table_capacity(4), 8);
+        assert_eq!(table_capacity(1042), 2048);
+        assert_eq!(SHARED, Tag(2));
+        assert_eq!(CAPTURE_MANIFEST_SLOTS.len(), 6);
+    }
+
+    #[test]
+    fn errors_display() {
+        let e: LowerError<String> = LowerError::PlanErrors(3);
+        assert_eq!(e.to_string(), "the plan has 3 errors");
+        let e: LowerError<String> = LowerError::Builder("boom".to_string());
+        assert_eq!(e.to_string(), "boom");
+        let e: LowerError<String> = LowerError::MissingClass {
+            name: "Array".into(),
+            needed_for: "tables".into(),
+        };
+        assert_eq!(
+            e.to_string(),
+            "the corpus defines no class Array, needed for tables"
+        );
+        let e: LowerError<String> = LowerError::UnsupportedShape {
+            class: "E".into(),
+            shape: InstanceShape::Ephemeron,
+        };
+        assert_eq!(
+            e.to_string(),
+            "E: the heap has no format for the Ephemeron shape"
+        );
+        let e: LowerError<String> = LowerError::UnsupportedLiteral {
+            method: "A>>b".into(),
+            literal: "1.5s2".into(),
+        };
+        assert_eq!(
+            e.to_string(),
+            "A>>b: the literal 1.5s2 has no heap representation yet"
+        );
+        let e: LowerError<String> = LowerError::MissingSlot {
+            class: "CaptureManifest".into(),
+            slot: "mutableCells".into(),
+        };
+        assert_eq!(
+            e.to_string(),
+            "CaptureManifest has no instance variable mutableCells"
+        );
+        let e: LowerError<String> = LowerError::UnknownGlobal {
+            method: "A>>b".into(),
+            name: "Zork".into(),
+        };
+        assert_eq!(e.to_string(), "A>>b: the global Zork is not in the plan");
+        let e: LowerError<String> = LowerError::UnknownClassVariable {
+            method: "A>>b".into(),
+            class: "A".into(),
+            name: "V".into(),
+        };
+        assert_eq!(e.to_string(), "A>>b: A declares no class variable V");
+        let e: LowerError<String> = LowerError::ValueGlobal {
+            global: "G".into(),
+            class: "Point".into(),
+        };
+        assert!(e.to_string().contains("value class Point"));
+        let e: LowerError<String> = LowerError::IntegerLiteral {
+            method: "A>>b".into(),
+            text: "16rZZ".into(),
+        };
+        assert_eq!(e.to_string(), "A>>b: cannot read the integer literal 16rZZ");
+        let stats = LowerStats {
+            classes: 1,
+            ..LowerStats::default()
+        };
+        assert!(stats.to_string().starts_with("1 classes, 0 methods"));
+    }
+}

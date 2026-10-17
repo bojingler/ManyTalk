@@ -1,0 +1,236 @@
+//! Completion (§1.3, §1.9): construction storage becomes a value only after every check passes.
+
+use mt_core::{Branch, Format, Oop};
+use mt_heap::Heap;
+
+use crate::bigint::Integer;
+use crate::domain::{Constraint, DomainId, PrivilegedDomain};
+use crate::error::CompletionError;
+use crate::hash::Mixer;
+use crate::numeric::{Number, Rational, numeric_hash};
+use crate::{Ctx, Values};
+
+impl Values {
+    /// Completes the construction storage `oop` (`valueComplete`, §1.9.1).
+    ///
+    /// For a pointer-shaped value every field must be initialised (not the null word), hold no
+    /// deferred reference, not refer to the value itself and, when it is a value-branch
+    /// reference, be completed already; every declared constraint must hold; a Fraction must be
+    /// a reduced ratio of Integers with denominator above one. Byte and word values go through
+    /// [`Values::complete_bytes`]. Then the semantic hash is computed from the descriptor's
+    /// domain and key (or the privileged domain's canonical key) and `Heap::complete_value`
+    /// sets COMPLETED, the hash and the value tag. On any error the object is untouched.
+    pub fn complete(&self, heap: &mut Heap, oop: Oop) -> Result<(), CompletionError> {
+        self.ctx().complete(heap, oop)
+    }
+
+    /// Completes a byte or word value: a String or Symbol (UTF-8 required), a ByteArray, a
+    /// LargeInteger (minimal two's complement, outside the SmallInteger range), a Float (one
+    /// word), or a nominal value class with a byte or word representation (compared by
+    /// content). Immediates need no completion.
+    pub fn complete_bytes(&self, heap: &mut Heap, oop: Oop) -> Result<(), CompletionError> {
+        self.ctx().complete_indexed(heap, oop)
+    }
+}
+
+impl Ctx {
+    fn check_storage(&self, heap: &Heap, oop: Oop) -> Result<(), CompletionError> {
+        if !oop.is_reference() {
+            return Err(CompletionError::NotAHeapObject);
+        }
+        if heap.branch(oop) != Branch::Value {
+            return Err(CompletionError::NotValueBranch);
+        }
+        if heap.is_completed(oop) {
+            return Err(CompletionError::AlreadyCompleted);
+        }
+        Ok(())
+    }
+
+    pub(crate) fn complete(&self, heap: &mut Heap, oop: Oop) -> Result<(), CompletionError> {
+        self.check_storage(heap, oop)?;
+        match heap.format(oop) {
+            Format::Bytes | Format::Words => self.complete_indexed(heap, oop),
+            _ => self.complete_pointers(heap, oop),
+        }
+    }
+
+    fn complete_pointers(&self, heap: &mut Heap, oop: Oop) -> Result<(), CompletionError> {
+        let class = heap.class_index(oop);
+        let descriptor = heap
+            .classes()
+            .get(class)
+            .and_then(|r| r.descriptor)
+            .ok_or(CompletionError::NoDescriptor(class))?;
+        let fields = self.descriptor_field_count(heap, descriptor);
+        if heap.len(oop) != fields {
+            return Err(CompletionError::RepresentationMismatch {
+                expected: fields,
+                found: heap.len(oop),
+            });
+        }
+        for field in 0..fields {
+            let v = heap.slot(oop, field);
+            if v.is_null() {
+                return Err(CompletionError::FieldNotInitialised { field });
+            }
+            if v.is_deferred() {
+                return Err(CompletionError::DeferredReference { field });
+            }
+            if v.is_reference() {
+                if v == oop {
+                    return Err(CompletionError::DirectCycle { field });
+                }
+                if heap.branch(v) == Branch::Value && !heap.is_completed(v) {
+                    return Err(CompletionError::UnfinishedComponent { field });
+                }
+            }
+            if let Some(constraint) = self.descriptor_constraint(heap, descriptor, field)
+                && !self.satisfies(heap, v, constraint)
+            {
+                return Err(CompletionError::ConstraintViolated { field, constraint });
+            }
+        }
+        let hash = if class == self.known.fraction {
+            let num = self
+                .integer_of(heap, heap.slot(oop, 0))
+                .ok_or(CompletionError::InvalidFraction)?;
+            let den = self
+                .integer_of(heap, heap.slot(oop, 1))
+                .ok_or(CompletionError::InvalidFraction)?;
+            if den <= Integer::one() || num.gcd(&den) != Integer::one() {
+                return Err(CompletionError::InvalidFraction);
+            }
+            numeric_hash(
+                &Number::Fraction(Rational::from_normalized(num, den)),
+                self.salt,
+            )
+        } else {
+            let domain = self
+                .descriptor_domain(heap, descriptor)
+                .ok_or(CompletionError::NoDescriptor(class))?;
+            let mut mixer = Mixer::new(self.salt, domain);
+            for index in self.descriptor_key(heap, descriptor) {
+                mixer.word(self.semantic_hash(heap, heap.slot(oop, index)) as u64);
+            }
+            mixer.finish()
+        };
+        heap.complete_value(oop, hash)?;
+        Ok(())
+    }
+
+    pub(crate) fn complete_indexed(
+        &self,
+        heap: &mut Heap,
+        oop: Oop,
+    ) -> Result<(), CompletionError> {
+        self.check_storage(heap, oop)?;
+        let class = heap.class_index(oop);
+        let format = heap.format(oop);
+        let hash = match self.known.privileged_domain_of(class) {
+            Some(PrivilegedDomain::Text | PrivilegedDomain::Symbol | PrivilegedDomain::Bytes) => {
+                if format != Format::Bytes {
+                    return Err(CompletionError::RepresentationMismatch {
+                        expected: 0,
+                        found: heap.len(oop),
+                    });
+                }
+                let domain = self
+                    .known
+                    .privileged_domain_of(class)
+                    .expect("matched")
+                    .id();
+                let bytes = heap.bytes(oop);
+                if domain != DomainId::BYTES && std::str::from_utf8(bytes).is_err() {
+                    return Err(CompletionError::InvalidUtf8);
+                }
+                let mut mixer = Mixer::new(self.salt, domain);
+                mixer.bytes(bytes);
+                mixer.finish()
+            }
+            Some(PrivilegedDomain::Numeric) if class == self.known.large_integer => {
+                if format != Format::Bytes {
+                    return Err(CompletionError::InvalidLargeInteger);
+                }
+                let bytes = heap.bytes(oop);
+                let value = Integer::from_le_twos_complement(bytes);
+                if !Integer::is_minimal_twos_complement(bytes) || value.fits_small_integer() {
+                    return Err(CompletionError::InvalidLargeInteger);
+                }
+                numeric_hash(&Number::Integer(value), self.salt)
+            }
+            Some(PrivilegedDomain::Numeric) if class == self.known.float => {
+                if format != Format::Words || heap.len(oop) != 1 {
+                    return Err(CompletionError::InvalidFloat);
+                }
+                numeric_hash(&Number::Float(f64::from_bits(heap.word(oop, 0))), self.salt)
+            }
+            Some(_) => {
+                return Err(CompletionError::RepresentationMismatch {
+                    expected: 0,
+                    found: heap.len(oop),
+                });
+            }
+            None => {
+                let descriptor = heap
+                    .classes()
+                    .get(class)
+                    .and_then(|r| r.descriptor)
+                    .ok_or(CompletionError::NoDescriptor(class))?;
+                let fields = self.descriptor_field_count(heap, descriptor);
+                if fields != 0 || !matches!(format, Format::Bytes | Format::Words) {
+                    return Err(CompletionError::RepresentationMismatch {
+                        expected: fields,
+                        found: heap.len(oop),
+                    });
+                }
+                let domain = self
+                    .descriptor_domain(heap, descriptor)
+                    .ok_or(CompletionError::NoDescriptor(class))?;
+                let mut mixer = Mixer::new(self.salt, domain);
+                match format {
+                    Format::Bytes => mixer.bytes(heap.bytes(oop)),
+                    _ => {
+                        for i in 0..heap.len(oop) {
+                            mixer.word(heap.word(oop, i));
+                        }
+                        mixer.word(heap.len(oop) as u64);
+                    }
+                }
+                mixer.finish()
+            }
+        };
+        heap.complete_value(oop, hash)?;
+        Ok(())
+    }
+
+    /// Whether `v` (an initialised, admissible field value) satisfies `constraint`; a
+    /// protected check on class and branch only (§1.9.2).
+    fn satisfies(&self, heap: &Heap, v: Oop, constraint: Constraint) -> bool {
+        let class = heap.class_index_of(v);
+        let numeric_class = |c: Option<mt_core::ClassIndex>| {
+            c.is_some_and(|c| {
+                [
+                    self.known.large_integer,
+                    self.known.float,
+                    self.known.fraction,
+                ]
+                .contains(&c)
+            })
+        };
+        match constraint {
+            Constraint::Number => {
+                v.is_small_integer() || (v.is_reference() && numeric_class(class))
+            }
+            Constraint::Integer => {
+                v.is_small_integer()
+                    || (v.is_reference() && class == Some(self.known.large_integer))
+            }
+            Constraint::Text => v.is_reference() && class == Some(self.known.string),
+            Constraint::Value => {
+                v.is_immediate() || (v.is_reference() && heap.branch(v) == Branch::Value)
+            }
+            Constraint::Identity => v.is_reference() && heap.branch(v) == Branch::Identity,
+        }
+    }
+}

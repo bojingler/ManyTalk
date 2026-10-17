@@ -1,0 +1,1602 @@
+//! Heap-level tests of `mt-values`: declaration validation (§1.7.1), descriptor layout and
+//! reflection (§1.10), completion (§1.9), the value laws over fuzzed nested values with identity
+//! components (§1.2, §1.4, §1.7.3–1.7.5), the §34.3 value block rows F-34.3-047/048/049/052/
+//! 053/054, the privileged domains (§1.8), hash stability across `Heap::collect` and image
+//! save/restore (§1.7.5, §2.4) and gc_stress.
+
+use std::collections::HashSet;
+
+use mt_core::{Branch, ClassIndex, Format, Oop, Tag, WorkerId};
+use mt_heap::{
+    AllocRequest, ClassRecord, Heap, HeapConfig, ImageMeta, ImmediateClasses, RootSet, Roots, mix64,
+};
+use mt_values::layout::value_descriptor as vd;
+use mt_values::{
+    ByteValueError, CompletionError, Constraint, Declaration, DeclarationError, DeclarationPart,
+    DeclaredDomain, DomainId, Integer, KnownClasses, Number, PrivilegedDomain, StateError, Values,
+    ValuesState, ieee_equal, numeric_compare,
+};
+
+const W: WorkerId = WorkerId(0);
+const BASE_A: u64 = 0x0000_1000_0000_0000;
+const BASE_B: u64 = 0x0000_7F00_0000_0000;
+
+fn record(format: Format, branch: Branch, size: u32) -> ClassRecord {
+    ClassRecord {
+        name_symbol: Oop::NULL,
+        class_object: Oop::NULL,
+        format,
+        branch,
+        instance_size: size,
+        superclass: None,
+        descriptor: None,
+    }
+}
+
+/// splitmix64.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        mix64(self.0)
+    }
+
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+}
+
+/// A heap with the privileged classes, `nil` installed, and a `Values`.
+struct Fx {
+    heap: Heap,
+    values: Values,
+    roots: RootSet,
+    known: KnownClasses,
+    /// An identity class with one slot.
+    object: ClassIndex,
+    /// `UndefinedObject`: the zero-field value class of `nil`.
+    undefined: ClassIndex,
+}
+
+impl Fx {
+    fn with_config(seed: u64, initial_words: usize, float_format: Format) -> Fx {
+        let mut heap = Heap::new(HeapConfig {
+            base: BASE_A,
+            initial_words,
+            max_words: 1 << 26,
+            workers: 1,
+            id_key: mix64(seed),
+            hash_salt: mix64(seed ^ 0x5A17),
+            gc_stress: false,
+        });
+        let mut define = |f, b, n| heap.classes_mut().define(record(f, b, n)).unwrap();
+        let object = define(Format::Pointers, Branch::Identity, 1);
+        let known = KnownClasses {
+            value_descriptor: define(Format::Pointers, Branch::Identity, vd::SLOT_COUNT as u32),
+            array: define(Format::Pointers, Branch::Identity, 0),
+            symbol: define(Format::Bytes, Branch::Value, 0),
+            string: define(Format::Bytes, Branch::Value, 0),
+            byte_array: define(Format::Bytes, Branch::Value, 0),
+            small_integer: define(Format::Pointers, Branch::Value, 0),
+            large_integer: define(Format::Bytes, Branch::Value, 0),
+            float: define(float_format, Branch::Value, 0),
+            fraction: define(Format::Pointers, Branch::Value, 2),
+            character: define(Format::Pointers, Branch::Value, 0),
+        };
+        let undefined = define(Format::Pointers, Branch::Value, 0);
+        heap.classes_mut().set_immediates(ImmediateClasses {
+            small_integer: Some(known.small_integer),
+            character: Some(known.character),
+            small_float: None,
+        });
+        let values = Values::new(&heap, known);
+        let mut fx = Fx {
+            heap,
+            values,
+            roots: RootSet::new(),
+            known,
+            object,
+            undefined,
+        };
+        fx.declare(undefined, &[], None, &[], DeclaredDomain::Nominal)
+            .unwrap();
+        let nil = fx.storage(undefined);
+        fx.values.complete(&mut fx.heap, nil).unwrap();
+        fx.heap.set_nil(nil);
+        fx.roots.push(nil);
+        // The image builder declares every privileged class; Fraction is the one the
+        // allocation helpers need, the others are left to the tests.
+        fx.declare(
+            known.fraction,
+            &["numerator", "denominator"],
+            None,
+            &[],
+            DeclaredDomain::Privileged(PrivilegedDomain::Numeric),
+        )
+        .unwrap();
+        fx
+    }
+
+    fn new(seed: u64) -> Fx {
+        Fx::with_config(seed, 1 << 20, Format::Words)
+    }
+
+    fn define(&mut self, format: Format, branch: Branch, size: u32) -> ClassIndex {
+        self.heap
+            .classes_mut()
+            .define(record(format, branch, size))
+            .unwrap()
+    }
+
+    fn keep(&mut self, oop: Oop) -> usize {
+        self.roots.push(oop);
+        self.roots.len() - 1
+    }
+
+    fn get(&self, handle: usize) -> Oop {
+        self.roots[handle]
+    }
+
+    fn symbol(&mut self, name: &str) -> Oop {
+        let Fx {
+            heap,
+            values,
+            roots,
+            known,
+            ..
+        } = self;
+        values
+            .alloc_byte_value(heap, W, roots, known.symbol, name.as_bytes())
+            .unwrap()
+    }
+
+    fn string(&mut self, text: &str) -> Oop {
+        let Fx {
+            heap,
+            values,
+            roots,
+            known,
+            ..
+        } = self;
+        values
+            .alloc_byte_value(heap, W, roots, known.string, text.as_bytes())
+            .unwrap()
+    }
+
+    fn bytes(&mut self, data: &[u8]) -> Oop {
+        let Fx {
+            heap,
+            values,
+            roots,
+            known,
+            ..
+        } = self;
+        values
+            .alloc_byte_value(heap, W, roots, known.byte_array, data)
+            .unwrap()
+    }
+
+    fn number(&mut self, n: &Number) -> Oop {
+        let Fx {
+            heap,
+            values,
+            roots,
+            ..
+        } = self;
+        values.alloc_number(heap, W, roots, n).unwrap()
+    }
+
+    fn integer(&mut self, i: &Integer) -> Oop {
+        self.number(&Number::Integer(i.clone()))
+    }
+
+    fn float(&mut self, f: f64) -> Oop {
+        self.number(&Number::Float(f))
+    }
+
+    fn fraction(&mut self, n: i64, d: i64) -> Oop {
+        let n = Number::rational(Integer::from_i64(n), Integer::from_i64(d)).unwrap();
+        self.number(&n)
+    }
+
+    fn identity(&mut self) -> Oop {
+        let request = AllocRequest::pointers(self.object, 1);
+        self.heap.alloc(W, &mut self.roots, request).unwrap()
+    }
+
+    /// Construction storage of a pointer value class.
+    fn storage(&mut self, class: ClassIndex) -> Oop {
+        let n = self.heap.classes().get(class).unwrap().instance_size as usize;
+        let request = AllocRequest::pointers(class, n).in_branch(Branch::Value);
+        self.heap.alloc(W, &mut self.roots, request).unwrap()
+    }
+
+    /// Construction storage of a byte or word value class.
+    fn indexed_storage(&mut self, class: ClassIndex, format: Format, len: usize) -> Oop {
+        let request = AllocRequest::new(class, format, len).in_branch(Branch::Value);
+        self.heap.alloc(W, &mut self.roots, request).unwrap()
+    }
+
+    fn declare(
+        &mut self,
+        class: ClassIndex,
+        fields: &[&str],
+        key: Option<&[&str]>,
+        constraints: &[(&str, &str)],
+        domain: DeclaredDomain,
+    ) -> Result<Oop, DeclarationError> {
+        // Every interned symbol is rooted at once: interning the next one may collect.
+        let mark = self.roots.len();
+        for f in fields {
+            let s = self.symbol(f);
+            self.roots.push(s);
+        }
+        let n = fields.len();
+        let k = key.map_or(0, <[&str]>::len);
+        for f in key.unwrap_or(&[]) {
+            let s = self.symbol(f);
+            self.roots.push(s);
+        }
+        for (f, c) in constraints {
+            let s = self.symbol(f);
+            self.roots.push(s);
+            let s = self.symbol(c);
+            self.roots.push(s);
+        }
+        let fields: Vec<Oop> = self.roots[mark..mark + n].to_vec();
+        let key: Option<Vec<Oop>> = key.map(|_| self.roots[mark + n..mark + n + k].to_vec());
+        let cons: Vec<(Oop, Oop)> = (0..constraints.len())
+            .map(|i| {
+                (
+                    self.roots[mark + n + k + 2 * i],
+                    self.roots[mark + n + k + 2 * i + 1],
+                )
+            })
+            .collect();
+        let decl = Declaration {
+            fields: &fields,
+            equality_key: key.as_deref(),
+            constraints: &cons,
+            domain,
+        };
+        let Fx {
+            heap,
+            values,
+            roots,
+            ..
+        } = self;
+        let result = values.declare_value_class(heap, W, roots, class, &decl);
+        self.roots.truncate(mark);
+        result
+    }
+
+    /// A declared nominal value class with the given fields (default key, no constraints).
+    fn value_class(&mut self, fields: &[&str]) -> ClassIndex {
+        let class = self.define(Format::Pointers, Branch::Value, fields.len() as u32);
+        self.declare(class, fields, None, &[], DeclaredDomain::Nominal)
+            .unwrap();
+        class
+    }
+
+    /// A completed instance of `class` with the given field values.
+    fn make(&mut self, class: ClassIndex, fields: &[Oop]) -> Result<Oop, CompletionError> {
+        let mark = self.roots.len();
+        self.roots.extend_from_slice(fields);
+        let storage = self.storage(class);
+        for i in 0..fields.len() {
+            let v = self.roots[mark + i];
+            self.heap.set_slot(storage, i, v);
+        }
+        self.roots.truncate(mark);
+        self.values
+            .complete(&mut self.heap, storage)
+            .map(|()| storage)
+    }
+
+    fn eq(&self, a: Oop, b: Oop) -> bool {
+        self.values.semantic_equal(&self.heap, a, b)
+    }
+
+    fn hash(&self, a: Oop) -> u32 {
+        self.values.semantic_hash(&self.heap, a)
+    }
+
+    fn collect(&mut self) {
+        let Fx {
+            heap,
+            values,
+            roots,
+            ..
+        } = self;
+        heap.collect(&mut [roots, values]);
+    }
+
+    fn descriptor(&self, class: ClassIndex) -> mt_values::Descriptor {
+        self.values.describe_class(&self.heap, class).unwrap()
+    }
+}
+
+#[test]
+fn declaration_validation_rejects_and_establishes_nothing() {
+    let mut fx = Fx::new(1);
+    let state = fx.values.state();
+    let point = fx.define(Format::Pointers, Branch::Value, 2);
+    let nominal = DeclaredDomain::Nominal;
+    let cases: Vec<(&str, Result<Oop, DeclarationError>)> = vec![
+        (
+            "duplicate field",
+            fx.declare(point, &["x", "x"], None, &[], nominal),
+        ),
+        (
+            "unknown key field",
+            fx.declare(point, &["x", "y"], Some(&["z"]), &[], nominal),
+        ),
+        (
+            "repeated key field",
+            fx.declare(point, &["x", "y"], Some(&["x", "x"]), &[], nominal),
+        ),
+        (
+            "constraint on unknown field",
+            fx.declare(point, &["x", "y"], None, &[("z", "number")], nominal),
+        ),
+        (
+            "repeated constraint",
+            fx.declare(
+                point,
+                &["x", "y"],
+                None,
+                &[("x", "number"), ("x", "value")],
+                nominal,
+            ),
+        ),
+        (
+            "unknown constraint",
+            fx.declare(point, &["x", "y"], None, &[("x", "unicorn")], nominal),
+        ),
+        (
+            "field count",
+            fx.declare(point, &["x", "y", "z"], None, &[], nominal),
+        ),
+        (
+            "privileged domain for an ordinary class",
+            fx.declare(
+                point,
+                &["x", "y"],
+                None,
+                &[],
+                DeclaredDomain::Privileged(PrivilegedDomain::Numeric),
+            ),
+        ),
+    ];
+    let expected = [
+        DeclarationError::DuplicateField { index: 1 },
+        DeclarationError::UnknownKeyField { index: 0 },
+        DeclarationError::RepeatedKeyField { index: 1 },
+        DeclarationError::UnknownConstraintField { index: 0 },
+        DeclarationError::RepeatedConstraintField { index: 1 },
+        DeclarationError::UnknownConstraint { index: 0 },
+        DeclarationError::FieldCountMismatch {
+            declared: 3,
+            instance_size: 2,
+        },
+        DeclarationError::PrivilegedDomainNotAllowed(PrivilegedDomain::Numeric),
+    ];
+    for ((what, result), want) in cases.iter().zip(expected) {
+        assert_eq!(*result, Err(want), "{what}");
+    }
+    // Non-symbol entries, wrong class kinds, indexed representations, privileged classes.
+    let not_symbols = [fx.string("x"), Oop::small_integer(3).unwrap()];
+    for (i, bad) in not_symbols.into_iter().enumerate() {
+        let good = fx.symbol("y");
+        let fields = [bad, good];
+        let Fx {
+            heap,
+            values,
+            roots,
+            ..
+        } = &mut fx;
+        let decl = Declaration {
+            fields: &fields,
+            equality_key: None,
+            constraints: &[],
+            domain: nominal,
+        };
+        assert_eq!(
+            values.declare_value_class(heap, W, roots, point, &decl),
+            Err(DeclarationError::NotASymbol {
+                part: DeclarationPart::Fields,
+                index: 0
+            }),
+            "non-symbol {i}"
+        );
+        let decl = Declaration {
+            fields: &[good],
+            equality_key: Some(&[bad]),
+            constraints: &[],
+            domain: nominal,
+        };
+        assert!(matches!(
+            values.declare_value_class(heap, W, roots, point, &decl),
+            Err(DeclarationError::NotASymbol {
+                part: DeclarationPart::EqualityKey,
+                ..
+            }) | Err(DeclarationError::FieldCountMismatch { .. })
+        ));
+    }
+    assert_eq!(
+        fx.declare(fx.object, &["cell"], None, &[], nominal),
+        Err(DeclarationError::NotAValueClass(fx.object))
+    );
+    assert_eq!(
+        fx.declare(ClassIndex::new(999).unwrap(), &[], None, &[], nominal),
+        Err(DeclarationError::NoSuchClass(ClassIndex::new(999).unwrap()))
+    );
+    let bytes_class = fx.define(Format::Bytes, Branch::Value, 0);
+    assert_eq!(
+        fx.declare(bytes_class, &["x"], None, &[], nominal),
+        Err(DeclarationError::FieldsOnIndexedRepresentation(
+            Format::Bytes
+        ))
+    );
+    assert_eq!(
+        fx.declare(fx.known.float, &[], None, &[], nominal),
+        Err(DeclarationError::PrivilegedClassRequiresDomain(
+            PrivilegedDomain::Numeric
+        ))
+    );
+    assert_eq!(
+        fx.declare(
+            fx.known.string,
+            &[],
+            None,
+            &[],
+            DeclaredDomain::Privileged(PrivilegedDomain::Symbol)
+        ),
+        Err(DeclarationError::PrivilegedDomainNotAllowed(
+            PrivilegedDomain::Symbol
+        ))
+    );
+    // Nothing was established: no descriptor, no domain id consumed.
+    assert_eq!(fx.values.descriptor_of(&fx.heap, point), None);
+    assert_eq!(fx.values.state(), state);
+    // A valid declaration succeeds; a second one for the same class is rejected (§1.10).
+    let d = fx
+        .declare(
+            point,
+            &["x", "y"],
+            Some(&["y"]),
+            &[("x", "number")],
+            nominal,
+        )
+        .unwrap();
+    assert_eq!(fx.values.descriptor_of(&fx.heap, point), Some(d));
+    assert_eq!(
+        fx.declare(point, &["x", "y"], None, &[], nominal),
+        Err(DeclarationError::AlreadyDeclared(point))
+    );
+    assert_eq!(fx.values.state().next_domain, state.next_domain + 1);
+    assert!(
+        DeclarationError::UnknownConstraint { index: 0 }
+            .to_string()
+            .contains("vocabulary")
+    );
+    // A known class whose record has the wrong format for its representation.
+    let mut odd = Fx::with_config(2, 1 << 16, Format::Pointers);
+    assert_eq!(
+        odd.declare(
+            odd.known.float,
+            &[],
+            None,
+            &[],
+            DeclaredDomain::Privileged(PrivilegedDomain::Numeric)
+        ),
+        Err(DeclarationError::PrivilegedFormatMismatch {
+            expected: Format::Words,
+            found: Format::Pointers,
+        })
+    );
+}
+
+#[test]
+fn descriptor_layout_and_reflection() {
+    let mut fx = Fx::new(3);
+    let point = fx.define(Format::Pointers, Branch::Value, 2);
+    let d = fx
+        .declare(
+            point,
+            &["x", "y"],
+            Some(&["y"]),
+            &[("x", "number")],
+            DeclaredDomain::Nominal,
+        )
+        .unwrap();
+    let heap = &fx.heap;
+    assert_eq!(heap.class_index(d), fx.known.value_descriptor);
+    assert_eq!(heap.branch(d), Branch::Identity);
+    assert_eq!(heap.tag(d), Tag::VALUE);
+    assert_eq!(heap.len(d), vd::SLOT_COUNT);
+    assert_eq!(
+        heap.slot(d, vd::VALUE_CLASS),
+        heap.nil(),
+        "no class object yet"
+    );
+    let names = heap.slot(d, vd::FIELD_NAMES);
+    assert_eq!(heap.class_index(names), fx.known.array);
+    assert_eq!(heap.tag(names), Tag::VALUE);
+    assert_eq!(heap.len(names), 2);
+    assert_eq!(heap.bytes(heap.slot(names, 0)), b"x");
+    assert_eq!(heap.bytes(heap.slot(names, 1)), b"y");
+    let key = heap.slot(d, vd::EQUALITY_KEY);
+    assert_eq!(heap.len(key), 1);
+    assert_eq!(heap.slot(key, 0), Oop::small_integer(1).unwrap());
+    let domain = heap.slot(d, vd::DOMAIN).small_integer_value().unwrap();
+    assert!(domain as u64 >= DomainId::FIRST_NOMINAL);
+    let cons = heap.slot(d, vd::CONSTRAINTS);
+    assert_eq!(heap.bytes(heap.slot(cons, 0)), b"number");
+    assert_eq!(heap.slot(cons, 1), heap.nil());
+    assert_eq!(heap.slot(d, vd::VERSION), Oop::small_integer(1).unwrap());
+    let decoded = fx.descriptor(point);
+    assert_eq!(decoded.field_names.len(), 2);
+    assert_eq!(decoded.equality_key, vec![1]);
+    assert_eq!(decoded.domain.raw(), domain as u64);
+    assert_eq!(decoded.constraints, vec![Some(Constraint::Number), None]);
+    assert_eq!(decoded.version, 1);
+    assert_eq!(decoded.class_object, fx.heap.nil());
+    assert_eq!(fx.values.read_descriptor(&fx.heap, names), None);
+    assert_eq!(fx.values.read_descriptor(&fx.heap, fx.heap.nil()), None);
+    // Privileged descriptors carry a Symbol naming the domain (equal by value).
+    let numeric = DeclaredDomain::Privileged(PrivilegedDomain::Numeric);
+    let df = fx.declare(fx.known.float, &[], None, &[], numeric).unwrap();
+    let dq = fx
+        .values
+        .descriptor_of(&fx.heap, fx.known.fraction)
+        .unwrap();
+    let sym = fx.heap.slot(df, vd::DOMAIN);
+    assert_eq!(fx.heap.bytes(sym), b"numeric");
+    assert_eq!(fx.heap.class_index(sym), fx.known.symbol);
+    assert!(fx.heap.is_completed(sym) && fx.heap.tag(sym) == Tag::VALUE);
+    assert!(
+        fx.eq(fx.heap.slot(dq, vd::DOMAIN), sym),
+        "the same domain name"
+    );
+    assert_eq!(fx.descriptor(fx.known.float).domain, DomainId::NUMERIC);
+    assert_eq!(fx.descriptor(fx.known.fraction).equality_key, vec![0, 1]);
+    assert_eq!(
+        fx.values
+            .domain_of(&fx.heap, Oop::small_integer(7).unwrap()),
+        Some(DomainId::NUMERIC)
+    );
+    let mut visited = 0;
+    fx.values.trace(&mut |_| visited += 1);
+    assert_eq!(visited, 0, "Values holds no heap reference");
+    for d in [
+        fx.known.string,
+        fx.known.symbol,
+        fx.known.byte_array,
+        fx.known.large_integer,
+        fx.known.small_integer,
+        fx.known.character,
+    ] {
+        let domain = fx.known.privileged_domain_of(d).unwrap();
+        let desc = fx
+            .declare(d, &[], None, &[], DeclaredDomain::Privileged(domain))
+            .unwrap();
+        assert_eq!(fx.descriptor(d).domain, domain.id());
+        assert_eq!(
+            fx.heap.bytes(fx.heap.slot(desc, vd::DOMAIN)),
+            domain.name().as_bytes()
+        );
+    }
+}
+
+/// F-34.3-047: independently declared value classes with identical fields remain unequal.
+#[test]
+fn identical_fields_in_different_declarations_are_unequal() {
+    let mut fx = Fx::new(4);
+    let point = fx.value_class(&["x", "y"]);
+    let twin = fx.value_class(&["x", "y"]);
+    let (one, two) = (
+        Oop::small_integer(1).unwrap(),
+        Oop::small_integer(2).unwrap(),
+    );
+    let p = fx.make(point, &[one, two]).unwrap();
+    let t = fx.make(twin, &[one, two]).unwrap();
+    let p2 = fx.make(point, &[one, two]).unwrap();
+    assert!(!fx.eq(p, t) && !fx.eq(t, p));
+    assert!(fx.eq(p, p2) && fx.eq(p2, p));
+    assert_eq!(fx.hash(p), fx.hash(p2));
+    assert_ne!(fx.descriptor(point).domain, fx.descriptor(twin).domain);
+    // "Redeclaring" a name is a new class with a new domain; the old class is untouched.
+    let point_again = fx.value_class(&["x", "y"]);
+    let p3 = fx.make(point_again, &[one, two]).unwrap();
+    assert!(!fx.eq(p, p3));
+    assert!(
+        fx.descriptor(point_again).domain > fx.descriptor(twin).domain,
+        "domain ids only move forward"
+    );
+}
+
+/// F-34.3-048 and F-34.3-049: equal keys produce equal hashes; identity components contribute
+/// identity only, so mutable contents never change an enclosing value.
+#[test]
+fn equal_keys_equal_hashes_and_identity_components() {
+    let mut fx = Fx::new(5);
+    let record = fx.define(Format::Pointers, Branch::Value, 2);
+    fx.declare(
+        record,
+        &["key", "note"],
+        Some(&["key"]),
+        &[],
+        DeclaredDomain::Nominal,
+    )
+    .unwrap();
+    let boxed = fx.value_class(&["contents"]);
+    let seven = Oop::small_integer(7).unwrap();
+    let (a_note, b_note) = (fx.string("a"), fx.string("b"));
+    let ra = fx.make(record, &[seven, a_note]).unwrap();
+    let rb = fx.make(record, &[seven, b_note]).unwrap();
+    assert!(fx.eq(ra, rb), "only the key field counts");
+    assert_eq!(fx.hash(ra), fx.hash(rb));
+    assert_eq!(
+        fx.hash(ra),
+        fx.heap.ident_hash(ra),
+        "identityHash = hash (§1.1)"
+    );
+    assert!(fx.heap.is_completed(ra) && fx.heap.tag(ra) == Tag::VALUE);
+    let eight = Oop::small_integer(8).unwrap();
+    let r8 = fx.make(record, &[eight, a_note]).unwrap();
+    assert!(!fx.eq(ra, r8));
+
+    let cell = fx.identity();
+    let b1 = fx.make(boxed, &[cell]).unwrap();
+    let before = fx.hash(b1);
+    fx.heap.set_slot(cell, 0, Oop::small_integer(42).unwrap());
+    assert_eq!(fx.hash(b1), before, "mutating the referent changes nothing");
+    let b2 = fx.make(boxed, &[cell]).unwrap();
+    assert!(fx.eq(b1, b2) && fx.eq(b2, b1));
+    assert_eq!(fx.hash(b2), before);
+    let other = fx.identity();
+    fx.heap.set_slot(other, 0, Oop::small_integer(42).unwrap());
+    let b3 = fx.make(boxed, &[other]).unwrap();
+    assert!(
+        !fx.eq(b1, b3),
+        "a distinct identity object is a different component"
+    );
+    assert!(
+        !fx.eq(b1, cell) && !fx.eq(cell, b1),
+        "cross-branch is false"
+    );
+    assert!(!fx.eq(cell, other) && fx.eq(cell, cell));
+    assert_eq!(fx.hash(cell), fx.heap.ident_hash(cell));
+    // Nested values: a box of a box of a record.
+    let inner = fx.make(boxed, &[ra]).unwrap();
+    let outer = fx.make(boxed, &[inner]).unwrap();
+    let inner2 = fx.make(boxed, &[rb]).unwrap();
+    let outer2 = fx.make(boxed, &[inner2]).unwrap();
+    assert!(fx.eq(outer, outer2));
+    assert_eq!(fx.hash(outer), fx.hash(outer2));
+    assert!(!fx.eq(outer, inner));
+}
+
+/// F-34.3-052: descriptors are immutable; existing values keep their equality and hash.
+#[test]
+fn descriptor_changes_are_rejected_and_existing_values_untouched() {
+    let mut fx = Fx::new(6);
+    let point = fx.value_class(&["x", "y"]);
+    let (one, two) = (
+        Oop::small_integer(1).unwrap(),
+        Oop::small_integer(2).unwrap(),
+    );
+    let existing = fx.make(point, &[one, two]).unwrap();
+    let hash_before = fx.hash(existing);
+    let descriptor_before = fx.descriptor(point);
+    assert_eq!(
+        fx.declare(point, &["x", "y", "z"], None, &[], DeclaredDomain::Nominal),
+        Err(DeclarationError::AlreadyDeclared(point))
+    );
+    let replacement = fx.value_class(&["x", "y", "z"]);
+    assert_ne!(replacement, point);
+    let nil = fx.heap.nil();
+    let r = fx.make(replacement, &[one, two, nil]).unwrap();
+    assert_eq!(fx.descriptor(point), descriptor_before);
+    assert_eq!(fx.hash(existing), hash_before);
+    let same = fx.make(point, &[one, two]).unwrap();
+    assert!(fx.eq(existing, same));
+    assert!(!fx.eq(existing, r) && !fx.eq(r, existing));
+    assert_eq!(fx.descriptor(replacement).field_names.len(), 3);
+    assert_eq!(fx.descriptor(point).field_names.len(), 2);
+}
+
+/// F-34.3-053: construction rejects unfinished components, direct cycles and constraint
+/// violations; nothing becomes visible.
+#[test]
+fn completion_rejections() {
+    let mut fx = Fx::new(7);
+    let link = fx.define(Format::Pointers, Branch::Value, 1);
+    fx.declare(
+        link,
+        &["next"],
+        None,
+        &[("next", "value")],
+        DeclaredDomain::Nominal,
+    )
+    .unwrap();
+    let interval = fx.define(Format::Pointers, Branch::Value, 3);
+    fx.declare(
+        interval,
+        &["start", "stop", "step"],
+        None,
+        &[("start", "number"), ("stop", "integer"), ("step", "text")],
+        DeclaredDomain::Nominal,
+    )
+    .unwrap();
+    let holder = fx.define(Format::Pointers, Branch::Value, 1);
+    fx.declare(
+        holder,
+        &["ref"],
+        None,
+        &[("ref", "identity")],
+        DeclaredDomain::Nominal,
+    )
+    .unwrap();
+    let nil = fx.heap.nil();
+    let unfinished = fx.storage(link);
+    fx.heap.set_slot(unfinished, 0, nil);
+    assert!(!fx.values.is_completed(&fx.heap, unfinished));
+    let rejected = |fx: &Fx, storage: Oop| {
+        assert!(!fx.heap.is_completed(storage));
+        assert_eq!(fx.heap.tag(storage), Tag::RUNTIME);
+    };
+    assert_eq!(
+        fx.make(link, &[unfinished]),
+        Err(CompletionError::UnfinishedComponent { field: 0 })
+    );
+    let selfish = fx.storage(link);
+    fx.heap.set_slot(selfish, 0, selfish);
+    let hash_before = fx.heap.ident_hash(selfish);
+    assert_eq!(
+        fx.values.complete(&mut fx.heap, selfish),
+        Err(CompletionError::DirectCycle { field: 0 })
+    );
+    rejected(&fx, selfish);
+    assert_eq!(fx.heap.ident_hash(selfish), hash_before);
+    let cell = fx.identity();
+    assert_eq!(
+        fx.make(link, &[cell]),
+        Err(CompletionError::ConstraintViolated {
+            field: 0,
+            constraint: Constraint::Value
+        })
+    );
+    let l0 = fx.make(link, &[nil]).unwrap();
+    let l1 = fx.make(link, &[l0]).unwrap();
+    assert!(fx.heap.is_completed(l1));
+    let l0b = fx.make(link, &[nil]).unwrap();
+    let l1b = fx.make(link, &[l0b]).unwrap();
+    assert!(fx.eq(l1, l1b) && !fx.eq(l1, l0));
+    assert_eq!(fx.hash(l1), fx.hash(l1b));
+    // Constraints: #number, #integer, #text.
+    let (text, sym) = (fx.string("a"), fx.symbol("a"));
+    let (three, half) = (Oop::small_integer(3).unwrap(), fx.fraction(1, 2));
+    let f = fx.float(1.5);
+    assert_eq!(
+        fx.make(interval, &[text, three, text]),
+        Err(CompletionError::ConstraintViolated {
+            field: 0,
+            constraint: Constraint::Number
+        })
+    );
+    assert_eq!(
+        fx.make(interval, &[half, f, text]),
+        Err(CompletionError::ConstraintViolated {
+            field: 1,
+            constraint: Constraint::Integer
+        })
+    );
+    assert_eq!(
+        fx.make(interval, &[half, three, sym]),
+        Err(CompletionError::ConstraintViolated {
+            field: 2,
+            constraint: Constraint::Text
+        }),
+        "a Symbol is not text (§1.7.2)"
+    );
+    let big = fx.integer(&Integer::pow2(70));
+    assert!(fx.make(interval, &[f, big, text]).is_ok());
+    assert_eq!(
+        fx.make(holder, &[three]),
+        Err(CompletionError::ConstraintViolated {
+            field: 0,
+            constraint: Constraint::Identity
+        })
+    );
+    assert!(fx.make(holder, &[cell]).is_ok());
+    // Null word, wrong branch, immediates, missing descriptor, wrong shape, twice.
+    let storage = fx.storage(link);
+    fx.heap.set_slot(storage, 0, Oop::NULL);
+    assert_eq!(
+        fx.values.complete(&mut fx.heap, storage),
+        Err(CompletionError::FieldNotInitialised { field: 0 })
+    );
+    rejected(&fx, storage);
+    assert_eq!(
+        fx.values.complete(&mut fx.heap, cell),
+        Err(CompletionError::NotValueBranch)
+    );
+    assert_eq!(
+        fx.values.complete(&mut fx.heap, three),
+        Err(CompletionError::NotAHeapObject)
+    );
+    assert_eq!(
+        fx.values.complete(&mut fx.heap, l0),
+        Err(CompletionError::AlreadyCompleted)
+    );
+    let undeclared = fx.define(Format::Pointers, Branch::Value, 1);
+    let u = fx.storage(undeclared);
+    assert_eq!(
+        fx.values.complete(&mut fx.heap, u),
+        Err(CompletionError::NoDescriptor(undeclared))
+    );
+    let request = AllocRequest::pointers(link, 2).in_branch(Branch::Value);
+    let wide = fx.heap.alloc(W, &mut fx.roots, request).unwrap();
+    assert_eq!(
+        fx.values.complete(&mut fx.heap, wide),
+        Err(CompletionError::RepresentationMismatch {
+            expected: 1,
+            found: 2
+        })
+    );
+    // Construction storage equals only itself and never a completed value.
+    assert!(fx.eq(unfinished, unfinished));
+    assert!(!fx.eq(unfinished, l0) && !fx.eq(l0, unfinished));
+    assert_eq!(fx.hash(unfinished), fx.heap.ident_hash(unfinished));
+    assert!(
+        CompletionError::UnfinishedComponent { field: 0 }
+            .to_string()
+            .contains("construction storage")
+    );
+}
+
+#[test]
+fn privileged_representations_are_validated_at_completion() {
+    let mut fx = Fx::new(8);
+    let k = fx.known;
+    let fraction = |fx: &mut Fx, n: Oop, d: Oop| fx.make(k.fraction, &[n, d]);
+    let small = |v: i64| Oop::small_integer(v).unwrap();
+    assert_eq!(
+        fraction(&mut fx, small(2), small(4)),
+        Err(CompletionError::InvalidFraction),
+        "not reduced"
+    );
+    assert_eq!(
+        fraction(&mut fx, small(2), small(1)),
+        Err(CompletionError::InvalidFraction),
+        "denominator one"
+    );
+    assert_eq!(
+        fraction(&mut fx, small(1), small(-2)),
+        Err(CompletionError::InvalidFraction),
+        "negative denominator"
+    );
+    let f = fx.float(0.5);
+    assert_eq!(
+        fraction(&mut fx, f, small(2)),
+        Err(CompletionError::InvalidFraction),
+        "non-integer part"
+    );
+    let ok = fraction(&mut fx, small(1), small(2)).unwrap();
+    assert!(fx.eq(ok, f) && fx.eq(f, ok));
+    let negative = fraction(&mut fx, small(-1), small(2)).unwrap();
+    let negative_float = fx.float(-0.5);
+    assert!(fx.eq(negative, negative_float) && !fx.eq(negative, ok));
+    let big = fx.integer(&Integer::pow2(80));
+    let ok2 = fraction(&mut fx, small(1), big).unwrap();
+    let half = fx.fraction(1, 2);
+    assert!(!fx.eq(ok2, half));
+    let tiny = fx.float(2f64.powi(-80));
+    assert!(fx.eq(ok2, tiny) && fx.eq(tiny, ok2));
+    assert_eq!(fx.hash(ok2), fx.hash(tiny));
+    // LargeInteger: minimal encoding, outside the SmallInteger range.
+    let li = fx.indexed_storage(k.large_integer, Format::Bytes, 2);
+    fx.heap.set_bytes(li, &[1, 0]);
+    assert_eq!(
+        fx.values.complete_bytes(&mut fx.heap, li),
+        Err(CompletionError::InvalidLargeInteger),
+        "redundant sign byte"
+    );
+    let li = fx.indexed_storage(k.large_integer, Format::Bytes, 1);
+    fx.heap.set_bytes(li, &[5]);
+    assert_eq!(
+        fx.values.complete(&mut fx.heap, li),
+        Err(CompletionError::InvalidLargeInteger),
+        "fits a SmallInteger"
+    );
+    let li = fx.indexed_storage(k.large_integer, Format::Bytes, 8);
+    fx.heap
+        .set_bytes(li, &Integer::pow2(62).to_le_twos_complement());
+    fx.values.complete(&mut fx.heap, li).unwrap();
+    let two62 = fx.float(2f64.powi(62));
+    assert!(fx.eq(li, two62));
+    // Float: exactly one word; text: UTF-8.
+    let fl = fx.indexed_storage(k.float, Format::Words, 2);
+    assert_eq!(
+        fx.values.complete(&mut fx.heap, fl),
+        Err(CompletionError::InvalidFloat)
+    );
+    let s = fx.indexed_storage(k.string, Format::Bytes, 2);
+    fx.heap.set_bytes(s, &[0xC3, 0x28]);
+    assert_eq!(
+        fx.values.complete(&mut fx.heap, s),
+        Err(CompletionError::InvalidUtf8)
+    );
+    let b = fx.indexed_storage(k.byte_array, Format::Bytes, 2);
+    fx.heap.set_bytes(b, &[0xC3, 0x28]);
+    fx.values.complete(&mut fx.heap, b).unwrap();
+    let same_bytes = fx.bytes(&[0xC3, 0x28]);
+    assert!(fx.eq(b, same_bytes));
+    // A pointer-shaped privileged class with the wrong shape.
+    let imm = fx.indexed_storage(k.small_integer, Format::Bytes, 1);
+    assert!(matches!(
+        fx.values.complete(&mut fx.heap, imm),
+        Err(CompletionError::RepresentationMismatch { .. })
+    ));
+    let Fx {
+        heap,
+        values,
+        roots,
+        ..
+    } = &mut fx;
+    assert_eq!(
+        values.alloc_byte_value(heap, W, roots, k.string, &[0xFF]),
+        Err(ByteValueError::InvalidUtf8)
+    );
+    assert_eq!(
+        values.alloc_byte_value(heap, W, roots, k.float, b"x"),
+        Err(ByteValueError::NotAByteValueClass(k.float))
+    );
+}
+
+/// F-34.3-054: privileged numeric representations agree across three or more
+/// representations, with signed zero, NaN and infinities handled.
+#[test]
+fn numeric_representations_agree() {
+    let mut fx = Fx::new(9);
+    let large = Integer::pow2(64);
+    let reps = [
+        Oop::small_integer(4).unwrap(),
+        fx.float(4.0),
+        fx.fraction(1, 2),
+        fx.float(0.5),
+        fx.integer(&large),
+        fx.float(large.to_f64()),
+        fx.fraction(1, 3),
+        fx.float(1.0 / 3.0),
+        fx.float(0.1),
+        fx.fraction(1, 10),
+        fx.float(0.0),
+        fx.float(-0.0),
+        Oop::small_integer(0).unwrap(),
+        fx.float(f64::NAN),
+        fx.float(-f64::NAN),
+        fx.float(f64::INFINITY),
+        fx.float(f64::NEG_INFINITY),
+        fx.integer(&-&Integer::pow2(70)),
+        fx.float(-(2f64.powi(70))),
+        Oop::small_integer(Oop::SMALL_INTEGER_MAX).unwrap(),
+        fx.integer(&Integer::from_i64(Oop::SMALL_INTEGER_MAX + 1)),
+        fx.float(2f64.powi(62)),
+    ];
+    assert_eq!(fx.heap.class_index(reps[4]), fx.known.large_integer);
+    assert_eq!(fx.heap.class_index(reps[2]), fx.known.fraction);
+    assert_eq!(fx.heap.class_index(reps[20]), fx.known.large_integer);
+    let number = |fx: &Fx, o: Oop| fx.values.number_of(&fx.heap, o).unwrap();
+    for &a in &reps {
+        assert!(fx.eq(a, a), "reflexive {a:?}");
+        for &b in &reps {
+            assert_eq!(fx.eq(a, b), fx.eq(b, a), "symmetric {a:?} {b:?}");
+            let order = numeric_compare(&number(&fx, a), &number(&fx, b));
+            if fx.eq(a, b) {
+                assert_eq!(fx.hash(a), fx.hash(b), "{a:?} {b:?}");
+                assert!(
+                    order.is_none_or(|o| o.is_eq()),
+                    "equal numbers are not ordered {a:?} {b:?}"
+                );
+            } else {
+                let nan = number(&fx, a).is_nan() || number(&fx, b).is_nan();
+                assert!(
+                    nan || order.is_some_and(|o| o.is_ne()),
+                    "unequal numbers are ordered {a:?} {b:?}"
+                );
+            }
+            for &c in &reps {
+                if fx.eq(a, b) && fx.eq(b, c) {
+                    assert!(fx.eq(a, c), "transitive {a:?} {b:?} {c:?}");
+                }
+            }
+        }
+    }
+    assert!(fx.eq(reps[0], reps[1]), "4 = 4.0");
+    assert!(fx.eq(reps[2], reps[3]), "(1/2) = 0.5");
+    assert!(fx.eq(reps[4], reps[5]), "2^64 = 2^64 asFloat");
+    assert!(!fx.eq(reps[6], reps[7]), "(1/3) ~= (1/3) asFloat");
+    assert!(!fx.eq(reps[8], reps[9]), "0.1 ~= (1/10)");
+    assert!(
+        fx.eq(reps[10], reps[11]) && fx.eq(reps[11], reps[12]),
+        "0.0 = -0.0 = 0"
+    );
+    assert_eq!(fx.hash(reps[10]), fx.hash(reps[11]));
+    assert!(fx.eq(reps[13], reps[14]), "NaN = NaN");
+    assert!(fx.eq(reps[13], reps[13]), "NaN = NaN (reflexive)");
+    assert!(!fx.eq(reps[13], reps[15]) && !fx.eq(reps[15], reps[16]));
+    assert!(fx.eq(reps[17], reps[18]));
+    assert!(!fx.eq(reps[19], reps[20]) && fx.eq(reps[20], reps[21]));
+    let nan = fx.values.float_of(&fx.heap, reps[13]).unwrap();
+    assert!(!ieee_equal(nan, nan));
+    assert!(ieee_equal(
+        fx.values.float_of(&fx.heap, reps[10]).unwrap(),
+        fx.values.float_of(&fx.heap, reps[11]).unwrap()
+    ));
+    assert_eq!(fx.values.float_of(&fx.heap, reps[0]), None);
+    assert_eq!(
+        fx.values.integer_of(&fx.heap, reps[4]),
+        Some(Integer::pow2(64))
+    );
+    assert_eq!(fx.values.integer_of(&fx.heap, reps[1]), None);
+    assert!(fx.values.number_of(&fx.heap, fx.heap.nil()).is_none());
+    // The numeric hash of an integral Float is the hash of the Integer, of a dyadic Float the
+    // hash of the reduced Fraction (checked through the equal pairs above) and immediates hash
+    // without any allocation.
+    assert_eq!(
+        fx.hash(Oop::small_integer(4).unwrap()),
+        fx.heap.ident_hash(reps[1])
+    );
+}
+
+#[test]
+fn text_symbol_bytes_and_character_domains() {
+    let mut fx = Fx::new(10);
+    let (s1, s2, s3) = (fx.string("abc"), fx.string("abc"), fx.string("abd"));
+    let (y1, y2) = (fx.symbol("abc"), fx.symbol("abc"));
+    let (b1, b2) = (fx.bytes(b"abc"), fx.bytes(b"abc"));
+    let empty = fx.string("");
+    let empty_bytes = fx.bytes(&[]);
+    assert!(fx.eq(s1, s2) && fx.eq(s2, s1) && !fx.eq(s1, s3));
+    assert_eq!(fx.hash(s1), fx.hash(s2));
+    assert!(fx.eq(y1, y2) && fx.hash(y1) == fx.hash(y2));
+    assert!(!fx.eq(s1, y1) && !fx.eq(y1, s1), "#abc ~= 'abc'");
+    assert!(fx.eq(b1, b2) && !fx.eq(b1, s1) && !fx.eq(b1, y1));
+    let empty2 = fx.string("");
+    assert!(!fx.eq(empty, empty_bytes) && fx.eq(empty, empty2));
+    assert_ne!(
+        fx.hash(s1),
+        fx.hash(y1),
+        "domains salt the hash differently"
+    );
+    let (a, a2, b) = (
+        Oop::character(97).unwrap(),
+        Oop::character(97).unwrap(),
+        Oop::character(98).unwrap(),
+    );
+    assert!(fx.eq(a, a2) && !fx.eq(a, b));
+    assert_eq!(fx.hash(a), fx.hash(a2));
+    assert_ne!(fx.hash(a), fx.hash(b));
+    assert!(
+        !fx.eq(a, Oop::small_integer(97).unwrap()),
+        "character ~= integer"
+    );
+    let a_string = fx.string("a");
+    assert!(!fx.eq(a, a_string));
+    let cell = fx.identity();
+    assert!(!fx.eq(s1, cell) && !fx.eq(cell, s1));
+    let nil = fx.heap.nil();
+    assert!(fx.eq(nil, nil) && !fx.eq(nil, s1) && !fx.eq(nil, Oop::small_integer(0).unwrap()));
+    let another_nil = fx.make(fx.undefined, &[]).unwrap();
+    assert!(
+        fx.eq(nil, another_nil),
+        "zero-field values of one class are equal"
+    );
+    assert_eq!(fx.hash(nil), fx.hash(another_nil));
+    let truthy = fx.value_class(&[]);
+    let t = fx.make(truthy, &[]).unwrap();
+    assert!(!fx.eq(t, nil), "another zero-field class is another domain");
+    assert_eq!(fx.values.domain_of(&fx.heap, s1), Some(DomainId::TEXT));
+    assert_eq!(fx.values.domain_of(&fx.heap, y1), Some(DomainId::SYMBOL));
+    assert_eq!(fx.values.domain_of(&fx.heap, b1), Some(DomainId::BYTES));
+    assert_eq!(fx.values.domain_of(&fx.heap, a), Some(DomainId::CHARACTER));
+    assert_eq!(fx.values.domain_of(&fx.heap, cell), None);
+    assert_eq!(fx.values.domain_of(&fx.heap, Oop::NULL), None);
+    assert_eq!(
+        fx.values.domain_of(&fx.heap, t),
+        Some(fx.descriptor(truthy).domain)
+    );
+    assert!(fx.values.is_completed(&fx.heap, a) && fx.values.is_completed(&fx.heap, s1));
+    assert!(!fx.values.is_completed(&fx.heap, Oop::NULL));
+    assert!(!fx.values.is_completed(&fx.heap, cell));
+    // Nominal byte-shaped value classes compare by content within their domain.
+    let blob = fx.define(Format::Bytes, Branch::Value, 0);
+    fx.declare(blob, &[], None, &[], DeclaredDomain::Nominal)
+        .unwrap();
+    let blob2 = fx.define(Format::Bytes, Branch::Value, 0);
+    fx.declare(blob2, &[], None, &[], DeclaredDomain::Nominal)
+        .unwrap();
+    let mk = |fx: &mut Fx, class, data: &[u8]| {
+        let o = fx.indexed_storage(class, Format::Bytes, data.len());
+        fx.heap.set_bytes(o, data);
+        fx.values.complete(&mut fx.heap, o).unwrap();
+        o
+    };
+    let (x1, x2, x3) = (
+        mk(&mut fx, blob, b"abc"),
+        mk(&mut fx, blob, b"abc"),
+        mk(&mut fx, blob, b"abd"),
+    );
+    let z = mk(&mut fx, blob2, b"abc");
+    assert!(fx.eq(x1, x2) && fx.hash(x1) == fx.hash(x2) && !fx.eq(x1, x3));
+    assert!(!fx.eq(x1, z) && !fx.eq(x1, b1) && !fx.eq(x1, s1));
+}
+
+/// A grammar of values with structural equality by construction.
+#[derive(Clone, Debug)]
+enum Spec {
+    Int(i64),
+    Large(i128),
+    Float(u64),
+    Frac(i64, i64),
+    Str(String),
+    Sym(String),
+    Bytes(Vec<u8>),
+    Char(u32),
+    Ident(usize),
+    Nil,
+    Point(Box<Spec>, Box<Spec>),
+    Boxed(Box<Spec>),
+    Record(Box<Spec>, Box<Spec>),
+}
+
+fn gen_spec(rng: &mut Rng, depth: u32) -> Spec {
+    let leaf = depth == 0 || rng.below(3) == 0;
+    if leaf {
+        match rng.below(10) {
+            0 => Spec::Int(rng.below(6) as i64 - 3),
+            1 => Spec::Large((1i128 << 70) + rng.below(3) as i128),
+            2 => Spec::Float(
+                [
+                    1.0f64,
+                    0.5,
+                    -0.0,
+                    f64::NAN,
+                    f64::INFINITY,
+                    2.5,
+                    1e20,
+                    (1u128 << 70) as f64,
+                ][rng.below(8) as usize]
+                    .to_bits(),
+            ),
+            3 => Spec::Frac(1 + rng.below(3) as i64, 2 + rng.below(3) as i64),
+            4 => Spec::Str(["a", "b", "", "héllo"][rng.below(4) as usize].to_string()),
+            5 => Spec::Sym(["a", "b", "key"][rng.below(3) as usize].to_string()),
+            6 => Spec::Bytes(vec![1u8; rng.below(3) as usize]),
+            7 => Spec::Char(97 + rng.below(3) as u32),
+            8 => Spec::Ident(rng.below(3) as usize),
+            _ => Spec::Nil,
+        }
+    } else {
+        match rng.below(3) {
+            0 => Spec::Point(
+                Box::new(gen_spec(rng, depth - 1)),
+                Box::new(gen_spec(rng, depth - 1)),
+            ),
+            1 => Spec::Boxed(Box::new(gen_spec(rng, depth - 1))),
+            _ => Spec::Record(
+                Box::new(gen_spec(rng, depth - 1)),
+                Box::new(gen_spec(rng, depth - 1)),
+            ),
+        }
+    }
+}
+
+struct Classes {
+    point: ClassIndex,
+    boxed: ClassIndex,
+    record: ClassIndex,
+}
+
+fn build(fx: &mut Fx, classes: &Classes, idents: &[Oop], spec: &Spec) -> Oop {
+    match spec {
+        Spec::Int(v) => Oop::small_integer(*v).unwrap(),
+        Spec::Large(v) => fx.integer(&Integer::from_i128(*v)),
+        Spec::Float(bits) => fx.float(f64::from_bits(*bits)),
+        Spec::Frac(n, d) => fx.fraction(*n, *d),
+        Spec::Str(s) => fx.string(s),
+        Spec::Sym(s) => fx.symbol(s),
+        Spec::Bytes(b) => fx.bytes(b),
+        Spec::Char(c) => Oop::character(*c).unwrap(),
+        Spec::Ident(i) => idents[*i],
+        Spec::Nil => fx.heap.nil(),
+        Spec::Point(a, b) => {
+            let x = build(fx, classes, idents, a);
+            let y = build(fx, classes, idents, b);
+            fx.make(classes.point, &[x, y]).unwrap()
+        }
+        Spec::Boxed(a) => {
+            let x = build(fx, classes, idents, a);
+            fx.make(classes.boxed, &[x]).unwrap()
+        }
+        Spec::Record(k, n) => {
+            let key = build(fx, classes, idents, k);
+            let note = build(fx, classes, idents, n);
+            fx.make(classes.record, &[key, note]).unwrap()
+        }
+    }
+}
+
+/// The coarse "kind" of a spec: specs of different kinds can never be equal.
+fn kind(spec: &Spec) -> u8 {
+    match spec {
+        Spec::Int(_) | Spec::Large(_) | Spec::Float(_) | Spec::Frac(..) => 0,
+        Spec::Str(_) => 1,
+        Spec::Sym(_) => 2,
+        Spec::Bytes(_) => 3,
+        Spec::Char(_) => 4,
+        Spec::Ident(_) => 5,
+        Spec::Nil => 6,
+        Spec::Point(..) => 7,
+        Spec::Boxed(_) => 8,
+        Spec::Record(..) => 9,
+    }
+}
+
+#[test]
+fn value_laws_hold_over_fuzzed_nested_values() {
+    let mut fx = Fx::new(11);
+    let record = fx.define(Format::Pointers, Branch::Value, 2);
+    fx.declare(
+        record,
+        &["key", "note"],
+        Some(&["key"]),
+        &[],
+        DeclaredDomain::Nominal,
+    )
+    .unwrap();
+    let classes = Classes {
+        point: fx.value_class(&["x", "y"]),
+        boxed: fx.value_class(&["contents"]),
+        record,
+    };
+    let idents: Vec<Oop> = (0..3).map(|_| fx.identity()).collect();
+    let mut rng = Rng(11);
+    let specs: Vec<Spec> = (0..36).map(|_| gen_spec(&mut rng, 3)).collect();
+    // Two independent instances per spec, so that every spec has an equal partner.
+    let mut pool: Vec<(usize, Oop)> = Vec::new();
+    for (i, spec) in specs.iter().enumerate() {
+        pool.push((i, build(&mut fx, &classes, &idents, spec)));
+        pool.push((i, build(&mut fx, &classes, &idents, spec)));
+    }
+    assert_eq!(
+        fx.heap.stats().collections,
+        0,
+        "no implicit collection moved anything"
+    );
+    let mut equal_pairs = 0;
+    for &(ia, a) in &pool {
+        assert!(fx.eq(a, a), "reflexive {:?}", specs[ia]);
+        assert_eq!(fx.hash(a), fx.hash(a));
+        for &(ib, b) in &pool {
+            let e = fx.eq(a, b);
+            assert_eq!(e, fx.eq(b, a), "symmetric {:?} {:?}", specs[ia], specs[ib]);
+            if ia == ib {
+                assert!(e, "same construction is equal: {:?}", specs[ia]);
+            }
+            if kind(&specs[ia]) != kind(&specs[ib]) {
+                assert!(
+                    !e,
+                    "different kinds never equal: {:?} {:?}",
+                    specs[ia], specs[ib]
+                );
+            }
+            if e {
+                equal_pairs += 1;
+                assert_eq!(fx.hash(a), fx.hash(b), "equal ⇒ equal hash {:?}", specs[ia]);
+            }
+        }
+    }
+    assert!(equal_pairs >= pool.len() * 2 - pool.len() / 2);
+    let oops: Vec<Oop> = pool.iter().map(|p| p.1).collect();
+    for &a in &oops {
+        for &b in &oops {
+            if !fx.eq(a, b) {
+                continue;
+            }
+            for &c in &oops {
+                assert_eq!(fx.eq(b, c), fx.eq(a, c), "transitive");
+            }
+        }
+    }
+    // Hash quality: distinct equivalence classes mostly hash differently.
+    let mut classes_seen: Vec<Oop> = Vec::new();
+    for &o in &oops {
+        if !classes_seen.iter().any(|&c| fx.eq(c, o)) {
+            classes_seen.push(o);
+        }
+    }
+    let hashes: HashSet<u32> = classes_seen.iter().map(|&o| fx.hash(o)).collect();
+    assert!(
+        hashes.len() * 10 >= classes_seen.len() * 9,
+        "{} classes, {} hashes",
+        classes_seen.len(),
+        hashes.len()
+    );
+}
+
+#[test]
+fn hashes_survive_collection_and_image_round_trip() {
+    let mut fx = Fx::new(12);
+    let point = fx.value_class(&["x", "y"]);
+    let boxed = fx.value_class(&["contents"]);
+    let numeric = DeclaredDomain::Privileged(PrivilegedDomain::Numeric);
+    fx.declare(fx.known.float, &[], None, &[], numeric).unwrap();
+    let cell = fx.identity();
+    let cell_h = fx.keep(cell);
+    let cell_hash = fx.heap.ident_hash(cell);
+    let mut specimens = Vec::new();
+    let s = fx.string("hello");
+    specimens.push(fx.keep(s));
+    let f = fx.float(0.5);
+    specimens.push(fx.keep(f));
+    let q = fx.fraction(1, 2);
+    specimens.push(fx.keep(q));
+    let big = fx.integer(&Integer::pow2(100));
+    specimens.push(fx.keep(big));
+    let p = fx.make(point, &[s, f]).unwrap();
+    specimens.push(fx.keep(p));
+    let b = fx.make(boxed, &[cell]).unwrap();
+    specimens.push(fx.keep(b));
+    let bb = fx.make(boxed, &[p]).unwrap();
+    specimens.push(fx.keep(bb));
+    let nil = fx.heap.nil();
+    let n = fx.make(point, &[nil, big]).unwrap();
+    specimens.push(fx.keep(n));
+    let hashes: Vec<u32> = specimens.iter().map(|&h| fx.hash(fx.get(h))).collect();
+    let ident_hashes: Vec<u32> = specimens
+        .iter()
+        .map(|&h| fx.heap.ident_hash(fx.get(h)))
+        .collect();
+    let relation = |fx: &Fx, specimens: &[usize]| -> Vec<bool> {
+        let mut r = Vec::new();
+        for &a in specimens {
+            for &b in specimens {
+                r.push(fx.eq(fx.get(a), fx.get(b)));
+            }
+        }
+        r
+    };
+    let relation_before = relation(&fx, &specimens);
+    assert!(relation_before[2 * specimens.len() + 1], "(1/2) = 0.5");
+    let descriptors_before = (fx.descriptor(point), fx.descriptor(boxed));
+    for round in 0..4 {
+        if round == 2 {
+            fx.heap.set_gc_stress(true);
+            let extra = fx.string("stress");
+            let extra_h = fx.keep(extra);
+            let e = fx.make(point, &[fx.get(extra_h), fx.get(extra_h)]).unwrap();
+            let e_h = fx.keep(e);
+            let e2 = fx.make(point, &[fx.get(extra_h), fx.get(extra_h)]).unwrap();
+            assert!(fx.eq(fx.get(e_h), e2));
+            fx.heap.set_gc_stress(false);
+        }
+        fx.collect();
+        assert!(fx.heap.stats().collections > 0);
+        for (i, &h) in specimens.iter().enumerate() {
+            assert_eq!(fx.hash(fx.get(h)), hashes[i], "semantic hash after GC");
+            assert_eq!(fx.heap.ident_hash(fx.get(h)), ident_hashes[i]);
+        }
+        assert_eq!(relation(&fx, &specimens), relation_before);
+        assert_eq!(fx.hash(fx.get(cell_h)), cell_hash, "identity hash kept");
+        let fresh = fx.make(boxed, &[fx.get(cell_h)]).unwrap();
+        assert!(fx.eq(fresh, fx.get(specimens[5])));
+        assert_eq!(fx.hash(fresh), hashes[5]);
+    }
+    assert_eq!(fx.descriptor(point).field_names.len(), 2);
+    assert_eq!(fx.descriptor(point).domain, descriptors_before.0.domain);
+    assert_eq!(fx.descriptor(boxed).domain, descriptors_before.1.domain);
+
+    // Save, restore at another base, restore the Values from its persisted state.
+    let state = fx.values.state();
+    let state_bytes = state.to_bytes();
+    let root_count = fx.roots.len();
+    let image = {
+        let Fx {
+            heap,
+            values,
+            roots,
+            ..
+        } = &mut fx;
+        heap.save(&mut [roots, values], &ImageMeta::default())
+            .unwrap()
+    };
+    let loaded = Heap::load(&image, BASE_B).unwrap();
+    assert_eq!(loaded.heap.hash_salt(), fx.heap.hash_salt());
+    let restored = Values::restore(
+        &loaded.heap,
+        fx.known,
+        ValuesState::from_bytes(&state_bytes).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(restored.state(), state);
+    let mut fx2 = Fx {
+        heap: loaded.heap,
+        values: restored,
+        roots: RootSet {
+            oops: loaded.roots[..root_count].to_vec(),
+        },
+        known: fx.known,
+        object: fx.object,
+        undefined: fx.undefined,
+    };
+    assert_eq!(fx2.heap.base(), BASE_B);
+    for (i, &h) in specimens.iter().enumerate() {
+        assert_eq!(
+            fx2.hash(fx2.get(h)),
+            hashes[i],
+            "semantic hash after restore"
+        );
+        assert_eq!(fx2.heap.ident_hash(fx2.get(h)), ident_hashes[i]);
+    }
+    assert_eq!(relation(&fx2, &specimens), relation_before);
+    assert_eq!(fx2.descriptor(point).domain, descriptors_before.0.domain);
+    assert_eq!(
+        fx2.descriptor(point).equality_key,
+        descriptors_before.0.equality_key
+    );
+    assert_eq!(fx2.descriptor(fx2.known.fraction).domain, DomainId::NUMERIC);
+    let p_again = {
+        let (s, f) = (fx2.get(specimens[0]), fx2.get(specimens[1]));
+        fx2.make(point, &[s, f]).unwrap()
+    };
+    assert!(fx2.eq(p_again, fx2.get(specimens[4])));
+    assert_eq!(fx2.hash(p_again), hashes[4]);
+    let new_class = fx2.value_class(&["z"]);
+    assert!(
+        fx2.descriptor(new_class).domain.raw() >= state.next_domain,
+        "no domain id is reused after a restore"
+    );
+    let q2 = fx2.fraction(1, 2);
+    assert!(fx2.eq(q2, fx2.get(specimens[1])));
+    // A privileged declaration in the restored runtime creates its domain symbol afresh.
+    let d = fx2
+        .declare(
+            fx2.known.string,
+            &[],
+            None,
+            &[],
+            DeclaredDomain::Privileged(PrivilegedDomain::Text),
+        )
+        .unwrap();
+    assert_eq!(fx2.heap.bytes(fx2.heap.slot(d, vd::DOMAIN)), b"text");
+    assert_eq!(
+        Values::restore(&fx2.heap, fx2.known, ValuesState { next_domain: 1 }).err(),
+        Some(StateError::DomainOutOfRange(1))
+    );
+}
+
+#[test]
+fn gc_stress_declaration_and_completion() {
+    let mut fx = Fx::with_config(13, 1 << 14, Format::Words);
+    fx.heap.set_gc_stress(true);
+    let point = fx.define(Format::Pointers, Branch::Value, 2);
+    let d = fx
+        .declare(
+            point,
+            &["x", "y"],
+            Some(&["x", "y"]),
+            &[("x", "number"), ("y", "value")],
+            DeclaredDomain::Nominal,
+        )
+        .unwrap();
+    assert_eq!(fx.values.descriptor_of(&fx.heap, point), Some(d));
+    let decoded = fx.descriptor(point);
+    assert_eq!(
+        decoded.constraints,
+        vec![Some(Constraint::Number), Some(Constraint::Value)]
+    );
+    let numeric = DeclaredDomain::Privileged(PrivilegedDomain::Numeric);
+    fx.declare(fx.known.float, &[], None, &[], numeric).unwrap();
+    let mut handles = Vec::new();
+    for i in 0..40 {
+        let x = fx.integer(&(&Integer::pow2(64) + &Integer::from_i64(i % 5)));
+        let xh = fx.keep(x);
+        let y = fx.fraction(1 + i % 3, 7);
+        let yh = fx.keep(y);
+        let p = fx.make(point, &[fx.get(xh), fx.get(yh)]).unwrap();
+        handles.push(fx.keep(p));
+    }
+    assert!(fx.heap.stats().collections > 100);
+    for &a in &handles {
+        for &b in &handles {
+            let (x, y) = (fx.get(a), fx.get(b));
+            let same = {
+                let xa = fx.heap.slot(x, 0);
+                let xb = fx.heap.slot(y, 0);
+                let ya = fx.heap.slot(x, 1);
+                let yb = fx.heap.slot(y, 1);
+                fx.heap.bytes(xa) == fx.heap.bytes(xb) && fx.heap.slot(ya, 0) == fx.heap.slot(yb, 0)
+            };
+            assert_eq!(fx.eq(x, y), same);
+            if same {
+                assert_eq!(fx.hash(x), fx.hash(y));
+            }
+        }
+    }
+    let f = fx.float(2f64.powi(64));
+    let fh = fx.keep(f);
+    let xh = fx.keep(fx.heap.slot(fx.get(handles[0]), 0));
+    assert!(
+        fx.eq(fx.get(fh), fx.get(xh)),
+        "2^64 as Float and LargeInteger"
+    );
+    assert_eq!(fx.hash(fx.get(fh)), fx.hash(fx.get(xh)));
+}
+
+#[test]
+fn allocation_helpers_normalise_and_round_trip() {
+    let mut fx = Fx::new(14);
+    let small = fx.integer(&Integer::from_i64(-5));
+    assert_eq!(small, Oop::small_integer(-5).unwrap());
+    let edge = fx.integer(&Integer::from_i64(Oop::SMALL_INTEGER_MAX));
+    assert!(edge.is_small_integer());
+    let beyond = fx.integer(&Integer::from_i64(Oop::SMALL_INTEGER_MAX + 1));
+    assert!(beyond.is_reference());
+    assert_eq!(fx.heap.class_index(beyond), fx.known.large_integer);
+    assert!(fx.heap.is_completed(beyond) && fx.heap.tag(beyond) == Tag::VALUE);
+    assert_eq!(
+        fx.heap.bytes(beyond),
+        Integer::from_i64(Oop::SMALL_INTEGER_MAX + 1).to_le_twos_complement()
+    );
+    assert_eq!(
+        fx.values.integer_of(&fx.heap, beyond),
+        Some(Integer::from_i64(Oop::SMALL_INTEGER_MAX + 1))
+    );
+    let neg = fx.integer(&-&Integer::pow2(90));
+    assert_eq!(
+        fx.values.integer_of(&fx.heap, neg),
+        Some(-&Integer::pow2(90))
+    );
+    let f = fx.float(-0.0);
+    assert_eq!(
+        fx.values.float_of(&fx.heap, f).map(f64::to_bits),
+        Some((-0.0f64).to_bits())
+    );
+    assert_eq!(fx.heap.format(f), Format::Words);
+    let q = fx.number(&Number::rational(Integer::pow2(65), Integer::from_i64(6)).unwrap());
+    assert_eq!(fx.heap.class_index(q), fx.known.fraction);
+    assert!(fx.heap.is_completed(q));
+    let num = fx.heap.slot(q, 0);
+    let den = fx.heap.slot(q, 1);
+    assert_eq!(fx.values.integer_of(&fx.heap, num), Some(Integer::pow2(64)));
+    assert_eq!(den, Oop::small_integer(3).unwrap());
+    match fx.values.number_of(&fx.heap, q).unwrap() {
+        Number::Fraction(r) => {
+            assert_eq!(r.numerator(), &Integer::pow2(64));
+            assert_eq!(r.denominator(), &Integer::from_i64(3));
+        }
+        other => panic!("{other:?}"),
+    }
+    let integral =
+        fx.number(&Number::rational(Integer::from_i64(6), Integer::from_i64(3)).unwrap());
+    assert_eq!(integral, Oop::small_integer(2).unwrap());
+    let s = fx.symbol("héllo");
+    assert_eq!(fx.heap.bytes(s), "héllo".as_bytes());
+    assert_eq!(fx.heap.tag(s), Tag::VALUE);
+    assert_eq!(fx.values.domain_of(&fx.heap, s), Some(DomainId::SYMBOL));
+    assert_eq!(
+        fx.values.known().privileged_domain_of(fx.known.symbol),
+        Some(PrivilegedDomain::Symbol)
+    );
+    assert_eq!(
+        fx.values.known().privileged_format(fx.known.float),
+        Some(Format::Words)
+    );
+    assert_eq!(fx.values.known().privileged_format(fx.object), None);
+    assert_eq!(fx.values.hash_salt(), fx.heap.hash_salt());
+}

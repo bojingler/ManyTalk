@@ -116,6 +116,49 @@ rejected until a non-moving space exists; `CompiledCode` records have `instance_
 the literals as the indexed part; the instance layouts of the corpus classes `CompiledMethod`,
 `CompiledBlock` and `CaptureManifest` (Kernel-Closures) must match these slots.
 
+## Implementation notes (M1b slice 2 lowering, 2026-10-17)
+
+`mt-boot::lower` lowers a `BootPlan` through the `ImageBuilder` heap primitives; `mt-boot::lower`'s
+module documentation is the authoritative table. Essentials:
+
+- Class table: for `n` planned classes in superclass-first order, class `k` has index `k` and its
+  metaclass index `n + k`; metaclass objects are instances of `Metaclass`. The instance layouts of
+  `Behavior`, `Class`, `Metaclass` and every class side start with the 15 runtime slots of
+  `mt_core::layout::class_object` (names such as `<superclass>` that no source can write), so a
+  class-instance variable compiled as `pushReceiverVariable i` addresses slot `i` of the class
+  object and class-instance variables start at 15.
+- Tags: compiled code, class and metaclass objects, method dictionaries and the runtime tables
+  (special objects, class table, well-known classes, special selectors, symbol table, TEMPS,
+  PRAGMAS, PRIMITIVE, instance-variable-name, class-variable and subclass arrays) are
+  `Tag::RUNTIME`; completed values (nil/true/false, symbols, strings, byte arrays, large
+  integers, floats, bytecodes) `Tag::VALUE`; literal `#( )` arrays, value descriptors and capture
+  manifests (with their arrays) `Tag::VALUE` as read-only identity objects; global and
+  class-variable bindings, the globals table and the `#globals` instances `IMAGE_SHARED_TAG`.
+- Method dictionaries: parallel SELECTORS/METHODS arrays, capacity `(size + 1).next_power_of_two()`,
+  entries in plan order, linear scan comparing Symbol identity.
+- Compiled code: PRIMITIVE = `nil` or a 4-slot Array `[name Symbol, module Symbol|nil, effect
+  Symbol, error-variable temp index|nil]`; BYTECODES = a completed ByteArray; TEMPS = Array of
+  `[name Symbol, #argument|#temporary|#binding]` pairs; PRAGMAS = `nil` or Array of `[selector
+  Symbol, Array of literal arguments]` (`primitive:` excluded); SOURCE = the method source String
+  (methods) or a `[start, end]` byte-range Array into the home method's source (blocks), `nil` with
+  `--no-sources`; blocks: HOME_METHOD the CompiledMethod, HOME_DEPTH, CONTAINS_NLR; MANIFEST a
+  `CaptureManifest` instance filled by the corpus instVar names (`immutableBindings` and
+  `mutableCells` as Arrays of `[name, level, index]`, `referencesSelf`, `homeDescriptor` as
+  `[class name, selector, depth, hasNLR]`, `nestedDependencies` the nested manifests,
+  `hasNonLocalReturn`). Integer literals outside ±2^62 become LargeInteger byte values; scaled
+  decimals are rejected (no corpus class).
+- Globals: one `global_binding` per class name, `#globals` entry (a fresh instance of the named
+  identity class) and `extra_globals` entry, sorted by name; `Smalltalk` is both the special
+  object and the global's value.
+- Special objects per `mt_core::layout::special_objects` (CLASS_TABLE holds class objects at
+  `0..n` and metaclass objects at `n..2n`; SYMBOL_TABLE sorted by UTF-8 bytes; WELL_KNOWN_CLASSES
+  by name, all 32 present). Image flags: `RUNTIME_LAYOUT_VERSION` in bits 0–15, `HAS_SOURCES`
+  in bit 16. Exactly one persisted root: the value-domain state bytes (`ValuesState`, 16 bytes) as
+  a completed ByteArray.
+- Measured on the corpus (19 packages, 144 classes, 1 387 methods, 361 blocks): 1 078 208 bytes
+  with sources (794 112 without), 15 705 objects, 288 class records, 1 674 symbols; lowering and
+  saving take 3 ms in release; two builds are byte-identical.
+
 ## Consequences
 
 - The verifier makes "no store into an argument" and "every store is a barrier" structural

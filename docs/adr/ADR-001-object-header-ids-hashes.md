@@ -28,7 +28,7 @@ Two 64-bit header words precede every heap object.
 | H0 16–39 | CLASS_INDEX | 24-bit class-table index; the class record holds the optional value descriptor |
 | H0 40–63 | SIZE | slot count; larger objects store a length word |
 | H1 0–31 | IDENT_HASH | assigned at allocation from a per-worker, address-independent xorshift stream; for values replaced at completion by the cached semantic hash so `identityHash = hash` (§1.1) |
-| H1 32–63 | LEAF_SUBDIVISION | ownership tag: 0 runtime-protected, 1 completed value (no mutable domain, §4.3), otherwise an index into the subdivision table (ADR-002) |
+| H1 32–63 | LEAF_SUBDIVISION | ownership tag: 0 runtime-protected, 1 immutable contents (completed values, and read-only identity objects such as literal arrays, descriptors and manifests — equality follows BRANCH), otherwise an index into the subdivision table (ADR-002) |
 
 Immediates — SmallInteger, Character, SmallFloat — are tagged words in the value branch. One tag
 pattern is reserved for internal deferred references (§25) and is never produced before stage 7.

@@ -50,7 +50,10 @@ is its actor's domain (§14.1).
 **One access barrier per logical location**, dispatching on the H1 tag; there are no raw fast
 paths, and reflection and managed native access use the same entry point:
 
-1. tag `1` (completed value): reads succeed; writes fail with `ImmutableError`.
+1. tag `1` (immutable contents: completed values, read-only literal arrays, value descriptors,
+   capture manifests): reads succeed for every execution; writes fail with `ImmutableError`.
+   Equality semantics come from the BRANCH bit, not from the tag (decided 2026-10-17 when
+   mt-values and the image lowering met).
 2. tag `0` (runtime-protected): fail with `OwnershipError` unless inside a trusted primitive.
 3. shared region: bypass the cache; follow the versioned-cell protocol (ADR-006), which also
    reads one region state word (`exclusive_active`, `readonly_count`); stores additionally run

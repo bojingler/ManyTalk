@@ -1,0 +1,690 @@
+//! [`HeapImageBuilder`]: the [`ImageBuilder`] over `mt_heap::Heap`, and [`build_image`], the
+//! one-call entry point `manytalk build` uses.
+//!
+//! The builder owns the heap, a [`ValueCompleter`] and its root set: a stack of oops behind
+//! [`Handle`]s plus the symbol map. Every allocation goes through `Heap::alloc` with that
+//! root set, so a collection inside any allocation relocates every oop a handle refers to;
+//! the driver never sees an `Oop`. All allocations are made by worker 0 in the
+//! `Application` allocation class; identity hashes come from the worker's stream, which
+//! `BootOptions::hash_salt` and `BootOptions::id_key` seed, so the same plan and options
+//! produce a byte-identical image.
+//!
+//! [`HeapImageBuilder::image_bytes`] drops the root set, allocates the completer's state
+//! bytes as a completed `ByteArray` value — the image's only persisted root — and calls
+//! `Heap::save`, which collects first so the image holds exactly the objects reachable from
+//! `nil`, the special-objects array, the class table and that root.
+
+use std::collections::BTreeMap;
+use std::fmt;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+use mt_core::{AllocationClass, Branch, ClassIndex, Format, Oop, Tag, WorkerId};
+use mt_heap::{
+    AllocError, AllocRequest, ClassRecord, ClassTableError, Heap, HeapConfig, ImageError,
+    ImageMeta, ImmediateClasses, RootSet, Roots,
+};
+
+use crate::image::{ClassSpec, CoreClasses, ImageBuilder, WellKnownObjects, image_meta};
+use crate::lower::{LowerError, LowerStats, lower_plan};
+use crate::plan::{BootOptions, BootPlan};
+use crate::values::{CompleterError, ValueClassDecl, ValueCompleter};
+
+/// The worker every boot allocation is made by.
+const WORKER: WorkerId = WorkerId(0);
+
+/// An index into the builder's handle stack.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct Handle(u32);
+
+impl Handle {
+    /// The stack index.
+    pub fn index(self) -> usize {
+        self.0 as usize
+    }
+}
+
+/// Why the heap side of a build failed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum HeapBuildError {
+    /// An allocation failed.
+    Alloc(AllocError),
+    /// The class table refused a record.
+    ClassTable(ClassTableError),
+    /// The completer refused a value or a declaration.
+    Completer(CompleterError),
+    /// `Heap::save` failed.
+    Image(ImageError),
+    /// Writing the image file failed.
+    Io {
+        /// The file.
+        path: PathBuf,
+        /// The operating system's message.
+        message: String,
+    },
+    /// A SmallInteger was requested for a value outside ±2⁶².
+    SmallIntegerRange(i64),
+    /// A symbol or value was requested before `install_well_known_objects` named the core
+    /// classes.
+    CoreClassesUnknown,
+    /// A handle released by `release_to` (or never issued) was used.
+    StaleHandle(Handle),
+    /// A slot operation on an immediate.
+    NotAnObject(Handle),
+}
+
+impl fmt::Display for HeapBuildError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            HeapBuildError::Alloc(e) => write!(f, "{e}"),
+            HeapBuildError::ClassTable(e) => write!(f, "{e}"),
+            HeapBuildError::Completer(e) => write!(f, "{e}"),
+            HeapBuildError::Image(e) => write!(f, "{e}"),
+            HeapBuildError::Io { path, message } => {
+                write!(f, "cannot write {}: {message}", path.display())
+            }
+            HeapBuildError::SmallIntegerRange(v) => write!(f, "{v} is not a SmallInteger"),
+            HeapBuildError::CoreClassesUnknown => {
+                f.write_str("the core classes are not installed yet")
+            }
+            HeapBuildError::StaleHandle(h) => write!(f, "handle {} was released", h.0),
+            HeapBuildError::NotAnObject(h) => write!(f, "handle {} is not a heap object", h.0),
+        }
+    }
+}
+
+impl std::error::Error for HeapBuildError {}
+
+impl From<AllocError> for HeapBuildError {
+    fn from(e: AllocError) -> Self {
+        HeapBuildError::Alloc(e)
+    }
+}
+
+impl From<ClassTableError> for HeapBuildError {
+    fn from(e: ClassTableError) -> Self {
+        HeapBuildError::ClassTable(e)
+    }
+}
+
+impl From<CompleterError> for HeapBuildError {
+    fn from(e: CompleterError) -> Self {
+        HeapBuildError::Completer(e)
+    }
+}
+
+impl From<ImageError> for HeapBuildError {
+    fn from(e: ImageError) -> Self {
+        HeapBuildError::Image(e)
+    }
+}
+
+/// The builder's roots: the handle stack and the interned symbols.
+#[derive(Default)]
+struct BuilderRoots {
+    handles: Vec<Oop>,
+    symbols: BTreeMap<String, Oop>,
+}
+
+impl Roots for BuilderRoots {
+    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        self.handles.iter_mut().for_each(&mut *visitor);
+        self.symbols.values_mut().for_each(visitor);
+    }
+}
+
+/// The image builder over a real heap.
+pub struct HeapImageBuilder {
+    heap: Heap,
+    roots: BuilderRoots,
+    completer: Box<dyn ValueCompleter>,
+    core: Option<CoreClasses>,
+}
+
+impl HeapImageBuilder {
+    /// A builder over a fresh single-worker heap seeded with `hash_salt` and `id_key`.
+    pub fn new(completer: Box<dyn ValueCompleter>, hash_salt: u64, id_key: u64) -> Self {
+        Self::with_config(
+            completer,
+            HeapConfig {
+                hash_salt,
+                id_key,
+                workers: 1,
+                ..HeapConfig::default()
+            },
+        )
+    }
+
+    /// A builder over a heap with an explicit configuration (tests use `gc_stress`).
+    pub fn with_config(completer: Box<dyn ValueCompleter>, config: HeapConfig) -> Self {
+        Self {
+            heap: Heap::new(config),
+            roots: BuilderRoots::default(),
+            completer,
+            core: None,
+        }
+    }
+
+    /// The heap being built.
+    pub fn heap(&self) -> &Heap {
+        &self.heap
+    }
+
+    /// The completer.
+    pub fn completer(&self) -> &dyn ValueCompleter {
+        self.completer.as_ref()
+    }
+
+    /// The heap and the completer, giving up the builder (tests inspect an unsaved heap).
+    pub fn into_parts(self) -> (Heap, Box<dyn ValueCompleter>) {
+        (self.heap, self.completer)
+    }
+
+    /// The oop behind a handle, re-read at use time.
+    pub fn oop(&self, handle: Handle) -> Result<Oop, HeapBuildError> {
+        self.roots
+            .handles
+            .get(handle.index())
+            .copied()
+            .ok_or(HeapBuildError::StaleHandle(handle))
+    }
+
+    /// Drops the root set, persists the completer's state and answers the image bytes
+    /// (`Heap::save`). The builder's handles are invalid afterwards.
+    pub fn image_bytes(&mut self, meta: &ImageMeta) -> Result<Vec<u8>, HeapBuildError> {
+        let core = self.core.ok_or(HeapBuildError::CoreClassesUnknown)?;
+        let state = self.completer.state_bytes();
+        self.roots.handles.clear();
+        self.roots.symbols.clear();
+        let mut persisted = RootSet::new();
+        let oop = self.heap.alloc(
+            WORKER,
+            &mut persisted,
+            AllocRequest::bytes(core.byte_array, state.len()).in_branch(Branch::Value),
+        )?;
+        self.heap.set_bytes(oop, &state);
+        self.completer.complete_bytes_value(&mut self.heap, oop)?;
+        persisted.push(oop);
+        Ok(self.heap.save(&mut [&mut persisted], meta)?)
+    }
+
+    fn push(&mut self, oop: Oop) -> Handle {
+        let index = u32::try_from(self.roots.handles.len()).expect("fewer than 2^32 handles");
+        self.roots.handles.push(oop);
+        Handle(index)
+    }
+
+    fn alloc(&mut self, request: AllocRequest) -> Result<Oop, HeapBuildError> {
+        Ok(self.heap.alloc(WORKER, &mut self.roots, request)?)
+    }
+
+    fn object(&self, handle: Handle) -> Result<Oop, HeapBuildError> {
+        let oop = self.oop(handle)?;
+        if oop.is_reference() {
+            Ok(oop)
+        } else {
+            Err(HeapBuildError::NotAnObject(handle))
+        }
+    }
+
+    fn core(&self) -> Result<CoreClasses, HeapBuildError> {
+        self.core.ok_or(HeapBuildError::CoreClassesUnknown)
+    }
+}
+
+impl ImageBuilder for HeapImageBuilder {
+    type Handle = Handle;
+    type Error = HeapBuildError;
+
+    fn define_class(&mut self, spec: ClassSpec) -> Result<ClassIndex, HeapBuildError> {
+        Ok(self.heap.classes_mut().define(ClassRecord {
+            name_symbol: Oop::NULL,
+            class_object: Oop::NULL,
+            format: spec.format,
+            branch: spec.branch,
+            instance_size: spec.instance_size,
+            superclass: spec.superclass,
+            descriptor: None,
+        })?)
+    }
+
+    fn set_immediate_classes(
+        &mut self,
+        small_integer: Option<ClassIndex>,
+        character: Option<ClassIndex>,
+        small_float: Option<ClassIndex>,
+    ) -> Result<(), HeapBuildError> {
+        self.heap.classes_mut().set_immediates(ImmediateClasses {
+            small_integer,
+            character,
+            small_float,
+        });
+        Ok(())
+    }
+
+    fn install_well_known_objects(
+        &mut self,
+        classes: &CoreClasses,
+    ) -> Result<WellKnownObjects<Handle>, HeapBuildError> {
+        self.core = Some(*classes);
+        let mut handles = [Handle(0); 3];
+        for (slot, class) in handles.iter_mut().zip([
+            classes.undefined_object,
+            classes.true_class,
+            classes.false_class,
+        ]) {
+            let oop = self.alloc(AllocRequest::pointers(class, 0).in_branch(Branch::Value))?;
+            self.completer.complete_pointer_value(&mut self.heap, oop)?;
+            *slot = self.push(oop);
+            if class == classes.undefined_object {
+                self.heap.set_nil(oop);
+            }
+        }
+        Ok(WellKnownObjects {
+            nil: handles[0],
+            true_object: handles[1],
+            false_object: handles[2],
+        })
+    }
+
+    fn complete_class_record(
+        &mut self,
+        index: ClassIndex,
+        name: Handle,
+        class_object: Handle,
+        descriptor: Option<Handle>,
+    ) -> Result<(), HeapBuildError> {
+        let name_symbol = self.object(name)?;
+        let class_object = self.object(class_object)?;
+        let descriptor = descriptor.map(|d| self.object(d)).transpose()?;
+        let mut record = *self
+            .heap
+            .classes()
+            .get(index)
+            .ok_or(ClassTableError::NoSuchClass(index))?;
+        record.name_symbol = name_symbol;
+        record.class_object = class_object;
+        record.descriptor = descriptor;
+        self.heap.classes_mut().set(index, record)?;
+        Ok(())
+    }
+
+    fn small_integer(&mut self, value: i64) -> Result<Handle, HeapBuildError> {
+        let oop = Oop::small_integer(value).ok_or(HeapBuildError::SmallIntegerRange(value))?;
+        Ok(self.push(oop))
+    }
+
+    fn character(&mut self, value: char) -> Result<Handle, HeapBuildError> {
+        let oop = Oop::character(u32::from(value)).expect("every char is a scalar value");
+        Ok(self.push(oop))
+    }
+
+    fn intern_symbol(&mut self, name: &str) -> Result<Handle, HeapBuildError> {
+        if let Some(oop) = self.roots.symbols.get(name) {
+            return Ok(self.push(*oop));
+        }
+        let class = self.core()?.symbol;
+        let oop = self.alloc(AllocRequest::bytes(class, name.len()).in_branch(Branch::Value))?;
+        self.heap.set_bytes(oop, name.as_bytes());
+        self.completer.complete_bytes_value(&mut self.heap, oop)?;
+        self.roots.symbols.insert(name.to_string(), oop);
+        Ok(self.push(oop))
+    }
+
+    fn interned_symbols(&mut self) -> Result<Vec<Handle>, HeapBuildError> {
+        let oops: Vec<Oop> = self.roots.symbols.values().copied().collect();
+        Ok(oops.into_iter().map(|o| self.push(o)).collect())
+    }
+
+    fn value_bytes(&mut self, class: ClassIndex, bytes: &[u8]) -> Result<Handle, HeapBuildError> {
+        let oop = self.alloc(AllocRequest::bytes(class, bytes.len()).in_branch(Branch::Value))?;
+        self.heap.set_bytes(oop, bytes);
+        self.completer.complete_bytes_value(&mut self.heap, oop)?;
+        Ok(self.push(oop))
+    }
+
+    fn value_words(&mut self, class: ClassIndex, words: &[u64]) -> Result<Handle, HeapBuildError> {
+        let oop = self.alloc(AllocRequest::words(class, words.len()).in_branch(Branch::Value))?;
+        for (i, word) in words.iter().enumerate() {
+            self.heap.set_word(oop, i, *word);
+        }
+        self.completer.complete_words_value(&mut self.heap, oop)?;
+        Ok(self.push(oop))
+    }
+
+    fn declare_value_class(&mut self, decl: &ValueClassDecl<'_>) -> Result<Handle, HeapBuildError> {
+        let descriptor =
+            self.completer
+                .declare_value_class(&mut self.heap, &mut self.roots, decl)?;
+        Ok(self.push(descriptor))
+    }
+
+    fn allocate(
+        &mut self,
+        class: ClassIndex,
+        format: Format,
+        len: usize,
+        tag: Tag,
+    ) -> Result<Handle, HeapBuildError> {
+        let oop = self.alloc(
+            AllocRequest::new(class, format, len)
+                .with_tag(tag)
+                .in_class(AllocationClass::Application),
+        )?;
+        Ok(self.push(oop))
+    }
+
+    fn set_slot(
+        &mut self,
+        object: Handle,
+        index: usize,
+        value: Handle,
+    ) -> Result<(), HeapBuildError> {
+        let target = self.object(object)?;
+        let value = self.oop(value)?;
+        self.heap.set_slot(target, index, value);
+        Ok(())
+    }
+
+    fn slot(&mut self, object: Handle, index: usize) -> Result<Handle, HeapBuildError> {
+        let target = self.object(object)?;
+        let value = self.heap.slot(target, index);
+        Ok(self.push(value))
+    }
+
+    fn mark(&self) -> usize {
+        self.roots.handles.len()
+    }
+
+    fn release_to(&mut self, mark: usize) {
+        self.roots.handles.truncate(mark);
+    }
+
+    fn set_image_root(&mut self, special_objects: Handle) -> Result<(), HeapBuildError> {
+        let root = self.object(special_objects)?;
+        self.heap.set_image_root(root);
+        Ok(())
+    }
+
+    fn write_image(&mut self, meta: &ImageMeta, path: &Path) -> Result<usize, HeapBuildError> {
+        let bytes = self.image_bytes(meta)?;
+        std::fs::write(path, &bytes).map_err(|e| HeapBuildError::Io {
+            path: path.to_path_buf(),
+            message: e.to_string(),
+        })?;
+        Ok(bytes.len())
+    }
+}
+
+/// What [`build_image`] reports about a build.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BuildReport {
+    /// Counts of the lowering.
+    pub stats: LowerStats,
+    /// Size of the image in bytes.
+    pub image_bytes: usize,
+    /// Words of the heap in use before the save (headers included).
+    pub heap_words: usize,
+    /// Objects allocated during the build (the image holds those still reachable).
+    pub objects_allocated: u64,
+    /// Wall-clock time of lowering and saving.
+    pub elapsed: Duration,
+}
+
+impl fmt::Display for BuildReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{}; image {} bytes, {} heap words, {} objects allocated, {:.3} s",
+            self.stats,
+            self.image_bytes,
+            self.heap_words,
+            self.objects_allocated,
+            self.elapsed.as_secs_f64()
+        )
+    }
+}
+
+/// Errors of a build over the real heap.
+pub type BuildError = LowerError<HeapBuildError>;
+
+/// Lowers `plan` into a fresh heap and answers the image bytes with the report. The plan must
+/// have no errors.
+pub fn build_image_bytes(
+    plan: &BootPlan,
+    options: &BootOptions,
+    completer: Box<dyn ValueCompleter>,
+) -> Result<(Vec<u8>, BuildReport), BuildError> {
+    let started = Instant::now();
+    let mut builder = HeapImageBuilder::new(completer, options.hash_salt, options.id_key);
+    let stats = lower_plan(plan, options, &mut builder)?;
+    let heap_words = builder.heap().used_words();
+    let objects_allocated = builder.heap().alloc_stats().count.iter().sum();
+    let bytes = builder
+        .image_bytes(&image_meta(plan, options.include_sources))
+        .map_err(LowerError::Builder)?;
+    let report = BuildReport {
+        stats,
+        image_bytes: bytes.len(),
+        heap_words,
+        objects_allocated,
+        elapsed: started.elapsed(),
+    };
+    Ok((bytes, report))
+}
+
+/// Lowers `plan` into a fresh heap and writes the image to `path`.
+pub fn build_image(
+    plan: &BootPlan,
+    options: &BootOptions,
+    completer: Box<dyn ValueCompleter>,
+    path: &Path,
+) -> Result<BuildReport, BuildError> {
+    let (bytes, mut report) = build_image_bytes(plan, options, completer)?;
+    std::fs::write(path, &bytes).map_err(|e| {
+        LowerError::Builder(HeapBuildError::Io {
+            path: path.to_path_buf(),
+            message: e.to_string(),
+        })
+    })?;
+    report.elapsed = report.elapsed.max(Duration::ZERO);
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::values::TestCompleter;
+
+    fn builder() -> HeapImageBuilder {
+        HeapImageBuilder::with_config(
+            Box::new(TestCompleter::new()),
+            HeapConfig {
+                initial_words: 1 << 12,
+                ..HeapConfig::default()
+            },
+        )
+    }
+
+    fn spec(format: Format, branch: Branch, size: u32) -> ClassSpec {
+        ClassSpec {
+            format,
+            branch,
+            instance_size: size,
+            superclass: None,
+        }
+    }
+
+    #[test]
+    fn primitives_follow_the_heap_rules() {
+        let mut b = builder();
+        assert_eq!(
+            b.intern_symbol("x"),
+            Err(HeapBuildError::CoreClassesUnknown)
+        );
+        let undefined = b
+            .define_class(spec(Format::Pointers, Branch::Value, 0))
+            .unwrap();
+        let t = b
+            .define_class(spec(Format::Pointers, Branch::Value, 0))
+            .unwrap();
+        let f = b
+            .define_class(spec(Format::Pointers, Branch::Value, 0))
+            .unwrap();
+        let symbol = b
+            .define_class(spec(Format::Bytes, Branch::Value, 0))
+            .unwrap();
+        let bytes = b
+            .define_class(spec(Format::Bytes, Branch::Value, 0))
+            .unwrap();
+        let array = b
+            .define_class(spec(Format::Pointers, Branch::Identity, 0))
+            .unwrap();
+        let float = b
+            .define_class(spec(Format::Words, Branch::Value, 0))
+            .unwrap();
+        assert_eq!((undefined.get(), float.get()), (0, 6));
+        b.set_immediate_classes(Some(array), None, None).unwrap();
+        assert_eq!(b.heap().classes().immediates().small_integer, Some(array));
+        let known = b
+            .install_well_known_objects(&CoreClasses {
+                undefined_object: undefined,
+                true_class: t,
+                false_class: f,
+                symbol,
+                byte_array: bytes,
+            })
+            .unwrap();
+        let nil = b.oop(known.nil).unwrap();
+        assert_eq!(b.heap().nil(), nil);
+        assert!(b.heap().is_completed(nil));
+        assert_eq!(b.heap().tag(nil), Tag::VALUE);
+        assert_eq!(b.heap().class_index(b.oop(known.true_object).unwrap()), t);
+
+        // Symbols are interned: one object per name, any number of handles.
+        let a1 = b.intern_symbol("alpha").unwrap();
+        let a2 = b.intern_symbol("alpha").unwrap();
+        let beta = b.intern_symbol("beta").unwrap();
+        assert_ne!(a1, a2);
+        assert_eq!(b.oop(a1).unwrap(), b.oop(a2).unwrap());
+        assert_ne!(b.oop(a1).unwrap(), b.oop(beta).unwrap());
+        assert_eq!(b.heap().bytes(b.oop(beta).unwrap()), b"beta");
+        assert_eq!(b.heap().tag(b.oop(beta).unwrap()), Tag::VALUE);
+        let all = b.interned_symbols().unwrap();
+        assert_eq!(all.len(), 2);
+        assert_eq!(b.heap().bytes(b.oop(all[0]).unwrap()), b"alpha");
+
+        // Values and immediates.
+        let n = b.small_integer(42).unwrap();
+        assert_eq!(b.oop(n).unwrap().small_integer_value(), Some(42));
+        assert_eq!(
+            b.small_integer(1 << 62),
+            Err(HeapBuildError::SmallIntegerRange(1 << 62))
+        );
+        let c = b.character('é').unwrap();
+        assert_eq!(b.oop(c).unwrap().character_value(), Some(0xE9));
+        let s = b.value_bytes(bytes, b"hi").unwrap();
+        assert_eq!(b.heap().bytes(b.oop(s).unwrap()), b"hi");
+        assert!(b.heap().is_completed(b.oop(s).unwrap()));
+        let w = b.value_words(float, &[1.5f64.to_bits()]).unwrap();
+        assert_eq!(b.heap().word(b.oop(w).unwrap(), 0), 1.5f64.to_bits());
+        assert_eq!(b.heap().tag(b.oop(w).unwrap()), Tag::VALUE);
+
+        // Identity objects, slots and the handle stack.
+        let mark = b.mark();
+        let arr = b.allocate(array, Format::Pointers, 2, Tag(2)).unwrap();
+        assert_eq!(b.heap().tag(b.oop(arr).unwrap()), Tag(2));
+        assert_eq!(b.heap().slot(b.oop(arr).unwrap(), 0), nil);
+        b.set_slot(arr, 0, n).unwrap();
+        b.set_slot(arr, 1, beta).unwrap();
+        let read = b.slot(arr, 1).unwrap();
+        assert_eq!(b.oop(read).unwrap(), b.oop(beta).unwrap());
+        assert_eq!(b.set_slot(n, 0, arr), Err(HeapBuildError::NotAnObject(n)));
+        b.release_to(mark);
+        assert_eq!(b.oop(arr), Err(HeapBuildError::StaleHandle(arr)));
+        assert_eq!(b.mark(), mark);
+        assert!(b.oop(beta).is_ok(), "handles below the mark survive");
+
+        // Class records are patched in place.
+        let class_object = arr_substitute(&mut b, array);
+        b.complete_class_record(array, a1, class_object, None)
+            .unwrap();
+        let record = *b.heap().classes().get(array).unwrap();
+        assert_eq!(record.name_symbol, b.oop(a1).unwrap());
+        assert!(record.class_object.is_reference());
+        assert_eq!(
+            b.complete_class_record(ClassIndex::new(99).unwrap(), a1, a1, None),
+            Err(HeapBuildError::ClassTable(ClassTableError::NoSuchClass(
+                ClassIndex::new(99).unwrap()
+            )))
+        );
+
+        // Saving: the root set is dropped, the state root persisted.
+        let root = b
+            .allocate(array, Format::Pointers, 10, Tag::RUNTIME)
+            .unwrap();
+        b.set_slot(root, 0, known.nil).unwrap();
+        b.set_image_root(root).unwrap();
+        let meta = ImageMeta {
+            bytecode_version: 1,
+            corpus_content_hash: [7; 32],
+            flags: 1,
+        };
+        let image = b.image_bytes(&meta).unwrap();
+        assert_eq!(b.mark(), 0);
+        let loaded = Heap::load(&image, 0x8000).unwrap();
+        assert_eq!(loaded.meta, meta);
+        assert_eq!(loaded.roots.len(), 1);
+        assert_eq!(loaded.heap.len(loaded.roots[0]), 0);
+        assert_eq!(loaded.heap.class_index(loaded.roots[0]), bytes);
+        assert!(loaded.heap.is_completed(loaded.roots[0]));
+        assert_eq!(loaded.heap.len(loaded.heap.image_root()), 10);
+    }
+
+    /// A fresh pointer object to stand in as a class object.
+    fn arr_substitute(b: &mut HeapImageBuilder, class: ClassIndex) -> Handle {
+        b.allocate(class, Format::Pointers, 0, Tag::RUNTIME)
+            .unwrap()
+    }
+
+    #[test]
+    fn errors_display() {
+        assert_eq!(
+            HeapBuildError::Io {
+                path: PathBuf::from("x.mtimage"),
+                message: "denied".into(),
+            }
+            .to_string(),
+            "cannot write x.mtimage: denied"
+        );
+        assert_eq!(
+            HeapBuildError::StaleHandle(Handle(3)).to_string(),
+            "handle 3 was released"
+        );
+        assert_eq!(Handle(5).index(), 5);
+        assert_eq!(
+            HeapBuildError::from(ImageError::BadMagic).to_string(),
+            "not a ManyTalk image"
+        );
+        assert_eq!(
+            HeapBuildError::from(AllocError::LengthTooLarge(3)).to_string(),
+            "element count 3 exceeds the allocation limit"
+        );
+        assert_eq!(
+            HeapBuildError::from(CompleterError::Rejected("why".into())).to_string(),
+            "value declaration rejected: why"
+        );
+        assert_eq!(
+            HeapBuildError::CoreClassesUnknown.to_string(),
+            "the core classes are not installed yet"
+        );
+        assert_eq!(
+            HeapBuildError::NotAnObject(Handle(1)).to_string(),
+            "handle 1 is not a heap object"
+        );
+        assert_eq!(
+            HeapBuildError::SmallIntegerRange(-5).to_string(),
+            "-5 is not a SmallInteger"
+        );
+    }
+}

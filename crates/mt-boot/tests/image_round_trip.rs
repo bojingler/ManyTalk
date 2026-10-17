@@ -1,0 +1,1057 @@
+//! Round trip of a small hand-made corpus through the real heap: build, save, load at another
+//! base, and check every layout decision of `mt_boot::lower` against `mt_core::layout` and
+//! `mt_bytecode::layout`.
+
+use std::path::{Path, PathBuf};
+
+use mt_boot::inspect::INSPECT_BASE;
+use mt_boot::{
+    BootOptions, BootPlan, HeapImageBuilder, ImageView, LowerError, TestCompleter,
+    build_image_bytes, image_flags, image_meta, inspect_image, lower_plan, plan_corpus,
+};
+use mt_bytecode::layout::{block, method};
+use mt_bytecode::{Instruction, SpecialSelector};
+use mt_core::layout::{
+    IMAGE_SHARED_TAG, RUNTIME_LAYOUT_VERSION, class_object, global_binding, special_objects,
+    well_known_classes,
+};
+use mt_core::{Branch, Format, Oop, Tag};
+use mt_heap::{Heap, HeapConfig};
+use mt_syntax::tonel::InstanceShape;
+
+const SHARED: Tag = Tag(IMAGE_SHARED_TAG);
+
+/// Writes a corpus with the classes the lowering needs plus a few test classes.
+fn write_kernel(dir: &Path, extra_classes: &[(&str, &str)], globals: &str) {
+    let kernel = dir.join("Kernel");
+    std::fs::create_dir_all(&kernel).unwrap();
+    std::fs::write(
+        kernel.join("package.st"),
+        format!("\"The test kernel.\"\nPackage {{ #name : #Kernel{globals} }}"),
+    )
+    .unwrap();
+    let classes: Vec<(&str, &str)> = vec![
+        (
+            "Object",
+            "\"The root.\"\nClass { #name : #Object, #superclass : nil, #category : 'Kernel' }\n{ #category : #accessing }\nObject >> yourself [ ^ self ]\nObject >> isNil [ ^ false ]\nObject class >> describe [ ^ self ]",
+        ),
+        (
+            "IdentityObject",
+            "Class { #name : #IdentityObject, #superclass : #Object }",
+        ),
+        (
+            "ValueObject",
+            "Class { #name : #ValueObject, #superclass : #Object, #kind : #abstract }",
+        ),
+        (
+            "UndefinedObject",
+            "Class { #name : #UndefinedObject, #superclass : #ValueObject, #kind : #value, #fields : [ ] }\nUndefinedObject >> isNil [ ^ true ]",
+        ),
+        (
+            "Boolean",
+            "Class { #name : #Boolean, #superclass : #ValueObject, #kind : #abstract }",
+        ),
+        (
+            "True",
+            "Class { #name : #True, #superclass : #Boolean, #kind : #value, #fields : [ ] }",
+        ),
+        (
+            "False",
+            "Class { #name : #False, #superclass : #Boolean, #kind : #value, #fields : [ ] }",
+        ),
+        (
+            "Behavior",
+            "Class { #name : #Behavior, #superclass : #IdentityObject }",
+        ),
+        (
+            "ClassDescription",
+            "Class { #name : #ClassDescription, #superclass : #Behavior }",
+        ),
+        (
+            "Class",
+            "Class { #name : #Class, #superclass : #ClassDescription }",
+        ),
+        (
+            "Metaclass",
+            "Class { #name : #Metaclass, #superclass : #ClassDescription }",
+        ),
+        (
+            "ValueSequence",
+            "Class { #name : #ValueSequence, #superclass : #ValueObject, #kind : #abstract }",
+        ),
+        (
+            "String",
+            "Class { #name : #String, #superclass : #ValueSequence, #kind : #value, #domain : #text, #type : #variableByte }",
+        ),
+        (
+            "Symbol",
+            "Class { #name : #Symbol, #superclass : #String, #kind : #value, #domain : #symbol, #type : #variableByte }",
+        ),
+        (
+            "ByteArray",
+            "Class { #name : #ByteArray, #superclass : #ValueSequence, #kind : #value, #domain : #bytes, #type : #variableByte }",
+        ),
+        (
+            "Array",
+            "Class { #name : #Array, #superclass : #IdentityObject, #type : #variable }",
+        ),
+        (
+            "Magnitude",
+            "Class { #name : #Magnitude, #superclass : #ValueObject, #kind : #abstract }",
+        ),
+        (
+            "Number",
+            "Class { #name : #Number, #superclass : #Magnitude, #kind : #abstract }",
+        ),
+        (
+            "Integer",
+            "Class { #name : #Integer, #superclass : #Number, #kind : #abstract }",
+        ),
+        (
+            "SmallInteger",
+            "Class { #name : #SmallInteger, #superclass : #Integer, #kind : #value, #domain : #numeric, #type : #immediate }",
+        ),
+        (
+            "LargeInteger",
+            "Class { #name : #LargeInteger, #superclass : #Integer, #kind : #value, #domain : #numeric, #type : #variableByte }",
+        ),
+        (
+            "Float",
+            "Class { #name : #Float, #superclass : #Number, #kind : #value, #domain : #numeric, #type : #variableWord }",
+        ),
+        (
+            "Character",
+            "Class { #name : #Character, #superclass : #Magnitude, #kind : #value, #domain : #character, #type : #immediate }",
+        ),
+        (
+            "CompiledMethod",
+            "Class { #name : #CompiledMethod, #superclass : #IdentityObject }",
+        ),
+        (
+            "CompiledBlock",
+            "Class { #name : #CompiledBlock, #superclass : #IdentityObject }",
+        ),
+        (
+            "CaptureManifest",
+            "Class { #name : #CaptureManifest, #superclass : #IdentityObject, #instVars : [ 'immutableBindings', 'mutableCells', 'referencesSelf', 'homeDescriptor', 'nestedDependencies', 'hasNonLocalReturn' ] }",
+        ),
+        (
+            "ValueDescriptor",
+            "Class { #name : #ValueDescriptor, #superclass : #IdentityObject, #instVars : [ 'valueClass', 'fieldNames', 'equalityKey', 'domain', 'constraints' ] }",
+        ),
+        (
+            "SystemDictionary",
+            "Class { #name : #SystemDictionary, #superclass : #IdentityObject }",
+        ),
+        (
+            "TranscriptStream",
+            "Class { #name : #TranscriptStream, #superclass : #IdentityObject, #instVars : [ 'listeners' ] }",
+        ),
+    ];
+    for (name, text) in classes.iter().chain(extra_classes) {
+        std::fs::write(kernel.join(format!("{name}.class.st")), text).unwrap();
+    }
+}
+
+const TEST_CLASSES: &[(&str, &str)] = &[
+    (
+        "Point",
+        "\"A pair.\"\nClass { #name : #Point, #superclass : #ValueObject, #kind : #value, #fields : [ #x, #y ], #equalityKey : [ #x ], #constraints : { #x : #number }, #category : 'Kernel-Values' }\n{ #category : #accessing }\nPoint >> x [ ^ x ]\nPoint >> y [ ^ y ]\nPoint >> + aPoint [ ^ Point x: x + aPoint x y: y + aPoint y ]\nPoint class >> x: ax y: ay [ ^ self basicNew setX: ax y: ay ]\nPoint >> setX: ax y: ay [ x := ax. y := ay ]",
+    ),
+    (
+        "Counter",
+        "Class { #name : #Counter, #superclass : #IdentityObject, #instVars : [ 'count' ], #classVars : [ 'Default' ], #classInstVars : [ 'instances' ] }\nCounter >> increment [ count := (count ifNil: [ 0 ]) + 1. ^ count ]\nCounter class >> default [ ^ Default ifNil: [ Default := self new ] ]\nCounter class >> noteInstance [ instances := (instances ifNil: [ 0 ]) + 1. ^ instances ]",
+    ),
+    (
+        "Literals",
+        "Class { #name : #Literals, #superclass : #IdentityObject }\nLiterals >> literals [ ^ #(1 $a 'str' #sym #(nested 2) #[1 2 3] nil true false 1.5 123456789012345678901234567890 -5000000000000000000000 16r7FFFFFFFFFFFFFFF) ]\nLiterals >> big [ ^ 4611686018427387904 ]\nLiterals >> blocks [ | x | x := 1. ^ [ :y | x := x + y. [ ^ x ] ] ]\nLiterals >> withPrimitive [ <primitive: #yourself module: #Kernel effect: #pure error: code> ^ code ]\nLiterals >> pragma [ <conforms: 'F-1'> ^ Transcript ]\nLiterals >> arithmetic: n [ ^ n + 1 < 3 ]",
+    ),
+];
+
+const GLOBALS: &str =
+    ", #globals : { #Smalltalk : #SystemDictionary, #Transcript : #TranscriptStream }";
+
+fn temp_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("mt-boot-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn plan_kernel(name: &str, extra: &[(&str, &str)], globals: &str) -> BootPlan {
+    let dir = temp_dir(name);
+    write_kernel(&dir, extra, globals);
+    let plan = plan_corpus(&dir, &BootOptions::default()).unwrap_or_else(|e| panic!("{e}"));
+    let _ = std::fs::remove_dir_all(&dir);
+    plan
+}
+
+/// The class object of `oop`'s class.
+fn class_of(view: &ImageView<'_>, oop: Oop) -> Oop {
+    let heap = view.heap();
+    heap.classes()
+        .get(heap.class_index_of(oop).unwrap())
+        .unwrap()
+        .class_object
+}
+
+fn decode_large_integer(view: &ImageView<'_>, oop: Oop) -> i128 {
+    mt_boot::bigint::BigInt::from_twos_complement_le(view.bytes(oop).unwrap())
+        .to_i128()
+        .unwrap()
+}
+
+#[test]
+fn builds_and_reloads_a_small_kernel() {
+    let plan = plan_kernel("round-trip", TEST_CLASSES, GLOBALS);
+    assert!(plan.is_ok(), "{:#?}", plan.errors);
+    let options = BootOptions::default();
+    let (bytes, report) =
+        build_image_bytes(&plan, &options, Box::new(TestCompleter::new())).unwrap();
+    assert_eq!(report.stats.classes, plan.classes.len());
+    assert_eq!(report.stats.methods, plan.methods.len());
+    assert_eq!(
+        report.stats.blocks, 5,
+        "ifNil: blocks are closures, plus the two nested ones"
+    );
+    assert_eq!(report.stats.large_integers, 4);
+    assert_eq!(report.stats.floats, 1);
+    assert_eq!(report.stats.literal_arrays, 2);
+    assert_eq!(report.image_bytes, bytes.len());
+    assert!(report.to_string().contains("image"));
+
+    // Load at a different base and validate.
+    let loaded = Heap::load(&bytes, 0x4000_0000).unwrap();
+    assert_eq!(loaded.meta, image_meta(&plan, true));
+    assert_eq!(
+        image_flags::layout_version(loaded.meta.flags),
+        RUNTIME_LAYOUT_VERSION
+    );
+    assert_eq!(loaded.roots.len(), 1, "the value-domain state root");
+    let heap = &loaded.heap;
+    let view = ImageView::new(heap).unwrap();
+    assert_eq!(heap.format(loaded.roots[0]), Format::Bytes);
+    assert_eq!(heap.len(loaded.roots[0]), 0);
+    assert_eq!(heap.tag(loaded.roots[0]), Tag::VALUE);
+
+    // Special objects.
+    let nil = view.special(special_objects::NIL);
+    assert_eq!(nil, heap.nil());
+    let t = view.special(special_objects::TRUE);
+    let f = view.special(special_objects::FALSE);
+    for (object, class_name) in [(nil, "UndefinedObject"), (t, "True"), (f, "False")] {
+        assert!(heap.is_completed(object));
+        assert_eq!(heap.tag(object), Tag::VALUE);
+        assert_eq!(heap.branch(object), Branch::Value);
+        assert_eq!(heap.len(object), 0);
+        let class = view.class_named(class_name).unwrap();
+        let index = view
+            .integer(view.slot(class, class_object::CLASS_INDEX).unwrap())
+            .unwrap();
+        assert_eq!(i64::from(heap.class_index(object).get()), index);
+        assert_eq!(class_of(&view, object), class);
+    }
+    assert_eq!(view.special(special_objects::ENTRY_POINT), nil);
+    assert_eq!(heap.len(view.special_objects()), special_objects::COUNT);
+    assert_eq!(heap.tag(view.special_objects()), Tag::RUNTIME);
+
+    // Class table: classes at 0..n, metaclasses at n..2n, records patched.
+    let n = plan.classes.len();
+    let table = view.class_table();
+    assert_eq!(table.len(), 2 * n);
+    assert_eq!(heap.classes().len(), 2 * n);
+    for (k, class) in plan.classes.iter().enumerate() {
+        let class_object = table[k];
+        let metaclass = table[n + k];
+        assert_eq!(view.class_name(class_object).unwrap(), class.name);
+        assert_eq!(
+            view.class_name(metaclass).unwrap(),
+            format!("{} class", class.name)
+        );
+        let record = heap.classes().get(heap.class_index(class_object)).unwrap();
+        assert_eq!(
+            record.class_object, metaclass,
+            "a class is an instance of its metaclass"
+        );
+        let expected_superclass = match &class.superclass {
+            Some(s) => {
+                let position = plan.classes.iter().position(|c| &c.name == s).unwrap();
+                Some(mt_core::ClassIndex::new((n + position) as u32).unwrap())
+            }
+            None => plan
+                .classes
+                .iter()
+                .position(|c| c.name == "Class")
+                .map(|p| mt_core::ClassIndex::new(p as u32).unwrap()),
+        };
+        assert_eq!(
+            record.superclass, expected_superclass,
+            "a metaclass record's superclass is the superclass's metaclass record, or Class for the root"
+        );
+        assert_eq!(
+            view.text(record.name_symbol).unwrap(),
+            format!("{} class", class.name)
+        );
+        assert_eq!(heap.tag(class_object), Tag::RUNTIME);
+        assert_eq!(heap.tag(metaclass), Tag::RUNTIME);
+        assert_eq!(
+            view.slot(metaclass, class_object::THIS_CLASS),
+            Some(class_object)
+        );
+        assert_eq!(view.slot(class_object, class_object::THIS_CLASS), Some(nil));
+        assert_eq!(view.slot(metaclass, class_object::NAME), Some(nil));
+        assert_eq!(
+            class_of(&view, metaclass),
+            view.class_named("Metaclass").unwrap(),
+            "every metaclass is an instance of Metaclass"
+        );
+        assert_eq!(heap.len(class_object), class.layout.class_side.len());
+        assert_eq!(heap.len(metaclass), class_object::SLOT_COUNT);
+        assert_eq!(
+            view.integer(view.slot(class_object, class_object::CLASS_INDEX).unwrap()),
+            Some(k as i64)
+        );
+        assert_eq!(
+            view.integer(view.slot(metaclass, class_object::CLASS_INDEX).unwrap()),
+            Some((n + k) as i64)
+        );
+        assert_eq!(
+            view.text(view.slot(class_object, class_object::PACKAGE).unwrap())
+                .as_deref(),
+            Some("Kernel")
+        );
+        assert_eq!(
+            view.slot(metaclass, class_object::CLASS_VARIABLES),
+            Some(nil)
+        );
+    }
+
+    // Object: root of the hierarchy.
+    let object = view.class_named("Object").unwrap();
+    assert_eq!(view.slot(object, class_object::SUPERCLASS), Some(nil));
+    let object_meta = class_of(&view, object);
+    assert_eq!(
+        view.slot(object_meta, class_object::SUPERCLASS),
+        view.class_named("Class"),
+        "the root metaclass inherits from Class"
+    );
+    assert_eq!(
+        view.text(view.slot(object, class_object::COMMENT).unwrap())
+            .as_deref(),
+        Some("The root.")
+    );
+    assert_eq!(
+        view.text(view.slot(object, class_object::CATEGORY).unwrap())
+            .as_deref(),
+        Some("Kernel")
+    );
+    let subclasses = view.slots(view.slot(object, class_object::SUBCLASSES).unwrap());
+    let names: Vec<String> = subclasses
+        .iter()
+        .map(|c| view.class_name(*c).unwrap())
+        .collect();
+    assert_eq!(names, ["IdentityObject", "ValueObject"]);
+    let meta_subclasses = view.slots(view.slot(object_meta, class_object::SUBCLASSES).unwrap());
+    assert_eq!(meta_subclasses.len(), 2);
+    assert_eq!(
+        view.class_name(meta_subclasses[0]).unwrap(),
+        "IdentityObject class"
+    );
+    assert_eq!(
+        view.integer(view.slot(object, class_object::KIND).unwrap()),
+        Some(class_object::KIND_IDENTITY)
+    );
+    assert_eq!(view.slot(object, class_object::DESCRIPTOR), Some(nil));
+    assert_eq!(view.slot(object, class_object::DOMAIN), Some(nil));
+
+    // Object >> yourself through the method dictionary.
+    let yourself = view.lookup(object, "yourself").unwrap();
+    assert_eq!(heap.format(yourself), Format::CompiledCode);
+    assert_eq!(heap.tag(yourself), Tag::RUNTIME);
+    assert_eq!(
+        class_of(&view, yourself),
+        view.class_named("CompiledMethod").unwrap()
+    );
+    let code = view.bytecodes(yourself).unwrap();
+    let decoded: Vec<Instruction> = Instruction::decode_all(code)
+        .unwrap()
+        .into_iter()
+        .map(|(_, i)| i)
+        .collect();
+    assert_eq!(decoded, [Instruction::PushSelf, Instruction::ReturnMethod]);
+    let bytecodes = view.slot(yourself, method::BYTECODES).unwrap();
+    assert!(heap.is_completed(bytecodes));
+    assert_eq!(heap.tag(bytecodes), Tag::VALUE);
+    assert_eq!(
+        class_of(&view, bytecodes),
+        view.class_named("ByteArray").unwrap()
+    );
+    assert_eq!(
+        view.integer(view.slot(yourself, method::NUM_ARGS).unwrap()),
+        Some(0)
+    );
+    assert_eq!(
+        view.integer(view.slot(yourself, method::NUM_TEMPS).unwrap()),
+        Some(0)
+    );
+    assert_eq!(
+        view.slot(yourself, method::SELECTOR),
+        view.find_symbol("yourself"),
+        "selectors are interned symbols"
+    );
+    assert_eq!(view.slot(yourself, method::CLASS), Some(object));
+    assert_eq!(view.slot(yourself, method::PRIMITIVE), Some(nil));
+    assert_eq!(view.slot(yourself, method::PRAGMAS), Some(nil));
+    let temps = view.slot(yourself, method::TEMPS).unwrap();
+    assert_eq!(heap.len(temps), 0);
+    assert_eq!(heap.tag(temps), Tag::RUNTIME);
+    let source = view
+        .text(view.slot(yourself, method::SOURCE).unwrap())
+        .unwrap();
+    assert!(source.starts_with("yourself"), "{source}");
+    assert_eq!(heap.len(yourself), method::LITERALS_START);
+    // Inherited lookup and own-dictionary lookup differ.
+    let literals_class = view.class_named("Literals").unwrap();
+    assert_eq!(view.lookup(literals_class, "yourself"), Some(yourself));
+    assert_eq!(view.method_at(literals_class, "yourself"), None);
+    assert_eq!(view.lookup(object, "zork"), None);
+    let undefined = view.class_named("UndefinedObject").unwrap();
+    assert_ne!(
+        view.lookup(undefined, "isNil"),
+        view.lookup(object, "isNil")
+    );
+    assert_eq!(
+        view.selectors(object),
+        ["yourself", "isNil"],
+        "installation order is source order"
+    );
+    assert_eq!(view.selectors(object_meta), ["describe"]);
+
+    // Symbols: interned once, completed, sorted.
+    let symbols = view.symbols();
+    assert_eq!(symbols.len(), report.stats.symbols);
+    let mut texts: Vec<Vec<u8>> = Vec::new();
+    for symbol in &symbols {
+        assert!(heap.is_completed(*symbol));
+        assert_eq!(heap.tag(*symbol), Tag::VALUE);
+        assert_eq!(
+            heap.class_index(*symbol),
+            heap.class_index(view.find_symbol("yourself").unwrap())
+        );
+        texts.push(view.bytes(*symbol).unwrap().to_vec());
+    }
+    let mut sorted = texts.clone();
+    sorted.sort();
+    sorted.dedup();
+    assert_eq!(texts, sorted, "symbol table is sorted and duplicate-free");
+    assert!(view.find_symbol("Point class").is_some());
+    assert!(view.find_symbol("argument").is_some());
+    assert!(view.find_symbol("zork").is_none());
+    let special_selectors = view.slots(view.special(special_objects::SPECIAL_SELECTORS));
+    assert_eq!(special_selectors.len(), SpecialSelector::ALL.len());
+    for (i, selector) in SpecialSelector::ALL.iter().enumerate() {
+        assert_eq!(
+            special_selectors[i],
+            view.find_symbol(selector.selector()).unwrap()
+        );
+    }
+
+    // Value classes: Point.
+    let point = view.class_named("Point").unwrap();
+    assert_eq!(
+        view.text(view.slot(point, class_object::NAME).unwrap())
+            .as_deref(),
+        Some("Point")
+    );
+    assert_eq!(
+        class_object::decode(
+            view.integer(view.slot(point, class_object::FORMAT).unwrap())
+                .unwrap()
+        ),
+        Some((Format::Pointers, 2))
+    );
+    let names: Vec<String> = view
+        .slots(
+            view.slot(point, class_object::INSTANCE_VARIABLE_NAMES)
+                .unwrap(),
+        )
+        .into_iter()
+        .map(|s| view.text(s).unwrap())
+        .collect();
+    assert_eq!(names, ["x", "y"]);
+    assert_eq!(
+        view.integer(view.slot(point, class_object::KIND).unwrap()),
+        Some(class_object::KIND_VALUE)
+    );
+    let descriptor = view.slot(point, class_object::DESCRIPTOR).unwrap();
+    assert_ne!(descriptor, nil);
+    assert_eq!(
+        class_of(&view, descriptor),
+        view.class_named("ValueDescriptor").unwrap()
+    );
+    assert_eq!(heap.tag(descriptor), Tag::RUNTIME);
+    assert_eq!(heap.len(descriptor), 5);
+    let point_record = heap
+        .classes()
+        .get(
+            mt_core::ClassIndex::new(
+                view.integer(view.slot(point, class_object::CLASS_INDEX).unwrap())
+                    .unwrap() as u32,
+            )
+            .unwrap(),
+        )
+        .unwrap();
+    assert_eq!(point_record.descriptor, Some(descriptor));
+    assert_eq!(point_record.branch, Branch::Value);
+    assert_eq!(point_record.instance_size, 2);
+    assert_eq!(
+        view.slot(point, class_object::SUPERCLASS),
+        view.class_named("ValueObject")
+    );
+    assert_eq!(view.slot(point, class_object::DOMAIN), Some(nil));
+    assert_eq!(
+        view.text(view.slot(point, class_object::CATEGORY).unwrap())
+            .as_deref(),
+        Some("Kernel-Values")
+    );
+    let value_object = view.class_named("ValueObject").unwrap();
+    assert_eq!(
+        view.integer(view.slot(value_object, class_object::KIND).unwrap()),
+        Some(class_object::KIND_ABSTRACT)
+    );
+    assert_eq!(view.slot(value_object, class_object::DESCRIPTOR), Some(nil));
+    let string = view.class_named("String").unwrap();
+    assert_eq!(
+        view.text(view.slot(string, class_object::DOMAIN).unwrap())
+            .as_deref(),
+        Some("text")
+    );
+    assert_eq!(
+        class_object::decode(
+            view.integer(view.slot(string, class_object::FORMAT).unwrap())
+                .unwrap()
+        ),
+        Some((Format::Bytes, 0))
+    );
+    let small_integer = view.class_named("SmallInteger").unwrap();
+    let small_integer_index = view
+        .integer(view.slot(small_integer, class_object::CLASS_INDEX).unwrap())
+        .unwrap();
+    assert_eq!(
+        heap.classes()
+            .immediates()
+            .small_integer
+            .map(|c| i64::from(c.get())),
+        Some(small_integer_index)
+    );
+    assert_eq!(
+        heap.class_index_of(Oop::small_integer(7).unwrap())
+            .map(|c| i64::from(c.get())),
+        Some(small_integer_index)
+    );
+    assert!(heap.classes().immediates().character.is_some());
+    assert!(heap.classes().immediates().small_float.is_none());
+
+    // Class variables and class-instance variables.
+    let counter = view.class_named("Counter").unwrap();
+    let class_variables = view.slots(view.slot(counter, class_object::CLASS_VARIABLES).unwrap());
+    assert_eq!(class_variables.len(), 1);
+    let default_binding = class_variables[0];
+    assert_eq!(heap.tag(default_binding), SHARED);
+    assert_eq!(
+        view.slot(default_binding, global_binding::KEY),
+        view.find_symbol("Default")
+    );
+    assert_eq!(view.slot(default_binding, global_binding::VALUE), Some(nil));
+    let counter_meta = class_of(&view, counter);
+    let default = view.method_at(counter_meta, "default").unwrap();
+    let literals = view.slots(default);
+    assert!(
+        literals[method::LITERALS_START..].contains(&default_binding),
+        "the class-variable literal is the binding object"
+    );
+    assert_eq!(view.selectors(counter_meta), ["default", "noteInstance"]);
+    let meta_names: Vec<String> = view
+        .slots(
+            view.slot(counter_meta, class_object::INSTANCE_VARIABLE_NAMES)
+                .unwrap(),
+        )
+        .into_iter()
+        .map(|s| view.text(s).unwrap())
+        .collect();
+    assert_eq!(meta_names, ["instances"]);
+    assert_eq!(heap.len(counter), class_object::SLOT_COUNT + 1);
+    let note = view.method_at(counter_meta, "noteInstance").unwrap();
+    let decoded = Instruction::decode_all(view.bytecodes(note).unwrap()).unwrap();
+    assert!(
+        decoded
+            .iter()
+            .any(|(_, i)| *i == Instruction::PushReceiverVariable(class_object::SLOT_COUNT as u16)),
+        "the class-instance variable sits after the runtime slots: {decoded:?}"
+    );
+    assert_eq!(
+        class_object::decode(
+            view.integer(view.slot(counter_meta, class_object::FORMAT).unwrap())
+                .unwrap()
+        ),
+        Some((Format::Pointers, class_object::SLOT_COUNT as u32 + 1))
+    );
+
+    // Globals.
+    let transcript = view.global("Transcript").unwrap();
+    assert_eq!(
+        class_of(&view, transcript),
+        view.class_named("TranscriptStream").unwrap()
+    );
+    assert_eq!(heap.len(transcript), 1);
+    assert_eq!(heap.slot(transcript, 0), nil);
+    assert_eq!(heap.tag(transcript), SHARED);
+    assert_eq!(heap.branch(transcript), Branch::Identity);
+    let smalltalk = view.global("Smalltalk").unwrap();
+    assert_eq!(view.special(special_objects::SMALLTALK), smalltalk);
+    assert_eq!(heap.len(smalltalk), 0);
+    assert_eq!(view.global("Object"), Some(object));
+    let binding = view.global_binding("Object").unwrap();
+    assert_eq!(heap.tag(binding), SHARED);
+    assert_eq!(heap.len(binding), global_binding::SLOT_COUNT);
+    assert_eq!(
+        view.slot(binding, global_binding::KEY),
+        view.find_symbol("Object")
+    );
+    assert_eq!(heap.tag(view.special(special_objects::GLOBALS)), SHARED);
+    let mut global_names = view.global_names();
+    assert_eq!(global_names.len(), plan.globals.len());
+    let sorted_names = {
+        global_names.sort();
+        global_names
+    };
+    assert_eq!(view.global_names(), sorted_names);
+    assert_eq!(view.global("zork"), None);
+    let pragma_method = view.method_at(literals_class, "pragma").unwrap();
+    assert!(
+        view.slots(pragma_method)[method::LITERALS_START..]
+            .contains(&view.global_binding("Transcript").unwrap()),
+        "a global literal is the binding object"
+    );
+
+    // Literals of every kind.
+    let literals_method = view.method_at(literals_class, "literals").unwrap();
+    let array = view.slot(literals_method, method::LITERALS_START).unwrap();
+    assert_eq!(heap.tag(array), SHARED);
+    assert_eq!(heap.branch(array), Branch::Identity);
+    assert_eq!(class_of(&view, array), view.class_named("Array").unwrap());
+    let items = view.slots(array);
+    assert_eq!(items.len(), 13);
+    assert_eq!(items[0].small_integer_value(), Some(1));
+    assert_eq!(items[1].character_value(), Some(u32::from('a')));
+    assert_eq!(view.text(items[2]).as_deref(), Some("str"));
+    assert!(heap.is_completed(items[2]));
+    assert_eq!(heap.tag(items[2]), Tag::VALUE);
+    assert_eq!(class_of(&view, items[2]), string);
+    assert_eq!(Some(items[3]), view.find_symbol("sym"));
+    assert_eq!(heap.tag(items[4]), SHARED);
+    let nested = view.slots(items[4]);
+    assert_eq!(Some(nested[0]), view.find_symbol("nested"));
+    assert_eq!(nested[1].small_integer_value(), Some(2));
+    assert_eq!(view.bytes(items[5]), Some(&[1u8, 2, 3][..]));
+    assert_eq!(heap.tag(items[5]), Tag::VALUE);
+    assert_eq!(
+        class_of(&view, items[5]),
+        view.class_named("ByteArray").unwrap()
+    );
+    assert_eq!(items[6], nil);
+    assert_eq!(items[7], t);
+    assert_eq!(items[8], f);
+    assert_eq!(heap.format(items[9]), Format::Words);
+    assert_eq!(heap.len(items[9]), 1);
+    assert_eq!(heap.word(items[9], 0), 1.5f64.to_bits());
+    assert!(heap.is_completed(items[9]));
+    assert_eq!(heap.tag(items[9]), Tag::VALUE);
+    assert_eq!(
+        class_of(&view, items[9]),
+        view.class_named("Float").unwrap()
+    );
+    for (item, expected) in [
+        (items[10], 123_456_789_012_345_678_901_234_567_890i128),
+        (items[11], -5_000_000_000_000_000_000_000i128),
+        (items[12], i128::from(i64::MAX)),
+    ] {
+        assert_eq!(heap.format(item), Format::Bytes);
+        assert!(heap.is_completed(item));
+        assert_eq!(heap.tag(item), Tag::VALUE);
+        assert_eq!(
+            class_of(&view, item),
+            view.class_named("LargeInteger").unwrap()
+        );
+        assert_eq!(decode_large_integer(&view, item), expected);
+    }
+    assert_eq!(
+        view.bytes(items[12]).unwrap(),
+        &[0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0x7F]
+    );
+    let big = view.method_at(literals_class, "big").unwrap();
+    let two_62 = view.slot(big, method::LITERALS_START).unwrap();
+    assert_eq!(decode_large_integer(&view, two_62), 1i128 << 62);
+    assert_eq!(view.bytes(two_62).unwrap(), &[0, 0, 0, 0, 0, 0, 0, 0x40]);
+
+    // Blocks and manifests.
+    let blocks = view.method_at(literals_class, "blocks").unwrap();
+    let outer = view.slots(blocks)[method::LITERALS_START..]
+        .iter()
+        .copied()
+        .find(|l| l.is_reference() && heap.format(*l) == Format::CompiledCode)
+        .unwrap();
+    assert_eq!(
+        class_of(&view, outer),
+        view.class_named("CompiledBlock").unwrap()
+    );
+    assert_eq!(heap.tag(outer), Tag::RUNTIME);
+    assert_eq!(view.slot(outer, block::HOME_METHOD), Some(blocks));
+    assert_eq!(
+        view.integer(view.slot(outer, block::HOME_DEPTH).unwrap()),
+        Some(1)
+    );
+    assert_eq!(view.slot(outer, block::CONTAINS_NLR), Some(t));
+    assert_eq!(
+        view.integer(view.slot(outer, block::NUM_ARGS).unwrap()),
+        Some(1)
+    );
+    let outer_temps = view.slots(view.slot(outer, block::TEMPS).unwrap());
+    assert_eq!(outer_temps.len(), 1);
+    let pair = view.slots(outer_temps[0]);
+    assert_eq!(view.text(pair[0]).as_deref(), Some("y"));
+    assert_eq!(view.text(pair[1]).as_deref(), Some("argument"));
+    let span = view.slots(view.slot(outer, block::SOURCE).unwrap());
+    assert_eq!(span.len(), 2);
+    let (start, end) = (
+        view.integer(span[0]).unwrap() as usize,
+        view.integer(span[1]).unwrap() as usize,
+    );
+    let blocks_source = view
+        .text(view.slot(blocks, method::SOURCE).unwrap())
+        .unwrap();
+    assert_eq!(&blocks_source[start..end], "[ :y | x := x + y. [ ^ x ] ]");
+    let manifest = view.slot(outer, block::MANIFEST).unwrap();
+    assert_eq!(
+        class_of(&view, manifest),
+        view.class_named("CaptureManifest").unwrap()
+    );
+    assert_eq!(heap.tag(manifest), Tag::RUNTIME);
+    let manifest_layout = &plan.class("CaptureManifest").unwrap().layout.instance;
+    let slot_of = |name: &str| manifest_layout.iter().position(|n| n == name).unwrap();
+    let immutable = view.slots(view.slot(manifest, slot_of("immutableBindings")).unwrap());
+    assert!(immutable.is_empty());
+    let mutable = view.slots(view.slot(manifest, slot_of("mutableCells")).unwrap());
+    assert_eq!(mutable.len(), 1);
+    let triple = view.slots(mutable[0]);
+    assert_eq!(view.text(triple[0]).as_deref(), Some("x"));
+    assert_eq!(view.integer(triple[1]), Some(1));
+    assert_eq!(view.integer(triple[2]), Some(0));
+    assert_eq!(view.slot(manifest, slot_of("referencesSelf")), Some(f));
+    assert_eq!(view.slot(manifest, slot_of("hasNonLocalReturn")), Some(t));
+    let home = view.slots(view.slot(manifest, slot_of("homeDescriptor")).unwrap());
+    assert_eq!(view.text(home[0]).as_deref(), Some("Literals"));
+    assert_eq!(view.text(home[1]).as_deref(), Some("blocks"));
+    assert_eq!(view.integer(home[2]), Some(1));
+    assert_eq!(home[3], t);
+    let nested = view.slots(view.slot(manifest, slot_of("nestedDependencies")).unwrap());
+    assert_eq!(nested.len(), 1);
+    let inner = view.slots(outer)[block::LITERALS_START..]
+        .iter()
+        .copied()
+        .find(|l| l.is_reference() && heap.format(*l) == Format::CompiledCode)
+        .unwrap();
+    assert_eq!(view.slot(inner, block::MANIFEST), Some(nested[0]));
+    assert_eq!(view.slot(inner, block::HOME_METHOD), Some(blocks));
+    assert_eq!(
+        view.integer(view.slot(inner, block::HOME_DEPTH).unwrap()),
+        Some(2)
+    );
+    let inner_mutable = view.slots(view.slot(nested[0], slot_of("mutableCells")).unwrap());
+    let inner_triple = view.slots(inner_mutable[0]);
+    assert_eq!(view.integer(inner_triple[1]), Some(2));
+    assert_eq!(
+        view.slots(view.slot(nested[0], slot_of("nestedDependencies")).unwrap())
+            .len(),
+        0
+    );
+    let inner_code = Instruction::decode_all(view.bytecodes(inner).unwrap()).unwrap();
+    assert!(
+        inner_code
+            .iter()
+            .any(|(_, i)| *i == Instruction::ReturnNonLocal)
+    );
+
+    // Primitive declarations and pragmas.
+    let with_primitive = view.method_at(literals_class, "withPrimitive").unwrap();
+    let primitive = view.slots(view.slot(with_primitive, method::PRIMITIVE).unwrap());
+    assert_eq!(primitive.len(), 4);
+    assert_eq!(Some(primitive[0]), view.find_symbol("yourself"));
+    assert_eq!(Some(primitive[1]), view.find_symbol("Kernel"));
+    assert_eq!(Some(primitive[2]), view.find_symbol("pure"));
+    assert_eq!(view.integer(primitive[3]), Some(0));
+    let temps = view.slots(view.slot(with_primitive, method::TEMPS).unwrap());
+    let pair = view.slots(temps[0]);
+    assert_eq!(view.text(pair[0]).as_deref(), Some("code"));
+    assert_eq!(view.text(pair[1]).as_deref(), Some("temporary"));
+    assert_eq!(view.slot(with_primitive, method::PRAGMAS), Some(nil));
+    let pragma_method = view.method_at(literals_class, "pragma").unwrap();
+    let pragmas = view.slots(view.slot(pragma_method, method::PRAGMAS).unwrap());
+    assert_eq!(pragmas.len(), 1);
+    let pragma = view.slots(pragmas[0]);
+    assert_eq!(Some(pragma[0]), view.find_symbol("conforms:"));
+    let arguments = view.slots(pragma[1]);
+    assert_eq!(view.text(arguments[0]).as_deref(), Some("F-1"));
+    assert_eq!(heap.tag(pragmas[0]), Tag::RUNTIME);
+    let arithmetic = view.method_at(literals_class, "arithmetic:").unwrap();
+    let decoded = Instruction::decode_all(view.bytecodes(arithmetic).unwrap()).unwrap();
+    assert!(
+        decoded
+            .iter()
+            .any(|(_, i)| matches!(i, Instruction::SendSpecial(_)))
+    );
+
+    // Well-known classes.
+    assert_eq!(view.well_known(well_known_classes::OBJECT), object);
+    assert_eq!(view.well_known(well_known_classes::MESSAGE), nil);
+    assert_eq!(
+        view.well_known(well_known_classes::CAPTURE_MANIFEST),
+        view.class_named("CaptureManifest").unwrap()
+    );
+    assert_eq!(
+        heap.len(view.special(special_objects::WELL_KNOWN_CLASSES)),
+        well_known_classes::COUNT
+    );
+
+    // The inspect report agrees.
+    let inspected = inspect_image(&bytes).unwrap();
+    assert_eq!(inspected.classes, plan.classes.len());
+    assert_eq!(inspected.class_records, 2 * plan.classes.len());
+    assert_eq!(inspected.methods, plan.methods.len());
+    assert_eq!(inspected.symbols, report.stats.symbols);
+    assert_eq!(inspected.globals, plan.globals.len());
+    assert!(inspected.has_smalltalk);
+    assert_eq!(inspected.persisted_roots, 1);
+    assert_eq!(inspected.value_state_bytes, 0);
+    assert!(inspected.objects > 100);
+    assert!(inspected.well_known.contains(&("Object", true)));
+    assert!(inspected.well_known.contains(&("Message", false)));
+    assert_eq!(inspected.header.corpus_hash_hex(), plan.corpus_hash_hex());
+    assert!(inspected.header.has_sources());
+    let text = inspected.to_string();
+    assert!(
+        text.contains("corpus hash:") && text.contains("missing: "),
+        "{text}"
+    );
+    assert!(
+        INSPECT_BASE.is_multiple_of(8),
+        "the inspect base is a heap base"
+    );
+}
+
+#[test]
+fn builds_are_deterministic_and_sources_are_optional() {
+    let plan = plan_kernel("determinism", TEST_CLASSES, GLOBALS);
+    assert!(plan.is_ok(), "{:#?}", plan.errors);
+    let options = BootOptions::default();
+    let (a, _) = build_image_bytes(&plan, &options, Box::new(TestCompleter::new())).unwrap();
+    let (b, _) = build_image_bytes(&plan, &options, Box::new(TestCompleter::new())).unwrap();
+    assert_eq!(a, b, "two builds of the same plan are byte-identical");
+
+    let other_salt = BootOptions {
+        hash_salt: 12345,
+        ..BootOptions::default()
+    };
+    let (c, _) = build_image_bytes(&plan, &other_salt, Box::new(TestCompleter::new())).unwrap();
+    assert_ne!(a, c, "the salt changes the hashes");
+    assert_eq!(a.len(), c.len());
+
+    let without_sources = BootOptions {
+        include_sources: false,
+        ..BootOptions::default()
+    };
+    let (d, report) =
+        build_image_bytes(&plan, &without_sources, Box::new(TestCompleter::new())).unwrap();
+    assert!(d.len() < a.len(), "{} < {}", d.len(), a.len());
+    assert!(report.stats.strings < 20);
+    let loaded = Heap::load(&d, 0x8000).unwrap();
+    assert!(!image_flags::has_sources(loaded.meta.flags));
+    let view = ImageView::new(&loaded.heap).unwrap();
+    let object = view.class_named("Object").unwrap();
+    let yourself = view.lookup(object, "yourself").unwrap();
+    assert_eq!(view.slot(yourself, method::SOURCE), Some(view.nil()));
+    let literals = view.class_named("Literals").unwrap();
+    let blocks = view.method_at(literals, "blocks").unwrap();
+    let outer = view.slots(blocks)[method::LITERALS_START..]
+        .iter()
+        .copied()
+        .find(|l| l.is_reference() && loaded.heap.format(*l) == Format::CompiledCode)
+        .unwrap();
+    assert_eq!(view.slot(outer, block::SOURCE), Some(view.nil()));
+    assert!(view.lookup(object, "isNil").is_some());
+}
+
+#[test]
+fn handles_survive_collection_at_every_allocation() {
+    let plan = plan_kernel("gc-stress", TEST_CLASSES, GLOBALS);
+    assert!(plan.is_ok(), "{:#?}", plan.errors);
+    let options = BootOptions::default();
+    let mut builder = HeapImageBuilder::with_config(
+        Box::new(TestCompleter::new()),
+        HeapConfig {
+            initial_words: 1 << 14,
+            gc_stress: true,
+            hash_salt: options.hash_salt,
+            id_key: options.id_key,
+            ..HeapConfig::default()
+        },
+    );
+    let stats = lower_plan(&plan, &options, &mut builder).unwrap();
+    let collections = builder.heap().stats().collections;
+    assert!(collections > 500, "{collections} collections");
+    let bytes = builder.image_bytes(&image_meta(&plan, true)).unwrap();
+    let report = inspect_image(&bytes).unwrap();
+    assert_eq!(report.methods, stats.methods);
+    assert_eq!(report.classes, stats.classes);
+    assert_eq!(report.symbols, stats.symbols);
+    let loaded = Heap::load(&bytes, 0x1_0000).unwrap();
+    let view = ImageView::new(&loaded.heap).unwrap();
+    let object = view.class_named("Object").unwrap();
+    let yourself = view.lookup(object, "yourself").unwrap();
+    assert_eq!(
+        Instruction::decode_all(view.bytecodes(yourself).unwrap())
+            .unwrap()
+            .len(),
+        2
+    );
+    // The same reachability graph in the same order: identical to the unstressed build
+    // except for the saved base, so the counts and every symbol agree.
+    let (plain, _) = build_image_bytes(&plan, &options, Box::new(TestCompleter::new())).unwrap();
+    let plain_report = inspect_image(&plain).unwrap();
+    assert_eq!(plain_report.objects, report.objects);
+    assert_eq!(plain_report.heap_words, report.heap_words);
+}
+
+#[test]
+fn lowering_errors_name_the_cause() {
+    // A plan with errors is refused.
+    let mut plan = plan_kernel("errors", TEST_CLASSES, GLOBALS);
+    plan.errors.push(mt_boot::BootError {
+        kind: mt_boot::BootErrorKind::Hierarchy,
+        path: PathBuf::from("x"),
+        line: 0,
+        column: 0,
+        message: "boom".into(),
+    });
+    let error = build_image_bytes(
+        &plan,
+        &BootOptions::default(),
+        Box::new(TestCompleter::new()),
+    )
+    .err()
+    .unwrap();
+    assert_eq!(error, LowerError::PlanErrors(1));
+
+    // A missing required class.
+    let dir = temp_dir("missing-class");
+    write_kernel(&dir, &[], "");
+    std::fs::remove_file(dir.join("Kernel/Metaclass.class.st")).unwrap();
+    let plan = plan_corpus(&dir, &BootOptions::default()).unwrap();
+    assert!(plan.is_ok(), "{:#?}", plan.errors);
+    let error = build_image_bytes(
+        &plan,
+        &BootOptions::default(),
+        Box::new(TestCompleter::new()),
+    )
+    .err()
+    .unwrap();
+    assert!(
+        matches!(&error, LowerError::MissingClass { name, .. } if name == "Metaclass"),
+        "{error}"
+    );
+    assert!(error.to_string().contains("Metaclass"));
+    let _ = std::fs::remove_dir_all(&dir);
+
+    // An ephemeron shape has no heap format.
+    let plan = plan_kernel(
+        "ephemeron",
+        &[(
+            "Ephemeron",
+            "Class { #name : #Ephemeron, #superclass : #IdentityObject, #type : #ephemeron }",
+        )],
+        "",
+    );
+    let error = build_image_bytes(
+        &plan,
+        &BootOptions::default(),
+        Box::new(TestCompleter::new()),
+    )
+    .err()
+    .unwrap();
+    assert_eq!(
+        error,
+        LowerError::UnsupportedShape {
+            class: "Ephemeron".into(),
+            shape: InstanceShape::Ephemeron,
+        }
+    );
+
+    // A global bound to a value class.
+    let plan = plan_kernel(
+        "value-global",
+        TEST_CLASSES,
+        ", #globals : { #Smalltalk : #SystemDictionary, #Transcript : #TranscriptStream, #Origin : #Point }",
+    );
+    let error = build_image_bytes(
+        &plan,
+        &BootOptions::default(),
+        Box::new(TestCompleter::new()),
+    )
+    .err()
+    .unwrap();
+    assert_eq!(
+        error,
+        LowerError::ValueGlobal {
+            global: "Origin".into(),
+            class: "Point".into(),
+        }
+    );
+
+    // Scaled decimals have no lowering yet.
+    let plan = plan_kernel(
+        "scaled",
+        &[(
+            "Scaled",
+            "Class { #name : #Scaled, #superclass : #IdentityObject }\nScaled >> x [ ^ 1.5s2 ]",
+        )],
+        "",
+    );
+    let error = build_image_bytes(
+        &plan,
+        &BootOptions::default(),
+        Box::new(TestCompleter::new()),
+    )
+    .err()
+    .unwrap();
+    assert_eq!(
+        error,
+        LowerError::UnsupportedLiteral {
+            method: "Scaled>>x".into(),
+            literal: "1.5s2".into(),
+        }
+    );
+
+    // Without `Smalltalk` among the globals the special object is nil; without a class a
+    // well-known slot is nil.
+    let plan = plan_kernel("no-smalltalk", &[], "");
+    let (bytes, _) = build_image_bytes(
+        &plan,
+        &BootOptions::default(),
+        Box::new(TestCompleter::new()),
+    )
+    .unwrap();
+    let report = inspect_image(&bytes).unwrap();
+    assert!(!report.has_smalltalk);
+    assert!(report.well_known.contains(&("Context", false)));
+    assert_eq!(report.methods, plan.methods.len());
+}

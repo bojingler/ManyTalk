@@ -1,0 +1,180 @@
+//! The CLI on the built binary: build → inspect → verify over the repository corpus, verify
+//! failing after an edit of a copy, and the usage errors.
+
+use std::path::{Path, PathBuf};
+use std::process::{Command, Output};
+
+fn manytalk(args: &[&str]) -> Output {
+    Command::new(env!("CARGO_BIN_EXE_manytalk"))
+        .args(args)
+        .output()
+        .expect("the manytalk binary runs")
+}
+
+fn stdout(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stdout).into_owned()
+}
+
+fn stderr(output: &Output) -> String {
+    String::from_utf8_lossy(&output.stderr).into_owned()
+}
+
+fn corpus_dir() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus")
+}
+
+fn temp_dir(name: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!("manytalk-cli-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    dir
+}
+
+fn copy_dir(from: &Path, to: &Path) {
+    std::fs::create_dir_all(to).unwrap();
+    for entry in std::fs::read_dir(from).unwrap() {
+        let entry = entry.unwrap();
+        let target = to.join(entry.file_name());
+        if entry.file_type().unwrap().is_dir() {
+            copy_dir(&entry.path(), &target);
+        } else {
+            std::fs::copy(entry.path(), target).unwrap();
+        }
+    }
+}
+
+#[test]
+fn build_inspect_verify_the_corpus() {
+    let corpus = corpus_dir();
+    if !corpus.is_dir() {
+        println!("skipped: no corpus directory");
+        return;
+    }
+    let dir = temp_dir("build");
+    let image = dir.join("kernel.mtimage");
+    let corpus_text = corpus.to_str().unwrap();
+    let image_text = image.to_str().unwrap();
+
+    let built = manytalk(&["build", corpus_text, "-o", image_text]);
+    assert!(built.status.success(), "{}", stderr(&built));
+    let out = stdout(&built);
+    assert!(out.contains("methods"), "{out}");
+    assert!(out.contains("corpus hash"), "{out}");
+    assert!(image.is_file());
+
+    let inspected = manytalk(&["inspect", image_text]);
+    assert!(inspected.status.success(), "{}", stderr(&inspected));
+    let out = stdout(&inspected);
+    assert!(out.contains("bytecode version: 1"), "{out}");
+    assert!(out.contains("corpus hash:"), "{out}");
+    assert!(out.contains("with sources"), "{out}");
+    assert!(
+        out.contains("well-known classes: 32 of 32 present"),
+        "{out}"
+    );
+    assert!(out.contains("segment 2 (heap)"), "{out}");
+
+    let verified = manytalk(&["verify", corpus_text, image_text]);
+    assert!(verified.status.success(), "{}", stdout(&verified));
+    assert!(stdout(&verified).contains("ok:"), "{}", stdout(&verified));
+
+    // Without sources the image is smaller and says so.
+    let small = dir.join("small.mtimage");
+    let built = manytalk(&[
+        "build",
+        corpus_text,
+        "-o",
+        small.to_str().unwrap(),
+        "--no-sources",
+        "--salt",
+        "0x1234",
+        "--id-key",
+        "99",
+    ]);
+    assert!(built.status.success(), "{}", stderr(&built));
+    assert!(std::fs::metadata(&small).unwrap().len() < std::fs::metadata(&image).unwrap().len());
+    let inspected = manytalk(&["inspect", small.to_str().unwrap()]);
+    let out = stdout(&inspected);
+    assert!(out.contains("no sources"), "{out}");
+    assert!(
+        out.contains("hash salt:        0x0000000000001234"),
+        "{out}"
+    );
+
+    // Verify fails after an edit of a copy of the corpus.
+    let edited = dir.join("corpus");
+    copy_dir(&corpus, &edited);
+    let object = edited.join("Kernel-Objects/Object.class.st");
+    let mut text = std::fs::read_to_string(&object).unwrap();
+    text.push_str("\n{ #category : #testing }\nObject >> isEdited [ ^ true ]\n");
+    std::fs::write(&object, text).unwrap();
+    let verified = manytalk(&["verify", edited.to_str().unwrap(), image_text]);
+    assert_eq!(verified.status.code(), Some(1));
+    let out = stdout(&verified);
+    assert!(out.contains("mismatch: the corpus sources differ"), "{out}");
+    assert!(out.contains("verify failed"), "{out}");
+
+    // A corpus that does not compile: file:line:column errors and no image.
+    let mut text = std::fs::read_to_string(&object).unwrap();
+    text.push_str("\nObject >> broken [ ^ zork ]\n");
+    std::fs::write(&object, text).unwrap();
+    let broken = dir.join("broken.mtimage");
+    let built = manytalk(&[
+        "build",
+        edited.to_str().unwrap(),
+        "-o",
+        broken.to_str().unwrap(),
+    ]);
+    assert_eq!(built.status.code(), Some(1));
+    let err = stderr(&built);
+    assert!(err.contains("Object.class.st:"), "{err}");
+    assert!(err.contains("undeclared variable zork"), "{err}");
+    assert!(err.contains("no image written"), "{err}");
+    assert!(!broken.exists());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn usage_and_unimplemented_commands() {
+    let help = manytalk(&["--help"]);
+    assert!(help.status.success());
+    assert!(stdout(&help).contains("Usage: manytalk"));
+    let build_help = manytalk(&["help", "build"]);
+    assert!(build_help.status.success());
+    assert!(stdout(&build_help).contains("--no-sources"));
+    let version = manytalk(&["version"]);
+    assert!(version.status.success());
+    assert!(stdout(&version).starts_with("manytalk "));
+
+    let none = manytalk(&[]);
+    assert_eq!(none.status.code(), Some(2));
+    assert!(stderr(&none).contains("a command is required"));
+    let unknown = manytalk(&["frobnicate"]);
+    assert_eq!(unknown.status.code(), Some(2));
+    assert!(stderr(&unknown).contains("unknown command"));
+    let incomplete = manytalk(&["build", "corpus"]);
+    assert_eq!(incomplete.status.code(), Some(2));
+    assert!(stderr(&incomplete).contains("build needs -o <image>"));
+
+    let run = manytalk(&["--reference", "run", "--eval", "3+4"]);
+    assert_eq!(run.status.code(), Some(2));
+    assert!(stderr(&run).contains("not implemented yet"));
+    assert!(stderr(&run).contains("reference mode"));
+    for command in ["serve", "test", "pack"] {
+        assert_eq!(manytalk(&[command]).status.code(), Some(2));
+    }
+
+    let missing = manytalk(&["inspect", "/nonexistent/x.mtimage"]);
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(stderr(&missing).contains("cannot read"));
+    let dir = temp_dir("garbage");
+    let garbage = dir.join("garbage.mtimage");
+    std::fs::write(&garbage, b"this is not an image at all, not even close").unwrap();
+    let inspected = manytalk(&["inspect", garbage.to_str().unwrap()]);
+    assert_eq!(inspected.status.code(), Some(1));
+    assert!(stderr(&inspected).contains("not a ManyTalk image"));
+    let verified = manytalk(&["verify", dir.to_str().unwrap(), garbage.to_str().unwrap()]);
+    assert_eq!(verified.status.code(), Some(1));
+    let _ = std::fs::remove_dir_all(&dir);
+}

@@ -13,10 +13,12 @@ use mt_syntax::tonel::{
     read_corpus,
 };
 
+use mt_core::layout::class_object;
+
 use crate::sha256::{Sha256, hex};
 
-/// Knowledge the planner cannot take from the sources.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+/// Knowledge the planner and the image builder cannot take from the sources.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BootOptions {
     /// Global names defined outside the corpus (besides class names and the packages'
     /// `#globals`).
@@ -24,6 +26,65 @@ pub struct BootOptions {
     /// The primitive table's effect categories, used when a `<primitive:>` pragma declares
     /// none and checked against those it declares (ADR-006 hook 9).
     pub primitive_effects: BTreeMap<String, EffectCategory>,
+    /// The salt of semantic hashing (§1.7.5), written into the image header; it also seeds
+    /// the identity-hash streams, so two builds with the same salt and ID key produce
+    /// byte-identical images.
+    pub hash_salt: u64,
+    /// The key of the per-image object-ID bijection (ADR-001).
+    pub id_key: u64,
+    /// Whether every `CompiledMethod` keeps its source text (`SOURCE` slot); `false` for
+    /// `manytalk build --no-sources`.
+    pub include_sources: bool,
+}
+
+impl Default for BootOptions {
+    /// No extra globals or primitive effects, the heap's default salt and ID key, sources
+    /// included.
+    fn default() -> Self {
+        let heap = mt_heap::HeapConfig::default();
+        Self {
+            extra_globals: Vec::new(),
+            primitive_effects: BTreeMap::new(),
+            hash_salt: heap.hash_salt,
+            id_key: heap.id_key,
+            include_sources: true,
+        }
+    }
+}
+
+/// Names of the runtime slots every class and metaclass object starts with, in the order of
+/// `mt_core::layout::class_object`. They are not identifiers, so no source can name them; the
+/// planner puts them in front of the instance layouts of `Behavior`, `Class` and `Metaclass`
+/// and of every class-side layout, so that a class-instance variable compiled as
+/// `pushReceiverVariable i` addresses slot `i` of the class object.
+pub const CLASS_OBJECT_SLOT_NAMES: [&str; class_object::SLOT_COUNT] = [
+    "<superclass>",
+    "<methodDictionary>",
+    "<format>",
+    "<name>",
+    "<instanceVariableNames>",
+    "<classVariables>",
+    "<category>",
+    "<comment>",
+    "<thisClass>",
+    "<classIndex>",
+    "<kind>",
+    "<descriptor>",
+    "<subclasses>",
+    "<package>",
+    "<domain>",
+];
+
+/// The classes whose instances are class or metaclass objects and therefore start with the
+/// runtime slots.
+const CLASS_LIKE: [&str; 3] = ["Behavior", "Class", "Metaclass"];
+
+fn starts_with_runtime_slots(layout: &[String]) -> bool {
+    layout.len() >= CLASS_OBJECT_SLOT_NAMES.len()
+        && layout
+            .iter()
+            .zip(CLASS_OBJECT_SLOT_NAMES)
+            .all(|(slot, name)| slot == name)
 }
 
 /// Instance-variable layouts of a class and of its metaclass.
@@ -31,9 +92,9 @@ pub struct BootOptions {
 pub struct ClassLayout {
     /// Named slots of an instance, whole superclass chain, in layout order.
     pub instance: Vec<String>,
-    /// Named slots of the class object itself: the instance layout of `Class` (when the
-    /// corpus defines it) followed by the class-instance variables of the superclass
-    /// chain.
+    /// Named slots of the class object itself: the runtime slots
+    /// ([`CLASS_OBJECT_SLOT_NAMES`]), the instance variables of `Class` (when the corpus
+    /// declares any) and the class-instance variables of the superclass chain.
     pub class_side: Vec<String>,
 }
 
@@ -479,6 +540,22 @@ impl<'a> Planner<'a> {
             None => Vec::new(),
         };
         let def = self.def(name);
+        if CLASS_LIKE.contains(&name) && !starts_with_runtime_slots(&layout) {
+            // Instances of Behavior, Class and Metaclass are class and metaclass objects,
+            // which start with the runtime slots of `mt_core::layout::class_object`.
+            if !layout.is_empty() {
+                let message = format!(
+                    "{name} inherits instance variables, but class objects start with the runtime slots"
+                );
+                self.error(BootErrorKind::Hierarchy, &def.path, message);
+            }
+            let mut prefixed: Vec<String> = CLASS_OBJECT_SLOT_NAMES
+                .iter()
+                .map(|s| s.to_string())
+                .collect();
+            prefixed.append(&mut layout);
+            layout = prefixed;
+        }
         for slot in def.slot_names() {
             if layout.contains(slot) {
                 let message = format!(
@@ -499,7 +576,10 @@ impl<'a> Planner<'a> {
         let mut layout = match self.valid_superclass(name) {
             Some(superclass) => self.class_side_layout(superclass),
             None if self.is_valid("Class") => self.instance_layout("Class"),
-            None => Vec::new(),
+            None => CLASS_OBJECT_SLOT_NAMES
+                .iter()
+                .map(|s| s.to_string())
+                .collect(),
         };
         let def = self.def(name);
         for slot in &def.class_inst_vars {
@@ -887,24 +967,42 @@ mod tests {
         assert_eq!(text.domain.as_deref(), Some("text"));
         assert_eq!(text.shape, InstanceShape::Bytes);
         assert!(text.layout.instance.is_empty());
+        // Class-like layouts start with the runtime slots of a class object.
+        let runtime_slots: Vec<String> = CLASS_OBJECT_SLOT_NAMES
+            .iter()
+            .map(|s| s.to_string())
+            .collect();
+        let with_runtime_slots = |names: &[&str]| -> Vec<String> {
+            runtime_slots
+                .iter()
+                .cloned()
+                .chain(names.iter().map(|s| s.to_string()))
+                .collect()
+        };
+        let behavior = plan.class("Behavior").unwrap();
+        assert_eq!(
+            behavior.layout.instance,
+            with_runtime_slots(&["superclass", "methodDict", "format"])
+        );
+        assert_eq!(behavior.own_slots, ["superclass", "methodDict", "format"]);
         let class = plan.class("Class").unwrap();
         assert_eq!(
             class.layout.instance,
-            [
+            with_runtime_slots(&[
                 "superclass",
                 "methodDict",
                 "format",
                 "organization",
                 "name",
                 "classPool"
-            ]
+            ])
         );
         assert_eq!(class.depth, 3);
         // Metaclass layout: Class's instance layout, then class-instance variables.
         let registry = plan.class("Registry").unwrap();
         assert_eq!(
             registry.layout.class_side,
-            [
+            with_runtime_slots(&[
                 "superclass",
                 "methodDict",
                 "format",
@@ -912,7 +1010,7 @@ mod tests {
                 "name",
                 "classPool",
                 "instanceCount"
-            ]
+            ])
         );
         assert_eq!(registry.layout.instance, ["entries"]);
         assert_eq!(registry.class_vars, ["Default"]);
@@ -949,7 +1047,7 @@ mod tests {
             .find(|m| m.selector == "noteInstance")
             .unwrap();
         let text = mt_bytecode::disassemble_method(&note.method);
-        assert!(text.contains("pushReceiverVariable 6"), "{text}");
+        assert!(text.contains("pushReceiverVariable 21"), "{text}");
         assert_eq!(note.method.class_name, "Registry class");
         let as_point = plan
             .methods_of("Object", false)
@@ -1089,6 +1187,7 @@ mod tests {
             primitive_effects: [("valueHash".to_string(), EffectCategory::Pure)]
                 .into_iter()
                 .collect(),
+            ..BootOptions::default()
         };
         let plan = BootPlan::build(&packages, &options);
         assert!(plan.is_ok(), "{:#?}", plan.errors);
@@ -1211,6 +1310,74 @@ mod tests {
             "corpus/Broken/Orphan.class.st: superclass Missing of Orphan is not defined in the corpus"
         );
         assert!(plan.class("Orphan").is_none());
+    }
+
+    #[test]
+    fn class_like_layouts_start_with_the_runtime_slots() {
+        assert_eq!(CLASS_OBJECT_SLOT_NAMES.len(), class_object::SLOT_COUNT);
+        assert_eq!(
+            CLASS_OBJECT_SLOT_NAMES[class_object::THIS_CLASS],
+            "<thisClass>"
+        );
+        assert!(CLASS_OBJECT_SLOT_NAMES.iter().all(|n| n.starts_with('<')));
+        // Without a `Class` in the corpus every class-side layout is the runtime slots plus
+        // the class-instance variables; `Metaclass` gets the prefix on its own.
+        let packages = vec![package(
+            "Tiny",
+            &[],
+            &[],
+            &[
+                "Class { #name : #Object, #superclass : nil }",
+                "Class { #name : #Metaclass, #superclass : #Object, #instVars : [ 'extra' ] }",
+                "Class { #name : #Counter, #superclass : #Object, #classInstVars : [ 'count' ] }\nCounter class >> bump [ count := (count ifNil: [ 0 ]) + 1 ]",
+            ],
+            &[],
+        )];
+        let plan = BootPlan::build(&packages, &BootOptions::default());
+        assert!(plan.is_ok(), "{:#?}", plan.errors);
+        let expected: Vec<String> = CLASS_OBJECT_SLOT_NAMES
+            .iter()
+            .map(|s| s.to_string())
+            .chain(["count".to_string()])
+            .collect();
+        assert_eq!(plan.class("Counter").unwrap().layout.class_side, expected);
+        assert_eq!(
+            plan.class("Metaclass").unwrap().layout.instance.len(),
+            class_object::SLOT_COUNT + 1
+        );
+        assert_eq!(plan.class("Metaclass").unwrap().own_slots, ["extra"]);
+        let bump = plan.methods_of("Counter", true).next().unwrap();
+        let text = mt_bytecode::disassemble_method(&bump.method);
+        assert!(
+            text.contains(&format!(
+                "pushReceiverVariable {}",
+                class_object::SLOT_COUNT
+            )),
+            "{text}"
+        );
+        // A class-like class that inherits instance variables is a hierarchy error.
+        let packages = vec![package(
+            "Bad",
+            &[],
+            &[],
+            &[
+                "Class { #name : #Object, #superclass : nil, #instVars : [ 'a' ] }",
+                "Class { #name : #Class, #superclass : #Object }",
+            ],
+            &[],
+        )];
+        let plan = BootPlan::build(&packages, &BootOptions::default());
+        assert_eq!(plan.errors.len(), 1, "{:#?}", plan.errors);
+        assert!(
+            plan.errors[0]
+                .message
+                .contains("Class inherits instance variables")
+        );
+        assert_eq!(plan.errors[0].kind, BootErrorKind::Hierarchy);
+        let options = BootOptions::default();
+        assert!(options.include_sources);
+        assert_eq!(options.hash_salt, mt_heap::HeapConfig::default().hash_salt);
+        assert_eq!(options.id_key, mt_heap::HeapConfig::default().id_key);
     }
 
     #[test]

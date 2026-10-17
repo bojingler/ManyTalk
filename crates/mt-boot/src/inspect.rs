@@ -1,0 +1,582 @@
+//! Reading images back: the header without loading the heap ([`read_header`]), a view over a
+//! loaded heap that resolves the layouts of [`crate::lower`] ([`ImageView`]), and the report
+//! behind `manytalk inspect` ([`inspect_image`]).
+
+use std::fmt;
+
+use mt_bytecode::layout::method;
+use mt_core::layout::{
+    class_object, global_binding, globals_table, method_dictionary, special_objects, symbol_table,
+    well_known_classes,
+};
+use mt_core::{Format, Oop};
+use mt_heap::{Heap, ImageError, ImageMeta, LoadedImage, MAGIC};
+
+use crate::image::image_flags;
+use crate::sha256::hex;
+
+/// The virtual base `inspect_image` loads at.
+pub const INSPECT_BASE: u64 = 0x0000_2000_0000_0000;
+
+/// One entry of the image's table of contents.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Segment {
+    /// The segment kind as written (1 metadata, 2 heap, 3 symbols).
+    pub kind: u64,
+    /// Byte offset in the file.
+    pub offset: u64,
+    /// Length in bytes.
+    pub length: u64,
+}
+
+impl Segment {
+    /// The name of the kind, `unknown` for one this crate does not know.
+    pub fn kind_name(&self) -> &'static str {
+        match self.kind {
+            1 => "protected metadata",
+            2 => "heap",
+            3 => "symbol table",
+            _ => "unknown",
+        }
+    }
+}
+
+/// The header of an image file, read without loading the heap.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImageHeader {
+    /// The image format version (`mt_heap::FORMAT_VERSION`).
+    pub format_version: u64,
+    /// The builder's metadata: bytecode version, corpus hash, flags.
+    pub meta: ImageMeta,
+    /// The hash salt (§1.7.5).
+    pub hash_salt: u64,
+    /// The table of contents.
+    pub segments: Vec<Segment>,
+}
+
+impl ImageHeader {
+    /// The runtime layout version recorded in the flags.
+    pub fn layout_version(&self) -> u16 {
+        image_flags::layout_version(self.meta.flags)
+    }
+
+    /// Whether the image carries method sources.
+    pub fn has_sources(&self) -> bool {
+        image_flags::has_sources(self.meta.flags)
+    }
+
+    /// The corpus hash in hexadecimal.
+    pub fn corpus_hash_hex(&self) -> String {
+        hex(&self.meta.corpus_content_hash)
+    }
+}
+
+/// Why an image could not be inspected.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum InspectError {
+    /// The heap refused the image.
+    Image(ImageError),
+    /// The heap loaded but does not follow the boot layouts; the text names the first
+    /// expectation that failed.
+    Layout(String),
+}
+
+impl fmt::Display for InspectError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            InspectError::Image(e) => write!(f, "{e}"),
+            InspectError::Layout(what) => write!(f, "unexpected image layout: {what}"),
+        }
+    }
+}
+
+impl std::error::Error for InspectError {}
+
+impl From<ImageError> for InspectError {
+    fn from(e: ImageError) -> Self {
+        InspectError::Image(e)
+    }
+}
+
+fn u64_at(bytes: &[u8], at: usize) -> Result<u64, ImageError> {
+    bytes
+        .get(at..at + 8)
+        .map(|b| u64::from_le_bytes(b.try_into().expect("eight bytes")))
+        .ok_or(ImageError::Truncated)
+}
+
+/// Reads the header and table of contents of an image file.
+pub fn read_header(bytes: &[u8]) -> Result<ImageHeader, ImageError> {
+    if bytes.get(..8).ok_or(ImageError::Truncated)? != MAGIC {
+        return Err(ImageError::BadMagic);
+    }
+    let format_version = u64_at(bytes, 8)?;
+    if format_version != mt_heap::FORMAT_VERSION {
+        return Err(ImageError::UnsupportedVersion(format_version));
+    }
+    let bytecode_version = u64_at(bytes, 16)?;
+    let hash_salt = u64_at(bytes, 24)?;
+    let corpus_content_hash: [u8; 32] = bytes
+        .get(32..64)
+        .ok_or(ImageError::Truncated)?
+        .try_into()
+        .expect("32 bytes");
+    let flags = u64_at(bytes, 64)?;
+    let count = u64_at(bytes, 72)?;
+    if count > 64 {
+        return Err(ImageError::Corrupt("segment count"));
+    }
+    let mut segments = Vec::new();
+    for i in 0..count as usize {
+        let at = 80 + 24 * i;
+        segments.push(Segment {
+            kind: u64_at(bytes, at)?,
+            offset: u64_at(bytes, at + 8)?,
+            length: u64_at(bytes, at + 16)?,
+        });
+    }
+    Ok(ImageHeader {
+        format_version,
+        meta: ImageMeta {
+            bytecode_version,
+            corpus_content_hash,
+            flags,
+        },
+        hash_salt,
+        segments,
+    })
+}
+
+/// A read-only view over a loaded heap that knows the boot layouts.
+pub struct ImageView<'h> {
+    heap: &'h Heap,
+    special: Oop,
+}
+
+impl<'h> ImageView<'h> {
+    /// A view over `heap`, whose image root must be a special-objects array.
+    pub fn new(heap: &'h Heap) -> Result<Self, InspectError> {
+        let special = heap.image_root();
+        if !special.is_reference() || !heap.contains(special) {
+            return Err(InspectError::Layout(
+                "the image root is not an object".into(),
+            ));
+        }
+        if heap.format(special) != Format::Pointers || heap.len(special) < special_objects::COUNT {
+            return Err(InspectError::Layout(format!(
+                "the image root is not a special-objects array of {} slots",
+                special_objects::COUNT
+            )));
+        }
+        Ok(Self { heap, special })
+    }
+
+    /// The heap.
+    pub fn heap(&self) -> &'h Heap {
+        self.heap
+    }
+
+    /// The special-objects array.
+    pub fn special_objects(&self) -> Oop {
+        self.special
+    }
+
+    /// Slot `index` of the special-objects array.
+    pub fn special(&self, index: usize) -> Oop {
+        self.heap.slot(self.special, index)
+    }
+
+    /// `nil`.
+    pub fn nil(&self) -> Oop {
+        self.heap.nil()
+    }
+
+    /// Whether `oop` is a pointer or compiled-code object (something with slots).
+    fn has_slots(&self, oop: Oop) -> bool {
+        oop.is_reference()
+            && self.heap.contains(oop)
+            && matches!(
+                self.heap.format(oop),
+                Format::Pointers | Format::CompiledCode | Format::Weak
+            )
+    }
+
+    /// Slot `index` of `object`, or `None` when `object` has no such slot.
+    pub fn slot(&self, object: Oop, index: usize) -> Option<Oop> {
+        (self.has_slots(object) && index < self.heap.len(object))
+            .then(|| self.heap.slot(object, index))
+    }
+
+    /// The slots of a pointer object, or an empty vector.
+    pub fn slots(&self, object: Oop) -> Vec<Oop> {
+        if !self.has_slots(object) {
+            return Vec::new();
+        }
+        (0..self.heap.len(object))
+            .map(|i| self.heap.slot(object, i))
+            .collect()
+    }
+
+    /// The bytes of a byte object (`None` for anything else).
+    pub fn bytes(&self, oop: Oop) -> Option<&'h [u8]> {
+        (oop.is_reference() && self.heap.contains(oop) && self.heap.format(oop) == Format::Bytes)
+            .then(|| self.heap.bytes(oop))
+    }
+
+    /// The text of a Symbol or String value.
+    pub fn text(&self, oop: Oop) -> Option<String> {
+        self.bytes(oop)
+            .map(|b| String::from_utf8_lossy(b).into_owned())
+    }
+
+    /// The value of a SmallInteger slot.
+    pub fn integer(&self, oop: Oop) -> Option<i64> {
+        oop.small_integer_value()
+    }
+
+    /// The first SIZE entries of a table (`table[array_slot]` with `table[size_slot]`).
+    fn table_entries(&self, table: Oop, array_slot: usize, size_slot: usize) -> Vec<Oop> {
+        let Some(array) = self.slot(table, array_slot) else {
+            return Vec::new();
+        };
+        let size = self
+            .slot(table, size_slot)
+            .and_then(|s| s.small_integer_value())
+            .unwrap_or(0)
+            .max(0) as usize;
+        self.slots(array).into_iter().take(size).collect()
+    }
+
+    /// Every interned Symbol, in table order (byte order of the names).
+    pub fn symbols(&self) -> Vec<Oop> {
+        self.table_entries(
+            self.special(special_objects::SYMBOL_TABLE),
+            symbol_table::SYMBOLS,
+            symbol_table::SIZE,
+        )
+    }
+
+    /// The interned Symbol with this text, if any.
+    pub fn find_symbol(&self, text: &str) -> Option<Oop> {
+        self.symbols()
+            .into_iter()
+            .find(|s| self.bytes(*s) == Some(text.as_bytes()))
+    }
+
+    /// The class objects by class index (metaclass objects included).
+    pub fn class_table(&self) -> Vec<Oop> {
+        self.slots(self.special(special_objects::CLASS_TABLE))
+    }
+
+    /// The printable name of a class or metaclass object.
+    pub fn class_name(&self, class: Oop) -> Option<String> {
+        let name = self.slot(class, class_object::NAME)?;
+        if let Some(text) = self.text(name) {
+            return Some(text);
+        }
+        let this = self.slot(class, class_object::THIS_CLASS)?;
+        let text = self.text(self.slot(this, class_object::NAME)?)?;
+        Some(format!("{text} class"))
+    }
+
+    /// The class object of this name: the value of its global binding.
+    pub fn class_named(&self, name: &str) -> Option<Oop> {
+        let class = self.global(name)?;
+        self.has_slots(class).then_some(class)
+    }
+
+    /// The global binding of this name.
+    pub fn global_binding(&self, name: &str) -> Option<Oop> {
+        let table = self.special(special_objects::GLOBALS);
+        let keys = self.table_entries(table, globals_table::KEYS, globals_table::SIZE);
+        let position = keys
+            .iter()
+            .position(|k| self.bytes(*k) == Some(name.as_bytes()))?;
+        let bindings = self.slot(table, globals_table::BINDINGS)?;
+        self.slot(bindings, position)
+    }
+
+    /// The value of a global, if the name is bound.
+    pub fn global(&self, name: &str) -> Option<Oop> {
+        self.slot(self.global_binding(name)?, global_binding::VALUE)
+    }
+
+    /// Every global name in table order.
+    pub fn global_names(&self) -> Vec<String> {
+        let table = self.special(special_objects::GLOBALS);
+        self.table_entries(table, globals_table::KEYS, globals_table::SIZE)
+            .into_iter()
+            .filter_map(|k| self.text(k))
+            .collect()
+    }
+
+    /// The selectors of a class's own method dictionary, in installation order.
+    pub fn selectors(&self, class: Oop) -> Vec<String> {
+        let Some(dictionary) = self.slot(class, class_object::METHOD_DICTIONARY) else {
+            return Vec::new();
+        };
+        self.table_entries(
+            dictionary,
+            method_dictionary::SELECTORS,
+            method_dictionary::SIZE,
+        )
+        .into_iter()
+        .filter_map(|s| self.text(s))
+        .collect()
+    }
+
+    /// The class's own method for `selector`, by Symbol identity.
+    pub fn method_at(&self, class: Oop, selector: &str) -> Option<Oop> {
+        let symbol = self.find_symbol(selector)?;
+        let dictionary = self.slot(class, class_object::METHOD_DICTIONARY)?;
+        let selectors = self.table_entries(
+            dictionary,
+            method_dictionary::SELECTORS,
+            method_dictionary::SIZE,
+        );
+        let position = selectors.iter().position(|s| *s == symbol)?;
+        let methods = self.slot(dictionary, method_dictionary::METHODS)?;
+        self.slot(methods, position)
+    }
+
+    /// The method dispatch finds for `selector` starting at `class`, walking superclasses.
+    pub fn lookup(&self, class: Oop, selector: &str) -> Option<Oop> {
+        let mut current = class;
+        while self.has_slots(current) {
+            if let Some(method) = self.method_at(current, selector) {
+                return Some(method);
+            }
+            current = self.slot(current, class_object::SUPERCLASS)?;
+        }
+        None
+    }
+
+    /// The bytecodes of a compiled method or block.
+    pub fn bytecodes(&self, code: Oop) -> Option<&'h [u8]> {
+        self.bytes(self.slot(code, method::BYTECODES)?)
+    }
+
+    /// The class object at a well-known position (`nil` when the corpus lacks it).
+    pub fn well_known(&self, index: usize) -> Oop {
+        self.heap
+            .slot(self.special(special_objects::WELL_KNOWN_CLASSES), index)
+    }
+
+    /// Number of methods over every class and metaclass of the class table.
+    pub fn method_count(&self) -> usize {
+        self.class_table()
+            .into_iter()
+            .filter_map(|c| self.slot(c, class_object::METHOD_DICTIONARY))
+            .filter_map(|d| self.slot(d, method_dictionary::SIZE))
+            .filter_map(|s| s.small_integer_value())
+            .map(|n| n.max(0) as usize)
+            .sum()
+    }
+
+    /// Number of objects in the heap (a walk over every chunk).
+    pub fn object_count(&self) -> usize {
+        let mut count = 0;
+        for chunk in self.heap.chunks() {
+            let mut i = chunk.start;
+            while i < chunk.top {
+                let oop = Oop::from_address(self.heap.base() + 8 * i as u64);
+                i += self.heap.object_words(oop);
+                count += 1;
+            }
+        }
+        count
+    }
+}
+
+/// What `manytalk inspect` prints.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ImageReport {
+    /// The file header.
+    pub header: ImageHeader,
+    /// Size of the file.
+    pub file_bytes: usize,
+    /// Class-table records (classes and metaclasses).
+    pub class_records: usize,
+    /// Class objects in the class table (half of the records in a boot image).
+    pub classes: usize,
+    /// Methods over every method dictionary.
+    pub methods: usize,
+    /// Interned symbols.
+    pub symbols: usize,
+    /// Global bindings.
+    pub globals: usize,
+    /// Objects in the heap.
+    pub objects: usize,
+    /// Words of the heap segment's objects.
+    pub heap_words: usize,
+    /// Persisted roots (the value-domain state is the first).
+    pub persisted_roots: usize,
+    /// Size of the value-domain state root.
+    pub value_state_bytes: usize,
+    /// The well-known classes: name and whether the image has it.
+    pub well_known: Vec<(&'static str, bool)>,
+    /// Whether `Smalltalk` is bound in the special objects.
+    pub has_smalltalk: bool,
+}
+
+impl fmt::Display for ImageReport {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let h = &self.header;
+        writeln!(f, "format version:   {}", h.format_version)?;
+        writeln!(f, "bytecode version: {}", h.meta.bytecode_version)?;
+        writeln!(f, "layout version:   {}", h.layout_version())?;
+        writeln!(f, "hash salt:        {:#018x}", h.hash_salt)?;
+        writeln!(f, "corpus hash:      {}", h.corpus_hash_hex())?;
+        writeln!(
+            f,
+            "flags:            {:#x} ({}sources)",
+            h.meta.flags,
+            if h.has_sources() { "with " } else { "no " }
+        )?;
+        writeln!(f, "file size:        {} bytes", self.file_bytes)?;
+        for s in &h.segments {
+            writeln!(
+                f,
+                "segment {} ({}): offset {}, {} bytes",
+                s.kind,
+                s.kind_name(),
+                s.offset,
+                s.length
+            )?;
+        }
+        writeln!(
+            f,
+            "classes:          {} ({} class-table records)",
+            self.classes, self.class_records
+        )?;
+        writeln!(f, "methods:          {}", self.methods)?;
+        writeln!(f, "symbols:          {}", self.symbols)?;
+        writeln!(f, "globals:          {}", self.globals)?;
+        writeln!(
+            f,
+            "objects:          {} in {} heap words",
+            self.objects, self.heap_words
+        )?;
+        writeln!(
+            f,
+            "persisted roots:  {} (value-domain state {} bytes)",
+            self.persisted_roots, self.value_state_bytes
+        )?;
+        writeln!(
+            f,
+            "Smalltalk:        {}",
+            if self.has_smalltalk { "bound" } else { "nil" }
+        )?;
+        let found: Vec<&str> = self
+            .well_known
+            .iter()
+            .filter(|(_, present)| *present)
+            .map(|(name, _)| *name)
+            .collect();
+        let missing: Vec<&str> = self
+            .well_known
+            .iter()
+            .filter(|(_, present)| !*present)
+            .map(|(name, _)| *name)
+            .collect();
+        writeln!(
+            f,
+            "well-known classes: {} of {} present",
+            found.len(),
+            self.well_known.len()
+        )?;
+        writeln!(f, "  present: {}", found.join(" "))?;
+        if !missing.is_empty() {
+            writeln!(f, "  missing: {}", missing.join(" "))?;
+        }
+        Ok(())
+    }
+}
+
+/// Loads an image (at [`INSPECT_BASE`]) and describes it.
+pub fn inspect_image(bytes: &[u8]) -> Result<ImageReport, InspectError> {
+    let header = read_header(bytes)?;
+    let LoadedImage { heap, roots, .. } = Heap::load(bytes, INSPECT_BASE)?;
+    let view = ImageView::new(&heap)?;
+    let class_table = view.class_table();
+    let well_known = well_known_classes::NAMES
+        .iter()
+        .enumerate()
+        .map(|(i, name)| (*name, view.well_known(i) != view.nil()))
+        .collect();
+    let value_state_bytes = roots
+        .first()
+        .and_then(|r| view.bytes(*r))
+        .map_or(0, <[u8]>::len);
+    Ok(ImageReport {
+        file_bytes: bytes.len(),
+        class_records: heap.classes().len(),
+        classes: class_table
+            .iter()
+            .filter(|c| {
+                view.slot(**c, class_object::THIS_CLASS)
+                    .is_some_and(|t| t == view.nil())
+            })
+            .count(),
+        methods: view.method_count(),
+        symbols: view.symbols().len(),
+        globals: view.global_names().len(),
+        objects: view.object_count(),
+        heap_words: heap.used_words(),
+        persisted_roots: roots.len(),
+        value_state_bytes,
+        well_known,
+        has_smalltalk: view.special(special_objects::SMALLTALK) != view.nil(),
+        header,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn header_reader_rejects_garbage() {
+        assert_eq!(read_header(b"short"), Err(ImageError::Truncated));
+        let mut bytes = vec![0u8; 80];
+        bytes[..8].copy_from_slice(b"NOTIMAGE");
+        assert_eq!(read_header(&bytes), Err(ImageError::BadMagic));
+        bytes[..8].copy_from_slice(&MAGIC);
+        bytes[8..16].copy_from_slice(&99u64.to_le_bytes());
+        assert_eq!(read_header(&bytes), Err(ImageError::UnsupportedVersion(99)));
+        bytes[8..16].copy_from_slice(&mt_heap::FORMAT_VERSION.to_le_bytes());
+        bytes[72..80].copy_from_slice(&1000u64.to_le_bytes());
+        assert_eq!(
+            read_header(&bytes),
+            Err(ImageError::Corrupt("segment count"))
+        );
+        bytes[72..80].copy_from_slice(&1u64.to_le_bytes());
+        assert_eq!(read_header(&bytes), Err(ImageError::Truncated));
+        bytes.extend_from_slice(&2u64.to_le_bytes());
+        bytes.extend_from_slice(&104u64.to_le_bytes());
+        bytes.extend_from_slice(&0u64.to_le_bytes());
+        let header = read_header(&bytes).unwrap();
+        assert_eq!(header.segments.len(), 1);
+        assert_eq!(header.segments[0].kind_name(), "heap");
+        assert_eq!(
+            Segment {
+                kind: 9,
+                offset: 0,
+                length: 0
+            }
+            .kind_name(),
+            "unknown"
+        );
+        assert_eq!(header.layout_version(), 0);
+        assert!(!header.has_sources());
+        assert_eq!(header.corpus_hash_hex(), "0".repeat(64));
+        assert_eq!(
+            InspectError::from(ImageError::BadMagic).to_string(),
+            "not a ManyTalk image"
+        );
+        assert_eq!(
+            InspectError::Layout("x".into()).to_string(),
+            "unexpected image layout: x"
+        );
+    }
+}

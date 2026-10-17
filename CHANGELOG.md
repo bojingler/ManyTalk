@@ -67,6 +67,17 @@ once 0.1.0 is cut at milestone M7.
   stage-1 rows: F-34.3-001, 015, 016, 119–123, 125, 126, 144, 145, 148–153), binding blocks used
   in `Object >> printString`, `HashedCollection >> growTo:` and `TestCase class >> run`, new
   primitives `basicResize` and `regionRegisteredFootprints`, package comments on the web packages.
+- Values (work stream A, M1a slice 2): `mt-values` — value descriptors as immutable heap objects,
+  nominal and privileged equality domains, declaration validation, completion with acyclicity and
+  constraint checks, protected semantic equality and hashing, the full numeric domain (big
+  integers, exact rationals, IEEE floats with exact cross-representation equality, shortest
+  round-trip printing), allocation helpers; 30 tests. Tag 1 now means "immutable contents" for
+  completed values and read-only identity objects alike (ADR-001, ADR-002).
+- Image lowering and CLI (work stream B, M1b slice 2): `HeapImageBuilder` lowers a `BootPlan` into
+  an `mt-heap` image following `mt-core::layout` (class and metaclass objects, method
+  dictionaries, compiled code, manifests, globals, symbol table, special objects); `manytalk
+  build`, `inspect` and `verify`; deterministic builds; the whole corpus becomes a 1.08 MB image in
+  3 ms; 32 tests. The value completer is a placeholder until mt-values is wired in.
 
 ### Specification
 

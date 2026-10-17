@@ -4,91 +4,41 @@
 //!
 //! | Command | Milestone |
 //! |---|---|
-//! | `build <corpus-dir> -o <image>` | M1 |
-//! | `run --eval <expression>` / `run <image>` | M1 |
-//! | `serve [--assets-dir <dir>]` | M1 |
-//! | `test [--coverage] [--reference]` | M1 |
-//! | `verify` | M1 |
+//! | `build <corpus-dir> -o <image> [--no-sources] [--salt N] [--id-key N]` | M1b |
+//! | `inspect <image>` | M1b |
+//! | `verify <corpus-dir> <image>` | M1b |
+//! | `run --eval <expression>` / `run <image>` | M1c |
+//! | `serve [--assets-dir <dir>]` | M1c |
+//! | `test [--coverage] [--reference]` | M1c |
 //! | `pack` | M10 |
-//! | `inspect <image>` | M1 |
 //!
-//! Milestone M0 ships the argument skeleton only; every subcommand reports that it is not yet
-//! implemented and exits with status 2, so scripts fail loudly rather than silently.
+//! `build` compiles a Tonel corpus with `mt-boot` and writes an `.mtimage`; `inspect` reads
+//! one back; `verify` recompiles the corpus and compares the content hash and the versions
+//! with the image header. The commands of later milestones report that they are not
+//! implemented and exit with status 2, so scripts fail loudly rather than silently.
+//!
+//! Values in a built image are completed by a [`mt_boot::ValueCompleter`]. Until the
+//! integrator wires `mt-values`, the binary uses [`mt_boot::TestCompleter`], a deterministic
+//! placeholder whose hashes are not the semantic hashes of §1.7.5; `build` says so.
+
+mod cli;
 
 use std::process::ExitCode;
 
-const USAGE: &str = "\
-manytalk — a parallel Smalltalk (milestone M0 skeleton)
-
-Usage: manytalk [--reference] <command> [args]
-
-Commands:
-  build <corpus-dir> -o <image>   compile the corpus into an image            (from M1)
-  run --eval <expression>         evaluate an expression headlessly           (from M1)
-  serve [--assets-dir <dir>]      serve the web tools on 127.0.0.1            (from M1)
-  test [--coverage] [--reference] run the conformance suite                   (from M1)
-  verify                          recompile the corpus and compare the image  (from M1)
-  pack                            build a parcel                              (from M10)
-  inspect <image>                 describe an image                           (from M1)
-  version                         print the version
-  help                            print this text
-
-Global options:
-  --reference   deterministic single-worker reference executor (Level 0 off, serialized transactions)
-";
-
-/// The subcommands the CLI knows about, in the order they become available.
-const COMMANDS: &[&str] = &["build", "run", "serve", "test", "verify", "pack", "inspect"];
+use mt_boot::TestCompleter;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
-    let mut reference = false;
-    let mut rest = args.iter().peekable();
-    while let Some(arg) = rest.peek() {
-        match arg.as_str() {
-            "--reference" => {
-                reference = true;
-                rest.next();
-            }
-            _ => break,
+    match cli::parse(&args) {
+        Ok(command) => {
+            // The placeholder completer; the integrator replaces it with mt-values'.
+            let completer = Box::new(TestCompleter::new());
+            cli::run(command, completer)
         }
-    }
-    let Some(command) = rest.next() else {
-        print!("{USAGE}");
-        return ExitCode::from(2);
-    };
-    match command.as_str() {
-        "help" | "--help" | "-h" => {
-            print!("{USAGE}");
-            ExitCode::SUCCESS
-        }
-        "version" | "--version" | "-V" => {
-            println!("manytalk {}", env!("CARGO_PKG_VERSION"));
-            ExitCode::SUCCESS
-        }
-        c if COMMANDS.contains(&c) => {
-            let mode = if reference { " (reference mode)" } else { "" };
-            eprintln!(
-                "manytalk {c}{mode}: not implemented yet in milestone M0; see docs/roadmap.md"
-            );
+        Err(message) => {
+            eprintln!("manytalk: {message}\n");
+            eprint!("{}", cli::USAGE);
             ExitCode::from(2)
-        }
-        other => {
-            eprintln!("manytalk: unknown command `{other}`\n");
-            print!("{USAGE}");
-            ExitCode::from(2)
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::COMMANDS;
-
-    #[test]
-    fn every_documented_command_is_known() {
-        for c in ["build", "run", "serve", "test", "verify", "pack", "inspect"] {
-            assert!(COMMANDS.contains(&c), "{c} missing from COMMANDS");
         }
     }
 }

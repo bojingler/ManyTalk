@@ -88,7 +88,9 @@ impl ClassIndex {
 
 /// The 32-bit ownership tag in H1 (ADR-001 LEAF_SUBDIVISION, ADR-002).
 ///
-/// `0` is runtime-protected storage, `1` a completed value (no mutable domain, §4.3), any other
+/// `0` is runtime-protected storage; `1` marks immutable contents — a completed value (no mutable
+/// domain, §4.3) or a read-only identity object such as a literal array, a value descriptor or a
+/// capture manifest (equality semantics come from the BRANCH bit, not from the tag); any other
 /// value is an index into the subdivision table of `mt-authority`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Tag(pub u32);
@@ -96,8 +98,12 @@ pub struct Tag(pub u32);
 impl Tag {
     /// Runtime-protected storage: only trusted primitives may touch it.
     pub const RUNTIME: Tag = Tag(0);
-    /// A completed value: reads succeed, writes fail with `ImmutableError`.
+    /// Immutable contents: reads succeed for every execution, writes fail with `ImmutableError`.
+    /// Completed values carry it (set by `complete_value`), and so do read-only identity objects
+    /// (literal arrays, descriptors, manifests), whose BRANCH bit still says identity.
     pub const VALUE: Tag = Tag(1);
+    /// Alias of [`Tag::VALUE`] naming the general meaning of tag 1.
+    pub const IMMUTABLE: Tag = Tag(1);
     /// The first tag value that denotes a subdivision.
     pub const FIRST_SUBDIVISION: u32 = 2;
 
@@ -124,8 +130,13 @@ impl Tag {
         self.0 == 0
     }
 
-    /// `true` for [`Tag::VALUE`].
+    /// `true` for [`Tag::VALUE`] / [`Tag::IMMUTABLE`].
     pub const fn is_value(self) -> bool {
+        self.0 == 1
+    }
+
+    /// Alias of [`Tag::is_value`].
+    pub const fn is_immutable(self) -> bool {
         self.0 == 1
     }
 }

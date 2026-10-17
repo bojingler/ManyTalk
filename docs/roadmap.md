@@ -67,11 +67,12 @@ Progress (2026-10-17): M1a slice 1 landed (`mt-core`, `mt-heap`, 39 tests); M1d 
 landed (12 packages, 102 classes, 984 methods, syntax-checked; `corpus/PRIMITIVES.md` is the
 117-primitive contract for M1c; 8 of 28 stage-1 rows have planned tests); the web server and
 the first two browser tools landed (`mt-net`, `corpus/Web-*`, `web/`); conformance tooling
-landed. M1b slice 1 landed: the Tonel reader reads all 15 packages, `mt-bytecode` defines the
+landed. M1b slice 1 landed: the Tonel reader reads all packages, `mt-bytecode` defines the
 33-opcode set with verifier and disassembler, `mt-compiler` compiles the whole corpus with 0
-errors (and 89 262 Pharo methods with 0 panics), `mt-boot` plans the image (layouts, symbols,
-globals, corpus hash) behind an `ImageBuilder` boundary. Not started: M1a slice 2 (`mt-values`),
-M1c (interpreter, processes, authority minimum, primitive table), image lowering in `mt-boot`.
+errors (and 89 262 Pharo methods with 0 panics). M1a slice 2 landed (`mt-values`, 30 tests).
+M1b slice 2 landed: `manytalk build` lowers the corpus into a 1.08 MB image, `inspect` and
+`verify` work; the value completer is wired to `mt-values` as the next integration step. In
+flight: M1c (interpreter, processes, authority minimum, primitive table).
 M1d increment 2 landed: Conformance-Execution, -Ownership, -ValueEvolution and -SafeCallables
 (27 tests, 18 more rows), binding blocks in use in the kernel, `basicResize:` and
 `registeredFootprints` added (119 primitives); 26 of 28 stage-1 rows have planned tests, the two
