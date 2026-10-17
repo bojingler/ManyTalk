@@ -2,19 +2,18 @@
 ADR-011 C.2, C.5): my slots — the child's ledger index, the controlling principal, the Future I
 observe through, the permission bits and the priority range (mt_core::layout::task_object) —
 are runtime-protected and reached by the task* primitives, each of which checks that the active
-process is my principal and fails with OwnershipError otherwise (F-34.3-132).
+process is my principal and fails with OwnershipError otherwise (F-34.3-132), before inspecting
+anything (§8.11.8).
 
-Task class >> execute:, execute:on:, execute:snapshotting: and execute:snapshotting:on: create
-the child (childCreate with controlled: true) and answer me; on: takes a pool designator,
-#default or #secondary (the latter only when the VM flag configures a second pool; a Pool class
-waits for M4). observation answers the attenuated Future; cancel records a cancellation request
-and wakes the target (§8.1, ADR-011 B.4); cancellation issues a bearer CancellationCapability;
-priority: moves the base band within my range (InvalidPriority outside it). join, value and
-awaitOutcome forward to observation. Being owner-bound I never cross a boundary (rejected by the
-boundary engine, ADR-011 C.5).
-
-M2 slice 1 provides execute:, execute:snapshotting:, observation and cancel; execute:on:,
-cancellation, priority and priority: arrive with the M2 corpus stream (ADR-011 H.1)."
+Task class >> execute:, execute:snapshotting: and the transferTo: variants create the child
+(childCreate with controlled: true) and answer me. observation answers the attenuated Future
+(§8.11.5: attenuation, never delegation); cancel records a cancellation request and wakes the
+target (§8.1, ADR-011 B.4); cancellation issues a bearer CancellationCapability (a
+lifecycle-authority operation of the principal, forbidden in a transaction, §8.11.5); join,
+value, exception and awaitOutcome forward to observation. Being owner-bound I never cross a
+boundary (rejected by the boundary engine, ADR-011 C.5). A pool designator (execute:on:) and
+the scheduling permission priority:/priority (§8.11.6) wait for a second pool and the band
+protocol of the scheduler; a Pool class waits for M4."
 Class {
 	#name : #Task,
 	#superclass : #IdentityObject,
@@ -43,6 +42,24 @@ Task class >> execute: aBlock snapshotting: bindingNames [
 	^ task
 ]
 
+{ #category : #'instance creation' }
+Task class >> execute: aBlock transferTo: aTransferReceiver [
+	"Run aBlock as a controlled child in transfer-result mode (§4.18.1): its TransferResult is
+	published into escrow for aTransferReceiver, which the current process created and which
+	is bound to no other producer. Answers the Task (the control handle, §8.11.3); the result
+	moves through the receiver's one-shot claim, and the observation Future completes with nil."
+	^ self execute: aBlock snapshotting: #() transferTo: aTransferReceiver
+]
+
+{ #category : #'instance creation' }
+Task class >> execute: aBlock snapshotting: bindingNames transferTo: aTransferReceiver [
+	"As execute:transferTo:, snapshotting the mutable cells named in bindingNames."
+	| task |
+	task := aBlock privateSpawnSnapshotting: bindingNames transferTo: aTransferReceiver on: nil controlled: true.
+	Checkpoint reach: #childAccepted.
+	^ task
+]
+
 { #category : #accessing }
 Task >> observation [
 	"The attenuated Future (§8.11.5); principal only."
@@ -56,6 +73,38 @@ Task >> cancel [
 	runs its cleanups and settles as cancelled; a terminal target is a no-op. Principal only."
 	<primitive: #taskCancel>
 	^ OwnershipError signal: 'only the principal of a task may cancel it'
+]
+
+{ #category : #controlling }
+Task >> cancellation [
+	"Issue a bearer CancellationCapability for my child (§8.11.4–8.11.5): whoever receives it
+	may request the cancellation, and nothing else. Principal only; forbidden in a transaction;
+	a failure establishes no partially initialised capability."
+	<primitive: #taskCancellation>
+	^ OwnershipError signal: 'only the principal of a task may issue a cancellation capability'
+]
+
+{ #category : #observing }
+Task >> join [
+	"The child's result through the observation handle (§9.6): the result, the failure as
+	control or the cancellation delivered to the observer."
+	^ self observation value
+]
+
+{ #category : #observing }
+Task >> value [
+	^ self observation value
+]
+
+{ #category : #observing }
+Task >> exception [
+	^ self observation exception
+]
+
+{ #category : #observing }
+Task >> awaitOutcome [
+	"The terminal outcome as data (§9.8), through the observation handle."
+	^ self observation awaitOutcome
 ]
 
 { #category : #printing }

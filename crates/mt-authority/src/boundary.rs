@@ -30,7 +30,9 @@
 //!    written (ADR-011 E.3).
 //! 5. **Any other tag**: the owning region's domain decides. `Process(_)` fails with
 //!    [`Violation::ProcessOwned`] unless the mode is [`Mode::Transfer`] and the region is the
-//!    unit being published (an internal reference moves with the unit, §7.5); `Actor(_)` fails
+//!    unit being published — an internal reference moves with the unit (§7.5) and the walk
+//!    **descends** into it, so every outgoing reference of the unit reachable from the root is
+//!    validated at publication (§4.17.2, §4.18.3); `Actor(_)` fails
 //!    with [`Violation::ActorOwned`] (F-34.3-146); `Escrow` and `Discarded` fail; `Shared`
 //!    passes. [`Recipient::Assessment`] answers [`Violation::Indeterminate`] for a reference
 //!    owned by another process and, in transfer mode, for the assessing process's own objects,
@@ -311,7 +313,9 @@ fn classify(
                 && mode == Mode::Transfer
                 && region == Some(unit)
             {
-                return Ok(Next::Stop);
+                // An internal reference moves with the unit (§7.5); its own fields are the
+                // unit's outgoing references, which transfer acceptance validates (§4.17.2).
+                return Ok(Next::Descend);
             }
             match recipient {
                 Recipient::Assessment { by } if owner != by.0 || mode == Mode::Transfer => {
@@ -658,6 +662,16 @@ mod tests {
             w.check(bridge, transfer, Mode::Transfer),
             Err(Violation::ProcessOwned { tag: tag_b })
         );
+        // The walk descends into the unit: an outgoing reference from a unit object to
+        // storage outside the unit is the unit's outgoing reference (§4.17.2) and fails,
+        // while a chain of unit objects passes.
+        let leaking = w.object(THING, tag_a, &[outside]);
+        assert_eq!(
+            w.check(leaking, transfer, Mode::Transfer),
+            Err(Violation::ProcessOwned { tag: tag_b })
+        );
+        let chained = w.object(THING, tag_a, &[inside]);
+        assert_eq!(w.check(chained, transfer, Mode::Transfer), Ok(()));
         // The TransferResult descriptor is admissible only in transfer mode.
         let result = w.object(RESULT, Tag::VALUE, &[inside]);
         assert_eq!(w.check(result, transfer, Mode::Transfer), Ok(()));

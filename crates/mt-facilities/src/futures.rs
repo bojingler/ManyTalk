@@ -1,0 +1,425 @@
+//! The observation primitives of a `Future` (§9.2–9.3, §9.8; ADR-011 C.4, F.3): `futureState`,
+//! `futureValue`, `futureException`, `futureAwaitOutcome`.
+//!
+//! A handle is terminal once settlement wrote its `STATE` and `OUTCOME`
+//! (`mt_core::layout::future_object`); while it is pending the observer registers in the child
+//! record's wait list and parks (`WaitReason::Future`, ADR-011 B.2) after the runtime-internal
+//! checkpoint `#awaitOutcomeParked`, and the reissued send reads the handle. Delivery (F.3):
+//!
+//! - `value`/`join`/`result`: the result; a failure as control — a `#typed` description is
+//!   reconstructed ([`crate::failure::reconstruct`]) and the fresh, non-resumable exception is
+//!   signalled, a `#descriptive` or `#minimal` one is wrapped in `IndependentFailure`
+//!   (F-34.3-182); a cancelled producer delivers outcome-mediated cancellation (§8.8);
+//! - `exception`: `nil` when completed, the typed reconstruction (not signalled) or the
+//!   `FailureDescription` when failed, cancellation when cancelled;
+//! - `awaitOutcome`: a fresh read-only `Outcome` over the same payload identity (§9.8.4,
+//!   F-34.3-110), never signalling and never delivering the producer's cancellation (§9.8.2,
+//!   F-34.3-107); forbidden in a transaction (§9.8.5).
+//!
+//! The no-allocation reporting path of settlement (§27.6.4) leaves a SmallInteger-packed
+//! `MinimalFailure` in the handle; the first observation materialises the `#minimal`
+//! `FailureDescription` (or the `CancellationDescription`) lazily in the observer's context and
+//! writes it back, so later observations share one identity (§9.8.4 "lazily materialize safe
+//! description wrappers").
+
+use mt_core::layout::{
+    cancellation_description as cd, failure_description as fd, future_object as fo, outcome_object,
+    well_known_classes as w,
+};
+use mt_core::{AllocationClass, ChildIdx, Oop, Pid, Tag};
+use mt_heap::{AllocRequest, Heap};
+use mt_interp::{Interpreter, PrimCall, PrimResult, VmError};
+use mt_ledger::{MinimalFailure, Reason, flags};
+use mt_process::{FaultCompletion, Pending, Process, Termination, WaitReason};
+
+use crate::failure::{self, Reconstructed};
+use crate::support::{
+    Out, Pins, fail, is_scheduled, is_well_known, or_nil, ret, rt_int, rt_set_slot, rt_slot,
+    slot_index_of, small, sym, symbol_is,
+};
+
+fn is_future(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
+    is_well_known(interp, heap, oop, w::FUTURE) && heap.len(oop) >= fo::SLOT_COUNT
+}
+
+/// Parks the observer on a pending `future` (B.2): `Some(result)` when the primitive must park
+/// (or fail: a process outside the scheduler cannot wait), `None` when the handle is terminal
+/// and the caller reads it. A child that settled between the state read and the registration
+/// is terminal too.
+fn park_while_pending(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    future: Oop,
+) -> Result<Option<PrimResult>, VmError> {
+    let symbols = interp.outcome_symbols();
+    let state = rt_slot(heap, future, fo::STATE)?;
+    if state != symbols.pending {
+        return Ok(None);
+    }
+    let Some(idx) = rt_int(heap, future, fo::CHILD)
+        .ok()
+        .and_then(ChildIdx::unpack)
+    else {
+        return Ok(Some(PrimResult::Fail));
+    };
+    if !is_scheduled(interp, process) {
+        return Ok(Some(PrimResult::Fail));
+    }
+    if let Some(out) = interp.runtime_checkpoint(heap, process, call, "awaitOutcomeParked", false) {
+        return out.map(Some);
+    }
+    if interp.ledger.push_waiter(idx, Pid(process.pid)) {
+        Ok(Some(PrimResult::Park(WaitReason::Future(idx))))
+    } else {
+        Ok(None)
+    }
+}
+
+/// Materialises the `#minimal` `FailureDescription` of a packed record (§27.6.4) in the
+/// observer's context: `TAG` and `REASON` are the reason Symbol, `DELIVERY` `#minimal`, the
+/// payload slots `nil`, `OMITTED` whether detail was omitted, `ORIGIN` the record's origin.
+fn materialize_minimal(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    minimal: MinimalFailure,
+) -> Result<Oop, VmError> {
+    let class = interp.require_class(w::FAILURE_DESCRIPTION)?;
+    let reason = minimal.reason().map_or("minimal", Reason::symbol);
+    let pins = Pins::open(interp);
+    let reason_symbol = sym(interp, heap, process, reason)?;
+    let reason_h = pins.hold(interp, reason_symbol);
+    let delivery = sym(interp, heap, process, "minimal")?;
+    let delivery_h = pins.hold(interp, delivery);
+    let tag = interp.alloc_tag(process);
+    let request = AllocRequest::pointers(class, fd::SLOT_COUNT)
+        .with_tag(tag)
+        .in_class(AllocationClass::Reporting);
+    let allocated = interp.alloc(heap, process, request);
+    let reason_symbol = pins.get(interp, reason_h);
+    let delivery = pins.get(interp, delivery_h);
+    pins.release(interp);
+    let description = allocated?;
+    let nil = interp.nil();
+    let omitted = interp.boolean(minimal.flags & flags::DETAIL_OMITTED != 0);
+    let truncated = interp.boolean(false);
+    for (slot, value) in [
+        (fd::TAG, reason_symbol),
+        (fd::SCHEMA, nil),
+        (fd::CLASS_NAME, nil),
+        (fd::DELIVERY, delivery),
+        (fd::MESSAGE_TEXT, nil),
+        (fd::FIELDS, nil),
+        (fd::CAUSES, nil),
+        (fd::OMITTED, omitted),
+        (fd::TRUNCATED, truncated),
+        (fd::REASON, reason_symbol),
+        (fd::ORIGIN, small(i64::from(minimal.origin))),
+    ] {
+        rt_set_slot(heap, description, slot, value)?;
+    }
+    heap.set_tag(description, Tag::VALUE);
+    Ok(description)
+}
+
+/// The failed payload of `handle`'s slot `slot` as a `FailureDescription`, materialising a
+/// packed minimal record once and writing it back (F-34.3-110: one identity per outcome).
+pub(crate) fn failure_payload(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    handle: Oop,
+    slot: usize,
+) -> Result<Oop, VmError> {
+    let payload = rt_slot(heap, handle, slot)?;
+    let Some(minimal) = payload
+        .small_integer_value()
+        .and_then(MinimalFailure::unpack)
+    else {
+        return Ok(payload);
+    };
+    let pins = Pins::open(interp);
+    let handle_h = pins.hold(interp, handle);
+    let description = materialize_minimal(interp, heap, process, minimal);
+    let handle = pins.get(interp, handle_h);
+    pins.release(interp);
+    let description = description?;
+    rt_set_slot(heap, handle, slot, description)?;
+    Ok(description)
+}
+
+/// The cancelled payload of `handle`'s slot `slot` as a `CancellationDescription`,
+/// materialising a packed minimal record (the description could not be allocated at
+/// settlement) once and writing it back.
+pub(crate) fn cancellation_payload(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    handle: Oop,
+    slot: usize,
+) -> Result<Oop, VmError> {
+    let payload = rt_slot(heap, handle, slot)?;
+    let Some(minimal) = payload
+        .small_integer_value()
+        .and_then(MinimalFailure::unpack)
+    else {
+        return Ok(payload);
+    };
+    let class = interp.require_class(w::CANCELLATION_DESCRIPTION)?;
+    let pins = Pins::open(interp);
+    let handle_h = pins.hold(interp, handle);
+    let tag = interp.alloc_tag(process);
+    let request = AllocRequest::pointers(class, cd::SLOT_COUNT)
+        .with_tag(tag)
+        .in_class(AllocationClass::Reporting);
+    let allocated = interp.alloc(heap, process, request);
+    let handle = pins.get(interp, handle_h);
+    pins.release(interp);
+    let description = allocated?;
+    let nil = interp.nil();
+    rt_set_slot(heap, description, cd::REASON, nil)?;
+    rt_set_slot(
+        heap,
+        description,
+        cd::ORIGIN,
+        small(i64::from(minimal.origin)),
+    )?;
+    heap.set_tag(description, Tag::VALUE);
+    rt_set_slot(heap, handle, slot, description)?;
+    Ok(description)
+}
+
+/// `IndependentFailure on: description`, built by the runtime: a fresh instance in the
+/// observer's region whose `failureDescription` slot (found by name, so the corpus header is
+/// the source of truth) holds `description` and whose `messageText` names the tag.
+fn independent_failure_on(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    description: Oop,
+) -> Result<Oop, VmError> {
+    let class = interp.require_class(w::INDEPENDENT_FAILURE)?;
+    let tag_text = if is_well_known(interp, heap, description, w::FAILURE_DESCRIPTION)
+        && heap.len(description) >= fd::SLOT_COUNT
+    {
+        let tag = rt_slot(heap, description, fd::TAG)?;
+        if tag.is_reference() && heap.format(tag) == mt_core::Format::Bytes {
+            String::from_utf8_lossy(heap.bytes(tag)).into_owned()
+        } else {
+            "failure".to_owned()
+        }
+    } else {
+        "failure".to_owned()
+    };
+    let message = format!("independent failure: {tag_text}");
+    let pins = Pins::open(interp);
+    let description_h = pins.hold(interp, description);
+    let name = sym(interp, heap, process, "failureDescription")?;
+    let name_h = pins.hold(interp, name);
+    let exception = interp.new_exception(heap, process, class, &message);
+    let description = pins.get(interp, description_h);
+    let name = pins.get(interp, name_h);
+    pins.release(interp);
+    let exception = exception?;
+    let class_object = interp.class_object(heap, class)?;
+    if let Some(slot) = slot_index_of(interp, heap, class_object, name)?
+        && slot < heap.len(exception)
+    {
+        rt_set_slot(heap, exception, slot, description)?;
+    }
+    Ok(exception)
+}
+
+/// Delivers a failed outcome as control (ADR-011 F.3): the typed reconstruction signalled as
+/// itself, a descriptive or minimal description wrapped in `IndependentFailure`.
+pub(crate) fn deliver_failure(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    description: Oop,
+) -> Out {
+    process.stack.truncate(call.base - 1);
+    let exception = match failure::reconstruct(interp, heap, process, description)? {
+        Reconstructed::Typed(exception) => exception,
+        Reconstructed::Descriptive(description) => {
+            independent_failure_on(interp, heap, process, description)?
+        }
+    };
+    Ok(PrimResult::Control(interp.signal_existing(
+        heap,
+        process,
+        exception,
+        FaultCompletion::PushValue,
+    )))
+}
+
+/// Delivers outcome-mediated cancellation to the observer (§8.8): the non-resumable
+/// cancellation control transfer of §8.3.
+pub(crate) fn deliver_cancellation(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    process.stack.truncate(call.base - 1);
+    Ok(PrimResult::Control(interp.unwind(
+        heap,
+        process,
+        Pending::Terminate(Termination::Cancelled),
+    )))
+}
+
+/// `Future >> state`: `#pending`, `#completed`, `#failed` or `#cancelled`.
+pub fn future_state(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let future = call.receiver(process);
+    if !is_future(interp, heap, future) {
+        return fail();
+    }
+    ret(rt_slot(heap, future, fo::STATE)?)
+}
+
+/// `Future >> value` (`join`, `result`): parks while pending; the result when completed; the
+/// failure as control when failed (F.3); cancellation when cancelled (§8.8). Repeatable (§9.3).
+pub fn future_value(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let future = call.receiver(process);
+    if !is_future(interp, heap, future) {
+        return fail();
+    }
+    if let Some(out) = park_while_pending(interp, heap, process, call, future)? {
+        return Ok(out);
+    }
+    let symbols = interp.outcome_symbols();
+    let state = rt_slot(heap, future, fo::STATE)?;
+    if state == symbols.completed {
+        return ret(rt_slot(heap, future, fo::OUTCOME)?);
+    }
+    if state == symbols.cancelled {
+        return deliver_cancellation(interp, heap, process, call);
+    }
+    if state == symbols.failed {
+        let description = failure_payload(interp, heap, process, future, fo::OUTCOME)?;
+        return deliver_failure(interp, heap, process, call, description);
+    }
+    fail()
+}
+
+/// `Future >> exception`: parks while pending; `nil` when completed; a fresh typed
+/// reconstruction (non-resumable, not signalled) or the `FailureDescription` when failed;
+/// cancellation when cancelled.
+pub fn future_exception(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let future = call.receiver(process);
+    if !is_future(interp, heap, future) {
+        return fail();
+    }
+    if let Some(out) = park_while_pending(interp, heap, process, call, future)? {
+        return Ok(out);
+    }
+    let symbols = interp.outcome_symbols();
+    let state = rt_slot(heap, future, fo::STATE)?;
+    if state == symbols.completed {
+        return ret(interp.nil());
+    }
+    if state == symbols.cancelled {
+        return deliver_cancellation(interp, heap, process, call);
+    }
+    if state == symbols.failed {
+        let description = failure_payload(interp, heap, process, future, fo::OUTCOME)?;
+        return match failure::reconstruct(interp, heap, process, description)? {
+            Reconstructed::Typed(exception) => ret(exception),
+            Reconstructed::Descriptive(description) => ret(description),
+        };
+    }
+    fail()
+}
+
+/// `Future >> awaitOutcome` (§9.8; ADR-011 C.4): parks while pending; then a fresh read-only
+/// `Outcome` whose `VARIANT` is `#succeeded`, `#failed` or `#cancelled` and whose `PAYLOAD` is
+/// the result, the `FailureDescription` or the `CancellationDescription` (the same identity on
+/// every observation). Never signals the producer's failure or delivers its cancellation. Fails
+/// in a transaction (the body signals `TransactionEffectError`).
+pub fn future_await_outcome(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let future = call.receiver(process);
+    if !is_future(interp, heap, future) || process.txn.is_some() {
+        return fail();
+    }
+    if let Some(out) = park_while_pending(interp, heap, process, call, future)? {
+        return Ok(out);
+    }
+    let symbols = interp.outcome_symbols();
+    let state = rt_slot(heap, future, fo::STATE)?;
+    let (variant, payload) = if state == symbols.completed {
+        (
+            if symbols.succeeded.is_null() {
+                sym(interp, heap, process, "succeeded")?
+            } else {
+                symbols.succeeded
+            },
+            rt_slot(heap, future, fo::OUTCOME)?,
+        )
+    } else if state == symbols.failed {
+        (
+            state,
+            failure_payload(interp, heap, process, future, fo::OUTCOME)?,
+        )
+    } else if state == symbols.cancelled {
+        (
+            state,
+            cancellation_payload(interp, heap, process, future, fo::OUTCOME)?,
+        )
+    } else {
+        return fail();
+    };
+    debug_assert!(symbol_is(heap, variant, b"succeeded") || variant == state);
+    let class = interp.require_class(w::OUTCOME)?;
+    let pins = Pins::open(interp);
+    let variant_h = pins.hold(interp, variant);
+    let payload_h = pins.hold(interp, payload);
+    let tag = interp.alloc_tag(process);
+    let allocated = interp.alloc(
+        heap,
+        process,
+        AllocRequest::pointers(class, outcome_object::SLOT_COUNT).with_tag(tag),
+    );
+    let variant = pins.get(interp, variant_h);
+    let payload = pins.get(interp, payload_h);
+    pins.release(interp);
+    let outcome = allocated?;
+    rt_set_slot(
+        heap,
+        outcome,
+        outcome_object::VARIANT,
+        or_nil(interp, variant),
+    )?;
+    rt_set_slot(
+        heap,
+        outcome,
+        outcome_object::PAYLOAD,
+        or_nil(interp, payload),
+    )?;
+    // A read-only wrapper (tag VALUE): every holder may read it and it passes every boundary.
+    heap.set_tag(outcome, Tag::VALUE);
+    ret(outcome)
+}

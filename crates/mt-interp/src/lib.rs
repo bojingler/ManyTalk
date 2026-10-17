@@ -195,19 +195,31 @@ pub struct OutcomeSymbols {
     pub future: Oop,
     /// `#task`
     pub task: Oop,
+    /// `#succeeded` (the `VARIANT` of a succeeded `Outcome`, §9.8.2)
+    pub succeeded: Oop,
+    /// `#ready` (a `transfer_receiver` `STATE`, §4.18.4)
+    pub ready: Oop,
+    /// `#claimed`
+    pub claimed: Oop,
+    /// `#abandoned`
+    pub abandoned: Oop,
 }
 
 impl OutcomeSymbols {
-    const NAMES: [&'static str; 6] = [
+    const NAMES: [&'static str; 10] = [
         "pending",
         "completed",
         "failed",
         "cancelled",
         "future",
         "task",
+        "succeeded",
+        "ready",
+        "claimed",
+        "abandoned",
     ];
 
-    fn slots(&mut self) -> [&mut Oop; 6] {
+    fn slots(&mut self) -> [&mut Oop; 10] {
         [
             &mut self.pending,
             &mut self.completed,
@@ -215,6 +227,10 @@ impl OutcomeSymbols {
             &mut self.cancelled,
             &mut self.future,
             &mut self.task,
+            &mut self.succeeded,
+            &mut self.ready,
+            &mut self.claimed,
+            &mut self.abandoned,
         ]
     }
 
@@ -227,9 +243,25 @@ impl OutcomeSymbols {
             self.cancelled,
             self.future,
             self.task,
+            self.succeeded,
+            self.ready,
+            self.claimed,
+            self.abandoned,
         ]
         .iter()
         .all(|s| !s.is_null())
+    }
+
+    /// The `STATE` symbol of a `transfer_receiver` for an endpoint state (ADR-011 C.2).
+    pub fn endpoint_state(&self, state: mt_ledger::EndpointState) -> Oop {
+        match state {
+            mt_ledger::EndpointState::Pending => self.pending,
+            mt_ledger::EndpointState::Ready => self.ready,
+            mt_ledger::EndpointState::Claimed => self.claimed,
+            mt_ledger::EndpointState::Abandoned => self.abandoned,
+            mt_ledger::EndpointState::Failed => self.failed,
+            mt_ledger::EndpointState::Cancelled => self.cancelled,
+        }
     }
 
     /// The `STATE` symbol of an outcome kind.
@@ -264,6 +296,13 @@ pub struct Interpreter {
     pub(crate) non_resumable: Vec<Oop>,
     /// The Symbols settlement writes.
     pub(crate) outcome_symbols: OutcomeSymbols,
+    /// The trusted failure encoder settlement runs at result assembly (ADR-011 F.2), installed
+    /// by `mt_facilities::install`; without one a failed child's `OUTCOME` carries the
+    /// exception's class object (the slice-1 stand-in).
+    pub(crate) failure_encoder: Option<executor::FailureEncoder>,
+    /// Settlements parked at a runtime-internal checkpoint (ADR-011 A.1, C.3), by pid; the
+    /// executor resumes them when the process is picked again.
+    pub(crate) pending_settlements: HashMap<u32, executor::PendingSettlement>,
     /// The governor `faultInject` installed for the running block.
     pub(crate) fault_scope: Option<Arc<CountingGovernor>>,
     /// Set while a settlement runs: `alloc` asserts against it in debug builds.
@@ -329,6 +368,8 @@ impl Interpreter {
             outcomes: HashMap::new(),
             non_resumable: Vec::new(),
             outcome_symbols: OutcomeSymbols::default(),
+            failure_encoder: None,
+            pending_settlements: HashMap::new(),
             fault_scope: None,
             settling: false,
             registry: PrimitiveRegistry::default(),
@@ -405,6 +446,12 @@ impl Interpreter {
     /// The outcome symbols.
     pub fn outcome_symbols(&self) -> OutcomeSymbols {
         self.outcome_symbols
+    }
+
+    /// Installs the failure encoder settlement runs at result assembly (ADR-011 F.2); see
+    /// [`executor::FailureEncoder`].
+    pub fn set_failure_encoder(&mut self, encoder: executor::FailureEncoder) {
+        self.failure_encoder = Some(encoder);
     }
 
     /// Shares another scheduler (the CLI's, configured from its flags).
@@ -843,6 +890,9 @@ impl Roots for Interpreter {
                 Step::Done(v) | Step::Terminated(Termination::Unhandled(v)) => visitor(v),
                 _ => {}
             }
+        }
+        for pending in self.pending_settlements.values_mut() {
+            pending.trace(visitor);
         }
         self.sched.trace_roots(visitor);
         self.ledger.trace_roots(visitor);

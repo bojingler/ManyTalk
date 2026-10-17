@@ -20,3 +20,7 @@ mt-sched = { path = "../mt-sched" }
 mt-ledger = { path = "../mt-ledger" }
 mt-bytecode = { path = "../mt-bytecode" }
 mt-interp = { path = "../mt-interp" }
+
+[dev-dependencies]
+# The integration tests boot the corpus into an image and drive the executor over it.
+mt-boot = { path = "../mt-boot" }

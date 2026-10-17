@@ -2,11 +2,12 @@
 //! and a rooting guard for oops held across allocations.
 
 use mt_authority::{Trusted, read_slot_trusted, write_slot_trusted};
+use mt_core::Pid;
 use mt_core::layout::{class_object, well_known_classes};
 use mt_core::{Format, Oop};
 use mt_heap::Heap;
-use mt_interp::{Interpreter, PrimResult, VmError};
-use mt_process::Process;
+use mt_interp::{Interpreter, PrimCall, PrimResult, VmError};
+use mt_process::{FaultCompletion, Process};
 
 /// The trusted token of the facility primitives.
 pub(crate) const T: Trusted = Trusted::primitive();
@@ -22,6 +23,55 @@ pub(crate) fn ret(v: Oop) -> Out {
 /// `Ok(PrimResult::Fail)`: the method body signals the documented exception.
 pub(crate) fn fail() -> Out {
     Ok(PrimResult::Fail)
+}
+
+/// Signals an instance of the well-known class at `position` from the primitive (before any
+/// effect): the receiver and arguments are dropped and the exception's resumption value, if
+/// any, becomes the value of the send.
+pub(crate) fn signal_well_known(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    position: usize,
+    message: &str,
+) -> Out {
+    process.stack.truncate(call.base - 1);
+    Ok(PrimResult::Control(interp.signal_well_known(
+        heap,
+        process,
+        position,
+        message,
+        FaultCompletion::PushValue,
+    )))
+}
+
+/// As [`signal_well_known`] for the global class `name`; a primitive failure when the image
+/// has no such class.
+pub(crate) fn signal_named(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    name: &str,
+    message: &str,
+) -> Out {
+    process.stack.truncate(call.base - 1);
+    match interp.signal_named(heap, process, name, message, FaultCompletion::PushValue) {
+        Some(step) => Ok(PrimResult::Control(step)),
+        None => fail(),
+    }
+}
+
+/// Whether the process runs under the scheduler (has a slot) and may therefore park; a
+/// process a host steps itself cannot.
+pub(crate) fn is_scheduled(interp: &Interpreter, process: &Process) -> bool {
+    interp.sched.slot(Pid(process.pid)).is_some()
+}
+
+/// `oop`, or `nil` for the null word (an unresolved symbol).
+pub(crate) fn or_nil(interp: &Interpreter, oop: Oop) -> Oop {
+    if oop.is_null() { interp.nil() } else { oop }
 }
 
 /// Trusted slot read of a runtime structure; a wrong format or index is a layout error.

@@ -6,19 +6,22 @@ pending, its record in the admission ledger carries the obligation; settlement c
 terminal outcome into me and frees the record, so a settled future needs no record (§27.6.8).
 
 Observation is repeatable (§9.3): value, join and result answer the result or re-deliver the
-failure (a typed reconstruction or IndependentFailure, §9.5) or the cancellation (§8.8) every
-time; exception answers the failure without delivering it; awaitOutcome answers an Outcome as
-data and never signals (§9.8). I grant nothing beyond observation — there is no path from me to
-a Task or a CancellationCapability (§8.11.5, F-34.3-131) — and I pass every boundary as a
-repeatedly shareable protocol object (ADR-011 C.5). Creation is the childCreate primitive
-behind BlockClosure >> future and futureSnapshotting: (futureTransferTo: and
-futureSnapshotting:transferTo: arrive with the transfer slice).
+failure or the cancellation (§8.8) every time; exception answers the failure without delivering
+it; awaitOutcome answers an Outcome as data and never signals (§9.8). A failure arrives as the
+trusted encoder published it (§9.7, §19.11; ADR-011 F): value signals a fresh, non-resumable
+reconstruction of the producer's exception when its class declares a typed escape schema
+(F-34.3-176, F-34.3-185) and IndependentFailure carrying the FailureDescription otherwise
+(F-34.3-182); a result that is not admissible for repeated sharing is a BoundaryViolation
+(§9.4). I grant nothing beyond observation — cancel and cancellation fail with OwnershipError
+before inspecting anything (§8.11.8), there is no path from me to a Task or a
+CancellationCapability (§8.11.5, F-34.3-131) — and I pass every boundary as a repeatedly
+shareable protocol object (ADR-011 C.5). Creation is the childCreate primitive behind
+BlockClosure >> future, futureSnapshotting:, futureTransferTo: and
+futureSnapshotting:transferTo: (the last two answer the TransferReceiver, §8.11.3, and my
+result is nil: the exclusive result moves through the receiver, §9.5).
 
-M2 slice 1 provides state, isPending, isCompleted, isFailed, isCancelled, value, join and
-result; exception and awaitOutcome arrive with the M2 corpus stream (ADR-011 H.1). Until the
-trusted encoder lands, a failed future's outcome stands in for the FailureDescription: the
-failing exception's class (or a SmallInteger minimal failure, §27.6.4), which IndependentFailure
-carries as its failureDescription."
+Waiting on me is a cancellation point for the observer (§9.8.3): a cancellation accepted
+against the observer leaves the wait unperformed and does not cancel the producer."
 Class {
 	#name : #Future,
 	#superclass : #IdentityObject,
@@ -60,8 +63,9 @@ Future >> isCancelled [
 
 { #category : #observing }
 Future >> value [
-	"Park while pending; then answer the result, signal IndependentFailure carrying the
-	failure, or deliver the producer's cancellation to the observer (§8.8). Repeatable (§9.3)."
+	"Park while pending; then answer the result, signal the producer's failure (a typed
+	reconstruction, or IndependentFailure carrying the FailureDescription, ADR-011 F.3) or
+	deliver the producer's cancellation to the observer (§8.8). Repeatable (§9.3)."
 	<primitive: #futureValue>
 	self primitiveFailed
 ]
@@ -74,6 +78,42 @@ Future >> join [
 { #category : #observing }
 Future >> result [
 	^ self value
+]
+
+{ #category : #observing }
+Future >> exception [
+	"Park while pending; then nil for a completed producer, the failure without delivering it
+	for a failed one — a fresh, non-resumable reconstruction when the description is typed,
+	the FailureDescription itself otherwise (ADR-011 F.3) — and the producer's cancellation
+	delivered to the observer for a cancelled one (§8.8)."
+	<primitive: #futureException>
+	self primitiveFailed
+]
+
+{ #category : #observing }
+Future >> awaitOutcome [
+	"Park while pending; then answer an Outcome describing the terminal outcome as data (§9.8):
+	the result, the FailureDescription or the CancellationDescription, never signalling the
+	producer's failure and never delivering its cancellation (F-34.3-107). Repeated observations
+	answer fresh wrappers over the same payload (F-34.3-110). Forbidden in a transaction, even
+	for a terminal producer (§9.8.5)."
+	<primitive: #futureAwaitOutcome>
+	^ TransactionEffectError signal: 'awaitOutcome is forbidden inside a transaction'
+]
+
+{ #category : #controlling }
+Future >> cancel [
+	"An observation handle grants no cancellation authority (§8.11.1–8.11.2, §8.11.8;
+	F-34.3-131): the request fails before inspecting anything. Cancellation belongs to the Task
+	control handle or a CancellationCapability it issued."
+	^ OwnershipError signal: 'a Future is an observation handle: it grants no cancellation authority'
+]
+
+{ #category : #controlling }
+Future >> cancellation [
+	"An observation handle cannot be upgraded into a cancellation capability (§8.11.5, §8.11.8;
+	F-34.3-131)."
+	^ OwnershipError signal: 'a Future is an observation handle: it issues no cancellation capability'
 ]
 
 { #category : #printing }

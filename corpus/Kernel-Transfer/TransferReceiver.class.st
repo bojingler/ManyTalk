@@ -1,24 +1,123 @@
 "I am the single-recipient endpoint through which an exclusive result moves (spec §4.18–4.20;
 ADR-011 C.2, C.5, C.6): created by the recipient — TransferReceiver class >> new is the
 transferReceiverCreate primitive — and bound to the creating process's domain (§4.18.1), then
-bound to one producer by BlockClosure >> futureTransferTo: or futureSnapshotting:transferTo: (a
-second binding fails with TransferStateError). My runtime-protected slots
-(mt_core::layout::transfer_receiver) hold the endpoint record index while the record lives, the
-recipient pid, the state (#pending #ready #claimed #abandoned #failed #cancelled) and, after
-settlement, the result.
+bound to one producer by BlockClosure >> futureTransferTo:, futureSnapshotting:transferTo: or
+Task class >> execute:transferTo: (a second binding fails with TransferStateError, and only the
+recipient binds). My runtime-protected slots (mt_core::layout::transfer_receiver) hold the
+endpoint record index while the record lives, the recipient pid, the state (#pending #ready
+#claimed #abandoned #failed #cancelled) and, once terminal, the result: the claimed root, the
+producer's FailureDescription or its CancellationDescription.
 
-state is an ordinary lifecycle observation open to any holder (§4.18.4). claim is one-shot:
-pending → it parks (a managed wait and cancellation point); ready → claim acceptance moves the
-unit into my domain and answers the root; claimed → AlreadyClaimed; abandoned →
-TransferAbandoned; failed → the producer's safe failure; cancelled → cancellation. abandon sends
-a ready unit to managed discard and cancels a pending producer (§4.20.2–4.20.3); on a claimed
-endpoint it is a TransferStateError. Both check that the active process is the recipient and
-fail with OwnershipError before inspecting anything (§8.11.8). A reference to me passes a
-boundary as a non-authorising reference, like a Process reference; the recipient's termination
-abandons every endpoint bound to it (Companion §1.5). The protocol (new state isPending isReady
-claim abandon) arrives with the M2 corpus stream (ADR-011 H.3)."
+state is an ordinary lifecycle observation open to any holder (§4.18.4); every transition
+writes it. claim is one-shot (§4.19): pending → it parks (a managed wait and cancellation
+point; cancelling the wait neither cancels the producer nor abandons the endpoint, §4.19.1);
+ready → claim acceptance moves the unit out of escrow into my recipient's domain, still sealed
+until the new owner unseals it (§4.17.3), and answers the root; claimed → AlreadyClaimed;
+abandoned → TransferAbandoned; failed → the producer's safe failure as Future >> value delivers
+it; cancelled → cancellation delivered to the claimer. abandon (§4.20.2–4.20.3) sends a ready
+unit to managed discard — authority revoked forever, counted in RuntimeDiagnostics ledgerCounts
+— and requests the cancellation of a pending producer, whose later result goes straight to
+discard; it is idempotent, a no-op on a failed or cancelled endpoint and TransferStateError on a
+claimed one. Both check that the active process is the recipient and fail with OwnershipError
+before inspecting anything (§8.11.8); both are forbidden in a transaction. The runtime-internal
+checkpoints #claimBeforeAcceptance, #claimAccepted and #abandonBeforeAcceptance (ADR-011 A.1)
+let a ScheduleScript order a claim against the producer's publication
+(#escrowPublishBeforeAcceptance, #escrowPublished). A reference to me passes a boundary as a
+non-authorising reference, like a Process reference; the recipient's termination abandons
+every endpoint bound to it and discards its ready units (§4.20.4, Companion §1.5)."
 Class {
 	#name : #TransferReceiver,
 	#superclass : #IdentityObject,
 	#category : 'Kernel-Transfer'
 }
+
+{ #category : #'instance creation' }
+TransferReceiver class >> new [
+	"A pending endpoint bound to the current process's ownership domain (§4.18.1). The
+	admission ledger holds its record until the endpoint is terminal and the producer has
+	settled (§4.20.4). Forbidden in a transaction."
+	<primitive: #transferReceiverCreate>
+	^ ResourceExhausted signal: 'the admission ledger has no endpoint record left'
+]
+
+{ #category : #accessing }
+TransferReceiver >> state [
+	"#pending, #ready, #claimed, #abandoned, #failed or #cancelled (§4.18.4); a Level 0
+	barrier open to any holder."
+	<primitive: #transferState>
+	self primitiveFailed
+]
+
+{ #category : #testing }
+TransferReceiver >> isPending [
+	^ self state == #pending
+]
+
+{ #category : #testing }
+TransferReceiver >> isReady [
+	^ self state == #ready
+]
+
+{ #category : #testing }
+TransferReceiver >> isClaimed [
+	^ self state == #claimed
+]
+
+{ #category : #testing }
+TransferReceiver >> isAbandoned [
+	^ self state == #abandoned
+]
+
+{ #category : #testing }
+TransferReceiver >> isFailed [
+	^ self state == #failed
+]
+
+{ #category : #testing }
+TransferReceiver >> isCancelled [
+	^ self state == #cancelled
+]
+
+{ #category : #testing }
+TransferReceiver >> isTerminal [
+	"Whether no claim can follow (§4.18.4: claimed, abandoned, failed and cancelled are terminal)."
+	^ #(claimed abandoned failed cancelled) includes: self state
+]
+
+{ #category : #claiming }
+TransferReceiver >> claim [
+	"The one-shot claim of §4.19: park while pending, then move the unit into my recipient's
+	domain and answer its root; AlreadyClaimed, TransferAbandoned, the producer's safe failure
+	or its cancellation on a terminal endpoint (§4.19.3). Recipient only. The runtime-internal
+	checkpoint #claimAccepted follows the acceptance (ADR-011 A.1), reached here so that a hold
+	there can never re-execute the claim."
+	| root |
+	root := self privateClaim.
+	Checkpoint reach: #claimAccepted.
+	^ root
+]
+
+{ #category : #claiming }
+TransferReceiver >> privateClaim [
+	"The claim primitive (ADR-011 C.4 transferClaim); claim adds the after-acceptance
+	checkpoint. The primitive signals AlreadyClaimed, TransferAbandoned, the safe failure and
+	TransferStateError itself; it fails for a non-recipient and inside a transaction."
+	<primitive: #transferClaim>
+	^ OwnershipError signal: 'only the recipient of a transfer receiver may claim its result'
+]
+
+{ #category : #claiming }
+TransferReceiver >> abandon [
+	"Abandon the endpoint (§4.20.2): a ready unit goes to managed discard, a pending producer
+	is asked to cancel and a result it still publishes is discarded; idempotent; a no-op when
+	failed or cancelled; TransferStateError when claimed. Recipient only; forbidden in a
+	transaction. The runtime-internal checkpoint #abandonBeforeAcceptance precedes the
+	acceptance (ADR-011 A.1)."
+	<primitive: #transferAbandon>
+	^ OwnershipError signal: 'only the recipient of a transfer receiver may abandon it'
+]
+
+{ #category : #printing }
+TransferReceiver >> printOn: aStream [
+	aStream nextPutAll: 'a TransferReceiver('; print: self state; nextPut: $)
+]

@@ -1,14 +1,17 @@
 //! The concurrency facilities as primitives over heap objects (ADR-011 C, E, F): shared storage
-//! as versioned cells behind one access barrier (§4.14), transfer units (§4.17), the preliminary
-//! shareability assessment of Companion §5, and the trusted failure encoder with its typed and
-//! descriptive delivery (§19.11).
+//! as versioned cells behind one access barrier (§4.14), transfer units and endpoints
+//! (§4.17–4.20), future observation and `awaitOutcome` (§9), the cancellation capability
+//! (§8.11), the preliminary shareability assessment of Companion §5, and the trusted failure
+//! encoder with its typed and descriptive delivery (§19.11).
 //!
 //! Specification: §4.9 (globals are shared managed storage), §4.14 (minimum shared-storage
-//! protocol), §4.17 (transfer units), §7 (boundary validation), §19.2–19.11 (failure export and
-//! escape schemas), §27.6 (allocation classes, minimal failure), §28.2 (protected runtime
-//! objects), §30.1 (effect categories), §33.3 (schemaless classes are delivered descriptively);
-//! Companion §5 (shareability queries). ADR-011 fixes the layouts (`mt_core::layout`), the
-//! primitive contracts (C.4) and the encoder (F.2–F.3).
+//! protocol), §4.17–4.20 (transfer units, endpoints, claim, abandonment), §7 (boundary
+//! validation), §8.11 (handles and cancellation capabilities), §9 (futures, outcome
+//! observation), §19.2–19.11 (failure export and escape schemas), §27.6 (allocation classes,
+//! minimal failure), §28.2 (protected runtime objects), §30.1 (effect categories), §33.3
+//! (schemaless classes are delivered descriptively); Companion §5 (shareability queries).
+//! ADR-011 fixes the layouts (`mt_core::layout`), the primitive contracts (C.4) and the encoder
+//! (F.2–F.3).
 //!
 //! # Invariants maintained
 //!
@@ -26,7 +29,13 @@
 //! - **Reporting allocations may fail into the minimal representation** (§27.6.4): every
 //!   allocation of the encoder carries `AllocationClass::Reporting`; when one fails,
 //!   [`failure::Encoded::Minimal`] carries a [`failure::MinimalFailure`] that packs into a
-//!   SmallInteger, so a handle's `OUTCOME` slot can hold it without allocating.
+//!   SmallInteger, so a handle's `OUTCOME` slot can hold it without allocating; the first
+//!   observation materialises the description lazily (§9.8.4).
+//! - **Observation never claims and data never delivers control** (§9.8.2, §4.18.1):
+//!   `awaitOutcome` answers an `Outcome`; only `value`/`join`/`claim` deliver a failure or a
+//!   cancellation as control.
+//! - **Handle authority is checked before inspection** (§8.11.8): `claim`, `abandon` and
+//!   `cancellation` compare the handle's principal with the active process first.
 //! - **No primitive exposes an address or a worker identity** (ADR-006 hook 10).
 //!
 //! # Registration
@@ -34,20 +43,33 @@
 //! [`PRIMITIVES`] is the table the interpreter's `PrimitiveRegistry` takes after the kernel
 //! table (`PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, mt_facilities::PRIMITIVES])`,
 //! ADR-011 C.4); `manytalk` assembles the registry for the interpreter and for the image
-//! builder's effect categories (`session::primitive_registry`). The endpoint, task and
-//! cancellation primitives of C.4 arrive with the second round of this crate; the modules here
-//! are laid out so that they slot in beside [`shared`](self) and [`transfer`](self).
+//! builder's effect categories (`session::primitive_registry`). [`install`] gives the
+//! interpreter the failure encoder its settlement runs (ADR-011 F.2): the encoder needs the
+//! interpreter and therefore lives above it, so the executor reaches it through
+//! `Interpreter::set_failure_encoder`.
 
+mod endpoints;
 pub mod failure;
+mod futures;
 mod support;
+mod tasks;
 
 mod assess;
 mod shared;
 mod transfer;
 
 use mt_bytecode::EffectCategory as E;
+use mt_interp::Interpreter;
 use mt_interp::primitives::PrimFn;
 pub use mt_interp::primitives::{PrimCall, PrimResult, PrimitiveEntry};
+
+/// Installs the facilities' half of settlement into `interp` (ADR-011 F.2, C.3): the trusted
+/// encoder that turns a child's unhandled exception into the `FailureDescription` its handle
+/// publishes. Called where the primitive registry is assembled (`manytalk`, the kernel-image
+/// tests); without it settlement falls back to the slice-1 stand-in (the exception's class).
+pub fn install(interp: &mut Interpreter) {
+    interp.set_failure_encoder(failure::encode_for_publication);
+}
 
 const fn entry(name: &'static str, effect: E, fun: PrimFn) -> PrimitiveEntry {
     PrimitiveEntry { name, effect, fun }
@@ -75,6 +97,46 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     // Transfer units (§4.17)
     entry("transferUnitDefine", E::Authority, transfer::unit_define),
     entry("transferUnitUnseal", E::Authority, transfer::unit_unseal),
+    // Future observation (§9.2–9.3, §9.8; ADR-011 F.3)
+    entry("futureState", E::ProcessState, futures::future_state),
+    entry("futureValue", E::Suspension, futures::future_value),
+    entry("futureException", E::Suspension, futures::future_exception),
+    entry(
+        "futureAwaitOutcome",
+        E::Suspension,
+        futures::future_await_outcome,
+    ),
+    // The cancellation capability (§8.11.4–8.11.5)
+    entry("taskCancellation", E::Authority, tasks::task_cancellation),
+    entry(
+        "cancellationCancel",
+        E::ProcessState,
+        tasks::cancellation_cancel,
+    ),
+    entry(
+        "cancellationIsActive",
+        E::ProcessState,
+        tasks::cancellation_is_active,
+    ),
+    entry(
+        "cancellationIsRequested",
+        E::ProcessState,
+        tasks::cancellation_is_requested,
+    ),
+    // Transfer-result endpoints (§4.18–4.20)
+    entry(
+        "transferReceiverCreate",
+        E::Authority,
+        endpoints::receiver_create,
+    ),
+    entry("transferState", E::ProcessState, endpoints::state),
+    entry("transferClaim", E::Suspension, endpoints::claim),
+    entry("transferAbandon", E::Authority, endpoints::abandon),
+    entry(
+        "transferResultCreate",
+        E::ManagedReadWrite,
+        endpoints::result_create,
+    ),
     // Boundary assessment (Companion §5)
     entry("boundaryAssess", E::ProcessState, assess::boundary_assess),
     // Failure publication (§19.11; ADR-011 F)
@@ -106,7 +168,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), PRIMITIVES.len(), "no duplicate names");
-        assert_eq!(PRIMITIVES.len(), 12);
+        assert_eq!(PRIMITIVES.len(), 25);
         let registry =
             mt_interp::PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, PRIMITIVES]);
         assert_eq!(registry.len(), kernel.len() + PRIMITIVES.len());

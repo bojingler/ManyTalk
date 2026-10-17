@@ -589,20 +589,68 @@ impl AuthorityTables {
         }
     }
 
-    /// Escrow of a sealed region (§4.19): the endpoint protocol arrives with M2, so the
-    /// operation is invalid for every endpoint state.
-    pub fn escrow(
+    /// Escrow publication (§4.18.3; ADR-011 C.3): the producer `principal` loses its authority
+    /// over `region`, which the unit `unit` seals, and the region enters [`Domain::Escrow`] held
+    /// for `endpoint`. `OwnershipError` for a non-owner, `TransferStateError` when the region is
+    /// not sealed by `unit` or is already in escrow. The caller runs the quiescence handshake so
+    /// that retained producer aliases reach the slow path (ADR-002).
+    pub fn publish_escrow(
         &mut self,
-        _unit: UnitId,
-        _recipient: Domain,
-    ) -> Result<EndpointId, ErrorCategory> {
-        Err(ErrorCategory::TransferStateError)
+        region: RegionId,
+        unit: UnitId,
+        principal: u32,
+        endpoint: EndpointId,
+    ) -> Result<(), ErrorCategory> {
+        if !self.owns(principal, region) {
+            return Err(ErrorCategory::OwnershipError);
+        }
+        let r = &mut self.regions[region.0 as usize];
+        if r.sealed != Some(unit) || r.escrow.is_some() {
+            return Err(ErrorCategory::TransferStateError);
+        }
+        r.domain = Domain::Escrow;
+        r.escrow = Some(endpoint);
+        Ok(())
     }
 
-    /// Claim of an endpoint (§4.18.3): no endpoint exists, so the operation is invalid for its
-    /// state.
-    pub fn claim(&mut self, _endpoint: EndpointId) -> Result<RegionId, ErrorCategory> {
-        Err(ErrorCategory::TransferStateError)
+    /// Claim acceptance (§4.19.2): the unit leaves escrow and `region` becomes owned by
+    /// `recipient`; the region stays sealed by `unit` until the new owner unseals it (§4.17.3).
+    /// `TransferStateError` unless the region is in escrow under `unit`.
+    pub fn claim_escrow(
+        &mut self,
+        region: RegionId,
+        unit: UnitId,
+        recipient: Domain,
+    ) -> Result<(), ErrorCategory> {
+        let Some(r) = self.regions.get_mut(region.0 as usize) else {
+            return Err(ErrorCategory::TransferStateError);
+        };
+        if r.domain != Domain::Escrow || r.sealed != Some(unit) {
+            return Err(ErrorCategory::TransferStateError);
+        }
+        r.domain = recipient;
+        r.escrow = None;
+        Ok(())
+    }
+
+    /// Managed discard (§4.20.1): application authority over `region` is revoked forever; the
+    /// region becomes [`Domain::Discarded`] whether it was in escrow (abandonment of a `Ready`
+    /// endpoint, recipient termination) or still the producer's (a result offered to an
+    /// abandoned endpoint, §4.20.2). `TransferStateError` unless `unit` seals the region or the
+    /// region is already discarded.
+    pub fn discard(&mut self, region: RegionId, unit: UnitId) -> Result<(), ErrorCategory> {
+        let Some(r) = self.regions.get_mut(region.0 as usize) else {
+            return Err(ErrorCategory::TransferStateError);
+        };
+        if r.domain == Domain::Discarded {
+            return Ok(());
+        }
+        if r.sealed != Some(unit) {
+            return Err(ErrorCategory::TransferStateError);
+        }
+        r.domain = Domain::Discarded;
+        r.escrow = None;
+        Ok(())
     }
 }
 
@@ -768,6 +816,76 @@ mod tests {
     }
 
     #[test]
+    fn escrow_claim_and_discard_move_a_sealed_region_between_domains() {
+        // §4.18.3 publication, §4.19.2 claim, §4.20.1 managed discard (ADR-011 C.3).
+        let mut t = AuthorityTables::new();
+        let a = t.create_region(Domain::Process(1));
+        let unit = t.seal(1, a).unwrap();
+        assert_eq!(
+            t.publish_escrow(a, unit, 2, EndpointId(7)),
+            Err(ErrorCategory::OwnershipError),
+            "only the owner publishes"
+        );
+        assert_eq!(t.publish_escrow(a, unit, 1, EndpointId(7)), Ok(()));
+        let r = t.region(a).unwrap();
+        assert_eq!(r.domain, Domain::Escrow);
+        assert_eq!(r.escrow, Some(EndpointId(7)));
+        assert_eq!(r.sealed, Some(unit), "the seal survives escrow");
+        assert_eq!(
+            t.publish_escrow(a, unit, 1, EndpointId(7)),
+            Err(ErrorCategory::OwnershipError),
+            "the producer lost its authority"
+        );
+        // An alias into the escrowed region fails before touching contents (F-34.3-033).
+        let tag = t.root_tag(a);
+        assert_eq!(
+            t.check(&ctx(1, tag), tag, Access::Read),
+            Err(AccessFault::Ownership)
+        );
+        // Claim: the recipient owns the region and may unseal it (§4.17.3).
+        assert_eq!(t.claim_escrow(a, unit, Domain::Process(2)), Ok(()));
+        let r = t.region(a).unwrap();
+        assert_eq!(r.domain, Domain::Process(2));
+        assert_eq!(r.escrow, None);
+        assert!(t.owns(2, a));
+        assert_eq!(t.check(&ctx(2, tag), tag, Access::Write), Ok(()));
+        assert_eq!(
+            t.claim_escrow(a, unit, Domain::Process(2)),
+            Err(ErrorCategory::TransferStateError),
+            "a second claim finds no escrow"
+        );
+        assert_eq!(t.unseal(a, unit), Ok(()));
+        // Discard of a second unit from escrow, then idempotent.
+        let b = t.create_region(Domain::Process(1));
+        let unit_b = t.seal(1, b).unwrap();
+        assert_eq!(t.publish_escrow(b, unit_b, 1, EndpointId(8)), Ok(()));
+        assert_eq!(t.discard(b, unit_b), Ok(()));
+        assert_eq!(t.region(b).unwrap().domain, Domain::Discarded);
+        assert_eq!(t.discard(b, unit_b), Ok(()), "idempotent");
+        assert_eq!(
+            t.claim_escrow(b, unit_b, Domain::Process(2)),
+            Err(ErrorCategory::TransferStateError),
+            "a discarded unit is never claimable (§4.20.1)"
+        );
+        let tag_b = t.root_tag(b);
+        assert_eq!(
+            t.check(&ctx(1, tag_b), tag_b, Access::Read),
+            Err(AccessFault::Ownership),
+            "no authority revival"
+        );
+        // Discard straight from the producer's domain (a result offered to an abandoned
+        // endpoint, §4.20.2) needs the unit's seal.
+        let c = t.create_region(Domain::Process(1));
+        assert_eq!(
+            t.discard(c, UnitId(99)),
+            Err(ErrorCategory::TransferStateError)
+        );
+        let unit_c = t.seal(1, c).unwrap();
+        assert_eq!(t.discard(c, unit_c), Ok(()));
+        assert_eq!(t.region(c).unwrap().domain, Domain::Discarded);
+    }
+
+    #[test]
     fn later_slice_stubs_answer_their_failure_categories() {
         let mut t = AuthorityTables::new();
         let a = t.create_region(Domain::Process(1));
@@ -787,12 +905,17 @@ mod tests {
             t.share(t.shared_region(), SharedMode::ReadWrite),
             Err(ErrorCategory::ResourceFailure)
         );
+        // Escrow needs the unit's seal (§4.18.3), a claim needs escrow (§4.19.2).
         assert_eq!(
-            t.escrow(UnitId(1), Domain::Process(2)),
+            t.publish_escrow(a, UnitId(1), 1, EndpointId(0)),
             Err(ErrorCategory::TransferStateError)
         );
         assert_eq!(
-            t.claim(EndpointId(0)),
+            t.claim_escrow(a, UnitId(1), Domain::Process(2)),
+            Err(ErrorCategory::TransferStateError)
+        );
+        assert_eq!(
+            t.discard(a, UnitId(1)),
             Err(ErrorCategory::TransferStateError)
         );
         let lease = Lease {

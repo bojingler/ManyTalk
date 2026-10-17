@@ -242,6 +242,7 @@ impl Session {
         let ledger = Arc::new(Ledger::new(options.capacities));
         let mut interp = Interpreter::new(&heap);
         interp.set_registry(primitive_registry());
+        mt_facilities::install(&mut interp);
         interp.set_scheduler(Arc::clone(&sched));
         interp.set_ledger(Arc::clone(&ledger));
         interp.set_value_semantics(Box::new(ValuesAdapter(values.clone())));

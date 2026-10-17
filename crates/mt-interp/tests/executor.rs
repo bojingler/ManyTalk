@@ -28,11 +28,16 @@ use mt_values::Values;
 
 static IMAGE: OnceLock<Vec<u8>> = OnceLock::new();
 
+/// The registry of the product: the kernel table then the facilities (ADR-011 C.4).
+fn registry() -> PrimitiveRegistry {
+    PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, mt_facilities::PRIMITIVES])
+}
+
 fn image_bytes() -> &'static [u8] {
     IMAGE.get_or_init(|| {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
         let options = BootOptions {
-            primitive_effects: PrimitiveRegistry::default()
+            primitive_effects: registry()
                 .table()
                 .into_iter()
                 .map(|(name, effect)| (name.to_string(), effect))
@@ -171,6 +176,8 @@ impl Session {
         let values = Rc::new(RefCell::new(opened.values));
         let sched = Arc::new(Scheduler::new(Mode::Reference { seed }).with_quantum(64));
         let mut interp = Interpreter::new(&heap);
+        interp.set_registry(registry());
+        mt_facilities::install(&mut interp);
         interp.set_scheduler(Arc::clone(&sched));
         interp.set_value_semantics(Box::new(Semantics(Rc::clone(&values))));
         let transcript = Rc::new(RefCell::new(String::new()));
@@ -198,7 +205,7 @@ impl Session {
 
     fn compile(&mut self, source: &str) -> Oop {
         let nil = self.interp.nil();
-        let effects = PrimitiveRegistry::default()
+        let effects = registry()
             .table()
             .into_iter()
             .map(|(name, effect)| (name.to_string(), effect))
@@ -282,20 +289,30 @@ fn settlement_publishes_into_the_handle_without_allocating() {
         Run::Terminated(Termination::Unhandled(exception)) => {
             assert_eq!(
                 s.interp.class_name_of(&s.heap, exception),
-                "IndependentFailure",
-                "a process-owned result fails the future (F-34.3-006)"
+                "BoundaryViolation",
+                "a process-owned result fails the future with a safe boundary failure, \
+                 delivered as the typed reconstruction its schema declares (F-34.3-006, F.3)"
+            );
+            assert!(
+                s.interp.is_non_resumable(exception),
+                "a reconstruction has no resumption authority (F-34.3-185)"
             );
         }
         other => panic!("{other:?}"),
     }
     assert_eq!(
-        s.int("| f | f := [ Array new: 2 ] future. [ f value. 0 ] on: IndependentFailure do: [ :e | e return: (f isFailed ifTrue: [ 1 ] ifFalse: [ 2 ]) ]"),
+        s.int("| f | f := [ Array new: 2 ] future. [ f value. 0 ] on: BoundaryViolation do: [ :e | e return: (f isFailed ifTrue: [ 1 ] ifFalse: [ 2 ]) ]"),
         1
     );
-    // An unhandled error: the stand-in description is the exception's class.
+    // An unhandled Error: encoded through its typed schema at settlement (F.2), reconstructed
+    // at observation; awaitOutcome answers the description as data (§9.8).
     assert_eq!(
-        s.int("| f | f := [ Error signal: 'boom' ] future. [ f value. 0 ] on: IndependentFailure do: [ :e | e return: (e failureDescription == Error ifTrue: [ 3 ] ifFalse: [ 4 ]) ]"),
+        s.int("| f | f := [ Error signal: 'boom' ] future. [ f value. 0 ] on: Error do: [ :e | e return: ((e messageText = 'boom' and: [ e class == Error ]) ifTrue: [ 3 ] ifFalse: [ 4 ]) ]"),
         3
+    );
+    assert_eq!(
+        s.int("| o | o := [ Error signal: 'boom' ] future awaitOutcome. (o isFailed and: [ o failureDescription tag == #Error and: [ o failureDescription messageText = 'boom' ] ]) ifTrue: [ 5 ] ifFalse: [ 6 ]"),
+        5
     );
     assert_eq!(s.interp.ledger.counts().children, 0);
 }

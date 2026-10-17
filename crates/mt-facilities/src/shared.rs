@@ -154,7 +154,8 @@ pub fn at(
 /// `SharedReference >> at: index put: value` (ADR-011 C.4, E.2; F-34.3-017): a read-only
 /// reference fails before anything is inspected (`OwnershipError`), then the bounds
 /// (`SubscriptOutOfBounds`), then the value is validated for repeated sharing
-/// (`BoundaryViolation`); only then is the cell written. Answers `value`.
+/// (`BoundaryViolation`); then the runtime-internal checkpoint `#sharedWriteBeforeAcceptance`
+/// (ADR-011 A.1) and only then is the cell written. Answers `value`.
 pub fn at_put(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -174,6 +175,13 @@ pub fn at_put(
     let value = call.arg(process, 1);
     if !admissible(interp, heap, value) {
         return fail();
+    }
+    // The runtime-internal checkpoint before the write (ADR-011 A.1): a hold leaves the cell
+    // unwritten and the re-executed send re-validates everything above.
+    if let Some(out) =
+        interp.runtime_checkpoint(heap, process, call, "sharedWriteBeforeAcceptance", true)
+    {
+        return out;
     }
     match cells::write_cell(heap, storage, i, value) {
         Ok(_) => ret(value),

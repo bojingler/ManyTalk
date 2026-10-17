@@ -1,0 +1,472 @@
+//! Transfer-result endpoints (§4.18–4.20; ADR-011 C.2–C.6): `transferReceiverCreate`,
+//! `transferState`, `transferClaim`, `transferAbandon`, and the descriptor a transfer-mode child
+//! answers, `transferResultCreate` (`TransferResult class >> root:unit:`, §4.18.2).
+//!
+//! # The endpoint state machine
+//!
+//! A `TransferReceiver` (`mt_core::layout::transfer_receiver`) is created `Pending` by its
+//! recipient with an `EndpointRecord` in the admission ledger (C.3) and bound to one producer by
+//! `childCreate` (C.6). The transitions and who performs them:
+//!
+//! - `Pending → Ready`: escrow publication at the producer's settlement
+//!   (`mt_interp::executor`, §4.18.3): the unit's region enters `Domain::Escrow`, the record
+//!   holds unit, region and root, the claimers are woken.
+//! - `Pending → Failed | Cancelled`: the producer's settlement without a result (§4.20.3); the
+//!   description is the handle's `RESULT`.
+//! - `Ready → Claimed`: [`claim`] (§4.19.2) — `#claimBeforeAcceptance`, then indivisibly
+//!   `AuthorityTables::claim_escrow` (the region becomes the recipient's, still sealed),
+//!   caches flushed, record and handle updated, the root answered; `#claimAccepted` is reached
+//!   by the corpus façade one send later (rule 5 of ADR-011 A.1).
+//! - `Pending | Ready → Abandoned`: [`abandon`] (§4.20.2) after `#abandonBeforeAcceptance` — a
+//!   `Ready` unit goes to managed discard (`AuthorityTables::discard`, counted in
+//!   `ledgerCounts`), a `Pending` producer gets a cancellation request; or the recipient's
+//!   termination (`Executor::abandon_endpoints_of`, §4.20.4).
+//!
+//! Every transition writes the handle's `STATE` (and `RESULT`), so `state` is a plain read open
+//! to any holder (§4.18.4) and a terminal handle needs no record. A record lives until the
+//! endpoint is terminal **and** its producer has settled (§4.20.4: a late offer must find
+//! `Abandoned` and go to discard); the side that makes both true frees it.
+//!
+//! `claim` and `abandon` check the recipient (`RECIPIENT == pid`) before inspecting anything
+//! (§8.11.8) and fail into `OwnershipError`; both are forbidden in a transaction (§4.19.2,
+//! §4.20.3). On a terminal endpoint `claim` signals `AlreadyClaimed`, `TransferAbandoned`,
+//! delivers the producer's safe failure like `Future >> value` (F.3) or delivers cancellation
+//! (§4.19.3).
+
+use std::sync::Arc;
+
+use mt_authority::{Domain, RegionId, UnitId};
+use mt_core::layout::{
+    region_descriptor_object, transfer_receiver as tr, transfer_result, transfer_unit as tu,
+    well_known_classes as w,
+};
+use mt_core::{AllocationClass, EndpointIdx, FaultOperation, InjectionPoint, Oop, Pid, Tag};
+use mt_heap::{AllocRequest, Heap};
+use mt_interp::{Interpreter, PrimCall, PrimResult, VmError};
+use mt_ledger::{CancelOutcome, EndpointInit, EndpointState, Plan, Recipient};
+use mt_process::{Process, WaitReason};
+
+use crate::futures::{deliver_cancellation, deliver_failure, failure_payload};
+use crate::support::{
+    Out, fail, is_nil, is_scheduled, is_well_known, or_nil, ret, rt_int, rt_set_slot, rt_slot,
+    signal_named, signal_well_known, small,
+};
+
+fn is_receiver(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
+    is_well_known(interp, heap, oop, w::TRANSFER_RECEIVER) && heap.len(oop) >= tr::SLOT_COUNT
+}
+
+fn is_recipient(heap: &Heap, receiver: Oop, process: &Process) -> bool {
+    rt_int(heap, receiver, tr::RECIPIENT).is_ok_and(|p| p == i64::from(process.pid))
+}
+
+/// The endpoint record index of a receiver while its record lives.
+fn endpoint_of(heap: &Heap, receiver: Oop) -> Option<EndpointIdx> {
+    rt_int(heap, receiver, tr::ENDPOINT)
+        .ok()
+        .and_then(EndpointIdx::unpack)
+}
+
+/// The region and unit id a `TransferUnit` descriptor names.
+fn unit_parts(
+    interp: &Interpreter,
+    heap: &Heap,
+    unit: Oop,
+) -> Result<Option<(RegionId, UnitId)>, VmError> {
+    if !is_well_known(interp, heap, unit, w::TRANSFER_UNIT) || heap.len(unit) < tu::SLOT_COUNT {
+        return Ok(None);
+    }
+    let descriptor = rt_slot(heap, unit, tu::REGION)?;
+    if is_nil(interp, descriptor)
+        || !descriptor.is_reference()
+        || !heap.format(descriptor).holds_oops()
+        || heap.len(descriptor) < region_descriptor_object::REGION_ID + 1
+    {
+        return Ok(None);
+    }
+    let region = rt_int(heap, descriptor, region_descriptor_object::REGION_ID)?;
+    let unit_id = rt_int(heap, unit, tu::UNIT)?;
+    Ok(match (u32::try_from(region), u32::try_from(unit_id)) {
+        (Ok(region), Ok(unit_id)) => Some((RegionId(region), UnitId(unit_id))),
+        _ => None,
+    })
+}
+
+/// `TransferReceiver class >> new` (`transferReceiverCreate`; §4.18.1, ADR-011 C.4): a
+/// `Pending` endpoint bound to the current process's domain. The fault hook and the ledger are
+/// asked before the handle is allocated (G); a failure leaves nothing behind and the body
+/// signals `ResourceExhausted`. Forbidden in a transaction.
+pub fn receiver_create(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    if process.txn.is_some() {
+        return fail();
+    }
+    let Some(class) = interp.well_known_class(w::TRANSFER_RECEIVER) else {
+        return fail();
+    };
+    let ledger = Arc::clone(&interp.ledger);
+    if ledger
+        .check(
+            InjectionPoint::BeforeCompoundAcceptance,
+            AllocationClass::Admission,
+            FaultOperation::EndpointCreate,
+        )
+        .is_err()
+    {
+        return fail();
+    }
+    let Ok(mut reservation) = ledger.reserve(Plan::ONE_ENDPOINT) else {
+        return fail();
+    };
+    if ledger
+        .check(
+            InjectionPoint::BeforeCompoundAcceptance,
+            AllocationClass::Application,
+            FaultOperation::EndpointCreate,
+        )
+        .is_err()
+    {
+        return fail();
+    }
+    interp.ensure_outcome_symbols(heap, process)?;
+    let symbols = interp.outcome_symbols();
+    let request = AllocRequest::pointers(class, tr::SLOT_COUNT)
+        .with_tag(Tag::RUNTIME)
+        .in_class(AllocationClass::Admission);
+    let handle = match interp.alloc(heap, process, request) {
+        Ok(oop) => oop,
+        Err(VmError::Allocation(_)) => return fail(),
+        Err(e) => return Err(e),
+    };
+    let nil = interp.nil();
+    rt_set_slot(heap, handle, tr::ENDPOINT, nil)?;
+    rt_set_slot(heap, handle, tr::RECIPIENT, small(i64::from(process.pid)))?;
+    rt_set_slot(heap, handle, tr::STATE, or_nil(interp, symbols.pending))?;
+    rt_set_slot(heap, handle, tr::RESULT, nil)?;
+    // Acceptance: the record exists from here and the handle points at it.
+    let idx = ledger.accept_endpoint(
+        &mut reservation,
+        EndpointInit {
+            recipient: Recipient::Process(Pid(process.pid)),
+            handle,
+        },
+    );
+    drop(reservation);
+    let packed = idx
+        .pack()
+        .ok_or(VmError::Layout("endpoint index does not pack"))?;
+    rt_set_slot(heap, handle, tr::ENDPOINT, small(packed))?;
+    ret(handle)
+}
+
+/// `TransferReceiver >> state` (§4.18.4): the endpoint state Symbol, open to any holder.
+pub fn state(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let receiver = call.receiver(process);
+    if !is_receiver(interp, heap, receiver) {
+        return fail();
+    }
+    ret(rt_slot(heap, receiver, tr::STATE)?)
+}
+
+/// Frees the endpoint record when its producer has settled (or none was bound) and clears the
+/// handle's index (§4.20.4).
+fn free_if_producer_settled(
+    interp: &Interpreter,
+    heap: &mut Heap,
+    receiver: Oop,
+    idx: EndpointIdx,
+) -> Result<(), VmError> {
+    let producer = interp.ledger.with_endpoint(idx, |r| r.producer).flatten();
+    if producer.is_none_or(|p| !interp.ledger.child_lives(p)) {
+        interp.ledger.free_endpoint(idx);
+        let nil = interp.nil();
+        rt_set_slot(heap, receiver, tr::ENDPOINT, nil)?;
+    }
+    Ok(())
+}
+
+/// `TransferReceiver >> privateClaim` (`transferClaim`; §4.19, ADR-011 C.4). Recipient only
+/// (the body signals `OwnershipError`); forbidden in a transaction (`TransactionEffectError`).
+/// `Pending` parks (`WaitReason::Claim`); `Ready` claims after `#claimBeforeAcceptance`;
+/// `Claimed` signals `AlreadyClaimed`, `Abandoned` `TransferAbandoned`, `Failed` the producer's
+/// safe failure, `Cancelled` delivers cancellation (§4.19.3).
+pub fn claim(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let receiver = call.receiver(process);
+    if !is_receiver(interp, heap, receiver)
+        || !is_recipient(heap, receiver, process)
+        || process.txn.is_some()
+    {
+        return fail();
+    }
+    if let Some(idx) = endpoint_of(heap, receiver) {
+        let record = interp
+            .ledger
+            .with_endpoint(idx, |r| (r.state(), r.region, r.unit, r.root));
+        match record {
+            Some((EndpointState::Pending, ..)) => {
+                if !is_scheduled(interp, process) {
+                    return fail();
+                }
+                if interp.ledger.push_endpoint_waiter(idx, Pid(process.pid)) {
+                    return Ok(PrimResult::Park(WaitReason::Claim(idx)));
+                }
+                // Settled meanwhile: the handle is terminal, read it below.
+            }
+            Some((EndpointState::Ready, Some(region), Some(unit), root)) => {
+                return claim_ready(
+                    interp,
+                    heap,
+                    process,
+                    call,
+                    receiver,
+                    idx,
+                    RegionId(region),
+                    UnitId(unit),
+                    root,
+                );
+            }
+            _ => {}
+        }
+    }
+    let symbols = interp.outcome_symbols();
+    let state = rt_slot(heap, receiver, tr::STATE)?;
+    if state == symbols.claimed {
+        return signal_well_known(
+            interp,
+            heap,
+            process,
+            call,
+            w::ALREADY_CLAIMED,
+            "the transfer result was already claimed (§4.19.3)",
+        );
+    }
+    if state == symbols.abandoned {
+        return signal_named(
+            interp,
+            heap,
+            process,
+            call,
+            "TransferAbandoned",
+            "the transfer result was abandoned and its unit discarded (§4.20)",
+        );
+    }
+    if state == symbols.failed {
+        let description = failure_payload(interp, heap, process, receiver, tr::RESULT)?;
+        return deliver_failure(interp, heap, process, call, description);
+    }
+    if state == symbols.cancelled {
+        return deliver_cancellation(interp, heap, process, call);
+    }
+    fail()
+}
+
+/// Claim acceptance (§4.19.2): `#claimBeforeAcceptance`, then — indivisibly — the unit leaves
+/// escrow into the recipient's domain, the caches are flushed, the record and the handle become
+/// `Claimed` with the root as `RESULT`, and the root is answered. The record is freed (the
+/// producer settled at publication).
+#[allow(clippy::too_many_arguments)]
+fn claim_ready(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    receiver: Oop,
+    idx: EndpointIdx,
+    region: RegionId,
+    unit: UnitId,
+    root: Oop,
+) -> Out {
+    if let Some(out) = interp.runtime_checkpoint(heap, process, call, "claimBeforeAcceptance", true)
+    {
+        return out;
+    }
+    if interp
+        .authority
+        .claim_escrow(region, unit, Domain::Process(process.pid))
+        .is_err()
+    {
+        return signal_well_known(
+            interp,
+            heap,
+            process,
+            call,
+            w::TRANSFER_STATE_ERROR,
+            "the unit is not in escrow for this endpoint",
+        );
+    }
+    interp.quiesce(process, &[Domain::Escrow]);
+    let symbols = interp.outcome_symbols();
+    interp.ledger.with_endpoint_mut(idx, |r| {
+        r.state.store(
+            EndpointState::Claimed as u8,
+            std::sync::atomic::Ordering::Release,
+        );
+        r.root = Oop::NULL;
+    });
+    rt_set_slot(heap, receiver, tr::STATE, or_nil(interp, symbols.claimed))?;
+    rt_set_slot(heap, receiver, tr::RESULT, root)?;
+    free_if_producer_settled(interp, heap, receiver, idx)?;
+    ret(root)
+}
+
+/// `TransferReceiver >> abandon` (`transferAbandon`; §4.20.2–4.20.3, ADR-011 C.4). Recipient
+/// only; forbidden in a transaction. After `#abandonBeforeAcceptance`: `Ready` → `Abandoned`
+/// and managed discard of the unit; `Pending` → `Abandoned` and a cancellation request to the
+/// producer; `Abandoned`, `Failed`, `Cancelled` → no-op; `Claimed` → `TransferStateError`.
+pub fn abandon(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let receiver = call.receiver(process);
+    if !is_receiver(interp, heap, receiver)
+        || !is_recipient(heap, receiver, process)
+        || process.txn.is_some()
+    {
+        return fail();
+    }
+    let symbols = interp.outcome_symbols();
+    let claimed_error = |interp: &mut Interpreter, heap: &mut Heap, process: &mut Process| {
+        signal_well_known(
+            interp,
+            heap,
+            process,
+            call,
+            w::TRANSFER_STATE_ERROR,
+            "a claimed transfer result cannot be abandoned (§4.20.3)",
+        )
+    };
+    let Some(idx) = endpoint_of(heap, receiver) else {
+        // Terminal without a record: the handle says which terminal state.
+        if rt_slot(heap, receiver, tr::STATE)? == symbols.claimed {
+            return claimed_error(interp, heap, process);
+        }
+        return ret(receiver);
+    };
+    let Some((state, region, unit, producer)) = interp
+        .ledger
+        .with_endpoint(idx, |r| (r.state(), r.region, r.unit, r.producer))
+    else {
+        if rt_slot(heap, receiver, tr::STATE)? == symbols.claimed {
+            return claimed_error(interp, heap, process);
+        }
+        return ret(receiver);
+    };
+    match state {
+        EndpointState::Claimed => claimed_error(interp, heap, process),
+        EndpointState::Abandoned | EndpointState::Failed | EndpointState::Cancelled => {
+            ret(receiver)
+        }
+        EndpointState::Pending | EndpointState::Ready => {
+            if let Some(out) =
+                interp.runtime_checkpoint(heap, process, call, "abandonBeforeAcceptance", true)
+            {
+                return out;
+            }
+            // Acceptance (§4.20.2): the endpoint is abandoned and, for a ready result, the
+            // unit discarded, atomically; nothing below allocates.
+            let was_ready = state == EndpointState::Ready;
+            interp.ledger.with_endpoint_mut(idx, |r| {
+                r.state.store(
+                    EndpointState::Abandoned as u8,
+                    std::sync::atomic::Ordering::Release,
+                );
+                r.root = Oop::NULL;
+            });
+            rt_set_slot(heap, receiver, tr::STATE, or_nil(interp, symbols.abandoned))?;
+            if was_ready {
+                if let (Some(region), Some(unit)) = (region, unit)
+                    && interp
+                        .authority
+                        .discard(RegionId(region), UnitId(unit))
+                        .is_ok()
+                {
+                    interp.ledger.note_discarded_unit();
+                }
+                interp.quiesce(process, &[Domain::Escrow]);
+            } else if let Some(producer) = producer
+                && let CancelOutcome::Requested(pid) = interp.ledger.request_cancel(producer)
+            {
+                interp.sched.wake(pid);
+            }
+            free_if_producer_settled(interp, heap, receiver, idx)?;
+            ret(receiver)
+        }
+    }
+}
+
+/// `TransferResult class >> root: anObject unit: aTransferUnit` (`transferResultCreate`;
+/// §4.18.2, §33.5): the read-only descriptor a transfer-mode child answers. Fails into the body
+/// for anything but a sealed `TransferUnit` whose region the current process owns (the body
+/// signals `InvalidArgument`, `TransferStateError` or `OwnershipError`) and inside a
+/// transaction; a root that is neither storage in the unit nor a value, shared or protocol
+/// object signals `BoundaryViolation` here (the unit's outgoing references are validated at
+/// publication, §4.17.2).
+pub fn result_create(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let (root, unit_object) = (call.arg(process, 0), call.arg(process, 1));
+    if process.txn.is_some() {
+        return fail();
+    }
+    let Some((region, unit)) = unit_parts(interp, heap, unit_object)? else {
+        return fail();
+    };
+    let Some(record) = interp.authority.region(region) else {
+        return fail();
+    };
+    if record.sealed != Some(unit) {
+        return fail();
+    }
+    if record.domain != Domain::Process(process.pid) {
+        // The body signals `OwnershipError` (§4.18.2: the producer must own the whole unit).
+        return fail();
+    }
+    let root_ok = !root.is_reference() || {
+        let tag = heap.tag(root);
+        tag == Tag::VALUE
+            || tag == Tag::RUNTIME
+            || tag.0 == mt_core::layout::IMAGE_SHARED_TAG
+            || interp.authority.region_of_tag(tag) == Some(region)
+    };
+    if !root_ok {
+        return signal_well_known(
+            interp,
+            heap,
+            process,
+            call,
+            w::BOUNDARY_VIOLATION,
+            "the root of a transfer result must be storage in the unit or a value (§4.18.2)",
+        );
+    }
+    let class = interp.require_class(w::TRANSFER_RESULT)?;
+    let tag = interp.alloc_tag(process);
+    let result = interp.alloc_instance(heap, process, class, 0, tag)?;
+    if heap.len(result) < transfer_result::SLOT_COUNT {
+        return Err(VmError::Layout("TransferResult slots"));
+    }
+    let (root, unit_object) = (call.arg(process, 0), call.arg(process, 1));
+    rt_set_slot(heap, result, transfer_result::UNIT, unit_object)?;
+    rt_set_slot(heap, result, transfer_result::ROOT, root)?;
+    // A read-only descriptor; the boundary engine admits it only as a transfer-mode result.
+    heap.set_tag(result, Tag::VALUE);
+    ret(result)
+}

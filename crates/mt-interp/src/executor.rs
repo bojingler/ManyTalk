@@ -15,31 +15,118 @@
 //! the waiters, frees the record and marks the slot terminal. Root admission does not consult
 //! the fault hook: a host process is not an application obligation.
 //!
-//! # Settlement (ADR-011 C.3)
+//! # Settlement (ADR-011 C.3, F)
 //!
-//! `Done(v)` → the repeated-sharing validation (the slice-1 stand-in,
-//! `mt_authority::boundary::validate` with `Recipient::Repeated`) → `Succeeded(v)` or `Failed`; an unhandled
-//! exception → `Failed` carrying the exception's class object as the stand-in for the
-//! `FailureDescription` the encoder (WS-F) will produce; cancellation → `Cancelled`; a fatal
-//! interpreter error → `Failed` with a minimal `VmFault` record. The settlement allocates
-//! nothing: it runs with `Interpreter::settling` set (the heap allocator asserts against it) and
-//! inside the ledger's `NoAllocZone` (the Rust allocator asserts against it in debug builds).
+//! Settlement has two parts. **Result assembly** runs first and may allocate (it is reporting,
+//! not settlement): `Done(v)` of a repeated-result child is validated with
+//! `mt_authority::boundary::validate` (`Recipient::Repeated`) and a rejected result becomes a
+//! `BoundaryViolation` description; an unhandled exception is encoded by the trusted encoder
+//! installed through [`Interpreter::set_failure_encoder`] (`mt_facilities::install`, F.2) into a
+//! read-only `FailureDescription`, falling back to the SmallInteger-packed `MinimalFailure`
+//! (reason `EncodingExhaustion`) when the encoder cannot allocate or none is installed (then the
+//! exception's class object stands in, as in slice 1); cancellation allocates a
+//! `CancellationDescription` (`AllocationClass::Reporting`) or falls back to a minimal record
+//! with `CANCEL_INCORPORATED`; a transfer-mode child's `TransferResult` is published into
+//! escrow (§4.18.3): descriptor and ownership checked, the receiver's state read (an abandoned
+//! receiver sends the unit to managed discard and the producer still succeeds, §4.20.2), the
+//! unit's outgoing references validated with `Recipient::Transfer`, the fault hook asked
+//! (`FaultOperation::EscrowPublish`), the runtime-internal checkpoint
+//! `#escrowPublishBeforeAcceptance` arrived at, then — indivisibly and without allocating — the
+//! producer's authority revoked (`AuthorityTables::publish_escrow`), the caches flushed, the
+//! endpoint made `Ready` and its waiters woken, and `#escrowPublished` arrived at. A hold at
+//! either checkpoint parks the terminated process with `WaitReason::Checkpoint` and stashes the
+//! settlement in `Interpreter::pending_settlements`; the executor resumes it when the process is
+//! picked again, re-running the assembly (and so re-validating the receiver's state) before
+//! acceptance or continuing after it. **Settlement proper** then runs with
+//! `Interpreter::settling` set and inside the ledger's `NoAllocZone`: the endpoint of a failed
+//! or cancelled transfer-mode child flips to `Failed`/`Cancelled` with the description as its
+//! `RESULT`, the child record settles into the handle, and the terminated process's own
+//! endpoints are abandoned (§4.20.4) — a `Ready` unit goes to managed discard through
+//! `AuthorityTables::discard` — with their records freed once their producers have settled.
 
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
-use mt_core::layout::{future_object, task_object, well_known_classes};
-use mt_core::{AllocationClass, ChildIdx, ErrorCategory, Oop, Pid, PoolId, Tag, WorkerId};
+use mt_authority::boundary::{Mode, Recipient, validate};
+use mt_authority::{Domain, EndpointId, RegionId, UnitId};
+use mt_core::layout::{
+    cancellation_description, future_object, region_descriptor_object, task_object,
+    transfer_receiver, transfer_result, transfer_unit, well_known_classes,
+};
+use mt_core::{
+    AllocationClass, CheckpointId, ChildIdx, EndpointIdx, ErrorCategory, FaultOperation,
+    InjectionPoint, Oop, Pid, PoolId, Tag, WorkerId,
+};
 use mt_heap::{AllocRequest, Heap, Roots};
 use mt_ledger::{
-    ChildInit, MinimalFailure, Plan, Reason, ResultMode, Settled, flags as failure_flags,
+    ChildInit, EndpointState, MinimalFailure, Plan, Reason, Recipient as EndpointRecipient,
+    ResultMode, Settled, flags as failure_flags,
 };
-use mt_process::{Process, Termination};
-use mt_sched::{DEFAULT_BAND, Scheduler, SlotState};
+use mt_process::{Process, Termination, WaitReason};
+use mt_sched::{DEFAULT_BAND, Reach, Scheduler, SlotState};
 
-use crate::runtime::{rt_set_slot, small};
+use crate::runtime::{rt_int, rt_set_slot, rt_slot, small};
 use crate::{Interpreter, Step, VmError};
-use mt_authority::boundary::{Mode, Recipient, validate};
+
+/// The trusted failure encoder settlement runs at result assembly (ADR-011 F.2), installed by
+/// `mt_facilities::install` (the encoder lives above this crate): answers `Some(description)`,
+/// a read-only `FailureDescription` allocated with `AllocationClass::Reporting` in the
+/// terminated producer's context, or `None` when only the minimal record can be published
+/// (§27.6.4). `Err` is a broken layout and is treated like `None`.
+pub type FailureEncoder =
+    fn(&mut Interpreter, &mut Heap, &mut Process, Oop) -> Result<Option<Oop>, VmError>;
+
+/// Where a parked settlement resumes (ADR-011 C.3 "Settlement is a resumable native state
+/// machine").
+#[derive(Clone, Copy, Debug)]
+enum SettlePhase {
+    /// Before acceptance: result assembly runs again (re-validating the receiver's state).
+    Assemble,
+    /// Publication is done: settlement proper continues with this outcome.
+    Record(Settled),
+}
+
+/// A settlement held at a runtime-internal checkpoint (`#escrowPublishBeforeAcceptance`,
+/// `#escrowPublished`; ADR-011 A.1, C.3): the raw step the process ended with and the phase to
+/// resume at. Kept in `Interpreter::pending_settlements` by pid and traced as a root.
+#[derive(Clone, Copy, Debug)]
+pub struct PendingSettlement {
+    raw: Step,
+    phase: SettlePhase,
+}
+
+impl PendingSettlement {
+    /// Visits the oops the stashed settlement holds.
+    pub(crate) fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        match &mut self.raw {
+            Step::Done(v) | Step::Terminated(Termination::Unhandled(v)) => visitor(v),
+            _ => {}
+        }
+        if let SettlePhase::Record(settled) = &mut self.phase {
+            let mut payload = settled.payload();
+            if payload.is_reference() {
+                visitor(&mut payload);
+                *settled = match *settled {
+                    Settled::Succeeded(_) => Settled::Succeeded(payload),
+                    Settled::Failed(_, minimal) => Settled::Failed(payload, minimal),
+                    Settled::Cancelled(_) => Settled::Cancelled(payload),
+                };
+            }
+        }
+    }
+}
+
+/// What result assembly produced.
+enum Assembled {
+    /// The outcome to settle.
+    Settled(Settled),
+    /// Held at a checkpoint: park and resume at `resume`.
+    Hold {
+        id: CheckpointId,
+        resume: SettlePhase,
+    },
+}
 
 /// How long an idle executor waits for a service completion before re-checking the scheduler.
 const IDLE_SLICE: Duration = Duration::from_millis(20);
@@ -245,6 +332,12 @@ impl<'vm> Executor<'vm> {
         let Some(mut process) = self.sched.take(pid) else {
             return Progress::Ran(0);
         };
+        if let Some(pending) = self.interp.pending_settlements.remove(&pid.0) {
+            // A settlement released from a checkpoint hold (C.3): the process has no frames
+            // to run, only its settlement to finish.
+            self.settle_from(pid, process, pending.raw, pending.phase);
+            return Progress::Ran(0);
+        }
         if let Some(idx) = process.child {
             self.interp.ledger.mark_running(idx);
         }
@@ -272,47 +365,60 @@ impl<'vm> Executor<'vm> {
         Progress::Ran(ran)
     }
 
-    /// Settlement of ADR-011 C.3 (see the module documentation): allocation-free. The result's
-    /// boundary validation runs first, outside `settling` and the ledger's `NoAllocZone`: it is
-    /// result assembly (the engine may allocate its traversal stack for a pointer-holding
-    /// value), not settlement.
+    /// Settlement of ADR-011 C.3 (see the module documentation): result assembly, which may
+    /// allocate and may park at a settlement checkpoint, then the allocation-free settlement
+    /// proper. Cancellation is masked from here on (§8.4: mandatory settlement).
     pub fn settle(&mut self, pid: Pid, mut process: Box<Process>, raw: Step) {
         process.cancel.mask_depth += 1;
-        let origin = pid.0;
-        let settled = match raw {
-            Step::Done(v) => match validate(
-                self.heap,
-                &self.interp.authority,
-                self.interp.authority.boundary_kinds(),
-                v,
-                Recipient::Repeated,
-                Mode::RepeatedSharing,
-            ) {
-                Ok(()) => Settled::Succeeded(v),
-                Err(_) => Settled::Failed(
-                    self.class_object_of_well_known(well_known_classes::BOUNDARY_VIOLATION),
-                    MinimalFailure {
-                        category: category_index(ErrorCategory::BoundaryViolation),
-                        ..MinimalFailure::new(Reason::EncodingExhaustion, origin)
-                            .with_flag(failure_flags::DETAIL_OMITTED)
-                    },
-                ),
-            },
-            Step::Terminated(Termination::Unhandled(exception)) => Settled::Failed(
+        self.settle_from(pid, process, raw, SettlePhase::Assemble);
+    }
+
+    fn settle_from(&mut self, pid: Pid, mut process: Box<Process>, raw: Step, phase: SettlePhase) {
+        // The raw outcome's oop is rooted across the allocations of result assembly.
+        let mark = self.interp.scratch.len();
+        let rooted = match raw {
+            Step::Done(v) | Step::Terminated(Termination::Unhandled(v)) => {
+                self.interp.scratch.push(v);
+                true
+            }
+            _ => false,
+        };
+        let assembled = match phase {
+            SettlePhase::Record(settled) => Assembled::Settled(settled),
+            SettlePhase::Assemble => self.assemble(pid, &mut process, &raw),
+        };
+        let raw = if rooted {
+            let v = self.interp.scratch[mark];
+            match raw {
+                Step::Done(_) => Step::Done(v),
+                Step::Terminated(Termination::Unhandled(_)) => {
+                    Step::Terminated(Termination::Unhandled(v))
+                }
+                other => other,
+            }
+        } else {
+            raw
+        };
+        self.interp.scratch.truncate(mark);
+        let settled = match assembled {
+            Assembled::Settled(settled) => settled,
+            Assembled::Hold { id, resume } => {
                 self.interp
-                    .class_of(self.heap, exception)
-                    .unwrap_or(Oop::NULL),
-                MinimalFailure::new(Reason::EncodingExhaustion, origin)
-                    .with_flag(failure_flags::DETAIL_OMITTED),
-            ),
-            Step::Terminated(Termination::Cancelled) => Settled::Cancelled(Oop::NULL),
-            Step::Error(_) | Step::Continue | Step::Yield | Step::Parked(_) => {
-                Settled::Failed(Oop::NULL, MinimalFailure::new(Reason::VmFault, origin))
+                    .pending_settlements
+                    .insert(pid.0, PendingSettlement { raw, phase: resume });
+                // A wake that arrived meanwhile makes the process runnable again at once; the
+                // loop then resumes the settlement from the stash.
+                let _ = self.sched.park(pid, process, WaitReason::Checkpoint(id));
+                return;
             }
         };
+        // Settlement proper (§27.6.8): nothing below allocates.
         let ledger = Arc::clone(&self.interp.ledger);
         self.interp.settling = true;
         if let Some(idx) = process.child {
+            if let Some(ResultMode::Transfer(ep)) = ledger.child(idx).map(|c| c.result_mode) {
+                self.settle_endpoint(ep, &settled);
+            }
             let interp: &Interpreter = self.interp;
             let heap: &mut Heap = self.heap;
             let sched = &self.sched;
@@ -323,11 +429,448 @@ impl<'vm> Executor<'vm> {
                 |waiters| sched.wake_all(waiters),
             );
         }
-        ledger.abandon_endpoints_of(pid);
+        self.abandon_endpoints_of(pid);
         self.interp.settling = false;
         process.child = None;
         self.interp.outcomes.insert(pid.0, raw);
         self.sched.terminal(pid, Some(process));
+    }
+
+    /// Result assembly (C.3, F): the outcome to settle, or a checkpoint hold.
+    fn assemble(&mut self, pid: Pid, process: &mut Process, raw: &Step) -> Assembled {
+        let origin = pid.0;
+        let result_mode = process
+            .child
+            .and_then(|idx| self.interp.ledger.child(idx))
+            .map_or(ResultMode::Repeated, |c| c.result_mode);
+        match *raw {
+            Step::Done(v) => match result_mode {
+                ResultMode::Repeated => match validate(
+                    self.heap,
+                    &self.interp.authority,
+                    self.interp.authority.boundary_kinds(),
+                    v,
+                    Recipient::Repeated,
+                    Mode::RepeatedSharing,
+                ) {
+                    Ok(()) => Assembled::Settled(Settled::Succeeded(v)),
+                    // §9.4, F-34.3-006: an inadmissible result is a safe boundary failure.
+                    Err(violation) => {
+                        Assembled::Settled(self.boundary_failure(process, violation.describe()))
+                    }
+                },
+                ResultMode::Transfer(ep) => self.assemble_transfer(pid, process, v, ep),
+            },
+            Step::Terminated(Termination::Unhandled(exception)) => {
+                let minimal = MinimalFailure::new(Reason::EncodingExhaustion, origin)
+                    .with_flag(failure_flags::DETAIL_OMITTED);
+                Assembled::Settled(self.encode_failure(process, exception, minimal))
+            }
+            Step::Terminated(Termination::Cancelled) => {
+                Assembled::Settled(self.cancellation_description(process))
+            }
+            Step::Error(_) | Step::Continue | Step::Yield | Step::Parked(_) => Assembled::Settled(
+                Settled::Failed(Oop::NULL, MinimalFailure::new(Reason::VmFault, origin)),
+            ),
+        }
+    }
+
+    /// Encodes `exception` through the installed encoder (F.2) into `Failed(description)`;
+    /// `Failed(NULL, minimal)` when it cannot allocate; the exception's class object without an
+    /// encoder (the slice-1 stand-in).
+    fn encode_failure(
+        &mut self,
+        process: &mut Process,
+        exception: Oop,
+        minimal: MinimalFailure,
+    ) -> Settled {
+        match self.interp.failure_encoder {
+            Some(encode) => match encode(self.interp, self.heap, process, exception) {
+                Ok(Some(description)) => Settled::Failed(description, minimal),
+                Ok(None) | Err(_) => Settled::Failed(Oop::NULL, minimal),
+            },
+            None => Settled::Failed(
+                self.interp
+                    .class_of(self.heap, exception)
+                    .unwrap_or(Oop::NULL),
+                minimal,
+            ),
+        }
+    }
+
+    /// A failure the runtime raises on the producer's behalf (a rejected result, a bad
+    /// transfer descriptor): a fresh exception of the well-known class at `position` with
+    /// `message`, encoded like an unhandled one.
+    fn synthesized_failure(
+        &mut self,
+        process: &mut Process,
+        position: usize,
+        category: ErrorCategory,
+        message: &str,
+    ) -> Settled {
+        let minimal = MinimalFailure {
+            category: category_index(category),
+            ..MinimalFailure::new(Reason::EncodingExhaustion, process.pid)
+                .with_flag(failure_flags::DETAIL_OMITTED)
+        };
+        let Some(class) = self.interp.well_known_class(position) else {
+            return Settled::Failed(Oop::NULL, minimal);
+        };
+        match self
+            .interp
+            .new_exception(self.heap, process, class, message)
+        {
+            Ok(exception) => self.encode_failure(process, exception, minimal),
+            Err(_) => Settled::Failed(self.class_object_of_well_known(position), minimal),
+        }
+    }
+
+    fn boundary_failure(&mut self, process: &mut Process, message: &str) -> Settled {
+        self.synthesized_failure(
+            process,
+            well_known_classes::BOUNDARY_VIOLATION,
+            ErrorCategory::BoundaryViolation,
+            message,
+        )
+    }
+
+    fn state_failure(&mut self, process: &mut Process, message: &str) -> Settled {
+        self.synthesized_failure(
+            process,
+            well_known_classes::TRANSFER_STATE_ERROR,
+            ErrorCategory::TransferStateError,
+            message,
+        )
+    }
+
+    /// The `CancellationDescription` of a cancelled child (C.2; §8.5): a read-only object
+    /// allocated with `AllocationClass::Reporting`, or the minimal record with
+    /// `CANCEL_INCORPORATED` packed into a SmallInteger when it cannot be allocated.
+    fn cancellation_description(&mut self, process: &mut Process) -> Settled {
+        let origin = process.pid;
+        let fallback = Oop::small_integer(
+            MinimalFailure::new(Reason::EncodingExhaustion, origin)
+                .with_flag(failure_flags::DETAIL_OMITTED)
+                .with_flag(failure_flags::CANCEL_INCORPORATED)
+                .pack(),
+        )
+        .unwrap_or(Oop::NULL);
+        let Some(class) = self
+            .interp
+            .well_known_class(well_known_classes::CANCELLATION_DESCRIPTION)
+        else {
+            return Settled::Cancelled(fallback);
+        };
+        let tag = self.interp.alloc_tag(process);
+        let request = AllocRequest::pointers(class, cancellation_description::SLOT_COUNT)
+            .with_tag(tag)
+            .in_class(AllocationClass::Reporting);
+        let mut roots: [&mut dyn Roots; 1] = [process];
+        match self.interp.alloc_rooted(self.heap, &mut roots, request) {
+            Ok(description) => {
+                let nil = self.interp.nil;
+                let _ = rt_set_slot(
+                    self.heap,
+                    description,
+                    cancellation_description::REASON,
+                    nil,
+                );
+                let _ = rt_set_slot(
+                    self.heap,
+                    description,
+                    cancellation_description::ORIGIN,
+                    small(i64::from(origin)),
+                );
+                self.heap.set_tag(description, Tag::VALUE);
+                Settled::Cancelled(description)
+            }
+            Err(_) => Settled::Cancelled(fallback),
+        }
+    }
+
+    /// The region, unit and root a `TransferResult` names, or `None` for anything else.
+    fn transfer_result_parts(&self, result: Oop) -> Option<(RegionId, UnitId, Oop)> {
+        let (interp, heap) = (&*self.interp, &*self.heap);
+        if !interp.is_instance_of_well_known(heap, result, well_known_classes::TRANSFER_RESULT)
+            || heap.len(result) < transfer_result::SLOT_COUNT
+        {
+            return None;
+        }
+        let unit = rt_slot(heap, result, transfer_result::UNIT).ok()?;
+        let root = rt_slot(heap, result, transfer_result::ROOT).ok()?;
+        if !interp.is_instance_of_well_known(heap, unit, well_known_classes::TRANSFER_UNIT)
+            || heap.len(unit) < transfer_unit::SLOT_COUNT
+        {
+            return None;
+        }
+        let descriptor = rt_slot(heap, unit, transfer_unit::REGION).ok()?;
+        if !descriptor.is_reference()
+            || !heap.format(descriptor).holds_oops()
+            || heap.len(descriptor) < region_descriptor_object::REGION_ID + 1
+        {
+            return None;
+        }
+        let region = rt_int(heap, descriptor, region_descriptor_object::REGION_ID).ok()?;
+        let unit_id = rt_int(heap, unit, transfer_unit::UNIT).ok()?;
+        Some((
+            RegionId(u32::try_from(region).ok()?),
+            UnitId(u32::try_from(unit_id).ok()?),
+            root,
+        ))
+    }
+
+    /// Arrives at a runtime-internal settlement checkpoint (A.1); `Some(id)` when it holds.
+    fn settlement_checkpoint(
+        &self,
+        pid: Pid,
+        process: &Process,
+        name: &str,
+    ) -> Option<CheckpointId> {
+        let role = self.interp.process_name(self.heap, process);
+        let context = self.interp.frame_context(self.heap, process);
+        match self.sched.reach(pid, name, role.as_deref(), &context) {
+            Reach::Hold(id) => Some(id),
+            Reach::Proceed | Reach::Yield | Reach::Error(_) => None,
+        }
+    }
+
+    /// Escrow publication of a transfer-mode child's result (§4.18.3, §4.20.2; ADR-011 C.3).
+    fn assemble_transfer(
+        &mut self,
+        pid: Pid,
+        process: &mut Process,
+        result: Oop,
+        ep: EndpointIdx,
+    ) -> Assembled {
+        let ledger = Arc::clone(&self.interp.ledger);
+        let nil = self.interp.nil;
+        let Some((state, recipient)) = ledger.with_endpoint(ep, |r| (r.state(), r.recipient))
+        else {
+            // The endpoint bookkeeping outlives the producer (§4.20.4); a missing record is a
+            // ledger fault, reported as a minimal failure.
+            return Assembled::Settled(Settled::Failed(
+                Oop::NULL,
+                MinimalFailure::new(Reason::ResultAssemblyExhaustion, pid.0)
+                    .with_flag(failure_flags::DETAIL_OMITTED),
+            ));
+        };
+        let Some((region, unit, root)) = self.transfer_result_parts(result) else {
+            return Assembled::Settled(self.boundary_failure(
+                process,
+                "the result of a transfer-mode child must be a TransferResult (§4.18.2)",
+            ));
+        };
+        let owned = self.interp.authority.region(region).is_some_and(|r| {
+            r.domain == Domain::Process(pid.0) && r.sealed == Some(unit) && r.escrow.is_none()
+        });
+        if !owned {
+            return Assembled::Settled(self.boundary_failure(
+                process,
+                "the producer must own the whole sealed unit it publishes (§4.18.2)",
+            ));
+        }
+        match state {
+            EndpointState::Abandoned => {
+                // The receiver abandoned first (§4.20.2): the unit goes straight to managed
+                // discard, never claimable; the producer's outcome stays success (F-34.3-031).
+                if self.interp.authority.discard(region, unit).is_ok() {
+                    ledger.note_discarded_unit();
+                }
+                self.interp.quiesce(process, &[Domain::Process(pid.0)]);
+                return Assembled::Settled(Settled::Succeeded(nil));
+            }
+            EndpointState::Pending => {}
+            _ => {
+                return Assembled::Settled(
+                    self.state_failure(process, "the transfer endpoint is no longer pending"),
+                );
+            }
+        }
+        let recipient_domain = match recipient {
+            EndpointRecipient::Process(p) => Domain::Process(p.0),
+            EndpointRecipient::Actor(a) => Domain::Actor(a.0),
+        };
+        // §4.17.2, §4.18.3: the unit's current outgoing references and the root, for the
+        // recipient; references into the unit move with it.
+        if let Err(violation) = validate(
+            self.heap,
+            &self.interp.authority,
+            self.interp.authority.boundary_kinds(),
+            root,
+            Recipient::Transfer {
+                unit: region,
+                recipient: recipient_domain,
+            },
+            Mode::Transfer,
+        ) {
+            return Assembled::Settled(self.boundary_failure(process, violation.describe()));
+        }
+        // The fault hook before the compound acceptance (G; F-34.3-027): no escrow, state
+        // `Failed` with the exhaustion reason.
+        for (class, reason) in [
+            (AllocationClass::Admission, Reason::AdmissionExhaustion),
+            (AllocationClass::Application, Reason::ApplicationExhaustion),
+        ] {
+            if ledger
+                .check(
+                    InjectionPoint::BeforeCompoundAcceptance,
+                    class,
+                    FaultOperation::EscrowPublish,
+                )
+                .is_err()
+            {
+                return Assembled::Settled(Settled::Failed(
+                    Oop::NULL,
+                    MinimalFailure::new(reason, pid.0).with_flag(failure_flags::DETAIL_OMITTED),
+                ));
+            }
+        }
+        if let Some(id) = self.settlement_checkpoint(pid, process, "escrowPublishBeforeAcceptance")
+        {
+            return Assembled::Hold {
+                id,
+                resume: SettlePhase::Assemble,
+            };
+        }
+        // Acceptance (§4.18.3), indivisible and allocation-free from here: authority revoked,
+        // caches flushed, the endpoint `Ready`, its waiters woken.
+        if self
+            .interp
+            .authority
+            .publish_escrow(region, unit, pid.0, EndpointId(ep.slot))
+            .is_err()
+        {
+            return Assembled::Settled(
+                self.state_failure(process, "the unit could not enter escrow"),
+            );
+        }
+        self.interp.quiesce(process, &[Domain::Process(pid.0)]);
+        let symbols = self.interp.outcome_symbols;
+        let heap: &mut Heap = self.heap;
+        let mut waiters = None;
+        ledger.with_endpoint_mut(ep, |r| {
+            r.state.store(EndpointState::Ready as u8, Ordering::Release);
+            r.unit = Some(unit.0);
+            r.region = Some(region.0);
+            r.root = root;
+            if r.handle.is_reference() {
+                let state = if symbols.ready.is_null() {
+                    nil
+                } else {
+                    symbols.ready
+                };
+                let _ = rt_set_slot(heap, r.handle, transfer_receiver::STATE, state);
+            }
+            waiters = Some(std::mem::take(&mut r.waiters));
+        });
+        if let Some(mut waiters) = waiters {
+            self.sched.wake_all(&mut waiters);
+        }
+        if let Some(id) = self.settlement_checkpoint(pid, process, "escrowPublished") {
+            return Assembled::Hold {
+                id,
+                resume: SettlePhase::Record(Settled::Succeeded(nil)),
+            };
+        }
+        Assembled::Settled(Settled::Succeeded(nil))
+    }
+
+    /// The endpoint side of a transfer-mode child's settlement (allocation-free): a failed or
+    /// cancelled producer flips a still-pending endpoint to `Failed`/`Cancelled` with the
+    /// description as its `RESULT` and wakes the claimers (§4.19.3, §4.20.3); a terminal
+    /// endpoint's record is freed now that its producer has settled (§4.20.4). A `Ready`
+    /// endpoint keeps its record for the claim.
+    fn settle_endpoint(&mut self, ep: EndpointIdx, settled: &Settled) {
+        let ledger = Arc::clone(&self.interp.ledger);
+        let symbols = self.interp.outcome_symbols;
+        let nil = self.interp.nil;
+        let heap: &mut Heap = self.heap;
+        let or_nil = |oop: Oop| if oop.is_null() { nil } else { oop };
+        let transition = match settled {
+            Settled::Succeeded(_) => None,
+            Settled::Failed(description, minimal) => Some((
+                EndpointState::Failed,
+                if description.is_null() {
+                    Oop::small_integer(minimal.pack()).unwrap_or(nil)
+                } else {
+                    *description
+                },
+            )),
+            Settled::Cancelled(description) => {
+                Some((EndpointState::Cancelled, or_nil(*description)))
+            }
+        };
+        let mut waiters = None;
+        let terminal = ledger
+            .with_endpoint_mut(ep, |r| {
+                if let Some((state, payload)) = transition
+                    && r.state() == EndpointState::Pending
+                {
+                    r.state.store(state as u8, Ordering::Release);
+                    r.failure = payload;
+                    if r.handle.is_reference() {
+                        let _ = rt_set_slot(
+                            heap,
+                            r.handle,
+                            transfer_receiver::STATE,
+                            or_nil(symbols.endpoint_state(state)),
+                        );
+                        let _ = rt_set_slot(heap, r.handle, transfer_receiver::RESULT, payload);
+                    }
+                    waiters = Some(std::mem::take(&mut r.waiters));
+                }
+                let terminal = !matches!(r.state(), EndpointState::Pending | EndpointState::Ready);
+                if terminal && r.handle.is_reference() {
+                    let _ = rt_set_slot(heap, r.handle, transfer_receiver::ENDPOINT, nil);
+                }
+                terminal
+            })
+            .unwrap_or(false);
+        if let Some(mut waiters) = waiters {
+            self.sched.wake_all(&mut waiters);
+        }
+        if terminal {
+            ledger.free_endpoint(ep);
+        }
+    }
+
+    /// Recipient termination (§4.20.4, Companion §1.5; allocation-free): every unclaimed
+    /// endpoint bound to `pid` is abandoned; a `Ready` unit goes to managed discard (§4.20.1:
+    /// authority revoked forever, counted in `ledgerCounts`); records whose producer has settled
+    /// are freed, the others stay for the late offer.
+    fn abandon_endpoints_of(&mut self, pid: Pid) {
+        let ledger = Arc::clone(&self.interp.ledger);
+        let symbols = self.interp.outcome_symbols;
+        let nil = self.interp.nil;
+        let heap: &mut Heap = self.heap;
+        let authority = &mut self.interp.authority;
+        let mut discarded = false;
+        ledger.abandon_endpoints_of(
+            pid,
+            |producer| !ledger.child_lives(producer),
+            |record, was_ready| {
+                if record.handle.is_reference() {
+                    let state = if symbols.abandoned.is_null() {
+                        nil
+                    } else {
+                        symbols.abandoned
+                    };
+                    let _ = rt_set_slot(heap, record.handle, transfer_receiver::STATE, state);
+                    let _ = rt_set_slot(heap, record.handle, transfer_receiver::ENDPOINT, nil);
+                }
+                if was_ready
+                    && let (Some(region), Some(unit)) = (record.region, record.unit)
+                    && authority.discard(RegionId(region), UnitId(unit)).is_ok()
+                {
+                    ledger.note_discarded_unit();
+                    discarded = true;
+                }
+                record.root = Oop::NULL;
+            },
+        );
+        if discarded {
+            mt_authority::Quiescer::quiesce(&*self.sched, &[Domain::Escrow]);
+        }
     }
 
     fn class_object_of_well_known(&self, position: usize) -> Oop {

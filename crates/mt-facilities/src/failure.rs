@@ -474,6 +474,29 @@ pub fn encode(
     result
 }
 
+/// The [`mt_interp::executor::FailureEncoder`] settlement runs at result assembly (ADR-011 F.2,
+/// C.3; installed by [`crate::install`]): [`encode`] of the producer's unhandled exception for
+/// repeated observation with the default [`Limits`]; `None` when only the minimal record can be
+/// published (the executor packs it into the handle's `OUTCOME`, §27.6.4).
+pub fn encode_for_publication(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    exception: Oop,
+) -> Result<Option<Oop>, VmError> {
+    match encode(
+        interp,
+        heap,
+        process,
+        exception,
+        Recipient::Repeated,
+        &Limits::default(),
+    )? {
+        Encoded::Description(description) => Ok(Some(description)),
+        Encoded::Minimal(_) => Ok(None),
+    }
+}
+
 /// Installs the root's `CAUSES` array (the descriptions of the causes in order), gives every
 /// cause an empty `CAUSES` (the chain is flat: one description per link) and freezes all of
 /// them. `Ok(None)` when a Reporting allocation failed.

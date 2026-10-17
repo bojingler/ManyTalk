@@ -526,7 +526,7 @@ impl Interpreter {
 
     /// Signals an instance of well-known class `position` with `message`; the resumption value
     /// (if any) is handled by `completion`.
-    pub(crate) fn signal_well_known(
+    pub fn signal_well_known(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
@@ -543,7 +543,7 @@ impl Interpreter {
 
     /// Signals an instance of the global class `name`, or `None` when the image has no such
     /// class (the caller then falls back to a primitive failure).
-    pub(crate) fn signal_named(
+    pub fn signal_named(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
@@ -569,6 +569,27 @@ impl Interpreter {
             Ok(e) => e,
             Err(e) => return Step::Error(e),
         };
+        process.stack.push(exception);
+        let signal = match require(self.selectors.signal, "signal") {
+            Ok(s) => s,
+            Err(e) => return Step::Error(e),
+        };
+        self.send(heap, process, signal, 0, None)
+    }
+
+    /// Signals an existing `exception` object from a primitive (the delivery of a reconstructed
+    /// or wrapped failure, ADR-011 F.3): pushes the `AfterFault(completion)` continuation over a
+    /// `nil` receiver and sends `signal` to the exception, exactly as `signal_well_known` does
+    /// for a fresh one. The caller has dropped the primitive's receiver and arguments.
+    pub fn signal_existing(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        exception: Oop,
+        completion: FaultCompletion,
+    ) -> Step {
+        let nil = self.nil;
+        process.push_native_fresh(NativeKind::AfterFault(completion), Marker::None, nil);
         process.stack.push(exception);
         let signal = match require(self.selectors.signal, "signal") {
             Ok(s) => s,

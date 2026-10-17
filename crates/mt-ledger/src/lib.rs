@@ -1024,6 +1024,22 @@ impl<T> Slab<T> {
         Some(value)
     }
 
+    /// Visits every live record in slot order with its `(slot, generation)` and removes those
+    /// for which `f` answers `true` (the slot's generation advances as in [`Slab::remove`]).
+    /// Allocates nothing.
+    pub fn sweep(&mut self, mut f: impl FnMut(u32, u32, &mut T) -> bool) {
+        for slot in 0..self.entries.len() {
+            let generation = self.entries[slot].generation;
+            let remove = match self.entries[slot].value.as_mut() {
+                Some(value) => f(slot as u32, generation, value),
+                None => false,
+            };
+            if remove {
+                self.remove(slot as u32, generation);
+            }
+        }
+    }
+
     /// Every live record, mutably, in slot order.
     pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
         self.entries.iter_mut().filter_map(|e| e.value.as_mut())
@@ -1511,27 +1527,66 @@ impl Ledger {
         true
     }
 
-    /// Companion §1.5: the termination of `pid` abandons every endpoint bound to its domain
-    /// that is still `Pending` or `Ready`; answers how many. Allocation-free.
-    pub fn abandon_endpoints_of(&self, pid: Pid) -> usize {
+    /// Companion §1.5, §4.20.4: the termination of `pid` abandons every endpoint bound to its
+    /// domain that is still `Pending` or `Ready`; answers how many. For each one `on_abandoned`
+    /// runs under the slab lock with the record (its state already `Abandoned`) and whether it
+    /// was `Ready` — the caller writes the handle's state and sends a `Ready` unit to managed
+    /// discard through the authority tables (WS-F2). Every endpoint of `pid` that is terminal
+    /// afterwards and whose producer has settled (`producer_settled`, or no producer was ever
+    /// bound) is freed (§4.20.4: the bookkeeping for a late offer stays while the producer
+    /// lives). Allocation-free; runs inside a [`NoAllocZone`].
+    pub fn abandon_endpoints_of(
+        &self,
+        pid: Pid,
+        producer_settled: impl Fn(ChildIdx) -> bool,
+        mut on_abandoned: impl FnMut(&mut EndpointRecord, bool),
+    ) -> usize {
         let _zone = NoAllocZone::enter();
         let mut endpoints = lock(&self.endpoints);
         let mut abandoned = 0;
-        for record in endpoints.iter_mut() {
+        endpoints.sweep(|_, _, record| {
             if record.recipient != Recipient::Process(pid) {
-                continue;
+                return false;
             }
             match record.state() {
                 EndpointState::Pending | EndpointState::Ready => {
+                    let was_ready = record.state() == EndpointState::Ready;
                     record
                         .state
                         .store(EndpointState::Abandoned as u8, Ordering::Release);
                     abandoned += 1;
+                    on_abandoned(record, was_ready);
                 }
                 _ => {}
             }
-        }
+            record.producer.is_none_or(&producer_settled)
+        });
         abandoned
+    }
+
+    /// Records `pid` as waiting on endpoint `idx` (a claim on a `Pending` endpoint, §4.19.1);
+    /// `false` for a stale index, in which case the caller reads the handle instead of parking.
+    pub fn push_endpoint_waiter(&self, idx: EndpointIdx, pid: Pid) -> bool {
+        self.with_endpoint_mut(idx, |r| r.waiters.push(pid))
+            .is_some()
+    }
+
+    /// Binds producer `child` to endpoint `idx` (one producer per endpoint, ADR-011 C.6): `true`
+    /// when the endpoint was `Pending` and unbound, `false` otherwise or for a stale index.
+    pub fn bind_producer(&self, idx: EndpointIdx, child: ChildIdx) -> bool {
+        self.with_endpoint_mut(idx, |r| {
+            if r.state() != EndpointState::Pending || r.producer.is_some() {
+                return false;
+            }
+            r.producer = Some(child);
+            true
+        })
+        .unwrap_or(false)
+    }
+
+    /// Whether a child record still lives (its producer has not settled).
+    pub fn child_lives(&self, idx: ChildIdx) -> bool {
+        self.with_child(idx, |_| ()).is_some()
     }
 
     /// Runs `f` on endpoint `idx` under the slab lock.
@@ -2052,11 +2107,28 @@ mod tests {
             ),
             (3, 1, 1)
         );
+        // Recipient termination (§4.20.4): the pending `a` is abandoned; the claimed `b` is
+        // terminal already. Both have a live producer bound, so both records stay (a late
+        // offer must still find `Abandoned`); the callback sees `a` once, not ready.
+        let producer = ChildIdx::new(5, 1);
+        assert!(ledger.bind_producer(a, producer));
+        assert!(
+            !ledger.bind_producer(a, producer),
+            "one producer per endpoint"
+        );
+        assert!(!ledger.bind_producer(b, producer), "b is not pending");
+        ledger.with_endpoint_mut(b, |e| e.producer = Some(producer));
+        let mut seen = Vec::new();
         assert_eq!(
-            ledger.abandon_endpoints_of(Pid(2)),
+            ledger.abandon_endpoints_of(
+                Pid(2),
+                |_| false,
+                |record, was_ready| seen.push((record.state(), was_ready)),
+            ),
             1,
             "pending a; claimed b stays"
         );
+        assert_eq!(seen, vec![(EndpointState::Abandoned, false)]);
         assert_eq!(
             ledger.with_endpoint(a, |e| e.state()),
             Some(EndpointState::Abandoned)
@@ -2066,16 +2138,27 @@ mod tests {
             Some(EndpointState::Claimed)
         );
         assert_eq!(ledger.counts().abandoned_endpoints, 1);
-        assert_eq!(ledger.abandon_endpoints_of(Pid(2)), 0);
-        assert!(ledger.free_endpoint(a));
-        assert!(!ledger.free_endpoint(a));
-        assert_eq!(ledger.counts().endpoints, 2);
+        assert_eq!(ledger.counts().endpoints, 3);
+        // Once the producer has settled, the terminal records of the dead recipient go.
+        assert_eq!(
+            ledger.abandon_endpoints_of(Pid(2), |_| true, |_, _| panic!("nothing to abandon")),
+            0
+        );
+        assert!(!ledger.free_endpoint(a), "already freed");
+        assert_eq!(ledger.counts().endpoints, 1, "the actor's c remains");
+        assert!(ledger.with_endpoint(b, |_| ()).is_none());
+        assert!(!ledger.push_endpoint_waiter(a, Pid(9)), "stale index");
+        assert!(ledger.push_endpoint_waiter(c, Pid(9)));
+        assert!(!ledger.child_lives(producer));
         ledger.note_discarded_unit();
         assert_eq!(ledger.counts().discarded_units, 1);
         assert_eq!(EndpointState::Ready.symbol(), "ready");
         let mut visited = 0;
         ledger.trace_roots(&mut |_| visited += 1);
-        assert_eq!(visited, 2 * 3, "root, failure and handle of two endpoints");
+        assert_eq!(
+            visited, 3,
+            "root, failure and handle of the remaining endpoint"
+        );
     }
 
     #[test]

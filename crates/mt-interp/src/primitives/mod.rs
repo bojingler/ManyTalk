@@ -597,8 +597,6 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::IndependentCreation,
         concurrency::child_create,
     ),
-    entry("futureState", E::ProcessState, concurrency::future_state),
-    entry("futureValue", E::Suspension, concurrency::future_value),
     entry(
         "taskObservation",
         E::ProcessState,
@@ -748,17 +746,15 @@ mod tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(sorted.len(), names.len(), "duplicate primitive names");
-        assert_eq!(PRIMITIVES.len(), 123 + 12 + 14);
+        assert_eq!(PRIMITIVES.len(), 123 + 12 + 12);
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();
         assert_eq!(registry.len(), PRIMITIVES.len());
         assert!(!registry.is_empty());
         assert_eq!(registry.lookup(b"childCreate"), lookup(b"childCreate"));
         assert_eq!(
-            registry
-                .entry(registry.lookup(b"futureValue").unwrap())
-                .name,
-            "futureValue"
+            registry.entry(registry.lookup(b"taskCancel").unwrap()).name,
+            "taskCancel"
         );
         assert!(registry.is_implemented("checkpointReach"));
         assert!(!registry.is_implemented("handlerMarker"));

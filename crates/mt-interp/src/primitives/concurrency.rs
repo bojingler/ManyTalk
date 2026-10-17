@@ -1,22 +1,23 @@
 //! Checkpoints and schedule scripts, cancellation points, the scheduler and ledger diagnostics,
-//! fault injection, and the independent-creation skeleton of M2 slice 1 (`corpus/PRIMITIVES.md`
-//! "Concurrency and scheduling"; ADR-011 A.1, B, C.4, G).
+//! fault injection, independent creation (`childCreate`) and the control handle of M2
+//! (`corpus/PRIMITIVES.md` "Concurrency and scheduling"; ADR-011 A.1, B, C.4, G).
 //!
-//! # Interfaces shared with the facilities (ADR-011 D)
+//! # Interfaces shared with the facilities (ADR-011 D, F)
 //!
 //! - Boundary validation is `mt_authority::boundary::validate` (D.2): `childCreate` validates
 //!   the captures and the receiver through [`crate::capture::build_template`] with
 //!   `Recipient::Child`, and settlement (`executor::Executor::settle`) validates a result with
-//!   `Recipient::Repeated` before it is published.
+//!   `Recipient::Repeated` — or publishes it into escrow with `Recipient::Transfer` for a child
+//!   created with a `TransferReceiver` (C.3) — before it is published.
 //! - The capture plan and the one-shot template of `childCreate` come from
 //!   [`crate::capture`] (`resolve_plan`, then `build_template` with `reject_nlr == false`, so a
 //!   lexical `^` in the body is admitted and meets `CannotReturn` when it runs, §6.8.8) — the
 //!   engine safe callables use. The child's entry activation is `activate_safe_callable` on the
 //!   template (D.1).
-//! - A failed child's `OUTCOME` carries the failing exception's *class object* (zero
-//!   allocation at settlement) instead of the `FailureDescription` the encoder (ADR-011 F)
-//!   will produce; `futureValue` signals `IndependentFailure` whose `failureDescription` is
-//!   that class. A fatal interpreter error carries a SmallInteger `MinimalFailure`.
+//! - The observation primitives (`futureState`, `futureValue`, `futureException`,
+//!   `futureAwaitOutcome`), the cancellation capability and the endpoint primitives live in
+//!   `mt-facilities` (they need the encoder's `reconstruct`, F.3); `taskObservation` and
+//!   `taskCancel` stay here as the minimum that makes cancellation at a park testable.
 //! - After-acceptance checkpoints (`#childAccepted`) are reached from the corpus façade, one
 //!   send after the primitive, so a hold there can never re-execute the acceptance.
 
@@ -24,8 +25,10 @@ use std::sync::Arc;
 
 use mt_authority::Recipient;
 use mt_bytecode::layout::{block, method};
-use mt_core::layout::{future_object, process_object, task_object, well_known_classes};
-use mt_core::{AllocationClass, ChildIdx, FaultOperation, InjectionPoint, Oop, Pid, PoolId, Tag};
+use mt_core::layout::{process_object, task_object, transfer_receiver, well_known_classes};
+use mt_core::{
+    AllocationClass, ChildIdx, EndpointIdx, FaultOperation, InjectionPoint, Oop, Pid, PoolId, Tag,
+};
 use mt_heap::{Heap, Roots};
 use mt_ledger::{
     CancelOutcome, ChildInit, CountingGovernor, MinimalFailure, Plan, Reason, ResultMode, Settled,
@@ -37,7 +40,7 @@ use mt_sched::{FrameContext, Reach, ScheduleScript};
 use super::blocks::{activate_safe_callable, allocate_safe_callable};
 use super::{PrimCall, PrimResult, int_arg};
 use crate::capture::{self, PlanError, TemplateError};
-use crate::placeholders::{global_names, independent_failure};
+use crate::placeholders::global_names;
 use crate::runtime::{rt_bytes, rt_int, rt_set_slot, rt_slot, small, symbol_is};
 use crate::{Interpreter, VmError};
 
@@ -131,23 +134,34 @@ impl Interpreter {
     }
 
     /// Arrives at a runtime-internal checkpoint from inside a primitive (ADR-011 A.1):
-    /// `Some(result)` when the primitive must park or fail, `None` to continue (an unscripted
-    /// yield decision is ignored right before a park).
-    pub(crate) fn runtime_checkpoint(
+    /// `Some(result)` when the primitive must park or fail, `None` to continue. An unscripted
+    /// yield decision of reference mode is honoured (the process yields after the primitive)
+    /// only with `honour_yield`; a primitive about to park ignores it.
+    pub fn runtime_checkpoint(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
         call: &PrimCall,
         name: &str,
-    ) -> Option<Out> {
+        honour_yield: bool,
+    ) -> Option<Result<PrimResult, VmError>> {
         let role = self.process_name(heap, process);
         let context = self.frame_context(heap, process);
         match self
             .sched
             .reach(Pid(process.pid), name, role.as_deref(), &context)
         {
-            Reach::Proceed | Reach::Yield => None,
-            Reach::Hold(id) => Some(Ok(PrimResult::Park(WaitReason::Checkpoint(id)))),
+            Reach::Proceed => None,
+            Reach::Yield => {
+                if honour_yield {
+                    self.yield_requested = true;
+                }
+                None
+            }
+            Reach::Hold(id) if self.sched.slot(Pid(process.pid)).is_some() => {
+                Some(Ok(PrimResult::Park(WaitReason::Checkpoint(id))))
+            }
+            Reach::Hold(_) => None,
             Reach::Error(message) => Some(self.signal_from_primitive(
                 heap,
                 process,
@@ -546,10 +560,6 @@ pub fn fault_inject(
 
 // --- independent creation (C.4 `childCreate`) ---
 
-fn is_future(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
-    interp.is_instance_of_well_known(heap, oop, well_known_classes::FUTURE)
-}
-
 fn is_task(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
     interp.is_instance_of_well_known(heap, oop, well_known_classes::TASK)
 }
@@ -581,10 +591,47 @@ pub fn child_create(
         call.arg(process, 2),
         call.arg(process, 3),
     );
-    if transfer != nil {
-        // Transfer results arrive with WS-F2 (`TransferReceiver`).
-        return Ok(PrimResult::Fail);
-    }
+    // Transfer-result mode (§4.18.1; ADR-011 C.4, C.6): the receiver names the endpoint this
+    // child's result is published to. Only the recipient binds a producer, and only one.
+    let endpoint = if transfer == nil {
+        None
+    } else {
+        if !interp.is_instance_of_well_known(heap, transfer, well_known_classes::TRANSFER_RECEIVER)
+            || heap.len(transfer) < transfer_receiver::SLOT_COUNT
+        {
+            return Ok(PrimResult::Fail);
+        }
+        if rt_int(heap, transfer, transfer_receiver::RECIPIENT)? != i64::from(process.pid) {
+            return interp.signal_well_known_from_primitive(
+                heap,
+                process,
+                call,
+                well_known_classes::OWNERSHIP_ERROR,
+                "only the recipient of a transfer receiver may bind a producer to it",
+            );
+        }
+        let idx = rt_int(heap, transfer, transfer_receiver::ENDPOINT)
+            .ok()
+            .and_then(EndpointIdx::unpack);
+        let bindable = idx.is_some_and(|idx| {
+            interp
+                .ledger
+                .with_endpoint(idx, |r| {
+                    r.state() == mt_ledger::EndpointState::Pending && r.producer.is_none()
+                })
+                .unwrap_or(false)
+        });
+        if !bindable {
+            return interp.signal_well_known_from_primitive(
+                heap,
+                process,
+                call,
+                well_known_classes::TRANSFER_STATE_ERROR,
+                "the transfer receiver is already bound to a producer or no longer pending",
+            );
+        }
+        idx
+    };
     if pool != nil && !symbol_is(heap, pool, b"default") {
         return Ok(PrimResult::Fail);
     }
@@ -716,11 +763,16 @@ pub fn child_create(
             pool: PoolId::DEFAULT,
             base_priority: 1,
             control_principal: Pid(process.pid),
-            result_mode: ResultMode::Repeated,
+            result_mode: endpoint.map_or(ResultMode::Repeated, ResultMode::Transfer),
             parent: process.child,
         },
     );
     drop(reservation);
+    if let Some(ep) = endpoint {
+        // Checked bindable above; nothing ran in between (one acceptance, ADR-011 C.6).
+        let bound = ledger.bind_producer(ep, idx);
+        debug_assert!(bound, "the endpoint was pending and unbound a moment ago");
+    }
     interp.bind_handle_child(heap, handle, idx)?;
     if controlled {
         let task = interp.scratch[mark + 2];
@@ -798,127 +850,6 @@ impl Interpreter {
         }
         Ok(child)
     }
-}
-
-// --- the reference wait primitives (C.4 `futureState`, `futureValue`) ---
-
-/// `Future >> state`.
-pub fn future_state(
-    interp: &mut Interpreter,
-    heap: &mut Heap,
-    process: &mut Process,
-    call: &PrimCall,
-) -> Out {
-    let future = call.receiver(process);
-    if !is_future(interp, heap, future) {
-        return Ok(PrimResult::Fail);
-    }
-    ret(rt_slot(heap, future, future_object::STATE)?)
-}
-
-/// `Future >> value`, `join`, `result`: parks while pending (`WaitReason::Future`), answers
-/// the result when completed, delivers cancellation when cancelled, and signals
-/// `IndependentFailure` carrying the outcome when failed (§9.3 repeated observation).
-pub fn future_value(
-    interp: &mut Interpreter,
-    heap: &mut Heap,
-    process: &mut Process,
-    call: &PrimCall,
-) -> Out {
-    let future = call.receiver(process);
-    if !is_future(interp, heap, future) {
-        return Ok(PrimResult::Fail);
-    }
-    let symbols = interp.outcome_symbols;
-    let state = rt_slot(heap, future, future_object::STATE)?;
-    if state == symbols.completed {
-        return ret(rt_slot(heap, future, future_object::OUTCOME)?);
-    }
-    if state == symbols.cancelled {
-        process.stack.truncate(call.base - 1);
-        return Ok(PrimResult::Control(interp.unwind(
-            heap,
-            process,
-            Pending::Terminate(Termination::Cancelled),
-        )));
-    }
-    if state == symbols.failed {
-        let outcome = rt_slot(heap, future, future_object::OUTCOME)?;
-        return signal_independent_failure(interp, heap, process, call, outcome);
-    }
-    // Pending: register as a waiter (a stale index means the child settled meanwhile; the
-    // re-executed send then reads the handle).
-    let packed = rt_int(heap, future, future_object::CHILD).ok();
-    let idx = packed.and_then(ChildIdx::unpack);
-    match idx {
-        Some(idx) if is_scheduled(interp, process) => {
-            if let Some(out) = interp.runtime_checkpoint(heap, process, call, "awaitOutcomeParked")
-            {
-                return out;
-            }
-            if interp.ledger.push_waiter(idx, Pid(process.pid)) {
-                Ok(PrimResult::Park(WaitReason::Future(idx)))
-            } else {
-                // Settled between the state read and the registration: re-execute at once.
-                future_value(interp, heap, process, call)
-            }
-        }
-        _ => Ok(PrimResult::Fail),
-    }
-}
-
-/// Signals `IndependentFailure` whose `failureDescription` is `description` (the slice-1
-/// stand-in: the failing exception's class, or a SmallInteger minimal failure).
-fn signal_independent_failure(
-    interp: &mut Interpreter,
-    heap: &mut Heap,
-    process: &mut Process,
-    call: &PrimCall,
-    description: Oop,
-) -> Out {
-    let class = interp.require_class(well_known_classes::INDEPENDENT_FAILURE)?;
-    let message = if interp.is_class_object(heap, description) {
-        let name = rt_slot(heap, description, mt_core::layout::class_object::NAME)
-            .ok()
-            .and_then(|n| text_arg(heap, n))
-            .unwrap_or_default();
-        format!("independent failure: {name}")
-    } else if let Some(minimal) = description
-        .small_integer_value()
-        .and_then(MinimalFailure::unpack)
-    {
-        format!(
-            "independent failure: {}",
-            minimal.reason().map_or("minimal", Reason::symbol)
-        )
-    } else {
-        "independent failure".to_owned()
-    };
-    process.stack.truncate(call.base - 1);
-    let nil = interp.nil;
-    process.push_native_fresh(
-        NativeKind::AfterFault(FaultCompletion::PushValue),
-        Marker::None,
-        nil,
-    );
-    let mark = interp.scratch.len();
-    interp.scratch.push(description);
-    let exception = interp.new_exception(heap, process, class, &message)?;
-    let description = interp.scratch[mark];
-    interp.scratch.truncate(mark);
-    if heap.len(exception) > independent_failure::PLACEHOLDER_FAILURE_DESCRIPTION {
-        rt_set_slot(
-            heap,
-            exception,
-            independent_failure::PLACEHOLDER_FAILURE_DESCRIPTION,
-            description,
-        )?;
-    }
-    process.stack.push(exception);
-    let signal = crate::runtime::require(interp.selectors.signal, "signal")?;
-    Ok(PrimResult::Control(
-        interp.send(heap, process, signal, 0, None),
-    ))
 }
 
 // --- the control handle (C.4 `taskObservation`, `taskCancel`) ---

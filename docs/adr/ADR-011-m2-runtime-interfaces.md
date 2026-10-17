@@ -1430,6 +1430,120 @@ decided beyond them:
   tests four pass now (035, 036, 037, 041-child); 038, 042 and 157 wait for `awaitOutcome`
   (WS-F2), 041 for the reflection protocol. The suite is 379 tests, 375 passing.
 
+## Implementation notes (round 2, WS-F2, 2026-10-17)
+
+Round 2 landed the ledger-dependent facility primitives of C.4 — `futureState`, `futureValue`,
+`futureException`, `futureAwaitOutcome`, `taskCancellation`, `cancellationCancel`,
+`cancellationIsActive`, `cancellationIsRequested`, `transferReceiverCreate`, `transferState`,
+`transferClaim`, `transferAbandon`, `transferResultCreate` (25 facility primitives) —, failure
+publication through the encoder at settlement (F.2–F.3), the `CancellationDescription` of a
+cancelled outcome, escrow publication with managed discard (C.3), the transfer-result mode of
+`childCreate`, and the `#sharedWriteBeforeAcceptance`, `#claimBeforeAcceptance`,
+`#claimAccepted`, `#abandonBeforeAcceptance`, `#escrowPublishBeforeAcceptance` and
+`#escrowPublished` checkpoints. Deviations and decisions:
+
+- **Publication reaches the encoder through a hook, and the observation primitives moved up.**
+  `Executor::settle` lives in `mt-interp`, below `mt-facilities::failure`, so the executor cannot
+  call `encode` (F.1 placed the encoder above the interpreter because it needs it). Settlement
+  therefore calls `Interpreter::failure_encoder`, a `fn` pointer (`executor::FailureEncoder`)
+  that `mt_facilities::install(&mut interp)` sets to `failure::encode_for_publication`; the CLI
+  `Session` and the kernel-image tests install it next to the registry. Without it settlement
+  falls back to the slice-1 stand-in (the exception's class object). For the same reason
+  `futureState` and `futureValue` left the kernel table for `mt_facilities::futures` (they need
+  `reconstruct` for typed delivery); `taskObservation` and `taskCancel` stay in the kernel table.
+  `Interpreter::runtime_checkpoint` (now with a `honour_yield` flag), `signal_well_known`,
+  `signal_named` and the new `signal_existing` (signal an already built exception from a
+  primitive) became `pub` for the facilities.
+- **Result assembly allocates, settlement proper does not** (G). `settle` first assembles the
+  outcome — boundary validation, the encoder, the `CancellationDescription`
+  (`AllocationClass::Reporting`, `Tag::VALUE`), escrow publication — with the raw outcome rooted
+  in the interpreter's scratch holder, then raises `settling` and enters the ledger's
+  `NoAllocZone`. A rejected repeated result (§9.4) and a bad transfer descriptor are *synthesised*
+  `BoundaryViolation`/`TransferStateError` exceptions encoded like an unhandled one, so `value`
+  delivers them typed (`[ Array new: 2 ] future value` signals `BoundaryViolation`, no longer
+  `IndependentFailure`; `SchedulerTest` and the executor tests were updated). When the encoder or
+  the description allocation fails, the handle carries the SmallInteger `MinimalFailure` (reason
+  `EncodingExhaustion`, `CANCEL_INCORPORATED` for a cancellation) and the **first observation
+  materialises** the `#minimal` `FailureDescription` or the `CancellationDescription` in the
+  observer's context and writes it back, so repeated observations share one identity
+  (§9.8.4, F-34.3-110).
+- **Settlement is resumable** as C.3 asked, with the stash in the interpreter rather than the
+  slot: a hold at `#escrowPublishBeforeAcceptance` or `#escrowPublished` parks the terminated
+  process with `WaitReason::Checkpoint` and records `PendingSettlement { raw, phase }` in
+  `Interpreter::pending_settlements` (a traced root); `run_one` resumes it when the process is
+  picked, re-running the assembly before acceptance (so a receiver that abandoned meanwhile
+  sends the unit to managed discard and the producer stays `Succeeded(nil)`, F-34.3-031/032) or
+  continuing after it. The mask stays raised while parked. The frame context of a settlement
+  checkpoint is `FrameContext::none()` (no frames); a `checkpoint:in:` pin cannot match it.
+- **Escrow validation walks the graph reachable from the root**, not the chunk table (D.2):
+  `mt-heap` exposes no object enumeration in M2, and the recipient reaches only what the root
+  reaches. In `Mode::Transfer` the engine now *descends* into unit-region objects (it stopped at
+  them in round 1), so every outgoing reference of the unit reachable from the root is validated
+  (§4.17.2); the walk stays bounded by `MAX_DEPTH`/`MAX_NODES` (a huge unit fails with
+  `TooDeep`). `transferResultCreate` checks only that the root is in the unit or a value, shared
+  or protocol object; the full validation is publication's (§4.17.2 "unit definition alone does
+  not certify future outgoing references").
+- **Authority tables.** The stubs `escrow`/`claim` became `publish_escrow(region, unit,
+  producer, endpoint)` (owner and seal checked; `Domain::Escrow`, `escrow := Some`),
+  `claim_escrow(region, unit, recipient)` (from `Escrow` to the recipient's domain; the region
+  **stays sealed** so that only the new owner may `unseal`, §4.17.3) and `discard(region, unit)`
+  (`Domain::Discarded`, idempotent; from escrow or from a producer whose receiver had abandoned,
+  §4.20.2). `Region.escrow` holds the endpoint's slab slot as `EndpointId`. The typed `Endpoint`
+  stub stays unused.
+- **Endpoint record lifetime** (C.1 "until terminal *and* the producer settled"): the side that
+  makes both true frees the record — `claim`/`abandon` when the producer has settled (the ledger
+  gained `child_lives`, `push_endpoint_waiter`, `bind_producer`), the producer's settlement when
+  the endpoint is already terminal (`Executor::settle_endpoint`), and recipient termination
+  through `Slab::sweep`. `abandon_endpoints_of(pid, producer_settled, on_abandoned)` takes two
+  closures: the executor writes the handle's `STATE`, clears the root and sends a `Ready` unit to
+  `AuthorityTables::discard` (counted by `note_discarded_unit`). Every transition writes the
+  handle's `STATE` (and `RESULT`), so `transferState` is a plain read and a terminal handle needs
+  no record; a stale `ENDPOINT` means "read the handle". Lock order where both slabs are needed is
+  endpoints then children, and never inside `settle_child`'s publish closure.
+- **Recipient termination does not cancel the producer** (§4.20.4 says the producer "remains
+  subject to its own cleanup, settlement and service guarantees"); explicit `abandon` of a
+  pending endpoint does (§4.20.2). A producer whose receiver abandoned or died discards its unit
+  at publication and settles `Succeeded(nil)`.
+- **`Future >> cancel` and `cancellation` exist and refuse** with `OwnershipError` before
+  inspecting anything (§8.11.8; F-34.3-131 asked for a failure, not `MessageNotUnderstood`).
+  `transferResultCreate` fails into the body for a non-owner, a dissolved unit and a
+  non-`TransferUnit` (the body signals `OwnershipError`, `TransferStateError`,
+  `InvalidArgument`), and signals `BoundaryViolation` itself for a root outside the unit.
+- **Transfer-mode creation answers the receiver** (`futureTransferTo:`,
+  `futureSnapshotting:transferTo:`; §8.11.3 "transfer-result creation returns the designated
+  transfer receiver") and `Task class >> execute:transferTo:` / `execute:snapshotting:transferTo:`
+  answer the `Task`; the child's `Future` completes with `nil`. Only the recipient binds a producer
+  (`OwnershipError`), once (`TransferStateError`), to a pending endpoint — C.6 as written.
+- **`futureException`** follows C.4 (a fresh typed reconstruction, or the description for a
+  descriptive or minimal one; cancellation delivered when cancelled), not the brief's shorter
+  "the description or nil". **`CancellationCapability`** offers `cancel` and `isActive` (C.4) plus
+  the synonyms `request` and the observation `isRequested` (whether a request is recorded against
+  the still-live target; `false` once terminal). Its `TARGET_HASH` is the child `Process` object's
+  identity hash found through the record and the scheduler slot; `STATUS` is written `#ended`
+  lazily by `cancel`/`isActive` once the record is gone (settlement does not know the
+  capabilities). `taskPriority`/`taskSetPriority` and `execute:on:` are not provided (no second
+  pool, no band-change protocol in the scheduler); the class comment says so.
+- **`Outcome` reads its two slots as instance variables**, like `FailureDescription` and
+  `CancellationDescription` (the corpus declares them, the object is tag `VALUE`); the C.4
+  primitives `outcomeVariant`/`outcomePayload` are not needed. The corpus offers `isSucceeded
+  isFailed isCancelled result failureDescription cancellationDescription` (C.4) and the synonyms
+  `isCompleted value cancellation`.
+- **`OutcomeSymbols`** gained `succeeded`, `ready`, `claimed`, `abandoned` (`endpoint_state`
+  maps an `EndpointState` to its Symbol), resolved by `ensure_outcome_symbols` before every
+  acceptance so that settlement writes endpoint states without allocating.
+- **Fault hook rows.** `transferReceiverCreate` checks `(BeforeCompoundAcceptance, Admission |
+  Application, EndpointCreate)` before the handle; escrow publication checks
+  `(BeforeCompoundAcceptance, Admission | Application, EscrowPublish)` before revoking the
+  producer's authority (state `Failed` with the exhaustion reason, no escrow); the encoder's
+  `DuringFailureEncoding` row falls back to the minimal record (X-27.6.10 row 3's mechanism).
+- **Two-thread shared-cell stress test**: still waiting for A.2 step 2 (`Heap` behind `Arc`);
+  the `#sharedWriteBeforeAcceptance` checkpoint is in `sharedAtPut` after validation.
+- **Tests.** `ConcurrencyFacilitiesTest` (`Kernel-Tests`, 17 methods) covers the shapes of
+  F-34.3-028/029/031/032/033/107/109/110/131/133/188, C-6-004 and E-33.6-22 without `<conforms:>`
+  pragmas (WS-D owns the rows); `crates/mt-facilities/tests/facilities.rs` checks the region
+  domains and the ledger counts over the same scenarios under the debug allocation guards. The
+  forward-written F-34.3-038, -042 and -157 of `Conformance-Closures` pass.
+
 ## Open questions
 
 - **Transcript fan-out through the host device** (H.5) is an interim until the M3 actor; the

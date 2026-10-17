@@ -135,7 +135,16 @@ corpus skeletons and runtime layout version 2) landed on 2026-10-17, and slice 1
 reference executor in `mt-sched` and `mt_interp::executor`, the ledger records, the wait protocol
 — `Step::Parked`, the `Resend` frame, `run_for` —, the checkpoint and schedule primitives, the
 `childCreate` skeleton with `Future`/`Task`, `--seed`/`--seeds`) the same day; its deviations are
-listed in ADR-011 "Implementation notes".
+listed in ADR-011 "Implementation notes". Round 2 of the facilities (WS-F2, the same day) completed
+C.3–C.4: a child's unhandled exception is encoded by the trusted encoder at result assembly —
+reached from the executor through `Interpreter::set_failure_encoder`, since the encoder lives
+above `mt-interp` — and delivered typed or as `IndependentFailure` by `futureValue`, which moved to
+`mt-facilities` with `futureException` and `futureAwaitOutcome`; a cancelled child publishes a
+`CancellationDescription`; a transfer-mode child's `TransferResult` is published into escrow by a
+resumable settlement that parks at `#escrowPublishBeforeAcceptance`/`#escrowPublished`, claimed
+through `TransferReceiver` (`claim_escrow`), abandoned into managed discard (`discard`), and
+abandoned with its unit discarded when the recipient terminates; the cancellation capability is
+a bearer handle over the child record. Settlement proper still allocates nothing.
 
 ## 5. Transactions (ADR-006)
 

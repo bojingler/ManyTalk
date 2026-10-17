@@ -4,9 +4,12 @@ Outcome with its FailureDescription and CancellationDescription, and Independent
 becomes an independent child through the childCreate primitive (BlockClosure >> future and its
 variants, Task class >> execute:): its captures are boundary validated, the obligation lives in
 the admission ledger from acceptance to settlement, and the handles carry the terminal outcome
-afterwards, so settlement allocates nothing (§27.6.8). Processor fork: and Process terminate are
-not provided (ADR-009 P9). M2 slice 1 provides BlockClosure future and futureSnapshotting:,
-Future state value join result and the state tests, Task execute: execute:snapshotting:
-observation and cancel; the rest of the protocol arrives with the M2 corpus stream (ADR-011
-H.1)."
+afterwards, so settlement allocates nothing (§27.6.8). A child's unhandled exception is published
+through the trusted encoder as a FailureDescription (§9.7, §19.11): value re-delivers it as a
+typed reconstruction or as IndependentFailure, awaitOutcome answers it as data (§9.8).
+futureTransferTo: and Task class >> execute:transferTo: create a child in transfer-result mode
+whose exclusive result moves through a Kernel-Transfer TransferReceiver (§4.18, §9.5).
+Processor fork: and Process terminate are not provided (ADR-009 P9). The pool designator of
+execute:on: and the priority protocol of §8.11.6 wait for a second pool and the scheduler's band
+protocol."
 Package { #name : #'Kernel-Concurrency', #requires : [ #'Kernel-Closures', #'Kernel-Exceptions' ] }

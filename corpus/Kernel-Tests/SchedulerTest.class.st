@@ -59,20 +59,31 @@ SchedulerTest >> testCapturedProcessOwnedObjectIsRejected [
 
 { #category : #tests }
 SchedulerTest >> testProcessOwnedResultFailsTheFuture [
+	"A process-owned result is a safe boundary failure (§9.4, F-34.3-006), delivered as the
+	typed reconstruction BoundaryViolation's schema declares (ADR-011 F.3) and repeatable."
 	| future |
 	future := [ Array new: 2 ] future.
-	self should: [ future value ] raise: IndependentFailure.
+	self should: [ future value ] raise: BoundaryViolation.
 	self assert: future isFailed.
-	self should: [ future value ] raise: IndependentFailure
+	self should: [ future value ] raise: BoundaryViolation.
+	self assert: future awaitOutcome failureDescription tag == #BoundaryViolation
 ]
 
 { #category : #tests }
 SchedulerTest >> testUnhandledErrorFailsTheFuture [
-	| future |
+	"An unhandled Error is encoded through its typed schema at settlement (ADR-011 F.2) and
+	reconstructed, fresh and non-resumable, at every observation (F-34.3-176, F-34.3-185)."
+	| future first second |
 	future := [ Error signal: 'boom' ] future.
-	self should: [ future value ] raise: IndependentFailure.
+	self should: [ future value ] raise: Error.
 	self assert: #failed equals: future state.
-	self assert: ([ future value. nil ] on: IndependentFailure do: [ :e | e return: e failureDescription ]) == Error
+	first := [ future value. nil ] on: Error do: [ :e | e return: e ].
+	second := [ future value. nil ] on: Error do: [ :e | e return: e ].
+	self assert: first class == Error.
+	self assert: first messageText equals: 'boom'.
+	self deny: first == second.
+	self assert: future exception class == Error.
+	self assert: future awaitOutcome failureDescription messageText equals: 'boom'
 ]
 
 { #category : #tests }
