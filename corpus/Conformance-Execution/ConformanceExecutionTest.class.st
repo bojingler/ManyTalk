@@ -1,11 +1,14 @@
 "Conformance tests for sequential reference semantics (spec §5.1), non-local returns (§5.4) and
-the enforced immutable-binding form (§6.8.4, ADR-004). testMutationSurvivesException carries the
-<conforms: 'F-34.3-001'> pragma; the other tests pin normative statements without a matrix row:
-ensure: blocks run after the handler has decided and never twice, ifCurtailed: blocks run only
-when the activation is unwound, a block's ^ into a home activation that has already returned
-signals CannotReturn in the executing process and returns nowhere, a binding-block parameter
-cannot be rebound by assignment (CompilationError) nor an argument by reflection
-(ImmutableError), and the binding-block form is an ordinary immutable local otherwise."
+the enforced immutable-binding form (§6.8.4, ADR-004, ADR-012). testMutationSurvivesException
+carries the <conforms: 'F-34.3-001'> pragma; the other tests pin normative statements without a
+matrix row: ensure: blocks run after the handler has decided and never twice, ifCurtailed: blocks
+run only when the activation is unwound, a block's ^ into a home activation that has already
+returned signals CannotReturn in the executing process and returns nowhere, a binding-block
+parameter cannot be rebound by assignment (CompilationError) nor an argument by reflection
+(ImmutableError), the binding-block form is an ordinary immutable local otherwise, and a plain
+temporary is an assign-once binding (ADR-012 §2: a second assignment, an assignment inside a
+block, a capture before the assignment or no assignment at all is a CompilationError naming the
+fix `| var t |`) that reflection cannot rebind either, while a `var` temporary is a mutable cell."
 Class {
 	#name : #ConformanceExecutionTest,
 	#superclass : #TestCase,
@@ -15,7 +18,7 @@ Class {
 { #category : #tests }
 ConformanceExecutionTest >> testMutationSurvivesException [
 	<conforms: 'F-34.3-001'>
-	| cell log result attempts |
+	| cell log result var attempts |
 	cell := OrderedCollection new.
 	log := OrderedCollection new.
 	result := [
@@ -90,13 +93,48 @@ ConformanceExecutionTest >> testStoreIntoBindingBlockParameterIsRejectedAtCompil
 	self should: [ Compiler evaluate: '[ :x | [ x := 3 ] value ] value: 4' ] raise: CompilationError.
 	self should: [ Compiler evaluate: '[ :x | #(1) do: [ :each | x := each ] ] value: 4' ] raise: CompilationError.
 	self should: [ Compiler evaluate: '[ :x :y | y := x ] value: 1 value: 2' ] raise: CompilationError.
-	"Without the store the form is an ordinary immutable local; its own temporaries stay
-	mutable cells."
+	"Without the store the form is an ordinary immutable local; its own var temporaries are
+	mutable cells (ADR-012)."
 	self assert: (Compiler evaluate: '[ :x | x + 1 ] value: 4') = 5.
-	self assert: (Compiler evaluate: '[ :x | | t | t := x. t := t * 2. t ] value: 4') = 8.
+	self assert: (Compiler evaluate: '[ :x | | var t | t := x. t := t * 2. t ] value: 4') = 8.
 	self assert: ([ :x | x * x ] value: 6) = 36.
 	"Object>>printString computes its builder through a binding block."
 	self assert: (Array with: 3 with: 1 with: 2) printString = '#(3 1 2)'
+]
+
+{ #category : #tests }
+ConformanceExecutionTest >> testPlainTemporaryIsAnAssignOnceBinding [
+	"ADR-012 §2 (the enforced rule of §6.8.4): a plain temporary is bound by exactly one
+	assignment statement of its own scope, before any read or capture. Doits compile under the
+	#immutable policy (ADR-012 §6), so Compiler evaluate: shows the rule (the compiler's message
+	names the fix, declare `| var t |`; manytalk build reports it with file and line)."
+	self should: [ Compiler evaluate: '| t | t := 1. t := 2. t' ] raise: CompilationError.
+	self should: [ Compiler evaluate: '| t | #(1 2) do: [ :each | t := each ]. t' ] raise: CompilationError.
+	self should: [ Compiler evaluate: '| t | true ifTrue: [ t := 1 ]. t' ] raise: CompilationError.
+	self should: [ Compiler evaluate: '| t b | b := [ t ]. t := 1. b value' ] raise: CompilationError.
+	self should: [ Compiler evaluate: '| t | t := t' ] raise: CompilationError.
+	self should: [ Compiler evaluate: '| t | ^ t' ] raise: CompilationError.
+	self should: [ Compiler evaluate: '| t := 1 | t := 2. t' ] raise: CompilationError.
+	"The compiler's message reaches the evaluator with the fix it names."
+	self assert: (([ Compiler evaluate: '| t | t := 1. t := 2. t' ]
+		on: CompilationError
+		do: [ :error | error return: error messageText ]) includesSubstring: 'var t').
+	"The three forms: an assign-once binding, an initialised binding, a mutable cell."
+	self assert: (Compiler evaluate: '| t | t := 3. t + 1') = 4.
+	self assert: (Compiler evaluate: '| t := 3 var u | u := t. u := u + 1. u') = 4.
+	self assert: (Compiler evaluate: '| var t | #(1 2) do: [ :each | t := each ]. t') = 2.
+	self assert: (Compiler evaluate: '| var t | t') isNil.
+	"A binding captured by a block is imported by copy: the block sees the value it was bound to."
+	self assert: (Compiler evaluate: '| t | t := 5. [ t * 2 ] value') = 10
+]
+
+{ #category : #tests }
+ConformanceExecutionTest >> testReflectiveStoreIntoBindingIsRejected [
+	"An assign-once temporary is a #binding slot (ADR-012 §5): tempAt:put: fails with
+	ImmutableError as for an argument and the binding keeps its value; a var cell is a #temporary
+	slot that reflection may write."
+	self should: [ self storeIntoBinding ] raise: ImmutableError.
+	self assert: self storeIntoCell = 99
 ]
 
 { #category : #tests }
@@ -118,6 +156,24 @@ ConformanceExecutionTest >> returnThroughBlock: anObject [
 	"Return anObject from this method through a real closure (do: is a message send)."
 	(Array with: anObject) do: [ :each | ^ each ].
 	^ #notReached
+]
+
+{ #category : #fixtures }
+ConformanceExecutionTest >> storeIntoBinding [
+	"Slot 1 is the assign-once binding bound (ADR-012 §5)."
+	| bound |
+	bound := 5.
+	thisContext tempAt: 1 put: 99.
+	^ bound
+]
+
+{ #category : #fixtures }
+ConformanceExecutionTest >> storeIntoCell [
+	"Slot 1 is the mutable cell cell (ADR-012 §5)."
+	| var cell |
+	cell := 5.
+	thisContext tempAt: 1 put: 99.
+	^ cell
 ]
 
 { #category : #fixtures }

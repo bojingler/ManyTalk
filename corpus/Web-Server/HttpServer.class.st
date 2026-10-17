@@ -1,10 +1,10 @@
-"The HTTP/1.1 and WebSocket server of ADR-008, bound to 127.0.0.1. It serves the browser tool page (GET / and /index.html, which require the session token as the token query parameter: no token, no page), the static assets under /web/ (public, since the page references them without a token), and upgrades GET /ws to a WebSocket when the request carries the token and the RFC 6455 headers; the token is checked before anything else about /ws (403 before 400). The browser's automatic request for /favicon.ico gets 204 (there is no icon yet); every other request is answered with an error. One request per connection: ordinary responses say Connection: close. Assets come from WebAssets, embedded in the image, or, when assetsDir: names a directory (manytalk serve --assets-dir), from the files of that directory on every request, for developing the files under web/ without rebuilding the image.
+"The HTTP/1.1 and WebSocket server of ADR-008, bound to 127.0.0.1: the acceptor of the M2 process model (ADR-011 H.5). run binds the listener and repeats one turn: accept the next connection (netAccept parks the server process, ADR-011 B.3, for acceptWaitMillis), spawn one Task per accepted connection — a ConnectionTask that reads the request, checks the session token, serves the asset or upgrades to a WebSocket and runs the session (ToolSession for the tools) —, record it in the connection table, take the transcript text the host device accumulated since the last turn (Transcript privateTake, the transcriptTake primitive) and put it on the SharedQueue of every subscribed session, and forget the connections whose task has ended. Only values, shared references and a class cross into a connection task: the socket handle (a SmallInteger), the token text, the assets directory, the SharedReferences of the queue and of the control cells, and the session class — never the server, a block or a socket object. Request routing (the token-gated page, the public assets, the upgrade) is HttpRequestHandler's, which the tasks and the tests share; routeRequest: and handleConnection: forward to mine.
 
-Process model in M1, an interim recorded in ADR-008: one logical process runs the whole server cooperatively. run polls the listener with a short timeout and gives every connection in its table a turn whenever input is waiting (NetSocket>>poll:): a connection whose request head has arrived is served to completion; an upgraded connection carries a session (the object the onWebSocket: block answers, a ToolSession for the tools), which is stepped one message at a time until it reports that it is done. A connection that sends nothing for headTimeoutMillis is dropped. Nothing blocks the server for longer than a poll slice unless a peer stalls in the middle of a request or a frame, which the same timeout bounds; an evaluation that does not return blocks the server, since there is no second process to run it in. M2 gives every connection its own Task and M3 makes the listener and the sessions actors; only run, serveConnections and the connection table change then."
+What follows: several tabs are served concurrently, and an evaluation that does not return blocks its own connection only; transcript output written by any process reaches every subscribed browser session after at most two short waits (the acceptor's accept wait and the session's read poll, pollTimeoutMillis each); a session that does not drain its queue — an evaluation in progress — loses the transcript text beyond the queue's capacity (transcriptQueueCapacity pieces, one piece per server turn). The connection table is process-owned by the acceptor, which alone reads and writes it (a Task is owner-bound and cannot live in shared storage, ADR-011 C.5); the per-connection shared state is the queue and the two control cells the task writes and the server reads (ServerConnection). stop makes run return after its turn; shutDown cancels every connection task (ADR-011 B.4: the request is delivered at the task's park, and its ensure: block closes the socket) and closes the listener. Milestone M3 makes the listener and the sessions actors and replaces the transcript device round trip with the Transcript actor."
 Class {
 	#name : #HttpServer,
 	#superclass : #Object,
-	#instVars : [ 'port', 'listener', 'token', 'webSocketHandler', 'running', 'assetsDir', 'connections' ],
+	#instVars : [ 'port', 'listener', 'handler', 'running', 'connections' ],
 	#category : 'Web-Server'
 }
 
@@ -27,33 +27,22 @@ HttpServer class >> acceptTimeoutMillis [
 
 { #category : #constants }
 HttpServer class >> pollTimeoutMillis [
-	"How long one poll of the listener or of a connection waits while connections are open: the latency with which the server notices input on another connection."
-	^ 10
+	"How long one wait of the server's turn and of a session's poll lasts while connections are open: the accept wait of the acceptor and the read poll of every connection task, which bound the latency of the transcript fan-out and of a session noticing its queue."
+	^ 20
 ]
 
 { #category : #constants }
-HttpServer class >> headTimeoutMillis [
-	"How long a connection may take to send its request head, and how long a request body or the rest of a frame may take to arrive."
-	^ 10000
-]
-
-{ #category : #constants }
-HttpServer class >> maxHeadBytes [
-	^ 16384
-]
-
-{ #category : #constants }
-HttpServer class >> maxBodyBytes [
-	^ 1048576
+HttpServer class >> transcriptQueueCapacity [
+	"How many pieces of transcript text (one per server turn) a session's queue holds before the server drops further pieces for that session; a session drains its queue at every poll, so only an evaluation in progress lets it fill."
+	^ 256
 ]
 
 { #category : #initialization }
 HttpServer >> setPort: aPort token: aSessionToken [
 	port := aPort.
-	token := aSessionToken.
+	handler := HttpRequestHandler token: aSessionToken.
 	running := false.
-	connections := OrderedCollection new.
-	webSocketHandler := [:connection | nil]
+	connections := OrderedCollection new
 ]
 
 { #category : #accessing }
@@ -64,42 +53,53 @@ HttpServer >> port [
 
 { #category : #accessing }
 HttpServer >> token [
-	^ token
+	^ handler token
 ]
 
 { #category : #accessing }
 HttpServer >> url [
 	"The URL that opens the tool page: 127.0.0.1, the port, and the session token as the query parameter. The one place the token appears in clear; manytalk serve prints it once."
-	^ token urlForPort: port
+	^ handler token urlForPort: port
+]
+
+{ #category : #accessing }
+HttpServer >> handler [
+	"The request handler the connection tasks are configured like: token, assets directory, session class."
+	^ handler
 ]
 
 { #category : #accessing }
 HttpServer >> assetsDir [
 	"The directory the assets are served from instead of the embedded WebAssets, or nil."
-	^ assetsDir
+	^ handler assetsDir
 ]
 
 { #category : #accessing }
 HttpServer >> assetsDir: aPathStringOrNil [
 	"Serve the files of the directory named by aPathStringOrNil (absolute, as the host resolved it) instead of the embedded assets; nil restores the embedded ones. The host grants the image read access to that directory only (SystemFile)."
-	assetsDir := aPathStringOrNil
+	handler assetsDir: aPathStringOrNil
 ]
 
 { #category : #accessing }
-HttpServer >> onWebSocket: aOneArgumentBlock [
-	"The block receives each authenticated WebSocketConnection and answers the session that handles its messages: an object answering step (handle one message, false once done) and close. A block answering nil declines the connection."
-	webSocketHandler := aOneArgumentBlock
+HttpServer >> sessionClass [
+	^ handler sessionClass
+]
+
+{ #category : #accessing }
+HttpServer >> sessionClass: aClassOrNil [
+	"The class whose on: builds the session of each authenticated WebSocketConnection inside its connection task (HttpRequestHandler >> sessionClass:); nil declines every upgrade."
+	handler sessionClass: aClassOrNil
 ]
 
 { #category : #accessing }
 HttpServer >> connectionCount [
-	"How many connections, with or without a session, the table holds."
+	"How many connections the table holds: tasks spawned and not yet forgotten."
 	^ connections size
 ]
 
 { #category : #accessing }
 HttpServer >> sessionCount [
-	"How many of the connections have been upgraded and carry a session."
+	"How many of the connections have been upgraded and run a session, as their control cells report."
 	^ connections count: [:each | each hasSession]
 ]
 
@@ -124,17 +124,19 @@ HttpServer >> start [
 
 { #category : #lifecycle }
 HttpServer >> run [
-	"Serve until stop is called, or until the process is ended from outside (manytalk serve ends on Ctrl-C): bind if not yet started, then repeat serveOnce. The listener and every connection are closed on the way out, whatever ends the loop."
+	"Serve until stop is called, or until the process is ended from outside (manytalk serve ends on Ctrl-C): bind if not yet started, name the process for the processes tool, then repeat serveOnce. The listener and every connection are closed on the way out, whatever ends the loop."
 	self start.
 	running := true.
+	Processor activeProcess name: 'web server'.
 	[ [ running ] whileTrue: [ self serveOnce ] ] ensure: [ self shutDown ]
 ]
 
 { #category : #lifecycle }
 HttpServer >> serveOnce [
-	"One turn of the server: accept a connection if one arrives within the wait, then give every connection with input its turn."
+	"One turn of the server: accept a connection if one arrives within the wait and spawn its task, fan the transcript out, forget the finished tasks."
 	self acceptOne.
-	self serveConnections
+	self distributeTranscript.
+	self pruneFinished
 ]
 
 { #category : #lifecycle }
@@ -145,8 +147,8 @@ HttpServer >> stop [
 
 { #category : #lifecycle }
 HttpServer >> shutDown [
-	"Close every connection and the listener."
-	connections do: [:each | each close].
+	"Cancel every connection task (ADR-011 B.4: the request is delivered at the task's park and its ensure: block closes the socket), forget them and close the listener."
+	connections do: [:each | each cancel].
 	connections := OrderedCollection new.
 	listener isNil ifFalse: [
 		listener close.
@@ -156,12 +158,12 @@ HttpServer >> shutDown [
 { #category : #announcing }
 HttpServer >> announceOn: aTranscript [
 	"Print the URL with the session token once, for a server started from Smalltalk (WebTools serve); manytalk serve prints url itself."
-	token announceOn: aTranscript port: port
+	handler token announceOn: aTranscript port: port
 ]
 
 { #category : #accepting }
 HttpServer >> acceptWaitMillis [
-	"How long acceptOne waits: the full accept timeout while nothing is open, one poll slice otherwise, so that open connections are served promptly."
+	"How long acceptOne waits: the full accept timeout while nothing is open, one poll slice otherwise, so that the transcript is fanned out and finished tasks are forgotten promptly."
 	^ connections isEmpty
 		ifTrue: [ self class acceptTimeoutMillis ]
 		ifFalse: [ self class pollTimeoutMillis ]
@@ -169,167 +171,82 @@ HttpServer >> acceptWaitMillis [
 
 { #category : #accepting }
 HttpServer >> acceptOne [
-	"Accept the next connection if one arrives in time, and register it."
+	"Accept the next connection if one arrives in time, and spawn its task."
 	| socket |
 	socket := listener acceptTimeout: self acceptWaitMillis.
-	socket isNil ifFalse: [ self accepted: socket ]
+	socket isNil ifFalse: [ self accepted: socket handle ]
 ]
 
 { #category : #accepting }
-HttpServer >> accepted: aSocket [
-	"Register a freshly accepted connection; serveConnections gives it a turn once its request arrives."
-	connections add: (ServerConnection on: aSocket at: SystemClock monotonicMillis)
+HttpServer >> accepted: aHandle [
+	"Register a freshly accepted connection, aHandle being the SmallInteger mt-net answered: create its transcript queue and its control cells (1: the state, #request until the task upgrades it to #session; 2: whether the session is subscribed to the transcript), spawn the task, and answer the table record. Public for the tests, which pass a handle no socket answers to."
+	| queue control record |
+	queue := SharedQueue new: self class transcriptQueueCapacity.
+	control := SharedStorage size: 2 initial: nil.
+	control at: 1 put: #request.
+	record := ServerConnection onHandle: aHandle queue: queue control: control.
+	record task: (self
+		spawnTaskOn: aHandle
+		token: handler token text
+		assetsDir: handler assetsDir
+		queue: queue reference
+		control: control
+		sessionClass: handler sessionClass).
+	connections add: record.
+	^ record
+]
+
+{ #category : #accepting }
+HttpServer >> spawnTaskOn: aHandle token: aTokenText assetsDir: aPathStringOrNil queue: aQueueReference control: aControlReference sessionClass: aClassOrNil [
+	"The connection's Task (ADR-011 H.5). The spawned block imports my arguments only — immutable bindings holding a SmallInteger, a String, a String or nil, two SharedReferences and a class or nil, all admissible at the boundary (ADR-011 C.5) — and never self; the task builds its own ConnectionTask over them."
+	^ Task execute: [ (ConnectionTask onHandle: aHandle token: aTokenText assetsDir: aPathStringOrNil queueReference: aQueueReference controlReference: aControlReference sessionClass: aClassOrNil) run ]
 ]
 
 { #category : #serving }
-HttpServer >> serveConnections [
-	"Give every connection with input waiting its turn: a connection without a session is served its request (which may give it a session), a session is stepped one message. A connection without a session that stays silent for the head timeout is dropped; a session that is done is forgotten."
-	| now |
-	connections isEmpty ifTrue: [ ^ self ].
-	now := SystemClock monotonicMillis.
-	connections copy do: [:each | self serveConnection: each at: now]
+HttpServer >> distributeTranscript [
+	"Take the transcript text the host device accumulated since the last turn and offer it to every subscribed session (ADR-011 H.5); nothing happens when nothing was written."
+	| text |
+	text := Transcript privateTake.
+	text isNil ifTrue: [ ^ self ].
+	self distribute: text
 ]
 
 { #category : #serving }
-HttpServer >> serveConnection: aServerConnection at: nowMillis [
-	"One turn for aServerConnection, nowMillis being the monotonic clock."
-	(self hasInput: aServerConnection socket) ifFalse: [
-		(aServerConnection hasSession not and: [ aServerConnection isOverdueAt: nowMillis after: self class headTimeoutMillis ])
-			ifTrue: [ self forget: aServerConnection ].
-		^ self ].
-	aServerConnection hasSession
-		ifTrue: [ aServerConnection session step ifFalse: [ self forget: aServerConnection ] ]
-		ifFalse: [ self handleRequestOn: aServerConnection ]
+HttpServer >> distribute: aString [
+	"Offer one piece of transcript text to every connection: a subscribed session with room on its queue takes it."
+	connections do: [:each | each offerTranscript: aString]
 ]
 
 { #category : #serving }
-HttpServer >> hasInput: aSocket [
-	"Whether aSocket has input waiting or was closed by its peer. A socket whose poll fails counts as having input, so that serving it discovers the failure and closes it."
-	^ [ aSocket poll: self class pollTimeoutMillis ] on: NetError do: [:ex | true ]
+HttpServer >> pruneFinished [
+	"Forget every connection whose task has ended (its ensure: block closed the socket). A task that failed is reported on the Transcript, which reaches the browser sessions and nothing else."
+	connections copy do: [:each |
+		each isFinished ifTrue: [
+			self reportFailureOf: each.
+			connections remove: each ifAbsent: [ nil ] ] ]
 ]
 
 { #category : #serving }
-HttpServer >> forget: aServerConnection [
-	"Drop aServerConnection from the table and close it."
-	connections remove: aServerConnection ifAbsent: [ nil ].
-	aServerConnection close
-]
-
-{ #category : #serving }
-HttpServer >> handleRequestOn: aServerConnection [
-	"Serve the request waiting on aServerConnection: a response closes the connection and drops it from the table, an upgrade gives it its session."
-	| session |
-	session := self handleConnection: aServerConnection socket.
-	session isNil
-		ifTrue: [ connections remove: aServerConnection ifAbsent: [ nil ] ]
-		ifFalse: [ aServerConnection session: session ]
-]
-
-{ #category : #serving }
-HttpServer >> handleConnection: aSocket [
-	"Serve one request on aSocket to completion: answer it and close the socket, answering nil, or upgrade it and answer the session the handler created, leaving the socket open. A failure concerns this connection only: a non-network error is answered with status 500 when the socket still works."
-	| session |
-	session := nil.
-	[ [ session := self serve: aSocket ]
-		on: Error
-		do: [:ex | (ex isKindOf: NetError) ifFalse: [ self respondSafely: (HttpResponse internalError: ex description) on: aSocket ] ] ]
-		ensure: [ session isNil ifTrue: [ aSocket close ] ].
-	^ session
-]
-
-{ #category : #serving }
-HttpServer >> serve: aSocket [
-	"Read one request from aSocket and answer it; answers the session of an upgraded connection, nil for every other outcome."
-	| request response |
-	request := [ self readRequestFrom: aSocket ]
-		on: Error
-		do: [:ex |
-			(ex isKindOf: NetError) ifTrue: [ ex pass ].
-			self respond: (HttpResponse badRequest: ex description) on: aSocket.
-			^ nil ].
-	request isNil ifTrue: [ ^ nil ].
-	response := self routeRequest: request.
-	response isNil ifTrue: [ ^ self upgrade: request on: aSocket ].
-	self respond: response on: aSocket.
-	^ nil
-]
-
-{ #category : #serving }
-HttpServer >> readRequestFrom: aSocket [
-	"The next request with its body, or nil if the client closes before sending one."
-	| head request length |
-	head := aSocket readUntilDoubleCrlf: self class maxHeadBytes timeout: self class headTimeoutMillis.
-	head isNil ifTrue: [ ^ nil ].
-	request := HttpRequest parseHead: head.
-	length := request contentLength.
-	length > self class maxBodyBytes ifTrue: [ ^ self error: 'request body larger than ', self class maxBodyBytes printString, ' bytes' ].
-	length > 0 ifTrue: [ request body: (aSocket next: length timeout: self class headTimeoutMillis) ].
-	^ request
+HttpServer >> reportFailureOf: aServerConnection [
+	"Write one line about a connection task that ended in failure (a bug in the server code: network failures end a task normally) to the Transcript."
+	| outcome description |
+	outcome := aServerConnection outcome.
+	outcome isFailed ifFalse: [ ^ self ].
+	description := outcome failureDescription.
+	Transcript
+		show: 'connection ', aServerConnection handle printString, ' failed: ', description tag asString;
+		show: (description messageText isNil ifTrue: [ '' ] ifFalse: [ ': ', description messageText ]);
+		cr
 ]
 
 { #category : #routing }
 HttpServer >> routeRequest: aRequest [
-	"The response for aRequest, or nil for a valid, authenticated WebSocket upgrade of /ws."
-	| path |
-	aRequest method = 'GET' ifFalse: [ ^ HttpResponse methodNotAllowed ].
-	path := aRequest path.
-	path = '/ws' ifTrue: [ ^ self upgradeRefusal: aRequest ].
-	path = '/favicon.ico' ifTrue: [ ^ HttpResponse status: 204 reason: 'No Content' ].
-	((self isPagePath: path) and: [ (token matches: (aRequest queryAt: 'token')) not ]) ifTrue: [ ^ HttpResponse forbidden ].
-	^ self assetResponse: path
-]
-
-{ #category : #routing }
-HttpServer >> isPagePath: aPath [
-	"Whether aPath is the tool page, which opens only with the session token."
-	^ aPath = '/' or: [ aPath = '/index.html' ]
-]
-
-{ #category : #routing }
-HttpServer >> assetResponse: aPath [
-	"The asset served for aPath with the tool-page security headers, or 404."
-	| bytes |
-	bytes := self assetAt: aPath.
-	bytes isNil ifTrue: [ ^ HttpResponse notFound ].
-	^ HttpResponse ok: bytes contentType: (WebAssets contentTypeFor: aPath)
-]
-
-{ #category : #routing }
-HttpServer >> assetAt: aPath [
-	"The bytes served for aPath: from the embedded WebAssets, or from the file of the same name in assetsDir when one is set; nil when nothing is served for aPath. Only the paths of the asset table are ever read, so a request cannot name a file."
-	| fileName |
-	assetsDir isNil ifTrue: [ ^ WebAssets at: aPath ].
-	fileName := WebAssets fileNameFor: aPath.
-	fileName isNil ifTrue: [ ^ nil ].
-	^ SystemFile read: assetsDir, '/', fileName
-]
-
-{ #category : #routing }
-HttpServer >> upgradeRefusal: aRequest [
-	"The error response for a GET /ws that must not be upgraded, or nil when it may be. The token is checked first: no token, no service."
-	(token matches: (aRequest queryAt: 'token')) ifFalse: [ ^ HttpResponse forbidden ].
-	aRequest isWebSocketUpgrade ifFalse: [ ^ HttpResponse badRequest: 'expected a WebSocket upgrade' ].
-	^ nil
+	"The response for aRequest, or nil for a valid, authenticated WebSocket upgrade of /ws (HttpRequestHandler)."
+	^ handler routeRequest: aRequest
 ]
 
 { #category : #serving }
-HttpServer >> upgrade: aRequest on: aSocket [
-	"Complete the handshake and answer the session the handler creates for the connection; a handler that declines (answers nil) closes it."
-	| connection session |
-	connection := WebSocketConnection upgrade: aSocket request: aRequest.
-	session := webSocketHandler value: connection.
-	session isNil ifTrue: [ connection close ].
-	^ session
-]
-
-{ #category : #serving }
-HttpServer >> respond: aResponse on: aSocket [
-	aSocket write: aResponse asBytes.
-	aSocket shutdown
-]
-
-{ #category : #serving }
-HttpServer >> respondSafely: aResponse on: aSocket [
-	"Respond if the socket still works; a connection that is already gone is not an error."
-	[ self respond: aResponse on: aSocket ] on: NetError do: [:ex | nil ]
+HttpServer >> handleConnection: aSocket [
+	"Serve one request on aSocket to completion in the calling process, as a connection task would (HttpRequestHandler): nil, or the session of an upgraded connection."
+	^ handler handleConnection: aSocket
 ]

@@ -88,7 +88,8 @@ fn dispatch(
     }
     if tag.0 == IMAGE_SHARED_TAG {
         // Region 0 (ADR-011 E.3): reads proceed; writes are boundary validated by the caller
-        // (`write_slot`) before the store. Single-word atomic (the shared heap, ADR-011 A.2).
+        // (`write_slot`) before the store. Both are sequentially consistent single-word
+        // accesses (shared storage, §3.3–3.4; ADR-015 §1).
         return Ok(());
     }
     if ctx.permits(tag, op) {
@@ -157,7 +158,14 @@ pub fn read_slot(
     if !slot_ok(heap, oop, index) {
         return Err(Denied::Fault(AccessFault::NoSuchSlot));
     }
-    dispatch(tables, ctx, heap.tag(oop), Access::Read)?;
+    let tag = heap.tag(oop);
+    dispatch(tables, ctx, tag, Access::Read)?;
+    if tag.0 == IMAGE_SHARED_TAG {
+        // Region 0 is shared storage (`var` class variables, class-side cells, `#globals`
+        // instances): one sequentially consistent load, as every shared access (§3.3–3.4,
+        // ADR-015 §1).
+        return Ok(heap.slot_seqcst(oop, index));
+    }
     Ok(heap.slot(oop, index))
 }
 
@@ -178,6 +186,8 @@ pub fn write_slot(
     dispatch(tables, ctx, tag, Access::Write)?;
     if tag.0 == IMAGE_SHARED_TAG {
         shared_store_check(tables, heap, value).map_err(Denied::Fault)?;
+        heap.set_slot_seqcst(oop, index, value);
+        return Ok(());
     }
     heap.set_slot(oop, index, value);
     Ok(())

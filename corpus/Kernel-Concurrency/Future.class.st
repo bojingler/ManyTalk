@@ -16,8 +16,8 @@ reconstruction of the producer's exception when its class declares a typed escap
 before inspecting anything (§8.11.8), there is no path from me to a Task or a
 CancellationCapability (§8.11.5, F-34.3-131) — and I pass every boundary as a repeatedly
 shareable protocol object (ADR-011 C.5). Creation is the childCreate primitive behind
-BlockClosure >> future, futureSnapshotting:, futureTransferTo: and
-futureSnapshotting:transferTo: (the last two answer the TransferReceiver, §8.11.3, and my
+BlockClosure >> future, futureUnder:, futureTransferTo: and futureTransferTo:under: (one
+CapturePlan per operation, ADR-013; the last two answer the TransferReceiver, §8.11.3, and my
 result is nil: the exclusive result moves through the receiver, §9.5).
 
 Waiting on me is a cancellation point for the observer (§9.8.3): a cancellation accepted

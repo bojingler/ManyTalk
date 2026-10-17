@@ -68,7 +68,7 @@ Stream >> peekFor: anObject [
 Stream >> upTo: anObject [
 	"The elements up to but excluding the next element = anObject, which is consumed too; the
 	rest of the stream when it does not occur. A new sequence built by contentsSpecies."
-	| elements element |
+	| elements var element |
 	elements := OrderedCollection new.
 	[ self atEnd ] whileFalse: [
 		element := self next.

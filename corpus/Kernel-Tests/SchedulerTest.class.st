@@ -42,19 +42,19 @@ SchedulerTest >> testTwoFuturesYieldToEachOther [
 
 { #category : #tests }
 SchedulerTest >> testSnapshotCrossesAsAValue [
-	| counter future |
+	| var counter future |
 	counter := 0.
 	counter := counter + 41.
-	future := [ counter + 1 ] futureSnapshotting: #(counter).
+	future := [ counter + 1 ] futureUnder: #(counter).
 	self assert: 42 equals: future value
 ]
 
 { #category : #tests }
 SchedulerTest >> testCapturedProcessOwnedObjectIsRejected [
 	"An immutable binding imported by copy still names a process-owned object (§7): the
-	boundary engine rejects the spawn before any handle exists (ADR-011 D.2). An unnamed
-	mutable cell is InvalidCapture first (F-34.3-036), so the binding block keeps the test on
-	the boundary rule."
+	boundary engine rejects the spawn before any handle exists (ADR-011 D.2). The binding block
+	is the standard form of the binding; an assign-once temporary (ADR-012) would serve as
+	well, while an unnamed var cell would be InvalidCapture first (F-34.3-036)."
 	[ :owned | self should: [ [ owned size ] future ] raise: BoundaryViolation ]
 		value: (Array new: 3)
 ]
@@ -90,7 +90,7 @@ SchedulerTest >> testUnhandledErrorFailsTheFuture [
 
 { #category : #tests }
 SchedulerTest >> testScriptOrderLeftThenRight [
-	| script left right trace |
+	| script var left var right var trace |
 	script := ScheduleScript named: #leftFirst.
 	script sequence: #(leftReady rightReady).
 	self runSchedule: script during: [
@@ -104,7 +104,7 @@ SchedulerTest >> testScriptOrderLeftThenRight [
 
 { #category : #tests }
 SchedulerTest >> testScriptOrderRightThenLeft [
-	| script left right trace |
+	| script var left var right var trace |
 	script := ScheduleScript named: #rightFirst.
 	script sequence: #(rightReady leftReady).
 	self runSchedule: script during: [
@@ -118,7 +118,7 @@ SchedulerTest >> testScriptOrderRightThenLeft [
 
 { #category : #tests }
 SchedulerTest >> testRoleBoundCheckpointConstrainsOnlyTheNamedProcess [
-	| script recipient other |
+	| script var recipient var other |
 	script := ScheduleScript named: #roles.
 	script thread: #recipient sequence: #(stepOne stepTwo).
 	self runSchedule: script during: [

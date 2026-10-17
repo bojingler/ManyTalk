@@ -534,8 +534,19 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         system::global_includes_key,
     ),
     entry("globalKeys", E::ManagedReadWrite, system::global_keys),
+    entry(
+        "bindingsSeal",
+        E::ReflectiveModification,
+        system::bindings_seal,
+    ),
+    entry(
+        "codeModificationState",
+        E::Diagnostics,
+        system::code_modification_state,
+    ),
     entry("transcriptWrite", E::External, system::transcript_write),
     entry("transcriptFlush", E::External, system::transcript_flush),
+    entry("transcriptTake", E::External, system::transcript_take),
     entry(
         "compilerEvaluate",
         E::ReflectiveModification,
@@ -751,8 +762,11 @@ mod tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(sorted.len(), names.len(), "duplicate primitive names");
-        // + 1: `collectGarbage` (M2 slice 2, the H2 hand-over tests of ADR-015).
-        assert_eq!(PRIMITIVES.len(), 123 + 12 + 12 + 1);
+        // The kernel table of `corpus/PRIMITIVES.md` (`transcriptTake` included, the
+        // `bindingsSeal` and `codeModificationState` of ADR-014, and the `collectGarbage` of M2
+        // slice 2 for the H2 hand-over tests of ADR-015), the twelve `Web-*` host primitives and
+        // the twelve concurrency primitives of M2 slice 1.
+        assert_eq!(PRIMITIVES.len(), 127 + 12 + 12);
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();
         assert_eq!(registry.len(), PRIMITIVES.len());

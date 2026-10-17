@@ -23,7 +23,7 @@ TransferResultBuildTest >> escapeFromBuildRecording: anOrderedCollection [
 { #category : #tests }
 TransferResultBuildTest >> testBuildRunsLocallyUnderAFreshRegionAndSealsIt [
 	<conforms: 'R-33.5-01'>
-	| before outside control inside result |
+	| before outside var control var inside result |
 	before := AllocationDomain current.
 	outside := Array new: 2.
 	result := TransferResult build: [
@@ -45,7 +45,7 @@ TransferResultBuildTest >> testBuildRunsLocallyUnderAFreshRegionAndSealsIt [
 	self assert: before == AllocationDomain current.
 	"The descriptor is not shareable data: it is accepted only by the transfer publication of a
 	transfer-mode child (§7.5, ADR-011 C.5)."
-	self should: [ [ result unit ] futureSnapshotting: #(result) ] raise: BoundaryViolation.
+	self should: [ [ result unit ] future ] raise: BoundaryViolation.
 	"Nothing was published: the helper neither transfers nor publishes (§33.5)."
 	result unit unseal.
 	self deny: result unit isSealed.
@@ -55,7 +55,7 @@ TransferResultBuildTest >> testBuildRunsLocallyUnderAFreshRegionAndSealsIt [
 { #category : #tests }
 TransferResultBuildTest >> testFailingConstructionLeavesTheRegionUnsealedAndMutationsInPlace [
 	<conforms: 'R-33.5-01'>
-	| before log control |
+	| before log var control |
 	before := AllocationDomain current.
 	log := OrderedCollection new.
 	"Exception: the block's failure propagates, the domain is restored, the region stays

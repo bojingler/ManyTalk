@@ -51,7 +51,7 @@ Sha1 >> pad: aByteArray [
 { #category : #private }
 Sha1 >> processBlock: bytes startingAt: start [
 	"One 512-bit block (RFC 3174 section 6.1, method 1)."
-	| w a b c d e |
+	| w var a var b var c var d var e |
 	w := Array new: 80.
 	1 to: 16 do: [:index | | base |
 		base := start + ((index - 1) * 4).
@@ -63,7 +63,7 @@ Sha1 >> processBlock: bytes startingAt: start [
 	c := h2.
 	d := h3.
 	e := h4.
-	1 to: 80 do: [:index | | f k temp |
+	1 to: 80 do: [:index | | var f var k temp |
 		index <= 20
 			ifTrue: [
 				f := (b bitAnd: c) bitOr: ((b bitXor: 16rFFFFFFFF) bitAnd: d).

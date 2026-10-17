@@ -78,6 +78,12 @@ reference. Runtime-protected structures reference each other by id, never by add
   principal, issuer, lifetime, state, grant_class: Ordinary | TransactionLocal(attempt), ledger links, wait_queue }`
 - `SharedRef { region, RW | RO }`, `TransferUnit { region }`, `Endpoint { state, recipient_domain, unit, disposition }`
 
+A region is a logical ownership domain, never a root set: membership is the subdivision tag each
+object carries from allocation, region state is one table entry (so transfer and discard touch no
+object), and liveness is ordinary reachability, so the collector reclaims unreachable members of a
+region or a sealed unit at any time; escrow publication validates only what the root reaches, and
+explicit registrations are the one structure that keeps members alive (ADR-002 amendment).
+
 Each process carries an `AuthorityContext { home_domain, alloc_stack, leases, cache_rd[16],
 cache_wr[16] }`; the two caches are per-operation tag sets (a hit means "this tag may be read" or
 "may be written"), which is what makes the fast path two loads and one compare.
@@ -95,6 +101,16 @@ grant is marked pending, every worker executing an affected principal flushes it
 cache at its next safepoint, then the grant becomes active. The same handshake serves transfer
 acceptance, registration, sealing and GC. Boundary validation (§7) runs under the acceptance
 lock and handshake so mutation cannot invalidate it.
+
+**Memory model (ADR-015).** Ownership pays for the memory model: owned and actor-owned storage,
+completed values and sealed bindings are accessed with plain loads and stores (relaxed single-word
+atomics, no fence, no log), because another process is refused before it touches the contents
+(§4.2); only shared cells use sequentially consistent operations (§3.3–3.4). Privacy belongs to
+the logical process, not the thread: a process, its authority or an actor turn moves between
+workers only through a synchronizing hand-over — the scheduler's queue, a handshake round, borrow
+and lease acceptance and settlement, escrow publication and claim, the mailbox, the
+code-modification boundary — each a release on one side and an acquire on the other, once per
+hand-over.
 
 ## 4. Processes, scheduler, ledger (ADR-003)
 
@@ -126,7 +142,8 @@ its implementation notes):
 **The shared heap (M2 slice 2).** One `SharedHeap` serves every worker:
 
 - *Semispaces.* Two semispaces of atomic words are reserved at their maximum size, so a word
-  never moves and every access is a single-word atomic (§3.2); shared cells use SeqCst (§3.3).
+  never moves and every access is a single-word atomic (§3.2); shared cells and region 0
+  (`var` class variables, class-side cells) use SeqCst (§3.3).
 - *Worker handles.* Each worker holds a `Heap` handle with its own TLAB, attempt chunks,
   identity-hash stream and ID block.
 - *Rounds.* An allocation that finds the space above the threshold leads a round of the
@@ -178,8 +195,9 @@ a bearer handle over the child record. Settlement proper still allocates nothing
 ## 5. Transactions (ADR-006)
 
 Instrumentation follows authority: only storage that two executions can hold authority over at
-once — shared regions, globals and class-side state, live-shared lexical cells — needs conflict
-detection. Process-owned, actor-owned and borrowed storage is single-writer for an attempt.
+once — shared regions, `var` class variables, live-shared lexical cells — needs conflict
+detection. Process-owned, actor-owned and borrowed storage is single-writer for an attempt, and
+sealed class-side and global bindings (ADR-014) are immutable, so they need none.
 
 Shared-domain locations are `VersionedCell { value, orec }` with `orec ∈ { Unlocked(v) |
 TxLocked(attempt) | Granted(lease) }` and a global clock (TL2-hybrid): transactional reads
@@ -208,12 +226,52 @@ slot reads, rolls back, establishes the receiving continuation and reconstructs 
 every process reserves a receiving-domain `TransactionFailure` per outstanding boundary so
 reporting never needs allocation.
 
-## 6. Syntax, sources, image (ADR-004, ADR-005)
+## 6. Syntax, sources, image (ADR-004, ADR-005, ADR-012, ADR-013, ADR-014)
 
-Standard Smalltalk-80/ANSI syntax, unextended (decision D6). Immutable bindings are method and
-block arguments; an immutable local is a binding block `[:x | ...] value: expr` that the compiler
-inlines like `ifTrue:`. Capture plans are ordinary keyword messages resolved against the
-compiler's capture manifests. Declarations (value classes, escape schemas) are data in the Tonel
+Standard Smalltalk-80/ANSI syntax first (decision D6): every extension is a shortcut defined by
+its desugaring to a standard form. Method and block arguments are immutable bindings; an
+immutable local is a binding block `[:x | ...] value: expr` that the compiler inlines like
+`ifTrue:`.
+
+**Temporaries are immutable by default (ADR-012, implemented 2026-10-17).** `| x |` is an
+assign-once binding (one assignment statement at its declaring level, before any read or
+capture; `[:x | rest] value: expr` at that statement), `| x := expr |` an initialised one, and
+only `| var y |` is a mutable cell. The compiler enforces the rule (`mt_compiler::bindings`),
+records bindings as `#binding` slots written only by `popBindTemporary` and imports them by copy
+(`#immutableBinding` in manifests), so captures of bindings need no snapshot plan; a captured
+binding is never rebound (a re-executed inlined block that would rebind one compiles as a real
+block). Classic code loads under the package policy `#temporaries : #classic` or is converted by
+`manytalk convert`, whose result compiles to the classic bytecode up to the reclassification;
+`manytalk lint` reports plan entries that name bindings or names the block does not capture.
+
+**Capture and authority plans are values (ADR-013).** Every boundary-crossing operation has a
+plain form and one `under:` form (`futureUnder:`, `Task execute:under:`, `asSafeCallableUnder:`,
+from M4 `fork:under:` and the parallel collection operations). The argument is a `CapturePlan`
+composed with `,` from snapshot names, `BorrowRequest`s and `AllocationRequest`s, or built with a
+cascade (`CapturePlan build:`); a literal Symbol array is the snapshot shorthand, resolved against
+the compiler's capture manifest at compile time. A plan is inert, validated whole before
+acceptance, determines the ledger reservation, and is never read from a scope or a process.
+In M2 a plan carries snapshot names only: futures, tasks, generators and safe callables reject
+borrow and allocation requests with `InvalidCapture` before acceptance (§4.21.2), and the
+runtime resolves the `CapturePlan` value itself (`mt_interp::capture::resolve_plan`).
+
+**Class-side state is sealed (ADR-014, implemented 2026-10-17).** Class variables, class-side
+instance variables and the global bindings are bound during their class's initialisation — the
+boot phase for the corpus — and sealed afterwards (`Smalltalk bootstrapSeal`), so their reads are
+plain loads and need no versioned-cell protocol; a `var` class variable (`'var Armed'`) stays a
+shared versioned cell. The sealed state is an H1 tag: a sealed binding is tag 1, which the access
+barrier already refuses to write (`ImmutableError`), and a class side is sealed when its
+metaclass's declarations record is, which the class-side store path checks before the ADR-011 E.3
+validation. Every rebinding is code modification (§28.3): `Smalltalk at:put:` today (it advances
+the code-modification epoch and is refused inside a transaction), class redefinition and
+re-initialisation after a change with M7. Mutable system state lives behind services, which are
+actors from M3 (`Transcript`, `SystemChangeNotifier`, later `PackageManager`).
+
+ADR-012, ADR-013 and ADR-014 are implemented: the corpus passes every plan with `under:`
+(`manytalk lint` rewrites a keyword-per-facet selector), and the boot phase seals class-side
+state and global bindings.
+
+Declarations (value classes, escape schemas) are data in the Tonel
 class header, loaded through privileged primitives. The image format carries a header (format
 version, hash salt, corpus content hash), a protected-metadata segment (class table,
 region/subdivision tables, `IdTable` and generator state, value descriptors, equality domains,

@@ -165,8 +165,69 @@ a stand-alone file viewer:
   one `notFound` round trip over a real socket, and `tools/browser_check.py` drives the menu and
   the browser down to a method source in headless Chrome.
 
+## Implementation notes (M2, one task per connection, 2026-10-17)
+
+The accept-and-spawn model of the amended Decision (ADR-011 H.5) landed with work stream E of
+M2; where the code departs from H.5, the departure and its reason:
+
+- **The acceptor and the task.** `HttpServer run` is the acceptor (its process is named `web
+  server`): one turn accepts with a short timeout (`netAccept` parks it, ADR-011 B.3), spawns
+  `Task execute: [ (ConnectionTask onHandle: h token: t assetsDir: a queueReference: q
+  controlReference: c sessionClass: s) run ]` with the six method arguments as the only
+  imports (immutable bindings holding a SmallInteger, two Strings or nil, two
+  `SharedReference`s and a class — never `self`, a block or a socket object), fans the
+  transcript out and forgets finished tasks. The task body is `ConnectionTask` in `Web-Server`
+  rather than `ToolSession` itself: the HTTP phase (head wait, routing, upgrade) is the
+  server's, the session class is a parameter (`HttpServer sessionClass:` replaces the M1
+  `onWebSocket:` block, which could not cross a boundary), and `ToolSession run` is the loop the
+  task runs after the upgrade. Routing moved from `HttpServer` into `HttpRequestHandler`, which
+  the acceptor's tests and every task share; the task builds its own handler from the token
+  text (`SessionToken withText:`), so the acceptor shares no object with a connection.
+- **Waits are polls.** A session waits for its next message with `hasInput:` — a `netRead`
+  of one poll slice (20 ms) that parks the task — and serves its transcript queue between
+  polls; the head wait of a fresh connection is the same poll up to the ten-second head
+  timeout. The alternative, a read with no timeout, would hold a thread of the blocking-service
+  pool per idle connection (`mt-net` has no readiness primitive; ADR-007 forbids the
+  dependency a `poll(2)`/kqueue loop would need), and the server could not wake a parked task
+  for transcript text anyway. The pool has four threads (`manytalk`'s `POOL_THREADS`); every
+  operation is short, so more waiters than threads queue for at most a slice each.
+- **Transcript fan-out** is as H.5 wrote it — `transcriptWrite` to the host device,
+  `transcriptTake` (new, `TranscriptStream >> privateTake`, external input; the CLI device
+  keeps at most 1 MiB untaken) once per acceptor turn, one `SharedQueue` per connection fed by
+  the acceptor and drained by the session — with two details: the session's subscription is a
+  cell of a second, two-cell `SharedStorage` per connection (cell 1 the state `#request` /
+  `#session`, cell 2 the subscription), written by the task and read by the acceptor, so the
+  acceptor offers text to subscribed sessions only; and a full queue drops the piece for that
+  session (`ServerConnection >> offerTranscript:` never waits — the acceptor must not block on
+  a session that is evaluating). The event therefore follows the evaluation's reply instead of
+  preceding it as in M1 (the listener ran synchronously in the writing process); the Rust test
+  and the browser check accept either order.
+- **The connection table stays process-owned.** H.5 recorded `handle -> (task, queue)` in a
+  single-writer `SharedDictionary`, but a `Task` is owner-bound and rejected by shared storage
+  (ADR-011 C.5), and only the acceptor reads the table; it is an `OrderedCollection` of
+  `ServerConnection` records (handle, task, queue, control reference). `pruneFinished` reads
+  each task's observation state and reports a failed task on the Transcript; `shutDown` cancels
+  every task (ADR-011 B.4) and closes the listener.
+- **The processes tool.** `diag.processes` answers `RuntimeDiagnostics processes` and
+  `ledgerCounts` as `{ processes, ledger }`; `lifecycle.self` answers the session's own name and
+  priority (H.10). `<mt-processes>` labels the two kinds *lifecycle* and *diagnostics*, marks
+  this connection's row, refreshes on demand or every second, and hides `terminal` rows by
+  default: the scheduler keeps a settled process in its slot (ADR-011 A.1), so every served
+  asset request leaves one, and a long-running server accumulates them (an open point for the
+  scheduler: releasing a child's slot after settlement, since the handle carries the outcome).
+- **Verification.** `HttpServerTest` (16 tests: routing, whole connections, the
+  `ConnectionTask` over a `MemorySocket`, a real `Task` spawned for a handle no socket answers
+  to, the device's take protocol, the fan-out records), `ToolSessionTest` (the fan-out driven
+  step by step, `diag.processes`, `lifecycle.self`), `crates/manytalk/tests/serve.rs` (the
+  event and the reply in either order; two tabs at once with `diag.processes` listing both
+  connection tasks) and `tools/browser_check.py --two-tabs` (the exit criterion of ADR-011 I:
+  observed 2026-10-17, the second tab answered after 16 ms while the first tab's evaluation
+  took 3.4 s, both tasks listed, `two_tabs.ok` true).
+
 ## Open questions
 
+- Releasing a settled child's scheduler slot (the processes tool and the server's memory grow
+  by one record per served request until then).
 - Passing the network error kind into the image (for example `<primitive: #name error: code>`).
 - Optional TLS or Unix-socket binding for remote development scenarios (not baseline).
 - A clean stop from the terminal (today Ctrl-C ends the process; a `session.stop` operation or a

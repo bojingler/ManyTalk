@@ -8,24 +8,26 @@
 //! finally re-arms the process with `run`, which it drives without a step budget
 //! ([`Session::send_with`]) until the server returns or fails.
 //!
-//! # Process model (interim, ADR-008 implementation notes)
+//! # Process model (ADR-011 H.5, ADR-008)
 //!
-//! The whole server — listener, HTTP connections and WebSocket sessions — is one logical
-//! process that polls its sockets with short timeouts (`HttpServer` class comment). Since M2
-//! slice 1 the process runs under the reference executor: `netAccept` and `netRead` park it
-//! (ADR-011 B.3) and the pool's completion wakes it, so the interpreter thread never blocks in
-//! the operating system. Nothing about connections or sessions lives in Rust: the oop of the
-//! server object is pinned ([`mt_interp::Interpreter::pinned`]) only so that it survives
+//! The server process is the acceptor: `HttpServer run` parks on `netAccept` (ADR-011 B.3)
+//! and spawns one `Task` per accepted connection (`ConnectionTask`), which reads the request,
+//! checks the token, serves the asset or upgrades to a WebSocket and runs the `ToolSession`;
+//! the executor interleaves the acceptor and every connection task, so an evaluation that does
+//! not return blocks its own connection only. Transcript output reaches this host's device
+//! through `transcriptWrite` and goes back to the acceptor through `transcriptTake`
+//! ([`crate::host::ReportSink::untaken`]), which fans it out to the subscribed sessions over
+//! per-connection `SharedQueue`s. Nothing about connections or sessions lives in Rust: the oop
+//! of the server object is pinned ([`mt_interp::Interpreter::pinned`]) only so that it survives
 //! collections between the sends that read its URL and the send that runs it. Ctrl-C ends the
-//! process; the operating system closes the listener with it, and the image on disk is
-//! untouched. WS-E's accept-and-spawn server (one task per connection) replaces the single
-//! process.
+//! process; the operating system closes the listener and the connections with it, and the
+//! image on disk is untouched.
 //!
 //! # Output policy (SECURITY.md)
 //!
 //! Standard output carries the URL line, which is the one place the token appears, and the
 //! hint; everything else goes to standard error. Transcript output is not echoed: browser
-//! sessions receive it through `Transcript` listeners, and the host discards it otherwise
+//! sessions receive it through the take buffer, and the host keeps no other copy
 //! ([`crate::host::HostSettings::discard_transcript`]), so the server never accumulates it.
 
 use std::io::Write;

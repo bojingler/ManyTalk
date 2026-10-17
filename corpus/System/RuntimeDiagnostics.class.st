@@ -16,7 +16,11 @@ endpointsCapacity. pendingEndpoints. readyEndpoints. abandonedEndpoints. discard
 sharedStorages }, comparable before and after an operation (X-27.6.10-01 is one equality).
 checkpointTrace answers the checkpoint names passed since the last script install (or clear), in
 pass order: the oracle a seed replays. collectGarbage runs a stop-the-world collection led by the
-calling worker and answers the collection count (M2 slice 2, ADR-011 A.2)."
+calling worker and answers the collection count (M2 slice 2, ADR-011 A.2).
+
+Code modification (ADR-014): codeModificationEpoch answers the code-modification epoch of §28.3,
+which advances with every method installation and removal and every Smalltalk at:put:; isSealed:
+answers whether the class side of a class, or the global binding a Symbol names, is sealed."
 Class {
 	#name : #RuntimeDiagnostics,
 	#superclass : #IdentityObject,
@@ -53,6 +57,25 @@ RuntimeDiagnostics class >> collectGarbage [
 	HandOverTest checks word by word."
 	<primitive: #collectGarbage>
 	self primitiveFailed
+]
+
+{ #category : #'code modification' }
+RuntimeDiagnostics class >> codeModificationEpoch [
+	"The code-modification epoch of §28.3 as an Integer: it advances with every method
+	installation or removal and every Smalltalk at:put: (ADR-014 §3), so two readings around an
+	operation tell whether it was code modification."
+	<primitive: #codeModificationState>
+	self primitiveFailed
+]
+
+{ #category : #'code modification' }
+RuntimeDiagnostics class >> isSealed: aClassOrSymbol [
+	"Whether the class side of a class (its class variables and class-side instance variables not
+	declared var), or the global binding a Symbol names, is sealed (ADR-014): read-only to
+	ordinary execution, rebound only by code modification."
+	<primitive: #codeModificationState>
+	aClassOrSymbol isSymbol ifTrue: [ ^ KeyNotFound signalFor: aClassOrSymbol ].
+	^ InvalidArgument signal: 'isSealed: takes a class or the name of a global'
 ]
 
 { #category : #scheduling }

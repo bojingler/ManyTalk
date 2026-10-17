@@ -45,7 +45,7 @@ MemorySocket >> next: count timeout: milliseconds [
 { #category : #reading }
 MemorySocket >> readUntilDoubleCrlf: maxBytes timeout: milliseconds [
 	"The bytes before the first CR LF CR LF, consuming the terminator too; nil when the data ends first."
-	| index |
+	| var index |
 	index := position.
 	[ index + 3 <= bytes size ] whileTrue: [
 		((bytes at: index) = 13 and: [ (bytes at: index + 1) = 10 and: [ (bytes at: index + 2) = 13 and: [ (bytes at: index + 3) = 10 ] ] ])

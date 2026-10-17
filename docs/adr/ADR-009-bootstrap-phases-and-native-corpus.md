@@ -141,6 +141,22 @@ written so that the later stages — Level 0 ordered speculation above all — c
   whenever a work stream meets a compatibility question it appends a row (classic behaviour,
   ManyTalk behaviour, bridge idea, status) and moves on.
 
+## Amendment (ADR-014, 2026-10-17)
+
+The boot phase ends by sealing class-side state: `Smalltalk bootstrap` runs `bootstrapGlobals`,
+`bootstrapClasses`, then `bootstrapSeal` (every class variable and class-side instance variable
+not declared `var`, and the `#globals` bindings of the package manifests, become read-only), then
+`bootstrapCheck`. Class-side state of the native corpus is therefore boot-time constants; mutable
+system state lives behind services (ADR-014 §5), which from M3 are actors that can be saved idle
+in the image.
+
+*Implemented 2026-10-17 (WS-B4, ADR-014 implementation notes):* `bootstrapSeal` sends
+`privateSealClassSide` to every class (`Object withAllSubclasses`) and `privateSealGlobals` to
+`Smalltalk`; both reach the privileged primitive `bindingsSeal`, which only the boot process may
+run — its home region is the image-shared region, the same privilege that lets it allocate shared
+storage. Every global binding is sealed, the class names included, not only the `#globals`. Two
+builds stay byte-identical.
+
 ## Consequences
 
 - `manytalk build` = lower → boot → save; `run` initialises nothing; `test` drives one process

@@ -741,9 +741,12 @@ pub fn compile_doit_into_image(
 /// no package), the superclass's and its metaclass's `SUBCLASSES` extended, the `CLASS_TABLE`
 /// special array grown to hold the two new entries, and the value descriptor established
 /// through `mt_values::Values::declare_value_class` (fields = the superclass chain's fields
-/// followed by `own_fields`, a fresh nominal domain). Answers the class object; **the name is
-/// not bound** — the corpus façade decides about `Smalltalk` (§1.10). Nothing is created
-/// when the declaration is rejected.
+/// followed by `own_fields`, a fresh nominal domain). The class side is **sealed** when the
+/// definition completes (ADR-014 §1): the metaclass's declarations record
+/// (`class_object::CLASS_SIDE_DECLARATIONS`) is an empty read-only Array — a run-time value
+/// class declares no class-side variables and has no class-side `initialize`. Answers the class
+/// object; **the name is not bound** — the corpus façade decides about `Smalltalk` (§1.10).
+/// Nothing is created when the declaration is rejected.
 ///
 /// `name` is the class-name Symbol, `superclass` a value class object (`ValueObject` for the
 /// façade), `own_fields`, `equality_key` and `constraints` interned Symbols of the image.
@@ -912,6 +915,11 @@ pub fn define_value_class(
     let no_names = live
         .allocate(live.array_class, Format::Pointers, 0, Tag::RUNTIME)
         .map_err(lower)?;
+    // The class side's declarations record (ADR-014): no `var` declarations; sealed below,
+    // when the definition is complete.
+    let declarations = live
+        .allocate(live.array_class, Format::Pointers, 0, Tag::RUNTIME)
+        .map_err(lower)?;
     fill(
         &mut live,
         metaclass,
@@ -920,7 +928,7 @@ pub fn define_value_class(
         class_object::encode(Format::Pointers, class_side_len as u32),
         nil_h,
         no_names,
-        nil_h,
+        declarations,
         class,
         meta_index,
         class_object::KIND_IDENTITY,
@@ -986,5 +994,10 @@ pub fn define_value_class(
         .map_err(lower)?;
     live.set_slot(table, meta_index.get() as usize, metaclass)
         .map_err(lower)?;
+    // ADR-014 §1: a class defined at run time is sealed when its definition completes. A value
+    // class has neither a class-side `initialize` nor class-side variables of its own, so the
+    // definition is complete here: the inherited class-side instance variables (`nil`) become
+    // constants, and only a superclass's `var` declaration stays writable.
+    live.freeze(declarations).map_err(lower)?;
     live.oop(class).map_err(lower)
 }

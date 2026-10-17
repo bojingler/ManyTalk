@@ -3,7 +3,15 @@ accept the character-sink protocol (nextPut:, nextPutAll:, show:, print:, <<, cr
 each nextPutAll: hands its String to the transcriptWrite primitive, an external effect (spec
 §30.1) that the hosting tool displays: the terminal for manytalk run, the browser transcript for
 manytalk serve. Writing inside a transaction requires a transaction-compatible interface
-(§6.7); the baseline rejects it with TransactionEffectError."
+(§6.7); the baseline rejects it with TransactionEffectError.
+
+The hosting tool's device keeps what was written until it is taken: privateTake (the
+transcriptTake primitive, ADR-011 C.4) answers the text accumulated since the last take, or nil.
+It is a single-taker protocol for the web server of ADR-008 (HttpServer, M2), which takes the
+text once per turn of its accept loop and fans it out to its browser sessions over per-connection
+SharedQueues (ADR-011 H.5); application code has no reason to take, and two takers would each see
+half of the output. The listener registry (addListener:) admits SafeCallables only and stays for
+in-image listeners; milestone M3 replaces the device round trip with the Transcript actor."
 Class {
 	#name : #TranscriptStream,
 	#superclass : #IdentityObject,
@@ -43,6 +51,15 @@ TranscriptStream >> addListener: aListener [
 { #category : #listening }
 TranscriptStream >> removeListener: aOneArgumentBlock [
 	^ listeners remove: aOneArgumentBlock ifAbsent: [ nil ]
+]
+
+{ #category : #private }
+TranscriptStream >> privateTake [
+	"The text written to the hosting tool's device since the last take, as a fresh String, or
+	nil when nothing was written (ADR-011 C.4, H.5). An external input (§30.1). One taker: the
+	web server (HttpServer >> distributeTranscript), which fans the text out to its sessions."
+	<primitive: #transcriptTake>
+	self primitiveFailed
 ]
 
 { #category : #private }

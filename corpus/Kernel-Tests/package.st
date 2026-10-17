@@ -12,10 +12,11 @@ decision. SchedulerTest covers the reference executor and the slice-1 concurrenc
 ADR-011 (futures, scripted interleavings, cancellation at a park, the diagnostics). The M2
 corpus protocol of ADR-011 H has its tests here too: SharedQueueTest and SharedDictionaryTest
 (H.2), GeneratorTest (H.7), TestRunnerTest with its TestRunnerFixture (H.4; the isolated leg
-waits for awaitOutcome) and ContextReflectionTest (tempNames, §28.1). The memory-model tests of
-ADR-015 §6 run in the parallel soak: HandOverTest checks owned words and bytes after each
-hand-over between workers (migration, a collection led elsewhere, a claimed transfer unit, a
-published value), and SharedCellLitmusTest runs the store-buffering, message-passing and IRIW
-shapes on shared cells. Kernel packages never
+waits for awaitOutcome) and ContextReflectionTest (tempNames, §28.1); CapturePlanTest covers the
+plan value of ADR-013 and the rule that the under: façades of independent operations take
+snapshot entries only. The memory-model tests of ADR-015 §6 run in the parallel soak:
+HandOverTest checks owned words and bytes after each hand-over between workers (migration, a
+collection led elsewhere, a claimed transfer unit, a published value), and SharedCellLitmusTest
+runs the store-buffering, message-passing and IRIW shapes on shared cells. Kernel packages never
 require SUnit; this package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

@@ -589,8 +589,9 @@ fn is_task(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
     interp.is_instance_of_well_known(heap, oop, well_known_classes::TASK)
 }
 
-/// `BlockClosure >> privateSpawnSnapshotting: names transferTo: receiverOrNil on: poolOrNil
-/// controlled: aBoolean` (ADR-011 C.4; the slice-1 skeleton, see the module documentation).
+/// `BlockClosure >> privateSpawnUnder: aCapturePlan transferTo: receiverOrNil on: poolOrNil
+/// controlled: aBoolean` (ADR-011 C.4, ADR-013; the slice-1 skeleton, see the module
+/// documentation).
 pub fn child_create(
     interp: &mut Interpreter,
     heap: &mut Heap,

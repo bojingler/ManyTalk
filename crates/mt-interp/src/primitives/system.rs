@@ -3,9 +3,10 @@
 
 use mt_authority::{AccessFault, Denied, read_bytes};
 use mt_core::layout::{
-    IMAGE_SHARED_TAG, global_binding, globals_table, special_objects, well_known_classes,
+    IMAGE_SHARED_TAG, class_object, global_binding, globals_table, special_objects,
+    well_known_classes,
 };
-use mt_core::{Oop, Pid, Tag};
+use mt_core::{Format, Oop, Pid, Tag};
 use mt_heap::{AllocRequest, Heap, Roots};
 use mt_process::{FaultCompletion, Marker, Process, WaitReason};
 
@@ -59,7 +60,16 @@ pub fn global_at(
     )?))
 }
 
-/// `SystemDictionary >> at:put:` (§1.10, §28.3): binds or rebinds a global.
+/// `SystemDictionary >> at:put:` (§1.10, §28.3; ADR-014 §3): binds a new global or rebinds an
+/// existing one, sealed or not, as **code modification**. Refused before any effect inside a
+/// transaction (`TransactionEffectError`: ordinary code modification is forbidden there,
+/// §28.3) and for a value that may not be shared (`BoundaryViolation`, ADR-011 E.3, §4.9). Then
+/// the binding holds the value and is **sealed** — read-only (tag 1), so an ordinary store
+/// (`storeGlobal`) or a reflective one into it fails with `ImmutableError` — and the
+/// code-modification epoch advances, invalidating every assumption that depends on the binding
+/// (the method cache today; Level 0 and the change records of M7 later). A sealed binding is
+/// rebound by a physical store (`rebind`): it never becomes writable to another path, so no
+/// ordinary store can slip in between.
 pub fn global_at_put(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -71,7 +81,19 @@ pub fn global_at_put(
         return Ok(PrimResult::Fail);
     }
     if process.txn.is_some() {
-        return Ok(PrimResult::Fail);
+        process.stack.truncate(call.base - 1);
+        return Ok(
+            match interp.signal_named(
+                heap,
+                process,
+                global_names::TRANSACTION_EFFECT_ERROR,
+                "binding modification inside a transaction (code modification, §28.3)",
+                FaultCompletion::PushValue,
+            ) {
+                Some(step) => PrimResult::Control(step),
+                None => PrimResult::Fail,
+            },
+        );
     }
     // A global binding is shared storage (ADR-011 E.3, §4.9): the value must be admissible for
     // repeated sharing; `BoundaryViolation` before any binding is created or changed.
@@ -94,6 +116,8 @@ pub fn global_at_put(
             )?;
             rt_set_slot(heap, binding, global_binding::KEY, call.arg(process, 0))?;
             rt_set_slot(heap, binding, global_binding::VALUE, call.arg(process, 1))?;
+            // A global created at run time is sealed when bound (ADR-014 §3).
+            heap.set_tag(binding, Tag::IMMUTABLE);
             interp.scratch.push(binding);
             let globals = special(heap, interp, special_objects::GLOBALS)?;
             let size = rt_int(heap, globals, globals_table::SIZE)? as usize;
@@ -119,8 +143,9 @@ pub fn global_at_put(
         let mut bindings = rt_slot(&stop, globals, globals_table::BINDINGS)?;
         if let Some(i) = global_index(interp, &stop, key)? {
             let binding = rt_slot(&stop, bindings, i)?;
-            rt_set_slot(&mut stop, binding, global_binding::VALUE, value)?;
+            rebind(&mut stop, binding, value);
             interp.epoch_store_hook(0);
+            interp.bump_code_epoch();
             drop(stop);
             interp.scratch.truncate(mark);
             return Ok(PrimResult::Return(value));
@@ -178,6 +203,155 @@ pub fn global_at_put(
         interp.scratch.truncate(mark);
         return Ok(PrimResult::Return(call.arg(process, 1)));
     }
+}
+
+/// The code-modification store into a global binding (ADR-014 §3): the value is written
+/// physically and the binding is left sealed (tag 1). Every other path refuses to write a
+/// sealed binding — the access barrier answers `ImmutableError`, the trusted slot writer refuses
+/// tag 1 — so this is the only writer of a sealed binding.
+fn rebind(heap: &mut Heap, binding: Oop, value: Oop) {
+    heap.set_slot(binding, global_binding::VALUE, value);
+    heap.set_tag(binding, Tag::IMMUTABLE);
+}
+
+/// Whether `process` is the privileged boot process: its home region is the image-shared
+/// region (`Interpreter::new_shared_process`, ADR-009), which no application process has.
+fn is_boot_process(interp: &Interpreter, process: &Process) -> bool {
+    process.authority.home.region == interp.authority.shared_region()
+}
+
+/// The class side's declarations record of a class object (ADR-014): its metaclass's
+/// `class_object::CLASS_SIDE_DECLARATIONS` Array; `None` for anything but a class object, `Some`
+/// of `nil` for a metaclass without a record.
+fn class_side_declarations(
+    interp: &Interpreter,
+    heap: &Heap,
+    class: Oop,
+) -> Result<Option<Oop>, VmError> {
+    let metaclass = interp.class_of(heap, class)?;
+    if !interp.is_instance_of_well_known(heap, metaclass, well_known_classes::METACLASS) {
+        return Ok(None);
+    }
+    let declarations = rt_slot(heap, metaclass, class_object::CLASS_SIDE_DECLARATIONS)?;
+    let is_record = declarations.is_reference()
+        && declarations != interp.nil
+        && heap.format(declarations) == Format::Pointers;
+    Ok(Some(if is_record { declarations } else { interp.nil }))
+}
+
+/// `Class >> privateSealClassSide` and `SystemDictionary >> privateSealGlobals` (ADR-014 §1,
+/// §3): seal class-side state and global bindings, answering the receiver (idempotent).
+/// **Privileged**: only the boot process (the shared-region process that runs `Smalltalk
+/// bootstrap`, ADR-009) may seal; in any other process, and inside a transaction, the primitive
+/// fails into the method body. The run-time code-modification paths seal without it:
+/// `globalAtPut` seals what it binds, and a value class defined at run time is sealed by its
+/// definition (`mt_boot::define_value_class`).
+///
+/// - A class: every class-variable binding of the class whose name its declarations record
+///   does not list (`var`) becomes read-only (tag 1), so the access barrier refuses ordinary
+///   and reflective stores with `ImmutableError` and reads stay plain loads; then the record
+///   itself becomes read-only, which the class-side store path reads as "class-side instance
+///   variables not declared `var` are constants" (`Interpreter::is_sealed_class_side_slot`).
+///   A metaclass without a record gets an empty one first.
+/// - The system dictionary (`Smalltalk`): every global binding becomes read-only — the
+///   `#globals` of the manifests, the class names and every other boot-time global; rebinding
+///   one is `Smalltalk at:put:`.
+///
+/// A sealed tag is dispatched before any authority-cache probe (ADR-002), and only the boot
+/// process runs, so no quiescence handshake is needed.
+pub fn bindings_seal(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    if process.txn.is_some() || !is_boot_process(interp, process) {
+        return Ok(PrimResult::Fail);
+    }
+    let receiver = call.receiver(process);
+    if receiver == special(heap, interp, special_objects::SMALLTALK)? {
+        let globals = special(heap, interp, special_objects::GLOBALS)?;
+        let bindings = rt_slot(heap, globals, globals_table::BINDINGS)?;
+        let size = rt_int(heap, globals, globals_table::SIZE)? as usize;
+        for i in 0..size {
+            let binding = rt_slot(heap, bindings, i)?;
+            heap.set_tag(binding, Tag::IMMUTABLE);
+        }
+        return Ok(PrimResult::Return(receiver));
+    }
+    let Some(mut declarations) = class_side_declarations(interp, heap, receiver)? else {
+        return Ok(PrimResult::Fail);
+    };
+    if declarations == interp.nil {
+        let array_class = interp.require_class(well_known_classes::ARRAY)?;
+        declarations = interp.alloc(
+            heap,
+            process,
+            AllocRequest::pointers(array_class, 0).with_tag(Tag::RUNTIME),
+        )?;
+        let metaclass = interp.class_of(heap, call.receiver(process))?;
+        rt_set_slot(
+            heap,
+            metaclass,
+            class_object::CLASS_SIDE_DECLARATIONS,
+            declarations,
+        )?;
+    }
+    let class = call.receiver(process);
+    let bindings = rt_slot(heap, class, class_object::CLASS_VARIABLES)?;
+    if bindings.is_reference()
+        && bindings != interp.nil
+        && heap.format(bindings) == Format::Pointers
+    {
+        for i in 0..heap.len(bindings) {
+            let binding = rt_slot(heap, bindings, i)?;
+            let key = rt_slot(heap, binding, global_binding::KEY)?;
+            let declared_var = (0..heap.len(declarations))
+                .any(|j| rt_slot(heap, declarations, j).is_ok_and(|name| name == key));
+            if !declared_var {
+                heap.set_tag(binding, Tag::IMMUTABLE);
+            }
+        }
+    }
+    heap.set_tag(declarations, Tag::IMMUTABLE);
+    Ok(PrimResult::Return(class))
+}
+
+/// `RuntimeDiagnostics class >> codeModificationEpoch` and `isSealed:` (§31 diagnostics;
+/// ADR-014 §3): the code-modification epoch of §28.3 as an Integer — it advances with every
+/// method installation and removal and every `Smalltalk at:put:` — and whether a class side (a
+/// class argument) or a global binding (a Symbol naming a global) is sealed. Implementation
+/// observations outside the logical APIs; the arity selects the answer. Fails for an argument
+/// that is neither a class nor the name of a global.
+pub fn code_modification_state(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    if call.arity == 0 {
+        // A counter of code modifications: it stays far below the SmallInteger range.
+        let epoch = interp.code_epoch().min(1 << 60) as i64;
+        return Ok(PrimResult::Return(small(epoch)));
+    }
+    let subject = call.arg(process, 0);
+    if is_symbol(interp, heap, subject) {
+        let Some(i) = global_index(interp, heap, subject)? else {
+            return Ok(PrimResult::Fail);
+        };
+        let globals = special(heap, interp, special_objects::GLOBALS)?;
+        let bindings = rt_slot(heap, globals, globals_table::BINDINGS)?;
+        let binding = rt_slot(heap, bindings, i)?;
+        return Ok(PrimResult::Return(
+            interp.boolean(heap.tag(binding) == Tag::IMMUTABLE),
+        ));
+    }
+    Ok(match class_side_declarations(interp, heap, subject)? {
+        Some(declarations) => PrimResult::Return(
+            interp.boolean(declarations != interp.nil && heap.tag(declarations) == Tag::IMMUTABLE),
+        ),
+        None => PrimResult::Fail,
+    })
 }
 
 /// `SystemDictionary >> includesKey:`.
@@ -270,6 +444,27 @@ pub fn transcript_flush(
     Ok(PrimResult::Return(call.receiver(process)))
 }
 
+/// `TranscriptStream >> privateTake` (ADR-011 C.4, H.5): a fresh String holding the text the
+/// host's transcript device accumulated since the last take, or `nil` when there is none. The
+/// device concatenates whole Strings, so the bytes are UTF-8; anything else is repaired rather
+/// than refused. An external input (§30.1), like reading a clock.
+pub fn transcript_take(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    let Some(bytes) = interp
+        .host
+        .transcript_take()
+        .filter(|bytes| !bytes.is_empty())
+    else {
+        return Ok(PrimResult::Return(interp.nil));
+    };
+    let text = String::from_utf8_lossy(&bytes);
+    Ok(PrimResult::Return(interp.new_string(heap, process, &text)?))
+}
+
 /// Runs `f` with the host taken out of the interpreter so that both the process and the
 /// interpreter can serve as roots while the host allocates.
 pub(super) fn with_host<T>(
@@ -331,8 +526,26 @@ pub fn compiler_evaluate(
     let compiled = with_host(interp, heap, process, |host, heap, roots| {
         host.compile_and_install(heap, roots, &text, request)
     });
-    let Ok(method) = compiled else {
-        return Ok(PrimResult::Fail);
+    let method = match compiled {
+        Ok(method) => method,
+        // The compiler's own message names the line, column, problem and fix (ADR-012: `declare
+        // | var x |`); the workspace shows it instead of the body's generic fallback.
+        Err(crate::traits::HostError::Compilation(message)) => {
+            process.stack.truncate(call.base - 1);
+            return Ok(
+                match interp.signal_named(
+                    heap,
+                    process,
+                    "CompilationError",
+                    &message,
+                    FaultCompletion::PushValue,
+                ) {
+                    Some(step) => PrimResult::Control(step),
+                    None => PrimResult::Fail,
+                },
+            );
+        }
+        Err(_) => return Ok(PrimResult::Fail),
     };
     let receiver = if call.arity > 1 {
         call.arg(process, 1)

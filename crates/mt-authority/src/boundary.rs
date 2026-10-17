@@ -137,7 +137,7 @@ impl Violation {
             }
             Violation::Runtime(_) => "a runtime-protected object cannot cross the boundary",
             Violation::OrdinaryClosure => {
-                "an ordinary block cannot cross the boundary; convert it with asSafeCallableSnapshotting:"
+                "an ordinary block cannot cross the boundary; convert it with asSafeCallable or asSafeCallableUnder:"
             }
             Violation::Context => "a Context cannot cross the boundary",
             Violation::TransferDescriptorOutsidePublication => {
@@ -819,7 +819,7 @@ mod tests {
         assert!(
             Violation::OrdinaryClosure
                 .describe()
-                .contains("asSafeCallableSnapshotting:")
+                .contains("asSafeCallable or asSafeCallableUnder:")
         );
         assert_eq!(w.tag_a(), Tag(FIRST_DYNAMIC_TAG));
     }

@@ -7,8 +7,10 @@ answers a new concrete value class whose descriptor the runtime has validated an
 (#kind : #value, #fields, #equalityKey, #constraints); both forms reach the same privileged
 primitive, which is not an ordinary message protocol capable of redefining value semantics. The
 new class is answered, not bound: binding its name in Smalltalk is a separate synchronised
-binding modification (§1.10). Every declaration receives a fresh nominal equality domain, even
-when a class of the same name existed before (§1.7.2). I have no instances."
+binding modification (§1.10). Its class side is sealed when the definition completes (ADR-014
+§1): it declares no class-side variables and has no class-side initialize. Every declaration
+receives a fresh nominal equality domain, even when a class of the same name existed before
+(§1.7.2). I have no instances."
 Class {
 	#name : #ValueClass,
 	#superclass : #IdentityObject,

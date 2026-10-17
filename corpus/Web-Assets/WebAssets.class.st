@@ -8,7 +8,7 @@ Class {
 { #category : #routing }
 WebAssets class >> paths [
 	"Every request path served."
-	^ #('/' '/index.html' '/web/app.js' '/web/mt-transcript.js' '/web/mt-workspace.js' '/web/mt-browser.js' '/web/style.css')
+	^ #('/' '/index.html' '/web/app.js' '/web/mt-transcript.js' '/web/mt-workspace.js' '/web/mt-browser.js' '/web/mt-processes.js' '/web/style.css')
 ]
 
 { #category : #routing }
@@ -20,6 +20,7 @@ WebAssets class >> at: aPath [
 	aPath = '/web/mt-transcript.js' ifTrue: [ ^ self mtTranscriptJs ].
 	aPath = '/web/mt-workspace.js' ifTrue: [ ^ self mtWorkspaceJs ].
 	aPath = '/web/mt-browser.js' ifTrue: [ ^ self mtBrowserJs ].
+	aPath = '/web/mt-processes.js' ifTrue: [ ^ self mtProcessesJs ].
 	aPath = '/web/style.css' ifTrue: [ ^ self styleCss ].
 	^ nil
 ]
@@ -33,6 +34,7 @@ WebAssets class >> contentTypeFor: aPath [
 	aPath = '/web/mt-transcript.js' ifTrue: [ ^ 'text/javascript; charset=utf-8' ].
 	aPath = '/web/mt-workspace.js' ifTrue: [ ^ 'text/javascript; charset=utf-8' ].
 	aPath = '/web/mt-browser.js' ifTrue: [ ^ 'text/javascript; charset=utf-8' ].
+	aPath = '/web/mt-processes.js' ifTrue: [ ^ 'text/javascript; charset=utf-8' ].
 	aPath = '/web/style.css' ifTrue: [ ^ 'text/css; charset=utf-8' ].
 	^ nil
 ]
@@ -46,13 +48,14 @@ WebAssets class >> fileNameFor: aPath [
 	aPath = '/web/mt-transcript.js' ifTrue: [ ^ 'mt-transcript.js' ].
 	aPath = '/web/mt-workspace.js' ifTrue: [ ^ 'mt-workspace.js' ].
 	aPath = '/web/mt-browser.js' ifTrue: [ ^ 'mt-browser.js' ].
+	aPath = '/web/mt-processes.js' ifTrue: [ ^ 'mt-processes.js' ].
 	aPath = '/web/style.css' ifTrue: [ ^ 'style.css' ].
 	^ nil
 ]
 
 { #category : #assets }
 WebAssets class >> indexHtml [
-	"web/index.html, 3449 bytes."
+	"web/index.html, 4202 bytes."
 	^ '<!doctype html>
 <html lang="en">
 <head>
@@ -78,6 +81,9 @@ WebAssets class >> indexHtml [
       <button type="button" class="mt-menu-item" role="tab" id="menu-transcript" data-view="transcript"
               aria-controls="view-transcript" aria-selected="false" tabindex="-1"
               title="Transcript, full width">Transcript</button>
+      <button type="button" class="mt-menu-item" role="tab" id="menu-processes" data-view="processes"
+              aria-controls="view-processes" aria-selected="false" tabindex="-1"
+              title="Processes: this connection''s task (lifecycle) and the scheduler''s processes and ledger counts (diagnostics)">Processes</button>
     </nav>
     <span id="status" class="mt-status" data-state="disconnected" role="status">Not connected</span>
     <form id="token-form" class="mt-token" hidden autocomplete="off">
@@ -109,11 +115,18 @@ WebAssets class >> indexHtml [
         <h2 id="transcript-full-heading" class="mt-pane-title">Transcript</h2>
       </section>
     </section>
+    <section id="view-processes" class="mt-view mt-tools" role="tabpanel" aria-labelledby="menu-processes" data-view="processes" hidden>
+      <section class="mt-pane mt-pane-full" aria-labelledby="processes-heading">
+        <h2 id="processes-heading" class="mt-pane-title">Processes</h2>
+        <mt-processes></mt-processes>
+      </section>
+    </section>
   </main>
   <script type="module" src="/web/app.js"></script>
   <script type="module" src="/web/mt-transcript.js"></script>
   <script type="module" src="/web/mt-workspace.js"></script>
   <script type="module" src="/web/mt-browser.js"></script>
+  <script type="module" src="/web/mt-processes.js"></script>
 </body>
 </html>
 ' utf8Encoded
@@ -1194,8 +1207,377 @@ customElements.define(''mt-browser'', MtBrowser);
 ]
 
 { #category : #assets }
+WebAssets class >> mtProcessesJs [
+	"web/mt-processes.js, 13073 bytes."
+	^ '// <mt-processes>: the processes tool (ADR-008, ADR-011 H.10; docs/web-tools.md). Two kinds of
+// facts, labelled as such in the page:
+//   lifecycle.self   {}  → { name, priority }            the session''s own task: logical lifecycle
+//                                                        state it holds authority for (§8.11.7)
+//   diag.processes   {}  → { processes: [{ pid, name, band, state, waitKind, steps }],
+//                            ledger: { children, childrenCapacity, ... } }
+//                                                        RuntimeDiagnostics processes / ledgerCounts:
+//                                                        implementation observations (§31), not
+//                                                        lifecycle APIs — never used for decisions
+// The view refreshes on demand ("Refresh") and, when the checkbox is on, every second while the
+// view is shown and the connection is up. The row of this connection''s own task (the name
+// lifecycle.self answers) is marked, so two tabs show each other as "connection <n>" rows.
+// Processes in the state "terminal" (the scheduler keeps a settled process in its slot, ADR-011
+// A.1; every served request leaves one) are hidden unless "Show ended processes" is on; they
+// stay in the table''s DOM, so `processes` reports them.
+//
+// Light DOM only (the strict Content-Security-Policy forbids inline styles): classes live in
+// style.css under .mt-processes-* and .mt-table*. No method of this class carries a DOM method
+// name (append, remove, ...): see mt-transcript.js for why.
+
+import { client } from ''./app.js'';
+
+const COLUMNS = [
+  [''pid'', ''Pid''],
+  [''name'', ''Name''],
+  [''band'', ''Band''],
+  [''state'', ''State''],
+  [''waitKind'', ''Wait''],
+  [''steps'', ''Steps''],
+];
+const LEDGER_LABELS = {
+  children: ''children'',
+  childrenCapacity: ''children capacity'',
+  endpoints: ''endpoints'',
+  endpointsCapacity: ''endpoints capacity'',
+  pendingEndpoints: ''pending endpoints'',
+  readyEndpoints: ''ready endpoints'',
+  abandonedEndpoints: ''abandoned endpoints'',
+  discardedUnits: ''discarded units'',
+  regions: ''regions'',
+  sharedStorages: ''shared storages'',
+};
+const AUTO_REFRESH_MS = 1000;
+
+class MtProcesses extends HTMLElement {
+  #rows = null;
+  #ledger = null;
+  #self = null;
+  #status = null;
+  #autoBox = null;
+  #endedBox = null;
+  #timer = 0;
+  #unsubscribe = [];
+  #selfName = null;
+  #generation = 0;
+
+  connectedCallback() {
+    if (this.#rows === null) {
+      this.#build();
+    }
+    this.#unsubscribe.push(
+      client.events.on(''client.state'', (state) => {
+        if (state === ''connected'') {
+          this.refresh();
+          this.#schedule();
+        } else {
+          this.#stopTimer();
+        }
+      }),
+    );
+    document.addEventListener(''mt-view'', this.#onView);
+    if (client.isConnected) {
+      this.refresh();
+      this.#schedule();
+    } else {
+      this.#setStatus(''Connecting to the image…'', ''busy'');
+    }
+  }
+
+  disconnectedCallback() {
+    for (const unsubscribe of this.#unsubscribe) {
+      unsubscribe();
+    }
+    this.#unsubscribe = [];
+    document.removeEventListener(''mt-view'', this.#onView);
+    this.#stopTimer();
+  }
+
+  /** Whether the view refreshes itself every second. */
+  get autoRefresh() {
+    return this.#autoBox !== null && this.#autoBox.checked;
+  }
+
+  set autoRefresh(on) {
+    if (this.#autoBox !== null) {
+      this.#autoBox.checked = Boolean(on);
+    }
+    this.#schedule();
+  }
+
+  /** Whether processes in the state terminal are shown. */
+  get showEnded() {
+    return this.#endedBox !== null && this.#endedBox.checked;
+  }
+
+  set showEnded(on) {
+    if (this.#endedBox !== null) {
+      this.#endedBox.checked = Boolean(on);
+    }
+    this.#applyEnded();
+  }
+
+  /** The name of this connection''s own task, as the last refresh learnt it. */
+  get selfName() {
+    return this.#selfName;
+  }
+
+  /** The rows shown, as plain objects. */
+  get processes() {
+    return [...this.#rows.children].map((tr) => ({
+      pid: Number(tr.dataset.pid),
+      name: tr.dataset.name === '''' ? null : tr.dataset.name,
+      state: tr.dataset.state,
+      self: tr.dataset.self === ''true'',
+    }));
+  }
+
+  /** Asks the image for lifecycle.self and diag.processes and shows the answers. */
+  async refresh() {
+    const generation = ++this.#generation;
+    this.#setStatus(''Refreshing'', ''busy'');
+    try {
+      const [self, diagnostics] = await Promise.all([
+        client.request(''lifecycle.self''),
+        client.request(''diag.processes''),
+      ]);
+      if (generation !== this.#generation) {
+        return;
+      }
+      this.#render(self, diagnostics);
+      this.#setStatus(`Refreshed ${new Date().toLocaleTimeString()}`, ''idle'');
+    } catch (error) {
+      if (generation !== this.#generation) {
+        return;
+      }
+      const tag = error && error.tag ? ` [${error.tag}]` : '''';
+      this.#setStatus(`${error.message || String(error)}${tag}`, ''error'');
+    }
+  }
+
+  // -------------------------------------------------------------------------------------------
+
+  #onView = (event) => {
+    if (event.detail === ''processes'') {
+      if (client.isConnected) {
+        this.refresh();
+      }
+      this.#schedule();
+    } else {
+      this.#stopTimer();
+    }
+  };
+
+  #isShown() {
+    const panel = this.closest(''.mt-view'');
+    return panel === null || !panel.hidden;
+  }
+
+  #schedule() {
+    this.#stopTimer();
+    if (this.autoRefresh && client.isConnected && this.#isShown()) {
+      this.#timer = setInterval(() => {
+        if (client.isConnected && this.#isShown()) {
+          this.refresh();
+        } else {
+          this.#stopTimer();
+        }
+      }, AUTO_REFRESH_MS);
+    }
+  }
+
+  #stopTimer() {
+    if (this.#timer !== 0) {
+      clearInterval(this.#timer);
+      this.#timer = 0;
+    }
+  }
+
+  #render(self, diagnostics) {
+    this.#selfName = self && typeof self.name === ''string'' ? self.name : null;
+    const name = this.#selfName ?? ''(unnamed)'';
+    const priority = self && self.priority !== undefined && self.priority !== null ? `, priority ${self.priority}` : '''';
+    this.#self.textContent = `This connection runs in the task ${name}${priority}.`;
+
+    const processes = Array.isArray(diagnostics && diagnostics.processes) ? diagnostics.processes : [];
+    this.#rows.replaceChildren();
+    for (const row of processes) {
+      const tr = document.createElement(''tr'');
+      const isSelf = this.#selfName !== null && row.name === this.#selfName;
+      tr.dataset.pid = String(row.pid ?? '''');
+      tr.dataset.name = row.name ?? '''';
+      tr.dataset.state = row.state ?? '''';
+      tr.dataset.self = String(isSelf);
+      if (isSelf) {
+        tr.title = ''This connection'';
+      }
+      for (const [key] of COLUMNS) {
+        const td = document.createElement(''td'');
+        td.className = `mt-table-cell mt-table-${key}`;
+        const value = row[key];
+        td.textContent = value === null || value === undefined ? (key === ''name'' ? ''(unnamed)'' : '''') : String(value);
+        if (key === ''name'' && isSelf) {
+          td.textContent += ''  ← this connection'';
+        }
+        tr.append(td);
+      }
+      this.#rows.append(tr);
+    }
+    this.#rows.dataset.count = String(processes.length);
+    this.#applyEnded();
+
+    const ledger = diagnostics && typeof diagnostics.ledger === ''object'' && diagnostics.ledger !== null ? diagnostics.ledger : {};
+    this.#ledger.replaceChildren();
+    for (const [key, label] of Object.entries(LEDGER_LABELS)) {
+      if (!(key in ledger)) {
+        continue;
+      }
+      const dt = document.createElement(''dt'');
+      dt.textContent = label;
+      const dd = document.createElement(''dd'');
+      dd.textContent = String(ledger[key]);
+      dd.dataset.key = key;
+      this.#ledger.append(dt, dd);
+    }
+  }
+
+  #applyEnded() {
+    const show = this.showEnded;
+    let hidden = 0;
+    for (const tr of this.#rows.children) {
+      const ended = tr.dataset.state === ''terminal'';
+      tr.hidden = ended && !show;
+      if (tr.hidden) {
+        hidden += 1;
+      }
+    }
+    this.#rows.dataset.hidden = String(hidden);
+  }
+
+  #setStatus(text, kind) {
+    this.#status.textContent = text;
+    this.#status.dataset.kind = kind;
+  }
+
+  #checkbox(label, title, onChange) {
+    const wrapper = document.createElement(''label'');
+    wrapper.className = ''mt-check'';
+    wrapper.title = title;
+    const box = document.createElement(''input'');
+    box.type = ''checkbox'';
+    box.addEventListener(''change'', onChange);
+    wrapper.append(box, document.createTextNode(` ${label}`));
+    return [wrapper, box];
+  }
+
+  #build() {
+    this.classList.add(''mt-tool'', ''mt-processes'');
+    const bar = document.createElement(''div'');
+    bar.className = ''mt-toolbar'';
+    const refreshButton = document.createElement(''button'');
+    refreshButton.type = ''button'';
+    refreshButton.className = ''mt-button'';
+    refreshButton.textContent = ''Refresh'';
+    refreshButton.title = ''Ask the image for its processes and ledger counts now'';
+    refreshButton.addEventListener(''click'', () => this.refresh());
+    const [autoLabel, autoBox] = this.#checkbox(''Auto-refresh every second'',
+      ''Ask again every second while this view is shown'', () => this.#schedule());
+    this.#autoBox = autoBox;
+    const [endedLabel, endedBox] = this.#checkbox(''Show ended processes'',
+      ''Include processes in the state terminal: the scheduler keeps a settled process in its slot, so every served request leaves one'',
+      () => this.#applyEnded());
+    this.#endedBox = endedBox;
+    bar.append(refreshButton, autoLabel, endedLabel);
+
+    const body = document.createElement(''div'');
+    body.className = ''mt-processes-body'';
+
+    const selfSection = document.createElement(''section'');
+    selfSection.className = ''mt-processes-section'';
+    selfSection.dataset.kind = ''lifecycle'';
+    const selfHeading = document.createElement(''h3'');
+    selfHeading.className = ''mt-processes-heading'';
+    selfHeading.textContent = ''This connection'';
+    const selfKind = document.createElement(''span'');
+    selfKind.className = ''mt-kind'';
+    selfKind.dataset.kind = ''lifecycle'';
+    selfKind.textContent = ''lifecycle'';
+    selfKind.title = ''Logical lifecycle state the session holds authority for (§8.11.7): lifecycle.self'';
+    selfHeading.append('' '', selfKind);
+    this.#self = document.createElement(''p'');
+    this.#self.className = ''mt-processes-self'';
+    selfSection.append(selfHeading, this.#self);
+
+    const tableSection = document.createElement(''section'');
+    tableSection.className = ''mt-processes-section'';
+    tableSection.dataset.kind = ''diagnostics'';
+    const tableHeading = document.createElement(''h3'');
+    tableHeading.className = ''mt-processes-heading'';
+    tableHeading.textContent = ''Processes of the scheduler'';
+    tableHeading.append('' '', this.#kindBadge());
+    const note = document.createElement(''p'');
+    note.className = ''mt-processes-note'';
+    note.textContent = ''Diagnostics (§31): what RuntimeDiagnostics processes answers — pids, bands, scheduler states, wait kinds and step counts are implementation observations outside the logical lifecycle APIs, not facts to decide on. Every connection runs in its own task named connection <handle>; ended processes (state terminal) are hidden unless shown.'';
+    const table = document.createElement(''table'');
+    table.className = ''mt-table'';
+    const thead = document.createElement(''thead'');
+    const headRow = document.createElement(''tr'');
+    for (const [key, title] of COLUMNS) {
+      const th = document.createElement(''th'');
+      th.scope = ''col'';
+      th.className = `mt-table-head mt-table-${key}`;
+      th.textContent = title;
+      headRow.append(th);
+    }
+    thead.append(headRow);
+    this.#rows = document.createElement(''tbody'');
+    this.#rows.className = ''mt-table-rows'';
+    this.#rows.dataset.count = ''0'';
+    table.append(thead, this.#rows);
+    tableSection.append(tableHeading, note, table);
+
+    const ledgerSection = document.createElement(''section'');
+    ledgerSection.className = ''mt-processes-section'';
+    ledgerSection.dataset.kind = ''diagnostics'';
+    const ledgerHeading = document.createElement(''h3'');
+    ledgerHeading.className = ''mt-processes-heading'';
+    ledgerHeading.textContent = ''Admission ledger'';
+    ledgerHeading.append('' '', this.#kindBadge());
+    this.#ledger = document.createElement(''dl'');
+    this.#ledger.className = ''mt-processes-ledger'';
+    ledgerSection.append(ledgerHeading, this.#ledger);
+
+    body.append(selfSection, tableSection, ledgerSection);
+
+    this.#status = document.createElement(''div'');
+    this.#status.className = ''mt-processes-status'';
+    this.#status.setAttribute(''role'', ''status'');
+    this.#status.dataset.kind = ''idle'';
+
+    this.append(bar, body, this.#status);
+  }
+
+  #kindBadge() {
+    const badge = document.createElement(''span'');
+    badge.className = ''mt-kind'';
+    badge.dataset.kind = ''diagnostics'';
+    badge.textContent = ''diagnostics'';
+    badge.title = ''Implementation observations outside the logical lifecycle APIs (§31): diag.processes'';
+    return badge;
+  }
+}
+
+customElements.define(''mt-processes'', MtProcesses);
+' utf8Encoded
+]
+
+{ #category : #assets }
 WebAssets class >> styleCss [
-	"web/style.css, 8057 bytes."
+	"web/style.css, 10171 bytes."
 	^ '/* ManyTalk web tools. Light and dark follow the system; no external fonts or resources. */
 
 :root {
@@ -1633,6 +2015,137 @@ body {
 }
 
 .mt-browser-status[data-kind="error"] {
+  color: var(--mt-error);
+}
+
+/* Processes */
+
+.mt-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: var(--mt-muted);
+  font-size: 13px;
+}
+
+.mt-processes-body {
+  flex: 1;
+  min-height: 0;
+  padding: 12px;
+  overflow: auto;
+}
+
+.mt-processes-section {
+  margin-bottom: 16px;
+}
+
+.mt-processes-heading {
+  margin: 0 0 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--mt-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.mt-kind {
+  display: inline-block;
+  margin-left: 6px;
+  padding: 0 8px;
+  border-radius: 999px;
+  border: 1px solid var(--mt-border);
+  font-size: 11px;
+  font-weight: 500;
+  text-transform: none;
+  letter-spacing: 0;
+  vertical-align: middle;
+}
+
+.mt-kind[data-kind="lifecycle"] {
+  color: var(--mt-ok);
+  border-color: var(--mt-ok);
+}
+
+.mt-kind[data-kind="diagnostics"] {
+  color: var(--mt-warn);
+  border-color: var(--mt-warn);
+}
+
+.mt-processes-self,
+.mt-processes-note {
+  margin: 0 0 8px;
+  color: var(--mt-fg);
+  font-size: 13px;
+}
+
+.mt-processes-note {
+  color: var(--mt-muted);
+}
+
+.mt-table {
+  border-collapse: collapse;
+  width: 100%;
+  font: 13px/1.5 var(--mt-mono);
+}
+
+.mt-table-head,
+.mt-table-cell {
+  padding: 2px 10px;
+  border-bottom: 1px solid var(--mt-border);
+  text-align: left;
+  white-space: nowrap;
+}
+
+.mt-table-head {
+  color: var(--mt-muted);
+  font-weight: 600;
+}
+
+.mt-table-pid,
+.mt-table-band,
+.mt-table-steps {
+  text-align: right;
+}
+
+.mt-table-rows tr[data-self="true"] {
+  background: var(--mt-bg);
+  font-weight: 600;
+}
+
+.mt-table-rows tr[hidden] {
+  display: none;
+}
+
+.mt-table-rows tr[data-state="terminal"] {
+  color: var(--mt-muted);
+}
+
+.mt-processes-ledger {
+  display: grid;
+  grid-template-columns: max-content max-content;
+  gap: 2px 16px;
+  margin: 0;
+  font: 13px/1.5 var(--mt-mono);
+}
+
+.mt-processes-ledger dt {
+  color: var(--mt-muted);
+}
+
+.mt-processes-ledger dd {
+  margin: 0;
+  text-align: right;
+}
+
+.mt-processes-status {
+  min-height: 1.6em;
+  padding: 4px 12px;
+  border-top: 1px solid var(--mt-border);
+  font-size: 12px;
+  color: var(--mt-muted);
+}
+
+.mt-processes-status[data-kind="error"] {
   color: var(--mt-error);
 }
 

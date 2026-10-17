@@ -166,11 +166,11 @@ const TEST_CLASSES: &[(&str, &str)] = &[
     ),
     (
         "Counter",
-        "Class { #name : #Counter, #superclass : #IdentityObject, #instVars : [ 'count' ], #classVars : [ 'Default' ], #classInstVars : [ 'instances' ] }\nCounter >> increment [ count := (count ifNil: [ 0 ]) + 1. ^ count ]\nCounter class >> default [ ^ Default ifNil: [ Default := self new ] ]\nCounter class >> noteInstance [ instances := (instances ifNil: [ 0 ]) + 1. ^ instances ]",
+        "Class { #name : #Counter, #superclass : #IdentityObject, #instVars : [ 'count' ], #classVars : [ 'var Default' ], #classInstVars : [ 'var instances' ] }\nCounter >> increment [ count := (count ifNil: [ 0 ]) + 1. ^ count ]\nCounter class >> default [ ^ Default ifNil: [ Default := self new ] ]\nCounter class >> noteInstance [ instances := (instances ifNil: [ 0 ]) + 1. ^ instances ]",
     ),
     (
         "Literals",
-        "Class { #name : #Literals, #superclass : #IdentityObject }\nLiterals >> literals [ ^ #(1 $a 'str' #sym #(nested 2) #[1 2 3] nil true false 1.5 123456789012345678901234567890 -5000000000000000000000 16r7FFFFFFFFFFFFFFF) ]\nLiterals >> big [ ^ 4611686018427387904 ]\nLiterals >> blocks [ | x | x := 1. ^ [ :y | x := x + y. [ ^ x ] ] ]\nLiterals >> withPrimitive [ <primitive: #yourself module: #Kernel effect: #pure error: code> ^ code ]\nLiterals >> pragma [ <conforms: 'F-1'> ^ Transcript ]\nLiterals >> arithmetic: n [ ^ n + 1 < 3 ]",
+        "Class { #name : #Literals, #superclass : #IdentityObject }\nLiterals >> literals [ ^ #(1 $a 'str' #sym #(nested 2) #[1 2 3] nil true false 1.5 123456789012345678901234567890 -5000000000000000000000 16r7FFFFFFFFFFFFFFF) ]\nLiterals >> big [ ^ 4611686018427387904 ]\nLiterals >> blocks [ | var x | x := 1. ^ [ :y | x := x + y. [ ^ x ] ] ]\nLiterals >> withPrimitive [ <primitive: #yourself module: #Kernel effect: #pure error: code> ^ code ]\nLiterals >> pragma [ <conforms: 'F-1'> ^ Transcript ]\nLiterals >> arithmetic: n [ ^ n + 1 < 3 ]",
     ),
 ];
 
@@ -326,10 +326,19 @@ fn builds_and_reloads_a_small_kernel() {
                 .as_deref(),
             Some("Kernel")
         );
+        // ADR-014: the metaclass holds the class side's declarations record (the names the
+        // class declares `var`), runtime-protected until the boot phase seals the class side.
+        let declarations = view
+            .slot(metaclass, class_object::CLASS_SIDE_DECLARATIONS)
+            .unwrap();
+        assert_eq!(heap.tag(declarations), Tag::RUNTIME);
         assert_eq!(
-            view.slot(metaclass, class_object::CLASS_VARIABLES),
-            Some(nil)
+            view.slots(declarations).len(),
+            class.var_declarations.len(),
+            "{}",
+            class.name
         );
+        assert!(!view.class_side_sealed(class_object));
     }
 
     // Object: root of the hierarchy.
@@ -572,6 +581,9 @@ fn builds_and_reloads_a_small_kernel() {
     assert_eq!(class_variables.len(), 1);
     let default_binding = class_variables[0];
     assert_eq!(heap.tag(default_binding), SHARED);
+    assert!(!view.is_sealed_binding(default_binding));
+    // Lazy initialisation needs `var` (ADR-014 §4); the image records the declarations.
+    assert_eq!(view.var_declarations(counter), ["Default", "instances"]);
     assert_eq!(
         view.slot(default_binding, global_binding::KEY),
         view.find_symbol("Default")

@@ -1,4 +1,4 @@
-"The tool protocol over a RecordingConnection: evaluation replies, error replies, unknown operations, malformed requests, transcript events, and the read-only browsing operations code.packages, code.classes, code.class, code.protocols and code.source (happy path and notFound for each). The evaluation tests are the first-light tests of M1: they need the compiler bridge and the Transcript listener protocol."
+"The tool protocol over a RecordingConnection: evaluation replies, error replies, unknown operations, malformed requests, the transcript fan-out of ADR-011 H.5 (the session as the consumer of a SharedQueue the test feeds in the server's role, from what Transcript privateTake answers), the read-only browsing operations code.packages, code.classes, code.class, code.protocols and code.source (happy path and notFound for each), lifecycle.self and the diagnostics of diag.processes. The evaluation tests are the first-light tests of M1: they need the compiler bridge."
 Class {
 	#name : #ToolSessionTest,
 	#superclass : #TestCase,
@@ -67,21 +67,102 @@ ToolSessionTest >> testAnswersPings [
 	self assert: ((self runSession at: 1) at: 'result') equals: 'pong'
 ]
 
+{ #category : #support }
+ToolSessionTest >> offer: aString through: aServerConnection [
+	"The server's turn of ADR-011 H.5 for one piece of text: offered to the record, which takes it when its session is subscribed."
+	^ aServerConnection offerTranscript: aString
+]
+
 { #category : #tests }
 ToolSessionTest >> testPushesTranscriptOutputWhileSubscribed [
-	"Interim (ADR-011 E.3, H.5): the Transcript registry rejects the session's listener block,
-	so subscribing succeeds but pushes nothing until the transcriptTake fan-out lands (WS-E);
-	then this test asserts one transcript.output event carrying 'first light' again."
-	| replies events |
+	"The fan-out of ADR-011 H.5 driven step by step in one process: the session is the consumer
+	of a SharedQueue and writes its subscription to the control cells; the test plays the
+	server, taking what the host device accumulated (Transcript privateTake) and offering it
+	through a ServerConnection record, which feeds the queue of a subscribed session only. One
+	transcript.output event carries 'first light'; 'unheard' is written while unsubscribed."
+	| serverQueue control record session replies events |
+	serverQueue := SharedQueue new: 8.
+	control := SharedStorage size: 2 initial: nil.
+	record := ServerConnection onHandle: 0 queue: serverQueue control: control.
+	session := ToolSession on: connection.
+	session transcriptQueue: (SharedQueue on: serverQueue reference) control: control.
+	Transcript privateTake.
 	connection queue: '{"id": 1, "op": "transcript.subscribe", "args": {}}'.
+	session step.
+	self assert: record isSubscribed.
 	connection queue: '{"id": 2, "op": "eval.evaluate", "args": {"source": "Transcript show: ''first light''"}}'.
+	session step.
+	self assert: (self offer: Transcript privateTake through: record).
+	self assert: session pump.
 	connection queue: '{"id": 3, "op": "transcript.unsubscribe", "args": {}}'.
+	session step.
+	self deny: record isSubscribed.
 	connection queue: '{"id": 4, "op": "eval.evaluate", "args": {"source": "Transcript show: ''unheard''"}}'.
-	replies := self runSession.
+	session step.
+	self deny: (self offer: Transcript privateTake through: record).
+	self assert: session pump.
+	self deny: session step.
+	replies := connection sentObjects.
 	self assert: ((replies at: 1) at: 'result') equals: true.
 	events := replies select: [:each | each includesKey: 'event'].
-	self assert: events size equals: 0.
+	self assert: events size equals: 1.
+	self assert: ((events at: 1) at: 'event') equals: 'transcript.output'.
+	self assert: ((((events at: 1) at: 'data') at: 'text') includesSubstring: 'first light').
 	self assert: (replies select: [:each | each includesKey: 'id']) size equals: 4
+]
+
+{ #category : #tests }
+ToolSessionTest >> testDropsQueuedOutputOnceUnsubscribed [
+	"Text queued before the session unsubscribed is dropped at the next pump, and a session whose connection is gone reports it from pump."
+	| serverQueue control session |
+	serverQueue := SharedQueue new: 4.
+	control := SharedStorage size: 2 initial: nil.
+	session := ToolSession on: connection.
+	session transcriptQueue: (SharedQueue on: serverQueue reference) control: control.
+	connection queue: '{"id": 1, "op": "transcript.subscribe", "args": {}}'.
+	session step.
+	serverQueue nextPut: 'late'.
+	session unsubscribeTranscript.
+	self assert: session pump.
+	self assert: (connection sentObjects select: [:each | each includesKey: 'event']) isEmpty.
+	session subscribeTranscript.
+	serverQueue nextPut: 'gone'.
+	connection close.
+	self deny: session pump.
+	self deny: session isSubscribed.
+	self deny: ((control at: 2) == true)
+]
+
+{ #category : #tests }
+ToolSessionTest >> testListsProcessesAsDiagnostics [
+	"diag.processes answers what RuntimeDiagnostics answers, as the page expects it: one row per process with the six keys, the running one being this test's process, and the ten ledger counts under their names (section 31; ADR-011 H.10)."
+	| result rows mine ledger |
+	result := (self replyTo: '{"id": 1, "op": "diag.processes", "args": {}}') at: 'result'.
+	rows := result at: 'processes'.
+	self assert: rows size >= 1.
+	mine := rows detect: [ :each | (each at: 'state') = 'running' ] ifNone: [ nil ].
+	self assert: mine notNil.
+	self assert: (mine at: 'pid') > 0.
+	self assert: (mine at: 'steps') > 0.
+	self assert: (mine at: 'waitKind') isNil.
+	self assert: (mine at: 'band') isInteger.
+	self assert: (mine includesKey: 'name').
+	ledger := result at: 'ledger'.
+	self assert: ledger size equals: 10.
+	self assert: (ledger at: 'children') >= 1.
+	self assert: (ledger at: 'childrenCapacity') >= (ledger at: 'children').
+	self assert: (ledger at: 'regions') >= 1.
+	self assert: (ledger includesKey: 'sharedStorages')
+]
+
+{ #category : #tests }
+ToolSessionTest >> testAnswersTheSessionsOwnLifecycleFacts [
+	"lifecycle.self answers the name and priority of the session's own process and nothing else (section 8.11.7)."
+	| result |
+	result := (self replyTo: '{"id": 1, "op": "lifecycle.self", "args": {}}') at: 'result'.
+	self assert: result size equals: 2.
+	self assert: (result at: 'name') equals: Processor activeProcess name.
+	self assert: (result at: 'priority') equals: Processor activeProcess priority
 ]
 
 { #category : #support }
@@ -205,7 +286,7 @@ ToolSessionTest >> testListsProtocolsWithSortedSelectors [
 
 { #category : #tests }
 ToolSessionTest >> testAnswersMethodSources [
-	| result pragmas |
+	| var result pragmas |
 	result := (self replyTo: '{"id": 1, "op": "code.source", "args": {"class": "Integer", "side": "instance", "selector": "+"}}') at: 'result'.
 	self assert: ((result at: 'source') beginsWith: '+ aNumber').
 	self assert: (result at: 'category') equals: 'arithmetic'.

@@ -40,7 +40,7 @@ Iterable >> do: aBlock [
 Iterable >> do: aBlock separatedBy: separatorBlock [
 	"Evaluate aBlock with each element and separatorBlock between consecutive elements.
 	Effects: those of do:."
-	| first |
+	| var first |
 	first := true.
 	self do: [ :each |
 		first ifTrue: [ first := false ] ifFalse: [ separatorBlock value ].
@@ -66,7 +66,7 @@ Iterable >> detect: aBlock ifNone: exceptionBlock [
 Iterable >> inject: initialValue into: aBlock [
 	"The fold of my elements: aBlock is evaluated with the running value (initialValue first)
 	and each element in turn, and the last running value is answered."
-	| accumulator |
+	| var accumulator |
 	accumulator := initialValue.
 	self do: [ :each | accumulator := aBlock value: accumulator value: each ].
 	^ accumulator

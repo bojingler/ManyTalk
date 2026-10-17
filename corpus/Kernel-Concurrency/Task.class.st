@@ -5,15 +5,15 @@ are runtime-protected and reached by the task* primitives, each of which checks 
 process is my principal and fails with OwnershipError otherwise (F-34.3-132), before inspecting
 anything (§8.11.8).
 
-Task class >> execute:, execute:snapshotting: and the transferTo: variants create the child
-(childCreate with controlled: true) and answer me. observation answers the attenuated Future
-(§8.11.5: attenuation, never delegation); cancel records a cancellation request and wakes the
-target (§8.1, ADR-011 B.4); cancellation issues a bearer CancellationCapability (a
-lifecycle-authority operation of the principal, forbidden in a transaction, §8.11.5); join,
-value, exception and awaitOutcome forward to observation. Being owner-bound I never cross a
-boundary (rejected by the boundary engine, ADR-011 C.5). A pool designator (execute:on:) and
-the scheduling permission priority:/priority (§8.11.6) wait for a second pool and the band
-protocol of the scheduler; a Pool class waits for M4."
+Task class >> execute:, execute:under: (one CapturePlan per operation, ADR-013) and the
+transferTo: variants create the child (childCreate with controlled: true) and answer me.
+observation answers the attenuated Future (§8.11.5: attenuation, never delegation); cancel
+records a cancellation request and wakes the target (§8.1, ADR-011 B.4); cancellation issues a
+bearer CancellationCapability (a lifecycle-authority operation of the principal, forbidden in a
+transaction, §8.11.5); join, value, exception and awaitOutcome forward to observation. Being
+owner-bound I never cross a boundary (rejected by the boundary engine, ADR-011 C.5). A pool
+designator (execute:on:) and the scheduling permission priority:/priority (§8.11.6) wait for a
+second pool and the band protocol of the scheduler; a Pool class waits for M4."
 Class {
 	#name : #Task,
 	#superclass : #IdentityObject,
@@ -28,16 +28,24 @@ Task class >> new [
 
 { #category : #'instance creation' }
 Task class >> execute: aBlock [
-	"Run aBlock as an independent child controlled by the current process; answers the Task."
-	^ self execute: aBlock snapshotting: #()
+	"Run aBlock as an independent child controlled by the current process; answers the Task.
+	Every capture must be an admissible immutable binding (a mutable cell needs a snapshot
+	entry in the plan of execute:under:). The runtime-internal checkpoint #childAccepted follows
+	the acceptance (ADR-011 A.1)."
+	| task |
+	task := aBlock privateSpawnUnder: #() transferTo: nil on: nil controlled: true.
+	Checkpoint reach: #childAccepted.
+	^ task
 ]
 
 { #category : #'instance creation' }
-Task class >> execute: aBlock snapshotting: bindingNames [
-	"As execute:, snapshotting the mutable cells named in bindingNames. The runtime-internal
-	checkpoint #childAccepted follows the acceptance (ADR-011 A.1)."
+Task class >> execute: aBlock under: aPlan [
+	"As execute:, under aPlan (ADR-013: anything that answers asCapturePlan, typically the
+	shorthand #(total) naming var cells, snapshotted at boundary setup, §6.8.5–6.8.6). An
+	independent task takes snapshot entries only: a plan with borrow or allocation requests is
+	InvalidCapture before acceptance (§4.21.2, §6.8.7)."
 	| task |
-	task := aBlock privateSpawnSnapshotting: bindingNames transferTo: nil on: nil controlled: true.
+	task := aBlock privateSpawnUnder: aPlan asCapturePlan asIndependentPlan transferTo: nil on: nil controlled: true.
 	Checkpoint reach: #childAccepted.
 	^ task
 ]
@@ -47,15 +55,19 @@ Task class >> execute: aBlock transferTo: aTransferReceiver [
 	"Run aBlock as a controlled child in transfer-result mode (§4.18.1): its TransferResult is
 	published into escrow for aTransferReceiver, which the current process created and which
 	is bound to no other producer. Answers the Task (the control handle, §8.11.3); the result
-	moves through the receiver's one-shot claim, and the observation Future completes with nil."
-	^ self execute: aBlock snapshotting: #() transferTo: aTransferReceiver
+	moves through the receiver's one-shot claim, and the observation Future completes with nil.
+	The transfer receiver is part of the operation, not of the plan (ADR-013 §1)."
+	| task |
+	task := aBlock privateSpawnUnder: #() transferTo: aTransferReceiver on: nil controlled: true.
+	Checkpoint reach: #childAccepted.
+	^ task
 ]
 
 { #category : #'instance creation' }
-Task class >> execute: aBlock snapshotting: bindingNames transferTo: aTransferReceiver [
-	"As execute:transferTo:, snapshotting the mutable cells named in bindingNames."
+Task class >> execute: aBlock transferTo: aTransferReceiver under: aPlan [
+	"As execute:transferTo:, under aPlan (see execute:under:)."
 	| task |
-	task := aBlock privateSpawnSnapshotting: bindingNames transferTo: aTransferReceiver on: nil controlled: true.
+	task := aBlock privateSpawnUnder: aPlan asCapturePlan asIndependentPlan transferTo: aTransferReceiver on: nil controlled: true.
 	Checkpoint reach: #childAccepted.
 	^ task
 ]

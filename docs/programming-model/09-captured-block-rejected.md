@@ -12,19 +12,23 @@ access to its creator's activation — receiver, mutable cells, handler and tran
 would carry that access into the child.
 
 ```smalltalk
+| var block |
 block := [ :x | x * 2 ].
-[ block value: 3 ] futureSnapshotting: #(block).      "BoundaryViolation, before acceptance"
+[ block value: 3 ] futureUnder: #(block).             "BoundaryViolation, before acceptance"
 ```
 
-The cell `block` is snapshotted exactly as the plan asks; what the snapshot holds is an ordinary
-closure, and the boundary engine rejects it before any handle or process exists (F-34.3-143).
+The cell `block` (a `var` cell: since ADR-012 a plain temporary would be an assign-once binding,
+imported by copy without a plan) is snapshotted exactly as the plan asks — the plan is the one
+`under:` argument of the operation (ADR-013), which the specification writes
+`futureSnapshotting: #(block)` (§6.8.6); what the snapshot holds is an ordinary closure, and the
+boundary engine rejects it before any handle or process exists (F-34.3-143).
 Nothing about the binding changes that (§6.8.11): not that the cell is snapshotted, not that the
 binding is immutable, not that the block's captures look immutable, not that its code is pure, not
 that it has run before without mutating anything, not that it is wrapped in a value.
 
 ```smalltalk
 [ :twice | [ twice value: 3 ] future ] value: block.                       "BoundaryViolation"
-[ (1 -> block) value value: 3 ] futureSnapshotting: #(block).              "BoundaryViolation"
+[ (1 -> block) value value: 3 ] futureUnder: #(block).                     "BoundaryViolation"
 block boundaryAssessmentFor: #child mode: #repeatedSharing.               "#inadmissible"
 ```
 
@@ -33,9 +37,10 @@ block boundaryAssessmentFor: #child mode: #repeatedSharing.               "#inad
 ```smalltalk
 callable := block asSafeCallable.
 callable boundaryAssessmentFor: #child mode: #repeatedSharing.            "#admissible"
-([ callable value: 3 ] futureSnapshotting: #(callable)) value.             "6"
+[ callable value: 3 ] future value.                                        "6"
 ```
 
+`callable` is assigned once, so it is an immutable binding the future imports by copy (ADR-012).
 `asSafeCallable` validates a new protected callable representation (§6.9): no source closure, no
 activation, a fresh invocation-private environment per invocation, invocation in the invoker's
 process with the invoker's authority (§6.9.5). A safe callable passes every boundary under its

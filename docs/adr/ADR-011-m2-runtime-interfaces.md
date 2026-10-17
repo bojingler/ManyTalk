@@ -1783,6 +1783,75 @@ tests), 0 failing, under seed 1; the Conformance packages pass under `--seed 7` 
 1..20`; the fault-injection build passes all 7 exhaustion tests; the 3 Rust rows pass; every
 stage-2 row is `passing` once `build/results.json`, `build/results-fi.json` and `build/rust.json`
 are ingested together (`conformance_results.py --stage 2 --require-mode reference`).
+## Implementation notes (round 2, WS-E, 2026-10-17)
+
+Row "2 | WS-E" of I landed: one task per connection, `transcriptTake` and `diag.processes`,
+with `tools/browser_check.py --two-tabs` as the exit criterion (two tabs evaluating at once,
+the processes tool listing both connection tasks; ADR-008's implementation notes have the
+observed numbers). Where the code departs from H.5 and H.10:
+
+- **`transcriptTake`** is a kernel primitive in `mt-interp` (`primitives::system`, effect
+  external) over a new `Host::transcript_take` (default `None`): C.4 placed it in
+  `mt-facilities`, but it is a host-device operation like `transcriptWrite`, not a facility.
+  The CLI device (`manytalk::host`) keeps a bounded take buffer (1 MiB, oldest half dropped
+  beyond it) next to its other sinks, so `run` and `test` accumulate nothing unbounded without
+  a taker; `NullHost` drains its recorded transcript. The corpus wrapper is `TranscriptStream >>
+  privateTake` as C.4 named it, documented in `corpus/PRIMITIVES.md`.
+- **The task body is `ConnectionTask`** (`Web-Server`), not `ToolSession onHandle:token:queue:`:
+  the HTTP phase belongs to the server and the session class is a parameter (`HttpServer
+  sessionClass:`), so `EchoSession` and `ToolSession` share one task. The spawned block imports
+  six method arguments (handle, token text, assets directory, the queue's and the control
+  cells' `SharedReference`s, the session class) — the immutable-binding pattern of D.1 — and the
+  task names its process `connection <handle>`.
+- **Two shared objects per connection, not one.** Besides the `SharedQueue` of H.5 there is a
+  two-cell `SharedStorage` the task writes and the acceptor reads (state, subscription), so the
+  acceptor offers text to subscribed sessions only and `sessionCount` is observable; a full
+  queue drops the piece (the acceptor never waits on a session).
+- **The connection table is process-owned**, not a `SharedDictionary`: a `Task` is owner-bound
+  (C.5) and only the acceptor reads the table. The single-writer `SharedDictionary` of H.5
+  therefore has no use in the server; WS-C's class stays available.
+- **Waits are short polls** (`netRead` of one 20 ms slice per connection task, `netAccept` of
+  20 ms while connections are open): a parked read with no timeout would hold a pool thread
+  per idle connection, and nothing could wake it for transcript text. `POOL_THREADS` is 4.
+- **`lifecycle.self`** answers `{ name, priority }` (the process's own intrinsic observations,
+  §8.11.7) rather than "the session task's own `Future state`": the task does not hold its own
+  handle (the acceptor holds the `Task`), and its state while answering is by definition
+  running.
+- **Open for WS-A:** the scheduler keeps a settled child in its slot (`Executor::settle` →
+  `Scheduler::terminal(pid, Some(process))`), so every served request leaves a `terminal` row
+  in `processesSnapshot` and a `Process` object in memory; the processes tool hides those rows
+  by default. Releasing a child's slot after settlement (the `Future` carries the outcome) or a
+  `release` the acceptor could call from `pruneFinished` would close this.
+
+## Amendment (ADR-013, 2026-10-17)
+
+The façades of H.1–H.3 and H.7 are renamed to one `under:` keyword per operation
+(`futureUnder:`, `futureTransferTo:under:`, `asSafeCallableUnder:`, `Task execute:under:`,
+`execute:transferTo:under:`, `Generator on:under:` with `capacity:`); the primitive façade becomes
+`privateSpawnUnder:transferTo:on:controlled:`. `childCreate` and `capture::resolve_plan` are
+unchanged: they already take a `CapturePlan` value or a Symbol Array. Independent children reject
+borrow and allocation requests in a plan with `InvalidCapture` before acceptance.
+Implemented by WS-C4 (ADR-013, "Implementation notes (WS-C4)"): D.1's `resolve_plan` now reads a
+request facet that is `nil` or an empty Array as no request (`allocating` became an Array, empty
+when absent), the façades reject requests themselves before calling the primitive
+(`CapturePlan >> asIndependentPlan`), and the primitive of `asSafeCallableUnder:` is the private
+`privateSafeCallableUnder:` (`safeCallableCreate` unchanged).
+
+## Amendment (ADR-014, 2026-10-17)
+
+E.3 stands for every store that remains possible: after the boot phase, class-side bindings and
+global bindings are sealed (ADR-014), so the boundary-validated stores of E.3 are those into
+`var` class variables, the stores of the code-modification path (`Smalltalk at:put:`, class
+redefinition), and the stores during the boot phase itself.
+
+## Amendment (ADR-015, 2026-10-17)
+
+The shared heap of A.2 follows ADR-015: object words are relaxed single-word atomics, sequentially
+consistent operations appear only in the shared-cell accessors, and every movement of a process,
+authority or turn between workers is one of ADR-015's hand-overs (H1 scheduler, H2 handshake
+rounds, H3 borrows and leases, H4 transfers, H7 code modification, H8 service completions). Slice
+2 records the code and ordering of each in its implementation notes and adds the cross-worker
+visibility tests and shared-cell litmus tests of ADR-015 §6 to its soak.
 
 ## Implementation notes (slice 2, WS-A2, 2026-10-17)
 
@@ -2191,12 +2260,61 @@ the 7 injection tests in the fault-injection build's soak.
   through the view is a data race until those reads copy word by word (or M5's shared-domain
   policy forbids the case).
 
+## Implementation notes (merge of slice 2 with ADR-012 to ADR-015, integrator, 2026-10-18)
+
+The parallel executor of slice 2 and the integration branch (WS-E's processes tool, ADR-012 to
+ADR-015 and their implementations) met in one merge. Decisions beyond the textual resolution:
+
+- **`Smalltalk at:put:`** keeps slice 2's shape and takes ADR-014 §3's meaning. The shape:
+  prepare the binding and the larger tables, then re-read and change the table inside the
+  code-modification world stop (ADR-015 H7). The meaning:
+  - inside a transaction the call fails with `TransactionEffectError`;
+  - a new binding is retagged 1 (sealed) before it is published;
+  - an existing binding is rebound by the physical store `rebind`, which leaves it sealed;
+  - both paths bump the code-modification epoch inside the stop.
+- **Region 0 is accessed with sequentially consistent operations.** ADR-015 §1 classes
+  `var` class variables with the shared cells, but slice 2 read and wrote region 0 with relaxed
+  single-word atomics. Now these paths use `slot_seqcst` and `set_slot_seqcst`:
+  - `read_slot` and `write_slot` on an `IMAGE_SHARED_TAG` object;
+  - the interpreter's class-side-slot override.
+
+  Sealed bindings (tag 1) keep plain loads. Orecs for these cells arrive with M5 (ADR-002 note).
+- **Primitive count** 127 + 12 + 12: `transcriptTake`, `bindingsSeal`, `codeModificationState`
+  and `collectGarbage` join the kernel table.
+- **Two parallel-safety gaps found in review.** Neither comes from the merge, and no test runs
+  either path concurrently. Both are open for the next slice:
+  - **Symbol interning in the live compiler.** `mt_boot::live::LiveHeap::intern_symbol` inserts
+    into the symbol table without the world's symbol lock, which the runtime's
+    `Interpreter::intern` takes. A compilation on one worker, concurrent with interning on
+    another, can lose or misplace a Symbol and so break symbol identity.
+  - **Run-time value-class definition** (`valueClassDeclare`, which calls
+    `mt_boot::define_value_class`).
+    - *The race:* it appends to the superclass's and the metaclass's `SUBCLASSES` and grows the
+      `CLASS_TABLE` special array with plain stores, outside a world stop and without a
+      definition lock. Two concurrent definitions can lose a subclass entry, and a reflective
+      reader on another worker relies on address dependency to see the grown arrays.
+    - *The fix:* it joins the code-modification world stop as `addSelector:withMethod:` did:
+      allocate first, then publish inside the stop.
+- **Verification of the merged tree:** `scripts/check.sh` green; the whole suite 533 tests, 526
+  passing, 7 skipped under each executor (76 s reference, 78 s parallel on 15 workers); the
+  fault-injection build 7 of 7; the Rust rows 3 of 3; the soak 170 tests over seeds 1..1000 with 163
+  passed and the 7 injection tests skipped (519 s, peak resident 351 MB), its fault-injection half 7
+  of 7 and the Rust rows over 1000 seeds; the one-command gate (`--stage 2 --require-mode
+  reference,parallel --require-soak 1000`) passes all 87 rows; `stage2_plan.py --check`,
+  `conformance_sync.py --check`, `manytalk verify`, `manytalk lint` and `manytalk convert` (nothing
+  to change) agree; the browser checks pass on one tab and on two (the second answered in 15 ms
+  while the first evaluated for 3.4 s). The boot phase seals 236 of 236 class sides, 4 of 6 class
+  variables and 239 of 239 globals.
+
 ## Open questions
 
 - **Transcript fan-out through the host device** (H.5) is an interim until the M3 actor; the
   alternative — the host delivering transcript text to browser sessions directly — was rejected
   because it moves tool logic into Rust (ADR-008 "Rust serves bytes only"). The owner may prefer
-  to pull the Transcript actor forward into M2's tail instead.
+  to pull the Transcript actor forward into M2's tail instead. (Implemented as the interim by
+  WS-E: the event follows the evaluation's reply instead of preceding it as the M1 listener did.)
+- **Settled children keep their scheduler slots** (WS-E's implementation notes): a long-running
+  `manytalk serve` grows by one slot and `Process` object per served request.
 - **Pools in M2**: one default pool plus a flag-configured second pool is the minimum that lets
   `Task execute:on:` exist; a `Pool` class with creation protocol is deferred to M4's task scopes.
 - **`SharedDictionary` single-writer discipline** is convention, not enforcement; an

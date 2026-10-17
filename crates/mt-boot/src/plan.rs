@@ -6,11 +6,13 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use mt_bytecode::{CompiledMethod, EffectCategory, Literal};
-use mt_compiler::{ClassContext, ClassVariable, CompileErrorKind, GlobalNames, compile_method};
+use mt_compiler::{
+    ClassContext, ClassVariable, CompileErrorKind, CompileOptions, GlobalNames, compile_method_with,
+};
 use mt_syntax::Span;
 use mt_syntax::tonel::{
-    ClassDef, ClassKind, EscapeSchema, InstanceShape, MethodDef, TonelError, TonelPackage,
-    read_corpus,
+    ClassDef, ClassKind, ClassVariablesPolicy, EscapeSchema, InstanceShape, MethodDef, TonelError,
+    TonelPackage, read_corpus,
 };
 
 use mt_core::layout::class_object;
@@ -123,6 +125,12 @@ pub struct PlannedClass {
     pub class_vars: Vec<String>,
     /// Class-instance variables this class declares.
     pub class_inst_vars: Vec<String>,
+    /// The class-side variables this class declares `var` (ADR-014 §2), class variables first:
+    /// mutable bindings that sealing leaves alone. Under the package policy
+    /// `#classVariables : #classic` every class-side variable of the class (ADR-014 §6). The
+    /// image keeps them as the class side's declarations record
+    /// (`mt_core::layout::class_object::CLASS_SIDE_DECLARATIONS` of the metaclass).
+    pub var_declarations: Vec<String>,
     /// Value descriptor data (§1.7.1): fields, equality key and constraints.
     pub fields: Vec<String>,
     /// The equality key.
@@ -727,6 +735,19 @@ impl<'a> Planner<'a> {
             Visit::Done(depth) => depth,
             _ => unreachable!("only valid classes are planned"),
         };
+        // ADR-014 §2, §6: the `var` declarations, or every class-side variable of a package
+        // that keeps the classic semantics.
+        let classic = self
+            .packages
+            .iter()
+            .find(|p| p.name == package)
+            .is_some_and(|p| p.class_variables == ClassVariablesPolicy::Classic);
+        let var_declarations = def
+            .class_side
+            .iter()
+            .filter(|d| d.var || classic)
+            .map(|d| d.name.clone())
+            .collect();
         PlannedClass {
             name: def.name.clone(),
             superclass: def.superclass.clone(),
@@ -742,6 +763,7 @@ impl<'a> Planner<'a> {
             own_slots: def.slot_names().to_vec(),
             class_vars: def.class_vars.clone(),
             class_inst_vars: def.class_inst_vars.clone(),
+            var_declarations,
             fields: def.fields.clone(),
             equality_key: def.equality_key.clone(),
             constraints: def.constraints.clone(),
@@ -782,7 +804,7 @@ impl<'a> Planner<'a> {
                     self.compile_one(
                         &class.name,
                         def,
-                        &package.name,
+                        package,
                         &class.path,
                         false,
                         &scope,
@@ -805,7 +827,7 @@ impl<'a> Planner<'a> {
                     self.compile_one(
                         class_name,
                         def,
-                        &package.name,
+                        package,
                         &extension.path,
                         true,
                         &scope,
@@ -818,12 +840,14 @@ impl<'a> Planner<'a> {
         methods
     }
 
+    /// Compiles one method under its package's policy for plain temporaries (ADR-012 §6; an
+    /// extension method follows the package that defines it).
     #[allow(clippy::too_many_arguments)]
     fn compile_one(
         &mut self,
         class_name: &'a str,
         def: &MethodDef,
-        package: &str,
+        package: &TonelPackage,
         path: &Path,
         extension: bool,
         scope: &GlobalNames,
@@ -859,13 +883,14 @@ impl<'a> Planner<'a> {
             class_variables: self.class_variables(class_name),
             is_meta: def.class_side,
         };
-        match compile_method(&def.node, &context, scope) {
+        let options = CompileOptions::with_temporaries(package.temporaries);
+        match compile_method_with(&def.node, &context, scope, options) {
             Ok(method) => methods.push(PlannedMethod {
                 class_name: class_name.to_string(),
                 class_side: def.class_side,
                 selector: def.selector.clone(),
                 category: def.category.clone(),
-                package: package.to_string(),
+                package: package.name.clone(),
                 extension,
                 source: def.source.clone(),
                 path,
@@ -954,6 +979,8 @@ mod tests {
         TonelPackage {
             name: name.to_string(),
             requires: requires.iter().map(|s| s.to_string()).collect(),
+            temporaries: mt_syntax::TemporariesPolicy::default(),
+            class_variables: ClassVariablesPolicy::default(),
             globals: globals
                 .iter()
                 .map(|s| GlobalDecl {
@@ -1001,6 +1028,78 @@ mod tests {
                 ],
             ),
         ]
+    }
+
+    #[test]
+    fn methods_compile_under_their_package_policy() {
+        // ADR-012 §6: #immutable by default, #classic as the package's choice; an extension
+        // follows the package that defines it.
+        let reassigning = "Class { #name : #Counter, #superclass : nil, #instVars : [ 'n' ] }
+Counter >> bump [ | t | t := n. t := t + 1. n := t ]";
+        let extension = "Extension { #name : #Counter }
+Counter >> twice [ | t | t := 1. t := t + 1. ^ t ]";
+        let mut classic = package("Legacy-Thing", &[], &[], &[reassigning], &[]);
+        classic.temporaries = mt_syntax::TemporariesPolicy::Classic;
+        let plan = BootPlan::build(std::slice::from_ref(&classic), &BootOptions::default());
+        assert!(plan.is_ok(), "{:#?}", plan.errors);
+        let method = &plan.methods[0].method;
+        assert_eq!(method.temps[0].kind, mt_bytecode::TempKind::Temporary);
+
+        let immutable = package("Native-Thing", &[], &[], &[reassigning], &[]);
+        let plan = BootPlan::build(std::slice::from_ref(&immutable), &BootOptions::default());
+        assert_eq!(plan.errors.len(), 1, "{:#?}", plan.errors);
+        let error = &plan.errors[0];
+        assert_eq!(
+            error.kind,
+            BootErrorKind::Compile(CompileErrorKind::Policy(
+                mt_compiler::PolicyRule::ReassignedBinding
+            ))
+        );
+        assert!(error.message.contains("declare `| var t |`"), "{error}");
+
+        let host = package("Legacy-Thing", &[], &[], &[reassigning], &[]);
+        let mut host = host;
+        host.temporaries = mt_syntax::TemporariesPolicy::Classic;
+        let extending = package(
+            "Native-Extension",
+            &["Legacy-Thing"],
+            &[],
+            &[],
+            &[extension],
+        );
+        let plan = BootPlan::build(&[host, extending], &BootOptions::default());
+        assert_eq!(plan.errors.len(), 1, "{:#?}", plan.errors);
+        assert!(
+            plan.errors[0].message.contains("Counter >> twice"),
+            "{}",
+            plan.errors[0]
+        );
+    }
+
+    #[test]
+    fn var_declarations_follow_the_markers_and_the_package_policy() {
+        // ADR-014 §2: only the entries marked `var` stay mutable; §6: under
+        // `#classVariables : #classic` every class-side variable does.
+        let fixture = "Class { #name : #Fixture, #superclass : nil, #classVars : [ 'Limit', 'var Hits' ], #classInstVars : [ 'origin', 'var visits' ] }
+Fixture class >> initialize [ Limit := 10. Hits := 0. origin := #boot. visits := 0 ]
+Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
+        let native = package("Native-Thing", &[], &[], &[fixture], &[]);
+        let plan = BootPlan::build(std::slice::from_ref(&native), &BootOptions::default());
+        assert!(plan.is_ok(), "{:#?}", plan.errors);
+        let class = plan.class("Fixture").unwrap();
+        assert_eq!(class.class_vars, ["Limit", "Hits"]);
+        assert_eq!(class.class_inst_vars, ["origin", "visits"]);
+        assert_eq!(class.var_declarations, ["Hits", "visits"]);
+        assert!(plan.symbols.contains("Hits") && plan.symbols.contains("visits"));
+
+        let mut classic = package("Legacy-Thing", &[], &[], &[fixture], &[]);
+        classic.class_variables = ClassVariablesPolicy::Classic;
+        let plan = BootPlan::build(std::slice::from_ref(&classic), &BootOptions::default());
+        assert!(plan.is_ok(), "{:#?}", plan.errors);
+        assert_eq!(
+            plan.class("Fixture").unwrap().var_declarations,
+            ["Limit", "Hits", "origin", "visits"]
+        );
     }
 
     #[test]
@@ -1075,6 +1174,7 @@ mod tests {
         );
         assert_eq!(registry.layout.instance, ["entries"]);
         assert_eq!(registry.class_vars, ["Default"]);
+        assert!(registry.var_declarations.is_empty());
         // Value classes use their fields as slots and keep descriptor data.
         let point3 = plan.class("Point3").unwrap();
         assert_eq!(point3.layout.instance, ["x", "y", "z"]);

@@ -479,3 +479,45 @@ fn conformance_suites_run_from_the_kernel_image() {
         );
     }
 }
+
+#[test]
+fn rebinding_a_global_is_code_modification() {
+    // ADR-014 §3, §28.3: the boot phase sealed every global binding; `Smalltalk at:put:` rebinds
+    // one as code modification. Inside a transaction it is refused before any effect with
+    // TransactionEffectError (M5 sets `Process::txn`; the test sets it by hand); otherwise the
+    // binding takes the value, stays sealed and the code-modification epoch advances.
+    let mut s = Session::open();
+    let smalltalk = s.global("Smalltalk");
+    let fixture = s.global("ClassSideStateFixture");
+    let key = s.symbol("ClassSideStateFixture");
+    let sealed = |s: &Session| {
+        let binding = s
+            .interp
+            .global_binding(&s.heap, "ClassSideStateFixture")
+            .unwrap();
+        s.heap.tag(binding) == mt_core::Tag::IMMUTABLE
+    };
+    assert!(sealed(&s), "the boot phase sealed the global bindings");
+    let epoch = s.interp.code_epoch();
+    let three = Oop::small_integer(3).unwrap();
+    // Sent through `perform:with:with:`, so that the primitive runs below a method activation
+    // that the exception can be signalled in.
+    let at_put = s.symbol("at:put:");
+    s.process.txn = Some(mt_core::AttemptId(1));
+    let refused = s.send(smalltalk, "perform:with:with:", &[at_put, key, three]);
+    s.process.txn = None;
+    match refused {
+        Step::Terminated(mt_process::Termination::Unhandled(e)) => {
+            assert_eq!(s.interp.class_name_of(&s.heap, e), "TransactionEffectError")
+        }
+        other => panic!("{other:?}\n{}", s.transcript.lock().unwrap()),
+    }
+    assert_eq!(s.global("ClassSideStateFixture"), fixture);
+    assert_eq!(s.interp.code_epoch(), epoch, "refused before any effect");
+    // The unhandled exception ended the session's process; the rest runs in a fresh one.
+    s.process = s.interp.new_process(&mut s.heap).unwrap();
+    assert_eq!(s.eval(smalltalk, "at:put:", &[key, three]), three);
+    assert_eq!(s.global("ClassSideStateFixture"), three);
+    assert!(s.interp.code_epoch() > epoch);
+    assert!(sealed(&s), "rebinding leaves the binding sealed");
+}

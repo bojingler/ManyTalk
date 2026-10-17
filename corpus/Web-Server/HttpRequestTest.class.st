@@ -42,7 +42,7 @@ HttpRequestTest >> testParsesTheRequestLineAndHeaders [
 
 { #category : #tests }
 HttpRequestTest >> testRecognisesTheWebSocketUpgrade [
-	| request |
+	| var request |
 	request := HttpRequest parseHead: self handshakeHead.
 	self assert: request isWebSocketUpgrade.
 	request := HttpRequest parseHead: ('GET /ws HTTP/1.1', self crlf, 'Host: x', self crlf, 'Upgrade: websocket', self crlf, 'Connection: keep-alive, Upgrade', self crlf, 'Sec-WebSocket-Key: abc', self crlf, 'Sec-WebSocket-Version: 13') utf8Encoded.
@@ -55,7 +55,7 @@ HttpRequestTest >> testRecognisesTheWebSocketUpgrade [
 
 { #category : #tests }
 HttpRequestTest >> testQueryParameters [
-	| request |
+	| var request |
 	request := HttpRequest parseHead: 'GET /ws?token=abc%20d&x=1&flag HTTP/1.1' utf8Encoded.
 	self assert: request path equals: '/ws'.
 	self assert: request query equals: 'token=abc%20d&x=1&flag'.

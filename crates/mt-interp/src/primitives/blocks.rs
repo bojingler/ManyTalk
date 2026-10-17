@@ -442,9 +442,10 @@ pub(crate) fn activate_safe_callable_for(
     Ok(())
 }
 
-/// `BlockClosure >> asSafeCallableSnapshotting:` (§6.9.3, §6.9.6, §6.9.9): resolves the block's
-/// manifest against the snapshot plan ([`capture::resolve_plan`]), rejects a lexical non-local
-/// return and every inadmissible capture while building the immutable template
+/// `BlockClosure >> asSafeCallableUnder:` (and `asSafeCallable`, ADR-013; §6.9.3, §6.9.6,
+/// §6.9.9): resolves the block's manifest against the plan's snapshot entries
+/// ([`capture::resolve_plan`]), rejects a lexical non-local return and every inadmissible
+/// capture while building the immutable template
 /// ([`capture::build_template`] with [`Recipient::Repeated`] — a safe callable is repeatedly
 /// shareable — and `reject_nlr`), and allocates the `SafeCallable`. Any rejection fails into
 /// `InvalidCapture`; a `SharedReference` capture keeps its mode (F-34.3-147). WS-A's

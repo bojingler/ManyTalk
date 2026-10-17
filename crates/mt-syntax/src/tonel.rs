@@ -35,15 +35,19 @@
 //! - `Package` keys: `#name` (required), `#requires` (array of package names, default none),
 //!   `#globals` (the globals the package defines besides its classes: either an array of
 //!   names or a dictionary `{ #Processor : #ProcessorScheduler }` mapping each name to the
-//!   class whose instance the boot creates for it, or `nil`; default none), `#comment`
-//!   (alternative to the leading comment). Unknown keys are kept in
-//!   [`PackageHeader::extra`].
+//!   class whose instance the boot creates for it, or `nil`; default none), `#temporaries`
+//!   (the package policy of ADR-012 §6, [`TemporariesPolicy`]: `#immutable`, the default, or
+//!   `#classic`), `#classVariables` (the package policy of ADR-014 §6,
+//!   [`ClassVariablesPolicy`]: `#immutable`, the default, or `#classic`), `#comment`
+//!   (alternative to the leading comment). Unknown keys are kept in [`PackageHeader::extra`].
 //! - `Class` keys: `#name` and `#superclass` (required; `nil` for the root), `#category`,
 //!   `#kind` (`#identity` — the default —, `#value` or `#abstract`), `#type` (an instance
 //!   shape: `#normal`, `#variable`, `#bytes` (also written `#variableByte`), `#words` (also
 //!   `#variableWord`), `#weak`, `#immediate`, `#ephemeron` or `#compiledMethod`; default
 //!   `#normal`), `#instVars`, `#classVars`, `#classInstVars`
-//!   (identity classes), `#fields`, `#equalityKey` (default: all fields), `#constraints`
+//!   (identity classes; an entry of the two class-side lists is a name or the contextual
+//!   marker `var` and a name, `'var Armed'`, ADR-014 §2, read into [`ClassDef::class_side`]
+//!   with its file position), `#fields`, `#equalityKey` (default: all fields), `#constraints`
 //!   (a dictionary field → constraint symbol; the corpus vocabulary is `#number`,
 //!   `#integer`, `#text`, `#value`, `#identity`), `#domain` (a privileged equality domain
 //!   whose descriptor comes from the runtime: `#numeric`, `#text`, `#symbol`, `#bytes` or
@@ -180,6 +184,188 @@ impl fmt::Display for TonelError {
 
 impl std::error::Error for TonelError {}
 
+/// The package policy for plain temporaries (ADR-012 §6), the manifest key `#temporaries`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TemporariesPolicy {
+    /// `#immutable` (the default): a plain `| x |` is an assign-once binding (ADR-012 §2),
+    /// `| var x |` a mutable cell, `| x := expr |` an initialised binding.
+    #[default]
+    Immutable,
+    /// `#classic`: every plain temporary is a mutable cell, as in Smalltalk-80; the `var` and
+    /// initialised forms stay accepted. The bridge for unconverted classic code (ADR-009
+    /// Decision 3).
+    Classic,
+}
+
+impl TemporariesPolicy {
+    /// The manifest symbol: `immutable` or `classic`.
+    pub fn symbol(self) -> &'static str {
+        match self {
+            TemporariesPolicy::Immutable => "immutable",
+            TemporariesPolicy::Classic => "classic",
+        }
+    }
+
+    /// The policy named by a manifest symbol.
+    pub fn from_symbol(symbol: &str) -> Option<Self> {
+        match symbol {
+            "immutable" => Some(TemporariesPolicy::Immutable),
+            "classic" => Some(TemporariesPolicy::Classic),
+            _ => None,
+        }
+    }
+}
+
+/// The package policy for class-side variables (ADR-014 §6), the manifest key
+/// `#classVariables`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ClassVariablesPolicy {
+    /// `#immutable` (the default): a class variable or class-side instance variable is a
+    /// constant — bound by its class's class-side `initialize` and sealed afterwards (the boot
+    /// phase for the corpus) — unless its declaration carries the marker `var`.
+    #[default]
+    Immutable,
+    /// `#classic`: every class-side variable the package declares is treated as declared `var`
+    /// and is never sealed, as in Smalltalk-80. The bridge for unconverted code (ADR-009
+    /// Decision 3; `manytalk convert` marks only the variables that need it).
+    Classic,
+}
+
+impl ClassVariablesPolicy {
+    /// The manifest symbol: `immutable` or `classic`.
+    pub fn symbol(self) -> &'static str {
+        match self {
+            ClassVariablesPolicy::Immutable => "immutable",
+            ClassVariablesPolicy::Classic => "classic",
+        }
+    }
+
+    /// The policy named by a manifest symbol.
+    pub fn from_symbol(symbol: &str) -> Option<Self> {
+        match symbol {
+            "immutable" => Some(ClassVariablesPolicy::Immutable),
+            "classic" => Some(ClassVariablesPolicy::Classic),
+            _ => None,
+        }
+    }
+}
+
+/// The header list a class-side declaration belongs to (ADR-014 §2).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum ClassSideList {
+    /// `#classVars`: class variables, one binding shared by the class and its subclasses.
+    ClassVars,
+    /// `#classInstVars`: class-side instance variables, one slot of every class object of the
+    /// hierarchy below the declaring class.
+    ClassInstVars,
+}
+
+impl ClassSideList {
+    /// The header key: `classVars` or `classInstVars`.
+    pub fn key(self) -> &'static str {
+        match self {
+            ClassSideList::ClassVars => "classVars",
+            ClassSideList::ClassInstVars => "classInstVars",
+        }
+    }
+}
+
+/// One entry of `#classVars` or `#classInstVars` (ADR-014 §2): a name, optionally preceded by
+/// the contextual marker `var` exactly as in a temporaries bar (`| var y |`, ADR-012):
+/// `#classVars : [ 'Count', 'var Armed' ]`. A name cannot contain a space, so the entry is
+/// unambiguous; `'var'` alone declares a variable named `var`. Without the marker the variable
+/// is a constant: bound by the class-side `initialize` and sealed afterwards (unless the package
+/// declares `#classVariables : #classic`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ClassSideDeclaration {
+    /// The list the entry belongs to.
+    pub list: ClassSideList,
+    /// The declared name.
+    pub name: String,
+    /// Whether the entry carries the marker `var`: a mutable class-side binding, never sealed.
+    pub var: bool,
+    /// The entry in the file, quotes and `#` included: `'var Armed'`, `#Count`, `#'var x'`.
+    pub span: Span,
+    /// The entry's text between its quotes (after the `#` of an unquoted symbol), in file
+    /// offsets.
+    pub content: Span,
+    /// The name inside the entry, in file offsets.
+    pub name_span: Span,
+}
+
+impl ClassSideDeclaration {
+    /// The marker and the whitespace after it (`var ` in `'var Armed'`), in file offsets, when
+    /// the entry has one.
+    pub fn marker_span(&self) -> Option<Span> {
+        self.var
+            .then(|| Span::new(self.content.start, self.name_span.start))
+    }
+
+    /// Whether the entry is an unquoted symbol (`#Count`), which cannot hold a marker.
+    pub fn is_plain_symbol(&self) -> bool {
+        self.content.start == self.span.start + 1 && self.content.end == self.span.end
+    }
+}
+
+/// Whether `text` is an identifier of the ManyTalk lexer (a letter or `_`, then letters,
+/// ASCII digits and `_`) and not a reserved word.
+fn is_variable_name(text: &str) -> bool {
+    let mut chars = text.chars();
+    let first_ok = chars.next().is_some_and(|c| c == '_' || c.is_alphabetic());
+    first_ok
+        && chars.all(|c| c == '_' || c.is_ascii_digit() || c.is_alphabetic())
+        && !matches!(
+            text,
+            "self" | "super" | "thisContext" | "nil" | "true" | "false"
+        )
+}
+
+/// Reads one class-side declaration entry (ADR-014 §2): `name` or `var name`, with any
+/// whitespace around and between the two words. Answers the name, whether the marker is
+/// present and the byte offset of the name in `text`; `None` for anything else (two names, a
+/// word that is not a variable name, an empty entry).
+pub fn parse_class_side_entry(text: &str) -> Option<(String, bool, usize)> {
+    let words: Vec<(usize, &str)> = text
+        .split_whitespace()
+        .map(|word| (word.as_ptr() as usize - text.as_ptr() as usize, word))
+        .collect();
+    match words.as_slice() {
+        [(offset, name)] if is_variable_name(name) => Some((name.to_string(), false, *offset)),
+        [(_, "var"), (offset, name)] if is_variable_name(name) => {
+            Some((name.to_string(), true, *offset))
+        }
+        _ => None,
+    }
+}
+
+/// Reads the variable-name string of the classic class-definition message
+/// (`instanceVariableNames:`, `classVariableNames: 'Count var Armed'`, ADR-014 §2): names
+/// separated by whitespace, each optionally preceded by the marker `var`, as in a temporaries
+/// bar — `var` followed by a name marks that name, `var` at the end of the string is a name.
+/// Answers the names in order with their markers, or the word that is not a variable name.
+///
+/// The corpus has no class-definition message: classes are Tonel headers, read by
+/// [`parse_class`]. This reader is the contract for the protocol that arrives with in-image
+/// class definition (M7) and for definitions imported from chunk files.
+pub fn parse_variable_names(text: &str) -> std::result::Result<Vec<(String, bool)>, String> {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let mut names = Vec::new();
+    let mut i = 0;
+    while i < words.len() {
+        let (name, var) = if words[i] == "var" && i + 1 < words.len() {
+            (words[i + 1], true)
+        } else {
+            (words[i], false)
+        };
+        if !is_variable_name(name) {
+            return Err(format!("{name:?} is not a variable name"));
+        }
+        names.push((name.to_string(), var));
+        i += if var { 2 } else { 1 };
+    }
+    Ok(names)
+}
+
 /// The header of `package.st`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PackageHeader {
@@ -189,6 +375,10 @@ pub struct PackageHeader {
     pub requires: Vec<String>,
     /// `#globals`: the globals the package defines besides its classes.
     pub globals: Vec<GlobalDecl>,
+    /// `#temporaries`: the policy for plain temporaries (ADR-012 §6).
+    pub temporaries: TemporariesPolicy,
+    /// `#classVariables`: the policy for class-side variables (ADR-014 §6).
+    pub class_variables: ClassVariablesPolicy,
     /// The leading comment or `#comment`.
     pub comment: Option<String>,
     /// Keys this reader does not interpret, in source order.
@@ -291,10 +481,13 @@ pub struct ClassDef {
     pub shape: InstanceShape,
     /// `#instVars` (identity classes).
     pub inst_vars: Vec<String>,
-    /// `#classVars`
+    /// `#classVars`: the class-variable names, without `var` markers.
     pub class_vars: Vec<String>,
-    /// `#classInstVars`
+    /// `#classInstVars`: the class-side instance-variable names, without `var` markers.
     pub class_inst_vars: Vec<String>,
+    /// Every entry of `#classVars`, then of `#classInstVars`, with its `var` marker and its
+    /// position in the file (ADR-014 §2): what the planner seals and the converter edits.
+    pub class_side: Vec<ClassSideDeclaration>,
     /// `#fields` (value classes).
     pub fields: Vec<String>,
     /// `#equalityKey`, defaulting to all fields in declaration order.
@@ -324,6 +517,12 @@ impl ClassDef {
     /// Whether the class is a value or abstract value class.
     pub fn is_value_class(&self) -> bool {
         matches!(self.kind, ClassKind::Value | ClassKind::Abstract)
+    }
+
+    /// Whether the class declares the class-side variable `name` with the marker `var`
+    /// (ADR-014 §2).
+    pub fn declares_var(&self, name: &str) -> bool {
+        self.class_side.iter().any(|d| d.var && d.name == name)
     }
 
     /// The names that make up an instance's own slots: instance variables for identity
@@ -359,6 +558,11 @@ pub struct TonelPackage {
     pub requires: Vec<String>,
     /// `#globals`
     pub globals: Vec<GlobalDecl>,
+    /// `#temporaries`: how the package's methods compile plain temporaries (ADR-012 §6).
+    pub temporaries: TemporariesPolicy,
+    /// `#classVariables`: whether the package's class-side variables are sealed after their
+    /// class's initialisation (ADR-014 §6).
+    pub class_variables: ClassVariablesPolicy,
     /// The package comment.
     pub comment: Option<String>,
     /// The classes, in file-name order.
@@ -574,21 +778,7 @@ impl<'a> Scanner<'a> {
                 ))
             }
             Some(b'\'') => self.quoted_string().map(StonValue::String),
-            Some(b'[') => {
-                self.pos += 1;
-                let mut items = Vec::new();
-                loop {
-                    self.skip_whitespace();
-                    if self.byte(self.pos) == Some(b']') {
-                        self.pos += 1;
-                        return Ok(StonValue::Array(items));
-                    }
-                    if !items.is_empty() {
-                        self.expect(b',', "',' or ']' in STON array")?;
-                    }
-                    items.push(self.ston_value()?);
-                }
-            }
+            Some(b'[') => self.ston_array(None),
             Some(b'{') => self.ston_dictionary(),
             Some(b'-' | b'0'..=b'9') => {
                 let mut end = start + 1;
@@ -623,7 +813,41 @@ impl<'a> Scanner<'a> {
         }
     }
 
+    /// An array `[ value, ... ]` at the current position (after whitespace); with `spans`, the
+    /// span of every item is recorded in order.
+    fn ston_array(&mut self, mut spans: Option<&mut Vec<Span>>) -> Result<StonValue> {
+        self.skip_whitespace();
+        self.expect(b'[', "'['")?;
+        let mut items = Vec::new();
+        loop {
+            self.skip_whitespace();
+            if self.byte(self.pos) == Some(b']') {
+                self.pos += 1;
+                return Ok(StonValue::Array(items));
+            }
+            if !items.is_empty() {
+                self.expect(b',', "',' or ']' in STON array")?;
+                self.skip_whitespace();
+            }
+            let start = self.pos;
+            items.push(self.ston_value()?);
+            if let Some(spans) = spans.as_deref_mut() {
+                spans.push(Span::new(start, self.pos));
+            }
+        }
+    }
+
     fn ston_dictionary(&mut self) -> Result<StonValue> {
+        self.ston_dictionary_spanned(None)
+    }
+
+    /// A dictionary; with `array_spans`, every value of the dictionary itself that is an array
+    /// records the spans of its items under its key (the class-side declarations of a header,
+    /// which the converter edits entry by entry, ADR-014 §6).
+    fn ston_dictionary_spanned(
+        &mut self,
+        mut array_spans: Option<&mut Vec<(String, Vec<Span>)>>,
+    ) -> Result<StonValue> {
         self.skip_whitespace();
         self.expect(b'{', "'{'")?;
         let mut pairs = Vec::new();
@@ -639,12 +863,21 @@ impl<'a> Scanner<'a> {
             }
             let key_pos = self.pos;
             let key = self.ston_value()?;
-            if key.as_name().is_none() {
+            let Some(name) = key.as_name().map(str::to_string) else {
                 return self.error_at(key_pos, "dictionary keys must be symbols or strings");
-            }
+            };
             self.skip_whitespace();
             self.expect(b':', "':' after dictionary key")?;
-            let value = self.ston_value()?;
+            self.skip_whitespace();
+            let value = match array_spans.as_deref_mut() {
+                Some(array_spans) if self.byte(self.pos) == Some(b'[') => {
+                    let mut spans = Vec::new();
+                    let value = self.ston_array(Some(&mut spans))?;
+                    array_spans.push((name, spans));
+                    value
+                }
+                _ => self.ston_value()?,
+            };
             pairs.push((key, value));
         }
     }
@@ -777,8 +1010,10 @@ pub fn parse_file(path: &Path, text: &str) -> Result<TonelFile> {
     let keyword = scanner.identifier("'Package', 'Class' or 'Extension'")?;
     scanner.skip_whitespace();
     let header_pos = scanner.pos;
-    let header = scanner.ston_dictionary()?;
-    let header = Header::new(path, text, header_pos, header)?;
+    let mut array_spans = Vec::new();
+    let header = scanner.ston_dictionary_spanned(Some(&mut array_spans))?;
+    let mut header = Header::new(path, text, header_pos, header)?;
+    header.array_spans = array_spans;
     match keyword {
         "Package" => {
             let package = package_header(header, comment)?;
@@ -844,6 +1079,8 @@ struct Header<'a> {
     text: &'a str,
     pos: usize,
     pairs: Vec<(String, StonValue)>,
+    /// The item spans of the array values, by key (only for the file's own header).
+    array_spans: Vec<(String, Vec<Span>)>,
 }
 
 impl<'a> Header<'a> {
@@ -870,6 +1107,7 @@ impl<'a> Header<'a> {
             text,
             pos,
             pairs: named,
+            array_spans: Vec::new(),
         })
     }
 
@@ -939,6 +1177,72 @@ impl<'a> Header<'a> {
         }
     }
 
+    /// The class-side declarations of one list (ADR-014 §2): every entry is a name or `var`
+    /// and a name; empty when the key is absent.
+    fn declarations(&self, list: ClassSideList) -> Result<Vec<ClassSideDeclaration>> {
+        let key = list.key();
+        let items = match self.get(key) {
+            None | Some(StonValue::Nil) => return Ok(Vec::new()),
+            Some(StonValue::Array(items)) => items,
+            Some(value) => {
+                return self.error(format!(
+                    "#{key} must be an array of names, found {}",
+                    value.describe()
+                ));
+            }
+        };
+        let spans = self
+            .array_spans
+            .iter()
+            .find(|(k, _)| k == key)
+            .map(|(_, spans)| spans.as_slice())
+            .unwrap_or_default();
+        let bytes = self.text.as_bytes();
+        let mut declarations = Vec::with_capacity(items.len());
+        for (i, item) in items.iter().enumerate() {
+            let span = spans.get(i).copied().unwrap_or_default();
+            let Some(text) = item.as_name() else {
+                return self.error(format!(
+                    "#{key} must contain symbols or strings, found {}",
+                    item.describe()
+                ));
+            };
+            // The entry's text in the file: between the quotes of a string or a quoted
+            // symbol, after the `#` of a plain symbol.
+            let content = match (bytes.get(span.start), bytes.get(span.start + 1)) {
+                _ if span.end <= span.start => span,
+                (Some(b'#'), Some(b'\'')) => Span::new(span.start + 2, span.end - 1),
+                (Some(b'#'), _) => Span::new(span.start + 1, span.end),
+                (Some(b'\''), _) => Span::new(span.start + 1, span.end - 1),
+                _ => span,
+            };
+            let Some((name, var, offset)) = parse_class_side_entry(text) else {
+                return Err(error_at(
+                    self.path,
+                    self.text,
+                    if span.end > span.start {
+                        span.start
+                    } else {
+                        self.pos
+                    },
+                    format!(
+                        "#{key} entry {text:?} must be a variable name, or `var` and a variable name (ADR-014 §2)"
+                    ),
+                ));
+            };
+            let name_start = content.start + offset;
+            declarations.push(ClassSideDeclaration {
+                list,
+                name_span: Span::new(name_start, name_start + name.len()),
+                name,
+                var,
+                span,
+                content,
+            });
+        }
+        Ok(declarations)
+    }
+
     /// A dictionary with symbol or string keys, empty when absent.
     fn pair_list(&self, key: &str) -> Result<Vec<(String, StonValue)>> {
         match self.get(key) {
@@ -995,7 +1299,14 @@ impl<'a> Header<'a> {
     }
 }
 
-const PACKAGE_KEYS: [&str; 4] = ["name", "requires", "globals", "comment"];
+const PACKAGE_KEYS: [&str; 6] = [
+    "name",
+    "requires",
+    "globals",
+    "temporaries",
+    "classVariables",
+    "comment",
+];
 
 fn package_header(header: Header<'_>, comment: Option<String>) -> Result<PackageHeader> {
     let name = header.required_name("name")?;
@@ -1003,10 +1314,34 @@ fn package_header(header: Header<'_>, comment: Option<String>) -> Result<Package
     if requires.contains(&name) {
         return header.error(format!("package {name} requires itself"));
     }
+    let temporaries = match header.optional_name("temporaries")? {
+        None => TemporariesPolicy::default(),
+        Some(symbol) => match TemporariesPolicy::from_symbol(&symbol) {
+            Some(policy) => policy,
+            None => {
+                return header.error(format!(
+                    "#temporaries must be #immutable or #classic, found #{symbol}"
+                ));
+            }
+        },
+    };
+    let class_variables = match header.optional_name("classVariables")? {
+        None => ClassVariablesPolicy::default(),
+        Some(symbol) => match ClassVariablesPolicy::from_symbol(&symbol) {
+            Some(policy) => policy,
+            None => {
+                return header.error(format!(
+                    "#classVariables must be #immutable or #classic, found #{symbol}"
+                ));
+            }
+        },
+    };
     Ok(PackageHeader {
         name,
         requires,
         globals: global_decls(&header)?,
+        temporaries,
+        class_variables,
         comment: header.comment(comment)?,
         extra: header.unknown(&PACKAGE_KEYS),
     })
@@ -1098,8 +1433,25 @@ fn class_header(
         Some(other) => return header.error(format!("unknown instance #type #{other}")),
     };
     let inst_vars = header.name_list("instVars")?;
-    let class_vars = header.name_list("classVars")?;
-    let class_inst_vars = header.name_list("classInstVars")?;
+    if let Some(name) = inst_vars
+        .iter()
+        .find(|n| n.chars().any(char::is_whitespace))
+    {
+        return header.error(format!(
+            "#instVars entry {name:?} is not a variable name (an instance variable is always mutable; `var` marks temporaries and class-side variables, ADR-012, ADR-014)"
+        ));
+    }
+    let mut class_side = header.declarations(ClassSideList::ClassVars)?;
+    class_side.extend(header.declarations(ClassSideList::ClassInstVars)?);
+    let names_of = |list: ClassSideList| -> Vec<String> {
+        class_side
+            .iter()
+            .filter(|d| d.list == list)
+            .map(|d| d.name.clone())
+            .collect()
+    };
+    let class_vars = names_of(ClassSideList::ClassVars);
+    let class_inst_vars = names_of(ClassSideList::ClassInstVars);
     let fields = header.name_list("fields")?;
     let constraints = header.name_pairs("constraints")?;
     let domain = header.optional_name("domain")?;
@@ -1167,6 +1519,7 @@ fn class_header(
         inst_vars,
         class_vars,
         class_inst_vars,
+        class_side,
         fields,
         equality_key,
         constraints,
@@ -1387,6 +1740,8 @@ pub fn read_package(dir: &Path) -> Result<TonelPackage> {
         name: header.name,
         requires: header.requires,
         globals: header.globals,
+        temporaries: header.temporaries,
+        class_variables: header.class_variables,
         comment: header.comment,
         classes,
         extensions,
@@ -1600,7 +1955,7 @@ Point >> printOn: aStream [
         assert_eq!(plus.node.arguments[0].name, "aPoint");
         let ctor = &class.methods[2];
         assert_eq!(ctor.node.arguments.len(), 2);
-        assert_eq!(ctor.node.temporaries[0].name, "p");
+        assert_eq!(ctor.node.temporaries[0].name(), "p");
         assert_eq!(ctor.line, 23);
         // The bracket matcher survived strings, characters, quoted symbols, literal arrays
         // with bracket symbols and a comment with a bracket.
@@ -1729,6 +2084,243 @@ Registry >> count [ ^ count ]
             schema.extra,
             [("note".to_string(), StonValue::String("kept".into()))]
         );
+    }
+
+    #[test]
+    fn reads_var_markers_in_class_side_declarations() {
+        // ADR-014 §2: an entry is a name or the contextual marker `var` and a name, in strings
+        // and symbols alike; the names lose the marker, the declarations keep it with spans.
+        let text = r#"Class {
+	#name : #Fixture,
+	#superclass : #Object,
+	#classVars : [ 'Count', 'var Armed', #Plain, #'var  Quoted', 'var' ],
+	#classInstVars : [ 'var cache', 'limit' ]
+}
+"#;
+        let class = class(text);
+        assert_eq!(
+            class.class_vars,
+            ["Count", "Armed", "Plain", "Quoted", "var"]
+        );
+        assert_eq!(class.class_inst_vars, ["cache", "limit"]);
+        let summary: Vec<(ClassSideList, &str, bool, &str, &str)> = class
+            .class_side
+            .iter()
+            .map(|d| {
+                (
+                    d.list,
+                    d.name.as_str(),
+                    d.var,
+                    d.span.slice(text),
+                    d.name_span.slice(text),
+                )
+            })
+            .collect();
+        assert_eq!(
+            summary,
+            [
+                (ClassSideList::ClassVars, "Count", false, "'Count'", "Count"),
+                (
+                    ClassSideList::ClassVars,
+                    "Armed",
+                    true,
+                    "'var Armed'",
+                    "Armed"
+                ),
+                (ClassSideList::ClassVars, "Plain", false, "#Plain", "Plain"),
+                (
+                    ClassSideList::ClassVars,
+                    "Quoted",
+                    true,
+                    "#'var  Quoted'",
+                    "Quoted"
+                ),
+                (ClassSideList::ClassVars, "var", false, "'var'", "var"),
+                (
+                    ClassSideList::ClassInstVars,
+                    "cache",
+                    true,
+                    "'var cache'",
+                    "cache"
+                ),
+                (
+                    ClassSideList::ClassInstVars,
+                    "limit",
+                    false,
+                    "'limit'",
+                    "limit"
+                ),
+            ]
+        );
+        let armed = &class.class_side[1];
+        assert_eq!(armed.content.slice(text), "var Armed");
+        assert_eq!(armed.marker_span().unwrap().slice(text), "var ");
+        assert!(!armed.is_plain_symbol());
+        assert_eq!(class.class_side[0].marker_span(), None);
+        assert!(class.class_side[2].is_plain_symbol());
+        assert_eq!(
+            class.class_side[3].marker_span().unwrap().slice(text),
+            "var  "
+        );
+        assert!(class.declares_var("Armed") && class.declares_var("cache"));
+        assert!(!class.declares_var("Count") && !class.declares_var("limit"));
+        assert_eq!(ClassSideList::ClassInstVars.key(), "classInstVars");
+
+        for (entry, problem) in [
+            (
+                "'a b'",
+                "must be a variable name, or `var` and a variable name",
+            ),
+            ("'var a b'", "must be a variable name"),
+            ("'1x'", "must be a variable name"),
+            ("'self'", "must be a variable name"),
+            ("''", "must be a variable name"),
+        ] {
+            let error = class_error(&format!(
+                "Class {{ #name : #A, #superclass : nil, #classVars : [ {entry} ] }}"
+            ));
+            assert!(error.message.contains(problem), "{entry}: {error}");
+            assert!(error.message.contains("ADR-014"), "{entry}: {error}");
+        }
+        let twice =
+            class_error("Class { #name : #A, #superclass : nil, #classVars : [ 'X', 'var X' ] }");
+        assert!(
+            twice.message.contains("#classVars names #X twice"),
+            "{twice}"
+        );
+        let marked_instance_variable =
+            class_error("Class { #name : #A, #superclass : nil, #instVars : [ 'var x' ] }");
+        assert!(
+            marked_instance_variable
+                .message
+                .contains("an instance variable is always mutable"),
+            "{marked_instance_variable}"
+        );
+        let not_a_list = class_error("Class { #name : #A, #superclass : nil, #classVars : 3 }");
+        assert!(
+            not_a_list.message.contains("#classVars must be an array"),
+            "{not_a_list}"
+        );
+        let not_a_name =
+            class_error("Class { #name : #A, #superclass : nil, #classInstVars : [ 3 ] }");
+        assert!(
+            not_a_name
+                .message
+                .contains("#classInstVars must contain symbols or strings"),
+            "{not_a_name}"
+        );
+    }
+
+    #[test]
+    fn reads_the_classic_variable_name_string() {
+        // ADR-014 §2: the classic definition message carries the marker inside the string.
+        assert_eq!(
+            parse_variable_names("Count var Armed").unwrap(),
+            [("Count".to_string(), false), ("Armed".to_string(), true)]
+        );
+        assert_eq!(
+            parse_variable_names("  var a\n\tvar  b c var").unwrap(),
+            [
+                ("a".to_string(), true),
+                ("b".to_string(), true),
+                ("c".to_string(), false),
+                ("var".to_string(), false)
+            ]
+        );
+        assert_eq!(
+            parse_variable_names("var var").unwrap(),
+            [("var".to_string(), true)]
+        );
+        assert!(parse_variable_names("").unwrap().is_empty());
+        assert_eq!(
+            parse_variable_names("a 2b").unwrap_err(),
+            "\"2b\" is not a variable name"
+        );
+        assert!(parse_variable_names("var nil").is_err());
+        assert_eq!(
+            parse_class_side_entry(" var  x "),
+            Some(("x".to_string(), true, 6))
+        );
+        assert_eq!(
+            parse_class_side_entry("x"),
+            Some(("x".to_string(), false, 0))
+        );
+        assert_eq!(parse_class_side_entry("var x y"), None);
+        assert_eq!(
+            parse_class_side_entry("über"),
+            Some(("über".to_string(), false, 0))
+        );
+    }
+
+    #[test]
+    fn reads_the_class_variables_policy_of_a_package() {
+        // ADR-014 §6: #immutable is the default, #classic treats every class-side variable as
+        // declared `var`.
+        let default = parse_package(Path::new("package.st"), "Package { #name : #P }").unwrap();
+        assert_eq!(default.class_variables, ClassVariablesPolicy::Immutable);
+        let classic = parse_package(
+            Path::new("package.st"),
+            "Package { #name : #P, #temporaries : #classic, #classVariables : #classic }",
+        )
+        .unwrap();
+        assert_eq!(classic.class_variables, ClassVariablesPolicy::Classic);
+        assert_eq!(classic.temporaries, TemporariesPolicy::Classic);
+        assert!(classic.extra.is_empty(), "{:?}", classic.extra);
+        let error = parse_package(
+            Path::new("package.st"),
+            "Package { #name : #P, #classVariables : #sealed }",
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .message
+                .contains("#classVariables must be #immutable or #classic, found #sealed"),
+            "{error}"
+        );
+        assert_eq!(ClassVariablesPolicy::Classic.symbol(), "classic");
+        assert_eq!(ClassVariablesPolicy::Immutable.symbol(), "immutable");
+        assert_eq!(
+            ClassVariablesPolicy::from_symbol("immutable"),
+            Some(ClassVariablesPolicy::Immutable)
+        );
+        assert_eq!(ClassVariablesPolicy::from_symbol("other"), None);
+    }
+
+    #[test]
+    fn reads_the_temporaries_policy_of_a_package() {
+        // ADR-012 §6: #immutable is the default, #classic the bridge for unconverted code.
+        let default = parse_package(Path::new("package.st"), "Package { #name : #P }").unwrap();
+        assert_eq!(default.temporaries, TemporariesPolicy::Immutable);
+        let classic = parse_package(
+            Path::new("package.st"),
+            "Package { #name : #'Legacy-Thing', #requires : [ ], #temporaries : #classic }",
+        )
+        .unwrap();
+        assert_eq!(classic.temporaries, TemporariesPolicy::Classic);
+        assert!(classic.extra.is_empty(), "{:?}", classic.extra);
+        let explicit = parse_package(
+            Path::new("package.st"),
+            "Package { #name : #P, #temporaries : 'immutable' }",
+        )
+        .unwrap();
+        assert_eq!(explicit.temporaries, TemporariesPolicy::Immutable);
+        let error = parse_package(
+            Path::new("package.st"),
+            "Package { #name : #P, #temporaries : #mutable }",
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .message
+                .contains("#temporaries must be #immutable or #classic, found #mutable"),
+            "{error}"
+        );
+        assert_eq!(TemporariesPolicy::Classic.symbol(), "classic");
+        assert_eq!(
+            TemporariesPolicy::from_symbol("immutable"),
+            Some(TemporariesPolicy::Immutable)
+        );
+        assert_eq!(TemporariesPolicy::from_symbol("other"), None);
     }
 
     #[test]

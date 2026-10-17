@@ -1,4 +1,4 @@
-"A TCP connection accepted by a NetListener, identified by the small integer handle mt-net hands out. Reads are buffered so readUntilDoubleCrlf:timeout: (the HTTP head) and next:timeout: (bodies and WebSocket frames) can be mixed freely; poll: asks whether input is waiting without consuming it, which is how the single-process server of M1 serves several connections in turn; a write either sends everything or signals NetError. Timeouts are milliseconds, nil waits indefinitely. Every primitive is described in PRIMITIVES.md; a failed primitive falls through to the method body, which signals NetError."
+"A TCP connection accepted by a NetListener, identified by the small integer handle mt-net hands out. Reads are buffered so readUntilDoubleCrlf:timeout: (the HTTP head) and next:timeout: (bodies and WebSocket frames) can be mixed freely; poll: asks whether input is waiting without consuming it (a read of at most the given time, which parks the calling process, ADR-011 B.3), which is how a connection task serves its transcript queue between messages and how the acceptor's turn stays short; a write either sends everything or signals NetError. Timeouts are milliseconds, nil waits indefinitely. Every primitive is described in PRIMITIVES.md; a failed primitive falls through to the method body, which signals NetError."
 Class {
 	#name : #NetSocket,
 	#superclass : #Object,
@@ -112,7 +112,7 @@ NetSocket >> next: count timeout: milliseconds [
 { #category : #reading }
 NetSocket >> readUntilDoubleCrlf: maxBytes timeout: milliseconds [
 	"The bytes before the first CR LF CR LF, consuming the terminator too; nil when the connection closes first; a NetError when maxBytes arrive without a terminator."
-	| scanned |
+	| var scanned |
 	scanned := 0.
 	[ true ] whileTrue: [ | index |
 		index := self indexOfDoubleCrlfFrom: position + scanned.

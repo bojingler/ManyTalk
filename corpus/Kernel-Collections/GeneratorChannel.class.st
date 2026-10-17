@@ -1,5 +1,6 @@
-"I am the consumer side of a Generator (ADR-011 H.7): the producer's SafeCallable, the Task that
-runs it, the SharedQueue the elements arrive through, and a one-element buffer for peek. I am
+"I am the consumer side of a Generator (ADR-011 H.7): the producer's SafeCallable, the capacity
+of its queue (capacity:, until start), the Task that runs it, the SharedQueue the elements
+arrive through, and a one-element buffer for peek. I am
 owned by the enumerating process and never cross a boundary; the Task is owner-bound anyway
 (§8.11.3). start spawns the producer once: Task execute: [ producer value: (GeneratorYielder on:
 reference) ] with the callable and the queue's SharedReference as the block's only imports,
@@ -21,16 +22,24 @@ Class {
 
 { #category : #'instance creation' }
 GeneratorChannel class >> callable: aSafeCallable capacity: anInteger [
-	(anInteger isInteger and: [ anInteger >= 1 ]) ifFalse: [ ^ InvalidArgument signal: 'the capacity must be a positive Integer' ].
-	^ self new setCallable: aSafeCallable capacity: anInteger
+	^ self new setCallable: aSafeCallable; capacity: anInteger; yourself
 ]
 
 { #category : #initialization }
-GeneratorChannel >> setCallable: aSafeCallable capacity: anInteger [
+GeneratorChannel >> setCallable: aSafeCallable [
 	callable := aSafeCallable.
-	capacity := anInteger.
 	buffered := false.
 	closed := false
+]
+
+{ #category : #configuring }
+GeneratorChannel >> capacity: anInteger [
+	"The capacity of the queue start creates (Generator >> capacity:): a positive Integer
+	(InvalidArgument otherwise), set before the producer starts; once the queue exists it keeps
+	its capacity, so a later change signals Error and changes nothing."
+	(anInteger isInteger and: [ anInteger >= 1 ]) ifFalse: [ ^ InvalidArgument signal: 'the capacity must be a positive Integer' ].
+	task isNil ifFalse: [ ^ self error: 'a generator''s capacity is set before the first pull: its producer has started' ].
+	capacity := anInteger
 ]
 
 { #category : #private }

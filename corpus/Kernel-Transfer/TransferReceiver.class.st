@@ -1,9 +1,10 @@
 "I am the single-recipient endpoint through which an exclusive result moves (spec §4.18–4.20;
 ADR-011 C.2, C.5, C.6): created by the recipient — TransferReceiver class >> new is the
 transferReceiverCreate primitive — and bound to the creating process's domain (§4.18.1), then
-bound to one producer by BlockClosure >> futureTransferTo:, futureSnapshotting:transferTo: or
-Task class >> execute:transferTo: (a second binding fails with TransferStateError, and only the
-recipient binds). My runtime-protected slots (mt_core::layout::transfer_receiver) hold the
+bound to one producer by BlockClosure >> futureTransferTo:, futureTransferTo:under: or
+Task class >> execute:transferTo: and execute:transferTo:under: (the transfer receiver is part
+of the operation, not of its plan, ADR-013; a second binding fails with TransferStateError, and
+only the recipient binds). My runtime-protected slots (mt_core::layout::transfer_receiver) hold the
 endpoint record index while the record lives, the recipient pid, the state (#pending #ready
 #claimed #abandoned #failed #cancelled) and, once terminal, the result: the claimed root, the
 producer's FailureDescription or its CancellationDescription.

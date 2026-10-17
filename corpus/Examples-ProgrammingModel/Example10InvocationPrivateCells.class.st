@@ -4,8 +4,10 @@ template (§6.9).
 A safe callable is an immutable template. A block that references a mutable lexical cell of its
 creator (a temporary that is assigned somewhere) cannot become a safe callable unless the creator
 states a capture policy for that cell (§6.8.3, §6.9.3); without one, construction fails before
-any handle exists. With the *snapshot* policy, asSafeCallableSnapshotting: reads the cell once,
-under the creator's authority, and records the value in the template (§6.9.4 Snapshot capture).
+any handle exists. With the *snapshot* policy — asSafeCallableUnder: #(total), the one plan
+argument of ADR-013 (the specification writes asSafeCallableSnapshotting:, §6.9.1) — construction
+reads the cell once, under the creator's authority, and records the value in the template (§6.9.4
+Snapshot capture).
 
 Every invocation then starts from the template: it receives a fresh, invocation-private mutable
 cell initialised from the recorded value. Assignments inside an invocation reach neither the
@@ -26,12 +28,12 @@ Class {
 { #category : #examples }
 Example10InvocationPrivateCells >> testIndependentInvocationPrivateCells [
 	<conforms: 'E-33.6-10'>
-	| total template accumulator first second |
+	| var total template accumulator first second |
 	total := 100.
 	"Without a policy for the mutable cell, construction is rejected before any handle exists."
 	self should: [ [ :amount | total := total + amount ] asSafeCallable ] raise: InvalidCapture.
 	"Snapshot: the template records the value 100 now (§6.9.4)."
-	template := [ :amount | total := total + amount. total ] asSafeCallableSnapshotting: #(total).
+	template := [ :amount | total := total + amount. total ] asSafeCallableUnder: #(total).
 	"Each invocation has its own cell initialised from the template: the second invocation
 	does not see the first one's assignment."
 	self assert: (template value: 5) = 105.
@@ -43,7 +45,7 @@ Example10InvocationPrivateCells >> testIndependentInvocationPrivateCells [
 	self assert: (template value: 1) = 101.
 	"Two invocation environments alive at once: a callable answering closures gives each
 	closure the cell of the invocation that created it."
-	accumulator := [ [ :amount | total := total + amount. total ] ] asSafeCallableSnapshotting: #(total).
+	accumulator := [ [ :amount | total := total + amount. total ] ] asSafeCallableUnder: #(total).
 	first := accumulator value.
 	second := accumulator value.
 	self assert: (first value: 1) = 1.

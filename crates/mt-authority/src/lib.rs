@@ -23,7 +23,8 @@
 //!   construct; application-level accesses (bytecodes, reflection primitives) never hold one.
 //! - **Dispatch order (ADR-002):** `Tag::VALUE` → reads succeed, writes are
 //!   [`AccessFault::Immutable`]; `Tag::RUNTIME` → [`AccessFault::Ownership`] unless trusted;
-//!   [`mt_core::layout::IMAGE_SHARED_TAG`] → plain single-worker access (M2: versioned cell);
+//!   [`mt_core::layout::IMAGE_SHARED_TAG`] → sequentially consistent single-word access (shared
+//!   storage, §3.3–3.4; ADR-015 §1);
 //!   any other tag → probe `cache_rd[tag & 15]` or `cache_wr[tag & 15]` for equality with the
 //!   tag; a miss calls the `#[cold]` slow path, which refills the set and answers
 //!   [`Denied::Retry`] so that the interpreter loop re-executes the bytecode.

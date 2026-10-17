@@ -75,7 +75,7 @@ StreamTest >> testContentsSpeciesFollowsTheSource [
 
 { #category : #tests }
 StreamTest >> testDetectAndIncludesConsumeUpToTheMatch [
-	| stream |
+	| var stream |
 	stream := ReadStream on: #(1 2 3 4 5).
 	self assert: 3 equals: (stream detect: [ :each | each > 2 ]).
 	self assert: #(4 5) equals: stream upToEnd.

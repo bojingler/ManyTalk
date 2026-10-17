@@ -22,7 +22,7 @@ Sha1Test >> testFiftySixBytesPadToTwoBlocks [
 
 { #category : #tests }
 Sha1Test >> testTenRepetitionsOfSixtyFourBytes [
-	| text |
+	| var text |
 	text := ''.
 	10 timesRepeat: [ text := text, '0123456701234567012345670123456701234567012345670123456701234567' ].
 	self assert: text size equals: 640.

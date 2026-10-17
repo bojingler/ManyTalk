@@ -10,6 +10,10 @@ plans/
 *.mtimage
 spikes/*/target/
 
+# Local servers: logs and pid files carry the per-launch session token (SECURITY.md)
+/serve*.log
+/serve*.pid
+
 # OS
 .DS_Store
 

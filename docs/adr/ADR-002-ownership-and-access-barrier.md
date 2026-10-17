@@ -207,6 +207,60 @@ and grant changes take the write lock. `write_cell` and `write_slot` take `&Heap
 stores are `&self` atomics; `write_cell` claims the orec with a real compare-exchange (ADR-011
 E.2).
 
+## Amendment (ADR-015, 2026-10-17)
+
+The barrier's private-region path is the plain path of ADR-015: after the process-local tag-cache
+probe, the access is a relaxed single-word load or store with no fence and no log. Entering or
+leaving a borrow, a range grant or a transfer is a synchronizing hand-over (ADR-015 H3, H4), which
+is why the cache flush at the next safepoint suffices.
+
+*Merge of slice 2 (2026-10-18):* region 0 (dispatch rule 3) is shared storage, so its slot reads
+and writes — `var` class variables, class-side cells (the interpreter's class-side-slot override),
+`#globals` instances — are sequentially consistent single-word operations (`slot_seqcst`,
+`set_slot_seqcst`) under both executors. Their orecs, and with them the whole versioned-cell
+protocol, arrive with transactions (M5, plan item 8); without transactions §3.3 needs only the
+single total order that sequentially consistent operations give.
+
+## Amendment (regions are logical ownership domains, 2026-10-17)
+
+Confirmed by the owner on 2026-10-17. A region, and a transfer unit made from one, is a logical
+ownership domain, never a root set.
+
+- **Membership is a label.** Every object's H1 carries its subdivision tag, written at allocation
+  from the current allocation domain (§4.12.2: membership is part of each allocation's
+  acceptance) and rewritten afterwards only by subregion registration and lease consolidation,
+  inside a handshake round (ADR-015 §5). A region's domain, seal, escrow and discard state is one
+  entry of the region table, so transfer, escrow publication, claim and managed discard change
+  that entry and touch no object. The authority tables hold ids and identity hashes, never object
+  references; the collector copies tags with their objects and never traces regions.
+- **Liveness is ordinary reachability** (§4.12.1, §4.21, §29). The collector may reclaim an
+  unreachable member of an owned region or a sealed unit at any time: before `TransferUnit
+  define:`, between sealing and publication, in escrow, and after the claim. While a unit is in
+  escrow, its endpoint record holds the `TransferResult` as a pending-ownership root (§29), so
+  what the root reaches survives and nothing else is kept on the unit's account.
+- **§4.17.1 fixes what changes owner, not what survives.** "It is not an arbitrary graph selected
+  by reachability": every member of the region changes owner, reachable from the root or not. An
+  unreachable member can never be observed, so transferring it and reclaiming it first are
+  indistinguishable.
+- **Escrow validation is scoped to the root's graph** (§4.18.3; ADR-011, round-2 notes of WS-F2).
+  The outgoing references validated at publication are those of the graph reachable from the
+  root. A member-wide check would make publication depend on collection timing, because a
+  garbage member referring into the producer's storage would fail publication only until it was
+  collected. The root's graph is also everything the recipient can ever reach: the producer's
+  retained aliases fault after publication, and boundary validation refuses every other path for
+  a process-owned reference.
+- **Registrations are the one explicit retention.** A region's control lists its registrations
+  (`registeredFootprints`), and range and subregion descriptors name their objects, so a
+  registered object stays alive until `unregister:` while the control is reachable. That is
+  program state created by an explicit act, not a region-wide root set, and it must be strong:
+  if a registration could vanish with collection, `registeredFootprints` and `isValid` would
+  expose collection timing.
+- **No member enumeration or member count on regions.** None exists; an inspector that needs one
+  defines it as a traced walk from the roots, as §28.4 requires for instance enumeration, so that
+  it never exposes collection timing or discarded allocations.
+- **Managed discard needs no enumeration** (§4.20): the region entry becomes `Discarded`, the
+  endpoint record releases the root, and the collector reclaims what nothing reaches.
+
 ## Open questions
 
 - Cache placement: direct-mapped by `tag & 15` is the default; if real workloads show > 0.5 %

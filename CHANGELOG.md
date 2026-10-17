@@ -340,18 +340,154 @@ once 0.1.0 is cut at milestone M7.
   `conformance_results.py build/results.json build/results-fi.json build/rust.json --stage 2
   --require-mode reference` (87 of 87 rows). Suite 497 tests, 490 passing, 7 skipped without the
   feature.
+- Web tools (work stream E, M2, ADR-011 H.5; ADR-008 amended): one `Task` per connection —
+  `HttpServer` is the acceptor and spawns a `ConnectionTask` over an `HttpRequestHandler` for
+  every accepted connection (the task builds its socket, token and handler inside itself; only
+  values, two shared references and a class cross), so an evaluation blocks its own tab only;
+  `shutDown` cancels every task. Transcript fan-out through the new `transcriptTake` primitive
+  (`Host::transcript_take`, a bounded take buffer in the CLI host; `TranscriptStream >>
+  privateTake`) and per-connection `SharedQueue`s with a two-cell control storage (state,
+  subscription): `transcript.output` events are back, after the evaluation's reply. The
+  processes tool `<mt-processes>` as the fourth main-menu item over the new ops `diag.processes`
+  (`RuntimeDiagnostics processes` and `ledgerCounts`, labelled diagnostics) and `lifecycle.self`
+  (the connection's own name and priority, labelled lifecycle). `tools/browser_check.py
+  --two-tabs` and a two-socket test in `crates/manytalk/tests/serve.rs` are the exit criterion:
+  the second tab answered in 14 ms while the first evaluated for 3.3 s, and the processes view
+  listed both connection tasks. Web tests 98; suite 505 tests (498 passing, 7 skipped without
+  the fault-injection feature).
+- ADR-012 (accepted 2026-10-17): temporaries are immutable bindings by default — `| x |` is an
+  assign-once binding (one assignment, at the declaring level, before any use or capture),
+  `| x := expr |` an initialised binding, `| var y |` the mutable lexical cell; all three
+  desugar to ADR-004's binding block; the compiled code records them as `#binding` slots (no
+  bytecode version change); classic packages load under `#temporaries : #classic` or are
+  converted by `manytalk convert` (method-local, reversible); ADR-004's deferred `let`, `::=`
+  and `<immutable:>` are not adopted. Measured motivation: 82 % of the corpus's temporaries and
+  83 % of Pharo 12's are assigned exactly once, and nearly every capture-plan clause names one.
+  Compatibility row 30. The compiler stream and the corpus migration follow.
+- ADR-013 (accepted 2026-10-17; the keyword confirmed by the owner): one capture-and-authority
+  plan per operation, passed with `under:` — every boundary-crossing operation has a plain form
+  and one `under:` form (`futureUnder:`, `futureTransferTo:under:`, `Task execute:under:`,
+  `asSafeCallableUnder:`, `Generator on:under:`; in M4 `fork:under:` and the parallel collection
+  operations), whose argument is a `CapturePlan` value composed with `,` from snapshot names,
+  `BorrowRequest`s and `AllocationRequest`s or built with a cascade (`CapturePlan build:`); a
+  literal Symbol array is the snapshot shorthand resolved at compile time; the transfer receiver
+  stays in the operation (§8.11.3); plans are inert, validated whole before acceptance, determine
+  the ledger reservation, and are never ambient. The specification's keyword-per-facet selectors
+  become compatibility-parcel aliases (row 31). Façade renames follow the ADR-012 corpus
+  migration.
+- ADR-014 (accepted 2026-10-17; `var` for mutable class variables confirmed by the owner):
+  class-side state is sealed after its class's initialisation — the boot phase gains
+  `bootstrapSeal`, after which class variables, class-side instance variables and the `#globals`
+  bindings are read-only (`ImmutableError`, reflection included) unless declared `var`
+  (`#classVars : [ 'var Armed' ]`); every rebinding is code modification (§28.3): class
+  redefinition, re-initialisation after a change, and `Smalltalk at:put:` for the §28.6.2
+  value-version workflow, advancing the code-modification epoch and refused inside transactions;
+  no lazy initialisation of class-side state; system state with several writers lives behind
+  services that are actors from M3 (`Transcript`, `SystemChangeNotifier`, later `PackageManager`),
+  saved idle in the image; classic packages load under `#classVariables : #classic` or are
+  converted. Compatibility row 32. Implementation follows the ADR-012 compiler stream.
+- ADR-012 implemented (work stream B3): temporaries are assign-once bindings by default
+  (`| x |`), `| x := expr |` initialised (the initialiser is a primary), `| var x |` mutable
+  cells; six compile errors naming the fix (`ReassignedBinding`, `AssignmentInsideBlock`,
+  `AssignmentInExpression`, `UseBeforeAssignment`, `CaptureBeforeAssignment`,
+  `UnassignedBinding`); bindings are `#binding` slots written only by `popBindTemporary` and
+  imported by copy without a plan, and a re-executed inlined block that declares a captured
+  binding compiles as a real block (no bytecode or layout version change); `Context >>
+  tempAt:put:` refuses binding slots; the package policy `#temporaries : #classic`; `manytalk
+  convert` (idempotent, round-trips with `--to-classic`), `manytalk lint [--fix]`
+  (`redundant-snapshot`) and `manytalk inspect <corpus-dir>` (policy per package). Corpus
+  converted: 200 `var` markers, 67 redundant capture-plan entries removed, every method compiling
+  to the bytecode of its classic form up to the reclassification. Pharo 12: all 89,255 compilable
+  methods convert and compile under `#immutable` with identical bytecode; 18.5 % of plain
+  temporaries gained `var`. Suite 507 tests, 500 passing, 7 skipped without the fault-injection
+  feature.
+- ADR-015 (accepted 2026-10-17, on the owner's observation that ownership can subsidise the
+  memory model): owned and actor-owned storage, completed values and sealed bindings are accessed
+  plainly — relaxed single-word atomics, no fence, no log — because another process is refused
+  before it touches the contents (§4.2); only shared cells use sequentially consistent operations
+  (§3.3–3.4); every movement of a process, authority, an actor turn or a published reference
+  between workers passes one of eight listed synchronizing hand-overs; attempts (M5, Level 0)
+  switch handlers instead of testing per access; forbidden patterns (reader-side writes, header
+  changes outside handshakes, mutation of shared code, unsynchronised tool access, non-atomic Rust
+  word access) and the verification plan (visibility tests per hand-over under the soak, model
+  checks, litmus tests, the §34.4 ownership-check measurement) are recorded. Amendments to ADR-002,
+  ADR-006 and ADR-011; roadmap D14; glossary.
+- ADR-002 amendment (2026-10-17, confirmed by the owner): regions and transfer units are logical
+  ownership domains, never root sets — membership is the subdivision tag each object carries from
+  allocation, region state is one table entry, the authority tables hold no object references;
+  liveness is ordinary reachability, so unreachable members of a region or a sealed unit are
+  reclaimable at any time, before or after transfer (§4.12.1, §4.21, §29); §4.17.1 fixes what
+  changes owner, not what survives; escrow validation is scoped to the root's graph so publication
+  never depends on collection timing; registrations are the one explicit retention; regions offer
+  no member enumeration (§28.4).
+- ADR-013 implemented for M2 (work stream C4): one `under:` plan per operation — `futureUnder:`,
+  `futureTransferTo:under:`, `Task execute:under:`, `execute:transferTo:under:`,
+  `asSafeCallableUnder:`, `Generator on:under:` with `Generator >> capacity:` (before the first
+  pull; `Error` afterwards); the keyword-per-facet selectors are gone and the spawn façade is
+  `privateSpawnUnder:transferTo:on:controlled:`. `CapturePlan` gains `asCapturePlan` (an Array of
+  Symbols is the snapshot shorthand, other objects signal `InvalidArgument`), `,`, `build:` with
+  `CapturePlanBuilder`, value equality over the set of names (a derived `snapshotKey`), `printOn:`
+  and `asIndependentPlan` (futures, tasks, generators and safe callables reject borrow and
+  allocation requests with `InvalidCapture` before acceptance). `manytalk lint` gains
+  `unknown-snapshot` and `plan-selector` — its `--fix` rewrites keyword-per-facet selectors,
+  the bridge of compatibility row 31 — and treats an empty literal plan as redundant; 39 call
+  sites migrated. Suite 516 tests, 509 passing, 7 skipped without the fault-injection feature.
+- ADR-014 implemented (work stream B4): class-side state is sealed after the boot phase — `var`
+  markers in `#classVars`/`#classInstVars` (`'var Armed'`) and the package policy
+  `#classVariables : #immutable | #classic`; `Smalltalk bootstrapSeal` (privileged primitive
+  `bindingsSeal`, boot process only) makes every class variable not declared `var` and every
+  global binding read-only (`ImmutableError` for assignments and `classVarNamed:put:`) and seals
+  class-side instance variables through the metaclass's declarations record (no layout, header or
+  bytecode version change); run-time value classes are sealed by their definition; `Smalltalk
+  at:put:` is code modification (`TransactionEffectError` inside a transaction, re-sealed binding,
+  code-modification epoch advanced); `RuntimeDiagnostics codeModificationEpoch` and `isSealed:`;
+  `manytalk convert` marks class-side variables assigned outside class-side `initialize`;
+  `manytalk inspect` reports the sealing and the policy (234 of 234 class sides, 4 of 6 class
+  variables, 237 of 237 globals sealed); corpus `'var Armed'`; `ClassSideStateTest` (10 tests).
+  With ADR-012 and ADR-013 merged: suite 526 tests, 519 passing, 7 skipped without the
+  fault-injection feature.
+- The parallel executor (ADR-011 A.2, work stream A2): `manytalk run|test --parallel [--workers
+  N]` (default cores − 1; `--reference` stays the default and its traces are unchanged) runs N
+  workers over one shared heap — atomic-word semispaces, per-worker TLABs, hash streams and ID
+  blocks — with a stop-the-world collector under the safepoint handshake, per-worker deques with
+  stealing and helping, `park()` releasing the worker, the quiescence handshake and the
+  code-modification world stop. ADR-015's hand-overs are implemented with their orderings
+  (scheduler, collection rounds, transfer and claim, code modification, service completions);
+  shared cells claim their orec by compare-exchange without ticking the clock. Tests:
+  `HandOverTest`, `SharedCellLitmusTest` and the multi-thread shared-cell tests (orec round trip,
+  version monotonicity, the x + y invariant, SB, MP, IRIW); `RuntimeDiagnostics
+  collectGarbage`; `MANYTALK_GC_STRESS=N`. The stage-2 gate is one command over both executors
+  with a 1000-seed soak (`--require-mode reference,parallel --require-soak 1000`, repeatable
+  `--filter`, `MT_SOAK_SEEDS`): 87 of 87 rows. Futures demo (§34.4): 1 ms bodies scale 10.7× on
+  15 workers and 100 µs bodies 7.2×; 10 µs bodies stop scaling beyond 4 workers. With the
+  ADR-012 to ADR-014 work merged: suite 533 tests, 526 passing, 7 skipped without the
+  fault-injection feature, under either executor.
 
 ### Changed
 
+- `asSafeCallableUnder:` with an argument that is neither a plan nor an Array of Symbols signals
+  `InvalidArgument` (its predecessor `asSafeCallableSnapshotting:` signalled `InvalidCapture`).
+- Region-0 storage — `var` class variables, class-side cells, `#globals` instances — is read and
+  written with sequentially consistent single-word operations under both executors, as every
+  shared access (§3.3–3.4, ADR-015 §1); `Smalltalk at:put:` rebinds and seals inside the
+  code-modification world stop (ADR-014 §3, ADR-015 H7).
+
 - `Transcript addListener:` rejects a listener that may not cross into shared storage (an
-  ordinary block is process-owned); a `SafeCallable` is accepted. The web transcript therefore
-  has no fan-out until `transcriptTake` (ADR-011 H.5, WS-E); `ToolSession` tolerates the
-  rejection.
+  ordinary block is process-owned); a `SafeCallable` is accepted. The web transcript's fan-out
+  runs through `transcriptTake` and per-connection queues instead (ADR-011 H.5).
 - `SchedulerTest`'s two boundary tests import the owned object and the `Task` through a
   binding block (an immutable binding): an unnamed mutable cell is `InvalidCapture` before any
   boundary check (F-34.3-036).
 
 ### Fixed
+
+- Three rooting bugs that predate the parallel executor, found by its collector stress mode:
+  `processes_snapshot`, the safe-callable activation of `childCreate` and
+  `transferReceiverCreate` each used a reference read before an allocation, which a moving
+  collection may have made stale.
+- `Compiler evaluate:` (and so the web workspace) reported a generic `cannot compile: <source>`:
+  the `compilerEvaluate` primitive dropped the compiler's message. It now signals
+  `CompilationError` with the message, which names the line, column, problem and fix.
 
 - `CompiledMethod >> primitiveName` always answered `nil` (the lowering excludes `primitive:`
   from PRAGMAS); `CompiledMethod >> pragmas` answered arrays the corpus could not read

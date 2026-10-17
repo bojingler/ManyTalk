@@ -73,7 +73,7 @@ WebSocketConnectionTest >> testReassemblesFragmentsAndAnswersPings [
 
 { #category : #tests }
 WebSocketConnectionTest >> testAnswersCloseFrames [
-	| socket connection |
+	| var socket var connection |
 	socket := MemorySocket on: ((WebSocketFrame close: 1001 reason: 'going away') maskedWith: #[1 1 1 1]) encode.
 	connection := WebSocketConnection on: socket.
 	self assert: connection receiveMessage isNil.
@@ -127,4 +127,16 @@ WebSocketConnectionTest >> testSendsUnmaskedFramesAndCloses [
 	connection close.
 	self assert: socket written size equals: 17.
 	self should: [ connection sendText: 'late' ] raise: NetError
+]
+
+{ #category : #tests }
+WebSocketConnectionTest >> testPollsTheSocketForInput [
+	| socket connection |
+	socket := MemorySocket on: #[129 5 72 101 108 108 111].
+	connection := WebSocketConnection on: socket.
+	self assert: (connection hasInput: 0).
+	socket beSilent.
+	self deny: (connection hasInput: 0).
+	connection close.
+	self assert: (connection hasInput: 0)
 ]

@@ -21,8 +21,10 @@ semantics, failure, effect category (§30.1).
 - **Suspension**: `netAccept`, `netRead`, `netWrite` and
   `clockSleepMillis` block in the operating system; the interpreter submits them to the
   bounded blocking-service pool (§27.1) and parks the invoking logical process until the
-  completion arrives. In M1 the single interpreter thread waits on the completion
-  (`mt_net::SyncNet`). Every other primitive completes in bounded time and may run inline
+  completion arrives (ADR-011 B.3), so the server's acceptor and every connection task wait
+  without holding the interpreter. A submitted operation holds one pool thread for its wait,
+  which is why the server waits in short slices (`HttpServer pollTimeoutMillis`) rather than
+  without a timeout. Every other primitive completes in bounded time and may run inline
   (`fileRead` runs on the pool too, but a local file read is bounded).
 - **Address policy** (ADR-008, SECURITY.md): `netListen` binds `127.0.0.1` only. `mt-net` can
   bind another address only when the Rust caller passes `allow_remote`, and no primitive in the

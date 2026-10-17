@@ -147,9 +147,9 @@ id = "F-34.3-034"
 facility = "capture-boundary"
 form = "sunit"
 package = "Conformance-Closures"
-blocked_by = ["futures", "capture plans (futureSnapshotting:)", "boundary validation of captures"]
+blocked_by = ["futures", "capture plans (futureUnder:)", "boundary validation of captures"]
 streams = ["WS-F", "WS-A"]
-assertion = "From a method of a process-owned receiver, [ self helper ] future and [ self ] futureSnapshotting: #(self) both signal the capture failure at creation and no child exists (awaitOutcome never available, a shared counter stays 0); the same code on a value-class receiver is accepted."
+assertion = "From a method of a process-owned receiver, [ self helper ] future and [ self ] future both signal the capture failure at creation and no child exists (awaitOutcome never available, a shared counter stays 0); the same code on a value-class receiver is accepted."
 
 [[row]]
 id = "F-34.3-035"
@@ -167,7 +167,7 @@ form = "sunit"
 package = "Conformance-Closures"
 blocked_by = ["futures", "capture plans"]
 streams = ["WS-F", "WS-A"]
-assertion = "count := 0. [ count + 1 ] future signals InvalidCapture before acceptance (no child); [ count + 1 ] futureSnapshotting: #(count) is accepted and answers 1; a nested block's use of the cell needs the same policy."
+assertion = "count := 0. [ count + 1 ] future signals InvalidCapture before acceptance (no child); [ count + 1 ] futureUnder: #(count) is accepted and answers 1; a nested block's use of the cell needs the same policy."
 
 [[row]]
 id = "F-34.3-037"
@@ -176,7 +176,7 @@ form = "sunit"
 package = "Conformance-Closures"
 blocked_by = ["futures", "capture plans"]
 streams = ["WS-F", "WS-A"]
-assertion = "count := 5. f := [ count := count + 1. count ] futureSnapshotting: #(count). count := 100 after creation; f value = 6 and count = 100: the snapshot was read during setup and neither side sees the other's assignment."
+assertion = "count := 5. f := [ count := count + 1. count ] futureUnder: #(count). count := 100 after creation; f value = 6 and count = 100: the snapshot was read during setup and neither side sees the other's assignment."
 
 [[row]]
 id = "F-34.3-038"
@@ -185,7 +185,7 @@ form = "sunit"
 package = "Conformance-Closures"
 blocked_by = ["futures", "capture plans", "boundary validation of snapshot contents", "SharedStorage"]
 streams = ["WS-F", "WS-A"]
-assertion = "buffer := OrderedCollection new. [ buffer size ] futureSnapshotting: #(buffer) is rejected before acceptance (the snapshot value is validated for the receiving invocation); snapshotting a read-only SharedStorage reference is accepted and a write through it inside the child fails."
+assertion = "buffer := OrderedCollection new. [ buffer size ] futureUnder: #(buffer) is rejected before acceptance (the snapshot value is validated for the receiving invocation); snapshotting a read-only SharedStorage reference is accepted and a write through it inside the child fails."
 
 [[row]]
 id = "F-34.3-041"
@@ -302,7 +302,7 @@ form = "sunit"
 package = "Conformance-SafeCallables"
 blocked_by = ["futures", "capture plans", "boundary validation of closures"]
 streams = ["WS-F", "WS-A"]
-assertion = "block := [ :x | x + 1 ]. [ block value: 1 ] futureSnapshotting: #(block) is rejected before acceptance although the binding is immutable and snapshotted; snapshotting block asSafeCallable is accepted and answers 2; a future answering an Array containing an ordinary block fails with the safe boundary failure."
+assertion = "block := [ :x | x + 1 ]. [ block value: 1 ] futureUnder: #(block) is rejected before acceptance although the binding is immutable and snapshotted; snapshotting block asSafeCallable is accepted and answers 2; a future answering an Array containing an ordinary block fails with the safe boundary failure."
 
 [[row]]
 id = "F-34.3-146"
@@ -311,7 +311,7 @@ form = "sunit"
 package = "Conformance-SafeCallables"
 blocked_by = ["tasks with control handles (owner-bound capability fixture)", "transfer endpoints (receiver fixture)"]
 streams = ["WS-F", "WS-A"]
-assertion = "asSafeCallableSnapshotting: rejects a snapshotted owned OrderedCollection, a region control capability, a task control handle and a transfer receiver with InvalidCapture before any handle exists; the borrowed and actor-exclusive legs are appended to this row by M4 and M3."
+assertion = "asSafeCallableUnder: rejects a snapshotted owned OrderedCollection, a region control capability, a task control handle and a transfer receiver with InvalidCapture before any handle exists; the borrowed and actor-exclusive legs are appended to this row by M4 and M3."
 ambiguity = "Only the owned-capture leg and the owner-bound capabilities are constructible in stage 2; borrowed bindings arrive with structured borrowing (stage 4) and actor-exclusive storage with actors (stage 3). The row is claimed now and gains tests later."
 
 [[row]]
@@ -321,7 +321,7 @@ form = "sunit"
 package = "Conformance-SafeCallables"
 blocked_by = ["SharedStorage", "futures"]
 streams = ["WS-F", "WS-A"]
-assertion = "ro := shared readOnly. c := [ :i | ro at: i put: 0 ] asSafeCallableSnapshotting: #(ro) constructs, c value: 1 fails before the slot is touched, [ :i | ro at: i ] reads, the read-write capture still writes, and the same restrictions hold when the callable is invoked inside a future."
+assertion = "ro := shared readOnly. c := [ :i | ro at: i put: 0 ] asSafeCallableUnder: #(ro) constructs, c value: 1 fails before the slot is touched, [ :i | ro at: i ] reads, the read-write capture still writes, and the same restrictions hold when the callable is invoked inside a future."
 
 [[row]]
 id = "F-34.3-157"
@@ -330,7 +330,7 @@ form = "sunit"
 package = "Conformance-SafeCallables"
 blocked_by = ["futures", "boundary validation of results"]
 streams = ["WS-F", "WS-A"]
-assertion = "maker := [ OrderedCollection new ] asSafeCallable: maker value is a caller-owned collection locally, [ maker value ] futureSnapshotting: #(maker) fails with the safe boundary failure at result publication, and [ maker value size ] futureSnapshotting: #(maker) answers 0."
+assertion = "maker := [ OrderedCollection new ] asSafeCallable: maker value is a caller-owned collection locally, [ maker value ] futureUnder: #(maker) fails with the safe boundary failure at result publication, and [ maker value size ] futureUnder: #(maker) answers 0."
 
 # --- Declarative exception schemas (non-transactional), exercised through future failure publication ---
 
@@ -556,7 +556,7 @@ form = "sunit"
 package = "Examples-ProgrammingModel"
 blocked_by = ["futures", "capture plans"]
 streams = ["WS-C", "WS-F"]
-assertion = "Example09: block := [ :x | x * 2 ]. [ block value: 3 ] futureSnapshotting: #(block) is rejected before acceptance although block is snapshotted; callable := block asSafeCallable makes [ callable value: 3 ] futureSnapshotting: #(callable) answer 6."
+assertion = "Example09: block := [ :x | x * 2 ]. [ block value: 3 ] futureUnder: #(block) is rejected before acceptance although block is snapshotted; callable := block asSafeCallable makes [ callable value: 3 ] future answer 6."
 
 [[row]]
 id = "E-33.6-11"
@@ -565,7 +565,7 @@ form = "sunit"
 package = "Examples-ProgrammingModel"
 blocked_by = ["SharedStorage", "futures", "capture plans"]
 streams = ["WS-C", "WS-F", "WS-A"]
-assertion = "Example11: tally := [ :slot :n | shared at: slot put: n ] asSafeCallableSnapshotting: #(shared) is invoked from two futures writing different slots; both writes are visible to the creator through the shared reference, no lexical cell was shared, and a lexical-cell version is rejected."
+assertion = "Example11: tally := [ :slot :n | shared at: slot put: n ] asSafeCallable is invoked from two futures writing different slots; both writes are visible to the creator through the shared reference, no lexical cell was shared, and a lexical-cell version is rejected."
 
 [[row]]
 id = "E-33.6-21"

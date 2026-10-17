@@ -1,8 +1,11 @@
 "I describe the lexical dependencies of a block (spec §6.8.3), as established by the compiler:
-the immutable bindings it imports (arguments, binding-block locals, self when used), the mutable
-lexical cells it reads or writes, whether it references self, the non-authorizing descriptor of
-its home activation, the dependencies of its nested blocks, and whether a non-local return
-occurs lexically. Boundary invocation (§6.8.2) and safe-callable construction (§6.9.3) validate
+the immutable bindings it imports (arguments, binding-block locals, the assign-once temporaries
+`| x |` and initialised temporaries `| x := expr |` of ADR-012, self when used), the mutable lexical
+cells it reads or writes (`| var x |` temporaries, and every plain temporary of a package under
+`#temporaries : #classic`), whether it references self, the non-authorizing descriptor of its
+home activation, the dependencies of its nested blocks, and whether a non-local return occurs
+lexically. A capture plan names the cells to snapshot; naming an immutable binding is accepted
+and redundant (manytalk lint reports it). Boundary invocation (§6.8.2) and safe-callable construction (§6.9.3) validate
 a capture plan against me; I am descriptive and read-only and grant nothing. Each binding entry
 is a read-only Array { name. scope level. slot index } (mt_core::layout::manifest_entry);
 immutableBindingNames, mutableCellNames and allBindingNames (nested blocks included, each name
@@ -25,9 +28,9 @@ CaptureManifest >> immutableBindings [
 
 { #category : #accessing }
 CaptureManifest >> mutableCells [
-	"The captured assignable temporaries as a read-only Array of entries, each a read-only
-	Array { name Symbol. scope level Integer. slot index Integer } (mt_core::layout::manifest_entry).
-	mutableCellNames answers the names alone."
+	"The captured mutable cells (var temporaries, ADR-012) as a read-only Array of entries, each
+	a read-only Array { name Symbol. scope level Integer. slot index Integer }
+	(mt_core::layout::manifest_entry). mutableCellNames answers the names alone."
 	^ mutableCells
 ]
 
@@ -39,7 +42,7 @@ CaptureManifest >> immutableBindingNames [
 
 { #category : #accessing }
 CaptureManifest >> mutableCellNames [
-	"The names of the captured assignable temporaries, as a fresh Array of Symbols. Pure."
+	"The names of the captured mutable cells, as a fresh Array of Symbols. Pure."
 	^ mutableCells collect: [ :each | each at: 1 ]
 ]
 

@@ -18,6 +18,10 @@ and the production VM must agree on every row.
 | D7 | Claude Code artifacts excluded from git |
 | D8 | Bootstrap in three phases — Rust lowering, in-image boot (`Smalltalk bootstrap` in the shared boot process), self-hosting boot — and a corpus that uses ManyTalk's facilities itself (ADR-009, accepted 2026-10-17) |
 | D10 | Collections and streams share the Iterable contract: `do:` required, the derived protocol in terms of it, enumeration may consume, repeatability by tier (value sequence always, owned collection while unmutated, stream never); two roots because of the branch rule, `Iterable` (identity) and `ValueSequence` (value), aligned by a contract test (ADR-010; requested 2026-10-17 after GNU Smalltalk) | Done 2026-10-17: `Iterable`, `Stream`, `CollectStream`, `SelectStream`, `Kernel-Tests` (`IterableContractTest` over 12 classes, `StreamTest`), compatibility rows 20–23; `WriteStream` is not iterable (decided in ADR-010); open: `Generator` over a logical process (M2) |
+| D11 | Temporaries are immutable bindings by default: `\| x \|` assign-once, `\| x := expr \|` initialised, `\| var y \|` a mutable cell; one syntactic rule enforced by the compiler; classic packages load under `#temporaries : #classic` or are converted by `manytalk convert` (ADR-012; requested 2026-10-17 after M2 showed 95 capture-plan clauses, nearly all naming temporaries assigned once) Done 2026-10-17 (WS-B3): parser forms, the rule with six error kinds, `#binding` slots, the package policy, `manytalk convert` and `lint --fix`; corpus migrated (200 `var` markers, 67 redundant plan entries removed); Pharo 12 check green (all 89,255 compilable methods convert with identical bytecode, 18.5 % of plain temporaries gained `var`) |
+| D12 | One capture-and-authority plan per operation, passed with `under:`: `CapturePlan` values (snapshot names, `BorrowRequest`s, `AllocationRequest`s) composed with `,` or built with a cascade (`CapturePlan build:`); plain and `under:` forms only, no keyword per facet; the transfer receiver stays in the operation; no ambient plans (ADR-013; requested 2026-10-17, keyword confirmed by the owner) Done 2026-10-17 (WS-C4): `CapturePlan` protocol (`asCapturePlan`, `,`, `build:`, value equality, `printOn:`), the `under:` façades with `Generator >> capacity:`, lint checks `unknown-snapshot` and `plan-selector`, 39 call sites migrated; deviations in ADR-013's implementation notes |
+| D13 | Class-side state is sealed after its class's initialisation (the boot phase for the corpus): class variables and class-side instance variables are constants unless declared `var`, global bindings are sealed, and every rebinding is code modification (§28.3, `Smalltalk at:put:` for the §28.6.2 workflow); system state with several writers lives behind services, actors from M3 (`Transcript`, `SystemChangeNotifier`, later `PackageManager`) (ADR-014; requested 2026-10-17, `var` confirmed by the owner) Done 2026-10-17 (WS-B4): `var` markers and `#classVariables`, `bootstrapSeal` with the privileged `bindingsSeal`, sealed globals and `Smalltalk at:put:` as code modification, the class-side converter; corpus migrated (`'var Armed'`); `inspect` reports what the boot phase sealed |
+| D14 | Memory model through ownership: plain access (relaxed single-word atomics, no fence, no log) for owned, actor-owned and immutable data; sequentially consistent operations only for shared cells; every movement of a process, authority or turn between workers through one of eight listed synchronizing hand-overs; attempts switch handlers instead of testing per access (ADR-015; requested and accepted 2026-10-17) |
 
 ## Milestones
 
@@ -154,10 +158,23 @@ reference mode under seeds 1, 7 and 1..20; the merge added the `regionCreate` ho
 `#regionCreateBeforeAcceptance`, read-only `RegionDescriptor`s and the application-class hook of
 `childCreate`. The stage-2 gate is `conformance_results.py build/results.json
 build/results-fi.json build/rust.json --stage 2 --require-mode reference` (87 of 87 rows). Suite
-497 tests, 490 passing, 7 skipped without the feature. Remaining for M2: `<mt-processes>` and
-one task per connection (WS-E), the parallel executor with the 1000-seed soak and the 16-core
-futures demo (WS-A2), the two-thread shared-cell stress test and `Task priority:` (after the
-heap sharing of A.2).
+497 tests, 490 passing, 7 skipped without the feature. WS-E landed one task per connection
+(`ConnectionTask`, `HttpRequestHandler`; the acceptor spawns and prunes), the `transcriptTake`
+fan-out over per-connection `SharedQueue`s and `<mt-processes>` over `diag.processes` and
+`lifecycle.self`, with the two-tab browser check green (the second tab answered in 14 ms while
+the first evaluated for 3.3 s); suite 505 tests, 498 passing. ADR-012 landed the same evening
+(WS-B3): temporaries are immutable by default, the corpus is converted and 67 redundant capture
+plans are gone; suite 507 tests, 500 passing. ADR-013 landed next (WS-C4): every capture plan is one
+`under:` argument, and `manytalk lint --fix` rewrote the 39 keyword-per-facet call sites; suite
+516 tests, 509 passing. ADR-014 landed the same evening (WS-B4): class-side state and global
+bindings are sealed after the boot phase and every rebinding is code modification; suite 526
+tests, 519 passing. The parallel
+executor (WS-A2) merged with all of this on 2026-10-18 (ADR-011, merge notes): 533 tests, 526
+passing, 7 skipped under each executor; the 1000-seed soak is clean and the one-command stage-2
+gate over both executors passes all 87 rows. Remaining for M2: scaling of short futures to the
+exit criterion's granularity (batch stealing and bulk spawn; Chase–Lev deques if the measurements
+call for them), `Task priority:` and pools, and the parallel safety of the live compiler's symbol
+interning and of run-time class definition.
 
 Parallel executor measurements (WS-A2, 2026-10-17; ADR-011 Evidence has the details):
 the parallel executor (slice 2) passes the whole suite with the reference counts (504 tests,
@@ -185,6 +202,7 @@ Scope: §13–15, §15.9, §31.1, Companion §3, §34.1 restricted stage first. 
 regions, FIFO acceptance linearization, fresh turn process per turn, non-reentrant exclusion
 across waits enforced by the scheduler, requests, lifecycle, bounded mailboxes, wait-chain
 diagnostics, actor inspector.
+System services become actors (ADR-014): `Transcript` (buffer and subscribers; the host device and `transcriptTake` stay its I/O) and `SystemChangeNotifier` (immutable change records to subscribed actors and queues); an idle actor is quiescent and can be saved in the image.
 
 Exit: "actor waits with active-turn exclusion" and the six "Actors" bullets; §34.1 isolation;
 Companion §6 mailbox bullets.
@@ -196,6 +214,7 @@ Scope: §4.15–4.16 ordinary grants, §4.21–4.23 allocation leases and tempor
 suspended authority through aliases, allocation-free mandatory return, task scopes, parallel
 collections incl. `parallelCollectTransfer:`, reductions, bounded aggregates, fault-injection
 governor, required corpus patterns, region/lease inspector.
+Every structured operation takes its capture and authority plan with one `under:` keyword (`scope fork: aBlock under: aPlan`, `items parallelCollect: aBlock under: aPlan`; ADR-013).
 
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;
@@ -248,7 +267,7 @@ with the facilities of work streams A and F in the same milestone.
 | Milestone | The corpus starts to use |
 |---|---|
 | M1 | `Smalltalk bootstrap`: `#globals` instances and class-side `initialize` run in the shared boot process during `manytalk build`; value classes for all immutable kernel data; escape schemas on every exception |
-| M2 | `Future`/`Task` facilities; `TestRunner` runs each test in its own `Task` and records outcomes through `awaitOutcome` (safe descriptions, not exceptions); one task per web connection; `SharedStorage`-backed `SharedDictionary` for the web session table (single writer) and `SharedQueue` for transcript fan-out (ADR-011 H.5 — the listener registry in shared storage is dropped: a multi-writer registry cannot be built safely from M2's facilities); sort blocks and predicates offered to other processes as `SafeCallable`s — delivered 2026-10-17: `SharedQueue`/`SharedDictionary` (façades owned, only the `SharedReference` crosses; waits are `Processor yield` polling until a shared-cell wait primitive), `Generator` over a producer `Task`, `TestRunner isolated` (the CLI keeps its host driver), `TransferResult build:` |
+| M2 | `Future`/`Task` facilities; `TestRunner` runs each test in its own `Task` and records outcomes through `awaitOutcome` (safe descriptions, not exceptions); one task per web connection; `SharedStorage`-backed `SharedDictionary` for the web session table (single writer) and `SharedQueue` for transcript fan-out (ADR-011 H.5 — the listener registry in shared storage is dropped: a multi-writer registry cannot be built safely from M2's facilities); sort blocks and predicates offered to other processes as `SafeCallable`s — delivered 2026-10-17: `SharedQueue`/`SharedDictionary` (façades owned, only the `SharedReference` crosses; waits are `Processor yield` polling until a shared-cell wait primitive), `Generator` over a producer `Task`, `TestRunner isolated` (the CLI keeps its host driver), `TransferResult build:`; the web session table stayed process-owned (a `Task` is owner-bound and cannot enter shared storage) — the per-connection shared state is one `SharedQueue` and two control cells, fed by `transcriptTake` |
 | M3 | `Transcript` as an actor (`show:` asynchronous, `addListener:` a request); listener and session actors in the web server; `ToolSession` actor; wait-chain diagnostics in `RuntimeDiagnostics` |
 | M4 | `Collection` parallel protocols (`parallelCollect:`, `parallelDo:`, `parallelFold:`, `parallelReduceFixed:`, `parallelCollectTransfer:`) with authority plans, used by the kernel (`parallelSort:` via safe callables); `TestRunner` under a `TaskScope`; allocation leases and temporary footprints in the graph-building examples as kernel patterns; the in-image compiler compiles packages with `parallelCollect:` |
 | M5–M6 | `atomic:` for compound updates of `SharedDictionary` and of data globals; transactional collection operations in the examples |
@@ -262,7 +281,7 @@ parcel — `docs/compatibility-plan.md` is the running list.
 
 ## Decision queue (defaults apply until decided)
 
-1. Immutable-binding conveniences beyond binding blocks: none in M1 (default).
+1. Immutable-binding conveniences beyond binding blocks: decided 2026-10-17 by ADR-012 — temporaries are immutable by default (`| x |`, `| x := expr |`), mutable cells are declared `| var y |`; `let`, `::=` and `<immutable:>` not adopted.
 2. Literal policy: `String`/`Symbol`/`ByteArray` literals are values; `#(...)` literals are
    read-only identity `Array`s (default).
 3. Object IDs: 48-bit counter + 16 reserved bits (decided); lazy, bijection-scrambled, side-table
@@ -271,7 +290,7 @@ parcel — `docs/compatibility-plan.md` is the running list.
 5. Ledger capacities, aggregate retention `K` (default 16), causal depth, reserved failure pool.
 6. §4.16.6 external-conflict default: wait on the grant (default) vs invalidate the attempt.
 7. Whole-outer-attempt retry as the sole v1 invalidation recovery (default yes).
-8. Globals and class-side state fully transactional (default yes).
+8. Globals and class-side state fully transactional (default yes); since ADR-014 this concerns `var` class variables — sealed bindings are immutable and need no tracking, and rebinding one is code modification, refused inside transactions.
 9. Vocabulary flavour where the spec leaves a choice (default: spec's illustrative selectors).
 10. Rust dependency policy (default: std-only in the runtime crates).
 11. Browser editor: textarea first (default) vs vendored CodeMirror 5.

@@ -1,4 +1,4 @@
-"The entry point of the browser tools: an HttpServer on 127.0.0.1 whose authenticated WebSocket connections each run a ToolSession. manytalk serve creates the server with serverOn:assetsDir:, starts it, prints its url once and runs it; serveOn: does the same from Smalltalk (manytalk run --eval 'WebTools serve') and announces the URL on the Transcript instead. In M1 the server is one cooperative logical process (HttpServer class comment): several tabs can be open, but evaluations run one at a time and an evaluation that does not return blocks the server, until M2 gives every connection its own Task."
+"The entry point of the browser tools: an HttpServer on 127.0.0.1 whose authenticated WebSocket connections each run a ToolSession in their own Task (ADR-011 H.5; HttpServer class comment). manytalk serve creates the server with serverOn:assetsDir:, starts it, prints its url once and runs it; serveOn: does the same from Smalltalk (manytalk run --eval 'WebTools serve') and announces the URL on the Transcript instead. Several tabs are served concurrently; an evaluation that does not return blocks its own connection only."
 Class {
 	#name : #WebTools,
 	#superclass : #Object,
@@ -22,7 +22,7 @@ WebTools class >> serverOn: aPort assetsDir: aPathStringOrNil [
 	| server |
 	server := HttpServer on: aPort.
 	server assetsDir: aPathStringOrNil.
-	server onWebSocket: [:connection | ToolSession on: connection].
+	server sessionClass: ToolSession.
 	^ server
 ]
 

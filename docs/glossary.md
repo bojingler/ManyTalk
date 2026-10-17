@@ -10,15 +10,17 @@ The specification uses a precise vocabulary. Section references are to
 | Admission ledger | Pre-reserved runtime records (child, lease, endpoint, aggregate) that make settlement possible without allocation | §27.6.9 |
 | Allocation lease | Authority for a designated structured child to allocate fresh storage into a specified owned region during a bounded lifetime | §4.21 |
 | Arrive-and-hold | The semantics of a named checkpoint under a schedule script: the arrival is recorded at once, then the process holds (a managed wait) while a declared predecessor has not been arrived at; an undeclared name is unconstrained | ADR-011 A.1, ADR-003 (schedule-injection hook), §27.1 |
+| Authority plan | The borrow and allocation requests of one structured operation, validated together at its compound acceptance; part of the `CapturePlan` passed with `under:` (ADR-013) | §4.21.3 |
 | Bearer capability | A capability whose passage delegates its permission (shared references, cancellation capabilities) | §4.14.3, §8.11.4 |
 | Barrier (Level 0) | An operation at which speculation must settle before proceeding (observation, control, publication, transaction entry) | §22.3–22.6 |
 | Base view / cut | The committed state at one serialization position from which a transaction reads | §16.7.2 |
+| Binding block | `[:x \| ...] value: expr`, inlined by the compiler: the standard-Smalltalk form of an immutable local, to which `\| x \|` and `\| x := expr \|` desugar (ADR-004, ADR-012) | §6.8.4 |
 | Boundary invocation | Executing a block as input for another logical process through a fresh environment built from its capture manifest | §6.8.2 |
 | Boundary validation | Recipient-relative check that crossing data reaches a defined boundary protocol | §7 |
 | Candidate outcome | A proposed result, failure or cancellation under unresolved assumptions; not application-visible | §16.7.8, §20.5 |
 | Cancellation (request / delivery / accepted / masking) | Staged cooperative cancellation: a persistent request, delivery pending, acceptance at a cancellation point, unwinding, terminal outcome; the runtime may mask delivery during mandatory settlement | §8.1–8.4 |
 | Capture manifest | The compiler-established list of lexical dependencies a block needs for boundary invocation | §6.8.3 |
-| Capture plan | An explicit, descriptive request for non-default capture treatment (snapshot, live shared, borrowed) | §6.8.6 |
+| Capture plan | An explicit, descriptive request for non-default capture treatment (snapshot, live shared, borrowed); in the corpus the `CapturePlan` value passed with `under:`, which also carries the authority plan (ADR-013) | §6.8.6 |
 | Claim | The one-shot operation by which a transfer receiver takes ownership of an escrowed unit | §4.19 |
 | Closed child transaction | A per-callback transaction inside a parallel collection; merges into the parent in logical order, cannot publish globally | §20 |
 | Completion | The runtime step that turns construction storage into an immutable, hashable value | §1.3, §1.9 |
@@ -38,28 +40,34 @@ The specification uses a precise vocabulary. Section references are to
 | Footprint | Registered storage (subregion, range or union) that a borrow covers; never a transitive graph | §4.13.1 |
 | Fresh-storage footprint | The storage allocated under an allocation lease, accessible only to its designated child until return | §4.21.5 |
 | Grant (ordinary / transaction-local) | An accepted borrow; ordinary grants cause `BorrowConflict`/`OwnershipError` on conflict, transaction-local grants coordinate transparently with external operations | §4.11.6, §4.16.6 |
+| Hand-over | A synchronizing transfer of a logical process, authority, an actor turn or a published reference between workers (release by the giver, acquire by the receiver); ADR-015 lists them | §5.3, §27.3 |
 | Handle | A runtime-protected object standing for an obligation or an authority over one: the observation handle (`Future`), the owner-bound control handle (`Task`), the bearer cancellation capability, the transfer receiver; the §8.11.2 table says what each permits and how it crosses a boundary | §8.11, ADR-011 C.5 |
 | Helping | A worker running another process's continuation with that process's context and authority | §27.3 |
 | Hypothetical predecessor summary | A recorded prediction of an unresolved predecessor's contribution; authorises a candidate attempt only | §16.7.5 |
 | Identity object / value object | The two branches of `Object`; identity objects have allocation identity, values have none | §1 |
+| Immutable binding | A binding that cannot be rebound after initialisation, reflection included; imported by copying its reference. Method and block arguments, and plain or initialised temporaries (`\| x \|`, `\| x := expr \|`, ADR-012) | §6.8.4 |
 | Irrevocable prefix | The reference-language events a process has established and can no longer discard | §23.7.3 |
 | Level 0 | Implicit ordered speculation; an optimisation of reference semantics, optional for usefulness | §0, §21–26 |
 | Logical process | A `Process`: stable identity, logical stack, bindings, handlers, authority; independent of physical workers | §5.2 |
 | Managed discard | The baseline disposition of unclaimed transfer results: authority revoked forever, no callbacks, eventual reclamation | §4.20.1 |
 | Minimal failure representation | A non-allocating failure record (category, reason, origin, flags) always available for safe reporting | §27.6.4 |
+| Mutable lexical cell | A logical managed-storage cell declared `\| var y \|` (ADR-012); a capture needs an explicit policy — snapshot, live shared or borrowed — or boundary validation fails before acceptance | §6.8.5 |
 | Outcome-mediated cancellation | Cancellation delivered by observing a cancelled producer rather than by a request against the observer | §8.8 |
 | Owner-bound capability | A capability usable only by its recorded principal; copying it does not change that | §4.11.2 |
 | Physical worker | An OS thread executing logical work; may migrate processes and help | §5.3 |
+| Plain access | A relaxed single-word load or store with no fence and no log: the access path of owned, actor-owned and immutable data after the authority probe (ADR-015) | §3.2, §4.2 |
 | Publication | Making effects visible outside the tentative domain (transaction publication, escrow publication, actor publication) | §16.1, §4.18.3, §22.2 |
 | Quiescence | Coordinating in-flight accesses before an authority change takes effect | §4.8, §4.15.3 |
 | Reference language / executor | ManyTalk with Level 0 disabled; the oracle against which speculation is judged | §21.1, §34.2 |
-| Region | A unit of owned storage with one ownership domain; may contain registered subregions and ranges | §4.2, §4.12 |
+| Region | A logical ownership domain: every object carries its region's subdivision tag from allocation; liveness stays ordinary reachability, so unreachable members are reclaimable at any time (ADR-002 amendment); may contain registered subregions and ranges | §4.2, §4.12 |
 | Safe callable | A runtime-protected, repeatedly shareable handle to code plus an immutable capture template, invoked synchronously in the caller's process | §6.9 |
+| Sealed binding | A class-side or global binding that ordinary execution can no longer rebind: sealed after its class's initialisation (the boot phase for the corpus); only code modification rebinds it (ADR-014) | §4.9, §28.3 |
 | Sequential lending | One footprint lent to an ordered sequence of invocations, one exclusive lease at a time | §4.16.4 |
 | Settlement | The end of a structured child's execution authority: execution ended, cleanup done, authority returned, terminal outcome established | §8.9, §10.2, Companion §1 |
 | Shared reference | A bearer capability for the slots of fixed-size shared storage, read-write or read-only | §4.14 |
-| Snapshot capture | Copying a binding's current contents into a fresh invocation-private binding | §6.8.5 |
+| Snapshot capture | Copying a cell's current contents into a fresh invocation-private binding; requested for a `var` cell through a capture plan (`under: #(name)`, ADR-013) | §6.8.5 |
 | Structured child | A child whose lifetime is bounded by a task scope or collection operation | §6.2, §10–12 |
+| System service | The single owner of system state with several writers or with effects (`Transcript`, change notification, packages); globals hold only a sealed reference to it; an actor from M3 (ADR-014) | §4.9, §13 |
 | Transfer unit | A sealed, explicitly created owned region that moves between owners as a whole | §4.17 |
 | Transfer-result endpoint | The single-recipient endpoint (Pending/Ready/Claimed/Abandoned/Failed/Cancelled) through which exclusive results move | §4.18–4.20 |
 | Turn | One execution of an actor message in a fresh logical process holding actor authority; at most one active per actor | §13 |

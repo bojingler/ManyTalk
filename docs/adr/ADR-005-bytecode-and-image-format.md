@@ -259,6 +259,36 @@ compares it, `manytalk inspect` prints `layout version:   2`, `crates/manytalk/t
   field or an explicit omission. Images built before this change are refused by `verify` (layout
   version mismatch) and rebuilt by `manytalk build`.
 
+## Implementation notes (ADR-012: temporaries as bindings, 2026-10-17)
+
+The `TEMPS` table's kind `#binding` now also records assign-once and initialised temporaries
+(`| x |`, `| x := expr |`); `var` cells are `#temporary`. The runtime's refusal of reflective
+stores into `#binding` slots covers them unchanged, so `BYTECODE_VERSION` stays 2 and no layout
+changes. The capture manifest classifies the former as `#immutableBinding`. (Implemented by
+WS-B3: `Context >> tempAt:put:` had refused argument slots only and now reads the slot's kind from
+`TEMPS`; a binding statement is `popBindTemporary`, the only writer of `#binding` slots.)
+
+## Implementation notes (ADR-014: sealed class-side state, 2026-10-17)
+
+- **Metaclass slot 5.** `class_object::CLASS_VARIABLES` of a *metaclass* object, `nil` until now
+  (class variables belong to the class), holds the class side's declarations record
+  (`class_object::CLASS_SIDE_DECLARATIONS`): an Array of the Symbols the class declares `var` —
+  every class-side variable under `#classVariables : #classic` — lowered runtime-protected for
+  every class (`mt-boot::lower`), empty and read-only for a value class defined at run time
+  (`mt-boot::live`). Its H1 tag is the class side's sealed state.
+- **Tags in the image.** `Smalltalk bootstrapSeal` retags every global binding, every
+  class-variable binding not declared `var` and every declarations record to tag 1 before the
+  save; the image keeps them, so a loaded image is sealed. `manytalk inspect` prints `sealed: N of
+  M class sides, … class variables, … globals (ADR-014)`.
+- **No version bump.** `RUNTIME_LAYOUT_VERSION` and `BYTECODE_VERSION` stay 2: no slot index,
+  object size or header field changed, and a record of `nil` — an image built before ADR-014, a
+  heap built by hand — reads as "no `var` declarations, unsealed", so such an image behaves as it
+  did. Images are build artefacts, and `manytalk verify` refuses an image of older sources by the
+  corpus hash.
+- **Primitives.** The kernel table has 126 entries: `bindingsSeal` (reflective modification, the
+  privileged sealing of the boot phase) and `codeModificationState` (diagnostics: the
+  code-modification epoch and the sealed state) were added.
+
 ## Consequences
 
 - The verifier makes "no store into an argument" and "every store is a barrier" structural

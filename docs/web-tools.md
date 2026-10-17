@@ -1,11 +1,12 @@
 # Web tools
 
 The image is headless; its development tools are a web application the image itself serves
-(mission statement, ADR-008). This guide covers what exists after milestone M1 — the view-only
-**system browser**, the **workspace** and the **transcript** behind one main menu — how
-`manytalk serve` starts them, the URL and token flow, the WebSocket protocol of `ToolSession`,
-the security headers, the interim process model, how `--assets-dir` works, and how to add a
-tool. `SECURITY.md` has the threat model.
+(mission statement, ADR-008). This guide covers what exists after milestone M2 — the view-only
+**system browser**, the **workspace**, the **transcript** and the **processes** tool behind
+one main menu — how `manytalk serve` starts them, the URL and token flow, the WebSocket
+protocol of `ToolSession`, the security headers, the process model (one task per connection,
+ADR-011 H.5), how `--assets-dir` works, and how to add a tool. `SECURITY.md` has the threat
+model.
 
 ## Starting the tools
 
@@ -25,14 +26,16 @@ press Ctrl-C to stop
 ```
 
 Open the URL in Safari or Chrome. The page shows the connection status and a main menu with
-three items: **Browser** (selected when the page opens), **Workspace** and **Transcript**.
-The Browser shows packages, classes, protocols and selectors of the live image with the class
-definition or method source in a read-only pane; the Workspace view shows the workspace (type
-`3 + 4`, press **Do it** or Ctrl/Cmd-D; **Print it** or Ctrl/Cmd-P inserts the result after
-the selection) next to the transcript, which shows what the image writes to `Transcript`
-(`Transcript show: 'hi'` evaluated in the workspace appears there); the Transcript view shows
-the same transcript full width. Ctrl-C ends the process; the operating system closes the
-listener with it, and the image file is untouched.
+four items: **Browser** (selected when the page opens), **Workspace**, **Transcript** and
+**Processes**. The Browser shows packages, classes, protocols and selectors of the live image
+with the class definition or method source in a read-only pane; the Workspace view shows the
+workspace (type `3 + 4`, press **Do it** or Ctrl/Cmd-D; **Print it** or Ctrl/Cmd-P inserts the
+result after the selection) next to the transcript, which shows what the image writes to
+`Transcript` (`Transcript show: 'hi'` evaluated in the workspace appears there); the Transcript
+view shows the same transcript full width; the Processes view shows this connection's task and
+the scheduler's processes. Every browser tab is served by its own task, so an evaluation that
+takes long holds up its own tab only. Ctrl-C ends the process; the operating system closes the
+listener and the connections with it, and the image file is untouched.
 
 ## The main menu
 
@@ -71,8 +74,9 @@ Restarting `serve` rotates the token; an old URL then answers `403`.
 | Tool | Element | File | WebSocket operations | Classification |
 |---|---|---|---|---|
 | Browser (view-only) | `<mt-browser>` | `web/mt-browser.js` | `code.packages`, `code.classes`, `code.class`, `code.protocols`, `code.source` | logical reflection (§28.1), read-only: `Smalltalk allClasses`, `Behavior`/`ClassDescription` accessors, `CompiledMethod` protocol and source, value descriptors and escape schemas; nothing is compiled or installed |
-| Transcript | `<mt-transcript>` | `web/mt-transcript.js` | `transcript.subscribe`, `transcript.unsubscribe`; receives `transcript.output` events | logical: program output through the public `Transcript` protocol (`addListener:`) |
-| Workspace | `<mt-workspace>` | `web/mt-workspace.js` | `eval.evaluate` | logical reflection (§28.1): `Compiler evaluate:` in the server's process, with its authority and allocation domain |
+| Transcript | `<mt-transcript>` | `web/mt-transcript.js` | `transcript.subscribe`, `transcript.unsubscribe`; receives `transcript.output` events | logical: program output through the public `Transcript` protocol, fanned out by the server over a per-connection `SharedQueue` (§4.14; ADR-011 H.5) |
+| Workspace | `<mt-workspace>` | `web/mt-workspace.js` | `eval.evaluate` | logical reflection (§28.1): `Compiler evaluate:` in the connection's own task (§9), with the task's authority and allocation domain |
+| Processes | `<mt-processes>` | `web/mt-processes.js` | `lifecycle.self`, `diag.processes` | two kinds, labelled on the page: *lifecycle* — the session's own task name and priority, facts it holds authority for (§8.11.7); *diagnostics* — `RuntimeDiagnostics processes` and `ledgerCounts` (§31): implementation observations, never lifecycle APIs |
 | Main menu, connection status and token form | (page glue) | `web/app.js` | `session.ping` | session housekeeping, neither lifecycle nor diagnostic |
 
 ### The browser
@@ -95,13 +99,32 @@ lists are about ten rows tall, so long packages (`Kernel-Exceptions` has 25 clas
 scrolling; and the binary selectors (`+`, `-`, `*`, …) are shown but carry no accessible name in
 the selectors list, so screen readers and the `find` tools cannot address them by text.
 
+### The processes tool
+
+Three sections and a toolbar. **This connection** (badge *lifecycle*) names the task serving
+this tab — `connection <handle>`, the socket handle `mt-net` handed out — and its base
+priority, from `lifecycle.self`: the only lifecycle facts the session holds authority for
+(§8.11.7); nothing about another process is answered there. **Processes of the scheduler**
+(badge *diagnostics*) is the table `diag.processes` answers from `RuntimeDiagnostics
+processes` (§31; ADR-011 A.1, H.10): pid, name, band, state (`runnable`, `running`, `waiting`,
+`terminal`), the logical kind of a wait (`service` for a socket read or accept, `future`,
+`checkpoint`, `sleep`, …) and the interpreter steps so far — one row per process the scheduler
+knows: the acceptor `web server`, one `connection <n>` per connection (served asset requests
+included), and whatever the evaluations spawned. The row of this connection's own task is
+marked. **Admission ledger** (badge *diagnostics*) lists the ten counts of `RuntimeDiagnostics
+ledgerCounts`. The toolbar has **Refresh**, **Auto-refresh every second** (while the view is
+shown and the connection is up) and **Show ended processes**: the scheduler keeps a settled
+process in its slot (ADR-011 A.1), so every served request leaves a `terminal` row, hidden by
+default. The badges are the §31 distinction made visible: diagnostics are implementation
+observations outside the logical lifecycle APIs and outside the Level 0 guarantee, and the
+operation exposes no worker identity, record index or other process's priority.
+
 Planned for milestone M7 (ADR-008): editing in `<mt-browser>` over the rest of `code.*`
 (method saves through the synchronised code-modification protocol, §28.3, class-header edits
-classified per §28.6.1), `<mt-inspector>`, `<mt-processes>` over `lifecycle.*` (processes,
-actors, regions as the logical lifecycle APIs expose them) and `diag.*` (workers, attempts,
-grants, ledger — labelled *diagnostics* in the UI, §31: diagnostics are not lifecycle APIs),
-and `<mt-debugger>`. The rule for every operation: anything an application could not observe
-through the logical APIs is a `diag.*` operation and is shown as such.
+classified per §28.6.1), `<mt-inspector>`, the rest of `lifecycle.*` in `<mt-processes>`
+(actors, regions as the logical lifecycle APIs expose them) and of `diag.*` (workers, attempts,
+grants), and `<mt-debugger>`. The rule for every operation: anything an application could not
+observe through the logical APIs is a `diag.*` operation and is shown as such.
 
 ## Protocol
 
@@ -113,8 +136,8 @@ numbers its requests; the server answers each by id and pushes events without an
 { "id": 1, "result": true }
 
 { "id": 2, "op": "eval.evaluate", "args": { "source": "Transcript show: 'hi'. 3 + 4" } }
-{ "event": "transcript.output", "data": { "text": "hi" } }
 { "id": 2, "result": { "printString": "7", "className": "SmallInteger" } }
+{ "event": "transcript.output", "data": { "text": "hi" } }
 
 { "id": 3, "op": "eval.evaluate", "args": { "source": "1 / 0" } }
 { "id": 3, "error": { "tag": "evaluationFailed", "text": "ZeroDivide" } }
@@ -122,6 +145,31 @@ numbers its requests; the server answers each by id and pushes events without an
 { "id": 4, "op": "session.ping", "args": {} }
 { "id": 4, "result": "pong" }
 ```
+
+The reply comes from the connection's task at once; the transcript event follows a little
+later, because the text travels through the host device, the acceptor and the session's queue
+(the process model below), so a client must not expect the event before the reply.
+
+The processes tool (one logical, one diagnostic operation):
+
+```json
+{ "id": 11, "op": "lifecycle.self", "args": {} }
+{ "id": 11, "result": { "name": "connection 7", "priority": 1 } }
+
+{ "id": 12, "op": "diag.processes", "args": {} }
+{ "id": 12, "result": { "processes": [ { "pid": 1, "name": "web server", "band": 1, "state": "waiting", "waitKind": "service", "steps": 92734 },
+                                       { "pid": 7, "name": "connection 7", "band": 1, "state": "running", "waitKind": null, "steps": 4120 },
+                                       { "pid": 9, "name": "connection 9", "band": 1, "state": "runnable", "waitKind": null, "steps": 1510325 } ],
+                        "ledger": { "children": 3, "childrenCapacity": 65536, "endpoints": 0, "endpointsCapacity": 16384,
+                                    "pendingEndpoints": 0, "readyEndpoints": 0, "abandonedEndpoints": 0, "discardedUnits": 0,
+                                    "regions": 12, "sharedStorages": 20 } } }
+```
+
+`lifecycle.self` answers `{ name, priority }` of the session's own process (`name` is `null`
+for an unnamed process); `diag.processes` answers `{ processes, ledger }` — `processes` the
+records of `RuntimeDiagnostics processes` as `[{ pid, name, band, state, waitKind, steps }]`
+(`state` one of `runnable`, `running`, `waiting`, `terminal`; `waitKind` a wait's logical kind
+or `null`), `ledger` the ten counts of `RuntimeDiagnostics ledgerCounts` under their names.
 
 The browser's read operations (`code.*`, all read-only):
 
@@ -174,22 +222,23 @@ or mistyped argument — the `id` is echoed when there was one, `null` otherwise
 package, class or selector in a `code.*` request). Compile errors are `evaluationFailed` too:
 `Compiler evaluate:` signals `CompilationError`, whose description names position and problem.
 Binary frames are ignored; pings are answered; a close frame is answered and ends the session,
-which then stops listening to the `Transcript`.
+which then withdraws its transcript subscription.
 
 `ToolSession` (`corpus/Web-Tools/ToolSession.class.st`) is the dispatcher; `ToolSessionTest`
-exercises every operation over a `RecordingConnection` without a network, and
-`crates/manytalk/tests/serve.rs` exercises the same protocol over a real socket against the
-built binary.
+exercises every operation over a `RecordingConnection` without a network (the transcript
+fan-out driven step by step, the test playing the server), and
+`crates/manytalk/tests/serve.rs` exercises the same protocol over real sockets against the
+built binary, two tabs at once.
 
 ## The server
 
-`HttpServer` (`corpus/Web-Server`) speaks HTTP/1.1 and RFC 6455:
+`HttpServer` with `HttpRequestHandler` (`corpus/Web-Server`) speaks HTTP/1.1 and RFC 6455:
 
 | Request | Answer |
 |---|---|
 | `GET /?token=…`, `GET /index.html?token=…` | `200`, the page |
 | `GET /`, `GET /index.html` without the right token | `403` |
-| `GET /web/app.js`, `/web/mt-transcript.js`, `/web/mt-workspace.js`, `/web/mt-browser.js`, `/web/style.css` | `200`, the asset with its media type |
+| `GET /web/app.js`, `/web/mt-transcript.js`, `/web/mt-workspace.js`, `/web/mt-browser.js`, `/web/mt-processes.js`, `/web/style.css` | `200`, the asset with its media type |
 | `GET /ws?token=…` with the RFC 6455 headers | `101 Switching Protocols`, then frames |
 | `GET /ws` without the right token | `403` (checked first) |
 | `GET /ws?token=…` without the upgrade headers | `400` |
@@ -214,32 +263,68 @@ the custom elements build light DOM styled by `style.css` instead of shadow DOM 
 sheets; the explicit `connect-src` exists because some browsers do not count `ws:` under
 `'self'`. No external resource, no build step, no Node toolchain.
 
-## Process model in M1 (interim)
+## Process model: one task per connection (M2, ADR-011 H.5)
 
-The interpreter runs one logical process at a time and has no scheduler yet, so the whole server
-— listener, HTTP connections and WebSocket sessions — is **one cooperative logical process**
-inside the image (`HttpServer run`). It polls the listener with a short timeout, keeps every
-accepted connection in a table, and gives a connection its turn whenever input is waiting
-(`NetSocket>>poll:`): a connection whose request head has arrived is served to completion
-(one request per connection), an upgraded connection carries a `ToolSession` that is stepped
-one message at a time. A connection that sends nothing for ten seconds is dropped. The CLI only
-drives that process (`crates/manytalk/src/serve.rs`): no connection or session state lives in
-Rust, and Rust serves no bytes beyond the socket primitives.
+The server process is the **acceptor** (`HttpServer run`, named `web server`): it binds the
+listener and repeats one turn — accept the next connection (`netAccept` parks the process,
+ADR-011 B.3), spawn one `Task` for it, fan the transcript out, forget finished tasks. The task
+(`ConnectionTask`) is built inside the child from the values that crossed its boundary — the
+socket handle (a SmallInteger), the token text, the assets directory, the `SharedReference`s
+of the connection's transcript queue and control cells, and the session class (`ToolSession`)
+— and serves the connection to completion: it waits for the request head by polling the socket
+with short reads (each a park of the task), lets an `HttpRequestHandler` answer the request or
+complete the WebSocket upgrade, and runs the `ToolSession` until the connection ends, closing
+the socket whatever happens. The task's process is named `connection <handle>`, which is what
+the processes tool shows. Nothing of the server crosses: not the server object, not a block,
+not a socket object (`BoundaryViolation` otherwise), and only values, shared references and a
+class are imported — the pattern of ADR-011 D.1/C.5 that the spec requires of every child.
+
+`ToolSession run` is the task's loop: deliver the transcript text the server queued, handle one
+message if one is waiting within the poll slice (`hasInput:`, a short read that parks the
+task), repeat. An evaluation runs inside the task, so one that does not return holds up its own
+tab only; the other tabs, the acceptor and new connections keep going (the exit criterion of
+ADR-011 I, checked by `tools/browser_check.py --two-tabs` and `crates/manytalk/tests/serve.rs`).
+
+**Transcript fan-out.** `Transcript show:` from any process hands its text to the host device
+(`transcriptWrite`); the acceptor takes what accumulated since its last turn with
+`Transcript privateTake` (the `transcriptTake` primitive, ADR-011 C.4; an external input, like
+reading a clock) and offers it to every connection record whose session is subscribed — the
+session writes its subscription into the second of two control cells the acceptor reads — and
+whose `SharedQueue` has room; the session, the queue's only consumer, pushes each piece as a
+`transcript.output` event. Latency is at most two poll slices (20 ms each). A session that does
+not drain its queue, because it is evaluating, loses the pieces beyond the queue's capacity
+(256, one piece per acceptor turn); output written while no session is subscribed is dropped.
+The in-image `Transcript addListener:` registry is not used by the tools: it is shared storage
+and admits `SafeCallable`s only (ADR-011 E.3), and a multi-writer registry cannot be built
+safely from M2's facilities; M3's Transcript actor replaces the device round trip.
+
+**The connection table** is process-owned by the acceptor, which alone reads and writes it: a
+`Task` is owner-bound and cannot live in shared storage (ADR-011 C.5), so the
+`SharedDictionary` of H.5 was not needed — the per-connection *shared* state is the queue and
+the two control cells (state and subscription). `pruneFinished` forgets records whose task has
+ended (`Future state`, a Level 0 observation) and reports a *failed* task — a bug, since network
+failures end a task normally — on the Transcript, which reaches the browser sessions and nothing
+else. `shutDown` cancels every task (delivered at its park, ADR-011 B.4; the task's `ensure:`
+closes the socket) and closes the listener. The CLI only drives the acceptor
+(`crates/manytalk/src/serve.rs`): no connection or session state lives in Rust, and Rust serves
+no bytes beyond the socket primitives and the transcript device.
 
 What follows from this:
 
-- Several tabs work, and a reload while a tab is connected works, because connections are
-  served in turn.
-- Evaluations run one at a time, in the server's process. An evaluation that does not return
-  blocks the server; stop it with Ctrl-C and start again.
-- `Transcript` output written while no session is subscribed is dropped.
-- Nothing blocks longer than a poll slice (10 ms) unless a peer stalls in the middle of a
-  request or frame, which the ten-second timeout bounds.
+- Several tabs evaluate concurrently; a reload while a tab is connected works; an evaluation
+  that never returns costs its own tab (close the tab: the task ends when the socket does).
+- Every wait of the server is a short-timeout service operation (an accept of 20 ms while
+  connections are open, 1 s otherwise; a read poll of 20 ms per connection task), and an
+  operation holds a thread of the blocking-service pool for its wait, so with 4 pool threads
+  more than three idle connections queue behind each other for a slice; the latency grows by
+  about 20 ms per three tabs. A peer that stalls inside a request or a frame is bounded by the
+  ten-second head and frame timeouts of its own task.
+- Every served request leaves a `terminal` process in the scheduler's snapshot (the scheduler
+  keeps a settled process in its slot, ADR-011 A.1); the processes tool hides them by default.
 
-Milestone M2 gives every connection its own `Task` (`ToolSession run`, which exists, becomes
-the task body) and M3 makes the listener and the sessions actors; `Transcript` becomes an actor
-whose `show:` is an asynchronous send (ADR-009, P1). Only `HttpServer run`,
-`serveConnections` and the connection table change then; ADR-008 records the interim.
+Milestone M3 makes the listener and the sessions actors and `Transcript` an actor whose
+`show:` is an asynchronous send (ADR-009, P1), replacing the device round trip; ADR-008 records
+the M2 model and its deviations from H.5.
 
 ## Developing the page: `--assets-dir`
 
@@ -252,8 +337,8 @@ explains the format). Rebuilding the image after every edit is slow for UI work,
 target/release/manytalk serve --assets-dir web/
 ```
 
-serves the files of that directory instead: `HttpServer>>assetAt:` maps the request path to the
-file name through `WebAssets fileNameFor:` (only the paths of the asset table are ever read, so
+serves the files of that directory instead: `HttpRequestHandler>>assetAt:` maps the request
+path to the file name through `WebAssets fileNameFor:` (only the paths of the asset table are ever read, so
 a request cannot name a file) and reads it with `SystemFile read:` on every request — edit,
 reload, done. `SystemFile read:` is the `fileRead` primitive of `mt-net`, the image's only way
 to the file system; the CLI host grants it the canonical `--assets-dir` directory alone and
@@ -268,7 +353,9 @@ the page is finished, run `python3 web/embed.py`, rebuild the image and commit t
    expose), answering through `reply:result:` or `replyError:tag:text:`; push events with
    `pushEvent:data:`. Results must be what `Json render:` can write: `Dictionary` with string
    keys, `Array`/`OrderedCollection`, `String`, `Symbol`, `Integer`, `Float`, booleans, `nil`.
-   Add a test to `ToolSessionTest` over a `RecordingConnection`.
+   Add a test to `ToolSessionTest` over a `RecordingConnection`. The operation runs in the
+   connection's task: it may evaluate, park and allocate freely, and it must not reach for
+   another connection's objects (there is no path to them).
 2. **Element.** Write `web/mt-<name>.js`: `import { client } from './app.js'`, a class extending
    `HTMLElement` that builds light DOM in `connectedCallback`, calls `client.request(op, args)`
    (a promise) and subscribes with `client.events.on(eventName, handler)` and
@@ -296,10 +383,17 @@ curl -i http://127.0.0.1:PORT/nope                   # HTTP/1.1 404 Not Found
 
 `cargo test -p manytalk --test serve` starts the binary with `--port 0`, performs the requests
 above, the RFC 6455 handshake and the exchange of the protocol section over a plain
-`TcpStream`, opens a second tab while the first is connected, checks that nothing but the URL and
-the hint reached standard output, and serves a modified `style.css` from `--assets-dir`.
-`manytalk test --filter Web` runs the SUnit suites of `Web-Server` and `Web-Tools` inside the
-image (use the release binary; the SHA-1 and asset tests are slow under a debug interpreter).
+`TcpStream` (the `transcript.output` event and the reply in either order), opens a second tab
+while the first is connected, checks that nothing but the URL and the hint reached standard
+output, serves a modified `style.css` from `--assets-dir`, and — the exit criterion of ADR-011
+I for the web stream — runs a long evaluation on one WebSocket while a short one on a second is
+answered at once, asks `diag.processes` from the second and finds both `connection <n>` tasks
+and the `web server` acceptor listed. `manytalk test --filter Web` runs the SUnit suites of
+`Web-Server` and `Web-Tools` inside the image (use the release binary; the SHA-1 and asset
+tests are slow under a debug interpreter): among them the `ConnectionTask` over a
+`MemorySocket`, a real `Task` spawned by `HttpServer accepted:` for a handle no socket answers
+to (it ends on the network failure and `pruneFinished` forgets it; `shutDown` cancels it), the
+device's take protocol and the fan-out records.
 
 ### In a real browser
 
@@ -309,13 +403,22 @@ image (use the release binary; the SHA-1 and asset tests are slow under a debug 
 ```sh
 target/release/manytalk serve --port 8788 &
 python3 tools/browser_check.py 'http://127.0.0.1:8788/?token=…' build/first-light.png
+python3 tools/browser_check.py --two-tabs 'http://127.0.0.1:8788/?token=…' build/two-tabs.png
 ```
 
-It waits for the connection, records that the Browser is the selected menu item, switches to the
-Workspace view with a real click on the menu item, evaluates through the workspace component and
-through a real click on "Do it", reads the transcript pane, clicks the Browser menu item, selects
-`Kernel-Numbers`, `Integer`, `arithmetic` and `+` through clicks on the list items and checks that
-the source pane shows the class definition and then the method source, collects console errors,
-exceptions and log entries, and saves a screenshot. The protocol-level tests cannot see a page that
+The single-tab check waits for the connection, records that the Browser is the selected menu
+item, switches to the Workspace view with a real click on the menu item, evaluates through the
+workspace component and through a real click on "Do it", waits for the transcript pane to show
+the output, clicks the Browser menu item, selects `Kernel-Numbers`, `Integer`, `arithmetic` and
+`+` through clicks on the list items and checks that the source pane shows the class definition
+and then the method source, collects console errors, exceptions and log entries, and saves a
+screenshot. The two-tab check opens two tabs on the same server, starts a busy loop of a few
+seconds in the first through the workspace without waiting for it, evaluates `6 * 7` in the
+second while the first is still busy, opens the Processes view in the second with real clicks
+on the menu item and on **Refresh**, and checks that both connection tasks (one marked as this
+connection) and the acceptor are listed before the first evaluation finishes; its summary's
+`two_tabs.ok` says whether every check held (observed 2026-10-17: the second tab answered after
+16 ms while the first took 3.4 s, 28 connection rows — one per asset request — with the two
+live ones `runnable` and `running`). The protocol-level tests cannot see a page that
 connects but renders nothing: the transcript component once shadowed the DOM's `append` with its
 own text method, so its output element was never attached, and only this check caught it.

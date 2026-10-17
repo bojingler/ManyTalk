@@ -84,7 +84,7 @@ WebSocketFrame class >> close: aCode reason: aString [
 { #category : #decoding }
 WebSocketFrame class >> readFrom: aSource timeout: milliseconds [
 	"Decode one frame from aSource (anything answering next:timeout:), unmasking a masked payload. Protocol violations signal WebSocketError; a source that ends signals NetError."
-	| header first second fin opcode masked length key payload |
+	| header first second fin opcode masked var length key var payload |
 	header := aSource next: 2 timeout: milliseconds.
 	first := header at: 1.
 	second := header at: 2.
@@ -218,7 +218,7 @@ WebSocketFrame >> maskedWith: aKey [
 { #category : #converting }
 WebSocketFrame >> encode [
 	"The frame bytes of RFC 6455 section 5.2, masked when a key is present."
-	| writer first maskBit length |
+	| writer var first maskBit length |
 	writer := ByteWriter new.
 	first := opcode.
 	fin ifTrue: [ first := first bitOr: 16r80 ].

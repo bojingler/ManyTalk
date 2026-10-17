@@ -22,18 +22,25 @@ use crate::test::TestArgs;
 
 /// The general help text.
 pub const USAGE: &str = "\
-manytalk — a parallel Smalltalk (milestone M2: build, inspect, verify, run, test and serve images
-under the reference executor)
+manytalk — a parallel Smalltalk (milestone M2: build, inspect, verify, run, test and serve images;
+run and test also under the parallel executor)
 
 Usage: manytalk [runtime options] <command> [args]
 
 Commands:
   build <corpus-dir> -o <image>   compile the corpus into an image
   inspect <image>                 describe an image
+  inspect <corpus-dir>            list the packages with their temporaries and class-variables
+                                  policies (ADR-012, ADR-014)
+  convert <dir> [--in-place | --out <dir>] [--to-classic] [--initialised]
+                                  convert classic temporaries and class-side variables to the
+                                  ADR-012/ADR-014 defaults (or back)
+  lint <corpus-dir> [--fix]       report redundant or unknown capture-plan names and
+                                  keyword-per-facet plan selectors (ADR-012, ADR-013)
   verify <corpus-dir> <image>     recompile the corpus and compare with the image
   run --eval <expression>         evaluate an expression against the kernel image
   run [--image <image>] [<image>] run an image's entry point
-  test [--image <image>] [--filter <text>] [--coverage -o <file>] [--seed <n> | --seeds <a>..<b>]
+  test [--image <image>] [--filter <text>]... [--coverage -o <file>] [--seed <n> | --seeds <a>..<b>]
                                   run the image's SUnit tests, one process per test and seed
   serve [--image <image>] [--port <n>] [--assets-dir <dir>]
                                   serve the browser tools on 127.0.0.1 and print their URL
@@ -81,6 +88,10 @@ Options:
 /// Help of `manytalk inspect`.
 pub const INSPECT_USAGE: &str = "\
 Usage: manytalk inspect <image>
+       manytalk inspect <corpus-dir>
+
+With a corpus directory: the packages in load order with their temporaries policy
+(`#temporaries : #immutable | #classic`, ADR-012 §6), classes, methods and requirements.
 
 Prints the header (format, bytecode and layout versions, salt, corpus hash, flags), the
 segments, the counts of classes, methods, symbols, globals, objects and descriptors, the
@@ -151,7 +162,7 @@ Usage: manytalk serve [--image <image>] [--port <n>] [--assets-dir <dir>]
 Loads the image (default build/kernel.mtimage, built from corpus/ when it does not exist),
 starts the image's web server (WebTools, ADR-008) on 127.0.0.1 with a fresh session token,
 prints one line `serving http://127.0.0.1:<port>/?token=<token>` — the URL to open in a browser;
-the token is shown nowhere else — and serves the transcript and workspace tools until the
+the token is shown nowhere else — and serves the browser, workspace, transcript and processes tools until the
 process is ended with Ctrl-C. The server never binds any other address. Transcript output is
 shown in the browser, not on the terminal.
 
@@ -164,7 +175,9 @@ Options:
 ";
 
 /// The subcommands the CLI knows about, in the order they become available.
-pub const COMMANDS: &[&str] = &["build", "inspect", "verify", "run", "serve", "test", "pack"];
+pub const COMMANDS: &[&str] = &[
+    "build", "inspect", "verify", "run", "serve", "test", "convert", "lint", "pack",
+];
 
 /// Arguments of `manytalk build`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -203,6 +216,10 @@ pub enum Command {
     Test(TestArgs),
     /// `serve`.
     Serve(ServeArgs),
+    /// `convert` (ADR-012 §7).
+    Convert(crate::convert::ConvertArgs),
+    /// `lint` (ADR-012 §7).
+    Lint(crate::lint::LintArgs),
     /// A known command that a later milestone implements.
     NotImplemented {
         /// The command.
@@ -340,6 +357,11 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         "run" => parse_run(&rest, runtime),
         "test" => parse_test(&rest, runtime),
         "serve" => parse_serve(&rest, runtime),
+        "convert" => Ok(crate::convert::parse(&rest)?
+            .map_or(Command::Help(Some("convert".into())), Command::Convert)),
+        "lint" => Ok(
+            crate::lint::parse(&rest)?.map_or(Command::Help(Some("lint".into())), Command::Lint)
+        ),
         "inspect" => match rest.as_slice() {
             [image] if !image.starts_with('-') => Ok(Command::Inspect(PathBuf::from(image))),
             [flag] if is_help(flag) => Ok(Command::Help(Some("inspect".into()))),
@@ -527,6 +549,14 @@ pub fn run(command: Command) -> ExitCode {
                 print!("{SERVE_USAGE}");
                 ExitCode::SUCCESS
             }
+            "convert" => {
+                print!("{}", crate::convert::CONVERT_USAGE);
+                ExitCode::SUCCESS
+            }
+            "lint" => {
+                print!("{}", crate::lint::LINT_USAGE);
+                ExitCode::SUCCESS
+            }
             other if COMMANDS.contains(&other) => {
                 println!("manytalk {other}: not implemented yet; see docs/roadmap.md");
                 ExitCode::SUCCESS
@@ -547,6 +577,8 @@ pub fn run(command: Command) -> ExitCode {
         Command::Run(args) => crate::run::run(&args),
         Command::Test(args) => crate::test::run(&args),
         Command::Serve(args) => crate::serve::run(&args),
+        Command::Convert(args) => crate::convert::run(&args),
+        Command::Lint(args) => crate::lint::run(&args),
         Command::NotImplemented { name, reference } => {
             let mode = if reference { " (reference mode)" } else { "" };
             eprintln!("manytalk {name}{mode}: not implemented yet; see docs/roadmap.md");
@@ -631,6 +663,9 @@ pub fn primitive_is_implemented(name: &str) -> bool {
 }
 
 fn inspect(image: &Path) -> ExitCode {
+    if image.is_dir() {
+        return crate::packages::inspect_corpus(image);
+    }
     let bytes = match read_image(image) {
         Ok(bytes) => bytes,
         Err(code) => return code,

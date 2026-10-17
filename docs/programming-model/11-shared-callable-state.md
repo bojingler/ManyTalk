@@ -14,13 +14,18 @@ Not through the lexical environment. The minimum model never relocates a cell ou
 activation (§6.8.5), and a cell-based attempt is rejected at construction:
 
 ```smalltalk
+| var counter |
 counter := 0.
 [ counter := counter + 1 ] asSafeCallable.                        "InvalidCapture: no policy"
-bump := [ counter := counter + 1 ] asSafeCallableSnapshotting: #(counter).
-([ bump value ] futureSnapshotting: #(bump)) value.               "1"
-([ bump value ] futureSnapshotting: #(bump)) value.               "1 again: private cells"
+bump := [ counter := counter + 1 ] asSafeCallableUnder: #(counter).
+[ bump value ] future value.                                      "1"
+[ bump value ] future value.                                      "1 again: private cells"
 counter.                                                          "0: the creator's cell is untouched"
 ```
+
+`counter` is a `var` cell, snapshotted under the plan `#(counter)` — the one `under:` argument of
+ADR-013; `bump`, assigned once, is an assign-once binding that the futures import by copy without
+a plan (ADR-012).
 
 ## The answer: explicit shared storage
 
@@ -30,9 +35,9 @@ for repeated sharing (§4.14.3, §7.5), so a safe callable may capture it (F-34.
 
 ```smalltalk
 shared := SharedStorage size: 2 initial: 0.
-tally := [ :slot :n | shared at: slot put: n ] asSafeCallableSnapshotting: #(shared).
-left := [ tally value: 1 value: 10 ] futureSnapshotting: #(tally).
-right := [ tally value: 2 value: 20 ] futureSnapshotting: #(tally).
+tally := [ :slot :n | shared at: slot put: n ] asSafeCallable.
+left := [ tally value: 1 value: 10 ] future.
+right := [ tally value: 2 value: 20 ] future.
 left value. right value.
 shared at: 1.    "10"
 shared at: 2.    "20"
@@ -48,9 +53,9 @@ Read-only attenuation (§4.14.3) is the capability discipline made visible:
 
 ```smalltalk
 readOnly := shared readOnly.
-reader := [ :slot | readOnly at: slot ] asSafeCallableSnapshotting: #(readOnly).
-([ reader value: 1 ] futureSnapshotting: #(reader)) value.        "10"
-writer := [ :slot | readOnly at: slot put: 0 ] asSafeCallableSnapshotting: #(readOnly).
+reader := [ :slot | readOnly at: slot ] asSafeCallable.
+[ reader value: 1 ] future value.                                 "10"
+writer := [ :slot | readOnly at: slot put: 0 ] asSafeCallable.
 writer value: 1.                                                  "OwnershipError, in the invoker"
 ```
 

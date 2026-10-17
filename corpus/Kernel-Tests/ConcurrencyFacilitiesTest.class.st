@@ -113,7 +113,7 @@ ConcurrencyFacilitiesTest >> testCancellationCapabilityIsABearer [
 	self deny: capability isRequested.
 	delegated := [
 		capability request.
-		capability isRequested or: [ capability isActive not ] ] futureSnapshotting: #(capability).
+		capability isRequested or: [ capability isActive not ] ] future.
 	self assert: delegated value.
 	[ future isPending ] whileTrue: [ Processor yield ].
 	self assert: future isCancelled.
@@ -222,10 +222,10 @@ ConcurrencyFacilitiesTest >> testReceiverAuthorityIsCheckedBeforeInspection [
 	binds a producer (the shape of F-34.3-133 for receivers)."
 	| receiver |
 	receiver := TransferReceiver new.
-	self assert: ([ receiver state ] futureSnapshotting: #(receiver)) value == #pending.
-	self should: [ ([ receiver claim ] futureSnapshotting: #(receiver)) value ] raise: OwnershipError.
-	self should: [ ([ receiver abandon ] futureSnapshotting: #(receiver)) value ] raise: OwnershipError.
-	self should: [ ([ [ 1 ] futureTransferTo: receiver ] futureSnapshotting: #(receiver)) value ] raise: OwnershipError.
+	self assert: ([ receiver state ] future) value == #pending.
+	self should: [ ([ receiver claim ] future) value ] raise: OwnershipError.
+	self should: [ ([ receiver abandon ] future) value ] raise: OwnershipError.
+	self should: [ ([ [ 1 ] futureTransferTo: receiver ] future) value ] raise: OwnershipError.
 	self assert: receiver isPending.
 	receiver abandon.
 	self assert: receiver isAbandoned
@@ -266,7 +266,7 @@ ConcurrencyFacilitiesTest >> testLatePublicationToAnAbandonedEndpointIsDiscarded
 	#escrowPublishBeforeAcceptance, the recipient abandons meanwhile, the resumed settlement
 	re-validates the endpoint and sends the unit to managed discard while the producer's
 	outcome stays succeeded."
-	| script receiver task before |
+	| script var receiver var task before |
 	before := self discardedUnits.
 	script := ScheduleScript named: #abandonBeforePublication.
 	script sequence: #(abandonBeforeAcceptance escrowPublishBeforeAcceptance).
@@ -295,7 +295,7 @@ ConcurrencyFacilitiesTest >> testTransferResultRequiresOwnershipOfTheUnit [
 	self assert: 1 equals: result root.
 	self assert: result isReadOnly.
 	self should: [ TransferResult root: OrderedCollection new unit: unit ] raise: BoundaryViolation.
-	self should: [ ([ TransferResult root: 1 unit: unit ] futureSnapshotting: #(unit)) value ] raise: OwnershipError.
+	self should: [ ([ TransferResult root: 1 unit: unit ] future) value ] raise: OwnershipError.
 	unit unseal.
 	self should: [ TransferResult root: 1 unit: unit ] raise: TransferStateError.
 	self should: [ (self transferBlockAnswering: 1) future value ] raise: BoundaryViolation

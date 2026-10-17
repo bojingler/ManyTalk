@@ -26,7 +26,8 @@ target/release/manytalk build corpus -o build/kernel.mtimage
 
 The command reads the Tonel packages, compiles every method, lowers classes, methods and literals
 into a heap, runs the in-image boot phase (`Smalltalk bootstrap` in the privileged shared-region
-process, ADR-009: it initialises `Processor`, `Transcript` and the class-side state) and writes
+process, ADR-009: it initialises `Processor`, `Transcript` and the class-side state, then seals
+class-side state and global bindings, ADR-014) and writes
 `build/kernel.mtimage` (about 1.1 MB, in about 20 ms). Two builds of the same sources are
 byte-identical.
 
@@ -98,6 +99,45 @@ target/release/manytalk run --eval '7 isPrime'
 Primitives are symbolic `<primitive: #name>` pragmas documented in `corpus/PRIMITIVES.md`; the
 image inspector lists which ones this binary implements.
 
+Temporaries come in three forms (ADR-012). A plain `| x |` is an assign-once binding: exactly one
+statement `x := expr.` in its own method or block assigns it, before any read and before any
+block uses it. `| x := expr |` binds it before the first statement (the initialiser is a literal,
+a variable, a block or a parenthesised expression), and `| var total |` declares a classic mutable
+cell for accumulators, loop counters and anything a block assigns. Bindings cross into futures and
+safe callables by copy without a capture plan; only `var` cells need one. The compiler names the
+fix when a temporary breaks the rule (`declare | var x |`); `manytalk convert <dir> --in-place`
+adds the markers to classic code.
+
+A capture plan is one value passed with the operation's one `under:` keyword (ADR-013): every
+operation that crosses a process boundary has a plain form and an `under:` form, and a literal
+Array of Symbols is the snapshot shorthand.
+
+```smalltalk
+| var total |
+total := 100.
+[ total + 1 ] futureUnder: #(total).                    "a Future answering 101"
+[ :x | total := total + x. total ] asSafeCallableUnder: #(total).
+Task execute: [ total * 2 ] under: #(total).            "and execute:transferTo:under:"
+(Generator on: [ :yielder | yielder yield: total ] under: #(total)) capacity: 4.
+#(total) asCapturePlan , #(count).                      "CapturePlan(#total #count)"
+CapturePlan build: [ :plan | plan snapshot: #total ].   "the cascade form"
+```
+
+The plan is inert data; futures, tasks, generators and safe callables take snapshot entries only
+(borrow and allocation requests are for the structured operations of M4). `manytalk lint corpus`
+lists plan entries that are redundant (an immutable binding, or an empty plan: write `future`) or
+unknown to the block, and `--fix` also rewrites the keyword-per-facet selectors of the
+specification's examples (`futureSnapshotting: #(total)` → `futureUnder: #(total)`).
+
+Class-side state is constants (ADR-014). A class variable (`#classVars : [ 'Limit' ]`) or a
+class-side instance variable (`#classInstVars`) is bound by the class-side `initialize`, which the
+boot phase runs, and sealed afterwards: an assignment anywhere else — a method, a doit,
+`classVarNamed:put:` — fails with `ImmutableError`, so there is no lazy initialisation. Declare
+`'var Hits'` for a variable that must change at run time (its stores accept shareable values
+only) and name its writer in the class comment. Every global binding is sealed too:
+`Smalltalk at: #Name put: value` is the one way to rebind a name. `manytalk convert` marks the
+class-side variables that classic code assigns outside `initialize`.
+
 ## 5. Run the tests
 
 The conformance suite lives in the image: every `TestCase` subclass of the corpus. `manytalk test`
@@ -134,7 +174,7 @@ serving http://127.0.0.1:8765/?token=3f2a9c0d6b8e4f1a7c5d2e9b0a6f4c3d
 press Ctrl-C to stop
 ```
 
-Open that URL in Safari or Chrome. The main menu at the top has three items; the **Browser**
+Open that URL in Safari or Chrome. The main menu at the top has four items; the **Browser**
 is selected when the page opens. It is a view-only system browser of the live image: pick a
 package (say `Kernel-Numbers`), then a class (`Integer`) — the pane below shows the class
 definition as a Tonel header and the class comment — then a protocol (`arithmetic`) and a
@@ -150,9 +190,11 @@ selection or the current line with **Do it** (Ctrl/Cmd-D) and shows the result; 
 pane while `7` appears in the workspace. The **Transcript** item shows the same transcript full
 width. The selected item is remembered per browser tab; the menu is keyboard operable (Tab to
 it, Left/Right to switch). Without the token the page answers `403`; `--port 0` picks a free
-port; `--assets-dir web/` serves the page from the working copy while you edit it. Ctrl-C stops
-the server. [web-tools.md](web-tools.md) has the protocol, the security headers and the interim
-process model (one cooperative process: evaluations run one at a time).
+port; `--assets-dir web/` serves the page from the working copy while you edit it. The
+**Processes** item shows the task serving your tab (every tab has one, so a long evaluation
+holds up its own tab only) and, labelled as diagnostics, the scheduler's processes and the
+admission ledger's counts. Ctrl-C stops the server. [web-tools.md](web-tools.md) has the
+protocol, the security headers and the process model (one task per connection).
 
 ## 7. Futures
 
@@ -178,9 +220,9 @@ for #y`. `Kernel-Tests/SchedulerTest.class.st` is the worked example.
 ## 8. Not yet available
 
 - Shared storage, transfer results, `awaitOutcome`, actors, structured scopes and transactions
-  arrive with the rest of M2 and milestones M3–M6; see [roadmap.md](roadmap.md). The web server
-  still runs as one cooperative process (it now parks on its sockets instead of blocking); the
-  browser is view-only (editing, the inspector and the debugger arrive with M7).
+  arrive with the rest of M2 and milestones M3–M6; see [roadmap.md](roadmap.md). The web
+  server's listener and sessions become actors in M3; the browser is view-only (editing, the
+  inspector and the debugger arrive with M7).
 
 ## 9. Where to look next
 

@@ -148,6 +148,20 @@ Both ship only with a measured §34.4 win.
     a declared predecessor is pending, an undeclared name is unconstrained, and `Checkpoint
     await:` waits for a name without arriving.*
 
+## Amendment (ADR-014, 2026-10-17)
+
+Sealed class-side and global bindings (ADR-014) are immutable after the boot phase or their class's
+definition: they need no versioned cell and no read-set tracking. Decision 8 (globals and
+class-side state fully transactional, no carve-outs) applies to `var` class variables; rebinding a
+sealed binding is code modification, which §28.3 forbids inside transactions.
+
+## Amendment (ADR-015, 2026-10-17)
+
+Instrumentation follows authority (§1 of this record) is the memory-model rule of ADR-015: owned
+and immutable data are accessed plainly, shared cells sequentially consistently. Attempts (M5,
+M8–M9) switch a process's store and read handlers on entry and exit, so the day-one epoch hook
+never becomes a per-access test of ordinary execution.
+
 ## Consequences
 
 - Shared-storage and global accesses pay an orec check even outside transactions; the budget is

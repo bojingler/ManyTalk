@@ -126,7 +126,7 @@ IterableContractTest >> testDoSuppliesEveryElementOnce [
 
 { #category : #tests }
 IterableContractTest >> testDoSeparatedBy [
-	| supplied separators |
+	| supplied var separators |
 	supplied := OrderedCollection new.
 	separators := 0.
 	self newIterable

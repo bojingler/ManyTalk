@@ -13,12 +13,13 @@ Processes report to the test through SharedStorage cells (the observation channe
 harness: values, Symbols and protocol objects only); scripted interleavings use
 runSchedule:during: with one method per order and bind checkpoint names to process roles with
 checkpoint:for:, the role being the process name a body sets with Processor activeProcess name:
-(ADR-011 A.1). Spawned blocks import temporaries by snapshot (execute:snapshotting:,
-futureSnapshotting:) or through binding blocks and never mention self, whose storage is
-process-owned (F-34.3-034). A child's failure reaches an observer typed when its class has a
-typed escape schema (ADR-011 F.3, §19.11.8): the safe boundary failure of an inadmissible result
-arrives as BoundaryViolation, not as IndependentFailure. Every test passes since WS-F2 and WS-C
-landed (M2 round 2)."
+(ADR-011 A.1). Spawned blocks import their temporaries as assign-once bindings, by copy and
+without a plan (ADR-012), or through binding blocks — a `var` cell is snapshotted by name in the
+plan of the operation (execute:under:, futureUnder:, ADR-013) where a test needs one — and never
+mention self, whose storage is process-owned (F-34.3-034). A child's failure reaches an observer
+typed when its class has a typed escape schema (ADR-011 F.3, §19.11.8): the safe boundary failure
+of an inadmissible result arrives as BoundaryViolation, not as IndependentFailure. Every test
+passes since WS-F2 and WS-C landed (M2 round 2)."
 Class {
 	#name : #ConformanceConcurrencyTest,
 	#superclass : #TestCase,
@@ -52,8 +53,8 @@ ConformanceConcurrencyTest >> testOwnedMutableResultFailsTheFuture [
 	self assert: 'abc' equals: [ 'abc' ] future value.
 	self assert: 7 equals: [ 3 + 4 ] future value.
 	shared := SharedStorage size: 1 initial: 3.
-	self assert: ([ shared ] futureSnapshotting: #(shared)) value == shared.
-	self assert: ([ shared readOnly ] futureSnapshotting: #(shared)) value isReadOnly
+	self assert: ([ shared ] future) value == shared.
+	self assert: ([ shared readOnly ] future) value isReadOnly
 ]
 
 { #category : #tests }
@@ -74,7 +75,7 @@ ConformanceConcurrencyTest >> testOwnedMutableResultOutcomeIsASafeFailure [
 { #category : #tests }
 ConformanceConcurrencyTest >> testRegionCreationCancelledBeforeAcceptance [
 	<conforms: 'F-34.3-013'>
-	| script log task |
+	| script log var task |
 	"§34.3 'region creation cancelled before and after acceptance', order 1: the task's
 	cancellation is delivered at the runtime-internal checkpoint #regionCreateBeforeAcceptance,
 	regionCreate's suspension point before acceptance (ADR-011 A.1; §4.12.1 'cancellation before
@@ -88,12 +89,11 @@ ConformanceConcurrencyTest >> testRegionCreationCancelledBeforeAcceptance [
 	self runSchedule: script during: [
 		task := Task
 			execute: [
-				| region |
+				| var region |
 				Processor activeProcess name: 'worker'.
 				[ region := OwnedRegion create.
 				  Checkpoint reach: #afterCreate ]
-					ensure: [ log at: 1 put: (region ifNil: [ nil ] ifNotNil: [ :r | r descriptor ]) ] ]
-			snapshotting: #(log).
+					ensure: [ log at: 1 put: (region ifNil: [ nil ] ifNotNil: [ :r | r descriptor ]) ] ].
 		Checkpoint await: #regionCreateBeforeAcceptance.
 		task cancel.
 		Checkpoint reach: #cancelRequested.
@@ -105,7 +105,7 @@ ConformanceConcurrencyTest >> testRegionCreationCancelledBeforeAcceptance [
 { #category : #tests }
 ConformanceConcurrencyTest >> testRegionCreationCancelledAfterAcceptance [
 	<conforms: 'F-34.3-013'>
-	| script log task descriptor |
+	| script log var task descriptor |
 	"§34.3 'region creation cancelled before and after acceptance', order 2: the cancellation is
 	delivered at #afterCreate, after the acceptance: the outcome is Cancelled, the descriptor is
 	published and identifies a region nobody may use — the OwnedRegion itself cannot cross
@@ -119,13 +119,12 @@ ConformanceConcurrencyTest >> testRegionCreationCancelledAfterAcceptance [
 	self runSchedule: script during: [
 		task := Task
 			execute: [
-				| region |
+				| var region |
 				Processor activeProcess name: 'worker'.
 				[ region := OwnedRegion create.
 				  [ log at: 2 put: region ] on: BoundaryViolation do: [ :e | e return: (log at: 2 put: #rejected) ].
 				  Checkpoint reach: #afterCreate ]
-					ensure: [ log at: 1 put: (region ifNil: [ nil ] ifNotNil: [ :r | r descriptor ]) ] ]
-			snapshotting: #(log).
+					ensure: [ log at: 1 put: (region ifNil: [ nil ] ifNotNil: [ :r | r descriptor ]) ] ].
 		Checkpoint await: #afterCreate.
 		task cancel.
 		Checkpoint reach: #cancelRequested.
@@ -141,7 +140,7 @@ ConformanceConcurrencyTest >> testRegionCreationCancelledAfterAcceptance [
 { #category : #tests }
 ConformanceConcurrencyTest >> testAwaitOutcomeAnswersCancellationOfAParkedProducerAsData [
 	<conforms: 'F-34.3-106'>
-	| script task outcome log cleanupRan |
+	| script var task var outcome log var cleanupRan |
 	"§34.3 'awaitOutcome returning cancellation data without cancelling the observer' (§9.8.3,
 	§8.8), order 1: the producer parks at a checkpoint after some work and is cancelled there;
 	the observer's awaitOutcome answers an Outcome that isCancelled, the observer continues, its
@@ -159,8 +158,7 @@ ConformanceConcurrencyTest >> testAwaitOutcomeAnswersCancellationOfAParkedProduc
 				Processor activeProcess name: 'producer'.
 				log at: 1 put: #working.
 				Checkpoint reach: #producerParked.
-				#unreachable ]
-			snapshotting: #(log).
+				#unreachable ].
 		Checkpoint await: #producerParked.
 		task cancel.
 		Checkpoint reach: #cancelRequested.
@@ -178,7 +176,7 @@ ConformanceConcurrencyTest >> testAwaitOutcomeAnswersCancellationOfAParkedProduc
 { #category : #tests }
 ConformanceConcurrencyTest >> testAwaitOutcomeAnswersCancellationOfAnUnstartedProducerAsData [
 	<conforms: 'F-34.3-106'>
-	| script task outcome log |
+	| script var task var outcome log |
 	"§34.3 'awaitOutcome returning cancellation data without cancelling the observer', order 2:
 	the producer holds at its first checkpoint, before any work, until the request is recorded,
 	and is cancelled there: its body never ran (the log stays empty), the outcome isCancelled and
@@ -194,8 +192,7 @@ ConformanceConcurrencyTest >> testAwaitOutcomeAnswersCancellationOfAnUnstartedPr
 				Processor activeProcess name: 'producer'.
 				Checkpoint reach: #producerStarts.
 				log at: 1 put: #ran.
-				#done ]
-			snapshotting: #(log).
+				#done ].
 		Checkpoint await: #producerStarts.
 		task cancel.
 		Checkpoint reach: #cancelRequested.
@@ -209,7 +206,7 @@ ConformanceConcurrencyTest >> testAwaitOutcomeAnswersCancellationOfAnUnstartedPr
 { #category : #tests }
 ConformanceConcurrencyTest >> testProducerFailureIsAnsweredAsDataWithoutObserverHandlers [
 	<conforms: 'F-34.3-107'>
-	| handlerRan outcome |
+	| var handlerRan outcome |
 	"§34.3 'producer failure returning a safe description without invoking observer failure
 	handlers' (§9.8.1–9.8.2): awaitOutcome under on: Error do: answers an Outcome that isFailed
 	whose description carries the tag #Error and the message text; the observer's handler never
@@ -230,7 +227,7 @@ ConformanceConcurrencyTest >> testProducerFailureIsAnsweredAsDataWithoutObserver
 ConformanceConcurrencyTest >> testObserverCancelledWhileParkedInAwaitOutcome [
 	<conforms: 'F-34.3-108'>
 	<conforms: 'F-34.3-109'>
-	| script log producer observer |
+	| script log var producer var observer |
 	"§34.3 'observer cancellation interrupting a pending outcome wait' and 'cancelling an outcome
 	wait not cancelling the producer' (§9.8.3), order 1: observer O awaits a pending producer P
 	and is cancelled at the runtime-internal checkpoint #awaitOutcomeParked (ADR-011 A.1, reached
@@ -252,7 +249,7 @@ ConformanceConcurrencyTest >> testObserverCancelledWhileParkedInAwaitOutcome [
 			execute: [
 				Processor activeProcess name: 'observer'.
 				[ producer awaitOutcome ] ensure: [ log at: 1 put: #observerCleanup ] ]
-			snapshotting: #(producer log).
+			under: #(producer).
 		Checkpoint await: #awaitOutcomeParked.
 		observer cancel.
 		Checkpoint reach: #cancelObserver.
@@ -271,7 +268,7 @@ ConformanceConcurrencyTest >> testObserverCancelledWhileParkedInAwaitOutcome [
 ConformanceConcurrencyTest >> testObserverCancelledBeforeTheWait [
 	<conforms: 'F-34.3-108'>
 	<conforms: 'F-34.3-109'>
-	| script log producer observer |
+	| script log var producer var observer |
 	"§34.3 'observer cancellation interrupting a pending outcome wait' and 'cancelling an outcome
 	wait not cancelling the producer', order 2: the observer is cancelled at its first checkpoint,
 	before it reaches the wait: its ensure: runs, its outcome is Cancelled, the producer is still
@@ -294,7 +291,7 @@ ConformanceConcurrencyTest >> testObserverCancelledBeforeTheWait [
 				[ Checkpoint reach: #observerStarts.
 				  log at: 2 put: producer awaitOutcome isSucceeded ]
 					ensure: [ log at: 1 put: #observerCleanup ] ]
-			snapshotting: #(producer log).
+			under: #(producer).
 		Checkpoint await: #observerStarts.
 		observer cancel.
 		Checkpoint reach: #cancelObserver.
@@ -319,7 +316,7 @@ ConformanceConcurrencyTest >> testRepeatedObservationsPreserveResultIdentity [
 	once (the shared counter the body incremented is 1 after every observation) and two
 	observations of a value are equal."
 	counter := SharedStorage size: 1 initial: 0.
-	future := [ counter at: 1 put: (counter at: 1) + 1. counter ] futureSnapshotting: #(counter).
+	future := [ counter at: 1 put: (counter at: 1) + 1. counter ] future.
 	first := future value.
 	self assert: first == counter.
 	self assert: future value == first.
@@ -363,7 +360,7 @@ ConformanceConcurrencyTest >> testObservationHandleCannotCancelOrReschedule [
 { #category : #tests }
 ConformanceConcurrencyTest >> testCopiedControlHandleIsUnusableByOtherExecutions [
 	<conforms: 'F-34.3-132'>
-	| task log leaked |
+	| var task log leaked |
 	"§34.3 'copied owner-bound control handles remaining unusable by unauthorized executions'
 	(§8.11.2 owner-bound, §8.11.5 'independent passage of owner-bound task control handles is
 	rejected', §8.11.8): a Task cannot cross as a snapshot, through a binding block, into shared
@@ -373,7 +370,7 @@ ConformanceConcurrencyTest >> testCopiedControlHandleIsUnusableByOtherExecutions
 	safe boundary failure, delivered typed (BoundaryViolation, ADR-011 F.3)."
 	task := Task execute: [ 1 ].
 	log := SharedStorage size: 1 initial: nil.
-	self should: [ [ task observation ] futureSnapshotting: #(task) ] raise: BoundaryViolation.
+	self should: [ [ task observation ] futureUnder: #(task) ] raise: BoundaryViolation.
 	self should: [ [ :handle | [ handle cancel ] future ] value: task ] raise: BoundaryViolation.
 	self should: [ log at: 1 put: task ] raise: BoundaryViolation.
 	self assert: (log at: 1) isNil.
@@ -438,8 +435,7 @@ ConformanceConcurrencyTest >> testTerminatedProcessLeavesOnlyIdentityBehind [
 			[ Smalltalk at: #ConformanceTerminatedStorage put: region ]
 				on: BoundaryViolation
 				do: [ :e | e return: (log at: 3 put: #rejected) ].
-			#done ]
-		snapshotting: #(log).
+			#done ].
 	self assert: task observation value == #done.
 	process := log at: 1.
 	descriptor := log at: 2.
@@ -460,7 +456,7 @@ ConformanceConcurrencyTest >> testTerminatedProcessLeavesOnlyIdentityBehind [
 { #category : #tests }
 ConformanceConcurrencyTest >> testChildSurvivesCreatorTerminatingWhileItIsPending [
 	<conforms: 'C-6-002'>
-	| script creator child |
+	| script var creator var child |
 	"Companion §6 'independent children surviving creator termination' (Companion §1.1 'An
 	independent child is not a structured descendant merely because the terminating process
 	created it'; §6.1), order 1: task A creates future B, which holds at a checkpoint, and
@@ -486,7 +482,7 @@ ConformanceConcurrencyTest >> testChildSurvivesCreatorTerminatingWhileItIsPendin
 { #category : #tests }
 ConformanceConcurrencyTest >> testChildCompletesBeforeCreatorTerminates [
 	<conforms: 'C-6-002'>
-	| script creator child |
+	| script var creator var child |
 	"Companion §6 'independent children surviving creator termination', order 2 (the control):
 	B completes before A returns B's handle — A holds at #creatorReturns until B arrived at
 	#childDone — and A still terminates normally; the child's outcome is the same in both
