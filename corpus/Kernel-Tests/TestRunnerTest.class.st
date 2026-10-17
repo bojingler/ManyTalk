@@ -1,0 +1,59 @@
+"TestRunner over TestRunnerFixture: the in-process runner records a pass, a failure and an
+error with their messages, and the isolated runner (ADR-011 H.4) records the same from the
+Outcomes of three tasks — a safe description per failing test, never the exception. The isolated
+leg is written against Future >> awaitOutcome and Outcome (WS-F2) and errs until they land."
+Class {
+	#name : #TestRunnerTest,
+	#superclass : #TestCase,
+	#category : 'Kernel-Tests'
+}
+
+{ #category : #running }
+TestRunnerTest >> tearDown [
+	TestRunnerFixture disarm
+]
+
+{ #category : #private }
+TestRunnerTest >> assertFixtureResult: aTestResult [
+	self assert: 3 equals: aTestResult runCount.
+	self assert: 1 equals: aTestResult passedCount.
+	self assert: 1 equals: aTestResult failureCount.
+	self assert: 1 equals: aTestResult errorCount.
+	self deny: aTestResult hasPassed.
+	self assert: #testAlwaysPasses equals: aTestResult passed first selector.
+	self assert: #testFailsWhenArmed equals: aTestResult failures first key selector.
+	self assert: 'armed: the fixture fails on purpose' equals: aTestResult failures first value.
+	self assert: #testErrsWhenArmed equals: aTestResult errors first key selector.
+	self assert: 'armed: the fixture errs on purpose' equals: aTestResult errors first value
+]
+
+{ #category : #tests }
+TestRunnerTest >> testInProcessRunnerRecordsPassFailureAndError [
+	| runner |
+	TestRunnerFixture arm.
+	runner := TestRunner new.
+	self deny: runner isIsolated.
+	self assertFixtureResult: (runner runSuiteOf: (Array with: TestRunnerFixture)).
+	self assert: runner result == (runner runSuiteOf: #())
+]
+
+{ #category : #tests }
+TestRunnerTest >> testDisarmedFixturePasses [
+	| result |
+	result := TestRunner new runSuiteOf: (Array with: TestRunnerFixture).
+	self assert: result hasPassed.
+	self assert: 3 equals: result passedCount.
+	self assert: '3 run, 3 passed, 0 failures, 0 errors' equals: result printString
+]
+
+{ #category : #tests }
+TestRunnerTest >> testIsolatedRunnerRecordsOutcomesAsData [
+	"Forward-written against Future >> awaitOutcome and Outcome (ADR-011 C.4; WS-F2): each
+	test runs in its own Task and its Outcome is recorded — the failure's FailureDescription
+	carries the tag #TestFailure and the message text, the error's its own tag."
+	| runner |
+	TestRunnerFixture arm.
+	runner := TestRunner isolated.
+	self assert: runner isIsolated.
+	self assertFixtureResult: (runner runSuiteOf: (Array with: TestRunnerFixture))
+]

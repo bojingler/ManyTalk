@@ -37,8 +37,12 @@ AllocationDomain class >> select: anAuthority during: aBlock [
 
 { #category : #private }
 AllocationDomain class >> privateSelect: anAuthorityOrNil [
-	"Make anAuthorityOrNil the current allocation domain. Fails with OwnershipError (no
-	allocation authority), RegionSealed (sealed destination) or TransactionEffectError."
+	"Make anAuthorityOrNil the current allocation domain. Fails with RegionSealed (a sealed
+	destination: a transfer unit seals the region, §4.17.1, and nothing is allocated into it
+	until unseal or a transfer; the body derives it from the descriptor), OwnershipError (no
+	allocation authority) or TransactionEffectError."
 	<primitive: #allocationDomainSelect>
+	((anAuthorityOrNil isKindOf: RegionControl) and: [ anAuthorityOrNil descriptor isSealed ])
+		ifTrue: [ ^ RegionSealed signal: 'the region is sealed into a transfer unit: no allocation into it' ].
 	^ OwnershipError signal: 'no allocation authority for ', anAuthorityOrNil printString
 ]

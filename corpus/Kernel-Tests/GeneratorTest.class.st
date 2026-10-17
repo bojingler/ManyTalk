@@ -1,0 +1,120 @@
+"Generator (ADR-011 H.7, closing ADR-010's open question): a producer running in its own Task
+feeding the enumerating process through a SharedQueue. Elements in order, the pull protocol
+(next, atEnd, peek), a producer that runs ahead by at most the capacity (a counter the producer
+increments through a snapshotted cell stays private, the elements arrive in order), lazy and
+kind-preserving collect: and select:, an infinite producer stopped by detect: and close, the
+producer's failure re-delivered to the consumer (a process-owned element is a BoundaryViolation
+in the producer), construction rejected before any process exists (an unnamed mutable cell, a
+block of the wrong arity), and the snapshot plan. Every generator that may still be producing is
+closed, so no producer is left polling when the test ends."
+Class {
+	#name : #GeneratorTest,
+	#superclass : #TestCase,
+	#category : 'Kernel-Tests'
+}
+
+{ #category : #tests }
+GeneratorTest >> testSuppliesTheYieldedElementsInOrder [
+	| generator collected |
+	generator := Generator on: [ :yielder | 1 to: 5 do: [ :i | yielder yield: i * i ] ].
+	self assert: generator isIterable.
+	self deny: generator isCollection.
+	self deny: generator isStream.
+	self deny: generator isProducing.
+	collected := OrderedCollection new.
+	generator do: [ :each | collected add: each ].
+	self assert: #(1 4 9 16 25) equals: collected asArray.
+	self assert: generator atEnd.
+	self deny: generator isProducing.
+	"The third tier: a second enumeration supplies nothing."
+	collected := OrderedCollection new.
+	generator do: [ :each | collected add: each ].
+	self assert: collected isEmpty
+]
+
+{ #category : #tests }
+GeneratorTest >> testPullProtocol [
+	| generator |
+	generator := Generator on: [ :yielder | yielder yieldAll: #(#a #b #c) ].
+	self deny: generator atEnd.
+	self assert: #a equals: generator peek.
+	self assert: #a equals: generator peek.
+	self assert: #a equals: generator next.
+	self assert: #b equals: generator next.
+	self deny: generator atEnd.
+	self assert: #c equals: generator next.
+	self assert: generator atEnd.
+	self assert: generator next isNil.
+	self assert: generator peek isNil
+]
+
+{ #category : #tests }
+GeneratorTest >> testProducerRunsAheadByTheCapacityOnly [
+	"With a queue of two the producer of twenty elements waits for the consumer; the
+	snapshotted counter is the producer's private cell (§6.9.4) and the creator's stays 0."
+	| count generator collected |
+	count := 0.
+	generator := Generator on: [ :yielder | 20 timesRepeat: [ count := count + 1. yielder yield: count ] ] snapshotting: #(count) capacity: 2.
+	collected := OrderedCollection new.
+	generator do: [ :each | collected add: each ].
+	self assert: 20 equals: collected size.
+	self assert: 1 equals: collected first.
+	self assert: 20 equals: collected last.
+	self assert: 0 equals: count
+]
+
+{ #category : #tests }
+GeneratorTest >> testCollectAndSelectAreLazyGenerators [
+	| generator derived collected |
+	generator := Generator on: [ :yielder | 1 to: 6 do: [ :i | yielder yield: i ] ].
+	derived := (generator collect: [ :each | each * 10 ]) select: [ :each | each > 25 ].
+	self assert: (derived isKindOf: Generator).
+	self deny: generator isProducing.
+	collected := OrderedCollection new.
+	derived do: [ :each | collected add: each ].
+	self assert: #(30 40 50 60) equals: collected asArray.
+	self assert: derived atEnd.
+	self assert: generator atEnd
+]
+
+{ #category : #tests }
+GeneratorTest >> testInfiniteProducerIsStoppedByDetectAndClose [
+	| generator |
+	generator := Generator on: [ :yielder | | n | n := 0. [ true ] whileTrue: [ n := n + 1. yielder yield: n ] ] snapshotting: #() capacity: 4.
+	self assert: 8 equals: (generator detect: [ :each | each > 7 ]).
+	self assert: generator isProducing.
+	self deny: generator isClosed.
+	generator close.
+	self assert: generator isClosed.
+	self assert: generator atEnd.
+	self assert: generator next isNil.
+	"The producer receives the cancellation at its next park or cancellation point and settles
+	as cancelled; the enumeration is over either way."
+	[ generator isProducing ] whileTrue: [ Processor yield ].
+	self assert: 'a Generator(cancelled)' equals: generator printString
+]
+
+{ #category : #tests }
+GeneratorTest >> testProducerFailureReachesTheConsumer [
+	"A process-owned element fails yield: in the producer with BoundaryViolation; the consumer
+	meets the producer's safe failure where it enumerates (§9.3), after the elements that did
+	cross — delivered typed, as a fresh BoundaryViolation (§19.11.8; ADR-011 F.3)."
+	| generator collected |
+	generator := Generator on: [ :yielder | yielder yield: 1. yielder yield: OrderedCollection new. yielder yield: 3 ].
+	collected := OrderedCollection new.
+	self should: [ generator do: [ :each | collected add: each ] ] raise: BoundaryViolation.
+	self assert: #(1) equals: collected asArray.
+	self assert: generator atEnd.
+	self assert: generator isClosed
+]
+
+{ #category : #tests }
+GeneratorTest >> testConstructionIsRejectedBeforeAnyProcessExists [
+	| counter |
+	counter := 0.
+	self should: [ Generator on: [ :yielder | yielder yield: (counter := counter + 1) ] ] raise: InvalidCapture.
+	self should: [ Generator on: [ 1 ] ] raise: InvalidArgument.
+	self should: [ Generator on: [ :yielder | yielder yield: 1 ] snapshotting: #() capacity: 0 ] raise: InvalidArgument.
+	self should: [ Generator new ] raise: Error.
+	self assert: 0 equals: counter
+]

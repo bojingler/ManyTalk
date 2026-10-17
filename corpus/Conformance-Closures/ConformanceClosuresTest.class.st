@@ -135,14 +135,20 @@ ConformanceClosuresTest >> testReflectionSeesImportedBindingsOnly [
 { #category : #tests }
 ConformanceClosuresTest >> testReflectionInsideTheChildSeesImportedBindingsOnly [
 	<conforms: 'F-34.3-041'>
-	"Forward-written against ADR-011 H.1 (childCreate): thisContext inside the child answers
-	a description naming the imported bindings only."
-	| secret counter names |
+	"Reflection inside the child (§28.1; ADR-011 D.1): the activation's environment holds the
+	imported bindings only — counter, which the block references and the plan names (a plan
+	name must be a binding the block references) — never the omitted temporary secret nor the
+	home receiver. The child answers what it found as a Boolean: an owned Array would not cross
+	back (§9.4)."
+	| secret counter future |
 	secret := OrderedCollection new.
 	counter := 3.
-	names := [ thisContext tempNames ] futureSnapshotting: #(counter).
-	self assert: (names value includes: #counter).
-	self deny: (names value includes: #secret)
+	future := [ | names |
+		names := thisContext tempNames.
+		(names includes: #counter) & (names includes: #secret) not & (names includes: #self) not & (counter = 3) ]
+			futureSnapshotting: #(counter).
+	self assert: future value.
+	self assert: secret isEmpty
 ]
 
 { #category : #tests }

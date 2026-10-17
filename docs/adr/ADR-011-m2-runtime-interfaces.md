@@ -1544,6 +1544,42 @@ cancelled outcome, escrow publication with managed discard (C.3), the transfer-r
   domains and the ledger counts over the same scenarios under the debug allocation guards. The
   forward-written F-34.3-038, -042 and -157 of `Conformance-Closures` pass.
 
+## Implementation notes (round 2, WS-C, 2026-10-17)
+
+The corpus protocol of H as built, where it departs from the record:
+
+- **`Generator on:`** converts the producer block to a `SafeCallable` at construction instead
+  of spawning the block itself (the spawned block cannot take the yielder as an argument); the
+  snapshot plan is `on:snapshotting:`'s, so a lexical `^` is rejected at construction
+  (`InvalidCapture`) rather than meeting `CannotReturn` in the child. The first pull spawns
+  `Task execute: [ producer value: (GeneratorYielder on: reference) ]`, importing the callable
+  and the queue reference only; the consumer's poll loop checks the producer's `Future` between
+  yields, so it never spins on a dead producer. Tier "stream" (consuming); `collect:`/`select:`
+  stay lazy and kind-preserving.
+- **`SharedDictionary`** chains immutable `SharedDictionaryEntry` values per bucket instead of
+  probing, so readers need no tombstones and every lookup is one cell read; the single-writer
+  discipline stays convention (H.5's open question is left as it is).
+- **`SharedQueue`** is bounded single-producer/single-consumer over one storage: cells
+  `1..capacity` hold elements, `capacity + 1` the read counter (consumer-only writer),
+  `capacity + 2` the write counter (producer-only writer). Its waits and the generator's are
+  `Processor yield` polling until a shared-cell wait primitive exists (a `sharedAwaitChange`
+  parking until a cell's version changes would replace the loops).
+- **`Context >> tempNames`** is derived from the capture manifest (no primitive), because D.1
+  imports exactly the manifest's bindings; the manifest entries are `{name. level. index}`
+  triples, which `CaptureManifest` now exposes (`immutableBindingNames`, `mutableCellNames`,
+  `allBindingNames`). A method activation answers `#()`; naming an activation's own arguments
+  and temporaries needs compiled code to record temp names (ADR-005; compatibility row 28).
+- **`TransferResult build:`** is the corpus's (§33.5): a fresh owned region, `allocateDuring:`,
+  then `TransferUnit define:` and `root:unit:` — the latter WS-F2's, over `transferResultCreate`.
+- **`TestRunner isolated`** is the corpus-side API; `manytalk test` keeps its host driver, which
+  already runs one process per test. The isolated task answers `true`, never the case: a
+  `TestCase` is process-owned and may not cross back as the result (§9.4).
+- **`AllocationDomain privateSelect:`** derives `RegionSealed` in its fallback because the
+  primitive falls through for a sealed destination.
+- **Merging with WS-F2's typed delivery:** a child's failure that has a typed schema reaches
+  `should:raise:` as the exception's own class (`BoundaryViolation`, `OwnershipError`), not as
+  `IndependentFailure`; the three tests that assumed descriptive delivery were adjusted.
+
 ## Open questions
 
 - **Transcript fan-out through the host device** (H.5) is an interim until the M3 actor; the

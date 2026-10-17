@@ -4,7 +4,17 @@ worker stack. I am runtime-protected (ADR-005: thisContext produces a lazy conte
 so every accessor is a primitive. tempAt:put: writes a temporary through the access barrier
 and the immutability rule of ADR-004: a store into an argument slot fails with ImmutableError.
 A context grants no return or resumption authority; the exception primitives (Kernel-Exceptions)
-are the only control transfers."
+are the only control transfers.
+
+Reflection on a boundary-invoked closure observes the receiving invocation and its imported
+bindings only (§28.1): inside an independent child or a safe-callable invocation, thisContext is
+the block's activation over the one-shot environment the capture plan established (ADR-011
+D.1), and tempNames answers the names of the bindings imported into that environment — the
+omitted source temporaries and the home receiver are not part of it and are not named
+(F-34.3-041). tempNames is derived from the compiled block's capture manifest (§6.8.3), which is
+why it is a pure read and needs no primitive; the activation's own arguments and temporaries are
+reached by position (tempAt:), their names are not recorded in compiled code in M2 (a
+contextTempNames primitive would need them, ADR-005)."
 Class {
 	#name : #Context,
 	#superclass : #IdentityObject,
@@ -57,6 +67,22 @@ Context >> tempAt: index put: anObject [
 	ImmutableError (§6.8.4)."
 	<primitive: #contextTempAtPut>
 	^ SubscriptOutOfBounds signalFor: index
+]
+
+{ #category : #accessing }
+Context >> tempNames [
+	"The names of the bindings the activation imported from its lexical environment, as an
+	Array of Symbols (§28.1): for a block activation, the immutable bindings and mutable cells of
+	its capture manifest, nested blocks included (§6.8.3). Inside a boundary-invoked child these
+	are exactly the bindings the capture plan established — a plan name must be a binding the
+	block references, nothing else is imported (ADR-011 D.1; F-34.3-041) — so the omitted source
+	temporaries and the home receiver are never named. A method activation imports nothing and
+	answers an empty Array. The activation's own arguments and temporaries are reached by
+	position (tempAt:). Pure: a read of compiled code."
+	| code |
+	code := self method.
+	(code isKindOf: CompiledBlock) ifFalse: [ ^ #() ].
+	^ code captureManifest allBindingNames
 ]
 
 { #category : #accessing }

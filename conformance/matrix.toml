@@ -342,7 +342,7 @@ text = "snapshotting an owned reference not granting referent authority"
 source = "spec/foundation_specification.md:8171"
 stage = 2
 tests = ["Conformance-Closures.ConformanceClosuresTest>>testSnapshotCopiesNoReferents"]
-status = "failing"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-039"
@@ -369,7 +369,7 @@ text = "reflection unable to recover omitted source bindings"
 source = "spec/foundation_specification.md:8174"
 stage = 2
 tests = ["Conformance-Closures.ConformanceClosuresTest>>testReflectionInsideTheChildSeesImportedBindingsOnly", "Conformance-Closures.ConformanceClosuresTest>>testReflectionSeesImportedBindingsOnly"]
-status = "failing"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-042"
@@ -378,7 +378,7 @@ text = "cross-process non-local return after successful capture import"
 source = "spec/foundation_specification.md:8175"
 stage = 2
 tests = ["Conformance-Closures.ConformanceClosuresTest>>testNonLocalReturnInTheChildFailsAfterImport"]
-status = "failing"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-043"
@@ -1413,7 +1413,7 @@ text = "invocation results undergoing their own later boundary validation"
 source = "spec/foundation_specification.md:8340"
 stage = 2
 tests = ["Conformance-Closures.ConformanceClosuresTest>>testCallableResultCrossingAFutureBoundary", "Conformance-SafeCallables.SafeCallableTest>>testCallableResultsAreValidatedAtTheBoundary"]
-status = "failing"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-158"
@@ -1943,8 +1943,8 @@ group = "programming-model"
 text = "How `awaitOutcome` handles producer cancellation as data while preserving observer cancellation"
 source = "spec/foundation_specification.md:8044"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example05AwaitOutcome>>testProducerCancellationIsDataWhileObserverCancellationIsControl"]
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-06"
@@ -1979,8 +1979,8 @@ group = "programming-model"
 text = "Rejection of an ordinary captured block despite snapshot capture of its binding"
 source = "spec/foundation_specification.md:8053"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example09CapturedBlockRejected>>testOrdinaryBlockIsRejectedDespiteSnapshotCapture"]
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-10"
@@ -1997,8 +1997,8 @@ group = "programming-model"
 text = "Shared callable state expressed through an explicit shared capability"
 source = "spec/foundation_specification.md:8055"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example11SharedCallableState>>testSharedStateThroughAnExplicitSharedCapability"]
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-12"
@@ -2087,8 +2087,8 @@ group = "programming-model"
 text = "Observation-handle sharing without delegation of cancellation authority"
 source = "spec/foundation_specification.md:8065"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example21ObservationHandle>>testObservationHandleSharingDoesNotDelegateCancellation"]
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-22"
@@ -2096,8 +2096,8 @@ group = "programming-model"
 text = "Explicit cancellation-capability delegation"
 source = "spec/foundation_specification.md:8066"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example22CancellationDelegation>>testExplicitCancellationCapabilityDelegation"]
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-23"
@@ -2240,5 +2240,5 @@ group = "normative-examples"
 text = "Transfer-result construction helper TransferResult build: creates a fresh region, executes locally under its allocation domain, seals a transfer unit, is forbidden in transactions"
 source = "spec/foundation_specification.md:8008"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Transfer.TransferResultBuildTest>>testBuildRunsLocallyUnderAFreshRegionAndSealsIt", "Conformance-Transfer.TransferResultBuildTest>>testDescriptorConstructionChecksTheUnit", "Conformance-Transfer.TransferResultBuildTest>>testFailingConstructionLeavesTheRegionUnsealedAndMutationsInPlace"]
+status = "passing"

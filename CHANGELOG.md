@@ -283,6 +283,39 @@ once 0.1.0 is cut at milestone M7.
   for `awaitOutcome` (F-34.3-038, 042, 157; WS-F2) and the child's reflection protocol
   (F-34.3-041; WS-C). Stage-1 gate 28 of 28 in reference mode; 44 matrix rows passing; stage-2
   plan and matrix consistent.
+- M2 round 2, work stream F (ADR-011 C.3–C.4, F): failure publication through the trusted
+  encoder at settlement — the outcome is assembled first (a `FailureDescription` for an unhandled
+  exception, a synthesised `BoundaryViolation` for an inadmissible repeated result, a
+  `CancellationDescription` for a cancelled child, minimal-record fallbacks materialised lazily),
+  then settled allocation-free; observation delivers a typed reconstruction (fresh,
+  non-resumable) or `IndependentFailure`, one description identity per outcome (F-34.3-110).
+  `Future >> exception`/`awaitOutcome` with the read-only `Outcome`, `Task >> cancellation` and
+  the bearer `CancellationCapability`, transfer-result endpoints (`TransferReceiver` new/state/
+  claim/abandon, `TransferResult root:unit:`, `futureTransferTo:`, `Task execute:transferTo:`)
+  with escrow publication, claim and managed discard in `AuthorityTables`, recipient-termination
+  discard, resumable settlement at `#escrowPublishBeforeAcceptance`/`#escrowPublished`, the
+  checkpoints `#sharedWriteBeforeAcceptance`, `#claimBeforeAcceptance`, `#claimAccepted`,
+  `#abandonBeforeAcceptance`; `futureState`/`futureValue` moved to `mt-facilities` (25 facility
+  primitives; 172 used by the image, 170 implemented); `ConcurrencyFacilitiesTest` (17) and
+  `crates/mt-facilities/tests/facilities.rs` (5). The forward-written F-34.3-038, 042 and 157
+  pass.
+- M2 round 2, work stream C (ADR-011 H): `SharedQueue` (bounded single-producer/single-consumer
+  over shared cells; waits poll with `Processor yield` until a shared-cell wait primitive exists)
+  and `SharedDictionary` (single writer by convention, immutable `SharedDictionaryEntry` bucket
+  chains so every lookup is one linearizable cell read) in `Kernel-Shared`; `Generator` over a
+  producer `Task` and a `SharedQueue` (ADR-010's open question closed, H.7) with
+  `GeneratorChannel`/`GeneratorYielder`; `Context >> tempNames` from the capture manifest (inside
+  a child exactly the imported bindings; F-34.3-041 passes) and `CaptureManifest` name
+  accessors; `TestRunner isolated` running each test in its own `Task` with outcomes recorded as
+  data (`TestResult >> recordOutcome:for:`; the CLI driver keeps its per-process isolation);
+  `TransferResult build:` (§33.5, R-33.5-01, `TransferResultBuildTest`); `AllocationDomain
+  privateSelect:` derives `RegionSealed`; §33.6 examples 5, 9, 11, 21, 22 with narratives in
+  `docs/programming-model/`; `Kernel-Tests` for the queue, the dictionary, the generator (an
+  `IterableContractTest` fixture of kind `#generator`), reflection and the runner; compatibility
+  rows 24–29. Merging the two streams: the typed delivery of a child's failure reaches
+  `should:raise:` as the exception's own class (three tests adjusted), and the isolated runner's
+  task answers `true` rather than the process-owned case (§9.4). Suite 449 tests, all passing;
+  stage-1 gate 28 of 28; 54 matrix rows passing.
 
 ### Changed
 

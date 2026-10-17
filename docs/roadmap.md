@@ -137,12 +137,18 @@ writes, the capture engine, `TransferUnit define:`/`unseal`, `boundaryAssessment
 the trusted failure encoder with `Conformance-Transfer`, `-Closures`, `-Schemas`; the merge wires
 the facilities into the primitive registry and the capture and boundary engines into
 `childCreate` and settlement. Suite 379 tests, 375 passing (4 forward-written for `awaitOutcome`
-and the child's reflection protocol); stage-1 gate 28 of 28; 44 rows passing. Remaining for M2:
-the ledger-dependent facility primitives (endpoints, `TransferReceiver`, `awaitOutcome`,
-cancellation capabilities; WS-F2), the corpus protocol with `SharedDictionary`, `SharedQueue`,
-`Generator`, `TestRunner` over tasks and the programming-model examples (WS-C), the stage-2 rows
-and interleavings (WS-D), `<mt-processes>` and one task per connection (WS-E), the parallel
-executor with the 1000-seed soak (WS-A2).
+and the child's reflection protocol); stage-1 gate 28 of 28; 44 rows passing. Round 2 of the
+facilities (WS-F2, the same day) landed the ledger-dependent primitives of C.4 —
+`awaitOutcome`/`Outcome`, `exception`, `Task cancellation`/`CancellationCapability`,
+`TransferReceiver` endpoints with escrow publication, claim, abandonment and managed discard,
+failure publication through the encoder with typed and descriptive delivery, resumable
+settlement at the escrow checkpoints — and the corpus protocol of H landed with WS-C:
+`SharedQueue`, `SharedDictionary`, `Generator`, `TestRunner isolated`, `TransferResult build:`
+(R-33.5-01), `Context >> tempNames` (F-34.3-041) and examples 5, 9, 11, 21, 22. Suite 449 tests,
+all passing; stage-1 gate 28 of 28; 54 rows passing. Remaining for M2: the stage-2 rows and
+interleavings (WS-D), `<mt-processes>` and one task per connection (WS-E), the parallel executor
+with the 1000-seed soak (WS-A2), the two-thread shared-cell stress test and `Task priority:`
+(after the heap sharing of A.2).
 
 Exit: every stage-2 matrix row green — the §34.3 groups for futures, transfers, closures, safe
 callables, outcome observation, endpoints and handles, plus the escape-schema bullets that do not
@@ -218,7 +224,7 @@ with the facilities of work streams A and F in the same milestone.
 | Milestone | The corpus starts to use |
 |---|---|
 | M1 | `Smalltalk bootstrap`: `#globals` instances and class-side `initialize` run in the shared boot process during `manytalk build`; value classes for all immutable kernel data; escape schemas on every exception |
-| M2 | `Future`/`Task` facilities; `TestRunner` runs each test in its own `Task` and records outcomes through `awaitOutcome` (safe descriptions, not exceptions); one task per web connection; `SharedStorage`-backed `SharedDictionary` for the web session table (single writer) and `SharedQueue` for transcript fan-out (ADR-011 H.5 — the listener registry in shared storage is dropped: a multi-writer registry cannot be built safely from M2's facilities); sort blocks and predicates offered to other processes as `SafeCallable`s |
+| M2 | `Future`/`Task` facilities; `TestRunner` runs each test in its own `Task` and records outcomes through `awaitOutcome` (safe descriptions, not exceptions); one task per web connection; `SharedStorage`-backed `SharedDictionary` for the web session table (single writer) and `SharedQueue` for transcript fan-out (ADR-011 H.5 — the listener registry in shared storage is dropped: a multi-writer registry cannot be built safely from M2's facilities); sort blocks and predicates offered to other processes as `SafeCallable`s — delivered 2026-10-17: `SharedQueue`/`SharedDictionary` (façades owned, only the `SharedReference` crosses; waits are `Processor yield` polling until a shared-cell wait primitive), `Generator` over a producer `Task`, `TestRunner isolated` (the CLI keeps its host driver), `TransferResult build:` |
 | M3 | `Transcript` as an actor (`show:` asynchronous, `addListener:` a request); listener and session actors in the web server; `ToolSession` actor; wait-chain diagnostics in `RuntimeDiagnostics` |
 | M4 | `Collection` parallel protocols (`parallelCollect:`, `parallelDo:`, `parallelFold:`, `parallelReduceFixed:`, `parallelCollectTransfer:`) with authority plans, used by the kernel (`parallelSort:` via safe callables); `TestRunner` under a `TaskScope`; allocation leases and temporary footprints in the graph-building examples as kernel patterns; the in-image compiler compiles packages with `parallelCollect:` |
 | M5–M6 | `atomic:` for compound updates of `SharedDictionary` and of data globals; transactional collection operations in the examples |

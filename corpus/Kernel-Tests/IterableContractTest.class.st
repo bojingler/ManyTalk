@@ -2,14 +2,15 @@
 identity branch, ValueSequence in the value branch) must pass, written once against fixture
 hooks. The hooks are newIterable (a fresh receiver holding exactly elements), elements (the
 expected elements as a literal Array), isOrdered (whether do: must supply them in that order),
-fixtureKind (#collection for the two repeatable tiers, #stream for the consuming one),
-absentElement, collectBlock and selectBlock (domain-appropriate blocks: numbers by default,
-Characters for the text fixtures). I am concrete: my own fixture is the read-only literal Array,
-the reference collection, so the runner never meets an abstract test without a fixture;
-OrderedCollectionIterableTest, SetIterableTest, DictionaryIterableTest, IntervalIterableTest,
-StringIterableTest, SymbolIterableTest, ByteArrayIterableTest, ReadStreamIterableTest,
-ReadWriteStreamIterableTest, CollectStreamIterableTest and SelectStreamIterableTest override the
-hooks for the other concrete classes. Every test fetches a fresh receiver with newIterable
+fixtureKind (#collection for the two repeatable tiers, #stream for the consuming one, #generator
+for the consuming Generator that is not a Stream), absentElement, collectBlock and selectBlock
+(domain-appropriate blocks: numbers by default, Characters for the text fixtures). I am concrete:
+my own fixture is the read-only literal Array, the reference collection, so the runner never
+meets an abstract test without a fixture; OrderedCollectionIterableTest, SetIterableTest,
+DictionaryIterableTest, IntervalIterableTest, StringIterableTest, SymbolIterableTest,
+ByteArrayIterableTest, ReadStreamIterableTest, ReadWriteStreamIterableTest,
+CollectStreamIterableTest, SelectStreamIterableTest and GeneratorIterableTest override the hooks
+for the other concrete classes. Every test fetches a fresh receiver with newIterable
 whenever it needs one, because a stream fixture is consumed by its first enumeration, and
 computes the expected result from the elements Array, never from the receiver."
 Class {
@@ -41,8 +42,15 @@ IterableContractTest >> isOrdered [
 { #category : #fixture }
 IterableContractTest >> fixtureKind [
 	"#collection for the first two tiers of ADR-010 (isCollection, enumeration repeatable),
-	#stream for the third (isStream, consumed by one enumeration)."
+	#stream for the third (isStream, consumed by one enumeration), #generator for a Generator
+	(consumed like a stream, neither a collection nor a stream; ADR-011 H.7)."
 	^ #collection
+]
+
+{ #category : #fixture }
+IterableContractTest >> isConsuming [
+	"Whether one enumeration consumes the fixture (the third tier: streams and generators)."
+	^ (self fixtureKind = #collection) not
 ]
 
 { #category : #fixture }
@@ -220,7 +228,7 @@ IterableContractTest >> testRepeatability [
 	iterable := self newIterable.
 	first := self elementsOf: iterable.
 	second := self elementsOf: iterable.
-	self fixtureKind = #stream
+	self isConsuming
 		ifTrue: [
 			self assert: #() equals: second.
 			self assert: iterable atEnd ]
@@ -234,7 +242,7 @@ IterableContractTest >> testNonLocalReturnOutOfDo [
 	| iterable |
 	iterable := self newIterable.
 	self assert: (self elements includes: (self firstElementOf: iterable)).
-	self fixtureKind = #stream
+	self isConsuming
 		ifTrue: [ self assertElementsOf: iterable are: self elements allButFirst ]
 		ifFalse: [ self assertElementsOf: iterable are: self elements ]
 ]

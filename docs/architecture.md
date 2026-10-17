@@ -144,7 +144,7 @@ above `mt-interp` — and delivered typed or as `IndependentFailure` by `futureV
 resumable settlement that parks at `#escrowPublishBeforeAcceptance`/`#escrowPublished`, claimed
 through `TransferReceiver` (`claim_escrow`), abandoned into managed discard (`discard`), and
 abandoned with its unit discarded when the recipient terminates; the cancellation capability is
-a bearer handle over the child record. Settlement proper still allocates nothing.
+a bearer handle over the child record. Settlement proper still allocates nothing. The corpus protocol of H landed with WS-C the same day: `SharedQueue`, `SharedDictionary`, `Generator` over a producer task, `TestRunner isolated`, `TransferResult build:` and `Context >> tempNames`.
 
 ## 5. Transactions (ADR-006)
 
