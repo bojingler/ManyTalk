@@ -89,6 +89,7 @@ name = "mt-facilities"
 version = "0.0.0"
 dependencies = [
  "mt-authority",
+ "mt-bytecode",
  "mt-core",
  "mt-heap",
  "mt-interp",
@@ -113,6 +114,7 @@ dependencies = [
  "mt-boot",
  "mt-bytecode",
  "mt-core",
+ "mt-facilities",
  "mt-heap",
  "mt-ledger",
  "mt-process",

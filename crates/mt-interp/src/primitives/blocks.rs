@@ -1,19 +1,19 @@
 //! Blocks, compiled code and safe callables (`corpus/PRIMITIVES.md` "Blocks, compiled code,
 //! safe callables").
 
+use mt_authority::Recipient;
 use mt_bytecode::layout::{block, method};
-use mt_core::layout::{
-    IMAGE_SHARED_TAG, block_closure, context, safe_callable, well_known_classes,
-};
+use mt_core::layout::{block_closure, context, safe_callable, well_known_classes};
 use mt_core::{Oop, Tag};
 use mt_heap::{AllocRequest, Heap};
 use mt_process::{Frame, FrameKind, Process};
 
 use super::{PrimCall, PrimResult};
+use crate::capture;
+use crate::placeholders::safe_callable_object;
 use crate::placeholders::{
     association_object, global_names, pragma_object, primitive_declaration, safe_callable_template,
 };
-use crate::placeholders::{capture_manifest_object as cm, manifest_entry, safe_callable_object};
 use crate::runtime::{rt_int, rt_set_slot, rt_slot, small};
 use crate::{Interpreter, VmError};
 
@@ -341,7 +341,8 @@ pub fn safe_callable_num_args(
 
 /// Builds a fresh private environment from the template (one synthetic `Context` per captured
 /// scope level, chained through `OUTER`, `HOME` nil so no non-local return can target it) and
-/// pushes the block activation over the callable and its `nargs` arguments.
+/// pushes the block activation over the callable and its `nargs` arguments. An independent
+/// child's entry activation is this function on a one-shot template (ADR-011 D.1).
 pub(crate) fn activate_safe_callable(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -426,59 +427,13 @@ pub(crate) fn activate_safe_callable(
     Ok(())
 }
 
-/// Whether `oop` may be captured by a safe callable (§6.9.3): an immediate, a completed value or
-/// read-only identity object (tag 1), or shared-region storage, whose access is ordinary shared
-/// managed-memory access (§6.9.8). Process-owned mutable storage, runtime-protected objects
-/// (contexts, closures, leases, capabilities) are rejected.
-fn admissible(heap: &Heap, oop: Oop) -> bool {
-    !oop.is_reference() || matches!(heap.tag(oop), t if t == Tag::VALUE || t.0 == IMAGE_SHARED_TAG)
-}
-
-/// `(name, level, index)` of the entries in a manifest Array (or none for `nil`).
-pub(crate) fn manifest_entries(
-    interp: &Interpreter,
-    heap: &Heap,
-    entries: Oop,
-) -> Result<Vec<(Oop, u16, u16)>, VmError> {
-    if entries.is_null() || entries == interp.nil {
-        return Ok(Vec::new());
-    }
-    (0..heap.len(entries))
-        .map(|i| {
-            let e = rt_slot(heap, entries, i)?;
-            let name = rt_slot(heap, e, manifest_entry::PLACEHOLDER_NAME)?;
-            let level = rt_int(heap, e, manifest_entry::PLACEHOLDER_LEVEL)?;
-            let index = rt_int(heap, e, manifest_entry::PLACEHOLDER_INDEX)?;
-            Ok((name, level as u16, index as u16))
-        })
-        .collect()
-}
-
-/// The current contents of the outer binding `level`/`index` of `closure`.
-pub(crate) fn captured_value(
-    interp: &Interpreter,
-    heap: &Heap,
-    closure: Oop,
-    level: u16,
-    index: u16,
-) -> Result<Oop, VmError> {
-    let mut ctx = rt_slot(heap, closure, block_closure::OUTER_CONTEXT)?;
-    for _ in 1..level {
-        if ctx.is_null() || ctx == interp.nil {
-            return Err(VmError::Layout("captured binding beyond the context chain"));
-        }
-        ctx = rt_slot(heap, ctx, context::OUTER)?;
-    }
-    if ctx.is_null() || ctx == interp.nil {
-        return Err(VmError::Layout("captured binding without a context"));
-    }
-    rt_slot(heap, ctx, context::NAMED_SLOTS + index as usize)
-}
-
-/// `BlockClosure >> asSafeCallableSnapshotting:` (§6.9.3, §6.9.6, §6.9.9): validates the
-/// block's manifest against the snapshot plan, rejects lexical non-local returns and
-/// inadmissible captures, and builds the immutable template (flat `(level, index, value)`
-/// triples) and the `SafeCallable`. Any rejection fails into `InvalidCapture`.
+/// `BlockClosure >> asSafeCallableSnapshotting:` (§6.9.3, §6.9.6, §6.9.9): resolves the block's
+/// manifest against the snapshot plan ([`capture::resolve_plan`]), rejects a lexical non-local
+/// return and every inadmissible capture while building the immutable template
+/// ([`capture::build_template`] with [`Recipient::Repeated`] — a safe callable is repeatedly
+/// shareable — and `reject_nlr`), and allocates the `SafeCallable`. Any rejection fails into
+/// `InvalidCapture`; a `SharedReference` capture keeps its mode (F-34.3-147). WS-A's
+/// `childCreate` runs the same two calls with `Recipient::Child(pid)` and `reject_nlr == false`.
 pub fn safe_callable_create(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -489,107 +444,40 @@ pub fn safe_callable_create(
     if !is_block(interp, heap, closure) {
         return Ok(PrimResult::Fail);
     }
-    let cb = rt_slot(heap, closure, block_closure::COMPILED_BLOCK)?;
-    if rt_slot(heap, cb, block::CONTAINS_NLR)? == interp.true_object {
-        return Ok(PrimResult::Fail);
-    }
-    let manifest = rt_slot(heap, cb, block::MANIFEST)?;
-    let (immutable, mutable, references_self) = if manifest.is_null() || manifest == interp.nil {
-        (Vec::new(), Vec::new(), false)
-    } else {
-        if heap.len(manifest) <= cm::PLACEHOLDER_HAS_NON_LOCAL_RETURN {
-            return Err(VmError::Layout("CaptureManifest slots"));
-        }
-        if rt_slot(heap, manifest, cm::PLACEHOLDER_HAS_NON_LOCAL_RETURN)? == interp.true_object {
-            return Ok(PrimResult::Fail);
-        }
-        (
-            manifest_entries(
-                interp,
-                heap,
-                rt_slot(heap, manifest, cm::PLACEHOLDER_IMMUTABLE_BINDINGS)?,
-            )?,
-            manifest_entries(
-                interp,
-                heap,
-                rt_slot(heap, manifest, cm::PLACEHOLDER_MUTABLE_CELLS)?,
-            )?,
-            rt_slot(heap, manifest, cm::PLACEHOLDER_REFERENCES_SELF)? == interp.true_object,
-        )
-    };
-    let plan_names: Vec<Oop> = if plan.is_null() || plan == interp.nil {
-        Vec::new()
-    } else if interp.is_instance_of_well_known(heap, plan, well_known_classes::ARRAY) {
-        (0..heap.len(plan))
-            .map(|i| rt_slot(heap, plan, i))
-            .collect::<Result<_, _>>()?
-    } else {
+    let Ok(plan) = capture::resolve_plan(interp, heap, closure, plan)? else {
         return Ok(PrimResult::Fail);
     };
-    // Every mutable cell needs a snapshot policy; every plan entry must name a binding.
-    if mutable.iter().any(|(name, ..)| !plan_names.contains(name))
-        || plan_names
-            .iter()
-            .any(|p| !mutable.iter().chain(immutable.iter()).any(|(n, ..)| n == p))
-    {
-        return Ok(PrimResult::Fail);
-    }
-    let receiver = if references_self {
-        let r = rt_slot(heap, closure, block_closure::RECEIVER)?;
-        if !admissible(heap, r) {
-            return Ok(PrimResult::Fail);
-        }
-        r
-    } else {
-        interp.nil
-    };
-    let entries: Vec<(Oop, u16, u16)> = immutable.into_iter().chain(mutable).collect();
-    for &(_, level, index) in &entries {
-        if !admissible(heap, captured_value(interp, heap, closure, level, index)?) {
-            return Ok(PrimResult::Fail);
-        }
-    }
-    let mark = interp.scratch.len();
-    interp.scratch.push(receiver);
-    let template = interp.new_array(
+    let Ok(built) = capture::build_template(
+        interp,
         heap,
         process,
-        entries.len() * safe_callable_template::PLACEHOLDER_STRIDE,
-    )?;
-    interp.scratch.push(template);
-    let names = interp.new_array(heap, process, entries.len())?;
-    interp.scratch.push(names);
-    let closure = call.receiver(process);
-    for (k, &(_, level, index)) in entries.iter().enumerate() {
-        let value = captured_value(interp, heap, closure, level, index)?;
-        let (template, names) = (interp.scratch[mark + 1], interp.scratch[mark + 2]);
-        let base = k * safe_callable_template::PLACEHOLDER_STRIDE;
-        rt_set_slot(heap, template, base, small(i64::from(level)))?;
-        rt_set_slot(heap, template, base + 1, small(i64::from(index)))?;
-        rt_set_slot(heap, template, base + 2, value)?;
-        // Names are re-read from the manifest objects, which the collector may have moved.
-        let cb = rt_slot(heap, closure, block_closure::COMPILED_BLOCK)?;
-        let manifest = rt_slot(heap, cb, block::MANIFEST)?;
-        let name = if manifest.is_null() || manifest == interp.nil {
-            interp.nil
-        } else {
-            let imm = manifest_entries(
-                interp,
-                heap,
-                rt_slot(heap, manifest, cm::PLACEHOLDER_IMMUTABLE_BINDINGS)?,
-            )?;
-            let mut_ = manifest_entries(
-                interp,
-                heap,
-                rt_slot(heap, manifest, cm::PLACEHOLDER_MUTABLE_CELLS)?,
-            )?;
-            imm.into_iter()
-                .chain(mut_)
-                .nth(k)
-                .map_or(interp.nil, |(n, ..)| n)
-        };
-        rt_set_slot(heap, names, k, name)?;
-    }
+        closure,
+        &plan,
+        Recipient::Repeated,
+        true,
+    )?
+    else {
+        return Ok(PrimResult::Fail);
+    };
+    ret(allocate_safe_callable(interp, heap, process, call, built)?)
+}
+
+/// Allocates the `SafeCallable` over a built template (§6.9.3): the compiled block, the
+/// read-only `(level, index, value)` template, the validated receiver, the arity and the capture
+/// names. `childCreate` uses the same object as the one-shot environment of an independent child
+/// (ADR-011 D.1): its entry activation is [`activate_safe_callable`]. The receiver of `call` is
+/// the block; the template's oops are rooted here across the allocation.
+pub(crate) fn allocate_safe_callable(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    built: capture::BuiltTemplate,
+) -> Result<Oop, VmError> {
+    let mark = interp.scratch.len();
+    interp.scratch.push(built.receiver);
+    interp.scratch.push(built.template);
+    interp.scratch.push(built.names);
     let class = interp.require_class(well_known_classes::SAFE_CALLABLE)?;
     let callable = interp.alloc(
         heap,
@@ -616,10 +504,7 @@ pub fn safe_callable_create(
         safe_callable_object::PLACEHOLDER_CAPTURE_NAMES,
         names,
     )?;
-    // The template and its names are immutable (§6.9.4): read-only identity arrays.
-    heap.set_tag(template, Tag::VALUE);
-    heap.set_tag(names, Tag::VALUE);
-    ret(callable)
+    Ok(callable)
 }
 
 /// `SafeCallable >> captureNames` (§6.9.7): the names of the copied immutable bindings and the

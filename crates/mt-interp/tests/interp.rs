@@ -7,7 +7,7 @@ use common::*;
 use mt_bytecode::SpecialSelector as S;
 use mt_core::layout::safe_callable;
 use mt_core::{Oop, Tag};
-use mt_interp::{Interpreter, Step, primitive_table};
+use mt_interp::{Interpreter, PrimitiveRegistry, Step};
 use mt_process::{ProcessState, Termination};
 
 fn script(
@@ -1126,18 +1126,24 @@ fn cannot_return_for_a_dead_home_and_for_a_foreign_process() {
 
     let r = w.eval("Script", "deadHome");
     assert!(w.is_symbol(r, "cannot"), "{r:?}");
+    // A block never reaches another process through a global (ADR-011 E.3, F-34.3-143): the
+    // store itself is a BoundaryViolation, so the foreign-process leg of §5.4 is exercised by
+    // boundary invocation (F-34.3-042) instead. The unhandled violation ends the process.
     let a = w.run("Script", "park");
-    assert_eq!(a.step, Step::Yield);
-    let pid_a = a.process.pid;
-    w.interp().park(a.process);
-    let r = w.eval("Script", "foreign");
-    assert!(w.is_symbol(r, "foreign"), "{r:?}");
-    let mut a = w.interp().unpark(pid_a).unwrap();
-    let step = w.interp.as_mut().unwrap().run(&mut w.heap, &mut a);
+    assert!(
+        matches!(a.step, Step::Terminated(Termination::Unhandled(_))),
+        "{:?}",
+        a.step
+    );
+    assert!(
+        w.transcript().contains("BoundaryViolation"),
+        "{}",
+        w.transcript()
+    );
     assert_eq!(
-        step,
-        Step::Done(Oop::small_integer(42).unwrap()),
-        "the owner may still return through it"
+        w.interp.as_ref().unwrap().global(&w.heap, "Shared"),
+        Some(w.nil()),
+        "the global keeps its contents"
     );
 }
 
@@ -1501,26 +1507,25 @@ fn barrier_faults_become_exceptions_and_the_cache_is_refilled() {
     assert!(w.is_symbol(r, "immutable"), "{r:?}");
     let r = w.eval("Script", "readRuntimeObject");
     assert!(w.is_symbol(r, "owned"), "{r:?}");
+    // A process-owned object never becomes reachable through a global (ADR-011 E.3, §4.9): the
+    // store fails with BoundaryViolation before the binding changes, so no foreign process can
+    // even hold the alias the foreignRead/foreignWrite scripts would meet OwnershipError on.
     let a = w.run("Script", "share");
-    assert_eq!(a.step, Step::Done(Oop::small_integer(5).unwrap()));
-    let home = a.process.authority.home_tag();
     assert!(
-        a.process
-            .authority
-            .permits(home, mt_authority::Access::Read),
-        "the miss refilled the read set"
+        matches!(a.step, Step::Terminated(Termination::Unhandled(_))),
+        "{:?}",
+        a.step
     );
     assert!(
-        a.process
-            .authority
-            .permits(home, mt_authority::Access::Write),
-        "and the write set"
+        w.transcript().contains("BoundaryViolation"),
+        "{}",
+        w.transcript()
     );
-    w.interp().park(a.process);
-    let r = w.eval("Script", "foreignRead");
-    assert!(w.is_symbol(r, "foreign"), "{r:?}");
-    let r = w.eval("Script", "foreignWrite");
-    assert!(w.is_symbol(r, "foreignWrite"), "{r:?}");
+    assert_eq!(
+        w.interp.as_ref().unwrap().global(&w.heap, "Shared"),
+        Some(w.nil()),
+        "the global keeps its contents"
+    );
     assert_eq!(
         w.eval("Script", "foreignIdentity"),
         w.true_oop(),
@@ -1740,13 +1745,23 @@ fn owned_regions_tag_allocations_and_the_domain_is_restored_on_every_exit() {
     assert_eq!(tags[0], tags[2]);
     assert_ne!(tags[0], tags[1]);
     assert_eq!(w.heap.tag(o), run.process.authority.home_tag());
+    // An owner-bound RegionControl never crosses into a global (ADR-011 C.5, E.3): the store
+    // is a BoundaryViolation, so no other process can even hold the control.
     let a = w.run("Script", "shareControl");
-    assert_eq!(a.step, Step::Done(w.nil()));
-    w.interp().park(a.process);
-    let r = w.eval("Script", "selectForeignControl");
     assert!(
-        w.is_symbol(r, "selectFailed"),
-        "another process's control grants no allocation authority: {r:?}"
+        matches!(a.step, Step::Terminated(Termination::Unhandled(_))),
+        "{:?}",
+        a.step
+    );
+    assert!(
+        w.transcript().contains("BoundaryViolation"),
+        "{}",
+        w.transcript()
+    );
+    assert_eq!(
+        w.interp.as_ref().unwrap().global(&w.heap, "Shared"),
+        Some(w.nil()),
+        "the global keeps its contents"
     );
 }
 
@@ -1864,13 +1879,21 @@ fn step_yield_round_robin_of_two_processes_matches_the_solo_runs() {
     assert_eq!(solo_log, vec![3, 2]);
     let solo_steps = solo.process.steps;
     w.interp().park(solo.process);
+    // Each receiver belongs to the process that runs it (as `World::run` arranges), so its
+    // slots accept the process's own objects (ADR-011 E.3).
     let r1 = w.instance("Script", 0);
     let r1_oop = w.oop(r1);
     let p1 = w.spawn(r1_oop, "Script", "work", &[]);
+    let home1 = p1.authority.home_tag();
+    let r1_oop = w.oop(r1);
+    w.heap.set_tag(r1_oop, home1);
     w.interp().park(p1);
     let r2 = w.instance("Script", 0);
     let r2_oop = w.oop(r2);
     let p2 = w.spawn(r2_oop, "Script", "work", &[]);
+    let home2 = p2.authority.home_tag();
+    let r2_oop = w.oop(r2);
+    w.heap.set_tag(r2_oop, home2);
     w.interp().park(p2);
     let pids = [w.interp().parked()[1].pid, w.interp().parked()[2].pid];
     let mut results = [None, None];
@@ -2824,11 +2847,13 @@ fn primitive_table_covers_the_corpus_contract() {
             (!name.is_empty() && !name.contains(' ')).then_some(name)
         })
         .collect();
-    let table = primitive_table();
+    // The registry `manytalk` assembles (ADR-011 C.4): the kernel table and the facilities.
+    let registry =
+        PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, mt_facilities::PRIMITIVES]);
     for name in &documented {
         assert!(
-            table.iter().any(|(n, _)| n == name),
-            "{name} is documented but not in the table"
+            registry.lookup(name.as_bytes()).is_some(),
+            "{name} is documented but not in the registry"
         );
     }
     assert!(documented.len() >= 117);

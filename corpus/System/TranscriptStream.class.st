@@ -27,11 +27,17 @@ TranscriptStream >> nextPutAll: aString [
 ]
 
 { #category : #listening }
-TranscriptStream >> addListener: aOneArgumentBlock [
-	"Register a block that receives, synchronously and in the writing process, every String
-	written to the transcript (the web transcript pane uses this). Answers the block."
-	listeners add: aOneArgumentBlock.
-	^ aOneArgumentBlock
+TranscriptStream >> addListener: aListener [
+	"Register an object answering value: that receives, synchronously and in the writing
+	process, every String written to the transcript. I am a global, so my registry is shared
+	storage: a listener must be admissible for repeated sharing (§4.9; ADR-011 E.3) — a
+	SafeCallable or another protocol object, never an ordinary block, which is rejected with
+	BoundaryViolation before the registry changes. The web tools' fan-out moves to
+	transcriptTake and per-session SharedQueues (ADR-011 H.5). Answers the listener."
+	(aListener boundaryAssessmentFor: #shared mode: #repeatedSharing) == #admissible
+		ifFalse: [ ^ BoundaryViolation signal: 'a transcript listener must be admissible for repeated sharing: a SafeCallable, not a block' ].
+	listeners add: aListener.
+	^ aListener
 ]
 
 { #category : #listening }

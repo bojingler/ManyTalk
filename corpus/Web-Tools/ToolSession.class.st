@@ -390,9 +390,14 @@ ToolSession >> send: aDictionary [
 
 { #category : #transcript }
 ToolSession >> subscribeTranscript [
+	"Interim (ADR-011 E.3, H.5): the Transcript registry is shared storage and rejects an
+	ordinary block with BoundaryViolation, so no output is pushed until the server's
+	transcriptTake fan-out over per-session SharedQueues replaces this listener (WS-E)."
 	transcriptListener isNil ifFalse: [ ^ self ].
 	transcriptListener := [:text | self transcriptOutput: text].
-	Transcript addListener: transcriptListener
+	[ Transcript addListener: transcriptListener ]
+		on: BoundaryViolation
+		do: [:ex | transcriptListener := nil. ex return: nil ]
 ]
 
 { #category : #transcript }

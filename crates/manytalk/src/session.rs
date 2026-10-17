@@ -108,10 +108,11 @@ impl RuntimeOptions {
     }
 }
 
-/// The primitive registry of this binary: the interpreter's table (the facilities' table joins
-/// it when `mt-facilities` lands, ADR-011 C.4).
+/// The primitive registry of this binary (ADR-011 C.4): the interpreter's kernel table first,
+/// then the facilities' table (`mt-facilities`: shared storage, transfer units, boundary
+/// assessment, failure publication).
 pub fn primitive_registry() -> PrimitiveRegistry {
-    PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES])
+    PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, mt_facilities::PRIMITIVES])
 }
 
 /// The primitive table of this binary as the planner and compiler want it.

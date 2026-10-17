@@ -516,6 +516,10 @@ impl Interpreter {
             AccessFault::NoSuchSlot => {
                 (well_known_classes::SUBSCRIPT_OUT_OF_BOUNDS, "no such slot")
             }
+            // ADR-011 E.3: a region-0 store of a value that may not be shared.
+            AccessFault::Boundary(violation) => {
+                (well_known_classes::BOUNDARY_VIOLATION, violation.describe())
+            }
         };
         self.signal_well_known(heap, process, position, message, completion)
     }

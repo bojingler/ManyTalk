@@ -1,19 +1,20 @@
 "I am the safe description of a failure that crossed a restricted boundary (spec §19.11, §9.5;
-ADR-011 C.2, F.2): what the trusted encoder produced at the producer's settlement from the
-exception's escape schema with raw slot reads — no accessor, printer or equality method of the
-exception ran (§19.11.5, F-34.3-175). I carry the tag name and the schema object that is the
-nominal tag identity (§19.11.2, ExceptionEscapeSchema >> tagIdentity), the exception class
-name, the delivery mode (#typed, #descriptive or #minimal), the message text, the encoded
-fields as (name, value) pairs, the cause chain bounded by the schema's causalLimit
-(F-34.3-183), whether a field was omitted or a text, sequence or chain truncated (never claimed
-faithful, §19.8), and the §27.6.4 reason and origin when I stand for a minimal failure.
+ADR-011 C.2, F.2): what the trusted encoder produced from the exception's escape schema with raw
+slot reads — no accessor, printer or equality method of the exception ran (§19.11.5,
+F-34.3-175). I carry the tag name and the schema object that is the nominal tag identity
+(§19.11.2, ExceptionEscapeSchema >> tagIdentity), the exception class name, the delivery mode
+(#typed, #descriptive or #minimal), the message text, the encoded fields as (name, value) pairs,
+the cause chain bounded by the schema's causalLimit (F-34.3-183), whether a field was omitted or
+a text, sequence or chain truncated (never claimed faithful, §19.8), and the §27.6.4 reason and
+origin when I stand for a minimal failure.
 
 I am a read-only identity object (tag VALUE) admissible for repeated observation (§19.11.10):
-every observer may read me and I pass every boundary. A typed delivery reconstructs a fresh,
-non-resumable exception from me (§19.11.8); a descriptive or minimal one signals
-IndependentFailure carrying me (F-34.3-182). Created by the runtime only
-(mt_core::layout::failure_description, AllocationClass Reporting); the accessors, schema
-included, arrive with the M2 corpus stream (ADR-011 H.1)."
+every observer may read me and I pass every boundary. reconstruct answers a fresh, non-resumable
+exception of the declared class for a typed description (§19.11.8, F-34.3-176, F-34.3-185) and
+nil for a descriptive one, which is delivered as IndependentFailure instead (F-34.3-182).
+FailureDescription class >> of: runs the encoder on an exception the caller may read, for tests
+and for the construction of Outcomes; at a child's settlement the runtime runs it itself
+(mt_facilities::failure, AllocationClass Reporting)."
 Class {
 	#name : #FailureDescription,
 	#superclass : #IdentityObject,
@@ -25,4 +26,121 @@ Class {
 FailureDescription class >> new [
 	"Descriptions are produced by the trusted encoder at settlement, never created directly."
 	^ self shouldNotImplement
+]
+
+{ #category : #'instance creation' }
+FailureDescription class >> of: anException [
+	"The description the trusted encoder produces for anException (ADR-011 F.2), as a child's
+	settlement would: through the escape schema of anException's exact class, reading declared
+	fields by position, admitting values and surviving references only, bounding texts,
+	sequences and the cause chain. Answers a SmallInteger-encoded minimal failure when the
+	description cannot be allocated (§27.6.4)."
+	<primitive: #failureEncode>
+	^ InvalidArgument signal: 'of: takes an Exception the current process may read'
+]
+
+{ #category : #accessing }
+FailureDescription >> tag [
+	"The tag name Symbol: the schema's #tag, or the class name when delivered descriptively."
+	^ tag
+]
+
+{ #category : #accessing }
+FailureDescription >> schema [
+	"The ExceptionEscapeSchema that is the nominal tag identity (§19.11.2), or nil for a class without a schema."
+	^ schema
+]
+
+{ #category : #accessing }
+FailureDescription >> className [
+	^ className
+]
+
+{ #category : #accessing }
+FailureDescription >> delivery [
+	"#typed, #descriptive or #minimal."
+	^ delivery
+]
+
+{ #category : #accessing }
+FailureDescription >> messageText [
+	"The encoded message text, or nil."
+	^ messageText
+]
+
+{ #category : #accessing }
+FailureDescription >> fields [
+	"The encoded payload: a read-only Array of (field Symbol, value) pairs in schema order, or
+	nil for a class without a schema."
+	^ fields
+]
+
+{ #category : #accessing }
+FailureDescription >> fieldAt: aSymbol ifAbsent: aBlock [
+	"The encoded value of the field aSymbol, or the value of aBlock when the field was not
+	encoded (omitted, inadmissible or undeclared)."
+	fields ifNil: [ ^ aBlock value ].
+	fields do: [ :pair | (pair at: 1) == aSymbol ifTrue: [ ^ pair at: 2 ] ].
+	^ aBlock value
+]
+
+{ #category : #accessing }
+FailureDescription >> causes [
+	"The encoded cause chain: a read-only Array of FailureDescriptions, nearest cause first."
+	^ causes
+]
+
+{ #category : #accessing }
+FailureDescription >> reason [
+	"The §27.6.4 reason Symbol of a minimal failure, else nil."
+	^ reason
+]
+
+{ #category : #accessing }
+FailureDescription >> origin [
+	^ origin
+]
+
+{ #category : #testing }
+FailureDescription >> isTyped [
+	^ delivery == #typed
+]
+
+{ #category : #testing }
+FailureDescription >> isDescriptive [
+	^ delivery == #descriptive
+]
+
+{ #category : #testing }
+FailureDescription >> isMinimal [
+	^ delivery == #minimal
+]
+
+{ #category : #testing }
+FailureDescription >> isOmitted [
+	"Whether a declared field was not encoded (omitted by the schema or inadmissible)."
+	^ omitted
+]
+
+{ #category : #testing }
+FailureDescription >> isTruncated [
+	"Whether a text, a sequence or the cause chain was cut."
+	^ truncated
+]
+
+{ #category : #converting }
+FailureDescription >> reconstruct [
+	"For a typed description: a fresh instance of the declared class with the decoded fields and
+	the omission defaults installed by position, signalContext nil, no constructor run, and no
+	resumption authority (resume: fails with ProtectedSemanticsError). For a descriptive or
+	minimal description: nil."
+	<primitive: #failureReconstruct>
+	self primitiveFailed
+]
+
+{ #category : #printing }
+FailureDescription >> printOn: aStream [
+	aStream nextPutAll: 'a FailureDescription('; nextPutAll: delivery; space; print: tag.
+	messageText ifNotNil: [ :text | aStream nextPutAll: ': '; nextPutAll: text ].
+	aStream nextPut: $)
 ]

@@ -14,6 +14,7 @@ use mt_core::{ErrorCategory, Oop, Tag};
 use mt_heap::Roots;
 
 use crate::barrier::AccessFault;
+use crate::boundary::BoundaryKinds;
 use crate::context::{Access, AuthorityContext};
 
 /// The ownership domain of a region (§4.2, ADR-002).
@@ -229,6 +230,10 @@ pub struct AuthorityTables {
     /// The `RegionControl` object of each region (`Oop::NULL` when none exists), a GC root.
     controls: Vec<Oop>,
     next_unit: u32,
+    /// The class table of the boundary engine (ADR-011 D.2), installed at start-up from the
+    /// well-known classes; the barrier's shared branch (E.3) validates every region-0 store
+    /// with it. Empty until installed, which admits immediates, values and shared objects only.
+    boundary_kinds: BoundaryKinds,
 }
 
 impl Default for AuthorityTables {
@@ -246,10 +251,22 @@ impl AuthorityTables {
             footprints: Vec::new(),
             controls: Vec::new(),
             next_unit: 1,
+            boundary_kinds: BoundaryKinds::default(),
         };
         let shared = tables.create_region(Domain::Shared);
         debug_assert_eq!(tables.root_tag(shared), Tag(IMAGE_SHARED_TAG));
         tables
+    }
+
+    /// Installs the class table of the boundary engine (ADR-011 D.2), built from the image's
+    /// well-known classes at start-up.
+    pub fn set_boundary_kinds(&mut self, kinds: BoundaryKinds) {
+        self.boundary_kinds = kinds;
+    }
+
+    /// The class table of the boundary engine.
+    pub fn boundary_kinds(&self) -> &BoundaryKinds {
+        &self.boundary_kinds
     }
 
     /// The boot-created shared region (image globals, class-side state).

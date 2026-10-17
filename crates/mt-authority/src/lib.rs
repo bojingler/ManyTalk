@@ -34,21 +34,31 @@
 //! - **Nothing here dereferences an address**: cross-references are ids, and the only heap
 //!   access is the physical accessor the barrier wraps.
 //!
-//! Borrows, leases, grants, transfer units, escrow endpoints and shared storage are typed stubs
-//! in [`tables`] that answer the error category their failure contract names; they arrive with
-//! M2 and M4.
+//! - **Region-0 writes are boundary validated** (ADR-011 E.3): [`write_slot`] on an object
+//!   tagged [`mt_core::layout::IMAGE_SHARED_TAG`] runs [`boundary::validate`] on the stored value
+//!   with [`boundary::Recipient::Shared`] and fails with [`AccessFault::Boundary`] before the
+//!   store, so a global, a class-side slot or a `#globals` instance never exposes a
+//!   process-owned reference (§4.9). Reads proceed unchanged.
+//!
+//! Milestone M2 adds [`boundary`] (the validation engine of §7, ADR-011 D.2) and [`shared`] (the
+//! versioned-cell protocol of shared-storage cells, ADR-006 hook 1, ADR-011 E.2). Borrows,
+//! leases, grants and escrow endpoints are typed stubs in [`tables`] that answer the error
+//! category their failure contract names; they arrive with the ledger (M2) and M4.
 
 mod barrier;
+pub mod boundary;
 mod context;
 mod quiesce;
+pub mod shared;
 pub mod tables;
 
 pub use barrier::{
     AccessFault, Denied, Trusted, bytes_trusted, read_byte, read_byte_trusted, read_bytes,
     read_slot, read_slot_resolving, read_slot_trusted, read_word, read_word_trusted, resolve,
-    write_byte, write_byte_trusted, write_slot, write_slot_resolving, write_slot_trusted,
-    write_word, write_word_trusted,
+    shared_store_check, write_byte, write_byte_trusted, write_slot, write_slot_resolving,
+    write_slot_trusted, write_word, write_word_trusted,
 };
+pub use boundary::{BoundaryKinds, Mode, Recipient, Violation};
 pub use context::{Access, AuthorityContext, CACHE_WAYS, Selection};
 pub use quiesce::{Quiescer, SingleWorker};
 pub use tables::{

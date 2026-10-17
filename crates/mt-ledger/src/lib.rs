@@ -1218,7 +1218,7 @@ impl Default for Ledger {
 impl Ledger {
     /// An empty ledger with the given capacities; the slabs grow as reservations need them.
     pub fn new(capacities: Capacities) -> Ledger {
-        Ledger {
+        let ledger = Ledger {
             children: Mutex::new(Slab::new()),
             endpoints: Mutex::new(Slab::new()),
             capacities,
@@ -1229,7 +1229,15 @@ impl Ledger {
                 total: 0,
             }),
             discarded_units: AtomicU32::new(0),
-        }
+        };
+        // A std mutex initialises its lock lazily on first use (a boxed pthread mutex on
+        // macOS): touch every lock here so that none is first taken inside a settlement, which
+        // allocates nothing (§27.6.8; the debug guard of `mt_heap::guard` would catch it).
+        drop(lock(&ledger.children));
+        drop(lock(&ledger.endpoints));
+        drop(lock(&ledger.reserved));
+        drop(lock(&ledger.attempts));
+        ledger
     }
 
     /// The published capacities.

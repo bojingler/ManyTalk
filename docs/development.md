@@ -65,7 +65,7 @@ spikes/          throwaway experiments with their own Cargo workspaces; results 
 | `mt-sched` | the scheduler: process slots and bands, park/wake, the seeded decisions of reference mode, checkpoints and schedule scripts (`mt_sched::schedule`), services and timers, deadlock detection; implements `Quiescer` (M2 slice 1; workers, deques and the attention word in slice 2) | §27 |
 | `mt-bytecode` | opcode definitions and verifier | ADR-005 |
 | `mt-interp` | interpreter loop, send/method cache with code-modification epoch, closures and capture manifests, primitive registry with effect classification, the wait protocol (`Step::Parked`, `Resend`), the reference executor (`mt_interp::executor`), the concurrency primitives of M2 slice 1 | §5–6, §28, §30 |
-| `mt-facilities` | futures, tasks, handles, transfer endpoints, actors, task scopes, parallel collections, reductions | §9–15 |
+| `mt-facilities` | the facility primitives joined to the registry after the kernel table: shared storage as versioned cells, transfer units, boundary assessment, the trusted failure encoder (M2 slice 1); endpoints, cancellation capabilities, actors, task scopes, parallel collections, reductions follow | §4.14, §4.17, §7, §9–15, §19.11 |
 | `mt-tx` | transaction attempts, undo/redo/read-set, acceptor loop, witnesses, failure export | §16–20 |
 | `mt-syntax` | lexer, parser, AST, chunk-format reader (Tonel reader arrives in M1) | ADR-004 |
 | `mt-compiler` | scope analysis, capture manifests, non-local-return analysis, declarative-form validation, codegen | §6.8–6.9, ADR-004 |

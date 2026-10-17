@@ -221,6 +221,78 @@ once 0.1.0 is cut at milestone M7.
   -010 carry dated ADR-011 amendment notes; ADR-011 records the multi-worker spike's numbers in
   its Evidence section and the checkpoint and fault-hook rules the spike found. The whole suite
   stays at 328 tests; the stage-1 gate stays 28 of 28.
+- M2 slice 1, work stream A (ADR-011 A, B, C.1–C.4, G): the reference executor — `mt-sched`'s
+  seeded `Scheduler` (one worker, three bands with weights, a quantum drawn only while another
+  process is runnable, `--seed`/`--seeds`/`--band-weights`), arrive-and-hold checkpoints with
+  roles and context pins, schedule scripts (moved from `mt-conformance`, with roles), structural
+  deadlock reports and a virtual clock; the wait protocol (`Step::Parked`, `PrimResult::Park`,
+  the `Resend` frame, `run_for`) and `mt_interp::executor::Executor` stepping the interpreter
+  for the scheduler; the admission ledger (slab records with generations, reservations,
+  write-once outcome slots as atomics, `settle_child` over closures, allocation-free settlement
+  proven by the debug global-allocator guard `mt_heap::guard` and `mt_core::no_alloc`, the fault
+  hook with its attempt log); the `PrimitiveRegistry` (kernel table first; a later table may not
+  redefine a name); `childCreate` with the admission steps of §27.6 (reserve, accept,
+  materialise; fault points X-27.6.10-01/02), `futureState`/`futureValue` (parks on
+  `WaitReason::Future`), `taskObservation`/`taskCancel` (cancellation delivered at a park),
+  `checkpointReach`/`checkpointAwait`, `scheduleInstall`/`Uninstall`/`Status`,
+  `processCheckCancellation`, `processesSnapshot`, `ledgerCounts`, `faultInject` (cargo feature
+  `fault-injection`) — 14 primitives; service completions through the scheduler (`netAccept`,
+  `netRead`, `netWrite`, `fileRead` submitted; `clockSleepMillis` as a virtual-clock sleep);
+  `manytalk` `Session` over the executor for build, run, test and serve, deadlock reports on
+  stderr, `--timeout` (opt-in in reference mode), the results schema with `run.mode/seed/seeds`
+  and per-test `seed`/`seeds_run`/`failed_seeds`/`orders`/`checkpoints`,
+  `tools/conformance_results.py --require-mode`. Corpus: `Checkpoint` (`reach:`, `await:`),
+  `ScheduleScript`, `RuntimeFaultInjection`, `RuntimeDiagnostics processes/ledgerCounts/
+  checkpointTrace`, `ProcessorScheduler >> checkCancellation`, `BlockClosure >> future`/
+  `futureSnapshotting:`, the `Future` and `Task` protocol, `TestCase >> runSchedule:during:`,
+  `SchedulerTest` (24 tests; `manytalk test --filter Scheduler --seed 7` replays one trace).
+  `manytalk run --eval "([ 3 + 4 ] future) value"` answers 7.
+- M2 slice 1, work stream F (ADR-011 B.3, D, E, F): `mt_authority::boundary` — `validate(heap,
+  tables, kinds, root, recipient, mode)` as a bounded explicit-stack walk over value
+  representations (§7, §7.5) with `Recipient {Child, Shared, Repeated, Transfer, Assessment}`
+  and `Violation`; `mt_authority::shared` — `SharedStorage` slots as two-word versioned cells
+  with the orec protocol of §4.5 (`GVC` never ticked by an ordinary write), `read_cell`/
+  `write_cell`; region-0 stores (globals, class-side slots, `#globals` instances) boundary
+  validated at the barrier (§4.9: a process-owned object, block or owner-bound capability stored
+  into a global signals `BoundaryViolation`); `mt_interp::capture` — `resolve_plan`/
+  `build_template`, the engine safe callables and child creation share (`safe_callable_create`
+  is a thin call); the `mt-facilities` crate with its primitive table (`sharedStorageCreate`,
+  `sharedAt`, `sharedAtPut`, `sharedReadOnly`, `sharedSize`, `sharedMode`,
+  `sharedControlReference`, `transferUnitDefine`, `transferUnitUnseal`, `boundaryAssess`,
+  `failureEncode`, `failureReconstruct`) and the trusted failure encoder (`failure.rs`: typed
+  and descriptive delivery, declared omissions, truncation, causes, the minimal fallback,
+  reconstruction into fresh non-resumable exceptions — `exceptionResume` on one signals
+  `ProtectedSemanticsError`). Corpus: `Kernel-Shared` (`SharedStorage size:initial:`,
+  `SharedReference at:/at:put:/readOnly/size/mode`, `SharedStorageControl`, `Object >>
+  boundaryAssessmentFor:mode:` of Companion §5), `Kernel-Transfer` (`TransferUnit define:`,
+  `unseal`), `FailureDescription` (`FailureDescription class >> of:`, accessors, `reconstruct`),
+  `IndependentFailure on:`; new conformance packages `Conformance-Transfer`, `Conformance-Closures`,
+  `Conformance-Schemas` (12 fixture classes); rows F-34.3-017, 018, 035–038, 147, 148, 157,
+  173–180, 182–186 passing; compatibility rows 8a (globals holding owned objects) and 8b
+  (`Transcript addListener:` with a block).
+- M2 slice 1 integration (integrator, ADR-011 I): `manytalk::session::primitive_registry` is
+  `PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, mt_facilities::PRIMITIVES])`
+  (161 primitives used by the image, 159 implemented, the two marker primitives excepted);
+  `childCreate` resolves its plan and builds its one-shot template through `mt_interp::capture`
+  with `Recipient::Child` (a lexical `^` is admitted and meets `CannotReturn` in the child),
+  allocating the `SafeCallable` through the shared `allocate_safe_callable`; the executor
+  validates a child's result with `boundary::validate` and `Recipient::Repeated` before the
+  allocation-free settlement; one `MinimalFailure`/`Reason` (the ledger's) serves settlement and
+  the encoder's fallback; `Interpreter::mark_non_resumable`/`is_non_resumable` over the traced
+  field. The suite is 379 tests, 375 passing; the four errors are forward-written rows waiting
+  for `awaitOutcome` (F-34.3-038, 042, 157; WS-F2) and the child's reflection protocol
+  (F-34.3-041; WS-C). Stage-1 gate 28 of 28 in reference mode; 44 matrix rows passing; stage-2
+  plan and matrix consistent.
+
+### Changed
+
+- `Transcript addListener:` rejects a listener that may not cross into shared storage (an
+  ordinary block is process-owned); a `SafeCallable` is accepted. The web transcript therefore
+  has no fan-out until `transcriptTake` (ADR-011 H.5, WS-E); `ToolSession` tolerates the
+  rejection.
+- `SchedulerTest`'s two boundary tests import the owned object and the `Task` through a
+  binding block (an immutable binding): an unnamed mutable cell is `InvalidCapture` before any
+  boundary check (F-34.3-036).
 
 ### Fixed
 

@@ -1,0 +1,172 @@
+//! Helpers shared by the facility primitives: trusted slot access with layout errors, symbols,
+//! and a rooting guard for oops held across allocations.
+
+use mt_authority::{Trusted, read_slot_trusted, write_slot_trusted};
+use mt_core::layout::{class_object, well_known_classes};
+use mt_core::{Format, Oop};
+use mt_heap::Heap;
+use mt_interp::{Interpreter, PrimResult, VmError};
+use mt_process::Process;
+
+/// The trusted token of the facility primitives.
+pub(crate) const T: Trusted = Trusted::primitive();
+
+/// A primitive result or a fatal error.
+pub(crate) type Out = Result<PrimResult, VmError>;
+
+/// `Ok(PrimResult::Return(v))`.
+pub(crate) fn ret(v: Oop) -> Out {
+    Ok(PrimResult::Return(v))
+}
+
+/// `Ok(PrimResult::Fail)`: the method body signals the documented exception.
+pub(crate) fn fail() -> Out {
+    Ok(PrimResult::Fail)
+}
+
+/// Trusted slot read of a runtime structure; a wrong format or index is a layout error.
+pub(crate) fn rt_slot(heap: &Heap, oop: Oop, index: usize) -> Result<Oop, VmError> {
+    read_slot_trusted(heap, oop, index, T).map_err(|_| VmError::Layout("slot read"))
+}
+
+/// Trusted slot write of a runtime structure under construction.
+pub(crate) fn rt_set_slot(
+    heap: &mut Heap,
+    oop: Oop,
+    index: usize,
+    value: Oop,
+) -> Result<(), VmError> {
+    write_slot_trusted(heap, oop, index, value, T).map_err(|_| VmError::Layout("slot write"))
+}
+
+/// A SmallInteger slot value.
+pub(crate) fn rt_int(heap: &Heap, oop: Oop, index: usize) -> Result<i64, VmError> {
+    rt_slot(heap, oop, index)?
+        .small_integer_value()
+        .ok_or(VmError::Layout("SmallInteger slot"))
+}
+
+/// `Oop::small_integer` for values that always fit (counts, indices, ids).
+pub(crate) fn small(v: i64) -> Oop {
+    Oop::small_integer(v).expect("value fits a SmallInteger")
+}
+
+/// Whether `oop` is the null word or `nil`.
+pub(crate) fn is_nil(interp: &Interpreter, oop: Oop) -> bool {
+    oop.is_null() || oop == interp.nil()
+}
+
+/// Whether `oop` is a byte object (Symbol or String) spelled `name`.
+pub(crate) fn symbol_is(heap: &Heap, oop: Oop, name: &[u8]) -> bool {
+    oop.is_reference() && heap.format(oop) == Format::Bytes && heap.bytes(oop) == name
+}
+
+/// The interned Symbol `name` (created when absent).
+pub(crate) fn sym(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    name: &str,
+) -> Result<Oop, VmError> {
+    interp.intern(heap, process, name.as_bytes())
+}
+
+/// Whether `oop` is an instance of `class` or of one of its subclasses.
+pub(crate) fn is_kind_of(
+    interp: &Interpreter,
+    heap: &Heap,
+    oop: Oop,
+    class_position: usize,
+) -> Result<bool, VmError> {
+    let Some(wanted) = interp.well_known_class(class_position) else {
+        return Ok(false);
+    };
+    let mut class = interp.class_of(heap, oop)?;
+    while !is_nil(interp, class) {
+        if interp.class_index_of_class(heap, class)? == wanted {
+            return Ok(true);
+        }
+        class = rt_slot(heap, class, class_object::SUPERCLASS)?;
+    }
+    Ok(false)
+}
+
+/// The 0-based slot index of the instance variable `name` of `class` (a class object), looking
+/// through the superclass chain in layout order; `None` when the class has no such variable.
+pub(crate) fn slot_index_of(
+    interp: &Interpreter,
+    heap: &Heap,
+    class: Oop,
+    name: Oop,
+) -> Result<Option<usize>, VmError> {
+    let mut chain = Vec::new();
+    let mut c = class;
+    while !is_nil(interp, c) {
+        chain.push(c);
+        c = rt_slot(heap, c, class_object::SUPERCLASS)?;
+    }
+    let wanted = if name.is_reference() && heap.format(name) == Format::Bytes {
+        heap.bytes(name).to_vec()
+    } else {
+        return Ok(None);
+    };
+    let mut index = 0usize;
+    for &c in chain.iter().rev() {
+        let names = rt_slot(heap, c, class_object::INSTANCE_VARIABLE_NAMES)?;
+        if is_nil(interp, names) {
+            continue;
+        }
+        for i in 0..heap.len(names) {
+            let n = rt_slot(heap, names, i)?;
+            if symbol_is(heap, n, &wanted) {
+                return Ok(Some(index));
+            }
+            index += 1;
+        }
+    }
+    Ok(None)
+}
+
+/// Whether `oop` is an instance of the well-known class at `position`.
+pub(crate) fn is_well_known(interp: &Interpreter, heap: &Heap, oop: Oop, position: usize) -> bool {
+    interp.is_instance_of_well_known(heap, oop, position)
+}
+
+/// The Array well-known class index.
+pub(crate) fn array_class(interp: &Interpreter) -> Result<mt_core::ClassIndex, VmError> {
+    interp.require_class(well_known_classes::ARRAY)
+}
+
+/// Roots oops in the interpreter's pinned set for the extent of a computation that allocates.
+/// `hold` pushes, `get` re-reads (the collector may have moved the object), and `release`
+/// truncates back to the mark; dropping without `release` leaks pins until the next call
+/// truncates below them, so every path calls `release`.
+pub(crate) struct Pins {
+    mark: usize,
+}
+
+impl Pins {
+    /// Opens a pin frame.
+    pub(crate) fn open(interp: &mut Interpreter) -> Pins {
+        Pins {
+            mark: interp.pinned().len(),
+        }
+    }
+
+    /// Pins `oop`; answers its handle.
+    pub(crate) fn hold(&self, interp: &mut Interpreter, oop: Oop) -> usize {
+        let pins = interp.pinned();
+        pins.push(oop);
+        pins.len() - 1
+    }
+
+    /// The current oop behind `handle`.
+    pub(crate) fn get(&self, interp: &Interpreter, handle: usize) -> Oop {
+        interp.pinned_roots()[handle]
+    }
+
+    /// Drops every pin of this frame.
+    pub(crate) fn release(self, interp: &mut Interpreter) {
+        interp.pinned().truncate(self.mark);
+    }
+}

@@ -246,6 +246,7 @@ pub const CLASSES: &[ClassDef] = &[
     id("CannotReturn", "Error", &[]),
     id("ZeroDivide", "Error", &["dividend"]),
     id("OwnershipError", "Error", &[]),
+    id("BoundaryViolation", "Error", &[]),
     id("ImmutableError", "Error", &[]),
     id("SubscriptOutOfBounds", "Error", &["index"]),
     id("ProtectedSemanticsError", "Error", &[]),
@@ -1020,6 +1021,11 @@ impl World {
         let receiver = self.instance(class, 0);
         let receiver_oop = self.oop(receiver);
         let mut process = self.spawn(receiver_oop, class, selector, &[]);
+        // The receiver belongs to the process that runs the script (§4.3): a shared receiver
+        // would refuse process-owned values in its slots (ADR-011 E.3), which the scripts log.
+        let receiver_oop = self.oop(receiver);
+        self.heap
+            .set_tag(receiver_oop, process.authority.home_tag());
         let step = self
             .interp
             .as_mut()

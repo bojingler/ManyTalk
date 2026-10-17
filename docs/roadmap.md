@@ -126,7 +126,23 @@ layouts in `mt-core` (runtime layout version 2, 50 well-known classes), `WaitRea
 in `mt-process`, the fault hook in `mt-ledger`, `ScheduleProgress::arrive` and the
 `FaultGovernor` adapter in `mt-conformance`, the corpus skeletons `Kernel-Concurrency`,
 `Kernel-Shared`, `Kernel-Transfer` with `Exception cause`, and the ADR amendments; the spike's
-numbers are in ADR-011's Evidence.
+numbers are in ADR-011's Evidence. Slice 1 (round 1 of ADR-011 I) landed the same day in two
+streams and a merge: WS-A's reference executor (`mt-sched` `Scheduler` with seeds, bands,
+arrive-and-hold checkpoints, scripts with roles, deadlock reports, the virtual clock), the wait
+protocol, the admission ledger with allocation-free settlement under a debug allocator guard,
+`childCreate`/`Future`/`Task`, the harness (`Checkpoint`, `ScheduleScript`,
+`RuntimeFaultInjection`, `TestCase >> runSchedule:during:`) and the seed-aware results schema;
+WS-F's boundary engine, shared storage as versioned cells with boundary-validated region-0
+writes, the capture engine, `TransferUnit define:`/`unseal`, `boundaryAssessmentFor:mode:` and
+the trusted failure encoder with `Conformance-Transfer`, `-Closures`, `-Schemas`; the merge wires
+the facilities into the primitive registry and the capture and boundary engines into
+`childCreate` and settlement. Suite 379 tests, 375 passing (4 forward-written for `awaitOutcome`
+and the child's reflection protocol); stage-1 gate 28 of 28; 44 rows passing. Remaining for M2:
+the ledger-dependent facility primitives (endpoints, `TransferReceiver`, `awaitOutcome`,
+cancellation capabilities; WS-F2), the corpus protocol with `SharedDictionary`, `SharedQueue`,
+`Generator`, `TestRunner` over tasks and the programming-model examples (WS-C), the stage-2 rows
+and interleavings (WS-D), `<mt-processes>` and one task per connection (WS-E), the parallel
+executor with the 1000-seed soak (WS-A2).
 
 Exit: every stage-2 matrix row green — the §34.3 groups for futures, transfers, closures, safe
 callables, outcome observation, endpoints and handles, plus the escape-schema bullets that do not

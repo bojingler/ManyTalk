@@ -18,7 +18,7 @@
 //! # Settlement (ADR-011 C.3)
 //!
 //! `Done(v)` → the repeated-sharing validation (the slice-1 stand-in,
-//! `primitives::concurrency::boundary_stand_in`) → `Succeeded(v)` or `Failed`; an unhandled
+//! `mt_authority::boundary::validate` with `Recipient::Repeated`) → `Succeeded(v)` or `Failed`; an unhandled
 //! exception → `Failed` carrying the exception's class object as the stand-in for the
 //! `FailureDescription` the encoder (WS-F) will produce; cancellation → `Cancelled`; a fatal
 //! interpreter error → `Failed` with a minimal `VmFault` record. The settlement allocates
@@ -37,9 +37,9 @@ use mt_ledger::{
 use mt_process::{Process, Termination};
 use mt_sched::{DEFAULT_BAND, Scheduler, SlotState};
 
-use crate::primitives::concurrency::boundary_stand_in;
 use crate::runtime::{rt_set_slot, small};
 use crate::{Interpreter, Step, VmError};
+use mt_authority::boundary::{Mode, Recipient, validate};
 
 /// How long an idle executor waits for a service completion before re-checking the scheduler.
 const IDLE_SLICE: Duration = Duration::from_millis(20);
@@ -272,12 +272,22 @@ impl<'vm> Executor<'vm> {
         Progress::Ran(ran)
     }
 
-    /// Settlement of ADR-011 C.3 (see the module documentation): allocation-free.
+    /// Settlement of ADR-011 C.3 (see the module documentation): allocation-free. The result's
+    /// boundary validation runs first, outside `settling` and the ledger's `NoAllocZone`: it is
+    /// result assembly (the engine may allocate its traversal stack for a pointer-holding
+    /// value), not settlement.
     pub fn settle(&mut self, pid: Pid, mut process: Box<Process>, raw: Step) {
         process.cancel.mask_depth += 1;
         let origin = pid.0;
         let settled = match raw {
-            Step::Done(v) => match boundary_stand_in(self.interp, self.heap, v) {
+            Step::Done(v) => match validate(
+                self.heap,
+                &self.interp.authority,
+                self.interp.authority.boundary_kinds(),
+                v,
+                Recipient::Repeated,
+                Mode::RepeatedSharing,
+            ) {
                 Ok(()) => Settled::Succeeded(v),
                 Err(_) => Settled::Failed(
                     self.class_object_of_well_known(well_known_classes::BOUNDARY_VIOLATION),

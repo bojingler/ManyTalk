@@ -2,16 +2,17 @@
 //! fault injection, and the independent-creation skeleton of M2 slice 1 (`corpus/PRIMITIVES.md`
 //! "Concurrency and scheduling"; ADR-011 A.1, B, C.4, G).
 //!
-//! # Stand-ins (replaced by WS-F at merge)
+//! # Interfaces shared with the facilities (ADR-011 D)
 //!
-//! - [`boundary_stand_in`] stands for `mt_authority::boundary::validate`: immediates, completed
-//!   values and read-only objects, shared-region (global) objects and protocol objects pass;
-//!   any other identity object is rejected. It is the one place `childCreate` and settlement
-//!   call, so the replacement is one function.
-//! - The capture plan and the one-shot template of `childCreate` come from the existing
-//!   safe-callable construction (`blocks::safe_callable_create`, called, not moved), so a block
-//!   whose body contains a lexical `^` cannot be spawned yet (`InvalidCapture`;
-//!   `capture::build_template(reject_nlr = false)` lifts this).
+//! - Boundary validation is `mt_authority::boundary::validate` (D.2): `childCreate` validates
+//!   the captures and the receiver through [`crate::capture::build_template`] with
+//!   `Recipient::Child`, and settlement (`executor::Executor::settle`) validates a result with
+//!   `Recipient::Repeated` before it is published.
+//! - The capture plan and the one-shot template of `childCreate` come from
+//!   [`crate::capture`] (`resolve_plan`, then `build_template` with `reject_nlr == false`, so a
+//!   lexical `^` in the body is admitted and meets `CannotReturn` when it runs, §6.8.8) — the
+//!   engine safe callables use. The child's entry activation is `activate_safe_callable` on the
+//!   template (D.1).
 //! - A failed child's `OUTCOME` carries the failing exception's *class object* (zero
 //!   allocation at settlement) instead of the `FailureDescription` the encoder (ADR-011 F)
 //!   will produce; `futureValue` signals `IndependentFailure` whose `failureDescription` is
@@ -21,10 +22,9 @@
 
 use std::sync::Arc;
 
+use mt_authority::Recipient;
 use mt_bytecode::layout::{block, method};
-use mt_core::layout::{
-    IMAGE_SHARED_TAG, block_closure, future_object, process_object, task_object, well_known_classes,
-};
+use mt_core::layout::{future_object, process_object, task_object, well_known_classes};
 use mt_core::{AllocationClass, ChildIdx, FaultOperation, InjectionPoint, Oop, Pid, PoolId, Tag};
 use mt_heap::{Heap, Roots};
 use mt_ledger::{
@@ -34,9 +34,10 @@ use mt_ledger::{
 use mt_process::{FaultCompletion, Marker, NativeKind, Pending, Process, Termination, WaitReason};
 use mt_sched::{FrameContext, Reach, ScheduleScript};
 
-use super::blocks::{activate_safe_callable, captured_value, manifest_entries};
+use super::blocks::{activate_safe_callable, allocate_safe_callable};
 use super::{PrimCall, PrimResult, int_arg};
-use crate::placeholders::{capture_manifest_object as cm, global_names, independent_failure};
+use crate::capture::{self, PlanError, TemplateError};
+use crate::placeholders::{global_names, independent_failure};
 use crate::runtime::{rt_bytes, rt_int, rt_set_slot, rt_slot, small, symbol_is};
 use crate::{Interpreter, VmError};
 
@@ -44,54 +45,6 @@ type Out = Result<PrimResult, VmError>;
 
 fn ret(v: Oop) -> Out {
     Ok(PrimResult::Return(v))
-}
-
-/// Why the stand-in rejected a reference (the shape of `boundary::Violation`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum StandInViolation {
-    /// Storage owned by a process (any region tag other than the shared one).
-    ProcessOwned,
-    /// A runtime-protected object that is not a protocol object (a `Task`, a `Context`, ...).
-    OwnerBound,
-}
-
-/// The conservative boundary validation of slice 1 (ADR-011 D.2 as a stand-in; see the module
-/// documentation): `Ok` when `oop` may cross to another process.
-pub fn boundary_stand_in(
-    interp: &Interpreter,
-    heap: &Heap,
-    oop: Oop,
-) -> Result<(), StandInViolation> {
-    if !oop.is_reference() {
-        return Ok(());
-    }
-    let tag = heap.tag(oop);
-    if tag == Tag::VALUE || tag.0 == IMAGE_SHARED_TAG {
-        return Ok(());
-    }
-    if tag == Tag::RUNTIME {
-        // Protocol objects and read-only runtime structures pass (C.5); owner-bound handles
-        // and activation records do not.
-        let passes = [
-            well_known_classes::FUTURE,
-            well_known_classes::SAFE_CALLABLE,
-            well_known_classes::CAPTURE_MANIFEST,
-            well_known_classes::VALUE_DESCRIPTOR,
-            well_known_classes::COMPILED_METHOD,
-            well_known_classes::COMPILED_BLOCK,
-            well_known_classes::CLASS,
-            well_known_classes::METACLASS,
-        ]
-        .iter()
-        .any(|&position| interp.is_instance_of_well_known(heap, oop, position))
-            || interp.is_class_object(heap, oop);
-        return if passes {
-            Ok(())
-        } else {
-            Err(StandInViolation::OwnerBound)
-        };
-    }
-    Err(StandInViolation::ProcessOwned)
 }
 
 impl Interpreter {
@@ -636,70 +589,58 @@ pub fn child_create(
         return Ok(PrimResult::Fail);
     }
     let controlled = controlled == interp.true_object;
-    // 1. Boundary validation of the captures (stand-in for `Recipient::Child`).
-    let cb = rt_slot(heap, closure, block_closure::COMPILED_BLOCK)?;
-    let manifest = rt_slot(heap, cb, block::MANIFEST)?;
-    if !manifest.is_null() && manifest != nil {
-        let references_self =
-            rt_slot(heap, manifest, cm::PLACEHOLDER_REFERENCES_SELF)? == interp.true_object;
-        if references_self {
-            let receiver = rt_slot(heap, closure, block_closure::RECEIVER)?;
-            if boundary_stand_in(interp, heap, receiver).is_err() {
-                return interp.signal_well_known_from_primitive(
-                    heap,
-                    process,
-                    call,
-                    well_known_classes::BOUNDARY_VIOLATION,
-                    "the block's receiver (self) is owned by the creating process",
-                );
-            }
-        }
-        let immutable = manifest_entries(
-            interp,
-            heap,
-            rt_slot(heap, manifest, cm::PLACEHOLDER_IMMUTABLE_BINDINGS)?,
-        )?;
-        let mutable = manifest_entries(
-            interp,
-            heap,
-            rt_slot(heap, manifest, cm::PLACEHOLDER_MUTABLE_CELLS)?,
-        )?;
-        for (name, level, index) in immutable.into_iter().chain(mutable) {
-            let value = captured_value(interp, heap, closure, level, index)?;
-            if boundary_stand_in(interp, heap, value).is_err() {
-                let name = text_arg(heap, name).unwrap_or_default();
-                return interp.signal_well_known_from_primitive(
-                    heap,
-                    process,
-                    call,
-                    well_known_classes::BOUNDARY_VIOLATION,
-                    &format!("the captured binding {name} is owned by the creating process"),
-                );
-            }
-        }
-    }
-    // 2. The one-shot environment template: the safe-callable construction over the plan
-    //    (receiver = the block, argument 0 = the names).
-    let sub = PrimCall {
-        name: "safeCallableCreate",
-        method_slot: call.method_slot,
-        selector_slot: call.selector_slot,
-        base: call.base,
-        arity: 1,
-    };
-    let callable = match super::blocks::safe_callable_create(interp, heap, process, &sub)? {
-        PrimResult::Return(callable) => callable,
-        PrimResult::Fail => {
+    // 1. The capture plan (D.1) and the boundary-validated one-shot template (D.2) through the
+    //    engine safe callables use, with `Recipient::Child` and a lexical `^` admitted. Nothing
+    //    is allocated before every validation has passed, so a rejection leaves no handle.
+    let child_pid = Pid(interp.sched.next_pid());
+    let plan = match capture::resolve_plan(interp, heap, closure, call.arg(process, 0))? {
+        Ok(plan) => plan,
+        Err(PlanError::Borrowing | PlanError::Allocating) => {
             return interp.signal_well_known_from_primitive(
                 heap,
                 process,
                 call,
                 well_known_classes::INVALID_CAPTURE,
-                "the block cannot be spawned: every mutable capture needs a snapshot and the body may not contain a non-local return",
+                "borrowing and allocating capture plans arrive with structured execution",
             );
         }
-        _ => return Err(VmError::Layout("safeCallableCreate answered control")),
+        Err(_) => {
+            return interp.signal_well_known_from_primitive(
+                heap,
+                process,
+                call,
+                well_known_classes::INVALID_CAPTURE,
+                "the block cannot be spawned: every mutable capture needs a snapshot and every plan name must resolve to one binding",
+            );
+        }
     };
+    let built = match capture::build_template(
+        interp,
+        heap,
+        process,
+        closure,
+        &plan,
+        Recipient::Child(child_pid),
+        false,
+    )? {
+        Ok(built) => built,
+        Err(TemplateError::Boundary(violation)) => {
+            return interp.signal_well_known_from_primitive(
+                heap,
+                process,
+                call,
+                well_known_classes::BOUNDARY_VIOLATION,
+                violation.describe(),
+            );
+        }
+        Err(TemplateError::NonLocalReturn) => {
+            return Err(VmError::Layout(
+                "build_template rejected a non-local return unasked",
+            ));
+        }
+    };
+    // 2. The one-shot environment: the same object as a safe callable (D.1).
+    let callable = allocate_safe_callable(interp, heap, process, call, built)?;
     let mark = interp.scratch.len();
     interp.scratch.push(callable);
     // 3. Admission (G): the hook before the reservation and before the handle.
@@ -762,7 +703,6 @@ pub fn child_create(
         interp.scratch.push(task);
     }
     // 4. Acceptance: the record exists from here; the handles point at it.
-    let child_pid = Pid(interp.sched.next_pid());
     let requested = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let handle = interp.scratch[mark + 1];
     let idx = ledger.accept_child(
@@ -1028,8 +968,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn stand_in_violations_are_plain_data() {
-        assert_ne!(StandInViolation::ProcessOwned, StandInViolation::OwnerBound);
+    fn text_arg_of_a_null_oop_is_none() {
         assert_eq!(text_arg(&Heap::with_defaults(), Oop::NULL), None);
     }
 }

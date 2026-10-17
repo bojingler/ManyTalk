@@ -178,6 +178,19 @@ while the owner keeps authority through a cache refill; `basicResize:` shrinks *
 through a traced `(oop, len)` table consulted by every indexed-size path until `mt-heap` offers a
 header-size setter, and invalidates the ranges it cannot preserve atomically.
 
+## Implementation notes (M2 round 1, WS-F, 2026-10-17)
+
+`mt_authority::boundary` implements `boundary::validate` (§7, ADR-011 D.2) as an explicit-stack
+walk bounded by depth and node count, with `BoundaryKinds` (the class table of ADR-011 C.5) held
+by `AuthorityTables`; `mt_authority::shared` implements the versioned-cell protocol of
+shared-storage cells (`GVC`, `Orec`, `read_cell`, `write_cell`, the `STATE` checks). Dispatch rule
+3 is in force: `write_slot` on an `IMAGE_SHARED_TAG` object validates the stored value
+(`shared_store_check`) and fails with `AccessFault::Boundary(Violation)` before the store; the
+class-side-slot override of the interpreter and `globalAtPut` run the same check; reads are
+unchanged. `tables.check` still answers `Ok` for `Domain::Shared`; the `Escrow`/`Discarded`
+verdicts arrive with the ledger (WS-A). `write_cell` takes `&mut Heap` until A.2 step 2 of
+ADR-011 makes the heap's slot stores `&self` atomics.
+
 ## Open questions
 
 - Cache placement: direct-mapped by `tag & 15` is the default; if real workloads show > 0.5 %

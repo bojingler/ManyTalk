@@ -7,15 +7,17 @@ application-visible backing reference (§4.14.1, §28.2): cells are reached only
 shared* primitives on a SharedReference, which are therefore the one access barrier of these
 locations (ADR-006 hook 1; mt_core::layout::shared_storage_object). Every stored value is
 boundary validated for repeated sharing before the cell is touched (BoundaryViolation,
-F-34.3-017): identity objects of a process are rejected; values and protocol objects pass. A
-failed write leaves the cell unchanged (§4.14.2).
+F-34.3-017): identity objects of a process are rejected; values, shared objects and protocol
+objects (a Future, a SharedReference, a SafeCallable, a class) pass. A failed write leaves the
+cell unchanged (§4.14.2).
 
 Creation: SharedStorage class >> managedSize:initial: answers the owner-bound
 SharedStorageControl of a storage whose cells all hold the validated initial value;
-size:initial: answers its read-write reference (sharedStorageCreate). Compound operations over
-several cells are unsynchronised until atomic: (M5); SharedDictionary (one writer by convention)
-and SharedQueue (one producer, one consumer, by construction) state their disciplines. The
-protocol arrives with the M2 corpus stream (ADR-011 H.2)."
+size:initial: answers its read-write reference (sharedStorageCreate). Discipline (ADR-011 H.2):
+one cell access is atomic, a compound operation over several cells is not until atomic: (M5);
+SharedDictionary (one writer by convention) and SharedQueue (one producer, one consumer, by
+construction) build on me and state their disciplines in their class comments (M2 corpus
+stream). Writing inside a transaction is a TransactionEffectError until M5."
 Class {
 	#name : #SharedStorage,
 	#superclass : #IdentityObject,
@@ -26,4 +28,23 @@ Class {
 SharedStorage class >> new [
 	"Storage is created by managedSize:initial: and size:initial: (the sharedStorageCreate primitive), never by new."
 	^ self shouldNotImplement
+]
+
+{ #category : #'instance creation' }
+SharedStorage class >> managedSize: count initial: initialValue [
+	"The owner-bound SharedStorageControl of a fresh storage of count cells, each holding
+	initialValue (validated for repeated sharing, §4.14.2). The references are derived from the
+	control by its principal (readWrite, readOnly)."
+	<primitive: #sharedStorageCreate>
+	(count isInteger and: [ count >= 0 ]) ifFalse: [ ^ InvalidArgument signal: 'the cell count must be a non-negative Integer' ].
+	(initialValue boundaryAssessmentFor: #shared mode: #repeatedSharing) == #admissible
+		ifFalse: [ ^ BoundaryViolation signal: 'the initial value is not admissible for repeated sharing' ].
+	^ ResourceExhausted signal: 'no storage for ', count printString, ' shared cells'
+]
+
+{ #category : #'instance creation' }
+SharedStorage class >> size: count initial: initialValue [
+	"A read-write SharedReference to a fresh storage of count cells holding initialValue; the
+	management capability is dropped (§4.14: the minimum protocol)."
+	^ (self managedSize: count initial: initialValue) readWrite
 ]

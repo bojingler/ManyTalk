@@ -73,6 +73,11 @@ pub fn global_at_put(
     if process.txn.is_some() {
         return Ok(PrimResult::Fail);
     }
+    // A global binding is shared storage (ADR-011 E.3, §4.9): the value must be admissible for
+    // repeated sharing; `BoundaryViolation` before any binding is created or changed.
+    if let Err(f) = mt_authority::shared_store_check(&interp.authority, heap, value) {
+        return Ok(fault(interp, heap, process, call, f));
+    }
     if let Some(i) = global_index(interp, heap, key)? {
         let globals = special(heap, interp, special_objects::GLOBALS)?;
         let bindings = rt_slot(heap, globals, globals_table::BINDINGS)?;

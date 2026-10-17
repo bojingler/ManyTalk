@@ -102,13 +102,17 @@ pub struct ProcessSlot {
 
 impl ProcessSlot {
     fn new(band: u8, pool: PoolId) -> ProcessSlot {
-        ProcessSlot {
+        let slot = ProcessSlot {
             process: Mutex::new(None),
             state: AtomicU8::new(SlotState::Running as u8),
             wake_pending: AtomicBool::new(false),
             band: AtomicU8::new(band),
             pool,
-        }
+        };
+        // A std mutex initialises its lock lazily on first use (a boxed pthread mutex on
+        // macOS); the first lock of this one must not be the wake inside a settlement.
+        drop(lock(&slot.process));
+        slot
     }
 
     /// The lifecycle state.
@@ -295,7 +299,7 @@ impl Scheduler {
             Mode::Reference { seed } => seed,
             Mode::Parallel { .. } => 1,
         };
-        Scheduler {
+        let sched = Scheduler {
             mode,
             seed: AtomicU64::new(seed),
             weights: DEFAULT_WEIGHTS,
@@ -314,7 +318,21 @@ impl Scheduler {
             next_pid: AtomicU32::new(1),
             live: AtomicUsize::new(0),
             picks: AtomicU64::new(0),
-        }
+        };
+        sched.warm_locks();
+        sched
+    }
+
+    /// Touches every lock once so that its lazy initialisation (a boxed pthread primitive on
+    /// macOS) happens here and never inside a settlement, which allocates nothing (§27.6.8).
+    fn warm_locks(&self) {
+        drop(lock(&self.rng));
+        drop(lock(&self.queues));
+        drop(self.slots.read().unwrap_or_else(PoisonError::into_inner));
+        drop(lock(&self.checkpoints));
+        drop(lock(&self.services));
+        drop(lock(&self.timers));
+        self.runnable.notify_all();
     }
 
     /// The same scheduler with other band weights (`--band-weights a,b,c`); a zero weight

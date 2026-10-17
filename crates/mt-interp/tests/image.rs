@@ -12,20 +12,27 @@ use mt_core::{Oop, WorkerId};
 use mt_heap::{Heap, HeapConfig, Roots};
 use mt_interp::{
     AllocContext, BigIntegerOps, CompareOp, CompileRequest, CompletionFailure, Host, HostError,
-    IntegerOp, Interpreter, Step, ValueSemantics, primitive_table,
+    IntegerOp, Interpreter, PrimitiveRegistry, Step, ValueSemantics,
 };
 use mt_process::Process;
 use mt_values::Values;
 
 static IMAGE: OnceLock<Vec<u8>> = OnceLock::new();
 
+/// The registry `manytalk` assembles (ADR-011 C.4): the kernel table, then the facilities
+/// (shared storage, the encoder), which the corpus's class-side initialisers use at boot.
+fn registry() -> PrimitiveRegistry {
+    PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, mt_facilities::PRIMITIVES])
+}
+
 fn image_bytes() -> &'static [u8] {
     IMAGE.get_or_init(|| {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
         let options = BootOptions {
-            primitive_effects: primitive_table()
-                .iter()
-                .map(|(name, effect)| (name.to_string(), *effect))
+            primitive_effects: registry()
+                .table()
+                .into_iter()
+                .map(|(name, effect)| (name.to_string(), effect))
                 .collect(),
             ..BootOptions::default()
         };
@@ -156,11 +163,32 @@ impl Session {
         let known = *opened.values.known();
         let heap = opened.heap;
         let mut interp = Interpreter::new(&heap);
+        interp.set_registry(registry());
         interp.set_value_semantics(Box::new(Semantics(opened.values)));
         interp.set_big_integers(Box::new(BigInts(Values::new(&heap, known))));
         let transcript = Rc::new(RefCell::new(String::new()));
         interp.set_host(Box::new(ReportHost(transcript.clone())));
         let mut heap = heap;
+        // The in-image boot phase (ADR-009), as `manytalk build` runs it: `Smalltalk bootstrap`
+        // in a shared process initialises the `#globals` instances and the class-side state
+        // that must live in shared storage (ADR-011 E.3).
+        let smalltalk = heap.slot(
+            heap.image_root(),
+            mt_core::layout::special_objects::SMALLTALK,
+        );
+        let bootstrap = mt_interp::runtime::find_symbol(&heap, &interp, "bootstrap")
+            .expect("SystemDictionary>>bootstrap is in the image");
+        let mut boot = interp.new_shared_process(&mut heap).unwrap();
+        interp
+            .start_send(&mut heap, &mut boot, smalltalk, bootstrap, &[])
+            .unwrap();
+        loop {
+            match interp.step(&mut heap, &mut boot) {
+                Step::Continue => {}
+                Step::Done(_) => break,
+                other => panic!("Smalltalk bootstrap: {other:?}\n{}", transcript.borrow()),
+            }
+        }
         let process = interp.new_process(&mut heap).unwrap();
         Session {
             heap,

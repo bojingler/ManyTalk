@@ -15,7 +15,7 @@ coverage in a conformance matrix.
 |---|---|---|
 | M0 Foundation | — | done (2026-10-17) |
 | M1 Executable reference core | 1 | done (2026-10-17) |
-| M2 Scheduler and independent concurrency | 2 | in progress (started 2026-10-17; ADR-011 design round and slice 0 — shared vocabulary, runtime layout version 2 — landed) |
+| M2 Scheduler and independent concurrency | 2 | in progress (started 2026-10-17; ADR-011 design round, slice 0 and slice 1 landed: the seeded reference executor with checkpoints and deadlock reports, the admission ledger with allocation-free settlement, the wait protocol, `[ ... ] future value`, `Task`, shared storage as versioned cells, boundary validation, transfer units, the failure encoder; 379 SUnit tests, 375 passing, 4 forward-written) |
 | M3 Actors | 3 | planned |
 | M4 Structured execution | 4 | planned |
 | M5 Transactions | 5 | planned |
@@ -43,6 +43,7 @@ Level 0 (ordered speculation, spec stages 7–8) is deferred past the first outc
 cargo build --release
 target/release/manytalk build corpus -o build/kernel.mtimage   # compile the corpus into an image (≈ 20 ms)
 target/release/manytalk run --eval '100 factorial'             # evaluate an expression in that image
+target/release/manytalk run --eval '([ 3 + 4 ] future) value'  # spawn an independent child, await its result (seeded reference scheduler)
 target/release/manytalk inspect build/kernel.mtimage           # describe the image
 target/release/manytalk verify corpus build/kernel.mtimage     # prove the image matches the sources
 target/release/manytalk test --coverage -o build/results.json  # run the image's SUnit suite, write the results

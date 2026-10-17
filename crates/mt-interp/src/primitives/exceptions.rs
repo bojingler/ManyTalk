@@ -92,7 +92,7 @@ pub fn exception_resume(
 ) -> Out {
     let value = call.arg(process, 0);
     let receiver = call.receiver(process);
-    if interp.non_resumable.contains(&receiver) {
+    if interp.is_non_resumable(receiver) {
         process.stack.truncate(call.base - 1);
         return Ok(
             match interp.signal_named(

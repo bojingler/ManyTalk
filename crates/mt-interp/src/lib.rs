@@ -64,6 +64,7 @@
 //! scheduler is rooted with [`Interpreter::park`]; host handles live in [`Interpreter::pinned`].
 
 pub mod blocks;
+pub mod capture;
 pub mod exec;
 pub mod executor;
 pub mod placeholders;
@@ -256,9 +257,11 @@ pub struct Interpreter {
     pub ledger: Arc<Ledger>,
     /// The raw outcome of every settled process by pid, for hosts (`Run`).
     pub(crate) outcomes: HashMap<u32, Step>,
-    /// Exceptions reconstructed from failure descriptions: `exceptionResume` on one fails
-    /// with `ProtectedSemanticsError` (ADR-011 F.3; traced like `resized`).
-    pub non_resumable: Vec<Oop>,
+    /// Exceptions reconstructed from failure descriptions (ADR-011 F.3): fresh identities
+    /// without resumption authority, so `exceptionResume` on one signals
+    /// `ProtectedSemanticsError` (F-34.3-185). Written by [`Interpreter::mark_non_resumable`],
+    /// read by [`Interpreter::is_non_resumable`]; traced like `resized`.
+    pub(crate) non_resumable: Vec<Oop>,
     /// The Symbols settlement writes.
     pub(crate) outcome_symbols: OutcomeSymbols,
     /// The governor `faultInject` installed for the running block.
@@ -352,6 +355,15 @@ impl Interpreter {
         interp.well_known = runtime::resolve_well_known(heap, &interp);
         interp.known = runtime::known_classes(&interp);
         interp.resolve_outcome_symbols(heap);
+        // The class table of the boundary engine (ADR-011 D.2, C.5): the well-known classes plus
+        // the owner-bound `RegionControl`, which is not well known.
+        let mut kinds = mt_authority::BoundaryKinds::from_well_known(&|position| {
+            interp.well_known_class(position)
+        });
+        if let Some(control) = interp.global_class(heap, "RegionControl") {
+            kinds.add_owner_bound(control);
+        }
+        interp.authority.set_boundary_kinds(kinds);
         interp
     }
 
@@ -769,6 +781,19 @@ impl Interpreter {
     /// `(hits, misses)` of the method cache since creation.
     pub fn cache_stats(&self) -> (u64, u64) {
         (self.cache.hits, self.cache.misses)
+    }
+
+    /// Records a reconstructed exception (ADR-011 F.3): a fresh identity with no resumption
+    /// authority, so `exceptionResume` on it signals `ProtectedSemanticsError` (F-34.3-185).
+    pub fn mark_non_resumable(&mut self, exception: Oop) {
+        if exception.is_reference() && !self.non_resumable.contains(&exception) {
+            self.non_resumable.push(exception);
+        }
+    }
+
+    /// Whether `exception` was reconstructed from a failure description.
+    pub fn is_non_resumable(&self, exception: Oop) -> bool {
+        exception.is_reference() && self.non_resumable.contains(&exception)
     }
 
     /// Roots a process a host steps itself, outside the scheduler: its roots are traced until it

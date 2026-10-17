@@ -1,6 +1,6 @@
 "The reference executor and the slice-1 concurrency façades (ADR-011 A.1, B, C.4): futures that
-yield to each other and answer values, repeatable observation, the boundary stand-in rejecting
-process-owned captures and results, failure delivery as IndependentFailure, scripted
+yield to each other and answer values, repeatable observation, the boundary engine rejecting
+process-owned captures and results (ADR-011 D.2), failure delivery as IndependentFailure, scripted
 interleavings in both orders through runSchedule:during: (observed through the checkpoint
 trace), role-bound checkpoints, script validation, cancellation delivered at a park, the virtual
 clock, the explicit cancellation point, the diagnostics and the fault hook without its feature.
@@ -49,9 +49,12 @@ SchedulerTest >> testSnapshotCrossesAsAValue [
 
 { #category : #tests }
 SchedulerTest >> testCapturedProcessOwnedObjectIsRejected [
-	| owned |
-	owned := Array new: 3.
-	self should: [ [ owned size ] future ] raise: BoundaryViolation
+	"An immutable binding imported by copy still names a process-owned object (§7): the
+	boundary engine rejects the spawn before any handle exists (ADR-011 D.2). An unnamed
+	mutable cell is InvalidCapture first (F-34.3-036), so the binding block keeps the test on
+	the boundary rule."
+	[ :owned | self should: [ [ owned size ] future ] raise: BoundaryViolation ]
+		value: (Array new: 3)
 ]
 
 { #category : #tests }
@@ -184,9 +187,12 @@ SchedulerTest >> testCancellationRunsTheCleanups [
 
 { #category : #tests }
 SchedulerTest >> testTaskHandleDoesNotCrossABoundary [
+	"A Task is owner-bound (§8.11.4): importing it into a child, even by copy of an immutable
+	binding, is a boundary violation."
 	| task |
 	task := Task execute: [ 1 ].
-	self should: [ [ task observation ] future ] raise: BoundaryViolation.
+	[ :handle | self should: [ [ handle observation ] future ] raise: BoundaryViolation ]
+		value: task.
 	self assert: 1 equals: task observation value
 ]
 

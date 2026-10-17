@@ -1,0 +1,172 @@
+"Conformance tests for the capture engine at closure boundaries (spec §6.8.3–6.8.8, §7; ADR-011
+D.1): unused receivers and temporaries are not imported (F-34.3-035), a mutable cell needs a
+snapshot policy (F-34.3-036), reflection sees the imported bindings only (F-34.3-041) — asserted
+through safe-callable construction, which shares the engine with independent creation — and the
+child-creation legs of those rows together with F-34.3-034, 037, 038, 042 and the future leg of
+F-34.3-157, written against BlockClosure >> future, futureSnapshotting: and Future >>
+awaitOutcome (ADR-011 H.1), which fail until childCreate exists. My receiver is process-owned
+mutable storage, which every boundary rejects (F-34.3-034)."
+Class {
+	#name : #ConformanceClosuresTest,
+	#superclass : #TestCase,
+	#instVars : [ 'count' ],
+	#category : 'Conformance-Closures'
+}
+
+{ #category : #fixture }
+ConformanceClosuresTest >> helper [
+	^ 7
+]
+
+{ #category : #tests }
+ConformanceClosuresTest >> testUnusedBindingsAreNotImportedBySafeCallable [
+	<conforms: 'F-34.3-035'>
+	| secret callable manifest |
+	secret := OrderedCollection new.
+	count := 5.
+	"A block that uses neither self nor the owned temporaries of its method captures nothing:
+	the manifest names neither, construction imports nothing, the result is 7."
+	callable := [ 3 + 4 ] asSafeCallable.
+	self assert: callable value equals: 7.
+	self assert: callable captureNames isEmpty.
+	manifest := [ 3 + 4 ] compiledBlock captureManifest.
+	self assert: manifest immutableBindings isEmpty.
+	self assert: manifest mutableCells isEmpty.
+	self deny: manifest referencesSelf.
+	self deny: (manifest includesBinding: #secret).
+	self assert: secret isEmpty
+]
+
+{ #category : #tests }
+ConformanceClosuresTest >> testUnusedBindingsAreNotImportedByFuture [
+	<conforms: 'F-34.3-035'>
+	"Forward-written against ADR-011 H.1: fails until childCreate lands (WS-A)."
+	| secret |
+	secret := OrderedCollection new.
+	count := 5.
+	self assert: [ 3 + 4 ] future value equals: 7.
+	self assert: secret isEmpty
+]
+
+{ #category : #tests }
+ConformanceClosuresTest >> testOwnedReceiverIsRejectedAtCreation [
+	<conforms: 'F-34.3-034'>
+	"Forward-written against ADR-011 H.1 (childCreate): self is an immutable binding to a
+	process-owned receiver and fails validation at creation; a value receiver passes. Until
+	childCreate lands only the safe-callable leg can run (SafeCallableTest, F-34.3-144)."
+	self should: [ [ self helper ] future ] raise: BoundaryViolation.
+	self should: [ [ self ] futureSnapshotting: #() ] raise: BoundaryViolation.
+	self assert: ([ :x | [ x size ] future value ] value: 'abc') equals: 3
+]
+
+{ #category : #tests }
+ConformanceClosuresTest >> testMutableCellNeedsASnapshotPolicy [
+	<conforms: 'F-34.3-036'>
+	| counter |
+	counter := 0.
+	"A mutable cell the block (or a nested block) uses must be named by the plan; otherwise
+	construction fails with InvalidCapture before any handle exists."
+	self should: [ [ counter + 1 ] asSafeCallable ] raise: InvalidCapture.
+	self should: [ [ #(1) collect: [ :each | each + counter ] ] asSafeCallable ] raise: InvalidCapture.
+	self assert: ([ counter + 1 ] asSafeCallableSnapshotting: #(counter)) value equals: 1.
+	"A CapturePlan is accepted in place of the literal name array; borrowing and allocating
+	are not available before stage 4 (ADR-011 D.1), and an unknown name is rejected."
+	self assert: ([ counter + 1 ] asSafeCallableSnapshotting: (CapturePlan snapshotting: #(counter))) value equals: 1.
+	self should: [ [ counter + 1 ] asSafeCallableSnapshotting: (CapturePlan snapshotting: #() borrowing: #(counter) allocating: nil) ] raise: InvalidCapture.
+	self should: [ [ counter + 1 ] asSafeCallableSnapshotting: #(counter nope) ] raise: InvalidCapture.
+	self should: [ [ counter + 1 ] asSafeCallableSnapshotting: 3 ] raise: InvalidCapture.
+	self assert: counter equals: 0
+]
+
+{ #category : #tests }
+ConformanceClosuresTest >> testMutableCellNeedsASnapshotPolicyForFuture [
+	<conforms: 'F-34.3-036'>
+	"Forward-written against ADR-011 H.1: fails until childCreate lands (WS-A)."
+	| counter |
+	counter := 0.
+	self should: [ [ counter + 1 ] future ] raise: InvalidCapture.
+	self assert: ([ counter + 1 ] futureSnapshotting: #(counter)) value equals: 1
+]
+
+{ #category : #tests }
+ConformanceClosuresTest >> testSnapshotIsReadAtCreation [
+	<conforms: 'F-34.3-037'>
+	"Forward-written against ADR-011 H.1 (childCreate; the safe-callable form is F-34.3-149):
+	the cell is read once at creation and the child's cell is private."
+	| counter future |
+	counter := 5.
+	future := [ counter + 1 ] futureSnapshotting: #(counter).
+	counter := 100.
+	self assert: future value equals: 6.
+	self assert: counter equals: 100
+]
+
+{ #category : #tests }
+ConformanceClosuresTest >> testSnapshotCopiesNoReferents [
+	<conforms: 'F-34.3-038'>
+	"Forward-written against ADR-011 H.1 (childCreate): snapshotting an owned collection is
+	rejected, a read-only shared reference is imported as is and its writes still fail."
+	| owned ro |
+	owned := OrderedCollection new.
+	ro := (SharedStorage size: 1 initial: 4) readOnly.
+	self should: [ [ owned size ] futureSnapshotting: #(owned) ] raise: BoundaryViolation.
+	self assert: ([ ro at: 1 ] futureSnapshotting: #(ro)) value equals: 4.
+	self assert: ([ ro at: 1 put: 5 ] futureSnapshotting: #(ro)) awaitOutcome isFailed
+]
+
+{ #category : #tests }
+ConformanceClosuresTest >> testReflectionSeesImportedBindingsOnly [
+	<conforms: 'F-34.3-041'>
+	| secret counter callable |
+	secret := OrderedCollection new.
+	counter := 3.
+	"The template of a boundary environment holds the imported bindings only (§6.8.4): the
+	capture names are what reflection may see; the home receiver and the omitted temporaries
+	are not part of it."
+	callable := [ :x | counter + x ] asSafeCallableSnapshotting: #(counter).
+	self assert: callable captureNames equals: #(counter).
+	self deny: (callable captureNames includes: #secret).
+	self deny: (callable captureNames includes: #self).
+	self assert: (callable value: 1) equals: 4.
+	self should: [ callable instVarAt: 1 ] raise: Error.
+	self assert: secret isEmpty
+]
+
+{ #category : #tests }
+ConformanceClosuresTest >> testReflectionInsideTheChildSeesImportedBindingsOnly [
+	<conforms: 'F-34.3-041'>
+	"Forward-written against ADR-011 H.1 (childCreate): thisContext inside the child answers
+	a description naming the imported bindings only."
+	| secret counter names |
+	secret := OrderedCollection new.
+	counter := 3.
+	names := [ thisContext tempNames ] futureSnapshotting: #(counter).
+	self assert: (names value includes: #counter).
+	self deny: (names value includes: #secret)
+]
+
+{ #category : #tests }
+ConformanceClosuresTest >> testCallableResultCrossingAFutureBoundary [
+	<conforms: 'F-34.3-157'>
+	"Forward-written against ADR-011 H.1 (BlockClosure >> futureSnapshotting:, Future >>
+	awaitOutcome): a safe callable's result published through a future is a safe boundary
+	failure, the size variant answers 0 (the local legs are SafeCallableTest >>
+	testCallableResultsAreValidatedAtTheBoundary). Fails until childCreate lands (WS-A)."
+	| producer sizer |
+	producer := [ OrderedCollection new ] asSafeCallable.
+	sizer := [ OrderedCollection new size ] asSafeCallable.
+	self assert: ([ producer value ] futureSnapshotting: #(producer)) awaitOutcome isFailed.
+	self assert: ([ sizer value ] futureSnapshotting: #(sizer)) value equals: 0
+]
+
+{ #category : #tests }
+ConformanceClosuresTest >> testNonLocalReturnInTheChildFailsAfterImport [
+	<conforms: 'F-34.3-042'>
+	"Forward-written against ADR-011 H.1 (childCreate): the capture import succeeds, the ^
+	meets a dead home in the child (§6.8.8) and the outcome is a safe CannotReturn failure
+	while this method returns normally."
+	| outcome |
+	outcome := [ ^ 1 ] future awaitOutcome.
+	self assert: outcome isFailed.
+	self assert: outcome failureDescription tag == #CannotReturn
+]
