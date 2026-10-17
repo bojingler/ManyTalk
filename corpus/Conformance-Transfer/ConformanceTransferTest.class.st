@@ -1,14 +1,58 @@
-"Conformance tests for shared storage as versioned cells (spec §4.14; ADR-011 E) and transfer
-units (§4.17): a write of a process-owned reference is rejected with BoundaryViolation before
-the cell changes while values, shared objects and protocol objects are stored (F-34.3-017); the
-read-only mode is checked before anything else; the management control is owner-bound; global
-bindings are shared storage under the same rule (§4.9, ADR-011 E.3); a transfer unit seals its
-region and dissolves again."
+"Conformance tests for shared storage as versioned cells (spec §4.14; ADR-011 E), transfer units
+(§4.17) and transfer endpoints (§4.18–4.20; Companion §1.5, §5; ADR-011 C.3–C.6): a write of a
+process-owned reference is rejected with BoundaryViolation before the cell changes while values,
+shared objects and protocol objects are stored (F-34.3-017); the read-only mode is checked before
+anything else; the management control is owner-bound; global bindings are shared storage under
+the same rule (§4.9, ADR-011 E.3); shared references outlive their manager (C-6-003); a transfer
+unit seals its region and dissolves again; and the endpoint protocol — publication racing
+recipient termination and claim (F-34.3-011), re-validation after a mutation of a defined unit
+(F-34.3-026), cancellation before and after claim acceptance (F-34.3-028), repeated claims
+(F-34.3-029), the sequential orders of claim and abandonment (F-34.3-030), recipient termination
+while the producer is pending (F-34.3-031), late completion after abandonment (F-34.3-032),
+managed discard leaving nothing claimable (F-34.3-033), no implicit claim through value or
+awaitOutcome (F-34.3-112), the receiver as a non-authorizing capture (F-34.3-146), and the
+stale shareability assessment (C-6-010, C-6-015, C-6-016). Every method cites its §34.3 or
+Companion §6 bullet.
+
+Recipients are tasks, so that a receiving domain can terminate inside a test; they create their
+receiver (TransferReceiver new), spawn the producer with futureTransferTo: (ADR-011 C.6) and
+report through SharedStorage cells — a receiver crosses into the log as a non-authorizing
+reference whose state any holder may read (§4.18.4, harness requirement 3) while claim and
+abandon stay bound to the recipient (OwnershipError elsewhere). Interleaving rows bind the
+runtime-internal checkpoints of ADR-011 A.1 to the roles 'producer' and 'recipient' with
+checkpoint:for:, one method per order. The endpoint tests are forward-written against ADR-011
+and fail until WS-F2 (transferReceiverCreate, transferClaim, transferAbandon, the transfer mode
+of childCreate, escrow publication with its checkpoints) and WS-C (TransferReceiver protocol,
+TransferResult build:, awaitOutcome) land; the methods say so."
 Class {
 	#name : #ConformanceTransferTest,
 	#superclass : #TestCase,
 	#category : 'Conformance-Transfer'
 }
+
+{ #category : #fixture }
+ConformanceTransferTest >> settle: aFuture [
+	"Yield until aFuture is terminal; answer it."
+	[ aFuture isPending ] whileTrue: [ Processor yield ].
+	^ aFuture
+]
+
+{ #category : #fixture }
+ConformanceTransferTest >> footprint [
+	"The admission-ledger footprint { children. childrenCapacity. endpoints. endpointsCapacity.
+	pendingEndpoints. readyEndpoints. abandonedEndpoints. discardedUnits. ... } (ADR-011 C.4)."
+	^ RuntimeDiagnostics ledgerCounts
+]
+
+{ #category : #fixture }
+ConformanceTransferTest >> readyEndpointsOf: aFootprint [
+	^ aFootprint at: 6
+]
+
+{ #category : #fixture }
+ConformanceTransferTest >> discardedUnitsOf: aFootprint [
+	^ aFootprint at: 8
+]
 
 { #category : #tests }
 ConformanceTransferTest >> testSharedWriteRejectsOwnedReferenceBeforeMutation [
@@ -83,12 +127,17 @@ ConformanceTransferTest >> testStorageControlIsOwnerBoundAndCellsAreNeverExposed
 
 { #category : #tests }
 ConformanceTransferTest >> testGlobalsAreSharedStorage [
-	| before |
+	| before previous |
 	"A global binding may not expose a process-owned reference (§4.9; ADR-011 E.3): the store
-	is rejected before the binding exists or changes; values and classes are fine."
+	is rejected before the binding exists or changes; values and classes are fine. The binding
+	survives the test (there is no removal protocol), so a later seed of the same image finds
+	the class the previous run bound: the test asserts the binding is unchanged by a rejected
+	store, not that it is absent."
+	previous := Smalltalk at: #ConformanceTransferScratch ifAbsent: [ #absent ].
 	self should: [ Smalltalk at: #ConformanceTransferScratch put: OrderedCollection new ] raise: BoundaryViolation.
-	self deny: (Smalltalk includesKey: #ConformanceTransferScratch).
+	self assert: (Smalltalk at: #ConformanceTransferScratch ifAbsent: [ #absent ]) == previous.
 	self should: [ Smalltalk at: #ConformanceTransferScratch put: [ 1 ] ] raise: BoundaryViolation.
+	self assert: (Smalltalk at: #ConformanceTransferScratch ifAbsent: [ #absent ]) == previous.
 	Smalltalk at: #ConformanceTransferScratch put: 3.
 	self assert: (Smalltalk at: #ConformanceTransferScratch) equals: 3.
 	self should: [ Smalltalk at: #ConformanceTransferScratch put: Array new ] raise: BoundaryViolation.
@@ -103,6 +152,36 @@ ConformanceTransferTest >> testGlobalsAreSharedStorage [
 	self assert: (3 boundaryAssessmentFor: #child mode: #repeatedSharing) == #admissible.
 	self should: [ 3 boundaryAssessmentFor: #shared mode: #sideways ] raise: InvalidArgument.
 	self should: [ 3 boundaryAssessmentFor: #nowhere mode: #transfer ] raise: InvalidArgument
+]
+
+{ #category : #tests }
+ConformanceTransferTest >> testSharedReferenceSurvivesManagerTermination [
+	<conforms: 'C-6-003'>
+	| manager reference readOnly |
+	"Companion §6 'shared references surviving manager termination' (§4.14.4 'Loss or
+	termination of that manager does not invalidate outstanding shared references'; Companion
+	§1.3): task M creates managed storage, writes through its read-write reference and answers
+	the reference; after M terminated the test reads the write, writes another cell, attenuates
+	to read-only and reads through it. The manager's control never crosses (owner-bound)."
+	manager := Task execute: [
+		| control readWrite |
+		control := SharedStorage managedSize: 2 initial: 0.
+		readWrite := control readWrite.
+		readWrite at: 1 put: 7.
+		readWrite ].
+	reference := manager observation value.
+	self assert: manager observation isCompleted.
+	self assert: reference class == SharedReference.
+	self assert: 7 equals: (reference at: 1).
+	reference at: 2 put: 8.
+	self assert: 8 equals: (reference at: 2).
+	readOnly := reference readOnly.
+	self assert: readOnly isReadOnly.
+	self assert: 8 equals: (readOnly at: 2).
+	self should: [ readOnly at: 1 put: 0 ] raise: OwnershipError.
+	self assert: 2 equals: reference size.
+	"The management capability itself is owner-bound and never crosses as a result."
+	self should: [ (Task execute: [ SharedStorage managedSize: 1 initial: 0 ]) observation value ] raise: IndependentFailure
 ]
 
 { #category : #tests }
@@ -130,4 +209,793 @@ ConformanceTransferTest >> testTransferUnitSealsAndDissolves [
 	self should: [ TransferUnit define: 3 ] raise: InvalidArgument.
 	"A dissolved unit's region can be sealed again by a fresh definition."
 	self assert: (TransferUnit define: region) isSealed
+]
+
+{ #category : #'tests - endpoints' }
+ConformanceTransferTest >> testRecipientTerminatesWhileProducerInsidePublication [
+	<conforms: 'F-34.3-011'>
+	| script log recipient before receiver producer |
+	"§34.3 'transfer races with acceptance and termination' (§4.18.3, §4.20.4; Companion §1.5),
+	order 1: recipient R creates its receiver, spawns producer P and terminates while P is held
+	inside publication at #escrowPublishBeforeAcceptance (ADR-011 A.1, C.3): R's termination
+	abandons the endpoint without waiting for P (#abandoned is observed before P moves), the
+	released publication re-validates the endpoint state and sends the unit to managed discard
+	(one more discarded unit, no ready endpoint), P's outcome is Succeeded, never Failed, and
+	nothing is claimable — the test is not the receiving domain (OwnershipError). Forward-written
+	against ADR-011 C.4–C.6, H.3 (WS-F2, WS-C)."
+	script := ScheduleScript named: #recipientTerminatesWhileProducerInsidePublication.
+	script checkpoint: #escrowPublishBeforeAcceptance for: #producer.
+	script checkpoint: #recipientReturns for: #recipient.
+	script checkpoint: #releasePublication.
+	script order: #escrowPublishBeforeAcceptance before: #recipientReturns.
+	script order: #releasePublication before: #escrowPublishBeforeAcceptance.
+	log := SharedStorage size: 2 initial: nil.
+	before := self footprint.
+	self runSchedule: script during: [
+		recipient := Task
+			execute: [
+				| endpoint |
+				Processor activeProcess name: 'recipient'.
+				endpoint := TransferReceiver new.
+				log at: 1 put: endpoint.
+				log at: 2 put: ([ Processor activeProcess name: 'producer'. TransferResult build: [ Array new: 3 ] ] futureTransferTo: endpoint).
+				Checkpoint reach: #recipientReturns.
+				#returned ]
+			snapshotting: #(log).
+		self assert: recipient observation value == #returned.
+		receiver := log at: 1.
+		producer := log at: 2.
+		self assert: receiver state == #abandoned.
+		self assert: producer isPending.
+		Checkpoint reach: #releasePublication.
+		self settle: producer ].
+	self assert: producer isCompleted.
+	self assert: receiver state == #abandoned.
+	self assert: (self discardedUnitsOf: before) + 1 equals: (self discardedUnitsOf: self footprint).
+	self assert: (self readyEndpointsOf: before) equals: (self readyEndpointsOf: self footprint).
+	self should: [ receiver claim ] raise: OwnershipError.
+	self should: [ receiver abandon ] raise: OwnershipError
+]
+
+{ #category : #'tests - endpoints' }
+ConformanceTransferTest >> testPublicationBeforeRecipientTermination [
+	<conforms: 'F-34.3-011'>
+	| script log recipient before receiver producer |
+	"§34.3 'transfer races with acceptance and termination', order 2: P publishes (the endpoint
+	is Ready, the unit in escrow) and R terminates without claiming: the endpoint becomes
+	Abandoned at R's termination and the escrowed unit goes to managed discard atomically
+	(§4.20.2, §4.20.4); nothing is claimable afterwards and the unit never returns to the
+	producer. Forward-written (WS-F2, WS-C)."
+	script := ScheduleScript named: #publicationBeforeRecipientTermination.
+	script checkpoint: #escrowPublished for: #producer.
+	script checkpoint: #recipientReturns for: #recipient.
+	script order: #escrowPublished before: #recipientReturns.
+	log := SharedStorage size: 3 initial: nil.
+	before := self footprint.
+	self runSchedule: script during: [
+		recipient := Task
+			execute: [
+				| endpoint |
+				Processor activeProcess name: 'recipient'.
+				endpoint := TransferReceiver new.
+				log at: 1 put: endpoint.
+				log at: 2 put: ([ Processor activeProcess name: 'producer'. TransferResult build: [ Array new: 3 ] ] futureTransferTo: endpoint).
+				Checkpoint reach: #recipientReturns.
+				log at: 3 put: endpoint state.
+				#returned ]
+			snapshotting: #(log).
+		self assert: recipient observation value == #returned.
+		receiver := log at: 1.
+		producer := log at: 2.
+		self settle: producer ].
+	self assert: (log at: 3) == #ready.
+	self assert: receiver state == #abandoned.
+	self assert: producer isCompleted.
+	self assert: (self discardedUnitsOf: before) + 1 equals: (self discardedUnitsOf: self footprint).
+	self assert: (self readyEndpointsOf: before) equals: (self readyEndpointsOf: self footprint).
+	self should: [ receiver claim ] raise: OwnershipError
+]
+
+{ #category : #'tests - endpoints' }
+ConformanceTransferTest >> testClaimBeforeRecipientTermination [
+	<conforms: 'F-34.3-011'>
+	| script log recipient before receiver producer |
+	"§34.3 'transfer races with acceptance and termination', order 3: R claims (the claim
+	acceptance moves the unit into R's domain) and terminates: the endpoint stays Claimed, the
+	unit is R-owned storage that termination makes inaccessible (Companion §1.2, §1.5 'Already
+	claimed units are not returned to escrow') and is neither in escrow nor discarded. The root's
+	size crosses as a value. Forward-written (WS-F2, WS-C)."
+	script := ScheduleScript named: #claimBeforeRecipientTermination.
+	script thread: #recipient sequence: #(claimAccepted recipientReturns).
+	log := SharedStorage size: 3 initial: nil.
+	before := self footprint.
+	self runSchedule: script during: [
+		recipient := Task
+			execute: [
+				| endpoint |
+				Processor activeProcess name: 'recipient'.
+				endpoint := TransferReceiver new.
+				log at: 1 put: endpoint.
+				log at: 2 put: ([ Processor activeProcess name: 'producer'. TransferResult build: [ Array new: 3 ] ] futureTransferTo: endpoint).
+				log at: 3 put: endpoint claim size.
+				Checkpoint reach: #recipientReturns.
+				#returned ]
+			snapshotting: #(log).
+		self assert: recipient observation value == #returned.
+		receiver := log at: 1.
+		producer := log at: 2.
+		self settle: producer ].
+	self assert: 3 equals: (log at: 3).
+	self assert: receiver state == #claimed.
+	self assert: producer isCompleted.
+	self assert: (self discardedUnitsOf: before) equals: (self discardedUnitsOf: self footprint).
+	self assert: (self readyEndpointsOf: before) equals: (self readyEndpointsOf: self footprint).
+	self should: [ receiver claim ] raise: OwnershipError
+]
+
+{ #category : #'tests - endpoints' }
+ConformanceTransferTest >> testMutationAfterUnitDefinitionFailsPublication [
+	<conforms: 'F-34.3-026'>
+	| log recipient before |
+	"§34.3 'transfer validation after mutation of a previously defined unit' (§4.18.3 'current
+	outgoing references', §4.17.2): the producer defines its unit, then stores a reference to
+	producer-owned storage outside the unit into the root and completes; publication validates
+	the current references and fails safely — the receiver is #failed, claim delivers the
+	boundary failure as a safe description, no escrow exists. The control stores a value instead
+	and the claim answers the root. Forward-written (WS-F2, WS-C)."
+	log := SharedStorage size: 5 initial: nil.
+	before := self footprint.
+	recipient := Task
+		execute: [
+			| endpoint producer control |
+			endpoint := TransferReceiver new.
+			producer := [
+				| root result |
+				result := TransferResult build: [ root := Array new: 3 ].
+				root at: 1 put: OrderedCollection new.
+				result ] futureTransferTo: endpoint.
+			log at: 1 put: ([ endpoint claim. #claimed ] on: Error do: [ :e | e return: e class name ]).
+			log at: 2 put: endpoint state.
+			log at: 3 put: producer state.
+			control := TransferReceiver new.
+			[ | root result |
+			  result := TransferResult build: [ root := Array new: 3 ].
+			  root at: 1 put: 'value'.
+			  result ] futureTransferTo: control.
+			log at: 4 put: (control claim at: 1).
+			log at: 5 put: control state.
+			#done ]
+		snapshotting: #(log).
+	self assert: recipient observation value == #done.
+	self assert: ((log at: 1) == #IndependentFailure or: [ (log at: 1) == #BoundaryViolation ]).
+	self assert: (log at: 2) == #failed.
+	self assert: (log at: 3) == #failed.
+	self assert: 'value' equals: (log at: 4).
+	self assert: (log at: 5) == #claimed.
+	self assert: (self readyEndpointsOf: before) equals: (self readyEndpointsOf: self footprint).
+	self assert: (self discardedUnitsOf: before) equals: (self discardedUnitsOf: self footprint)
+]
+
+{ #category : #'tests - endpoints' }
+ConformanceTransferTest >> testCancellationBeforeClaimAcceptance [
+	<conforms: 'F-34.3-028'>
+	| script log recipient before receiver |
+	"§34.3 'cancellation before and after claim acceptance' (§4.19.2 'Cancellation before
+	acceptance: no ownership change occurs'; §4.20.4), order 1: recipient task T claims a Ready
+	endpoint and is cancelled at the runtime-internal checkpoint #claimBeforeAcceptance (ADR-011
+	A.1): T is Cancelled, its ensure: logs no root, the endpoint is abandoned at T's termination
+	and the unit is discarded. Forward-written (WS-F2, WS-C)."
+	script := ScheduleScript named: #cancelBeforeClaimAcceptance.
+	script checkpoint: #claimBeforeAcceptance for: #recipient.
+	script checkpoint: #cancelRequested.
+	script order: #cancelRequested before: #claimBeforeAcceptance.
+	log := SharedStorage size: 2 initial: nil.
+	before := self footprint.
+	self runSchedule: script during: [
+		recipient := Task
+			execute: [
+				| endpoint root |
+				Processor activeProcess name: 'recipient'.
+				endpoint := TransferReceiver new.
+				log at: 1 put: endpoint.
+				[ TransferResult build: [ Array new: 3 ] ] futureTransferTo: endpoint.
+				[ endpoint state == #ready ] whileFalse: [ Processor yield ].
+				[ root := endpoint claim.
+				  Checkpoint reach: #claimReturned ]
+					ensure: [ log at: 2 put: (root ifNil: [ #none ] ifNotNil: [ :r | r size ]) ] ]
+			snapshotting: #(log).
+		Checkpoint await: #claimBeforeAcceptance.
+		recipient cancel.
+		Checkpoint reach: #cancelRequested.
+		self settle: recipient observation ].
+	receiver := log at: 1.
+	self assert: recipient observation isCancelled.
+	self assert: (log at: 2) == #none.
+	self assert: receiver state == #abandoned.
+	self assert: (self discardedUnitsOf: before) + 1 equals: (self discardedUnitsOf: self footprint).
+	self assert: (self readyEndpointsOf: before) equals: (self readyEndpointsOf: self footprint)
+]
+
+{ #category : #'tests - endpoints' }
+ConformanceTransferTest >> testCancellationAfterClaimAcceptance [
+	<conforms: 'F-34.3-028'>
+	| script log recipient before receiver |
+	"§34.3 'cancellation before and after claim acceptance' (§4.19.2 'Cancellation after
+	acceptance: ownership remains with the recipient ... cancellation does not return the unit to
+	escrow'), order 2: T is cancelled at the checkpoint right after claim returned: T is
+	Cancelled but its ensure: logs the root's size, the endpoint is Claimed and the unit is
+	T-owned — neither in escrow nor discarded. Forward-written (WS-F2, WS-C)."
+	script := ScheduleScript named: #cancelAfterClaimAcceptance.
+	script checkpoint: #claimReturned for: #recipient.
+	script checkpoint: #cancelRequested.
+	script order: #cancelRequested before: #claimReturned.
+	log := SharedStorage size: 2 initial: nil.
+	before := self footprint.
+	self runSchedule: script during: [
+		recipient := Task
+			execute: [
+				| endpoint root |
+				Processor activeProcess name: 'recipient'.
+				endpoint := TransferReceiver new.
+				log at: 1 put: endpoint.
+				[ TransferResult build: [ Array new: 3 ] ] futureTransferTo: endpoint.
+				[ endpoint state == #ready ] whileFalse: [ Processor yield ].
+				[ root := endpoint claim.
+				  Checkpoint reach: #claimReturned ]
+					ensure: [ log at: 2 put: (root ifNil: [ #none ] ifNotNil: [ :r | r size ]) ] ]
+			snapshotting: #(log).
+		Checkpoint await: #claimReturned.
+		recipient cancel.
+		Checkpoint reach: #cancelRequested.
+		self settle: recipient observation ].
+	receiver := log at: 1.
+	self assert: recipient observation isCancelled.
+	self assert: 3 equals: (log at: 2).
+	self assert: receiver state == #claimed.
+	self assert: (self discardedUnitsOf: before) equals: (self discardedUnitsOf: self footprint).
+	self assert: (self readyEndpointsOf: before) equals: (self readyEndpointsOf: self footprint)
+]
+
+{ #category : #'tests - endpoints' }
+ConformanceTransferTest >> testRepeatedClaimIsRejected [
+	<conforms: 'F-34.3-029'>
+	| log recipient |
+	"§34.3 'repeated claim rejection' (§4.19.3 'Claimed: signal AlreadyClaimed', §9.5 'Repeated
+	claims fail with a defined already-claimed condition'): the first claim answers the root,
+	the second signals AlreadyClaimed, the first root stays usable by the recipient and the state
+	stays #claimed. Forward-written (WS-F2, WS-C)."
+	log := SharedStorage size: 4 initial: nil.
+	recipient := Task
+		execute: [
+			| endpoint root |
+			endpoint := TransferReceiver new.
+			[ TransferResult build: [ Array with: 1 with: 2 with: 3 ] ] futureTransferTo: endpoint.
+			root := endpoint claim.
+			log at: 1 put: root size.
+			log at: 2 put: ([ endpoint claim. #claimedAgain ] on: AlreadyClaimed do: [ :e | e return: #alreadyClaimed ]).
+			root at: 1 put: 9.
+			log at: 3 put: (root at: 1).
+			log at: 4 put: endpoint state.
+			#done ]
+		snapshotting: #(log).
+	self assert: recipient observation value == #done.
+	self assert: 3 equals: (log at: 1).
+	self assert: (log at: 2) == #alreadyClaimed.
+	self assert: 9 equals: (log at: 3).
+	self assert: (log at: 4) == #claimed
+]
+
+{ #category : #'tests - endpoints' }
+ConformanceTransferTest >> testClaimAndAbandonmentAreOrderedAgainstTheEndpointState [
+	<conforms: 'F-34.3-030'>
+	| log recipient before |
+	"§34.3 'claim racing with abandonment' (§4.20.5), the two sequential orders inside the one
+	receiving domain of M2 — the concurrent race is
+	mt-conformance::ledger_rows::claim_racing_abandonment_accepts_exactly_one (ADR-011 I): claim
+	then abandon leaves the unit the recipient's and abandon signals TransferStateError; abandon
+	then claim delivers TransferAbandoned and establishes no recipient authority; in neither
+	order is a unit both delivered and discarded. Forward-written (WS-F2, WS-C)."
+	log := SharedStorage size: 6 initial: nil.
+	before := self footprint.
+	recipient := Task
+		execute: [
+			| first second root |
+			first := TransferReceiver new.
+			[ TransferResult build: [ Array with: 1 with: 2 with: 3 ] ] futureTransferTo: first.
+			root := first claim.
+			log at: 1 put: root size.
+			log at: 2 put: ([ first abandon. #abandoned ] on: TransferStateError do: [ :e | e return: #stateError ]).
+			log at: 3 put: first state.
+			second := TransferReceiver new.
+			[ TransferResult build: [ Array new: 3 ] ] futureTransferTo: second.
+			[ second state == #ready ] whileFalse: [ Processor yield ].
+			second abandon.
+			log at: 4 put: second state.
+			log at: 5 put: ([ second claim. #claimed ] on: TransferAbandoned do: [ :e | e return: #abandonedCondition ]).
+			log at: 6 put: (root at: 1).
+			#done ]
+		snapshotting: #(log).
+	self assert: recipient observation value == #done.
+	self assert: 3 equals: (log at: 1).
+	self assert: (log at: 2) == #stateError.
+	self assert: (log at: 3) == #claimed.
+	self assert: (log at: 4) == #abandoned.
+	self assert: (log at: 5) == #abandonedCondition.
+	self assert: 1 equals: (log at: 6).
+	self assert: (self discardedUnitsOf: before) + 1 equals: (self discardedUnitsOf: self footprint)
+]
+
+{ #category : #'tests - endpoints' }
+ConformanceTransferTest >> testRecipientTerminatesWhileProducerPending [
+	<conforms: 'F-34.3-031'>
+	| script log recipient before receiver producer |
+	"§34.3 'recipient termination while a producer is pending' (§4.20.4 'It does not wait for a
+	noncooperating producer to terminate'; Companion §1.5), order 1: R spawns P, which holds at
+	an application checkpoint before building its result, and returns without claiming: the
+	endpoint is #abandoned at R's termination while P has not moved; P is then released,
+	completes, and its valid transfer result goes directly to managed discard (§4.20.2); P's
+	outcome is Succeeded, never Failed, and nothing is claimable. Forward-written (WS-F2, WS-C)."
+	script := ScheduleScript named: #recipientTerminatesWhileProducerPending.
+	script checkpoint: #producerWorking for: #producer.
+	script checkpoint: #recipientReturns for: #recipient.
+	script checkpoint: #releaseProducer.
+	script order: #producerWorking before: #recipientReturns.
+	script order: #releaseProducer before: #producerWorking.
+	log := SharedStorage size: 2 initial: nil.
+	before := self footprint.
+	self runSchedule: script during: [
+		recipient := Task
+			execute: [
+				| endpoint |
+				Processor activeProcess name: 'recipient'.
+				endpoint := TransferReceiver new.
+				log at: 1 put: endpoint.
+				log at: 2 put: ([ Processor activeProcess name: 'producer'. Checkpoint reach: #producerWorking. TransferResult build: [ Array new: 3 ] ] futureTransferTo: endpoint).
+				Checkpoint reach: #recipientReturns.
+				#returned ]
+			snapshotting: #(log).
+		self assert: recipient observation value == #returned.
+		receiver := log at: 1.
+		producer := log at: 2.
+		self assert: receiver state == #abandoned.
+		self assert: producer isPending.
+		Checkpoint reach: #releaseProducer.
+		self settle: producer ].
+	self assert: producer isCompleted.
+	self assert: receiver state == #abandoned.
+	self assert: (self discardedUnitsOf: before) + 1 equals: (self discardedUnitsOf: self footprint).
+	self assert: (self readyEndpointsOf: before) equals: (self readyEndpointsOf: self footprint)
+]
+
+{ #category : #'tests - endpoints' }
+ConformanceTransferTest >> testProducerPublishesBeforeRecipientTerminates [
+	<conforms: 'F-34.3-031'>
+	| script log recipient before receiver producer |
+	"§34.3 'recipient termination while a producer is pending', order 2 (the control): P
+	publishes first — the endpoint is #ready when R returns — and R's termination abandons the
+	Ready endpoint, discarding the escrowed unit; P's outcome is the same Succeeded as in order 1.
+	Forward-written (WS-F2, WS-C)."
+	script := ScheduleScript named: #producerPublishesBeforeRecipientTerminates.
+	script checkpoint: #escrowPublished for: #producer.
+	script checkpoint: #recipientReturns for: #recipient.
+	script order: #escrowPublished before: #recipientReturns.
+	log := SharedStorage size: 3 initial: nil.
+	before := self footprint.
+	self runSchedule: script during: [
+		recipient := Task
+			execute: [
+				| endpoint |
+				Processor activeProcess name: 'recipient'.
+				endpoint := TransferReceiver new.
+				log at: 1 put: endpoint.
+				log at: 2 put: ([ Processor activeProcess name: 'producer'. TransferResult build: [ Array new: 3 ] ] futureTransferTo: endpoint).
+				Checkpoint reach: #recipientReturns.
+				log at: 3 put: endpoint state.
+				#returned ]
+			snapshotting: #(log).
+		self assert: recipient observation value == #returned.
+		receiver := log at: 1.
+		producer := log at: 2.
+		self settle: producer ].
+	self assert: (log at: 3) == #ready.
+	self assert: producer isCompleted.
+	self assert: receiver state == #abandoned.
+	self assert: (self discardedUnitsOf: before) + 1 equals: (self discardedUnitsOf: self footprint)
+]
+
+{ #category : #'tests - endpoints' }
+ConformanceTransferTest >> testAbandonmentWhileProducerInsidePublication [
+	<conforms: 'F-34.3-032'>
+	| script log recipient before |
+	"§34.3 'late producer completion after endpoint abandonment' (§4.20.2 'If a valid transfer
+	result subsequently reaches publication, the runtime atomically revokes producer authority
+	and sends the unit directly to managed discard. It never becomes claimable'), order 1: the
+	recipient abandons the Pending endpoint while P is held inside masked publication at
+	#escrowPublishBeforeAcceptance (the hold keeps the mask, so the abandonment's cancellation
+	request is not delivered there, ADR-011 A.1, C.3): the released publication completes into
+	managed discard, the endpoint stays Abandoned, claim delivers the abandoned condition and P
+	is Completed, never Failed. Forward-written (WS-F2, WS-C)."
+	script := ScheduleScript named: #abandonWhileProducerInsidePublication.
+	script checkpoint: #escrowPublishBeforeAcceptance for: #producer.
+	script checkpoint: #abandonRequested for: #recipient.
+	script order: #abandonRequested before: #escrowPublishBeforeAcceptance.
+	log := SharedStorage size: 4 initial: nil.
+	before := self footprint.
+	self runSchedule: script during: [
+		recipient := Task
+			execute: [
+				| endpoint producer |
+				Processor activeProcess name: 'recipient'.
+				endpoint := TransferReceiver new.
+				producer := [ Processor activeProcess name: 'producer'. TransferResult build: [ Array new: 3 ] ] futureTransferTo: endpoint.
+				Checkpoint await: #escrowPublishBeforeAcceptance.
+				endpoint abandon.
+				Checkpoint reach: #abandonRequested.
+				[ producer isPending ] whileTrue: [ Processor yield ].
+				log at: 1 put: endpoint state.
+				log at: 2 put: producer state.
+				log at: 3 put: ([ endpoint claim. #claimed ] on: TransferAbandoned do: [ :e | e return: #abandonedCondition ]).
+				#done ]
+			snapshotting: #(log).
+		self assert: recipient observation value == #done ].
+	self assert: (log at: 1) == #abandoned.
+	self assert: (log at: 2) == #completed.
+	self assert: (log at: 3) == #abandonedCondition.
+	self assert: (self discardedUnitsOf: before) + 1 equals: (self discardedUnitsOf: self footprint).
+	self assert: (self readyEndpointsOf: before) equals: (self readyEndpointsOf: self footprint)
+]
+
+{ #category : #'tests - endpoints' }
+ConformanceTransferTest >> testAbandonmentBeforeProducerOffers [
+	<conforms: 'F-34.3-032'>
+	| script log recipient before |
+	"§34.3 'late producer completion after endpoint abandonment', order 2 (§4.20.2 'If the
+	producer instead fails or is cancelled before offering a transfer result, no unaccepted unit
+	is silently taken from it'): the abandonment of the Pending endpoint requests P's
+	cancellation while P holds at an application checkpoint before offering; P is cancelled
+	there and its ensure: still reads its unit's root; the endpoint is Abandoned, claim delivers
+	the abandoned condition and no unit was discarded. Forward-written (WS-F2, WS-C)."
+	script := ScheduleScript named: #abandonBeforeProducerOffers.
+	script checkpoint: #producerWorking for: #producer.
+	script checkpoint: #abandonRequested for: #recipient.
+	script order: #abandonRequested before: #producerWorking.
+	log := SharedStorage size: 5 initial: nil.
+	before := self footprint.
+	self runSchedule: script during: [
+		recipient := Task
+			execute: [
+				| endpoint producer |
+				Processor activeProcess name: 'recipient'.
+				endpoint := TransferReceiver new.
+				producer := [
+					| region root unit |
+					Processor activeProcess name: 'producer'.
+					region := OwnedRegion create.
+					root := region allocateDuring: [ Array new: 3 ].
+					unit := TransferUnit define: region.
+					[ Checkpoint reach: #producerWorking.
+					  TransferResult root: root unit: unit ]
+						ensure: [ log at: 5 put: root size ] ] futureSnapshotting: #(log) transferTo: endpoint.
+				Checkpoint await: #producerWorking.
+				endpoint abandon.
+				Checkpoint reach: #abandonRequested.
+				[ producer isPending ] whileTrue: [ Processor yield ].
+				log at: 1 put: endpoint state.
+				log at: 2 put: producer state.
+				log at: 3 put: ([ endpoint claim. #claimed ] on: TransferAbandoned do: [ :e | e return: #abandonedCondition ]).
+				#done ]
+			snapshotting: #(log).
+		self assert: recipient observation value == #done ].
+	self assert: (log at: 1) == #abandoned.
+	self assert: (log at: 2) == #cancelled.
+	self assert: (log at: 3) == #abandonedCondition.
+	self assert: 3 equals: (log at: 5).
+	self assert: (self discardedUnitsOf: before) equals: (self discardedUnitsOf: self footprint)
+]
+
+{ #category : #'tests - endpoints' }
+ConformanceTransferTest >> testAbandonmentAfterReady [
+	<conforms: 'F-34.3-032'>
+	| script log recipient before |
+	"§34.3 'late producer completion after endpoint abandonment', order 3 (§4.20.2 'For a Ready
+	endpoint: the endpoint becomes Abandoned and its escrowed unit becomes inaccessible under
+	managed discard, atomically'; §4.20.3 idempotence): the recipient abandons after
+	#escrowPublished: Abandoned and discarded at once, claim delivers the abandoned condition, a
+	second abandon is a no-op and P's outcome is Completed. Forward-written (WS-F2, WS-C)."
+	script := ScheduleScript named: #abandonAfterReady.
+	script checkpoint: #escrowPublished for: #producer.
+	script checkpoint: #readyObserved for: #recipient.
+	script order: #escrowPublished before: #readyObserved.
+	log := SharedStorage size: 5 initial: nil.
+	before := self footprint.
+	self runSchedule: script during: [
+		recipient := Task
+			execute: [
+				| endpoint producer |
+				Processor activeProcess name: 'recipient'.
+				endpoint := TransferReceiver new.
+				producer := [ Processor activeProcess name: 'producer'. TransferResult build: [ Array new: 3 ] ] futureTransferTo: endpoint.
+				Checkpoint reach: #readyObserved.
+				log at: 1 put: endpoint state.
+				endpoint abandon.
+				log at: 2 put: endpoint state.
+				log at: 3 put: ([ endpoint claim. #claimed ] on: TransferAbandoned do: [ :e | e return: #abandonedCondition ]).
+				log at: 4 put: ([ endpoint abandon. #idempotent ] on: Error do: [ :e | e return: e class name ]).
+				[ producer isPending ] whileTrue: [ Processor yield ].
+				log at: 5 put: producer state.
+				#done ]
+			snapshotting: #(log).
+		self assert: recipient observation value == #done ].
+	self assert: (log at: 1) == #ready.
+	self assert: (log at: 2) == #abandoned.
+	self assert: (log at: 3) == #abandonedCondition.
+	self assert: (log at: 4) == #idempotent.
+	self assert: (log at: 5) == #completed.
+	self assert: (self discardedUnitsOf: before) + 1 equals: (self discardedUnitsOf: self footprint).
+	self assert: (self readyEndpointsOf: before) equals: (self readyEndpointsOf: self footprint)
+]
+
+{ #category : #'tests - endpoints' }
+ConformanceTransferTest >> testManagedDiscardLeavesNothingClaimable [
+	<conforms: 'F-34.3-033'>
+	| log recipient before |
+	"§34.3 'managed discard without authority revival through retained aliases' (§4.20.1), the
+	consequences observable in the image — the barrier assertion on retained aliases is
+	mt-conformance::ledger_rows::managed_discard_revives_no_authority_through_retained_aliases
+	(ADR-011 I): after a Ready endpoint is abandoned its state is #abandoned, claim delivers the
+	abandoned condition, abandoning again is idempotent, the unit counts as discarded and the
+	producer's outcome stays Completed; no retained reference of the producer ever reaches the
+	recipient (its root crossed only as a size). Forward-written (WS-F2, WS-C)."
+	log := SharedStorage size: 4 initial: nil.
+	before := self footprint.
+	recipient := Task
+		execute: [
+			| endpoint producer |
+			endpoint := TransferReceiver new.
+			producer := [ TransferResult build: [ Array new: 3 ] ] futureTransferTo: endpoint.
+			[ endpoint state == #ready ] whileFalse: [ Processor yield ].
+			endpoint abandon.
+			log at: 1 put: endpoint state.
+			log at: 2 put: ([ endpoint claim. #claimed ] on: TransferAbandoned do: [ :e | e return: #abandonedCondition ]).
+			log at: 3 put: ([ endpoint abandon. #idempotent ] on: Error do: [ :e | e return: e class name ]).
+			log at: 4 put: producer state.
+			#done ]
+		snapshotting: #(log).
+	self assert: recipient observation value == #done.
+	self assert: (log at: 1) == #abandoned.
+	self assert: (log at: 2) == #abandonedCondition.
+	self assert: (log at: 3) == #idempotent.
+	self assert: (log at: 4) == #completed.
+	self assert: (self discardedUnitsOf: before) + 1 equals: (self discardedUnitsOf: self footprint).
+	self assert: (self readyEndpointsOf: before) equals: (self readyEndpointsOf: self footprint)
+]
+
+{ #category : #'tests - endpoints' }
+ConformanceTransferTest >> testNoImplicitClaimOfTransferResultStorage [
+	<conforms: 'F-34.3-112'>
+	| log recipient |
+	"§34.3 'no implicit claim of transfer-result storage' (§4.18.1 'Ordinary value or join must
+	not implicitly claim the transfer', §9.5, §9.8.5 'It cannot claim storage, expose escrowed
+	contents, or discharge an unclaimed-result obligation'): on the producer's observation
+	handle value and awaitOutcome answer no contents (the transfer-mode child's outcome is
+	Succeeded with nil, ADR-011 C.3) and claim nothing — the endpoint stays #ready —, the
+	receiver has no value protocol, and one claim then answers the root. Forward-written
+	(WS-F2, WS-C)."
+	log := SharedStorage size: 7 initial: nil.
+	recipient := Task
+		execute: [
+			| endpoint producer |
+			endpoint := TransferReceiver new.
+			producer := [ TransferResult build: [ Array new: 3 ] ] futureTransferTo: endpoint.
+			log at: 1 put: producer value.
+			log at: 2 put: producer awaitOutcome isSucceeded.
+			log at: 3 put: endpoint state.
+			log at: 4 put: ([ endpoint value. #answered ] on: Error do: [ :e | e return: #rejected ]).
+			log at: 5 put: endpoint state.
+			log at: 6 put: endpoint claim size.
+			log at: 7 put: endpoint state.
+			#done ]
+		snapshotting: #(log).
+	self assert: recipient observation value == #done.
+	self assert: (log at: 1) isNil.
+	self assert: (log at: 2).
+	self assert: (log at: 3) == #ready.
+	self assert: (log at: 4) == #rejected.
+	self assert: (log at: 5) == #ready.
+	self assert: 3 equals: (log at: 6).
+	self assert: (log at: 7) == #claimed
+]
+
+{ #category : #'tests - endpoints' }
+ConformanceTransferTest >> testTransferReceiverCaptureGrantsObservationOnly [
+	<conforms: 'F-34.3-146'>
+	| receiver observer claimer |
+	"§34.3 'owned, borrowed, and actor-exclusive captures being rejected' (§6.9.3; §8.11.2
+	'Transfer receiver ... bound to its receiving ownership domain'; ADR-011 C.5), the
+	transfer-receiver leg of SafeCallableTest >> testOwnedAndOwnerBoundCapturesAreRejected: a
+	receiver is neither owned storage nor an owner-bound capability but a non-authorizing
+	reference, so a safe callable may capture it and observe its state anywhere, while claim and
+	abandon through the capture fail with OwnershipError before inspection in every process but
+	the recipient's (§8.11.8) — the futures deliver that failure — and the endpoint is unchanged.
+	Forward-written: TransferReceiver new, state, claim, abandon (WS-F2, WS-C)."
+	receiver := TransferReceiver new.
+	self assert: receiver state == #pending.
+	observer := [ receiver state ] asSafeCallableSnapshotting: #(receiver).
+	self assert: observer value == #pending.
+	self assert: ([ observer value ] futureSnapshotting: #(observer)) value == #pending.
+	claimer := [ receiver claim ] asSafeCallableSnapshotting: #(receiver).
+	self should: [ ([ claimer value ] futureSnapshotting: #(claimer)) value ] raise: IndependentFailure.
+	self should: [ ([ receiver abandon ] futureSnapshotting: #(receiver)) value ] raise: IndependentFailure.
+	self assert: receiver state == #pending.
+	self assert: (receiver boundaryAssessmentFor: #child mode: #repeatedSharing) == #admissible
+]
+
+{ #category : #'tests - assessment' }
+ConformanceTransferTest >> testOutgoingReferenceMutationBetweenAssessmentAndAcceptance [
+	<conforms: 'C-6-010'>
+	| log recipient before |
+	"Companion §6 'outgoing-reference mutation between preliminary checking and acceptance'
+	(Companion §5.3 'A preliminary assessment does not ... freeze outgoing references', §5.4):
+	the producer assesses an element of its transfer root for transfer (admissible), then stores
+	a reference to producer-owned storage outside the unit into the root and completes: the
+	actual publication validates again and rejects — receiver #failed, claim delivers the safe
+	failure, no escrow and no recipient authority. The assessment was data, never authority.
+	Forward-written (WS-F2, WS-C)."
+	log := SharedStorage size: 4 initial: nil.
+	before := self footprint.
+	recipient := Task
+		execute: [
+			| endpoint producer |
+			endpoint := TransferReceiver new.
+			producer := [
+				| root result |
+				result := TransferResult build: [ root := Array with: 1 with: 'two' with: 3 ].
+				log at: 1 put: ((root at: 2) boundaryAssessmentFor: #child mode: #transfer).
+				root at: 2 put: OrderedCollection new.
+				result ] futureSnapshotting: #(log) transferTo: endpoint.
+			log at: 2 put: ([ endpoint claim. #claimed ] on: Error do: [ :e | e return: e class name ]).
+			log at: 3 put: endpoint state.
+			log at: 4 put: producer state.
+			#done ]
+		snapshotting: #(log).
+	self assert: recipient observation value == #done.
+	self assert: (log at: 1) == #admissible.
+	self deny: (log at: 2) == #claimed.
+	self assert: (log at: 3) == #failed.
+	self assert: (log at: 4) == #failed.
+	self assert: (self readyEndpointsOf: before) equals: (self readyEndpointsOf: self footprint).
+	self assert: (self discardedUnitsOf: before) equals: (self discardedUnitsOf: self footprint)
+]
+
+{ #category : #'tests - assessment' }
+ConformanceTransferTest >> testAssessedThenAbandonedBeforePublication [
+	<conforms: 'C-6-015'>
+	<conforms: 'C-6-016'>
+	| script log recipient before |
+	"Companion §6 'a positive shareability assessment becoming stale through revocation' and
+	'actual boundary validation rejecting that stale assessment without partial effect'
+	(Companion §5.3 'A positive assessment may become stale before use', §5.4), order 1:
+	producer P assesses the elements of its transfer root (admissible), logs the verdict and
+	holds at #assessed; the recipient abandons the Pending endpoint — the revocation a holder can
+	observe in M2 (ADR-011 I) — and releases P, which publishes: the recorded assessment is
+	unchanged data while the endpoint is Abandoned, the publication establishes nothing
+	claimable (claim delivers the abandoned condition), no recipient authority exists and P's
+	outcome is Completed, not Failed. Forward-written (WS-F2, WS-C)."
+	script := ScheduleScript named: #assessedThenAbandonedBeforePublication.
+	script checkpoint: #assessed for: #producer.
+	script checkpoint: #abandonRequested for: #recipient.
+	script order: #abandonRequested before: #assessed.
+	log := SharedStorage size: 5 initial: nil.
+	before := self footprint.
+	self runSchedule: script during: [
+		recipient := Task
+			execute: [
+				| endpoint producer |
+				Processor activeProcess name: 'recipient'.
+				endpoint := TransferReceiver new.
+				producer := [
+					| root result |
+					Processor activeProcess name: 'producer'.
+					result := TransferResult build: [ root := Array with: 1 with: 'two' ].
+					log at: 1 put: ((root at: 2) boundaryAssessmentFor: #child mode: #transfer).
+					Checkpoint reach: #assessed.
+					result ] futureSnapshotting: #(log) transferTo: endpoint.
+				Checkpoint await: #assessed.
+				endpoint abandon.
+				Checkpoint reach: #abandonRequested.
+				[ producer isPending ] whileTrue: [ Processor yield ].
+				log at: 2 put: endpoint state.
+				log at: 3 put: ([ endpoint claim. #claimed ] on: TransferAbandoned do: [ :e | e return: #abandonedCondition ]).
+				log at: 4 put: producer state.
+				#done ]
+			snapshotting: #(log).
+		self assert: recipient observation value == #done ].
+	self assert: (log at: 1) == #admissible.
+	self assert: (log at: 2) == #abandoned.
+	self assert: (log at: 3) == #abandonedCondition.
+	self assert: (log at: 4) == #completed.
+	self assert: (self readyEndpointsOf: before) equals: (self readyEndpointsOf: self footprint).
+	self assert: (self discardedUnitsOf: before) + 1 equals: (self discardedUnitsOf: self footprint)
+]
+
+{ #category : #'tests - assessment' }
+ConformanceTransferTest >> testAssessedThenPublishedThenAbandoned [
+	<conforms: 'C-6-015'>
+	<conforms: 'C-6-016'>
+	| script log recipient before |
+	"Companion §6 'a positive shareability assessment becoming stale through revocation' and
+	'actual boundary validation rejecting that stale assessment without partial effect', order 2
+	(the control): P assesses and publishes (Ready) before the recipient abandons at
+	#escrowPublished: the assessment stays positive data, the escrowed unit is discarded with
+	the abandonment, claim delivers the abandoned condition, P is Completed. Forward-written
+	(WS-F2, WS-C)."
+	script := ScheduleScript named: #assessedThenPublishedThenAbandoned.
+	script checkpoint: #escrowPublished for: #producer.
+	script checkpoint: #readyObserved for: #recipient.
+	script order: #escrowPublished before: #readyObserved.
+	log := SharedStorage size: 5 initial: nil.
+	before := self footprint.
+	self runSchedule: script during: [
+		recipient := Task
+			execute: [
+				| endpoint producer |
+				Processor activeProcess name: 'recipient'.
+				endpoint := TransferReceiver new.
+				producer := [
+					| root result |
+					Processor activeProcess name: 'producer'.
+					result := TransferResult build: [ root := Array with: 1 with: 'two' ].
+					log at: 1 put: ((root at: 2) boundaryAssessmentFor: #child mode: #transfer).
+					result ] futureSnapshotting: #(log) transferTo: endpoint.
+				Checkpoint reach: #readyObserved.
+				log at: 5 put: endpoint state.
+				endpoint abandon.
+				[ producer isPending ] whileTrue: [ Processor yield ].
+				log at: 2 put: endpoint state.
+				log at: 3 put: ([ endpoint claim. #claimed ] on: TransferAbandoned do: [ :e | e return: #abandonedCondition ]).
+				log at: 4 put: producer state.
+				#done ]
+			snapshotting: #(log).
+		self assert: recipient observation value == #done ].
+	self assert: (log at: 1) == #admissible.
+	self assert: (log at: 5) == #ready.
+	self assert: (log at: 2) == #abandoned.
+	self assert: (log at: 3) == #abandonedCondition.
+	self assert: (log at: 4) == #completed.
+	self assert: (self discardedUnitsOf: before) + 1 equals: (self discardedUnitsOf: self footprint)
+]
+
+{ #category : #'tests - assessment' }
+ConformanceTransferTest >> testDissolvedUnitFailsPublicationAfterPositiveAssessment [
+	<conforms: 'C-6-016'>
+	| log recipient before |
+	"Companion §6 'actual boundary validation rejecting that stale assessment without partial
+	effect', the same-process revocation (ADR-011 I: unit dissolution is the other revocation a
+	holder can observe in M2): the producer assesses its result's elements (admissible), then
+	dissolves the unit and completes: publication finds no sealed unit and fails safely — the
+	receiver is #failed, claim delivers the failure, no escrow exists. Forward-written (WS-F2,
+	WS-C: TransferResult >> unit, TransferUnit >> unseal)."
+	log := SharedStorage size: 4 initial: nil.
+	before := self footprint.
+	recipient := Task
+		execute: [
+			| endpoint producer |
+			endpoint := TransferReceiver new.
+			producer := [
+				| root result |
+				result := TransferResult build: [ root := Array with: 1 with: 'two' ].
+				log at: 1 put: ((root at: 2) boundaryAssessmentFor: #child mode: #transfer).
+				result unit unseal.
+				result ] futureSnapshotting: #(log) transferTo: endpoint.
+			log at: 2 put: ([ endpoint claim. #claimed ] on: Error do: [ :e | e return: e class name ]).
+			log at: 3 put: endpoint state.
+			log at: 4 put: producer state.
+			#done ]
+		snapshotting: #(log).
+	self assert: recipient observation value == #done.
+	self assert: (log at: 1) == #admissible.
+	self deny: (log at: 2) == #claimed.
+	self assert: (log at: 3) == #failed.
+	self assert: (log at: 4) == #failed.
+	self assert: (self readyEndpointsOf: before) equals: (self readyEndpointsOf: self footprint)
 ]

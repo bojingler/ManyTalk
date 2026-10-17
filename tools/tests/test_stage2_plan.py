@@ -150,6 +150,33 @@ class CheckTests(PlanCase):
         self.assertIn("F-34.3-006: ambiguity, when present, is a non-empty string",
                       stage2_plan.check_row(entry("F-34.3-006", ambiguity="")))
 
+    def test_rust_harness_rows_are_linked_to_mt_conformance_tests(self):
+        rust = "mt-conformance::ledger_rows::claim_racing_abandonment_accepts_exactly_one"
+        rows = [entry("F-34.3-006"), entry("F-34.3-028", form="rust-harness", package="mt-conformance"),
+                entry("X-27.6.10-01", form="fault-injection", package="Conformance-Exhaustion")]
+        ids = ["F-34.3-006", "F-34.3-028", "X-27.6.10-01"]
+        # Without the matrix tests the link check is skipped; with them a rust-harness row needs a Rust name
+        # and no other row may carry one.
+        self.assertEqual(stage2_plan.check_plan(rows, ids), [])
+        self.assertEqual(stage2_plan.check_plan(rows, ids, {"F-34.3-028": [rust, "P.C>>testCompanion"]}), [])
+        self.assertEqual(stage2_plan.check_plan(rows, ids, {"F-34.3-028": []}), [])
+        self.assertEqual(stage2_plan.check_plan(rows, ids, {"F-34.3-028": ["P.C>>testCompanion"]}),
+                         ["F-34.3-028: a rust-harness row with tests must list an mt-conformance::module::test"])
+        self.assertEqual(stage2_plan.check_plan(rows, ids, {"F-34.3-006": [rust]}),
+                         [f"F-34.3-006: only rust-harness rows list mt-conformance:: tests ({rust})"])
+        # Through main, against a matrix whose rust-harness row lists only a corpus test.
+        self.reqs[1].tests = ["P.C>>testCompanion"]
+        self.reqs[1].status = "planned"
+        self.write_matrix(self.reqs)
+        self.write_plan(rows)
+        code, _, err = self.run_plan("--check")
+        self.assertEqual(code, 1)
+        self.assertIn("F-34.3-028: a rust-harness row with tests must list an mt-conformance::module::test", err)
+        self.reqs[1].tests = [rust, "P.C>>testCompanion"]
+        self.write_matrix(self.reqs)
+        code, out, err = self.run_plan("--check")
+        self.assertEqual(code, 0, err)
+
     def test_unreadable_inputs(self):
         self.write_plan(self.good)
         code, _, err = self.run_main(stage2_plan.main, ["--check", "--matrix", str(self.root / "nope.toml"),

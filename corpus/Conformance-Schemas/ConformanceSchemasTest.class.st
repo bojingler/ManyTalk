@@ -4,8 +4,11 @@ delivery): tag identity (F-34.3-173), schemaless subclasses (174), extraction wi
 methods of the exception (175), reconstruction without constructors (176), typed delivery caught
 by class with its payload (177), omissions (178), complete value payloads and the admissibility
 of embedded references (179), descriptive delivery and truncation (182), bounded causal chains
-(183) and fresh non-resumable reconstructions (185). The rows' future legs (awaitOutcome, value)
-arrive with childCreate."
+(183), fresh non-resumable reconstructions (185), the immutability of an established schema and
+its survival of code edits and rebinding (186), and repeated outcome observations exposing safe
+records rather than the producer's exception (188, through a future: awaitOutcome for the data
+and value for the control-delivering reconstruction, §19.11.10 — forward-written against
+ADR-011 H.1 and F.3 until WS-F2 and WS-C land)."
 Class {
 	#name : #ConformanceSchemasTest,
 	#superclass : #TestCase,
@@ -236,4 +239,71 @@ ConformanceSchemasTest >> testReconstructionIsFreshAndNotResumable [
 	self assert: resumed equals: 7.
 	self should: [ [ r signal ] on: ConformanceResumableFailure do: [ :e | e resume: 7 ] ] raise: ProtectedSemanticsError.
 	self deny: d reconstruct == r
+]
+
+{ #category : #tests }
+ConformanceSchemasTest >> testEstablishedSchemaIsImmutableAndSurvivesRebinding [
+	<conforms: 'F-34.3-186'>
+	| schema version d |
+	"§34.3 'schema-changing edits being rejected or routed to a new class and descriptor'
+	(§19.11.12; ADR-011 F.2 'Schema-changing edits'), the legs testable in M2: the established
+	descriptor is frozen (instVarAt:put: → ImmutableError, isReadOnly), evaluating code leaves
+	schema, tag and version untouched, and rebinding the class name leaves existing descriptions,
+	their tag identity and the class's schema unchanged. The layout-change leg — a changed
+	#escapeSchema rejected or routed to a new class and descriptor — is M7's code-modification
+	protocol (§28.3)."
+	schema := ExceptionEscapeSchema for: ConformanceTwinA.
+	version := schema version.
+	d := FailureDescription of: (ConformanceTwinA new messageText: 'before'; yourself).
+	self assert: schema isReadOnly.
+	self should: [ schema instVarAt: 2 put: #Other ] raise: ImmutableError.
+	self should: [ schema instVarAt: 1 put: ConformanceTwinB ] raise: ImmutableError.
+	self assert: schema tagName == #Twin.
+	self assert: schema exceptionClass == ConformanceTwinA.
+	Compiler evaluate: 'ConformanceTwinA new messageText: ''edit''; yourself'.
+	self assert: (ExceptionEscapeSchema for: ConformanceTwinA) == schema.
+	self assert: schema version equals: version.
+	[ Smalltalk at: #ConformanceTwinA put: 3.
+	  self assert: (Smalltalk at: #ConformanceTwinA) equals: 3.
+	  self assert: d schema == schema.
+	  self assert: d tag == #Twin.
+	  self assert: (ExceptionEscapeSchema for: schema exceptionClass) == schema.
+	  self assert: d reconstruct class == schema exceptionClass ]
+		ensure: [ Smalltalk at: #ConformanceTwinA put: schema exceptionClass ].
+	self assert: (Smalltalk at: #ConformanceTwinA) == schema exceptionClass.
+	self assert: (ExceptionEscapeSchema for: ConformanceTwinA) == schema.
+	self assert: schema version equals: version.
+	self assert: (FailureDescription of: (ConformanceTwinA new messageText: 'after'; yourself)) schema == schema
+]
+
+{ #category : #tests }
+ConformanceSchemasTest >> testRepeatedOutcomeObservationsExposeSafeRecords [
+	<conforms: 'F-34.3-188'>
+	| log future first second e1 e2 |
+	"§34.3 'repeated outcome observations exposing safe records rather than producer exceptions'
+	(§9.8.4, §19.11.10; ADR-011 F.3): awaitOutcome twice answers wrappers over the same safe
+	description (equal records with the same tag identity, no Exception, the payload readable as
+	data), while value twice delivers two fresh typed reconstructions of the declared class —
+	never the producer's instance, whose identityHash the producer logged. Forward-written against
+	ADR-011 H.1 (awaitOutcome) and F.3 (typed delivery through value); fails until WS-F2 lands."
+	log := SharedStorage size: 1 initial: nil.
+	future := [ | ex | ex := ConformanceValidationFailure new setCode: 7. log at: 1 put: ex identityHash. ex signal ] futureSnapshotting: #(log).
+	first := future awaitOutcome.
+	second := future awaitOutcome.
+	self assert: first isFailed.
+	self assert: second isFailed.
+	self assert: first failureDescription = second failureDescription.
+	self assert: first failureDescription schema == second failureDescription schema.
+	self assert: first failureDescription tag == #ConformanceValidationFailure.
+	self deny: (first failureDescription isKindOf: Exception).
+	self assert: (first failureDescription fieldAt: #code ifAbsent: [ nil ]) equals: 7.
+	e1 := [ future value. nil ] on: ConformanceValidationFailure do: [ :e | e return: e ].
+	e2 := [ future value. nil ] on: ConformanceValidationFailure do: [ :e | e return: e ].
+	self assert: e1 class == ConformanceValidationFailure.
+	self assert: e2 class == ConformanceValidationFailure.
+	self deny: e1 == e2.
+	self assert: e1 code equals: 7.
+	self deny: e1 identityHash = (log at: 1).
+	self deny: e2 identityHash = (log at: 1).
+	self assert: e1 signalContext isNil
 ]

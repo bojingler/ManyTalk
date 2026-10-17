@@ -1,5 +1,6 @@
 # Stage-2 conformance plan: one [[row]] per stage-2 requirement of conformance/matrix.toml.
-# Hand-maintained by work stream D; the narrative is docs/conformance.md "Stage 2 plan".
+# Hand-maintained by work stream D; the narrative is docs/conformance.md "Stage 2 plan", the
+# per-stream assignment ADR-011 section I.
 # tools/stage2_plan.py --check keeps this file and the matrix in step (gate through tools/tests).
 #
 # Fields
@@ -14,7 +15,9 @@
 #   blocked_by  the ADR-011 facilities the test waits for, by facility name (never a primitive name)
 #   streams     implementation streams whose deliverables unblock the row, primary first
 #               (WS-A VM core incl. reference executor, WS-F facilities, WS-C corpus, WS-E processes
-#               tool, WS-D conformance harness); provisional until ADR-011 exists
+#               tool, WS-D conformance harness), as ADR-011 section I "Stage-2 rows per stream"
+#               assigns them (authoritative since 2026-10-17): the primary stream is the one whose
+#               code makes the row pass; WS-D writes the test of every row but the E rows and R-33.5-01
 #   assertion   one-line sketch of what the test asserts
 #   orders      interleaving rows only: the scripted orders; every order becomes one test method
 #   injection   fault-injection rows only: { point = InjectionPoint symbol, class = AllocationClass symbol }
@@ -57,7 +60,7 @@ facility = "shared-storage"
 form = "sunit"
 package = "Conformance-Transfer"
 blocked_by = ["SharedStorage (size:initial:, at:put:, readOnly)", "boundary validation of stored values"]
-streams = ["WS-A", "WS-C"]
+streams = ["WS-F", "WS-C"]
 assertion = "shared at: 1 put: OrderedCollection new signals BoundaryViolation and shared at: 1 still answers the initial value; a value, a Symbol and another SharedStorage reference are stored; (shared readOnly) at: 1 put: 0 is rejected before the slot is touched."
 
 [[row]]
@@ -105,7 +108,7 @@ facility = "transfer"
 form = "rust-harness"
 package = "mt-conformance"
 blocked_by = ["endpoint state machine (EndpointRecord transitions)", "parallel scheduler for the two-thread race"]
-streams = ["WS-F", "WS-A"]
+streams = ["WS-F", "WS-A", "WS-D"]
 assertion = "Claim and abandonment are proposed concurrently against one Ready endpoint from two workers over N seeds (Xorshift64Star): exactly one accepts, the other observes Claimed or Abandoned, the unit is either owned by the recipient or discarded, never both; a sunit companion in Conformance-Transfer covers the two sequential orders (claim then abandon signals TransferStateError; abandon then claim delivers the abandoned condition)."
 ambiguity = "With endpoints bound to one process domain the race cannot be constructed in the image: both operations are issued by the single receiving process. The true race needs a second execution in the receiving domain (actor turns, stage 3) or the endpoint-transfer extension, so stage 2 tests the linearization in Rust and the ordering contract in SUnit."
 
@@ -135,7 +138,7 @@ facility = "transfer"
 form = "rust-harness"
 package = "mt-conformance"
 blocked_by = ["managed discard (Discarded ownership domain)", "access barrier"]
-streams = ["WS-A", "WS-F"]
+streams = ["WS-F", "WS-A", "WS-D"]
 assertion = "After a unit is sent to managed discard (Ready endpoint abandoned, and late publication after abandonment) every retained oop into the unit fails the access barrier with OwnershipError, the region's domain is Discarded, neither a region descriptor nor a Process reference re-establishes authority, and the storage is reclaimable once the runtime drops its own references; the sunit companion checks receiver state #abandoned and claim delivering the abandoned condition."
 ambiguity = "In the minimum protocol no live application code can hold an alias into a discarded unit: the producer's code ends before publication and the recipient never had access. The alias leg is therefore a Rust-level assertion on the barrier until borrows (stage 4) create a legal retained alias."
 
@@ -190,7 +193,7 @@ facility = "capture-boundary"
 form = "sunit"
 package = "Conformance-Closures"
 blocked_by = ["futures", "logical reflection on boundary environments (non-authorizing home descriptor)"]
-streams = ["WS-A", "WS-F"]
+streams = ["WS-F", "WS-A", "WS-C"]
 assertion = "A future created where secret and self exist but are not used reflects on thisContext inside the child and answers a shareable description: tempNames contains only imported bindings, home receiver and omitted temporaries are unavailable (nil or rejected before access), and no operation reaches the source activation's operand stack."
 
 [[row]]
@@ -210,7 +213,7 @@ facility = "outcome-observation"
 form = "interleaving"
 package = "Conformance-Concurrency"
 blocked_by = ["controlled futures (cancellation capability)", "awaitOutcome", "cancellation delivery at managed waits"]
-streams = ["WS-F", "WS-A"]
+streams = ["WS-A", "WS-F"]
 orders = ["cancelWhileProducerParked", "cancelBeforeProducerStarts"]
 assertion = "The producer parks at a checkpoint (order 1) or has not started (order 2) when the capability cancels it; awaitOutcome answers an outcome with isCancelled, the observer continues to the next statement, its own cancellation state is untouched and its ensure: blocks did not run early."
 
@@ -229,7 +232,7 @@ facility = "outcome-observation"
 form = "interleaving"
 package = "Conformance-Concurrency"
 blocked_by = ["tasks with control handles", "awaitOutcome", "runtime-internal checkpoint when awaitOutcome parks"]
-streams = ["WS-F", "WS-A"]
+streams = ["WS-A", "WS-F"]
 orders = ["cancelObserverWhileParkedInAwaitOutcome", "cancelObserverBeforeWait"]
 assertion = "Observer task O awaits a pending producer; the test cancels O once #awaitOutcomeParked is reached (order 1) or before O reaches the wait (order 2): O's ensure: runs, O's outcome is Cancelled, and the producer is still pending afterwards."
 
@@ -239,7 +242,7 @@ facility = "outcome-observation"
 form = "interleaving"
 package = "Conformance-Concurrency"
 blocked_by = ["tasks with control handles", "awaitOutcome", "runtime-internal checkpoint when awaitOutcome parks"]
-streams = ["WS-F", "WS-A"]
+streams = ["WS-A", "WS-F"]
 orders = ["cancelObserverWhileParkedInAwaitOutcome", "cancelObserverBeforeWait"]
 assertion = "Same script as F-34.3-108, producer side: after the observer is cancelled the test releases the producer's checkpoint, the producer completes, and awaitOutcome from the test isSucceeded with the expected result (the observer's cancellation never reached the producer)."
 
@@ -317,7 +320,7 @@ facility = "safe-callables"
 form = "sunit"
 package = "Conformance-SafeCallables"
 blocked_by = ["SharedStorage", "futures"]
-streams = ["WS-A", "WS-F"]
+streams = ["WS-F", "WS-A"]
 assertion = "ro := shared readOnly. c := [ :i | ro at: i put: 0 ] asSafeCallableSnapshotting: #(ro) constructs, c value: 1 fails before the slot is touched, [ :i | ro at: i ] reads, the read-write capture still writes, and the same restrictions hold when the callable is invoked inside a future."
 
 [[row]]
@@ -428,7 +431,7 @@ facility = "failure-encoding"
 form = "sunit"
 package = "Conformance-Schemas"
 blocked_by = ["schema descriptor immutability", "class-layout change protocol (code modification, M7) or declarative re-declaration path"]
-streams = ["WS-A", "WS-C", "WS-E"]
+streams = ["WS-F", "WS-C", "WS-E"]
 assertion = "instVarAt:put: on an established descriptor signals ImmutableError; a class-layout or #escapeSchema change on a class with an established schema is rejected (InvalidDeclaration) and ExceptionEscapeSchema for: it is the same descriptor with the same version; declaring a new class with the new schema yields a distinct tag."
 ambiguity = "No runtime class-definition protocol for identity classes exists before M7 (only ValueClass named:fields:equalityKey:); the layout-change leg needs the §28.3 code-modification protocol or a declarative route that ADR-011 must name. The descriptor-immutability leg is testable now."
 
@@ -459,7 +462,7 @@ facility = "process-lifecycle"
 form = "interleaving"
 package = "Conformance-Concurrency"
 blocked_by = ["tasks with control handles", "futures (observation handle as result)", "process termination"]
-streams = ["WS-F", "WS-A"]
+streams = ["WS-A", "WS-F"]
 orders = ["creatorTerminatesWhileChildPending", "childCompletesBeforeCreatorTerminates"]
 assertion = "Task A creates future B (parked at a checkpoint) and returns B's handle; order 1 joins A (completed) before releasing B: B then completes and B value answers its result; order 2 releases B first and A still completes; in both the child's outcome is independent of A's."
 
@@ -469,7 +472,7 @@ facility = "shared-storage"
 form = "sunit"
 package = "Conformance-Transfer"
 blocked_by = ["SharedStorage", "futures (shared reference as result)", "process termination"]
-streams = ["WS-A", "WS-F"]
+streams = ["WS-F", "WS-A"]
 assertion = "Task M creates SharedStorage size: 2 initial: 0, writes 7 into slot 1 and answers the read-write reference; after M terminates the test reads 7, writes slot 2, obtains readOnly and reads through it."
 
 [[row]]
@@ -478,7 +481,7 @@ facility = "transfer"
 form = "rust-harness"
 package = "mt-conformance"
 blocked_by = ["transfer endpoints in the ledger (EndpointRecord)", "process termination bookkeeping", "managed discard"]
-streams = ["WS-A", "WS-F"]
+streams = ["WS-A", "WS-F", "WS-D"]
 assertion = "A recipient process creates a transfer-mode child, drops its receiver object and terminates: the ledger's endpoint record is Abandoned at termination although unreachable, the producer's later publication routes the unit to Discarded, and the endpoint record settles without allocation; a sunit companion follows if the processes tool exposes ledger counts."
 ambiguity = "The image cannot observe an unreachable endpoint: the producer's code ends before publication and the recipient is gone. The row is a ledger-level assertion unless ADR-011 gives RuntimeDiagnostics an endpoint/ledger inspection."
 
@@ -543,7 +546,7 @@ facility = "outcome-observation"
 form = "sunit"
 package = "Examples-ProgrammingModel"
 blocked_by = ["controlled futures (cancellation capability)", "tasks with control handles", "awaitOutcome"]
-streams = ["WS-F", "WS-C"]
+streams = ["WS-C", "WS-F"]
 assertion = "Example05: a supervisor awaits a dependency cancelled through its capability, reads isCancelled as data and uses a fallback; a second observer task cancelled while or before it awaits a pending producer has outcome Cancelled (its cancellation is control, not data) and the producer is unaffected."
 
 [[row]]
@@ -552,7 +555,7 @@ facility = "capture-boundary"
 form = "sunit"
 package = "Examples-ProgrammingModel"
 blocked_by = ["futures", "capture plans"]
-streams = ["WS-F", "WS-C"]
+streams = ["WS-C", "WS-F"]
 assertion = "Example09: block := [ :x | x * 2 ]. [ block value: 3 ] futureSnapshotting: #(block) is rejected before acceptance although block is snapshotted; callable := block asSafeCallable makes [ callable value: 3 ] futureSnapshotting: #(callable) answer 6."
 
 [[row]]
@@ -561,7 +564,7 @@ facility = "shared-storage"
 form = "sunit"
 package = "Examples-ProgrammingModel"
 blocked_by = ["SharedStorage", "futures", "capture plans"]
-streams = ["WS-A", "WS-F", "WS-C"]
+streams = ["WS-C", "WS-F", "WS-A"]
 assertion = "Example11: tally := [ :slot :n | shared at: slot put: n ] asSafeCallableSnapshotting: #(shared) is invoked from two futures writing different slots; both writes are visible to the creator through the shared reference, no lexical cell was shared, and a lexical-cell version is rejected."
 
 [[row]]
@@ -570,7 +573,7 @@ facility = "handles"
 form = "sunit"
 package = "Examples-ProgrammingModel"
 blocked_by = ["tasks with control handles", "task observation handles", "futures"]
-streams = ["WS-F", "WS-C"]
+streams = ["WS-C", "WS-F"]
 assertion = "Example21: the observation handle of a task is snapshotted into a helper future that joins it and tries cancel: the join answers the result, cancel fails with OwnershipError, the task completed."
 
 [[row]]
@@ -579,7 +582,7 @@ facility = "handles"
 form = "sunit"
 package = "Examples-ProgrammingModel"
 blocked_by = ["tasks with control handles (cancellation capability issuance)", "futures", "awaitOutcome"]
-streams = ["WS-F", "WS-C"]
+streams = ["WS-C", "WS-F"]
 assertion = "Example22: cap := control cancellationCapability is snapshotted into a helper future that cancels through it; the task's awaitOutcome isCancelled, the capability's target is the task, and the observation handle could not have done it."
 
 # --- §33.5 normative example -------------------------------------------------------------------------

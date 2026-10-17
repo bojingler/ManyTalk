@@ -53,8 +53,8 @@ group = "general"
 text = "owned mutable future results"
 source = "spec/foundation_specification.md:8139"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Concurrency.ConformanceConcurrencyTest>>testOwnedMutableResultFailsTheFuture", "Conformance-Concurrency.ConformanceConcurrencyTest>>testOwnedMutableResultOutcomeIsASafeFailure"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-007"
@@ -98,8 +98,8 @@ group = "general"
 text = "transfer races with acceptance and termination"
 source = "spec/foundation_specification.md:8144"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Transfer.ConformanceTransferTest>>testClaimBeforeRecipientTermination", "Conformance-Transfer.ConformanceTransferTest>>testPublicationBeforeRecipientTermination", "Conformance-Transfer.ConformanceTransferTest>>testRecipientTerminatesWhileProducerInsidePublication"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-012"
@@ -116,8 +116,8 @@ group = "general"
 text = "region creation cancelled before and after acceptance"
 source = "spec/foundation_specification.md:8146"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Concurrency.ConformanceConcurrencyTest>>testRegionCreationCancelledAfterAcceptance", "Conformance-Concurrency.ConformanceConcurrencyTest>>testRegionCreationCancelledBeforeAcceptance"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-014"
@@ -233,8 +233,8 @@ group = "general"
 text = "transfer validation after mutation of a previously defined unit"
 source = "spec/foundation_specification.md:8159"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Transfer.ConformanceTransferTest>>testMutationAfterUnitDefinitionFailsPublication"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-027"
@@ -242,8 +242,8 @@ group = "general"
 text = "resource failure before escrow publication"
 source = "spec/foundation_specification.md:8160"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Exhaustion.ConformanceExhaustionTest>>testResourceFailureBeforeEscrowPublicationFailsSafely"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-028"
@@ -251,8 +251,8 @@ group = "general"
 text = "cancellation before and after claim acceptance"
 source = "spec/foundation_specification.md:8161"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Transfer.ConformanceTransferTest>>testCancellationAfterClaimAcceptance", "Conformance-Transfer.ConformanceTransferTest>>testCancellationBeforeClaimAcceptance"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-029"
@@ -260,8 +260,8 @@ group = "general"
 text = "repeated claim rejection"
 source = "spec/foundation_specification.md:8162"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Transfer.ConformanceTransferTest>>testRepeatedClaimIsRejected"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-030"
@@ -269,8 +269,8 @@ group = "general"
 text = "claim racing with abandonment"
 source = "spec/foundation_specification.md:8163"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Transfer.ConformanceTransferTest>>testClaimAndAbandonmentAreOrderedAgainstTheEndpointState", "mt-conformance::ledger_rows::claim_racing_abandonment_accepts_exactly_one"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-031"
@@ -278,8 +278,8 @@ group = "general"
 text = "recipient termination while a producer is pending"
 source = "spec/foundation_specification.md:8164"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Transfer.ConformanceTransferTest>>testProducerPublishesBeforeRecipientTerminates", "Conformance-Transfer.ConformanceTransferTest>>testRecipientTerminatesWhileProducerPending"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-032"
@@ -287,8 +287,8 @@ group = "general"
 text = "late producer completion after endpoint abandonment"
 source = "spec/foundation_specification.md:8165"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Transfer.ConformanceTransferTest>>testAbandonmentAfterReady", "Conformance-Transfer.ConformanceTransferTest>>testAbandonmentBeforeProducerOffers", "Conformance-Transfer.ConformanceTransferTest>>testAbandonmentWhileProducerInsidePublication"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-033"
@@ -296,8 +296,8 @@ group = "general"
 text = "managed discard without authority revival through retained aliases"
 source = "spec/foundation_specification.md:8166"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Transfer.ConformanceTransferTest>>testManagedDiscardLeavesNothingClaimable", "mt-conformance::ledger_rows::managed_discard_revives_no_authority_through_retained_aliases"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-034"
@@ -953,8 +953,8 @@ group = "Outcome observation"
 text = "`awaitOutcome` returning cancellation data without cancelling the observer"
 source = "spec/foundation_specification.md:8253"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Concurrency.ConformanceConcurrencyTest>>testAwaitOutcomeAnswersCancellationOfAParkedProducerAsData", "Conformance-Concurrency.ConformanceConcurrencyTest>>testAwaitOutcomeAnswersCancellationOfAnUnstartedProducerAsData"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-107"
@@ -962,8 +962,8 @@ group = "Outcome observation"
 text = "producer failure returning a safe description without invoking observer failure handlers"
 source = "spec/foundation_specification.md:8254"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Concurrency.ConformanceConcurrencyTest>>testProducerFailureIsAnsweredAsDataWithoutObserverHandlers"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-108"
@@ -971,8 +971,8 @@ group = "Outcome observation"
 text = "observer cancellation interrupting a pending outcome wait"
 source = "spec/foundation_specification.md:8255"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Concurrency.ConformanceConcurrencyTest>>testObserverCancelledBeforeTheWait", "Conformance-Concurrency.ConformanceConcurrencyTest>>testObserverCancelledWhileParkedInAwaitOutcome"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-109"
@@ -980,8 +980,8 @@ group = "Outcome observation"
 text = "cancelling an outcome wait not cancelling the producer"
 source = "spec/foundation_specification.md:8256"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Concurrency.ConformanceConcurrencyTest>>testObserverCancelledBeforeTheWait", "Conformance-Concurrency.ConformanceConcurrencyTest>>testObserverCancelledWhileParkedInAwaitOutcome"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-110"
@@ -989,8 +989,8 @@ group = "Outcome observation"
 text = "repeated observations preserving result identity relationships"
 source = "spec/foundation_specification.md:8257"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Concurrency.ConformanceConcurrencyTest>>testRepeatedObservationsPreserveResultIdentity"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-111"
@@ -1007,8 +1007,8 @@ group = "Outcome observation"
 text = "no implicit claim of transfer-result storage"
 source = "spec/foundation_specification.md:8259"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Transfer.ConformanceTransferTest>>testNoImplicitClaimOfTransferResultStorage"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-113"
@@ -1178,8 +1178,8 @@ group = "Required illustrative outcome"
 text = "observation handles unable to cancel or change scheduling"
 source = "spec/foundation_specification.md:8311"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Concurrency.ConformanceConcurrencyTest>>testObservationHandleCannotCancelOrReschedule"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-132"
@@ -1187,8 +1187,8 @@ group = "Required illustrative outcome"
 text = "copied owner-bound control handles remaining unusable by unauthorized executions"
 source = "spec/foundation_specification.md:8312"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Concurrency.ConformanceConcurrencyTest>>testCopiedControlHandleIsUnusableByOtherExecutions"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-133"
@@ -1196,8 +1196,8 @@ group = "Required illustrative outcome"
 text = "process identity references granting no lifecycle or context authority"
 source = "spec/foundation_specification.md:8313"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Concurrency.ConformanceConcurrencyTest>>testProcessReferenceGrantsNoLifecycleOrContextAuthority"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-134"
@@ -1286,8 +1286,8 @@ group = "Safe callables"
 text = "ordinary captured blocks remaining inadmissible without explicit conversion"
 source = "spec/foundation_specification.md:8326"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-SafeCallables.SafeCallableTest>>testOrdinaryCapturedBlockIsInadmissibleWithoutConversion"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-144"
@@ -1313,8 +1313,8 @@ group = "Safe callables"
 text = "owned, borrowed, and actor-exclusive captures being rejected"
 source = "spec/foundation_specification.md:8329"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-SafeCallables.SafeCallableTest>>testOwnedAndOwnerBoundCapturesAreRejected", "Conformance-Transfer.ConformanceTransferTest>>testTransferReceiverCaptureGrantsObservationOnly"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-147"
@@ -1673,8 +1673,8 @@ group = "Declarative exception schemas"
 text = "schema-changing edits being rejected or routed to a new class and descriptor"
 source = "spec/foundation_specification.md:8375"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceSchemasTest>>testEstablishedSchemaIsImmutableAndSurvivesRebinding"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-187"
@@ -1691,8 +1691,8 @@ group = "Declarative exception schemas"
 text = "repeated outcome observations exposing safe records rather than producer exceptions"
 source = "spec/foundation_specification.md:8377"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Schemas.ConformanceSchemasTest>>testRepeatedOutcomeObservationsExposeSafeRecords"]
+status = "planned"
 
 [[requirement]]
 id = "C-6-001"
@@ -1700,8 +1700,8 @@ group = "companion"
 text = "retained aliases and control capabilities after process termination"
 source = "spec/companion.md:532"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Concurrency.ConformanceConcurrencyTest>>testTerminatedProcessLeavesOnlyIdentityBehind"]
+status = "planned"
 
 [[requirement]]
 id = "C-6-002"
@@ -1709,8 +1709,8 @@ group = "companion"
 text = "independent children surviving creator termination"
 source = "spec/companion.md:533"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Concurrency.ConformanceConcurrencyTest>>testChildCompletesBeforeCreatorTerminates", "Conformance-Concurrency.ConformanceConcurrencyTest>>testChildSurvivesCreatorTerminatingWhileItIsPending"]
+status = "planned"
 
 [[requirement]]
 id = "C-6-003"
@@ -1718,8 +1718,8 @@ group = "companion"
 text = "shared references surviving manager termination"
 source = "spec/companion.md:534"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Transfer.ConformanceTransferTest>>testSharedReferenceSurvivesManagerTermination"]
+status = "planned"
 
 [[requirement]]
 id = "C-6-004"
@@ -1727,8 +1727,8 @@ group = "companion"
 text = "automatic abandonment of unreachable unclaimed endpoints"
 source = "spec/companion.md:535"
 stage = 2
-tests = []
-status = "missing"
+tests = ["mt-conformance::ledger_rows::unreachable_unclaimed_endpoint_is_abandoned_at_recipient_termination"]
+status = "planned"
 
 [[requirement]]
 id = "C-6-005"
@@ -1781,8 +1781,8 @@ group = "companion"
 text = "outgoing-reference mutation between preliminary checking and acceptance"
 source = "spec/companion.md:541"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Transfer.ConformanceTransferTest>>testOutgoingReferenceMutationBetweenAssessmentAndAcceptance"]
+status = "planned"
 
 [[requirement]]
 id = "C-6-011"
@@ -1826,8 +1826,8 @@ group = "companion"
 text = "a positive shareability assessment becoming stale through revocation"
 source = "spec/companion.md:546"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Transfer.ConformanceTransferTest>>testAssessedThenAbandonedBeforePublication", "Conformance-Transfer.ConformanceTransferTest>>testAssessedThenPublishedThenAbandoned"]
+status = "planned"
 
 [[requirement]]
 id = "C-6-016"
@@ -1835,8 +1835,8 @@ group = "companion"
 text = "actual boundary validation rejecting that stale assessment without partial effect"
 source = "spec/companion.md:547"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Transfer.ConformanceTransferTest>>testAssessedThenAbandonedBeforePublication", "Conformance-Transfer.ConformanceTransferTest>>testAssessedThenPublishedThenAbandoned", "Conformance-Transfer.ConformanceTransferTest>>testDissolvedUnitFailsPublicationAfterPositiveAssessment"]
+status = "planned"
 
 [[requirement]]
 id = "X-27.6.10-01"
@@ -1844,8 +1844,8 @@ group = "exhaustion"
 text = "Immediately before compound acceptance → No child, lease, endpoint, or partial authority change is established"
 source = "spec/foundation_specification.md:7543"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeChildAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeEndpointAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeRegionAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testAdmissionFailureBeforeSharedStorageAcceptanceEstablishesNothing", "Conformance-Exhaustion.ConformanceExhaustionTest>>testApplicationFailureBeforeChildAcceptanceEstablishesNothing"]
+status = "planned"
 
 [[requirement]]
 id = "X-27.6.10-02"
@@ -1853,8 +1853,8 @@ group = "exhaustion"
 text = "After child acceptance but before application execution → Accepted child records a safe failure, settles, and returns its authority"
 source = "spec/foundation_specification.md:7544"
 stage = 2
-tests = []
-status = "missing"
+tests = ["Conformance-Exhaustion.ConformanceExhaustionTest>>testApplicationFailureAfterChildAcceptanceSettlesSafely"]
+status = "planned"
 
 [[requirement]]
 id = "X-27.6.10-03"

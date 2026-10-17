@@ -25,6 +25,14 @@ Usage:
                                                                   (reference|parallel); exit 1
                                                                   otherwise (the stage-2 gate of
                                                                   docs/conformance.md)
+    tools/conformance_results.py RESULTS.json --require-soak N    require every test listed by a
+                                                                  row of the gated stages (1..N of
+                                                                  --stage, every stage without it)
+                                                                  to appear ``passed`` with
+                                                                  ``seeds_run >= N``, or ``skipped``
+                                                                  with a message (each skip is
+                                                                  listed); exit 1 otherwise (the
+                                                                  soak half of the stage-2 gate)
     tools/conformance_results.py RESULTS.json --dry-run           report without writing
 
 Exit codes: 0 applied (and gates passed), 1 a gate failed, 2 unreadable or invalid input.
@@ -55,6 +63,7 @@ class TestResult:
     test: str
     status: str
     message: str = ""
+    seeds_run: int | None = None
 
 
 @dataclass
@@ -105,7 +114,11 @@ def load_results(path: Path) -> tuple[dict, list[TestResult]]:
         if not isinstance(message, str):
             problems.append(f"{path}: results[{i}] ({test}).message must be a string")
             continue
-        results.append(TestResult(test, status, message))
+        seeds_run = entry.get("seeds_run")
+        if seeds_run is not None and (isinstance(seeds_run, bool) or not isinstance(seeds_run, int) or seeds_run < 0):
+            problems.append(f"{path}: results[{i}] ({test}).seeds_run must be a non-negative integer")
+            continue
+        results.append(TestResult(test, status, message, seeds_run))
     if problems:
         raise ResultsError(problems)
     return run, results
@@ -113,11 +126,13 @@ def load_results(path: Path) -> tuple[dict, list[TestResult]]:
 
 def aggregate(results: list[TestResult]) -> dict[str, TestResult]:
     """Worst outcome per test (``error`` > ``failed`` > ``passed`` > ``skipped``), keeping the
-    message of the entry that determined it."""
+    message of the entry that determined it; among entries of equal severity the one that ran
+    the most seeds wins (a soak file beside a single-seed file)."""
     worst: dict[str, TestResult] = {}
     for r in results:
         current = worst.get(r.test)
-        if current is None or SEVERITY[r.status] > SEVERITY[current.status]:
+        if current is None or SEVERITY[r.status] > SEVERITY[current.status] or (
+                SEVERITY[r.status] == SEVERITY[current.status] and (r.seeds_run or 0) > (current.seeds_run or 0)):
             worst[r.test] = r
     return worst
 
@@ -181,6 +196,39 @@ def mode_offenders(runs: list[tuple[Path, dict]], required: str) -> list[str]:
     return offenders
 
 
+def soak_gate(reqs: list[Requirement], outcomes: dict[str, TestResult], seeds: int,
+              stage: int | None) -> tuple[list[str], list[str]]:
+    """``(offenders, skips)`` of ``--require-soak``: every test listed by a non-withdrawn row of
+    stage 1..``stage`` (every assigned stage when ``stage`` is ``None``) must appear ``passed``
+    with ``seeds_run >= seeds``, or ``skipped`` with a message. Skips are reported, not failed,
+    so that a fault-injection test skipped in a build without the feature stays visible."""
+    offenders, skips = [], []
+    top = 9 if stage is None else stage
+    seen: set[str] = set()
+    for r in reqs:
+        if not 1 <= r.stage <= top or r.status == "withdrawn":
+            continue
+        for t in r.tests:
+            if t in seen:
+                continue
+            seen.add(t)
+            outcome = outcomes.get(t)
+            if outcome is None:
+                offenders.append(f"{r.id}: {t} is not in the results")
+            elif outcome.status == "skipped":
+                if outcome.message:
+                    skips.append(f"{r.id}: {t} skipped: {outcome.message}")
+                else:
+                    offenders.append(f"{r.id}: {t} skipped without a message")
+            elif outcome.status != "passed":
+                offenders.append(f"{r.id}: {t} {outcome.status}" + (f": {outcome.message}" if outcome.message else ""))
+            elif outcome.seeds_run is None:
+                offenders.append(f"{r.id}: {t} passed but reports no seeds_run ({seeds} required)")
+            elif outcome.seeds_run < seeds:
+                offenders.append(f"{r.id}: {t} passed over {outcome.seeds_run} seed(s), {seeds} required")
+    return offenders, skips
+
+
 def parse_args(argv: list[str]) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         prog="conformance_results.py",
@@ -193,6 +241,9 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     parser.add_argument("--require-mode", choices=MODES, metavar="MODE",
                         help="require every ingested file to declare run.mode MODE (reference or parallel); "
                              "exit 1 otherwise")
+    parser.add_argument("--require-soak", type=int, metavar="N",
+                        help="require every test of the gated stages (1..--stage, or every stage) to have passed "
+                             "with seeds_run >= N, or to be skipped with a message; exit 1 otherwise")
     parser.add_argument("--dry-run", action="store_true", help="report what would change without writing")
     parser.add_argument("--matrix", type=Path, default=MATRIX, metavar="FILE",
                         help="matrix file (default: conformance/matrix.toml)")
@@ -201,6 +252,8 @@ def parse_args(argv: list[str]) -> argparse.Namespace:
     args = parser.parse_args(argv)
     if args.stage is not None and not 1 <= args.stage <= 9:
         parser.error("--stage must be between 1 and 9")
+    if args.require_soak is not None and args.require_soak < 1:
+        parser.error("--require-soak needs a positive seed count")
     return args
 
 
@@ -261,8 +314,23 @@ def main(argv: list[str]) -> int:
                 print(f"conformance_results: stage {r.stage} row {r.id} is {r.status}: {r.text}", file=sys.stderr)
             print(f"conformance_results: stage gate {args.stage} FAILED: {total - len(offenders)} of {total} "
                   f"row(s) passing", file=sys.stderr)
-            return 1
-        print(f"conformance_results: stage gate {args.stage} passed: all {total} row(s) passing")
+            gate_failed = True
+        else:
+            print(f"conformance_results: stage gate {args.stage} passed: all {total} row(s) passing")
+    if args.require_soak is not None:
+        soak_offenders, skips = soak_gate(reqs, outcomes, args.require_soak, args.stage)
+        for skip in skips:
+            print(f"conformance_results: soak skip: {skip}")
+        for o in soak_offenders:
+            print(f"conformance_results: soak: {o}", file=sys.stderr)
+        scope = f"stages 1..{args.stage}" if args.stage is not None else "every assigned stage"
+        if soak_offenders:
+            print(f"conformance_results: soak gate FAILED: {len(soak_offenders)} test(s) of {scope} without "
+                  f"{args.require_soak} passing seed(s)", file=sys.stderr)
+            gate_failed = True
+        else:
+            print(f"conformance_results: soak gate passed: every test of {scope} ran {args.require_soak}+ seeds"
+                  + (f" ({len(skips)} skipped with a message)" if skips else ""))
     return 1 if gate_failed else 0
 
 

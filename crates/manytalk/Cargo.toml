@@ -10,6 +10,11 @@ description = "The ManyTalk command-line interface: build, run, serve, test, ver
 [lints]
 workspace = true
 
+[features]
+# A development binary whose `RuntimeFaultInjection failAt:class:operation:nth:during:` installs
+# a governor (ADR-011 G; `docs/development.md`); production binaries answer `#notAvailable`.
+fault-injection = ["mt-interp/fault-injection"]
+
 [dependencies]
 mt-core = { path = "../mt-core" }
 mt-heap = { path = "../mt-heap" }
