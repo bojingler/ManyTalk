@@ -26,6 +26,7 @@ into an image and `manytalk verify` proves the image matches them.
 | `Conformance-Ownership` | `ConformanceOwnershipTest` (rows F-34.3-015, F-34.3-016; region creation, allocation-domain restoration) |
 | `Conformance-ValueEvolution` | `ValueEvolutionTest` (rows F-34.3-119..123, F-34.3-125, F-34.3-126) and the fixtures `ConformanceVersioned`, `ConformanceAccount` |
 | `Conformance-SafeCallables` | `SafeCallableTest` (rows F-34.3-144, F-34.3-145, F-34.3-148..153) and the fixture `ConformanceDynamicContext` |
+| `Examples-ProgrammingModel` | the §33.6 programming-model examples as documented executable tests: `Example07ValueVersions` (E-33.6-07), `Example10InvocationPrivateCells` (E-33.6-10), fixtures `ExampleMoney`, `ExampleAccount`; narratives in `docs/programming-model/` |
 | `Web-*` | the web tools (work stream E) |
 
 ## Conventions

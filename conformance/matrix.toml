@@ -9,7 +9,7 @@ text = "ordinary mutation followed by exception"
 source = "spec/foundation_specification.md:8134"
 stage = 1
 tests = ["Conformance-Execution.ConformanceExecutionTest>>testMutationSurvivesException"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-002"
@@ -135,7 +135,7 @@ text = "all-or-none registration of disjoint ranges"
 source = "spec/foundation_specification.md:8148"
 stage = 1
 tests = ["Conformance-Ownership.ConformanceOwnershipTest>>testDisjointRangesAllOrNone"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-016"
@@ -144,7 +144,7 @@ text = "stale range descriptors after structural mutation"
 source = "spec/foundation_specification.md:8149"
 stage = 1
 tests = ["Conformance-Ownership.ConformanceOwnershipTest>>testStaleRangeDescriptorAfterStructuralMutation"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-017"
@@ -423,7 +423,7 @@ text = "independently declared value classes with identical fields remaining une
 source = "spec/foundation_specification.md:8180"
 stage = 1
 tests = ["Conformance-Values.ValueEqualityTest>>testIdenticalFieldsUnequal"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-048"
@@ -432,7 +432,7 @@ text = "equal declarative values producing equal hashes without invoking applica
 source = "spec/foundation_specification.md:8181"
 stage = 1
 tests = ["Conformance-Values.ValueEqualityTest>>testEqualValuesEqualHashes"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-049"
@@ -441,7 +441,7 @@ text = "mutable identity contents not changing an enclosing value’s equality o
 source = "spec/foundation_specification.md:8182"
 stage = 1
 tests = ["Conformance-Values.ValueEqualityTest>>testMutableContentsDoNotChangeEnclosingValue"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-050"
@@ -450,7 +450,7 @@ text = "replacement of accessors, factories, or printers leaving semantic keys u
 source = "spec/foundation_specification.md:8183"
 stage = 1
 tests = ["Conformance-Values.ValueEqualityTest>>testReplacementLeavesSemanticKeysUnchanged"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-051"
@@ -459,7 +459,7 @@ text = "rejection of attempts to replace protected value equality or hashing"
 source = "spec/foundation_specification.md:8184"
 stage = 1
 tests = ["Conformance-Values.ValueEqualityTest>>testProtectedEqualityNotReplaceable"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-052"
@@ -468,7 +468,7 @@ text = "rejection of descriptor or representation changes affecting existing val
 source = "spec/foundation_specification.md:8185"
 stage = 1
 tests = ["Conformance-Values.ValueEqualityTest>>testDescriptorChangesRejected"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-053"
@@ -477,7 +477,7 @@ text = "construction rejecting unfinished components, direct value cycles, and i
 source = "spec/foundation_specification.md:8186"
 stage = 1
 tests = ["Conformance-Values.ValueEqualityTest>>testConstructionRejections"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-054"
@@ -486,7 +486,7 @@ text = "privileged numeric representations agreeing across three or more represe
 source = "spec/foundation_specification.md:8187"
 stage = 1
 tests = ["Conformance-Values.ValueEqualityTest>>testNumericRepresentationsAgree"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-055"
@@ -1071,7 +1071,7 @@ text = "descriptor-changing edits being rejected or routed to explicit new-versi
 source = "spec/foundation_specification.md:8272"
 stage = 1
 tests = ["Conformance-ValueEvolution.ValueEvolutionTest>>testDescriptorChangingEditsRejectedOrRoutedToNewVersion"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-120"
@@ -1080,7 +1080,7 @@ text = "old values retaining their original class, equality domain, representati
 source = "spec/foundation_specification.md:8273"
 stage = 1
 tests = ["Conformance-ValueEvolution.ValueEvolutionTest>>testOldValuesRetainClassDomainRepresentationAndHash"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-121"
@@ -1089,7 +1089,7 @@ text = "class-name rebinding not rewriting existing values"
 source = "spec/foundation_specification.md:8274"
 stage = 1
 tests = ["Conformance-ValueEvolution.ValueEvolutionTest>>testClassNameRebindingDoesNotRewriteExistingValues"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-122"
@@ -1098,7 +1098,7 @@ text = "migration preserving enclosing identity objects"
 source = "spec/foundation_specification.md:8275"
 stage = 1
 tests = ["Conformance-ValueEvolution.ValueEvolutionTest>>testMigrationPreservesEnclosingIdentityObjects"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-123"
@@ -1107,7 +1107,7 @@ text = "ordinary migration failure allowing ordinary partial progress"
 source = "spec/foundation_specification.md:8276"
 stage = 1
 tests = ["Conformance-ValueEvolution.ValueEvolutionTest>>testOrdinaryMigrationFailureAllowsPartialProgress"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-124"
@@ -1125,7 +1125,7 @@ text = "container migration explicitly handling key collisions and changed domai
 source = "spec/foundation_specification.md:8278"
 stage = 1
 tests = ["Conformance-ValueEvolution.ValueEvolutionTest>>testContainerMigrationHandlesKeyCollisionsAndChangedDomains"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-126"
@@ -1134,7 +1134,7 @@ text = "old descriptors remaining available while required for reflection or rec
 source = "spec/foundation_specification.md:8279"
 stage = 1
 tests = ["Conformance-ValueEvolution.ValueEvolutionTest>>testOldDescriptorsRemainAvailableForReflectionAndReconstruction"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-127"
@@ -1296,7 +1296,7 @@ text = "immutable bindings not bypassing callable environment validation"
 source = "spec/foundation_specification.md:8327"
 stage = 1
 tests = ["Conformance-SafeCallables.SafeCallableTest>>testImmutableBindingsDoNotBypassValidation"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-145"
@@ -1305,7 +1305,7 @@ text = "mutable captures requiring explicit snapshots"
 source = "spec/foundation_specification.md:8328"
 stage = 1
 tests = ["Conformance-SafeCallables.SafeCallableTest>>testMutableCapturesRequireExplicitSnapshots"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-146"
@@ -1332,7 +1332,7 @@ text = "each invocation receiving distinct private mutable capture cells"
 source = "spec/foundation_specification.md:8331"
 stage = 1
 tests = ["Conformance-SafeCallables.SafeCallableTest>>testEachInvocationReceivesPrivateCells"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-149"
@@ -1341,7 +1341,7 @@ text = "repeated invocation starting from the established template"
 source = "spec/foundation_specification.md:8332"
 stage = 1
 tests = ["Conformance-SafeCallables.SafeCallableTest>>testRepeatedInvocationStartsFromTemplate"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-150"
@@ -1350,7 +1350,7 @@ text = "synchronous invocation preserving the caller’s process identity"
 source = "spec/foundation_specification.md:8333"
 stage = 1
 tests = ["Conformance-SafeCallables.SafeCallableTest>>testSynchronousInvocationPreservesProcessIdentity"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-151"
@@ -1359,7 +1359,7 @@ text = "invocation using the caller’s dynamic bindings, handlers, and allocati
 source = "spec/foundation_specification.md:8334"
 stage = 1
 tests = ["Conformance-SafeCallables.SafeCallableTest>>testInvocationUsesCallerDynamicBindingsHandlersAndAllocationDomain"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-152"
@@ -1368,7 +1368,7 @@ text = "prohibited lexical non-local returns being rejected before construction 
 source = "spec/foundation_specification.md:8335"
 stage = 1
 tests = ["Conformance-SafeCallables.SafeCallableTest>>testLexicalNonLocalReturnRejectedBeforeConstruction"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-153"
@@ -1377,7 +1377,7 @@ text = "reflection unable to recover source cells or omitted activation contents
 source = "spec/foundation_specification.md:8336"
 stage = 1
 tests = ["Conformance-SafeCallables.SafeCallableTest>>testReflectionCannotRecoverSourceCellsOrOmittedBindings"]
-status = "planned"
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-154"
@@ -1961,8 +1961,8 @@ group = "programming-model"
 text = "A value-version workflow that constructs replacements without changing existing values"
 source = "spec/foundation_specification.md:8046"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example07ValueVersions>>testValueVersionWorkflow"]
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-08"
@@ -1988,8 +1988,8 @@ group = "programming-model"
 text = "Independent invocation-private cells initialized from one safe-callable template"
 source = "spec/foundation_specification.md:8054"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example10InvocationPrivateCells>>testIndependentInvocationPrivateCells"]
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-11"

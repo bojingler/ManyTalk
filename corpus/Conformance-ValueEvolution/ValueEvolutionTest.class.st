@@ -25,7 +25,7 @@ ValueEvolutionTest >> testDescriptorChangingEditsRejectedOrRoutedToNewVersion [
 	self should: [ descriptor equalityKey at: 2 put: #a ] raise: ImmutableError.
 	self assert: ConformanceVersioned valueDescriptor == descriptor.
 	self assert: descriptor fieldNames = #(a b).
-	self assert: descriptor equalityKey = #(a b).
+	self assert: descriptor equalityKeyNames = #(a b).
 	"An invalid new-version declaration establishes nothing and leaves no partial change."
 	self should: [ ValueClass named: #ConformanceVersioned fields: #(a a c) equalityKey: #(a) ] raise: InvalidDeclaration.
 	self should: [ ValueClass named: #ConformanceVersioned fields: #(a b) equalityKey: #(c) ] raise: InvalidDeclaration.
@@ -219,7 +219,7 @@ ValueEvolutionTest >> testOldDescriptorsRemainAvailableForReflectionAndReconstru
 	  self assert: old class valueDescriptor == descriptor.
 	  self assert: descriptor valueClass == original.
 	  self assert: descriptor fieldNames = #(a b).
-	  self assert: descriptor equalityKey = #(a b).
+	  self assert: descriptor equalityKeyNames = #(a b).
 	  self assert: (descriptor isKeyField: #b).
 	  self deny: descriptor == newVersion valueDescriptor.
 	  self deny: descriptor domain == newVersion valueDescriptor domain.

@@ -127,6 +127,14 @@ once 0.1.0 is cut at milestone M7.
   runs every SUnit test of the image in its own process and writes the version-1 results
   schema; `inspect` reports the boot state and the descriptors. 130 of 130 primitives
   implemented.
+- Stage-1 conformance gate green (work streams C and D): `corpus/Examples-ProgrammingModel` with
+  the §33.6 examples 7 (`Example07ValueVersions`, the value-version workflow of §28.6) and 10
+  (`Example10InvocationPrivateCells`, invocation-private cells from one safe-callable template,
+  §6.9) as documented executable tests, their fixtures `ExampleMoney` and `ExampleAccount`, and
+  the narratives plus the index of all 29 examples in `docs/programming-model/`;
+  `ValueEvolutionTest` compares `equalityKeyNames` (a descriptor's `equalityKey` answers 0-based
+  field indices). `manytalk test --coverage` over the whole image (113 tests, all passing) and
+  `conformance_results.py --stage 1` flip all 28 stage-1 rows to passing.
 
 ### Specification
 

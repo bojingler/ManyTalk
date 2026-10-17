@@ -98,14 +98,38 @@ target/release/manytalk run --eval '7 isPrime'
 Primitives are symbolic `<primitive: #name>` pragmas documented in `corpus/PRIMITIVES.md`; the
 image inspector lists which ones this binary implements.
 
-## 5. Not yet available
+## 5. Run the tests
+
+The conformance suite lives in the image: every `TestCase` subclass of the corpus. `manytalk test`
+runs each `test*` method in a fresh logical process and reports it; `--filter` selects by
+substring of `Package.Class>>selector`:
+
+```sh
+$ target/release/manytalk test --filter Example
+Examples-ProgrammingModel.Example07ValueVersions>>testValueVersionWorkflow ... ok
+Examples-ProgrammingModel.Example10InvocationPrivateCells>>testIndependentInvocationPrivateCells ... ok
+2 tests: 2 passed, 0 failed, 0 errors (0.001 s)
+```
+
+`--coverage -o build/results.json` writes the results file that flips the rows of the conformance
+matrix (see [conformance.md](conformance.md)); the whole suite takes about a minute:
+
+```sh
+target/release/manytalk test --coverage -o build/results.json
+python3 tools/conformance_results.py build/results.json --stage 1    # the milestone-1 gate
+```
+
+The `Examples-ProgrammingModel` package holds the executable examples the specification requires
+(§33.6); [programming-model/](programming-model/README.md) has their narratives.
+
+## 6. Not yet available
 
 - `manytalk serve` (the browser tools) is the remaining milestone-1 deliverable: the web server
   and the transcript and workspace tools exist in the corpus but are not yet started from the CLI.
 - Futures, tasks, actors, structured scopes and transactions arrive with milestones M2–M6; see
   [roadmap.md](roadmap.md).
 
-## 6. Where to look next
+## 7. Where to look next
 
 - [development.md](development.md) — commands, repository map, work streams.
 - [architecture.md](architecture.md) and [adr/](adr/README.md) — the load-bearing layouts and the
