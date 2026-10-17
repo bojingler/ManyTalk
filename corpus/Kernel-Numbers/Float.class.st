@@ -11,6 +11,7 @@ Class {
 	#superclass : #Number,
 	#kind : #value,
 	#domain : #numeric,
+	#type : #variableWord,
 	#category : 'Kernel-Numbers'
 }
 

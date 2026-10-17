@@ -9,6 +9,7 @@ Class {
 	#superclass : #Integer,
 	#kind : #value,
 	#domain : #numeric,
+	#type : #variableByte,
 	#category : 'Kernel-Numbers'
 }
 

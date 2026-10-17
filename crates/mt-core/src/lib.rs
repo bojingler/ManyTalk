@@ -25,6 +25,7 @@
 mod categories;
 mod header;
 mod ids;
+pub mod layout;
 mod oop;
 
 pub use categories::{AllocationClass, ErrorCategory};
