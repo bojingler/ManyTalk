@@ -27,6 +27,13 @@ once 0.1.0 is cut at milestone M7.
   code). Evidence recorded in ADR-001, ADR-002, ADR-003 and ADR-006.
 
 - MIT license (`LICENSE`, `license = "MIT"` in the workspace manifests).
+- Conformance tooling (work stream D, M1): `tools/matrixlib.py` shared row model and renderers;
+  `tools/conformance_sync.py` links `<conforms: 'ID'>` pragmas in the corpus to matrix rows
+  (`--sync`, `--check`, `--report`); `tools/conformance_results.py` ingests the results schema
+  (version 1) written by `manytalk test --coverage` and gates a milestone with `--stage N`; 50
+  tool tests run from `scripts/check.sh`. `mt-conformance` scaffold: `InjectionPoint` for the
+  seven §27.6.10 rows, `Governor`/`CountingGovernor` fault injection, `Xorshift64Star`,
+  `ScheduleScript` with cycle-rejecting validation (32 tests).
 
 ### Specification
 

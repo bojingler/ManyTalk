@@ -20,4 +20,7 @@ RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --quiet
 step "conformance matrix check"
 python3 tools/spec_matrix.py --check
 
+step "conformance tools tests"
+python3 -B -m unittest discover -s tools/tests
+
 step "all gates passed"

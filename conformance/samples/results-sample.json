@@ -1,0 +1,19 @@
+{
+  "version": 1,
+  "run": {
+    "tool": "manytalk test --coverage",
+    "manytalk": "0.0.0",
+    "image": "build/kernel.mtimage",
+    "mode": "reference",
+    "seed": 1,
+    "started": "2026-10-17T09:30:00Z",
+    "duration_ms": 1234
+  },
+  "results": [
+    {"test": "Conformance-Values.ValueEqualityTest>>testIdenticalFieldsUnequal", "status": "passed", "message": "", "duration_ms": 3},
+    {"test": "Conformance-Values.ValueEqualityTest>>testEqualValuesEqualHashes", "status": "failed", "message": "Assertion failed: hash 17 ~= 23"},
+    {"test": "Conformance-Values.ValueEqualityTest>>testMutableIdentityContentsUnchanged", "status": "error", "message": "MessageNotUnderstood: nil>>hash"},
+    {"test": "Conformance-Mutation.OrdinaryMutationTest>>testMutationThenException", "status": "skipped", "message": "needs --reference checkpoints"},
+    {"test": "Kernel-Tests.IntervalTest>>testCollect", "status": "passed"}
+  ]
+}

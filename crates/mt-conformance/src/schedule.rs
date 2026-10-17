@@ -1,0 +1,617 @@
+//! Schedule scripts: named checkpoints and the order a test wants them reached.
+//!
+//! This is the test side of ADR-003's schedule-injection hook. Runtime code and corpus tests
+//! name checkpoints (`Checkpoint reach: #beforeClaim`); a [`ScheduleScript`] declares the
+//! checkpoints a scenario passes through and happens-before constraints between them. The
+//! `--reference` scheduler parks a process that reaches a checkpoint until every predecessor
+//! has been reached, which forces interleavings such as §20.11's C1-before-C0 or the §34.3
+//! race bullets ("cancellation immediately before and after claim acceptance").
+//!
+//! A script is validated before a run starts: unknown or duplicate checkpoint names, orders of a
+//! checkpoint with itself and cyclic constraints are rejected, because such a script could never
+//! complete and the test would hang instead of failing. [`ScheduleProgress`] then tracks a run.
+//!
+//! ADR-003 records a gotcha: "park inside primitive X" is ambiguous once cleanups run, so a
+//! checkpoint may carry a [`context`](Checkpoint::context) naming the expected frame kind and
+//! method; the scheduler can check it when the checkpoint is reached.
+
+use std::collections::{BTreeSet, HashMap};
+use std::fmt;
+
+/// A named point in a scenario that the scheduler can hold a process at.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct Checkpoint {
+    name: String,
+    context: Option<String>,
+}
+
+impl Checkpoint {
+    /// A checkpoint without frame context.
+    pub fn new(name: impl Into<String>) -> Self {
+        Checkpoint {
+            name: name.into(),
+            context: None,
+        }
+    }
+
+    /// A checkpoint that must be reached in the given frame context (kind and method, e.g.
+    /// `"Unwind ensure:"`), see the module documentation.
+    pub fn with_context(name: impl Into<String>, context: impl Into<String>) -> Self {
+        Checkpoint {
+            name: name.into(),
+            context: Some(context.into()),
+        }
+    }
+
+    /// The checkpoint's name as the corpus spells it (`#beforeClaim` is `"beforeClaim"`).
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    /// The expected frame kind and method, when the script pins one.
+    pub fn context(&self) -> Option<&str> {
+        self.context.as_deref()
+    }
+}
+
+/// Why a script is unusable, or why a checkpoint cannot be reached now.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ScheduleError {
+    /// The same name was declared twice.
+    DuplicateCheckpoint(String),
+    /// An order or a `reach` names a checkpoint the script does not declare.
+    UnknownCheckpoint(String),
+    /// A checkpoint was ordered before itself.
+    SelfOrder(String),
+    /// The orders contain a cycle; the listed checkpoints (sorted) take part in one.
+    Cycle(Vec<String>),
+    /// The checkpoint was already reached in this run.
+    AlreadyReached(String),
+    /// The checkpoint cannot be reached before the listed predecessors (in script order).
+    NotReady {
+        /// The checkpoint that was reached too early.
+        checkpoint: String,
+        /// Its predecessors that have not been reached yet.
+        pending: Vec<String>,
+    },
+}
+
+impl fmt::Display for ScheduleError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            ScheduleError::DuplicateCheckpoint(name) => {
+                write!(f, "checkpoint #{name} is declared twice")
+            }
+            ScheduleError::UnknownCheckpoint(name) => write!(f, "unknown checkpoint #{name}"),
+            ScheduleError::SelfOrder(name) => {
+                write!(f, "checkpoint #{name} is ordered before itself")
+            }
+            ScheduleError::Cycle(names) => {
+                write!(f, "cyclic schedule among #{}", names.join(", #"))
+            }
+            ScheduleError::AlreadyReached(name) => {
+                write!(f, "checkpoint #{name} was already reached")
+            }
+            ScheduleError::NotReady {
+                checkpoint,
+                pending,
+            } => {
+                write!(
+                    f,
+                    "checkpoint #{checkpoint} reached before #{}",
+                    pending.join(", #")
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for ScheduleError {}
+
+/// Checkpoints plus happens-before constraints, built by a test and validated before the run.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ScheduleScript {
+    checkpoints: Vec<Checkpoint>,
+    orders: Vec<(String, String)>,
+}
+
+impl ScheduleScript {
+    /// An empty script (valid; it constrains nothing).
+    pub const fn new() -> Self {
+        ScheduleScript {
+            checkpoints: Vec::new(),
+            orders: Vec::new(),
+        }
+    }
+
+    /// Declares a checkpoint.
+    pub fn checkpoint(mut self, name: impl Into<String>) -> Self {
+        self.checkpoints.push(Checkpoint::new(name));
+        self
+    }
+
+    /// Declares a checkpoint pinned to a frame context (see [`Checkpoint::with_context`]).
+    pub fn checkpoint_in(mut self, name: impl Into<String>, context: impl Into<String>) -> Self {
+        self.checkpoints
+            .push(Checkpoint::with_context(name, context));
+        self
+    }
+
+    /// Requires `first` to be reached before `then`.
+    pub fn order(mut self, first: impl Into<String>, then: impl Into<String>) -> Self {
+        self.orders.push((first.into(), then.into()));
+        self
+    }
+
+    /// Declares the names that are not yet declared and orders them in the given sequence.
+    pub fn sequence<S: AsRef<str>>(mut self, names: &[S]) -> Self {
+        for name in names {
+            if !self.checkpoints.iter().any(|c| c.name == name.as_ref()) {
+                self.checkpoints.push(Checkpoint::new(name.as_ref()));
+            }
+        }
+        for pair in names.windows(2) {
+            self.orders
+                .push((pair[0].as_ref().to_owned(), pair[1].as_ref().to_owned()));
+        }
+        self
+    }
+
+    /// The declared checkpoints, in declaration order.
+    pub fn checkpoints(&self) -> &[Checkpoint] {
+        &self.checkpoints
+    }
+
+    /// The declared `(first, then)` constraints, in declaration order.
+    pub fn orders(&self) -> &[(String, String)] {
+        &self.orders
+    }
+
+    /// Checks names and acyclicity; the result can drive a run.
+    pub fn validate(self) -> Result<ValidatedScript, ScheduleError> {
+        let mut index: HashMap<String, usize> = HashMap::with_capacity(self.checkpoints.len());
+        for (i, checkpoint) in self.checkpoints.iter().enumerate() {
+            if index.insert(checkpoint.name.clone(), i).is_some() {
+                return Err(ScheduleError::DuplicateCheckpoint(checkpoint.name.clone()));
+            }
+        }
+        let n = self.checkpoints.len();
+        let mut predecessors: Vec<Vec<usize>> = vec![Vec::new(); n];
+        let mut successors: Vec<Vec<usize>> = vec![Vec::new(); n];
+        for (first, then) in &self.orders {
+            let a = *index
+                .get(first)
+                .ok_or_else(|| ScheduleError::UnknownCheckpoint(first.clone()))?;
+            let b = *index
+                .get(then)
+                .ok_or_else(|| ScheduleError::UnknownCheckpoint(then.clone()))?;
+            if a == b {
+                return Err(ScheduleError::SelfOrder(first.clone()));
+            }
+            if !predecessors[b].contains(&a) {
+                predecessors[b].push(a);
+                successors[a].push(b);
+            }
+        }
+        // Kahn's algorithm, always taking the earliest-declared ready checkpoint: deterministic.
+        let mut indegree: Vec<usize> = predecessors.iter().map(Vec::len).collect();
+        let mut ready: BTreeSet<usize> = (0..n).filter(|&i| indegree[i] == 0).collect();
+        let mut topological = Vec::with_capacity(n);
+        while let Some(i) = ready.pop_first() {
+            topological.push(i);
+            for &s in &successors[i] {
+                indegree[s] -= 1;
+                if indegree[s] == 0 {
+                    ready.insert(s);
+                }
+            }
+        }
+        if topological.len() < n {
+            // Everything not output is on a cycle or downstream of one; peel off the downstream
+            // part (nodes without a successor in the remainder) to report the cycle members.
+            let mut remaining: BTreeSet<usize> =
+                (0..n).filter(|i| !topological.contains(i)).collect();
+            loop {
+                let sinks: Vec<usize> = remaining
+                    .iter()
+                    .copied()
+                    .filter(|&i| !successors[i].iter().any(|s| remaining.contains(s)))
+                    .collect();
+                if sinks.is_empty() {
+                    break;
+                }
+                for sink in sinks {
+                    remaining.remove(&sink);
+                }
+            }
+            let mut names: Vec<String> = remaining
+                .into_iter()
+                .map(|i| self.checkpoints[i].name.clone())
+                .collect();
+            names.sort();
+            return Err(ScheduleError::Cycle(names));
+        }
+        Ok(ValidatedScript {
+            script: self,
+            index,
+            predecessors,
+            topological,
+        })
+    }
+}
+
+/// A [`ScheduleScript`] whose names resolve and whose orders are acyclic.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ValidatedScript {
+    script: ScheduleScript,
+    index: HashMap<String, usize>,
+    predecessors: Vec<Vec<usize>>,
+    topological: Vec<usize>,
+}
+
+impl ValidatedScript {
+    /// The script as declared.
+    pub fn script(&self) -> &ScheduleScript {
+        &self.script
+    }
+
+    /// The checkpoint named `name`, if declared.
+    pub fn checkpoint(&self, name: &str) -> Option<&Checkpoint> {
+        self.index.get(name).map(|&i| &self.script.checkpoints[i])
+    }
+
+    /// One complete order consistent with every constraint (ties broken by declaration order).
+    pub fn topological_order(&self) -> Vec<&str> {
+        self.topological
+            .iter()
+            .map(|&i| self.script.checkpoints[i].name.as_str())
+            .collect()
+    }
+
+    /// The direct predecessors of `name` in declaration order, or `None` for an unknown name.
+    pub fn predecessors(&self, name: &str) -> Option<Vec<&str>> {
+        let &i = self.index.get(name)?;
+        let mut preds = self.predecessors[i].clone();
+        preds.sort_unstable();
+        Some(
+            preds
+                .into_iter()
+                .map(|p| self.script.checkpoints[p].name.as_str())
+                .collect(),
+        )
+    }
+
+    /// A fresh run with nothing reached yet.
+    pub fn progress(&self) -> ScheduleProgress<'_> {
+        ScheduleProgress {
+            script: self,
+            reached: vec![false; self.script.checkpoints.len()],
+        }
+    }
+}
+
+/// The state of one run against a [`ValidatedScript`]: which checkpoints have been reached.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ScheduleProgress<'a> {
+    script: &'a ValidatedScript,
+    reached: Vec<bool>,
+}
+
+impl ScheduleProgress<'_> {
+    /// Whether `name` has been reached.
+    pub fn is_reached(&self, name: &str) -> bool {
+        self.script
+            .index
+            .get(name)
+            .is_some_and(|&i| self.reached[i])
+    }
+
+    /// Predecessors of `name` not reached yet (empty for an unknown name).
+    pub fn pending_predecessors(&self, name: &str) -> Vec<&str> {
+        let Some(&i) = self.script.index.get(name) else {
+            return Vec::new();
+        };
+        let mut pending: Vec<usize> = self.script.predecessors[i]
+            .iter()
+            .copied()
+            .filter(|&p| !self.reached[p])
+            .collect();
+        pending.sort_unstable();
+        pending
+            .into_iter()
+            .map(|p| self.script.script.checkpoints[p].name.as_str())
+            .collect()
+    }
+
+    /// Whether a process arriving at `name` may proceed now: declared, not yet reached, every
+    /// predecessor reached. The scheduler parks the process otherwise.
+    pub fn is_ready(&self, name: &str) -> bool {
+        self.script.index.contains_key(name)
+            && !self.is_reached(name)
+            && self.pending_predecessors(name).is_empty()
+    }
+
+    /// Records that `name` was reached; fails when it is unknown, already reached or not ready.
+    pub fn reach(&mut self, name: &str) -> Result<(), ScheduleError> {
+        let &i = self
+            .script
+            .index
+            .get(name)
+            .ok_or_else(|| ScheduleError::UnknownCheckpoint(name.to_owned()))?;
+        if self.reached[i] {
+            return Err(ScheduleError::AlreadyReached(name.to_owned()));
+        }
+        let pending = self.pending_predecessors(name);
+        if !pending.is_empty() {
+            return Err(ScheduleError::NotReady {
+                checkpoint: name.to_owned(),
+                pending: pending.into_iter().map(str::to_owned).collect(),
+            });
+        }
+        self.reached[i] = true;
+        Ok(())
+    }
+
+    /// Checkpoints not reached yet, in topological order.
+    pub fn remaining(&self) -> Vec<&str> {
+        self.script
+            .topological
+            .iter()
+            .filter(|&&i| !self.reached[i])
+            .map(|&i| self.script.script.checkpoints[i].name.as_str())
+            .collect()
+    }
+
+    /// Whether every checkpoint has been reached.
+    pub fn is_complete(&self) -> bool {
+        self.reached.iter().all(|&r| r)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(items: &[&str]) -> Vec<String> {
+        items.iter().map(|s| (*s).to_owned()).collect()
+    }
+
+    #[test]
+    fn empty_script_is_valid_and_complete() {
+        let script = ScheduleScript::new().validate().unwrap();
+        assert!(script.topological_order().is_empty());
+        let progress = script.progress();
+        assert!(progress.is_complete());
+        assert!(progress.remaining().is_empty());
+        assert_eq!(ScheduleScript::default(), ScheduleScript::new());
+    }
+
+    #[test]
+    fn linear_script_orders_checkpoints() {
+        let script = ScheduleScript::new()
+            .checkpoint("c1BeforeCommit")
+            .checkpoint("c0Commit")
+            .order("c1BeforeCommit", "c0Commit")
+            .validate()
+            .unwrap();
+        assert_eq!(
+            script.topological_order(),
+            vec!["c1BeforeCommit", "c0Commit"]
+        );
+        assert_eq!(
+            script.predecessors("c0Commit"),
+            Some(vec!["c1BeforeCommit"])
+        );
+        assert_eq!(script.predecessors("c1BeforeCommit"), Some(vec![]));
+        assert_eq!(script.predecessors("nope"), None);
+        assert_eq!(
+            script.checkpoint("c0Commit").map(Checkpoint::name),
+            Some("c0Commit")
+        );
+        assert_eq!(script.script().orders().len(), 1);
+    }
+
+    #[test]
+    fn diamond_respects_every_constraint() {
+        let script = ScheduleScript::new()
+            .sequence(&["accept", "claim", "handoff"])
+            .sequence(&["accept", "cancel", "handoff"])
+            .validate()
+            .unwrap();
+        let order = script.topological_order();
+        let pos = |n: &str| order.iter().position(|&x| x == n).unwrap();
+        assert_eq!(order.len(), 4);
+        assert!(pos("accept") < pos("claim") && pos("accept") < pos("cancel"));
+        assert!(pos("claim") < pos("handoff") && pos("cancel") < pos("handoff"));
+        assert_eq!(order, vec!["accept", "claim", "cancel", "handoff"]); // declaration order breaks ties
+        assert_eq!(
+            script.predecessors("handoff"),
+            Some(vec!["claim", "cancel"])
+        );
+        assert_eq!(script.script().checkpoints().len(), 4);
+    }
+
+    #[test]
+    fn cycle_is_rejected_naming_only_its_members() {
+        let err = ScheduleScript::new()
+            .sequence(&["upstream", "a", "b", "c", "downstream"])
+            .order("c", "a")
+            .validate()
+            .unwrap_err();
+        assert_eq!(err, ScheduleError::Cycle(names(&["a", "b", "c"])));
+        assert_eq!(err.to_string(), "cyclic schedule among #a, #b, #c");
+        let two_cycle = ScheduleScript::new()
+            .sequence(&["x", "y"])
+            .order("y", "x")
+            .validate();
+        assert_eq!(two_cycle, Err(ScheduleError::Cycle(names(&["x", "y"]))));
+    }
+
+    #[test]
+    fn self_order_unknown_and_duplicate_names_are_rejected() {
+        assert_eq!(
+            ScheduleScript::new()
+                .checkpoint("a")
+                .order("a", "a")
+                .validate(),
+            Err(ScheduleError::SelfOrder("a".to_owned()))
+        );
+        assert_eq!(
+            ScheduleScript::new()
+                .checkpoint("a")
+                .order("a", "ghost")
+                .validate(),
+            Err(ScheduleError::UnknownCheckpoint("ghost".to_owned()))
+        );
+        assert_eq!(
+            ScheduleScript::new()
+                .checkpoint("a")
+                .order("ghost", "a")
+                .validate(),
+            Err(ScheduleError::UnknownCheckpoint("ghost".to_owned()))
+        );
+        assert_eq!(
+            ScheduleScript::new()
+                .checkpoint("a")
+                .checkpoint("a")
+                .validate(),
+            Err(ScheduleError::DuplicateCheckpoint("a".to_owned()))
+        );
+        assert_eq!(
+            ScheduleScript::new()
+                .checkpoint("a")
+                .checkpoint("a")
+                .validate()
+                .unwrap_err()
+                .to_string(),
+            "checkpoint #a is declared twice"
+        );
+    }
+
+    #[test]
+    fn duplicate_orders_are_harmless() {
+        let script = ScheduleScript::new()
+            .sequence(&["a", "b"])
+            .order("a", "b")
+            .order("a", "b")
+            .validate()
+            .unwrap();
+        assert_eq!(script.predecessors("b"), Some(vec!["a"]));
+        let mut progress = script.progress();
+        progress.reach("a").unwrap();
+        progress.reach("b").unwrap();
+        assert!(progress.is_complete());
+    }
+
+    #[test]
+    fn progress_enforces_predecessors_and_single_reach() {
+        let script = ScheduleScript::new()
+            .sequence(&["beforeClaim", "claim", "afterClaim"])
+            .validate()
+            .unwrap();
+        let mut progress = script.progress();
+        assert!(progress.is_ready("beforeClaim"));
+        assert!(!progress.is_ready("claim"));
+        assert_eq!(
+            progress.reach("afterClaim"),
+            Err(ScheduleError::NotReady {
+                checkpoint: "afterClaim".to_owned(),
+                pending: names(&["claim"])
+            })
+        );
+        assert_eq!(
+            progress.reach("afterClaim").unwrap_err().to_string(),
+            "checkpoint #afterClaim reached before #claim"
+        );
+        progress.reach("beforeClaim").unwrap();
+        assert_eq!(
+            progress.reach("beforeClaim"),
+            Err(ScheduleError::AlreadyReached("beforeClaim".to_owned()))
+        );
+        assert_eq!(
+            progress.reach("nowhere"),
+            Err(ScheduleError::UnknownCheckpoint("nowhere".to_owned()))
+        );
+        assert!(progress.is_reached("beforeClaim"));
+        assert!(progress.is_ready("claim"));
+        assert_eq!(progress.remaining(), vec!["claim", "afterClaim"]);
+        progress.reach("claim").unwrap();
+        progress.reach("afterClaim").unwrap();
+        assert!(progress.is_complete());
+        assert!(!progress.is_ready("claim"));
+    }
+
+    #[test]
+    fn independent_checkpoints_may_be_reached_in_any_order() {
+        let script = ScheduleScript::new()
+            .checkpoint("a")
+            .checkpoint("b")
+            .validate()
+            .unwrap();
+        let mut progress = script.progress();
+        assert_eq!(progress.pending_predecessors("b"), Vec::<&str>::new());
+        progress.reach("b").unwrap();
+        progress.reach("a").unwrap();
+        assert!(progress.is_complete());
+        assert!(progress.pending_predecessors("unknown").is_empty());
+        assert!(!progress.is_ready("unknown"));
+    }
+
+    #[test]
+    fn pending_predecessors_shrink_as_they_are_reached() {
+        let script = ScheduleScript::new()
+            .sequence(&["accept", "claim", "handoff"])
+            .sequence(&["accept", "cancel", "handoff"])
+            .validate()
+            .unwrap();
+        let mut progress = script.progress();
+        assert_eq!(
+            progress.pending_predecessors("handoff"),
+            vec!["claim", "cancel"]
+        );
+        progress.reach("accept").unwrap();
+        progress.reach("cancel").unwrap();
+        assert_eq!(progress.pending_predecessors("handoff"), vec!["claim"]);
+        assert_eq!(progress.remaining(), vec!["claim", "handoff"]);
+    }
+
+    #[test]
+    fn checkpoint_context_round_trips() {
+        let script = ScheduleScript::new()
+            .checkpoint_in("parkInEnsure", "Unwind ensure:")
+            .checkpoint("plain")
+            .validate()
+            .unwrap();
+        assert_eq!(
+            script
+                .checkpoint("parkInEnsure")
+                .and_then(Checkpoint::context),
+            Some("Unwind ensure:")
+        );
+        assert_eq!(
+            script.checkpoint("plain").and_then(Checkpoint::context),
+            None
+        );
+        assert_eq!(
+            Checkpoint::with_context("x", "y"),
+            Checkpoint {
+                name: "x".into(),
+                context: Some("y".into())
+            }
+        );
+    }
+
+    #[test]
+    fn sequence_does_not_redeclare_known_checkpoints() {
+        let script = ScheduleScript::new()
+            .checkpoint_in("a", "ctx")
+            .sequence(&["a", "b"])
+            .validate()
+            .unwrap();
+        assert_eq!(script.script().checkpoints().len(), 2);
+        assert_eq!(
+            script.checkpoint("a").and_then(Checkpoint::context),
+            Some("ctx")
+        );
+    }
+}

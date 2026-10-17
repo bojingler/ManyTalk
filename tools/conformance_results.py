@@ -1,0 +1,235 @@
+#!/usr/bin/env python3
+"""Ingest test-run results into the conformance matrix.
+
+Reads one or more results files (the JSON schema is documented in ``docs/conformance.md``;
+``manytalk test --coverage`` emits it) and sets ``passing``/``failing`` on the rows of
+``conformance/matrix.toml`` whose ``tests`` were run::
+
+    {"version": 1,
+     "run": {"tool": "manytalk test --coverage", "mode": "reference", "seed": 1, ...},
+     "results": [{"test": "Package.Class>>selector", "status": "passed|failed|error|skipped",
+                  "message": "..."}]}
+
+Row rule: any listed test ``failed`` or ``error`` -> ``failing``; every listed test ``passed``
+-> ``passing``; otherwise (a listed test skipped or absent, none failed) the row is unverified
+and keeps its status. A test reported several times (seeds, modes, several files) counts with
+its worst outcome. Results for tests no row lists are ignored. ``withdrawn`` rows never change.
+
+Usage:
+    tools/conformance_results.py RESULTS.json [MORE.json ...]     apply and write the matrix
+    tools/conformance_results.py RESULTS.json --stage N           additionally require every
+                                                                  row of stage 1..N to be passing;
+                                                                  exit 1 otherwise
+    tools/conformance_results.py RESULTS.json --dry-run           report without writing
+
+Exit codes: 0 applied (and gate passed), 1 stage gate failed, 2 unreadable or invalid input.
+Standard library only (Python 3.11+ for ``tomllib``).
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path
+
+from matrixlib import COVERAGE, MATRIX, Requirement, display_path, load_matrix, write_coverage, write_matrix
+
+RESULT_STATUSES = ("passed", "failed", "error", "skipped")
+SEVERITY = {"skipped": 0, "passed": 1, "failed": 2, "error": 3}
+SCHEMA_VERSION = 1
+
+
+class ResultsError(Exception):
+    """A results file that does not follow the schema; ``args[0]`` lists the problems."""
+
+
+@dataclass
+class TestResult:
+    test: str
+    status: str
+    message: str = ""
+
+
+@dataclass
+class Applied:
+    """What one ingestion did to the matrix."""
+
+    changes: list[str] = field(default_factory=list)
+    failing: dict[str, list[str]] = field(default_factory=dict)  # row id -> failure details
+    unverified: list[str] = field(default_factory=list)
+    matched_tests: int = 0
+
+
+def load_results(path: Path) -> tuple[dict, list[TestResult]]:
+    """``(run metadata, results)`` of one file; raises ``ResultsError`` on schema violations."""
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise ResultsError([f"{path}: {exc}"]) from exc
+    problems: list[str] = []
+    if not isinstance(data, dict):
+        raise ResultsError([f"{path}: top level must be an object with 'run' and 'results'"])
+    version = data.get("version", SCHEMA_VERSION)
+    if version != SCHEMA_VERSION:
+        problems.append(f"{path}: unsupported schema version {version!r} (expected {SCHEMA_VERSION})")
+    run = data.get("run")
+    if not isinstance(run, dict):
+        problems.append(f"{path}: 'run' must be an object (test-run metadata)")
+        run = {}
+    entries = data.get("results")
+    if not isinstance(entries, list):
+        problems.append(f"{path}: 'results' must be an array")
+        entries = []
+    results: list[TestResult] = []
+    for i, entry in enumerate(entries):
+        if not isinstance(entry, dict):
+            problems.append(f"{path}: results[{i}] must be an object")
+            continue
+        test, status, message = entry.get("test"), entry.get("status"), entry.get("message", "")
+        if not isinstance(test, str) or not test:
+            problems.append(f"{path}: results[{i}].test must be a non-empty string")
+            continue
+        if status not in RESULT_STATUSES:
+            problems.append(f"{path}: results[{i}] ({test}) has status {status!r}; "
+                            f"expected one of {', '.join(RESULT_STATUSES)}")
+            continue
+        if message is None:
+            message = ""
+        if not isinstance(message, str):
+            problems.append(f"{path}: results[{i}] ({test}).message must be a string")
+            continue
+        results.append(TestResult(test, status, message))
+    if problems:
+        raise ResultsError(problems)
+    return run, results
+
+
+def aggregate(results: list[TestResult]) -> dict[str, TestResult]:
+    """Worst outcome per test (``error`` > ``failed`` > ``passed`` > ``skipped``), keeping the
+    message of the entry that determined it."""
+    worst: dict[str, TestResult] = {}
+    for r in results:
+        current = worst.get(r.test)
+        if current is None or SEVERITY[r.status] > SEVERITY[current.status]:
+            worst[r.test] = r
+    return worst
+
+
+def row_status(tests: list[str], outcomes: dict[str, TestResult]) -> str | None:
+    """``passing``, ``failing`` or ``None`` (unverified) for a row listing ``tests``."""
+    seen = [outcomes.get(t) for t in tests]
+    if any(s is not None and s.status in ("failed", "error") for s in seen):
+        return "failing"
+    if tests and all(s is not None and s.status == "passed" for s in seen):
+        return "passing"
+    return None
+
+
+def apply_results(reqs: list[Requirement], outcomes: dict[str, TestResult]) -> Applied:
+    applied = Applied()
+    listed = {t for r in reqs for t in r.tests}
+    applied.matched_tests = sum(1 for t in outcomes if t in listed)
+    for r in reqs:
+        if not r.tests or r.status == "withdrawn":
+            continue
+        new_status = row_status(r.tests, outcomes)
+        reported = [t for t in r.tests if t in outcomes]
+        if new_status is None:
+            if reported:
+                applied.unverified.append(
+                    f"{r.id}: {len(reported)} of {len(r.tests)} test(s) reported, none failed; status kept")
+            continue
+        if new_status == "failing":
+            applied.failing[r.id] = [
+                f"{t} {outcomes[t].status}" + (f": {outcomes[t].message}" if outcomes[t].message else "")
+                for t in r.tests if t in outcomes and outcomes[t].status in ("failed", "error")]
+        if new_status != r.status:
+            applied.changes.append(f"{r.id}: {r.status} -> {new_status}")
+            r.status = new_status
+    return applied
+
+
+def stage_gate(reqs: list[Requirement], stage: int) -> list[Requirement]:
+    """Rows of stage 1..``stage`` that are not ``passing`` (``withdrawn`` rows are exempt)."""
+    return [r for r in reqs if 1 <= r.stage <= stage and r.status not in ("passing", "withdrawn")]
+
+
+def describe_run(run: dict) -> str:
+    keys = ("tool", "mode", "seed", "image", "started", "duration_ms")
+    parts = [f"{k}={run[k]}" for k in keys if k in run]
+    return " ".join(parts) if parts else "(no metadata)"
+
+
+def parse_args(argv: list[str]) -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        prog="conformance_results.py",
+        description="Set passing/failing on conformance/matrix.toml rows from test-run results "
+                    "(JSON schema: docs/conformance.md).")
+    parser.add_argument("results", nargs="+", type=Path, metavar="RESULTS.json",
+                        help="results file(s); several files are merged, worst outcome per test wins")
+    parser.add_argument("--stage", type=int, metavar="N",
+                        help="require every row of stage 1..N to be passing afterwards; exit 1 otherwise")
+    parser.add_argument("--dry-run", action="store_true", help="report what would change without writing")
+    parser.add_argument("--matrix", type=Path, default=MATRIX, metavar="FILE",
+                        help="matrix file (default: conformance/matrix.toml)")
+    parser.add_argument("--coverage", type=Path, default=COVERAGE, metavar="FILE",
+                        help="coverage page to regenerate (default: docs/coverage.md)")
+    args = parser.parse_args(argv)
+    if args.stage is not None and not 1 <= args.stage <= 9:
+        parser.error("--stage must be between 1 and 9")
+    return args
+
+
+def main(argv: list[str]) -> int:
+    args = parse_args(argv)
+    try:
+        reqs = load_matrix(args.matrix)
+    except (OSError, ValueError, KeyError) as exc:
+        print(f"conformance_results: cannot read matrix {args.matrix}: {exc}", file=sys.stderr)
+        return 2
+    results: list[TestResult] = []
+    for path in args.results:
+        try:
+            run, file_results = load_results(path)
+        except ResultsError as exc:
+            for p in exc.args[0]:
+                print(f"conformance_results: {p}", file=sys.stderr)
+            return 2
+        print(f"conformance_results: {display_path(path)}: {len(file_results)} result(s); run {describe_run(run)}")
+        results += file_results
+    outcomes = aggregate(results)
+    applied = apply_results(reqs, outcomes)
+    for c in applied.changes:
+        print(f"conformance_results: {c}")
+    for id_, details in sorted(applied.failing.items()):
+        for d in details:
+            print(f"conformance_results: {id_} failing: {d}")
+    for u in applied.unverified:
+        print(f"conformance_results: warning: {u}", file=sys.stderr)
+    passing = sum(1 for r in reqs if r.status == "passing")
+    failing = sum(1 for r in reqs if r.status == "failing")
+    print(f"conformance_results: {applied.matched_tests} of {len(outcomes)} distinct test(s) belong to matrix "
+          f"rows; {len(applied.changes)} row(s) changed; {passing} passing, {failing} failing of {len(reqs)}")
+    if args.dry_run:
+        print("conformance_results: dry run, nothing written")
+    else:
+        write_matrix(reqs, args.matrix)
+        write_coverage(reqs, args.coverage)
+        print(f"conformance_results: wrote {display_path(args.matrix)} and {display_path(args.coverage)}")
+    if args.stage is not None:
+        offenders = stage_gate(reqs, args.stage)
+        total = sum(1 for r in reqs if 1 <= r.stage <= args.stage and r.status != "withdrawn")
+        if offenders:
+            for r in offenders:
+                print(f"conformance_results: stage {r.stage} row {r.id} is {r.status}: {r.text}", file=sys.stderr)
+            print(f"conformance_results: stage gate {args.stage} FAILED: {total - len(offenders)} of {total} "
+                  f"row(s) passing", file=sys.stderr)
+            return 1
+        print(f"conformance_results: stage gate {args.stage} passed: all {total} row(s) passing")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

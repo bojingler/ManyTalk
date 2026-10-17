@@ -12,13 +12,16 @@
 
 | Command | Purpose |
 |---|---|
-| `scripts/check.sh` | All gates: build, test, clippy, rustdoc, conformance-matrix check |
+| `scripts/check.sh` | All gates: build, test, clippy, rustdoc, conformance-matrix check, tool tests |
 | `cargo build --workspace` | Build every crate |
 | `cargo test --workspace` | Rust-side tests |
 | `cargo clippy --workspace --all-targets -- -D warnings` | Lint |
 | `RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps` | Crate documentation |
 | `python3 tools/spec_matrix.py` | Regenerate `conformance/matrix.toml` skeleton and `docs/coverage.md` |
 | `python3 tools/spec_matrix.py --check` | Verify matrix against the specification (orphans, missing IDs) |
+| `python3 tools/conformance_sync.py [--sync\|--check\|--report]` | Link `<conforms: 'ID'>` pragmas in `corpus/` to matrix rows; `--sync` flips missing → planned |
+| `python3 tools/conformance_results.py RESULTS.json [--stage N]` | Record a test run (results schema in `docs/conformance.md`) as passing/failing; `--stage N` is the milestone gate |
+| `python3 -B -m unittest discover -s tools/tests` | Tests of the Python tools (gate in `scripts/check.sh`) |
 | `manytalk build corpus/ -o build/kernel.mtimage` | Compile the corpus into an image (from M1) |
 | `manytalk verify` | Recompile and compare against the image (from M1) |
 | `manytalk run --eval '3+4'` | Evaluate an expression headlessly (from M1) |
