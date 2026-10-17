@@ -17,6 +17,18 @@ use crate::Format;
 /// Version of the runtime object layouts, recorded in the image flags by the builder.
 pub const RUNTIME_LAYOUT_VERSION: u16 = 1;
 
+/// Ownership tags (H1 LEAF_SUBDIVISION, ADR-002) of the objects an image contains. `0` is
+/// runtime-protected and `1` a completed value (`crate::Tag`); this is the first ordinary
+/// subdivision: the boot-created **shared region** that holds global bindings, class-side state
+/// and the identity objects the image builder instantiates (`Smalltalk`, `Processor`,
+/// `Transcript`). `mt-authority` registers it at start-up as subdivision 2 of a region in the
+/// `Shared` domain; process-owned regions receive tags from [`FIRST_DYNAMIC_TAG`] upwards. Until
+/// M2 introduces versioned cells, accesses to this region are plain single-worker accesses.
+pub const IMAGE_SHARED_TAG: u32 = 2;
+
+/// The first tag the authority tables hand out to regions created at run time.
+pub const FIRST_DYNAMIC_TAG: u32 = 3;
+
 /// The special-objects array: the image root (`Heap::image_root`), a plain pointer object of
 /// [`special_objects::COUNT`] slots.
 pub mod special_objects {
