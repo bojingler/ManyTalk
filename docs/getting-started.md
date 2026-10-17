@@ -134,7 +134,7 @@ serving http://127.0.0.1:8765/?token=3f2a9c0d6b8e4f1a7c5d2e9b0a6f4c3d
 press Ctrl-C to stop
 ```
 
-Open that URL in Safari or Chrome. The main menu at the top has three items; the **Browser**
+Open that URL in Safari or Chrome. The main menu at the top has four items; the **Browser**
 is selected when the page opens. It is a view-only system browser of the live image: pick a
 package (say `Kernel-Numbers`), then a class (`Integer`) — the pane below shows the class
 definition as a Tonel header and the class comment — then a protocol (`arithmetic`) and a
@@ -150,9 +150,11 @@ selection or the current line with **Do it** (Ctrl/Cmd-D) and shows the result; 
 pane while `7` appears in the workspace. The **Transcript** item shows the same transcript full
 width. The selected item is remembered per browser tab; the menu is keyboard operable (Tab to
 it, Left/Right to switch). Without the token the page answers `403`; `--port 0` picks a free
-port; `--assets-dir web/` serves the page from the working copy while you edit it. Ctrl-C stops
-the server. [web-tools.md](web-tools.md) has the protocol, the security headers and the interim
-process model (one cooperative process: evaluations run one at a time).
+port; `--assets-dir web/` serves the page from the working copy while you edit it. The
+**Processes** item shows the task serving your tab (every tab has one, so a long evaluation
+holds up its own tab only) and, labelled as diagnostics, the scheduler's processes and the
+admission ledger's counts. Ctrl-C stops the server. [web-tools.md](web-tools.md) has the
+protocol, the security headers and the process model (one task per connection).
 
 ## 7. Futures
 
@@ -178,9 +180,9 @@ for #y`. `Kernel-Tests/SchedulerTest.class.st` is the worked example.
 ## 8. Not yet available
 
 - Shared storage, transfer results, `awaitOutcome`, actors, structured scopes and transactions
-  arrive with the rest of M2 and milestones M3–M6; see [roadmap.md](roadmap.md). The web server
-  still runs as one cooperative process (it now parks on its sockets instead of blocking); the
-  browser is view-only (editing, the inspector and the debugger arrive with M7).
+  arrive with the rest of M2 and milestones M3–M6; see [roadmap.md](roadmap.md). The web
+  server's listener and sessions become actors in M3; the browser is view-only (editing, the
+  inspector and the debugger arrive with M7).
 
 ## 9. Where to look next
 

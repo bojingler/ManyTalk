@@ -4,20 +4,31 @@ DevTools protocol, with the Python standard library only.
 
     manytalk serve --port 8788            # prints serving http://127.0.0.1:8788/?token=...
     python3 tools/browser_check.py 'http://127.0.0.1:8788/?token=...' build/first-light.png
+    python3 tools/browser_check.py --two-tabs 'http://127.0.0.1:8788/?token=...' build/two-tabs.png
 
-Loads the page, waits for the status element to report "connected", records which main-menu
-item is selected (the Browser opens first), switches to the Workspace view with a real click on
-the menu item (DevTools input events), evaluates `Transcript show: 'hi from the browser'; cr.
-3 + 4` through the workspace component's doIt(), evaluates `6 * 7` through a real click on
-"Do it", evaluates `1 / 0` to see the error reported, reads the transcript pane, then clicks the
-Browser menu item, selects the package Kernel-Numbers, the class Integer, the protocol
-arithmetic and the selector + through clicks on the list items, reads the source pane after
-each step and checks that it holds the class definition and then the method source. It collects
-console errors, exceptions and log entries (a CSP violation or a 404 would show here), saves a
-screenshot and prints a JSON summary. Exit status 0 does not mean success: read the summary
-(connection_state, initial_view, doIt, click, error_case, browser, browser_problems). This is
-the check that found the transcript component not rendering in a browser while every
-protocol-level test passed (docs/web-tools.md).
+Single tab (the default): loads the page, waits for the status element to report "connected",
+records which main-menu item is selected (the Browser opens first), switches to the Workspace
+view with a real click on the menu item (DevTools input events), evaluates `Transcript show: 'hi
+from the browser'; cr. 3 + 4` through the workspace component's doIt(), waits for the transcript
+pane to show the output (it travels through the host device, the acceptor's transcriptTake and
+the session's SharedQueue, ADR-011 H.5), evaluates `6 * 7` through a real click on "Do it",
+evaluates `1 / 0` to see the error reported, then clicks the Browser menu item, selects the
+package Kernel-Numbers, the class Integer, the protocol arithmetic and the selector + through
+clicks on the list items, reads the source pane after each step and checks that it holds the
+class definition and then the method source. It collects console errors, exceptions and log
+entries (a CSP violation or a 404 would show here), saves a screenshot and prints a JSON summary.
+Exit status 0 does not mean success: read the summary (connection_state, initial_view, doIt,
+click, error_case, browser, browser_problems). This is the check that found the transcript
+component not rendering in a browser while every protocol-level test passed (docs/web-tools.md).
+
+Two tabs (--two-tabs; the exit criterion of ADR-011 I for WS-E): opens two tabs on the same
+server, starts a long evaluation in the first through the workspace (a busy loop of several
+seconds, not awaited), evaluates `6 * 7` in the second while the first is still busy, opens the
+Processes view in the second with real clicks on the menu item and on "Refresh", reads the table
+and checks that both connection tasks (`connection <handle>` rows, one of them marked as this
+connection) and the acceptor (`web server`) are listed, then waits for the long evaluation to
+finish. The summary's `two_tabs.ok` is true when every one of those checks held; the screenshot
+shows the Processes view of the second tab.
 
 Chrome is expected at CHROME; the DevTools port is PORT; a throw-away profile is used.
 """
@@ -215,12 +226,13 @@ def run_steps(cdp, summary):
         ta.value = "Transcript show: 'hi from the browser'; cr. 3 + 4";
         ta.focus(); ta.setSelectionRange(0, ta.value.length);
         await ws.doIt();
-        await new Promise(r => setTimeout(r, 400));
         const st = ws.querySelector('.mt-workspace-status');
-        return JSON.stringify({ result: st.textContent, kind: st.dataset.kind,
-                                transcript: document.querySelector('mt-transcript pre').textContent });
+        return JSON.stringify({ result: st.textContent, kind: st.dataset.kind });
       })()
     """, await_promise=True))
+    # the transcript output arrives after the reply: host device -> acceptor -> session queue
+    wait_until(cdp, "document.querySelector('mt-transcript pre').textContent.includes('hi from the browser')", 5.0)
+    summary["doIt"]["transcript"] = cdp.evaluate("document.querySelector('mt-transcript pre').textContent")
     # 2. a real click on the "Do it" button through input events
     rect = json.loads(cdp.evaluate("""
       (() => { const ws = document.querySelector('mt-workspace');
@@ -248,84 +260,192 @@ def run_steps(cdp, summary):
     # 4. the system browser: menu, lists and the source pane
     run_browser_steps(cdp, summary)
 
+def wait_for_devtools():
+    deadline = time.time() + 20
+    while True:
+        try:
+            with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/json/version", timeout=2) as r:
+                json.load(r); return
+        except Exception:
+            if time.time() > deadline:
+                raise RuntimeError("chrome did not expose the devtools port")
+            time.sleep(0.25)
+
+def open_tab(page_url):
+    """Opens page_url in a new tab and answers a Cdp session on it with the domains enabled."""
+    conn = HTTPConnection("127.0.0.1", PORT, timeout=10)
+    conn.request("PUT", "/json/new?" + page_url)
+    resp = conn.getresponse()
+    body = resp.read()
+    if resp.status != 200:
+        raise RuntimeError(f"/json/new -> {resp.status}: {body[:200]!r}")
+    target = json.loads(body)
+    cdp = Cdp(target["webSocketDebuggerUrl"])
+    cdp.call("Runtime.enable"); cdp.call("Log.enable"); cdp.call("Page.enable")
+    return cdp
+
+def wait_connected(cdp, seconds=15):
+    """Polls the page's status element until it reports connected; answers the last state seen."""
+    state = None
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        try:
+            state = cdp.evaluate("(document.getElementById('status') || {}).dataset?.state ?? null")
+        except RuntimeError:
+            state = None
+        if state == "connected":
+            break
+        time.sleep(0.3)
+    return state
+
+def problems_of(cdp):
+    problems = []
+    for ev in cdp.events:
+        m = ev["method"]
+        if m == "Runtime.exceptionThrown":
+            problems.append("exception: " + ev["params"]["exceptionDetails"].get("text", ""))
+        elif m == "Runtime.consoleAPICalled" and ev["params"]["type"] in ("error", "warning"):
+            problems.append("console." + ev["params"]["type"] + ": " + " ".join(str(a.get("value", a.get("description"))) for a in ev["params"]["args"]))
+        elif m == "Log.entryAdded" and ev["params"]["entry"]["level"] in ("error", "warning"):
+            problems.append("log." + ev["params"]["entry"]["level"] + ": " + ev["params"]["entry"]["text"])
+    return problems
+
+def screenshot(cdp, shot_path):
+    shot = cdp.call("Page.captureScreenshot", format="png")
+    with open(shot_path, "wb") as f:
+        f.write(base64.b64decode(shot["data"]))
+
+def single_tab(page_url, shot_path):
+    """The default check: one tab through the workspace, the transcript and the browser."""
+    summary = {}
+    cdp = open_tab(page_url)
+    summary["connection_state"] = wait_connected(cdp)
+    summary["status_text"] = cdp.evaluate("document.getElementById('status').textContent")
+    summary["title"] = cdp.evaluate("document.title")
+    summary["dom"] = json.loads(cdp.evaluate("""
+      JSON.stringify({
+        defined: [customElements.get('mt-workspace') != null, customElements.get('mt-transcript') != null,
+                  customElements.get('mt-browser') != null, customElements.get('mt-processes') != null],
+        browser: !!document.querySelector('mt-browser .mt-browser-text'),
+        menu: [...document.querySelectorAll('.mt-menu [role="tab"]')].map(b => b.dataset.view),
+        workspace: !!document.querySelector('mt-workspace'),
+        textarea: !!document.querySelector('mt-workspace textarea'),
+        workspaceStatus: !!document.querySelector('mt-workspace .mt-workspace-status'),
+        transcript: !!document.querySelector('mt-transcript'),
+        transcriptPre: !!document.querySelector('mt-transcript pre'),
+        transcriptHtml: (document.querySelector('mt-transcript') || {}).innerHTML?.slice(0, 200) ?? null,
+        processes: !!document.querySelector('mt-processes .mt-table'),
+        scripts: [...document.scripts].map(s => s.src)
+      })"""))
+    cdp.drain(0.5)
+    summary["early_problems"] = [json.dumps(e)[:300] for e in cdp.events if e["method"] in ("Runtime.exceptionThrown", "Log.entryAdded") or (e["method"] == "Runtime.consoleAPICalled" and e["params"]["type"] in ("error", "warning"))]
+    try:
+        run_steps(cdp, summary)
+    except Exception as e:  # keep going: the screenshot and the log are the diagnosis
+        summary["error"] = str(e)
+    summary["connection_state_after"] = cdp.evaluate("document.getElementById('status').dataset.state")
+    cdp.drain(1.0)
+    screenshot(cdp, shot_path)
+    summary["screenshot"] = shot_path
+    summary["browser_problems"] = problems_of(cdp)
+    try:
+        cdp.call("Browser.close")
+    except Exception:
+        pass
+    return summary
+
+LONG_DOIT = "[ 1 to: 20000000 do: [:i | i * i ] ] value. 'long done'"
+
+def show_workspace(cdp):
+    click_element(cdp, "document.querySelector('.mt-menu [data-view=\"workspace\"]')")
+    wait_until(cdp, "!document.getElementById('view-workspace').hidden")
+
+def workspace_status(cdp):
+    return json.loads(cdp.evaluate("""
+      (() => { const st = document.querySelector('mt-workspace .mt-workspace-status');
+               return JSON.stringify({ result: st.textContent, kind: st.dataset.kind }); })()
+    """))
+
+def two_tabs(page_url, shot_path):
+    """The exit criterion of ADR-011 I for WS-E: two tabs evaluate concurrently and the
+    processes tool, opened in the second, lists both connection tasks while the first is busy."""
+    summary = {"two_tabs": {}}
+    result = summary["two_tabs"]
+    first = open_tab(page_url)
+    result["first_state"] = wait_connected(first)
+    second = open_tab(page_url)
+    result["second_state"] = wait_connected(second)
+    try:
+        # 1. the first tab starts a long evaluation and does not wait for it
+        show_workspace(first)
+        first.evaluate("""
+          (() => { const ws = document.querySelector('mt-workspace'); const ta = ws.querySelector('textarea');
+                   ta.value = %s; ta.focus(); ta.setSelectionRange(0, ta.value.length);
+                   ws.doIt(); return 'started'; })()
+        """ % json.dumps(LONG_DOIT))
+        started = time.time()
+        wait_until(first, "document.querySelector('mt-workspace .mt-workspace-status').dataset.kind === 'busy'", 5.0)
+        # 2. the second tab evaluates while the first is busy
+        show_workspace(second)
+        result["second_doIt"] = json.loads(second.evaluate("""
+          (async () => { const ws = document.querySelector('mt-workspace'); const ta = ws.querySelector('textarea');
+                         ta.value = '6 * 7'; ta.focus(); ta.setSelectionRange(0, ta.value.length); await ws.doIt();
+                         const st = ws.querySelector('.mt-workspace-status');
+                         return JSON.stringify({ result: st.textContent, kind: st.dataset.kind }); })()
+        """, await_promise=True))
+        result["second_answered_after_s"] = round(time.time() - started, 3)
+        result["first_still_busy"] = workspace_status(first)["kind"] == "busy"
+        # 3. the Processes view in the second tab, through real clicks on the menu item and Refresh
+        click_element(second, "document.querySelector('.mt-menu [data-view=\"processes\"]')")
+        wait_until(second, "!document.getElementById('view-processes').hidden")
+        click_element(second, "[...document.querySelectorAll('mt-processes button')].find(b => b.textContent === 'Refresh')")
+        wait_until(second, "document.querySelector('mt-processes .mt-processes-status').dataset.kind === 'idle' && Number(document.querySelector('mt-processes tbody').dataset.count) > 0", 10.0)
+        rows = json.loads(second.evaluate("JSON.stringify(document.querySelector('mt-processes').processes)"))
+        result["self_name"] = second.evaluate("document.querySelector('mt-processes').selfName")
+        result["self_line"] = second.evaluate("document.querySelector('mt-processes .mt-processes-self').textContent")
+        result["rows"] = rows
+        connection_rows = [row for row in rows if (row["name"] or "").startswith("connection ")]
+        result["connection_rows"] = len(connection_rows)
+        result["self_row_marked"] = any(row["self"] for row in connection_rows)
+        result["acceptor_listed"] = any(row["name"] == "web server" for row in rows)
+        result["kinds_labelled"] = json.loads(second.evaluate(
+            "JSON.stringify([...document.querySelectorAll('mt-processes .mt-kind')].map(k => k.dataset.kind))"))
+        result["ledger_keys"] = json.loads(second.evaluate(
+            "JSON.stringify([...document.querySelectorAll('mt-processes .mt-processes-ledger dd')].map(d => d.dataset.key))"))
+        # 4. the long evaluation finishes on its own connection
+        finished = wait_until(first, "document.querySelector('mt-workspace .mt-workspace-status').dataset.kind !== 'busy'", 180.0)
+        result["first_doIt"] = workspace_status(first)
+        result["first_answered_after_s"] = round(time.time() - started, 3) if finished else None
+        result["ok"] = (result["second_doIt"]["kind"] == "result" and result["second_doIt"]["result"] == "42"
+                        and result["first_still_busy"] and result["connection_rows"] >= 2 and result["self_row_marked"]
+                        and result["acceptor_listed"] and result["first_doIt"]["kind"] == "result"
+                        and result["first_doIt"]["result"] == "'long done'")
+    except Exception as e:  # keep going: the screenshot and the log are the diagnosis
+        result["error"] = str(e)
+        result["ok"] = False
+    second.drain(1.0)
+    first.drain(0.5)
+    screenshot(second, shot_path)
+    summary["screenshot"] = shot_path
+    summary["browser_problems"] = problems_of(first) + problems_of(second)
+    try:
+        second.call("Browser.close")
+    except Exception:
+        pass
+    return summary
+
 def main():
-    page_url, shot_path = sys.argv[1], sys.argv[2]
+    args = [a for a in sys.argv[1:] if a != "--two-tabs"]
+    mode = two_tabs if "--two-tabs" in sys.argv[1:] else single_tab
+    page_url, shot_path = args[0], args[1]
     profile = tempfile.mkdtemp(prefix="mt-chrome-")
     chrome = subprocess.Popen([CHROME, "--headless=new", f"--remote-debugging-port={PORT}", f"--user-data-dir={profile}",
                                "--no-first-run", "--no-default-browser-check", "--disable-gpu", "--window-size=1200,800",
                                "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     summary = {}
     try:
-        deadline = time.time() + 20
-        while True:
-            try:
-                with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/json/version", timeout=2) as r:
-                    json.load(r); break
-            except Exception:
-                if time.time() > deadline:
-                    raise RuntimeError("chrome did not expose the devtools port")
-                time.sleep(0.25)
-        conn = HTTPConnection("127.0.0.1", PORT, timeout=10)
-        conn.request("PUT", "/json/new?" + page_url)
-        resp = conn.getresponse()
-        body = resp.read()
-        if resp.status != 200:
-            raise RuntimeError(f"/json/new -> {resp.status}: {body[:200]!r}")
-        target = json.loads(body)
-        cdp = Cdp(target["webSocketDebuggerUrl"])
-        cdp.call("Runtime.enable"); cdp.call("Log.enable"); cdp.call("Page.enable")
-        state = None
-        deadline = time.time() + 15
-        while time.time() < deadline:
-            try:
-                state = cdp.evaluate("(document.getElementById('status') || {}).dataset?.state ?? null")
-            except RuntimeError:
-                state = None
-            if state == "connected":
-                break
-            time.sleep(0.3)
-        summary["connection_state"] = state
-        summary["status_text"] = cdp.evaluate("document.getElementById('status').textContent")
-        summary["title"] = cdp.evaluate("document.title")
-        summary["dom"] = json.loads(cdp.evaluate("""
-          JSON.stringify({
-            defined: [customElements.get('mt-workspace') != null, customElements.get('mt-transcript') != null, customElements.get('mt-browser') != null],
-            browser: !!document.querySelector('mt-browser .mt-browser-text'),
-            menu: [...document.querySelectorAll('.mt-menu [role="tab"]')].map(b => b.dataset.view),
-            workspace: !!document.querySelector('mt-workspace'),
-            textarea: !!document.querySelector('mt-workspace textarea'),
-            workspaceStatus: !!document.querySelector('mt-workspace .mt-workspace-status'),
-            transcript: !!document.querySelector('mt-transcript'),
-            transcriptPre: !!document.querySelector('mt-transcript pre'),
-            transcriptHtml: (document.querySelector('mt-transcript') || {}).innerHTML?.slice(0, 200) ?? null,
-            scripts: [...document.scripts].map(s => s.src)
-          })"""))
-        cdp.drain(0.5)
-        summary["early_problems"] = [json.dumps(e)[:300] for e in cdp.events if e["method"] in ("Runtime.exceptionThrown", "Log.entryAdded") or (e["method"] == "Runtime.consoleAPICalled" and e["params"]["type"] in ("error", "warning"))]
-        try:
-            run_steps(cdp, summary)
-        except Exception as e:  # keep going: the screenshot and the log are the diagnosis
-            summary["error"] = str(e)
-        summary["connection_state_after"] = cdp.evaluate("document.getElementById('status').dataset.state")
-        cdp.drain(1.0)
-        shot = cdp.call("Page.captureScreenshot", format="png")
-        with open(shot_path, "wb") as f:
-            f.write(base64.b64decode(shot["data"]))
-        summary["screenshot"] = shot_path
-        problems = []
-        for ev in cdp.events:
-            m = ev["method"]
-            if m == "Runtime.exceptionThrown":
-                problems.append("exception: " + ev["params"]["exceptionDetails"].get("text", ""))
-            elif m == "Runtime.consoleAPICalled" and ev["params"]["type"] in ("error", "warning"):
-                problems.append("console." + ev["params"]["type"] + ": " + " ".join(str(a.get("value", a.get("description"))) for a in ev["params"]["args"]))
-            elif m == "Log.entryAdded" and ev["params"]["entry"]["level"] in ("error", "warning"):
-                problems.append("log." + ev["params"]["entry"]["level"] + ": " + ev["params"]["entry"]["text"])
-        summary["browser_problems"] = problems
-        try:
-            cdp.call("Browser.close")
-        except Exception:
-            pass
+        wait_for_devtools()
+        summary = mode(page_url, shot_path)
     finally:
         try:
             chrome.wait(timeout=5)

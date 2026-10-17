@@ -42,6 +42,18 @@
 //! (`equality_key` `nil` = every field), `constraints` `nil`, a corpus `Dictionary` (its
 //! `array` of Associations) or a sequence of 2-slot `(field, constraint)` pairs; a rejected
 //! declaration makes the primitive fail, and the corpus signals `InvalidDeclaration`.
+//!
+//! # The transcript device
+//!
+//! `transcript_write` feeds three sinks: standard output when `echo` is set (`manytalk run`),
+//! [`ReportSink::transcript`] unless [`HostSettings::discard_transcript`] is set (`manytalk
+//! test` prints it after the run), and the bounded *take buffer* [`ReportSink::untaken`], which
+//! `transcript_take` (the `transcriptTake` primitive, ADR-011 C.4 and H.5) drains: the in-image
+//! web server takes it once per turn of its accept loop and fans the text out to its browser
+//! sessions over per-connection `SharedQueue`s, so Rust never routes transcript text to a
+//! connection (ADR-008 "Rust serves bytes only"). The take buffer keeps at most
+//! [`TAKE_LIMIT`] bytes, dropping the oldest half beyond it, so a command without a taker
+//! (`run`, `test`) never accumulates more than that.
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
@@ -60,8 +72,15 @@ use mt_net::{Handle, Operation, OperationId, Outcome, SyncNet};
 use mt_sched::Scheduler;
 use mt_values::Values;
 
-/// Threads of the blocking-service pool the CLI creates on first use.
-const POOL_THREADS: usize = 2;
+/// Threads of the blocking-service pool the CLI creates on first use. Every wait of the web
+/// server is a short-timeout operation (the acceptor's `netAccept`, each connection task's
+/// `netRead` poll, ADR-011 H.5), and an operation holds a thread for its whole wait, so the
+/// count bounds how many connections wait in parallel before the others queue behind them.
+const POOL_THREADS: usize = 4;
+
+/// Most bytes the transcript take buffer ([`ReportSink::untaken`]) retains; beyond it the
+/// oldest half is dropped, so a command without a taker never accumulates more than this.
+pub const TAKE_LIMIT: usize = 1 << 20;
 
 /// Where unhandled-exception reports go: standard error, or — while `quiet` is set — only
 /// the `last` report, so that an internal send (the result's `printString`) does not print a
@@ -76,6 +95,9 @@ pub struct ReportSink {
     pub last: RefCell<Option<String>>,
     /// Everything written to the transcript.
     pub transcript: RefCell<Vec<u8>>,
+    /// The transcript device's untaken text: what `transcriptTake` answers next (bounded by
+    /// [`TAKE_LIMIT`]).
+    pub untaken: RefCell<Vec<u8>>,
 }
 
 /// Host policy a command may change after the session is wired (shared between the host and
@@ -84,8 +106,9 @@ pub struct ReportSink {
 #[derive(Debug, Default)]
 pub struct HostSettings {
     /// Drop transcript output instead of keeping it in [`ReportSink::transcript`]: set by
-    /// `manytalk serve`, whose browser sessions receive the transcript through `Transcript`
-    /// listeners and which would otherwise accumulate every line for the server's lifetime.
+    /// `manytalk serve`, whose browser sessions receive the transcript through the take buffer
+    /// ([`ReportSink::untaken`], `transcriptTake`) and which would otherwise accumulate every
+    /// line for the server's lifetime.
     pub discard_transcript: Cell<bool>,
     /// The only directory `fileRead` may read from; `None` (the default) refuses every read.
     pub file_root: RefCell<Option<PathBuf>>,
@@ -295,6 +318,16 @@ fn io(error: mt_net::NetError) -> HostError {
     HostError::Io(error.to_string())
 }
 
+/// Appends `bytes` to the transcript take buffer, keeping it under [`TAKE_LIMIT`] by dropping
+/// the oldest half once the limit is exceeded (amortised: one drain per half-buffer written).
+fn feed_take_buffer(untaken: &mut Vec<u8>, bytes: &[u8]) {
+    untaken.extend_from_slice(bytes);
+    if untaken.len() > TAKE_LIMIT {
+        let excess = untaken.len() - TAKE_LIMIT / 2;
+        untaken.drain(..excess);
+    }
+}
+
 /// `path` (relative to `root`, or absolute) resolved to a canonical file inside the canonical
 /// `root`; anything else, including a file that does not exist, is refused with a message that
 /// names no path.
@@ -322,6 +355,7 @@ impl Host for CliHost {
                 .borrow_mut()
                 .extend_from_slice(bytes);
         }
+        feed_take_buffer(&mut self.reports.untaken.borrow_mut(), bytes);
         if self.echo {
             // Smalltalk's `Character cr` is a bare carriage return; the terminal gets a line
             // feed for it (a CR LF pair stays as it is).
@@ -342,6 +376,15 @@ impl Host for CliHost {
     fn transcript_flush(&mut self) {
         if self.echo {
             let _ = std::io::stdout().flush();
+        }
+    }
+
+    fn transcript_take(&mut self) -> Option<Vec<u8>> {
+        let mut untaken = self.reports.untaken.borrow_mut();
+        if untaken.is_empty() {
+            None
+        } else {
+            Some(std::mem::take(&mut *untaken))
         }
     }
 
@@ -555,6 +598,23 @@ mod tests {
         assert_eq!(millis(Oop::small_integer(250).unwrap()), Ok(250));
         assert_eq!(small(42).unwrap().small_integer_value(), Some(42));
         assert_eq!(small(u64::MAX), Err(HostError::Unsupported));
+    }
+
+    #[test]
+    fn the_take_buffer_keeps_the_newest_text_under_the_limit() {
+        let mut untaken = Vec::new();
+        feed_take_buffer(&mut untaken, b"first ");
+        feed_take_buffer(&mut untaken, b"light");
+        assert_eq!(untaken, b"first light");
+        let chunk = vec![b'x'; TAKE_LIMIT / 4];
+        for _ in 0..4 {
+            feed_take_buffer(&mut untaken, &chunk);
+        }
+        assert!(untaken.len() <= TAKE_LIMIT);
+        feed_take_buffer(&mut untaken, b"tail");
+        assert!(untaken.len() <= TAKE_LIMIT / 2 + 4 + TAKE_LIMIT / 4);
+        assert!(untaken.ends_with(b"tail"));
+        assert!(!untaken.starts_with(b"first"));
     }
 
     #[test]

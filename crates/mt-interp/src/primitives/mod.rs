@@ -536,6 +536,7 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("globalKeys", E::ManagedReadWrite, system::global_keys),
     entry("transcriptWrite", E::External, system::transcript_write),
     entry("transcriptFlush", E::External, system::transcript_flush),
+    entry("transcriptTake", E::External, system::transcript_take),
     entry(
         "compilerEvaluate",
         E::ReflectiveModification,
@@ -746,7 +747,9 @@ mod tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(sorted.len(), names.len(), "duplicate primitive names");
-        assert_eq!(PRIMITIVES.len(), 123 + 12 + 12);
+        // The kernel table of `corpus/PRIMITIVES.md` (`transcriptTake` included), the twelve
+        // `Web-*` host primitives and the twelve concurrency primitives of M2 slice 1.
+        assert_eq!(PRIMITIVES.len(), 124 + 12 + 12);
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();
         assert_eq!(registry.len(), PRIMITIVES.len());

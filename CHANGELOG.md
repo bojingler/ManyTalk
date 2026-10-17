@@ -340,13 +340,27 @@ once 0.1.0 is cut at milestone M7.
   `conformance_results.py build/results.json build/results-fi.json build/rust.json --stage 2
   --require-mode reference` (87 of 87 rows). Suite 497 tests, 490 passing, 7 skipped without the
   feature.
+- Web tools (work stream E, M2, ADR-011 H.5; ADR-008 amended): one `Task` per connection —
+  `HttpServer` is the acceptor and spawns a `ConnectionTask` over an `HttpRequestHandler` for
+  every accepted connection (the task builds its socket, token and handler inside itself; only
+  values, two shared references and a class cross), so an evaluation blocks its own tab only;
+  `shutDown` cancels every task. Transcript fan-out through the new `transcriptTake` primitive
+  (`Host::transcript_take`, a bounded take buffer in the CLI host; `TranscriptStream >>
+  privateTake`) and per-connection `SharedQueue`s with a two-cell control storage (state,
+  subscription): `transcript.output` events are back, after the evaluation's reply. The
+  processes tool `<mt-processes>` as the fourth main-menu item over the new ops `diag.processes`
+  (`RuntimeDiagnostics processes` and `ledgerCounts`, labelled diagnostics) and `lifecycle.self`
+  (the connection's own name and priority, labelled lifecycle). `tools/browser_check.py
+  --two-tabs` and a two-socket test in `crates/manytalk/tests/serve.rs` are the exit criterion:
+  the second tab answered in 14 ms while the first evaluated for 3.3 s, and the processes view
+  listed both connection tasks. Web tests 98; suite 505 tests (498 passing, 7 skipped without
+  the fault-injection feature).
 
 ### Changed
 
 - `Transcript addListener:` rejects a listener that may not cross into shared storage (an
-  ordinary block is process-owned); a `SafeCallable` is accepted. The web transcript therefore
-  has no fan-out until `transcriptTake` (ADR-011 H.5, WS-E); `ToolSession` tolerates the
-  rejection.
+  ordinary block is process-owned); a `SafeCallable` is accepted. The web transcript's fan-out
+  runs through `transcriptTake` and per-connection queues instead (ADR-011 H.5).
 - `SchedulerTest`'s two boundary tests import the owned object and the `Task` through a
   binding block (an immutable binding): an unnamed mutable cell is `InvalidCapture` before any
   boundary check (F-34.3-036).

@@ -1,13 +1,15 @@
 //! `manytalk serve` on the built binary: the printed URL, the token-gated page, the public
 //! assets, serving from `--assets-dir`, one `eval.evaluate` round trip with transcript output
-//! and one `code.source` round trip (the browser's read-only reflection) over a hand-rolled
-//! RFC 6455 client. Standard library only (ADR-007).
+//! (fanned out through `transcriptTake` and the session's `SharedQueue`, ADR-011 H.5), one
+//! `code.source` round trip (the browser's read-only reflection), and two tabs evaluating
+//! concurrently — one task per connection — with `diag.processes` listing both connection tasks,
+//! over a hand-rolled RFC 6455 client. Standard library only (ADR-007).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpStream};
 use std::path::{Path, PathBuf};
 use std::process::{Child, ChildStdout, Command, Stdio};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// Longest wait for any byte from the server before the test fails instead of hanging.
 const PATIENCE: Duration = Duration::from_secs(60);
@@ -248,6 +250,20 @@ fn read_text(stream: &mut TcpStream) -> String {
     String::from_utf8(payload).unwrap()
 }
 
+/// Reads text frames until `done` holds for the frames read so far, or `most` frames arrived
+/// (server push and replies come in no fixed order); answers the frames.
+fn read_texts_until(
+    stream: &mut TcpStream,
+    most: usize,
+    done: impl Fn(&[String]) -> bool,
+) -> Vec<String> {
+    let mut frames = Vec::new();
+    while frames.len() < most && !done(&frames) {
+        frames.push(read_text(stream));
+    }
+    frames
+}
+
 #[test]
 fn serves_the_page_with_the_token_and_evaluates_over_the_websocket() {
     let Some(image) = kernel("roundtrip") else {
@@ -314,14 +330,26 @@ fn serves_the_page_with_the_token_and_evaluates_over_the_websocket() {
         &mut socket,
         r#"{"id": 2, "op": "eval.evaluate", "args": {"source": "Transcript show: 'hi'. 3 + 4"}}"#,
     );
-    // Interim (ADR-011 E.3, H.5): the Transcript registry is shared storage and rejects the
-    // session's listener block, so no `transcript.output` event precedes the reply until the
-    // server's `transcriptTake` fan-out over per-session `SharedQueue`s lands (WS-E); then this
-    // test again expects `{"event":"transcript.output", ... "text":"hi"}` first.
-    let reply = read_text(&mut socket);
-    assert!(reply.contains("\"id\":2"), "{reply}");
+    // The reply comes from the session's task at once; the transcript text travels through the
+    // host device, the acceptor's `transcriptTake` and the session's `SharedQueue` (ADR-011
+    // H.5), so the `transcript.output` event follows within two poll slices, in either order.
+    let frames = read_texts_until(&mut socket, 4, |frames| {
+        frames.iter().any(|f| f.contains("\"id\":2"))
+            && frames
+                .iter()
+                .any(|f| f.contains("\"event\":\"transcript.output\""))
+    });
+    let reply = frames
+        .iter()
+        .find(|f| f.contains("\"id\":2"))
+        .unwrap_or_else(|| panic!("no reply to the evaluation in {frames:?}"));
     assert!(reply.contains("\"printString\":\"7\""), "{reply}");
     assert!(reply.contains("\"className\":\"SmallInteger\""), "{reply}");
+    let event = frames
+        .iter()
+        .find(|f| f.contains("\"event\":\"transcript.output\""))
+        .unwrap_or_else(|| panic!("no transcript event in {frames:?}"));
+    assert!(event.contains("\"text\":\"hi\""), "{event}");
     send_text(
         &mut socket,
         r#"{"id": 3, "op": "eval.evaluate", "args": {"source": "1 / 0"}}"#,
@@ -383,6 +411,85 @@ fn serves_the_page_with_the_token_and_evaluates_over_the_websocket() {
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }
 
+/// The exit criterion of ADR-011 I (WS-E): two tabs evaluate concurrently — a long evaluation
+/// blocks its own connection only — and `diag.processes` lists both connection tasks while the
+/// long one runs.
+#[test]
+fn serves_two_tabs_concurrently_and_lists_both_connection_tasks() {
+    let Some(image) = kernel("two-tabs") else {
+        return;
+    };
+    let server = Server::start(&image, &[]);
+    let (port, token) = (server.port, server.token.clone());
+    let mut long = upgrade(port, &token);
+    let mut short = upgrade(port, &token);
+
+    // A long evaluation in the first tab: a plain busy loop with no yield point of its own, so
+    // only the scheduler's quantum lets the other connection run.
+    send_text(
+        &mut long,
+        r#"{"id": 1, "op": "eval.evaluate", "args": {"source": "[ 1 to: 500000 do: [:i | i * i ] ] value. 'long done'"}}"#,
+    );
+    let started = Instant::now();
+    // A short one in the second tab is answered meanwhile.
+    send_text(
+        &mut short,
+        r#"{"id": 1, "op": "eval.evaluate", "args": {"source": "6 * 7"}}"#,
+    );
+    let reply = read_text(&mut short);
+    assert!(reply.contains("\"printString\":\"42\""), "{reply}");
+    let short_answered = started.elapsed();
+
+    // The processes tool, asked from the second tab while the first computes, lists both
+    // connection tasks (named by their connection tasks), the acceptor and the ledger counts.
+    send_text(
+        &mut short,
+        r#"{"id": 2, "op": "diag.processes", "args": {}}"#,
+    );
+    let reply = read_text(&mut short);
+    assert!(reply.contains("\"id\":2"), "{reply}");
+    assert!(reply.contains("\"processes\":["), "{reply}");
+    assert!(reply.contains("\"name\":\"web server\""), "{reply}");
+    let connections = reply.matches("\"name\":\"connection ").count();
+    assert!(
+        connections >= 2,
+        "expected both connection tasks in {reply}"
+    );
+    assert!(reply.contains("\"state\":\"running\""), "{reply}");
+    assert!(reply.contains("\"ledger\":{"), "{reply}");
+    assert!(reply.contains("\"children\":"), "{reply}");
+    assert!(reply.contains("\"sharedStorages\":"), "{reply}");
+    send_text(
+        &mut short,
+        r#"{"id": 3, "op": "lifecycle.self", "args": {}}"#,
+    );
+    let reply = read_text(&mut short);
+    assert!(reply.contains("\"name\":\"connection "), "{reply}");
+    assert!(reply.contains("\"priority\":"), "{reply}");
+
+    // The long evaluation finishes afterwards, on its own connection.
+    let reply = read_text(&mut long);
+    assert!(reply.contains("\"id\":1"), "{reply}");
+    assert!(reply.contains("'long done'"), "{reply}");
+    let long_answered = started.elapsed();
+    assert!(
+        short_answered < long_answered,
+        "the short evaluation ({short_answered:?}) was not answered before the long one ({long_answered:?})"
+    );
+
+    // Closing one tab leaves the other serving.
+    drop(long);
+    send_text(&mut short, r#"{"id": 4, "op": "session.ping", "args": {}}"#);
+    assert!(read_text(&mut short).contains("\"result\":\"pong\""));
+    let (rest, err) = server.finish();
+    assert_eq!(rest, "", "unexpected standard output: {rest}");
+    assert!(
+        !err.contains(&token),
+        "the token leaked to standard error: {err}"
+    );
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
 #[test]
 fn serves_the_assets_from_a_directory() {
     let Some(image) = kernel("assets-dir") else {
@@ -396,6 +503,8 @@ fn serves_the_assets_from_a_directory() {
         "app.js",
         "mt-transcript.js",
         "mt-workspace.js",
+        "mt-browser.js",
+        "mt-processes.js",
         "style.css",
     ] {
         std::fs::copy(web.join(name), dir.join(name)).unwrap();

@@ -24,7 +24,7 @@
 | `MT_RESULTS=build/rust.json cargo test -p mt-conformance --test ledger_rows` | Run the Rust-harness conformance rows and write their results-schema entries (`mt-conformance::<module>::<test>`) into the file, merged into an existing one; the matrix links those names by hand |
 | `python3 tools/stage2_plan.py [--check]` | Report the stage-2 conformance plan (`conformance/stage2-plan.toml`) per form, package, facility and stream; `--check` fails when it disagrees with the matrix |
 | `python3 -B -m unittest discover -s tools/tests` | Tests of the Python tools (gate in `scripts/check.sh`) |
-| `python3 tools/browser_check.py <url> <screenshot.png>` | Drive the served tool page in headless Chrome over DevTools: connection, main menu, evaluation, transcript, the system browser down to a method source, console problems, screenshot (`docs/web-tools.md`) |
+| `python3 tools/browser_check.py [--two-tabs] <url> <screenshot.png>` | Drive the served tool page in headless Chrome over DevTools: connection, main menu, evaluation, transcript, the system browser down to a method source, console problems, screenshot; `--two-tabs` evaluates in two tabs at once and checks the processes tool lists both connection tasks (`docs/web-tools.md`) |
 | `python3 web/embed.py [--check]` | Regenerate (or verify) `corpus/Web-Assets/WebAssets.class.st` from `web/` |
 | `cargo test -p mt-boot --test corpus` | Read and compile the whole corpus; fails on any read or compile error |
 | `MANYTALK_PHARO_SOURCES=<file> cargo test -p mt-syntax --release -- pharo` | Parser acceptance over the Pharo 12 sources (skipped without the variable) |

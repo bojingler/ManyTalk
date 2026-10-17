@@ -23,6 +23,9 @@
       <button type="button" class="mt-menu-item" role="tab" id="menu-transcript" data-view="transcript"
               aria-controls="view-transcript" aria-selected="false" tabindex="-1"
               title="Transcript, full width">Transcript</button>
+      <button type="button" class="mt-menu-item" role="tab" id="menu-processes" data-view="processes"
+              aria-controls="view-processes" aria-selected="false" tabindex="-1"
+              title="Processes: this connection's task (lifecycle) and the scheduler's processes and ledger counts (diagnostics)">Processes</button>
     </nav>
     <span id="status" class="mt-status" data-state="disconnected" role="status">Not connected</span>
     <form id="token-form" class="mt-token" hidden autocomplete="off">
@@ -54,10 +57,17 @@
         <h2 id="transcript-full-heading" class="mt-pane-title">Transcript</h2>
       </section>
     </section>
+    <section id="view-processes" class="mt-view mt-tools" role="tabpanel" aria-labelledby="menu-processes" data-view="processes" hidden>
+      <section class="mt-pane mt-pane-full" aria-labelledby="processes-heading">
+        <h2 id="processes-heading" class="mt-pane-title">Processes</h2>
+        <mt-processes></mt-processes>
+      </section>
+    </section>
   </main>
   <script type="module" src="/web/app.js"></script>
   <script type="module" src="/web/mt-transcript.js"></script>
   <script type="module" src="/web/mt-workspace.js"></script>
   <script type="module" src="/web/mt-browser.js"></script>
+  <script type="module" src="/web/mt-processes.js"></script>
 </body>
 </html>

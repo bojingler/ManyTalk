@@ -140,7 +140,7 @@ Usage: manytalk serve [--image <image>] [--port <n>] [--assets-dir <dir>]
 Loads the image (default build/kernel.mtimage, built from corpus/ when it does not exist),
 starts the image's web server (WebTools, ADR-008) on 127.0.0.1 with a fresh session token,
 prints one line `serving http://127.0.0.1:<port>/?token=<token>` — the URL to open in a browser;
-the token is shown nowhere else — and serves the transcript and workspace tools until the
+the token is shown nowhere else — and serves the browser, workspace, transcript and processes tools until the
 process is ended with Ctrl-C. The server never binds any other address. Transcript output is
 shown in the browser, not on the terminal.
 

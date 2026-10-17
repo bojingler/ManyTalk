@@ -1,4 +1,4 @@
-"A WebSocket session for the HttpServer tests: each step receives one message, records its text and answers it prefixed with 'echo: '; the session is done when the connection closes. It shows the session protocol the server expects from the object its onWebSocket: block answers: step (handle one message, false once done) and close."
+"A WebSocket session for the HttpServer tests: each step receives one message, records its text and answers it prefixed with 'echo: '; the session is done when the connection closes. It shows the session protocol a ConnectionTask expects from the object the session class answers for a connection (HttpRequestHandler >> sessionClass:): run (serve until the connection ends), step (handle one message, false once done), transcriptQueue:control: (the transcript fan-out of ADR-011 H.5, which an echo session ignores) and close."
 Class {
 	#name : #EchoSession,
 	#superclass : #Object,
@@ -21,6 +21,17 @@ EchoSession >> setConnection: aWebSocketConnection [
 EchoSession >> received [
 	"The texts received so far."
 	^ received
+]
+
+{ #category : #running }
+EchoSession >> run [
+	"Serve until the connection ends: the loop a connection task runs."
+	[ self step ] whileTrue
+]
+
+{ #category : #running }
+EchoSession >> transcriptQueue: aSharedQueueOrNil control: aSharedReferenceOrNil [
+	"An echo session shows no transcript: it never subscribes (control cell 2 stays nil), so the server never offers it a piece."
 ]
 
 { #category : #running }
