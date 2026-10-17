@@ -23,8 +23,8 @@ and the production VM must agree on every row.
 | Milestone | Stage | Size | Status |
 |---|---|---|---|
 | [M0 Foundation](#m0-foundation) | — | S | done (2026-10-17) |
-| [M1 Executable reference core](#m1-executable-reference-core) | 1 | XL | in progress (started 2026-10-17) |
-| [M2 Scheduler and independent concurrency](#m2-scheduler-and-independent-concurrency) | 2 | L | planned |
+| [M1 Executable reference core](#m1-executable-reference-core) | 1 | XL | done (2026-10-17) |
+| [M2 Scheduler and independent concurrency](#m2-scheduler-and-independent-concurrency) | 2 | L | next |
 | [M3 Actors](#m3-actors) | 3 | M | planned |
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | planned |
 | [M5 Transactions](#m5-transactions) | 5 | L | planned |
@@ -77,8 +77,7 @@ and restored). M1c slice 1 landed: `mt-authority`, `mt-process` and `mt-interp`.
 2026-10-17**: `manytalk run --eval '3 + 4'` prints `7` against the kernel image — the host glue
 (values adapters, `Compiler evaluate:` through a runtime lowering of doits into the live heap,
 transcript, network) is in place and integers, big integers, floats, fractions, strings,
-collections, closures and unhandled-error reporting work. Remaining for the M1 exit: `manytalk serve` with the
-browser transcript, and `docs/web-tools.md`.
+collections, closures and unhandled-error reporting work. Every M1 exit criterion is met (see the close below).
 M1c slice 2 landed: 127 of 130 primitives; from the kernel image the ownership suite passes 6/6,
 safe callables 9/9 and the numeric-agreement value test runs after the corpus coercion fix.
 M1d increment 2 landed: Conformance-Execution, -Ownership, -ValueEvolution and -SafeCallables
@@ -92,7 +91,12 @@ from the image (111 tests, 109 passing before the corpus fixes that follow). **S
 2026-10-17**: `Examples-ProgrammingModel` carries E-33.6-07 and E-33.6-10 (narratives in
 `docs/programming-model/`), `ValueEvolutionTest` compares `equalityKeyNames`, 113 corpus tests
 pass from the booted image and `tools/conformance_results.py build/results.json --stage 1`
-reports all 28 stage-1 rows passing.
+reports all 28 stage-1 rows passing. **M1 closed 2026-10-17**: `manytalk serve` starts the in-image
+web server (one cooperative server process, token-gated page, `fileRead` behind `--assets-dir`;
+ADR-008 implementation notes), `docs/web-tools.md` and `SECURITY.md` describe the served protocol,
+and the browser transcript first light is verified in headless Chrome with
+`tools/browser_check.py` (which caught the transcript component not rendering). 118 corpus tests
+pass from the image; every exit criterion above holds.
 
 ### M2 Scheduler and independent concurrency
 

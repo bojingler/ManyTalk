@@ -139,6 +139,20 @@ once 0.1.0 is cut at milestone M7.
   bootstrap phases and the corpus principles. The repository is published as a private GitHub
   repository; the security contact is deferred until it becomes public; the MIT LICENSE is
   confirmed.
+- `manytalk serve [--image] [--port] [--assets-dir]` (work stream E2): starts the in-image web
+  server on 127.0.0.1 and prints `serving http://127.0.0.1:<port>/?token=…` once; the browser
+  transcript and workspace work (first light of the tools, 2026-10-17, verified in headless Chrome
+  by the new `tools/browser_check.py`). One cooperative server process with a connection table
+  (interim recorded in ADR-008), token-gated page (`403` without `?token=`), public `/web/*`,
+  `204` for `/favicon.ico`, `fileRead` primitive (131 primitives) with reads limited to
+  `--assets-dir`, `HostSettings`, `Session::run_unbounded`; `docs/web-tools.md`; `SECURITY.md`
+  describes the served protocol; Rust integration test `crates/manytalk/tests/serve.rs` (HTTP,
+  RFC 6455 handshake, `eval.evaluate`, two tabs) and 12 `HttpServerTest`s. Fixed in the page: the
+  transcript component shadowed the DOM's `append`, so it never attached its output element;
+  the token form stayed visible while connected (`[hidden]` lost to `display: flex`).
+- **Milestone M1 complete (2026-10-17)**: `manytalk run --eval`, booted deterministic images,
+  `verify`, all 28 stage-1 conformance rows passing, browser transcript first light,
+  getting-started and web-tools guides, every kernel class commented.
 
 ### Specification
 

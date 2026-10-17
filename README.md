@@ -14,8 +14,8 @@ coverage in a conformance matrix.
 | Milestone | Spec stage | Status |
 |---|---|---|
 | M0 Foundation | — | done (2026-10-17) |
-| M1 Executable reference core | 1 | in progress — first light 2026-10-17; all 28 stage-1 conformance rows passing; web tools pending |
-| M2 Scheduler and independent concurrency | 2 | planned |
+| M1 Executable reference core | 1 | done (2026-10-17) |
+| M2 Scheduler and independent concurrency | 2 | next |
 | M3 Actors | 3 | planned |
 | M4 Structured execution | 4 | planned |
 | M5 Transactions | 5 | planned |
@@ -46,14 +46,16 @@ target/release/manytalk run --eval '100 factorial'             # evaluate an exp
 target/release/manytalk inspect build/kernel.mtimage           # describe the image
 target/release/manytalk verify corpus build/kernel.mtimage     # prove the image matches the sources
 target/release/manytalk test --coverage -o build/results.json  # run the image's SUnit suite, write the results
+target/release/manytalk serve                                  # serve the browser tools on 127.0.0.1, prints the URL
 ```
 
-`manytalk serve` (the web tools) arrives later in milestone M1. `scripts/check.sh` runs the
-build, test, lint and documentation gates.
+Open the printed URL (it carries the per-launch session token) for the transcript and workspace.
+`scripts/check.sh` runs the build, test, lint and documentation gates.
 
 ## Documentation
 
 - [Getting started](docs/getting-started.md)
+- [Web tools](docs/web-tools.md) — the browser transcript and workspace: URL and token flow, protocol, security headers, the M1 process model
 - [Development guide](docs/development.md) — build, test, repository map, work streams
 - [Architecture](docs/architecture.md) — load-bearing layouts, kept consistent with the ADRs
 - [Architecture decision records](docs/adr/README.md)
