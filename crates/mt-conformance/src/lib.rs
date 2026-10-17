@@ -21,12 +21,18 @@
 //!   arrival recorded, the hold decided separately) beside the strict `reach`; role bindings
 //!   (`checkpoint_for`, `thread`). The module is `mt_sched::schedule` since M2 slice 1 (the
 //!   scheduler installs scripts runtime-wide) and re-exported here under its old path.
+//! - [`results`]: the `cargo test` adapter of ADR-011 I (harness requirement 13): [`RowTest`]
+//!   runs a row's test body and writes its entry, named `mt-conformance::<module>::<test>`, into
+//!   the version-1 results file `MT_RESULTS` names, merging with what is there, so that
+//!   `tools/conformance_results.py` gates Rust and corpus results alike. The `rust-harness` rows
+//!   of the stage-2 plan (F-34.3-030, F-34.3-033, C-6-004) live in `tests/ledger_rows.rs`.
 //!
 //! Requirement IDs follow `docs/conformance.md`. A Rust test that covers a matrix row names the
 //! row in a `// conforms: X-27.6.10-01` comment; the corpus side uses the `<conforms: 'ID'>`
-//! pragma that `tools/conformance_sync.py` collects.
+//! pragma that `tools/conformance_sync.py` collects, and the matrix lists the Rust names by hand.
 
 pub mod fault;
+pub mod results;
 pub mod rng;
 /// Schedule scripts (`mt_sched::schedule`, re-exported under the M1 path).
 pub mod schedule {
@@ -37,6 +43,7 @@ pub use fault::{
     AllocationClass, CountingGovernor, FaultGovernor, FaultInjection, FaultOperation, Governor,
     InjectedFailure, InjectionPoint, NeverFail, UnknownSymbol,
 };
+pub use results::{Entry as ResultsEntry, RowTest, Status as ResultsStatus};
 pub use rng::Xorshift64Star;
 pub use schedule::{
     Arrival, Checkpoint, ScheduleError, ScheduleProgress, ScheduleScript, ValidatedScript,

@@ -316,6 +316,30 @@ once 0.1.0 is cut at milestone M7.
   `should:raise:` as the exception's own class (three tests adjusted), and the isolated runner's
   task answers `true` rather than the process-owned case (§9.4). Suite 449 tests, all passing;
   stage-1 gate 28 of 28; 54 matrix rows passing.
+- M2 round 2, work stream D and the merge (ADR-011 I; `docs/conformance.md`): every stage-2 row
+  has its test in the planned form — 42 SUnit rows in `Conformance-Concurrency` and
+  `Conformance-Exhaustion` (new), `Conformance-Transfer` (19 endpoint tests),
+  `Conformance-SafeCallables`, `Conformance-Schemas`, `Conformance-Closures`; the 11 interleaving
+  rows through `runSchedule:during:` with one method per order and role-bound checkpoints; the 3
+  Rust-harness rows (F-34.3-030, F-34.3-033, C-6-004) as `mt-conformance` tests reported through
+  the `cargo test` adapter `mt_conformance::results::RowTest` (`MT_RESULTS=<file>` merges
+  version-1 entries named `mt-conformance::<module>::<test>`, hand-linked in the matrix, kept by
+  `conformance_sync.py --sync`, verified by `stage2_plan.py --check`); the 3 fault-injection rows
+  asserted in the `--features fault-injection` build (`manytalk` gained the feature the docs
+  named) and skipped without it — `TestCase >> skip:`/`TestSkipped` and the results status
+  `skipped` (never passing; `conformance_results.py` keeps a row's status when its only tests
+  were skipped); `conformance_results.py --require-soak N`. The merge aligned the tests written
+  before round 2 with the landed semantics (typed delivery; `futureTransferTo:` answers the
+  receiver, so a producer's outcome is observed through its `Task`; `Future >> cancel`
+  refusing with `OwnershipError`) and added what they exposed: the `regionCreate` admission hook
+  and `#regionCreateBeforeAcceptance` before any effect, `RegionDescriptor` as a read-only
+  identity object (tag 1, passing every boundary per ADR-011 C.5), the application-class hook at
+  `childCreate`'s handle allocation, a terminated `faultInject` block no longer blocking the next
+  installation, `MT_RESULTS` resolved against the repository root. All 59 stage-2 rows pass in
+  reference mode under seeds 1, 7 and 1..20; the stage-2 gate is
+  `conformance_results.py build/results.json build/results-fi.json build/rust.json --stage 2
+  --require-mode reference` (87 of 87 rows). Suite 497 tests, 490 passing, 7 skipped without the
+  feature.
 
 ### Changed
 

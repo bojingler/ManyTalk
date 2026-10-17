@@ -7,6 +7,16 @@ and maps every requirement ID to the test selectors that claim it. Selectors are
 ``Package.Class>>selector`` (class side: ``Package.Class class>>selector``); the package name is
 the ``#name`` of the directory's ``package.st``, or the directory name when there is none.
 
+Rust-harness rows (``docs/conformance.md``, "VM-internal tests") list their ``mt-conformance``
+tests by hand as ``mt-conformance::<module>::<test>``: a selector of that shape is a Rust test
+name, which ``--sync`` keeps beside the corpus selectors and ``--check`` does not look for in
+the corpus (the ``cargo test`` adapter reports it through the same results schema).
+
+Rust-harness rows (``docs/conformance.md``, "VM-internal tests") list their ``mt-conformance``
+tests by hand as ``mt-conformance::<module>::<test>``: a selector of that shape is a Rust test
+name, which ``--sync`` keeps beside the corpus selectors and ``--check`` does not look for in
+the corpus (the ``cargo test`` adapter reports it through the same results schema).
+
 Usage:
     tools/conformance_sync.py             print the mapping requirement ID -> test selectors
     tools/conformance_sync.py --sync      write the selectors into the ``tests`` fields of
@@ -54,6 +64,8 @@ KEYWORD_RE = re.compile(rf"(?:{IDENT}:\s*{IDENT}\s*)+")
 KEYWORD_PART_RE = re.compile(rf"{IDENT}:")
 CONFORMS_RE = re.compile(r"<\s*conforms:\s*'((?:[^']|'')*)'\s*>")
 CONFORMS_START_RE = re.compile(r"<\s*conforms:")
+RUST_TEST_RE = re.compile(r"^[a-z][a-z0-9-]*::[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)+$")
+RUST_TEST_RE = re.compile(r"^[a-z][a-z0-9-]*::[A-Za-z_][A-Za-z0-9_]*(::[A-Za-z_][A-Za-z0-9_]*)+$")
 PACKAGE_NAME_RE = re.compile(r"#name\s*:\s*#(?:'((?:[^']|\\')*)'|([A-Za-z_][\w-]*))")
 
 
@@ -295,16 +307,24 @@ def scan_corpus(root: Path = CORPUS, repo_root: Path = ROOT) -> CorpusScan:
 # --- matrix operations ----------------------------------------------------------------------
 
 
+def is_rust_test(selector: str) -> bool:
+    """Whether ``selector`` names a Rust test (``mt-conformance::<module>::<test>``) rather than
+    a corpus method; such names are linked by hand and kept across ``--sync``."""
+    return RUST_TEST_RE.match(selector) is not None
+
+
 def sync_rows(reqs: list[Requirement], mapping: dict[str, list[str]]) -> tuple[list[str], list[str]]:
     """Write the corpus mapping into the rows. Returns ``(changes, warnings)``.
 
     Rows that gain tests move from ``missing`` to ``planned``; rows whose tests all disappeared
     move from ``planned`` back to ``missing``. A ``passing``/``failing`` row whose tests all
     disappeared is left untouched (a run established that status; ``--check`` reports the stale
-    selectors until a human decides). ``withdrawn`` rows keep their status."""
+    selectors until a human decides). ``withdrawn`` rows keep their status. Hand-linked Rust
+    test names (``is_rust_test``) are kept beside the corpus selectors."""
     changes, warnings = [], []
     for r in reqs:
-        new_tests = list(mapping.get(r.id, []))
+        rust_tests = [t for t in r.tests if is_rust_test(t)]
+        new_tests = sorted(set(mapping.get(r.id, [])) | set(rust_tests))
         old_tests, old_status = list(r.tests), r.status
         if not new_tests and old_tests and old_status in ("passing", "failing"):
             warnings.append(f"{r.id}: the corpus no longer defines {', '.join(old_tests)} but the row is "
@@ -338,7 +358,7 @@ def check_rows(reqs: list[Requirement], scan: CorpusScan, repo_root: Path = ROOT
     defined = scan.test_ids()
     for r in reqs:
         for t in r.tests:
-            if t not in defined:
+            if t not in defined and not is_rust_test(t):
                 problems.append(f"{r.id}: test {t!r} is not defined in the corpus")
         expected = mapping.get(r.id, [])
         unsynced = sorted(set(expected) - set(r.tests))

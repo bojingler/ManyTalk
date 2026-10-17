@@ -830,6 +830,15 @@ impl Interpreter {
         (self.cache.hits, self.cache.misses)
     }
 
+    /// Removes a fault governor a test left installed — its block ended with the process
+    /// (an unhandled exception, a cancellation), so the frame's drop hook already cleared the
+    /// ledger's governor and only this record remains — so that the next `faultInject` is not
+    /// refused. `manytalk test` calls it between tests, as it uninstalls a leftover script.
+    pub fn clear_fault_scope(&mut self) {
+        self.fault_scope = None;
+        mt_ledger::clear_governor();
+    }
+
     /// Records a reconstructed exception (ADR-011 F.3): a fresh identity with no resumption
     /// authority, so `exceptionResume` on it signals `ProtectedSemanticsError` (F-34.3-185).
     pub fn mark_non_resumable(&mut self, exception: Oop) {

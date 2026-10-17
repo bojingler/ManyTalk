@@ -145,10 +145,19 @@ failure publication through the encoder with typed and descriptive delivery, res
 settlement at the escrow checkpoints — and the corpus protocol of H landed with WS-C:
 `SharedQueue`, `SharedDictionary`, `Generator`, `TestRunner isolated`, `TransferResult build:`
 (R-33.5-01), `Context >> tempNames` (F-34.3-041) and examples 5, 9, 11, 21, 22. Suite 449 tests,
-all passing; stage-1 gate 28 of 28; 54 rows passing. Remaining for M2: the stage-2 rows and
-interleavings (WS-D), `<mt-processes>` and one task per connection (WS-E), the parallel executor
-with the 1000-seed soak (WS-A2), the two-thread shared-cell stress test and `Task priority:`
-(after the heap sharing of A.2).
+all passing; stage-1 gate 28 of 28; 54 rows passing. Round 2 of conformance (WS-D) and its merge
+(the same day): every stage-2 row has its test in the planned form — 42 SUnit, 11 scripted
+interleavings with one method per order, 3 Rust rows through the `cargo test` adapter
+(`MT_RESULTS`), 3 fault-injection rows asserted in the `--features fault-injection` build and
+skipped without it (`TestCase >> skip:`, results status `skipped`) — and all 59 are green in
+reference mode under seeds 1, 7 and 1..20; the merge added the `regionCreate` hook and
+`#regionCreateBeforeAcceptance`, read-only `RegionDescriptor`s and the application-class hook of
+`childCreate`. The stage-2 gate is `conformance_results.py build/results.json
+build/results-fi.json build/rust.json --stage 2 --require-mode reference` (87 of 87 rows). Suite
+497 tests, 490 passing, 7 skipped without the feature. Remaining for M2: `<mt-processes>` and
+one task per connection (WS-E), the parallel executor with the 1000-seed soak and the 16-core
+futures demo (WS-A2), the two-thread shared-cell stress test and `Task priority:` (after the
+heap sharing of A.2).
 
 Exit: every stage-2 matrix row green — the §34.3 groups for futures, transfers, closures, safe
 callables, outcome observation, endpoints and handles, plus the escape-schema bullets that do not

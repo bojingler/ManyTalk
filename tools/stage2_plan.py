@@ -3,8 +3,10 @@
 
 ``conformance/stage2-plan.toml`` (docs/conformance.md, "Stage 2 plan") has one ``[[row]]`` per
 stage-2 requirement of ``conformance/matrix.toml``: the facility the row exercises, the test
-form, the corpus package, what blocks it, the streams that unblock it and a sketch of the
-assertion. This tool checks that the two files agree and that every entry is well formed::
+form, the corpus package, what blocks it, the streams that unblock it (primary first, as ADR-011
+section I assigns them) and a sketch of the assertion. This tool checks that the two files agree
+and that every entry is well formed; a ``rust-harness`` row with tests must be linked by hand to
+an ``mt-conformance::<module>::<test>`` in the matrix, and no other row may list one (``--check``)::
 
     tools/stage2_plan.py            report counts per form, package, facility and stream
     tools/stage2_plan.py --check    exit 1 when the plan and the matrix disagree or an entry is
@@ -110,16 +112,28 @@ def check_row(row: dict) -> list[str]:
     return problems
 
 
-def check_plan(rows: list[dict], stage_ids: list[str]) -> list[str]:
+RUST_TEST_PREFIX = f"{RUST_PACKAGE}::"
+
+
+def check_plan(rows: list[dict], stage_ids: list[str], tests_by_id: dict[str, list[str]] | None = None) -> list[str]:
     """Problems that make ``--check`` fail: malformed entries, duplicates, rows missing from
-    either side, and plan entries that are not stage-2 matrix rows."""
+    either side, plan entries that are not stage-2 matrix rows and, when ``tests_by_id`` (the
+    matrix's ``tests`` per row) is given, rust-harness rows whose tests include no
+    ``mt-conformance::`` name and other rows that list one."""
     problems: list[str] = []
     seen: Counter[str] = Counter()
     for row in rows:
-        problems += check_row(row)
+        row_problems = check_row(row)
+        problems += row_problems
         rid = row.get("id")
         if isinstance(rid, str):
             seen[rid] += 1
+        if tests_by_id is not None and isinstance(rid, str) and rid in tests_by_id and not row_problems:
+            rust = [t for t in tests_by_id[rid] if t.startswith(RUST_TEST_PREFIX)]
+            if row["form"] == "rust-harness" and tests_by_id[rid] and not rust:
+                problems.append(f"{rid}: a rust-harness row with tests must list an {RUST_TEST_PREFIX}module::test")
+            if row["form"] != "rust-harness" and rust:
+                problems.append(f"{rid}: only rust-harness rows list {RUST_TEST_PREFIX} tests ({', '.join(rust)})")
     for rid, n in sorted(seen.items()):
         if n > 1:
             problems.append(f"{rid}: planned {n} times")
@@ -175,7 +189,7 @@ def main(argv: list[str]) -> int:
         print(f"stage2_plan: cannot read plan {args.plan}: {exc}", file=sys.stderr)
         return 2
     stage_ids = [r.id for r in reqs if r.stage == STAGE]
-    problems = check_plan(rows, stage_ids)
+    problems = check_plan(rows, stage_ids, {r.id: list(r.tests) for r in reqs if r.stage == STAGE})
     for p in problems:
         print(f"stage2_plan: {p}", file=sys.stderr)
     if args.check:

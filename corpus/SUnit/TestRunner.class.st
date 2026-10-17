@@ -1,7 +1,7 @@
 "I run test classes and report on the Transcript: TestRunner runAll runs every concrete TestCase
 subclass in the image, TestRunner runClass: aClass one class, and runClasses: a collection of
-them. The result is a TestResult; every failure and error is listed with its message, followed by
-the summary line.
+them. The result is a TestResult; every failure, error and skip (TestCase >> skip:) is listed
+with its message, followed by the summary line.
 
 Two modes. In the default mode each case runs in the calling process (TestResult >> runCase:,
 which handles TestFailure and Error). TestRunner isolated answers a runner that runs each test
@@ -10,9 +10,10 @@ runCase ] with the test class — a shared object — and the selector — a val
 imports, so the task constructs the case itself (a TestCase instance would be process-owned and
 rejected at the boundary); the result is recorded from the task's Outcome through awaitOutcome
 (TestResult >> recordOutcome:for:), a safe description and never the exception, so a failing test
-leaves no handler frame in the runner and cannot leave the runner's process with its state. A test
-that parks forever would park the runner at its awaitOutcome (the reference executor reports the
-deadlock); the independent tasks of M2 become a TaskScope in M4.
+leaves no handler frame in the runner and cannot leave the runner's process with its state; a
+skipped test is read from its description's tag #TestSkipped the same way. A test that parks
+forever would park the runner at its awaitOutcome (the reference executor reports the deadlock);
+the independent tasks of M2 become a TaskScope in M4.
 
 manytalk test keeps its host-side driver — one process per test under the reference executor,
 crates/manytalk/src/test.rs — which already isolates tests this way and writes the results schema
@@ -123,5 +124,6 @@ TestRunner >> spawnCase: testClass selector: aSymbol [
 TestRunner >> report [
 	result failures do: [ :each | Transcript show: 'FAILURE '; print: each key; show: ': '; show: each value; cr ].
 	result errors do: [ :each | Transcript show: 'ERROR '; print: each key; show: ': '; show: each value; cr ].
+	result skipped do: [ :each | Transcript show: 'SKIPPED '; print: each key; show: ': '; show: each value; cr ].
 	Transcript print: result; cr; flush
 ]

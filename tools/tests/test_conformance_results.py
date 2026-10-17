@@ -92,6 +92,38 @@ class ApplyTests(ResultsCase):
         self.assertIn("warning: F-34.3-048: 1 of 2 test(s) reported, none failed; status kept", err)
         self.assertIn("0 row(s) changed", out)
 
+    def test_a_row_whose_only_tests_are_skipped_stays_planned_and_is_listed(self):
+        # A fault-injection test in a build without the feature: skipped with its reason.
+        path = self.write_results([result(T_MUTATION, "skipped", "needs feature fault-injection"),
+                                   result(T_UNEQUAL, "passed")])
+        code, out, err = self.run_results(path, extra=["--stage", "1"])
+        self.assertEqual(code, 1)
+        rows = self.read_matrix()
+        self.assertEqual(rows["F-34.3-001"].status, "planned")
+        self.assertEqual(rows["F-34.3-047"].status, "passing")
+        self.assertIn(f"F-34.3-001: {T_MUTATION} skipped: needs feature fault-injection; status kept (planned)", out)
+        self.assertIn("1 skip(s) kept a row's status", out)
+        self.assertNotIn("F-34.3-001: 1 of 1 test(s) reported", err)
+        self.assertIn("stage 1 row F-34.3-001 is planned", err)
+        # A skip without a reason is still listed.
+        path = self.write_results([result(T_MUTATION, "skipped")])
+        _, out, _ = self.run_results(path)
+        self.assertIn(f"F-34.3-001: {T_MUTATION} skipped: no reason given; status kept (planned)", out)
+
+    def test_a_pass_in_the_fault_injection_file_outranks_the_skip_in_the_plain_file(self):
+        plain = self.write_results([result(T_MUTATION, "skipped", "needs feature fault-injection"),
+                                    result(T_UNEQUAL, "passed")], name="results.json")
+        fi = self.write_results([result(T_MUTATION, "passed")], name="results-fi.json")
+        code, out, _ = self.run_results(plain, fi, extra=["--stage", "1", "--dry-run"])
+        self.assertEqual(code, 1)  # F-34.3-048 has no results at all
+        self.assertIn("F-34.3-001: planned -> passing", out)
+        self.assertNotIn("skipped", out)
+        # The plain file alone keeps the row planned.
+        code, out, _ = self.run_results(plain, extra=["--dry-run"])
+        self.assertEqual(code, 0)
+        self.assertNotIn("F-34.3-001: planned -> passing", out)
+        self.assertIn(f"F-34.3-001: {T_MUTATION} skipped: needs feature fault-injection; status kept (planned)", out)
+
     def test_failing_recovers_to_passing(self):
         self.reqs[0].status = "failing"
         self.write_matrix(self.reqs)
@@ -208,6 +240,98 @@ class ModeGateTests(ResultsCase):
         code, _, err = self.run_results(path, extra=["--stage", "1", "--require-mode", "parallel"])
         self.assertEqual(code, 1)
         self.assertIn("mode gate FAILED", err)
+
+
+class SoakGateTests(ResultsCase):
+    def soak(self, test: str, status: str = "passed", seeds_run: int | None = 1000, message: str | None = None) -> dict:
+        entry = result(test, status, message)
+        if seeds_run is not None:
+            entry["seeds_run"] = seeds_run
+        return entry
+
+    def test_soak_gate_passes_with_enough_seeds_and_listed_skips(self):
+        path = self.write_results([self.soak(T_UNEQUAL), self.soak(T_HASH, seeds_run=1500), self.soak(T_MUTABLE),
+                                   self.soak(T_MUTATION, "skipped", None, "needs feature fault-injection")],
+                                  run={"mode": "parallel", "seeds": "1..1000"})
+        code, out, err = self.run_results(path, extra=["--require-mode", "parallel", "--require-soak", "1000"])
+        self.assertEqual(code, 0, err)
+        self.assertIn(f"soak skip: F-34.3-001: {T_MUTATION} skipped: needs feature fault-injection", out)
+        self.assertIn("soak gate passed: every test of every assigned stage ran 1000+ seeds (1 skipped with a message)", out)
+        # With --stage the soak gate is scoped to stages 1..N and the stage gate runs as well: the
+        # skipped test keeps its row planned, so the stage gate fails while the soak gate passes.
+        code, out, err = self.run_results(path, extra=["--stage", "1", "--require-soak", "1000"])
+        self.assertEqual(code, 1)
+        self.assertIn("soak gate passed: every test of stages 1..1 ran 1000+ seeds (1 skipped with a message)", out)
+        self.assertIn("stage 1 row F-34.3-001 is planned", err)
+
+    def test_soak_gate_fails_on_few_seeds_missing_tests_failures_and_silent_skips(self):
+        path = self.write_results([self.soak(T_UNEQUAL, seeds_run=999), self.soak(T_HASH, seeds_run=None),
+                                   self.soak(T_MUTATION, "skipped", None), result(T_MUTABLE, "failed", "boom")],
+                                  run={"mode": "parallel", "seeds": "1..999"})
+        code, out, err = self.run_results(path, extra=["--require-soak", "1000"])
+        self.assertEqual(code, 1)
+        self.assertIn(f"soak: F-34.3-047: {T_UNEQUAL} passed over 999 seed(s), 1000 required", err)
+        self.assertIn(f"soak: F-34.3-048: {T_HASH} passed but reports no seeds_run (1000 required)", err)
+        self.assertIn(f"soak: F-34.3-048: {T_MUTABLE} failed: boom", err)
+        self.assertIn(f"soak: F-34.3-001: {T_MUTATION} skipped without a message", err)
+        self.assertIn("soak gate FAILED: 4 test(s) of every assigned stage without 1000 passing seed(s)", err)
+        self.assertNotIn("F-34.3-003", err)  # withdrawn rows are exempt
+
+    def test_soak_gate_reports_absent_tests_and_respects_the_stage_bound(self):
+        path = self.write_results([self.soak(T_UNEQUAL)])
+        code, _, err = self.run_results(path, extra=["--stage", "1", "--require-soak", "10"])
+        self.assertEqual(code, 1)
+        self.assertIn(f"soak: F-34.3-048: {T_HASH} is not in the results", err)
+        self.assertIn(f"soak: F-34.3-001: {T_MUTATION} is not in the results", err)
+        reqs = matrixlib.load_matrix(self.matrix_path)
+        outcomes = {T_UNEQUAL: results.TestResult(T_UNEQUAL, "passed", "", 10)}
+        offenders, skips = results.soak_gate(reqs, outcomes, 10, 1)
+        self.assertEqual(len(offenders), 3)
+        self.assertEqual(skips, [])
+        # Stage 5 rows have no tests and are not offenders; the stage bound includes them silently.
+        self.assertEqual(len(results.soak_gate(reqs, outcomes, 10, 5)[0]), 3)
+
+    def test_seeds_run_is_validated_and_aggregated(self):
+        bad = self.write_results([{"test": T_UNEQUAL, "status": "passed", "seeds_run": -1}])
+        code, _, err = self.run_results(bad)
+        self.assertEqual(code, 2)
+        self.assertIn("seeds_run must be a non-negative integer", err)
+        text = self.write_results([{"test": T_UNEQUAL, "status": "passed", "seeds_run": "many"}], name="text.json")
+        self.assertEqual(self.run_results(text)[0], 2)
+        # A soak entry beside a single-seed entry: the soak's seed count wins at equal severity.
+        outcomes = results.aggregate([results.TestResult("t", "passed", "", None), results.TestResult("t", "passed", "", 500),
+                                      results.TestResult("t", "passed", "", 20)])
+        self.assertEqual(outcomes["t"].seeds_run, 500)
+        failed = results.aggregate([results.TestResult("t", "passed", "", 500), results.TestResult("t", "failed", "seed 3", 500)])
+        self.assertEqual((failed["t"].status, failed["t"].message), ("failed", "seed 3"))
+
+    def test_require_soak_needs_a_positive_count(self):
+        for bad in ("0", "-5", "x"):
+            with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as ctx:
+                results.parse_args(["r.json", "--require-soak", bad])
+            self.assertEqual(ctx.exception.code, 2)
+
+
+class RustAdapterTests(ResultsCase):
+    """The results the `cargo test` adapter of mt-conformance writes (docs/conformance.md,
+    "VM-internal tests") are ingested like corpus results."""
+
+    RUST = "mt-conformance::ledger_rows::claim_racing_abandonment_accepts_exactly_one"
+
+    def test_rust_entries_merge_with_corpus_results(self):
+        self.reqs.append(req("F-34.3-030", stage=2, tests=[self.RUST, T_UNEQUAL], status="planned"))
+        self.write_matrix(self.reqs)
+        corpus = self.write_results([result(T_UNEQUAL, "passed")], name="corpus.json")
+        rust = self.write_results([{"test": self.RUST, "status": "passed", "seeds_run": 64, "orders": []}], name="rust.json",
+                                  run={"tool": "cargo test -p mt-conformance", "mode": "reference", "started": "2026-10-17T10:00:00Z"})
+        code, out, err = self.run_results(corpus, rust, extra=["--require-mode", "reference"])
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.read_matrix()["F-34.3-030"].status, "passing")
+        self.assertIn("run tool=cargo test -p mt-conformance mode=reference started=2026-10-17T10:00:00Z", out)
+        code, _, err = self.run_results(corpus, rust, extra=["--require-soak", "64"])
+        self.assertEqual(code, 1)
+        self.assertIn(f"soak: F-34.3-047: {T_UNEQUAL} passed but reports no seeds_run (64 required)", err)
+        self.assertNotIn(self.RUST, err)
 
 
 class SchemaTests(ResultsCase):

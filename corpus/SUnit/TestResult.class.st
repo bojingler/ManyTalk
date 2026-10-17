@@ -1,15 +1,17 @@
 "I collect the outcome of running test cases: the ones that passed, the ones whose assertion
-failed (TestFailure) and the ones that signalled another exception (errors). Each failure or
-error is recorded as an Association from the test case to a message text, never to an exception
-object (ADR-009 P6). Two ways of recording: runCase: runs the case in the calling process and
-handles TestFailure and Error; recordOutcome:for: takes the Outcome of a case that ran in its own
-Task (TestRunner isolated, ADR-011 H.4) — a succeeded outcome passes, a failed one is a failure
-when its safe FailureDescription carries the tag #TestFailure and an error otherwise (the text is
-the description's messageText), a cancelled one is an error."
+failed (TestFailure), the ones that signalled another exception (errors) and the ones that
+declared themselves skipped (TestSkipped, through TestCase >> skip:). Each failure, error or skip
+is recorded as an Association from the test case to a message text, never to an exception object
+(ADR-009 P6). Two ways of recording: runCase: runs the case in the calling process and handles
+TestSkipped, TestFailure and Error; recordOutcome:for: takes the Outcome of a case that ran in its
+own Task (TestRunner isolated, ADR-011 H.4) — a succeeded outcome passes, a failed one is a skip
+when its safe FailureDescription carries the tag #TestSkipped, a failure when it carries
+#TestFailure and an error otherwise (the text is the description's messageText), a cancelled one
+is an error. A skip is neither a pass nor a failure: hasPassed ignores skips, runCount counts them."
 Class {
 	#name : #TestResult,
 	#superclass : #IdentityObject,
-	#instVars : [ 'passed', 'failures', 'errors' ],
+	#instVars : [ 'passed', 'failures', 'errors', 'skipped' ],
 	#category : 'SUnit'
 }
 
@@ -17,13 +19,16 @@ Class {
 TestResult >> initialize [
 	passed := OrderedCollection new.
 	failures := OrderedCollection new.
-	errors := OrderedCollection new
+	errors := OrderedCollection new.
+	skipped := OrderedCollection new
 ]
 
 { #category : #running }
 TestResult >> runCase: aTestCase [
-	[ [ aTestCase runCase.
-	    passed add: aTestCase ]
+	[ [ [ aTestCase runCase.
+	      passed add: aTestCase ]
+		on: TestSkipped
+		do: [ :skip | skipped add: aTestCase -> skip messageText. skip return ] ]
 		on: TestFailure
 		do: [ :failure | failures add: aTestCase -> failure messageText. failure return ] ]
 		on: Error
@@ -34,14 +39,21 @@ TestResult >> runCase: aTestCase [
 TestResult >> recordOutcome: anOutcome for: aTestCase [
 	"Record the terminal Outcome of aTestCase's run in its own Task (ADR-011 H.4; spec §9.8):
 	the outcome is data — a safe FailureDescription, never the exception (ADR-009 P6). A
-	description tagged #TestFailure is a failure, any other failure an error, a cancelled test an
-	error; a SmallInteger-encoded minimal failure (§27.6.4) is an error naming its code."
+	description tagged #TestSkipped is a skip, one tagged #TestFailure a failure, any other
+	failure an error, a cancelled test an error; a SmallInteger-encoded minimal failure (§27.6.4)
+	is an error naming its code."
 	anOutcome isSucceeded ifTrue: [ passed add: aTestCase. ^ self ].
 	anOutcome isCancelled ifTrue: [ errors add: aTestCase -> 'the test was cancelled'. ^ self ].
 	[ :description |
-		(description isInteger not and: [ description tag == #TestFailure ])
-			ifTrue: [ failures add: aTestCase -> (self textOf: description) ]
-			ifFalse: [ errors add: aTestCase -> (self textOf: description) ] ]
+		description isInteger
+			ifTrue: [ errors add: aTestCase -> (self textOf: description) ]
+			ifFalse: [
+				description tag == #TestSkipped
+					ifTrue: [ skipped add: aTestCase -> (self textOf: description) ]
+					ifFalse: [
+						description tag == #TestFailure
+							ifTrue: [ failures add: aTestCase -> (self textOf: description) ]
+							ifFalse: [ errors add: aTestCase -> (self textOf: description) ] ] ] ]
 		value: anOutcome failureDescription
 ]
 
@@ -68,8 +80,14 @@ TestResult >> errors [
 ]
 
 { #category : #accessing }
+TestResult >> skipped [
+	"The Associations test case -> reason of the tests that declared themselves skipped."
+	^ skipped
+]
+
+{ #category : #accessing }
 TestResult >> runCount [
-	^ passed size + failures size + errors size
+	^ passed size + failures size + errors size + skipped size
 ]
 
 { #category : #accessing }
@@ -87,6 +105,11 @@ TestResult >> errorCount [
 	^ errors size
 ]
 
+{ #category : #accessing }
+TestResult >> skippedCount [
+	^ skipped size
+]
+
 { #category : #testing }
 TestResult >> hasPassed [
 	^ failures isEmpty and: [ errors isEmpty ]
@@ -98,5 +121,6 @@ TestResult >> printOn: aStream [
 		print: self runCount; nextPutAll: ' run, ';
 		print: self passedCount; nextPutAll: ' passed, ';
 		print: self failureCount; nextPutAll: ' failures, ';
-		print: self errorCount; nextPutAll: ' errors'
+		print: self errorCount; nextPutAll: ' errors'.
+	self skippedCount = 0 ifFalse: [ aStream nextPutAll: ', '; print: self skippedCount; nextPutAll: ' skipped' ]
 ]

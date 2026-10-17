@@ -8,11 +8,14 @@
 //! test runs as `(Class selector: #sel) runCase` in a process of its own against the post-boot
 //! image (no initialisation here, ADR-009); other processes the test creates (futures, tasks)
 //! run interleaved under the scheduler with the quantum and the choices the seed decides.
-//! Outcomes: `Done` → passed; an unhandled `TestFailure` → failed with the exception's
-//! `messageText`; any other unhandled exception, a fatal interpreter error, an exhausted step
-//! budget, a deadlock (`deadlock: parked at #x waiting for #y`) or a wall-clock timeout
-//! (`--timeout`) → error with the message. Every failure message names the seed. Tests are
-//! named `Package.Class>>selector`, the package from the class object's `PACKAGE` slot.
+//! Outcomes: `Done` → passed; an unhandled `TestSkipped` (`TestCase >> skip:`) → skipped with
+//! the exception's `messageText` as the reason (never counted as passing by
+//! `tools/conformance_results.py`; the fault-injection rows skip in a build without the cargo
+//! feature); an unhandled `TestFailure` → failed with the exception's `messageText`; any other
+//! unhandled exception, a fatal interpreter error, an exhausted step budget, a deadlock
+//! (`deadlock: parked at #x waiting for #y`) or a wall-clock timeout (`--timeout`) → error with
+//! the message. Every failure message names the seed; a skip message is the plain reason. Tests
+//! are named `Package.Class>>selector`, the package from the class object's `PACKAGE` slot.
 //!
 //! `--seeds A..B` runs every selected test once per seed and reports the worst outcome per test
 //! with `seeds_run` and `failed_seeds`; `--seed N` is a single-seed run. Per result the host
@@ -56,9 +59,11 @@ struct TestMethod {
     selector: String,
 }
 
-/// The status of one run.
+/// The status of one run, least severe first (the order the results schema aggregates by:
+/// `error` > `failed` > `passed` > `skipped`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 enum Status {
+    Skipped,
     Passed,
     Failed,
     Error,
@@ -67,10 +72,16 @@ enum Status {
 impl Status {
     fn label(self) -> &'static str {
         match self {
+            Status::Skipped => "skipped",
             Status::Passed => "passed",
             Status::Failed => "failed",
             Status::Error => "error",
         }
+    }
+
+    /// Whether the run counts against the suite (a skip does not).
+    fn is_failing(self) -> bool {
+        matches!(self, Status::Failed | Status::Error)
     }
 }
 
@@ -155,20 +166,24 @@ fn test_methods(session: &Session) -> Vec<TestMethod> {
 fn run_test(session: &mut Session, test: &TestMethod, seed: u64) -> SeedResult {
     let (status, message) = run_test_once(session, test);
     // A test that left a script installed (it ended inside `runSchedule:during:` without the
-    // ensure block running) must not constrain the next one.
+    // ensure block running) must not constrain the next one; neither must a fault governor whose
+    // `during:` block ended with the test's process.
     if session.sched.has_script() {
         session.sched.uninstall_script();
     }
+    session.interp.clear_fault_scope();
     let orders = session.sched.take_completed_scripts();
-    let checkpoints = if status == Status::Passed {
-        Vec::new()
-    } else {
+    // The checkpoints and the seed prefix belong to a failing entry; a skip carries its plain
+    // reason (`--require-soak` lists it).
+    let checkpoints = if status.is_failing() {
         session.sched.script_status().trace
-    };
-    let message = if status == Status::Passed {
-        message
     } else {
+        Vec::new()
+    };
+    let message = if status.is_failing() {
         format!("[seed {seed}] {message}")
+    } else {
+        message
     };
     SeedResult {
         seed,
@@ -222,7 +237,12 @@ fn run_test_once(session: &mut Session, test: &TestMethod) -> (Status, String) {
     match outcome {
         Ok(Outcome::Step(Step::Done(_))) => (Status::Passed, String::new()),
         Ok(Outcome::Step(Step::Terminated(Termination::Unhandled(exception)))) => {
-            if session.is_kind_of(exception, "TestFailure") {
+            if session.is_kind_of(exception, "TestSkipped") {
+                let reason = session
+                    .message_text(exception)
+                    .unwrap_or_else(|| "skipped".to_string());
+                (Status::Skipped, reason)
+            } else if session.is_kind_of(exception, "TestFailure") {
                 let message = session
                     .message_text(exception)
                     .unwrap_or_else(|| "test failure".to_string());
@@ -273,7 +293,7 @@ fn aggregate(name: &str, runs: &[SeedResult]) -> TestResult {
         .find(|r| r.status == worst && worst != Status::Passed);
     let failed_seeds: Vec<u64> = runs
         .iter()
-        .filter(|r| r.status != Status::Passed)
+        .filter(|r| r.status.is_failing())
         .map(|r| r.seed)
         .collect();
     let mut orders: Vec<String> = Vec::new();
@@ -443,7 +463,7 @@ pub fn run(args: &TestArgs) -> ExitCode {
     let seeds: Vec<u64> = args.runtime.seed_range().collect();
     let soak = args.runtime.seeds.is_some();
     let mut results: Vec<TestResult> = Vec::with_capacity(tests.len());
-    let (mut passed, mut failed, mut errors) = (0usize, 0usize, 0usize);
+    let (mut passed, mut failed, mut errors, mut skipped) = (0usize, 0usize, 0usize, 0usize);
     for test in &tests {
         let mut runs = Vec::with_capacity(seeds.len());
         for &seed in &seeds {
@@ -460,6 +480,14 @@ pub fn run(args: &TestArgs) -> ExitCode {
             Status::Passed => {
                 passed += 1;
                 println!("{} ... ok{seeds_note}", test.name);
+            }
+            Status::Skipped => {
+                skipped += 1;
+                println!(
+                    "{} ... skipped: {}",
+                    test.name,
+                    result.message.lines().next().unwrap_or("")
+                );
             }
             Status::Failed => {
                 failed += 1;
@@ -491,7 +519,7 @@ pub fn run(args: &TestArgs) -> ExitCode {
         None => format!(", seed {}", args.runtime.seed),
     };
     println!(
-        "{} tests: {passed} passed, {failed} failed, {errors} errors ({:.3} s{seeds_summary})",
+        "{} tests: {passed} passed, {failed} failed, {errors} errors, {skipped} skipped ({:.3} s{seeds_summary})",
         tests.len(),
         clock.elapsed().as_secs_f64()
     );
@@ -636,5 +664,43 @@ mod tests {
         assert_eq!(all_passed.status, Status::Passed);
         assert!(all_passed.failed_seeds.is_empty() && all_passed.message.is_empty());
         assert_eq!(aggregate("P.C>>testZ", &[]).status, Status::Error);
+    }
+
+    #[test]
+    fn skipped_tests_keep_their_reason_and_never_count_as_failed() {
+        let skip = |seed| SeedResult {
+            seed,
+            status: Status::Skipped,
+            message: "needs feature fault-injection".into(),
+            orders: vec![],
+            checkpoints: vec![],
+        };
+        // Every seed skipped: the entry is skipped with its plain reason, no failed seeds.
+        let skipped = aggregate("P.C>>testFi", &[skip(1), skip(2)]);
+        assert_eq!(skipped.status, Status::Skipped);
+        assert_eq!(skipped.message, "needs feature fault-injection");
+        assert!(skipped.failed_seeds.is_empty());
+        assert_eq!(skipped.seeds_run, 2);
+        // A pass outranks a skip, a failure outranks both (error > failed > passed > skipped).
+        let passed = SeedResult {
+            seed: 3,
+            status: Status::Passed,
+            message: String::new(),
+            orders: vec![],
+            checkpoints: vec![],
+        };
+        assert_eq!(
+            aggregate("P.C>>testMixed", &[skip(1), passed]).status,
+            Status::Passed
+        );
+        assert!(Status::Skipped < Status::Passed && Status::Passed < Status::Failed);
+        assert!(!Status::Skipped.is_failing() && Status::Error.is_failing());
+        let doc = results_json("k", "t", 1, &RuntimeOptions::default(), &[skipped]);
+        assert!(
+            doc.contains(
+                "{\"test\": \"P.C>>testFi\", \"status\": \"skipped\", \"message\": \"needs feature fault-injection\", \"seed\": 1, \"orders\": []}"
+            ),
+            "{doc}"
+        );
     }
 }

@@ -157,6 +157,20 @@ pub fn clear_governor() {
     set_governor(None);
 }
 
+/// Whether a governor is installed; `false` without the feature. The `faultInject` primitive
+/// asks before refusing a second installation, so that a scope whose block ended with its
+/// process (the drop hook of the frame removed the governor) does not block the next one.
+pub fn has_governor() -> bool {
+    #[cfg(feature = "fault-injection")]
+    {
+        governor().is_some()
+    }
+    #[cfg(not(feature = "fault-injection"))]
+    {
+        false
+    }
+}
+
 /// Whether this build can inject faults (the `fault-injection` feature is enabled).
 pub const fn is_available() -> bool {
     cfg!(feature = "fault-injection")

@@ -81,7 +81,7 @@ impl Interpreter {
     }
 
     /// As [`signal_from_primitive`](Self::signal_from_primitive) for a well-known class.
-    fn signal_well_known_from_primitive(
+    pub(crate) fn signal_well_known_from_primitive(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
@@ -530,6 +530,12 @@ pub fn fault_inject(
         let symbol = interp.intern(heap, process, b"notAvailable")?;
         return ret(symbol);
     }
+    // A scope whose process terminated with the block still open (an unhandled exception, a
+    // cancellation) had its governor removed by the frame's drop hook; only the interpreter's
+    // record is stale, and it must not refuse the next installation.
+    if interp.fault_scope.is_some() && !mt_ledger::has_governor() {
+        interp.fault_scope = None;
+    }
     if interp.fault_scope.is_some() {
         return interp.signal_from_primitive(
             heap,
@@ -722,7 +728,7 @@ pub fn child_create(
     if ledger
         .check(
             InjectionPoint::BeforeCompoundAcceptance,
-            AllocationClass::Admission,
+            AllocationClass::Application,
             FaultOperation::ChildCreate,
         )
         .is_err()

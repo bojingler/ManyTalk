@@ -48,9 +48,9 @@ layout. Every tool answers `--help`.
 | `python3 tools/spec_matrix.py --check` | Fail when a bullet has no row, a row no longer matches the specification, a status is inconsistent or the coverage page is stale (gate in `scripts/check.sh`) |
 | `python3 tools/conformance_sync.py` | Print the mapping requirement ID → test selectors found in `corpus/` |
 | `python3 tools/conformance_sync.py --sync` | Write those selectors into the `tests` fields, flip `missing → planned` (and `planned → missing` when a row's tests all disappeared), regenerate `docs/coverage.md` |
-| `python3 tools/conformance_sync.py --check` | Fail when a selector in the matrix is not defined in the corpus, a pragma names an unknown ID, a pragma is malformed, a selector is defined twice, or `--sync` would change the matrix |
+| `python3 tools/conformance_sync.py --check` | Fail when a selector in the matrix is not defined in the corpus, a pragma names an unknown ID, a pragma is malformed, a selector is defined twice, or `--sync` would change the matrix; hand-linked Rust test names (`mt-conformance::<module>::<test>`) are kept by `--sync` and exempt from the corpus lookup |
 | `python3 tools/conformance_sync.py --report` | Per-stage counts of rows with and without tests and their statuses |
-| `python3 tools/conformance_results.py RESULTS.json [...]` | Set `passing`/`failing` from one or more results files (schema below); `--stage N` additionally fails unless every row of stage 1..N is passing; `--dry-run` reports without writing |
+| `python3 tools/conformance_results.py RESULTS.json [...]` | Set `passing`/`failing` from one or more results files (schema below); a `skipped` test is listed with its reason and never counts as passing; `--stage N` additionally fails unless every row of stage 1..N is passing; `--require-mode reference\|parallel` fails unless every file declares that `run.mode`; `--require-soak N` fails unless every test of the gated stages passed with `seeds_run >= N` or is skipped with a message; `--dry-run` reports without writing |
 | `python3 tools/stage2_plan.py [--check]` | Report the stage-2 plan (`conformance/stage2-plan.toml`, section "Stage 2 plan" below) per test form, package, facility and stream; `--check` fails when the plan and the stage-2 rows of the matrix disagree or an entry is malformed (covered by the tools' tests) |
 | `python3 -B -m unittest discover -s tools/tests` | The tools' own tests (fixtures with small corpus trees and matrices; gate in `scripts/check.sh`) |
 
@@ -88,13 +88,38 @@ Rules the scanner enforces (`conformance_sync.py --check`):
   a method that is not an instance-side `test*` method is accepted with a warning, because SUnit
   will never run it and the row could never become `passing`.
 
-### VM-internal tests
+### VM-internal tests and the `cargo test` adapter
 
 Parser goldens, bytecode verifier, image round-trip, GC fuzzing, ledger invariants, scheduler
 stress, SC litmus tests and model checks are Rust tests in their crates and in `mt-conformance`.
-A Rust test that covers a matrix row names it in a `// conforms: X-27.6.10-01` comment. Linking
-Rust tests to rows automatically is a later increment; until then such rows are linked by hand
-in `tests` and reported through the same results schema by a `cargo test` adapter.
+A Rust test that covers a matrix row (a `rust-harness` row of the stage-2 plan) names it in a
+`// conforms: X-27.6.10-01` comment and runs its body through `mt_conformance::results::RowTest`
+(ADR-011 I, harness requirement 13):
+
+```rust
+// conforms: F-34.3-030
+#[test]
+fn claim_racing_abandonment_accepts_exactly_one() {
+    RowTest::new("ledger_rows", "claim_racing_abandonment_accepts_exactly_one")
+        .over_seeds(64)
+        .run(|| { /* the assertions, once per seed */ });
+}
+```
+
+When the environment variable `MT_RESULTS` names a file, `run` writes one version-1 results
+entry named `mt-conformance::<module>::<test>` into it — `passed`, or `failed` with the panic
+message (the panic is re-raised, so `cargo test` still fails) — with `seeds_run` for a seeded
+test, merging into whatever the file already holds: a `manytalk test --coverage` run (its `run`
+metadata is kept) or the entries of the other Rust tests of the same invocation; a new file gets
+`run.tool`, `run.mode` (`MT_RESULTS_MODE`, default `reference`: the Rust rows are deterministic
+per seed) and `run.started`. A relative `MT_RESULTS` is taken from the repository root (`cargo
+test` runs the binary from the crate directory), so `MT_RESULTS=build/rust.json` from the root
+lands beside the corpus run's file. Without `MT_RESULTS` the adapter is inert. Linking is by hand: the
+matrix row lists the Rust name in `tests` beside any corpus companion (`conformance_sync.py`
+keeps names of that shape across `--sync` and `--check` does not look for them in the corpus;
+`stage2_plan.py --check` requires every linked `rust-harness` row to list one), and
+`conformance_results.py` ingests Rust and corpus results alike. The three stage-2 rows live in
+`crates/mt-conformance/tests/ledger_rows.rs` (F-34.3-030, F-34.3-033, C-6-004).
 
 ### Programming-model examples
 
@@ -138,23 +163,39 @@ the documentation; `docs/programming-model/` holds the narrative form.
     test that ran; the tool ignores tests no row lists, so the runner needs no knowledge of the
     matrix.
   - `status` (required): `passed`, `failed` (an assertion failed), `error` (an unexpected
-    exception) or `skipped` (not run, for example because the mode does not apply).
+    exception) or `skipped` — the test declared that it cannot run in this image through
+    `TestCase >> skip: reason` (the `TestSkipped` exception of `corpus/SUnit`, which `manytalk
+    test` maps to this status with the reason as `message`; the fault-injection tests skip with
+    `needs feature fault-injection` in a build without the cargo feature) or, for a Rust row,
+    `RowTest::record(Status::Skipped, ..)`.
   - `message` (optional string or `null`): the failure reason; shown for `failed` and `error`.
     `manytalk test` prefixes it with the seed (`[seed 7] ...`).
   - `seed` (optional integer, single-seed runs), `seeds_run` and `failed_seeds` (optional, a soak:
     how many seeds ran and at most ten that failed), `orders` (optional array of the schedule
     scripts the test completed; empty for an unscripted test), `checkpoints` (optional array of
     the checkpoint names passed, recorded for a failing entry) — the M2 additions of ADR-011 A.1,
-    written by `manytalk test` since slice 1.
+    written by `manytalk test` since slice 1 and by the `cargo test` adapter. `seeds_run`, when
+    present, must be a non-negative integer; `--require-soak` reads it.
   - Further keys (`duration_ms`, ...) are allowed and ignored.
 
 The same test may appear several times (seeds, modes, several files on one command line); its
-worst outcome counts (`error` > `failed` > `passed` > `skipped`). A row becomes `failing` when any
-of its tests failed or errored, `passing` when every listed test passed, and keeps its status
-otherwise (a listed test skipped or absent): a partial run never demotes a row silently, it warns.
-`withdrawn` rows never change. Exit codes: 0, 1 when the `--stage` or `--require-mode` gate
-fails, 2 on an invalid file. `--require-mode reference|parallel` fails unless every ingested file
-declares that `run.mode` (each offending file is named); the results are applied either way.
+worst outcome counts (`error` > `failed` > `passed` > `skipped`; at equal severity the entry with
+the larger `seeds_run`). A row becomes `failing` when any of its tests failed or errored,
+`passing` when every listed test passed, and keeps its status otherwise (a listed test skipped
+or absent): a partial run never demotes a row silently, it warns, and every skipped test is
+printed with its reason (`F-34.3-027: ... skipped: needs feature fault-injection; status kept
+(planned)`). A skip never counts as passing — a row whose only tests are skipped stays `planned`
+— while the same test `passed` in another file on the command line outranks the skip, which is
+how the fault-injection rows (X-27.6.10-01, X-27.6.10-02, F-34.3-027) become `passing` from the
+fault-injection build's results file beside the plain build's. `withdrawn` rows never change.
+Exit codes: 0, 1 when a gate fails, 2 on an invalid file; every gate runs and reports before the
+tool exits. `--require-mode reference|parallel` fails unless every ingested file declares that
+`run.mode` (each offending file is named). `--require-soak N` fails unless every test listed by a
+non-withdrawn row of the gated stages (1..N of `--stage`; every assigned stage without it)
+appears `passed` with `seeds_run >= N`, or `skipped` with a message — each skip is printed, so a
+fault-injection test skipped in a build without the feature stays visible, never silent; an
+absent test, a failure, too few seeds, a missing `seeds_run` or a silent skip are listed and fail
+the gate. The results are applied either way.
 
 ## From `missing` to `passing`
 
@@ -220,10 +261,40 @@ share:
   exactly once; `seen()` and `fired()` let a test prove the injection point was reached.
 - `Xorshift64Star`: the seeded generator for randomised tests (print the seed on failure).
 
-The corpus-facing form, with the cargo feature `fault-injection`, is
-`RuntimeFaultInjection failAt: #beforeCompoundAcceptance class: #admission nth: 1 during: [...]`.
-Debug builds additionally assert that settlement paths never allocate. `AllocationClass` is
-declared in `mt-conformance` for M1 and moves to `mt-core` with the ledger's allocation plumbing.
+The corpus-facing form, with the cargo feature `fault-injection`
+(`cargo build --release --features fault-injection -p manytalk`, which forwards to `mt-interp`
+and `mt-ledger`), is `RuntimeFaultInjection failAt: #beforeCompoundAcceptance class: #admission
+operation: #escrowPublish nth: 1 during: [...]`; the operation discriminator (ADR-011 G) targets
+one acceptance — `#childCreate`, `#endpointCreate`, `#escrowPublish`, `#claim`, `#abandon`,
+`#regionCreate`, `#sharedStorageCreate`, `#safeCallableCreate`, `#failureEncode` or `#any`.
+Debug builds additionally assert that settlement paths never allocate (`mt_heap::guard`).
+`AllocationClass`, `InjectionPoint` and `FaultOperation` live in `mt-core` since M2 slice 0.
+
+`corpus/Conformance-Exhaustion` holds the stage-2 injection rows (X-27.6.10-01, X-27.6.10-02,
+F-34.3-027). Each test runs its scenario through a helper that installs the governor for the
+block's extent and fails the test unless the governor fired, so no injection passes vacuously.
+In an image built without the feature the primitive answers `#notAvailable` and the helper calls
+`self skip: 'needs feature fault-injection'`: `TestSkipped` (an `Exception` with a typed escape
+schema carrying the reason) ends the test, `TestResult` counts it apart from passes and failures
+(`skipped`, `skippedCount`, the summary line), `TestRunner isolated` reads it from the outcome's
+`#TestSkipped` tag, and `manytalk test` reports the status `skipped` with the reason, which
+`conformance_results.py` lists and never counts as passing. The seven tests therefore pass only in
+the fault-injection build (`cargo build --release --features fault-injection -p manytalk
+--target-dir target/fi`, then `target/fi/release/manytalk test --filter ConformanceExhaustionTest
+--coverage -o build/results-fi.json`), whose file the gate reads beside the plain build's. The
+hooks the rows need all exist (ADR-011 G and its round-2 notes): `childCreate` checks
+`(beforeCompoundAcceptance, admission)` before `reserve` and `(beforeCompoundAcceptance,
+application)` before the handle, then `(afterChildAcceptance, application)` at materialisation;
+`regionCreate` checks `(beforeCompoundAcceptance, admission)` before any effect;
+`sharedStorageCreate` `(beforeCompoundAcceptance, application)`; `transferReceiverCreate` both
+classes before the handle; escrow publication both classes before revoking the producer's
+authority (`Failed` with `admissionExhaustion`/`applicationExhaustion`, no escrow); the encoder
+`(duringFailureEncoding, reporting)`. `RuntimeDiagnostics ledgerCounts` gives the footprint
+`{ children. childrenCapacity. endpoints. endpointsCapacity. pendingEndpoints. readyEndpoints.
+abandonedEndpoints. discardedUnits. regions. sharedStorages }`; a creation that fails before
+anything is established leaves the whole record unchanged, while a scenario that spawns a task
+compares elements 1 to 8 only, because the task's process region stays counted (M2 frees no
+region).
 
 ## Stage 2 plan
 
@@ -236,13 +307,38 @@ written before ADR-011 (the M2 interface record) existed: blockers name faciliti
 primitives, and the per-stream lists are provisional until that ADR is accepted.
 
 *Amended 2026-10-17 (ADR-011):* the record exists. Its section I supersedes the per-stream lists
-below (the stage-2 rows per stream are listed there and are authoritative), and its sections
-answer the 13 harness requirements: A.1 (1, 2, 5, 6, 7), C.4/C.5 (3), C.2/C.4
-`transferReceiverCreate`/`childCreate` (4), I (8, 13), G (9, 10), F.2 (11), E.3 (12). In the
-scripted-interleaving example, `recipient control cancel` reads `recipient cancel`, because
+below (the stage-2 rows per stream are listed there and are authoritative; `stage2-plan.toml`
+mirrors them), and its sections answer the 13 harness requirements: A.1 (1, 2, 5, 6, 7), C.4/C.5
+(3), C.2/C.4 `transferReceiverCreate`/`childCreate` (4), I (8, 13), G (9, 10), F.2 (11), E.3 (12).
+In the scripted-interleaving example, `recipient control cancel` reads `recipient cancel`, because
 `Task execute:` answers the control handle (§8.11.3). Checkpoint names are consumed once and
 bound to process roles, undeclared names are unconstrained, and scripts declare per-role
 sequences (ADR-011 A.1, rules from the spike).
+
+*Amended 2026-10-17 (WS-D, round 2):* every stage-2 row now has its test in the assigned form —
+see "The harness in use" below for the patterns, the runtime-internal checkpoints the tests bind
+and which of them exist, and the forward-written legs. Where ADR-011 decided against a sketch
+below, the test follows the record: a `TransferReceiver` crosses as a non-authorizing reference
+(C.5), so F-34.3-146's receiver leg asserts that a safe-callable capture observes state only and
+`claim`/`abandon` through it fail with `OwnershipError` outside the recipient, not
+`InvalidCapture`; a transfer-mode child's observation handle answers `nil` from `value` (C.3
+`Succeeded(nil)`), which is what F-34.3-112 asserts "claims nothing" with.
+
+*Amended 2026-10-17 (WS-D and the merge, round 2):* every stage-2 row passes in reference mode
+(seeds 1, 7 and 1..20) once the tests follow the landed semantics (ADR-011 "Implementation notes
+(round 2, WS-D and the merge)"): a child's failure arrives *typed* when its class has a typed
+escape schema (F.3), so `value` on a future whose result or body failed the boundary signals
+`BoundaryViolation` and a non-recipient's `claim` through a capture signals `OwnershipError`, not
+`IndependentFailure` (F-34.3-006, -132, -143, -146, C-6-003); `Future >> cancel` and
+`cancellation` exist and refuse with `OwnershipError` (F-34.3-131); `futureTransferTo:` answers
+the receiver (§8.11.3), so a test that asserts the producer's own outcome spawns it with `Task
+execute:transferTo:` and reads the task's `observation` (F-34.3-011, -026, -027, -031, -032,
+-033, -112, C-6-010, C-6-015, C-6-016); C-6-015's first order holds the producer inside masked
+publication, because a producer parked at an application checkpoint is cancelled by the
+abandonment (§4.20.2) instead of publishing; a typed reconstruction delivered by `value` carries
+the observer's signal context, not `nil` (F-34.3-188); and a footprint comparison across a task
+spawn uses the ledger elements only (X-27.6.10-01). The fault-injection rows pass in the
+fault-injection build and skip (`TestCase >> skip:`) elsewhere.
 
 ### Vocabulary
 
@@ -539,29 +635,91 @@ keys, so existing files remain valid.
 - A soak file holds one entry per test with the worst outcome over all seeds; a per-seed layout
   (the same test repeated) stays legal and aggregates the same way.
 
-`conformance_results.py` grows two options: `--require-mode reference|parallel` (in since M2
-slice 1) fails unless every ingested file declares that `run.mode`; `--require-soak N` fails
+`conformance_results.py` has both options: `--require-mode reference|parallel` (in since M2
+slice 1) fails unless every ingested file declares that `run.mode`; `--require-soak N` (in since
+WS-D round 2; the soak file that satisfies it arrives with the parallel executor, WS-A2) fails
 unless every test listed by a row of the gated stages appears with `seeds_run >= N` and
 `passed`, or `skipped` with a message (each skip is listed, so fault-injection tests skipped in
-the parallel build are visible, not silent). `--require-soak` arrives with the parallel executor
-(slice 2). `manytalk test` writes every addition above: `run.mode`, `run.seed` or `run.seeds`,
-`run.schedules`, and per entry `seed` or `seeds_run`/`failed_seeds`, `orders` (from
-`scheduleInstall`/`scheduleUninstall`) and `checkpoints` for failing entries.
+the parallel build are visible, not silent). `manytalk test` writes every addition above:
+`run.mode`, `run.seed` or `run.seeds`, `run.schedules`, and per entry `seed` or
+`seeds_run`/`failed_seeds`, `orders` (from `scheduleInstall`/`scheduleUninstall`) and
+`checkpoints` for failing entries; the `cargo test` adapter writes `seeds_run` for a seeded Rust
+row and an empty `orders`.
 
 ### The stage-2 gate
 
 ```sh
-cargo build --features fault-injection
-manytalk test --reference --coverage -o build/results-reference.json
-python3 tools/conformance_results.py build/results-reference.json --stage 2 --require-mode reference
-manytalk test --seeds 1..1000 --coverage -o build/results-soak.json          # parallel scheduler
+# 1. The reference run: the plain build (the fault-injection tests skip) and the fault-injection
+#    build (the seven injection tests asserted for real), both files on the command line
+cargo build --release -p manytalk
+./target/release/manytalk build corpus -o build/kernel.mtimage
+./target/release/manytalk test --coverage -o build/results.json
+cargo build --release --features fault-injection -p manytalk --target-dir target/fi
+./target/fi/release/manytalk test --filter ConformanceExhaustionTest --coverage -o build/results-fi.json
+# 2. The Rust rows, through the cargo test adapter (a relative path is taken from the root)
+MT_RESULTS=build/rust.json cargo test -p mt-conformance --test ledger_rows
+python3 tools/conformance_results.py build/results.json build/results-fi.json build/rust.json --stage 2 --require-mode reference
+# 3. The soak (parallel executor, WS-A2): every stage-2 test over 1000 seeds, Rust rows included
+./target/release/manytalk test --workers 15 --seeds 1..1000 --coverage -o build/results-soak.json
+MT_RESULTS=build/results-soak.json MT_RESULTS_MODE=parallel cargo test -p mt-conformance --test ledger_rows
 python3 tools/conformance_results.py build/results-soak.json --stage 2 --require-mode parallel --require-soak 1000
 python3 tools/stage2_plan.py --check
+python3 tools/conformance_sync.py --check
 ```
 
 `--stage 2` keeps its meaning (every row of stages 1 and 2 `passing`, `withdrawn` exempt): 100%
 in reference mode first, then the soak clean. The Rust rows are reported through the `cargo test`
-adapter into the same schema and gated the same way.
+adapter into the same schema and gated the same way; merging them into the corpus run's file
+(`MT_RESULTS=build/results.json`) works as well. The fault-injection tests are `skipped` in
+`build/results.json` and `passed` in `build/results-fi.json`; the worst-outcome rule makes the
+pass count, so the three injection rows are `passing` only when the fault-injection file is on
+the command line. Step 3 fails until WS-A2 produces the soak file — `--require-soak` exists so
+that the gate is one command on the day it does. Interleaving tests are additionally run under
+`--seed 7` and `--seeds 1..20` in reference mode to show that their scripted orders hold under
+every seed (a fully constrained script is seed-independent, ADR-011 A.1 rule 4).
+
+### The harness in use
+
+The stage-2 tests of `corpus/Conformance-Concurrency`, `-Transfer`, `-Closures`,
+`-SafeCallables`, `-Schemas` and `-Exhaustion` share these patterns:
+
+- **Roles.** A spawned body names its process first (`Processor activeProcess name: 'producer'`);
+  the script binds the checkpoints of that process with `checkpoint: #name for: #producer`, so
+  the same checkpoint name in another process (the test's own `awaitOutcome`, say) passes
+  unconstrained. Recipients of transfers are tasks, so that a receiving domain can terminate
+  inside a test (`Task execute: [...] snapshotting: #(log)`).
+- **Holds and releases.** The test waits for a runtime-internal arrival with `Checkpoint await:`
+  (not a declared edge), acts (`task cancel`, `receiver abandon`), then releases the held process
+  by reaching the predecessor the script declared (`order: #cancelRequested before:
+  #claimBeforeAcceptance`). Declared edges form a DAG: the wait side is `await:`, never a second
+  edge, which would be a cycle `install` rejects.
+- **Observation channel.** Processes write Symbols, values and protocol objects into a
+  `SharedStorage` (`log at: 1 put: receiver state`); a `TransferReceiver` crosses into the log as
+  a non-authorizing reference whose `state` any holder reads. Owned objects never cross; a root's
+  size does.
+- **Footprints.** `RuntimeDiagnostics ledgerCounts` before and after: `at: 6` ready endpoints,
+  `at: 8` discarded units, `at: 1` children (X-27.6.10-01 is one equality of the whole Array).
+- **One method per order**, each claiming the row (and the sibling row where two rows share the
+  scenario: F-34.3-108/109, C-6-015/016); a sunit companion carries the same-process legs.
+- **Runtime-internal checkpoints bound by the tests**, all present since M2 round 2:
+  `#childAccepted` and `#awaitOutcomeParked` (slice 1), `#regionCreateBeforeAcceptance`
+  (F-34.3-013; in `regionCreate` before any effect, so a hold and a cancellation there establish
+  nothing), `#sharedWriteBeforeAcceptance`, `#claimBeforeAcceptance` and `#claimAccepted`
+  (F-34.3-028, F-34.3-011; the latter reached by the corpus façade after the primitive),
+  `#abandonBeforeAcceptance`, `#escrowPublishBeforeAcceptance` and `#escrowPublished` (F-34.3-011,
+  F-34.3-031, F-34.3-032, C-6-015/016; both at the producer's settlement, masked). A hold at
+  `#escrowPublishBeforeAcceptance` is the only way to put a producer "inside publication" while
+  the recipient acts: parked at an application checkpoint the producer is a cancellation target
+  of the abandonment (§4.20.2). A late publication that finds its endpoint abandoned re-validates
+  and discards without ever passing `#escrowPublished`.
+- **Producer observation.** `futureTransferTo:` answers the receiver (§8.11.3), so a test that
+  asserts the producer's outcome spawns it with `Task execute:transferTo:` inside the recipient
+  and logs `task observation`, a `Future` that crosses as a protocol object.
+- **Typed delivery.** A child's failure whose class has a typed escape schema reaches `value` as
+  a fresh instance of that class (`BoundaryViolation`, `OwnershipError`, `Error`, ...; ADR-011
+  F.3); `IndependentFailure` is the descriptive and minimal delivery only.
+- **Skips.** A test that cannot run in this image calls `self skip: 'reason'` (`TestSkipped`);
+  the Exhaustion tests skip without the cargo feature.
 
 ### Harness requirements for the design round
 

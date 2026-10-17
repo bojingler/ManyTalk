@@ -260,6 +260,37 @@ class SyncTests(ToolCase):
         self.assertEqual(code, 1)
         self.assertIn(f"F-34.3-047: test '{PKG}.{CLS}>>testVanished0' is not defined in the corpus", err)
 
+    def test_rust_test_names_are_kept_across_sync_and_check(self):
+        rust = "mt-conformance::ledger_rows::claim_racing_abandonment_accepts_exactly_one"
+        self.reqs[2].tests = [rust]
+        self.reqs[2].status = "planned"
+        self.reqs[4].tests = [rust.replace("claim_racing", "stale")]  # a rust-only row left missing by hand
+        self.write_matrix(self.reqs)
+        self.write_corpus({f"{PKG}/{CLS}.class.st": value_tests()})
+        self.assertTrue(sync.is_rust_test(rust))
+        self.assertTrue(sync.is_rust_test("mt-conformance::fault::tests::fires"))
+        self.assertFalse(sync.is_rust_test(T_UNEQUAL))
+        self.assertFalse(sync.is_rust_test("mt-conformance::"))
+        self.assertFalse(sync.is_rust_test("Conformance-Values::Foo"))
+        code, out, err = self.run_sync(["--sync"])
+        self.assertEqual(code, 0, err)
+        rows = self.read_matrix()
+        self.assertEqual(rows["F-34.3-049"].tests, [rust])
+        self.assertEqual(rows["F-34.3-049"].status, "planned")
+        self.assertEqual(rows["X-27.6.10-01"].status, "planned")  # a hand-linked Rust test is a plan
+        self.assertIn("X-27.6.10-01: 1 -> 1 test(s), missing -> planned", out)
+        code, out, err = self.run_sync(["--check"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("matrix and corpus agree", out)
+        # A corpus companion joins the Rust name, sorted, and both survive the next sync.
+        self.write_corpus({f"{PKG}/{CLS}.class.st": tonel_class(CLS, PKG, "".join([
+            test_method(CLS, "testIdenticalFieldsUnequal", ["F-34.3-047"]),
+            test_method(CLS, "testRace", ["F-34.3-049"])]))})
+        self.assertEqual(self.run_sync(["--sync"])[0], 0)
+        self.assertEqual(self.read_matrix()["F-34.3-049"].tests, [f"{PKG}.{CLS}>>testRace", rust])
+        self.assertEqual(self.run_sync(["--sync"])[0], 0)
+        self.assertEqual(self.read_matrix()["F-34.3-049"].tests, [f"{PKG}.{CLS}>>testRace", rust])
+
     def test_withdrawn_keeps_status(self):
         self.reqs[0].status = "withdrawn"
         self.write_matrix(self.reqs)

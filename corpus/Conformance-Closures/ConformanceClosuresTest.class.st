@@ -40,7 +40,8 @@ ConformanceClosuresTest >> testUnusedBindingsAreNotImportedBySafeCallable [
 { #category : #tests }
 ConformanceClosuresTest >> testUnusedBindingsAreNotImportedByFuture [
 	<conforms: 'F-34.3-035'>
-	"Forward-written against ADR-011 H.1: fails until childCreate lands (WS-A)."
+	"§34.3 'unused owned bindings not imported': the owned receiver and the unused owned
+	temporaries are not part of the manifest, so the spawn is accepted (ADR-011 D.1)."
 	| secret |
 	secret := OrderedCollection new.
 	count := 5.
@@ -51,9 +52,9 @@ ConformanceClosuresTest >> testUnusedBindingsAreNotImportedByFuture [
 { #category : #tests }
 ConformanceClosuresTest >> testOwnedReceiverIsRejectedAtCreation [
 	<conforms: 'F-34.3-034'>
-	"Forward-written against ADR-011 H.1 (childCreate): self is an immutable binding to a
-	process-owned receiver and fails validation at creation; a value receiver passes. Until
-	childCreate lands only the safe-callable leg can run (SafeCallableTest, F-34.3-144)."
+	"§34.3 'process-owned self rejected at independent closure acceptance' (ADR-011 D.1): self
+	is an immutable binding to a process-owned receiver and fails validation at creation; a value
+	receiver passes. The safe-callable leg is SafeCallableTest >> testImmutableBindingsDoNotBypassValidation."
 	self should: [ [ self helper ] future ] raise: BoundaryViolation.
 	self should: [ [ self ] futureSnapshotting: #() ] raise: BoundaryViolation.
 	self assert: ([ :x | [ x size ] future value ] value: 'abc') equals: 3
@@ -81,7 +82,8 @@ ConformanceClosuresTest >> testMutableCellNeedsASnapshotPolicy [
 { #category : #tests }
 ConformanceClosuresTest >> testMutableCellNeedsASnapshotPolicyForFuture [
 	<conforms: 'F-34.3-036'>
-	"Forward-written against ADR-011 H.1: fails until childCreate lands (WS-A)."
+	"§34.3 'mutable captures requiring an explicit plan': an unnamed mutable cell is
+	InvalidCapture before acceptance; futureSnapshotting: names it (ADR-011 D.1)."
 	| counter |
 	counter := 0.
 	self should: [ [ counter + 1 ] future ] raise: InvalidCapture.
@@ -91,8 +93,8 @@ ConformanceClosuresTest >> testMutableCellNeedsASnapshotPolicyForFuture [
 { #category : #tests }
 ConformanceClosuresTest >> testSnapshotIsReadAtCreation [
 	<conforms: 'F-34.3-037'>
-	"Forward-written against ADR-011 H.1 (childCreate; the safe-callable form is F-34.3-149):
-	the cell is read once at creation and the child's cell is private."
+	"§34.3 'snapshot read at creation' (the safe-callable form is F-34.3-149): the cell is
+	read once at creation and the child's cell is private."
 	| counter future |
 	counter := 5.
 	future := [ counter + 1 ] futureSnapshotting: #(counter).
@@ -104,8 +106,8 @@ ConformanceClosuresTest >> testSnapshotIsReadAtCreation [
 { #category : #tests }
 ConformanceClosuresTest >> testSnapshotCopiesNoReferents [
 	<conforms: 'F-34.3-038'>
-	"Forward-written against ADR-011 H.1 (childCreate): snapshotting an owned collection is
-	rejected, a read-only shared reference is imported as is and its writes still fail."
+	"§34.3 'snapshots copying no referents' (ADR-011 D.1): snapshotting an owned collection
+	is rejected, a read-only shared reference is imported as is and its writes still fail."
 	| owned ro |
 	owned := OrderedCollection new.
 	ro := (SharedStorage size: 1 initial: 4) readOnly.
@@ -154,10 +156,10 @@ ConformanceClosuresTest >> testReflectionInsideTheChildSeesImportedBindingsOnly 
 { #category : #tests }
 ConformanceClosuresTest >> testCallableResultCrossingAFutureBoundary [
 	<conforms: 'F-34.3-157'>
-	"Forward-written against ADR-011 H.1 (BlockClosure >> futureSnapshotting:, Future >>
-	awaitOutcome): a safe callable's result published through a future is a safe boundary
-	failure, the size variant answers 0 (the local legs are SafeCallableTest >>
-	testCallableResultsAreValidatedAtTheBoundary). Fails until childCreate lands (WS-A)."
+	"§34.3 'callable results validated at the boundary they reach', the future leg: a safe
+	callable's result published through a future is a safe boundary failure (awaitOutcome
+	isFailed), the size variant answers 0; the local legs are SafeCallableTest >>
+	testCallableResultsAreValidatedAtTheBoundary."
 	| producer sizer |
 	producer := [ OrderedCollection new ] asSafeCallable.
 	sizer := [ OrderedCollection new size ] asSafeCallable.
@@ -168,9 +170,9 @@ ConformanceClosuresTest >> testCallableResultCrossingAFutureBoundary [
 { #category : #tests }
 ConformanceClosuresTest >> testNonLocalReturnInTheChildFailsAfterImport [
 	<conforms: 'F-34.3-042'>
-	"Forward-written against ADR-011 H.1 (childCreate): the capture import succeeds, the ^
-	meets a dead home in the child (§6.8.8) and the outcome is a safe CannotReturn failure
-	while this method returns normally."
+	"§34.3 'non-local return failing after import' (§6.8.8): the capture import succeeds, the ^
+	meets a dead home in the child and the outcome is a safe CannotReturn failure while this
+	method returns normally."
 	| outcome |
 	outcome := [ ^ 1 ] future awaitOutcome.
 	self assert: outcome isFailed.

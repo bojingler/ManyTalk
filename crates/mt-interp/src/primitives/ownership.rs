@@ -10,7 +10,7 @@ use mt_authority::{
     AccessFault, Domain, FootprintId, FootprintKind, RegionId, Selection, SubdivisionId, resolve,
 };
 use mt_core::layout::{IMAGE_SHARED_TAG, well_known_classes};
-use mt_core::{Branch, Oop, Tag};
+use mt_core::{AllocationClass, Branch, FaultOperation, InjectionPoint, Oop, Tag};
 use mt_heap::{AllocRequest, Heap};
 use mt_process::{FaultCompletion, Process};
 
@@ -32,7 +32,7 @@ pub fn region_create(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
-    _: &PrimCall,
+    call: &PrimCall,
 ) -> Out {
     let (Some(descriptor_class), Some(control_class)) = (
         interp.global_class(heap, global_names::REGION_DESCRIPTOR),
@@ -47,6 +47,32 @@ pub fn region_create(
     if process.txn.is_some() {
         return Ok(PrimResult::Fail);
     }
+    // The admission hook before anything is established (ADR-011 G; X-27.6.10 row 1): a denied
+    // allocation leaves no region, no descriptor and no control behind.
+    if interp
+        .ledger
+        .check(
+            InjectionPoint::BeforeCompoundAcceptance,
+            AllocationClass::Admission,
+            FaultOperation::RegionCreate,
+        )
+        .is_err()
+    {
+        return interp.signal_well_known_from_primitive(
+            heap,
+            process,
+            call,
+            well_known_classes::RESOURCE_EXHAUSTED,
+            "region bookkeeping could not be allocated",
+        );
+    }
+    // The runtime-internal checkpoint before acceptance (ADR-011 A.1; F-34.3-013): a hold here
+    // has established nothing, and the re-executed send repeats the checks above.
+    if let Some(out) =
+        interp.runtime_checkpoint(heap, process, call, "regionCreateBeforeAcceptance", true)
+    {
+        return out;
+    }
     let region = interp.authority.create_region(Domain::Process(process.pid));
     let tag = interp.alloc_tag(process);
     let mark = interp.scratch.len();
@@ -60,6 +86,9 @@ pub fn region_create(
         region_descriptor_object::PLACEHOLDER_REGION_ID,
         small(i64::from(region.0)),
     )?;
+    // A descriptor grants nothing and never changes: a read-only identity object (tag 1), which
+    // passes every boundary (ADR-011 C.5) and is immutable to every writer (§4.13.1).
+    heap.set_tag(descriptor, Tag::VALUE);
     interp.scratch.push(descriptor);
     let registrations = interp.alloc(
         heap,

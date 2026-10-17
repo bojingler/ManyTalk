@@ -1,8 +1,19 @@
-"Conformance tests for shared storage and transfer (spec §4.14, §4.17–4.20, §33.5; ADR-011 E,
-C.4, H.3; docs/conformance.md 'Stage 2 plan'): shared writes rejected before mutation (F-34.3-017),
-the owner-bound storage control, globals as shared storage (ADR-011 E.3), transfer-unit
-definition and dissolution, and the §33.5 construction helper TransferResult build:
-(TransferResultBuildTest, R-33.5-01). The endpoint rows (F-34.3-011, 026, 028 to 033, 112,
-C-6-003, C-6-010, C-6-015, C-6-016) arrive with transferReceiverCreate, claim and abandon (WS-F
-round 2)."
-Package { #name : #'Conformance-Transfer', #requires : [ #SUnit, #'Kernel-Shared', #'Kernel-Transfer', #'Kernel-Ownership' ] }
+"Conformance tests for shared storage and transfer (spec §4.14, §4.17–4.20, §33.5; Companion §1,
+§5; ADR-011 C, E; docs/conformance.md 'Stage 2 plan'): shared writes rejected before mutation
+(F-34.3-017), the owner-bound storage control, globals as shared storage (ADR-011 E.3), shared
+references surviving their manager (C-6-003), transfer-unit definition and dissolution, and the
+endpoint rows — the races of publication, claim and recipient termination (F-34.3-011), mutation
+after unit definition (F-34.3-026), cancellation around claim acceptance (F-34.3-028), repeated
+claims (F-34.3-029), the sequential orders of claim and abandonment (F-34.3-030, companion of the
+Rust race), recipient termination while the producer is pending (F-34.3-031), late completion
+after abandonment (F-34.3-032), managed discard's observable consequences (F-34.3-033, companion
+of the Rust barrier assertion), no implicit claim (F-34.3-112), the transfer receiver as a
+non-authorizing capture (F-34.3-146), and the stale-assessment rows (C-6-010, C-6-015, C-6-016).
+Interleaving rows use runSchedule:during: with one method per order and the runtime-internal
+checkpoints #escrowPublishBeforeAcceptance, #escrowPublished, #claimBeforeAcceptance,
+#claimAccepted and #abandonBeforeAcceptance of ADR-011 A.1. The endpoint tests are written against
+ADR-011 C.4–C.6 and H.3 (TransferReceiver new/state/claim/abandon, futureTransferTo: answering the
+receiver per §8.11.3, Task execute:transferTo: where the producer's outcome is asserted,
+TransferResult build:/root:unit:) and pass since M2 round 2; the §33.5 construction helper
+TransferResult build: has its own TransferResultBuildTest (R-33.5-01)."
+Package { #name : #'Conformance-Transfer', #requires : [ #SUnit, #'Kernel-Shared', #'Kernel-Transfer', #'Kernel-Ownership', #'Kernel-Concurrency' ] }

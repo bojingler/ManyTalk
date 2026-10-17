@@ -223,6 +223,52 @@ SafeCallableTest >> testCallableResultsAreValidatedAtTheBoundary [
 ]
 
 { #category : #tests }
+SafeCallableTest >> testOrdinaryCapturedBlockIsInadmissibleWithoutConversion [
+	<conforms: 'F-34.3-143'>
+	| block callable future |
+	"§34.3 'ordinary captured blocks remaining inadmissible without explicit conversion'
+	(§6.9.1–6.9.2, §7.5; ADR-011 C.5 'BlockClosure: reject'): an ordinary block is rejected at
+	every boundary however it is bound — snapshotted into a child (BoundaryViolation before
+	acceptance), stored into shared storage, assessed, or answered as a future's result (the
+	future fails with the safe boundary failure, which value delivers typed as BoundaryViolation,
+	ADR-011 F.3) — while its asSafeCallable conversion crosses and answers the same value, as a
+	capture and as a result."
+	block := [ :x | x + 1 ].
+	self should: [ [ block value: 1 ] futureSnapshotting: #(block) ] raise: BoundaryViolation.
+	self should: [ (SharedStorage size: 1 initial: nil) at: 1 put: block ] raise: BoundaryViolation.
+	self assert: (block boundaryAssessmentFor: #child mode: #repeatedSharing) == #inadmissible.
+	future := [ [ 1 ] ] future.
+	self should: [ future value ] raise: BoundaryViolation.
+	self assert: future isFailed.
+	callable := block asSafeCallable.
+	self assert: ([ callable value: 1 ] futureSnapshotting: #(callable)) value = 2.
+	self assert: [ [ 1 ] asSafeCallable ] future value value = 1.
+	self assert: (callable boundaryAssessmentFor: #child mode: #repeatedSharing) == #admissible
+]
+
+{ #category : #tests }
+SafeCallableTest >> testOwnedAndOwnerBoundCapturesAreRejected [
+	<conforms: 'F-34.3-146'>
+	| owned control task |
+	"§34.3 'owned, borrowed, and actor-exclusive captures being rejected' (§6.9.3; ADR-011
+	C.5): a snapshotted process-owned collection, a region control capability and a task
+	control handle each fail construction with InvalidCapture before any handle exists, and the
+	captured objects are untouched. The borrowed leg arrives with structured borrowing (M4),
+	the actor-exclusive leg with actors (M3); a transfer receiver is a non-authorizing
+	reference that crosses (ConformanceTransferTest >> testTransferReceiverCaptureGrantsObservationOnly)."
+	owned := OrderedCollection with: 1.
+	control := OwnedRegion create control.
+	task := Task execute: [ 2 ].
+	self should: [ [ owned size ] asSafeCallableSnapshotting: #(owned) ] raise: InvalidCapture.
+	self should: [ [ control descriptor ] asSafeCallableSnapshotting: #(control) ] raise: InvalidCapture.
+	self should: [ [ task observation ] asSafeCallableSnapshotting: #(task) ] raise: InvalidCapture.
+	self should: [ [ :c | [ c size ] asSafeCallable ] value: owned ] raise: InvalidCapture.
+	self should: [ [ :t | [ t cancel ] asSafeCallable ] value: task ] raise: InvalidCapture.
+	self assert: owned size = 1.
+	self assert: task observation value = 2
+]
+
+{ #category : #tests }
 SafeCallableTest >> testInvocationArityIsChecked [
 	| callable |
 	callable := [ :x | x ] asSafeCallable.

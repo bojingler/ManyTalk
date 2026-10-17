@@ -1580,6 +1580,156 @@ The corpus protocol of H as built, where it departs from the record:
   `should:raise:` as the exception's own class (`BoundaryViolation`, `OwnershipError`), not as
   `IndependentFailure`; the three tests that assumed descriptive delivery were adjusted.
 
+## Implementation notes (round 2, WS-D and the merge, 2026-10-17)
+
+WS-D's round 2 wrote every stage-2 row's test in the form the plan assigned (`docs/conformance.md`
+"Stage 2 plan": 11 interleaving rows with one method per order, 3 `rust-harness` rows through the
+`cargo test` adapter, 3 fault-injection rows, the rest `sunit`), before the round-2 facilities
+existed; the merge onto WS-F2 and WS-C then brought the tests to the landed semantics and closed
+the gaps the suite exposed. The result: every stage-2 row passes in reference mode under seeds 1,
+7 and 1..20; the fault-injection rows pass in the fault-injection build and *skip* elsewhere.
+
+**Runtime changes of the merge (integrator, WS-A code).**
+
+- `regionCreate` consults the fault hook `(BeforeCompoundAcceptance, Admission, RegionCreate)`
+  and then reaches the runtime-internal checkpoint `#regionCreateBeforeAcceptance`, both *before*
+  any effect (`create_region`, the descriptor, the control): a denied allocation signals
+  `ResourceExhausted` with nothing established (X-27.6.10-01), and a hold or a cancellation at
+  the checkpoint establishes nothing either (F-34.3-013 order 1; the re-executed send repeats the
+  checks, rule 5 of A.1).
+- A `RegionDescriptor` is a read-only identity object (tag 1, `Tag::VALUE`), as C.5 lists it:
+  it passes every boundary, `isReadOnly` answers true and `boundaryAssessmentFor:mode:` answers
+  `#admissible`; it grants nothing (§4.11.2), so a terminated owner's descriptor is identity only
+  (C-6-001, F-34.3-013 order 2).
+- `childCreate`'s second pre-acceptance hook is the *application* class (the handle allocation,
+  after the admission step reserved the record and before acceptance; the reservation is released
+  on denial) — G's "`Application` before allocating the handle". The first is admission, before
+  `reserve`; the materialisation hook after acceptance is unchanged.
+- `Executor::settle` validates and assembles the outcome (boundary verdict, encoder, cancellation
+  description, escrow publication) *before* raising `settling` and entering the ledger's
+  `NoAllocZone`; the settlement proper stays allocation-free (G requirement 5; the debug guards
+  of `cargo test -p mt-interp --test executor` and `-p mt-facilities` prove it).
+- The `faultInject` primitive no longer refuses a second installation after a `during:` block
+  ended with its process (an unhandled exception, a cancellation): the frame's drop hook had
+  already removed the ledger's governor and only the interpreter's `fault_scope` record was
+  stale (`mt_ledger::has_governor`, feature-independent). `manytalk test` also calls
+  `Interpreter::clear_fault_scope` between tests, as it uninstalls a leftover script, so one
+  failing injection test cannot poison the next with "a fault governor is already installed".
+- `AuthorityTables::discard(region, unit)` is the facility's managed discard (WS-F2); the
+  F-34.3-033 Rust row now drives both discard paths through the tables' own transitions
+  (`publish_escrow` → `discard`, and `discard` of a still-owned unit offered to an abandoned
+  endpoint) instead of a hand-built `Discarded` region.
+
+**The `cargo test` adapter** (`mt_conformance::results`, harness requirement 13). A Rust row test
+names its matrix row in a `// conforms: ID` comment and runs its body through
+`RowTest::new(module, test).over_seeds(n).run(|| ..)`: with `MT_RESULTS=<file>` the run writes
+one version-1 entry `mt-conformance::<module>::<test>` — `passed`, or `failed` with the panic
+message, re-raising the panic — with `seeds_run`/`seed` and an empty `orders`, merging into the
+file's existing entries (a `manytalk test --coverage` file keeps its `run` metadata; a new file
+gets `run.tool`, `run.mode` from `MT_RESULTS_MODE`, default `reference`, and `run.started`). A
+relative `MT_RESULTS` is taken from the repository root, because `cargo test` runs the binary
+from the crate directory. The three rows (F-34.3-030, F-34.3-033, C-6-004) live in
+`crates/mt-conformance/tests/ledger_rows.rs`; the matrix lists their names by hand,
+`conformance_sync.py` keeps names of that shape, `stage2_plan.py --check` requires one per
+`rust-harness` row, and `conformance_results.py` ingests them like corpus results.
+
+**The `skipped` status.** `corpus/SUnit` gains `TestSkipped` (an `Exception` with a typed escape
+schema carrying `messageText`, like `TestFailure`) and `TestCase >> skip: reason`; `TestResult`
+records skips apart from passes, failures and errors (`skipped`, `skippedCount`, `runCount`
+counts them, `hasPassed` ignores them, `printOn:` appends them, `recordOutcome:for:` reads the
+`#TestSkipped` tag of an isolated case's description) and `TestRunner` lists them;
+`crates/manytalk/src/test.rs` maps an unhandled `TestSkipped` to the results status `skipped`
+with the reason as `message` (no seed prefix, no checkpoints; the lowest severity in the
+worst-outcome aggregate; counted in the summary line, never an exit failure);
+`tools/conformance_results.py` lists every skipped test with its reason and never counts it as
+passing — a row whose only tests are skipped keeps its status — while the same test `passed` in
+another file on the command line outranks the skip. `ConformanceExhaustionTest`'s helper calls
+`self skip: 'needs feature fault-injection'` when the primitive answers `#notAvailable`, so the
+plain build's results file carries the seven tests as skipped and the matrix records
+X-27.6.10-01, X-27.6.10-02 and F-34.3-027 as passing only with the fault-injection build's file
+(`build/results-fi.json`) beside it.
+
+**Test adjustments of the merge, each with its reason** (the runtime was right; the spec section
+decides):
+
+- *Typed delivery (F.3, §19.11.8).* A child's failure whose class has a typed escape schema
+  reaches `value` as a fresh, non-resumable instance of that class, and the synthesised
+  `BoundaryViolation` of an inadmissible repeated result (§9.4, §9.7) is encoded like an
+  unhandled one. F-34.3-006 (`[ OrderedCollection new ] future value`), F-34.3-132 (a `Task` as
+  a future's result), F-34.3-143 (a block as a future's result) and C-6-003 (a
+  `SharedStorageControl` as a task's result) expect `BoundaryViolation`; F-34.3-146's receiver
+  leg expects `OwnershipError` from a non-recipient's `claim`/`abandon` through a safe-callable
+  capture; none of them `IndependentFailure`, which is the descriptive and minimal delivery.
+- *F-34.3-131.* `Future >> cancel` and `cancellation` exist and refuse with `OwnershipError`
+  before inspecting anything (§8.11.8: unauthorized control operations fail with
+  `OwnershipError`); the test asserts exactly that instead of denying `respondsTo: #cancel`, and
+  `priority:` stays `MessageNotUnderstood` (no scheduling protocol on a `Future`).
+- *What `futureTransferTo:` answers (§8.11.3 "transfer-result creation returns the designated
+  transfer receiver rather than an ordinary result-observation handle"; §4.18.1 "the receiver is
+  not an ordinary repeatedly observable future result").* The tests had assumed the producer's
+  `Future` (the `MessageNotUnderstood`s of `isCompleted`, `value`, `awaitOutcome` on a
+  `TransferReceiver`). Where a test asserts the producer's own outcome it now spawns the producer
+  with `Task execute:transferTo:` inside the recipient and logs `task observation` (a `Future`
+  crosses as a protocol object): F-34.3-011, -026, -027, -031, -032, -033, -112, C-6-010, C-6-015,
+  C-6-016. F-34.3-112 additionally asserts that `futureTransferTo:` answers the receiver and that
+  the receiver understands neither `value`, `join` nor `awaitOutcome` (§9.8.5: the minimum
+  protocol does not apply `awaitOutcome` to endpoints).
+- *C-6-015 order 1.* A producer parked at an application checkpoint is cancelled by the
+  abandonment of its pending endpoint (§4.20.2 requests the cancellation; the hold is a managed
+  wait and therefore a cancellation point, B.4) and never publishes — that is F-34.3-032 order 2.
+  The "assessed, then abandoned, before publication" order therefore holds the producer inside
+  masked publication at `#escrowPublishBeforeAcceptance` after it logged its positive assessment
+  and marked `#assessed`; the resumed publication re-validates the endpoint, discards the unit
+  without ever passing `#escrowPublished` (asserted on the checkpoint trace) and settles
+  `Succeeded(nil)`.
+- *F-34.3-188.* `value` signals the typed reconstruction by pushing the `signal` send in the
+  observer, so its `signalContext` is an activation of the observer (the test's own send of
+  `value`), not `nil` — `nil` is the state right after `reconstruct`, which F-34.3-185 asserts.
+  §19.11.8 asks for "no continuation back to the original signal": the test asserts the
+  observer-side context and non-resumability.
+- *X-27.6.10-01, endpoint leg.* The whole-record comparison of `ledgerCounts` tripped on the
+  `regions` element: a recipient *task* spawned inside the scenario leaves its process region
+  counted for the rest of the image's life (M2 frees no region), and a task spawned inside a
+  `childCreate` governor's scope is itself the first `childCreate` the governor counts. The test
+  process is now the recipient (§4.18.1 binds the receiver to the creating process), the first
+  leg compares the whole record and the second the children and endpoint counts. The element
+  order is `{ children. childrenCapacity. endpoints. endpointsCapacity. pendingEndpoints.
+  readyEndpoints. abandonedEndpoints. discardedUnits. regions. sharedStorages }`.
+- *F-34.3-027.* The producer's outcome and the minimal failure's reason (`#admissionExhaustion`)
+  are read through `Task execute:transferTo:`'s observation (the receiver answers no outcome).
+
+**Specification ambiguities WS-D's report raised (recorded, not decided here).**
+
+- §8.11.3 says transfer-result creation returns the receiver; C.4's `childCreate` row says the
+  primitive answers a `Future` or `Task`. Both hold as built: the primitive answers the handle,
+  the corpus façade `futureTransferTo:` the receiver, `Task execute:transferTo:` the `Task` (whose
+  `observation` is the only way to observe a transfer-mode producer). Whether a transfer-mode
+  *task* creation should also answer the receiver is open; the §8.11.3 bullet reads as written
+  for futures.
+- F-34.3-146 "owned, borrowed, and actor-exclusive captures being rejected" lists the transfer
+  receiver under §8.11.2's "bound to its receiving ownership domain"; C.5 decided the receiver
+  crosses as a non-authorizing reference (state observation for any holder, harness requirement
+  3) and that the *authority* is bound (`OwnershipError` from `claim`/`abandon` elsewhere). The
+  receiver leg therefore asserts observation-only passage, not `InvalidCapture`.
+- §27.6.10 row 1 for shared-storage creation: a `SharedStorage` has no ledger record (E.1), so
+  the only allocation the row can deny is the storage object itself — an *application*
+  allocation of the creating process; the test injects that class and records the reading.
+- §27.6.10 row 2 asks for "a safe failure"; the test accepts the minimal failure delivered as
+  control either as `IndependentFailure` carrying the `#minimal` description with reason
+  `#applicationExhaustion` (the built behaviour) or as `ResourceExhausted`; the spec does not
+  name the class.
+- Companion §6 "stale shareability assessment through revocation" presumes a revocation of
+  shared references that M2 does not have; abandonment of the endpoint and dissolution of the
+  unit are the revocations a holder can observe (section I's decision), and C-6-015's first order
+  needs the masked publication hold described above.
+- Section I's "WS-F (38)" lists 43 rows; the count is a typo, the list is authoritative.
+
+**Numbers.** The plain release build: 497 SUnit tests, 490 passing, 7 skipped (the exhaustion
+tests), 0 failing, under seed 1; the Conformance packages pass under `--seed 7` and `--seeds
+1..20`; the fault-injection build passes all 7 exhaustion tests; the 3 Rust rows pass; every
+stage-2 row is `passing` once `build/results.json`, `build/results-fi.json` and `build/rust.json`
+are ingested together (`conformance_results.py --stage 2 --require-mode reference`).
+
 ## Open questions
 
 - **Transcript fan-out through the host device** (H.5) is an interim until the M3 actor; the
