@@ -1,0 +1,21 @@
+"The Iterable contract (ADR-010) run against Dictionary, whose do: supplies the values (keys
+1 to 5 here): unordered; collect: answers an OrderedCollection of results and select: a
+Dictionary of the matching entries, both collections."
+Class {
+	#name : #DictionaryIterableTest,
+	#superclass : #IterableContractTest,
+	#category : 'Kernel-Tests'
+}
+
+{ #category : #fixture }
+DictionaryIterableTest >> newIterable [
+	| dictionary |
+	dictionary := Dictionary new.
+	self elements doWithIndex: [ :each :index | dictionary at: index put: each ].
+	^ dictionary
+]
+
+{ #category : #fixture }
+DictionaryIterableTest >> isOrdered [
+	^ false
+]

@@ -1,9 +1,15 @@
 "I am the abstract value root of the immutable indexable sequences: Interval here, String,
 Symbol and ByteArray in Kernel-Text (spec §33.1 distinguishes immutable sequences from the
-owned mutable collections, which descend from Collection). Subclasses implement at: and size
-(and species, the class that withAll: builds results with); the enumeration protocol is the same
-as SequenceableCollection's. Being values, my instances have no at:put:; derived sequences are
-new values built through the species' builder."
+owned mutable collections, which descend from Collection). I am the value-branch root of the
+Iterable contract (ADR-010): the specification puts every object in exactly one branch (§1), so
+I cannot share a superclass with Iterable and repeat its protocol method by method instead, the
+same dozen methods defined in terms of do: (do:separatedBy:, detect:, detect:ifNone:,
+inject:into:, anySatisfy:, allSatisfy:, noneSatisfy:, count:, includes:, reject:); the shared
+contract test IterableContractTest keeps the two roots aligned. Being a value, my do: is pure
+and enumeration is always repeatable: the first tier of the contract. Subclasses implement at:
+and size (and species, the class that withAll: builds results with); collect: and select:
+answer new sequences (isCollection is true). Being values, my instances have no at:put:;
+derived sequences are new values built through the species' builder."
 Class {
 	#name : #ValueSequence,
 	#superclass : #ValueObject,
@@ -46,14 +52,20 @@ ValueSequence >> indexOf: anObject [
 
 { #category : #enumerating }
 ValueSequence >> do: aBlock [
+	"Evaluate aBlock with each element in index order. Pure: the required method of the
+	Iterable contract, always repeatable."
 	1 to: self size do: [ :index | aBlock value: (self at: index) ]
 ]
 
 { #category : #enumerating }
 ValueSequence >> do: aBlock separatedBy: separatorBlock [
-	1 to: self size do: [ :index |
-		index > 1 ifTrue: [ separatorBlock value ].
-		aBlock value: (self at: index) ]
+	"Evaluate aBlock with each element and separatorBlock between consecutive elements (as
+	Iterable >> do:separatedBy:)."
+	| first |
+	first := true.
+	self do: [ :each |
+		first ifTrue: [ first := false ] ifFalse: [ separatorBlock value ].
+		aBlock value: each ]
 ]
 
 { #category : #enumerating }
@@ -134,6 +146,14 @@ ValueSequence >> allSatisfy: aBlock [
 ]
 
 { #category : #enumerating }
+ValueSequence >> noneSatisfy: aBlock [
+	"Whether aBlock answers false for every element (vacuously when there is none); stops at
+	the first true (as Iterable >> noneSatisfy:)."
+	self do: [ :each | (aBlock value: each) ifTrue: [ ^ false ] ].
+	^ true
+]
+
+{ #category : #enumerating }
 ValueSequence >> count: aBlock [
 	^ self inject: 0 into: [ :sum :each | (aBlock value: each) ifTrue: [ sum + 1 ] ifFalse: [ sum ] ]
 ]
@@ -160,7 +180,19 @@ ValueSequence >> includes: anObject [
 
 { #category : #testing }
 ValueSequence >> isCollection [
+	"True: a value sequence is a repeatable collection in the sense of ADR-010, though not a
+	Collection by class."
 	^ true
+]
+
+{ #category : #testing }
+ValueSequence >> isIterable [
+	^ true
+]
+
+{ #category : #testing }
+ValueSequence >> isStream [
+	^ false
 ]
 
 { #category : #testing }

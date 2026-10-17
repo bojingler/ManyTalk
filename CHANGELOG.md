@@ -173,6 +173,17 @@ once 0.1.0 is cut at milestone M7.
   roots (`Iterable` in the identity branch over `Collection` and a new abstract `Stream`;
   `ValueSequence` in the value branch), repeatability by tier, lazy stream transformations,
   a shared contract test; the corpus change follows.
+- `Iterable` implemented in the corpus (ADR-010, work stream C3): `Collection` and the new
+  abstract `Stream` descend from it; the derived enumeration protocol (`do:separatedBy:`,
+  `detect:`, `detect:ifNone:`, `inject:into:`, `anySatisfy:`, `allSatisfy:`, `noneSatisfy:`,
+  `count:`, `includes:`) is written once over `do:`, `ValueSequence` repeats it method by
+  method; `Stream >> do:` consumes, so `detect:`/`includes:` on a stream read from the
+  position; `collect:`/`select:`/`reject:` on a stream answer the lazy `CollectStream`/
+  `SelectStream`; the read protocol (`upToEnd`, `upTo:`, `next:`, `skip:`, `peekFor:`,
+  `skipSeparators`, `contents`) lives on `Stream`; `WriteStream` is not iterable (it refuses
+  `do:`, `next`, `collect:`, `select:`), `ReadWriteStream` is; `Object >> isIterable`/
+  `isStream`. New package `Kernel-Tests` with `IterableContractTest` (12 fixtures from both
+  roots) and `StreamTest`: 201 tests, the corpus suite is 328; compatibility rows 20–23.
 
 ### Fixed
 

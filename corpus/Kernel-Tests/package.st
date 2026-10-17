@@ -1,0 +1,13 @@
+"The kernel's own unit tests, as opposed to the conformance rows of the Conformance-* packages:
+the Iterable contract of ADR-010 and the stream behaviour built on it. IterableContractTest holds
+the contract assertions, parameterised by fixture hooks (newIterable, elements, isOrdered,
+fixtureKind, absentElement, collectBlock, selectBlock). It is concrete, with the read-only
+literal Array as its own fixture, and one small subclass per other concrete iterable
+(OrderedCollection, Set, Dictionary, Interval, String, Symbol, ByteArray, ReadStream,
+ReadWriteStream, CollectStream, SelectStream) overrides the hooks; this keeps every TestCase
+subclass runnable, because manytalk test enumerates all of them whether or not isAbstract says
+so. StreamTest covers what the contract leaves to streams: lazy collect:/select:, the read
+protocol of Stream on the transformation streams, consuming detect:, and the WriteStream
+decision. Kernel packages never require SUnit; this package does, so it loads after the kernel
+and the system."
+Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

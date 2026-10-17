@@ -87,5 +87,33 @@ be the superclass of both an identity collection and a value sequence.
 ## Open questions
 
 - A `Generator` stream over a logical process (milestone M2, with the scheduler).
-- Whether `WriteStream` should answer `false` to `isIterable`-style queries rather than inherit a
-  consuming `do:` that supplies nothing; decided when the contract test is written.
+
+## Decided (2026-10-17, with the contract test)
+
+- **`WriteStream` is not iterable.** A put-only stream has no elements to supply, so it refuses
+  rather than silently supplying nothing: `WriteStream >> do:`, `next`, `collect:` and `select:`
+  answer `shouldNotImplement`, and `WriteStream >> isIterable` answers `false` although the class
+  descends from `Stream`; everything `Iterable` derives from `do:` (`detect:`, `includes:`, …)
+  fails through it. `ReadWriteStream`, which reads back what was written, restates the four
+  methods and answers `true`. Rationale: ANSI's puttable-stream protocol does not include the
+  gettable `do:`; a fresh write stream is always `atEnd`, so an inherited `do:` or a lazy
+  `collect:` over it would supply nothing without a word, hiding bugs and making `isIterable`
+  lie; the explicit refusal keeps one failure point. Classic images inherit the silent `do:` and
+  fail on `next` only after `reset`; recorded as row 23 of `docs/compatibility-plan.md` (status
+  `none`). Tested by `StreamTest >> testWriteStreamIsNotIterable` and
+  `testReadWriteStreamIsIterable`.
+- **Shape of the contract test.** `IterableContractTest` (package `Kernel-Tests`) holds the
+  assertions once, against fixture hooks (`newIterable`, `elements`, `isOrdered`, `fixtureKind`,
+  `absentElement`, `collectBlock`, `selectBlock`). It is concrete, with the read-only literal
+  `Array` as its own fixture, and one small subclass per other concrete class overrides the
+  hooks (`OrderedCollection`, `Set`, `Dictionary`, `Interval`, `String`, `Symbol`, `ByteArray`,
+  `ReadStream`, `ReadWriteStream`, `CollectStream`, `SelectStream`): `manytalk test` enumerates
+  every `TestCase` subclass regardless of `isAbstract`, so nothing abstract is left for it to
+  run without a fixture.
+- **Where the read protocol lives.** `upToEnd`, `upTo:`, `next:`, `skip:` (forward), `peekFor:`,
+  `skipSeparators` and `contents` (= `upToEnd` on a lazy stream) are defined once on `Stream` in
+  terms of `next`, `atEnd` and `peek`, building results with `contentsSpecies` (`Array` by
+  default, the underlying sequence's species on `PositionableStream`, the source's on
+  `SelectStream`); `PositionableStream` keeps positioning (`position:`, `reset`, `setToEnd`,
+  two-way `skip:`, the non-moving `contents`, `isEmpty`), and `ReadStream` keeps its copy-based
+  `upToEnd`, `upTo:` and `next:`.

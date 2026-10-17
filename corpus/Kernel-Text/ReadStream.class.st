@@ -1,6 +1,9 @@
-"I read the elements of a sequence in order: next, peek, atEnd, upTo:, upToEnd, next:. I work
+"I read the elements of a sequence in order: next, peek, atEnd, and the read protocol of Stream
+(upTo:, upToEnd, next:, skip:, peekFor:, skipSeparators), of which I override upTo:, upToEnd and
+next: to copy from the underlying sequence instead of collecting element by element. I work
 over any indexable sequence, identity collections and values alike: (ReadStream on: 'hello')
-reads Characters."
+reads Characters. Enumeration (do: and everything Iterable derives from it) reads from the
+position to the end and consumes; collect: and select: answer lazy streams over me (ADR-010)."
 Class {
 	#name : #ReadStream,
 	#superclass : #PositionableStream,
@@ -30,12 +33,6 @@ ReadStream >> peek [
 ]
 
 { #category : #reading }
-ReadStream >> peekFor: anObject [
-	(self atEnd not and: [ self peek = anObject ]) ifTrue: [ position := position + 1. ^ true ].
-	^ false
-]
-
-{ #category : #reading }
 ReadStream >> upTo: anObject [
 	"The elements up to but excluding the next occurrence of anObject, which is skipped; the
 	rest of the stream if it does not occur."
@@ -52,14 +49,4 @@ ReadStream >> upToEnd [
 	start := position + 1.
 	position := readLimit.
 	^ collection copyFrom: start to: readLimit
-]
-
-{ #category : #reading }
-ReadStream >> skipSeparators [
-	[ self atEnd not and: [ self peek isSeparator ] ] whileTrue: [ position := position + 1 ]
-]
-
-{ #category : #enumerating }
-ReadStream >> do: aBlock [
-	[ self atEnd ] whileFalse: [ aBlock value: self next ]
 ]

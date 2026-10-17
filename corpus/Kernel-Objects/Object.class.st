@@ -162,6 +162,18 @@ Object >> isCollection [
 ]
 
 { #category : #testing }
+Object >> isStream [
+	^ false
+]
+
+{ #category : #testing }
+Object >> isIterable [
+	"Whether the receiver honours the Iterable contract of ADR-010 (do: supplies its elements
+	to a block); true for collections, value sequences and readable streams."
+	^ false
+]
+
+{ #category : #testing }
 Object >> isKindOf: aClass [
 	^ self class == aClass or: [ self class inheritsFrom: aClass ]
 ]

@@ -2,7 +2,12 @@
 ByteBuffer. When the sequence is full I replace it with a copy twice the size in the same
 allocation domain; contents answers the written prefix as a new sequence of the collection's
 species. For text use StringBuilder, which completes immutable Strings; I serve identity
-collections and byte buffers."
+collections and byte buffers. I am a put-only stream and therefore not iterable although I am
+a Stream by class (ADR-010, decided 2026-10-17): isIterable answers false, and do:, next,
+collect: and select: refuse with shouldNotImplement rather than silently supplying nothing (a
+fresh write stream is always atEnd, so an inherited do: or a lazy collect: over it would supply
+nothing without a word); the derived protocol (detect:, includes:, ...) fails through do:.
+ReadWriteStream, which reads back what was written, restores the contract."
 Class {
 	#name : #WriteStream,
 	#superclass : #PositionableStream,
@@ -58,6 +63,40 @@ WriteStream >> space [
 { #category : #accessing }
 WriteStream >> contents [
 	^ collection copyFrom: 1 to: readLimit
+]
+
+{ #category : #reading }
+WriteStream >> next [
+	"A put-only stream supplies no elements (ADR-010, decided 2026-10-17)."
+	^ self shouldNotImplement
+]
+
+{ #category : #enumerating }
+WriteStream >> do: aBlock [
+	"A put-only stream has no elements to supply: it refuses rather than silently supplying
+	nothing, so everything Iterable derives from do: fails here too (ADR-010, decided
+	2026-10-17). ReadWriteStream restores the gettable do:."
+	^ self shouldNotImplement
+]
+
+{ #category : #enumerating }
+WriteStream >> collect: aBlock [
+	"A put-only stream has nothing to transform; refuses like do: (ADR-010, decided
+	2026-10-17)."
+	^ self shouldNotImplement
+]
+
+{ #category : #enumerating }
+WriteStream >> select: aBlock [
+	"A put-only stream has nothing to filter; refuses like do: (ADR-010, decided 2026-10-17)."
+	^ self shouldNotImplement
+]
+
+{ #category : #testing }
+WriteStream >> isIterable [
+	"False: a put-only stream does not honour the Iterable contract, although it is a Stream
+	by class."
+	^ false
 ]
 
 { #category : #private }
