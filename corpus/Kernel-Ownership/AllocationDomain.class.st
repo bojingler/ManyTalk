@@ -1,0 +1,44 @@
+"I am the dynamic default allocation domain of the current logical process (spec §4.3, §4.12.2):
+the region in which mutable objects are allocated unless an operation selects another. current
+answers the selected authority (a RegionControl, or an allocation lease from stage 4) or nil for
+the process's own region. select:during: makes the binding active immediately before the body
+begins and restores the previous binding on every exit (normal return, exception, non-local
+return, cancellation) through ensure:; the body may suspend; restoring never undoes completed
+allocations. Selecting requires allocation authority (the owner's control or a live lease), is
+rejected for a sealed region before any allocation, and is transactional. I have no instances;
+OwnedRegion allocateDuring: is the usual entry point."
+Class {
+	#name : #AllocationDomain,
+	#superclass : #IdentityObject,
+	#category : 'Kernel-Ownership'
+}
+
+{ #category : #'instance creation' }
+AllocationDomain class >> new [
+	^ self shouldNotImplement
+]
+
+{ #category : #accessing }
+AllocationDomain class >> current [
+	"The selected allocation authority of the current process, or nil for its own region."
+	<primitive: #allocationDomainCurrent>
+	self primitiveFailed
+]
+
+{ #category : #selecting }
+AllocationDomain class >> select: anAuthority during: aBlock [
+	"Evaluate aBlock with anAuthority (a RegionControl, an allocation lease, or nil for the
+	process's own region) as the default allocation domain."
+	| previous |
+	previous := self current.
+	self privateSelect: anAuthority.
+	^ aBlock ensure: [ self privateSelect: previous ]
+]
+
+{ #category : #private }
+AllocationDomain class >> privateSelect: anAuthorityOrNil [
+	"Make anAuthorityOrNil the current allocation domain. Fails with OwnershipError (no
+	allocation authority), RegionSealed (sealed destination) or TransactionEffectError."
+	<primitive: #allocationDomainSelect>
+	^ OwnershipError signal: 'no allocation authority for ', anAuthorityOrNil printString
+]

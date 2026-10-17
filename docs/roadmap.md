@@ -22,7 +22,7 @@ and the production VM must agree on every row.
 | Milestone | Stage | Size | Status |
 |---|---|---|---|
 | [M0 Foundation](#m0-foundation) | — | S | done (2026-10-17) |
-| [M1 Executable reference core](#m1-executable-reference-core) | 1 | XL | next |
+| [M1 Executable reference core](#m1-executable-reference-core) | 1 | XL | in progress (started 2026-10-17) |
 | [M2 Scheduler and independent concurrency](#m2-scheduler-and-independent-concurrency) | 2 | L | planned |
 | [M3 Actors](#m3-actors) | 3 | M | planned |
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | planned |
@@ -62,6 +62,13 @@ descriptors; `manytalk verify` green; every stage-1 matrix row green (§34.3 val
 §4.12–4.13 registration bullets, "ordinary mutation followed by exception", runtime value-evolution
 bullets, non-concurrent safe-callable bullets); browser transcript shows evaluation output;
 `docs/getting-started.md` and `docs/web-tools.md` created; every kernel class has a class comment.
+
+Progress (2026-10-17): M1a slice 1 landed (`mt-core`, `mt-heap`, 39 tests); M1d kernel corpus
+landed (12 packages, 102 classes, 984 methods, syntax-checked; `corpus/PRIMITIVES.md` is the
+117-primitive contract for M1c; 8 of 28 stage-1 rows have planned tests); the web server and
+the first two browser tools landed (`mt-net`, `corpus/Web-*`, `web/`); conformance tooling
+landed. In flight: M1b (Tonel reader, bytecode, compiler, boot plan). Not started: M1a slice 2
+(`mt-values`), M1c (interpreter, processes, authority minimum), image lowering in `mt-boot`.
 
 ### M2 Scheduler and independent concurrency
 

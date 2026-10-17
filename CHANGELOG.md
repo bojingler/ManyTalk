@@ -48,6 +48,12 @@ once 0.1.0 is cut at milestone M7.
   double-buffered `IdTable`, class table, safepoint primitive, `.mtimage` save/restore with full
   validation, GC-stress and allocation-fault injection hooks; 39 tests including the ported
   fuzz suite and an image-corruption sweep.
+- Kernel corpus (work stream C, M1d increment 1): 12 Tonel packages, 102 classes, 984 methods —
+  Kernel-Objects, -Values, -Numbers, -Collections, -Text, -Processes, -Closures, -Exceptions,
+  -Ownership, System, SUnit and the first conformance tests (`Conformance-Values`, rows
+  F-34.3-047..054, linked in the matrix as planned); `corpus/PRIMITIVES.md` documents the 117
+  primitives with effect categories; `crates/mt-syntax/tests/corpus_syntax.rs` parses every method
+  of the corpus and cross-checks comments, categories and primitives.
 
 ### Specification
 

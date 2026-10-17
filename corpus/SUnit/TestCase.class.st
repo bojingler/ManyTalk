@@ -1,0 +1,167 @@
+"I am the superclass of all test classes. A test is an instance-side method whose selector
+begins with test and takes no arguments; each test method runs on a fresh instance between
+setUp and tearDown. Assertions: assert:, assert:description:, assert:equals:, deny:,
+should:raise:, shouldnt:raise:, fail, signalFailure:. A failed assertion signals TestFailure;
+any other exception is an error.
+
+Conformance convention: a test method that covers a requirement of conformance/matrix.toml
+carries one pragma per requirement, each a string literal, written as the first lines of the
+method body:
+
+	ValueEqualityTest >> testIdenticalFieldsUnequal [
+		<conforms: 'F-34.3-047'>
+		...
+
+The pragma is data the conformance tools read (tools/conformance_sync.py, manytalk test
+--coverage); it has no effect on the test itself. The test is addressed as
+Package.Class>>selector, so a selector must be defined once in the corpus."
+Class {
+	#name : #TestCase,
+	#superclass : #IdentityObject,
+	#instVars : [ 'testSelector' ],
+	#category : 'SUnit'
+}
+
+{ #category : #'instance creation' }
+TestCase class >> selector: aSymbol [
+	^ self new setTestSelector: aSymbol
+]
+
+{ #category : #accessing }
+TestCase class >> testSelectors [
+	"The selectors of the receiver's test methods (own and inherited), as an Array."
+	| selectors |
+	selectors := Set new.
+	self withAllSuperclasses do: [ :each |
+		each == TestCase ifFalse: [
+			each selectors do: [ :selector |
+				((selector beginsWith: 'test') and: [ selector numArgs = 0 ]) ifTrue: [ selectors add: selector ] ] ] ].
+	^ selectors asArray
+]
+
+{ #category : #accessing }
+TestCase class >> buildSuite [
+	"One fresh instance per test selector."
+	^ self testSelectors collect: [ :each | self selector: each ]
+]
+
+{ #category : #testing }
+TestCase class >> isAbstract [
+	^ self == TestCase
+]
+
+{ #category : #running }
+TestCase class >> run [
+	| result |
+	result := TestResult new.
+	self buildSuite do: [ :each | result runCase: each ].
+	^ result
+]
+
+{ #category : #initialization }
+TestCase >> setTestSelector: aSymbol [
+	testSelector := aSymbol
+]
+
+{ #category : #accessing }
+TestCase >> selector [
+	^ testSelector
+]
+
+{ #category : #running }
+TestCase >> setUp [
+	^ self
+]
+
+{ #category : #running }
+TestCase >> tearDown [
+	^ self
+]
+
+{ #category : #running }
+TestCase >> runCase [
+	[ self setUp.
+	  self performTest ] ensure: [ self tearDown ]
+]
+
+{ #category : #running }
+TestCase >> performTest [
+	self perform: testSelector
+]
+
+{ #category : #asserting }
+TestCase >> assert: aBoolean [
+	self assert: aBoolean description: 'Assertion failed'
+]
+
+{ #category : #asserting }
+TestCase >> assert: aBoolean description: aString [
+	aBoolean ifFalse: [ self signalFailure: aString ]
+]
+
+{ #category : #asserting }
+TestCase >> assert: expected equals: actual [
+	self
+		assert: expected = actual
+		description: 'Expected ', expected printString, ' but was ', actual printString
+]
+
+{ #category : #asserting }
+TestCase >> deny: aBoolean [
+	self assert: aBoolean not description: 'Denial failed'
+]
+
+{ #category : #asserting }
+TestCase >> deny: aBoolean description: aString [
+	self assert: aBoolean not description: aString
+]
+
+{ #category : #asserting }
+TestCase >> should: aBlock [
+	self assert: aBlock value
+]
+
+{ #category : #asserting }
+TestCase >> shouldnt: aBlock [
+	self deny: aBlock value
+]
+
+{ #category : #asserting }
+TestCase >> should: aBlock raise: anExceptionSelector [
+	self
+		assert: (self executeShould: aBlock inScopeOf: anExceptionSelector)
+		description: 'Expected ', anExceptionSelector printString, ' to be signalled'
+]
+
+{ #category : #asserting }
+TestCase >> shouldnt: aBlock raise: anExceptionSelector [
+	self
+		deny: (self executeShould: aBlock inScopeOf: anExceptionSelector)
+		description: 'Did not expect ', anExceptionSelector printString, ' to be signalled'
+]
+
+{ #category : #asserting }
+TestCase >> fail [
+	self signalFailure: 'Fail'
+]
+
+{ #category : #asserting }
+TestCase >> fail: aString [
+	self signalFailure: aString
+]
+
+{ #category : #asserting }
+TestCase >> signalFailure: aString [
+	TestFailure new signal: aString
+]
+
+{ #category : #private }
+TestCase >> executeShould: aBlock inScopeOf: anExceptionSelector [
+	"Whether evaluating aBlock signals an exception that anExceptionSelector handles."
+	^ [ aBlock value. false ] on: anExceptionSelector do: [ :exception | exception return: true ]
+]
+
+{ #category : #printing }
+TestCase >> printOn: aStream [
+	aStream nextPutAll: self class name; nextPutAll: '>>#'; nextPutAll: testSelector
+]

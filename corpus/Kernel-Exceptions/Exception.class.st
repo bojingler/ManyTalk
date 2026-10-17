@@ -1,0 +1,175 @@
+"I am the root of the exception hierarchy. Signalling is synchronous within the logical process
+(spec §5.1): signal searches the handler frames (on:do: activations) of the current process from
+the signal point outward, and the handler block runs above the signal context, so the signalling
+activation is still intact when a handler decides. The handler then chooses one control
+transfer: return: (unwind to the on:do: and answer a value there), retry / retryUsing: (unwind
+and evaluate the protected block, or another block, again), resume: (answer a value from the
+signal send, resumable exceptions only), pass / outer (hand the exception to the next enclosing
+handler). Falling off the end of a handler block is return: of its value. Unwinding runs ensure:
+and ifCurtailed: blocks (§8.3). A language exception never undoes preceding ordinary mutations
+(§5.1).
+
+When no handler accepts the exception, defaultAction runs in the signalling context and its
+result is the value of signal. The control transfers are primitives of the interpreter; the
+per-exception handler bookkeeping is runtime-protected state, not an instance variable.
+signalContext is the activation that sent signal.
+
+Crossing an abort boundary (§18) converts an exception through its escape schema (§19.11),
+declared in the class header as #escapeSchema with a tag, a delivery mode (#typed or
+#descriptive), payload fields with representation kinds (§19.11.4), explicit omissions with
+reconstruction defaults, and a causal limit. The runtime extracts declared fields directly;
+no method of the exception runs (§19.11.5). A reconstructed exception is fresh and
+non-resumable. A concrete exception class without a schema remains usable within its domain and
+is delivered descriptively across restricted boundaries (§33.3). ExceptionEscapeSchema describes
+established schemas."
+Class {
+	#name : #Exception,
+	#superclass : #IdentityObject,
+	#instVars : [ 'messageText', 'signalContext' ],
+	#escapeSchema : { #tag : #Exception, #delivery : #descriptive, #fields : { #messageText : #immutableText }, #omitting : { #signalContext : nil }, #causalLimit : 16 },
+	#category : 'Kernel-Exceptions'
+}
+
+{ #category : #signalling }
+Exception class >> signal [
+	^ self new signal
+]
+
+{ #category : #signalling }
+Exception class >> signal: aString [
+	^ self new signal: aString
+]
+
+{ #category : #'handler selection' }
+Exception class >> handles: anException [
+	^ anException isKindOf: self
+]
+
+{ #category : #'handler selection' }
+Exception class >> , anotherExceptionSelector [
+	^ ExceptionSet with: self with: anotherExceptionSelector
+]
+
+{ #category : #signalling }
+Exception >> signal [
+	"Search the handler frames of the current process for one that handles the receiver and
+	run its handler block above this activation. The primitive fails when no handler accepts
+	the receiver; then defaultAction runs and its result is answered. The primitive answers the
+	value a handler resumes with."
+	<primitive: #exceptionSignal>
+	^ self defaultAction
+]
+
+{ #category : #signalling }
+Exception >> signal: aString [
+	messageText := aString.
+	^ self signal
+]
+
+{ #category : #'handler control' }
+Exception >> return: anObject [
+	"Unwind to the on:do: activation whose handler is running (running ensure: blocks on the
+	way) and make anObject its value. Fails outside an active handler."
+	<primitive: #exceptionReturn>
+	^ self error: 'return: outside an active handler'
+]
+
+{ #category : #'handler control' }
+Exception >> return [
+	^ self return: nil
+]
+
+{ #category : #'handler control' }
+Exception >> retry [
+	"Unwind to the on:do: activation and evaluate its protected block again, with the handler
+	re-established."
+	<primitive: #exceptionRetry>
+	^ self error: 'retry outside an active handler'
+]
+
+{ #category : #'handler control' }
+Exception >> retryUsing: aBlock [
+	"Unwind to the on:do: activation and evaluate aBlock in place of its protected block, with
+	the handler re-established."
+	<primitive: #exceptionRetryUsing>
+	^ self error: 'retryUsing: outside an active handler'
+]
+
+{ #category : #'handler control' }
+Exception >> resume: anObject [
+	"Discard the handler activation and answer anObject from the signal send."
+	self isResumable ifFalse: [ ^ self error: self class name, ' is not resumable' ].
+	^ self primResume: anObject
+]
+
+{ #category : #'handler control' }
+Exception >> resume [
+	^ self resume: nil
+]
+
+{ #category : #'handler control' }
+Exception >> pass [
+	"Hand the receiver to the next enclosing handler; if that handler resumes, the resumption
+	value is returned from the original signal send."
+	^ self isResumable ifTrue: [ self resume: self outer ] ifFalse: [ self outer ]
+]
+
+{ #category : #'handler control' }
+Exception >> outer [
+	"Continue the handler search above the current handler frame. If the outer handler
+	resumes, its resumption value is answered here, in the inner handler; if it returns or
+	retries, the inner handler is unwound with everything else; if there is none, the
+	primitive fails and defaultAction runs."
+	<primitive: #exceptionOuter>
+	^ self defaultAction
+]
+
+{ #category : #'handler control' }
+Exception >> defaultAction [
+	"What happens when nobody handles the receiver: a plain Exception resumes with nil."
+	^ nil
+]
+
+{ #category : #private }
+Exception >> primResume: anObject [
+	<primitive: #exceptionResume>
+	^ self error: 'resume: outside an active handler'
+]
+
+{ #category : #accessing }
+Exception >> messageText [
+	^ messageText ifNil: [ self description ]
+]
+
+{ #category : #accessing }
+Exception >> messageText: aString [
+	messageText := aString
+]
+
+{ #category : #accessing }
+Exception >> description [
+	"A default textual description of the receiver's class of failure."
+	^ self class name
+]
+
+{ #category : #accessing }
+Exception >> signalerContext [
+	"The activation that sent signal, as a logical Context (§28.1); nil before signalling."
+	^ signalContext
+]
+
+{ #category : #accessing }
+Exception >> signalContext [
+	^ signalContext
+]
+
+{ #category : #testing }
+Exception >> isResumable [
+	^ true
+]
+
+{ #category : #printing }
+Exception >> printOn: aStream [
+	aStream nextPutAll: self class name.
+	messageText ifNotNil: [ :text | aStream nextPutAll: ': '; nextPutAll: text ]
+]

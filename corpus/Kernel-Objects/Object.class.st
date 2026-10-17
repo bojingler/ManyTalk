@@ -1,0 +1,332 @@
+"I am the abstract root of the class hierarchy (spec §1). My only direct subclasses are
+ValueObject and IdentityObject; every application-visible object belongs to exactly one branch
+and ordinary subclass creation cannot create a third one.
+
+The four entry points ==, =, hash and identityHash are primitives. For a value receiver they
+are protected operations (§1.7.4): the runtime answers from the value descriptor and never
+dispatches to a replaceable method, so an ordinary override of = or hash in a value class is
+rejected before effect (§28.3). Identity classes may define additional equality within the
+identity branch by overriding = and hash; == and identityHash stay protected everywhere.
+
+Reflective access (instVarAt:, instVarAt:put:, basicAt:, basicAt:put:) goes through the access
+barrier like every other access (ADR-002): a completed value and a read-only literal array
+reject writes with ImmutableError, a runtime-protected object rejects access with
+OwnershipError.
+
+The copy protocol is consistent with the two branches: IdentityObject copies are shallow copies
+followed by postCopy; a ValueObject is its own copy."
+Class {
+	#name : #Object,
+	#superclass : nil,
+	#category : 'Kernel-Objects'
+}
+
+{ #category : #comparing }
+Object >> == anObject [
+	"Answer whether the receiver and the argument are the same object (spec §1.1). For a value
+	receiver the primitive answers value equality; across the two branches it answers false."
+	<primitive: #identityEqual>
+	self primitiveFailed
+]
+
+{ #category : #comparing }
+Object >> = anObject [
+	"Semantic equality. For identity receivers the primitive answers identity equality unless
+	the receiver's class overrides this method; for value receivers the primitive answers the
+	descriptor-driven equality of §1.7.3 regardless of the method dictionary."
+	<primitive: #semanticEqual>
+	self primitiveFailed
+]
+
+{ #category : #comparing }
+Object >> ~= anObject [
+	^ (self = anObject) not
+]
+
+{ #category : #comparing }
+Object >> ~~ anObject [
+	^ (self == anObject) not
+]
+
+{ #category : #comparing }
+Object >> hash [
+	"The semantic hash (§1.7.5). Equal objects answer equal hashes. For a value this is the
+	definitive hash cached at completion and equal to identityHash (§1.1)."
+	<primitive: #semanticHash>
+	self primitiveFailed
+]
+
+{ #category : #comparing }
+Object >> identityHash [
+	"The definitive identity hash (§2.2), stable across relocation and image save."
+	<primitive: #identityHash>
+	self primitiveFailed
+]
+
+{ #category : #accessing }
+Object >> class [
+	<primitive: #objectClass>
+	self primitiveFailed
+]
+
+{ #category : #initialization }
+Object >> initialize [
+	"Sent by Behavior>>new to a fresh instance; subclasses override to set up state."
+	^ self
+]
+
+{ #category : #accessing }
+Object >> yourself [
+	^ self
+]
+
+{ #category : #associating }
+Object >> -> anObject [
+	^ Association key: self value: anObject
+]
+
+{ #category : #testing }
+Object >> isNil [
+	^ false
+]
+
+{ #category : #testing }
+Object >> notNil [
+	^ true
+]
+
+{ #category : #testing }
+Object >> ifNil: aBlock [
+	^ self
+]
+
+{ #category : #testing }
+Object >> ifNotNil: aBlock [
+	^ aBlock cull: self
+]
+
+{ #category : #testing }
+Object >> ifNil: nilBlock ifNotNil: notNilBlock [
+	^ notNilBlock cull: self
+]
+
+{ #category : #testing }
+Object >> isValue [
+	self subclassResponsibility
+]
+
+{ #category : #testing }
+Object >> isString [
+	^ false
+]
+
+{ #category : #testing }
+Object >> isSymbol [
+	^ false
+]
+
+{ #category : #testing }
+Object >> isNumber [
+	^ false
+]
+
+{ #category : #testing }
+Object >> isInteger [
+	^ false
+]
+
+{ #category : #testing }
+Object >> isCharacter [
+	^ false
+]
+
+{ #category : #testing }
+Object >> isArray [
+	^ false
+]
+
+{ #category : #testing }
+Object >> isBlock [
+	^ false
+]
+
+{ #category : #testing }
+Object >> isClass [
+	^ false
+]
+
+{ #category : #testing }
+Object >> isCollection [
+	^ false
+]
+
+{ #category : #testing }
+Object >> isKindOf: aClass [
+	^ self class == aClass or: [ self class inheritsFrom: aClass ]
+]
+
+{ #category : #testing }
+Object >> isMemberOf: aClass [
+	^ self class == aClass
+]
+
+{ #category : #testing }
+Object >> respondsTo: aSymbol [
+	^ self class canUnderstand: aSymbol
+]
+
+{ #category : #testing }
+Object >> isReadOnly [
+	"Answer whether writes to the receiver are rejected: completed values, literal arrays and
+	other immutable-content identity objects (ADR-004)."
+	<primitive: #objectIsReadOnly>
+	self primitiveFailed
+]
+
+{ #category : #'message handling' }
+Object >> perform: aSymbol [
+	^ self perform: aSymbol withArguments: #()
+]
+
+{ #category : #'message handling' }
+Object >> perform: aSymbol with: anObject [
+	^ self perform: aSymbol withArguments: (Array with: anObject)
+]
+
+{ #category : #'message handling' }
+Object >> perform: aSymbol with: firstObject with: secondObject [
+	^ self perform: aSymbol withArguments: (Array with: firstObject with: secondObject)
+]
+
+{ #category : #'message handling' }
+Object >> perform: aSymbol with: firstObject with: secondObject with: thirdObject [
+	^ self perform: aSymbol withArguments: (Array with: firstObject with: secondObject with: thirdObject)
+]
+
+{ #category : #'message handling' }
+Object >> perform: aSymbol withArguments: anArray [
+	"Send aSymbol to the receiver with the elements of anArray as arguments; ordinary dynamic
+	dispatch, so the effect is that of the method found."
+	<primitive: #performWithArguments>
+	^ self error: 'perform: argument count does not match the selector'
+]
+
+{ #category : #'message handling' }
+Object >> doesNotUnderstand: aMessage [
+	"The dispatch hook: the interpreter sends this when lookup fails. The value a handler
+	resumes with becomes the value of the failed send."
+	^ (MessageNotUnderstood new) message: aMessage; receiver: self; signal
+]
+
+{ #category : #'error handling' }
+Object >> error: aString [
+	^ Error new signal: aString
+]
+
+{ #category : #'error handling' }
+Object >> subclassResponsibility [
+	^ self error: 'This method is the responsibility of a subclass'
+]
+
+{ #category : #'error handling' }
+Object >> shouldNotImplement [
+	^ self error: 'This message is not appropriate for this object'
+]
+
+{ #category : #'error handling' }
+Object >> primitiveFailed [
+	^ self error: 'A primitive failed for an argument it does not accept'
+]
+
+{ #category : #'error handling' }
+Object >> mustBeBoolean [
+	^ self error: 'Non-boolean receiver of a conditional message'
+]
+
+{ #category : #reflection }
+Object >> instVarAt: index [
+	"Read the index-th named instance variable through the access barrier (§28.1)."
+	<primitive: #instVarAt>
+	^ SubscriptOutOfBounds signalFor: index
+]
+
+{ #category : #reflection }
+Object >> instVarAt: index put: anObject [
+	"Write the index-th named instance variable through the access barrier. Completed values,
+	unfinished construction storage (§1.10) and read-only objects reject the write."
+	<primitive: #instVarAtPut>
+	^ SubscriptOutOfBounds signalFor: index
+]
+
+{ #category : #reflection }
+Object >> basicAt: index [
+	"Read an indexed slot (pointer, byte or word format) through the access barrier."
+	<primitive: #basicAt>
+	^ SubscriptOutOfBounds signalFor: index
+]
+
+{ #category : #reflection }
+Object >> basicAt: index put: anObject [
+	"Write an indexed slot through the access barrier; a read-only receiver rejects the write
+	with ImmutableError, a byte slot rejects a non-byte with an error."
+	<primitive: #basicAtPut>
+	(index isInteger and: [ index between: 1 and: self basicSize ])
+		ifTrue: [ ^ self error: 'Improper store into indexable object' ].
+	^ SubscriptOutOfBounds signalFor: index
+]
+
+{ #category : #reflection }
+Object >> basicSize [
+	"The number of indexed slots; 0 for objects without indexed part."
+	<primitive: #basicSize>
+	^ 0
+]
+
+{ #category : #copying }
+Object >> copy [
+	self subclassResponsibility
+]
+
+{ #category : #copying }
+Object >> shallowCopy [
+	"A new object of the receiver's class whose slots refer to the same objects, allocated in
+	the current allocation domain. A value answers itself."
+	<primitive: #shallowCopy>
+	self primitiveFailed
+]
+
+{ #category : #copying }
+Object >> postCopy [
+	^ self
+]
+
+{ #category : #printing }
+Object >> printOn: aStream [
+	| name |
+	name := self class name.
+	aStream nextPutAll: (name first isVowel ifTrue: [ 'an ' ] ifFalse: [ 'a ' ]).
+	aStream nextPutAll: name
+]
+
+{ #category : #printing }
+Object >> printString [
+	| builder |
+	builder := StringBuilder new.
+	self printOn: builder.
+	^ builder contents
+]
+
+{ #category : #printing }
+Object >> displayString [
+	^ self printString
+]
+
+{ #category : #printing }
+Object >> asString [
+	^ self displayString
+]
+
+{ #category : #printing }
+Object >> displayOn: aStream [
+	aStream nextPutAll: self displayString
+]

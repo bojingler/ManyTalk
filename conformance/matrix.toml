@@ -422,8 +422,8 @@ group = "general"
 text = "independently declared value classes with identical fields remaining unequal"
 source = "spec/foundation_specification.md:8180"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.ValueEqualityTest>>testIdenticalFieldsUnequal"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-048"
@@ -431,8 +431,8 @@ group = "general"
 text = "equal declarative values producing equal hashes without invoking application methods"
 source = "spec/foundation_specification.md:8181"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.ValueEqualityTest>>testEqualValuesEqualHashes"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-049"
@@ -440,8 +440,8 @@ group = "general"
 text = "mutable identity contents not changing an enclosing value’s equality or hash"
 source = "spec/foundation_specification.md:8182"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.ValueEqualityTest>>testMutableContentsDoNotChangeEnclosingValue"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-050"
@@ -449,8 +449,8 @@ group = "general"
 text = "replacement of accessors, factories, or printers leaving semantic keys unchanged"
 source = "spec/foundation_specification.md:8183"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.ValueEqualityTest>>testReplacementLeavesSemanticKeysUnchanged"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-051"
@@ -458,8 +458,8 @@ group = "general"
 text = "rejection of attempts to replace protected value equality or hashing"
 source = "spec/foundation_specification.md:8184"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.ValueEqualityTest>>testProtectedEqualityNotReplaceable"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-052"
@@ -467,8 +467,8 @@ group = "general"
 text = "rejection of descriptor or representation changes affecting existing values"
 source = "spec/foundation_specification.md:8185"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.ValueEqualityTest>>testDescriptorChangesRejected"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-053"
@@ -476,8 +476,8 @@ group = "general"
 text = "construction rejecting unfinished components, direct value cycles, and invalid declared constraints"
 source = "spec/foundation_specification.md:8186"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.ValueEqualityTest>>testConstructionRejections"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-054"
@@ -485,8 +485,8 @@ group = "general"
 text = "privileged numeric representations agreeing across three or more representations"
 source = "spec/foundation_specification.md:8187"
 stage = 1
-tests = []
-status = "missing"
+tests = ["Conformance-Values.ValueEqualityTest>>testNumericRepresentationsAgree"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-055"

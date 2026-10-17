@@ -14,7 +14,7 @@ coverage in a conformance matrix.
 | Milestone | Spec stage | Status |
 |---|---|---|
 | M0 Foundation | — | done (2026-10-17) |
-| M1 Executable reference core | 1 | next |
+| M1 Executable reference core | 1 | in progress |
 | M2 Scheduler and independent concurrency | 2 | planned |
 | M3 Actors | 3 | planned |
 | M4 Structured execution | 4 | planned |

@@ -1,0 +1,196 @@
+# Kernel primitives (stage 1)
+
+This file is the contract between the corpus and the interpreter (M1c): every `<primitive: #name>`
+pragma in `corpus/` (outside the `Web-*` packages, which document their own) names a row here, and
+every row is used. `crates/mt-syntax/tests/corpus_syntax.rs` checks both directions.
+
+Conventions:
+
+- Names are symbols, never numbers. A primitive that *fails* falls through to the Smalltalk body of
+  its method, which either coerces, signals the documented exception or calls `primitiveFailed`.
+  "Fails" below always means that fall-through; "signals" means the primitive itself raises the
+  exception before any effect.
+- Several methods may share one primitive. The primitive then dispatches on the sending method's
+  selector (`integerArithmetic` performs `+`, `-`, `*`, `//`, ...) or arity (`blockValue` evaluates
+  with as many arguments as the method has). The receiver and arguments are those of the method.
+- A primitive that re-enters Smalltalk (`blockValue`, `performWithArguments`, `exceptionSignal`, the
+  handler machinery, `compilerEvaluate`) pushes frames and returns to the interpreter loop; no
+  native frame lives across a logical suspension point (`docs/development.md`).
+- Access to object slots (`instVarAt`, `basicAt`, their `Put` variants, `shallowCopy`,
+  `contextTempAt`) goes through the access barrier (ADR-002): a completed value or read-only object
+  rejects writes with `ImmutableError`, a runtime-protected object (tag 0) rejects access with
+  `OwnershipError`, another owner's region with `OwnershipError`.
+- Effect categories are those of spec §30.1: *pure*, *immutable read*, *managed read*, *managed
+  write* (includes allocation), *process state* (logical-process state), *authority*, *suspension*,
+  *creation* (independent creation), *external*, *reflective modification*, *diagnostics*. A
+  category in parentheses is the effect of the code the primitive runs, not of the primitive.
+- `TransactionEffectError` is signalled before effect by every primitive marked "forbidden in a
+  transaction" (§4.11.5), even when the operation would otherwise complete immediately.
+
+## Objects and reflection
+
+| Name | Receiver / arguments | Semantics | Failure | Effect |
+|---|---|---|---|---|
+| `identityEqual` | `Object >> == anObject` | true iff same identity object; for a value receiver, value equality (§1.1); false across branches. | never | pure |
+| `semanticEqual` | `Object >> = anObject` | Identity receiver: identity equality (a class may override `=` ordinarily). Value receiver: descriptor-driven equality (§1.7.3) or the privileged domain relation (§1.8), never dispatching to methods. | never | pure |
+| `semanticHash` | `Object >> hash` | Identity receiver: the identity hash. Value receiver: the definitive semantic hash cached at completion (§1.7.5). | never | pure |
+| `identityHash` | `Object >> identityHash` | The definitive identity hash (§2.2); equal to `hash` for values. | never | pure |
+| `objectClass` | `Object >> class` | The receiver's class (metaclass for a class). | never | immutable read |
+| `objectIsReadOnly` | `Object >> isReadOnly` | true for completed values, literal arrays and other immutable-content identity objects. | never | immutable read |
+| `performWithArguments` | `Object >> perform: aSymbol withArguments: anArray` | Sends `aSymbol` to the receiver with the elements of `anArray`; ordinary lookup (including `doesNotUnderstand:`). | `anArray` size differs from the selector's arity, or not an Array / Symbol | (that of the method) |
+| `instVarAt` | `Object >> instVarAt: index` | The `index`-th named slot through the barrier. | index out of 1..instSize; `OwnershipError` for protected receivers | managed read |
+| `instVarAtPut` | `Object >> instVarAt: index put: anObject` | Stores into the `index`-th named slot through the barrier. Completed values, construction storage and read-only objects signal `ImmutableError`. | index out of range | managed write |
+| `basicAt` | `Object >> basicAt: index` | The `index`-th indexed slot (pointer, byte or word format) through the barrier; bytes answer Integers. | index out of 1..basicSize, receiver not indexable | managed read |
+| `basicAtPut` | `Object >> basicAt: index put: anObject` | Stores an indexed slot through the barrier; `ImmutableError` for read-only receivers (literal arrays, values). | index out of range, byte slot given a non-byte, pointer format given nothing admissible | managed write |
+| `basicSize` | `Object >> basicSize` | Number of indexed slots; 0 without indexed part. | never | immutable read |
+| `shallowCopy` | `Object >> shallowCopy` | A new instance of the receiver's class in the current allocation domain with the same slot contents; the copy is writable even if the receiver is read-only; a value answers itself. | protected receivers (`OwnershipError`) | managed write |
+| `basicNew` | `Behavior >> basicNew` | Allocates an instance in the selected allocation domain (§4.12.2); for a concrete value class the result is construction storage. | abstract class, class with indexed part, `ResourceExhausted`, `RegionSealed` | managed write |
+| `basicNewSize` | `Behavior >> basicNew: anInteger` | Allocates with `anInteger` indexed slots, nil- or zero-filled. | not an indexable class, negative or non-Integer size, exhaustion | managed write |
+| `behaviorSuperclass` | `Behavior >> superclass` | The superclass, nil for Object. | never | immutable read |
+| `behaviorName` | `Behavior >> name` | The class name as a String. | never | immutable read |
+| `behaviorInstVarNames` | `Behavior >> instanceVariableNames` | Array of Strings: the slots declared by the receiver itself. | never | immutable read |
+| `behaviorSubclasses` | `Behavior >> subclasses` | Array of the direct subclasses (fresh Array). | never | managed read |
+| `behaviorMethodDictionary` | `Behavior >> methodDictionary` | A fresh IdentityDictionary selector -> CompiledMethod of the receiver's own methods (a snapshot). | never | managed read |
+| `behaviorMethodAt` | `Behavior >> primMethodAt: aSymbol` | The receiver's own method for `aSymbol`, or nil. | `aSymbol` not a Symbol | managed read |
+| `behaviorInstallMethod` | `Behavior >> addSelector: aSymbol withMethod: aCompiledMethod` | Installs the method, bumping the code-modification epoch (§28.3). Signals `ProtectedSemanticsError` when the receiver is a value class and `aSymbol` is `=`, `==`, `hash` or `identityHash`; forbidden in a transaction. | not a Symbol / CompiledMethod, arity mismatch | reflective modification |
+| `behaviorRemoveSelector` | `Behavior >> removeSelector: aSymbol` | Removes the receiver's own method; epoch bump; forbidden in a transaction. | no such method | reflective modification |
+| `behaviorIsAbstract` | `Behavior >> isAbstract` | true for Object, the branch roots, `#kind : #abstract` classes and every class `basicNew` refuses. | never | immutable read |
+| `behaviorCategory` | `ClassDescription >> category` | The `#category` String of the class header. | never | immutable read |
+| `behaviorComment` | `ClassDescription >> comment` | The class comment String ('' when none). | never | immutable read |
+| `classVariableNames` | `Class >> classVariableNames` | Array of Strings from `#classVars`. | never | immutable read |
+| `metaclassSoleInstance` | `Metaclass >> soleInstance` | The class whose metaclass the receiver is. | never | immutable read |
+
+## Values (§1.7–1.10)
+
+| Name | Receiver / arguments | Semantics | Failure | Effect |
+|---|---|---|---|---|
+| `valueComplete` | `ValueObject >> complete` | Completes construction storage (§1.9.1): validates every required field, key admissibility (components completed), direct value-to-value acyclicity, embedded references and declared constraints; sets COMPLETED, computes and caches the semantic hash, tags the object as a value; answers the receiver. A completed receiver answers itself. | validation failure → body signals `ValueConstructionError`; nothing becomes visible | managed write |
+| `valueFromFields` | `ValueObject class >> fromFields: anArray` | Allocates construction storage, stores `anArray`'s elements into the declared fields in order, completes; one acceptance. | size or kind mismatch, completion failure (body signals `ValueConstructionError`) | managed write |
+| `valueDescriptor` | `ValueObject class >> valueDescriptor` | The ValueDescriptor of the concrete value class (an immutable-content identity object created once per descriptor); nil for an abstract class. | never (abstract classes answer nil through the body) | immutable read |
+| `valueIsCompleted` | `ValueObject >> isCompleted` | Whether the COMPLETED bit is set (immediates are always completed). | never | immutable read |
+| `valueClassDeclare` | `ValueClass class >> named: aSymbol fields: fieldSymbols equalityKey: keySymbols constraints: aDictionaryOrNil` | Validates and establishes a descriptor (distinct fields, key entries name fields without repetition, constraints from `#number #integer #text #value #identity`), creates a fresh nominal domain and a concrete subclass of ValueObject with `#kind : #value`, returns the class without binding its name. Forbidden in a transaction. | invalid declaration → body signals `InvalidDeclaration` | reflective modification |
+
+## Numbers (privileged `#numeric` domain, §1.8)
+
+| Name | Receiver / arguments | Semantics | Failure | Effect |
+|---|---|---|---|---|
+| `integerArithmetic` | `Integer >> + - * // \\ quo: rem: bitAnd: bitOr: bitXor: bitShift:` with an Integer argument | Exact arithmetic on any two Integers (SmallInteger or LargeInteger either side), result normalised (SmallInteger whenever it fits). `//` and `\\` floor, `quo:`/`rem:` truncate; `bitShift:` is arithmetic. Division selectors signal `ZeroDivide` for a zero argument. | argument not an Integer (body coerces) | pure |
+| `integerCompare` | `Integer >> < > <= >=` with an Integer argument | Exact ordering of two Integers. | argument not an Integer (body coerces) | pure |
+| `integerAsFloat` | `Integer >> asFloat` | Nearest binary64, round to nearest even; ±infinity when out of range. | never | pure |
+| `smallIntegerMaxVal` | `SmallInteger class >> maxVal` | The largest immediate Integer (at least 2^60 - 1). | never | pure |
+| `floatArithmetic` | `Float >> + - * /` with a Float argument | IEEE 754 binary64 arithmetic, round to nearest even; `/` by zero answers an infinity or NaN. | argument not a Float (body coerces) | pure |
+| `floatCompare` | `Float >> < > <= >= ieeeEquals:` with a Float argument | IEEE comparisons: any comparison with a NaN is false; `ieeeEquals:` is IEEE `==` (`0.0 ieeeEquals: -0.0` true, NaN never equal). | argument not a Float (body coerces) | pure |
+| `floatFunction` | `Float >> sqrt exp ln sin cos arcTan` | The libm function named by the selector, correctly rounded where the platform provides it; NaN for domain errors. | never | pure |
+| `floatTruncated` | `Float >> truncated` | The Integer part toward zero, a LargeInteger when needed. | NaN or infinity | pure |
+| `floatPrintString` | `Float >> shortestPrintString` | Shortest decimal that round-trips (`1.0`, `0.1`, `1.0e100`, `-0.0`, `Infinity`, `-Infinity`, `NaN`), as a String. | never | pure |
+
+Domain contract implemented by `semanticEqual`/`semanticHash` for numbers (Number class comment):
+equality by exact mathematical value across SmallInteger, LargeInteger, Fraction and Float; a Float
+denotes the dyadic rational it holds; `0.0 = -0.0`; every NaN equals every NaN; infinities equal
+their own sign; hash derived from the canonical exact value (integer or reduced fraction), special
+values from their kind.
+
+## Text, symbols, bytes, characters
+
+| Name | Receiver / arguments | Semantics | Failure | Effect |
+|---|---|---|---|---|
+| `characterFromCodePoint` | `Character class >> value: anInteger` | The immediate Character for a code point 0..16r10FFFF. | not an Integer in range | pure |
+| `characterCodePoint` | `Character >> codePoint` | The code point Integer. | never | pure |
+| `stringAt` | `String >> at: index` (also Symbols) | The Character at `index`. | index out of 1..size | immutable read |
+| `stringSize` | `String >> size` (also Symbols) | Number of Characters. | never | immutable read |
+| `stringAsSymbol` | `String >> asSymbol` | The Symbol with the same characters (interning is an unobservable optimisation). | never | pure |
+| `symbolAsString` | `Symbol >> asString` | The String with the same characters. | never | pure |
+| `stringEncodeUtf8` | `String >> asByteArray` (also Symbols) | The UTF-8 encoding as a completed ByteArray. | never | pure |
+| `bytesDecodeUtf8` | `ByteArray >> decodeUtf8From: start to: stop`, `ByteBuffer >> decodeUtf8From: start to: stop` | The String decoded from bytes `start..stop` (UTF-8; invalid sequences become U+FFFD); `start = stop + 1` gives ''. | bounds not in 1..size (with the empty case allowed) | immutable read (ByteArray), managed read (ByteBuffer) |
+| `byteBufferAsByteArray` | `ByteBuffer >> byteArrayFrom: start to: stop` | A completed ByteArray copy of bytes `start..stop`. | bounds | managed read |
+| `stringBuilderNextPut` | `StringBuilder >> nextPut: aCharacter` | Appends the UTF-8 bytes of `aCharacter` to the `buffer` slot (slot 1, a ByteBuffer, replaced by a larger one in the same allocation domain when full), increments `byteCount` (slot 2) and `characterCount` (slot 3); answers `aCharacter`. The slot order is the `#instVars` order of the class header. | not a Character | managed write |
+| `stringBuilderNextPutAll` | `StringBuilder >> nextPutAll: aString` | Appends every character of a String or Symbol as `stringBuilderNextPut` does; answers `aString`. | not a String/Symbol (body falls back to `do:`) | managed write |
+
+## Processes, contexts, dynamic bindings, process-local state
+
+| Name | Receiver / arguments | Semantics | Failure | Effect |
+|---|---|---|---|---|
+| `activeProcess` | `ProcessorScheduler >> activeProcess` | The Process owning the current logical execution (§5.2); inside a safe callable, the invoker (§6.9.5). | never | process state |
+| `processYield` | `ProcessorScheduler >> yield` | Scheduling safe point and cancellation point (§8.2); may run other processes before returning. | never | suspension |
+| `processName` | `Process >> name` | The label String; identity-only observation, open to any holder (§8.11.7). | never | immutable read |
+| `processSetName` | `Process >> name: aString` | Relabels the receiver; only the receiver itself (intrinsic authority). | not a String; another process → body signals `OwnershipError` | process state |
+| `processPriority` | `Process >> priority` | Base priority Integer (§6.6); receiver must be the active process or the caller must hold an inspection capability (stage 2). | no authority → body signals `OwnershipError` before inspection | process state |
+| `processIsTerminated` | `Process >> isTerminated` | Whether a terminal outcome is established (§8.5); same authority rule. | no authority → `OwnershipError` | process state |
+| `contextSender` | `Context >> sender` | The logical sender activation, or nil at the bottom (§28.1); never a physical frame. | never | process state |
+| `contextMethod` | `Context >> method` | The CompiledMethod or CompiledBlock executing. | never | process state |
+| `contextReceiver` | `Context >> receiver` | The receiver of the activation. | never | process state |
+| `contextPC` | `Context >> pc` | Bytecode offset of the next instruction. | never | process state |
+| `contextHome` | `Context >> home` | The method activation of a block activation (itself for a method); descriptive, no return authority. | never | process state |
+| `contextTempAt` | `Context >> tempAt: index` | Argument or temporary `index` (arguments first) through the barrier. | index out of range | managed read |
+| `contextTempAtPut` | `Context >> tempAt: index put: anObject` | Stores a temporary; an argument slot signals `ImmutableError` (§6.8.4, ADR-004). | index out of range | managed write |
+| `dynamicBindingIsBound` | `DynamicBinding >> isBound` | Whether the current process has a binding for the receiver. | never | process state |
+| `dynamicBindingValue` | `DynamicBinding >> privateValue` | The current process's binding. | unbound | process state |
+| `dynamicBindingBind` | `DynamicBinding >> privateBind: anObject` | Sets the current process's binding (tentative inside a transaction, §17.3). | never | process state |
+| `dynamicBindingUnbind` | `DynamicBinding >> privateUnbind` | Removes the current process's binding. | never | process state |
+| `processLocalIsBound` | `ProcessLocal >> isBound` | Whether the current process holds a value (stored, or inherited by the `#copied` rule at creation). | never | process state |
+| `processLocalValue` | `ProcessLocal >> privateValue` | The current process's stored value. | unbound | process state |
+| `processLocalSet` | `ProcessLocal >> value: anObject` | Stores the current process's value (tentative inside a transaction). | never | process state |
+
+## Blocks, compiled code, safe callables
+
+| Name | Receiver / arguments | Semantics | Failure | Effect |
+|---|---|---|---|---|
+| `blockValue` | `BlockClosure >> value`, `value:`, ..., `value:value:value:value:` | Activates the block with the method's arguments, synchronously in the current process; a `^` in the block returns from its home if that home is live in this process, otherwise signals `CannotReturn` (§5.4). | arity mismatch (body signals an error) | (that of the block) |
+| `blockValueWithArguments` | `BlockClosure >> valueWithArguments: anArray` | As `blockValue` with the elements of `anArray`. | arity mismatch, not an Array | (that of the block) |
+| `blockNumArgs` | `BlockClosure >> numArgs` | The arity. | never | immutable read |
+| `blockCompiledBlock` | `BlockClosure >> compiledBlock` | The CompiledBlock of the closure. | never | immutable read |
+| `compiledBlockNumArgs` | `CompiledBlock >> numArgs` | The arity. | never | immutable read |
+| `compiledBlockMethod` | `CompiledBlock >> method` | The enclosing CompiledMethod. | never | immutable read |
+| `compiledBlockManifest` | `CompiledBlock >> captureManifest` | The CaptureManifest (an immutable-content identity object, one per CompiledBlock): immutable bindings, mutable cells, self use, home descriptor, nested manifests, non-local-return flag (§6.8.3). | never | immutable read |
+| `methodSelector` | `CompiledMethod >> selector` | The selector Symbol. | never | immutable read |
+| `methodClass` | `CompiledMethod >> methodClass` | The class or metaclass the method was compiled for. | never | immutable read |
+| `methodNumArgs` | `CompiledMethod >> numArgs` | The arity. | never | immutable read |
+| `methodPragmas` | `CompiledMethod >> pragmas` | A fresh Array of Associations `selector -> Array of literal arguments`, in source order. | never | managed read |
+| `safeCallableCreate` | `BlockClosure >> asSafeCallableSnapshotting: bindingNames` | Constructs a SafeCallable (§6.9.9): resolves `bindingNames` (Array of Symbols) against the manifest, copies immutable bindings after admissibility validation, snapshots the named mutable cells, rejects other mutable cells, captured source closures, borrowed bindings, leases, capabilities, contexts and process-owned mutable storage, rejects a lexical non-local return, records arity; one acceptance, tentative inside a transaction (§6.9.10). | any rejection → body signals `InvalidCapture` | managed write |
+| `safeCallableValue` | `SafeCallable >> value`, `value:`, `value:value:`, `value:value:value:` | Invokes the callable synchronously in the current process with a fresh private environment from the template (§6.9.4–6.9.5). | arity mismatch | (that of the body) |
+| `safeCallableValueWithArguments` | `SafeCallable >> valueWithArguments: anArray` | As `safeCallableValue`. | arity mismatch, not an Array | (that of the body) |
+| `safeCallableNumArgs` | `SafeCallable >> numArgs` | The arity. | never | immutable read |
+| `safeCallableCaptureNames` | `SafeCallable >> captureNames` | Array of Symbols naming the template's captures (§6.9.7); never the contents of omitted bindings. | never | immutable read |
+
+## Exceptions and unwinding
+
+| Name | Receiver / arguments | Semantics | Failure | Effect |
+|---|---|---|---|---|
+| `handlerMarker` | `BlockClosure >> on: exceptionSelector do: handlerBlock` | Never succeeds. Marks the method so that its activations are handler frames: `exceptionSignal` reads `exceptionSelector` (argument 1) and `handlerBlock` (argument 2) from the frame. | always | pure |
+| `unwindMarker` | `BlockClosure >> ensure: aBlock`, `ifCurtailed: aBlock` | Never succeeds. Marks the method so that the unwinder, when discarding the frame before its normal completion, evaluates argument 1 once (and marks the frame done so a later normal completion cannot run it again); `ifCurtailed:` frames run it only on unwind. Unwinding happens for non-local return, `exceptionReturn`/`exceptionRetry`, cancellation and termination (§8.3). | always | pure |
+| `exceptionSignal` | `Exception >> signal` | Records the signalling activation in `signalContext`, searches the current process's handler frames outward from it for one whose `exceptionSelector handles: self` (an ordinary send; ExceptionSet works), skipping frames already active for this exception, records the handler frame in protected per-exception state and runs `handlerBlock` (`cull:` semantics, 0 or 1 argument) above the signal context under a runtime continuation frame. Normal completion of the handler behaves as `exceptionReturn` with its value; `exceptionResume` makes the primitive answer the resumption value. | no handler accepts (the body then sends `defaultAction`) | (that of the handler) |
+| `exceptionReturn` | `Exception >> return: anObject` | Unwinds from the current activation down to the active handler's `on:do:` frame, running marked frames, and returns `anObject` from that frame. | no active handler for the receiver | process state |
+| `exceptionRetry` | `Exception >> retry` | Unwinds to the active handler's `on:do:` frame and re-evaluates its receiver block with the handler re-established. | no active handler | process state |
+| `exceptionRetryUsing` | `Exception >> retryUsing: aBlock` | As `exceptionRetry`, evaluating `aBlock` in place of the protected block. | no active handler | process state |
+| `exceptionResume` | `Exception >> primResume: anObject` | Discards the handler activation (and the frames above the signal context, running marked frames) and answers `anObject` from the `exceptionSignal` (or `exceptionOuter`) that is waiting. Resumability is checked by the Smalltalk caller. | no active handler | process state |
+| `exceptionOuter` | `Exception >> outer` | Continues the handler search from the frame below the active handler's `on:do:`; an outer resumption is answered here, an outer return/retry unwinds through the inner handler. | no outer handler accepts (body sends `defaultAction`) | (that of the handler) |
+| `unhandledException` | `Error >> defaultAction`, `TestFailure >> defaultAction` | Reports the exception (class, messageText, logical stack) through the diagnostics sink, then terminates the current logical process after running its marked frames (§8.3); under the development tools it opens the debugger instead. Never returns. | never | process state, external |
+| `escapeSchemaFor` | `ExceptionEscapeSchema class >> for: anExceptionClass` | The ExceptionEscapeSchema description of exactly that class's established schema (§19.11.2), or nil. | not a class (body answers nil) | immutable read |
+
+## Ownership (§4.12–4.13)
+
+| Name | Receiver / arguments | Semantics | Failure | Effect |
+|---|---|---|---|---|
+| `regionCreate` | `OwnedRegion class >> create` | Establishes a fresh empty region owned by the current process (or the actor domain of a turn), its RegionDescriptor and its owner-bound RegionControl atomically; answers an OwnedRegion holding both (§4.12.1). Forbidden in a transaction. | exhaustion → body signals `ResourceExhausted` | authority |
+| `regionControlDescriptor` | `RegionControl >> descriptor` | The RegionDescriptor of the controlled region. | never | immutable read |
+| `regionIsSealed` | `RegionDescriptor >> isSealed` | Whether a transfer unit currently seals the region (§4.17.1). | never | managed read |
+| `regionRegisterSubregion` | `RegionControl >> registerSubregionContaining: members` | Checks the caller is the owner, every member is a distinct direct member of the current leaf subdivision, no incompatible borrow covers them and the region is unsealed; then atomically (under the quiescence handshake) reassigns them to a fresh child subregion and answers its FootprintDescriptor (§4.13.2). Signals `OwnershipError`, `InvalidFootprint`, `BorrowConflict`, `RegionSealed`; forbidden in a transaction. | `members` not an Array (body signals `InvalidFootprint`) | authority |
+| `regionRegisterRange` | `RegionControl >> registerRangeOf: indexedObject from: first length: count` | Registers the logical slots `first..first+count-1` (count ≥ 0) of a member object as a range footprint recording the layout version (§4.13.3). Signals `OwnershipError`, `InvalidFootprint` (bounds, split unit, not a member), `RegionSealed`; forbidden in a transaction. | arguments of the wrong kind | authority |
+| `regionRegisterDisjointRanges` | `RegionControl >> registerDisjointRanges: specifications` | Validates every `{object. first. count}` specification and their pairwise disjointness, then registers all atomically; answers an Array of FootprintDescriptors in order (§4.13.3). Nothing is registered on any failure. | as `regionRegisterRange`, plus overlap → `InvalidFootprint` | authority |
+| `regionUnregister` | `RegionControl >> unregister: aFootprintDescriptor` | Invalidates the registration atomically (§4.13.5). Signals `OwnershipError`, `BorrowConflict` (a live lease depends on it), `InvalidFootprint` (already invalid); forbidden in a transaction. | not a FootprintDescriptor | authority |
+| `footprintIsValid` | `FootprintDescriptor >> isValid` | Whether the registration is still established (§4.13.4). | never | managed read |
+| `footprintUnion` | `FootprintDescriptor class >> unionOf: footprints` | A union FootprintDescriptor over valid, pairwise disjoint footprints of one region (§4.13.1). | overlap, mixed regions, invalid part → body signals `InvalidFootprint` | managed write |
+| `allocationDomainCurrent` | `AllocationDomain class >> current` | The current process's selected allocation authority (RegionControl or lease), or nil for its own region. | never | process state |
+| `allocationDomainSelect` | `AllocationDomain class >> privateSelect: anAuthorityOrNil` | Makes the authority the default allocation domain of the current process (§4.12.2): requires the caller to be the authority's principal (`OwnershipError`), rejects a sealed destination (`RegionSealed`) before any allocation; nil restores the process's own region. The binding is transactional (retry restores the entry binding). | not an authority object | authority |
+
+## System
+
+| Name | Receiver / arguments | Semantics | Failure | Effect |
+|---|---|---|---|---|
+| `globalAt` | `SystemDictionary >> primAt: aSymbol` | The value bound to the global `aSymbol`. | unbound | managed read |
+| `globalAtPut` | `SystemDictionary >> at: aSymbol put: anObject` | Binds `aSymbol` (creating the binding) through the synchronised binding-modification protocol (§1.10, §28.3); existing objects, descriptors and hashes are untouched. Forbidden in a transaction. | not a Symbol | reflective modification |
+| `globalIncludesKey` | `SystemDictionary >> includesKey: aSymbol` | Whether `aSymbol` is bound. | never | managed read |
+| `globalKeys` | `SystemDictionary >> keys` | Fresh Array of the bound Symbols. | never | managed read |
+| `transcriptWrite` | `TranscriptStream >> primWrite: aString` | Hands the String to the hosting tool's transcript sink (terminal or browser). Inside a transaction signals `TransactionEffectError` (§6.7). | not a String | external |
+| `transcriptFlush` | `TranscriptStream >> flush` | Makes everything written so far visible. | never | external |
+| `compilerEvaluate` | `Compiler class >> evaluate: aString`, `evaluate: aString for: anObject` | Compiles the String as a doit with the host compiler (mt-compiler; `self` is `anObject`, scope its class, or nil and the global scope), installs nothing, and evaluates it in the current process with the caller's authority and allocation domain; answers the value of the last statement. Forbidden in a transaction (code modification). | syntax, scope or policy error → body signals `CompilationError` | reflective modification, (that of the code) |

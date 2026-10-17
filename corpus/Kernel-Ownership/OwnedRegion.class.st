@@ -1,0 +1,84 @@
+"I am an explicitly created owned region (spec §4.12): a unit of owned storage with one ownership
+domain, created by OwnedRegion create in the invoking process's domain (or the actor's domain
+inside a turn). Creation establishes my descriptor and my owner-bound RegionControl together,
+as one acceptance (§4.12.1); it is forbidden inside a transaction.
+
+allocateDuring: selects me as the dynamic default allocation domain of the current process for
+the duration of the block (§4.12.2); the binding is restored on every exit by AllocationDomain.
+registerSubregionContaining:, registerRangeOf:from:length: and registerDisjointRanges: are
+the structural registrations of §4.13, delegated to my control capability, which checks that the
+caller holds the authority. isSealed reports whether a transfer unit has sealed me (§4.17)."
+Class {
+	#name : #OwnedRegion,
+	#superclass : #IdentityObject,
+	#instVars : [ 'descriptor', 'control' ],
+	#category : 'Kernel-Ownership'
+}
+
+{ #category : #'instance creation' }
+OwnedRegion class >> create [
+	"Create a fresh, empty region owned by the invoking process (or actor), with its
+	owner-bound control capability. TransactionEffectError inside a transaction;
+	ResourceExhausted when no region can be established."
+	<primitive: #regionCreate>
+	^ ResourceExhausted signal: 'cannot create an owned region'
+]
+
+{ #category : #'instance creation' }
+OwnedRegion class >> new [
+	^ self shouldNotImplement
+]
+
+{ #category : #accessing }
+OwnedRegion >> descriptor [
+	^ descriptor
+]
+
+{ #category : #accessing }
+OwnedRegion >> control [
+	"The owner-bound RegionControl. Possessing it grants nothing to a non-owner (§4.11.2)."
+	^ control
+]
+
+{ #category : #allocating }
+OwnedRegion >> allocateDuring: aBlock [
+	"Evaluate aBlock with the receiver as the current process's default allocation domain;
+	restore the previous domain on every exit (§4.12.2)."
+	^ AllocationDomain select: control during: aBlock
+]
+
+{ #category : #registering }
+OwnedRegion >> registerSubregionContaining: members [
+	"Move the listed direct members of my current leaf subdivision into a fresh child
+	subregion; answer its FootprintDescriptor (§4.13.2)."
+	^ control registerSubregionContaining: members
+]
+
+{ #category : #registering }
+OwnedRegion >> registerRangeOf: indexedObject from: first length: count [
+	"Register the logical slots first to first + count - 1 of indexedObject, a member of the
+	receiver, as a range footprint (§4.13.3)."
+	^ control registerRangeOf: indexedObject from: first length: count
+]
+
+{ #category : #registering }
+OwnedRegion >> registerDisjointRanges: specifications [
+	"Register every range in specifications (an Array of Arrays {object. first. count}) or
+	none (§4.13.3); answer an Array of FootprintDescriptors."
+	^ control registerDisjointRanges: specifications
+]
+
+{ #category : #registering }
+OwnedRegion >> unregister: aFootprintDescriptor [
+	^ control unregister: aFootprintDescriptor
+]
+
+{ #category : #testing }
+OwnedRegion >> isSealed [
+	^ descriptor isSealed
+]
+
+{ #category : #printing }
+OwnedRegion >> printOn: aStream [
+	aStream nextPutAll: 'an OwnedRegion('; print: descriptor regionId; nextPut: $)
+]

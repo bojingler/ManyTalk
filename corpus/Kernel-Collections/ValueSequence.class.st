@@ -1,0 +1,252 @@
+"I am the abstract value root of the immutable indexable sequences: Interval here, String,
+Symbol and ByteArray in Kernel-Text (spec §33.1 distinguishes immutable sequences from the
+owned mutable collections, which descend from Collection). Subclasses implement at: and size
+(and species, the class that withAll: builds results with); the enumeration protocol is the same
+as SequenceableCollection's. Being values, my instances have no at:put:; derived sequences are
+new values built through the species' builder."
+Class {
+	#name : #ValueSequence,
+	#superclass : #ValueObject,
+	#kind : #abstract,
+	#category : 'Kernel-Collections'
+}
+
+{ #category : #accessing }
+ValueSequence >> at: index [
+	self subclassResponsibility
+]
+
+{ #category : #accessing }
+ValueSequence >> size [
+	self subclassResponsibility
+]
+
+{ #category : #accessing }
+ValueSequence >> species [
+	"The class whose withAll: builds derived sequences; Array unless a subclass can rebuild
+	itself."
+	^ Array
+]
+
+{ #category : #accessing }
+ValueSequence >> first [
+	^ self at: 1
+]
+
+{ #category : #accessing }
+ValueSequence >> last [
+	^ self at: self size
+]
+
+{ #category : #accessing }
+ValueSequence >> indexOf: anObject [
+	1 to: self size do: [ :index | (self at: index) = anObject ifTrue: [ ^ index ] ].
+	^ 0
+]
+
+{ #category : #enumerating }
+ValueSequence >> do: aBlock [
+	1 to: self size do: [ :index | aBlock value: (self at: index) ]
+]
+
+{ #category : #enumerating }
+ValueSequence >> do: aBlock separatedBy: separatorBlock [
+	1 to: self size do: [ :index |
+		index > 1 ifTrue: [ separatorBlock value ].
+		aBlock value: (self at: index) ]
+]
+
+{ #category : #enumerating }
+ValueSequence >> doWithIndex: aBlock [
+	1 to: self size do: [ :index | aBlock value: (self at: index) value: index ]
+]
+
+{ #category : #enumerating }
+ValueSequence >> keysAndValuesDo: aBlock [
+	1 to: self size do: [ :index | aBlock value: index value: (self at: index) ]
+]
+
+{ #category : #enumerating }
+ValueSequence >> reverseDo: aBlock [
+	self size to: 1 by: -1 do: [ :index | aBlock value: (self at: index) ]
+]
+
+{ #category : #enumerating }
+ValueSequence >> collect: aBlock [
+	"An Array of the results; String overrides to answer a String."
+	| result |
+	result := Array new: self size.
+	1 to: self size do: [ :index | result at: index put: (aBlock value: (self at: index)) ].
+	^ result
+]
+
+{ #category : #enumerating }
+ValueSequence >> select: aBlock [
+	| selected |
+	selected := OrderedCollection new.
+	self do: [ :each | (aBlock value: each) ifTrue: [ selected add: each ] ].
+	^ self species withAll: selected
+]
+
+{ #category : #enumerating }
+ValueSequence >> reject: aBlock [
+	^ self select: [ :each | (aBlock value: each) not ]
+]
+
+{ #category : #enumerating }
+ValueSequence >> detect: aBlock ifNone: exceptionBlock [
+	self do: [ :each | (aBlock value: each) ifTrue: [ ^ each ] ].
+	^ exceptionBlock value
+]
+
+{ #category : #enumerating }
+ValueSequence >> detect: aBlock [
+	^ self detect: aBlock ifNone: [ self error: 'Element not found' ]
+]
+
+{ #category : #enumerating }
+ValueSequence >> inject: initialValue into: aBlock [
+	| accumulator |
+	accumulator := initialValue.
+	self do: [ :each | accumulator := aBlock value: accumulator value: each ].
+	^ accumulator
+]
+
+{ #category : #enumerating }
+ValueSequence >> with: aCollection collect: aBlock [
+	| result |
+	self size = aCollection size ifFalse: [ ^ self error: 'collections must have the same size' ].
+	result := Array new: self size.
+	1 to: self size do: [ :index | result at: index put: (aBlock value: (self at: index) value: (aCollection at: index)) ].
+	^ result
+]
+
+{ #category : #enumerating }
+ValueSequence >> anySatisfy: aBlock [
+	self do: [ :each | (aBlock value: each) ifTrue: [ ^ true ] ].
+	^ false
+]
+
+{ #category : #enumerating }
+ValueSequence >> allSatisfy: aBlock [
+	self do: [ :each | (aBlock value: each) ifFalse: [ ^ false ] ].
+	^ true
+]
+
+{ #category : #enumerating }
+ValueSequence >> count: aBlock [
+	^ self inject: 0 into: [ :sum :each | (aBlock value: each) ifTrue: [ sum + 1 ] ifFalse: [ sum ] ]
+]
+
+{ #category : #testing }
+ValueSequence >> isEmpty [
+	^ self size = 0
+]
+
+{ #category : #testing }
+ValueSequence >> notEmpty [
+	^ self size > 0
+]
+
+{ #category : #testing }
+ValueSequence >> isEmptyOrNil [
+	^ self isEmpty
+]
+
+{ #category : #testing }
+ValueSequence >> includes: anObject [
+	^ (self indexOf: anObject) > 0
+]
+
+{ #category : #testing }
+ValueSequence >> isCollection [
+	^ true
+]
+
+{ #category : #testing }
+ValueSequence >> isSequenceable [
+	^ true
+]
+
+{ #category : #testing }
+ValueSequence >> beginsWith: aSequence [
+	aSequence size > self size ifTrue: [ ^ false ].
+	1 to: aSequence size do: [ :index | (self at: index) = (aSequence at: index) ifFalse: [ ^ false ] ].
+	^ true
+]
+
+{ #category : #testing }
+ValueSequence >> endsWith: aSequence [
+	| offset |
+	offset := self size - aSequence size.
+	offset < 0 ifTrue: [ ^ false ].
+	1 to: aSequence size do: [ :index | (self at: offset + index) = (aSequence at: index) ifFalse: [ ^ false ] ].
+	^ true
+]
+
+{ #category : #copying }
+ValueSequence >> copyFrom: start to: stop [
+	| selected |
+	selected := OrderedCollection new.
+	start to: stop do: [ :index | selected add: (self at: index) ].
+	^ self species withAll: selected
+]
+
+{ #category : #copying }
+ValueSequence >> , aSequence [
+	| joined |
+	joined := OrderedCollection new.
+	self do: [ :each | joined add: each ].
+	aSequence do: [ :each | joined add: each ].
+	^ self species withAll: joined
+]
+
+{ #category : #copying }
+ValueSequence >> copyWith: anObject [
+	^ self , (Array with: anObject)
+]
+
+{ #category : #copying }
+ValueSequence >> allButFirst [
+	^ self copyFrom: 2 to: self size
+]
+
+{ #category : #copying }
+ValueSequence >> allButLast [
+	^ self copyFrom: 1 to: self size - 1
+]
+
+{ #category : #copying }
+ValueSequence >> reversed [
+	| reversed |
+	reversed := OrderedCollection new.
+	self reverseDo: [ :each | reversed add: each ].
+	^ self species withAll: reversed
+]
+
+{ #category : #converting }
+ValueSequence >> asArray [
+	^ Array withAll: self
+]
+
+{ #category : #converting }
+ValueSequence >> asOrderedCollection [
+	^ OrderedCollection withAll: self
+]
+
+{ #category : #converting }
+ValueSequence >> asSet [
+	^ Set withAll: self
+]
+
+{ #category : #converting }
+ValueSequence >> readStream [
+	^ ReadStream on: self
+]
+
+{ #category : #printing }
+ValueSequence >> printElementsOn: aStream [
+	aStream nextPut: $(.
+	self do: [ :each | aStream print: each ] separatedBy: [ aStream space ].
+	aStream nextPut: $)
+]

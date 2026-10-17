@@ -37,7 +37,8 @@ docs/            development, architecture, roadmap, conformance, glossary, ADRs
 tools/           spec_matrix.py — specification bullet extractor
 conformance/     matrix.toml — requirement ID → stage → test → status
 crates/          Rust workspace (see below)
-corpus/          ManyTalk sources in Tonel format, one package per directory (from M1)
+corpus/          ManyTalk sources in Tonel format, one package per directory; PRIMITIVES.md is the
+                 interpreter's primitive contract; README.md lists packages and conventions
 web/             development copy of the browser UI assets, embedded into the image by mt-boot
 scripts/         check.sh and other repository scripts
 spikes/          throwaway experiments with their own Cargo workspaces; results in RESULTS.md files

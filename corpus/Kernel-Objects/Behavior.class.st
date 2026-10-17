@@ -1,0 +1,211 @@
+"I am the minimal protocol of a class: instance creation, the superclass chain, the method
+dictionary and selector lookup (spec §28.1–28.3). Classes are runtime metadata (§4.9): their
+storage is runtime-protected, so my accessors are primitives and the ordinary access barrier
+rejects reflective slot access. Code modification (addSelector:withMethod:, removeSelector:) is a
+synchronisation boundary that invalidates dispatch assumptions (§28.3); it is forbidden inside a
+transaction, and an attempt to install =, ==, hash or identityHash on a value class, or to
+change a layout that existing values depend on, is rejected with ProtectedSemanticsError before
+effect."
+Class {
+	#name : #Behavior,
+	#superclass : #IdentityObject,
+	#category : 'Kernel-Objects'
+}
+
+{ #category : #'instance creation' }
+Behavior >> new [
+	^ self basicNew initialize
+]
+
+{ #category : #'instance creation' }
+Behavior >> new: anInteger [
+	^ (self basicNew: anInteger) initialize
+]
+
+{ #category : #'instance creation' }
+Behavior >> basicNew [
+	"Allocate an instance in the selected allocation domain (§4.12.2); for a concrete value
+	class the result is construction storage until complete is sent. Fails for an abstract
+	class and for a class with an indexed part."
+	<primitive: #basicNew>
+	^ self error: 'cannot instantiate ', self name
+]
+
+{ #category : #'instance creation' }
+Behavior >> basicNew: anInteger [
+	"Allocate an instance with anInteger indexed slots (nil or 0 filled)."
+	<primitive: #basicNewSize>
+	^ self error: 'cannot instantiate ', self name, ' with ', anInteger printString, ' indexed slots'
+]
+
+{ #category : #accessing }
+Behavior >> superclass [
+	<primitive: #behaviorSuperclass>
+	self primitiveFailed
+]
+
+{ #category : #accessing }
+Behavior >> name [
+	<primitive: #behaviorName>
+	self primitiveFailed
+]
+
+{ #category : #accessing }
+Behavior >> instanceVariableNames [
+	"The names of the named slots declared by the receiver (not its superclasses), as an
+	Array of Strings."
+	<primitive: #behaviorInstVarNames>
+	self primitiveFailed
+]
+
+{ #category : #accessing }
+Behavior >> allInstanceVariableNames [
+	| names |
+	names := OrderedCollection new.
+	self superclass ifNotNil: [ :sup | names addAll: sup allInstanceVariableNames ].
+	names addAll: self instanceVariableNames.
+	^ names asArray
+]
+
+{ #category : #accessing }
+Behavior >> subclasses [
+	"The direct subclasses, as an Array in no particular order."
+	<primitive: #behaviorSubclasses>
+	self primitiveFailed
+]
+
+{ #category : #accessing }
+Behavior >> allSubclasses [
+	| all |
+	all := OrderedCollection new.
+	self subclasses do: [ :each |
+		all add: each.
+		all addAll: each allSubclasses ].
+	^ all
+]
+
+{ #category : #accessing }
+Behavior >> withAllSuperclasses [
+	| all class |
+	all := OrderedCollection new.
+	class := self.
+	[ class isNil ] whileFalse: [
+		all add: class.
+		class := class superclass ].
+	^ all
+]
+
+{ #category : #'accessing method dictionary' }
+Behavior >> methodDictionary [
+	"A snapshot of the receiver's own methods as an IdentityDictionary from selector to
+	CompiledMethod. Modifying the snapshot does not modify the class."
+	<primitive: #behaviorMethodDictionary>
+	self primitiveFailed
+]
+
+{ #category : #'accessing method dictionary' }
+Behavior >> compiledMethodAt: aSymbol ifAbsent: aBlock [
+	^ (self primMethodAt: aSymbol) ifNil: [ aBlock value ]
+]
+
+{ #category : #'accessing method dictionary' }
+Behavior >> compiledMethodAt: aSymbol [
+	^ self compiledMethodAt: aSymbol ifAbsent: [ KeyNotFound signalFor: aSymbol ]
+]
+
+{ #category : #'accessing method dictionary' }
+Behavior >> >> aSymbol [
+	^ self compiledMethodAt: aSymbol
+]
+
+{ #category : #'accessing method dictionary' }
+Behavior >> primMethodAt: aSymbol [
+	"The receiver's own CompiledMethod for aSymbol, or nil."
+	<primitive: #behaviorMethodAt>
+	self primitiveFailed
+]
+
+{ #category : #'accessing method dictionary' }
+Behavior >> selectors [
+	^ self methodDictionary keys
+]
+
+{ #category : #'accessing method dictionary' }
+Behavior >> includesSelector: aSymbol [
+	^ (self primMethodAt: aSymbol) notNil
+]
+
+{ #category : #'accessing method dictionary' }
+Behavior >> lookupSelector: aSymbol [
+	"The method found by dispatch for aSymbol, or nil."
+	| class |
+	class := self.
+	[ class isNil ] whileFalse: [
+		(class primMethodAt: aSymbol) ifNotNil: [ :method | ^ method ].
+		class := class superclass ].
+	^ nil
+]
+
+{ #category : #'accessing method dictionary' }
+Behavior >> canUnderstand: aSymbol [
+	^ (self lookupSelector: aSymbol) notNil
+]
+
+{ #category : #'code modification' }
+Behavior >> addSelector: aSymbol withMethod: aCompiledMethod [
+	"Install aCompiledMethod under aSymbol (§28.3). Rejected with ProtectedSemanticsError when
+	aSymbol is a protected semantic operation of a value class; TransactionEffectError inside a
+	transaction."
+	<primitive: #behaviorInstallMethod>
+	^ self error: 'cannot install ', aSymbol printString, ' in ', self name
+]
+
+{ #category : #'code modification' }
+Behavior >> removeSelector: aSymbol [
+	<primitive: #behaviorRemoveSelector>
+	^ KeyNotFound signalFor: aSymbol
+]
+
+{ #category : #testing }
+Behavior >> inheritsFrom: aClass [
+	| class |
+	class := self superclass.
+	[ class isNil ] whileFalse: [
+		class == aClass ifTrue: [ ^ true ].
+		class := class superclass ].
+	^ false
+]
+
+{ #category : #testing }
+Behavior >> includesBehavior: aClass [
+	^ self == aClass or: [ self inheritsFrom: aClass ]
+]
+
+{ #category : #testing }
+Behavior >> isClass [
+	^ true
+]
+
+{ #category : #testing }
+Behavior >> isMeta [
+	^ false
+]
+
+{ #category : #testing }
+Behavior >> isValueClass [
+	"Whether instances belong to the value branch."
+	^ self includesBehavior: ValueObject
+]
+
+{ #category : #testing }
+Behavior >> isAbstract [
+	"Whether the runtime refuses to instantiate the receiver (Object, the branch roots,
+	abstract value classes and classes declared abstract)."
+	<primitive: #behaviorIsAbstract>
+	self primitiveFailed
+]
+
+{ #category : #printing }
+Behavior >> printOn: aStream [
+	aStream nextPutAll: self name
+]

@@ -1,0 +1,83 @@
+"I identify registered storage (spec §4.13.1): a whole registered subregion, a registered range
+of logical slots within one indexed object, or a finite union of nonoverlapping footprints. I
+denote storage, not a transitive object graph; following a reference out of me needs separate
+authority. A structural mutation that cannot preserve a registration invalidates its descriptor
+atomically; using an invalid descriptor fails with InvalidFootprint (§4.13.4), and isValid
+reports the current state. I am an immutable-content identity object created by the runtime (or,
+for a union, by unionOf:)."
+Class {
+	#name : #FootprintDescriptor,
+	#superclass : #IdentityObject,
+	#instVars : [ 'kind', 'region', 'target', 'first', 'length', 'parts' ],
+	#category : 'Kernel-Ownership'
+}
+
+{ #category : #'instance creation' }
+FootprintDescriptor class >> new [
+	^ self shouldNotImplement
+]
+
+{ #category : #'instance creation' }
+FootprintDescriptor class >> unionOf: footprints [
+	"A union footprint over the given nonoverlapping footprints of one region; InvalidFootprint
+	when they overlap, belong to different regions or are invalid."
+	<primitive: #footprintUnion>
+	^ InvalidFootprint signal: 'cannot form a union of ', footprints printString
+]
+
+{ #category : #accessing }
+FootprintDescriptor >> kind [
+	"#subregion, #range or #union"
+	^ kind
+]
+
+{ #category : #accessing }
+FootprintDescriptor >> region [
+	^ region
+]
+
+{ #category : #accessing }
+FootprintDescriptor >> target [
+	"The indexed object of a range footprint; nil otherwise."
+	^ target
+]
+
+{ #category : #accessing }
+FootprintDescriptor >> first [
+	^ first
+]
+
+{ #category : #accessing }
+FootprintDescriptor >> length [
+	^ length
+]
+
+{ #category : #accessing }
+FootprintDescriptor >> parts [
+	"The component footprints of a union; nil otherwise."
+	^ parts
+]
+
+{ #category : #testing }
+FootprintDescriptor >> isValid [
+	"Whether the registration is still established (§4.13.4)."
+	<primitive: #footprintIsValid>
+	self primitiveFailed
+]
+
+{ #category : #testing }
+FootprintDescriptor >> isRange [
+	^ kind == #range
+]
+
+{ #category : #testing }
+FootprintDescriptor >> isSubregion [
+	^ kind == #subregion
+]
+
+{ #category : #printing }
+FootprintDescriptor >> printOn: aStream [
+	aStream nextPutAll: 'a FootprintDescriptor('; print: kind.
+	kind == #range ifTrue: [ aStream space; print: first; nextPut: $/; print: length ].
+	aStream nextPut: $)
+]

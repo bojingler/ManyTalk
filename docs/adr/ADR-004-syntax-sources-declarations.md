@@ -97,6 +97,33 @@ workspace façade over the same privileged primitive. Extension methods live in
   `Array with:…` sends (D6: sugar for a standard form). The permissive parser stays so that Pharo
   sources remain usable as a syntax oracle.
 
+## Corpus vocabulary (M1d, 2026-10-17)
+
+The stage-1 kernel (12 packages, 102 classes, 984 methods, 117 primitives documented in
+`corpus/PRIMITIVES.md`, which is the interpreter's contract) fixed these corpus choices:
+
+- Header keys beyond standard Tonel: `#kind` (`#value` | `#abstract`), `#fields`, `#equalityKey`,
+  `#constraints` with the vocabulary `#number #integer #text #value #identity`, `#domain :
+  #numeric | #text | #symbol | #bytes | #character` for classes of a privileged domain (§1.8;
+  their descriptor comes from the runtime and `#fields` names only compiler-visible slots),
+  `#type : #variable | #variableByte` for indexed layouts, `#escapeSchema`. `package.st` takes a
+  package comment, `#requires` (load order) and `#globals : { #Processor : #ProcessorScheduler }`
+  (the image builder binds the global to a fresh instance).
+- `nil`, `true` and `false` are zero-field values. `Symbol` is a `String` subclass with its own
+  `#symbol` domain, so `#abc ~= 'abc'` (§1.7.2: subclassing confers no domain membership). Two
+  collection roots: `Collection` (identity, owned mutable) and `ValueSequence` (value root of
+  `String`, `Symbol`, `ByteArray`, `Interval`). One `LargeInteger` class.
+- Numeric domain contract: exact cross-representation equality (`1 = 1.0`, `(1/2) = 0.5`,
+  `(1/3) ~= (1/3) asFloat`), `0.0 = -0.0`, every NaN equal to every NaN so `=` stays reflexive
+  (§1.5), the IEEE relation through `ieeeEquals:`.
+- Value construction: `basicNew` answers construction storage, the class's own methods store the
+  fields, the `complete` primitive produces the completed value; reflective writes to construction
+  storage are rejected (§1.10).
+- Exceptions: six control primitives plus two always-failing marker primitives (`handlerMarker`,
+  `unwindMarker`); every built-in exception carries a typed `#escapeSchema`.
+- Primitive dispatch by selector and arity (`integerArithmetic`, `floatCompare`, `blockValue`, …)
+  keeps the table at 117 entries.
+
 ## Options considered and deferred
 
 - `let x := expr.` statement — pure sugar for the binding block; contextual keyword at

@@ -1,0 +1,227 @@
+"I am an IEEE 754 binary64 number, an immediate value where the tagging scheme permits and a
+boxed value otherwise; both are one representation to the #numeric domain (spec §1.8). Value
+equality and hashing follow the domain contract in Number's comment: by the exact value the
+Float denotes, with 0.0 = -0.0 and every NaN equal to every NaN so that = stays reflexive
+(§1.5). The IEEE relation is ieeeEquals:. The four arithmetic operations and the comparisons are
+primitives that fail for a non-Float argument and then coerce through adaptToFloat:andSend:.
+The literals 1.5, 1.0e10 and 2r1.1e2 denote Floats; infinity, negativeInfinity and nan are
+class-side constants computed from them."
+Class {
+	#name : #Float,
+	#superclass : #Number,
+	#kind : #value,
+	#domain : #numeric,
+	#category : 'Kernel-Numbers'
+}
+
+{ #category : #constants }
+Float class >> pi [
+	^ 3.141592653589793
+]
+
+{ #category : #constants }
+Float class >> e [
+	^ 2.718281828459045
+]
+
+{ #category : #constants }
+Float class >> infinity [
+	^ 1.0e308 * 10.0
+]
+
+{ #category : #constants }
+Float class >> negativeInfinity [
+	^ self infinity negated
+]
+
+{ #category : #constants }
+Float class >> nan [
+	^ self infinity - self infinity
+]
+
+{ #category : #arithmetic }
+Float >> + aNumber [
+	<primitive: #floatArithmetic>
+	^ aNumber adaptToFloat: self andSend: #+
+]
+
+{ #category : #arithmetic }
+Float >> - aNumber [
+	<primitive: #floatArithmetic>
+	^ aNumber adaptToFloat: self andSend: #-
+]
+
+{ #category : #arithmetic }
+Float >> * aNumber [
+	<primitive: #floatArithmetic>
+	^ aNumber adaptToFloat: self andSend: #*
+]
+
+{ #category : #arithmetic }
+Float >> / aNumber [
+	"IEEE division: a zero divisor gives an infinity or NaN, not ZeroDivide."
+	<primitive: #floatArithmetic>
+	^ aNumber adaptToFloat: self andSend: #/
+]
+
+{ #category : #arithmetic }
+Float >> negated [
+	^ self * -1.0
+]
+
+{ #category : #arithmetic }
+Float >> abs [
+	^ self < 0.0 ifTrue: [ self negated ] ifFalse: [ self ]
+]
+
+{ #category : #comparing }
+Float >> < aNumber [
+	<primitive: #floatCompare>
+	^ aNumber adaptToFloat: self andSend: #<
+]
+
+{ #category : #comparing }
+Float >> > aNumber [
+	<primitive: #floatCompare>
+	^ aNumber adaptToFloat: self andSend: #>
+]
+
+{ #category : #comparing }
+Float >> <= aNumber [
+	<primitive: #floatCompare>
+	^ aNumber adaptToFloat: self andSend: #<=
+]
+
+{ #category : #comparing }
+Float >> >= aNumber [
+	<primitive: #floatCompare>
+	^ aNumber adaptToFloat: self andSend: #>=
+]
+
+{ #category : #comparing }
+Float >> ieeeEquals: aNumber [
+	"The IEEE 754 equality relation (§1.5), separate from value equality."
+	<primitive: #floatCompare>
+	^ aNumber isNumber and: [ self ieeeEquals: aNumber asFloat ]
+]
+
+{ #category : #'mathematical functions' }
+Float >> sqrt [
+	<primitive: #floatFunction>
+	self primitiveFailed
+]
+
+{ #category : #'mathematical functions' }
+Float >> exp [
+	<primitive: #floatFunction>
+	self primitiveFailed
+]
+
+{ #category : #'mathematical functions' }
+Float >> ln [
+	<primitive: #floatFunction>
+	self primitiveFailed
+]
+
+{ #category : #'mathematical functions' }
+Float >> sin [
+	<primitive: #floatFunction>
+	self primitiveFailed
+]
+
+{ #category : #'mathematical functions' }
+Float >> cos [
+	<primitive: #floatFunction>
+	self primitiveFailed
+]
+
+{ #category : #'mathematical functions' }
+Float >> arcTan [
+	<primitive: #floatFunction>
+	self primitiveFailed
+]
+
+{ #category : #testing }
+Float >> isFloat [
+	^ true
+]
+
+{ #category : #testing }
+Float >> isNaN [
+	^ (self ieeeEquals: self) not
+]
+
+{ #category : #testing }
+Float >> isInfinite [
+	^ (self ieeeEquals: Float infinity) or: [ self ieeeEquals: Float negativeInfinity ]
+]
+
+{ #category : #testing }
+Float >> isFinite [
+	^ self isNaN not and: [ self isInfinite not ]
+]
+
+{ #category : #testing }
+Float >> isZero [
+	^ self ieeeEquals: 0.0
+]
+
+{ #category : #accessing }
+Float >> sign [
+	"-1, 0 or 1 by value; -0.0 answers 0 like 0.0. NaN answers 0."
+	self > 0.0 ifTrue: [ ^ 1 ].
+	self < 0.0 ifTrue: [ ^ -1 ].
+	^ 0
+]
+
+{ #category : #truncation }
+Float >> truncated [
+	"The Integer part, rounded toward zero; a LargeInteger when needed. Fails for NaN and the
+	infinities."
+	<primitive: #floatTruncated>
+	^ self error: 'cannot truncate ', self printString
+]
+
+{ #category : #truncation }
+Float >> rounded [
+	^ (self + (self sign * 0.5)) truncated
+]
+
+{ #category : #truncation }
+Float >> fractionPart [
+	^ self - self truncated asFloat
+]
+
+{ #category : #converting }
+Float >> asFloat [
+	^ self
+]
+
+{ #category : #coercing }
+Float >> adaptToInteger: anInteger andSend: aSelector [
+	^ anInteger asFloat perform: aSelector with: self
+]
+
+{ #category : #coercing }
+Float >> adaptToFraction: aFraction andSend: aSelector [
+	^ aFraction asFloat perform: aSelector with: self
+]
+
+{ #category : #coercing }
+Float >> adaptToFloat: aFloat andSend: aSelector [
+	^ self error: 'float coercion failed for ', aSelector printString
+]
+
+{ #category : #printing }
+Float >> printOn: aStream base: base [
+	base = 10 ifFalse: [ ^ self error: 'Floats print in base 10 only' ].
+	aStream nextPutAll: self shortestPrintString
+]
+
+{ #category : #printing }
+Float >> shortestPrintString [
+	"The shortest decimal String that reads back as the receiver (1.0, 0.1, 1.0e100,
+	-0.0, Infinity, -Infinity, NaN)."
+	<primitive: #floatPrintString>
+	self primitiveFailed
+]
