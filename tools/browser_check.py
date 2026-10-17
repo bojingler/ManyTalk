@@ -1,0 +1,258 @@
+#!/usr/bin/env python3
+"""Drive the ManyTalk tool page in a real browser (headless Google Chrome on macOS) through the
+DevTools protocol, with the Python standard library only.
+
+    manytalk serve --port 8788            # prints serving http://127.0.0.1:8788/?token=...
+    python3 tools/browser_check.py 'http://127.0.0.1:8788/?token=...' build/first-light.png
+
+Loads the page, waits for the status element to report "connected", evaluates
+`Transcript show: 'hi from the browser'; cr. 3 + 4` through the workspace component's doIt(),
+evaluates `6 * 7` through a real click on "Do it" (DevTools input events), evaluates `1 / 0`
+to see the error reported, reads the transcript pane, collects console errors, exceptions and
+log entries (a CSP violation or a 404 would show here), saves a screenshot and prints a JSON
+summary. Exit status 0 does not mean success: read the summary (connection_state, doIt,
+click, error_case, browser_problems). This is the check that found the transcript component
+not rendering in a browser while every protocol-level test passed (docs/web-tools.md).
+
+Chrome is expected at CHROME; the DevTools port is PORT; a throw-away profile is used.
+"""
+import base64, json, os, shutil, socket, struct, subprocess, sys, tempfile, time, urllib.request
+from http.client import HTTPConnection
+
+CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+PORT = 9333
+
+class WebSocketClient:
+    def __init__(self, url):
+        assert url.startswith("ws://")
+        rest = url[5:]
+        hostport, _, path = rest.partition("/")
+        host, _, port = hostport.partition(":")
+        self.sock = socket.create_connection((host, int(port or 80)), timeout=30)
+        key = base64.b64encode(os.urandom(16)).decode()
+        req = (f"GET /{path} HTTP/1.1\r\nHost: {hostport}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+               f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n\r\n")
+        self.sock.sendall(req.encode())
+        head = b""
+        while b"\r\n\r\n" not in head:
+            chunk = self.sock.recv(4096)
+            if not chunk:
+                raise RuntimeError("handshake closed")
+            head += chunk
+        status = head.split(b"\r\n", 1)[0]
+        if b" 101 " not in status:
+            raise RuntimeError(f"handshake failed: {status!r}")
+        self.buf = head.split(b"\r\n\r\n", 1)[1]
+
+    def _exact(self, n):
+        while len(self.buf) < n:
+            chunk = self.sock.recv(65536)
+            if not chunk:
+                raise RuntimeError("socket closed")
+            self.buf += chunk
+        out, self.buf = self.buf[:n], self.buf[n:]
+        return out
+
+    def send_text(self, text):
+        payload = text.encode()
+        header = bytearray([0x81])
+        n = len(payload)
+        if n < 126:
+            header.append(0x80 | n)
+        elif n < 65536:
+            header.append(0x80 | 126); header += struct.pack(">H", n)
+        else:
+            header.append(0x80 | 127); header += struct.pack(">Q", n)
+        mask = os.urandom(4)
+        header += mask
+        masked = bytes(b ^ mask[i % 4] for i, b in enumerate(payload))
+        self.sock.sendall(bytes(header) + masked)
+
+    def recv_text(self):
+        fragments = b""
+        while True:
+            b0, b1 = self._exact(2)
+            fin, opcode = b0 & 0x80, b0 & 0x0F
+            n = b1 & 0x7F
+            if n == 126:
+                n = struct.unpack(">H", self._exact(2))[0]
+            elif n == 127:
+                n = struct.unpack(">Q", self._exact(8))[0]
+            if b1 & 0x80:
+                mask = self._exact(4)
+                data = bytes(b ^ mask[i % 4] for i, b in enumerate(self._exact(n)))
+            else:
+                data = self._exact(n)
+            if opcode == 0x9:  # ping -> pong
+                self.sock.sendall(bytes([0x8A, 0x80]) + b"\x00\x00\x00\x00")
+                continue
+            if opcode == 0x8:
+                raise RuntimeError("closed by peer")
+            if opcode in (0x1, 0x0):
+                fragments += data
+                if fin:
+                    return fragments.decode()
+            # binary / pong frames ignored
+
+class Cdp:
+    def __init__(self, url):
+        self.ws = WebSocketClient(url)
+        self.next_id = 1
+        self.events = []
+
+    def call(self, method, **params):
+        msg_id = self.next_id; self.next_id += 1
+        self.ws.send_text(json.dumps({"id": msg_id, "method": method, "params": params}))
+        while True:
+            msg = json.loads(self.ws.recv_text())
+            if msg.get("id") == msg_id:
+                if "error" in msg:
+                    raise RuntimeError(f"{method}: {msg['error']}")
+                return msg.get("result", {})
+            if "method" in msg:
+                self.events.append(msg)
+
+    def evaluate(self, expression, await_promise=False):
+        result = self.call("Runtime.evaluate", expression=expression, awaitPromise=await_promise, returnByValue=True)
+        if "exceptionDetails" in result:
+            raise RuntimeError(f"evaluate failed: {result['exceptionDetails'].get('text')} {result['result'].get('description')}")
+        return result["result"].get("value")
+
+    def drain(self, seconds):
+        self.ws.sock.settimeout(seconds)
+        try:
+            while True:
+                msg = json.loads(self.ws.recv_text())
+                if "method" in msg:
+                    self.events.append(msg)
+        except (socket.timeout, TimeoutError):
+            pass
+        finally:
+            self.ws.sock.settimeout(30)
+
+def run_steps(cdp, summary):
+    # 1. the component's own entry point, as the keyboard shortcut uses it
+    summary["doIt"] = json.loads(cdp.evaluate("""
+      (async () => {
+        const ws = document.querySelector('mt-workspace');
+        const ta = ws.querySelector('textarea');
+        ta.value = "Transcript show: 'hi from the browser'; cr. 3 + 4";
+        ta.focus(); ta.setSelectionRange(0, ta.value.length);
+        await ws.doIt();
+        await new Promise(r => setTimeout(r, 400));
+        const st = ws.querySelector('.mt-workspace-status');
+        return JSON.stringify({ result: st.textContent, kind: st.dataset.kind,
+                                transcript: document.querySelector('mt-transcript pre').textContent });
+      })()
+    """, await_promise=True))
+    # 2. a real click on the "Do it" button through input events
+    rect = json.loads(cdp.evaluate("""
+      (() => { const ws = document.querySelector('mt-workspace');
+               const ta = ws.querySelector('textarea');
+               ta.value = '6 * 7'; ta.focus(); ta.setSelectionRange(0, ta.value.length);
+               const b = [...ws.querySelectorAll('button')].find(b => b.textContent === 'Do it');
+               const r = b.getBoundingClientRect();
+               return JSON.stringify({x: r.x + r.width / 2, y: r.y + r.height / 2}); })()
+    """))
+    for kind in ("mousePressed", "mouseReleased"):
+        cdp.call("Input.dispatchMouseEvent", type=kind, x=rect["x"], y=rect["y"], button="left", clickCount=1)
+    time.sleep(0.8)
+    summary["click"] = json.loads(cdp.evaluate("""
+      (() => { const st = document.querySelector('mt-workspace .mt-workspace-status');
+               return JSON.stringify({ result: st.textContent, kind: st.dataset.kind }); })()
+    """))
+    # 3. an evaluation error is reported, not fatal
+    summary["error_case"] = json.loads(cdp.evaluate("""
+      (async () => { const ws = document.querySelector('mt-workspace'); const ta = ws.querySelector('textarea');
+                     ta.value = '1 / 0'; ta.setSelectionRange(0, ta.value.length); await ws.doIt();
+                     await new Promise(r => setTimeout(r, 400));
+                     const st = ws.querySelector('.mt-workspace-status');
+                     return JSON.stringify({ result: st.textContent, kind: st.dataset.kind }); })()
+    """, await_promise=True))
+
+def main():
+    page_url, shot_path = sys.argv[1], sys.argv[2]
+    profile = tempfile.mkdtemp(prefix="mt-chrome-")
+    chrome = subprocess.Popen([CHROME, "--headless=new", f"--remote-debugging-port={PORT}", f"--user-data-dir={profile}",
+                               "--no-first-run", "--no-default-browser-check", "--disable-gpu", "--window-size=1200,800",
+                               "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    summary = {}
+    try:
+        deadline = time.time() + 20
+        while True:
+            try:
+                with urllib.request.urlopen(f"http://127.0.0.1:{PORT}/json/version", timeout=2) as r:
+                    json.load(r); break
+            except Exception:
+                if time.time() > deadline:
+                    raise RuntimeError("chrome did not expose the devtools port")
+                time.sleep(0.25)
+        conn = HTTPConnection("127.0.0.1", PORT, timeout=10)
+        conn.request("PUT", "/json/new?" + page_url)
+        resp = conn.getresponse()
+        body = resp.read()
+        if resp.status != 200:
+            raise RuntimeError(f"/json/new -> {resp.status}: {body[:200]!r}")
+        target = json.loads(body)
+        cdp = Cdp(target["webSocketDebuggerUrl"])
+        cdp.call("Runtime.enable"); cdp.call("Log.enable"); cdp.call("Page.enable")
+        state = None
+        deadline = time.time() + 15
+        while time.time() < deadline:
+            try:
+                state = cdp.evaluate("(document.getElementById('status') || {}).dataset?.state ?? null")
+            except RuntimeError:
+                state = None
+            if state == "connected":
+                break
+            time.sleep(0.3)
+        summary["connection_state"] = state
+        summary["status_text"] = cdp.evaluate("document.getElementById('status').textContent")
+        summary["title"] = cdp.evaluate("document.title")
+        summary["dom"] = json.loads(cdp.evaluate("""
+          JSON.stringify({
+            defined: [customElements.get('mt-workspace') != null, customElements.get('mt-transcript') != null],
+            workspace: !!document.querySelector('mt-workspace'),
+            textarea: !!document.querySelector('mt-workspace textarea'),
+            workspaceStatus: !!document.querySelector('mt-workspace .mt-workspace-status'),
+            transcript: !!document.querySelector('mt-transcript'),
+            transcriptPre: !!document.querySelector('mt-transcript pre'),
+            transcriptHtml: (document.querySelector('mt-transcript') || {}).innerHTML?.slice(0, 200) ?? null,
+            scripts: [...document.scripts].map(s => s.src)
+          })"""))
+        cdp.drain(0.5)
+        summary["early_problems"] = [json.dumps(e)[:300] for e in cdp.events if e["method"] in ("Runtime.exceptionThrown", "Log.entryAdded") or (e["method"] == "Runtime.consoleAPICalled" and e["params"]["type"] in ("error", "warning"))]
+        try:
+            run_steps(cdp, summary)
+        except Exception as e:  # keep going: the screenshot and the log are the diagnosis
+            summary["error"] = str(e)
+        summary["connection_state_after"] = cdp.evaluate("document.getElementById('status').dataset.state")
+        cdp.drain(1.0)
+        shot = cdp.call("Page.captureScreenshot", format="png")
+        with open(shot_path, "wb") as f:
+            f.write(base64.b64decode(shot["data"]))
+        summary["screenshot"] = shot_path
+        problems = []
+        for ev in cdp.events:
+            m = ev["method"]
+            if m == "Runtime.exceptionThrown":
+                problems.append("exception: " + ev["params"]["exceptionDetails"].get("text", ""))
+            elif m == "Runtime.consoleAPICalled" and ev["params"]["type"] in ("error", "warning"):
+                problems.append("console." + ev["params"]["type"] + ": " + " ".join(str(a.get("value", a.get("description"))) for a in ev["params"]["args"]))
+            elif m == "Log.entryAdded" and ev["params"]["entry"]["level"] in ("error", "warning"):
+                problems.append("log." + ev["params"]["entry"]["level"] + ": " + ev["params"]["entry"]["text"])
+        summary["browser_problems"] = problems
+        try:
+            cdp.call("Browser.close")
+        except Exception:
+            pass
+    finally:
+        try:
+            chrome.wait(timeout=5)
+        except Exception:
+            chrome.kill()
+        shutil.rmtree(profile, ignore_errors=True)
+    print(json.dumps(summary, indent=2))
+
+if __name__ == "__main__":
+    main()

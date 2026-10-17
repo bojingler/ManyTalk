@@ -96,6 +96,22 @@ fn accept_read_and_write_time_out() {
 }
 
 #[test]
+fn files_are_read_through_the_pool() {
+    let net = SyncNet::new(1);
+    let dir = std::env::temp_dir().join(format!("mt-net-sync-file-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("style.css");
+    std::fs::write(&file, b"body { margin: 0 }").unwrap();
+    assert_eq!(net.read_file(&file).unwrap(), b"body { margin: 0 }");
+    let missing = net.read_file(&dir.join("absent.css")).unwrap_err();
+    assert!(
+        matches!(missing.kind, NetErrorKind::Io(std::io::ErrorKind::NotFound)),
+        "{missing}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
 fn remote_binding_is_refused_without_the_flag() {
     let net = SyncNet::new(1);
     let any: SocketAddr = (Ipv4Addr::UNSPECIFIED, 0).into();

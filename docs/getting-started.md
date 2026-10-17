@@ -1,8 +1,8 @@
 # Getting started
 
-This walkthrough takes you from a checkout to evaluating ManyTalk code in a freshly built image.
-It reflects the state after "first light" (2026-10-17); facilities that are not yet available are
-listed at the end.
+This walkthrough takes you from a checkout to evaluating ManyTalk code in a freshly built image
+and in the browser. It reflects the state after "first light" (2026-10-17); facilities that are
+not yet available are listed at the end.
 
 ## 1. Prerequisites
 
@@ -122,16 +122,37 @@ python3 tools/conformance_results.py build/results.json --stage 1    # the miles
 The `Examples-ProgrammingModel` package holds the executable examples the specification requires
 (§33.6); [programming-model/](programming-model/README.md) has their narratives.
 
-## 6. Not yet available
+## 6. Open the browser tools
 
-- `manytalk serve` (the browser tools) is the remaining milestone-1 deliverable: the web server
-  and the transcript and workspace tools exist in the corpus but are not yet started from the CLI.
+The image serves its own development tools (ADR-008). `manytalk serve` starts the in-image web
+server on `127.0.0.1` with a fresh session token and prints the URL to open — the only place the
+token is shown:
+
+```sh
+$ target/release/manytalk serve
+serving http://127.0.0.1:8765/?token=3f2a9c0d6b8e4f1a7c5d2e9b0a6f4c3d
+press Ctrl-C to stop
+```
+
+Open that URL in Safari or Chrome. The **Workspace** evaluates the selection or the current
+line with **Do it** (Ctrl/Cmd-D) and shows the result; **Print it** (Ctrl/Cmd-P) inserts it
+after the selection. The **Transcript** shows what the image writes to `Transcript`: evaluate
+`Transcript show: 'hi'; cr. 3 + 4` and `hi` appears in the transcript pane while `7` appears in
+the workspace. Without the token the page answers `403`; `--port 0` picks a free port;
+`--assets-dir web/` serves the page from the working copy while you edit it. Ctrl-C stops the
+server. [web-tools.md](web-tools.md) has the protocol, the security headers and the interim
+process model (one cooperative process: evaluations run one at a time).
+
+## 7. Not yet available
+
 - Futures, tasks, actors, structured scopes and transactions arrive with milestones M2–M6; see
-  [roadmap.md](roadmap.md).
+  [roadmap.md](roadmap.md). Until then the web server runs as one cooperative process and the
+  class browser, inspector and debugger of the web tools are not there yet.
 
-## 7. Where to look next
+## 8. Where to look next
 
 - [development.md](development.md) — commands, repository map, work streams.
+- [web-tools.md](web-tools.md) — the browser tools: starting them, the protocol, adding a tool.
 - [architecture.md](architecture.md) and [adr/](adr/README.md) — the load-bearing layouts and the
   decisions behind them.
 - [conformance.md](conformance.md) — how the specification's required tests become matrix rows.

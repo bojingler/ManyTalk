@@ -33,5 +33,6 @@ SessionTokenTest >> testPrintingHidesTheText [
 	| token |
 	token := SessionToken withText: 'secret-token-text'.
 	self assert: (WebText indexOf: 'secret' in: token printString) equals: 0.
-	self assert: (token announcement: 8765) equals: 'ManyTalk web tools: http://127.0.0.1:8765/#token=secret-token-text'
+	self assert: (token urlForPort: 8765) equals: 'http://127.0.0.1:8765/?token=secret-token-text'.
+	self assert: (token announcement: 8765) equals: 'ManyTalk web tools: http://127.0.0.1:8765/?token=secret-token-text'
 ]

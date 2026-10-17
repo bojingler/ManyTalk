@@ -1,4 +1,4 @@
-"The per-launch secret that authenticates every browser connection (ADR-008, SECURITY.md): 128 bits of operating-system entropy as 32 lowercase hex digits. It is printed exactly once, by announceOn:port:, as the URL to open; printString never shows it; matches: compares every character so the time taken does not depend on where a wrong guess diverges."
+"The per-launch secret that authenticates every browser connection (ADR-008, SECURITY.md): 128 bits of operating-system entropy as 32 lowercase hex digits. It appears in clear exactly once, in the URL that opens the tool page (urlForPort:, printed by manytalk serve or announced by announceOn:port:), where it is the token query parameter that the server checks on the page and on the WebSocket upgrade; printString never shows it; matches: compares every character so the time taken does not depend on where a wrong guess diverges."
 Class {
 	#name : #SessionToken,
 	#superclass : #Object,
@@ -39,9 +39,15 @@ SessionToken >> matches: anObject [
 ]
 
 { #category : #announcing }
+SessionToken >> urlForPort: aPort [
+	"The URL that opens the tool page on 127.0.0.1 at aPort with the token as its query parameter."
+	^ 'http://127.0.0.1:', aPort printString, '/?token=', text
+]
+
+{ #category : #announcing }
 SessionToken >> announcement: aPort [
 	"The one line that reveals the token: the URL to open."
-	^ 'ManyTalk web tools: http://127.0.0.1:', aPort printString, '/#token=', text
+	^ 'ManyTalk web tools: ', (self urlForPort: aPort)
 ]
 
 { #category : #announcing }

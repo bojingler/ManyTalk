@@ -185,13 +185,20 @@ fn usage_and_unimplemented_commands() {
     assert_eq!(incomplete.status.code(), Some(2));
     assert!(stderr(&incomplete).contains("build needs -o <image>"));
 
-    let serve = manytalk(&["--reference", "serve"]);
-    assert_eq!(serve.status.code(), Some(2));
-    assert!(stderr(&serve).contains("not implemented yet"));
-    assert!(stderr(&serve).contains("reference mode"));
-    for command in ["serve", "pack"] {
-        assert_eq!(manytalk(&[command]).status.code(), Some(2));
-    }
+    let pack = manytalk(&["--reference", "pack"]);
+    assert_eq!(pack.status.code(), Some(2));
+    assert!(stderr(&pack).contains("not implemented yet"));
+    assert!(stderr(&pack).contains("reference mode"));
+    assert_eq!(manytalk(&["pack"]).status.code(), Some(2));
+    let serve_help = manytalk(&["help", "serve"]);
+    assert!(serve_help.status.success());
+    assert!(stdout(&serve_help).contains("--assets-dir"));
+    let bad_port = manytalk(&["serve", "--port", "http"]);
+    assert_eq!(bad_port.status.code(), Some(2));
+    assert!(stderr(&bad_port).contains("not a port number"));
+    let no_image = manytalk(&["serve", "--image", "/nonexistent/k.mtimage"]);
+    assert_eq!(no_image.status.code(), Some(1));
+    assert!(stderr(&no_image).contains("does not exist"));
 
     let missing = manytalk(&["inspect", "/nonexistent/x.mtimage"]);
     assert_eq!(missing.status.code(), Some(1));

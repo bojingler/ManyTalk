@@ -25,10 +25,20 @@ The script (standard library only) holds the routing table and writes one Tonel 
 Each asset method is `^ '<file contents with every quote doubled>' utf8Encoded`: a Smalltalk
 string literal is a UTF-8 value, so `utf8Encoded` reproduces the file bytes exactly (files must
 be valid UTF-8; line endings are kept as they are). `WebAssets class >> at:` maps a request path
-to the method, `contentTypeFor:` to the media type and `paths` lists every path served; a path
-outside the table is a 404, so there is no path traversal. Adding an asset means adding a row to
-`ROUTES` in `embed.py` and re-running it. Every other class in the corpus is hand-written;
+to the method, `contentTypeFor:` to the media type, `fileNameFor:` to the file under `web/`
+(for `--assets-dir`, below) and `paths` lists every path served; a path outside the table is a
+404, so there is no path traversal. Adding an asset means adding a row to `ROUTES` in
+`embed.py` and re-running it. Every other class in the corpus is hand-written;
 `WebAssets.class.st` is the only generated source and must not be edited.
+
+## Serving from disk: `manytalk serve --assets-dir web/`
+
+During UI work the embedded copy is bypassed: `HttpServer>>assetAt:` maps the request path to
+its file name with `WebAssets fileNameFor:` and reads `<assets-dir>/<file>` with
+`SystemFile read:` (the `fileRead` primitive of `mt-net`) on every request, so an edit shows on
+the next reload. Only the paths of the table are ever read; the CLI host grants the image read
+access to that one directory and refuses every other path. Rebuild the image with the
+regenerated class when the work is done; the two must agree, which `--check` verifies.
 
 ## Later: `mt-boot`
 
@@ -39,11 +49,7 @@ When the image builder embeds assets itself it keeps the class name, the selecto
    manifest next to the files) and materialises each file as a completed `ByteArray` value in
    the image, installing the `WebAssets` class-side methods as literal-returning compiled methods
    instead of compiling string literals through `utf8Encoded`.
-2. `manytalk serve --assets-dir web/` (development mode) makes `WebAssets at:` read the file
-   from disk on every request through a file-read primitive that `mt-net` does not provide yet
-   (it would join `mt_net::Operation` and `PRIMITIVES` as an external effect like the socket
-   operations). Until then, re-running `embed.py` and rebuilding the image is the development
-   loop.
+2. `manytalk serve --assets-dir web/` keeps working as it does today (`fileRead`, above).
 3. `manytalk verify` compares the embedded bytes with `web/`, the same way it compares compiled
    methods with their sources.
 
@@ -57,5 +63,6 @@ forbidden by that policy, the custom elements build light DOM and are styled by 
 rather than by shadow-DOM style sheets. Scripts are loaded as three `<script type="module">`
 elements in order (`app.js` first); the tool modules import `client` from `app.js`, and `app.js`
 imports nothing from them, so there is no circular import. The session token reaches the page
-through the URL hash (`/#token=…`, removed from the address bar when read), this tab's
-`sessionStorage`, or the token form; it is never passed to `prompt()`, `alert()` or the console.
+through the URL query (`/?token=…`, which the server requires to serve the page at all and which
+therefore stays in the address bar so that a reload works), this tab's `sessionStorage`, or the
+token form; it is never passed to `prompt()`, `alert()` or the console.

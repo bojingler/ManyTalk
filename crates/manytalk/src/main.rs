@@ -8,7 +8,7 @@
 //! | `inspect <image>` | M1b |
 //! | `verify <corpus-dir> <image>` | M1b |
 //! | `run --eval <expression> [--image <image>]` / `run <image>` | M1 |
-//! | `serve [--assets-dir <dir>]` | M1c |
+//! | `serve [--image <image>] [--port <n>] [--assets-dir <dir>]` | M1 |
 //! | `test [--image <image>] [--filter <substring>] [--coverage -o <results.json>]` | M1 |
 //! | `pack` | M10 |
 //!
@@ -17,8 +17,10 @@
 //! one back; `verify` recompiles the corpus and compares the content hash and the versions
 //! with the image header; `run` loads the image into `mt-interp` with the `mt-values`
 //! adapters ([`services`]) and the CLI host ([`host`]) and evaluates an expression or the
-//! entry point ([`run`]). The commands of later milestones report that they are not
-//! implemented and exit with status 2, so scripts fail loudly rather than silently.
+//! entry point ([`run`]); `serve` starts the image's own web server and prints the URL of the
+//! browser tools ([`serve`], ADR-008); `test` runs the image's SUnit tests ([`mod@test`]). The
+//! commands of later milestones report that they are not implemented and exit with status 2,
+//! so scripts fail loudly rather than silently.
 //!
 //! Values in a built image are completed and value classes declared by
 //! [`mt_boot::ValuesCompleter`], the [`mt_boot::ValueCompleter`] over `mt_values::Values`
@@ -28,6 +30,7 @@ mod build;
 mod cli;
 mod host;
 mod run;
+mod serve;
 mod services;
 mod session;
 mod test;

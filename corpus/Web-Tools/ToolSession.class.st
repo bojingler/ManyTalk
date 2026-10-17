@@ -1,4 +1,4 @@
-"One browser tab's session over an authenticated WebSocketConnection (ADR-008). run reads requests of the form { id, op, args }, dispatches op and answers { id, result } or { id, error: { tag, text } }; server push takes the form { event, data }. Operations: eval.evaluate with args source evaluates Smalltalk source and answers { printString, className }; transcript.subscribe and transcript.unsubscribe switch transcript.output events ({ text }) on and off for this session; session.ping answers pong. Unknown operations get the error tag unknownOperation, unreadable requests badRequest, failed evaluations evaluationFailed with the exception description. Everything here is logical reflection (section 28.1); no diagnostic view is exposed."
+"One browser tab's session over an authenticated WebSocketConnection (ADR-008). Requests have the form { id, op, args }; each is dispatched on op and answered with { id, result } or { id, error: { tag, text } }; server push takes the form { event, data }. HttpServer drives the session one message at a time with step whenever the connection has input (the M1 single-process server); run is the loop a Task per connection runs from M2; close ends the session from the server side. Operations: eval.evaluate with args source evaluates Smalltalk source and answers { printString, className }; transcript.subscribe and transcript.unsubscribe switch transcript.output events ({ text }) on and off for this session; session.ping answers pong. Unknown operations get the error tag unknownOperation, unreadable requests badRequest, failed evaluations evaluationFailed with the exception description. Everything here is logical reflection (section 28.1); no diagnostic view is exposed."
 Class {
 	#name : #ToolSession,
 	#superclass : #Object,
@@ -16,20 +16,40 @@ ToolSession >> setConnection: aWebSocketConnection [
 	connection := aWebSocketConnection
 ]
 
+{ #category : #accessing }
+ToolSession >> connection [
+	^ connection
+]
+
 { #category : #running }
 ToolSession >> run [
 	"Serve requests until the connection closes; whatever happens, stop listening to the Transcript."
-	[ [ self step ] whileTrue ] ensure: [ self unsubscribeTranscript ]
+	[ [ self step ] whileTrue ] ensure: [ self finish ]
 ]
 
 { #category : #running }
 ToolSession >> step [
-	"Handle one message; false once the connection is done. Binary messages are ignored."
+	"Handle one message; false once the connection is done, after which the session no longer listens to the Transcript. Binary messages are ignored."
 	| message |
 	message := connection receiveMessage.
-	message isNil ifTrue: [ ^ false ].
+	message isNil ifTrue: [
+		self finish.
+		^ false ].
 	message isText ifTrue: [ self handleText: message text ].
 	^ true
+]
+
+{ #category : #running }
+ToolSession >> finish [
+	"The connection is done: stop listening to the Transcript."
+	self unsubscribeTranscript
+]
+
+{ #category : #running }
+ToolSession >> close [
+	"End the session from the server side: stop listening and close the connection."
+	self finish.
+	connection close
 ]
 
 { #category : #dispatching }

@@ -1,4 +1,4 @@
-"A TCP connection accepted by a NetListener, identified by the small integer handle mt-net hands out. Reads are buffered so readUntilDoubleCrlf:timeout: (the HTTP head) and next:timeout: (bodies and WebSocket frames) can be mixed freely; a write either sends everything or signals NetError. Timeouts are milliseconds, nil waits indefinitely. Every primitive is described in PRIMITIVES.md; a failed primitive falls through to the method body, which signals NetError."
+"A TCP connection accepted by a NetListener, identified by the small integer handle mt-net hands out. Reads are buffered so readUntilDoubleCrlf:timeout: (the HTTP head) and next:timeout: (bodies and WebSocket frames) can be mixed freely; poll: asks whether input is waiting without consuming it, which is how the single-process server of M1 serves several connections in turn; a write either sends everything or signals NetError. Timeouts are milliseconds, nil waits indefinitely. Every primitive is described in PRIMITIVES.md; a failed primitive falls through to the method body, which signals NetError."
 Class {
 	#name : #NetSocket,
 	#superclass : #Object,
@@ -80,6 +80,20 @@ NetSocket >> fill: milliseconds [
 	buffer := position > buffer size
 		ifTrue: [ chunk ]
 		ifFalse: [ (buffer copyFrom: position to: buffer size), chunk ].
+	position := 1.
+	^ true
+]
+
+{ #category : #reading }
+NetSocket >> poll: milliseconds [
+	"Whether input is waiting: true when bytes are buffered, when bytes arrive within milliseconds (they are buffered for the next read), or when the peer has closed the connection (the next read then finds end of file); false when the time passes without input. External effect; a timeout is never an error."
+	| chunk |
+	self available > 0 ifTrue: [ ^ true ].
+	open ifFalse: [ ^ true ].
+	chunk := self class primRead: handle max: self class readChunkSize timeout: milliseconds.
+	chunk isNil ifTrue: [ ^ false ].
+	chunk size = 0 ifTrue: [ ^ true ].
+	buffer := chunk.
 	position := 1.
 	^ true
 ]

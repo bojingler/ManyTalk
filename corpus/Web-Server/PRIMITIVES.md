@@ -22,7 +22,8 @@ semantics, failure, effect category (§30.1).
   `clockSleepMillis` block in the operating system; the interpreter submits them to the
   bounded blocking-service pool (§27.1) and parks the invoking logical process until the
   completion arrives. In M1 the single interpreter thread waits on the completion
-  (`mt_net::SyncNet`). Every other primitive completes in bounded time and may run inline.
+  (`mt_net::SyncNet`). Every other primitive completes in bounded time and may run inline
+  (`fileRead` runs on the pool too, but a local file read is bounded).
 - **Address policy** (ADR-008, SECURITY.md): `netListen` binds `127.0.0.1` only. `mt-net` can
   bind another address only when the Rust caller passes `allow_remote`, and no primitive in the
   image exposes that flag.
@@ -43,6 +44,7 @@ semantics, failure, effect category (§30.1).
 | `clockWallMillis` | — | Milliseconds since 1970-01-01T00:00:00Z; may jump. | Unavailable → `Error`. | external effect |
 | `clockSleepMillis` | `ms` | Suspends the calling process for `ms` milliseconds; answers `nil`. | Unavailable → `Error`. | suspension |
 | `entropyBytes` | `count` (0–65 536) | Answers a `ByteArray` of `count` operating-system random bytes (§30.4: external entropy, not the process-local generator). | No source on this platform, `count` too large → `Error`. | external effect |
+| `fileRead` | `path` (a `String`) | Answers a `ByteArray` with the whole contents of the file at `path` (at most 16 MiB), as the host resolves it. The host decides which files an image may read: `manytalk serve --assets-dir <dir>` grants the files inside `<dir>` (the path is canonicalised and must stay under it), every other command refuses every read. | Refused path, missing or unreadable file, directory, file too large → `Error`. | external effect |
 
 ## Who calls what
 
@@ -52,8 +54,9 @@ semantics, failure, effect category (§30.1).
 | `NetSocket` | `netRead`, `netWrite`, `netShutdown`, `netClose` |
 | `SystemClock` | `clockMonotonicMillis`, `clockWallMillis`, `clockSleepMillis` |
 | `SystemEntropy` | `entropyBytes` |
+| `SystemFile` | `fileRead` |
 
 Nothing else in `Web-Server`, `Web-Assets` or `Web-Tools` touches a primitive; everything above
-the four wrapper classes is ordinary Smalltalk (`Sha1`, `Base64`, `Json`, HTTP and WebSocket
+the five wrapper classes is ordinary Smalltalk (`Sha1`, `Base64`, `Json`, HTTP and WebSocket
 framing), tested with RFC vectors against `MemorySocket` so that the suite runs without a
 network.

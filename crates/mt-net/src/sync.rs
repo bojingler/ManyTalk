@@ -5,6 +5,7 @@
 //! the logical process; the pool side is unchanged.
 
 use std::net::{Ipv4Addr, SocketAddr};
+use std::path::Path;
 use std::time::Duration;
 
 use crate::entropy;
@@ -194,5 +195,15 @@ impl SyncNet {
     /// A fresh session token (see [`entropy::session_token`]).
     pub fn session_token(&self) -> Result<String, NetError> {
         Ok(entropy::hex(&self.entropy(entropy::SESSION_TOKEN_BYTES)?))
+    }
+
+    /// The whole contents of the file at `path` (at most [`MAX_FILE_BYTES`](crate::MAX_FILE_BYTES)).
+    pub fn read_file(&self, path: &Path) -> Result<Vec<u8>, NetError> {
+        match self.run(Operation::ReadFile {
+            path: path.to_path_buf(),
+        })? {
+            Outcome::FileContents(bytes) => Ok(bytes),
+            other => Err(unexpected(&other)),
+        }
     }
 }

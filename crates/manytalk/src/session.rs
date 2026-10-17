@@ -35,7 +35,7 @@ use mt_interp::{Interpreter, Step, VmError};
 use mt_process::Process;
 use mt_values::Values;
 
-use crate::host::{CliHost, ReportSink};
+use crate::host::{CliHost, HostSettings, ReportSink};
 use crate::services::{BigIntegerAdapter, ValuesAdapter};
 
 /// The image `run` and `test` use when none is given; built from `corpus/` when it does not
@@ -116,6 +116,8 @@ pub struct Session {
     pub values: Rc<RefCell<Values>>,
     /// Unhandled-exception reports and the transcript buffer.
     pub reports: Rc<ReportSink>,
+    /// Host policy the command may adjust: transcript retention, file access.
+    pub settings: Rc<HostSettings>,
     /// This binary's primitive table.
     pub effects: BTreeMap<String, EffectCategory>,
     /// Whether the heap is post-boot (`image_flags::IMAGE_FLAG_BOOTED`).
@@ -129,6 +131,7 @@ impl Session {
         let values = Rc::new(RefCell::new(values));
         let effects = primitive_effects();
         let reports = Rc::new(ReportSink::default());
+        let settings = Rc::new(HostSettings::default());
         let mut interp = Interpreter::new(&heap);
         interp.set_value_semantics(Box::new(ValuesAdapter(values.clone())));
         interp.set_big_integers(Box::new(BigIntegerAdapter(values.clone())));
@@ -137,12 +140,14 @@ impl Session {
             effects.clone(),
             echo,
             reports.clone(),
+            settings.clone(),
         )));
         Session {
             heap,
             interp,
             values,
             reports,
+            settings,
             effects,
             booted,
         }
@@ -221,6 +226,18 @@ impl Session {
     /// The interned Symbol spelled `name`, if the image has it.
     pub fn symbol(&self, name: &str) -> Option<Oop> {
         ImageView::new(&self.heap).ok()?.find_symbol(name)
+    }
+
+    /// Runs `process` to its final outcome without a step budget: for `serve`, whose server
+    /// loop is meant to run until the process is stopped. Yields are resumed at once (there
+    /// is no other process to run in M1).
+    pub fn run_unbounded(&mut self, process: &mut Process) -> Step {
+        loop {
+            match self.interp.run(&mut self.heap, process) {
+                Step::Continue | Step::Yield => {}
+                other => return other,
+            }
+        }
     }
 
     /// Steps `process` until it yields its final outcome or exhausts the budget.

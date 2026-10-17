@@ -6,8 +6,10 @@
 //   server push  { "event": "ns.name", "data": ... }
 //
 // The session token is presented once, as the `token` query parameter of the upgrade request.
-// It comes from the URL hash (`#token=...`, removed from the address bar once read), from this
-// tab's sessionStorage, or from the token form; it is never shown in a prompt() or logged.
+// It comes from the page URL (`/?token=...`, the URL `manytalk serve` prints; the server opens
+// the page itself only with it, so the query stays in the address bar and a reload works),
+// from this tab's sessionStorage, or from the token form; it is never shown in a prompt() or
+// logged.
 //
 // The tool modules (`mt-transcript.js`, `mt-workspace.js`) import `client` from this module;
 // this module imports none of them, so there is no import cycle.
@@ -217,17 +219,8 @@ export const client = new MtClient(webSocketUrl());
 // ---------------------------------------------------------------------------------------------
 // Token handling and page glue.
 
-function tokenFromHash() {
-  const match = /(?:^#|&)token=([^&]+)/.exec(location.hash);
-  if (!match) {
-    return '';
-  }
-  history.replaceState(null, '', location.pathname + location.search);
-  try {
-    return decodeURIComponent(match[1]);
-  } catch {
-    return '';
-  }
+function tokenFromQuery() {
+  return new URLSearchParams(location.search).get('token') ?? '';
 }
 
 function rememberToken(token) {
@@ -279,7 +272,7 @@ if (form && input && status) {
   });
 }
 
-const initialToken = tokenFromHash() || rememberedToken();
+const initialToken = tokenFromQuery() || rememberedToken();
 if (initialToken) {
   rememberToken(initialToken);
 }

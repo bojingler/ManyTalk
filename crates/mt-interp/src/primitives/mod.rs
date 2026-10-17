@@ -520,6 +520,7 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("clockSleepMillis", E::Suspension, system::host_operation),
     entry("clockWallMillis", E::External, system::host_operation),
     entry("entropyBytes", E::External, system::host_operation),
+    entry("fileRead", E::External, system::host_operation),
     entry("netAccept", E::Suspension, system::host_operation),
     entry("netClose", E::External, system::host_operation),
     entry("netListen", E::External, system::host_operation),
@@ -587,7 +588,7 @@ mod tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(sorted.len(), names.len(), "duplicate primitive names");
-        assert_eq!(PRIMITIVES.len(), 119 + 11);
+        assert_eq!(PRIMITIVES.len(), 119 + 12);
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         assert_eq!(
             lookup(b"blockValue"),

@@ -80,6 +80,7 @@ pub static PRIMITIVES: &[(&str, PrimitiveEffect)] = &[
     ("clockWallMillis", PrimitiveEffect::ExternalEffect),
     ("clockSleepMillis", PrimitiveEffect::Suspension),
     ("entropyBytes", PrimitiveEffect::ExternalEffect),
+    ("fileRead", PrimitiveEffect::ExternalEffect),
 ];
 
 /// The primitives whose completion is asynchronous: the logical process that invoked them is
@@ -129,6 +130,11 @@ mod tests {
             Some(PrimitiveEffect::ExternalEffect)
         );
         assert_eq!(primitive_effect("fileRead:"), None);
+        assert_eq!(
+            primitive_effect("fileRead"),
+            Some(PrimitiveEffect::ExternalEffect)
+        );
+        assert!(!primitive_may_suspend("fileRead"));
         assert!(primitive_may_suspend("netRead"));
         assert!(!primitive_may_suspend("netListen"));
         assert!(PrimitiveEffect::ExternalEffect.is_irrevocable());

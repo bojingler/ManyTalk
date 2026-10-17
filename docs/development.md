@@ -22,6 +22,7 @@
 | `python3 tools/conformance_sync.py [--sync\|--check\|--report]` | Link `<conforms: 'ID'>` pragmas in `corpus/` to matrix rows; `--sync` flips missing → planned |
 | `python3 tools/conformance_results.py RESULTS.json [--stage N]` | Record a test run (results schema in `docs/conformance.md`) as passing/failing; `--stage N` is the milestone gate |
 | `python3 -B -m unittest discover -s tools/tests` | Tests of the Python tools (gate in `scripts/check.sh`) |
+| `python3 tools/browser_check.py <url> <screenshot.png>` | Drive the served tool page in headless Chrome over DevTools: connection, evaluation, transcript, console problems, screenshot (`docs/web-tools.md`) |
 | `python3 web/embed.py [--check]` | Regenerate (or verify) `corpus/Web-Assets/WebAssets.class.st` from `web/` |
 | `cargo test -p mt-boot --test corpus` | Read and compile the whole corpus; fails on any read or compile error |
 | `MANYTALK_PHARO_SOURCES=<file> cargo test -p mt-syntax --release -- pharo` | Parser acceptance over the Pharo 12 sources (skipped without the variable) |
@@ -32,7 +33,7 @@
 | `manytalk run --eval '3+4' [--image PATH]` | Evaluate an expression headlessly in the image (built from `corpus/` when missing) |
 | `manytalk inspect build/kernel.mtimage` | Describe an image: header, segments, classes, primitives, well-known classes |
 | `manytalk test [--image PATH] [--filter TEXT] [--coverage -o build/results.json]` | Run the image's SUnit tests, one logical process per test; `--coverage` writes the results schema that `tools/conformance_results.py` ingests; `--reference` (deterministic executor) from M2 |
-| `manytalk serve` | Web tools on 127.0.0.1 with a session token (from M1) |
+| `manytalk serve [--image PATH] [--port N] [--assets-dir web/]` | Start the image's web server on 127.0.0.1: prints `serving http://127.0.0.1:<port>/?token=…` once and serves the browser transcript and workspace until Ctrl-C; `--assets-dir` serves the page from disk while developing `web/` (docs/web-tools.md) |
 
 ## Repository map
 

@@ -1,10 +1,16 @@
-"A server-side WebSocket of RFC 6455 over a NetSocket (or a MemorySocket in tests). The class side completes the opening handshake: Sec-WebSocket-Accept is the Base64 of the SHA-1 of the client key and the GUID (section 4.2.2). receiveMessage answers complete text or binary messages, reassembling fragments and answering pings on the way; the send methods write unmasked frames; close performs an orderly close. Protocol violations are answered with status 1002 and end the connection. One connection is driven by one logical process at a time; in M2 that process is a Task per connection."
+"A server-side WebSocket of RFC 6455 over a NetSocket (or a MemorySocket in tests). The class side completes the opening handshake: Sec-WebSocket-Accept is the Base64 of the SHA-1 of the client key and the GUID (section 4.2.2). receiveMessage answers complete text or binary messages, reassembling fragments and answering pings on the way; the send methods write unmasked frames; close performs an orderly close. Protocol violations are answered with status 1002 and end the connection. receiveMessage is called once input is waiting (HttpServer polls the socket first) and then waits at most frameTimeoutMillis for the rest of a frame, so a stalled peer cannot hold the server. One connection is driven by one logical process at a time; in M2 that process is a Task per connection."
 Class {
 	#name : #WebSocketConnection,
 	#superclass : #Object,
 	#instVars : [ 'socket', 'open' ],
 	#category : 'Web-Server'
 }
+
+{ #category : #constants }
+WebSocketConnection class >> frameTimeoutMillis [
+	"How long the rest of a frame may take to arrive once its first bytes have; a peer that stalls longer is treated as gone (NetError, which receiveMessage turns into the end of the connection)."
+	^ 10000
+]
 
 { #category : #constants }
 WebSocketConnection class >> guid [
@@ -69,7 +75,7 @@ WebSocketConnection >> readMessage [
 	messageOpcode := nil.
 	writer := nil.
 	[ true ] whileTrue: [ | frame |
-		frame := WebSocketFrame readFrom: socket timeout: nil.
+		frame := WebSocketFrame readFrom: socket timeout: self class frameTimeoutMillis.
 		frame isMasked ifFalse: [ ^ WebSocketError signal: 'client frame is not masked' ].
 		frame isControl
 			ifTrue: [ (self handleControl: frame) ifFalse: [ ^ nil ] ]

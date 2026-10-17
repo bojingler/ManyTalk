@@ -16,11 +16,19 @@
 //! worker re-checks the deadline, the handle's closed flag and the pool's stop flag. This is
 //! what makes [`ServicePool::shutdown`] terminate; replacing the polling with `poll(2)`/kqueue
 //! would need a dependency and an ADR-007 amendment.
+//!
+//! Files: [`Operation::ReadFile`] (`fileRead`) reads one whole file of at most
+//! [`MAX_FILE_BYTES`]; it exists for `manytalk serve --assets-dir`, which serves the browser
+//! tool assets from disk during development (ADR-008). The pool reads any path it is given;
+//! the policy of which paths an image may read belongs to the host that forwards the
+//! primitive (the CLI limits reads to the assets directory).
 
 use std::collections::{HashMap, VecDeque};
 use std::fmt;
+use std::fs;
 use std::io::{self, Read, Write};
 use std::net::{self, SocketAddr, TcpListener, TcpStream};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -38,6 +46,10 @@ pub const ACCEPT_POLL: Duration = Duration::from_millis(5);
 
 /// Largest single read (bounds the buffer the image must hold).
 pub const MAX_READ_BYTES: usize = 1 << 20;
+
+/// Largest file [`Operation::ReadFile`] reads whole (the browser tool assets are a few
+/// kilobytes each; the bound keeps a mistaken path from filling the heap).
+pub const MAX_FILE_BYTES: usize = 16 << 20;
 
 /// A listener or connection handle; `0` is never valid.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
@@ -120,6 +132,12 @@ pub enum Operation {
         /// How many bytes (`0..=MAX_ENTROPY_BYTES`).
         count: usize,
     },
+    /// `fileRead` — the whole contents of one file of at most [`MAX_FILE_BYTES`] (an external
+    /// input, §30.1); for serving the tool assets from disk during development.
+    ReadFile {
+        /// The file, as the host resolved it.
+        path: PathBuf,
+    },
 }
 
 impl Operation {
@@ -137,6 +155,7 @@ impl Operation {
             Self::WallMillis => "clockWallMillis",
             Self::Sleep { .. } => "clockSleepMillis",
             Self::Entropy { .. } => "entropyBytes",
+            Self::ReadFile { .. } => "fileRead",
         }
     }
 
@@ -190,6 +209,8 @@ pub enum Outcome {
     Slept,
     /// Entropy bytes.
     Entropy(Vec<u8>),
+    /// The contents of the file.
+    FileContents(Vec<u8>),
 }
 
 /// A finished operation.
@@ -548,6 +569,20 @@ fn worker_loop(shared: &Shared) {
     }
 }
 
+/// Reads one whole file of at most [`MAX_FILE_BYTES`]; a directory, a missing or unreadable
+/// file is the operating system's error, a larger file [`NetErrorKind::InvalidArgument`]. The
+/// message names no path (SECURITY.md: no data in error messages).
+fn read_file(path: &Path) -> Result<Outcome, NetError> {
+    let length = fs::metadata(path)?.len();
+    if length > MAX_FILE_BYTES as u64 {
+        return Err(NetError::new(
+            NetErrorKind::InvalidArgument,
+            format!("the file is larger than the {MAX_FILE_BYTES}-byte limit of fileRead"),
+        ));
+    }
+    Ok(Outcome::FileContents(fs::read(path)?))
+}
+
 /// The time left until `deadline`, or `None` when it has passed; `Some(None)` means no
 /// deadline.
 fn remaining(deadline: Option<Instant>) -> Option<Option<Duration>> {
@@ -605,6 +640,7 @@ impl Shared {
             Operation::WallMillis => Ok(Outcome::WallMillis(clock::wall_millis())),
             Operation::Sleep { duration } => self.sleep(duration),
             Operation::Entropy { count } => entropy::bytes(count).map(Outcome::Entropy),
+            Operation::ReadFile { path } => read_file(&path),
         }
     }
 
@@ -780,6 +816,9 @@ mod tests {
                 duration: Duration::ZERO,
             },
             Operation::Entropy { count: 1 },
+            Operation::ReadFile {
+                path: PathBuf::from("assets/app.js"),
+            },
         ];
         assert_eq!(operations.len(), crate::PRIMITIVES.len());
         for operation in &operations {
@@ -807,6 +846,32 @@ mod tests {
             PrimitiveEffect::Suspension
         );
         assert_eq!(Handle(3).to_string(), "#3");
+        assert_eq!(
+            Operation::ReadFile {
+                path: PathBuf::new()
+            }
+            .effect(),
+            PrimitiveEffect::ExternalEffect
+        );
+    }
+
+    #[test]
+    fn files_are_read_whole_and_missing_ones_fail() {
+        let dir = std::env::temp_dir().join(format!("mt-net-read-file-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("asset.txt");
+        fs::write(&file, b"first light").unwrap();
+        assert_eq!(
+            read_file(&file).unwrap(),
+            Outcome::FileContents(b"first light".to_vec())
+        );
+        assert!(matches!(
+            read_file(&dir.join("missing.txt")).unwrap_err().kind,
+            NetErrorKind::Io(io::ErrorKind::NotFound)
+        ));
+        // A directory is not a file; the operating system's error, not a panic.
+        assert!(read_file(&dir).is_err());
+        let _ = fs::remove_dir_all(&dir);
     }
 
     #[test]

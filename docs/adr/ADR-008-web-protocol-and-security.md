@@ -19,11 +19,15 @@ server is by design a remote-code-execution endpoint for whoever can reach it.
   `SharedStorage` from stage 4. Rust serves bytes only.
 - **Binding and authentication.** Bind `127.0.0.1` on a configurable port (default 8765). A
   per-launch random session token (16 bytes of entropy, hex) is printed to the console once, as
-  the URL `http://127.0.0.1:PORT/#token=…`; the page moves the token from the URL fragment into
-  the tab's `sessionStorage` and presents it as `?token=` on the WebSocket upgrade, which is
-  checked before any other upgrade validation (403 before 400). After that the connection is
-  authenticated for its lifetime. No token, no service. No TLS in the baseline (loopback only);
-  binding elsewhere requires an explicit `allow_remote` flag that is off.
+  the URL `http://127.0.0.1:PORT/?token=…`; the tool page itself is served only with that query
+  parameter (so the page is not reachable without the token, and a reload keeps working because
+  the query stays in the address bar), the static assets under `/web/` are public, and the page
+  keeps the token in the tab's `sessionStorage` and presents it as `?token=` on the WebSocket
+  upgrade, which is checked before any other upgrade validation (403 before 400). After that the
+  connection is authenticated for its lifetime. No token, no service. No TLS in the baseline
+  (loopback only); binding elsewhere requires an explicit `allow_remote` flag that is off.
+  (Amended 2026-10-17: the original text carried the token in the URL fragment, which the server
+  never sees; moving it to the query lets the server gate the page as well.)
 - **Protocol.** One WebSocket per browser tab. Requests `{ "id": n, "op": "ns.name", "args":
   {...} }`; replies `{ "id": n, "result": ... }` or `{ "id": n, "error": { "tag": ..., "text":
   ... } }`; server push `{ "event": "ns.name", "data": ... }`. Namespaces separate logical from
@@ -53,18 +57,70 @@ server is by design a remote-code-execution endpoint for whoever can reach it.
 
 ## Status of the M1 implementation (2026-10-17)
 
-`mt-net` provides the blocking-service pool and primitive table (`netListen:`,
-`netLocalPort:`, `netAccept:timeout:`, `netRead:max:timeout:`, `netWrite:bytes:timeout:`,
-`netShutdown:`, `netClose:`, `clockMonotonicMillis`, `clockWallMillis`, `clockSleepMillis:`,
-`entropyBytes:`); `corpus/Web-Server` implements HTTP/1.1, RFC 6455 WebSockets, SHA-1, Base64
-and JSON in ManyTalk with RFC test vectors; `corpus/Web-Tools` implements `ToolSession` with the
-ops `eval.evaluate`, `transcript.subscribe`/`unsubscribe` and `session.ping`; `web/` holds
-`<mt-transcript>` and `<mt-workspace>`, embedded into `corpus/Web-Assets` by `web/embed.py`.
-Until M2 provides tasks, `HttpServer run` serves one connection to completion before accepting
-the next, so one browser tab is the supported configuration.
+`mt-net` provides the blocking-service pool and primitive table (`netListen`, `netLocalPort`,
+`netAccept`, `netRead`, `netWrite`, `netShutdown`, `netClose`, `clockMonotonicMillis`,
+`clockWallMillis`, `clockSleepMillis`, `entropyBytes`, `fileRead`); `corpus/Web-Server`
+implements HTTP/1.1, RFC 6455 WebSockets, SHA-1, Base64 and JSON in ManyTalk with RFC test
+vectors; `corpus/Web-Tools` implements `ToolSession` with the ops `eval.evaluate`,
+`transcript.subscribe`/`unsubscribe` and `session.ping`; `web/` holds `<mt-transcript>` and
+`<mt-workspace>`, embedded into `corpus/Web-Assets` by `web/embed.py`. `manytalk serve` starts
+the server and the browser transcript shows evaluation output (first light of the tools,
+2026-10-17). The user guide is `docs/web-tools.md`.
+
+## Implementation notes (M1, 2026-10-17)
+
+What landed with `manytalk serve` (work stream E2), and the interim it records:
+
+- **The command.** `manytalk serve [--image <image>] [--port <n>] [--assets-dir <dir>]`
+  (`crates/manytalk/src/serve.rs`) opens or builds the image, compiles
+  `WebTools serverOn: <port> assetsDir: <dir>` as a doit, runs it in a fresh process, sends
+  `start` and `url` to the server inside that process (the server's oop is pinned across the
+  sends, `Interpreter::pinned`), prints `serving http://127.0.0.1:<port>/?token=<token>` and a
+  hint to standard output, and re-arms the process with `run`, driven without a step budget
+  (`Session::run_unbounded`). Nothing about connections or sessions lives in Rust; Rust serves
+  no bytes beyond the socket primitives. Ctrl-C ends the process (std has no signal API, and
+  there is nothing to flush: the image on disk is untouched). Transcript output is not echoed
+  and not buffered while serving (`HostSettings::discard_transcript`): the browser sessions
+  receive it through `Transcript addListener:`.
+- **Process model (interim).** The interpreter has one logical process at a time and no
+  scheduler, so `HttpServer run` is one cooperative process: it polls the listener with a short
+  timeout (`pollTimeoutMillis`, 10 ms, while connections are open; `acceptTimeoutMillis`, 1 s,
+  otherwise), keeps a table of `ServerConnection`s (socket, time of acceptance, session) and
+  gives each one a turn when `NetSocket>>poll:` reports input: a connection without a session is
+  served its one request (`handleConnection:`), an upgraded connection's session is stepped one
+  message (`ToolSession>>step`); a connection silent for `headTimeoutMillis` (10 s) is dropped,
+  and a WebSocket frame whose remainder stalls longer than `frameTimeoutMillis` (10 s) ends its
+  connection. Several tabs and reloads work; evaluations run one at a time in the server's
+  process, and one that does not return blocks the server. The `onWebSocket:` block now answers
+  a session object (`step`, `close`) instead of running the connection to completion; `ToolSession
+  run` remains the loop a `Task` per connection will run in M2, and `EchoSession` is the test
+  session. This replaces the earlier "one connection to completion" interim; the design of the
+  Decision (one logical process per connection, listener and sessions as actors, sessions in
+  `SharedStorage`) is unchanged and arrives with M2–M4.
+- **Token on the page.** The URL carries `?token=` (see the amended Decision); `GET /` and
+  `/index.html` answer 403 without it; `/web/*` is public. `SessionToken>>urlForPort:` is the one
+  method that spells the token out; `HttpServer>>url` answers it and the CLI prints it.
+- **`fileRead` and `--assets-dir`.** The open question of a file-read primitive is resolved:
+  `mt_net::Operation::ReadFile` (`fileRead`, external effect, at most 16 MiB) is in the
+  primitive tables of `mt-net` and `mt-interp`, documented in `corpus/Web-Server/PRIMITIVES.md`,
+  wrapped by `SystemFile class >> read:`. Which paths an image may read is the host's policy: the
+  CLI refuses every read unless `--assets-dir` was given and then serves files inside that
+  canonical directory only (`HostSettings::file_root`, `resolve_under`). `HttpServer>>assetAt:`
+  maps request paths to file names through the generated `WebAssets fileNameFor:`, so only the
+  asset table's paths are ever read, on every request — edits to `web/` show on reload without a
+  rebuild. `mt-boot` embedding (web/EMBED.md) remains future work.
+- **Tests.** `HttpServerTest` covers the token-gated page, public assets, the connection table,
+  stepping an upgraded session, dropping silent connections and shutdown over `MemorySocket`s;
+  `crates/manytalk/tests/serve.rs` starts the binary with `--port 0`, parses the printed URL,
+  checks 403/200/404 with `std::net::TcpStream`, performs the RFC 6455 handshake and the
+  `transcript.subscribe` / `eval.evaluate` / `session.ping` / close exchange (the `3 + 4` reply
+  contains `7`, the `Transcript show: 'hi'` event arrives before it), opens a second tab while
+  the first is connected, checks that standard output holds nothing but the URL and the hint,
+  and serves a modified `style.css` from `--assets-dir`.
 
 ## Open questions
 
-- A file-read primitive so `manytalk serve --assets-dir web/` can serve from disk.
 - Passing the network error kind into the image (for example `<primitive: #name error: code>`).
 - Optional TLS or Unix-socket binding for remote development scenarios (not baseline).
+- A clean stop from the terminal (today Ctrl-C ends the process; a `session.stop` operation or a
+  stdin watcher would let `HttpServer stop` run `shutDown`).

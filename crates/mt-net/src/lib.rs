@@ -24,8 +24,9 @@
 //!   so [`ServicePool::shutdown`] always terminates and closing a handle wakes its users.
 //! - Nothing in this crate prints or logs; error messages carry no addresses, tokens or
 //!   payload bytes (SECURITY.md).
-//! - Files are not implemented yet (`--assets-dir` serving arrives with the CLI milestone);
-//!   file operations will join [`Operation`] and [`PRIMITIVES`] in the same way.
+//! - The one file operation, [`Operation::ReadFile`] (`fileRead`), reads a whole file of at
+//!   most [`MAX_FILE_BYTES`] for `manytalk serve --assets-dir`; which paths an image may read is
+//!   the host's policy (the CLI limits reads to that directory), not this crate's.
 
 pub mod clock;
 pub mod effect;
@@ -39,7 +40,7 @@ pub use effect::{
 };
 pub use error::{NetError, NetErrorKind};
 pub use pool::{
-    ACCEPT_POLL, Completion, CompletionQueue, Handle, MAX_READ_BYTES, Operation, OperationId,
-    Outcome, ServicePool, WAIT_SLICE,
+    ACCEPT_POLL, Completion, CompletionQueue, Handle, MAX_FILE_BYTES, MAX_READ_BYTES, Operation,
+    OperationId, Outcome, ServicePool, WAIT_SLICE,
 };
 pub use sync::SyncNet;

@@ -1,5 +1,7 @@
 // <mt-transcript>: shows the image's Transcript output pushed as 'transcript.output' events
 // ({ "text": "..." }), auto-scrolls while the view is at the bottom, and can be cleared.
+// The text method is appendText, not append: a method named append would shadow the DOM's
+// Element.append that #build relies on to attach the toolbar and the output element.
 // Light DOM only: the page's strict Content-Security-Policy forbids inline <style> elements,
 // so styling lives in style.css under the .mt-transcript-* classes.
 
@@ -18,7 +20,7 @@ class MtTranscript extends HTMLElement {
     this.#unsubscribe.push(
       client.events.on('transcript.output', (data) => {
         if (data && typeof data.text === 'string') {
-          this.append(data.text);
+          this.appendText(data.text);
         }
       }),
       client.events.on('client.state', (state) => {
@@ -40,7 +42,7 @@ class MtTranscript extends HTMLElement {
   }
 
   /** Appends text, keeping the view pinned to the bottom unless the reader scrolled up. */
-  append(text) {
+  appendText(text) {
     if (!text) {
       return;
     }
@@ -62,7 +64,7 @@ class MtTranscript extends HTMLElement {
 
   #subscribe() {
     client.request('transcript.subscribe').catch((error) => {
-      this.append(`[transcript.subscribe failed: ${error.message}]\n`);
+      this.appendText(`[transcript.subscribe failed: ${error.message}]\n`);
     });
   }
 

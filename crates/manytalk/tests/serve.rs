@@ -1,0 +1,418 @@
+//! `manytalk serve` on the built binary: the printed URL, the token-gated page, the public
+//! assets, serving from `--assets-dir`, and one `eval.evaluate` round trip with transcript
+//! output over a hand-rolled RFC 6455 client. Standard library only (ADR-007).
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::{Ipv4Addr, TcpStream};
+use std::path::{Path, PathBuf};
+use std::process::{Child, ChildStdout, Command, Stdio};
+use std::time::Duration;
+
+/// Longest wait for any byte from the server before the test fails instead of hanging.
+const PATIENCE: Duration = Duration::from_secs(60);
+
+fn manytalk() -> Command {
+    Command::new(env!("CARGO_BIN_EXE_manytalk"))
+}
+
+fn repo_root() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../..")
+}
+
+/// Builds the kernel image into a temporary directory; `None` without a corpus.
+fn kernel(name: &str) -> Option<PathBuf> {
+    let corpus = repo_root().join("corpus");
+    if !corpus.is_dir() {
+        println!("skipped: no corpus directory");
+        return None;
+    }
+    let dir = std::env::temp_dir().join(format!("manytalk-serve-{name}-{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&dir);
+    std::fs::create_dir_all(&dir).unwrap();
+    let image = dir.join("kernel.mtimage");
+    let built = manytalk()
+        .args([
+            "build",
+            corpus.to_str().unwrap(),
+            "-o",
+            image.to_str().unwrap(),
+        ])
+        .output()
+        .expect("the manytalk binary runs");
+    assert!(
+        built.status.success(),
+        "{}",
+        String::from_utf8_lossy(&built.stderr)
+    );
+    Some(image)
+}
+
+/// A running `manytalk serve`, killed when dropped.
+struct Server {
+    child: Child,
+    stdout: BufReader<ChildStdout>,
+    port: u16,
+    token: String,
+}
+
+impl Server {
+    /// Starts `manytalk serve --port 0` on `image` with `extra` arguments and reads the URL line.
+    fn start(image: &Path, extra: &[&str]) -> Server {
+        let mut child = manytalk()
+            .args(["serve", "--image", image.to_str().unwrap(), "--port", "0"])
+            .args(extra)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("the manytalk binary runs");
+        let mut stdout = BufReader::new(child.stdout.take().unwrap());
+        let mut line = String::new();
+        stdout.read_line(&mut line).unwrap();
+        if line.is_empty() {
+            let output = child.wait_with_output().unwrap();
+            panic!(
+                "serve exited with {:?} before printing its URL:\n{}",
+                output.status.code(),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+        let rest = line
+            .trim_end()
+            .strip_prefix("serving http://127.0.0.1:")
+            .unwrap_or_else(|| panic!("unexpected first line {line:?}"));
+        let (port, token) = rest
+            .split_once("/?token=")
+            .unwrap_or_else(|| panic!("unexpected URL {rest:?}"));
+        let port: u16 = port
+            .parse()
+            .unwrap_or_else(|_| panic!("bad port in {line:?}"));
+        assert_ne!(port, 0);
+        assert_eq!(token.len(), 32, "{line:?}");
+        assert!(token.chars().all(|c| c.is_ascii_hexdigit()), "{line:?}");
+        let mut hint = String::new();
+        stdout.read_line(&mut hint).unwrap();
+        assert!(hint.contains("Ctrl-C"), "hint line: {hint:?}");
+        Server {
+            child,
+            stdout,
+            port,
+            token: token.to_string(),
+        }
+    }
+
+    /// Kills the server and answers whatever else it printed to standard output and error.
+    fn finish(mut self) -> (String, String) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+        let mut rest = String::new();
+        self.stdout.read_to_string(&mut rest).unwrap();
+        let mut err = String::new();
+        if let Some(mut stderr) = self.child.stderr.take() {
+            stderr.read_to_string(&mut err).unwrap();
+        }
+        (rest, err)
+    }
+}
+
+impl Drop for Server {
+    fn drop(&mut self) {
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+fn connect(port: u16) -> TcpStream {
+    let stream = TcpStream::connect((Ipv4Addr::LOCALHOST, port)).expect("the server accepts");
+    stream.set_read_timeout(Some(PATIENCE)).unwrap();
+    stream.set_write_timeout(Some(PATIENCE)).unwrap();
+    stream
+}
+
+/// One HTTP request; answers the status code, the head and the body.
+fn get(port: u16, target: &str) -> (u16, String, Vec<u8>) {
+    let mut stream = connect(port);
+    write!(stream, "GET {target} HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n").unwrap();
+    stream.flush().unwrap();
+    let mut response = Vec::new();
+    stream.read_to_end(&mut response).unwrap();
+    let split = response
+        .windows(4)
+        .position(|w| w == b"\r\n\r\n")
+        .unwrap_or_else(|| panic!("no head in {:?}", String::from_utf8_lossy(&response)));
+    let head = String::from_utf8_lossy(&response[..split]).into_owned();
+    let status: u16 = head
+        .split(' ')
+        .nth(1)
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_else(|| panic!("no status in {head:?}"));
+    (status, head, response[split + 4..].to_vec())
+}
+
+/// Reads until the end of the HTTP head and answers it.
+fn read_head(stream: &mut TcpStream) -> String {
+    let mut head = Vec::new();
+    let mut byte = [0u8; 1];
+    while !head.ends_with(b"\r\n\r\n") {
+        let n = stream.read(&mut byte).unwrap();
+        assert_ne!(n, 0, "connection closed inside the head: {head:?}");
+        head.push(byte[0]);
+    }
+    String::from_utf8_lossy(&head).into_owned()
+}
+
+/// Opens a WebSocket on `/ws` with the token (RFC 6455 opening handshake with the key of
+/// section 1.3).
+fn upgrade(port: u16, token: &str) -> TcpStream {
+    let mut stream = connect(port);
+    write!(
+        stream,
+        "GET /ws?token={token} HTTP/1.1\r\nHost: 127.0.0.1\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n"
+    )
+    .unwrap();
+    stream.flush().unwrap();
+    let head = read_head(&mut stream);
+    assert!(
+        head.starts_with("HTTP/1.1 101 Switching Protocols"),
+        "{head}"
+    );
+    assert!(
+        head.contains("Sec-WebSocket-Accept: s3pPLMBiTxaQ9kYGzzhZRbK+xOo="),
+        "{head}"
+    );
+    stream
+}
+
+/// Sends one masked client frame (clients must mask, section 5.1).
+fn send_frame(stream: &mut TcpStream, opcode: u8, payload: &[u8]) {
+    let mask = [0x37, 0xfa, 0x21, 0x3d];
+    let mut frame = vec![0x80 | opcode];
+    match payload.len() {
+        n if n < 126 => frame.push(0x80 | n as u8),
+        n if n < 65_536 => {
+            frame.push(0x80 | 126);
+            frame.extend_from_slice(&(n as u16).to_be_bytes());
+        }
+        n => {
+            frame.push(0x80 | 127);
+            frame.extend_from_slice(&(n as u64).to_be_bytes());
+        }
+    }
+    frame.extend_from_slice(&mask);
+    frame.extend(
+        payload
+            .iter()
+            .enumerate()
+            .map(|(i, byte)| byte ^ mask[i % 4]),
+    );
+    stream.write_all(&frame).unwrap();
+    stream.flush().unwrap();
+}
+
+fn send_text(stream: &mut TcpStream, text: &str) {
+    send_frame(stream, 1, text.as_bytes());
+}
+
+/// Reads one unmasked server frame; answers its opcode and payload.
+fn read_frame(stream: &mut TcpStream) -> (u8, Vec<u8>) {
+    let mut header = [0u8; 2];
+    stream.read_exact(&mut header).unwrap();
+    assert_eq!(header[0] & 0x80, 0x80, "server frames are final here");
+    assert_eq!(header[1] & 0x80, 0, "server frames are not masked");
+    let length = match header[1] & 0x7f {
+        126 => {
+            let mut extended = [0u8; 2];
+            stream.read_exact(&mut extended).unwrap();
+            usize::from(u16::from_be_bytes(extended))
+        }
+        127 => {
+            let mut extended = [0u8; 8];
+            stream.read_exact(&mut extended).unwrap();
+            usize::try_from(u64::from_be_bytes(extended)).unwrap()
+        }
+        short => usize::from(short),
+    };
+    let mut payload = vec![0u8; length];
+    stream.read_exact(&mut payload).unwrap();
+    (header[0] & 0x0f, payload)
+}
+
+fn read_text(stream: &mut TcpStream) -> String {
+    let (opcode, payload) = read_frame(stream);
+    assert_eq!(opcode, 1, "expected a text frame, got {payload:?}");
+    String::from_utf8(payload).unwrap()
+}
+
+#[test]
+fn serves_the_page_with_the_token_and_evaluates_over_the_websocket() {
+    let Some(image) = kernel("roundtrip") else {
+        return;
+    };
+    let server = Server::start(&image, &[]);
+    let (port, token) = (server.port, server.token.clone());
+
+    // The page opens only with the token; the assets are public; the rest is refused.
+    let (status, head, _) = get(port, "/");
+    assert_eq!(status, 403, "{head}");
+    let (status, head, body) = get(port, &format!("/?token={token}"));
+    assert_eq!(status, 200, "{head}");
+    assert!(
+        head.contains("Content-Type: text/html; charset=utf-8"),
+        "{head}"
+    );
+    assert!(
+        head.contains("Content-Security-Policy: default-src 'self'"),
+        "{head}"
+    );
+    assert!(head.contains("Cache-Control: no-store"), "{head}");
+    assert!(head.contains("X-Content-Type-Options: nosniff"), "{head}");
+    assert!(
+        body.starts_with(b"<!doctype html>"),
+        "{:?}",
+        String::from_utf8_lossy(&body)
+    );
+    assert!(body.windows(14).any(|w| w == b"<mt-transcript"));
+    let (status, head, body) = get(port, "/web/app.js");
+    assert_eq!(status, 200, "{head}");
+    assert!(
+        head.contains("Content-Type: text/javascript; charset=utf-8"),
+        "{head}"
+    );
+    assert_eq!(body, std::fs::read(repo_root().join("web/app.js")).unwrap());
+    let (status, _, _) = get(port, "/web/style.css");
+    assert_eq!(status, 200);
+    let (status, _, _) = get(port, "/nope");
+    assert_eq!(status, 404);
+    let (status, _, _) = get(port, "/ws");
+    assert_eq!(status, 403);
+    let (status, _, _) = get(port, &format!("/ws?token={token}"));
+    assert_eq!(status, 400);
+
+    // One WebSocket: subscribe to the transcript, evaluate, see the output and the result.
+    let mut socket = upgrade(port, &token);
+    send_text(
+        &mut socket,
+        r#"{"id": 1, "op": "transcript.subscribe", "args": {}}"#,
+    );
+    let reply = read_text(&mut socket);
+    assert!(reply.contains("\"id\":1"), "{reply}");
+    assert!(reply.contains("\"result\":true"), "{reply}");
+    send_text(
+        &mut socket,
+        r#"{"id": 2, "op": "eval.evaluate", "args": {"source": "Transcript show: 'hi'. 3 + 4"}}"#,
+    );
+    let event = read_text(&mut socket);
+    assert!(event.contains("\"event\":\"transcript.output\""), "{event}");
+    assert!(event.contains("\"text\":\"hi\""), "{event}");
+    let reply = read_text(&mut socket);
+    assert!(reply.contains("\"id\":2"), "{reply}");
+    assert!(reply.contains("\"printString\":\"7\""), "{reply}");
+    assert!(reply.contains("\"className\":\"SmallInteger\""), "{reply}");
+    send_text(
+        &mut socket,
+        r#"{"id": 3, "op": "eval.evaluate", "args": {"source": "1 / 0"}}"#,
+    );
+    let reply = read_text(&mut socket);
+    assert!(reply.contains("\"id\":3"), "{reply}");
+    assert!(reply.contains("\"tag\":\"evaluationFailed\""), "{reply}");
+    send_text(
+        &mut socket,
+        r#"{"id": 4, "op": "session.ping", "args": {}}"#,
+    );
+    assert!(read_text(&mut socket).contains("\"result\":\"pong\""));
+
+    // A second tab works while the first is open: the server serves connections in turn.
+    let (status, _, _) = get(port, &format!("/?token={token}"));
+    assert_eq!(status, 200);
+    let mut second = upgrade(port, &token);
+    send_text(
+        &mut second,
+        r#"{"id": 1, "op": "eval.evaluate", "args": {"source": "6 * 7"}}"#,
+    );
+    assert!(read_text(&mut second).contains("\"printString\":\"42\""));
+
+    // An orderly close is answered with a close frame.
+    send_frame(&mut socket, 8, &1000u16.to_be_bytes());
+    let (opcode, payload) = read_frame(&mut socket);
+    assert_eq!(opcode, 8);
+    assert_eq!(payload, 1000u16.to_be_bytes());
+    drop(second);
+
+    // Nothing but the URL and the hint reached standard output: the transcript went to the
+    // browser session only, and the token was printed once.
+    let (rest, err) = server.finish();
+    assert_eq!(rest, "", "unexpected standard output: {rest}");
+    assert!(
+        !err.contains(&token),
+        "the token leaked to standard error: {err}"
+    );
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+#[test]
+fn serves_the_assets_from_a_directory() {
+    let Some(image) = kernel("assets-dir") else {
+        return;
+    };
+    let web = repo_root().join("web");
+    let dir = image.with_file_name("web");
+    std::fs::create_dir_all(&dir).unwrap();
+    for name in [
+        "index.html",
+        "app.js",
+        "mt-transcript.js",
+        "mt-workspace.js",
+        "style.css",
+    ] {
+        std::fs::copy(web.join(name), dir.join(name)).unwrap();
+    }
+    let marker = "/* served from disk */";
+    let mut style = std::fs::read_to_string(dir.join("style.css")).unwrap();
+    style.push_str(marker);
+    std::fs::write(dir.join("style.css"), &style).unwrap();
+    // A file outside the asset table is never served, whatever the directory holds.
+    std::fs::write(dir.join("secret.txt"), b"not an asset").unwrap();
+
+    let server = Server::start(&image, &["--assets-dir", dir.to_str().unwrap()]);
+    let (port, token) = (server.port, server.token.clone());
+    let (status, _, body) = get(port, "/web/style.css");
+    assert_eq!(status, 200);
+    assert_eq!(body, style.as_bytes());
+    let (status, _, body) = get(port, &format!("/?token={token}"));
+    assert_eq!(status, 200);
+    assert_eq!(body, std::fs::read(web.join("index.html")).unwrap());
+    let (status, _, _) = get(port, "/web/secret.txt");
+    assert_eq!(status, 404);
+    let (status, _, _) = get(port, "/secret.txt");
+    assert_eq!(status, 404);
+    // Edits are picked up on the next request: no rebuild, no restart.
+    std::fs::write(dir.join("style.css"), b"body { color: red }").unwrap();
+    let (status, _, body) = get(port, "/web/style.css");
+    assert_eq!(status, 200);
+    assert_eq!(body, b"body { color: red }");
+    // A missing file is this connection's error, not the server's end.
+    std::fs::remove_file(dir.join("style.css")).unwrap();
+    let (status, _, _) = get(port, "/web/style.css");
+    assert_eq!(status, 500);
+    let (status, _, _) = get(port, "/web/app.js");
+    assert_eq!(status, 200);
+    let (rest, _) = server.finish();
+    assert_eq!(rest, "");
+
+    let missing = manytalk()
+        .args([
+            "serve",
+            "--image",
+            image.to_str().unwrap(),
+            "--assets-dir",
+            dir.join("absent").to_str().unwrap(),
+        ])
+        .output()
+        .unwrap();
+    assert_eq!(missing.status.code(), Some(1));
+    assert!(
+        String::from_utf8_lossy(&missing.stderr).contains("cannot use --assets-dir"),
+        "{}",
+        String::from_utf8_lossy(&missing.stderr)
+    );
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}

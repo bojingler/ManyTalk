@@ -13,12 +13,13 @@ use mt_core::layout::RUNTIME_LAYOUT_VERSION;
 use mt_interp::primitives::{PRIMITIVES, PrimFn, lookup, not_implemented};
 
 use crate::run::RunArgs;
+use crate::serve::ServeArgs;
 use crate::session::primitive_effects;
 use crate::test::TestArgs;
 
 /// The general help text.
 pub const USAGE: &str = "\
-manytalk — a parallel Smalltalk (milestone M1: build, inspect, verify, run and test images)
+manytalk — a parallel Smalltalk (milestone M1: build, inspect, verify, run, test and serve images)
 
 Usage: manytalk [--reference] <command> [args]
 
@@ -30,7 +31,8 @@ Commands:
   run [--image <image>] [<image>] run an image's entry point
   test [--image <image>] [--filter <text>] [--coverage -o <file>]
                                   run the image's SUnit tests, one process per test
-  serve [--assets-dir <dir>]      serve the web tools on 127.0.0.1            (from M1c)
+  serve [--image <image>] [--port <n>] [--assets-dir <dir>]
+                                  serve the browser tools on 127.0.0.1 and print their URL
   pack                            build a parcel                              (from M10)
   version                         print the version
   help [command]                  print this text, or the help of one command
@@ -107,6 +109,25 @@ Options:
   --coverage -o <file>       write the version-1 results file of docs/conformance.md
 ";
 
+/// Help of `manytalk serve`.
+pub const SERVE_USAGE: &str = "\
+Usage: manytalk serve [--image <image>] [--port <n>] [--assets-dir <dir>]
+
+Loads the image (default build/kernel.mtimage, built from corpus/ when it does not exist),
+starts the image's web server (WebTools, ADR-008) on 127.0.0.1 with a fresh session token,
+prints one line `serving http://127.0.0.1:<port>/?token=<token>` — the URL to open in a browser;
+the token is shown nowhere else — and serves the transcript and workspace tools until the
+process is ended with Ctrl-C. The server never binds any other address. Transcript output is
+shown in the browser, not on the terminal.
+
+Options:
+  --image <image>            the image to load
+  --port <n>                 the port to bind (default 8765; 0 picks a free port)
+  --assets-dir <dir>         serve the page, scripts and styles from the files of <dir> (the
+                             repository's web/ while developing them) instead of the copies
+                             embedded in the image; the image may then read that directory
+";
+
 /// The subcommands the CLI knows about, in the order they become available.
 pub const COMMANDS: &[&str] = &["build", "inspect", "verify", "run", "serve", "test", "pack"];
 
@@ -145,6 +166,8 @@ pub enum Command {
     Run(RunArgs),
     /// `test`.
     Test(TestArgs),
+    /// `serve`.
+    Serve(ServeArgs),
     /// A known command that a later milestone implements.
     NotImplemented {
         /// The command.
@@ -192,6 +215,7 @@ pub fn parse(args: &[String]) -> Result<Command, String> {
         "build" => parse_build(&rest),
         "run" => parse_run(&rest),
         "test" => parse_test(&rest),
+        "serve" => parse_serve(&rest),
         "inspect" => match rest.as_slice() {
             [image] if !image.starts_with('-') => Ok(Command::Inspect(PathBuf::from(image))),
             [flag] if is_help(flag) => Ok(Command::Help(Some("inspect".into()))),
@@ -303,6 +327,29 @@ fn parse_test(args: &[&String]) -> Result<Command, String> {
     Ok(Command::Test(test))
 }
 
+fn parse_serve(args: &[&String]) -> Result<Command, String> {
+    let mut serve = ServeArgs::default();
+    let mut i = 0;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--image" => serve.image = Some(PathBuf::from(value(args, &mut i, "--image")?)),
+            "--port" => {
+                let text = value(args, &mut i, "--port")?;
+                serve.port = text
+                    .parse()
+                    .map_err(|_| format!("`{text}` is not a port number (0–65535)"))?;
+            }
+            "--assets-dir" => {
+                serve.assets_dir = Some(PathBuf::from(value(args, &mut i, "--assets-dir")?));
+            }
+            flag if is_help(flag) => return Ok(Command::Help(Some("serve".into()))),
+            flag => return Err(format!("unknown serve option `{flag}`")),
+        }
+        i += 1;
+    }
+    Ok(Command::Serve(serve))
+}
+
 /// Runs a parsed command.
 pub fn run(command: Command) -> ExitCode {
     match command {
@@ -331,6 +378,10 @@ pub fn run(command: Command) -> ExitCode {
                 print!("{TEST_USAGE}");
                 ExitCode::SUCCESS
             }
+            "serve" => {
+                print!("{SERVE_USAGE}");
+                ExitCode::SUCCESS
+            }
             other if COMMANDS.contains(&other) => {
                 println!("manytalk {other}: not implemented yet; see docs/roadmap.md");
                 ExitCode::SUCCESS
@@ -350,6 +401,7 @@ pub fn run(command: Command) -> ExitCode {
         Command::Verify { corpus, image } => verify(&corpus, &image),
         Command::Run(args) => crate::run::run(&args),
         Command::Test(args) => crate::test::run(&args),
+        Command::Serve(args) => crate::serve::run(&args),
         Command::NotImplemented { name, reference } => {
             let mode = if reference { " (reference mode)" } else { "" };
             eprintln!("manytalk {name}{mode}: not implemented yet; see docs/roadmap.md");
@@ -538,6 +590,7 @@ fn verify(corpus: &Path, image: &Path) -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::serve::DEFAULT_PORT;
 
     fn args(list: &[&str]) -> Vec<String> {
         list.iter().map(|s| s.to_string()).collect()
@@ -687,9 +740,9 @@ mod tests {
             Command::Help(Some("verify".into()))
         );
         assert_eq!(
-            parse(&args(&["--reference", "serve"])).unwrap(),
+            parse(&args(&["--reference", "pack"])).unwrap(),
             Command::NotImplemented {
-                name: "serve".into(),
+                name: "pack".into(),
                 reference: true,
             }
         );
@@ -749,6 +802,53 @@ mod tests {
             parse(&args(&["--verbose", "build"])).unwrap_err(),
             "unknown global option `--verbose`"
         );
+    }
+
+    #[test]
+    fn parses_serve_options() {
+        assert_eq!(
+            parse(&args(&["serve"])).unwrap(),
+            Command::Serve(ServeArgs::default())
+        );
+        assert_eq!(ServeArgs::default().port, DEFAULT_PORT);
+        assert_eq!(
+            parse(&args(&[
+                "serve",
+                "--image",
+                "k.mtimage",
+                "--port",
+                "0",
+                "--assets-dir",
+                "web"
+            ]))
+            .unwrap(),
+            Command::Serve(ServeArgs {
+                image: Some(PathBuf::from("k.mtimage")),
+                port: 0,
+                assets_dir: Some(PathBuf::from("web")),
+            })
+        );
+        assert_eq!(
+            parse(&args(&["serve", "--port", "99999"])).unwrap_err(),
+            "`99999` is not a port number (0–65535)"
+        );
+        assert_eq!(
+            parse(&args(&["serve", "--port"])).unwrap_err(),
+            "--port needs a value"
+        );
+        assert_eq!(
+            parse(&args(&["serve", "--bogus"])).unwrap_err(),
+            "unknown serve option `--bogus`"
+        );
+        assert_eq!(
+            parse(&args(&["serve", "k.mtimage"])).unwrap_err(),
+            "unknown serve option `k.mtimage`"
+        );
+        assert_eq!(
+            parse(&args(&["serve", "--help"])).unwrap(),
+            Command::Help(Some("serve".into()))
+        );
+        assert!(SERVE_USAGE.contains("--assets-dir"));
     }
 
     #[test]

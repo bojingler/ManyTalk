@@ -20,10 +20,17 @@
 //! | `clockMonotonicMillis`, `clockWallMillis` | — | `monotonic_millis` / `wall_millis` | SmallInteger |
 //! | `clockSleepMillis` | ms | `sleep` | `nil` |
 //! | `entropyBytes` | count | `entropy(count)` | `ByteArray` |
+//! | `fileRead` | path (String) | `read_file` | `ByteArray` |
 //!
 //! A `NetError` becomes `HostError::Io` (the primitive fails and the corpus signals
 //! `NetError`); a wrong argument type `HostError::Unsupported`; an unknown name
 //! `HostError::Unsupported`.
+//!
+//! `fileRead` is the image's only way to the file system and is off unless a command grants
+//! it: `manytalk serve --assets-dir <dir>` sets [`HostSettings::file_root`], and the host then
+//! reads only files inside that directory (the path is resolved and must stay under the
+//! canonical root, so `..` does not escape); without a root every read fails, and the corpus
+//! signals an `Error`.
 //!
 //! `define_value_class` (`valueClassDeclare`) creates the class through
 //! `mt_boot::define_value_class`: `fields` and `equality_key` are Arrays of Symbols
@@ -34,6 +41,7 @@
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -63,35 +71,67 @@ pub struct ReportSink {
     pub transcript: RefCell<Vec<u8>>,
 }
 
+/// Host policy a command may change after the session is wired (shared between the host and
+/// the command through an `Rc`): whether transcript output is kept, and which directory the
+/// image may read files from.
+#[derive(Debug, Default)]
+pub struct HostSettings {
+    /// Drop transcript output instead of keeping it in [`ReportSink::transcript`]: set by
+    /// `manytalk serve`, whose browser sessions receive the transcript through `Transcript`
+    /// listeners and which would otherwise accumulate every line for the server's lifetime.
+    pub discard_transcript: Cell<bool>,
+    /// The only directory `fileRead` may read from; `None` (the default) refuses every read.
+    pub file_root: RefCell<Option<PathBuf>>,
+}
+
 /// The CLI host.
 pub struct CliHost {
     values: Rc<RefCell<Values>>,
     primitive_effects: BTreeMap<String, EffectCategory>,
     echo: bool,
     reports: Rc<ReportSink>,
+    settings: Rc<HostSettings>,
     net: Option<SyncNet>,
 }
 
 impl CliHost {
     /// A host over the image's values; `echo` copies the transcript to standard output;
-    /// `reports` receives unhandled-exception reports.
+    /// `reports` receives unhandled-exception reports; `settings` is the policy the command
+    /// may adjust later.
     pub fn new(
         values: Rc<RefCell<Values>>,
         primitive_effects: BTreeMap<String, EffectCategory>,
         echo: bool,
         reports: Rc<ReportSink>,
+        settings: Rc<HostSettings>,
     ) -> Self {
         Self {
             values,
             primitive_effects,
             echo,
             reports,
+            settings,
             net: None,
         }
     }
 
     fn net(&mut self) -> &SyncNet {
         self.net.get_or_insert_with(|| SyncNet::new(POOL_THREADS))
+    }
+
+    /// The file `fileRead` may read for the image's `path`: the path resolved against the
+    /// granted root, which it must not leave. Without a root, or outside it, the read is
+    /// refused.
+    fn permitted_file(&self, path: &str) -> Result<PathBuf, HostError> {
+        let root = self.settings.file_root.borrow();
+        let Some(root) = root.as_deref() else {
+            return Err(HostError::Io(
+                "file access is not granted to this image (serve --assets-dir grants it)"
+                    .to_string(),
+            ));
+        };
+        let file = resolve_under(root, Path::new(path))?;
+        Ok(file)
     }
 
     /// A completed `ByteArray` value holding `bytes`.
@@ -184,12 +224,33 @@ fn io(error: mt_net::NetError) -> HostError {
     HostError::Io(error.to_string())
 }
 
+/// `path` (relative to `root`, or absolute) resolved to a canonical file inside the canonical
+/// `root`; anything else, including a file that does not exist, is refused with a message that
+/// names no path.
+fn resolve_under(root: &Path, path: &Path) -> Result<PathBuf, HostError> {
+    let refused = || HostError::Io("the file is outside the granted directory".to_string());
+    let root = root.canonicalize().map_err(|_| refused())?;
+    let candidate = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        root.join(path)
+    };
+    let file = candidate.canonicalize().map_err(|_| refused())?;
+    if file.starts_with(&root) && file != root {
+        Ok(file)
+    } else {
+        Err(refused())
+    }
+}
+
 impl Host for CliHost {
     fn transcript_write(&mut self, bytes: &[u8]) {
-        self.reports
-            .transcript
-            .borrow_mut()
-            .extend_from_slice(bytes);
+        if !self.settings.discard_transcript.get() {
+            self.reports
+                .transcript
+                .borrow_mut()
+                .extend_from_slice(bytes);
+        }
         if self.echo {
             // Smalltalk's `Character cr` is a bare carriage return; the terminal gets a line
             // feed for it (a CR LF pair stays as it is).
@@ -370,6 +431,13 @@ impl Host for CliHost {
                 let bytes = self.net().entropy(count).map_err(io)?;
                 self.byte_array(heap, roots, &bytes)
             }
+            "fileRead" => {
+                let path = String::from_utf8(bytes_of(heap, arg(1)?)?)
+                    .map_err(|_| HostError::Unsupported)?;
+                let file = self.permitted_file(&path)?;
+                let bytes = self.net().read_file(&file).map_err(io)?;
+                self.byte_array(heap, roots, &bytes)
+            }
             _ => Err(HostError::Unsupported),
         }
     }
@@ -391,5 +459,22 @@ mod tests {
         assert_eq!(millis(Oop::small_integer(250).unwrap()), Ok(250));
         assert_eq!(small(42).unwrap().small_integer_value(), Some(42));
         assert_eq!(small(u64::MAX), Err(HostError::Unsupported));
+    }
+
+    #[test]
+    fn file_reads_stay_inside_the_granted_directory() {
+        let dir = std::env::temp_dir().join(format!("manytalk-host-files-{}", std::process::id()));
+        let inside = dir.join("web");
+        std::fs::create_dir_all(&inside).unwrap();
+        std::fs::write(inside.join("app.js"), b"// app").unwrap();
+        std::fs::write(dir.join("secret.txt"), b"no").unwrap();
+        let app = resolve_under(&inside, Path::new("app.js")).unwrap();
+        assert_eq!(std::fs::read(app).unwrap(), b"// app");
+        assert!(resolve_under(&inside, Path::new("../secret.txt")).is_err());
+        assert!(resolve_under(&inside, &dir.join("secret.txt")).is_err());
+        assert!(resolve_under(&inside, Path::new("missing.js")).is_err());
+        assert!(resolve_under(&inside, Path::new("")).is_err());
+        assert!(resolve_under(&dir.join("absent"), Path::new("app.js")).is_err());
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -3,15 +3,49 @@
 ## Threat model of `manytalk serve`
 
 ManyTalk images are headless and expose their development tools through an HTTP/WebSocket
-server. Those tools evaluate arbitrary Smalltalk code in the image **by design**: anyone who can
-reach the server and present a valid session token has full control of the image and of
-everything the VM process can do on the host.
+server the image itself runs (`corpus/Web-Server`, `corpus/Web-Tools`; ADR-008,
+`docs/web-tools.md`). Those tools evaluate arbitrary Smalltalk code in the image **by design**
+(`eval.evaluate`): anyone who can reach the server and present a valid session token has full
+control of the image and of everything the VM process can do on the host.
 
-The baseline protections (decided in ADR-008) are:
+The baseline protections, as implemented in milestone M1:
 
-- the server binds to `127.0.0.1` only; it never listens on a public interface by default;
-- every connection must present a per-launch session token printed to the console at startup;
-- no credentials, tokens or image contents are written to logs.
+- **Loopback only.** The server binds `127.0.0.1` on the configured port (default 8765). The
+  `netListen` primitive binds loopback and nothing else; `mt-net` can bind another address only
+  when Rust code passes `allow_remote`, which no command and no primitive exposes.
+- **A per-launch session token.** 128 bits of operating-system entropy, 32 hex digits, generated
+  in the image at start. The tool page (`GET /`) is served only with `?token=…`, and the
+  WebSocket upgrade (`GET /ws?token=…`) checks the token before anything else about the request
+  (`403` before `400`); after that the connection is authenticated for its lifetime. The static
+  scripts and style sheet under `/web/` are public; they are the files of the repository's
+  `web/` directory and carry no secret. The comparison runs over every character so that timing
+  does not reveal where a wrong guess diverges. Restarting the server rotates the token.
+- **The token is shown once.** `manytalk serve` prints it to standard output in the line
+  `serving http://127.0.0.1:<port>/?token=…` and nowhere else: not on standard error, not in the
+  transcript, not in error messages (`mt-net` messages carry no addresses, tokens or payload
+  bytes). The page keeps the token in the tab's `sessionStorage` and in the address bar (the URL
+  is the credential: do not paste it anywhere you would not paste a password); the
+  `Referrer-Policy: no-referrer` header and the `<meta name="referrer">` element keep it out of
+  referrers.
+- **No credentials, tokens or image contents in logs.** The server writes no log; transcript
+  output goes to the subscribed browser sessions only, never to the terminal.
+- **Browser hardening.** Every response carries `Content-Security-Policy: default-src 'self';
+  connect-src 'self' ws://127.0.0.1:* ws://localhost:*; base-uri 'none'; object-src 'none';
+  frame-ancestors 'none'`, `Cache-Control: no-store`, `X-Content-Type-Options: nosniff` and
+  `Referrer-Policy: no-referrer`; the page uses no inline script or style, no external resource
+  and no shadow DOM, so nothing but the served files runs in it.
+- **No file access by default.** The image reaches the file system only through the `fileRead`
+  primitive, which the CLI refuses unless `manytalk serve --assets-dir <dir>` was given; it then
+  reads files inside that directory only (paths are canonicalised and must stay under it), and
+  only the five asset paths of the page are ever mapped to files.
+- **Bounded input.** Request heads above 16 KiB, bodies above 1 MiB and WebSocket messages above
+  the frame limit are refused; a connection that sends nothing for ten seconds is dropped.
+- **No TLS** in the baseline: the traffic never leaves the machine.
+
+Known limits of the M1 interim (ADR-008 implementation notes): the server is one cooperative
+logical process, so an authenticated user who evaluates an expression that never returns stops
+the server for everyone until it is restarted with Ctrl-C — a self-inflicted denial of service,
+not a privilege escalation. Milestone M2 gives every connection its own task.
 
 Do not expose the server to a network. If remote access is needed, tunnel it (for example over
 SSH) and treat the tunnel as granting shell-equivalent access.
@@ -22,5 +56,5 @@ There is no release yet. Security fixes land on `main`.
 
 ## Reporting a vulnerability
 
-Security contact: to be decided by the project owner (roadmap decision queue). Until then,
-report issues privately to the repository owner rather than in a public issue.
+Security contact: deferred until the repository becomes public (it is private today). Until
+then, report issues privately to the repository owner rather than in an issue.
