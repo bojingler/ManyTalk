@@ -18,6 +18,7 @@ and the production VM must agree on every row.
 | D7 | Claude Code artifacts excluded from git |
 | D8 | Bootstrap in three phases — Rust lowering, in-image boot (`Smalltalk bootstrap` in the shared boot process), self-hosting boot — and a corpus that uses ManyTalk's facilities itself (ADR-009, accepted 2026-10-17) |
 | D10 | Collections and streams share the Iterable contract: `do:` required, the derived protocol in terms of it, enumeration may consume, repeatability by tier (value sequence always, owned collection while unmutated, stream never); two roots because of the branch rule, `Iterable` (identity) and `ValueSequence` (value), aligned by a contract test (ADR-010; requested 2026-10-17 after GNU Smalltalk) | Done 2026-10-17: `Iterable`, `Stream`, `CollectStream`, `SelectStream`, `Kernel-Tests` (`IterableContractTest` over 12 classes, `StreamTest`), compatibility rows 20–23; `WriteStream` is not iterable (decided in ADR-010); open: `Generator` over a logical process (M2) |
+| D11 | Temporaries are immutable bindings by default: `| x |` assign-once, `| x := expr |` initialised, `| var y |` a mutable cell; one syntactic rule enforced by the compiler; classic packages load under `#temporaries : #classic` or are converted by `manytalk convert` (ADR-012; requested 2026-10-17 after M2 showed 95 capture-plan clauses, nearly all naming temporaries assigned once) |
 
 ## Milestones
 
@@ -250,7 +251,7 @@ parcel — `docs/compatibility-plan.md` is the running list.
 
 ## Decision queue (defaults apply until decided)
 
-1. Immutable-binding conveniences beyond binding blocks: none in M1 (default).
+1. Immutable-binding conveniences beyond binding blocks: decided 2026-10-17 by ADR-012 — temporaries are immutable by default (`| x |`, `| x := expr |`), mutable cells are declared `| var y |`; `let`, `::=` and `<immutable:>` not adopted.
 2. Literal policy: `String`/`Symbol`/`ByteArray` literals are values; `#(...)` literals are
    read-only identity `Array`s (default).
 3. Object IDs: 48-bit counter + 16 reserved bits (decided); lazy, bijection-scrambled, side-table

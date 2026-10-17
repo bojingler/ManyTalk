@@ -17,6 +17,7 @@ Decision, Consequences and, where a spike produced numbers, Evidence.
 | [ADR-009](ADR-009-bootstrap-phases-and-native-corpus.md) | Bootstrap in phases (lowering, in-image boot, self-hosting) and a ManyTalk-native corpus | Accepted (2026-10-17) |
 | [ADR-010](ADR-010-iterable-contract-two-roots.md) | Iterable, the common contract of collections and streams, with two roots | Accepted (2026-10-17) |
 | [ADR-011](ADR-011-m2-runtime-interfaces.md) | M2 runtime interfaces — reference executor, wait protocol, facilities, shared storage, boundary validation, failure publication, ledger | Proposed |
+| [ADR-012](ADR-012-immutable-temporaries-by-default.md) | Immutable temporaries by default (`| x |` assign-once, `| x := expr |`, `| var y |` cells), the package policy for classic code, conversion on import | Accepted (2026-10-17) |
 
 Template:
 

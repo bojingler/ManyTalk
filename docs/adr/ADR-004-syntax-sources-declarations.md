@@ -155,6 +155,16 @@ the interpreter's contract) fixed these corpus choices:
 - Method pragma `<immutable: #(x y)>` marking temporaries assign-once — standard syntax,
   method-level only; deferred.
 
+## Amendment (ADR-012, 2026-10-17)
+
+ADR-012 closes decision queue item 1 by inverting the default: a plain `| x |` temporary is an
+assign-once immutable binding (exactly one assignment, at the declaring level, before any use or
+capture), `| x := expr |` is the initialised binding, and `| var y |` declares the mutable
+lexical cell that `| y |` used to be. All three desugar to the binding block above. The deferred
+options (`let`, `::=`, `<immutable:>`) are not adopted. Classic code loads under the package
+policy `#temporaries : #classic` or is converted by `manytalk convert`. The sentence "Ordinary
+`| x |` temporaries remain mutable cells" above is superseded.
+
 ## Open questions
 
 - Whether nested literal arrays inside `#(...)` are also read-only identity arrays (default yes).

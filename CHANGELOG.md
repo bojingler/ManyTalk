@@ -355,6 +355,15 @@ once 0.1.0 is cut at milestone M7.
   the second tab answered in 14 ms while the first evaluated for 3.3 s, and the processes view
   listed both connection tasks. Web tests 98; suite 505 tests (498 passing, 7 skipped without
   the fault-injection feature).
+- ADR-012 (accepted 2026-10-17): temporaries are immutable bindings by default — `| x |` is an
+  assign-once binding (one assignment, at the declaring level, before any use or capture),
+  `| x := expr |` an initialised binding, `| var y |` the mutable lexical cell; all three
+  desugar to ADR-004's binding block; the compiled code records them as `#binding` slots (no
+  bytecode version change); classic packages load under `#temporaries : #classic` or are
+  converted by `manytalk convert` (method-local, reversible); ADR-004's deferred `let`, `::=`
+  and `<immutable:>` are not adopted. Measured motivation: 82 % of the corpus's temporaries and
+  83 % of Pharo 12's are assigned exactly once, and nearly every capture-plan clause names one.
+  Compatibility row 30. The compiler stream and the corpus migration follow.
 
 ### Changed
 
