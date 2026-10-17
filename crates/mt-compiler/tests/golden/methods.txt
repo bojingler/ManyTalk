@@ -1,0 +1,1195 @@
+=== unary accessor
+x ^ x
+---
+method Point>>x
+  arguments 0 temporaries 0 max-stack 1
+  literals
+  code
+        0 pushReceiverVariable 0
+        2 returnMethod
+
+=== empty method answers self
+empty
+---
+method Point>>empty
+  arguments 0 temporaries 0 max-stack 1
+  literals
+  code
+        0 pushSelf
+        1 returnMethod
+
+=== binary with globals and special sends
++ aPoint ^ Point x: x + aPoint x y: y + aPoint y
+---
+method Point>>+
+  arguments 1 temporaries 1 max-stack 4
+  temps aPoint(argument)
+  literals
+    0 Point (global)
+    1 #x
+    2 #y
+    3 #x:y:
+  code
+        0 pushGlobal 0                        ; Point (global)
+        2 pushReceiverVariable 0
+        4 pushTemporary 0                     ; aPoint
+        6 send 1 0                            ; #x
+        9 sendSpecial 0                       ; #+
+       11 pushReceiverVariable 1
+       13 pushTemporary 0                     ; aPoint
+       15 send 2 0                            ; #y
+       18 sendSpecial 0                       ; #+
+       20 send 3 2                            ; #x:y:
+       23 returnMethod
+
+=== keyword with temporaries and instance variable stores
+setX: ax y: ay | old | old := x. x := ax. y := ay. ^ old
+---
+method Point>>setX:y:
+  arguments 2 temporaries 3 max-stack 1
+  temps ax(argument) ay(argument) old(temporary)
+  literals
+  code
+        0 pushReceiverVariable 0
+        2 popStoreTemporary 2                 ; old
+        4 pushTemporary 0                     ; ax
+        6 popStoreReceiverVariable 0
+        8 pushTemporary 1                     ; ay
+       10 popStoreReceiverVariable 1
+       12 pushTemporary 2                     ; old
+       14 returnMethod
+
+=== assignment chain and store in value position
+chain | a b | a := b := 3. ^ x := a
+---
+method Point>>chain
+  arguments 0 temporaries 2 max-stack 1
+  temps a(temporary) b(temporary)
+  literals
+    0 3
+  code
+        0 pushLiteral 0                       ; 3
+        2 storeTemporary 1                    ; b
+        4 popStoreTemporary 0                 ; a
+        6 pushTemporary 0                     ; a
+        8 storeReceiverVariable 0
+       10 returnMethod
+
+=== literals of every kind in a large brace array
+literals ^ { 42. -7. 16rFF. 1e3. 3.14. 1.5e-3. 2r1.1e2. 1.5s2. 3s. 'str''ing'. #sym. #at:put:. #+. #'with space'. $a. $ . #(1 $b 'c' #d #(e f) #[1 2] nil true false foo:bar: +). #[1 2 255]. nil. true. false }
+---
+method Point>>literals
+  arguments 0 temporaries 0 max-stack 4
+  literals
+    0 Array (global)
+    1 21
+    2 #new:
+    3 1
+    4 42
+    5 #at:put:
+    6 2
+    7 -7
+    8 3
+    9 16rFF
+    10 4
+    11 1e3
+    12 5
+    13 3.14
+    14 6
+    15 1.5e-3
+    16 7
+    17 2r1.1e2
+    18 8
+    19 1.5s2
+    20 9
+    21 3s
+    22 10
+    23 'str''ing'
+    24 11
+    25 #sym
+    26 12
+    27 13
+    28 #+
+    29 14
+    30 #'with space'
+    31 15
+    32 $a
+    33 16
+    34 Character space
+    35 17
+    36 #(1 $b 'c' #d #(#e #f) #[1 2] nil true false #foo:bar: #+)
+    37 18
+    38 #[1 2 255]
+    39 19
+    40 20
+  code
+        0 pushGlobal 0                        ; Array (global)
+        2 pushLiteral 1                       ; 21
+        4 send 2 1                            ; #new:
+        7 dup
+        8 pushLiteral 3                       ; 1
+       10 pushLiteral 4                       ; 42
+       12 send 5 2                            ; #at:put:
+       15 pop
+       16 dup
+       17 pushLiteral 6                       ; 2
+       19 pushLiteral 7                       ; -7
+       21 send 5 2                            ; #at:put:
+       24 pop
+       25 dup
+       26 pushLiteral 8                       ; 3
+       28 pushLiteral 9                       ; 16rFF
+       30 send 5 2                            ; #at:put:
+       33 pop
+       34 dup
+       35 pushLiteral 10                      ; 4
+       37 pushLiteral 11                      ; 1e3
+       39 send 5 2                            ; #at:put:
+       42 pop
+       43 dup
+       44 pushLiteral 12                      ; 5
+       46 pushLiteral 13                      ; 3.14
+       48 send 5 2                            ; #at:put:
+       51 pop
+       52 dup
+       53 pushLiteral 14                      ; 6
+       55 pushLiteral 15                      ; 1.5e-3
+       57 send 5 2                            ; #at:put:
+       60 pop
+       61 dup
+       62 pushLiteral 16                      ; 7
+       64 pushLiteral 17                      ; 2r1.1e2
+       66 send 5 2                            ; #at:put:
+       69 pop
+       70 dup
+       71 pushLiteral 18                      ; 8
+       73 pushLiteral 19                      ; 1.5s2
+       75 send 5 2                            ; #at:put:
+       78 pop
+       79 dup
+       80 pushLiteral 20                      ; 9
+       82 pushLiteral 21                      ; 3s
+       84 send 5 2                            ; #at:put:
+       87 pop
+       88 dup
+       89 pushLiteral 22                      ; 10
+       91 pushLiteral 23                      ; 'str''ing'
+       93 send 5 2                            ; #at:put:
+       96 pop
+       97 dup
+       98 pushLiteral 24                      ; 11
+      100 pushLiteral 25                      ; #sym
+      102 send 5 2                            ; #at:put:
+      105 pop
+      106 dup
+      107 pushLiteral 26                      ; 12
+      109 pushLiteral 5                       ; #at:put:
+      111 send 5 2                            ; #at:put:
+      114 pop
+      115 dup
+      116 pushLiteral 27                      ; 13
+      118 pushLiteral 28                      ; #+
+      120 send 5 2                            ; #at:put:
+      123 pop
+      124 dup
+      125 pushLiteral 29                      ; 14
+      127 pushLiteral 30                      ; #'with space'
+      129 send 5 2                            ; #at:put:
+      132 pop
+      133 dup
+      134 pushLiteral 31                      ; 15
+      136 pushLiteral 32                      ; $a
+      138 send 5 2                            ; #at:put:
+      141 pop
+      142 dup
+      143 pushLiteral 33                      ; 16
+      145 pushLiteral 34                      ; Character space
+      147 send 5 2                            ; #at:put:
+      150 pop
+      151 dup
+      152 pushLiteral 35                      ; 17
+      154 pushLiteral 36                      ; #(1 $b 'c' #d #(#e #f) #[1 2] nil true false #foo:bar: #+)
+      156 send 5 2                            ; #at:put:
+      159 pop
+      160 dup
+      161 pushLiteral 37                      ; 18
+      163 pushLiteral 38                      ; #[1 2 255]
+      165 send 5 2                            ; #at:put:
+      168 pop
+      169 dup
+      170 pushLiteral 39                      ; 19
+      172 pushNil
+      173 send 5 2                            ; #at:put:
+      176 pop
+      177 dup
+      178 pushLiteral 40                      ; 20
+      180 pushTrue
+      181 send 5 2                            ; #at:put:
+      184 pop
+      185 dup
+      186 pushLiteral 1                       ; 21
+      188 pushFalse
+      189 send 5 2                            ; #at:put:
+      192 pop
+      193 returnMethod
+
+=== brace arrays up to six elements
+braces ^ { {}. { 1 }. { 1. 2. 3. 4. 5. 6 } }
+---
+method Point>>braces
+  arguments 0 temporaries 0 max-stack 10
+  literals
+    0 Array (global)
+    1 #new
+    2 1
+    3 #with:
+    4 2
+    5 3
+    6 4
+    7 5
+    8 6
+    9 #with:with:with:with:with:with:
+    10 #with:with:with:
+  code
+        0 pushGlobal 0                        ; Array (global)
+        2 pushGlobal 0                        ; Array (global)
+        4 send 1 0                            ; #new
+        7 pushGlobal 0                        ; Array (global)
+        9 pushLiteral 2                       ; 1
+       11 send 3 1                            ; #with:
+       14 pushGlobal 0                        ; Array (global)
+       16 pushLiteral 2                       ; 1
+       18 pushLiteral 4                       ; 2
+       20 pushLiteral 5                       ; 3
+       22 pushLiteral 6                       ; 4
+       24 pushLiteral 7                       ; 5
+       26 pushLiteral 8                       ; 6
+       28 send 9 6                            ; #with:with:with:with:with:with:
+       31 send 10 3                           ; #with:with:with:
+       34 returnMethod
+
+=== cascade
+cascade Transcript show: 'a'; cr; show: 'b'. ^ self
+---
+method Point>>cascade
+  arguments 0 temporaries 0 max-stack 3
+  literals
+    0 Transcript (global)
+    1 'a'
+    2 #show:
+    3 #cr
+    4 'b'
+  code
+        0 pushGlobal 0                        ; Transcript (global)
+        2 dup
+        3 pushLiteral 1                       ; 'a'
+        5 send 2 1                            ; #show:
+        8 pop
+        9 dup
+       10 send 3 0                            ; #cr
+       13 pop
+       14 pushLiteral 4                       ; 'b'
+       16 send 2 1                            ; #show:
+       19 pop
+       20 pushSelf
+       21 returnMethod
+
+=== cascade to super
+superCascade super foo; bar: 1. ^ self
+---
+method Point>>superCascade
+  arguments 0 temporaries 0 max-stack 2
+  literals
+    0 #foo
+    1 1
+    2 #bar:
+  code
+        0 pushSelf
+        1 dup
+        2 superSend 0 0                       ; #foo
+        5 pop
+        6 pushLiteral 1                       ; 1
+        8 superSend 2 1                       ; #bar:
+       11 pop
+       12 pushSelf
+       13 returnMethod
+
+=== super send
+printOn: aStream super printOn: aStream. aStream nextPutAll: ' point'
+---
+method Point>>printOn:
+  arguments 1 temporaries 1 max-stack 2
+  temps aStream(argument)
+  literals
+    0 #printOn:
+    1 ' point'
+    2 #nextPutAll:
+  code
+        0 pushSelf
+        1 pushTemporary 0                     ; aStream
+        3 superSend 0 1                       ; #printOn:
+        6 pop
+        7 pushTemporary 0                     ; aStream
+        9 pushLiteral 1                       ; ' point'
+       11 send 2 1                            ; #nextPutAll:
+       14 pop
+       15 pushSelf
+       16 returnMethod
+
+=== ifTrue: statements with returns
+sign x > 0 ifTrue: [ ^ 1 ]. x < 0 ifTrue: [ ^ -1 ]. ^ 0
+---
+method Point>>sign
+  arguments 0 temporaries 0 max-stack 2
+  literals
+    0 0
+    1 1
+    2 -1
+  code
+        0 pushReceiverVariable 0
+        2 pushLiteral 0                       ; 0
+        4 sendSpecial 7                       ; #>
+        6 jumpIfFalse 3                       ; -> 12
+        9 pushLiteral 1                       ; 1
+       11 returnMethod
+       12 pushNil
+       13 pop
+       14 pushReceiverVariable 0
+       16 pushLiteral 0                       ; 0
+       18 sendSpecial 6                       ; #<
+       20 jumpIfFalse 3                       ; -> 26
+       23 pushLiteral 2                       ; -1
+       25 returnMethod
+       26 pushNil
+       27 pop
+       28 pushLiteral 0                       ; 0
+       30 returnMethod
+
+=== conditional forms as values
+logic: a with: b | r | r := a ifTrue: [ 1 ] ifFalse: [ 2 ]. r := a ifFalse: [ 3 ] ifTrue: [ 4 ]. r := a ifFalse: [ 5 ]. r := a and: [ b ]. r := a or: [ b ]. ^ r
+---
+method Point>>logic:with:
+  arguments 2 temporaries 3 max-stack 1
+  temps a(argument) b(argument) r(temporary)
+  literals
+    0 1
+    1 2
+    2 4
+    3 3
+    4 5
+  code
+        0 pushTemporary 0                     ; a
+        2 jumpIfFalse 5                       ; -> 10
+        5 pushLiteral 0                       ; 1
+        7 jump 2                              ; -> 12
+       10 pushLiteral 1                       ; 2
+       12 popStoreTemporary 2                 ; r
+       14 pushTemporary 0                     ; a
+       16 jumpIfFalse 5                       ; -> 24
+       19 pushLiteral 2                       ; 4
+       21 jump 2                              ; -> 26
+       24 pushLiteral 3                       ; 3
+       26 popStoreTemporary 2                 ; r
+       28 pushTemporary 0                     ; a
+       30 jumpIfTrue 5                        ; -> 38
+       33 pushLiteral 4                       ; 5
+       35 jump 1                              ; -> 39
+       38 pushNil
+       39 popStoreTemporary 2                 ; r
+       41 pushTemporary 0                     ; a
+       43 jumpIfFalse 5                       ; -> 51
+       46 pushTemporary 1                     ; b
+       48 jump 1                              ; -> 52
+       51 pushFalse
+       52 popStoreTemporary 2                 ; r
+       54 pushTemporary 0                     ; a
+       56 jumpIfTrue 5                        ; -> 64
+       59 pushTemporary 1                     ; b
+       61 jump 1                              ; -> 65
+       64 pushTrue
+       65 popStoreTemporary 2                 ; r
+       67 pushTemporary 2                     ; r
+       69 returnMethod
+
+=== both arms return
+diverge: a a ifTrue: [ ^ 1 ] ifFalse: [ ^ 2 ]
+---
+method Point>>diverge:
+  arguments 1 temporaries 1 max-stack 1
+  temps a(argument)
+  literals
+    0 1
+    1 2
+  code
+        0 pushTemporary 0                     ; a
+        2 jumpIfFalse 3                       ; -> 8
+        5 pushLiteral 0                       ; 1
+        7 returnMethod
+        8 pushLiteral 1                       ; 2
+       10 returnMethod
+       11 pushSelf
+       12 returnMethod
+
+=== inlined block temporaries and a closure inside inlined code
+nested: a ^ a ifTrue: [ | t | t := 1. t ifNil: [ 2 ] ] ifFalse: [ 3 ]
+---
+method Point>>nested:
+  arguments 1 temporaries 2 max-stack 2
+  temps a(argument) t(temporary)
+  literals
+    0 1
+    1 <block>
+    2 #ifNil:
+    3 3
+  code
+        0 pushTemporary 0                     ; a
+        2 jumpIfFalse 18                      ; -> 23
+        5 pushNil
+        6 popStoreTemporary 1                 ; t
+        8 pushLiteral 0                       ; 1
+       10 popStoreTemporary 1                 ; t
+       12 pushTemporary 1                     ; t
+       14 createBlock 1 0                     ; block 1
+       17 send 2 1                            ; #ifNil:
+       20 jump 2                              ; -> 25
+       23 pushLiteral 3                       ; 3
+       25 returnMethod
+  block 1 depth 1
+    arguments 0 temporaries 0 max-stack 1 nlr false
+    manifest (none)
+    literals
+      0 2
+    code
+          0 pushLiteral 0                       ; 2
+          2 returnBlock
+
+=== while loops and repeat
+loops | i | i := 0. [ i < 10 ] whileTrue: [ i := i + 1 ]. [ i = 0 ] whileFalse: [ i := i - 1 ]. [ i := i + 1. i < 5 ] whileTrue. [ i := i - 1. i = 0 ] whileFalse. [ i := i + 1. i > 100 ifTrue: [ ^ i ] ] repeat
+---
+method Point>>loops
+  arguments 0 temporaries 1 max-stack 2
+  temps i(temporary)
+  literals
+    0 0
+    1 10
+    2 1
+    3 5
+    4 100
+  code
+        0 pushLiteral 0                       ; 0
+        2 popStoreTemporary 0                 ; i
+        4 pushTemporary 0                     ; i
+        6 pushLiteral 1                       ; 10
+        8 sendSpecial 6                       ; #<
+       10 jumpIfFalse 11                      ; -> 24
+       13 pushTemporary 0                     ; i
+       15 pushLiteral 2                       ; 1
+       17 sendSpecial 0                       ; #+
+       19 popStoreTemporary 0                 ; i
+       21 jumpBackward 20                     ; -> 4
+       24 pushNil
+       25 pop
+       26 pushTemporary 0                     ; i
+       28 pushLiteral 0                       ; 0
+       30 sendSpecial 10                      ; #=
+       32 jumpIfTrue 11                       ; -> 46
+       35 pushTemporary 0                     ; i
+       37 pushLiteral 2                       ; 1
+       39 sendSpecial 1                       ; #-
+       41 popStoreTemporary 0                 ; i
+       43 jumpBackward 20                     ; -> 26
+       46 pushNil
+       47 pop
+       48 pushTemporary 0                     ; i
+       50 pushLiteral 2                       ; 1
+       52 sendSpecial 0                       ; #+
+       54 popStoreTemporary 0                 ; i
+       56 pushTemporary 0                     ; i
+       58 pushLiteral 3                       ; 5
+       60 sendSpecial 6                       ; #<
+       62 jumpIfFalse 3                       ; -> 68
+       65 jumpBackward 20                     ; -> 48
+       68 pushNil
+       69 pop
+       70 pushTemporary 0                     ; i
+       72 pushLiteral 2                       ; 1
+       74 sendSpecial 1                       ; #-
+       76 popStoreTemporary 0                 ; i
+       78 pushTemporary 0                     ; i
+       80 pushLiteral 0                       ; 0
+       82 sendSpecial 10                      ; #=
+       84 jumpIfTrue 3                        ; -> 90
+       87 jumpBackward 20                     ; -> 70
+       90 pushNil
+       91 pop
+       92 pushTemporary 0                     ; i
+       94 pushLiteral 2                       ; 1
+       96 sendSpecial 0                       ; #+
+       98 popStoreTemporary 0                 ; i
+      100 pushTemporary 0                     ; i
+      102 pushLiteral 4                       ; 100
+      104 sendSpecial 7                       ; #>
+      106 jumpIfFalse 3                       ; -> 112
+      109 pushTemporary 0                     ; i
+      111 returnMethod
+      112 pushNil
+      113 pop
+      114 jumpBackward 25                     ; -> 92
+      117 pushSelf
+      118 returnMethod
+
+=== to:do: with expression and literal limits
+sumTo: n | sum | sum := 0. 1 to: n do: [ :i | sum := sum + i ]. 1 to: 10 do: [ :i | | t | t := i. sum := sum - t ]. ^ sum
+---
+method Point>>sumTo:
+  arguments 1 temporaries 6 max-stack 3
+  temps n(argument) sum(temporary) limit#1(temporary) i(binding) i(binding) t(temporary)
+  literals
+    0 0
+    1 1
+    2 10
+  code
+        0 pushLiteral 0                       ; 0
+        2 popStoreTemporary 1                 ; sum
+        4 pushLiteral 1                       ; 1
+        6 pushTemporary 0                     ; n
+        8 popStoreTemporary 2                 ; limit#1
+       10 dup
+       11 popBindTemporary 3                  ; i
+       13 pushTemporary 3                     ; i
+       15 pushTemporary 2                     ; limit#1
+       17 sendSpecial 8                       ; #<=
+       19 jumpIfFalse 19                      ; -> 41
+       22 pushTemporary 1                     ; sum
+       24 pushTemporary 3                     ; i
+       26 sendSpecial 0                       ; #+
+       28 popStoreTemporary 1                 ; sum
+       30 pushTemporary 3                     ; i
+       32 pushLiteral 1                       ; 1
+       34 sendSpecial 0                       ; #+
+       36 popBindTemporary 3                  ; i
+       38 jumpBackward 28                     ; -> 13
+       41 pop
+       42 pushLiteral 1                       ; 1
+       44 dup
+       45 popBindTemporary 4                  ; i
+       47 pushTemporary 4                     ; i
+       49 pushLiteral 2                       ; 10
+       51 sendSpecial 8                       ; #<=
+       53 jumpIfFalse 26                      ; -> 82
+       56 pushNil
+       57 popStoreTemporary 5                 ; t
+       59 pushTemporary 4                     ; i
+       61 popStoreTemporary 5                 ; t
+       63 pushTemporary 1                     ; sum
+       65 pushTemporary 5                     ; t
+       67 sendSpecial 1                       ; #-
+       69 popStoreTemporary 1                 ; sum
+       71 pushTemporary 4                     ; i
+       73 pushLiteral 1                       ; 1
+       75 sendSpecial 0                       ; #+
+       77 popBindTemporary 4                  ; i
+       79 jumpBackward 35                     ; -> 47
+       82 pop
+       83 pushTemporary 1                     ; sum
+       85 returnMethod
+
+=== to:do: whose loop variable is captured is a real send
+collectBlocks | blocks | blocks := OrderedCollection new. 1 to: 3 do: [ :i | blocks add: [ i ] ]. ^ blocks
+---
+method Point>>collectBlocks
+  arguments 0 temporaries 1 max-stack 3
+  temps blocks(temporary)
+  literals
+    0 OrderedCollection (global)
+    1 #new
+    2 1
+    3 3
+    4 <block>
+    5 #to:do:
+  code
+        0 pushGlobal 0                        ; OrderedCollection (global)
+        2 send 1 0                            ; #new
+        5 popStoreTemporary 0                 ; blocks
+        7 pushLiteral 2                       ; 1
+        9 pushLiteral 3                       ; 3
+       11 createBlock 4 0                     ; block 4
+       14 send 5 2                            ; #to:do:
+       17 pop
+       18 pushTemporary 0                     ; blocks
+       20 returnMethod
+  block 4 depth 1
+    arguments 1 temporaries 1 max-stack 2 nlr false
+    temps i(argument)
+    manifest blocks (mutable cell, level 1, index 0)
+    literals
+      0 <block>
+      1 #add:
+    code
+          0 pushOuterTemporary 1 0              ; blocks
+          3 createBlock 0 0                     ; block 0
+          6 send 1 1                            ; #add:
+          9 returnBlock
+    block 0 depth 2
+      arguments 0 temporaries 0 max-stack 1 nlr false
+      manifest i (immutable binding, level 1, index 0)
+      literals
+      code
+            0 pushOuterTemporary 1 0              ; i
+            3 returnBlock
+
+=== binding blocks of every arity
+bindings | r | r := [ :a | a + 1 ] value: 2. r := [ :a :b | a + b ] value: r value: 3. r := [ :a :b :c | a + b + c ] value: 1 value: 2 value: 3. r := [ :a :b :c :d | a + b + c + d ] value: 1 value: 2 value: 3 value: 4. r := [ 42 ] value. r := [ :a :b | a - b ] valueWithArguments: #(10 3). ^ r
+---
+method Point>>bindings
+  arguments 0 temporaries 13 max-stack 4
+  temps r(temporary) a(binding) a(binding) b(binding) a(binding) b(binding) c(binding) a(binding) b(binding) c(binding) d(binding) a(binding) b(binding)
+  literals
+    0 2
+    1 1
+    2 3
+    3 4
+    4 42
+    5 10
+  code
+        0 pushLiteral 0                       ; 2
+        2 popBindTemporary 1                  ; a
+        4 pushTemporary 1                     ; a
+        6 pushLiteral 1                       ; 1
+        8 sendSpecial 0                       ; #+
+       10 popStoreTemporary 0                 ; r
+       12 pushTemporary 0                     ; r
+       14 pushLiteral 2                       ; 3
+       16 popBindTemporary 3                  ; b
+       18 popBindTemporary 2                  ; a
+       20 pushTemporary 2                     ; a
+       22 pushTemporary 3                     ; b
+       24 sendSpecial 0                       ; #+
+       26 popStoreTemporary 0                 ; r
+       28 pushLiteral 1                       ; 1
+       30 pushLiteral 0                       ; 2
+       32 pushLiteral 2                       ; 3
+       34 popBindTemporary 6                  ; c
+       36 popBindTemporary 5                  ; b
+       38 popBindTemporary 4                  ; a
+       40 pushTemporary 4                     ; a
+       42 pushTemporary 5                     ; b
+       44 sendSpecial 0                       ; #+
+       46 pushTemporary 6                     ; c
+       48 sendSpecial 0                       ; #+
+       50 popStoreTemporary 0                 ; r
+       52 pushLiteral 1                       ; 1
+       54 pushLiteral 0                       ; 2
+       56 pushLiteral 2                       ; 3
+       58 pushLiteral 3                       ; 4
+       60 popBindTemporary 10                 ; d
+       62 popBindTemporary 9                  ; c
+       64 popBindTemporary 8                  ; b
+       66 popBindTemporary 7                  ; a
+       68 pushTemporary 7                     ; a
+       70 pushTemporary 8                     ; b
+       72 sendSpecial 0                       ; #+
+       74 pushTemporary 9                     ; c
+       76 sendSpecial 0                       ; #+
+       78 pushTemporary 10                    ; d
+       80 sendSpecial 0                       ; #+
+       82 popStoreTemporary 0                 ; r
+       84 pushLiteral 4                       ; 42
+       86 popStoreTemporary 0                 ; r
+       88 pushLiteral 5                       ; 10
+       90 pushLiteral 2                       ; 3
+       92 popBindTemporary 12                 ; b
+       94 popBindTemporary 11                 ; a
+       96 pushTemporary 11                    ; a
+       98 pushTemporary 12                    ; b
+      100 sendSpecial 1                       ; #-
+      102 popStoreTemporary 0                 ; r
+      104 pushTemporary 0                     ; r
+      106 returnMethod
+
+=== binding blocks inside a loop: captured parameter is a real send
+bindingInLoop | blocks | blocks := OrderedCollection new. 1 to: 3 do: [ :i | [ :j | blocks add: [ j ] ] value: i. [ :k | blocks add: k ] value: i ]. ^ blocks
+---
+method Point>>bindingInLoop
+  arguments 0 temporaries 3 max-stack 3
+  temps blocks(temporary) i(binding) k(binding)
+  literals
+    0 OrderedCollection (global)
+    1 #new
+    2 1
+    3 3
+    4 <block>
+    5 #value:
+    6 #add:
+  code
+        0 pushGlobal 0                        ; OrderedCollection (global)
+        2 send 1 0                            ; #new
+        5 popStoreTemporary 0                 ; blocks
+        7 pushLiteral 2                       ; 1
+        9 dup
+       10 popBindTemporary 1                  ; i
+       12 pushTemporary 1                     ; i
+       14 pushLiteral 3                       ; 3
+       16 sendSpecial 8                       ; #<=
+       18 jumpIfFalse 32                      ; -> 53
+       21 createBlock 4 0                     ; block 4
+       24 pushTemporary 1                     ; i
+       26 send 5 1                            ; #value:
+       29 pop
+       30 pushTemporary 1                     ; i
+       32 popBindTemporary 2                  ; k
+       34 pushTemporary 0                     ; blocks
+       36 pushTemporary 2                     ; k
+       38 send 6 1                            ; #add:
+       41 pop
+       42 pushTemporary 1                     ; i
+       44 pushLiteral 2                       ; 1
+       46 sendSpecial 0                       ; #+
+       48 popBindTemporary 1                  ; i
+       50 jumpBackward 41                     ; -> 12
+       53 pop
+       54 pushTemporary 0                     ; blocks
+       56 returnMethod
+  block 4 depth 1
+    arguments 1 temporaries 1 max-stack 2 nlr false
+    temps j(argument)
+    manifest blocks (mutable cell, level 1, index 0)
+    literals
+      0 <block>
+      1 #add:
+    code
+          0 pushOuterTemporary 1 0              ; blocks
+          3 createBlock 0 0                     ; block 0
+          6 send 1 1                            ; #add:
+          9 returnBlock
+    block 0 depth 2
+      arguments 0 temporaries 0 max-stack 1 nlr false
+      manifest j (immutable binding, level 1, index 0)
+      literals
+      code
+            0 pushOuterTemporary 1 0              ; j
+            3 returnBlock
+
+=== binding block parameter captured by a closure outside a loop
+bindingCaptured ^ [ :input | [ Point evaluate: input ] ] value: self computeInput
+---
+method Point>>bindingCaptured
+  arguments 0 temporaries 1 max-stack 1
+  temps input(binding)
+  literals
+    0 #computeInput
+    1 <block>
+  code
+        0 pushSelf
+        1 send 0 0                            ; #computeInput
+        4 popBindTemporary 0                  ; input
+        6 createBlock 1 0                     ; block 1
+        9 returnMethod
+  block 1 depth 1
+    arguments 0 temporaries 0 max-stack 2 nlr false
+    manifest input (immutable binding, level 1, index 0)
+    literals
+      0 Point (global)
+      1 #evaluate:
+    code
+          0 pushGlobal 0                        ; Point (global)
+          2 pushOuterTemporary 1 0              ; input
+          5 send 1 1                            ; #evaluate:
+          8 returnBlock
+
+=== control messages that are not inlined
+notInlined: aBlock | r | r := aBlock value. r := x ifTrue: aBlock. r := aBlock whileTrue: [ 1 ]. r := [ :a | a ] value. r := [ 1 ] value: 2. r := x ifTrue: [ :a | a ]. r := [ :a | a ] valueWithArguments: { 1 }. ^ r
+---
+method Point>>notInlined:
+  arguments 1 temporaries 2 max-stack 3
+  temps aBlock(argument) r(temporary)
+  literals
+    0 #value
+    1 #ifTrue:
+    2 <block>
+    3 #whileTrue:
+    4 <block>
+    5 <block>
+    6 2
+    7 #value:
+    8 <block>
+    9 <block>
+    10 Array (global)
+    11 1
+    12 #with:
+    13 #valueWithArguments:
+  code
+        0 pushTemporary 0                     ; aBlock
+        2 send 0 0                            ; #value
+        5 popStoreTemporary 1                 ; r
+        7 pushReceiverVariable 0
+        9 pushTemporary 0                     ; aBlock
+       11 send 1 1                            ; #ifTrue:
+       14 popStoreTemporary 1                 ; r
+       16 pushTemporary 0                     ; aBlock
+       18 createBlock 2 0                     ; block 2
+       21 send 3 1                            ; #whileTrue:
+       24 popStoreTemporary 1                 ; r
+       26 createBlock 4 0                     ; block 4
+       29 send 0 0                            ; #value
+       32 popStoreTemporary 1                 ; r
+       34 createBlock 5 0                     ; block 5
+       37 pushLiteral 6                       ; 2
+       39 send 7 1                            ; #value:
+       42 popStoreTemporary 1                 ; r
+       44 pushReceiverVariable 0
+       46 createBlock 8 0                     ; block 8
+       49 send 1 1                            ; #ifTrue:
+       52 popStoreTemporary 1                 ; r
+       54 createBlock 9 0                     ; block 9
+       57 pushGlobal 10                       ; Array (global)
+       59 pushLiteral 11                      ; 1
+       61 send 12 1                           ; #with:
+       64 send 13 1                           ; #valueWithArguments:
+       67 popStoreTemporary 1                 ; r
+       69 pushTemporary 1                     ; r
+       71 returnMethod
+  block 2 depth 1
+    arguments 0 temporaries 0 max-stack 1 nlr false
+    manifest (none)
+    literals
+      0 1
+    code
+          0 pushLiteral 0                       ; 1
+          2 returnBlock
+  block 4 depth 1
+    arguments 1 temporaries 1 max-stack 1 nlr false
+    temps a(argument)
+    manifest (none)
+    literals
+    code
+          0 pushTemporary 0                     ; a
+          2 returnBlock
+  block 5 depth 1
+    arguments 0 temporaries 0 max-stack 1 nlr false
+    manifest (none)
+    literals
+      0 1
+    code
+          0 pushLiteral 0                       ; 1
+          2 returnBlock
+  block 8 depth 1
+    arguments 1 temporaries 1 max-stack 1 nlr false
+    temps a(argument)
+    manifest (none)
+    literals
+    code
+          0 pushTemporary 0                     ; a
+          2 returnBlock
+  block 9 depth 1
+    arguments 1 temporaries 1 max-stack 1 nlr false
+    temps a(argument)
+    manifest (none)
+    literals
+    code
+          0 pushTemporary 0                     ; a
+          2 returnBlock
+
+=== nested closures with outer access two levels out and a non-local return
+search: aCollection | found | found := nil. aCollection do: [ :each | each isNil ifFalse: [ aCollection do: [ :inner | inner = each ifTrue: [ found := inner. ^ found ] ] ] ]. ^ found
+---
+method Point>>search:
+  arguments 1 temporaries 2 max-stack 2
+  temps aCollection(argument) found(temporary)
+  literals
+    0 <block>
+    1 #do:
+  code
+        0 pushNil
+        1 popStoreTemporary 1                 ; found
+        3 pushTemporary 0                     ; aCollection
+        5 createBlock 0 0                     ; block 0
+        8 send 1 1                            ; #do:
+       11 pop
+       12 pushTemporary 1                     ; found
+       14 returnMethod
+  block 0 depth 1
+    arguments 1 temporaries 1 max-stack 2 nlr true
+    temps each(argument)
+    manifest aCollection (immutable binding, level 1, index 0); found (mutable cell, level 1, index 1)
+    literals
+      0 #isNil
+      1 <block>
+      2 #do:
+    code
+          0 pushTemporary 0                     ; each
+          2 send 0 0                            ; #isNil
+          5 jumpIfTrue 12                       ; -> 20
+          8 pushOuterTemporary 1 0              ; aCollection
+         11 createBlock 1 0                     ; block 1
+         14 send 2 1                            ; #do:
+         17 jump 1                              ; -> 21
+         20 pushNil
+         21 returnBlock
+    block 1 depth 2
+      arguments 1 temporaries 1 max-stack 2 nlr true
+      temps inner(argument)
+      manifest each (immutable binding, level 1, index 0); found (mutable cell, level 2, index 1)
+      literals
+      code
+            0 pushTemporary 0                     ; inner
+            2 pushOuterTemporary 1 0              ; each
+            5 sendSpecial 10                      ; #=
+            7 jumpIfFalse 9                       ; -> 19
+           10 pushTemporary 0                     ; inner
+           12 popStoreOuterTemporary 2 1          ; found
+           15 pushOuterTemporary 2 1              ; found
+           18 returnNonLocal
+           19 pushNil
+           20 returnBlock
+
+=== thisContext
+context ^ thisContext
+---
+method Point>>context
+  arguments 0 temporaries 0 max-stack 1
+  literals
+  code
+        0 pushThisContext
+        1 returnMethod
+
+=== thisContext inside an inlined block is the method frame
+contextInlined ^ true ifTrue: [ thisContext ] ifFalse: [ nil ]
+---
+method Point>>contextInlined
+  arguments 0 temporaries 0 max-stack 1
+  literals
+  code
+        0 pushTrue
+        1 jumpIfFalse 4                       ; -> 8
+        4 pushThisContext
+        5 jump 1                              ; -> 9
+        8 pushNil
+        9 returnMethod
+
+=== class variables and globals
+registry Registry isNil ifTrue: [ Registry := Smalltalk new ]. Default := Registry. ^ Registry
+---
+method Point>>registry
+  arguments 0 temporaries 0 max-stack 1
+  literals
+    0 Point.Registry (class variable)
+    1 #isNil
+    2 Smalltalk (global)
+    3 #new
+    4 ValueObject.Default (class variable)
+  code
+        0 pushGlobal 0                        ; Point.Registry (class variable)
+        2 send 1 0                            ; #isNil
+        5 jumpIfFalse 10                      ; -> 18
+        8 pushGlobal 2                        ; Smalltalk (global)
+       10 send 3 0                            ; #new
+       13 storeGlobal 0                       ; Point.Registry (class variable)
+       15 jump 1                              ; -> 19
+       18 pushNil
+       19 pop
+       20 pushGlobal 0                        ; Point.Registry (class variable)
+       22 popStoreGlobal 4                    ; ValueObject.Default (class variable)
+       24 pushGlobal 0                        ; Point.Registry (class variable)
+       26 returnMethod
+
+=== empty block
+emptyBlock ^ [ ]
+---
+method Point>>emptyBlock
+  arguments 0 temporaries 0 max-stack 1
+  literals
+    0 <block>
+  code
+        0 createBlock 0 0                     ; block 0
+        3 returnMethod
+  block 0 depth 1
+    arguments 0 temporaries 0 max-stack 1 nlr false
+    manifest (none)
+    literals
+    code
+          0 pushNil
+          1 returnBlock
+
+=== block with arguments and temporaries using self
+adder ^ [ :a :b | | sum | sum := a + b. self note: sum. sum ]
+---
+method Point>>adder
+  arguments 0 temporaries 0 max-stack 1
+  literals
+    0 <block>
+  code
+        0 createBlock 0 0                     ; block 0
+        3 returnMethod
+  block 0 depth 1
+    arguments 2 temporaries 3 max-stack 2 nlr false
+    temps a(argument) b(argument) sum(temporary)
+    manifest self
+    literals
+      0 #note:
+    code
+          0 pushTemporary 0                     ; a
+          2 pushTemporary 1                     ; b
+          4 sendSpecial 0                       ; #+
+          6 popStoreTemporary 2                 ; sum
+          8 pushSelf
+          9 pushTemporary 2                     ; sum
+         11 send 0 1                            ; #note:
+         14 pop
+         15 pushTemporary 2                     ; sum
+         17 returnBlock
+
+=== repeat as the last statement
+forever [ self step ] repeat
+---
+method Point>>forever
+  arguments 0 temporaries 0 max-stack 1
+  literals
+    0 #step
+  code
+        0 pushSelf
+        1 send 0 0                            ; #step
+        4 pop
+        5 jumpBackward 8                      ; -> 0
+        8 pushSelf
+        9 returnMethod
+
+=== class-side constructor
+x: ax y: ay ^ self basicNew setX: ax y: ay
+---
+method Point class>>x:y:
+  arguments 2 temporaries 2 max-stack 3
+  temps ax(argument) ay(argument)
+  literals
+    0 #basicNew
+    1 #setX:y:
+  code
+        0 pushSelf
+        1 send 0 0                            ; #basicNew
+        4 pushTemporary 0                     ; ax
+        6 pushTemporary 1                     ; ay
+        8 send 1 2                            ; #setX:y:
+       11 returnMethod
+
+=== class-side instance variable
+count instanceCount := (instanceCount ifNil: [ 0 ]) + 1. ^ instanceCount
+---
+method Point class>>count
+  arguments 0 temporaries 0 max-stack 2
+  literals
+    0 <block>
+    1 #ifNil:
+    2 1
+  code
+        0 pushReceiverVariable 0
+        2 createBlock 0 0                     ; block 0
+        5 send 1 1                            ; #ifNil:
+        8 pushLiteral 2                       ; 1
+       10 sendSpecial 0                       ; #+
+       12 popStoreReceiverVariable 0
+       14 pushReceiverVariable 0
+       16 returnMethod
+  block 0 depth 1
+    arguments 0 temporaries 0 max-stack 1 nlr false
+    manifest (none)
+    literals
+      0 0
+    code
+          0 pushLiteral 0                       ; 0
+          2 returnBlock
+
+=== primitive with effect from the table
+basicAt: index <primitive: #basicAt module: #Kernel> ^ self primitiveFailed
+---
+method Point>>basicAt:
+  arguments 1 temporaries 1 max-stack 1
+  temps index(argument)
+  primitive #basicAt module #Kernel effect managedReadWrite
+  literals
+    0 #primitiveFailed
+  code
+        0 pushSelf
+        1 send 0 0                            ; #primitiveFailed
+        4 returnMethod
+
+=== primitive with declared effect, error variable and another pragma
+foo <primitive: #foo effect: #external error: ec> <conforms: 'F-1.2-003'> ec ifNotNil: [ ^ self error: ec ]. ^ nil
+---
+method Point>>foo
+  arguments 0 temporaries 1 max-stack 2
+  temps ec(temporary)
+  primitive #foo effect external error ec
+  pragma <conforms: 'F-1.2-003'>
+  literals
+    0 <block>
+    1 #ifNotNil:
+  code
+        0 pushTemporary 0                     ; ec
+        2 createBlock 0 0                     ; block 0
+        5 send 1 1                            ; #ifNotNil:
+        8 pop
+        9 pushNil
+       10 returnMethod
+  block 0 depth 1
+    arguments 0 temporaries 0 max-stack 2 nlr true
+    manifest ec (mutable cell, level 1, index 0); self
+    literals
+      0 #error:
+    code
+          0 pushSelf
+          1 pushOuterTemporary 1 0              ; ec
+          4 send 0 1                            ; #error:
+          7 returnNonLocal
+
+=== unclassified primitive
+bar <primitive: 'bar' module: 'Mod'> ^ nil
+---
+method Point>>bar
+  arguments 0 temporaries 0 max-stack 1
+  primitive #bar module #Mod effect unclassified
+  literals
+  code
+        0 pushNil
+        1 returnMethod
+
+=== doit answering its last expression
+| a | a := 3 + 4. a * 2
+---
+method Point>>DoIt
+  arguments 0 temporaries 1 max-stack 2
+  temps a(temporary)
+  literals
+    0 3
+    1 4
+    2 2
+  code
+        0 pushLiteral 0                       ; 3
+        2 pushLiteral 1                       ; 4
+        4 sendSpecial 0                       ; #+
+        6 popStoreTemporary 0                 ; a
+        8 pushTemporary 0                     ; a
+       10 pushLiteral 2                       ; 2
+       12 sendSpecial 2                       ; #*
+       14 returnMethod
+
+=== doit with explicit return
+^ Transcript
+---
+method Point>>DoIt
+  arguments 0 temporaries 0 max-stack 1
+  literals
+    0 Transcript (global)
+  code
+        0 pushGlobal 0                        ; Transcript (global)
+        2 returnMethod
+
+=== empty doit
+
+---
+method Point>>DoIt
+  arguments 0 temporaries 0 max-stack 1
+  literals
+  code
+        0 pushNil
+        1 returnMethod
+

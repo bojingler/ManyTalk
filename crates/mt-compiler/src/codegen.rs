@@ -1,0 +1,1750 @@
+//! Scope analysis and code generation from the AST to ADR-005 bytecode.
+//!
+//! One `Compiler` compiles one method or doit. It keeps a stack of *real scopes* (the
+//! method and every block that becomes a closure); each real scope owns a temporary-slot
+//! table, a literal frame, a code buffer, the stack-depth bookkeeping and the capture
+//! bookkeeping for its manifest. Inlined blocks (`ifTrue:` and friends, binding blocks,
+//! loop bodies) do not open a real scope: their parameters and temporaries become slots of
+//! the enclosing real scope and their names are visible through a *frame* pushed for the
+//! duration of the inlined body.
+//!
+//! Variable resolution walks frames innermost-first and real scopes innermost-first; a hit
+//! `level` real scopes out is an outer access, and every real block scope between the use
+//! and the owner records the dependency in its manifest (§6.8.3: nested dependencies
+//! propagate outward).
+//!
+//! Inlining decisions (ADR-004) are made by `Compiler::inline_form`, which is also used
+//! by the capture analysis so that "is this block a closure?" has one answer:
+//!
+//! - `ifTrue:`, `ifFalse:`, `ifTrue:ifFalse:`, `ifFalse:ifTrue:`, `and:`, `or:` with
+//!   literal zero-argument block arguments; `whileTrue:`, `whileFalse:`, `whileTrue`,
+//!   `whileFalse`, `repeat` with literal zero-argument block receivers (and arguments);
+//!   `to:do:` with a literal one-argument block whose loop variable no closure captures.
+//! - A literal block receiver sent `value`, `value:` … `value:value:value:value:` or
+//!   `valueWithArguments:` of a literal array, with matching arity, is a *binding block*:
+//!   its parameters become immutable [`TempKind::Binding`] slots of the enclosing scope
+//!   initialised by `popBindTemporary`. Inside a loop body a binding block whose parameter
+//!   a closure captures is compiled as an ordinary send instead, because re-execution would
+//!   rebind a captured immutable binding (§6.8.4); the same reasoning excludes `to:do:`
+//!   whose loop variable is captured.
+//!
+//! Temporaries of inlined blocks are set to `nil` whenever the inlined body is entered, so
+//! a loop body sees fresh temporaries on every iteration exactly as a real block would.
+
+use std::collections::{BTreeMap, HashMap};
+
+use mt_bytecode::{
+    CaptureEntry, CaptureKind, CaptureManifest, CompiledBlock, CompiledMethod, EffectCategory,
+    HomeDescriptor, Instruction, Literal, PragmaDecl, PrimitiveDecl, SourceSpan, SpecialSelector,
+    TempDecl, TempKind, VerifyOptions, verify_method_with,
+};
+use mt_syntax::Span;
+use mt_syntax::ast::{
+    self, BlockNode, DoItNode, Expression, MessageKind, MethodNode, Pragma, Statement, Variable,
+};
+use mt_syntax::lexer::is_reserved_word;
+
+use crate::error::{CompileError, CompileErrorKind, PolicyRule};
+use crate::scope::{ClassContext, GlobalScope};
+
+type Result<T> = std::result::Result<T, CompileError>;
+
+/// Slots and literals are addressed with `u16` operands.
+const MAX_SLOTS: usize = u16::MAX as usize;
+const MAX_LITERALS: usize = u16::MAX as usize;
+const MAX_JUMP: usize = u16::MAX as usize;
+
+/// Whether an expression left one value on the stack or control never continues past it
+/// (every path returned or loops forever).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Flow {
+    Value,
+    Diverges,
+}
+
+/// Names visible in one inlined region, mapped to slots of the enclosing real scope.
+#[derive(Default)]
+struct Frame {
+    names: Vec<(String, u16)>,
+}
+
+impl Frame {
+    fn lookup(&self, name: &str) -> Option<u16> {
+        self.names
+            .iter()
+            .rev()
+            .find(|(n, _)| n == name)
+            .map(|(_, slot)| *slot)
+    }
+}
+
+/// A method or closure scope under construction.
+struct Scope {
+    is_block: bool,
+    temps: Vec<TempDecl>,
+    frames: Vec<Frame>,
+    code: Vec<u8>,
+    literals: Vec<Literal>,
+    /// Debug rendering of each non-block literal → its index, for deduplication.
+    literal_keys: HashMap<String, u16>,
+    depth: i32,
+    max_depth: i32,
+    /// Outer dependencies `(level, slot)` → kind, relative to this scope (§6.8.3).
+    captures: BTreeMap<(u16, u16), CaptureKind>,
+    uses_self: bool,
+    has_nlr: bool,
+    /// Nesting of inlined loop bodies being compiled in this scope.
+    loop_depth: u32,
+    hidden: u32,
+}
+
+impl Scope {
+    fn new(is_block: bool) -> Self {
+        Self {
+            is_block,
+            temps: Vec::new(),
+            frames: vec![Frame::default()],
+            code: Vec::new(),
+            literals: Vec::new(),
+            literal_keys: HashMap::new(),
+            depth: 0,
+            max_depth: 0,
+            captures: BTreeMap::new(),
+            uses_self: false,
+            has_nlr: false,
+            loop_depth: 0,
+            hidden: 0,
+        }
+    }
+
+    fn lookup(&self, name: &str) -> Option<u16> {
+        self.frames.iter().rev().find_map(|f| f.lookup(name))
+    }
+}
+
+/// How a variable name resolved.
+enum Binding {
+    Temp {
+        level: u16,
+        slot: u16,
+        kind: TempKind,
+    },
+    InstanceVariable(u16),
+    Global(Literal),
+    SelfRef,
+    Super,
+    ThisContext,
+    Constant(Instruction),
+}
+
+/// Arguments of an inlined binding block.
+enum BindingArgs<'a> {
+    Expressions(&'a [Expression]),
+    Literals(&'a [ast::Literal], Span),
+}
+
+/// A send that compiles to control flow instead of a message.
+enum InlineForm<'a> {
+    IfTrue {
+        cond: &'a Expression,
+        then: &'a BlockNode,
+    },
+    IfFalse {
+        cond: &'a Expression,
+        otherwise: &'a BlockNode,
+    },
+    IfTrueIfFalse {
+        cond: &'a Expression,
+        then: &'a BlockNode,
+        otherwise: &'a BlockNode,
+    },
+    And {
+        cond: &'a Expression,
+        then: &'a BlockNode,
+    },
+    Or {
+        cond: &'a Expression,
+        otherwise: &'a BlockNode,
+    },
+    While {
+        cond: &'a BlockNode,
+        body: Option<&'a BlockNode>,
+        while_true: bool,
+    },
+    Repeat {
+        body: &'a BlockNode,
+    },
+    ToDo {
+        start: &'a Expression,
+        limit: &'a Expression,
+        body: &'a BlockNode,
+    },
+    BindingBlock {
+        block: &'a BlockNode,
+        args: BindingArgs<'a>,
+    },
+}
+
+/// Slots introduced by an inlined block.
+struct InlinedFrame {
+    params: Vec<u16>,
+    temps: Vec<u16>,
+}
+
+/// Compiles one method or doit.
+pub(crate) struct Compiler<'a> {
+    class: &'a ClassContext,
+    globals: &'a dyn GlobalScope,
+    class_name: String,
+    selector: String,
+    scopes: Vec<Scope>,
+}
+
+fn literal_block(expression: &Expression, params: usize) -> Option<&BlockNode> {
+    match expression {
+        Expression::Block(block) if block.arguments.len() == params => Some(block),
+        _ => None,
+    }
+}
+
+fn is_super(expression: &Expression) -> bool {
+    matches!(expression, Expression::Variable(v) if v.name == "super")
+}
+
+fn convert_literal(literal: &ast::Literal) -> Literal {
+    match literal {
+        ast::Literal::Integer { text, value } => Literal::Integer {
+            text: text.clone(),
+            value: *value,
+        },
+        ast::Literal::Float { text, value } => Literal::Float {
+            text: text.clone(),
+            value: *value,
+        },
+        ast::Literal::ScaledDecimal { text, scale } => Literal::ScaledDecimal {
+            text: text.clone(),
+            scale: *scale,
+        },
+        ast::Literal::String(s) => Literal::String(s.clone()),
+        ast::Literal::Symbol(s) => Literal::Symbol(s.clone()),
+        ast::Literal::Character(c) => Literal::Character(*c),
+        ast::Literal::Array(items) => Literal::Array(items.iter().map(convert_literal).collect()),
+        ast::Literal::ByteArray(bytes) => Literal::ByteArray(bytes.clone()),
+        ast::Literal::True => Literal::True,
+        ast::Literal::False => Literal::False,
+        ast::Literal::Nil => Literal::Nil,
+    }
+}
+
+fn span_of(span: Span) -> SourceSpan {
+    SourceSpan::new(span.start, span.end)
+}
+
+impl<'a> Compiler<'a> {
+    pub(crate) fn new(
+        class: &'a ClassContext,
+        globals: &'a dyn GlobalScope,
+        selector: &str,
+    ) -> Self {
+        Self {
+            class,
+            globals,
+            class_name: class.method_class_name(),
+            selector: selector.to_string(),
+            scopes: Vec::new(),
+        }
+    }
+
+    // ----- entry points -----------------------------------------------------------------
+
+    pub(crate) fn compile_method(mut self, node: &MethodNode) -> Result<CompiledMethod> {
+        let (primitive, pragmas) = self.pragmas(&node.pragmas)?;
+        self.scopes.push(Scope::new(false));
+        self.declare(&node.arguments, TempKind::Argument)?;
+        self.declare(&node.temporaries, TempKind::Temporary)?;
+        if let Some(primitive) = &primitive
+            && let Some(error_variable) = &primitive.error_variable
+            && self.scope().lookup(error_variable).is_none()
+        {
+            self.add_slot(error_variable, TempKind::Temporary, node.span)?;
+        }
+        self.method_body(&node.statements)?;
+        let scope = self.scopes.pop().expect("method scope");
+        let method = CompiledMethod {
+            selector: self.selector.clone(),
+            class_name: self.class_name.clone(),
+            num_args: node.arguments.len() as u16,
+            num_temps: scope.temps.len() as u16,
+            max_stack: scope.max_depth as u16,
+            temps: scope.temps,
+            literals: scope.literals,
+            bytecodes: scope.code,
+            primitive,
+            pragmas,
+            source_span: span_of(node.span),
+        };
+        self.verify(method, node.span)
+    }
+
+    pub(crate) fn compile_doit(mut self, node: &DoItNode) -> Result<CompiledMethod> {
+        self.scopes.push(Scope::new(false));
+        self.declare(&node.temporaries, TempKind::Temporary)?;
+        self.doit_body(&node.statements)?;
+        let scope = self.scopes.pop().expect("doit scope");
+        let method = CompiledMethod {
+            selector: self.selector.clone(),
+            class_name: self.class_name.clone(),
+            num_args: 0,
+            num_temps: scope.temps.len() as u16,
+            max_stack: scope.max_depth as u16,
+            temps: scope.temps,
+            literals: scope.literals,
+            bytecodes: scope.code,
+            primitive: None,
+            pragmas: Vec::new(),
+            source_span: span_of(node.span),
+        };
+        self.verify(method, node.span)
+    }
+
+    fn verify(&self, method: CompiledMethod, span: Span) -> Result<CompiledMethod> {
+        let options = VerifyOptions {
+            instance_variables: Some(self.class.instance_variables.len() as u16),
+        };
+        match verify_method_with(&method, options) {
+            Ok(()) => Ok(method),
+            Err(error) => Err(CompileError::new(
+                CompileErrorKind::Verifier(error.kind),
+                format!("generated code failed verification: {error}"),
+                span,
+            )),
+        }
+    }
+
+    // ----- pragmas ----------------------------------------------------------------------
+
+    fn pragmas(&self, pragmas: &[Pragma]) -> Result<(Option<PrimitiveDecl>, Vec<PragmaDecl>)> {
+        let mut primitive: Option<PrimitiveDecl> = None;
+        let mut others = Vec::new();
+        for pragma in pragmas {
+            if !pragma.selector.starts_with("primitive:") {
+                others.push(PragmaDecl {
+                    selector: pragma.selector.clone(),
+                    arguments: pragma.arguments.iter().map(convert_literal).collect(),
+                });
+                continue;
+            }
+            if primitive.is_some() {
+                return Err(CompileError::new(
+                    CompileErrorKind::InvalidPragma,
+                    "a method declares at most one primitive",
+                    pragma.span,
+                ));
+            }
+            primitive = Some(self.primitive(pragma)?);
+        }
+        Ok((primitive, others))
+    }
+
+    fn primitive(&self, pragma: &Pragma) -> Result<PrimitiveDecl> {
+        let invalid = |message: String| {
+            CompileError::new(CompileErrorKind::InvalidPragma, message, pragma.span)
+        };
+        let name_of = |literal: &ast::Literal, keyword: &str| match literal {
+            ast::Literal::Symbol(s) | ast::Literal::String(s) if !s.is_empty() => Ok(s.clone()),
+            other => Err(invalid(format!(
+                "{keyword} expects a symbol, found {other:?}"
+            ))),
+        };
+        let keywords: Vec<&str> = pragma.selector.split_inclusive(':').collect();
+        let mut arguments = pragma.arguments.iter();
+        let name = match arguments.next() {
+            Some(ast::Literal::Integer { text, .. }) => {
+                return Err(CompileError::policy(
+                    PolicyRule::NumberedPrimitive,
+                    format!(
+                        "primitive {text} is numbered; ManyTalk primitives are named (<primitive: #name module: #Module>)"
+                    ),
+                    pragma.span,
+                ));
+            }
+            Some(literal) => name_of(literal, "primitive:")?,
+            None => return Err(invalid("primitive: needs a name".to_string())),
+        };
+        let mut module = None;
+        let mut declared_effect = None;
+        let mut error_variable = None;
+        for (keyword, argument) in keywords.iter().skip(1).zip(arguments) {
+            match *keyword {
+                // Pharo writes `module: ''` for a primitive of the VM itself.
+                "module:" => match argument {
+                    ast::Literal::String(s) if s.is_empty() => module = None,
+                    _ => module = Some(name_of(argument, keyword)?),
+                },
+                "effect:" => {
+                    let symbol = name_of(argument, keyword)?;
+                    declared_effect =
+                        Some(EffectCategory::from_symbol(&symbol).ok_or_else(|| {
+                            let known: Vec<&str> =
+                                EffectCategory::ALL.iter().map(|c| c.symbol()).collect();
+                            invalid(format!(
+                                "unknown effect category #{symbol}; expected one of {}",
+                                known.join(", ")
+                            ))
+                        })?);
+                }
+                "error:" => match argument {
+                    ast::Literal::Symbol(name) if !name.is_empty() => {
+                        error_variable = Some(name.clone());
+                    }
+                    other => {
+                        return Err(invalid(format!(
+                            "error: expects a variable name, found {other:?}"
+                        )));
+                    }
+                },
+                other => {
+                    return Err(invalid(format!(
+                        "unknown primitive pragma keyword {other} (expected module:, effect: or error:)"
+                    )));
+                }
+            }
+        }
+        let known_effect = self.globals.primitive_effect(&name);
+        let effect = match (declared_effect, known_effect) {
+            (Some(declared), Some(known)) if declared != known => {
+                return Err(invalid(format!(
+                    "primitive {name} is declared #{} but the primitive table says #{}",
+                    declared.symbol(),
+                    known.symbol()
+                )));
+            }
+            (Some(effect), _) | (None, Some(effect)) => effect,
+            (None, None) => EffectCategory::Unclassified,
+        };
+        Ok(PrimitiveDecl {
+            name,
+            module,
+            effect,
+            error_variable,
+        })
+    }
+
+    // ----- scopes, slots, literals, emission --------------------------------------------
+
+    fn scope(&self) -> &Scope {
+        self.scopes.last().expect("a scope is open")
+    }
+
+    fn scope_mut(&mut self) -> &mut Scope {
+        self.scopes.last_mut().expect("a scope is open")
+    }
+
+    fn depth(&self) -> i32 {
+        self.scope().depth
+    }
+
+    fn set_depth(&mut self, depth: i32) {
+        self.scope_mut().depth = depth;
+    }
+
+    fn pc(&self) -> usize {
+        self.scope().code.len()
+    }
+
+    fn add_slot(&mut self, name: &str, kind: TempKind, span: Span) -> Result<u16> {
+        let scope = self.scope_mut();
+        if scope.temps.len() >= MAX_SLOTS {
+            return Err(CompileError::new(
+                CompileErrorKind::Limit,
+                format!("too many temporaries (at most {MAX_SLOTS})"),
+                span,
+            ));
+        }
+        let slot = scope.temps.len() as u16;
+        scope.temps.push(TempDecl::new(name, kind));
+        scope
+            .frames
+            .last_mut()
+            .expect("a frame is open")
+            .names
+            .push((name.to_string(), slot));
+        Ok(slot)
+    }
+
+    fn hidden_slot(&mut self, base: &str, span: Span) -> Result<u16> {
+        let scope = self.scope_mut();
+        scope.hidden += 1;
+        let name = format!("{base}#{}", scope.hidden);
+        self.add_slot(&name, TempKind::Temporary, span)
+    }
+
+    /// Declares variables in the current frame, rejecting duplicates within the frame.
+    fn declare(&mut self, variables: &[Variable], kind: TempKind) -> Result<()> {
+        for variable in variables {
+            if is_reserved_word(&variable.name) {
+                return Err(CompileError::policy(
+                    PolicyRule::CannotStoreIntoReservedWord,
+                    format!("{} cannot be declared as a variable", variable.name),
+                    variable.span,
+                ));
+            }
+            let frame = self.scope().frames.last().expect("a frame is open");
+            if frame.lookup(&variable.name).is_some() {
+                return Err(CompileError::new(
+                    CompileErrorKind::DuplicateVariable,
+                    format!("{} is already declared in this scope", variable.name),
+                    variable.span,
+                ));
+            }
+            self.add_slot(&variable.name, kind, variable.span)?;
+        }
+        Ok(())
+    }
+
+    /// The index of `literal` in the current literal frame, adding it when new. Equal
+    /// literals share one slot; blocks are never shared.
+    fn literal_index(&mut self, literal: Literal, span: Span) -> Result<u16> {
+        let scope = self.scope_mut();
+        let key = match literal {
+            Literal::Block(_) => None,
+            ref other => Some(format!("{other:?}")),
+        };
+        if let Some(key) = &key
+            && let Some(index) = scope.literal_keys.get(key)
+        {
+            return Ok(*index);
+        }
+        if scope.literals.len() >= MAX_LITERALS {
+            return Err(CompileError::new(
+                CompileErrorKind::Limit,
+                format!("too many literals (at most {MAX_LITERALS})"),
+                span,
+            ));
+        }
+        let index = scope.literals.len() as u16;
+        scope.literals.push(literal);
+        if let Some(key) = key {
+            scope.literal_keys.insert(key, index);
+        }
+        Ok(index)
+    }
+
+    fn emit(&mut self, instruction: Instruction) {
+        let (pops, pushes) = instruction.stack_effect();
+        let scope = self.scope_mut();
+        scope.depth -= i32::from(pops);
+        debug_assert!(scope.depth >= 0, "stack underflow emitting {instruction}");
+        scope.depth += i32::from(pushes);
+        scope.max_depth = scope.max_depth.max(scope.depth);
+        instruction.encode(&mut scope.code);
+    }
+
+    /// Emits a forward jump with a placeholder distance; returns its pc for patching.
+    fn emit_jump(&mut self, make: fn(u16) -> Instruction) -> usize {
+        let pc = self.pc();
+        self.emit(make(0));
+        pc
+    }
+
+    /// Makes the forward jump at `jump_pc` target the current pc.
+    fn patch_jump(&mut self, jump_pc: usize, span: Span) -> Result<()> {
+        let distance = self.pc() - (jump_pc + 3);
+        if distance > MAX_JUMP {
+            return Err(CompileError::new(
+                CompileErrorKind::Limit,
+                format!("jump of {distance} bytes exceeds the {MAX_JUMP}-byte limit"),
+                span,
+            ));
+        }
+        let bytes = (distance as u16).to_le_bytes();
+        let code = &mut self.scope_mut().code;
+        code[jump_pc + 1] = bytes[0];
+        code[jump_pc + 2] = bytes[1];
+        Ok(())
+    }
+
+    fn emit_jump_backward(&mut self, target: usize, span: Span) -> Result<()> {
+        let distance = self.pc() + 3 - target;
+        if distance > MAX_JUMP {
+            return Err(CompileError::new(
+                CompileErrorKind::Limit,
+                format!("backward jump of {distance} bytes exceeds the {MAX_JUMP}-byte limit"),
+                span,
+            ));
+        }
+        self.emit(Instruction::JumpBackward(distance as u16));
+        Ok(())
+    }
+
+    fn mark_self_use(&mut self) {
+        for scope in &mut self.scopes {
+            if scope.is_block {
+                scope.uses_self = true;
+            }
+        }
+    }
+
+    fn mark_non_local_return(&mut self) {
+        for scope in &mut self.scopes {
+            if scope.is_block {
+                scope.has_nlr = true;
+            }
+        }
+    }
+
+    fn in_loop(&self) -> bool {
+        self.scope().loop_depth > 0
+    }
+
+    // ----- variables --------------------------------------------------------------------
+
+    fn resolve(&mut self, variable: &Variable) -> Result<Binding> {
+        let name = variable.name.as_str();
+        match name {
+            "self" => return Ok(Binding::SelfRef),
+            "super" => return Ok(Binding::Super),
+            "thisContext" => return Ok(Binding::ThisContext),
+            "nil" => return Ok(Binding::Constant(Instruction::PushNil)),
+            "true" => return Ok(Binding::Constant(Instruction::PushTrue)),
+            "false" => return Ok(Binding::Constant(Instruction::PushFalse)),
+            _ => {}
+        }
+        let innermost = self.scopes.len() - 1;
+        for owner in (0..=innermost).rev() {
+            let Some(slot) = self.scopes[owner].lookup(name) else {
+                continue;
+            };
+            let kind = self.scopes[owner].temps[usize::from(slot)].kind;
+            let level = (innermost - owner) as u16;
+            // Every block between the use and the owner depends on the slot (§6.8.3).
+            for (distance, scope) in self.scopes[owner + 1..].iter_mut().rev().enumerate() {
+                scope
+                    .captures
+                    .insert((level - distance as u16, slot), kind.capture_kind());
+            }
+            return Ok(Binding::Temp { level, slot, kind });
+        }
+        if let Some(index) = self.class.instance_variables.iter().position(|v| v == name) {
+            return Ok(Binding::InstanceVariable(index as u16));
+        }
+        if let Some(class_variable) = self.class.class_variables.iter().find(|v| v.name == name) {
+            return Ok(Binding::Global(Literal::ClassVariable {
+                class_name: class_variable.declaring_class.clone(),
+                name: class_variable.name.clone(),
+            }));
+        }
+        if self.globals.is_global(name) {
+            return Ok(Binding::Global(Literal::Global(name.to_string())));
+        }
+        Err(CompileError::new(
+            CompileErrorKind::UndeclaredVariable,
+            format!("undeclared variable {name}"),
+            variable.span,
+        ))
+    }
+
+    fn push_variable(&mut self, variable: &Variable) -> Result<()> {
+        match self.resolve(variable)? {
+            Binding::Temp { level: 0, slot, .. } => self.emit(Instruction::PushTemporary(slot)),
+            Binding::Temp { level, slot, .. } => {
+                self.emit(Instruction::PushOuterTemporary { level, index: slot })
+            }
+            Binding::InstanceVariable(index) => {
+                self.mark_self_use();
+                self.emit(Instruction::PushReceiverVariable(index));
+            }
+            Binding::Global(literal) => {
+                let index = self.literal_index(literal, variable.span)?;
+                self.emit(Instruction::PushGlobal(index));
+            }
+            Binding::SelfRef => {
+                self.mark_self_use();
+                self.emit(Instruction::PushSelf);
+            }
+            Binding::Super => {
+                return Err(CompileError::policy(
+                    PolicyRule::SuperAsValue,
+                    "super can only be the receiver of a message (ManyTalk policy, ADR-004)",
+                    variable.span,
+                ));
+            }
+            Binding::ThisContext => self.emit(Instruction::PushThisContext),
+            Binding::Constant(instruction) => self.emit(instruction),
+        }
+        Ok(())
+    }
+
+    /// Compiles `target := value`. With `for_effect` nothing is left on the stack; otherwise
+    /// the assigned value is. Returns `Flow::Diverges` when the value expression diverges.
+    fn assignment(
+        &mut self,
+        target: &Variable,
+        value: &Expression,
+        for_effect: bool,
+    ) -> Result<Flow> {
+        if is_reserved_word(&target.name) {
+            return Err(CompileError::policy(
+                PolicyRule::CannotStoreIntoReservedWord,
+                format!("cannot store into {}", target.name),
+                target.span,
+            ));
+        }
+        let binding = self.resolve(target)?;
+        if let Binding::Temp { kind, .. } = binding
+            && !kind.is_mutable()
+        {
+            let what = match kind {
+                TempKind::Argument => "argument",
+                _ => "binding (a binding-block parameter or loop variable)",
+            };
+            return Err(CompileError::policy(
+                PolicyRule::CannotStoreIntoArgument,
+                format!(
+                    "cannot store into {what} {}: arguments are immutable bindings (ADR-004, §6.8.4)",
+                    target.name
+                ),
+                target.span,
+            ));
+        }
+        let depth = self.depth();
+        if self.expression(value)? == Flow::Diverges {
+            self.set_depth(depth);
+            return Ok(Flow::Diverges);
+        }
+        use Instruction as I;
+        match binding {
+            Binding::Temp { level: 0, slot, .. } => self.emit(if for_effect {
+                I::PopStoreTemporary(slot)
+            } else {
+                I::StoreTemporary(slot)
+            }),
+            Binding::Temp { level, slot, .. } => self.emit(if for_effect {
+                I::PopStoreOuterTemporary { level, index: slot }
+            } else {
+                I::StoreOuterTemporary { level, index: slot }
+            }),
+            Binding::InstanceVariable(index) => {
+                self.mark_self_use();
+                self.emit(if for_effect {
+                    I::PopStoreReceiverVariable(index)
+                } else {
+                    I::StoreReceiverVariable(index)
+                });
+            }
+            Binding::Global(literal) => {
+                let index = self.literal_index(literal, target.span)?;
+                self.emit(if for_effect {
+                    I::PopStoreGlobal(index)
+                } else {
+                    I::StoreGlobal(index)
+                });
+            }
+            Binding::SelfRef | Binding::Super | Binding::ThisContext | Binding::Constant(_) => {
+                unreachable!("reserved words were rejected above")
+            }
+        }
+        Ok(Flow::Value)
+    }
+
+    // ----- statement sequences ----------------------------------------------------------
+
+    /// ManyTalk policy: nothing follows a `^` in a statement sequence (ADR-004).
+    fn check_returns(statements: &[Statement]) -> Result<()> {
+        for pair in statements.windows(2) {
+            if let Statement::Return { .. } = pair[0] {
+                return Err(CompileError::policy(
+                    PolicyRule::StatementAfterReturn,
+                    "statement after ^ is unreachable (ManyTalk policy, ADR-004)",
+                    pair[1].span(),
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Compiles an expression statement, leaving nothing on the stack.
+    fn effect(&mut self, expression: &Expression) -> Result<()> {
+        if let Expression::Assignment { target, value, .. } = expression {
+            self.assignment(target, value, true)?;
+            return Ok(());
+        }
+        if self.expression(expression)? == Flow::Value {
+            self.emit(Instruction::Pop);
+        }
+        Ok(())
+    }
+
+    fn method_body(&mut self, statements: &[Statement]) -> Result<()> {
+        Self::check_returns(statements)?;
+        for statement in statements {
+            match statement {
+                Statement::Return { value, .. } => {
+                    if self.expression(value)? == Flow::Value {
+                        self.emit(Instruction::ReturnMethod);
+                    }
+                    return Ok(());
+                }
+                Statement::Expression(expression) => self.effect(expression)?,
+            }
+        }
+        self.emit(Instruction::PushSelf);
+        self.emit(Instruction::ReturnMethod);
+        Ok(())
+    }
+
+    /// A doit answers the value of its last statement.
+    fn doit_body(&mut self, statements: &[Statement]) -> Result<()> {
+        Self::check_returns(statements)?;
+        let Some((last, rest)) = statements.split_last() else {
+            self.emit(Instruction::PushNil);
+            self.emit(Instruction::ReturnMethod);
+            return Ok(());
+        };
+        for statement in rest {
+            match statement {
+                Statement::Expression(expression) => self.effect(expression)?,
+                Statement::Return { .. } => unreachable!("rejected by check_returns"),
+            }
+        }
+        let value = match last {
+            Statement::Return { value, .. } | Statement::Expression(value) => value,
+        };
+        if self.expression(value)? == Flow::Value {
+            self.emit(Instruction::ReturnMethod);
+        }
+        Ok(())
+    }
+
+    /// The body of a real block: its last statement's value is the block value.
+    fn block_body(&mut self, statements: &[Statement]) -> Result<()> {
+        Self::check_returns(statements)?;
+        let Some((last, rest)) = statements.split_last() else {
+            self.emit(Instruction::PushNil);
+            self.emit(Instruction::ReturnBlock);
+            return Ok(());
+        };
+        for statement in rest {
+            match statement {
+                Statement::Expression(expression) => self.effect(expression)?,
+                Statement::Return { .. } => unreachable!("rejected by check_returns"),
+            }
+        }
+        match last {
+            Statement::Return { value, .. } => {
+                self.mark_non_local_return();
+                if self.expression(value)? == Flow::Value {
+                    self.emit(Instruction::ReturnNonLocal);
+                }
+            }
+            Statement::Expression(expression) => {
+                if self.expression(expression)? == Flow::Value {
+                    self.emit(Instruction::ReturnBlock);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    /// The statements of an inlined block whose value is discarded; `Flow::Value` means
+    /// that control continues past the block.
+    fn inlined_statements_for_effect(&mut self, statements: &[Statement]) -> Result<Flow> {
+        Self::check_returns(statements)?;
+        for statement in statements {
+            match statement {
+                Statement::Return { value, .. } => {
+                    self.inlined_return(value)?;
+                    return Ok(Flow::Diverges);
+                }
+                Statement::Expression(expression) => self.effect(expression)?,
+            }
+        }
+        Ok(Flow::Value)
+    }
+
+    /// `^ value` inside an inlined block: a method return at method level, otherwise a
+    /// non-local return of the enclosing real block.
+    fn inlined_return(&mut self, value: &Expression) -> Result<()> {
+        if self.scopes.len() > 1 {
+            self.mark_non_local_return();
+        }
+        if self.expression(value)? == Flow::Value {
+            self.emit(if self.scopes.len() == 1 {
+                Instruction::ReturnMethod
+            } else {
+                Instruction::ReturnNonLocal
+            });
+        }
+        Ok(())
+    }
+
+    /// The statements of an inlined block: the value of the last one stays on the stack.
+    fn inlined_statements(&mut self, statements: &[Statement]) -> Result<Flow> {
+        Self::check_returns(statements)?;
+        let Some((last, rest)) = statements.split_last() else {
+            self.emit(Instruction::PushNil);
+            return Ok(Flow::Value);
+        };
+        for statement in rest {
+            match statement {
+                Statement::Expression(expression) => self.effect(expression)?,
+                Statement::Return { .. } => unreachable!("rejected by check_returns"),
+            }
+        }
+        match last {
+            Statement::Return { value, .. } => {
+                self.inlined_return(value)?;
+                Ok(Flow::Diverges)
+            }
+            Statement::Expression(expression) => self.expression(expression),
+        }
+    }
+
+    // ----- expressions ------------------------------------------------------------------
+
+    fn expression(&mut self, expression: &Expression) -> Result<Flow> {
+        match expression {
+            Expression::Literal { value, span } => {
+                match value {
+                    ast::Literal::Nil => self.emit(Instruction::PushNil),
+                    ast::Literal::True => self.emit(Instruction::PushTrue),
+                    ast::Literal::False => self.emit(Instruction::PushFalse),
+                    other => {
+                        let index = self.literal_index(convert_literal(other), *span)?;
+                        self.emit(Instruction::PushLiteral(index));
+                    }
+                }
+                Ok(Flow::Value)
+            }
+            Expression::Variable(variable) => {
+                self.push_variable(variable)?;
+                Ok(Flow::Value)
+            }
+            Expression::Assignment { target, value, .. } => self.assignment(target, value, false),
+            Expression::Send {
+                receiver,
+                selector,
+                arguments,
+                kind,
+                span,
+            } => self.send(receiver, selector, arguments, *kind, *span),
+            Expression::Cascade {
+                receiver, messages, ..
+            } => self.cascade(receiver, messages),
+            Expression::Block(block) => self.closure(block),
+            Expression::BraceArray { elements, span } => self.brace_array(elements, *span),
+        }
+    }
+
+    fn check_selector(&self, selector: &str, kind: MessageKind, span: Span) -> Result<()> {
+        if kind == MessageKind::Unary && matches!(selector, "true" | "false" | "nil") {
+            return Err(CompileError::policy(
+                PolicyRule::ReservedWordSelector,
+                format!("{selector} is a literal, not a selector (ManyTalk policy, ADR-004)"),
+                span,
+            ));
+        }
+        Ok(())
+    }
+
+    fn emit_send(
+        &mut self,
+        selector: &str,
+        arity: usize,
+        is_super: bool,
+        span: Span,
+    ) -> Result<()> {
+        if !is_super
+            && arity == 1
+            && let Some(special) = SpecialSelector::from_selector(selector)
+        {
+            self.emit(Instruction::SendSpecial(special));
+            return Ok(());
+        }
+        let index = self.literal_index(Literal::Symbol(selector.to_string()), span)?;
+        let arity = arity as u16;
+        self.emit(if is_super {
+            Instruction::SuperSend {
+                selector: index,
+                arity,
+            }
+        } else {
+            Instruction::Send {
+                selector: index,
+                arity,
+            }
+        });
+        Ok(())
+    }
+
+    fn send(
+        &mut self,
+        receiver: &Expression,
+        selector: &str,
+        arguments: &[Expression],
+        kind: MessageKind,
+        span: Span,
+    ) -> Result<Flow> {
+        self.check_selector(selector, kind, span)?;
+        if let Some(form) = self.inline_form(receiver, selector, arguments) {
+            return self.inline(form, span);
+        }
+        let depth = self.depth();
+        let is_super = is_super(receiver);
+        if is_super {
+            self.mark_self_use();
+            self.emit(Instruction::PushSelf);
+        } else if self.expression(receiver)? == Flow::Diverges {
+            return Ok(Flow::Diverges);
+        }
+        for argument in arguments {
+            if self.expression(argument)? == Flow::Diverges {
+                self.set_depth(depth);
+                return Ok(Flow::Diverges);
+            }
+        }
+        self.emit_send(selector, arguments.len(), is_super, span)?;
+        Ok(Flow::Value)
+    }
+
+    fn cascade(&mut self, receiver: &Expression, messages: &[ast::Message]) -> Result<Flow> {
+        let depth = self.depth();
+        let is_super = is_super(receiver);
+        if is_super {
+            self.mark_self_use();
+            self.emit(Instruction::PushSelf);
+        } else if self.expression(receiver)? == Flow::Diverges {
+            return Ok(Flow::Diverges);
+        }
+        for (i, message) in messages.iter().enumerate() {
+            self.check_selector(&message.selector, message.kind, message.span)?;
+            let last = i + 1 == messages.len();
+            if !last {
+                self.emit(Instruction::Dup);
+            }
+            for argument in &message.arguments {
+                if self.expression(argument)? == Flow::Diverges {
+                    self.set_depth(depth);
+                    return Ok(Flow::Diverges);
+                }
+            }
+            self.emit_send(
+                &message.selector,
+                message.arguments.len(),
+                is_super,
+                message.span,
+            )?;
+            if !last {
+                self.emit(Instruction::Pop);
+            }
+        }
+        Ok(Flow::Value)
+    }
+
+    /// `{ a. b }` compiles to `Array with: a with: b` (up to six elements) or to
+    /// `Array new: n` followed by `at:put:` sends (ADR-004: sugar for a standard form).
+    fn brace_array(&mut self, elements: &[Statement], span: Span) -> Result<Flow> {
+        for element in elements {
+            if let Statement::Return { span, .. } = element {
+                return Err(CompileError::policy(
+                    PolicyRule::ReturnInBraceArray,
+                    "^ cannot be an element of a brace array (ManyTalk policy, ADR-004)",
+                    *span,
+                ));
+            }
+        }
+        let expressions: Vec<&Expression> = elements
+            .iter()
+            .map(|element| match element {
+                Statement::Expression(expression) => expression,
+                Statement::Return { .. } => unreachable!("rejected above"),
+            })
+            .collect();
+        let depth = self.depth();
+        let array = self.literal_index(Literal::Global("Array".to_string()), span)?;
+        self.emit(Instruction::PushGlobal(array));
+        let count = expressions.len();
+        if count == 0 {
+            self.emit_send("new", 0, false, span)?;
+        } else if count <= 6 {
+            for expression in &expressions {
+                if self.expression(expression)? == Flow::Diverges {
+                    self.set_depth(depth);
+                    return Ok(Flow::Diverges);
+                }
+            }
+            self.emit_send(&"with:".repeat(count), count, false, span)?;
+        } else {
+            let size = self.integer_literal(count, span)?;
+            self.emit(Instruction::PushLiteral(size));
+            self.emit_send("new:", 1, false, span)?;
+            for (i, expression) in expressions.iter().enumerate() {
+                self.emit(Instruction::Dup);
+                let index = self.integer_literal(i + 1, span)?;
+                self.emit(Instruction::PushLiteral(index));
+                if self.expression(expression)? == Flow::Diverges {
+                    self.set_depth(depth);
+                    return Ok(Flow::Diverges);
+                }
+                self.emit_send("at:put:", 2, false, span)?;
+                self.emit(Instruction::Pop);
+            }
+        }
+        Ok(Flow::Value)
+    }
+
+    fn integer_literal(&mut self, value: usize, span: Span) -> Result<u16> {
+        self.literal_index(
+            Literal::Integer {
+                text: value.to_string(),
+                value: Some(value as i64),
+            },
+            span,
+        )
+    }
+
+    // ----- closures ---------------------------------------------------------------------
+
+    fn closure(&mut self, block: &BlockNode) -> Result<Flow> {
+        self.scopes.push(Scope::new(true));
+        self.declare(&block.arguments, TempKind::Argument)?;
+        self.declare(&block.temporaries, TempKind::Temporary)?;
+        self.block_body(&block.statements)?;
+        let scope = self.scopes.pop().expect("block scope");
+        let depth = self.scopes.len() as u16;
+        let mut entries: Vec<CaptureEntry> = scope
+            .captures
+            .iter()
+            .map(|((level, slot), kind)| {
+                let owner = &self.scopes[self.scopes.len() - usize::from(*level)];
+                CaptureEntry {
+                    name: owner.temps[usize::from(*slot)].name.clone(),
+                    kind: *kind,
+                    scope_level: *level,
+                    index: *slot,
+                }
+            })
+            .collect();
+        if scope.uses_self {
+            entries.push(CaptureEntry::self_reference());
+        }
+        let compiled = CompiledBlock {
+            num_args: block.arguments.len() as u16,
+            num_temps: scope.temps.len() as u16,
+            max_stack: scope.max_depth as u16,
+            temps: scope.temps,
+            literals: scope.literals,
+            bytecodes: scope.code,
+            manifest: CaptureManifest {
+                entries,
+                home_descriptor: HomeDescriptor {
+                    class_name: self.class_name.clone(),
+                    selector: self.selector.clone(),
+                    depth,
+                    has_non_local_return: scope.has_nlr,
+                },
+            },
+            contains_lexical_nlr: scope.has_nlr,
+            home_depth: depth,
+            source_span: span_of(block.span),
+        };
+        let index = self.literal_index(Literal::Block(Box::new(compiled)), block.span)?;
+        self.emit(Instruction::CreateBlock {
+            block: index,
+            copied: 0,
+        });
+        Ok(Flow::Value)
+    }
+
+    // ----- inlining ---------------------------------------------------------------------
+
+    /// Decides whether a send compiles to control flow; see the module documentation.
+    fn inline_form<'b>(
+        &self,
+        receiver: &'b Expression,
+        selector: &str,
+        arguments: &'b [Expression],
+    ) -> Option<InlineForm<'b>> {
+        let argument_block = |i: usize| literal_block(&arguments[i], 0);
+        Some(match (selector, arguments.len()) {
+            ("ifTrue:", 1) => InlineForm::IfTrue {
+                cond: receiver,
+                then: argument_block(0)?,
+            },
+            ("ifFalse:", 1) => InlineForm::IfFalse {
+                cond: receiver,
+                otherwise: argument_block(0)?,
+            },
+            ("ifTrue:ifFalse:", 2) => InlineForm::IfTrueIfFalse {
+                cond: receiver,
+                then: argument_block(0)?,
+                otherwise: argument_block(1)?,
+            },
+            ("ifFalse:ifTrue:", 2) => InlineForm::IfTrueIfFalse {
+                cond: receiver,
+                then: argument_block(1)?,
+                otherwise: argument_block(0)?,
+            },
+            ("and:", 1) => InlineForm::And {
+                cond: receiver,
+                then: argument_block(0)?,
+            },
+            ("or:", 1) => InlineForm::Or {
+                cond: receiver,
+                otherwise: argument_block(0)?,
+            },
+            ("whileTrue:" | "whileFalse:", 1) => InlineForm::While {
+                cond: literal_block(receiver, 0)?,
+                body: Some(argument_block(0)?),
+                while_true: selector == "whileTrue:",
+            },
+            ("whileTrue" | "whileFalse", 0) => InlineForm::While {
+                cond: literal_block(receiver, 0)?,
+                body: None,
+                while_true: selector == "whileTrue",
+            },
+            ("repeat", 0) => InlineForm::Repeat {
+                body: literal_block(receiver, 0)?,
+            },
+            ("to:do:", 2) => {
+                let body = literal_block(&arguments[1], 1)?;
+                // A captured loop variable would be rebound under a closure's feet. The
+                // variable is the body's own parameter, so the body's statements are
+                // examined directly (`block_captures` would treat it as shadowed).
+                let variable = body.arguments[0].name.as_str();
+                if self.statements_capture(&body.statements, &[variable], false) {
+                    return None;
+                }
+                InlineForm::ToDo {
+                    start: receiver,
+                    limit: &arguments[0],
+                    body,
+                }
+            }
+            (
+                "value"
+                | "value:"
+                | "value:value:"
+                | "value:value:value:"
+                | "value:value:value:value:",
+                n,
+            ) => {
+                let block = literal_block(receiver, n)?;
+                self.binding_block(block)?;
+                InlineForm::BindingBlock {
+                    block,
+                    args: BindingArgs::Expressions(arguments),
+                }
+            }
+            ("valueWithArguments:", 1) => {
+                let Expression::Literal {
+                    value: ast::Literal::Array(items),
+                    span,
+                } = &arguments[0]
+                else {
+                    return None;
+                };
+                let block = literal_block(receiver, items.len())?;
+                self.binding_block(block)?;
+                InlineForm::BindingBlock {
+                    block,
+                    args: BindingArgs::Literals(items, *span),
+                }
+            }
+            _ => return None,
+        })
+    }
+
+    /// `Some(())` when a literal block may be inlined as a binding block: outside loops
+    /// always; inside a loop body only if no closure captures a parameter.
+    fn binding_block(&self, block: &BlockNode) -> Option<()> {
+        if self.in_loop() {
+            let names: Vec<&str> = block.arguments.iter().map(|a| a.name.as_str()).collect();
+            if self.statements_capture(&block.statements, &names, false) {
+                return None;
+            }
+        }
+        Some(())
+    }
+
+    /// Whether code in `block` (seen from inside a closure when `in_closure`) references one
+    /// of `names` from within a closure, honouring shadowing and inlining.
+    fn block_captures(&self, block: &BlockNode, names: &[&str], in_closure: bool) -> bool {
+        let visible: Vec<&str> = names
+            .iter()
+            .copied()
+            .filter(|name| {
+                !block
+                    .arguments
+                    .iter()
+                    .chain(&block.temporaries)
+                    .any(|v| v.name == *name)
+            })
+            .collect();
+        if visible.is_empty() {
+            return false;
+        }
+        self.statements_capture(&block.statements, &visible, in_closure)
+    }
+
+    fn statements_capture(
+        &self,
+        statements: &[Statement],
+        names: &[&str],
+        in_closure: bool,
+    ) -> bool {
+        statements.iter().any(|statement| match statement {
+            Statement::Return { value, .. } | Statement::Expression(value) => {
+                self.expression_captures(value, names, in_closure)
+            }
+        })
+    }
+
+    fn expression_captures(
+        &self,
+        expression: &Expression,
+        names: &[&str],
+        in_closure: bool,
+    ) -> bool {
+        match expression {
+            Expression::Literal { .. } => false,
+            Expression::Variable(v) => in_closure && names.contains(&v.name.as_str()),
+            Expression::Assignment { target, value, .. } => {
+                (in_closure && names.contains(&target.name.as_str()))
+                    || self.expression_captures(value, names, in_closure)
+            }
+            Expression::Send {
+                receiver,
+                selector,
+                arguments,
+                ..
+            } => match self.inline_form(receiver, selector, arguments) {
+                Some(form) => self.form_captures(&form, names, in_closure),
+                None => {
+                    self.expression_captures(receiver, names, in_closure)
+                        || arguments
+                            .iter()
+                            .any(|a| self.expression_captures(a, names, in_closure))
+                }
+            },
+            Expression::Cascade {
+                receiver, messages, ..
+            } => {
+                self.expression_captures(receiver, names, in_closure)
+                    || messages.iter().any(|m| {
+                        m.arguments
+                            .iter()
+                            .any(|a| self.expression_captures(a, names, in_closure))
+                    })
+            }
+            Expression::Block(block) => self.block_captures(block, names, true),
+            Expression::BraceArray { elements, .. } => {
+                self.statements_capture(elements, names, in_closure)
+            }
+        }
+    }
+
+    fn form_captures(&self, form: &InlineForm<'_>, names: &[&str], in_closure: bool) -> bool {
+        let expr = |e: &Expression| self.expression_captures(e, names, in_closure);
+        let block = |b: &BlockNode| self.block_captures(b, names, in_closure);
+        match form {
+            InlineForm::IfTrue { cond, then } | InlineForm::And { cond, then } => {
+                expr(cond) || block(then)
+            }
+            InlineForm::IfFalse { cond, otherwise } | InlineForm::Or { cond, otherwise } => {
+                expr(cond) || block(otherwise)
+            }
+            InlineForm::IfTrueIfFalse {
+                cond,
+                then,
+                otherwise,
+            } => expr(cond) || block(then) || block(otherwise),
+            InlineForm::While { cond, body, .. } => block(cond) || body.is_some_and(block),
+            InlineForm::Repeat { body } => block(body),
+            InlineForm::ToDo { start, limit, body } => expr(start) || expr(limit) || block(body),
+            InlineForm::BindingBlock { block: b, args } => {
+                let args_capture = match args {
+                    BindingArgs::Expressions(expressions) => expressions.iter().any(expr),
+                    BindingArgs::Literals(..) => false,
+                };
+                args_capture || block(b)
+            }
+        }
+    }
+
+    /// Opens a frame for an inlined block: parameters become `param_kind` slots,
+    /// temporaries become mutable slots.
+    fn begin_inlined(&mut self, block: &BlockNode, param_kind: TempKind) -> Result<InlinedFrame> {
+        self.scope_mut().frames.push(Frame::default());
+        let mut params = Vec::with_capacity(block.arguments.len());
+        for argument in &block.arguments {
+            self.declare(std::slice::from_ref(argument), param_kind)?;
+            params.push(self.scope().lookup(&argument.name).expect("just declared"));
+        }
+        let mut temps = Vec::with_capacity(block.temporaries.len());
+        for temporary in &block.temporaries {
+            self.declare(std::slice::from_ref(temporary), TempKind::Temporary)?;
+            temps.push(self.scope().lookup(&temporary.name).expect("just declared"));
+        }
+        Ok(InlinedFrame { params, temps })
+    }
+
+    /// Compiles an inlined block's body: temporaries are set to nil on entry, then the
+    /// statements run. With `for_effect` nothing is left on the stack and `Flow::Value`
+    /// means that control continues; otherwise the last value is left on the stack.
+    fn inlined_body(
+        &mut self,
+        block: &BlockNode,
+        frame: &InlinedFrame,
+        for_effect: bool,
+    ) -> Result<Flow> {
+        for slot in &frame.temps {
+            self.emit(Instruction::PushNil);
+            self.emit(Instruction::PopStoreTemporary(*slot));
+        }
+        if for_effect {
+            self.inlined_statements_for_effect(&block.statements)
+        } else {
+            self.inlined_statements(&block.statements)
+        }
+    }
+
+    fn end_inlined(&mut self) {
+        self.scope_mut().frames.pop();
+    }
+
+    /// Inlines a zero-argument block as an expression.
+    fn inlined_block(&mut self, block: &BlockNode) -> Result<Flow> {
+        let frame = self.begin_inlined(block, TempKind::Binding)?;
+        let flow = self.inlined_body(block, &frame, false)?;
+        self.end_inlined();
+        Ok(flow)
+    }
+
+    /// Inlines a zero-argument block whose value is discarded (a loop body).
+    fn inlined_block_for_effect(&mut self, block: &BlockNode) -> Result<Flow> {
+        let frame = self.begin_inlined(block, TempKind::Binding)?;
+        let flow = self.inlined_body(block, &frame, true)?;
+        self.end_inlined();
+        Ok(flow)
+    }
+
+    fn inline(&mut self, form: InlineForm<'_>, span: Span) -> Result<Flow> {
+        match form {
+            InlineForm::IfTrue { cond, then } => self.conditional(cond, Some(then), None, span),
+            InlineForm::IfFalse { cond, otherwise } => {
+                self.conditional(cond, None, Some(otherwise), span)
+            }
+            InlineForm::IfTrueIfFalse {
+                cond,
+                then,
+                otherwise,
+            } => self.conditional(cond, Some(then), Some(otherwise), span),
+            InlineForm::And { cond, then } => self.short_circuit(cond, then, true, span),
+            InlineForm::Or { cond, otherwise } => self.short_circuit(cond, otherwise, false, span),
+            InlineForm::While {
+                cond,
+                body,
+                while_true,
+            } => self.while_loop(cond, body, while_true, span),
+            InlineForm::Repeat { body } => self.repeat(body, span),
+            InlineForm::ToDo { start, limit, body } => self.compile_to_do(start, limit, body, span),
+            InlineForm::BindingBlock { block, args } => self.bind(block, args, span),
+        }
+    }
+
+    /// `cond ifTrue: [then] ifFalse: [otherwise]` and the one-armed forms (the missing arm
+    /// answers nil).
+    fn conditional(
+        &mut self,
+        cond: &Expression,
+        then: Option<&BlockNode>,
+        otherwise: Option<&BlockNode>,
+        span: Span,
+    ) -> Result<Flow> {
+        if self.expression(cond)? == Flow::Diverges {
+            return Ok(Flow::Diverges);
+        }
+        // With only an else arm, jump over it when the condition is true.
+        let jump = self.emit_jump(if then.is_some() {
+            Instruction::JumpIfFalse
+        } else {
+            Instruction::JumpIfTrue
+        });
+        let depth = self.depth();
+        let (first, second) = if then.is_some() {
+            (then, otherwise)
+        } else {
+            (otherwise, None)
+        };
+        let first_flow = match first {
+            Some(block) => self.inlined_block(block)?,
+            None => unreachable!("a conditional has at least one arm"),
+        };
+        let jump_to_end = (first_flow == Flow::Value).then(|| self.emit_jump(Instruction::Jump));
+        self.set_depth(depth);
+        self.patch_jump(jump, span)?;
+        let second_flow = match second {
+            Some(block) => self.inlined_block(block)?,
+            None => {
+                self.emit(Instruction::PushNil);
+                Flow::Value
+            }
+        };
+        if let Some(jump_to_end) = jump_to_end {
+            self.patch_jump(jump_to_end, span)?;
+        }
+        if first_flow == Flow::Value || second_flow == Flow::Value {
+            self.set_depth(depth + 1);
+            Ok(Flow::Value)
+        } else {
+            self.set_depth(depth);
+            Ok(Flow::Diverges)
+        }
+    }
+
+    /// `cond and: [then]` / `cond or: [otherwise]`.
+    fn short_circuit(
+        &mut self,
+        cond: &Expression,
+        block: &BlockNode,
+        is_and: bool,
+        span: Span,
+    ) -> Result<Flow> {
+        if self.expression(cond)? == Flow::Diverges {
+            return Ok(Flow::Diverges);
+        }
+        let jump = self.emit_jump(if is_and {
+            Instruction::JumpIfFalse
+        } else {
+            Instruction::JumpIfTrue
+        });
+        let depth = self.depth();
+        let flow = self.inlined_block(block)?;
+        let jump_to_end = (flow == Flow::Value).then(|| self.emit_jump(Instruction::Jump));
+        self.set_depth(depth);
+        self.patch_jump(jump, span)?;
+        self.emit(if is_and {
+            Instruction::PushFalse
+        } else {
+            Instruction::PushTrue
+        });
+        if let Some(jump_to_end) = jump_to_end {
+            self.patch_jump(jump_to_end, span)?;
+        }
+        Ok(Flow::Value)
+    }
+
+    /// `[cond] whileTrue: [body]`, `[cond] whileFalse: [body]`, `[cond] whileTrue`,
+    /// `[cond] whileFalse`; answers nil.
+    fn while_loop(
+        &mut self,
+        cond: &BlockNode,
+        body: Option<&BlockNode>,
+        while_true: bool,
+        span: Span,
+    ) -> Result<Flow> {
+        let depth = self.depth();
+        let start = self.pc();
+        self.scope_mut().loop_depth += 1;
+        let result = self.while_loop_inner(cond, body, while_true, span, start, depth);
+        self.scope_mut().loop_depth -= 1;
+        result
+    }
+
+    fn while_loop_inner(
+        &mut self,
+        cond: &BlockNode,
+        body: Option<&BlockNode>,
+        while_true: bool,
+        span: Span,
+        start: usize,
+        depth: i32,
+    ) -> Result<Flow> {
+        if self.inlined_block(cond)? == Flow::Diverges {
+            return Ok(Flow::Diverges);
+        }
+        let exit = self.emit_jump(if while_true {
+            Instruction::JumpIfFalse
+        } else {
+            Instruction::JumpIfTrue
+        });
+        let mut continues = true;
+        if let Some(body) = body
+            && self.inlined_block_for_effect(body)? == Flow::Diverges
+        {
+            continues = false;
+        }
+        if continues {
+            self.emit_jump_backward(start, span)?;
+        }
+        self.set_depth(depth);
+        self.patch_jump(exit, span)?;
+        self.emit(Instruction::PushNil);
+        Ok(Flow::Value)
+    }
+
+    /// `[body] repeat`: never completes normally.
+    fn repeat(&mut self, body: &BlockNode, span: Span) -> Result<Flow> {
+        let depth = self.depth();
+        let start = self.pc();
+        self.scope_mut().loop_depth += 1;
+        let flow = self.inlined_block_for_effect(body);
+        self.scope_mut().loop_depth -= 1;
+        if flow? == Flow::Value {
+            self.emit_jump_backward(start, span)?;
+        }
+        self.set_depth(depth);
+        Ok(Flow::Diverges)
+    }
+
+    /// `start to: limit do: [:i | body]`; answers the receiver like `Number>>to:do:`. The
+    /// loop variable is a binding slot bound once per iteration; the limit is evaluated
+    /// once into a hidden temporary unless it is a literal.
+    fn compile_to_do(
+        &mut self,
+        start: &Expression,
+        limit: &Expression,
+        body: &BlockNode,
+        span: Span,
+    ) -> Result<Flow> {
+        let depth = self.depth();
+        if self.expression(start)? == Flow::Diverges {
+            return Ok(Flow::Diverges);
+        }
+        // Evaluate the limit before binding the loop variable (its name is not yet visible).
+        let limit_literal = match limit {
+            Expression::Literal { value, span } if !matches!(value, ast::Literal::Array(_)) => {
+                Some((convert_literal(value), *span))
+            }
+            _ => None,
+        };
+        let limit_slot = match &limit_literal {
+            Some(_) => None,
+            None => {
+                if self.expression(limit)? == Flow::Diverges {
+                    self.set_depth(depth);
+                    return Ok(Flow::Diverges);
+                }
+                let slot = self.hidden_slot("limit", span)?;
+                self.emit(Instruction::PopStoreTemporary(slot));
+                Some(slot)
+            }
+        };
+        let frame = self.begin_inlined(body, TempKind::Binding)?;
+        let variable = frame.params[0];
+        self.emit(Instruction::Dup);
+        self.emit(Instruction::PopBindTemporary(variable));
+        let start_pc = self.pc();
+        self.emit(Instruction::PushTemporary(variable));
+        match (&limit_literal, limit_slot) {
+            (Some((literal, literal_span)), _) => {
+                let index = self.literal_index(literal.clone(), *literal_span)?;
+                self.emit(Instruction::PushLiteral(index));
+            }
+            (None, Some(slot)) => self.emit(Instruction::PushTemporary(slot)),
+            (None, None) => unreachable!("the limit is a literal or a hidden temporary"),
+        }
+        self.emit(Instruction::SendSpecial(SpecialSelector::LessOrEqual));
+        let exit = self.emit_jump(Instruction::JumpIfFalse);
+        self.scope_mut().loop_depth += 1;
+        let flow = self.inlined_body(body, &frame, true);
+        self.scope_mut().loop_depth -= 1;
+        self.end_inlined();
+        if flow? == Flow::Value {
+            self.emit(Instruction::PushTemporary(variable));
+            let one = self.integer_literal(1, span)?;
+            self.emit(Instruction::PushLiteral(one));
+            self.emit(Instruction::SendSpecial(SpecialSelector::Plus));
+            self.emit(Instruction::PopBindTemporary(variable));
+            self.emit_jump_backward(start_pc, span)?;
+        }
+        self.set_depth(depth + 1);
+        self.patch_jump(exit, span)?;
+        Ok(Flow::Value)
+    }
+
+    /// A binding block: `[:a :b | body] value: x value: y` evaluates the arguments, binds
+    /// them to immutable slots and runs the body inline.
+    fn bind(&mut self, block: &BlockNode, args: BindingArgs<'_>, _span: Span) -> Result<Flow> {
+        let depth = self.depth();
+        match args {
+            BindingArgs::Expressions(expressions) => {
+                for expression in expressions {
+                    if self.expression(expression)? == Flow::Diverges {
+                        self.set_depth(depth);
+                        return Ok(Flow::Diverges);
+                    }
+                }
+            }
+            BindingArgs::Literals(literals, span) => {
+                for literal in literals {
+                    match literal {
+                        ast::Literal::Nil => self.emit(Instruction::PushNil),
+                        ast::Literal::True => self.emit(Instruction::PushTrue),
+                        ast::Literal::False => self.emit(Instruction::PushFalse),
+                        other => {
+                            let index = self.literal_index(convert_literal(other), span)?;
+                            self.emit(Instruction::PushLiteral(index));
+                        }
+                    }
+                }
+            }
+        }
+        let frame = self.begin_inlined(block, TempKind::Binding)?;
+        for slot in frame.params.iter().rev() {
+            self.emit(Instruction::PopBindTemporary(*slot));
+        }
+        let flow = self.inlined_body(block, &frame, false);
+        self.end_inlined();
+        flow
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::scope::PermissiveGlobals;
+    use mt_syntax::parse_method;
+
+    fn captures(source: &str, names: &[&str]) -> bool {
+        let node = parse_method(source).unwrap();
+        let class = ClassContext::empty("T", false);
+        let mut compiler = Compiler::new(&class, &PermissiveGlobals, &node.selector);
+        compiler.scopes.push(Scope::new(false));
+        compiler.statements_capture(&node.statements, names, false)
+    }
+
+    #[test]
+    fn capture_analysis_sees_through_inlining_and_shadowing() {
+        assert!(!captures("foo: x ^ x", &["x"]));
+        assert!(captures("foo: x ^ [ x ]", &["x"]));
+        assert!(captures("foo: x ^ [ x := 3 ]", &["x"]));
+        assert!(!captures("foo: x ^ y ifTrue: [ x ]", &["x"]));
+        assert!(captures("foo: x ^ y ifTrue: [ [ x ] ]", &["x"]));
+        assert!(captures("foo: x ^ [ y ifTrue: [ x ] ]", &["x"]));
+        assert!(!captures("foo: x ^ [ :x | x ]", &["x"]));
+        assert!(!captures("foo: x ^ [ | x | x ]", &["x"]));
+        assert!(captures("foo: x ^ [ :y | x ]", &["x"]));
+        assert!(!captures("foo: x ^ 1 to: 3 do: [ :i | x ]", &["x"]));
+        assert!(captures("foo: x ^ 1 to: 3 do: [ :i | [ x ] ]", &["x"]));
+        assert!(!captures("foo: x ^ [ :a | a + x ] value: 2", &["x"]));
+        assert!(captures("foo: x ^ [ :a | [ a + x ] ] value: 2", &["x"]));
+        assert!(!captures("foo: x ^ [ x ] whileTrue: [ x ]", &["x"]));
+        assert!(captures(
+            "foo: x ^ [ x ] whileTrue: [ y do: [ :e | x ] ]",
+            &["x"]
+        ));
+        assert!(captures("foo: x ^ { 1. [ x ] }", &["x"]));
+        assert!(captures("foo: x ^ y foo: 1; bar: [ x ]", &["x"]));
+        assert!(!captures(
+            "foo: x ^ [ :a | a ] valueWithArguments: #(1)",
+            &["x"]
+        ));
+        assert!(captures(
+            "foo: x ^ [ :a | [ x ] ] valueWithArguments: #(1)",
+            &["x"]
+        ));
+        assert!(!captures("foo: x ^ 'x' , #x", &["x"]));
+    }
+}

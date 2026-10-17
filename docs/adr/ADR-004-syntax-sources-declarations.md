@@ -124,6 +124,25 @@ The stage-1 kernel (12 packages, 102 classes, 984 methods, 117 primitives docume
 - Primitive dispatch by selector and arity (`integerArithmetic`, `floatCompare`, `blockValue`, …)
   keeps the table at 117 entries.
 
+## Reader and compiler notes (M1b, 2026-10-17)
+
+- **Inlining exclusions** (refinement of the binding-block rule): a `to:do:` whose loop variable
+  is captured by a real closure, and a binding block inside a loop whose parameter is captured by
+  a closure, compile as ordinary sends, because re-executing the inlined form would rebind a
+  captured immutable binding (§6.8.4). Every other literal-block control message and binding
+  block inlines as described above; inlined `to:do:` answers its receiver, the while-forms answer
+  `nil`, inlined-block temporaries are reset to `nil` on every entry.
+- **Policy rules enforced by the compiler**: statement after `^`, `^` inside a brace array,
+  reserved word as selector, store into an argument, store into a reserved word, numbered
+  primitive (only symbolic names), `super` as a value (`t := super`, accepted by Pharo, rejected
+  here).
+- **Tonel shapes**: the corpus writes `#type : #variableByte` and `#variableWord`; Pharo's
+  `#bytes` and `#words` are accepted as synonyms. `#domain` and the dictionary form of
+  `#globals` are first-class reader output (`ClassDef::domain`, `GlobalDecl::class_name`);
+  unknown header keys are kept as data in `extra`.
+- The corpus does not yet use a binding block anywhere; the form is exercised by the compiler's
+  golden and semantics tests only. M1d increment 2 should add a corpus use and a test.
+
 ## Options considered and deferred
 
 - `let x := expr.` statement — pure sugar for the binding block; contextual keyword at

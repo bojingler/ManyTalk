@@ -1,0 +1,354 @@
+//! Negative tests: every ManyTalk policy rule (ADR-004), undeclared and duplicate variables,
+//! `super` misuse, malformed primitive pragmas, syntax errors and resource limits.
+
+use mt_bytecode::EffectCategory;
+use mt_compiler::{
+    ClassContext, CompileError, CompileErrorKind, GlobalNames, PermissiveGlobals, PolicyRule,
+    compile_doit_source, compile_method, compile_method_source,
+};
+use mt_syntax::Span;
+use mt_syntax::ast::{Expression, Literal, MethodNode, Statement, Variable};
+
+fn class() -> ClassContext {
+    ClassContext::new("Point", &["x", "y"], &["Registry"], false)
+}
+
+fn error(source: &str) -> CompileError {
+    match compile_method_source(source, &class(), &PermissiveGlobals) {
+        Ok(method) => panic!(
+            "{source:?} compiled:\n{}",
+            mt_compiler::disassemble_method(&method)
+        ),
+        Err(error) => error,
+    }
+}
+
+fn policy(source: &str, rule: PolicyRule, excerpt: &str) {
+    let error = error(source);
+    assert_eq!(
+        error.kind,
+        CompileErrorKind::Policy(rule),
+        "{source:?}: {error}"
+    );
+    assert!(error.is_policy());
+    assert_eq!(error.span.slice(source), excerpt, "{source:?}: {error}");
+    assert!(!error.message.is_empty());
+}
+
+fn kind(source: &str, kind: CompileErrorKind, excerpt: &str) {
+    let error = error(source);
+    assert_eq!(error.kind, kind, "{source:?}: {error}");
+    assert_eq!(error.span.slice(source), excerpt, "{source:?}: {error}");
+}
+
+#[test]
+fn statements_after_return() {
+    let rule = PolicyRule::StatementAfterReturn;
+    policy("foo ^ 1. self bar", rule, "self bar");
+    policy("foo ^ 1. ^ 2", rule, "^ 2");
+    policy("foo [ ^ 1. 2 ] value", rule, "2");
+    policy("foo true ifTrue: [ ^ 1. 2 ]", rule, "2");
+    policy("foo ^ [ ^ 1. 2 ]", rule, "2");
+    policy("foo ^ [ :a | a. ^ 1. 2 ]", rule, "2");
+    let error = compile_doit_source("^ 1. 2", &class(), &PermissiveGlobals).unwrap_err();
+    assert_eq!(error.kind, CompileErrorKind::Policy(rule));
+    // A statement after a conditional return is reachable and fine.
+    compile_method_source(
+        "foo true ifTrue: [ ^ 1 ]. ^ 2",
+        &class(),
+        &PermissiveGlobals,
+    )
+    .unwrap();
+}
+
+#[test]
+fn return_in_brace_array() {
+    policy("foo ^ { 1. ^ 2 }", PolicyRule::ReturnInBraceArray, "^ 2");
+    policy("foo ^ { ^ 2 }", PolicyRule::ReturnInBraceArray, "^ 2");
+    policy(
+        "foo ^ [ { 1. ^ 2 } ]",
+        PolicyRule::ReturnInBraceArray,
+        "^ 2",
+    );
+}
+
+#[test]
+fn reserved_words_as_selectors() {
+    let rule = PolicyRule::ReservedWordSelector;
+    policy("foo ^ self true", rule, "self true");
+    policy("foo ^ self false", rule, "self false");
+    policy("foo ^ 3 nil", rule, "3 nil");
+    policy("foo ^ self bar nil", rule, "self bar nil");
+    policy("foo ^ [ self nil ]", rule, "self nil");
+    // Keyword selectors containing the words are ordinary.
+    compile_method_source("foo ^ self nil: 1 true: 2", &class(), &PermissiveGlobals).unwrap();
+}
+
+#[test]
+fn stores_into_arguments_and_bindings() {
+    let rule = PolicyRule::CannotStoreIntoArgument;
+    policy("foo: a a := 1", rule, "a");
+    policy("foo: a ^ [ a := 1 ]", rule, "a");
+    policy("foo ^ [ :a | a := 1 ]", rule, "a");
+    policy("foo ^ [ :a | [ a := 1 ] ]", rule, "a");
+    policy("foo ^ [ :b | b := 2 ] value: 1", rule, "b");
+    policy("foo ^ [ :b | [ b := 2 ] ] value: 1", rule, "b");
+    policy("foo ^ [ :b :c | c := 2 ] value: 1 value: 2", rule, "c");
+    policy("foo ^ [ :b | b := 2 ] valueWithArguments: #(1)", rule, "b");
+    policy("foo 1 to: 3 do: [ :i | i := 0 ]", rule, "i");
+    policy(
+        "foo 1 to: 3 do: [ :i | true ifTrue: [ i := 0 ] ]",
+        rule,
+        "i",
+    );
+    policy("foo true ifTrue: [ [ :a | a := 1 ] value: 2 ]", rule, "a");
+    let err = error("foo: a a := 1");
+    assert!(err.message.contains("argument a"), "{}", err.message);
+    let err = error("foo ^ [ :b | b := 2 ] value: 1");
+    assert!(err.message.contains("binding"), "{}", err.message);
+    // A temporary of an inlined block is a mutable cell.
+    compile_method_source(
+        "foo ^ [ :b | | t | t := b. t ] value: 1",
+        &class(),
+        &PermissiveGlobals,
+    )
+    .unwrap();
+}
+
+#[test]
+fn stores_into_reserved_words_from_hand_built_asts() {
+    // The parser never produces these, so build the tree by hand.
+    for name in ["self", "super", "thisContext", "nil", "true", "false"] {
+        let node = MethodNode {
+            selector: "foo".into(),
+            arguments: vec![],
+            temporaries: vec![],
+            pragmas: vec![],
+            statements: vec![Statement::Expression(Expression::Assignment {
+                target: Variable {
+                    name: name.into(),
+                    span: Span::new(4, 4 + name.len()),
+                },
+                value: Box::new(Expression::Literal {
+                    value: Literal::Nil,
+                    span: Span::new(10, 13),
+                }),
+                span: Span::new(4, 13),
+            })],
+            comments: vec![],
+            span: Span::new(0, 13),
+        };
+        let error = compile_method(&node, &class(), &PermissiveGlobals).unwrap_err();
+        assert_eq!(
+            error.kind,
+            CompileErrorKind::Policy(PolicyRule::CannotStoreIntoReservedWord),
+            "{name}"
+        );
+        assert_eq!(error.span, Span::new(4, 4 + name.len()));
+    }
+    // Declaring a reserved word as a variable is rejected the same way.
+    let node = MethodNode {
+        selector: "foo:".into(),
+        arguments: vec![Variable {
+            name: "self".into(),
+            span: Span::new(5, 9),
+        }],
+        temporaries: vec![],
+        pragmas: vec![],
+        statements: vec![],
+        comments: vec![],
+        span: Span::new(0, 9),
+    };
+    let error = compile_method(&node, &class(), &PermissiveGlobals).unwrap_err();
+    assert_eq!(
+        error.kind,
+        CompileErrorKind::Policy(PolicyRule::CannotStoreIntoReservedWord)
+    );
+}
+
+#[test]
+fn numbered_primitives() {
+    policy(
+        "foo <primitive: 60> ^ nil",
+        PolicyRule::NumberedPrimitive,
+        "<primitive: 60>",
+    );
+    policy(
+        "foo <primitive: 117 error: ec> ^ nil",
+        PolicyRule::NumberedPrimitive,
+        "<primitive: 117 error: ec>",
+    );
+}
+
+#[test]
+fn undeclared_variables() {
+    let undeclared = CompileErrorKind::UndeclaredVariable;
+    kind("foo ^ zork", undeclared, "zork");
+    kind("foo zork := 1", undeclared, "zork");
+    kind("foo ^ [ zork ]", undeclared, "zork");
+    kind("foo ^ [ :a | a zork: zork ]", undeclared, "zork");
+    kind("foo ^ 1 to: 3 do: [ :i | zork ]", undeclared, "zork");
+    // Capitalised names are globals only when the scope says so.
+    compile_method_source("foo ^ Zork", &class(), &PermissiveGlobals).unwrap();
+    let error = compile_method_source("foo ^ Zork", &class(), &GlobalNames::default()).unwrap_err();
+    assert_eq!(error.kind, undeclared);
+    assert!(error.message.contains("Zork"));
+    // Instance variables and class variables resolve; the names go out of scope with their
+    // inlined block.
+    compile_method_source("foo ^ x + y + Registry", &class(), &GlobalNames::default()).unwrap();
+    kind("foo true ifTrue: [ | t | t := 1 ]. ^ t", undeclared, "t");
+    kind("foo [ :a | a ] value: 1. ^ a", undeclared, "a");
+}
+
+#[test]
+fn duplicate_variables() {
+    let duplicate = CompileErrorKind::DuplicateVariable;
+    kind("foo: a bar: a ^ a", duplicate, "a");
+    kind("foo: a | a | ^ a", duplicate, "a");
+    kind("foo | a a | ^ a", duplicate, "a");
+    kind("foo ^ [ :a :a | a ]", duplicate, "a");
+    kind("foo ^ [ :a | | a | a ]", duplicate, "a");
+    kind("foo ^ true ifTrue: [ | a a | a ]", duplicate, "a");
+    kind("foo ^ [ :a :a | a ] value: 1 value: 2", duplicate, "a");
+    // Shadowing an outer name is allowed.
+    compile_method_source("foo: a ^ [ :a | a ]", &class(), &PermissiveGlobals).unwrap();
+    compile_method_source("foo: a ^ [ :a | a ] value: 1", &class(), &PermissiveGlobals).unwrap();
+}
+
+#[test]
+fn super_must_be_a_receiver() {
+    let rule = PolicyRule::SuperAsValue;
+    policy("foo ^ super", rule, "super");
+    policy("foo | t | t := super. ^ t", rule, "super");
+    policy("foo ^ [ super ]", rule, "super");
+    policy("foo ^ self bar: super", rule, "super");
+    compile_method_source("foo ^ super bar: 1; baz", &class(), &PermissiveGlobals).unwrap();
+}
+
+#[test]
+fn malformed_primitive_pragmas() {
+    let invalid = CompileErrorKind::InvalidPragma;
+    kind(
+        "foo <primitive: #a> <primitive: #b> ^ nil",
+        invalid,
+        "<primitive: #b>",
+    );
+    kind(
+        "foo <primitive: #a module: 3> ^ nil",
+        invalid,
+        "<primitive: #a module: 3>",
+    );
+    let method = compile_method_source(
+        "foo <primitive: 'a' module: ''> ^ nil",
+        &class(),
+        &PermissiveGlobals,
+    )
+    .unwrap();
+    assert_eq!(method.primitive.unwrap().module, None);
+    kind(
+        "foo <primitive: #a effect: #weird> ^ nil",
+        invalid,
+        "<primitive: #a effect: #weird>",
+    );
+    kind(
+        "foo <primitive: #a foo: 1> ^ nil",
+        invalid,
+        "<primitive: #a foo: 1>",
+    );
+    kind("foo <primitive: $a> ^ nil", invalid, "<primitive: $a>");
+    kind(
+        "foo <primitive: #a error: 'x'> ^ nil",
+        invalid,
+        "<primitive: #a error: 'x'>",
+    );
+    let mut globals = GlobalNames::default();
+    globals.declare_primitive("a", EffectCategory::ManagedReadWrite);
+    let error = compile_method_source(
+        "foo <primitive: #a effect: #pure> ^ nil",
+        &class(),
+        &globals,
+    )
+    .unwrap_err();
+    assert_eq!(error.kind, invalid);
+    assert!(
+        error.message.contains("primitive table"),
+        "{}",
+        error.message
+    );
+    let method = compile_method_source(
+        "foo <primitive: #a effect: #managedReadWrite> ^ nil",
+        &class(),
+        &globals,
+    )
+    .unwrap();
+    assert_eq!(
+        method.primitive.unwrap().effect,
+        EffectCategory::ManagedReadWrite
+    );
+    let unknown_effect = error_message("foo <primitive: #a effect: #weird> ^ nil");
+    assert!(
+        unknown_effect.contains("pure, immutableRead"),
+        "{unknown_effect}"
+    );
+}
+
+fn error_message(source: &str) -> String {
+    error(source).message
+}
+
+#[test]
+fn syntax_errors_are_reported_with_their_span() {
+    let error = compile_method_source("foo ^ 1 +", &class(), &PermissiveGlobals).unwrap_err();
+    assert_eq!(error.kind, CompileErrorKind::Syntax);
+    assert!(error.message.contains("expected"), "{}", error.message);
+    let error = compile_doit_source("1 + ", &class(), &PermissiveGlobals).unwrap_err();
+    assert_eq!(error.kind, CompileErrorKind::Syntax);
+}
+
+#[test]
+fn limits_on_literals_and_jumps() {
+    // 65 540 distinct literals need more than a u16 literal index.
+    let mut source = String::from("big | t | ");
+    for i in 0..65_540 {
+        source.push_str(&format!("t := {i}. "));
+    }
+    source.push_str("^ t");
+    let error = compile_method_source(&source, &class(), &PermissiveGlobals).unwrap_err();
+    assert_eq!(error.kind, CompileErrorKind::Limit);
+    assert!(error.message.contains("literals"), "{}", error.message);
+
+    // A conditional arm longer than 65 535 bytes cannot be jumped over.
+    let mut source = String::from("far true ifTrue: [ ");
+    for _ in 0..14_000 {
+        source.push_str("self foo. ");
+    }
+    source.push_str("]. ^ nil");
+    let error = compile_method_source(&source, &class(), &PermissiveGlobals).unwrap_err();
+    assert_eq!(error.kind, CompileErrorKind::Limit);
+    assert!(error.message.contains("jump"), "{}", error.message);
+
+    // Just below the limit everything is fine and the ext prefix is used for literals.
+    let mut source = String::from("many | t | ");
+    for i in 0..300 {
+        source.push_str(&format!("t := {i}. "));
+    }
+    source.push_str("^ t");
+    let method = compile_method_source(&source, &class(), &PermissiveGlobals).unwrap();
+    assert_eq!(method.literals.len(), 300);
+    let text = mt_compiler::disassemble_method(&method);
+    assert!(text.contains("pushLiteral 299"), "{text}");
+}
+
+#[test]
+fn error_display_and_describe() {
+    let err = error("foo\n\t^ 1.\n\tself bar");
+    assert_eq!(
+        err.to_string(),
+        "statement after ^ is unreachable (ManyTalk policy, ADR-004) at 11..19"
+    );
+    let described = err.describe("foo\n\t^ 1.\n\tself bar");
+    assert!(
+        described.starts_with("3:2: statement after ^"),
+        "{described}"
+    );
+}

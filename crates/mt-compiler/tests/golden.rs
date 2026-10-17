@@ -1,0 +1,262 @@
+//! Golden-disassembly suite: representative methods compiled against a fixed class context
+//! and compared, as disassembly text, with `tests/golden/methods.txt`.
+//!
+//! Run with `MANYTALK_UPDATE_GOLDEN=1` to rewrite the golden file after an intended change
+//! to the compiler or the disassembler, then review the diff.
+
+use std::path::PathBuf;
+
+use mt_bytecode::EffectCategory;
+use mt_compiler::{
+    ClassContext, ClassVariable, GlobalNames, compile_doit_source, compile_method_source,
+    disassemble_method,
+};
+
+#[derive(Clone, Copy)]
+enum Side {
+    Instance,
+    Class,
+    DoIt,
+}
+
+struct Case {
+    name: &'static str,
+    side: Side,
+    source: &'static str,
+}
+
+const fn case(name: &'static str, source: &'static str) -> Case {
+    Case {
+        name,
+        side: Side::Instance,
+        source,
+    }
+}
+
+const fn class_side(name: &'static str, source: &'static str) -> Case {
+    Case {
+        name,
+        side: Side::Class,
+        source,
+    }
+}
+
+const fn doit(name: &'static str, source: &'static str) -> Case {
+    Case {
+        name,
+        side: Side::DoIt,
+        source,
+    }
+}
+
+const CASES: &[Case] = &[
+    case("unary accessor", "x ^ x"),
+    case("empty method answers self", "empty"),
+    case(
+        "binary with globals and special sends",
+        "+ aPoint ^ Point x: x + aPoint x y: y + aPoint y",
+    ),
+    case(
+        "keyword with temporaries and instance variable stores",
+        "setX: ax y: ay | old | old := x. x := ax. y := ay. ^ old",
+    ),
+    case(
+        "assignment chain and store in value position",
+        "chain | a b | a := b := 3. ^ x := a",
+    ),
+    case(
+        "literals of every kind in a large brace array",
+        "literals ^ { 42. -7. 16rFF. 1e3. 3.14. 1.5e-3. 2r1.1e2. 1.5s2. 3s. 'str''ing'. #sym. #at:put:. #+. #'with space'. $a. $ . #(1 $b 'c' #d #(e f) #[1 2] nil true false foo:bar: +). #[1 2 255]. nil. true. false }",
+    ),
+    case(
+        "brace arrays up to six elements",
+        "braces ^ { {}. { 1 }. { 1. 2. 3. 4. 5. 6 } }",
+    ),
+    case(
+        "cascade",
+        "cascade Transcript show: 'a'; cr; show: 'b'. ^ self",
+    ),
+    case("cascade to super", "superCascade super foo; bar: 1. ^ self"),
+    case(
+        "super send",
+        "printOn: aStream super printOn: aStream. aStream nextPutAll: ' point'",
+    ),
+    case(
+        "ifTrue: statements with returns",
+        "sign x > 0 ifTrue: [ ^ 1 ]. x < 0 ifTrue: [ ^ -1 ]. ^ 0",
+    ),
+    case(
+        "conditional forms as values",
+        "logic: a with: b | r | r := a ifTrue: [ 1 ] ifFalse: [ 2 ]. r := a ifFalse: [ 3 ] ifTrue: [ 4 ]. r := a ifFalse: [ 5 ]. r := a and: [ b ]. r := a or: [ b ]. ^ r",
+    ),
+    case(
+        "both arms return",
+        "diverge: a a ifTrue: [ ^ 1 ] ifFalse: [ ^ 2 ]",
+    ),
+    case(
+        "inlined block temporaries and a closure inside inlined code",
+        "nested: a ^ a ifTrue: [ | t | t := 1. t ifNil: [ 2 ] ] ifFalse: [ 3 ]",
+    ),
+    case(
+        "while loops and repeat",
+        "loops | i | i := 0. [ i < 10 ] whileTrue: [ i := i + 1 ]. [ i = 0 ] whileFalse: [ i := i - 1 ]. [ i := i + 1. i < 5 ] whileTrue. [ i := i - 1. i = 0 ] whileFalse. [ i := i + 1. i > 100 ifTrue: [ ^ i ] ] repeat",
+    ),
+    case(
+        "to:do: with expression and literal limits",
+        "sumTo: n | sum | sum := 0. 1 to: n do: [ :i | sum := sum + i ]. 1 to: 10 do: [ :i | | t | t := i. sum := sum - t ]. ^ sum",
+    ),
+    case(
+        "to:do: whose loop variable is captured is a real send",
+        "collectBlocks | blocks | blocks := OrderedCollection new. 1 to: 3 do: [ :i | blocks add: [ i ] ]. ^ blocks",
+    ),
+    case(
+        "binding blocks of every arity",
+        "bindings | r | r := [ :a | a + 1 ] value: 2. r := [ :a :b | a + b ] value: r value: 3. r := [ :a :b :c | a + b + c ] value: 1 value: 2 value: 3. r := [ :a :b :c :d | a + b + c + d ] value: 1 value: 2 value: 3 value: 4. r := [ 42 ] value. r := [ :a :b | a - b ] valueWithArguments: #(10 3). ^ r",
+    ),
+    case(
+        "binding blocks inside a loop: captured parameter is a real send",
+        "bindingInLoop | blocks | blocks := OrderedCollection new. 1 to: 3 do: [ :i | [ :j | blocks add: [ j ] ] value: i. [ :k | blocks add: k ] value: i ]. ^ blocks",
+    ),
+    case(
+        "binding block parameter captured by a closure outside a loop",
+        "bindingCaptured ^ [ :input | [ Point evaluate: input ] ] value: self computeInput",
+    ),
+    case(
+        "control messages that are not inlined",
+        "notInlined: aBlock | r | r := aBlock value. r := x ifTrue: aBlock. r := aBlock whileTrue: [ 1 ]. r := [ :a | a ] value. r := [ 1 ] value: 2. r := x ifTrue: [ :a | a ]. r := [ :a | a ] valueWithArguments: { 1 }. ^ r",
+    ),
+    case(
+        "nested closures with outer access two levels out and a non-local return",
+        "search: aCollection | found | found := nil. aCollection do: [ :each | each isNil ifFalse: [ aCollection do: [ :inner | inner = each ifTrue: [ found := inner. ^ found ] ] ] ]. ^ found",
+    ),
+    case("thisContext", "context ^ thisContext"),
+    case(
+        "thisContext inside an inlined block is the method frame",
+        "contextInlined ^ true ifTrue: [ thisContext ] ifFalse: [ nil ]",
+    ),
+    case(
+        "class variables and globals",
+        "registry Registry isNil ifTrue: [ Registry := Smalltalk new ]. Default := Registry. ^ Registry",
+    ),
+    case("empty block", "emptyBlock ^ [ ]"),
+    case(
+        "block with arguments and temporaries using self",
+        "adder ^ [ :a :b | | sum | sum := a + b. self note: sum. sum ]",
+    ),
+    case(
+        "repeat as the last statement",
+        "forever [ self step ] repeat",
+    ),
+    class_side(
+        "class-side constructor",
+        "x: ax y: ay ^ self basicNew setX: ax y: ay",
+    ),
+    class_side(
+        "class-side instance variable",
+        "count instanceCount := (instanceCount ifNil: [ 0 ]) + 1. ^ instanceCount",
+    ),
+    case(
+        "primitive with effect from the table",
+        "basicAt: index <primitive: #basicAt module: #Kernel> ^ self primitiveFailed",
+    ),
+    case(
+        "primitive with declared effect, error variable and another pragma",
+        "foo <primitive: #foo effect: #external error: ec> <conforms: 'F-1.2-003'> ec ifNotNil: [ ^ self error: ec ]. ^ nil",
+    ),
+    case(
+        "unclassified primitive",
+        "bar <primitive: 'bar' module: 'Mod'> ^ nil",
+    ),
+    doit(
+        "doit answering its last expression",
+        "| a | a := 3 + 4. a * 2",
+    ),
+    doit("doit with explicit return", "^ Transcript"),
+    doit("empty doit", ""),
+];
+
+fn class_context(side: Side) -> ClassContext {
+    let mut class = match side {
+        Side::Instance | Side::DoIt => {
+            ClassContext::new("Point", &["x", "y"], &["Registry"], false)
+        }
+        Side::Class => ClassContext::new("Point", &["instanceCount"], &["Registry"], true),
+    };
+    class.class_variables.push(ClassVariable {
+        name: "Default".into(),
+        declaring_class: "ValueObject".into(),
+    });
+    class
+}
+
+fn globals() -> GlobalNames {
+    let mut globals = GlobalNames::new([
+        "Array",
+        "Point",
+        "Transcript",
+        "Smalltalk",
+        "Object",
+        "OrderedCollection",
+    ]);
+    globals.declare_primitive("basicAt", EffectCategory::ManagedReadWrite);
+    globals
+}
+
+fn render() -> String {
+    let globals = globals();
+    let mut out = String::new();
+    for case in CASES {
+        let class = class_context(case.side);
+        let compiled = match case.side {
+            Side::DoIt => compile_doit_source(case.source, &class, &globals),
+            _ => compile_method_source(case.source, &class, &globals),
+        };
+        let method =
+            compiled.unwrap_or_else(|e| panic!("{}: {}", case.name, e.describe(case.source)));
+        out.push_str(&format!(
+            "=== {}\n{}\n---\n{}\n",
+            case.name,
+            case.source,
+            disassemble_method(&method)
+        ));
+    }
+    out
+}
+
+#[test]
+fn golden_disassembly() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/golden/methods.txt");
+    let actual = render();
+    if std::env::var_os("MANYTALK_UPDATE_GOLDEN").is_some() {
+        std::fs::write(&path, &actual).unwrap();
+        println!("updated {}", path.display());
+        return;
+    }
+    let expected = std::fs::read_to_string(&path).unwrap_or_else(|e| {
+        panic!(
+            "cannot read {}: {e} (set MANYTALK_UPDATE_GOLDEN=1 to create it)",
+            path.display()
+        )
+    });
+    if expected != actual {
+        let first_difference = expected
+            .lines()
+            .zip(actual.lines())
+            .position(|(e, a)| e != a)
+            .unwrap_or(expected.lines().count().min(actual.lines().count()));
+        let expected_line = expected.lines().nth(first_difference).unwrap_or("<end>");
+        let actual_line = actual.lines().nth(first_difference).unwrap_or("<end>");
+        panic!(
+            "golden disassembly differs at line {}:\n  expected: {expected_line}\n  actual:   {actual_line}\nrun with MANYTALK_UPDATE_GOLDEN=1 to accept the new output",
+            first_difference + 1
+        );
+    }
+}
+
+#[test]
+fn golden_cases_have_unique_names() {
+    let mut names: Vec<&str> = CASES.iter().map(|c| c.name).collect();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), CASES.len());
+}

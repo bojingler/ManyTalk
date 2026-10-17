@@ -54,6 +54,14 @@ once 0.1.0 is cut at milestone M7.
   F-34.3-047..054, linked in the matrix as planned); `corpus/PRIMITIVES.md` documents the 117
   primitives with effect categories; `crates/mt-syntax/tests/corpus_syntax.rs` parses every method
   of the corpus and cross-checks comments, categories and primitives.
+- Compiler and bootstrap (work stream B, M1b slice 1): Tonel reader (`mt-syntax::tonel`) for
+  package manifests, class headers with the ManyTalk keys, extensions and methods; `mt-bytecode`
+  with the 33-opcode set (`BYTECODE_VERSION` 1), verifier (17 error kinds), disassembler and the
+  compiled-code slot layout; `mt-compiler` with scope analysis, capture manifests, literal-block
+  and binding-block inlining, the ManyTalk policy rules and a 35-method golden suite; `mt-boot`
+  `BootPlan` (hierarchy, layouts, symbols, globals, SHA-256 corpus hash) behind an `ImageBuilder`
+  boundary. The whole corpus compiles with 0 errors; 89 262 Pharo 12 methods compile with 0
+  panics. 205 workspace tests pass.
 
 ### Specification
 

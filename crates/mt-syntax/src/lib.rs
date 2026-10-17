@@ -1,8 +1,8 @@
-//! Lexer, parser and AST for ManyTalk sources (ADR-004), plus a reader for the
-//! Squeak/Pharo chunk format used by the acceptance test.
+//! Lexer, parser and AST for ManyTalk sources (ADR-004), the Tonel package reader
+//! ([`tonel`]) and a reader for the Squeak/Pharo chunk format used by the acceptance test.
 //!
-//! Specification: ADR-004 (syntax policy: standard Smalltalk-80/ANSI, unextended).
-//! The Tonel reader arrives with the corpus milestone (M1).
+//! Specification: ADR-004 (syntax policy: standard Smalltalk-80/ANSI, unextended; Tonel
+//! sources with declarations as header data).
 //!
 //! # Accepted grammar
 //!
@@ -87,8 +87,10 @@ pub mod ast;
 pub mod chunk;
 pub mod lexer;
 pub mod parser;
+pub mod tonel;
 
 pub use parser::{parse_doit, parse_expressions, parse_method};
+pub use tonel::{GlobalDecl, TonelError, TonelPackage, read_corpus, read_package};
 
 use std::fmt;
 

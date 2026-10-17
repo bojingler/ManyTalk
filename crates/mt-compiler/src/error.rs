@@ -1,0 +1,168 @@
+//! Compile errors: ManyTalk policy violations (ADR-004), undeclared variables, standard
+//! Smalltalk rule violations, resource limits and verifier rejections, each with a span
+//! into the method source.
+
+use std::fmt;
+
+use mt_bytecode::VerifyErrorKind;
+use mt_syntax::Span;
+
+/// A rule of the ManyTalk policy that the permissive parser does not enforce (ADR-004,
+/// Consequences).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum PolicyRule {
+    /// A statement follows a `^` return in the same sequence.
+    StatementAfterReturn,
+    /// A `^` return is an element of a brace array.
+    ReturnInBraceArray,
+    /// `true`, `false` or `nil` used as a unary selector.
+    ReservedWordSelector,
+    /// A store into a method argument, block argument, binding-block parameter or inlined
+    /// loop variable: arguments and bindings are enforced immutable bindings (§6.8.4).
+    CannotStoreIntoArgument,
+    /// A store into `self`, `super`, `thisContext`, `nil`, `true` or `false`.
+    CannotStoreIntoReservedWord,
+    /// `<primitive: 60>`: ManyTalk primitives are named and declared, never numbered.
+    NumberedPrimitive,
+    /// `super` used as a value rather than as the receiver of a message (Pharo accepts
+    /// `t := super`; ManyTalk keeps the Smalltalk-80 rule).
+    SuperAsValue,
+}
+
+impl PolicyRule {
+    /// A short name for reports.
+    pub fn name(self) -> &'static str {
+        match self {
+            PolicyRule::StatementAfterReturn => "statement after return",
+            PolicyRule::ReturnInBraceArray => "return in brace array",
+            PolicyRule::ReservedWordSelector => "reserved word as selector",
+            PolicyRule::CannotStoreIntoArgument => "store into argument",
+            PolicyRule::CannotStoreIntoReservedWord => "store into reserved word",
+            PolicyRule::NumberedPrimitive => "numbered primitive",
+            PolicyRule::SuperAsValue => "super as value",
+        }
+    }
+}
+
+/// The category of a compile error.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum CompileErrorKind {
+    /// A ManyTalk policy violation.
+    Policy(PolicyRule),
+    /// A variable that is neither a temporary, an instance or class variable nor a global.
+    UndeclaredVariable,
+    /// A name declared twice in one method pattern, temporary list or block header.
+    DuplicateVariable,
+    /// A malformed `primitive:` pragma (unknown keyword, wrong argument type, unknown effect
+    /// category, or two primitive pragmas).
+    InvalidPragma,
+    /// Too many literals, temporaries or bytecodes, or a jump too far.
+    Limit,
+    /// The verifier rejected the generated code (a compiler defect).
+    Verifier(VerifyErrorKind),
+    /// The source did not parse (only from the `*_source` entry points).
+    Syntax,
+}
+
+/// A compile error with the source range it refers to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CompileError {
+    /// The category.
+    pub kind: CompileErrorKind,
+    /// What went wrong.
+    pub message: String,
+    /// Where, in the method source.
+    pub span: Span,
+}
+
+impl CompileError {
+    /// Creates an error.
+    pub fn new(kind: CompileErrorKind, message: impl Into<String>, span: Span) -> Self {
+        Self {
+            kind,
+            message: message.into(),
+            span,
+        }
+    }
+
+    /// A policy error.
+    pub fn policy(rule: PolicyRule, message: impl Into<String>, span: Span) -> Self {
+        Self::new(CompileErrorKind::Policy(rule), message, span)
+    }
+
+    /// Whether the error is a policy violation.
+    pub fn is_policy(&self) -> bool {
+        matches!(self.kind, CompileErrorKind::Policy(_))
+    }
+
+    /// A one-line description with line and column, followed by the offending source line.
+    pub fn describe(&self, source: &str) -> String {
+        let (line, column) = self.span.line_column(source);
+        let line_text = lines(source)
+            .nth(line.saturating_sub(1))
+            .unwrap_or("")
+            .trim();
+        format!("{line}:{column}: {}\n    {line_text}", self.message)
+    }
+}
+
+/// Splits `source` into lines, treating `\r`, `\n` and `\r\n` as terminators (as
+/// [`Span::line_column`] does).
+fn lines(source: &str) -> impl Iterator<Item = &str> {
+    source.split_inclusive(['\r', '\n']).filter_map({
+        let mut previous_was_cr = false;
+        move |piece| {
+            let is_lone_lf = piece == "\n" && previous_was_cr;
+            previous_was_cr = piece.ends_with('\r');
+            (!is_lone_lf).then(|| piece.trim_end_matches(['\r', '\n']))
+        }
+    })
+}
+
+impl fmt::Display for CompileError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} at {}..{}",
+            self.message, self.span.start, self.span.end
+        )
+    }
+}
+
+impl std::error::Error for CompileError {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn errors_describe_themselves() {
+        let error = CompileError::policy(
+            PolicyRule::StatementAfterReturn,
+            "statement after ^ is unreachable",
+            Span::new(11, 14),
+        );
+        assert!(error.is_policy());
+        assert_eq!(
+            error.to_string(),
+            "statement after ^ is unreachable at 11..14"
+        );
+        let described = error.describe("foo\n\t^ 1.\n\tbar");
+        assert!(
+            described.starts_with("3:2: statement after ^ is unreachable"),
+            "{described}"
+        );
+        assert!(described.ends_with("bar"), "{described}");
+        let crlf = CompileError::policy(
+            PolicyRule::StatementAfterReturn,
+            "statement after ^ is unreachable",
+            Span::new(13, 16),
+        );
+        let described = crlf.describe("foo\r\n\t^ 1.\r\n\tbar");
+        assert_eq!(described, "3:2: statement after ^ is unreachable\n    bar");
+        assert_eq!(PolicyRule::NumberedPrimitive.name(), "numbered primitive");
+        let other = CompileError::new(CompileErrorKind::UndeclaredVariable, "x", Span::new(0, 1));
+        assert!(!other.is_policy());
+        assert_eq!(other.kind, CompileErrorKind::UndeclaredVariable);
+    }
+}

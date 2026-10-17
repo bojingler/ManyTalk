@@ -1,0 +1,420 @@
+//! Structural checks on compiled output: capture manifests (§6.8.3), non-local-return
+//! flags (§6.9.6), temporary kinds, special sends, inlining decisions and the verifier run.
+
+use mt_bytecode::{
+    CaptureEntry, CaptureKind, CompiledBlock, CompiledMethod, EffectCategory, Instruction, Literal,
+    TempKind, verify_method,
+};
+use mt_compiler::{
+    ClassContext, GlobalNames, PermissiveGlobals, compile_doit_source, compile_method_source,
+};
+use mt_syntax::parse_doit;
+
+fn class() -> ClassContext {
+    ClassContext::new("Point", &["x", "y"], &["Registry"], false)
+}
+
+fn compile(source: &str) -> CompiledMethod {
+    let method = compile_method_source(source, &class(), &PermissiveGlobals)
+        .unwrap_or_else(|e| panic!("{source}: {}", e.describe(source)));
+    verify_method(&method).unwrap();
+    method
+}
+
+fn block(method: &CompiledMethod, index: usize) -> &CompiledBlock {
+    block_in(&method.literals, index)
+}
+
+fn block_in(literals: &[Literal], index: usize) -> &CompiledBlock {
+    literals[index].as_block().expect("a block literal")
+}
+
+fn instructions(code: &[u8]) -> Vec<Instruction> {
+    Instruction::decode_all(code)
+        .unwrap()
+        .into_iter()
+        .map(|(_, i)| i)
+        .collect()
+}
+
+fn entry(name: &str, kind: CaptureKind, level: u16, index: u16) -> CaptureEntry {
+    CaptureEntry {
+        name: name.into(),
+        kind,
+        scope_level: level,
+        index,
+    }
+}
+
+#[test]
+fn manifests_classify_dependencies_and_propagate_from_nested_blocks() {
+    // foo: arg | tmp | ^ [ :x | [ tmp := arg + x. self ] ]
+    let method = compile("foo: arg | tmp | ^ [ :x | [ tmp := arg + x. self ] ]");
+    let outer = block(&method, 0);
+    assert_eq!(outer.home_depth, 1);
+    assert_eq!(
+        outer.manifest.entries,
+        vec![
+            entry("arg", CaptureKind::ImmutableBinding, 1, 0),
+            entry("tmp", CaptureKind::MutableCell, 1, 1),
+            CaptureEntry::self_reference(),
+        ]
+    );
+    let inner = block_in(&outer.literals, 0);
+    assert_eq!(inner.home_depth, 2);
+    assert_eq!(
+        inner.manifest.entries,
+        vec![
+            entry("x", CaptureKind::ImmutableBinding, 1, 0),
+            entry("arg", CaptureKind::ImmutableBinding, 2, 0),
+            entry("tmp", CaptureKind::MutableCell, 2, 1),
+            CaptureEntry::self_reference(),
+        ]
+    );
+    assert_eq!(inner.manifest.home_descriptor.class_name, "Point");
+    assert_eq!(inner.manifest.home_descriptor.selector, "foo:");
+    assert_eq!(inner.manifest.home_descriptor.depth, 2);
+    assert!(!inner.manifest.home_descriptor.has_non_local_return);
+    // A block that uses nothing from outside has an empty manifest; an unused outer
+    // variable is not captured (§6.8.3).
+    let method = compile("foo: arg | tmp | tmp := arg. ^ [ 1 ]");
+    assert!(block(&method, 0).manifest.entries.is_empty());
+}
+
+#[test]
+fn self_reference_comes_from_receiver_instance_variables_and_super() {
+    for source in [
+        "foo ^ [ self ]",
+        "foo ^ [ x ]",
+        "foo ^ [ x := 1 ]",
+        "foo ^ [ super bar ]",
+    ] {
+        let method = compile(source);
+        assert_eq!(
+            block(&method, 0).manifest.entries,
+            vec![CaptureEntry::self_reference()],
+            "{source}"
+        );
+    }
+    for source in [
+        "foo ^ [ thisContext ]",
+        "foo ^ [ Registry ]",
+        "foo ^ [ Transcript ]",
+    ] {
+        let method = compile(source);
+        assert!(block(&method, 0).manifest.entries.is_empty(), "{source}");
+    }
+}
+
+#[test]
+fn non_local_return_flags() {
+    let method = compile("foo ^ [ :a | a ifTrue: [ [ ^ a ] ] ifFalse: [ [ a ] ] ]");
+    let outer = block(&method, 0);
+    assert!(outer.contains_lexical_nlr);
+    assert!(outer.manifest.home_descriptor.has_non_local_return);
+    let with_return = block_in(&outer.literals, 0);
+    let without_return = block_in(&outer.literals, 1);
+    assert!(with_return.contains_lexical_nlr);
+    assert!(!without_return.contains_lexical_nlr);
+    assert!(!without_return.manifest.home_descriptor.has_non_local_return);
+    // A return in an inlined block inside a closure is a non-local return of the closure.
+    let method = compile("foo ^ [ true ifTrue: [ ^ 1 ]. 2 ]");
+    let closure = block(&method, 0);
+    assert!(closure.contains_lexical_nlr);
+    assert!(instructions(&closure.bytecodes).contains(&Instruction::ReturnNonLocal));
+    // A return in an inlined block at method level is a method return.
+    let method = compile("foo true ifTrue: [ ^ 1 ]. ^ 2");
+    assert!(method.literals.iter().all(|l| l.as_block().is_none()));
+    assert!(!instructions(&method.bytecodes).contains(&Instruction::ReturnNonLocal));
+}
+
+#[test]
+fn temporary_slot_kinds() {
+    let method = compile(
+        "foo: a | t | 1 to: 2 do: [ :i | t := i ]. [ :b | t := b ] value: a. ^ [ :c | | u | u := c ]",
+    );
+    let kinds: Vec<(&str, TempKind)> = method
+        .temps
+        .iter()
+        .map(|t| (t.name.as_str(), t.kind))
+        .collect();
+    assert_eq!(
+        kinds,
+        [
+            ("a", TempKind::Argument),
+            ("t", TempKind::Temporary),
+            ("i", TempKind::Binding),
+            ("b", TempKind::Binding),
+        ]
+    );
+    assert_eq!(method.num_args, 1);
+    assert_eq!(method.num_temps, 4);
+    let closure = method
+        .literals
+        .iter()
+        .find_map(Literal::as_block)
+        .expect("the closure literal");
+    assert_eq!(closure.num_args, 1);
+    assert_eq!(closure.num_temps, 2);
+    assert_eq!(closure.temps[0].kind, TempKind::Argument);
+    assert_eq!(closure.temps[1].kind, TempKind::Temporary);
+    // Bindings are initialised with popBindTemporary, never stored.
+    let code = instructions(&method.bytecodes);
+    assert!(code.contains(&Instruction::PopBindTemporary(2)));
+    assert!(code.contains(&Instruction::PopBindTemporary(3)));
+    assert!(!code.iter().any(|i| matches!(
+        i,
+        Instruction::StoreTemporary(2 | 3) | Instruction::PopStoreTemporary(2 | 3)
+    )));
+}
+
+#[test]
+fn special_selectors_and_ordinary_sends() {
+    let method = compile("foo ^ (x + y) * (x - y) // 2 \\\\ 3 < 4");
+    let code = instructions(&method.bytecodes);
+    let specials = code
+        .iter()
+        .filter(|i| matches!(i, Instruction::SendSpecial(_)))
+        .count();
+    assert_eq!(specials, 6);
+    assert!(
+        method
+            .literals
+            .iter()
+            .all(|l| !matches!(l, Literal::Symbol(_)))
+    );
+    // `+` sent to super or with a keyword form is an ordinary send.
+    let method = compile("foo ^ super + 1");
+    assert!(matches!(
+        instructions(&method.bytecodes)[2],
+        Instruction::SuperSend { .. }
+    ));
+    let method = compile("foo ^ self max: 1");
+    assert!(matches!(
+        instructions(&method.bytecodes)[2],
+        Instruction::Send { arity: 1, .. }
+    ));
+}
+
+#[test]
+fn inlining_decisions() {
+    let has_send = |method: &CompiledMethod, selector: &str| {
+        method
+            .literals
+            .iter()
+            .any(|l| matches!(l, Literal::Symbol(s) if s == selector))
+    };
+    let inlined = [
+        ("foo ^ x ifTrue: [ 1 ]", "ifTrue:"),
+        ("foo ^ x ifFalse: [ 1 ]", "ifFalse:"),
+        ("foo ^ x ifTrue: [ 1 ] ifFalse: [ 2 ]", "ifTrue:ifFalse:"),
+        ("foo ^ x ifFalse: [ 1 ] ifTrue: [ 2 ]", "ifFalse:ifTrue:"),
+        ("foo ^ x and: [ y ]", "and:"),
+        ("foo ^ x or: [ y ]", "or:"),
+        ("foo ^ [ x ] whileTrue: [ y ]", "whileTrue:"),
+        ("foo ^ [ x ] whileFalse: [ y ]", "whileFalse:"),
+        ("foo ^ [ x ] whileTrue", "whileTrue"),
+        ("foo ^ [ x ] whileFalse", "whileFalse"),
+        ("foo [ x ] repeat", "repeat"),
+        ("foo ^ 1 to: x do: [ :i | y := i ]", "to:do:"),
+        ("foo ^ [ 1 ] value", "value"),
+        ("foo ^ [ :a | a ] value: 1", "value:"),
+        ("foo ^ [ :a :b | a ] value: 1 value: 2", "value:value:"),
+        (
+            "foo ^ [ :a :b :c | a ] value: 1 value: 2 value: 3",
+            "value:value:value:",
+        ),
+        (
+            "foo ^ [ :a :b :c :d | a ] value: 1 value: 2 value: 3 value: 4",
+            "value:value:value:value:",
+        ),
+        (
+            "foo ^ [ :a | a ] valueWithArguments: #(1)",
+            "valueWithArguments:",
+        ),
+    ];
+    for (source, selector) in inlined {
+        let method = compile(source);
+        assert!(
+            !has_send(&method, selector),
+            "{source} should inline {selector}"
+        );
+        assert!(
+            method.literals.iter().all(|l| l.as_block().is_none()),
+            "{source} creates a block"
+        );
+    }
+    let not_inlined = [
+        ("foo: b ^ x ifTrue: b", "ifTrue:"),
+        ("foo ^ x ifTrue: [ :a | a ]", "ifTrue:"),
+        ("foo ^ x ifTrue: [ 1 ] ifFalse: 2", "ifTrue:ifFalse:"),
+        ("foo: b ^ b whileTrue: [ 1 ]", "whileTrue:"),
+        ("foo ^ [ :a | a ] whileTrue", "whileTrue"),
+        ("foo: b ^ b repeat", "repeat"),
+        ("foo: b ^ 1 to: 3 do: b", "to:do:"),
+        ("foo ^ 1 to: 3 do: [ :i :j | i ]", "to:do:"),
+        ("foo ^ 1 to: 3 do: [ :i | [ i ] ]", "to:do:"),
+        ("foo: b ^ b value", "value"),
+        ("foo ^ [ :a | a ] value", "value"),
+        ("foo ^ [ 1 ] value: 2", "value:"),
+        (
+            "foo ^ [ :a | a ] valueWithArguments: #(1 2)",
+            "valueWithArguments:",
+        ),
+        (
+            "foo ^ [ :a | a ] valueWithArguments: { 1 }",
+            "valueWithArguments:",
+        ),
+        (
+            "foo ^ [ :a :b :c :d :e | a ] value: 1 value: 2 value: 3 value: 4 value: 5",
+            "value:value:value:value:value:",
+        ),
+        ("foo [ [ :a | [ a ] ] value: 1 ] repeat", "value:"),
+        ("foo 1 to: 3 do: [ :i | [ :a | [ a ] ] value: i ]", "value:"),
+    ];
+    for (source, selector) in not_inlined {
+        let method = compile(source);
+        assert!(
+            has_send(&method, selector),
+            "{source} should send {selector}"
+        );
+    }
+    // Inside a real block within a loop, the frame is fresh per activation: inlined.
+    let method = compile("foo [ x do: [ :e | [ :a | [ a ] ] value: e ] ] repeat");
+    let inner = block(&method, 0);
+    assert!(
+        !inner
+            .literals
+            .iter()
+            .any(|l| matches!(l, Literal::Symbol(s) if s == "value:"))
+    );
+}
+
+#[test]
+fn doits_and_class_side_contexts() {
+    let doit = parse_doit("| a | a := x. ^ a").unwrap();
+    let method = mt_compiler::compile_doit(&doit, &class(), &PermissiveGlobals).unwrap();
+    assert_eq!(method.selector, "DoIt");
+    assert_eq!(method.num_args, 0);
+    assert_eq!(method.class_name, "Point");
+    let meta = ClassContext::new("Point", &["instanceCount"], &["Registry"], true);
+    let method = compile_method_source("count ^ instanceCount", &meta, &PermissiveGlobals).unwrap();
+    assert_eq!(method.class_name, "Point class");
+    assert_eq!(
+        instructions(&method.bytecodes)[0],
+        Instruction::PushReceiverVariable(0)
+    );
+    let method = compile_doit_source("", &meta, &GlobalNames::default()).unwrap();
+    assert_eq!(method.class_name, "Point class");
+    assert_eq!(method.max_stack, 1);
+}
+
+#[test]
+fn primitives_and_pragmas_are_recorded() {
+    let mut globals = GlobalNames::new(["Array"]);
+    globals.declare_primitive("basicAt", EffectCategory::ManagedReadWrite);
+    let method = compile_method_source(
+        "basicAt: i <conforms: 'F-1'> <primitive: #basicAt module: #Kernel> <flag> ^ nil",
+        &class(),
+        &globals,
+    )
+    .unwrap();
+    let primitive = method.primitive.unwrap();
+    assert_eq!(primitive.name, "basicAt");
+    assert_eq!(primitive.module.as_deref(), Some("Kernel"));
+    assert_eq!(primitive.effect, EffectCategory::ManagedReadWrite);
+    assert_eq!(primitive.error_variable, None);
+    assert_eq!(method.pragmas.len(), 2);
+    assert_eq!(method.pragmas[0].selector, "conforms:");
+    assert_eq!(method.pragmas[0].arguments, [Literal::String("F-1".into())]);
+    assert_eq!(method.pragmas[1].selector, "flag");
+    // The error variable is declared unless the method already declares it.
+    let method = compile("foo <primitive: #p error: ec> ^ ec");
+    assert_eq!(method.temps.len(), 1);
+    assert_eq!(method.temps[0].name, "ec");
+    assert_eq!(
+        method.primitive.as_ref().unwrap().effect,
+        EffectCategory::Unclassified
+    );
+    let method = compile("foo | ec | <primitive: #p error: ec> ^ ec");
+    assert_eq!(method.temps.len(), 1);
+}
+
+#[test]
+fn literals_are_deduplicated_and_arrays_are_literals() {
+    let method = compile("foo ^ { #a. #a. 'a'. 'a'. #(1 2). #(1 2). 1. 1.0 }");
+    let count = |literal: &Literal| method.literals.iter().filter(|l| *l == literal).count();
+    assert_eq!(count(&Literal::Symbol("a".into())), 1);
+    assert_eq!(count(&Literal::String("a".into())), 1);
+    assert_eq!(
+        count(&Literal::Array(vec![
+            Literal::Integer {
+                text: "1".into(),
+                value: Some(1)
+            },
+            Literal::Integer {
+                text: "2".into(),
+                value: Some(2)
+            },
+        ])),
+        1
+    );
+    // `#(1 2)` is pushed as a literal, not constructed.
+    let text = mt_compiler::disassemble_method(&method);
+    assert!(text.contains("; #(1 2)"), "{text}");
+    assert!(
+        !text.contains("#with:with:\n") || text.contains("#at:put:"),
+        "{text}"
+    );
+}
+
+#[test]
+fn max_stack_is_tight() {
+    // A deliberately deep expression: each nested send keeps its receiver on the stack.
+    let method = compile("foo ^ x foo: (y foo: (x foo: (y foo: 1 bar: 2) bar: 3) bar: 4) bar: 5");
+    assert_eq!(method.max_stack, 6);
+    let method = compile("foo ^ 1");
+    assert_eq!(method.max_stack, 1);
+    let method = compile("foo");
+    assert_eq!(method.max_stack, 1);
+}
+
+#[test]
+fn odd_but_legal_inputs_compile_and_verify() {
+    let sources = [
+        "foo ^ [ ] value",
+        "foo ^ [ :a | ] value: 1",
+        "foo [ ] repeat",
+        "foo [ ^ 1 ] repeat",
+        "foo [ ^ 1 ] whileTrue",
+        "foo [ ^ 1 ] whileTrue: [ 2 ]",
+        "foo [ true ] whileTrue: [ ^ 2 ]",
+        "foo ^ true ifTrue: [ ^ 1 ] ifFalse: [ 2 ]",
+        "foo ^ true ifTrue: [ 1 ] ifFalse: [ ^ 2 ]",
+        "foo true ifTrue: [ ^ 1 ] ifFalse: [ ^ 2 ]. self bar",
+        "foo ^ (true ifTrue: [ ^ 1 ]) foo: 2",
+        "foo ^ self foo: (true ifTrue: [ ^ 1 ]) bar: 2",
+        "foo ^ x := true ifTrue: [ ^ 1 ] ifFalse: [ ^ 2 ]",
+        "foo ^ { 1. true ifTrue: [ ^ 2 ]. 3 }",
+        "foo ^ [ :a | ^ a ] value: 1",
+        "foo ^ 1 to: 0 do: [ :i | ^ i ]",
+        "foo ^ 1 to: (true ifTrue: [ ^ 3 ]) do: [ :i | i ]",
+        "foo ^ (true ifTrue: [ ^ 3 ]) to: 4 do: [ :i | i ]",
+        "foo ^ true and: [ ^ 1 ]",
+        "foo ^ true or: [ ^ 1 ]",
+        "foo ^ [ [ [ ^ 1 ] ] ]",
+        "foo ^ [ :a | [ :b | [ :c | a + b + c ] ] ]",
+        "foo | a | ^ [ a := [ a ] ]",
+        "foo ^ #(1 2 3) , #[1 2] , 'x' , #x",
+        "foo ^ thisContext yourself; printString",
+        "foo ^ super yourself; printString",
+        "foo ^ self foo; bar; baz: [ :e | e ]",
+        "foo ^ 1e100 + 2r1010 + 16rFF + 1.5s2 + -3",
+        "foo ^ 100000000000000000000000",
+        "foo | a b c d e f g h | ^ { a. b. c. d. e. f. g. h }",
+    ];
+    for source in sources {
+        let method = compile(source);
+        assert!(!method.bytecodes.is_empty(), "{source}");
+    }
+}

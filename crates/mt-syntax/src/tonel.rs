@@ -1,0 +1,2333 @@
+//! Reader for the Tonel-compatible package format of ADR-004.
+//!
+//! One package per directory, one class per file:
+//!
+//! ```text
+//! corpus/Kernel-Values/package.st
+//!     "Package comment."
+//!     Package { #name : #'Kernel-Values', #requires : [ #'Kernel-Objects' ] }
+//!
+//! corpus/Kernel-Values/Point.class.st
+//!     "A Point is an immutable pair of numbers."
+//!     Class {
+//!         #name : #Point, #superclass : #ValueObject, #category : 'Kernel-Values',
+//!         #kind : #value, #fields : [ #x, #y ], #equalityKey : [ #x, #y ],
+//!         #constraints : { #x : #number, #y : #number } }
+//!
+//!     { #category : #arithmetic }
+//!     Point >> + aPoint [ ^ Point x: x + aPoint x y: y + aPoint y ]
+//!
+//!     Point class >> x: ax y: ay [ ^ self basicNew setX: ax y: ay ]
+//!
+//! corpus/Kernel-Values/Object.extension.st
+//!     Extension { #name : #Object }
+//!     Object >> isPoint [ ^ false ]
+//! ```
+//!
+//! # Conventions
+//!
+//! - A file is an optional leading comment (a Smalltalk comment in double quotes; `""` inside
+//!   it stands for one `"`), then a header `Package { ... }`, `Class { ... }` or
+//!   `Extension { ... }` written as a STON dictionary, then method definitions.
+//! - The STON subset accepted is: dictionaries `{ key : value, ... }`, arrays `[ value, ... ]`,
+//!   symbols `#name`, `#name:with:`, `#'quoted'`, strings `'...'` (with `''` escapes),
+//!   integers, `nil`, `true` and `false`. Dictionary keys are symbols or strings.
+//! - `Package` keys: `#name` (required), `#requires` (array of package names, default none),
+//!   `#globals` (the globals the package defines besides its classes: either an array of
+//!   names or a dictionary `{ #Processor : #ProcessorScheduler }` mapping each name to the
+//!   class whose instance the boot creates for it, or `nil`; default none), `#comment`
+//!   (alternative to the leading comment). Unknown keys are kept in
+//!   [`PackageHeader::extra`].
+//! - `Class` keys: `#name` and `#superclass` (required; `nil` for the root), `#category`,
+//!   `#kind` (`#identity` — the default —, `#value` or `#abstract`), `#type` (an instance
+//!   shape: `#normal`, `#variable`, `#bytes` (also written `#variableByte`), `#words` (also
+//!   `#variableWord`), `#weak`, `#immediate`, `#ephemeron` or `#compiledMethod`; default
+//!   `#normal`), `#instVars`, `#classVars`, `#classInstVars`
+//!   (identity classes), `#fields`, `#equalityKey` (default: all fields), `#constraints`
+//!   (a dictionary field → constraint symbol; the corpus vocabulary is `#number`,
+//!   `#integer`, `#text`, `#value`, `#identity`), `#domain` (a privileged equality domain
+//!   whose descriptor comes from the runtime: `#numeric`, `#text`, `#symbol`, `#bytes` or
+//!   `#character`; `#fields` then names only the compiler-visible slots) for value classes,
+//!   `#escapeSchema` (exception classes) and `#comment`. Every name list
+//!   accepts symbols and strings alike. Unknown keys are kept in [`ClassDef::extra`].
+//! - `Extension` keys: `#name` (required).
+//! - A method is an optional metadata dictionary (`{ #category : #accessing }`), then
+//!   `ClassName >> pattern [ body ]` or `ClassName class >> pattern [ body ]`. The pattern is
+//!   the text between `>>` and the opening bracket; the body is ordinary Smalltalk method
+//!   source (temporaries, pragmas, statements). The closing bracket is found by matching
+//!   brackets while respecting strings, comments, character literals, quoted symbols and
+//!   literal arrays. [`MethodDef::source`] is `pattern body` exactly as it appears in the
+//!   file with the opening bracket replaced by a space, so a [`Span`] of the parsed
+//!   [`MethodNode`] maps to the file by adding [`MethodDef::source_offset`].
+//! - Methods in a class file must belong to the file's class; methods in an extension file
+//!   to the extended class. A selector may be defined once per side per file.
+//! - Files are read in file-name order; packages are ordered by their `#requires`
+//!   dependencies (alphabetically among independent packages). Cycles and unknown
+//!   requirements are errors.
+//!
+//! # Invariants
+//!
+//! - Every error names a file, a line and a column.
+//! - Reading never panics on any input (tested with random strings).
+//! - Structural header rules of §1.7.1 are checked here: field names are distinct, equality
+//!   keys name declared fields without repetition, constraints name declared fields,
+//!   identity classes have no value keys and value classes have no instance variables.
+
+use std::collections::{BTreeMap, BTreeSet};
+use std::fmt;
+use std::path::{Path, PathBuf};
+
+use crate::ast::MethodNode;
+use crate::{ParseError, Span, parse_method};
+
+// ----- data model -----------------------------------------------------------------------
+
+/// A value of the STON subset used in headers.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StonValue {
+    /// `nil`
+    Nil,
+    /// `true`
+    True,
+    /// `false`
+    False,
+    /// An integer.
+    Integer(i64),
+    /// A string `'...'`.
+    String(String),
+    /// A symbol `#name` or `#'name'`.
+    Symbol(String),
+    /// An array `[ ... ]`.
+    Array(Vec<StonValue>),
+    /// A dictionary `{ key : value, ... }` in source order.
+    Dictionary(Vec<(StonValue, StonValue)>),
+}
+
+impl StonValue {
+    /// The text of a symbol or string value.
+    pub fn as_name(&self) -> Option<&str> {
+        match self {
+            StonValue::Symbol(s) | StonValue::String(s) => Some(s),
+            _ => None,
+        }
+    }
+
+    /// The value for a symbol or string key of a dictionary.
+    pub fn get(&self, key: &str) -> Option<&StonValue> {
+        match self {
+            StonValue::Dictionary(pairs) => pairs
+                .iter()
+                .find(|(k, _)| k.as_name() == Some(key))
+                .map(|(_, v)| v),
+            _ => None,
+        }
+    }
+
+    fn describe(&self) -> &'static str {
+        match self {
+            StonValue::Nil => "nil",
+            StonValue::True | StonValue::False => "a boolean",
+            StonValue::Integer(_) => "an integer",
+            StonValue::String(_) => "a string",
+            StonValue::Symbol(_) => "a symbol",
+            StonValue::Array(_) => "an array",
+            StonValue::Dictionary(_) => "a dictionary",
+        }
+    }
+}
+
+/// An error with the file position it refers to.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TonelError {
+    /// The file.
+    pub path: PathBuf,
+    /// One-based line, or 0 when the error concerns the whole file or directory.
+    pub line: usize,
+    /// One-based column in characters, or 0 with `line` 0.
+    pub column: usize,
+    /// What went wrong.
+    pub message: String,
+}
+
+impl TonelError {
+    /// An error about a whole file or directory.
+    pub fn file(path: impl Into<PathBuf>, message: impl Into<String>) -> Self {
+        Self {
+            path: path.into(),
+            line: 0,
+            column: 0,
+            message: message.into(),
+        }
+    }
+}
+
+impl fmt::Display for TonelError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if self.line == 0 {
+            write!(f, "{}: {}", self.path.display(), self.message)
+        } else {
+            write!(
+                f,
+                "{}:{}:{}: {}",
+                self.path.display(),
+                self.line,
+                self.column,
+                self.message
+            )
+        }
+    }
+}
+
+impl std::error::Error for TonelError {}
+
+/// The header of `package.st`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PackageHeader {
+    /// `#name`
+    pub name: String,
+    /// `#requires`: the packages that must be loaded first.
+    pub requires: Vec<String>,
+    /// `#globals`: the globals the package defines besides its classes.
+    pub globals: Vec<GlobalDecl>,
+    /// The leading comment or `#comment`.
+    pub comment: Option<String>,
+    /// Keys this reader does not interpret, in source order.
+    pub extra: Vec<(String, StonValue)>,
+}
+
+/// A global a package defines besides its classes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GlobalDecl {
+    /// The global name.
+    pub name: String,
+    /// The class whose instance the boot binds to the name (`{ #Processor :
+    /// #ProcessorScheduler }`); `None` when the array form or `nil` was used, in which case
+    /// the global starts as `nil` and is assigned by initialisation code.
+    pub class_name: Option<String>,
+}
+
+/// Whether a class describes identity objects, values or an abstract value superclass.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum ClassKind {
+    /// Ordinary identity objects with instance variables (the default).
+    Identity,
+    /// A declarative value class (§1.7.1) with fields and an equality key.
+    Value,
+    /// An abstract superclass of value classes; it may declare fields but has no instances.
+    Abstract,
+}
+
+/// The instance shape of an identity class (`#type`), as Pharo's Tonel writes it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum InstanceShape {
+    /// Named instance variables only.
+    #[default]
+    Normal,
+    /// Named instance variables followed by indexed object slots.
+    Variable,
+    /// Indexed bytes.
+    Bytes,
+    /// Indexed 32-bit words.
+    Words,
+    /// Indexed weak object slots.
+    Weak,
+    /// Immediate (tagged) instances.
+    Immediate,
+    /// Ephemeron.
+    Ephemeron,
+    /// Compiled-method shape (literals then bytecodes).
+    CompiledMethod,
+}
+
+/// A declarative exception escape schema (§19.11.1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct EscapeSchema {
+    /// `#tag`: the schema tag identity.
+    pub tag: String,
+    /// `#delivery` (for instance `#typed`).
+    pub delivery: Option<String>,
+    /// `#fields`: payload field → encoding (`#completedValue`, `#immutableText`, ...).
+    pub fields: Vec<(String, String)>,
+    /// `#omitting`: omitted field → reconstruction default.
+    pub omitting: Vec<(String, StonValue)>,
+    /// `#causalLimit`.
+    pub causal_limit: Option<u32>,
+    /// Keys this reader does not interpret.
+    pub extra: Vec<(String, StonValue)>,
+}
+
+/// One method definition.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MethodDef {
+    /// Whether the method is defined on the class side (`Foo class >> bar`).
+    pub class_side: bool,
+    /// `#category` from the metadata dictionary preceding the method.
+    pub category: Option<String>,
+    /// The selector, as parsed from the pattern.
+    pub selector: String,
+    /// `pattern body` as it appears in the file, with the opening bracket replaced by a
+    /// space; valid input for [`parse_method`].
+    pub source: String,
+    /// The parsed method.
+    pub node: MethodNode,
+    /// Byte offset of `source` in the file: `source[i]` is file byte `source_offset + i`.
+    pub source_offset: usize,
+    /// One-based line of the pattern in the file.
+    pub line: usize,
+    /// The whole definition in the file, from the class reference to the closing bracket.
+    pub span: Span,
+}
+
+/// A class definition read from a `.class.st` file.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClassDef {
+    /// `#name`
+    pub name: String,
+    /// `#superclass`, `None` for the root of the hierarchy.
+    pub superclass: Option<String>,
+    /// `#kind`
+    pub kind: ClassKind,
+    /// `#type`
+    pub shape: InstanceShape,
+    /// `#instVars` (identity classes).
+    pub inst_vars: Vec<String>,
+    /// `#classVars`
+    pub class_vars: Vec<String>,
+    /// `#classInstVars`
+    pub class_inst_vars: Vec<String>,
+    /// `#fields` (value classes).
+    pub fields: Vec<String>,
+    /// `#equalityKey`, defaulting to all fields in declaration order.
+    pub equality_key: Vec<String>,
+    /// `#constraints`: field → constraint symbol.
+    pub constraints: Vec<(String, String)>,
+    /// `#domain`: the privileged equality domain of a value class (§1.8), or `None` for a
+    /// declared value class with an ordinary nominal domain.
+    pub domain: Option<String>,
+    /// `#escapeSchema`
+    pub escape_schema: Option<EscapeSchema>,
+    /// The leading comment or `#comment`.
+    pub comment: Option<String>,
+    /// `#category`
+    pub category: Option<String>,
+    /// Keys this reader does not interpret, in source order.
+    pub extra: Vec<(String, StonValue)>,
+    /// The methods, in file order.
+    pub methods: Vec<MethodDef>,
+    /// The whole text of the file the class was read from (hashed for `manytalk verify`).
+    pub source: String,
+    /// The file the class was read from.
+    pub path: PathBuf,
+}
+
+impl ClassDef {
+    /// Whether the class is a value or abstract value class.
+    pub fn is_value_class(&self) -> bool {
+        matches!(self.kind, ClassKind::Value | ClassKind::Abstract)
+    }
+
+    /// The names that make up an instance's own slots: instance variables for identity
+    /// classes, fields for value classes.
+    pub fn slot_names(&self) -> &[String] {
+        if self.is_value_class() {
+            &self.fields
+        } else {
+            &self.inst_vars
+        }
+    }
+}
+
+/// Extension methods for a class defined in another package (`.extension.st`).
+#[derive(Clone, Debug, PartialEq)]
+pub struct ExtensionDef {
+    /// `#name`: the extended class.
+    pub class_name: String,
+    /// The methods, in file order.
+    pub methods: Vec<MethodDef>,
+    /// The whole text of the file the extension was read from.
+    pub source: String,
+    /// The file the extension was read from.
+    pub path: PathBuf,
+}
+
+/// One package directory.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TonelPackage {
+    /// `#name`
+    pub name: String,
+    /// `#requires`
+    pub requires: Vec<String>,
+    /// `#globals`
+    pub globals: Vec<GlobalDecl>,
+    /// The package comment.
+    pub comment: Option<String>,
+    /// The classes, in file-name order.
+    pub classes: Vec<ClassDef>,
+    /// The extensions, in file-name order.
+    pub extensions: Vec<ExtensionDef>,
+    /// The text of `package.st`.
+    pub manifest_source: String,
+    /// The package directory.
+    pub dir: PathBuf,
+}
+
+impl TonelPackage {
+    /// The number of methods in the package, classes and extensions together.
+    pub fn method_count(&self) -> usize {
+        self.classes.iter().map(|c| c.methods.len()).sum::<usize>()
+            + self
+                .extensions
+                .iter()
+                .map(|e| e.methods.len())
+                .sum::<usize>()
+    }
+}
+
+/// The content of one Tonel file.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TonelFile {
+    /// `package.st`
+    Package(PackageHeader),
+    /// `*.class.st`
+    Class(Box<ClassDef>),
+    /// `*.extension.st`
+    Extension(ExtensionDef),
+}
+
+// ----- scanner ----------------------------------------------------------------------------
+
+struct Scanner<'a> {
+    path: &'a Path,
+    text: &'a str,
+    bytes: &'a [u8],
+    pos: usize,
+}
+
+type Result<T> = std::result::Result<T, TonelError>;
+
+impl<'a> Scanner<'a> {
+    fn new(path: &'a Path, text: &'a str) -> Self {
+        Self {
+            path,
+            text,
+            bytes: text.as_bytes(),
+            pos: 0,
+        }
+    }
+
+    fn error_at<T>(&self, pos: usize, message: impl Into<String>) -> Result<T> {
+        Err(error_at(self.path, self.text, pos, message))
+    }
+
+    fn byte(&self, at: usize) -> Option<u8> {
+        self.bytes.get(at).copied()
+    }
+
+    fn at_eof(&self) -> bool {
+        self.pos >= self.bytes.len()
+    }
+
+    fn skip_whitespace(&mut self) {
+        while self.byte(self.pos).is_some_and(|b| b.is_ascii_whitespace()) {
+            self.pos += 1;
+        }
+    }
+
+    /// Skips whitespace and ordinary `"..."` comments (no escapes, as in method bodies).
+    fn skip_whitespace_and_comments(&mut self) -> Result<()> {
+        loop {
+            self.skip_whitespace();
+            if self.byte(self.pos) != Some(b'"') {
+                return Ok(());
+            }
+            let start = self.pos;
+            match self.text[start + 1..].find('"') {
+                Some(offset) => self.pos = start + 1 + offset + 1,
+                None => return self.error_at(start, "unterminated comment"),
+            }
+        }
+    }
+
+    /// Reads a Tonel comment string: `"..."` with `""` standing for one `"`.
+    fn comment_string(&mut self) -> Result<String> {
+        let start = self.pos;
+        debug_assert_eq!(self.byte(start), Some(b'"'));
+        self.pos += 1;
+        let mut out = String::new();
+        let mut segment = self.pos;
+        loop {
+            match self.byte(self.pos) {
+                None => return self.error_at(start, "unterminated comment"),
+                Some(b'"') => {
+                    out.push_str(&self.text[segment..self.pos]);
+                    if self.byte(self.pos + 1) == Some(b'"') {
+                        out.push('"');
+                        self.pos += 2;
+                        segment = self.pos;
+                    } else {
+                        self.pos += 1;
+                        return Ok(out);
+                    }
+                }
+                Some(_) => self.pos += 1,
+            }
+        }
+    }
+
+    /// Reads a `'...'` string with `''` standing for one `'`.
+    fn quoted_string(&mut self) -> Result<String> {
+        let start = self.pos;
+        debug_assert_eq!(self.byte(start), Some(b'\''));
+        self.pos += 1;
+        let mut out = String::new();
+        let mut segment = self.pos;
+        loop {
+            match self.byte(self.pos) {
+                None => return self.error_at(start, "unterminated string"),
+                Some(b'\'') => {
+                    out.push_str(&self.text[segment..self.pos]);
+                    if self.byte(self.pos + 1) == Some(b'\'') {
+                        out.push('\'');
+                        self.pos += 2;
+                        segment = self.pos;
+                    } else {
+                        self.pos += 1;
+                        return Ok(out);
+                    }
+                }
+                Some(_) => self.pos += 1,
+            }
+        }
+    }
+
+    fn is_name_byte(byte: u8) -> bool {
+        byte.is_ascii_alphanumeric() || byte == b'_'
+    }
+
+    /// Reads an identifier (letters, digits, `_`), or fails with `what` in the message.
+    fn identifier(&mut self, what: &str) -> Result<&'a str> {
+        let start = self.pos;
+        if !self
+            .byte(start)
+            .is_some_and(|b| b.is_ascii_alphabetic() || b == b'_')
+        {
+            return self.error_at(start, format!("{what} expected, found {}", self.found()));
+        }
+        while self.byte(self.pos).is_some_and(Self::is_name_byte) {
+            self.pos += 1;
+        }
+        Ok(&self.text[start..self.pos])
+    }
+
+    /// A short description of what is at the current position, for messages.
+    fn found(&self) -> String {
+        match self.byte(self.pos) {
+            None => "end of file".to_string(),
+            Some(_) => {
+                let rest = &self.text[self.pos..];
+                let end = rest
+                    .char_indices()
+                    .take_while(|(i, c)| *i < 20 && !c.is_whitespace())
+                    .last()
+                    .map_or(0, |(i, c)| i + c.len_utf8());
+                format!(
+                    "{:?}",
+                    &rest[..end.max(rest.chars().next().map_or(0, char::len_utf8))]
+                )
+            }
+        }
+    }
+
+    fn expect(&mut self, byte: u8, what: &str) -> Result<()> {
+        if self.byte(self.pos) == Some(byte) {
+            self.pos += 1;
+            Ok(())
+        } else {
+            self.error_at(self.pos, format!("{what} expected, found {}", self.found()))
+        }
+    }
+
+    // ----- STON -----
+
+    fn ston_value(&mut self) -> Result<StonValue> {
+        self.skip_whitespace();
+        let start = self.pos;
+        match self.byte(start) {
+            None => self.error_at(start, "STON value expected, found end of file"),
+            Some(b'#') => {
+                self.pos += 1;
+                if self.byte(self.pos) == Some(b'\'') {
+                    return self.quoted_string().map(StonValue::Symbol);
+                }
+                let name_start = self.pos;
+                while self
+                    .byte(self.pos)
+                    .is_some_and(|b| Self::is_name_byte(b) || b == b':')
+                {
+                    self.pos += 1;
+                }
+                if self.pos == name_start {
+                    return self.error_at(start, "symbol name expected after '#'");
+                }
+                Ok(StonValue::Symbol(
+                    self.text[name_start..self.pos].to_string(),
+                ))
+            }
+            Some(b'\'') => self.quoted_string().map(StonValue::String),
+            Some(b'[') => {
+                self.pos += 1;
+                let mut items = Vec::new();
+                loop {
+                    self.skip_whitespace();
+                    if self.byte(self.pos) == Some(b']') {
+                        self.pos += 1;
+                        return Ok(StonValue::Array(items));
+                    }
+                    if !items.is_empty() {
+                        self.expect(b',', "',' or ']' in STON array")?;
+                    }
+                    items.push(self.ston_value()?);
+                }
+            }
+            Some(b'{') => self.ston_dictionary(),
+            Some(b'-' | b'0'..=b'9') => {
+                let mut end = start + 1;
+                while self.byte(end).is_some_and(|b| b.is_ascii_digit()) {
+                    end += 1;
+                }
+                let text = &self.text[start..end];
+                match text.parse::<i64>() {
+                    Ok(value) => {
+                        self.pos = end;
+                        Ok(StonValue::Integer(value))
+                    }
+                    Err(_) => self.error_at(start, format!("invalid STON integer {text:?}")),
+                }
+            }
+            Some(b) if b.is_ascii_alphabetic() => {
+                let word = self.identifier("STON value")?;
+                match word {
+                    "nil" => Ok(StonValue::Nil),
+                    "true" => Ok(StonValue::True),
+                    "false" => Ok(StonValue::False),
+                    _ => self.error_at(
+                        start,
+                        format!("STON value expected, found the word {word:?} (symbols are written #{word})"),
+                    ),
+                }
+            }
+            Some(_) => self.error_at(
+                start,
+                format!("STON value expected, found {}", self.found()),
+            ),
+        }
+    }
+
+    fn ston_dictionary(&mut self) -> Result<StonValue> {
+        self.skip_whitespace();
+        self.expect(b'{', "'{'")?;
+        let mut pairs = Vec::new();
+        loop {
+            self.skip_whitespace();
+            if self.byte(self.pos) == Some(b'}') {
+                self.pos += 1;
+                return Ok(StonValue::Dictionary(pairs));
+            }
+            if !pairs.is_empty() {
+                self.expect(b',', "',' or '}' in STON dictionary")?;
+                self.skip_whitespace();
+            }
+            let key_pos = self.pos;
+            let key = self.ston_value()?;
+            if key.as_name().is_none() {
+                return self.error_at(key_pos, "dictionary keys must be symbols or strings");
+            }
+            self.skip_whitespace();
+            self.expect(b':', "':' after dictionary key")?;
+            let value = self.ston_value()?;
+            pairs.push((key, value));
+        }
+    }
+
+    // ----- method bodies -----
+
+    /// With `self.pos` at the `[` opening a method body, returns the position of the
+    /// matching `]`.
+    fn method_body_end(&self) -> Result<usize> {
+        let open = self.pos;
+        debug_assert_eq!(self.byte(open), Some(b'['));
+        let mut pos = open + 1;
+        let mut depth = 1usize;
+        while let Some(byte) = self.byte(pos) {
+            match byte {
+                b'[' => {
+                    depth += 1;
+                    pos += 1;
+                }
+                b']' => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return Ok(pos);
+                    }
+                    pos += 1;
+                }
+                b'\'' => pos = self.skip_string(pos)?,
+                b'"' => pos = self.skip_comment(pos)?,
+                b'$' => pos = self.skip_character(pos),
+                b'#' => match self.byte(pos + 1) {
+                    Some(b'\'') => pos = self.skip_string(pos + 1)?,
+                    Some(b'(') => pos = self.skip_literal_array(pos + 1)?,
+                    _ => pos += 1,
+                },
+                _ => pos += 1,
+            }
+        }
+        self.error_at(open, "unterminated method body: no matching ']'")
+    }
+
+    fn skip_string(&self, at: usize) -> Result<usize> {
+        let mut pos = at + 1;
+        loop {
+            match self.byte(pos) {
+                None => return self.error_at(at, "unterminated string in method body"),
+                Some(b'\'') if self.byte(pos + 1) == Some(b'\'') => pos += 2,
+                Some(b'\'') => return Ok(pos + 1),
+                Some(_) => pos += 1,
+            }
+        }
+    }
+
+    fn skip_comment(&self, at: usize) -> Result<usize> {
+        match self.text[at + 1..].find('"') {
+            Some(offset) => Ok(at + 1 + offset + 1),
+            None => self.error_at(at, "unterminated comment in method body"),
+        }
+    }
+
+    fn skip_character(&self, at: usize) -> usize {
+        match self.text[at + 1..].chars().next() {
+            Some(c) => at + 1 + c.len_utf8(),
+            None => at + 1,
+        }
+    }
+
+    /// With `at` at the `(` of a literal array, returns the position after the matching
+    /// `)`. Brackets inside a literal array are symbols (Pharo's FFI quirk), so they are
+    /// not counted; `#[ ... ]` byte arrays are skipped whole.
+    fn skip_literal_array(&self, at: usize) -> Result<usize> {
+        let mut pos = at + 1;
+        let mut depth = 1usize;
+        while let Some(byte) = self.byte(pos) {
+            match byte {
+                b'(' => {
+                    depth += 1;
+                    pos += 1;
+                }
+                b')' => {
+                    depth -= 1;
+                    pos += 1;
+                    if depth == 0 {
+                        return Ok(pos);
+                    }
+                }
+                b'\'' => pos = self.skip_string(pos)?,
+                b'"' => pos = self.skip_comment(pos)?,
+                b'$' => pos = self.skip_character(pos),
+                b'#' => match self.byte(pos + 1) {
+                    Some(b'\'') => pos = self.skip_string(pos + 1)?,
+                    Some(b'[') => match self.text[pos + 2..].find(']') {
+                        Some(offset) => pos = pos + 2 + offset + 1,
+                        None => {
+                            return self.error_at(pos, "unterminated byte array in method body");
+                        }
+                    },
+                    _ => pos += 1,
+                },
+                _ => pos += 1,
+            }
+        }
+        self.error_at(at, "unterminated literal array in method body")
+    }
+}
+
+fn error_at(path: &Path, text: &str, pos: usize, message: impl Into<String>) -> TonelError {
+    let (line, column) = Span::new(pos, pos).line_column(text);
+    TonelError {
+        path: path.to_path_buf(),
+        line,
+        column,
+        message: message.into(),
+    }
+}
+
+// ----- file parsing -----------------------------------------------------------------------
+
+/// Parses the text of any Tonel file; `path` is used for error messages and recorded in
+/// the result. The file kind is determined by the header keyword, not by the file name.
+pub fn parse_file(path: &Path, text: &str) -> Result<TonelFile> {
+    let mut scanner = Scanner::new(path, text);
+    scanner.skip_whitespace();
+    let comment = if scanner.byte(scanner.pos) == Some(b'"') {
+        Some(scanner.comment_string()?)
+    } else {
+        None
+    };
+    scanner.skip_whitespace();
+    let keyword_pos = scanner.pos;
+    let keyword = scanner.identifier("'Package', 'Class' or 'Extension'")?;
+    scanner.skip_whitespace();
+    let header_pos = scanner.pos;
+    let header = scanner.ston_dictionary()?;
+    let header = Header::new(path, text, header_pos, header)?;
+    match keyword {
+        "Package" => {
+            let package = package_header(header, comment)?;
+            scanner.skip_whitespace_and_comments()?;
+            if !scanner.at_eof() {
+                return scanner.error_at(
+                    scanner.pos,
+                    "unexpected text after the package header (package.st holds only the header)",
+                );
+            }
+            Ok(TonelFile::Package(package))
+        }
+        "Class" => {
+            let mut class = class_header(header, comment, path, text)?;
+            class.methods = parse_methods(&mut scanner, &class.name)?;
+            Ok(TonelFile::Class(Box::new(class)))
+        }
+        "Extension" => {
+            let class_name = header.required_name("name")?;
+            header.reject_unknown(&["name"])?;
+            let methods = parse_methods(&mut scanner, &class_name)?;
+            Ok(TonelFile::Extension(ExtensionDef {
+                class_name,
+                methods,
+                source: text.to_string(),
+                path: path.to_path_buf(),
+            }))
+        }
+        other => scanner.error_at(
+            keyword_pos,
+            format!("'Package', 'Class' or 'Extension' expected, found {other:?}"),
+        ),
+    }
+}
+
+/// Parses a `package.st` text.
+pub fn parse_package(path: &Path, text: &str) -> Result<PackageHeader> {
+    match parse_file(path, text)? {
+        TonelFile::Package(header) => Ok(header),
+        _ => Err(TonelError::file(path, "a Package header was expected")),
+    }
+}
+
+/// Parses a `.class.st` text.
+pub fn parse_class(path: &Path, text: &str) -> Result<ClassDef> {
+    match parse_file(path, text)? {
+        TonelFile::Class(class) => Ok(*class),
+        _ => Err(TonelError::file(path, "a Class header was expected")),
+    }
+}
+
+/// Parses an `.extension.st` text.
+pub fn parse_extension(path: &Path, text: &str) -> Result<ExtensionDef> {
+    match parse_file(path, text)? {
+        TonelFile::Extension(extension) => Ok(extension),
+        _ => Err(TonelError::file(path, "an Extension header was expected")),
+    }
+}
+
+/// A header dictionary with typed accessors; errors point at the dictionary.
+struct Header<'a> {
+    path: &'a Path,
+    text: &'a str,
+    pos: usize,
+    pairs: Vec<(String, StonValue)>,
+}
+
+impl<'a> Header<'a> {
+    fn new(path: &'a Path, text: &'a str, pos: usize, value: StonValue) -> Result<Self> {
+        let StonValue::Dictionary(pairs) = value else {
+            return Err(error_at(path, text, pos, "header dictionary expected"));
+        };
+        let mut seen = BTreeSet::new();
+        let mut named = Vec::with_capacity(pairs.len());
+        for (key, value) in pairs {
+            let name = key.as_name().unwrap_or_default().to_string();
+            if !seen.insert(name.clone()) {
+                return Err(error_at(
+                    path,
+                    text,
+                    pos,
+                    format!("header key #{name} is given twice"),
+                ));
+            }
+            named.push((name, value));
+        }
+        Ok(Self {
+            path,
+            text,
+            pos,
+            pairs: named,
+        })
+    }
+
+    fn error<T>(&self, message: impl Into<String>) -> Result<T> {
+        Err(error_at(self.path, self.text, self.pos, message))
+    }
+
+    fn get(&self, key: &str) -> Option<&StonValue> {
+        self.pairs.iter().find(|(k, _)| k == key).map(|(_, v)| v)
+    }
+
+    fn required_name(&self, key: &str) -> Result<String> {
+        match self.get(key) {
+            Some(value) => match value.as_name() {
+                Some(name) if !name.is_empty() => Ok(name.to_string()),
+                _ => self.error(format!(
+                    "#{key} must be a symbol or string, found {}",
+                    value.describe()
+                )),
+            },
+            None => self.error(format!("missing header key #{key}")),
+        }
+    }
+
+    fn optional_name(&self, key: &str) -> Result<Option<String>> {
+        match self.get(key) {
+            None | Some(StonValue::Nil) => Ok(None),
+            Some(value) => match value.as_name() {
+                Some(name) => Ok(Some(name.to_string())),
+                None => self.error(format!(
+                    "#{key} must be a symbol or string, found {}",
+                    value.describe()
+                )),
+            },
+        }
+    }
+
+    fn optional_integer(&self, key: &str) -> Result<Option<i64>> {
+        match self.get(key) {
+            None | Some(StonValue::Nil) => Ok(None),
+            Some(StonValue::Integer(value)) => Ok(Some(*value)),
+            Some(value) => self.error(format!(
+                "#{key} must be an integer, found {}",
+                value.describe()
+            )),
+        }
+    }
+
+    /// An array of symbols or strings, empty when absent.
+    fn name_list(&self, key: &str) -> Result<Vec<String>> {
+        match self.get(key) {
+            None | Some(StonValue::Nil) => Ok(Vec::new()),
+            Some(StonValue::Array(items)) => items
+                .iter()
+                .map(|item| match item.as_name() {
+                    Some(name) if !name.is_empty() => Ok(name.to_string()),
+                    _ => self.error(format!(
+                        "#{key} must contain symbols or strings, found {}",
+                        item.describe()
+                    )),
+                })
+                .collect(),
+            Some(value) => self.error(format!(
+                "#{key} must be an array of names, found {}",
+                value.describe()
+            )),
+        }
+    }
+
+    /// A dictionary with symbol or string keys, empty when absent.
+    fn pair_list(&self, key: &str) -> Result<Vec<(String, StonValue)>> {
+        match self.get(key) {
+            None | Some(StonValue::Nil) => Ok(Vec::new()),
+            Some(StonValue::Dictionary(pairs)) => Ok(pairs
+                .iter()
+                .map(|(k, v)| (k.as_name().unwrap_or_default().to_string(), v.clone()))
+                .collect()),
+            Some(value) => self.error(format!(
+                "#{key} must be a dictionary, found {}",
+                value.describe()
+            )),
+        }
+    }
+
+    /// A dictionary whose values are all names.
+    fn name_pairs(&self, key: &str) -> Result<Vec<(String, String)>> {
+        self.pair_list(key)?
+            .into_iter()
+            .map(|(k, v)| match v.as_name() {
+                Some(name) => Ok((k, name.to_string())),
+                None => self.error(format!(
+                    "#{key} values must be symbols, found {} for #{k}",
+                    v.describe()
+                )),
+            })
+            .collect()
+    }
+
+    fn reject_unknown(&self, known: &[&str]) -> Result<()> {
+        for (key, _) in &self.pairs {
+            if !known.contains(&key.as_str()) {
+                return self.error(format!("unknown header key #{key}"));
+            }
+        }
+        Ok(())
+    }
+
+    fn unknown(&self, known: &[&str]) -> Vec<(String, StonValue)> {
+        self.pairs
+            .iter()
+            .filter(|(key, _)| !known.contains(&key.as_str()))
+            .cloned()
+            .collect()
+    }
+
+    fn comment(&self, leading: Option<String>) -> Result<Option<String>> {
+        match (leading, self.optional_name("comment")?) {
+            (Some(_), Some(_)) => {
+                self.error("the comment is given both before the header and as #comment")
+            }
+            (leading, header) => Ok(leading.or(header)),
+        }
+    }
+}
+
+const PACKAGE_KEYS: [&str; 4] = ["name", "requires", "globals", "comment"];
+
+fn package_header(header: Header<'_>, comment: Option<String>) -> Result<PackageHeader> {
+    let name = header.required_name("name")?;
+    let requires = header.name_list("requires")?;
+    if requires.contains(&name) {
+        return header.error(format!("package {name} requires itself"));
+    }
+    Ok(PackageHeader {
+        name,
+        requires,
+        globals: global_decls(&header)?,
+        comment: header.comment(comment)?,
+        extra: header.unknown(&PACKAGE_KEYS),
+    })
+}
+
+/// `#globals` as an array of names or a dictionary name → class (or nil).
+fn global_decls(header: &Header<'_>) -> Result<Vec<GlobalDecl>> {
+    match header.get("globals") {
+        None | Some(StonValue::Nil) | Some(StonValue::Array(_)) => Ok(header
+            .name_list("globals")?
+            .into_iter()
+            .map(|name| GlobalDecl {
+                name,
+                class_name: None,
+            })
+            .collect()),
+        Some(StonValue::Dictionary(_)) => header
+            .pair_list("globals")?
+            .into_iter()
+            .map(|(name, class)| match class {
+                StonValue::Nil => Ok(GlobalDecl {
+                    name,
+                    class_name: None,
+                }),
+                StonValue::Symbol(class) | StonValue::String(class) => Ok(GlobalDecl {
+                    name,
+                    class_name: Some(class),
+                }),
+                other => header.error(format!(
+                    "#globals values must be class names or nil, found {} for #{name}",
+                    other.describe()
+                )),
+            })
+            .collect(),
+        Some(other) => header.error(format!(
+            "#globals must be an array of names or a dictionary of name : class, found {}",
+            other.describe()
+        )),
+    }
+}
+
+const CLASS_KEYS: [&str; 14] = [
+    "name",
+    "superclass",
+    "category",
+    "kind",
+    "type",
+    "instVars",
+    "classVars",
+    "classInstVars",
+    "fields",
+    "equalityKey",
+    "constraints",
+    "domain",
+    "escapeSchema",
+    "comment",
+];
+
+fn class_header(
+    header: Header<'_>,
+    comment: Option<String>,
+    path: &Path,
+    text: &str,
+) -> Result<ClassDef> {
+    let name = header.required_name("name")?;
+    let superclass = match header.get("superclass") {
+        None => return header.error("missing header key #superclass (write nil for the root)"),
+        Some(_) => header.optional_name("superclass")?,
+    };
+    let kind = match header.optional_name("kind")?.as_deref() {
+        None | Some("identity") => ClassKind::Identity,
+        Some("value") => ClassKind::Value,
+        Some("abstract") => ClassKind::Abstract,
+        Some(other) => {
+            return header.error(format!(
+                "#kind must be #identity, #value or #abstract, found #{other}"
+            ));
+        }
+    };
+    let shape = match header.optional_name("type")?.as_deref() {
+        None | Some("normal") => InstanceShape::Normal,
+        Some("variable") => InstanceShape::Variable,
+        Some("bytes" | "variableByte") => InstanceShape::Bytes,
+        Some("words" | "variableWord") => InstanceShape::Words,
+        Some("weak") => InstanceShape::Weak,
+        Some("immediate") => InstanceShape::Immediate,
+        Some("ephemeron") => InstanceShape::Ephemeron,
+        Some("compiledMethod") => InstanceShape::CompiledMethod,
+        Some(other) => return header.error(format!("unknown instance #type #{other}")),
+    };
+    let inst_vars = header.name_list("instVars")?;
+    let class_vars = header.name_list("classVars")?;
+    let class_inst_vars = header.name_list("classInstVars")?;
+    let fields = header.name_list("fields")?;
+    let constraints = header.name_pairs("constraints")?;
+    let domain = header.optional_name("domain")?;
+    let equality_key = match header.get("equalityKey") {
+        None => fields.clone(),
+        Some(_) => header.name_list("equalityKey")?,
+    };
+
+    match kind {
+        ClassKind::Identity => {
+            for key in ["fields", "equalityKey", "constraints", "domain"] {
+                if header.get(key).is_some() {
+                    return header.error(format!(
+                        "#{key} is only allowed with #kind : #value or #abstract"
+                    ));
+                }
+            }
+            check_distinct(&header, "instVars", &inst_vars)?;
+        }
+        ClassKind::Value | ClassKind::Abstract => {
+            if header.get("instVars").is_some() {
+                return header.error("a value class declares #fields, not #instVars");
+            }
+            // Indexed value representations (String, Symbol, ByteArray: ADR-004 literals)
+            // are immutable indexed parts after the fields.
+            if matches!(
+                shape,
+                InstanceShape::Weak | InstanceShape::Ephemeron | InstanceShape::CompiledMethod
+            ) {
+                return header.error(format!(
+                    "a value class cannot have the #type {}",
+                    header.optional_name("type")?.unwrap_or_default()
+                ));
+            }
+            check_distinct(&header, "fields", &fields)?;
+            check_distinct(&header, "equalityKey", &equality_key)?;
+            for key in &equality_key {
+                if !fields.contains(key) {
+                    return header
+                        .error(format!("#equalityKey entry #{key} is not a declared field"));
+                }
+            }
+            for (field, _) in &constraints {
+                if !fields.contains(field) {
+                    return header.error(format!(
+                        "#constraints entry #{field} is not a declared field"
+                    ));
+                }
+            }
+        }
+    }
+    check_distinct(&header, "classVars", &class_vars)?;
+    check_distinct(&header, "classInstVars", &class_inst_vars)?;
+
+    let escape_schema = match header.get("escapeSchema") {
+        None | Some(StonValue::Nil) => None,
+        Some(value) => Some(escape_schema(&header, value)?),
+    };
+
+    Ok(ClassDef {
+        name,
+        superclass,
+        kind,
+        shape,
+        inst_vars,
+        class_vars,
+        class_inst_vars,
+        fields,
+        equality_key,
+        constraints,
+        domain,
+        escape_schema,
+        comment: header.comment(comment)?,
+        category: header.optional_name("category")?,
+        extra: header.unknown(&CLASS_KEYS),
+        methods: Vec::new(),
+        source: text.to_string(),
+        path: path.to_path_buf(),
+    })
+}
+
+fn check_distinct(header: &Header<'_>, key: &str, names: &[String]) -> Result<()> {
+    let mut seen = BTreeSet::new();
+    for name in names {
+        if !seen.insert(name) {
+            return header.error(format!("#{key} names #{name} twice"));
+        }
+    }
+    Ok(())
+}
+
+const SCHEMA_KEYS: [&str; 5] = ["tag", "delivery", "fields", "omitting", "causalLimit"];
+
+fn escape_schema(outer: &Header<'_>, value: &StonValue) -> Result<EscapeSchema> {
+    let schema = Header::new(outer.path, outer.text, outer.pos, value.clone())
+        .or_else(|_| outer.error("#escapeSchema must be a dictionary"))?;
+    let causal_limit = match schema.optional_integer("causalLimit")? {
+        None => None,
+        Some(limit) => Some(u32::try_from(limit).or_else(|_| {
+            schema.error(format!(
+                "#causalLimit must be a non-negative integer, found {limit}"
+            ))
+        })?),
+    };
+    Ok(EscapeSchema {
+        tag: schema.required_name("tag")?,
+        delivery: schema.optional_name("delivery")?,
+        fields: schema.name_pairs("fields")?,
+        omitting: schema.pair_list("omitting")?,
+        causal_limit,
+        extra: schema.unknown(&SCHEMA_KEYS),
+    })
+}
+
+/// Parses the method definitions following a class or extension header.
+fn parse_methods(scanner: &mut Scanner<'_>, class_name: &str) -> Result<Vec<MethodDef>> {
+    let mut methods: Vec<MethodDef> = Vec::new();
+    let mut seen: BTreeSet<(bool, String)> = BTreeSet::new();
+    loop {
+        scanner.skip_whitespace_and_comments()?;
+        if scanner.at_eof() {
+            return Ok(methods);
+        }
+        let mut category = None;
+        if scanner.byte(scanner.pos) == Some(b'{') {
+            let metadata_pos = scanner.pos;
+            let metadata = scanner.ston_dictionary()?;
+            let metadata = Header::new(scanner.path, scanner.text, metadata_pos, metadata)?;
+            category = metadata.optional_name("category")?;
+            scanner.skip_whitespace_and_comments()?;
+        }
+        let def_start = scanner.pos;
+        let name = scanner.identifier("class name of a method definition")?;
+        scanner.skip_whitespace();
+        let mut class_side = false;
+        if scanner.text[scanner.pos..].starts_with("class")
+            && !scanner
+                .byte(scanner.pos + 5)
+                .is_some_and(Scanner::is_name_byte)
+        {
+            class_side = true;
+            scanner.pos += 5;
+            scanner.skip_whitespace();
+        }
+        if name != class_name {
+            return scanner.error_at(
+                def_start,
+                format!("method defined for {name} in the file of {class_name}"),
+            );
+        }
+        if !scanner.text[scanner.pos..].starts_with(">>") {
+            return scanner.error_at(
+                scanner.pos,
+                format!(
+                    "'>>' expected after the class name, found {}",
+                    scanner.found()
+                ),
+            );
+        }
+        scanner.pos += 2;
+        scanner.skip_whitespace();
+        let pattern_start = scanner.pos;
+        let Some(offset) = scanner.text[pattern_start..].find('[') else {
+            return scanner.error_at(pattern_start, "'[' expected after the method pattern");
+        };
+        let bracket = pattern_start + offset;
+        if scanner.text[pattern_start..bracket].trim().is_empty() {
+            return scanner.error_at(pattern_start, "method pattern expected before '['");
+        }
+        scanner.pos = bracket;
+        let body_end = scanner.method_body_end()?;
+        let mut source = String::with_capacity(body_end - pattern_start);
+        source.push_str(&scanner.text[pattern_start..bracket]);
+        source.push(' ');
+        source.push_str(&scanner.text[bracket + 1..body_end]);
+        let node = parse_method(&source).map_err(|error: ParseError| {
+            error_at(
+                scanner.path,
+                scanner.text,
+                pattern_start + error.span.start,
+                error.message,
+            )
+        })?;
+        if !seen.insert((class_side, node.selector.clone())) {
+            let side = if class_side { " class" } else { "" };
+            return scanner.error_at(
+                pattern_start,
+                format!(
+                    "{class_name}{side} >> {} is defined twice in this file",
+                    node.selector
+                ),
+            );
+        }
+        let (line, _) = Span::new(pattern_start, pattern_start).line_column(scanner.text);
+        scanner.pos = body_end + 1;
+        methods.push(MethodDef {
+            class_side,
+            category,
+            selector: node.selector.clone(),
+            source,
+            node,
+            source_offset: pattern_start,
+            line,
+            span: Span::new(def_start, body_end + 1),
+        });
+    }
+}
+
+// ----- directories ------------------------------------------------------------------------
+
+fn read_text(path: &Path) -> Result<String> {
+    std::fs::read_to_string(path)
+        .map_err(|error| TonelError::file(path, format!("cannot read file: {error}")))
+}
+
+/// Reads one package directory: `package.st` plus every `*.class.st` and `*.extension.st`
+/// file in file-name order.
+pub fn read_package(dir: &Path) -> Result<TonelPackage> {
+    let manifest = dir.join("package.st");
+    if !manifest.is_file() {
+        return Err(TonelError::file(
+            dir,
+            "not a package directory: package.st is missing",
+        ));
+    }
+    let manifest_source = read_text(&manifest)?;
+    let header = parse_package(&manifest, &manifest_source)?;
+    let mut entries: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map_err(|error| TonelError::file(dir, format!("cannot read directory: {error}")))?
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.is_file())
+        .collect();
+    entries.sort();
+    let mut classes = Vec::new();
+    let mut extensions = Vec::new();
+    let mut class_names = BTreeSet::new();
+    for path in entries {
+        let Some(file_name) = path.file_name().and_then(|name| name.to_str()) else {
+            continue;
+        };
+        if file_name == "package.st" || !file_name.ends_with(".st") {
+            continue;
+        }
+        let text = read_text(&path)?;
+        if file_name.ends_with(".class.st") {
+            let class = parse_class(&path, &text)?;
+            if !class_names.insert(class.name.clone()) {
+                return Err(TonelError::file(
+                    &path,
+                    format!(
+                        "class {} is defined twice in package {}",
+                        class.name, header.name
+                    ),
+                ));
+            }
+            let stem = file_name.trim_end_matches(".class.st");
+            if stem != class.name {
+                return Err(TonelError::file(
+                    &path,
+                    format!("file name does not match the class name {}", class.name),
+                ));
+            }
+            classes.push(class);
+        } else if file_name.ends_with(".extension.st") {
+            let extension = parse_extension(&path, &text)?;
+            let stem = file_name.trim_end_matches(".extension.st");
+            if stem != extension.class_name {
+                return Err(TonelError::file(
+                    &path,
+                    format!(
+                        "file name does not match the extended class name {}",
+                        extension.class_name
+                    ),
+                ));
+            }
+            extensions.push(extension);
+        } else {
+            return Err(TonelError::file(
+                &path,
+                "unsupported Tonel file: expected package.st, *.class.st or *.extension.st",
+            ));
+        }
+    }
+    Ok(TonelPackage {
+        name: header.name,
+        requires: header.requires,
+        globals: header.globals,
+        comment: header.comment,
+        classes,
+        extensions,
+        manifest_source,
+        dir: dir.to_path_buf(),
+    })
+}
+
+/// Reads every package directory under `root` (a directory containing `package.st`) and
+/// returns them in dependency order: a package follows everything it `#requires`; packages
+/// that do not depend on each other are ordered by name. Cycles and unknown requirements
+/// are errors. Directories without `package.st` are ignored.
+pub fn read_corpus(root: &Path) -> Result<Vec<TonelPackage>> {
+    let mut dirs: Vec<PathBuf> = std::fs::read_dir(root)
+        .map_err(|error| TonelError::file(root, format!("cannot read directory: {error}")))?
+        .filter_map(|entry| entry.ok().map(|entry| entry.path()))
+        .filter(|path| path.is_dir() && path.join("package.st").is_file())
+        .collect();
+    dirs.sort();
+    let mut packages = Vec::with_capacity(dirs.len());
+    for dir in &dirs {
+        packages.push(read_package(dir)?);
+    }
+    order_by_requirements(packages)
+}
+
+/// Orders packages so that every package follows its requirements.
+pub fn order_by_requirements(packages: Vec<TonelPackage>) -> Result<Vec<TonelPackage>> {
+    let mut by_name: BTreeMap<String, TonelPackage> = BTreeMap::new();
+    for package in packages {
+        let manifest = package.dir.join("package.st");
+        if by_name.contains_key(&package.name) {
+            return Err(TonelError::file(
+                manifest,
+                format!("package {} is defined twice", package.name),
+            ));
+        }
+        by_name.insert(package.name.clone(), package);
+    }
+    for package in by_name.values() {
+        for required in &package.requires {
+            if !by_name.contains_key(required) {
+                return Err(TonelError::file(
+                    package.dir.join("package.st"),
+                    format!(
+                        "package {} requires {required}, which is not in the corpus",
+                        package.name
+                    ),
+                ));
+            }
+        }
+    }
+    let mut ordered = Vec::with_capacity(by_name.len());
+    let mut done: BTreeSet<String> = BTreeSet::new();
+    while ordered.len() < by_name.len() {
+        let ready = by_name
+            .values()
+            .find(|p| !done.contains(&p.name) && p.requires.iter().all(|r| done.contains(r)));
+        match ready {
+            Some(package) => {
+                done.insert(package.name.clone());
+                ordered.push(package.name.clone());
+            }
+            None => {
+                let remaining: Vec<&str> = by_name
+                    .keys()
+                    .filter(|name| !done.contains(*name))
+                    .map(String::as_str)
+                    .collect();
+                let first = &by_name[remaining[0]];
+                return Err(TonelError::file(
+                    first.dir.join("package.st"),
+                    format!(
+                        "package requirements form a cycle among {}",
+                        remaining.join(", ")
+                    ),
+                ));
+            }
+        }
+    }
+    Ok(ordered
+        .into_iter()
+        .filter_map(|name| by_name.remove(&name))
+        .collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ast::Statement;
+
+    fn path() -> PathBuf {
+        PathBuf::from("Test.class.st")
+    }
+
+    fn class(text: &str) -> ClassDef {
+        parse_class(&path(), text).unwrap_or_else(|e| panic!("{e}"))
+    }
+
+    fn class_error(text: &str) -> TonelError {
+        match parse_file(&path(), text) {
+            Ok(file) => panic!("expected an error, got {file:?}"),
+            Err(error) => error,
+        }
+    }
+
+    const POINT: &str = r#""A Point is an immutable pair of ""numbers"" [x. y]."
+Class {
+	#name : #Point,
+	#superclass : #ValueObject,
+	#kind : #value,
+	#fields : [ #x, #y ],
+	#equalityKey : [ #x ],
+	#constraints : { #x : #number, #y : #number },
+	#category : 'Kernel-Values'
+}
+
+{ #category : #accessing }
+Point >> x [
+	"The x coordinate [not the y one]."
+	^ x
+]
+
+{ #category : #arithmetic }
+Point >> + aPoint [
+	^ Point x: x + aPoint x y: y + aPoint y
+]
+
+Point class >> x: ax y: ay [
+	| p |
+	p := self basicNew.
+	^ p setX: ax y: ay; yourself
+]
+
+{ #category : #printing }
+Point >> printOn: aStream [
+	aStream nextPutAll: '['; print: x; nextPut: $]; nextPutAll: ' ]''s ]'.
+	aStream nextPutAll: #']' ; nextPutAll: #( ] [ #[1 2] #( ] ) ) printString.
+	"] trailing comment with a bracket"
+	^ $[
+]
+"#;
+
+    #[test]
+    fn reads_a_value_class_with_every_header_key() {
+        let class = class(POINT);
+        assert_eq!(class.name, "Point");
+        assert_eq!(class.superclass.as_deref(), Some("ValueObject"));
+        assert_eq!(class.kind, ClassKind::Value);
+        assert_eq!(class.shape, InstanceShape::Normal);
+        assert_eq!(class.fields, ["x", "y"]);
+        assert_eq!(class.equality_key, ["x"]);
+        assert_eq!(
+            class.constraints,
+            [
+                ("x".to_string(), "number".to_string()),
+                ("y".to_string(), "number".to_string())
+            ]
+        );
+        assert_eq!(class.category.as_deref(), Some("Kernel-Values"));
+        assert_eq!(
+            class.comment.as_deref(),
+            Some("A Point is an immutable pair of \"numbers\" [x. y].")
+        );
+        assert!(class.inst_vars.is_empty());
+        assert!(class.extra.is_empty());
+        assert!(class.is_value_class());
+        assert_eq!(class.slot_names(), ["x", "y"]);
+        assert_eq!(class.path, path());
+
+        let selectors: Vec<(bool, &str, Option<&str>)> = class
+            .methods
+            .iter()
+            .map(|m| (m.class_side, m.selector.as_str(), m.category.as_deref()))
+            .collect();
+        assert_eq!(
+            selectors,
+            [
+                (false, "x", Some("accessing")),
+                (false, "+", Some("arithmetic")),
+                (true, "x:y:", None),
+                (false, "printOn:", Some("printing")),
+            ]
+        );
+        // The source is `pattern body` with the bracket replaced by a space, mapped 1:1
+        // onto the file by `source_offset`.
+        let x = &class.methods[0];
+        assert_eq!(
+            x.source,
+            "x  \n\t\"The x coordinate [not the y one].\"\n\t^ x\n"
+        );
+        assert_eq!(
+            &POINT[x.source_offset..x.source_offset + x.source.len()],
+            "x [\n\t\"The x coordinate [not the y one].\"\n\t^ x\n"
+        );
+        assert_eq!(x.line, 13);
+        assert_eq!(
+            x.span.slice(POINT),
+            "Point >> x [\n\t\"The x coordinate [not the y one].\"\n\t^ x\n]"
+        );
+        assert_eq!(x.node.statements.len(), 1);
+        // Spans inside the node map onto the file through source_offset.
+        let Statement::Return { span, .. } = &x.node.statements[0] else {
+            panic!("{:?}", x.node.statements)
+        };
+        assert_eq!(
+            &POINT[x.source_offset + span.start..x.source_offset + span.end],
+            "^ x"
+        );
+        let plus = &class.methods[1];
+        assert_eq!(plus.node.arguments[0].name, "aPoint");
+        let ctor = &class.methods[2];
+        assert_eq!(ctor.node.arguments.len(), 2);
+        assert_eq!(ctor.node.temporaries[0].name, "p");
+        assert_eq!(ctor.line, 23);
+        // The bracket matcher survived strings, characters, quoted symbols, literal arrays
+        // with bracket symbols and a comment with a bracket.
+        let print = &class.methods[3];
+        assert_eq!(print.node.statements.len(), 3);
+        assert!(print.source.trim_end().ends_with("^ $["));
+    }
+
+    #[test]
+    fn reads_an_identity_class_with_variables_and_shape() {
+        let text = r#"Class {
+	#name : #Registry,
+	#superclass : #Object,
+	#type : #variable,
+	#instVars : [ 'entries', 'count' ],
+	#classVars : [ 'Default' ],
+	#classInstVars : [ 'instanceCount' ],
+	#category : 'Kernel-Objects',
+	#package : 'Kernel-Objects',
+	#comment : 'Comment in the header.'
+}
+Registry class >> default [ ^ Default ifNil: [ Default := self new ] ]
+Registry >> count [ ^ count ]
+"#;
+        let class = class(text);
+        assert_eq!(class.kind, ClassKind::Identity);
+        assert_eq!(class.shape, InstanceShape::Variable);
+        assert_eq!(class.source, text);
+        for (word, shape) in [
+            ("bytes", InstanceShape::Bytes),
+            ("variableByte", InstanceShape::Bytes),
+            ("words", InstanceShape::Words),
+            ("variableWord", InstanceShape::Words),
+            ("weak", InstanceShape::Weak),
+            ("immediate", InstanceShape::Immediate),
+            ("ephemeron", InstanceShape::Ephemeron),
+            ("compiledMethod", InstanceShape::CompiledMethod),
+        ] {
+            let shaped = super::parse_class(
+                &path(),
+                &format!("Class {{ #name : #A, #superclass : nil, #type : #{word} }}"),
+            )
+            .unwrap();
+            assert_eq!(shaped.shape, shape, "{word}");
+        }
+        assert_eq!(class.inst_vars, ["entries", "count"]);
+        assert_eq!(class.class_vars, ["Default"]);
+        assert_eq!(class.class_inst_vars, ["instanceCount"]);
+        assert_eq!(class.comment.as_deref(), Some("Comment in the header."));
+        assert!(class.fields.is_empty() && class.equality_key.is_empty());
+        assert_eq!(class.slot_names(), ["entries", "count"]);
+        assert_eq!(
+            class.extra,
+            [(
+                "package".to_string(),
+                StonValue::String("Kernel-Objects".into())
+            )]
+        );
+        assert!(class.methods[0].class_side);
+        assert_eq!(class.methods[0].selector, "default");
+        assert!(!class.methods[1].class_side);
+    }
+
+    #[test]
+    fn reads_root_abstract_and_exception_classes() {
+        let root = class("Class { #name : #Object, #superclass : nil }");
+        assert_eq!(root.superclass, None);
+        assert!(root.methods.is_empty());
+
+        let bytes = class(
+            "Class { #name : #ByteArray, #superclass : #ValueSequence, #kind : #value, #domain : #bytes, #type : #variableByte }",
+        );
+
+        assert_eq!(
+            (bytes.kind, bytes.shape),
+            (ClassKind::Value, InstanceShape::Bytes)
+        );
+        assert_eq!(bytes.domain.as_deref(), Some("bytes"));
+        assert!(bytes.extra.is_empty());
+        let error = class_error("Class { #name : #A, #superclass : nil, #domain : #numeric }");
+        assert!(
+            error.message.contains("#domain is only allowed with #kind"),
+            "{error}"
+        );
+
+        assert!(bytes.fields.is_empty());
+
+        let abstract_value = class(
+            "Class { #name : #ValueObject, #superclass : #Object, #kind : #abstract, #fields : [ #tag ] }",
+        );
+        assert_eq!(abstract_value.kind, ClassKind::Abstract);
+        assert_eq!(abstract_value.fields, ["tag"]);
+        assert_eq!(abstract_value.equality_key, ["tag"]);
+
+        let exception = class(
+            r#"Class {
+	#name : #ValidationFailure,
+	#superclass : #Error,
+	#instVars : [ 'code', 'fieldName', 'workingObject' ],
+	#escapeSchema : {
+		#tag : #ValidationFailure,
+		#delivery : #typed,
+		#fields : { #code : #completedValue, #fieldName : #immutableText },
+		#omitting : { #workingObject : nil },
+		#causalLimit : 16,
+		#note : 'kept'
+	}
+}"#,
+        );
+        let schema = exception.escape_schema.expect("schema");
+        assert_eq!(schema.tag, "ValidationFailure");
+        assert_eq!(schema.delivery.as_deref(), Some("typed"));
+        assert_eq!(
+            schema.fields,
+            [
+                ("code".to_string(), "completedValue".to_string()),
+                ("fieldName".to_string(), "immutableText".to_string())
+            ]
+        );
+        assert_eq!(
+            schema.omitting,
+            [("workingObject".to_string(), StonValue::Nil)]
+        );
+        assert_eq!(schema.causal_limit, Some(16));
+        assert_eq!(
+            schema.extra,
+            [("note".to_string(), StonValue::String("kept".into()))]
+        );
+    }
+
+    #[test]
+    fn reads_extensions_and_packages() {
+        let extension = parse_extension(
+            Path::new("Object.extension.st"),
+            "Extension { #name : #Object }\n\n{ #category : #'*Kernel-Values' }\nObject >> isPoint [ ^ false ]\nObject class >> pointClass [ ^ Point ]\n",
+        )
+        .unwrap();
+        assert_eq!(extension.class_name, "Object");
+        assert_eq!(extension.methods.len(), 2);
+        assert_eq!(
+            extension.methods[0].category.as_deref(),
+            Some("*Kernel-Values")
+        );
+        assert!(extension.methods[1].class_side);
+
+        let package = parse_package(
+            Path::new("package.st"),
+            "\"Values of the kernel.\"\nPackage { #name : #'Kernel-Values', #requires : [ #'Kernel-Objects', 'Kernel-Numbers' ], #globals : [ #Transcript ], #author : 'ts' }\n",
+        )
+        .unwrap();
+        assert_eq!(package.name, "Kernel-Values");
+        assert_eq!(package.requires, ["Kernel-Objects", "Kernel-Numbers"]);
+        assert_eq!(
+            package.globals,
+            [GlobalDecl {
+                name: "Transcript".into(),
+                class_name: None
+            }]
+        );
+        assert_eq!(package.comment.as_deref(), Some("Values of the kernel."));
+        let with_classes = parse_package(
+            Path::new("package.st"),
+            "Package { #name : #System, #globals : { #Smalltalk : #SystemDictionary, #Transcript : 'TranscriptStream', #Later : nil } }",
+        )
+        .unwrap();
+        assert_eq!(
+            with_classes.globals,
+            [
+                GlobalDecl {
+                    name: "Smalltalk".into(),
+                    class_name: Some("SystemDictionary".into())
+                },
+                GlobalDecl {
+                    name: "Transcript".into(),
+                    class_name: Some("TranscriptStream".into())
+                },
+                GlobalDecl {
+                    name: "Later".into(),
+                    class_name: None
+                },
+            ]
+        );
+        let error = parse_package(
+            Path::new("x"),
+            "Package { #name : #P, #globals : { #G : 3 } }",
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .message
+                .contains("#globals values must be class names or nil"),
+            "{error}"
+        );
+        let error =
+            parse_package(Path::new("x"), "Package { #name : #P, #globals : 'G' }").unwrap_err();
+        assert!(
+            error
+                .message
+                .contains("#globals must be an array of names or a dictionary"),
+            "{error}"
+        );
+        assert_eq!(
+            package.extra,
+            [("author".to_string(), StonValue::String("ts".into()))]
+        );
+        let minimal = parse_package(Path::new("package.st"), "Package { #name : #Core }").unwrap();
+        assert!(minimal.requires.is_empty() && minimal.comment.is_none());
+        // The general entry point reports the kind.
+        assert!(matches!(
+            parse_file(Path::new("package.st"), "Package { #name : #Core }"),
+            Ok(TonelFile::Package(_))
+        ));
+        assert!(matches!(
+            parse_file(Path::new("x"), "Extension { #name : #Object }"),
+            Ok(TonelFile::Extension(_))
+        ));
+        let err = parse_class(Path::new("x"), "Package { #name : #Core }").unwrap_err();
+        assert_eq!(err.to_string(), "x: a Class header was expected");
+        let err = parse_package(Path::new("x"), "Extension { #name : #Object }").unwrap_err();
+        assert!(err.message.contains("Package header"));
+        let err = parse_extension(Path::new("x"), "Package { #name : #Core }").unwrap_err();
+        assert!(err.message.contains("Extension header"));
+    }
+
+    #[test]
+    fn ston_subset() {
+        let mut scanner = Scanner::new(
+            Path::new("x"),
+            " { #a : [ 1, -2, 'it''s', #'q s', #at:put:, nil, true, false, [ ], { } ], 'b' : #c }",
+        );
+        let value = scanner.ston_value().unwrap();
+        assert_eq!(
+            value,
+            StonValue::Dictionary(vec![
+                (
+                    StonValue::Symbol("a".into()),
+                    StonValue::Array(vec![
+                        StonValue::Integer(1),
+                        StonValue::Integer(-2),
+                        StonValue::String("it's".into()),
+                        StonValue::Symbol("q s".into()),
+                        StonValue::Symbol("at:put:".into()),
+                        StonValue::Nil,
+                        StonValue::True,
+                        StonValue::False,
+                        StonValue::Array(vec![]),
+                        StonValue::Dictionary(vec![]),
+                    ])
+                ),
+                (StonValue::String("b".into()), StonValue::Symbol("c".into())),
+            ])
+        );
+        assert_eq!(value.get("b"), Some(&StonValue::Symbol("c".into())));
+        assert_eq!(value.get("zzz"), None);
+        assert_eq!(StonValue::Nil.get("a"), None);
+        assert_eq!(StonValue::Symbol("s".into()).as_name(), Some("s"));
+        assert_eq!(StonValue::Integer(1).as_name(), None);
+        for bad in [
+            "{ #a : }",
+            "{ #a }",
+            "{ 1 : 2 }",
+            "[ 1 2 ]",
+            "{ #a : foo }",
+            "{ #a : # }",
+            "{ #a : 99999999999999999999 }",
+            "{ #a : 'unterminated }",
+            "{ #a : #'unterminated }",
+            "{ #a : [ 1, ",
+            "{ #a : 1",
+            "{ #a : @ }",
+            "",
+        ] {
+            let mut scanner = Scanner::new(Path::new("x"), bad);
+            assert!(scanner.ston_dictionary().is_err(), "{bad:?}");
+        }
+    }
+
+    #[test]
+    fn header_errors_name_file_line_and_column() {
+        let cases: [(&str, &str); 22] = [
+            ("Class { #superclass : nil }", "missing header key #name"),
+            ("Class { #name : #A }", "missing header key #superclass"),
+            (
+                "Class { #name : 1, #superclass : nil }",
+                "#name must be a symbol or string",
+            ),
+            (
+                "Class { #name : #A, #superclass : nil, #kind : #weird }",
+                "#kind must be",
+            ),
+            (
+                "Class { #name : #A, #superclass : nil, #type : #odd }",
+                "unknown instance #type",
+            ),
+            (
+                "Class { #name : #A, #superclass : nil, #fields : [ #x ] }",
+                "only allowed with #kind",
+            ),
+            (
+                "Class { #name : #A, #superclass : nil, #kind : #value, #instVars : [ 'x' ] }",
+                "declares #fields, not #instVars",
+            ),
+            (
+                "Class { #name : #A, #superclass : nil, #kind : #value, #type : #weak }",
+                "a value class cannot have the #type weak",
+            ),
+            (
+                "Class { #name : #A, #superclass : nil, #kind : #value, #fields : [ #x, #x ] }",
+                "#fields names #x twice",
+            ),
+            (
+                "Class { #name : #A, #superclass : nil, #kind : #value, #fields : [ #x ], #equalityKey : [ #y ] }",
+                "#equalityKey entry #y is not a declared field",
+            ),
+            (
+                "Class { #name : #A, #superclass : nil, #kind : #value, #fields : [ #x ], #equalityKey : [ #x, #x ] }",
+                "#equalityKey names #x twice",
+            ),
+            (
+                "Class { #name : #A, #superclass : nil, #kind : #value, #fields : [ #x ], #constraints : { #y : #number } }",
+                "#constraints entry #y is not a declared field",
+            ),
+            (
+                "Class { #name : #A, #superclass : nil, #kind : #value, #fields : [ #x ], #constraints : { #x : 1 } }",
+                "#constraints values must be symbols",
+            ),
+            (
+                "Class { #name : #A, #superclass : nil, #instVars : [ 'a', 'a' ] }",
+                "#instVars names #a twice",
+            ),
+            (
+                "Class { #name : #A, #superclass : nil, #instVars : 'a' }",
+                "#instVars must be an array of names",
+            ),
+            (
+                "Class { #name : #A, #superclass : nil, #instVars : [ 1 ] }",
+                "#instVars must contain symbols or strings",
+            ),
+            (
+                "Class { #name : #A, #superclass : nil, #name : #B }",
+                "header key #name is given twice",
+            ),
+            (
+                "\"c\" Class { #name : #A, #superclass : nil, #comment : 'c' }",
+                "given both before the header and as #comment",
+            ),
+            (
+                "Class { #name : #A, #superclass : nil, #escapeSchema : { #delivery : #typed } }",
+                "missing header key #tag",
+            ),
+            (
+                "Class { #name : #A, #superclass : nil, #escapeSchema : { #tag : #T, #causalLimit : -1 } }",
+                "#causalLimit must be a non-negative integer",
+            ),
+            (
+                "Class { #name : #A, #superclass : nil, #escapeSchema : 5 }",
+                "#escapeSchema must be a dictionary",
+            ),
+            (
+                "Class { #name : #A, #superclass : nil, #escapeSchema : { #tag : #T, #causalLimit : #x } }",
+                "#causalLimit must be an integer",
+            ),
+        ];
+        for (text, expected) in cases {
+            let error = class_error(text);
+            assert!(
+                error.message.contains(expected),
+                "{text}\n  got: {}\n  expected: {expected}",
+                error.message
+            );
+            assert_eq!(error.line, 1, "{text}");
+            assert!(error.column >= 1, "{text}");
+            assert_eq!(error.path, path());
+        }
+        let error = class_error("\n\n  Trait { #name : #T }");
+        assert_eq!((error.line, error.column), (3, 3));
+        assert!(
+            error
+                .message
+                .contains("'Package', 'Class' or 'Extension' expected, found \"Trait\"")
+        );
+        assert_eq!(
+            error.to_string(),
+            "Test.class.st:3:3: 'Package', 'Class' or 'Extension' expected, found \"Trait\""
+        );
+        let error = class_error("\"unterminated comment");
+        assert!(error.message.contains("unterminated comment"));
+        let error = class_error("Class");
+        assert!(error.message.contains("'{' expected"));
+        let error = class_error("Class 5");
+        assert!(error.message.contains("'{' expected, found \"5\""));
+        let error = class_error("Package { #name : #P } Object >> foo [ ]");
+        assert!(
+            error
+                .message
+                .contains("unexpected text after the package header")
+        );
+        let error = class_error("Package { #name : #P, #requires : [ #P ] }");
+        assert!(error.message.contains("requires itself"));
+        let error = class_error("Extension { #name : #O, #category : #x }");
+        assert!(error.message.contains("unknown header key #category"));
+        let error = class_error("Extension { }");
+        assert!(error.message.contains("missing header key #name"));
+    }
+
+    #[test]
+    fn method_errors_name_file_line_and_column() {
+        let prefix = "Class { #name : #A, #superclass : nil }\n";
+        let cases: [(&str, &str, usize); 10] = [
+            (
+                "B >> foo [ ^ 1 ]",
+                "method defined for B in the file of A",
+                2,
+            ),
+            (
+                "A >> foo [ ^ 1 ]\nA >> foo [ ^ 2 ]",
+                "A >> foo is defined twice",
+                3,
+            ),
+            (
+                "A class >> foo [ ^ 1 ]\n\nA class >> foo [ ^ 2 ]",
+                "A class >> foo is defined twice",
+                4,
+            ),
+            ("A >> foo [ ^ 1 ", "unterminated method body", 2),
+            (
+                "A >> foo [ ^ 'oops ]",
+                "unterminated string in method body",
+                2,
+            ),
+            (
+                "A >> foo [ ^ #( 1 ]",
+                "unterminated literal array in method body",
+                2,
+            ),
+            (
+                "A >> foo [ \"oops ]",
+                "unterminated comment in method body",
+                2,
+            ),
+            ("A >> foo ^ 1", "'[' expected after the method pattern", 2),
+            ("A >> [ ^ 1 ]", "method pattern expected before '['", 2),
+            ("A foo [ ^ 1 ]", "'>>' expected after the class name", 2),
+        ];
+        for (text, expected, line) in cases {
+            let error = class_error(&format!("{prefix}{text}"));
+            assert!(
+                error.message.contains(expected),
+                "{text}\n  got: {}\n  expected: {expected}",
+                error.message
+            );
+            assert_eq!(error.line, line, "{text}: {error}");
+        }
+        // A syntax error inside a body is reported at its position in the file: the
+        // missing operand is noticed at the end of the body, where the `]` is.
+        let error = class_error(&format!("{prefix}\nA >> foo [\n\t^ 1 +\n]"));
+        assert_eq!((error.line, error.column), (5, 1), "{error}");
+        assert!(error.message.contains("expression expected"), "{error}");
+        let error = class_error(&format!("{prefix}\nA >> foo [\n\t^ 1 + ) ]"));
+        assert_eq!((error.line, error.column), (4, 8), "{error}");
+        // Metadata that is not a dictionary of names.
+        let error = class_error(&format!("{prefix}{{ #category : 5 }}\nA >> foo [ ]"));
+        assert!(
+            error
+                .message
+                .contains("#category must be a symbol or string")
+        );
+        // A stray `{` with no method.
+        let error = class_error(&format!("{prefix}{{ #category : #x }}"));
+        assert!(
+            error
+                .message
+                .contains("class name of a method definition expected, found end of file")
+        );
+    }
+
+    #[test]
+    fn bracket_matcher_respects_all_lexical_forms() {
+        let body = "A >> foo [ ^ { $]. $[. $'. $\". '[['. '''['. #']'. #'[\"'. \"]\". \"'\". #( ] [ #[ 1 ] #( ] ) foo:bar: ) . #[ 1 2 ] . [ :x | x ] }\n]\nA >> bar [ ^ 2 ]";
+        let parsed = class(&format!(
+            "Class {{ #name : #A, #superclass : nil }}\n{body}"
+        ));
+        assert_eq!(parsed.methods.len(), 2);
+        assert_eq!(parsed.methods[0].selector, "foo");
+        assert_eq!(parsed.methods[1].selector, "bar");
+        // A character literal at the end of the file does not panic.
+        assert!(
+            class_error("Class { #name : #A, #superclass : nil }\nA >> foo [ $")
+                .message
+                .contains("unterminated")
+        );
+        // Comments between methods are skipped.
+        let parsed = class(
+            "Class { #name : #A, #superclass : nil }\n\"between\"\nA >> foo [ ]\n\"after\"\n",
+        );
+        assert_eq!(parsed.methods.len(), 1);
+    }
+
+    #[test]
+    fn random_input_never_panics() {
+        let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+        let alphabet: &[u8] = b"Class{}#:,'\"[]()$ >>name superclass nil\n\t1aA";
+        for _ in 0..3_000 {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            let len = (state % 64) as usize;
+            let bytes: Vec<u8> = (0..len)
+                .map(|i| {
+                    let r = state.rotate_left((i % 61) as u32);
+                    alphabet[(r % alphabet.len() as u64) as usize]
+                })
+                .collect();
+            let text = String::from_utf8_lossy(&bytes);
+            let _ = parse_file(Path::new("r"), &text);
+            let _ = parse_file(
+                Path::new("r"),
+                &format!("Class {{ #name : #A, #superclass : nil }}\nA >> foo [ {text} ]"),
+            );
+        }
+        // Non-ASCII text in every position.
+        let _ = parse_file(
+            Path::new("r"),
+            "\"é\" Class { #name : #'é', #superclass : nil }\né >> foo [ $é ]",
+        );
+        let _ = parse_file(
+            Path::new("r"),
+            "Class { #name : #A, #superclass : nil }\nA >> foo [ \"é",
+        );
+        let _ = parse_file(
+            Path::new("r"),
+            "Class { #name : #A, #superclass : nil }\nA >> foo [ 'é",
+        );
+    }
+
+    // ----- directories -----
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(label: &str) -> Self {
+            static COUNTER: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+            let n = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            let dir = std::env::temp_dir().join(format!(
+                "mt-syntax-tonel-{label}-{}-{n}",
+                std::process::id()
+            ));
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+
+        fn write(&self, relative: &str, text: &str) {
+            let path = self.0.join(relative);
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(path, text).unwrap();
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn write_corpus(dir: &TempDir) {
+        dir.write(
+            "Kernel-Values/package.st",
+            "Package { #name : #'Kernel-Values', #requires : [ #'Kernel-Objects' ] }",
+        );
+        dir.write("Kernel-Values/Point.class.st", POINT);
+        dir.write(
+            "Kernel-Values/Object.extension.st",
+            "Extension { #name : #Object }\nObject >> isPoint [ ^ false ]",
+        );
+        dir.write("Kernel-Values/README.md", "ignored");
+        dir.write(
+            "Kernel-Objects/package.st",
+            "\"The root package.\"\nPackage { #name : #'Kernel-Objects' }",
+        );
+        dir.write(
+            "Kernel-Objects/Object.class.st",
+            "Class { #name : #Object, #superclass : nil }\nObject >> yourself [ ^ self ]",
+        );
+        dir.write(
+            "Kernel-Objects/ValueObject.class.st",
+            "Class { #name : #ValueObject, #superclass : #Object, #kind : #abstract }",
+        );
+        dir.write(
+            "Web-Tools/package.st",
+            "Package { #name : #'Web-Tools', #requires : [ #'Kernel-Values', #'Kernel-Objects' ] }",
+        );
+        dir.write("not-a-package/notes.txt", "ignored directory");
+    }
+
+    #[test]
+    fn reads_packages_and_orders_a_corpus() {
+        let dir = TempDir::new("corpus");
+        write_corpus(&dir);
+        let package = read_package(&dir.0.join("Kernel-Values")).unwrap();
+        assert_eq!(package.name, "Kernel-Values");
+        assert_eq!(package.requires, ["Kernel-Objects"]);
+        assert_eq!(package.classes.len(), 1);
+        assert_eq!(package.extensions.len(), 1);
+        assert_eq!(package.method_count(), 5);
+        assert_eq!(package.dir, dir.0.join("Kernel-Values"));
+        assert!(package.manifest_source.starts_with("Package {"));
+        assert_eq!(package.classes[0].source, POINT);
+        assert!(package.extensions[0].source.starts_with("Extension {"));
+
+        let corpus = read_corpus(&dir.0).unwrap();
+        let names: Vec<&str> = corpus.iter().map(|p| p.name.as_str()).collect();
+        assert_eq!(names, ["Kernel-Objects", "Kernel-Values", "Web-Tools"]);
+        assert_eq!(corpus[0].comment.as_deref(), Some("The root package."));
+        assert_eq!(corpus[0].classes.len(), 2);
+        assert_eq!(corpus[0].classes[0].name, "Object");
+        assert_eq!(corpus[0].classes[1].name, "ValueObject");
+
+        // Errors.
+        let error = read_package(&dir.0.join("not-a-package")).unwrap_err();
+        assert!(error.message.contains("package.st is missing"));
+        assert_eq!(error.line, 0);
+        assert!(
+            error
+                .to_string()
+                .ends_with("not a package directory: package.st is missing")
+        );
+        let error = read_package(&dir.0.join("does-not-exist")).unwrap_err();
+        assert!(error.message.contains("package.st is missing"));
+
+        dir.write(
+            "Kernel-Values/Wrong.class.st",
+            "Class { #name : #Right, #superclass : nil }",
+        );
+        let error = read_package(&dir.0.join("Kernel-Values")).unwrap_err();
+        assert!(
+            error
+                .message
+                .contains("file name does not match the class name Right")
+        );
+        std::fs::remove_file(dir.0.join("Kernel-Values/Wrong.class.st")).unwrap();
+
+        dir.write(
+            "Kernel-Values/Wrong.extension.st",
+            "Extension { #name : #Object }",
+        );
+        let error = read_package(&dir.0.join("Kernel-Values")).unwrap_err();
+        assert!(
+            error
+                .message
+                .contains("file name does not match the extended class name Object")
+        );
+        std::fs::remove_file(dir.0.join("Kernel-Values/Wrong.extension.st")).unwrap();
+
+        dir.write(
+            "Kernel-Values/Odd.st",
+            "Class { #name : #Odd, #superclass : nil }",
+        );
+        let error = read_package(&dir.0.join("Kernel-Values")).unwrap_err();
+        assert!(error.message.contains("unsupported Tonel file"));
+        std::fs::remove_file(dir.0.join("Kernel-Values/Odd.st")).unwrap();
+
+        dir.write(
+            "Kernel-Values/Point.extension.st",
+            "Extension { #name : #Point }\nPoint >> z [ ^ 0 ]",
+        );
+        let package = read_package(&dir.0.join("Kernel-Values")).unwrap();
+        assert_eq!(package.extensions.len(), 2);
+
+        dir.write(
+            "Broken/package.st",
+            "Package { #name : #Broken, #requires : [ #Missing ] }",
+        );
+        let error = read_corpus(&dir.0).unwrap_err();
+        assert!(
+            error
+                .message
+                .contains("requires Missing, which is not in the corpus")
+        );
+        dir.write(
+            "Broken/package.st",
+            "Package { #name : #Broken, #requires : [ #Cyclic ] }",
+        );
+        dir.write(
+            "Cyclic/package.st",
+            "Package { #name : #Cyclic, #requires : [ #Broken ] }",
+        );
+        let error = read_corpus(&dir.0).unwrap_err();
+        assert!(
+            error.message.contains("form a cycle among Broken, Cyclic"),
+            "{error}"
+        );
+        dir.write("Cyclic/package.st", "Package { #name : #Broken }");
+        let error = read_corpus(&dir.0).unwrap_err();
+        assert!(
+            error.message.contains("package Broken is defined twice"),
+            "{error}"
+        );
+        dir.write("Cyclic/package.st", "Package { #name : #Cyclic ");
+        let error = read_corpus(&dir.0).unwrap_err();
+        assert!(error.path.ends_with("Cyclic/package.st"));
+        assert_eq!(error.line, 1);
+    }
+
+    /// Reads the repository corpus when it has packages; prints counts.
+    #[test]
+    fn reads_the_repository_corpus_when_present() {
+        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../corpus");
+        if !root.is_dir() {
+            println!("skipped: {} is not a directory", root.display());
+            return;
+        }
+        // Acceptance: the whole corpus reads (the corpus is the fixed side).
+        let packages = read_corpus(&root).unwrap_or_else(|error| panic!("{error}"));
+        if packages.is_empty() {
+            println!("skipped: no packages under {}", root.display());
+            return;
+        }
+        let classes: usize = packages.iter().map(|p| p.classes.len()).sum();
+        let extensions: usize = packages.iter().map(|p| p.extensions.len()).sum();
+        let methods: usize = packages.iter().map(TonelPackage::method_count).sum();
+        println!(
+            "{}: {} packages, {classes} classes, {extensions} extensions, {methods} methods",
+            root.display(),
+            packages.len()
+        );
+        for package in &packages {
+            println!("  {} requires {:?}", package.name, package.requires);
+        }
+    }
+}

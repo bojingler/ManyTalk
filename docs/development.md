@@ -23,6 +23,10 @@
 | `python3 tools/conformance_results.py RESULTS.json [--stage N]` | Record a test run (results schema in `docs/conformance.md`) as passing/failing; `--stage N` is the milestone gate |
 | `python3 -B -m unittest discover -s tools/tests` | Tests of the Python tools (gate in `scripts/check.sh`) |
 | `python3 web/embed.py [--check]` | Regenerate (or verify) `corpus/Web-Assets/WebAssets.class.st` from `web/` |
+| `cargo test -p mt-boot --test corpus` | Read and compile the whole corpus; fails on any read or compile error |
+| `MANYTALK_PHARO_SOURCES=<file> cargo test -p mt-syntax --release -- pharo` | Parser acceptance over the Pharo 12 sources (skipped without the variable) |
+| `MANYTALK_PHARO_SOURCES=<file> cargo test -p mt-compiler --test pharo_sources --release` | Compiler property test over the Pharo 12 sources |
+| `MANYTALK_UPDATE_GOLDEN=1 cargo test -p mt-compiler --test golden` | Rewrite the compiler's golden disassembly file after an intended change |
 | `manytalk build corpus/ -o build/kernel.mtimage` | Compile the corpus into an image (from M1) |
 | `manytalk verify` | Recompile and compare against the image (from M1) |
 | `manytalk run --eval '3+4'` | Evaluate an expression headlessly (from M1) |

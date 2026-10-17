@@ -66,6 +66,56 @@ directory, no trailing bytes — before a copying relocation pass into a fresh h
 base. Mutator chunk sizes are capacity-relative and copier chunk sizes bound-relative, so a heap
 and its restored image lay objects out identically (tested word for word).
 
+## Implementation notes (M1b bytecode and boot plan, 2026-10-17)
+
+`mt-bytecode`, `mt-compiler` and the heap-independent half of `mt-boot` fixed the following:
+
+- **Opcode numbering** (`BYTECODE_VERSION = 1`): push 0x00–0x09, store 0x10–0x13, pop-store
+  0x18–0x1B, `popBindTemporary` 0x1C, sends 0x20–0x22 (`send`, `superSend`, `sendSpecial` with 14
+  special selectors `+ - * / // \\ < > <= >= = ~= == ~~` and ordinary-send fallback), jumps
+  0x30–0x33 (u16 little-endian distances from the end of the instruction), returns 0x40–0x42,
+  `createBlock` 0x50, `pop`/`dup` 0x60/0x61, `ext` 0xF0 (extends the next instruction's byte
+  operands to 16 bits). Safepoints: `send`, `superSend`, `sendSpecial`, `jumpBackward`.
+- **Additions to the planned table**: `pushGlobal` / `storeGlobal` / `popStoreGlobal` — globals
+  and class variables are binding literals (`Literal::Global`, `Literal::ClassVariable`) so their
+  stores route through the access barrier (ADR-006 hook 1); and `popBindTemporary`, the only
+  writer of `TempKind::Binding` slots (inlined binding-block parameters and `to:do:` loop
+  variables). The verifier rejects any store into an Argument or Binding slot, own or outer, and
+  any bind into a non-Binding slot; methods and blocks carry `temps: Vec<TempDecl>` with kinds so
+  the runtime can reject reflective stores into those slots too.
+- **Closures** copy nothing (`createBlock n 0`; the `copied` operand is reserved); every outer
+  access is `pushOuterTemporary level index` through the outer-context chain. Manifests list
+  exactly the outer slots a block or its nested blocks use, plus `self`; the verifier checks
+  exactness.
+- **Compiled-code slot layout** (`mt_bytecode::layout`): a `CompiledCode` object has ten header
+  slots — method: NUM_ARGS, NUM_TEMPS, MAX_STACK, SELECTOR, CLASS, PRIMITIVE, BYTECODES, TEMPS,
+  PRAGMAS, SOURCE; block: NUM_ARGS, NUM_TEMPS, MAX_STACK, HOME_METHOD, HOME_DEPTH, CONTAINS_NLR,
+  BYTECODES, TEMPS, MANIFEST, SOURCE — followed by the literals from slot 10; bytecodes live in a
+  separate `Bytes` object (ADR-001 implementation notes). Integers outside ±2^62 lower to
+  `LargeInteger` byte objects.
+- **Image root**: a special-objects array with the indices Nil, True, False, Smalltalk,
+  ClassTable, SymbolTable, EntryPoint (`mt_boot::SpecialObject`); the builder hands out root-set
+  handles rather than oops because collection may run inside any allocation (ADR-003), and drops
+  its root set before `Heap::save` so everything hangs off that array.
+- **Corpus content hash**: SHA-256 over package, class and extension names and file texts with
+  length prefixes, in load order, path-independent (`BootPlan::corpus_hash`); `image_meta` fills
+  `ImageMeta { bytecode_version, corpus_content_hash, flags }`.
+- **Primitive effects**: a pragma `effect:` or the `GlobalScope::primitive_effect` table; both
+  present and different is an error; absent is `Unclassified`, treated per §30.2 by the runtime,
+  whose own table remains authoritative (§30.1).
+
+Measured on the Pharo 12 sources (release): 138 076 methods compile or fail only with a policy or
+undeclared-variable error in 0.58 s — 89 262 compiled (34 950 blocks, 2.4 MB of bytecode),
+408 policy rejections, 48 406 undeclared instance variables under the empty class context, 0
+panics. The whole ManyTalk corpus (15 packages, 137 classes, 1 340 methods) compiles with 0 errors
+into 227 blocks, 5 434 literals and 38 535 bytecode bytes.
+
+To confirm when M1c lowers code into the heap: the interpreter exposes its primitive table
+(name → effect) for `BootOptions.primitive_effects`; `#ephemeron` has no heap format and is
+rejected until a non-moving space exists; `CompiledCode` records have `instance_size` 10 with
+the literals as the indexed part; the instance layouts of the corpus classes `CompiledMethod`,
+`CompiledBlock` and `CaptureManifest` (Kernel-Closures) must match these slots.
+
 ## Consequences
 
 - The verifier makes "no store into an argument" and "every store is a barrier" structural
