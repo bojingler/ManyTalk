@@ -120,6 +120,16 @@ expected frame kind and method, because "park inside primitive X" is ambiguous o
 
 ## Open questions
 
+- **Collection inside allocation (raised by M1a).** `Heap::alloc` may collect (and does at every
+  allocation in `gc_stress` mode), so the interpreter must keep every live oop reachable from a
+  `Roots` holder across allocations — frames and operand stacks are heap objects anyway (§4.3),
+  so the discipline is: allocation sites are GC points, Rust locals holding oops are re-read
+  after an allocation, and no raw oop lives in a Rust local across a send. The alternative, an
+  `Allocator` that never collects plus collection only at scheduler safepoints when usage passes
+  a threshold, is kept open until M1c writes the allocation primitives.
+- **Safepoint handshake.** `Heap::collect` requests an epoch and acknowledges for all workers
+  itself (one worker in M1); in M2 `mt-sched`'s `Quiescer` runs the real handshake and calls a
+  collect variant that assumes quiescence.
 - Priority band weights and the default pool configuration.
 - Whether `Process` objects for parallel-collection callbacks are materialised eagerly in
   reference mode for simpler debugging.

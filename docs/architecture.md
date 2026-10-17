@@ -51,7 +51,9 @@ Two 64-bit words precede every heap object and travel with it through relocation
 | H1 32–63 | LEAF_SUBDIVISION | ownership tag (§4.13.1): 0 runtime-protected, 1 completed value, otherwise an index into the subdivision table |
 
 Immediates (SmallInteger, Character, SmallFloat) are tagged words in the value branch. One tag
-pattern is reserved for internal deferred references (§25).
+pattern is reserved for internal deferred references (§25). The tag scheme is Spur-style: bit 0
+set = SmallInteger (63-bit), `000` reference, `010` Character, `100` SmallFloat (reserved), `110`
+deferred (reserved). FORMAT bits 8–14 hold the kind and bit 15 flags an overflow length word.
 
 **Object IDs** (§2.1) are separate from hashes. A 64-bit ID is a 48-bit counter value in the low
 bits plus 16 high bits reserved for future use (zero today, preserved verbatim, never

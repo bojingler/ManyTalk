@@ -51,6 +51,21 @@ Little-endian, 8-byte aligned segments with a table of contents:
 Images are saved only at quiescence through stage 6 (assumption A7): no runnable processes,
 open transactions, live leases or escrow endpoints; persisted stacks and ledgers come later.
 
+## Implementation notes (M1a image format, 2026-10-17)
+
+`mt-heap::image` implements the format: header = magic `MTIMAGE\0`, format version 1, bytecode
+version, hash salt, 32-byte corpus content hash, flags, segment count and a table of contents of
+(kind, offset, length); segments: protected metadata (saved base, `nil`, image root, ID
+high-water mark and bijection key, per-worker hash-stream states, immediate classes, class
+table, persisted roots, sorted `IdTable`), heap (a chunk directory of `(start, top)` pairs
+followed by each chunk's words), and a one-word symbol-table placeholder. `save` refuses with
+`AttemptOpen` while any attempt chunk is open (assumption A7), collects first so the image holds
+only live objects, then writes. `load` validates everything — object walk, every reference hits
+an object start, no deferred references, HAS_ID ⇔ `IdTable` entry, no collector bits, chunk
+directory, no trailing bytes — before a copying relocation pass into a fresh heap at the caller's
+base. Mutator chunk sizes are capacity-relative and copier chunk sizes bound-relative, so a heap
+and its restored image lay objects out identically (tested word for word).
+
 ## Consequences
 
 - The verifier makes "no store into an argument" and "every store is a barrier" structural

@@ -1,0 +1,605 @@
+//! The two header words of every heap object (ADR-001, binding) and the H1 ownership tag
+//! (ADR-002).
+
+/// Identity or value branch of an object (§1): H0 bit 3.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Branch {
+    /// An identity object (`IdentityObject` subtree).
+    Identity,
+    /// A value object (`ValueObject` subtree); immutable once completed.
+    Value,
+}
+
+/// Object format: how the body words are interpreted (H0 bits 8–14).
+///
+/// The element count in H0's SIZE field is in the unit of the format: oops for the three
+/// reference formats, 64-bit words for `Words`, bytes for `Bytes`. Bit 15 of the format byte
+/// (`Header0::OVERFLOW_LENGTH`) marks an object whose element count did not fit the 24-bit SIZE
+/// field and is stored in a length word that follows the header; the format value itself stays
+/// one of these.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[repr(u8)]
+pub enum Format {
+    /// Every body word is an oop; scanned and relocated by the collector.
+    Pointers = 0,
+    /// Raw bytes, never scanned.
+    Bytes = 1,
+    /// Raw 64-bit words, never scanned.
+    Words = 2,
+    /// A compiled method or block: every body word is an oop (literals); the bytecodes live in
+    /// a separate `Bytes` object referenced from a slot. Scanned like `Pointers`.
+    CompiledCode = 3,
+    /// Every body word is an oop that does not keep its referent alive; cleared when the
+    /// referent dies.
+    Weak = 4,
+}
+
+impl Format {
+    /// Every format, in numeric order.
+    pub const ALL: [Format; 5] = [
+        Format::Pointers,
+        Format::Bytes,
+        Format::Words,
+        Format::CompiledCode,
+        Format::Weak,
+    ];
+
+    /// The format with this numeric value, or `None`.
+    pub const fn from_u8(v: u8) -> Option<Format> {
+        match v {
+            0 => Some(Format::Pointers),
+            1 => Some(Format::Bytes),
+            2 => Some(Format::Words),
+            3 => Some(Format::CompiledCode),
+            4 => Some(Format::Weak),
+            _ => None,
+        }
+    }
+
+    /// `true` when the body words are oops that the collector must scan (`Pointers`,
+    /// `CompiledCode`, `Weak`).
+    pub const fn holds_oops(self) -> bool {
+        matches!(self, Format::Pointers | Format::CompiledCode | Format::Weak)
+    }
+}
+
+/// A 24-bit index into the class table (H0 bits 16–39).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ClassIndex(u32);
+
+impl ClassIndex {
+    /// Largest representable index (2²⁴ − 1).
+    pub const MAX: u32 = 0xFF_FFFF;
+
+    /// A validated class index, `None` above [`ClassIndex::MAX`].
+    pub const fn new(index: u32) -> Option<ClassIndex> {
+        if index <= Self::MAX {
+            Some(ClassIndex(index))
+        } else {
+            None
+        }
+    }
+
+    /// The numeric index.
+    pub const fn get(self) -> u32 {
+        self.0
+    }
+}
+
+/// The 32-bit ownership tag in H1 (ADR-001 LEAF_SUBDIVISION, ADR-002).
+///
+/// `0` is runtime-protected storage, `1` a completed value (no mutable domain, §4.3), any other
+/// value is an index into the subdivision table of `mt-authority`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Tag(pub u32);
+
+impl Tag {
+    /// Runtime-protected storage: only trusted primitives may touch it.
+    pub const RUNTIME: Tag = Tag(0);
+    /// A completed value: reads succeed, writes fail with `ImmutableError`.
+    pub const VALUE: Tag = Tag(1);
+    /// The first tag value that denotes a subdivision.
+    pub const FIRST_SUBDIVISION: u32 = 2;
+
+    /// The tag of subdivision `index`; `None` when `index` is one of the two reserved values.
+    pub const fn subdivision(index: u32) -> Option<Tag> {
+        if index >= Self::FIRST_SUBDIVISION {
+            Some(Tag(index))
+        } else {
+            None
+        }
+    }
+
+    /// The subdivision index, or `None` for the two reserved tags.
+    pub const fn subdivision_index(self) -> Option<u32> {
+        if self.0 >= Self::FIRST_SUBDIVISION {
+            Some(self.0)
+        } else {
+            None
+        }
+    }
+
+    /// `true` for [`Tag::RUNTIME`].
+    pub const fn is_runtime(self) -> bool {
+        self.0 == 0
+    }
+
+    /// `true` for [`Tag::VALUE`].
+    pub const fn is_value(self) -> bool {
+        self.0 == 1
+    }
+}
+
+/// The first header word (ADR-001).
+///
+/// | bits | field |
+/// |---|---|
+/// | 0 | GC mark |
+/// | 1 | FORWARDED — the word `& !7` is the forwarding address during a move |
+/// | 2 | PINNED |
+/// | 3 | BRANCH (0 identity, 1 value) |
+/// | 4 | COMPLETED |
+/// | 5 | HAS_ID |
+/// | 6–7 | reserved for transaction and Level 0 barriers (ADR-006 hook 2) |
+/// | 8–15 | FORMAT (bits 8–14 the [`Format`], bit 15 OVERFLOW_LENGTH) |
+/// | 16–39 | CLASS_INDEX |
+/// | 40–63 | SIZE (element count; zero with OVERFLOW_LENGTH) |
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[repr(transparent)]
+pub struct Header0(u64);
+
+impl Header0 {
+    /// Bit 0.
+    pub const GC_MARK: u64 = 1;
+    /// Bit 1.
+    pub const FORWARDED: u64 = 1 << 1;
+    /// Bit 2.
+    pub const PINNED: u64 = 1 << 2;
+    /// Bit 3.
+    pub const BRANCH: u64 = 1 << 3;
+    /// Bit 4.
+    pub const COMPLETED: u64 = 1 << 4;
+    /// Bit 5.
+    pub const HAS_ID: u64 = 1 << 5;
+    /// Bits 6–7 (two reserved barrier bits).
+    pub const RESERVED_MASK: u64 = 0b11 << 6;
+    /// Bit 15: the element count lives in a length word after the header.
+    pub const OVERFLOW_LENGTH: u64 = 1 << 15;
+    /// The bits the collector owns and clears in every copy.
+    pub const GC_BITS: u64 = Self::GC_MARK | Self::FORWARDED;
+    /// Largest element count the SIZE field holds.
+    pub const MAX_SIZE: u32 = 0xFF_FFFF;
+    const FORMAT_SHIFT: u32 = 8;
+    const FORMAT_MASK: u64 = 0x7F << Self::FORMAT_SHIFT;
+    const CLASS_SHIFT: u32 = 16;
+    const CLASS_MASK: u64 = 0xFF_FFFF << Self::CLASS_SHIFT;
+    const SIZE_SHIFT: u32 = 40;
+    const SIZE_MASK: u64 = 0xFF_FFFF << Self::SIZE_SHIFT;
+
+    /// A header with all flag bits clear.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `size` exceeds [`Header0::MAX_SIZE`]; use
+    /// [`Header0::with_overflow_length`] for larger objects.
+    pub const fn new(class: ClassIndex, format: Format, branch: Branch, size: u32) -> Header0 {
+        assert!(size <= Self::MAX_SIZE, "SIZE is a 24-bit field");
+        let branch_bit = match branch {
+            Branch::Identity => 0,
+            Branch::Value => Self::BRANCH,
+        };
+        Header0(
+            branch_bit
+                | ((format as u64) << Self::FORMAT_SHIFT)
+                | ((class.0 as u64) << Self::CLASS_SHIFT)
+                | ((size as u64) << Self::SIZE_SHIFT),
+        )
+    }
+
+    /// Wraps a raw word.
+    pub const fn from_raw(raw: u64) -> Header0 {
+        Header0(raw)
+    }
+
+    /// The raw word.
+    pub const fn raw(self) -> u64 {
+        self.0
+    }
+
+    /// A forwarding header: FORWARDED set, the new address in the upper 61 bits.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `address` is not a non-zero multiple of 8.
+    pub const fn forwarding(address: u64) -> Header0 {
+        assert!(
+            address & 7 == 0 && address != 0,
+            "a forwarding address is a non-zero multiple of 8"
+        );
+        Header0(address | Self::FORWARDED)
+    }
+
+    /// The forwarding address when FORWARDED is set, otherwise `None`.
+    pub const fn forwarding_address(self) -> Option<u64> {
+        if self.0 & Self::FORWARDED != 0 {
+            Some(self.0 & !7)
+        } else {
+            None
+        }
+    }
+
+    /// GC mark bit.
+    pub const fn gc_mark(self) -> bool {
+        self.0 & Self::GC_MARK != 0
+    }
+
+    /// FORWARDED bit.
+    pub const fn forwarded(self) -> bool {
+        self.0 & Self::FORWARDED != 0
+    }
+
+    /// PINNED bit.
+    pub const fn pinned(self) -> bool {
+        self.0 & Self::PINNED != 0
+    }
+
+    /// The branch (bit 3).
+    pub const fn branch(self) -> Branch {
+        if self.0 & Self::BRANCH != 0 {
+            Branch::Value
+        } else {
+            Branch::Identity
+        }
+    }
+
+    /// COMPLETED bit.
+    pub const fn completed(self) -> bool {
+        self.0 & Self::COMPLETED != 0
+    }
+
+    /// HAS_ID bit.
+    pub const fn has_id(self) -> bool {
+        self.0 & Self::HAS_ID != 0
+    }
+
+    /// The two reserved barrier bits (6–7) as a value in `0..4`.
+    pub const fn reserved_bits(self) -> u8 {
+        ((self.0 & Self::RESERVED_MASK) >> 6) as u8
+    }
+
+    /// OVERFLOW_LENGTH bit.
+    pub const fn overflow_length(self) -> bool {
+        self.0 & Self::OVERFLOW_LENGTH != 0
+    }
+
+    /// The format, or `None` for an unassigned format value (corrupt header).
+    pub const fn format(self) -> Option<Format> {
+        Format::from_u8(((self.0 & Self::FORMAT_MASK) >> Self::FORMAT_SHIFT) as u8)
+    }
+
+    /// The class index.
+    pub const fn class_index(self) -> ClassIndex {
+        ClassIndex(((self.0 & Self::CLASS_MASK) >> Self::CLASS_SHIFT) as u32)
+    }
+
+    /// The SIZE field (element count unless OVERFLOW_LENGTH is set).
+    pub const fn size(self) -> u32 {
+        ((self.0 & Self::SIZE_MASK) >> Self::SIZE_SHIFT) as u32
+    }
+
+    /// Copy with the given flag bit(s) set or cleared.
+    pub const fn with_flag(self, mask: u64, on: bool) -> Header0 {
+        if on {
+            Header0(self.0 | mask)
+        } else {
+            Header0(self.0 & !mask)
+        }
+    }
+
+    /// Copy with GC mark set or cleared.
+    pub const fn with_gc_mark(self, on: bool) -> Header0 {
+        self.with_flag(Self::GC_MARK, on)
+    }
+
+    /// Copy with PINNED set or cleared.
+    pub const fn with_pinned(self, on: bool) -> Header0 {
+        self.with_flag(Self::PINNED, on)
+    }
+
+    /// Copy with COMPLETED set or cleared.
+    pub const fn with_completed(self, on: bool) -> Header0 {
+        self.with_flag(Self::COMPLETED, on)
+    }
+
+    /// Copy with HAS_ID set or cleared.
+    pub const fn with_has_id(self, on: bool) -> Header0 {
+        self.with_flag(Self::HAS_ID, on)
+    }
+
+    /// Copy with the reserved barrier bits set to `bits` (`0..4`).
+    ///
+    /// # Panics
+    ///
+    /// Panics when `bits > 3`.
+    pub const fn with_reserved_bits(self, bits: u8) -> Header0 {
+        assert!(bits < 4, "two reserved bits");
+        Header0((self.0 & !Self::RESERVED_MASK) | ((bits as u64) << 6))
+    }
+
+    /// Copy with OVERFLOW_LENGTH set and SIZE cleared: the element count is in the length word.
+    pub const fn with_overflow_length(self) -> Header0 {
+        Header0((self.0 & !Self::SIZE_MASK) | Self::OVERFLOW_LENGTH)
+    }
+
+    /// Copy with the collector's bits ([`Header0::GC_BITS`]) cleared.
+    pub const fn without_gc_bits(self) -> Header0 {
+        Header0(self.0 & !Self::GC_BITS)
+    }
+
+    /// Copy with another class index.
+    pub const fn with_class_index(self, class: ClassIndex) -> Header0 {
+        Header0((self.0 & !Self::CLASS_MASK) | ((class.0 as u64) << Self::CLASS_SHIFT))
+    }
+
+    /// Copy with another SIZE.
+    ///
+    /// # Panics
+    ///
+    /// Panics when `size` exceeds [`Header0::MAX_SIZE`].
+    pub const fn with_size(self, size: u32) -> Header0 {
+        assert!(size <= Self::MAX_SIZE, "SIZE is a 24-bit field");
+        Header0((self.0 & !Self::SIZE_MASK) | ((size as u64) << Self::SIZE_SHIFT))
+    }
+}
+
+impl std::fmt::Debug for Header0 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if let Some(a) = self.forwarding_address() {
+            return write!(f, "Header0(forwarded to {a:#x})");
+        }
+        write!(
+            f,
+            "Header0(class {}, {:?}, {:?}, size {}{}{}{}{}{}, reserved {})",
+            self.class_index().get(),
+            self.format(),
+            self.branch(),
+            self.size(),
+            if self.overflow_length() {
+                "+overflow"
+            } else {
+                ""
+            },
+            if self.completed() { ", completed" } else { "" },
+            if self.has_id() { ", has-id" } else { "" },
+            if self.pinned() { ", pinned" } else { "" },
+            if self.gc_mark() { ", marked" } else { "" },
+            self.reserved_bits()
+        )
+    }
+}
+
+/// The second header word (ADR-001): IDENT_HASH in bits 0–31, the ownership [`Tag`] in bits
+/// 32–63. Copied verbatim by the collector and by image save/restore.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
+#[repr(transparent)]
+pub struct Header1(u64);
+
+impl Header1 {
+    /// A header word from its two fields.
+    pub const fn new(ident_hash: u32, tag: Tag) -> Header1 {
+        Header1((ident_hash as u64) | ((tag.0 as u64) << 32))
+    }
+
+    /// Wraps a raw word.
+    pub const fn from_raw(raw: u64) -> Header1 {
+        Header1(raw)
+    }
+
+    /// The raw word.
+    pub const fn raw(self) -> u64 {
+        self.0
+    }
+
+    /// The identity hash (for a completed value: its semantic hash, §1.1).
+    pub const fn ident_hash(self) -> u32 {
+        self.0 as u32
+    }
+
+    /// The ownership tag.
+    pub const fn tag(self) -> Tag {
+        Tag((self.0 >> 32) as u32)
+    }
+
+    /// Copy with another identity hash.
+    pub const fn with_ident_hash(self, ident_hash: u32) -> Header1 {
+        Header1((self.0 & !0xFFFF_FFFF) | ident_hash as u64)
+    }
+
+    /// Copy with another tag.
+    pub const fn with_tag(self, tag: Tag) -> Header1 {
+        Header1((self.0 & 0xFFFF_FFFF) | ((tag.0 as u64) << 32))
+    }
+}
+
+impl std::fmt::Debug for Header1 {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "Header1(hash {:#010x}, tag {})",
+            self.ident_hash(),
+            self.tag().0
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn header0_fields_round_trip_at_their_maxima_without_overlap() {
+        let class = ClassIndex::new(ClassIndex::MAX).unwrap();
+        for format in Format::ALL {
+            for branch in [Branch::Identity, Branch::Value] {
+                let h = Header0::new(class, format, branch, Header0::MAX_SIZE);
+                assert_eq!(h.class_index(), class);
+                assert_eq!(h.format(), Some(format));
+                assert_eq!(h.branch(), branch);
+                assert_eq!(h.size(), Header0::MAX_SIZE);
+                assert!(
+                    !h.gc_mark() && !h.forwarded() && !h.pinned() && !h.completed() && !h.has_id()
+                );
+                assert!(!h.overflow_length() && h.reserved_bits() == 0);
+            }
+        }
+        // Each field alone touches only its own bits.
+        let zero = ClassIndex::new(0).unwrap();
+        assert_eq!(
+            Header0::new(zero, Format::Pointers, Branch::Identity, 0).raw(),
+            0
+        );
+        assert_eq!(
+            Header0::new(class, Format::Pointers, Branch::Identity, 0).raw(),
+            0xFF_FFFF << 16
+        );
+        assert_eq!(
+            Header0::new(zero, Format::Pointers, Branch::Identity, Header0::MAX_SIZE).raw(),
+            0xFF_FFFF << 40
+        );
+        assert_eq!(
+            Header0::new(zero, Format::Weak, Branch::Identity, 0).raw(),
+            4 << 8
+        );
+        assert_eq!(
+            Header0::new(zero, Format::Pointers, Branch::Value, 0).raw(),
+            1 << 3
+        );
+        let flags = Header0::from_raw(0)
+            .with_gc_mark(true)
+            .with_pinned(true)
+            .with_completed(true)
+            .with_has_id(true)
+            .with_reserved_bits(3)
+            .with_overflow_length();
+        assert_eq!(flags.raw(), 0b1111_0101 | (1 << 15));
+        assert!(flags.gc_mark() && flags.pinned() && flags.completed() && flags.has_id());
+        assert_eq!(
+            (flags.reserved_bits(), flags.overflow_length(), flags.size()),
+            (3, true, 0)
+        );
+        assert_eq!(
+            flags
+                .with_gc_mark(false)
+                .with_pinned(false)
+                .with_completed(false)
+                .with_has_id(false)
+                .with_reserved_bits(0)
+                .raw(),
+            1 << 15
+        );
+        assert_eq!(Header0::MAX_SIZE, ClassIndex::MAX);
+        assert_eq!(ClassIndex::new(ClassIndex::MAX + 1), None);
+        assert_eq!(Format::from_u8(5), None);
+        assert_eq!(Format::from_u8(0x7F), None);
+        assert_eq!(
+            Header0::from_raw(0x7F << 8).format(),
+            None,
+            "unassigned format values read as None"
+        );
+        assert_eq!(
+            Header0::from_raw(Header0::OVERFLOW_LENGTH | (2 << 8)).format(),
+            Some(Format::Words),
+            "the overflow bit is not part of the format value"
+        );
+        assert!(
+            Format::Pointers.holds_oops()
+                && Format::CompiledCode.holds_oops()
+                && Format::Weak.holds_oops()
+        );
+        assert!(!Format::Bytes.holds_oops() && !Format::Words.holds_oops());
+    }
+
+    #[test]
+    fn header0_setters_preserve_other_fields() {
+        let class = ClassIndex::new(0xABCDEF).unwrap();
+        let h = Header0::new(class, Format::Bytes, Branch::Value, 0x123456).with_has_id(true);
+        let h2 = h.with_size(7).with_class_index(ClassIndex::new(9).unwrap());
+        assert_eq!(
+            (
+                h2.size(),
+                h2.class_index().get(),
+                h2.format(),
+                h2.branch(),
+                h2.has_id()
+            ),
+            (7, 9, Some(Format::Bytes), Branch::Value, true)
+        );
+        let h3 = h.with_overflow_length();
+        assert_eq!(
+            (
+                h3.size(),
+                h3.overflow_length(),
+                h3.class_index(),
+                h3.format()
+            ),
+            (0, true, class, Some(Format::Bytes))
+        );
+        assert_eq!(h.with_gc_mark(true).without_gc_bits(), h);
+    }
+
+    #[test]
+    fn forwarding_overlays_the_header() {
+        let f = Header0::forwarding(0x7F00_0000_1234_5678);
+        assert_eq!(f.forwarding_address(), Some(0x7F00_0000_1234_5678));
+        assert!(f.forwarded());
+        let plain = Header0::new(
+            ClassIndex::new(1).unwrap(),
+            Format::Pointers,
+            Branch::Identity,
+            3,
+        );
+        assert_eq!(plain.forwarding_address(), None);
+        assert!(format!("{f:?}").contains("forwarded"));
+        assert!(format!("{plain:?}").contains("class 1"));
+    }
+
+    #[test]
+    fn header1_fields_round_trip_without_overlap() {
+        let h = Header1::new(0xDEAD_BEEF, Tag(0xFFFF_FFFF));
+        assert_eq!((h.ident_hash(), h.tag()), (0xDEAD_BEEF, Tag(0xFFFF_FFFF)));
+        assert_eq!(Header1::new(0xFFFF_FFFF, Tag::RUNTIME).raw(), 0xFFFF_FFFF);
+        assert_eq!(Header1::new(0, Tag(0xFFFF_FFFF)).raw(), 0xFFFF_FFFF << 32);
+        assert_eq!(h.with_ident_hash(1).raw(), (0xFFFF_FFFF << 32) | 1);
+        assert_eq!(h.with_tag(Tag::VALUE).raw(), (1 << 32) | 0xDEAD_BEEF);
+        assert_eq!(Header1::default().raw(), 0);
+        assert!(format!("{h:?}").contains("0xdeadbeef"));
+    }
+
+    #[test]
+    fn tags_follow_adr_002() {
+        assert!(Tag::RUNTIME.is_runtime() && !Tag::RUNTIME.is_value());
+        assert!(Tag::VALUE.is_value() && !Tag::VALUE.is_runtime());
+        assert_eq!((Tag::subdivision(0), Tag::subdivision(1)), (None, None));
+        assert_eq!(Tag::subdivision(2), Some(Tag(2)));
+        assert_eq!(Tag(2).subdivision_index(), Some(2));
+        assert_eq!(
+            (
+                Tag::RUNTIME.subdivision_index(),
+                Tag::VALUE.subdivision_index()
+            ),
+            (None, None)
+        );
+        assert_eq!(Tag(u32::MAX).subdivision_index(), Some(u32::MAX));
+    }
+
+    #[test]
+    #[should_panic(expected = "24-bit field")]
+    fn oversized_size_is_rejected() {
+        let _ = Header0::new(
+            ClassIndex::new(0).unwrap(),
+            Format::Pointers,
+            Branch::Identity,
+            Header0::MAX_SIZE + 1,
+        );
+    }
+}

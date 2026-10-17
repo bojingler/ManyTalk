@@ -1,9 +1,33 @@
-//! Oop tagging, object header layout, object IDs and error categories; no logic.
+//! Oop tagging, object header layout, object IDs and error categories; no logic beyond bit
+//! manipulation and newtypes.
 //!
-//! Specification: §1–2, §4.11.4; ADR-001.
+//! Specification: §1 (object model — the identity/value branch and completion bits), §2 (identity
+//! hashes and stable 64-bit object IDs), §3.2 (a tagged word is the atomic reference unit),
+//! §4.11.4 (error categories), §27.6 (allocation classes). ADR-001 fixes the header layout and the
+//! ID encoding (binding), ADR-002 the semantics of the H1 ownership tag, ADR-006 hook 2 the
+//! reserved header bits and the reserved oop tag for deferred references (§25).
 //!
-//! Milestone M0 skeleton: this crate fixes its place in the dependency graph; its
-//! contents arrive with the milestones listed in `docs/roadmap.md`.
+//! # Invariants maintained
+//!
+//! - Every field of [`Header0`] and [`Header1`] occupies exactly the bit range of ADR-001; the
+//!   fields never overlap, and every accessor round-trips its maximum value (tested exhaustively
+//!   in this crate).
+//! - An [`Oop`] is one of: the null word, an 8-byte-aligned heap reference, a SmallInteger, a
+//!   Character, the reserved SmallFloat pattern, or the reserved deferred-reference pattern.
+//!   Nothing in this crate can produce a deferred reference; only [`Oop::is_deferred`] exists.
+//! - An [`ObjectId`] is a 48-bit counter value plus 16 reserved high bits that are stored and
+//!   returned verbatim and never interpreted (decision D5).
+//!
+//! This crate performs no allocation, no I/O and no `unsafe` operations; it only names bits.
+// The workspace denies `unsafe_code`; this crate is one of the two allowed to opt in (ADR-007),
+// but its current contents need none and the allowance is left unused on purpose.
 
-// This crate owns raw heap access. Every `unsafe` block carries a `// SAFETY:` comment (ADR-007).
-#![allow(unsafe_code)]
+mod categories;
+mod header;
+mod ids;
+mod oop;
+
+pub use categories::{AllocationClass, ErrorCategory};
+pub use header::{Branch, ClassIndex, Format, Header0, Header1, Tag};
+pub use ids::{AttemptId, InvalidObjectId, ObjectId, WorkerId};
+pub use oop::{Oop, OopKind};

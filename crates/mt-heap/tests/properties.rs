@@ -1,0 +1,1230 @@
+//! Property suite ported from `spikes/toy-heap` into production shape: fuzzed object graphs with
+//! a shadow model across collections and save/restore at other bases, identity-hash and ID
+//! stability (§2.1, §2.2), the Feistel bijection, ID exhaustion, order-free IDs, per-attempt
+//! chunks (ADR-006 hook 11), `Roots` rewriting, weak slots, value completion, gc_stress and
+//! image corruption (ADR-005).
+
+use std::collections::{HashMap, HashSet};
+
+use mt_core::{
+    AllocationClass, AttemptId, Branch, ClassIndex, Format, ObjectId, Oop, Tag, WorkerId,
+};
+use mt_heap::{
+    AllocError, AllocRequest, AttemptError, ClassRecord, Heap, HeapConfig, ImageError, ImageMeta,
+    ImmediateClasses, RootSet, Roots, SPACE_STRIDE, feistel48, feistel48_inverse, mix64,
+};
+
+const BASE_A: u64 = 0x0000_1000_0000_0000;
+const BASE_B: u64 = 0x0000_7F00_0000_0000;
+const W0: WorkerId = WorkerId(0);
+const W1: WorkerId = WorkerId(1);
+
+fn class(i: u32) -> ClassIndex {
+    ClassIndex::new(i).unwrap()
+}
+
+fn heap(seed: u64, workers: u32) -> Heap {
+    Heap::new(HeapConfig {
+        base: BASE_A,
+        initial_words: 1 << 16,
+        max_words: 1 << 28,
+        workers,
+        id_key: mix64(seed),
+        ..HeapConfig::default()
+    })
+}
+
+fn record(format: Format, branch: Branch, size: u32) -> ClassRecord {
+    ClassRecord {
+        name_symbol: Oop::NULL,
+        class_object: Oop::NULL,
+        format,
+        branch,
+        instance_size: size,
+        superclass: None,
+        descriptor: None,
+    }
+}
+
+/// splitmix64.
+struct Rng(u64);
+
+impl Rng {
+    fn next(&mut self) -> u64 {
+        self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+        mix64(self.0)
+    }
+
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n
+    }
+
+    fn chance(&mut self, percent: u64) -> bool {
+        self.below(100) < percent
+    }
+}
+
+/// Shadow of one object; model references in `data` are `(index + 1) << 3`.
+#[derive(Clone)]
+struct MObj {
+    class: u32,
+    format: Format,
+    hash: u32,
+    id: Option<ObjectId>,
+    data: Vec<u64>,
+    bytes: Vec<u8>,
+}
+
+/// Random graph driver: `roots[k]` always mirrors `model[root_models[k]]`.
+struct Fuzz {
+    rng: Rng,
+    model: Vec<MObj>,
+    root_models: Vec<usize>,
+    roots: RootSet,
+    /// Every ID ever issued in the run (survives the death of its object).
+    issued: HashSet<u64>,
+}
+
+impl Fuzz {
+    fn new(seed: u64) -> Fuzz {
+        Fuzz {
+            rng: Rng(seed),
+            model: Vec::new(),
+            root_models: Vec::new(),
+            roots: RootSet::new(),
+            issued: HashSet::new(),
+        }
+    }
+
+    fn mref(m: usize) -> u64 {
+        (m as u64 + 1) << 3
+    }
+
+    /// `n` objects (5 % word, 5 % byte objects) whose slots mix nil, SmallIntegers and references
+    /// to current roots; `garbage_percent` of them stay unrooted.
+    fn grow(&mut self, heap: &mut Heap, worker: WorkerId, n: usize, garbage_percent: u64) {
+        for _ in 0..n {
+            let format = match self.rng.below(20) {
+                0 => Format::Words,
+                1 => Format::Bytes,
+                _ => Format::Pointers,
+            };
+            let len = if format == Format::Pointers {
+                self.rng.below(7) as usize
+            } else {
+                1 + self.rng.below(12) as usize
+            };
+            let class = self.rng.below(1000) as u32;
+            let r = heap
+                .alloc(
+                    worker,
+                    &mut self.roots,
+                    AllocRequest::new(ClassIndex::new(class).unwrap(), format, len),
+                )
+                .unwrap();
+            let (mut data, mut bytes) = (Vec::new(), Vec::new());
+            for i in 0..len {
+                match format {
+                    Format::Bytes => {
+                        let b = self.rng.next() as u8;
+                        heap.set_byte(r, i, b);
+                        bytes.push(b);
+                    }
+                    Format::Words => {
+                        let v = self.rng.next();
+                        heap.set_word(r, i, v);
+                        data.push(v);
+                    }
+                    _ => {
+                        let (hw, mw) = match self.rng.below(10) {
+                            0..=3 => (heap.nil(), 0),
+                            4..=6 => {
+                                let v =
+                                    Oop::small_integer((self.rng.next() >> 24) as i64 - (1 << 39))
+                                        .unwrap();
+                                (v, v.raw())
+                            }
+                            _ if self.roots.is_empty() => (heap.nil(), 0),
+                            _ => {
+                                let k = self.rng.below(self.roots.len() as u64) as usize;
+                                (self.roots[k], Self::mref(self.root_models[k]))
+                            }
+                        };
+                        heap.set_slot(r, i, hw);
+                        data.push(mw);
+                    }
+                }
+            }
+            self.model.push(MObj {
+                class,
+                format,
+                hash: heap.ident_hash(r),
+                id: None,
+                data,
+                bytes,
+            });
+            if !self.rng.chance(garbage_percent) {
+                self.roots.push(r);
+                self.root_models.push(self.model.len() - 1);
+            }
+        }
+    }
+
+    /// `n` random stores into rooted pointer objects (cycles and back edges).
+    fn mutate(&mut self, heap: &mut Heap, n: usize) {
+        for _ in 0..n {
+            if self.roots.is_empty() {
+                return;
+            }
+            let k = self.rng.below(self.roots.len() as u64) as usize;
+            let (r, m) = (self.roots[k], self.root_models[k]);
+            if self.model[m].format != Format::Pointers || self.model[m].data.is_empty() {
+                continue;
+            }
+            let i = self.rng.below(self.model[m].data.len() as u64) as usize;
+            let (hw, mw) = if self.rng.chance(70) {
+                let t = self.rng.below(self.roots.len() as u64) as usize;
+                (self.roots[t], Self::mref(self.root_models[t]))
+            } else {
+                let v = Oop::small_integer(self.rng.below(1 << 40) as i64 - (1 << 39)).unwrap();
+                (v, v.raw())
+            };
+            heap.set_slot(r, i, hw);
+            self.model[m].data[i] = mw;
+        }
+    }
+
+    fn drop_roots(&mut self, percent: u64) {
+        let mut k = 0;
+        while k < self.roots.len() {
+            if self.rng.chance(percent) {
+                self.roots.swap_remove(k);
+                self.root_models.swap_remove(k);
+            } else {
+                k += 1;
+            }
+        }
+    }
+
+    /// IDs for about `percent` of the roots: a repeat answers the same ID, a first request an ID
+    /// never issued before in this run, and the top 16 bits are zero.
+    fn take_ids(&mut self, heap: &mut Heap, worker: WorkerId, percent: u64) {
+        for k in 0..self.roots.len() {
+            if !self.rng.chance(percent) {
+                continue;
+            }
+            let id = heap.object_id(worker, self.roots[k]).unwrap();
+            assert_eq!(id.reserved(), 0, "top 16 bits of an ID must be zero");
+            let m = &mut self.model[self.root_models[k]];
+            match m.id {
+                Some(old) => assert_eq!(old, id, "ID changed"),
+                None => {
+                    assert!(self.issued.insert(id.raw()), "ID {id:?} issued twice");
+                    m.id = Some(id);
+                }
+            }
+        }
+    }
+
+    /// Deep comparison of everything reachable: header fields, hash, ID, contents and graph
+    /// shape (a bijection between live heap objects and reachable model objects). Returns the
+    /// number of reachable objects with an ID.
+    fn check(&self, heap: &Heap) -> usize {
+        let mut seen: HashMap<Oop, usize> = HashMap::new();
+        let mut seen_m = vec![Oop::NULL; self.model.len()];
+        let mut stack: Vec<(Oop, usize)> = self
+            .roots
+            .iter()
+            .copied()
+            .zip(self.root_models.iter().copied())
+            .collect();
+        let mut with_id = 0;
+        while let Some((r, m)) = stack.pop() {
+            if let Some(&pm) = seen.get(&r) {
+                assert_eq!(pm, m, "{r:?} stands for two model objects");
+                continue;
+            }
+            assert!(seen_m[m].is_null(), "model object {m} has two heap objects");
+            assert!(heap.contains(r), "{r:?} is not in the active space");
+            seen.insert(r, m);
+            seen_m[m] = r;
+            let mo = &self.model[m];
+            let h0 = heap.header0(r);
+            assert_eq!(
+                (h0.class_index().get(), h0.format(), h0.branch()),
+                (mo.class, Some(mo.format), Branch::Identity),
+                "header of {m}"
+            );
+            assert_eq!(
+                heap.len(r),
+                mo.data.len().max(mo.bytes.len()),
+                "length of {m}"
+            );
+            assert_eq!(h0.has_id(), mo.id.is_some(), "HAS_ID of {m}");
+            assert_eq!(heap.ident_hash(r), mo.hash, "hash of {m} changed");
+            assert_eq!(heap.peek_id(r), mo.id, "ID of {m}");
+            assert_eq!(heap.attempt_of(r), None);
+            with_id += mo.id.is_some() as usize;
+            match mo.format {
+                Format::Bytes => assert_eq!(heap.bytes(r), &mo.bytes[..], "bytes of {m}"),
+                Format::Words => (0..mo.data.len())
+                    .for_each(|i| assert_eq!(heap.word(r, i), mo.data[i], "word {i} of {m}")),
+                _ => {
+                    for (i, &mw) in mo.data.iter().enumerate() {
+                        let hw = heap.slot(r, i);
+                        if mw == 0 {
+                            assert_eq!(hw, heap.nil(), "slot {i} of {m} should be nil");
+                        } else if Oop::from_raw(mw).is_small_integer() {
+                            assert_eq!(hw.raw(), mw, "slot {i} of {m}");
+                        } else {
+                            assert!(hw.is_reference(), "slot {i} of {m} lost its reference");
+                            stack.push((hw, (mw >> 3) as usize - 1));
+                        }
+                    }
+                }
+            }
+        }
+        with_id
+    }
+
+    fn roots_dyn(&mut self) -> [&mut dyn Roots; 1] {
+        [&mut self.roots]
+    }
+}
+
+/// Alternating growth, mutation, ID requests, root drops, two collections and (every second
+/// round) save/restore at a new base; the model is deep-compared after every step.
+fn fuzz(seed: u64, total: usize, rounds: usize, gc_stress: bool) -> Fuzz {
+    let mut heap = heap(seed, 2);
+    heap.set_gc_stress(gc_stress);
+    let mut fz = Fuzz::new(seed);
+    let (mut collections, mut pause) = (0, std::time::Duration::ZERO);
+    for round in 0..rounds {
+        let worker = WorkerId((round % 2) as u32);
+        fz.grow(&mut heap, worker, total / rounds, 25);
+        fz.mutate(&mut heap, total / rounds / 2);
+        fz.take_ids(&mut heap, worker, [0, 1, 10, 100][round % 4]);
+        fz.check(&heap);
+        fz.drop_roots(30);
+        fz.check(&heap);
+        heap.collect(&mut fz.roots_dyn());
+        let with_id = fz.check(&heap);
+        assert_eq!(
+            heap.id_table().len(),
+            with_id,
+            "IdTable keeps entries for dead objects"
+        );
+        heap.collect(&mut fz.roots_dyn());
+        assert_eq!(fz.check(&heap), with_id);
+        if round % 2 == 1 {
+            let image = heap
+                .save(&mut fz.roots_dyn(), &ImageMeta::default())
+                .unwrap();
+            let loaded = Heap::load(&image, BASE_B + round as u64 * 2 * SPACE_STRIDE).unwrap();
+            let mut restored = loaded.heap;
+            restored.set_gc_stress(gc_stress);
+            assert_ne!(restored.base(), heap.base());
+            fz.roots = RootSet { oops: loaded.roots };
+            assert_eq!(fz.check(&restored), with_id);
+            assert_eq!(restored.id_table().len(), with_id);
+            assert_eq!(restored.id_generator(), heap.id_generator());
+            assert_eq!(restored.hash_stream_state(W0), heap.hash_stream_state(W0));
+            assert_eq!(restored.hash_stream_state(W1), heap.hash_stream_state(W1));
+            collections += heap.stats().collections;
+            pause += heap.stats().total_pause;
+            heap = restored;
+        }
+    }
+    assert!(fz.issued.iter().all(|id| id >> 48 == 0));
+    assert!(fz.issued.len() > total / 20, "the fuzz did exercise IDs");
+    assert_eq!(heap.stats().discarded_refs_cleared, 0);
+    collections += heap.stats().collections;
+    pause += heap.stats().total_pause;
+    eprintln!(
+        "fuzz seed {seed}: {} objects, {} IDs issued, {} live roots, {rounds} rounds, {collections} collections, {pause:?} total pause",
+        fz.model.len(),
+        fz.issued.len(),
+        fz.roots.len()
+    );
+    fz
+}
+
+#[test]
+fn fuzz_10k_graphs() {
+    for seed in 1..=6 {
+        fuzz(seed, 10_000, 8, false);
+    }
+}
+
+#[test]
+fn fuzz_100k_graph() {
+    fuzz(77, 100_000, 10, false);
+}
+
+#[test]
+fn fuzz_1m_graph() {
+    // The full million runs in release (the gate `scripts/check.sh` tests in debug, where this
+    // run alone would take ten seconds).
+    fuzz(
+        99,
+        if cfg!(debug_assertions) {
+            250_000
+        } else {
+            1_000_000
+        },
+        10,
+        false,
+    );
+}
+
+#[test]
+fn fuzz_under_gc_stress_collects_at_every_allocation() {
+    let fz = fuzz(5, 1_500, 4, true);
+    assert!(fz.model.len() >= 1_500);
+}
+
+#[test]
+fn feistel_is_a_bijection_on_2p20_consecutive_inputs() {
+    let key = 0x0123_4567_89AB_CDEF;
+    let mut seen = HashSet::with_capacity(1 << 20);
+    for x in (0..1u64 << 20).chain(ObjectId::COUNTER_LIMIT - 1000..ObjectId::COUNTER_LIMIT) {
+        let y = feistel48(key, x);
+        assert!(y < ObjectId::COUNTER_LIMIT, "top 16 bits must be zero");
+        assert!(seen.insert(y), "collision at {x}");
+        assert_eq!(feistel48_inverse(key, y), x);
+    }
+    assert_ne!(feistel48(key, 1), feistel48(key ^ 1, 1), "the key matters");
+}
+
+/// Spearman rank correlation of two equally long samples without ties.
+fn spearman(xs: &[u64], ys: &[u64]) -> f64 {
+    let n = xs.len();
+    let ranks = |v: &[u64]| {
+        let mut idx: Vec<usize> = (0..n).collect();
+        idx.sort_by_key(|&i| v[i]);
+        let mut r = vec![0f64; n];
+        idx.iter()
+            .enumerate()
+            .for_each(|(rank, &i)| r[i] = rank as f64);
+        r
+    };
+    let d2: f64 = ranks(xs)
+        .iter()
+        .zip(ranks(ys))
+        .map(|(a, b)| (a - b) * (a - b))
+        .sum();
+    1.0 - 6.0 * d2 / (n as f64 * (n as f64 * n as f64 - 1.0))
+}
+
+#[test]
+fn ids_carry_no_allocation_order() {
+    let mut heap = heap(0xC0FFEE, 1);
+    let mut roots = RootSet::new();
+    let (mut order, mut ids) = (Vec::new(), Vec::new());
+    for i in 0..100_000u64 {
+        let r = heap
+            .alloc(W0, &mut roots, AllocRequest::pointers(class(1), 1))
+            .unwrap();
+        roots.push(r);
+        let id = heap.object_id(W0, r).unwrap();
+        assert_eq!(id.reserved(), 0);
+        order.push(i);
+        ids.push(id.raw());
+    }
+    assert_eq!(
+        ids.iter().collect::<HashSet<_>>().len(),
+        ids.len(),
+        "IDs unique"
+    );
+    let rho = spearman(&order, &ids);
+    eprintln!("Spearman rho(allocation order, ID) over 100 k objects = {rho:+.5}");
+    assert!(rho.abs() < 0.05, "Spearman rho = {rho}");
+}
+
+#[test]
+fn exhaustion_is_an_error_not_a_wrap() {
+    let mut heap = heap(42, 2);
+    heap.id_generator_mut()
+        .advance_high_water_mark(ObjectId::COUNTER_LIMIT - 1500); // one full block, one short
+    let mut roots = RootSet::new();
+    let mut issued = HashSet::new();
+    for _ in 0..1500 {
+        let r = heap
+            .alloc(W0, &mut roots, AllocRequest::pointers(class(1), 0))
+            .unwrap();
+        roots.push(r);
+        let id = heap.object_id(W0, r).unwrap();
+        assert!(id.reserved() == 0 && issued.insert(id));
+    }
+    let r = heap
+        .alloc(W1, &mut roots, AllocRequest::pointers(class(1), 0))
+        .unwrap();
+    assert_eq!(heap.object_id(W0, r), Err(mt_heap::IdExhausted));
+    assert_eq!(
+        heap.object_id(W1, r),
+        Err(mt_heap::IdExhausted),
+        "every worker is exhausted"
+    );
+    assert_eq!(
+        (
+            heap.id_generator().high_water_mark(),
+            heap.has_id(r),
+            heap.peek_id(r)
+        ),
+        (ObjectId::COUNTER_LIMIT, false, None),
+        "no wrap, no trace"
+    );
+    let existing = roots[7];
+    assert_eq!(
+        heap.object_id(W0, existing),
+        Ok(heap.peek_id(existing).unwrap()),
+        "old IDs still answer"
+    );
+}
+
+#[test]
+fn hash_stream_is_address_independent_and_per_worker() {
+    let mut a = heap(7, 2);
+    let mut b = Heap::new(HeapConfig {
+        base: BASE_B,
+        ..*a.config()
+    });
+    let mut roots = RootSet::new();
+    for i in 0..1000 {
+        let ra = a
+            .alloc(W0, &mut roots, AllocRequest::pointers(class(1), i % 3))
+            .unwrap();
+        let rb = b
+            .alloc(
+                W0,
+                &mut roots,
+                AllocRequest::pointers(class(1), (i + 1) % 5),
+            )
+            .unwrap();
+        assert_ne!(ra, rb, "different addresses");
+        assert_eq!(
+            a.ident_hash(ra),
+            b.ident_hash(rb),
+            "same stream position, same hash"
+        );
+        let rw = a
+            .alloc(W1, &mut roots, AllocRequest::pointers(class(1), 0))
+            .unwrap();
+        assert_ne!(
+            a.ident_hash(rw),
+            a.ident_hash(ra),
+            "workers have independent streams"
+        );
+        roots.clear();
+    }
+}
+
+#[test]
+fn ids_are_never_reissued_after_death_and_dead_entries_leave_the_table() {
+    let mut heap = heap(99, 1);
+    let mut roots = RootSet::new();
+    let mut issued = HashSet::new();
+    for round in 0..20 {
+        for _ in 0..500 {
+            let r = heap
+                .alloc(W0, &mut roots, AllocRequest::pointers(class(1), 2))
+                .unwrap();
+            roots.push(r);
+            assert!(
+                issued.insert(heap.object_id(W0, r).unwrap()),
+                "re-issued ID"
+            );
+        }
+        assert_eq!(heap.id_table().len(), 500 * (round % 2 + 1));
+        if round % 2 == 1 {
+            roots.clear(); // everything dies
+        }
+        heap.collect(&mut [&mut roots]);
+        assert_eq!(
+            heap.id_table().len(),
+            roots.len(),
+            "IdTable holds exactly the live ID'd objects"
+        );
+    }
+    assert_eq!(issued.len(), 10_000);
+}
+
+#[test]
+fn restore_at_a_different_base_is_identical_up_to_relocation() {
+    let mut heap = heap(0x5EED, 2);
+    let mut fz = Fuzz::new(5);
+    fz.grow(&mut heap, W0, 20_000, 20);
+    fz.mutate(&mut heap, 5_000);
+    fz.take_ids(&mut heap, W1, 50);
+    let image = heap
+        .save(&mut fz.roots_dyn(), &ImageMeta::default())
+        .unwrap();
+    let with_id = fz.check(&heap);
+    let loaded = Heap::load(&image, BASE_B).unwrap();
+    let mut restored = loaded.heap;
+    let saved_roots = std::mem::replace(&mut fz.roots, RootSet { oops: loaded.roots });
+    assert_eq!(fz.check(&restored), with_id);
+    assert_eq!(restored.used_words(), heap.used_words());
+    assert_eq!(restored.chunks().len(), heap.chunks().len());
+    let (ba, bb) = (heap.base(), restored.base());
+    for (ca, cb) in heap.chunks().iter().zip(restored.chunks()) {
+        assert_eq!(
+            (ca.start, ca.top, ca.attempt),
+            (cb.start, cb.top, cb.attempt)
+        );
+        for (&a, &b) in saved_roots.iter().zip(fz.roots.iter()) {
+            assert_eq!(a.raw() - ba, b.raw() - bb);
+        }
+        for (&a, &b) in heap.raw_words()[ca.start..ca.top]
+            .iter()
+            .zip(&restored.raw_words()[cb.start..cb.top])
+        {
+            let (oa, ob) = (Oop::from_raw(a), Oop::from_raw(b));
+            assert!(
+                a == b || (oa.is_reference() && ob.is_reference() && a - ba == b - bb),
+                "{a:#x} vs {b:#x}"
+            );
+        }
+    }
+    assert_eq!(
+        (
+            restored.id_generator(),
+            restored.hash_stream_state(W0),
+            restored.hash_stream_state(W1)
+        ),
+        (
+            heap.id_generator(),
+            heap.hash_stream_state(W0),
+            heap.hash_stream_state(W1)
+        )
+    );
+    // Worker 1 used part of a block; the remainder is abandoned: the next counter value in the
+    // restored heap is at or beyond the saved high-water mark, never a reused one.
+    let r = restored
+        .alloc(W0, &mut fz.roots, AllocRequest::pointers(class(1), 0))
+        .unwrap();
+    let id = restored.object_id(W0, r).unwrap();
+    assert!(
+        feistel48_inverse(restored.id_generator().key(), id.counter())
+            >= heap.id_generator().high_water_mark()
+    );
+    assert!(!fz.issued.contains(&id.raw()));
+}
+
+#[test]
+fn corrupt_images_are_rejected_without_panicking() {
+    let mut heap = heap(11, 1);
+    let mut fz = Fuzz::new(11);
+    fz.grow(&mut heap, W0, 300, 20);
+    fz.mutate(&mut heap, 100);
+    fz.take_ids(&mut heap, W0, 50);
+    let image = heap
+        .save(
+            &mut fz.roots_dyn(),
+            &ImageMeta {
+                bytecode_version: 3,
+                corpus_content_hash: [7; 32],
+                flags: 1,
+            },
+        )
+        .unwrap();
+    let ok = Heap::load(&image, BASE_B).unwrap();
+    assert_eq!(
+        ok.meta,
+        ImageMeta {
+            bytecode_version: 3,
+            corpus_content_hash: [7; 32],
+            flags: 1
+        }
+    );
+    assert_eq!(ok.heap.hash_salt(), heap.hash_salt());
+    assert_eq!(
+        Heap::load(&image[8..], BASE_B).err(),
+        Some(ImageError::BadMagic)
+    );
+    assert_eq!(
+        Heap::load(
+            &[
+                image[..8].to_vec(),
+                9u64.to_le_bytes().to_vec(),
+                image[16..].to_vec()
+            ]
+            .concat(),
+            BASE_B
+        )
+        .err(),
+        Some(ImageError::UnsupportedVersion(9))
+    );
+    for cut in (0..image.len()).step_by(8).chain([image.len() - 1]) {
+        assert!(
+            Heap::load(&image[..cut], BASE_B).is_err(),
+            "truncated at {cut} loads"
+        );
+    }
+    assert!(
+        Heap::load(&[&image[..], &[0; 8]].concat(), BASE_B).is_err(),
+        "trailing bytes"
+    );
+    // Every word flipped in turn: rejected or loaded consistently, never a panic. Plain word and
+    // byte objects, hash fields and the builder's header fields may legitimately absorb a flip.
+    let (mut rejected, mut accepted) = (0, 0);
+    for pos in (0..image.len()).step_by(8) {
+        for bit in [0, 3, 17, 40, 63] {
+            let mut bad = image.clone();
+            bad[pos + bit / 8] ^= 1 << (bit % 8);
+            match Heap::load(&bad, BASE_B) {
+                Ok(_) => accepted += 1,
+                Err(_) => rejected += 1,
+            }
+        }
+    }
+    eprintln!("corruption sweep: {rejected} rejected, {accepted} absorbed");
+    assert!(rejected > 1000);
+    // Targeted corruptions that must be rejected: the saved base, the nil root, the chunk
+    // directory, collector bits and an unassigned format in the first object's header.
+    let metadata = 80 + 3 * 24;
+    let heap_segment =
+        u64::from_le_bytes(image[80 + 24 + 8..80 + 24 + 16].try_into().unwrap()) as usize;
+    let first_header = heap_segment
+        + 8
+        + 16 * u64::from_le_bytes(image[heap_segment..heap_segment + 8].try_into().unwrap())
+            as usize;
+    for (offset, bit, what) in [
+        (metadata, 0, "misaligned base"),
+        (metadata, 40, "base moved"),
+        (metadata + 8, 3, "nil root"),
+        (heap_segment + 16, 0, "chunk top"),
+        (first_header, 1, "FORWARDED"),
+        (first_header, 13, "format"),
+    ] {
+        let mut bad = image.clone();
+        bad[offset + bit / 8] ^= 1 << (bit % 8);
+        assert!(
+            matches!(Heap::load(&bad, BASE_B), Err(ImageError::Corrupt(_))),
+            "{what} should be rejected"
+        );
+    }
+}
+
+#[test]
+fn attempt_chunks_discard_reclaims_exactly_the_discarded_objects() {
+    let mut heap = heap(3, 2);
+    let mut roots = RootSet::new();
+    let alloc = |heap: &mut Heap, roots: &mut RootSet, w: WorkerId, n: usize| -> Vec<Oop> {
+        (0..n)
+            .map(|_| {
+                let r = heap
+                    .alloc(w, roots, AllocRequest::pointers(class(2), 1))
+                    .unwrap();
+                roots.push(r);
+                r
+            })
+            .collect()
+    };
+    let collected = |heap: &mut Heap, roots: &mut RootSet| {
+        let before = heap.stats().objects_copied;
+        heap.collect(&mut [roots]);
+        heap.stats().objects_copied - before
+    };
+    let a = alloc(&mut heap, &mut roots, W0, 100);
+    heap.begin_attempt(W0, AttemptId(1));
+    assert_eq!(
+        heap.end_attempt(W0, AttemptId(2)),
+        Err(AttemptError::NotCurrent(W0))
+    );
+    let b = alloc(&mut heap, &mut roots, W0, 100);
+    assert_eq!(
+        heap.discard_attempt(AttemptId(1)),
+        Err(AttemptError::StillOpen(W0))
+    );
+    heap.end_attempt(W0, AttemptId(1)).unwrap();
+    heap.begin_attempt(W1, AttemptId(2));
+    let c = alloc(&mut heap, &mut roots, W1, 100);
+    heap.end_attempt(W1, AttemptId(2)).unwrap();
+    assert_eq!(
+        heap.stats().collections,
+        0,
+        "no collection yet, so the local oops are current"
+    );
+    for i in 0..100 {
+        heap.set_slot(a[i], 0, b[i]); // committed objects pointing into the attempt
+        heap.set_slot(c[i], 0, a[i]);
+        assert_eq!(
+            (
+                heap.attempt_of(a[i]),
+                heap.attempt_of(b[i]),
+                heap.attempt_of(c[i])
+            ),
+            (None, Some(AttemptId(1)), Some(AttemptId(2)))
+        );
+    }
+    let ids: Vec<ObjectId> = b.iter().map(|&o| heap.object_id(W0, o).unwrap()).collect();
+    assert_eq!(heap.open_attempt(), Some(AttemptId(1)));
+    assert_eq!(
+        heap.save(&mut [&mut roots], &ImageMeta::default()),
+        Err(ImageError::AttemptOpen(AttemptId(1)))
+    );
+    assert!(heap.discard_attempt(AttemptId(1)).unwrap() >= 1);
+    assert!(heap.commit_attempt(AttemptId(2), None).unwrap() >= 1);
+    assert_eq!((heap.attempt_of(c[0]), heap.open_attempt()), (None, None));
+    assert_eq!(
+        collected(&mut heap, &mut roots),
+        200,
+        "a and c survive, b is gone"
+    );
+    assert_eq!(
+        heap.stats().discarded_refs_cleared,
+        200,
+        "100 roots and 100 slots cleared"
+    );
+    assert_eq!(roots.iter().filter(|o| o.is_null()).count(), 100);
+    for i in 0..100 {
+        assert_eq!(heap.slot(roots[i], 0), heap.nil(), "a[{i}] slot cleared");
+    }
+    assert_eq!(
+        heap.id_table().len(),
+        0,
+        "IDs of discarded objects are gone"
+    );
+    // Nested attempts: a child committed into its parent dies with the parent's discard; an
+    // attempt open across a collection keeps its label.
+    roots.retain(|o| !o.is_null());
+    heap.begin_attempt(W0, AttemptId(3));
+    let d = alloc(&mut heap, &mut roots, W0, 10);
+    heap.begin_attempt(W0, AttemptId(4));
+    let e = alloc(&mut heap, &mut roots, W0, 10);
+    heap.end_attempt(W0, AttemptId(4)).unwrap();
+    heap.commit_attempt(AttemptId(4), Some(AttemptId(3)))
+        .unwrap();
+    assert_eq!(collected(&mut heap, &mut roots), 220);
+    for (k, &o) in roots.iter().enumerate() {
+        assert_eq!(
+            heap.attempt_of(o),
+            (k >= 200).then_some(AttemptId(3)),
+            "root {k}"
+        );
+    }
+    assert_eq!(heap.current_attempt(W0), Some(AttemptId(3)));
+    let f = alloc(&mut heap, &mut roots, W0, 5);
+    heap.end_attempt(W0, AttemptId(3)).unwrap();
+    heap.discard_attempt(AttemptId(3)).unwrap();
+    assert_eq!(collected(&mut heap, &mut roots), 200, "d, e and f are gone");
+    assert_eq!(
+        roots.iter().filter(|o| o.is_null()).count(),
+        d.len() + e.len() + f.len()
+    );
+    let mut fresh = Vec::new();
+    for _ in 0..100 {
+        let r = heap
+            .alloc(W0, &mut roots, AllocRequest::pointers(class(2), 0))
+            .unwrap();
+        roots.push(r);
+        fresh.push(heap.object_id(W0, r).unwrap());
+    }
+    assert!(
+        fresh.iter().all(|id| !ids.contains(id)),
+        "IDs of discarded objects are never re-issued"
+    );
+}
+
+/// A holder with several fields, each a root.
+struct Holder {
+    a: Oop,
+    b: Oop,
+    table: HashMap<&'static str, Oop>,
+}
+
+impl Roots for Holder {
+    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        visitor(&mut self.a);
+        visitor(&mut self.b);
+        self.table.values_mut().for_each(visitor);
+    }
+}
+
+#[test]
+fn roots_are_rewritten_in_place_and_weak_slots_are_cleared() {
+    let mut heap = heap(8, 1);
+    let mut scratch = RootSet::new();
+    let make = |heap: &mut Heap, scratch: &mut RootSet, format| {
+        heap.alloc(W0, scratch, AllocRequest::new(class(5), format, 3))
+            .unwrap()
+    };
+    let a = make(&mut heap, &mut scratch, Format::Pointers);
+    let b = make(&mut heap, &mut scratch, Format::Pointers);
+    let dying = make(&mut heap, &mut scratch, Format::Pointers);
+    let weak = make(&mut heap, &mut scratch, Format::Weak);
+    let compiled = make(&mut heap, &mut scratch, Format::CompiledCode);
+    heap.set_slot(a, 0, b);
+    heap.set_slot(weak, 0, a);
+    heap.set_slot(weak, 1, dying);
+    heap.set_slot(weak, 2, Oop::small_integer(9).unwrap());
+    heap.set_slot(compiled, 0, dying);
+    let mut holder = Holder {
+        a,
+        b: Oop::small_integer(-1).unwrap(),
+        table: HashMap::from([("weak", weak), ("code", compiled)]),
+    };
+    let (hash_a, hash_w) = (heap.ident_hash(a), heap.ident_hash(weak));
+    let mut extra = vec![b];
+    heap.collect(&mut [&mut holder, &mut extra]);
+    assert_eq!(
+        heap.stats().objects_copied,
+        5,
+        "a, b, weak, compiled, dying (kept by compiled code)"
+    );
+    assert!(
+        holder.a != a
+            && heap.contains(holder.a)
+            && heap.contains(extra[0])
+            && heap.contains(holder.table["weak"])
+    );
+    assert_eq!(
+        holder.b,
+        Oop::small_integer(-1).unwrap(),
+        "immediates are untouched"
+    );
+    assert_eq!(heap.slot(holder.a, 0), extra[0]);
+    assert_eq!(
+        (
+            heap.ident_hash(holder.a),
+            heap.ident_hash(holder.table["weak"])
+        ),
+        (hash_a, hash_w)
+    );
+    let w = holder.table["weak"];
+    assert_eq!(
+        heap.slot(w, 0),
+        holder.a,
+        "weak slot follows the moved referent"
+    );
+    assert!(
+        heap.slot(w, 1).is_reference() && heap.slot(w, 1) == heap.slot(holder.table["code"], 0),
+        "still alive through the compiled code"
+    );
+    assert_eq!(heap.slot(w, 2), Oop::small_integer(9).unwrap());
+    holder.table.remove("code");
+    heap.collect(&mut [&mut holder, &mut extra]);
+    let w = holder.table["weak"];
+    assert_eq!(
+        (heap.slot(w, 1), heap.stats().weak_refs_cleared),
+        (heap.nil(), 1),
+        "dead weak referent cleared to nil"
+    );
+    assert_eq!(heap.stats().objects_copied, 5 + 3);
+}
+
+#[test]
+fn value_completion_sets_hash_and_tag_and_survives_relocation() {
+    let mut heap = heap(21, 1);
+    let mut roots = RootSet::new();
+    let v = heap
+        .alloc(
+            W0,
+            &mut roots,
+            AllocRequest::pointers(class(9), 2)
+                .in_branch(Branch::Value)
+                .with_tag(Tag::subdivision(5).unwrap()),
+        )
+        .unwrap();
+    let i = heap
+        .alloc(W0, &mut roots, AllocRequest::pointers(class(9), 0))
+        .unwrap();
+    roots.extend([v, i]);
+    assert_eq!(
+        (heap.branch(v), heap.is_completed(v), heap.tag(v)),
+        (Branch::Value, false, Tag(5))
+    );
+    assert_eq!(
+        heap.complete_value(i, 1),
+        Err(mt_heap::CompletionError::NotValueBranch)
+    );
+    heap.complete_value(v, 0xFEED_FACE).unwrap();
+    assert_eq!(
+        (heap.is_completed(v), heap.ident_hash(v), heap.tag(v)),
+        (true, 0xFEED_FACE, Tag::VALUE)
+    );
+    assert_eq!(
+        heap.complete_value(v, 1),
+        Err(mt_heap::CompletionError::AlreadyCompleted)
+    );
+    heap.set_tag(i, Tag::subdivision(7).unwrap());
+    heap.collect(&mut [&mut roots]);
+    let image = heap.save(&mut [&mut roots], &ImageMeta::default()).unwrap();
+    let loaded = Heap::load(&image, BASE_B).unwrap();
+    for (h, r) in [(&heap, &roots.oops), (&loaded.heap, &loaded.roots)] {
+        assert_eq!(
+            (
+                h.is_completed(r[0]),
+                h.ident_hash(r[0]),
+                h.tag(r[0]),
+                h.header0(r[0]).branch()
+            ),
+            (true, 0xFEED_FACE, Tag::VALUE, Branch::Value)
+        );
+        assert_eq!(h.tag(r[1]), Tag(7));
+    }
+}
+
+#[test]
+fn byte_word_and_overflow_length_objects() {
+    let mut heap = heap(4, 1);
+    let mut roots = RootSet::new();
+    let s = heap
+        .allocator(W0, &mut [&mut roots])
+        .alloc_bytes(
+            class(3),
+            b"ManyTalk!",
+            Tag::RUNTIME,
+            AllocationClass::Application,
+        )
+        .unwrap();
+    roots.push(s);
+    assert_eq!(
+        (
+            heap.len(s),
+            heap.object_words(s),
+            heap.bytes(s),
+            heap.byte(s, 8)
+        ),
+        (9, 4, &b"ManyTalk!"[..], b'!')
+    );
+    heap.set_byte(s, 0, b'm');
+    heap.bytes_mut(s)[1] = b'A';
+    assert_eq!(heap.bytes(s), b"mAnyTalk!");
+    let w = heap
+        .alloc(W0, &mut roots, AllocRequest::words(class(3), 2))
+        .unwrap();
+    roots.push(w);
+    heap.set_word(w, 1, u64::MAX);
+    assert_eq!((heap.word(w, 0), heap.word(w, 1)), (0, u64::MAX));
+    let big_len = mt_core::Header0::MAX_SIZE as usize + 1;
+    let big = heap
+        .alloc(W0, &mut roots, AllocRequest::bytes(class(3), big_len))
+        .unwrap();
+    roots.push(big);
+    assert!(heap.header0(big).overflow_length());
+    assert_eq!(
+        (heap.len(big), heap.object_words(big)),
+        (big_len, 3 + big_len / 8)
+    );
+    heap.set_byte(big, big_len - 1, 0xAB);
+    heap.collect(&mut [&mut roots]);
+    assert_eq!(
+        (
+            heap.bytes(roots[0]),
+            heap.word(roots[1], 1),
+            heap.len(roots[2]),
+            heap.byte(roots[2], big_len - 1)
+        ),
+        (&b"mAnyTalk!"[..], u64::MAX, big_len, 0xAB)
+    );
+    assert_eq!(
+        heap.alloc(
+            W0,
+            &mut roots,
+            AllocRequest::bytes(class(3), mt_heap::MAX_LEN + 1)
+        ),
+        Err(AllocError::LengthTooLarge(mt_heap::MAX_LEN + 1))
+    );
+}
+
+#[test]
+fn class_table_oops_are_roots_and_immediates_resolve() {
+    let mut heap = heap(12, 1);
+    let mut roots = RootSet::new();
+    let name = heap
+        .allocator(W0, &mut [&mut roots])
+        .alloc_bytes(
+            class(0),
+            b"Point",
+            Tag::RUNTIME,
+            AllocationClass::Application,
+        )
+        .unwrap();
+    let nil = heap
+        .alloc(W0, &mut roots, AllocRequest::pointers(class(0), 0))
+        .unwrap();
+    heap.set_nil(nil);
+    let symbol_class = heap
+        .classes_mut()
+        .define(record(Format::Bytes, Branch::Identity, 0))
+        .unwrap();
+    let point = heap
+        .classes_mut()
+        .define(ClassRecord {
+            name_symbol: name,
+            superclass: Some(symbol_class),
+            ..record(Format::Pointers, Branch::Value, 2)
+        })
+        .unwrap();
+    heap.classes_mut().set_immediates(ImmediateClasses {
+        small_integer: Some(symbol_class),
+        ..ImmediateClasses::default()
+    });
+    let p = heap
+        .allocator(W0, &mut [&mut roots])
+        .instantiate(point, 0, Tag::RUNTIME, AllocationClass::Admission)
+        .unwrap();
+    heap.set_image_root(p);
+    assert_eq!(
+        (
+            heap.len(p),
+            heap.branch(p),
+            heap.class_index(p),
+            heap.slot(p, 0)
+        ),
+        (2, Branch::Value, point, nil)
+    );
+    assert_eq!(
+        heap.allocator(W0, &mut [&mut roots]).instantiate(
+            class(77),
+            0,
+            Tag::RUNTIME,
+            AllocationClass::Application
+        ),
+        Err(AllocError::NoSuchClass(class(77)))
+    );
+    assert_eq!(
+        (
+            heap.class_index_of(Oop::small_integer(3).unwrap()),
+            heap.class_index_of(Oop::character(65).unwrap()),
+            heap.class_index_of(Oop::NULL)
+        ),
+        (Some(symbol_class), None, None)
+    );
+    assert_eq!(heap.alloc_stats().count, [2, 1, 0, 0]);
+    heap.collect(&mut [&mut roots]);
+    let image = heap.save(&mut [&mut roots], &ImageMeta::default()).unwrap();
+    let loaded = Heap::load(&image, BASE_B).unwrap();
+    for h in [&heap, &loaded.heap] {
+        let rec = h.classes().get(point).unwrap();
+        assert_eq!(
+            (
+                h.bytes(rec.name_symbol),
+                rec.superclass,
+                rec.branch,
+                h.classes().len()
+            ),
+            (&b"Point"[..], Some(symbol_class), Branch::Value, 2)
+        );
+        assert_eq!(h.classes().immediates().small_integer, Some(symbol_class));
+        assert_eq!(
+            (h.slot(h.image_root(), 1), h.class_index(h.nil())),
+            (h.nil(), class(0))
+        );
+    }
+}
+
+#[test]
+fn allocation_faults_and_out_of_memory_are_errors() {
+    let mut heap = Heap::new(HeapConfig {
+        base: BASE_A,
+        initial_words: 1 << 10,
+        max_words: 1 << 12,
+        ..HeapConfig::default()
+    });
+    let mut roots = RootSet::new();
+    heap.inject_allocation_failure(AllocationClass::Settlement, 1);
+    let ok = heap.alloc(
+        W0,
+        &mut roots,
+        AllocRequest::pointers(class(1), 0).in_class(AllocationClass::Settlement),
+    );
+    assert!(ok.is_ok());
+    assert_eq!(
+        heap.alloc(
+            W0,
+            &mut roots,
+            AllocRequest::pointers(class(1), 0).in_class(AllocationClass::Application)
+        )
+        .map(|_| ()),
+        Ok(()),
+        "other classes are unaffected"
+    );
+    assert_eq!(
+        heap.alloc(
+            W0,
+            &mut roots,
+            AllocRequest::pointers(class(1), 0).in_class(AllocationClass::Settlement)
+        ),
+        Err(AllocError::InjectedFault(AllocationClass::Settlement))
+    );
+    assert!(
+        heap.alloc(
+            W0,
+            &mut roots,
+            AllocRequest::pointers(class(1), 0).in_class(AllocationClass::Settlement)
+        )
+        .is_ok(),
+        "one shot"
+    );
+    let mut n = 0;
+    let err = loop {
+        match heap.alloc(W0, &mut roots, AllocRequest::words(class(1), 100)) {
+            Ok(o) => {
+                roots.push(o);
+                n += 1;
+            }
+            Err(e) => break e,
+        }
+    };
+    assert!(
+        matches!(
+            err,
+            AllocError::OutOfMemory {
+                requested_words: 102,
+                ..
+            }
+        ),
+        "{err}"
+    );
+    assert!(
+        n >= 30 && heap.stats().collections >= 1,
+        "{n} objects before OOM, {} collections",
+        heap.stats().collections
+    );
+    roots.clear();
+    assert!(
+        heap.alloc(W0, &mut roots, AllocRequest::words(class(1), 100))
+            .is_ok(),
+        "usable after a failed allocation"
+    );
+    assert_eq!(heap.safepoint().epoch(), heap.stats().collections);
+    assert!(!heap.safepoint().in_progress());
+}
+
+#[test]
+fn gc_throughput_100k_live_objects() {
+    let mut heap = heap(1234, 1);
+    let mut roots = RootSet::new();
+    let mut rng = Rng(1);
+    for _ in 0..100_000 {
+        let r = heap
+            .alloc(W0, &mut roots, AllocRequest::pointers(class(1), 3))
+            .unwrap();
+        for i in 0..3 {
+            if rng.chance(60) && !roots.is_empty() {
+                let t = roots[rng.below(roots.len() as u64) as usize];
+                heap.set_slot(r, i, t);
+            }
+        }
+        roots.push(r);
+    }
+    let before = heap.stats().objects_copied;
+    heap.collect(&mut [&mut roots]);
+    let copied = heap.stats().objects_copied - before;
+    let mut best = std::time::Duration::MAX;
+    for _ in 0..5 {
+        heap.collect(&mut [&mut roots]);
+        best = best.min(heap.stats().last_pause);
+    }
+    let bytes = heap.used_words() as f64 * 8.0;
+    eprintln!(
+        "GC: {copied} live objects, {bytes:.0} bytes, best pause {best:?}, {:.0} MB/s, {:.1} ns/object",
+        bytes / best.as_secs_f64() / 1e6,
+        best.as_nanos() as f64 / copied as f64
+    );
+    assert_eq!(copied, 100_000);
+    assert!(best < std::time::Duration::from_secs(2));
+}

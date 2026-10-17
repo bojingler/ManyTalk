@@ -87,6 +87,39 @@ IDs, invisible at 1 % density and a bounded ≈ 2× pause only when every live o
 at the 1 M scale. Two recommendations adopted: the `IdTable` uses an in-tree hash function, not
 SipHash (also supports ADR-007), and the table is double-buffered like the semispaces.
 
+## Implementation notes (M1a, 2026-10-17)
+
+`mt-core` and `mt-heap` implement this record with the following refinements:
+
+- **Oop tags** (Spur-style, low three bits): `xx1` SmallInteger (63-bit two's complement);
+  `000` heap reference (the all-zero word `Oop::NULL` is a physical "no reference", never an
+  object); `010` Character (scalar in bits 3–23); `100` SmallFloat, reserved with a documented
+  encoding and no constructor yet; `110` deferred reference (§25), reserved — only a predicate
+  exists and the physical store debug-asserts it is never written.
+- **FORMAT byte**: bits 8–14 hold the kind (Pointers 0, Bytes 1, Words 2, CompiledCode 3,
+  Weak 4); bit 15 is the OVERFLOW_LENGTH modifier (SIZE = 0 and a 64-bit length word follows
+  H1). SIZE counts elements in the unit of the format — bytes for byte objects, so 16 MB before
+  the length word is needed.
+- **CompiledCode** objects are scanned exactly like pointer objects (an all-oop literal frame);
+  bytecodes live in a separate `Bytes` object referenced from a slot. **Weak** slots are not
+  traced and dead referents are cleared to `nil` after the copy.
+- `nil` is a root held by the heap (`Heap::set_nil`) and is the fill word of fresh pointer slots
+  and cleared references; `image_root` is the second heap-held root.
+- `complete_value(oop, semantic_hash)` sets COMPLETED, writes the semantic hash into IDENT_HASH
+  and sets the H1 tag to `Tag::VALUE`.
+- References are virtual (`base + 8·index` into a `Vec<u64>` semispace), so no oop ever denotes a
+  machine address and the spaces may be reallocated; the only two `unsafe` blocks are the
+  `&[u64] → &[u8]` byte views, pinned to little-endian hosts.
+- IDs reserved by objects allocated in a discarded attempt are consumed, never re-issued,
+  consistent with §2.5 ("abort does not make a reserved ID reusable").
+- `ClassRecord` carries `class_object` and `branch` beside the planned fields; `ImmediateClasses`
+  answers `class_index_of` for SmallInteger, Character and SmallFloat.
+
+Measured: 100 000 live three-slot objects collect in 2.07 ms (2 029 MB/s of live data, 20.7 ns
+per object) — the spike's unchecked toy heap did 1.64 ms; the difference is chunk bookkeeping
+and bounds-checked indexing. 39 tests incl. the ported fuzz suite (1 M objects, 28 collections,
+save/restore every second round) and an 8 745-flip image-corruption sweep with zero panics.
+
 ## Open questions
 
 - Hash width: 32 bits (default) versus full SmallInteger range.
