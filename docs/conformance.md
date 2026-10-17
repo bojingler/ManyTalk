@@ -51,6 +51,7 @@ layout. Every tool answers `--help`.
 | `python3 tools/conformance_sync.py --check` | Fail when a selector in the matrix is not defined in the corpus, a pragma names an unknown ID, a pragma is malformed, a selector is defined twice, or `--sync` would change the matrix |
 | `python3 tools/conformance_sync.py --report` | Per-stage counts of rows with and without tests and their statuses |
 | `python3 tools/conformance_results.py RESULTS.json [...]` | Set `passing`/`failing` from one or more results files (schema below); `--stage N` additionally fails unless every row of stage 1..N is passing; `--dry-run` reports without writing |
+| `python3 tools/stage2_plan.py [--check]` | Report the stage-2 plan (`conformance/stage2-plan.toml`, section "Stage 2 plan" below) per test form, package, facility and stream; `--check` fails when the plan and the stage-2 rows of the matrix disagree or an entry is malformed (covered by the tools' tests) |
 | `python3 -B -m unittest discover -s tools/tests` | The tools' own tests (fixtures with small corpus trees and matrices; gate in `scripts/check.sh`) |
 
 `--corpus`, `--matrix` and `--coverage` override the repository paths; the tests use them.
@@ -208,6 +209,364 @@ The corpus-facing form, with the cargo feature `fault-injection`, is
 `RuntimeFaultInjection failAt: #beforeCompoundAcceptance class: #admission nth: 1 during: [...]`.
 Debug builds additionally assert that settlement paths never allocate. `AllocationClass` is
 declared in `mt-conformance` for M1 and moves to `mt-core` with the ledger's allocation plumbing.
+
+## Stage 2 plan
+
+Milestone M2 (`docs/roadmap.md`) turns the 59 stage-2 rows green. This section assigns every row
+its facility, test form, package and blocker, lists the rows that are ambiguous as written, and
+specifies what the scripted-interleaving harness must provide. The machine-readable companion is
+`conformance/stage2-plan.toml` (one `[[row]]` per matrix row with the same fields plus the full
+assertion sketch); `tools/stage2_plan.py --check` keeps it in step with the matrix. The plan was
+written before ADR-011 (the M2 interface record) existed: blockers name facilities, never
+primitives, and the per-stream lists are provisional until that ADR is accepted.
+
+### Vocabulary
+
+Facilities (what a row exercises): `futures-tasks`, `outcome-observation`, `handles` (§8.11
+table, cancellation capabilities), `shared-storage` (§4.14), `transfer` (units, endpoints, claim,
+abandonment, managed discard, §4.17–4.20, §33.5), `capture-boundary` (capture plans and boundary
+validation, §6.8, §7, Companion §5), `safe-callables` (§6.9), `failure-encoding` (trusted encoder,
+escape schemas, `MinimalFailure`, §19), `ledger-admission` (§27.6), `process-lifecycle`
+(cancellation delivery, termination, Companion §1).
+
+Test forms:
+
+| Form | Meaning | Where |
+|---|---|---|
+| `sunit` | An in-image SUnit test, possibly with several processes, that asserts an outcome every schedule must produce; no order is forced | `corpus/Conformance-*`, `corpus/Examples-ProgrammingModel` |
+| `interleaving` | An SUnit test that declares a `ScheduleScript` (below) so that a race bullet becomes one or more scripted orders; one test method per order, every method claiming the row | `corpus/Conformance-*` |
+| `rust-harness` | An `mt-conformance` test for a property the image cannot observe (ledger records, the access barrier on a discarded unit, a two-worker race inside one ownership domain); linked by hand in `tests`, reported through a `cargo test` adapter | `crates/mt-conformance` |
+| `fault-injection` | A `Governor` script over the seven `InjectionPoint`s behind the cargo feature `fault-injection`; the test is `skipped` (status kept) in builds without the feature, so the gate run builds with it | `corpus/Conformance-Exhaustion` |
+
+Packages: `Conformance-Concurrency` (futures, tasks, outcomes, handles, process lifecycle),
+`Conformance-Transfer` (shared storage, units, endpoints, `TransferResult build:`),
+`Conformance-Closures` (capture and boundary rows), the existing `Conformance-SafeCallables`,
+`Conformance-Schemas` (escape-schema rows, with their own fixture exception classes declared through
+`#escapeSchema` headers), `Conformance-Exhaustion` (injection rows), `Examples-ProgrammingModel`
+(E rows), and `mt-conformance` for the Rust forms.
+
+Counts: 42 `sunit`, 11 `interleaving`, 3 `rust-harness`, 3 `fault-injection`. Per package:
+Transfer 13, Concurrency 12, Schemas 12, Closures 7, Examples 5, SafeCallables 4, Exhaustion 3,
+mt-conformance 3.
+
+### Rows
+
+Abbreviated sketches; the full assertion of every row is in the TOML. "Orders" are the scripted
+orders of an interleaving row (one test method each).
+
+**Conformance-Concurrency**
+
+| ID | Facility | Form | Blocked by | Sketch |
+|---|---|---|---|---|
+| F-34.3-006 | futures-tasks | sunit | futures, boundary validation of results, failure publication | `[ OrderedCollection new ] future value` signals the safe boundary failure, `awaitOutcome isFailed`, object not exposed; values and shared references are answered |
+| F-34.3-013 | process-lifecycle | interleaving | task control (cancel), runtime checkpoint at region creation's pre-acceptance point | Orders `cancelBeforeRegionAcceptance` (logged descriptor nil) and `cancelAfterRegionAcceptance` (descriptor published, region unusable by others) |
+| F-34.3-106 | outcome-observation | interleaving | controlled futures, awaitOutcome | Orders `cancelWhileProducerParked`, `cancelBeforeProducerStarts`: outcome `isCancelled`, observer continues uncancelled |
+| F-34.3-107 | outcome-observation | sunit | futures, awaitOutcome, failure publication | `awaitOutcome` under `on: Error do:` answers `isFailed` with tag `#Error`; the handler never runs |
+| F-34.3-108 | outcome-observation | interleaving | task control, runtime checkpoint when `awaitOutcome` parks | Orders `cancelObserverWhileParkedInAwaitOutcome`, `cancelObserverBeforeWait`: observer Cancelled, its `ensure:` ran, producer still pending |
+| F-34.3-109 | outcome-observation | interleaving | same script as 108 | After the observer's cancellation the producer is released and completes; the test's `awaitOutcome isSucceeded` |
+| F-34.3-110 | outcome-observation | sunit | futures, awaitOutcome, SharedStorage | `awaitOutcome result == awaitOutcome result == value` for a shared-reference result; body ran once |
+| F-34.3-131 | handles | sunit | task control and observation handles | `observation cancel` / `priority:` fail with `OwnershipError` before effect; task completes |
+| F-34.3-132 | handles | sunit | task control, boundary validation of handles | Passage of a control handle by snapshot or shared slot rejected; a leaked alias gets `OwnershipError` before target inspection |
+| F-34.3-133 | handles | sunit | futures (Process reference as result) | Another process's `Process`: identity operations work, lifecycle and context protocol signal `OwnershipError` |
+| C-6-001 | process-lifecycle | sunit | task control, termination, descriptors and Process references as results | After termination: Process reference identity-only, descriptor grants nothing, control handle `cancel` a no-op, alias (if a global may hold one) `OwnershipError` |
+| C-6-002 | process-lifecycle | interleaving | task control, futures, termination | Orders `creatorTerminatesWhileChildPending`, `childCompletesBeforeCreatorTerminates`: the child's outcome is independent of the creator's |
+
+**Conformance-Transfer**
+
+| ID | Facility | Form | Blocked by | Sketch |
+|---|---|---|---|---|
+| F-34.3-011 | transfer | interleaving | endpoints, termination bookkeeping, runtime checkpoints in publication, endpoint state observable by holders | Orders `recipientTerminatesWhileProducerInsidePublication` (late publication discarded), `publicationBeforeRecipientTermination` (Ready → Abandoned), `claimBeforeRecipientTermination` (Claimed, never back in escrow) |
+| F-34.3-017 | shared-storage | sunit | SharedStorage, boundary validation of stored values | `at:put:` of an owned object → `BoundaryViolation`, slot unchanged; values and shared references stored; read-only write rejected first |
+| F-34.3-026 | transfer | sunit | TransferResult build:, transfer-mode futures, claim | Field mutated to producer-owned storage after unit definition: publication fails safely, state `#failed`; a value survives |
+| F-34.3-028 | transfer | interleaving | endpoints (claim), task control, runtime checkpoint at claim's pre-acceptance point | Orders `cancelBeforeClaimAcceptance` (no root, auto-abandoned at termination) and `cancelAfterClaimAcceptance` (root logged, Claimed, recipient-owned) |
+| F-34.3-029 | transfer | sunit | endpoints (claim) | Second `claim` → `AlreadyClaimed`; first root still usable |
+| F-34.3-031 | transfer | interleaving | endpoints, termination bookkeeping, runtime checkpoints in publication | Orders `recipientTerminatesWhileProducerPending` (abandoned without waiting for P; P's unit discarded) and `producerPublishesBeforeRecipientTerminates` |
+| F-34.3-032 | transfer | interleaving | endpoints (abandon), masked publication checkpoint | Orders `abandonWhileProducerInsidePublication` (late completion → discard), `abandonBeforeProducerOffers` (P cancelled, keeps its unit), `abandonAfterReady` |
+| F-34.3-112 | transfer | sunit | transfer-mode futures, claim, awaitOutcome | `value` / `awaitOutcome` on a receiver claim nothing; state stays `#ready`; one claim works |
+| C-6-003 | shared-storage | sunit | SharedStorage, futures, termination | Shared reference answered by a terminated manager still reads, writes and attenuates |
+| C-6-010 | capture-boundary | sunit | boundaryAssessmentFor:mode:, units, claim | Positive assessment, then mutation to an outside owned object, then completion: publication rejects, no escrow, no recipient authority |
+| C-6-015 | capture-boundary | interleaving | assessment, endpoints (abandon), runtime checkpoints in publication | Orders `assessedThenAbandonedBeforePublication`, `assessedThenPublishedThenAbandoned`: the assessment object still says admissible while the endpoint is Abandoned |
+| C-6-016 | capture-boundary | interleaving | same methods as C-6-015 | The actual publication establishes nothing claimable and no recipient authority; sunit companion dissolves the unit after a positive assessment |
+| R-33.5-01 | transfer | sunit | TransferResult build:, units, registration as membership observation | Block runs locally under a fresh region's domain, domain restored on every exit, region sealed, failure leaves it unsealed with mutations in place; transaction leg appended in M5 |
+
+**Conformance-Closures**
+
+| ID | Facility | Form | Blocked by | Sketch |
+|---|---|---|---|---|
+| F-34.3-034 | capture-boundary | sunit | futures, capture plans, boundary validation of captures | `[ self helper ] future` and `[ self ] futureSnapshotting: #(self)` from an owned receiver fail at creation; a value receiver passes |
+| F-34.3-035 | capture-boundary | sunit | futures, capture manifests | `[ 3 + 4 ] future` from a method with owned receiver and unused owned temporaries is accepted; manifest names neither |
+| F-34.3-036 | capture-boundary | sunit | futures, capture plans | Mutable cell without policy → `InvalidCapture` before acceptance; `futureSnapshotting:` accepted |
+| F-34.3-037 | capture-boundary | sunit | futures, capture plans | Snapshot read during setup: `f value = 6` and `count = 100` after a post-creation assignment |
+| F-34.3-038 | capture-boundary | sunit | futures, capture plans, SharedStorage | Snapshotting an owned collection rejected; snapshotting a read-only shared reference accepted and its write still fails |
+| F-34.3-041 | capture-boundary | sunit | futures, logical reflection on boundary environments | Reflection inside the child sees imported bindings only; home receiver and omitted temporaries unavailable |
+| F-34.3-042 | capture-boundary | sunit | futures, failure publication (CannotReturn schema) | `[ ^ 1 ] future`: `awaitOutcome isFailed` with tag `#CannotReturn`; the creating method returned normally |
+
+**Conformance-SafeCallables**
+
+| ID | Facility | Form | Blocked by | Sketch |
+|---|---|---|---|---|
+| F-34.3-143 | safe-callables | sunit | futures, capture plans, boundary validation of closures | Snapshotted ordinary block rejected before acceptance; `asSafeCallable` version accepted; block inside a result fails publication |
+| F-34.3-146 | safe-callables | sunit | task control (fixture), transfer receiver (fixture) | Owned collection, region control, task control handle and receiver all `InvalidCapture`; borrowed (M4) and actor (M3) legs appended later |
+| F-34.3-147 | safe-callables | sunit | SharedStorage, futures | Read-only capture rejects writes before touching the slot, reads work, read-write capture writes; same inside a future |
+| F-34.3-157 | safe-callables | sunit | futures, boundary validation of results | Callable answering an owned collection: fine locally, safe boundary failure as a future's result, `size` variant answers 0 |
+
+**Conformance-Schemas** (all exercised through future failure publication: `awaitOutcome` for
+data, `value` for the control-delivering reconstruction, §19.11.10)
+
+| ID | Form | Blocked by | Sketch |
+|---|---|---|---|
+| F-34.3-173 | sunit | encoder, failure publication, tag identity accessor | Two classes with `#tag : #Twin`: same `tagName`, distinct tag identity; only the right class handler catches |
+| F-34.3-174 | sunit | encoder, failure publication | Subclass without schema: `ExceptionEscapeSchema for:` nil, standard safe failure, superclass handler does not catch |
+| F-34.3-175 | sunit | encoder (extraction), SharedStorage log | Overridden accessors, printer, `=`, `hash`, serializer never sent; stored field value encoded |
+| F-34.3-176 | sunit | encoder (reconstruction), SharedStorage log | `new`/`initialize` counted once (the producer's signal); reconstruction adds nothing |
+| F-34.3-177 | sunit | encoder (reconstruction) | `on: ConformanceValidationFailure do:` catches the reconstruction with its payload |
+| F-34.3-178 | sunit | encoder (omissions) | Omitted `workingObject` reconstructed as nil; description lists the omission, references nothing |
+| F-34.3-179 | sunit | encoder (complete value encoding) | Value payload with non-key field survives: same class, `note = 'x'`, equal to the original |
+| F-34.3-182 | sunit | encoder (descriptive delivery) | Descriptive schema: standard safe failure with the tag and `isDescriptive`; class handler does not catch; truncation marked |
+| F-34.3-183 | sunit | encoder (causal bounds), exception cause protocol | `#causalLimit : 2`: depth-5 chain truncated and marked, a cycle represented boundedly, encoder terminates |
+| F-34.3-185 | sunit | encoder (reconstruction) | Fresh identity (logged `identityHash` differs), `signalContext` nil, not resumable |
+| F-34.3-186 | sunit | descriptor immutability, class-layout change protocol | Descriptor `instVarAt:put:` → `ImmutableError`; layout/schema edit rejected, descriptor and version unchanged; new class gets a new tag |
+| F-34.3-188 | sunit | awaitOutcome, failure publication | Two `failureDescription`s are equal safe records, no `Exception`; two `value`s are reconstructions, never the producer's instance |
+
+**Conformance-Exhaustion**
+
+| ID | Facility | Form | Injection | Sketch |
+|---|---|---|---|---|
+| F-34.3-027 | transfer | fault-injection | `beforeCompoundAcceptance` / `admission` (publication) | Producer outcome a safe failure with the admission reason, state `#failed`, claim delivers it without allocation, governor `fired` |
+| X-27.6.10-01 | ledger-admission | fault-injection | `beforeCompoundAcceptance` / `admission` (and `application`) | Future, transfer-mode future, SharedStorage and region creation each signal `ResourceExhausted`, answer nothing, leave every count unchanged |
+| X-27.6.10-02 | ledger-admission | fault-injection | `afterChildAcceptance` / `application` | Child accepted, body never runs, `awaitOutcome isFailed` with the application reason, `value` signals without allocation, child record settled and authority returned |
+
+**Examples-ProgrammingModel**
+
+| ID | Facility | Form | Blocked by | Sketch |
+|---|---|---|---|---|
+| E-33.6-05 | outcome-observation | sunit | controlled futures, task control, awaitOutcome | Supervisor reads a dependency's cancellation as data and falls back; a cancelled observer task has outcome Cancelled; producer unaffected |
+| E-33.6-09 | capture-boundary | sunit | futures, capture plans | Snapshotted ordinary block rejected; `asSafeCallable` version answers 6 |
+| E-33.6-11 | shared-storage | sunit | SharedStorage, futures, capture plans | Callable writing explicit shared slots from two futures; lexical-cell version rejected |
+| E-33.6-21 | handles | sunit | task control and observation handles, futures | Shared observation handle joins but cannot cancel (`OwnershipError`) |
+| E-33.6-22 | handles | sunit | cancellation capability issuance, futures, awaitOutcome | Delegated capability cancels the task from a helper future; `awaitOutcome isCancelled` |
+
+**mt-conformance** (`rust-harness`)
+
+| ID | Facility | Sketch |
+|---|---|---|
+| F-34.3-030 | transfer | Claim and abandonment proposed concurrently from two workers against one Ready endpoint over N seeds: exactly one accepts, never both deliver and discard; sunit companion for the two sequential orders |
+| F-34.3-033 | transfer | After managed discard every retained oop into the unit fails the barrier with `OwnershipError`, the domain is Discarded, no descriptor or Process reference revives authority; sunit companion for `#abandoned` and the abandoned condition |
+| C-6-004 | transfer | Recipient drops its receiver and terminates: the ledger endpoint record is Abandoned at termination, a later publication routes to Discarded, settlement allocates nothing |
+
+### Rows ambiguous or only partly testable as written
+
+- **F-34.3-030 claim racing with abandonment.** Endpoints are bound to one process domain in the
+  minimum protocol, and both operations are issued by that process, so the race cannot be built
+  in the image until a second execution exists in the receiving domain (actor turns, stage 3) or
+  the endpoint-transfer extension. Stage 2 tests the linearization in Rust and the ordering
+  contract (§4.20.5) as two sequential SUnit orders.
+- **F-34.3-033 managed discard without authority revival.** No live application code can hold an
+  alias into a discarded unit: the producer's code ends before publication and the recipient
+  never had access. The alias leg is a barrier assertion in Rust until borrows (stage 4) create
+  a legal retained alias; the SUnit companion covers the observable endpoint consequences.
+- **C-6-004 automatic abandonment of unreachable unclaimed endpoints.** Same observability gap;
+  a ledger-level assertion unless ADR-011 gives `RuntimeDiagnostics` an endpoint inspection.
+- **C-6-001 retained aliases after termination.** Whether a global binding may hold a
+  process-owned reference is undecided (ADR-002, §4.9). If not, there is no legal path by which a
+  live process holds an alias to a terminated process's mutable storage in stage 2; the
+  descriptor, Process-reference and control-handle legs are testable now, the alias leg waits for
+  borrows.
+- **C-6-015 / C-6-016 stale shareability assessment through revocation.** Stage 2 has no
+  discretionary revocation of shared references, and a producer cannot observe the revocation of
+  its own authority at publication. Abandonment of the endpoint (cross-process) and dissolution of
+  the unit (same process) are the revocations a live holder can observe; the plan uses both and
+  records the narrower reading.
+- **F-34.3-027 resource failure before escrow publication.** The seven injection points carry no
+  operation discriminator; failing the publication's compound acceptance rather than the
+  creation's needs an operation key on the `Governor` or a documented `nth:` count (requirement 9
+  below).
+- **F-34.3-146 owned, borrowed and actor-exclusive captures.** Only the owned leg and the
+  owner-bound capabilities exist in stage 2; the borrowed (M4) and actor-exclusive (M3) legs are
+  appended to the row later. The same applies to the transaction leg of **R-33.5-01** (M5).
+- **F-34.3-183 bounded causal encoding.** The corpus `Exception` has no cause protocol yet; the
+  design round must fix how a cause is attached before the chain and the cycle can be built.
+- **F-34.3-186 schema-changing edits.** No runtime class-definition protocol for identity classes
+  exists before M7 (only `ValueClass named:fields:equalityKey:`); the layout-change leg needs the
+  §28.3 code-modification protocol or a declarative route named by ADR-011. The
+  descriptor-immutability leg is testable now.
+
+### Rows per implementation stream (provisional until ADR-011)
+
+A row appears under every stream whose deliverable it waits for; the TOML lists the primary stream
+first. WS-D (this stream) owns the harness, the `RuntimeFaultInjection` corpus class and the
+`cargo test` adapter for the Rust rows; WS-B is not on the critical path of any stage-2 row
+(capture manifests and the declarative `#escapeSchema` headers already exist).
+
+- **WS-A (reference executor, scheduler, ledger, authority and barrier, boundary validation,
+  shared storage as versioned cells, `MinimalFailure`, process termination, runtime-internal
+  checkpoints):** every row except F-029, F-112 and the E rows other than E-33.6-11 (53 rows). It
+  is the primary stream for 13: F-013, F-017, F-027, F-033, F-041, F-147, F-186, C-6-001, C-6-003,
+  C-6-004, X-27.6.10-01, X-27.6.10-02, E-33.6-11. All 11 interleaving rows (F-011, F-013, F-028,
+  F-031, F-032, F-106, F-108, F-109, C-6-002, C-6-015, C-6-016) wait for its reference executor
+  and runtime-internal checkpoints; the schema rows wait for its boundary-relative validation and
+  `MinimalFailure`; the Rust rows F-030, F-033, C-6-004 are tests of its crates.
+- **WS-F (futures, controlled futures, tasks and the §8.11.2 handles, `awaitOutcome`, transfer
+  endpoints and `futureTransferTo:`, failure publication through the trusted encoder):** every row
+  except F-017 and C-6-003 (57 rows); it is the primary stream for 45 of them, including all
+  Outcome-observation rows, all Conformance-Schemas rows and all transfer-endpoint rows. Encoder
+  ownership (WS-F or WS-G) is for ADR-011 to fix; the schema rows move with it.
+- **WS-C (corpus: `SharedStorage`, `TransferResult build:`, `TransferUnit`, `ExceptionEscapeSchema`
+  tag accessor, the exception cause protocol, `boundaryAssessmentFor:mode:`, the example classes):**
+  F-017, F-026, F-173 to F-176, F-183, F-186, C-6-010, C-6-015, C-6-016, R-33.5-01 (primary) and
+  the five E rows. 17 rows.
+- **WS-E (processes tool, logical lifecycle inspection API):** secondary for C-6-001 and F-186; a
+  ledger or endpoint inspection surfaced for the tool would also give C-6-004 and X-27.6.10-01 an
+  in-image companion test.
+
+### Scripted-interleaving harness
+
+The reference executor (ADR-003) is one deterministic seedable worker with named checkpoints; the
+schedule-injection hook `Checkpoint reach: #name` is ADR-003's and ADR-006 hook 12's idiom for
+forcing orders such as §20.11's C1-before-C0. The design round decides the primitive. What the
+stage-2 tests need from it:
+
+**Declaring a script.** A test builds a `ScheduleScript` in standard Smalltalk from checkpoint
+names and order constraints, installs it for the dynamic extent of the scenario, and asserts at
+the end that the script completed. One test method per order, so that a row with two orders has
+two methods and both must pass:
+
+```smalltalk
+ConformanceTransferTest >> testCancellationBeforeClaimAcceptance [
+	<conforms: 'F-34.3-028'>
+	| script log recipient |
+	script := ScheduleScript named: #cancelBeforeClaimAcceptance.
+	script sequence: #(#claimBeforeAcceptance #cancelRequested #claimResumes).
+	log := SharedStorage size: 2 initial: nil.
+	self runSchedule: script during: [
+		recipient := Task execute: [ ... receiver claim ... ] snapshotting: #(log).
+		Checkpoint reach: #claimBeforeAcceptance.   "runtime-internal; the test waits for it"
+		recipient control cancel.
+		Checkpoint reach: #cancelRequested ].
+	self assert: (log at: 1) isNil
+]
+```
+
+`TestCase>>runSchedule:during:` (SUnit) validates the script (unknown, duplicate, self-ordered and
+cyclic names fail before anything runs, as `ScheduleScript::validate` does), installs it, runs the
+block, then fails the test unless every checkpoint was reached, and uninstalls it. `ScheduleScript`
+is the Smalltalk form of `mt_conformance::schedule::ScheduleScript`: `checkpoint:`,
+`checkpoint:in:` (frame-context pin), `order:before:`, `sequence:`, `named:`. A test method
+carries only `<conforms:>` pragmas; nothing about the script is declared through pragmas, so
+`conformance_sync.py` is unchanged.
+
+**Checkpoints.** `Checkpoint reach: #name` in application code is a managed wait: the process
+parks until every declared predecessor of `#name` has been reached, then records the reach and
+continues. Parking is a cancellation point when the process is unmasked, exactly as every other
+managed wait (ADR-003); a checkpoint that need not park delivers nothing. Runtime-internal
+checkpoints are reached by the facilities at their "suspension permitted before acceptance" points
+and inside masked publication (the names used by the plan: `#regionCreateBeforeAcceptance`,
+`#claimBeforeAcceptance`, `#escrowPublishBeforeAcceptance`, `#awaitOutcomeParked`); they carry
+the frame context ADR-003 asks for, and a script may pin it with `checkpoint:in:`. Masking is
+preserved while parked inside a masked region, which is how F-34.3-032's late publication is
+built. A checkpoint named by no installed script is a no-op in parallel mode and a seeded
+*decision point* in reference mode: the scheduler may switch to any other runnable process there,
+so multi-process `sunit` tests are explored across seeds without scripts. A checkpoint the script
+declares without constraints behaves the same way. In parallel mode an installed script is
+honoured as well (the parallel scheduler parks on the same `ScheduleProgress`), so interleaving
+tests run in the soak too.
+
+**Observation channel.** Processes report to the test through a `SharedStorage` of symbols or
+values snapshotted into them (`log at: 1 put: #claimed`), never through owned objects; handles
+that cross as results are non-authorizing (`Process` references, observation handles, region
+descriptors, and — requirement 3 — transfer receivers for state observation).
+
+**Seeds and replay.** `manytalk test --reference --seed N` fixes every scheduling decision; the
+default seed is 1 and the seed is printed in every failure message. `--seeds 1..1000` runs each
+selected test once per seed and aggregates. A failure reproduces with the same seed, image and
+filter; the optional `checkpoints` trace in the results entry lists the reached names in order for
+the failing seed.
+
+**Preemption and deadlock.** The reference worker preempts at safepoints after a seeded quantum
+so busy loops cannot hang a single-worker run. When every process is parked and an installed
+script is incomplete the runner fails the test with `error` and the message
+`deadlock: parked at #x waiting for #y` built from `ScheduleProgress::remaining`; without a
+script, all-parked with the test not finished is reported as `deadlock` too. In parallel mode a
+per-test wall-clock timeout (default 10 s) yields `error: timeout`.
+
+**Both orders exercised.** Each order is a test method that claims the row and asserts
+`script isComplete` through `runSchedule:during:`; the row is `passing` only when every method
+passed, and the results entry names the completed script in `orders`. A test that wants to assert
+over several orders in one method may install several scripts in turn; each must complete.
+
+**Fault-injection scope.** `RuntimeFaultInjection failAt: #point class: #class nth: n during: [...]`
+installs the governor for the whole runtime for the dynamic extent of the block (reference mode
+runs nothing else, so this is deterministic) and answers whether it fired; a test fails if the
+point was never reached, so an injection can never pass vacuously. Injection tests are `skipped`
+with the message `needs feature fault-injection` in builds without the feature.
+
+### Results schema additions
+
+Version stays 1; every addition is optional and `conformance_results.py` already ignores unknown
+keys, so existing files remain valid.
+
+- `run.mode`: `"reference"` or `"parallel"` (already recommended, now required for stage gating);
+  `run.seed` (integer) for a single-seed run; `run.seeds` (string such as `"1..1000"`) for a soak;
+  `run.schedules` (boolean): whether installed scripts were honoured.
+- Per result: `seed` (integer) in a single-seed run; `seeds_run` (integer) and `failed_seeds`
+  (array of at most 10 integers) in a soak, with `message` naming the first failing seed;
+  `orders` (array of script names completed by this test; empty for unscripted tests);
+  `checkpoints` (array of reached names, for a failing entry).
+- A soak file holds one entry per test with the worst outcome over all seeds; a per-seed layout
+  (the same test repeated) stays legal and aggregates the same way.
+
+`conformance_results.py` grows two options: `--require-mode reference|parallel` fails unless
+every ingested file declares that `run.mode`; `--require-soak N` fails unless every test listed by
+a row of the gated stages appears with `seeds_run >= N` and `passed`, or `skipped` with a message
+(each skip is listed, so fault-injection tests skipped in the parallel build are visible, not
+silent). Both are additions to the tool, to be made with the first stage-2 results.
+
+### The stage-2 gate
+
+```sh
+cargo build --features fault-injection
+manytalk test --reference --coverage -o build/results-reference.json
+python3 tools/conformance_results.py build/results-reference.json --stage 2 --require-mode reference
+manytalk test --seeds 1..1000 --coverage -o build/results-soak.json          # parallel scheduler
+python3 tools/conformance_results.py build/results-soak.json --stage 2 --require-mode parallel --require-soak 1000
+python3 tools/stage2_plan.py --check
+```
+
+`--stage 2` keeps its meaning (every row of stages 1 and 2 `passing`, `withdrawn` exempt): 100%
+in reference mode first, then the soak clean. The Rust rows are reported through the `cargo test`
+adapter into the same schema and gated the same way.
+
+### Harness requirements for the design round
+
+1. `Checkpoint reach: #name` as a managed wait honouring an installed `ScheduleScript` in both
+   executors; parking is a cancellation point when unmasked; a no-op (parallel) or seeded decision
+   point (reference) when no script names it.
+2. Runtime-internal checkpoints, with frame context, at every "suspension permitted before
+   acceptance" point of the stage-2 facilities and inside masked escrow publication; the plan
+   names `#regionCreateBeforeAcceptance`, `#claimBeforeAcceptance`,
+   `#escrowPublishBeforeAcceptance`, `#awaitOutcomeParked`.
+3. Endpoint state (`receiver state`) observable by any holder as a lifecycle observation; `claim`
+   and `abandon` stay bound to the receiving domain; a receiver crosses as a non-authorizing
+   reference for that purpose.
+4. The recipient creates its endpoint and spawns the producer (`futureTransferTo:`), so a task can
+   be the receiving domain; the plan does not need designation of another process's domain.
+5. A seeded preemption quantum in the reference worker and all-parked deadlock detection reporting
+   `ScheduleProgress::remaining`; a wall-clock timeout per test in parallel mode.
+6. `manytalk test --reference --seed N` and `--seeds A..B` with the results additions above;
+   failure messages print the seed.
+7. `ScheduleScript` and `Checkpoint` classes in the corpus plus `TestCase>>runSchedule:during:`
+   in SUnit; one test method per order.
+8. `SharedStorage` early in the stream order: it is the observation channel of every
+   multi-process test (and the fixture of eight rows).
+9. `RuntimeFaultInjection failAt:class:nth:during:` installing the governor runtime-wide for the
+   block's extent and answering whether it fired; an operation discriminator on the `Governor`
+   (or a documented `nth:` per scenario) so F-34.3-027 can target publication rather than creation.
+10. Ledger counts (children, endpoints, regions, shared storages) readable by tests through
+    `RuntimeDiagnostics` or a Rust companion, for X-27.6.10-01/02 and C-6-004.
+11. An exception cause protocol (F-34.3-183) and a tag-identity accessor on
+    `ExceptionEscapeSchema` (F-34.3-173).
+12. A decision on whether a global binding may hold a process-owned reference (C-6-001).
+13. The `cargo test` adapter emitting the results schema for the three Rust rows.
 
 ## Adding a requirement test
 

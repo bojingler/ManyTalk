@@ -185,6 +185,14 @@ once 0.1.0 is cut at milestone M7.
   `isStream`. New package `Kernel-Tests` with `IterableContractTest` (12 fixtures from both
   roots) and `StreamTest`: 201 tests, the corpus suite is 328; compatibility rows 20–23.
 
+- Stage-2 conformance plan (work stream D, M2 round 0): `docs/conformance.md` "Stage 2 plan"
+  assigns the 59 stage-2 rows a facility, a test form (42 SUnit, 11 scripted interleavings, 3
+  Rust-harness, 3 fault-injection), a package and a blocker, designs the scripted-interleaving
+  harness (`ScheduleScript` in Smalltalk, `Checkpoint reach:` as a managed wait, seeds, replay,
+  deadlock detection) and the results-schema additions for seeds and orders, and lists the 11 rows
+  that are ambiguous or only partly testable as written; `conformance/stage2-plan.toml` is the
+  machine-readable form, `tools/stage2_plan.py --check` keeps it consistent with the matrix (gate).
+
 ### Fixed
 
 - `CompiledMethod >> primitiveName` always answered `nil` (the lowering excludes `primitive:`

@@ -1,0 +1,595 @@
+# Stage-2 conformance plan: one [[row]] per stage-2 requirement of conformance/matrix.toml.
+# Hand-maintained by work stream D; the narrative is docs/conformance.md "Stage 2 plan".
+# tools/stage2_plan.py --check keeps this file and the matrix in step (gate through tools/tests).
+#
+# Fields
+#   id          matrix row (stage = 2)
+#   facility    futures-tasks | outcome-observation | handles | shared-storage | transfer |
+#               capture-boundary | safe-callables | failure-encoding | ledger-admission | process-lifecycle
+#   form        sunit            in-image SUnit test, possibly several processes, no forced order
+#               interleaving     SUnit test declaring a ScheduleScript; one test method per order
+#               rust-harness     mt-conformance test for what the image cannot observe
+#               fault-injection  Governor script over the seven InjectionPoints (cargo feature fault-injection)
+#   package     corpus package the test lives in; mt-conformance for rust-harness rows
+#   blocked_by  the ADR-011 facilities the test waits for, by facility name (never a primitive name)
+#   streams     implementation streams whose deliverables unblock the row, primary first
+#               (WS-A VM core incl. reference executor, WS-F facilities, WS-C corpus, WS-E processes
+#               tool, WS-D conformance harness); provisional until ADR-011 exists
+#   assertion   one-line sketch of what the test asserts
+#   orders      interleaving rows only: the scripted orders; every order becomes one test method
+#   injection   fault-injection rows only: { point = InjectionPoint symbol, class = AllocationClass symbol }
+#   ambiguity   rows that are ambiguous or only partly testable as written in stage 2, and the stance taken
+
+# --- general: futures, cancellation, shared storage, transfer -------------------------------------
+
+[[row]]
+id = "F-34.3-006"
+facility = "futures-tasks"
+form = "sunit"
+package = "Conformance-Concurrency"
+blocked_by = ["futures (value, awaitOutcome)", "boundary validation of results", "failure publication"]
+streams = ["WS-F", "WS-A"]
+assertion = "[ OrderedCollection new ] future: value signals the safe boundary failure (BoundaryViolation tag) and awaitOutcome isFailed without exposing the object; [ 'abc' ] future value = 'abc' and a SharedStorage reference result is answered identically."
+
+[[row]]
+id = "F-34.3-011"
+facility = "transfer"
+form = "interleaving"
+package = "Conformance-Transfer"
+blocked_by = ["transfer endpoints (futureTransferTo:, claim, state)", "process termination bookkeeping (automatic abandonment)", "runtime-internal checkpoints at escrow publication", "endpoint state observable by any holder"]
+streams = ["WS-F", "WS-A"]
+orders = ["recipientTerminatesWhileProducerInsidePublication", "publicationBeforeRecipientTermination", "claimBeforeRecipientTermination"]
+assertion = "Recipient task R owns the endpoint and spawns producer P. Order 1: R terminates while P is parked inside publication before acceptance: endpoint Abandoned, late publication goes to managed discard, P's outcome is not Failed. Order 2: P publishes (Ready) then R terminates: Abandoned, nothing claimable. Order 3: R claims then terminates: endpoint Claimed, the unit stays R-owned and inaccessible, never back in escrow."
+
+[[row]]
+id = "F-34.3-013"
+facility = "process-lifecycle"
+form = "interleaving"
+package = "Conformance-Concurrency"
+blocked_by = ["tasks with control handles (cancel)", "cancellation delivery at managed waits", "runtime-internal checkpoint at region creation's pre-acceptance suspension point", "SharedStorage (observation channel)"]
+streams = ["WS-A", "WS-F"]
+orders = ["cancelBeforeRegionAcceptance", "cancelAfterRegionAcceptance"]
+assertion = "Task T runs [ region := OwnedRegion create. Checkpoint reach: #afterCreate ] ensure: [ log at: 1 put: region descriptor ]. Order 1 delivers T's cancellation at the runtime checkpoint before acceptance: outcome Cancelled, the logged descriptor is nil. Order 2 delivers it at #afterCreate: outcome Cancelled, the descriptor is published and identifies a region nobody else may use (OwnershipError)."
+
+[[row]]
+id = "F-34.3-017"
+facility = "shared-storage"
+form = "sunit"
+package = "Conformance-Transfer"
+blocked_by = ["SharedStorage (size:initial:, at:put:, readOnly)", "boundary validation of stored values"]
+streams = ["WS-A", "WS-C"]
+assertion = "shared at: 1 put: OrderedCollection new signals BoundaryViolation and shared at: 1 still answers the initial value; a value, a Symbol and another SharedStorage reference are stored; (shared readOnly) at: 1 put: 0 is rejected before the slot is touched."
+
+[[row]]
+id = "F-34.3-026"
+facility = "transfer"
+form = "sunit"
+package = "Conformance-Transfer"
+blocked_by = ["transfer units (TransferResult build:)", "transfer-mode futures", "claim", "failure publication"]
+streams = ["WS-F", "WS-A", "WS-C"]
+assertion = "The producer builds a unit, then stores a reference to producer-owned storage outside the unit into a field of the root and completes: publication re-validates the current outgoing references and fails safely, receiver state is #failed and claim delivers the BoundaryViolation-tagged description; the control variant stores a value instead and the claim succeeds."
+
+[[row]]
+id = "F-34.3-027"
+facility = "transfer"
+form = "fault-injection"
+package = "Conformance-Exhaustion"
+blocked_by = ["transfer endpoints", "FaultInjection handle wired into publication", "RuntimeFaultInjection failAt:class:nth:during:", "MinimalFailure delivery"]
+streams = ["WS-A", "WS-F", "WS-D"]
+injection = { point = "beforeCompoundAcceptance", class = "admission" }
+assertion = "With the admission allocation of escrow publication failing, the producer's outcome is a safe failure with reason admission-resource-exhaustion, receiver state is #failed, claim delivers that failure without allocation, no escrow exists and the governor reports fired; the #application variant (descriptor allocation) ends the same way with reason application-resource-exhaustion."
+ambiguity = "The seven injection points have no operation discriminator: targeting the publication's compound acceptance rather than the creation's needs either an operation key on the Governor or a documented nth count; see the harness requirements."
+
+[[row]]
+id = "F-34.3-028"
+facility = "transfer"
+form = "interleaving"
+package = "Conformance-Transfer"
+blocked_by = ["transfer endpoints (claim)", "tasks with control handles (cancel)", "runtime-internal checkpoint at claim's pre-acceptance suspension point", "endpoint state observable by any holder"]
+streams = ["WS-F", "WS-A"]
+orders = ["cancelBeforeClaimAcceptance", "cancelAfterClaimAcceptance"]
+assertion = "Recipient task T claims a Ready endpoint while the test cancels T through its control handle. Order 1 (delivered before acceptance): T Cancelled, T's ensure: logs no root, the endpoint is auto-abandoned at T's termination and the unit is discarded. Order 2 (delivered at the checkpoint right after claim returns): T Cancelled but its ensure: logs the root, endpoint Claimed, the unit is T-owned and never returns to escrow."
+
+[[row]]
+id = "F-34.3-029"
+facility = "transfer"
+form = "sunit"
+package = "Conformance-Transfer"
+blocked_by = ["transfer endpoints (claim)"]
+streams = ["WS-F"]
+assertion = "receiver claim answers the root once; a second claim signals AlreadyClaimed and the first root stays usable by the recipient; state stays #claimed."
+
+[[row]]
+id = "F-34.3-030"
+facility = "transfer"
+form = "rust-harness"
+package = "mt-conformance"
+blocked_by = ["endpoint state machine (EndpointRecord transitions)", "parallel scheduler for the two-thread race"]
+streams = ["WS-F", "WS-A"]
+assertion = "Claim and abandonment are proposed concurrently against one Ready endpoint from two workers over N seeds (Xorshift64Star): exactly one accepts, the other observes Claimed or Abandoned, the unit is either owned by the recipient or discarded, never both; a sunit companion in Conformance-Transfer covers the two sequential orders (claim then abandon signals TransferStateError; abandon then claim delivers the abandoned condition)."
+ambiguity = "With endpoints bound to one process domain the race cannot be constructed in the image: both operations are issued by the single receiving process. The true race needs a second execution in the receiving domain (actor turns, stage 3) or the endpoint-transfer extension, so stage 2 tests the linearization in Rust and the ordering contract in SUnit."
+
+[[row]]
+id = "F-34.3-031"
+facility = "transfer"
+form = "interleaving"
+package = "Conformance-Transfer"
+blocked_by = ["transfer endpoints", "process termination bookkeeping (automatic abandonment)", "runtime-internal checkpoints at escrow publication", "endpoint state observable by any holder"]
+streams = ["WS-F", "WS-A"]
+orders = ["recipientTerminatesWhileProducerPending", "producerPublishesBeforeRecipientTerminates"]
+assertion = "Recipient task R spawns producer P and returns without claiming while P is parked inside publication before acceptance: R's termination abandons the endpoint without waiting for P (state #abandoned observed before P moves), P then completes and its unit goes to managed discard, P's outcome is not Failed and nothing is claimable; the control order lets P publish first (Ready) and then abandons at R's termination."
+
+[[row]]
+id = "F-34.3-032"
+facility = "transfer"
+form = "interleaving"
+package = "Conformance-Transfer"
+blocked_by = ["transfer endpoints (abandon)", "cancellation requested by abandonment", "runtime-internal checkpoints at escrow publication (masked)", "endpoint state observable by any holder"]
+streams = ["WS-F", "WS-A"]
+orders = ["abandonWhileProducerInsidePublication", "abandonBeforeProducerOffers", "abandonAfterReady"]
+assertion = "Order 1: the recipient abandons the Pending endpoint while P is parked inside masked publication: publication completes into managed discard, the endpoint stays Abandoned, claim delivers the abandoned condition, P is Completed or Cancelled but never Failed. Order 2: abandonment lands at an application checkpoint before P offers: P is cancelled before offering and its ensure: still reads its unit (no unaccepted unit is taken). Order 3: abandon a Ready endpoint: Abandoned and discarded atomically."
+
+[[row]]
+id = "F-34.3-033"
+facility = "transfer"
+form = "rust-harness"
+package = "mt-conformance"
+blocked_by = ["managed discard (Discarded ownership domain)", "access barrier"]
+streams = ["WS-A", "WS-F"]
+assertion = "After a unit is sent to managed discard (Ready endpoint abandoned, and late publication after abandonment) every retained oop into the unit fails the access barrier with OwnershipError, the region's domain is Discarded, neither a region descriptor nor a Process reference re-establishes authority, and the storage is reclaimable once the runtime drops its own references; the sunit companion checks receiver state #abandoned and claim delivering the abandoned condition."
+ambiguity = "In the minimum protocol no live application code can hold an alias into a discarded unit: the producer's code ends before publication and the recipient never had access. The alias leg is therefore a Rust-level assertion on the barrier until borrows (stage 4) create a legal retained alias."
+
+[[row]]
+id = "F-34.3-034"
+facility = "capture-boundary"
+form = "sunit"
+package = "Conformance-Closures"
+blocked_by = ["futures", "capture plans (futureSnapshotting:)", "boundary validation of captures"]
+streams = ["WS-F", "WS-A"]
+assertion = "From a method of a process-owned receiver, [ self helper ] future and [ self ] futureSnapshotting: #(self) both signal the capture failure at creation and no child exists (awaitOutcome never available, a shared counter stays 0); the same code on a value-class receiver is accepted."
+
+[[row]]
+id = "F-34.3-035"
+facility = "capture-boundary"
+form = "sunit"
+package = "Conformance-Closures"
+blocked_by = ["futures", "capture manifests on boundary invocation"]
+streams = ["WS-F", "WS-A"]
+assertion = "A method with a process-owned receiver and unused owned temporaries creates [ 3 + 4 ] future successfully; the block's captureManifest names neither self nor the temporaries, and reflection from inside the child answers no receiver."
+
+[[row]]
+id = "F-34.3-036"
+facility = "capture-boundary"
+form = "sunit"
+package = "Conformance-Closures"
+blocked_by = ["futures", "capture plans"]
+streams = ["WS-F", "WS-A"]
+assertion = "count := 0. [ count + 1 ] future signals InvalidCapture before acceptance (no child); [ count + 1 ] futureSnapshotting: #(count) is accepted and answers 1; a nested block's use of the cell needs the same policy."
+
+[[row]]
+id = "F-34.3-037"
+facility = "capture-boundary"
+form = "sunit"
+package = "Conformance-Closures"
+blocked_by = ["futures", "capture plans"]
+streams = ["WS-F", "WS-A"]
+assertion = "count := 5. f := [ count := count + 1. count ] futureSnapshotting: #(count). count := 100 after creation; f value = 6 and count = 100: the snapshot was read during setup and neither side sees the other's assignment."
+
+[[row]]
+id = "F-34.3-038"
+facility = "capture-boundary"
+form = "sunit"
+package = "Conformance-Closures"
+blocked_by = ["futures", "capture plans", "boundary validation of snapshot contents", "SharedStorage"]
+streams = ["WS-F", "WS-A"]
+assertion = "buffer := OrderedCollection new. [ buffer size ] futureSnapshotting: #(buffer) is rejected before acceptance (the snapshot value is validated for the receiving invocation); snapshotting a read-only SharedStorage reference is accepted and a write through it inside the child fails."
+
+[[row]]
+id = "F-34.3-041"
+facility = "capture-boundary"
+form = "sunit"
+package = "Conformance-Closures"
+blocked_by = ["futures", "logical reflection on boundary environments (non-authorizing home descriptor)"]
+streams = ["WS-A", "WS-F"]
+assertion = "A future created where secret and self exist but are not used reflects on thisContext inside the child and answers a shareable description: tempNames contains only imported bindings, home receiver and omitted temporaries are unavailable (nil or rejected before access), and no operation reaches the source activation's operand stack."
+
+[[row]]
+id = "F-34.3-042"
+facility = "capture-boundary"
+form = "sunit"
+package = "Conformance-Closures"
+blocked_by = ["futures", "failure publication (CannotReturn schema)"]
+streams = ["WS-F", "WS-A"]
+assertion = "A method creates f := [ ^ 1 ] future (captures import successfully) and keeps running; f awaitOutcome isFailed with tag #CannotReturn, f value signals CannotReturn in the observer as a reconstruction, and the creating method returned normally with its own value."
+
+# --- Outcome observation --------------------------------------------------------------------------
+
+[[row]]
+id = "F-34.3-106"
+facility = "outcome-observation"
+form = "interleaving"
+package = "Conformance-Concurrency"
+blocked_by = ["controlled futures (cancellation capability)", "awaitOutcome", "cancellation delivery at managed waits"]
+streams = ["WS-F", "WS-A"]
+orders = ["cancelWhileProducerParked", "cancelBeforeProducerStarts"]
+assertion = "The producer parks at a checkpoint (order 1) or has not started (order 2) when the capability cancels it; awaitOutcome answers an outcome with isCancelled, the observer continues to the next statement, its own cancellation state is untouched and its ensure: blocks did not run early."
+
+[[row]]
+id = "F-34.3-107"
+facility = "outcome-observation"
+form = "sunit"
+package = "Conformance-Concurrency"
+blocked_by = ["futures", "awaitOutcome", "failure publication"]
+streams = ["WS-F", "WS-A"]
+assertion = "[ [ Error signal: 'boom' ] future awaitOutcome ] on: Error do: [ handlerRan := true ] answers an outcome with isFailed whose description carries tag #Error and text 'boom'; handlerRan stays false."
+
+[[row]]
+id = "F-34.3-108"
+facility = "outcome-observation"
+form = "interleaving"
+package = "Conformance-Concurrency"
+blocked_by = ["tasks with control handles", "awaitOutcome", "runtime-internal checkpoint when awaitOutcome parks"]
+streams = ["WS-F", "WS-A"]
+orders = ["cancelObserverWhileParkedInAwaitOutcome", "cancelObserverBeforeWait"]
+assertion = "Observer task O awaits a pending producer; the test cancels O once #awaitOutcomeParked is reached (order 1) or before O reaches the wait (order 2): O's ensure: runs, O's outcome is Cancelled, and the producer is still pending afterwards."
+
+[[row]]
+id = "F-34.3-109"
+facility = "outcome-observation"
+form = "interleaving"
+package = "Conformance-Concurrency"
+blocked_by = ["tasks with control handles", "awaitOutcome", "runtime-internal checkpoint when awaitOutcome parks"]
+streams = ["WS-F", "WS-A"]
+orders = ["cancelObserverWhileParkedInAwaitOutcome", "cancelObserverBeforeWait"]
+assertion = "Same script as F-34.3-108, producer side: after the observer is cancelled the test releases the producer's checkpoint, the producer completes, and awaitOutcome from the test isSucceeded with the expected result (the observer's cancellation never reached the producer)."
+
+[[row]]
+id = "F-34.3-110"
+facility = "outcome-observation"
+form = "sunit"
+package = "Conformance-Concurrency"
+blocked_by = ["futures", "awaitOutcome", "SharedStorage (identity-bearing shareable result)"]
+streams = ["WS-F", "WS-A"]
+assertion = "A future answering a SharedStorage reference: f awaitOutcome result == f awaitOutcome result == f value, a shared counter incremented by the body is 1 after three observations, and two observations of a value result are equal."
+
+[[row]]
+id = "F-34.3-112"
+facility = "transfer"
+form = "sunit"
+package = "Conformance-Transfer"
+blocked_by = ["transfer-mode futures", "transfer endpoints (claim, state)", "awaitOutcome"]
+streams = ["WS-F"]
+assertion = "On a Ready transfer receiver, value and awaitOutcome are rejected (TransferStateError) or answer no contents; afterwards state is still #ready and a single claim answers the root."
+
+# --- Required illustrative outcome: handles ----------------------------------------------------------
+
+[[row]]
+id = "F-34.3-131"
+facility = "handles"
+form = "sunit"
+package = "Conformance-Concurrency"
+blocked_by = ["tasks with control handles", "task observation handles", "scheduling permissions"]
+streams = ["WS-F", "WS-A"]
+assertion = "observation := control observation. observation cancel and observation priority: 3 fail with OwnershipError before any effect (the future's state is unchanged), a plain future handle has no cancel protocol, and the task runs to completion."
+
+[[row]]
+id = "F-34.3-132"
+facility = "handles"
+form = "sunit"
+package = "Conformance-Concurrency"
+blocked_by = ["tasks with control handles", "boundary validation of handles", "SharedStorage"]
+streams = ["WS-F", "WS-A"]
+assertion = "Passing a task control handle by snapshot capture or storing it in SharedStorage is rejected (BoundaryViolation); an alias that nevertheless reaches another process (through a global binding, restored by the test) answers OwnershipError to cancel and priority: before target-state inspection, and the task completes normally."
+
+[[row]]
+id = "F-34.3-133"
+facility = "handles"
+form = "sunit"
+package = "Conformance-Concurrency"
+blocked_by = ["futures (Process reference as result)"]
+streams = ["WS-F", "WS-A"]
+assertion = "other := [ Processor activeProcess ] future value crosses as a non-authorizing reference: ==, name, identityHash and printString work; priority, isTerminated, and any suspend/terminate/context protocol signal OwnershipError; no inspection capability is obtainable from the reference."
+
+# --- Safe callables -------------------------------------------------------------------------------
+
+[[row]]
+id = "F-34.3-143"
+facility = "safe-callables"
+form = "sunit"
+package = "Conformance-SafeCallables"
+blocked_by = ["futures", "capture plans", "boundary validation of closures"]
+streams = ["WS-F", "WS-A"]
+assertion = "block := [ :x | x + 1 ]. [ block value: 1 ] futureSnapshotting: #(block) is rejected before acceptance although the binding is immutable and snapshotted; snapshotting block asSafeCallable is accepted and answers 2; a future answering an Array containing an ordinary block fails with the safe boundary failure."
+
+[[row]]
+id = "F-34.3-146"
+facility = "safe-callables"
+form = "sunit"
+package = "Conformance-SafeCallables"
+blocked_by = ["tasks with control handles (owner-bound capability fixture)", "transfer endpoints (receiver fixture)"]
+streams = ["WS-F", "WS-A"]
+assertion = "asSafeCallableSnapshotting: rejects a snapshotted owned OrderedCollection, a region control capability, a task control handle and a transfer receiver with InvalidCapture before any handle exists; the borrowed and actor-exclusive legs are appended to this row by M4 and M3."
+ambiguity = "Only the owned-capture leg and the owner-bound capabilities are constructible in stage 2; borrowed bindings arrive with structured borrowing (stage 4) and actor-exclusive storage with actors (stage 3). The row is claimed now and gains tests later."
+
+[[row]]
+id = "F-34.3-147"
+facility = "safe-callables"
+form = "sunit"
+package = "Conformance-SafeCallables"
+blocked_by = ["SharedStorage", "futures"]
+streams = ["WS-A", "WS-F"]
+assertion = "ro := shared readOnly. c := [ :i | ro at: i put: 0 ] asSafeCallableSnapshotting: #(ro) constructs, c value: 1 fails before the slot is touched, [ :i | ro at: i ] reads, the read-write capture still writes, and the same restrictions hold when the callable is invoked inside a future."
+
+[[row]]
+id = "F-34.3-157"
+facility = "safe-callables"
+form = "sunit"
+package = "Conformance-SafeCallables"
+blocked_by = ["futures", "boundary validation of results"]
+streams = ["WS-F", "WS-A"]
+assertion = "maker := [ OrderedCollection new ] asSafeCallable: maker value is a caller-owned collection locally, [ maker value ] futureSnapshotting: #(maker) fails with the safe boundary failure at result publication, and [ maker value size ] futureSnapshotting: #(maker) answers 0."
+
+# --- Declarative exception schemas (non-transactional), exercised through future failure publication ---
+
+[[row]]
+id = "F-34.3-173"
+facility = "failure-encoding"
+form = "sunit"
+package = "Conformance-Schemas"
+blocked_by = ["trusted encoder and schema descriptors", "failure publication of futures", "tag identity accessor on ExceptionEscapeSchema"]
+streams = ["WS-F", "WS-A", "WS-C"]
+assertion = "ConformanceTwinA and ConformanceTwinB both declare #tag : #Twin: their descriptors share tagName but not tag identity; a future failing with TwinA yields a description whose tag is TwinA's, and only on: ConformanceTwinA catches the reconstruction."
+
+[[row]]
+id = "F-34.3-174"
+facility = "failure-encoding"
+form = "sunit"
+package = "Conformance-Schemas"
+blocked_by = ["trusted encoder and schema descriptors", "failure publication of futures"]
+streams = ["WS-F", "WS-A", "WS-C"]
+assertion = "ConformanceSubFailure (subclass without a schema) signalled in a future: ExceptionEscapeSchema for: it is nil, value delivers the facility's standard safe failure rather than a ConformanceValidationFailure reconstruction, and on: ConformanceValidationFailure does not catch it."
+
+[[row]]
+id = "F-34.3-175"
+facility = "failure-encoding"
+form = "sunit"
+package = "Conformance-Schemas"
+blocked_by = ["trusted encoder (field extraction)", "failure publication of futures", "SharedStorage (invocation log)"]
+streams = ["WS-F", "WS-A", "WS-C"]
+assertion = "The fixture overrides code, printOn:, =, hash and storeOn: to record into a shared log; after the future fails the description carries the stored field value and the log shows none of them was sent."
+
+[[row]]
+id = "F-34.3-176"
+facility = "failure-encoding"
+form = "sunit"
+package = "Conformance-Schemas"
+blocked_by = ["trusted encoder (typed reconstruction)", "failure publication of futures", "SharedStorage (invocation log)"]
+streams = ["WS-F", "WS-A", "WS-C"]
+assertion = "The fixture's class-side new and initialize count into a shared log; the producer's signal counts 1, the typed reconstruction delivered by value adds nothing, and the reconstructed instance still has its payload fields."
+
+[[row]]
+id = "F-34.3-177"
+facility = "failure-encoding"
+form = "sunit"
+package = "Conformance-Schemas"
+blocked_by = ["trusted encoder (typed reconstruction)", "failure publication of futures"]
+streams = ["WS-F", "WS-A"]
+assertion = "[ future value ] on: ConformanceValidationFailure do: [ :e | e code ] answers 7 and e class == ConformanceValidationFailure; an ExceptionSet and a superclass handler (Error) also select it."
+
+[[row]]
+id = "F-34.3-178"
+facility = "failure-encoding"
+form = "sunit"
+package = "Conformance-Schemas"
+blocked_by = ["trusted encoder (omissions)", "failure publication of futures"]
+streams = ["WS-F", "WS-A"]
+assertion = "The fixture's workingObject holds a producer-owned collection; the reconstructed exception answers the declared default nil for it, the description lists #workingObject among its omissions and has no field referencing the collection, and the schema's omissions reflect the declared default."
+
+[[row]]
+id = "F-34.3-179"
+facility = "failure-encoding"
+form = "sunit"
+package = "Conformance-Schemas"
+blocked_by = ["trusted encoder (complete value encoding)", "failure publication of futures"]
+streams = ["WS-F", "WS-A"]
+assertion = "The details field holds a value whose equality key is #(id) and whose non-key field is note; after reconstruction details class is the same value class, details id = 4, details note = 'x' and details = the producer's value."
+
+[[row]]
+id = "F-34.3-182"
+facility = "failure-encoding"
+form = "sunit"
+package = "Conformance-Schemas"
+blocked_by = ["trusted encoder (descriptive delivery)", "failure publication of futures"]
+streams = ["WS-F", "WS-A"]
+assertion = "ConformanceDescriptiveFailure declares #delivery : #descriptive; value delivers the standard safe failure carrying the schema tag and isDescriptive, on: ConformanceDescriptiveFailure does not catch it, and a text payload longer than the bound is marked truncated rather than presented whole."
+
+[[row]]
+id = "F-34.3-183"
+facility = "failure-encoding"
+form = "sunit"
+package = "Conformance-Schemas"
+blocked_by = ["trusted encoder (bounded causal information)", "failure publication of futures", "exception cause protocol"]
+streams = ["WS-F", "WS-A", "WS-C"]
+assertion = "With #causalLimit : 2 a cause chain of depth 5 and a two-exception cause cycle both publish: the description's causes hold at most 2 entries, isTruncated is true for the chain, the cycle is represented by the bounded notation, and the encoder terminates."
+ambiguity = "The corpus Exception has no cause protocol yet; the row needs the design round to fix how a cause is attached (for example signal:cause: or cause:) before the chain and the cycle can be built."
+
+[[row]]
+id = "F-34.3-185"
+facility = "failure-encoding"
+form = "sunit"
+package = "Conformance-Schemas"
+blocked_by = ["trusted encoder (typed reconstruction)", "failure publication of futures", "SharedStorage (identity log)"]
+streams = ["WS-F", "WS-A"]
+assertion = "The producer logs the original's identityHash; the reconstruction caught from value has a different identityHash, signalContext nil, isResumable false, and resume: fails without reaching the producer."
+
+[[row]]
+id = "F-34.3-186"
+facility = "failure-encoding"
+form = "sunit"
+package = "Conformance-Schemas"
+blocked_by = ["schema descriptor immutability", "class-layout change protocol (code modification, M7) or declarative re-declaration path"]
+streams = ["WS-A", "WS-C", "WS-E"]
+assertion = "instVarAt:put: on an established descriptor signals ImmutableError; a class-layout or #escapeSchema change on a class with an established schema is rejected (InvalidDeclaration) and ExceptionEscapeSchema for: it is the same descriptor with the same version; declaring a new class with the new schema yields a distinct tag."
+ambiguity = "No runtime class-definition protocol for identity classes exists before M7 (only ValueClass named:fields:equalityKey:); the layout-change leg needs the §28.3 code-modification protocol or a declarative route that ADR-011 must name. The descriptor-immutability leg is testable now."
+
+[[row]]
+id = "F-34.3-188"
+facility = "failure-encoding"
+form = "sunit"
+package = "Conformance-Schemas"
+blocked_by = ["awaitOutcome", "failure publication of futures"]
+streams = ["WS-F", "WS-A"]
+assertion = "f awaitOutcome failureDescription twice answers equal safe records (= and tag identical), neither isKindOf: Exception, while f value twice delivers two ConformanceValidationFailure reconstructions and never the producer's instance."
+
+# --- Companion §6 ----------------------------------------------------------------------------------
+
+[[row]]
+id = "C-6-001"
+facility = "process-lifecycle"
+form = "sunit"
+package = "Conformance-Concurrency"
+blocked_by = ["tasks with control handles", "process termination", "futures (Process reference and region descriptor as results)"]
+streams = ["WS-A", "WS-F", "WS-E"]
+assertion = "After task T terminates: T's Process reference supports identity only (lifecycle inspection OwnershipError, unchanged), the region descriptor T answered identifies but grants no access, the test's control handle over T answers a no-op to cancel and rejects priority:, and an alias to T-owned storage, if a global binding may hold one, fails with OwnershipError."
+ambiguity = "Whether a global binding may hold a process-owned reference is undecided (ADR-002, §4.9); if not, no legal path gives a live process an alias to a terminated process's mutable storage in stage 2 and that leg waits for borrows (stage 4). The descriptor, Process-reference and control-handle legs are testable now."
+
+[[row]]
+id = "C-6-002"
+facility = "process-lifecycle"
+form = "interleaving"
+package = "Conformance-Concurrency"
+blocked_by = ["tasks with control handles", "futures (observation handle as result)", "process termination"]
+streams = ["WS-F", "WS-A"]
+orders = ["creatorTerminatesWhileChildPending", "childCompletesBeforeCreatorTerminates"]
+assertion = "Task A creates future B (parked at a checkpoint) and returns B's handle; order 1 joins A (completed) before releasing B: B then completes and B value answers its result; order 2 releases B first and A still completes; in both the child's outcome is independent of A's."
+
+[[row]]
+id = "C-6-003"
+facility = "shared-storage"
+form = "sunit"
+package = "Conformance-Transfer"
+blocked_by = ["SharedStorage", "futures (shared reference as result)", "process termination"]
+streams = ["WS-A", "WS-F"]
+assertion = "Task M creates SharedStorage size: 2 initial: 0, writes 7 into slot 1 and answers the read-write reference; after M terminates the test reads 7, writes slot 2, obtains readOnly and reads through it."
+
+[[row]]
+id = "C-6-004"
+facility = "transfer"
+form = "rust-harness"
+package = "mt-conformance"
+blocked_by = ["transfer endpoints in the ledger (EndpointRecord)", "process termination bookkeeping", "managed discard"]
+streams = ["WS-A", "WS-F"]
+assertion = "A recipient process creates a transfer-mode child, drops its receiver object and terminates: the ledger's endpoint record is Abandoned at termination although unreachable, the producer's later publication routes the unit to Discarded, and the endpoint record settles without allocation; a sunit companion follows if the processes tool exposes ledger counts."
+ambiguity = "The image cannot observe an unreachable endpoint: the producer's code ends before publication and the recipient is gone. The row is a ledger-level assertion unless ADR-011 gives RuntimeDiagnostics an endpoint/ledger inspection."
+
+[[row]]
+id = "C-6-010"
+facility = "capture-boundary"
+form = "sunit"
+package = "Conformance-Transfer"
+blocked_by = ["boundaryAssessmentFor:mode:", "transfer units and transfer-mode futures", "claim"]
+streams = ["WS-F", "WS-A", "WS-C"]
+assertion = "The producer assesses its root for transfer publication (admissible), then stores a reference to producer-owned storage outside the unit, then completes: the actual publication rejects the stale check, receiver state is #failed, claim delivers the safe failure and no escrow or recipient authority exists; the concurrent-mutator form arrives with borrows (M4)."
+
+[[row]]
+id = "C-6-015"
+facility = "capture-boundary"
+form = "interleaving"
+package = "Conformance-Transfer"
+blocked_by = ["boundaryAssessmentFor:mode:", "transfer endpoints (abandon, state)", "runtime-internal checkpoints at escrow publication"]
+streams = ["WS-F", "WS-A", "WS-C"]
+orders = ["assessedThenAbandonedBeforePublication", "assessedThenPublishedThenAbandoned"]
+assertion = "Producer P assesses its transfer result (admissible: receiver pending, references valid) and parks; the recipient abandons the endpoint; the assessment object still reports admissible (it is data, it does not change) while the endpoint is Abandoned: the positive assessment is stale; order 2 lets P publish before the abandonment as the control."
+ambiguity = "Stage 2 has no discretionary revocation of shared references and the producer cannot observe the revocation of its own authority at publication; abandonment (and unit dissolution, a sunit companion) are the only revocations a live holder can observe before borrows exist."
+
+[[row]]
+id = "C-6-016"
+facility = "capture-boundary"
+form = "interleaving"
+package = "Conformance-Transfer"
+blocked_by = ["boundaryAssessmentFor:mode:", "transfer endpoints (abandon, state, claim)", "runtime-internal checkpoints at escrow publication"]
+streams = ["WS-F", "WS-A", "WS-C"]
+orders = ["assessedThenAbandonedBeforePublication", "assessedThenPublishedThenAbandoned"]
+assertion = "Same two test methods as C-6-015, rejection side: the actual publication after the stale assessment establishes no claimable result (state #abandoned, claim delivers the abandoned condition), no recipient authority, and P's outcome is not Failed; the sunit companion dissolves the unit after a positive assessment and asserts publication fails with state #failed and no escrow."
+ambiguity = "Shares C-6-015's reading of revocation in stage 2."
+
+# --- §27.6.10 exhaustion rows 1 and 2 ---------------------------------------------------------------
+
+[[row]]
+id = "X-27.6.10-01"
+facility = "ledger-admission"
+form = "fault-injection"
+package = "Conformance-Exhaustion"
+blocked_by = ["admission ledger reservation before acceptance", "FaultInjection handle wired into every compound acceptance", "RuntimeFaultInjection failAt:class:nth:during:", "ledger counts observable (RuntimeDiagnostics) or Rust companion"]
+streams = ["WS-A", "WS-F", "WS-D"]
+injection = { point = "beforeCompoundAcceptance", class = "admission" }
+assertion = "With the admission allocation before compound acceptance failing, [ 42 ] future, a transfer-mode future, SharedStorage size:initial: and OwnedRegion create each signal ResourceExhausted (reason admission-resource-exhaustion) synchronously, answer no handle, and leave child, endpoint, storage and region counts unchanged; the #application variant fails with the application reason and the same absence of effect."
+
+[[row]]
+id = "X-27.6.10-02"
+facility = "ledger-admission"
+form = "fault-injection"
+package = "Conformance-Exhaustion"
+blocked_by = ["admission ledger (reserved outcome slot)", "FaultInjection handle wired after child acceptance", "RuntimeFaultInjection failAt:class:nth:during:", "awaitOutcome", "MinimalFailure delivery"]
+streams = ["WS-A", "WS-F", "WS-D"]
+injection = { point = "afterChildAcceptance", class = "application" }
+assertion = "With the application allocation after child acceptance failing, f := [ log at: 1 put: #ran ] future is accepted (f notNil), the body never runs (log empty), f awaitOutcome isFailed with reason application-resource-exhaustion, f value signals ResourceExhausted without allocation, and the child record has settled and returned its authority (child count back to baseline)."
+
+# --- §33.6 programming-model examples ----------------------------------------------------------------
+
+[[row]]
+id = "E-33.6-05"
+facility = "outcome-observation"
+form = "sunit"
+package = "Examples-ProgrammingModel"
+blocked_by = ["controlled futures (cancellation capability)", "tasks with control handles", "awaitOutcome"]
+streams = ["WS-F", "WS-C"]
+assertion = "Example05: a supervisor awaits a dependency cancelled through its capability, reads isCancelled as data and uses a fallback; a second observer task cancelled while or before it awaits a pending producer has outcome Cancelled (its cancellation is control, not data) and the producer is unaffected."
+
+[[row]]
+id = "E-33.6-09"
+facility = "capture-boundary"
+form = "sunit"
+package = "Examples-ProgrammingModel"
+blocked_by = ["futures", "capture plans"]
+streams = ["WS-F", "WS-C"]
+assertion = "Example09: block := [ :x | x * 2 ]. [ block value: 3 ] futureSnapshotting: #(block) is rejected before acceptance although block is snapshotted; callable := block asSafeCallable makes [ callable value: 3 ] futureSnapshotting: #(callable) answer 6."
+
+[[row]]
+id = "E-33.6-11"
+facility = "shared-storage"
+form = "sunit"
+package = "Examples-ProgrammingModel"
+blocked_by = ["SharedStorage", "futures", "capture plans"]
+streams = ["WS-A", "WS-F", "WS-C"]
+assertion = "Example11: tally := [ :slot :n | shared at: slot put: n ] asSafeCallableSnapshotting: #(shared) is invoked from two futures writing different slots; both writes are visible to the creator through the shared reference, no lexical cell was shared, and a lexical-cell version is rejected."
+
+[[row]]
+id = "E-33.6-21"
+facility = "handles"
+form = "sunit"
+package = "Examples-ProgrammingModel"
+blocked_by = ["tasks with control handles", "task observation handles", "futures"]
+streams = ["WS-F", "WS-C"]
+assertion = "Example21: the observation handle of a task is snapshotted into a helper future that joins it and tries cancel: the join answers the result, cancel fails with OwnershipError, the task completed."
+
+[[row]]
+id = "E-33.6-22"
+facility = "handles"
+form = "sunit"
+package = "Examples-ProgrammingModel"
+blocked_by = ["tasks with control handles (cancellation capability issuance)", "futures", "awaitOutcome"]
+streams = ["WS-F", "WS-C"]
+assertion = "Example22: cap := control cancellationCapability is snapshotted into a helper future that cancels through it; the task's awaitOutcome isCancelled, the capability's target is the task, and the observation handle could not have done it."
+
+# --- §33.5 normative example -------------------------------------------------------------------------
+
+[[row]]
+id = "R-33.5-01"
+facility = "transfer"
+form = "sunit"
+package = "Conformance-Transfer"
+blocked_by = ["TransferResult build: and transfer units", "region registration as membership observation"]
+streams = ["WS-C", "WS-F", "WS-A"]
+assertion = "TransferResult build: [ Array new: 3 ] runs the block in the calling process under a fresh region's allocation domain (registerRangeOf: succeeds for objects allocated inside, fails for outside ones), restores AllocationDomain current on normal return, exception and non-local return, answers a descriptor whose root is the block's result, leaves the region sealed (RegionSealed on allocateDuring:), and a failing block leaves the region unsealed and its mutations in place; the transaction leg (TransactionEffectError) is appended in M5."
+ambiguity = "The 'forbidden in transactions' leg needs transactions (stage 5); the row is claimed by the stage-2 test and gains the transactional assertion in M5."
