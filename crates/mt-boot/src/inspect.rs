@@ -1,16 +1,19 @@
 //! Reading images back: the header without loading the heap ([`read_header`]), a view over a
-//! loaded heap that resolves the layouts of [`crate::lower`] ([`ImageView`]), and the report
-//! behind `manytalk inspect` ([`inspect_image`]).
+//! loaded heap that resolves the layouts of [`crate::lower`] ([`ImageView`]), opening an image
+//! with its value-semantics state restored for the interpreter's host ([`open_image`]), and
+//! the report behind `manytalk inspect` ([`inspect_image`]).
 
 use std::fmt;
+use std::path::{Path, PathBuf};
 
 use mt_bytecode::layout::method;
 use mt_core::layout::{
     class_object, global_binding, globals_table, method_dictionary, special_objects, symbol_table,
     well_known_classes,
 };
-use mt_core::{Format, Oop};
-use mt_heap::{Heap, ImageError, ImageMeta, LoadedImage, MAGIC};
+use mt_core::{ClassIndex, Format, Oop};
+use mt_heap::{Heap, HeapConfig, ImageError, ImageMeta, LoadedImage, MAGIC};
+use mt_values::{KnownClasses, StateError, Values, ValuesState};
 
 use crate::image::image_flags;
 use crate::sha256::hex;
@@ -79,6 +82,15 @@ pub enum InspectError {
     /// The heap loaded but does not follow the boot layouts; the text names the first
     /// expectation that failed.
     Layout(String),
+    /// The persisted value-domain state is malformed.
+    State(StateError),
+    /// Reading the file failed.
+    Io {
+        /// The file.
+        path: PathBuf,
+        /// The operating system's message.
+        message: String,
+    },
 }
 
 impl fmt::Display for InspectError {
@@ -86,6 +98,10 @@ impl fmt::Display for InspectError {
         match self {
             InspectError::Image(e) => write!(f, "{e}"),
             InspectError::Layout(what) => write!(f, "unexpected image layout: {what}"),
+            InspectError::State(e) => write!(f, "value-domain state: {e}"),
+            InspectError::Io { path, message } => {
+                write!(f, "cannot read {}: {message}", path.display())
+            }
         }
     }
 }
@@ -95,6 +111,12 @@ impl std::error::Error for InspectError {}
 impl From<ImageError> for InspectError {
     fn from(e: ImageError) -> Self {
         InspectError::Image(e)
+    }
+}
+
+impl From<StateError> for InspectError {
+    fn from(e: StateError) -> Self {
+        InspectError::State(e)
     }
 }
 
@@ -388,6 +410,101 @@ impl<'h> ImageView<'h> {
     }
 }
 
+/// The class-table index of a class object (its CLASS_INDEX slot).
+pub fn class_index_of(view: &ImageView<'_>, class: Oop) -> Option<ClassIndex> {
+    let index = view
+        .slot(class, class_object::CLASS_INDEX)?
+        .small_integer_value()?;
+    ClassIndex::new(u32::try_from(index).ok()?)
+}
+
+/// The known classes of `mt-values` as the image names them (globals lookup by class name).
+pub fn known_classes(view: &ImageView<'_>) -> Result<KnownClasses, InspectError> {
+    let index = |name: &str| {
+        view.class_named(name)
+            .and_then(|class| class_index_of(view, class))
+            .ok_or_else(|| InspectError::Layout(format!("the image has no class {name}")))
+    };
+    Ok(KnownClasses {
+        value_descriptor: index("ValueDescriptor")?,
+        array: index("Array")?,
+        symbol: index("Symbol")?,
+        string: index("String")?,
+        byte_array: index("ByteArray")?,
+        small_integer: index("SmallInteger")?,
+        large_integer: index("LargeInteger")?,
+        float: index("Float")?,
+        fraction: index("Fraction")?,
+        character: index("Character")?,
+    })
+}
+
+/// The value-domain state persisted as root 0 of a loaded image.
+pub fn persisted_values_state(
+    view: &ImageView<'_>,
+    roots: &[Oop],
+) -> Result<ValuesState, InspectError> {
+    let root = roots
+        .first()
+        .ok_or_else(|| InspectError::Layout("the image has no persisted roots".into()))?;
+    let bytes = view
+        .bytes(*root)
+        .ok_or_else(|| InspectError::Layout("persisted root 0 is not a byte object".into()))?;
+    Ok(ValuesState::from_bytes(bytes)?)
+}
+
+/// Restores the `Values` of a loaded image from its class table and persisted root 0.
+pub fn restore_values(heap: &Heap, roots: &[Oop]) -> Result<Values, InspectError> {
+    let view = ImageView::new(heap)?;
+    let known = known_classes(&view)?;
+    let state = persisted_values_state(&view, roots)?;
+    Ok(Values::restore(heap, known, state)?)
+}
+
+/// A loaded image with its value-semantics state: what the interpreter's host starts from.
+pub struct OpenedImage {
+    /// The heap at the requested base.
+    pub heap: Heap,
+    /// The value-semantics state (`mt_values::Values`) restored from persisted root 0.
+    pub values: Values,
+    /// The builder's header fields.
+    pub meta: ImageMeta,
+    /// The file header and table of contents.
+    pub header: ImageHeader,
+    /// The persisted roots, relocated (root 0 is the value-domain state).
+    pub roots: Vec<Oop>,
+}
+
+impl OpenedImage {
+    /// A layout-aware view over the heap.
+    pub fn view(&self) -> Result<ImageView<'_>, InspectError> {
+        ImageView::new(&self.heap)
+    }
+}
+
+/// Loads an image from bytes at `base` and restores its values state.
+pub fn open_image_bytes(bytes: &[u8], base: u64) -> Result<OpenedImage, InspectError> {
+    let header = read_header(bytes)?;
+    let LoadedImage { heap, roots, meta } = Heap::load(bytes, base)?;
+    let values = restore_values(&heap, &roots)?;
+    Ok(OpenedImage {
+        heap,
+        values,
+        meta,
+        header,
+        roots,
+    })
+}
+
+/// Reads an image file and opens it at the heap's default base.
+pub fn open_image(path: &Path) -> Result<OpenedImage, InspectError> {
+    let bytes = std::fs::read(path).map_err(|e| InspectError::Io {
+        path: path.to_path_buf(),
+        message: e.to_string(),
+    })?;
+    open_image_bytes(&bytes, HeapConfig::default().base)
+}
+
 /// What `manytalk inspect` prints.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImageReport {
@@ -413,6 +530,11 @@ pub struct ImageReport {
     pub persisted_roots: usize,
     /// Size of the value-domain state root.
     pub value_state_bytes: usize,
+    /// The restored value-domain state (`None` when the image carries none or the known
+    /// classes are missing).
+    pub value_state: Option<ValuesState>,
+    /// Class records with a value descriptor.
+    pub descriptors: usize,
     /// The well-known classes: name and whether the image has it.
     pub well_known: Vec<(&'static str, bool)>,
     /// Whether `Smalltalk` is bound in the special objects.
@@ -462,6 +584,11 @@ impl fmt::Display for ImageReport {
             "persisted roots:  {} (value-domain state {} bytes)",
             self.persisted_roots, self.value_state_bytes
         )?;
+        match &self.value_state {
+            Some(state) => writeln!(f, "value domains:    next nominal id {}", state.next_domain)?,
+            None => writeln!(f, "value domains:    state absent or not restorable")?,
+        }
+        writeln!(f, "descriptors:      {}", self.descriptors)?;
         writeln!(
             f,
             "Smalltalk:        {}",
@@ -508,6 +635,12 @@ pub fn inspect_image(bytes: &[u8]) -> Result<ImageReport, InspectError> {
         .first()
         .and_then(|r| view.bytes(*r))
         .map_or(0, <[u8]>::len);
+    let value_state = restore_values(&heap, &roots).ok().map(|v| v.state());
+    let descriptors = heap
+        .classes()
+        .iter()
+        .filter(|(_, r)| r.descriptor.is_some())
+        .count();
     Ok(ImageReport {
         file_bytes: bytes.len(),
         class_records: heap.classes().len(),
@@ -525,6 +658,8 @@ pub fn inspect_image(bytes: &[u8]) -> Result<ImageReport, InspectError> {
         heap_words: heap.used_words(),
         persisted_roots: roots.len(),
         value_state_bytes,
+        value_state,
+        descriptors,
         well_known,
         has_smalltalk: view.special(special_objects::SMALLTALK) != view.nil(),
         header,
@@ -578,5 +713,21 @@ mod tests {
             InspectError::Layout("x".into()).to_string(),
             "unexpected image layout: x"
         );
+        assert_eq!(
+            InspectError::from(StateError::BadLength(3)).to_string(),
+            "value-domain state: values state has 3 bytes"
+        );
+        assert_eq!(
+            InspectError::Io {
+                path: PathBuf::from("x"),
+                message: "gone".into()
+            }
+            .to_string(),
+            "cannot read x: gone"
+        );
+        assert!(matches!(
+            open_image(Path::new("/nonexistent/x.mtimage")),
+            Err(InspectError::Io { .. })
+        ));
     }
 }

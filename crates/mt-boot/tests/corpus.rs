@@ -7,14 +7,15 @@ use std::path::Path;
 use std::time::Instant;
 
 use mt_boot::{
-    BootOptions, ImageView, TestCompleter, build_image, build_image_bytes, inspect_image,
-    plan_corpus,
+    BootOptions, ImageView, ValuesCompleter, build_image, build_image_bytes, class_index_of,
+    inspect_image, open_image, plan_corpus,
 };
 use mt_bytecode::Instruction;
 use mt_bytecode::layout::method;
 use mt_core::layout::{special_objects, well_known_classes};
 use mt_core::{Format, Tag};
 use mt_heap::Heap;
+use mt_syntax::tonel::ClassKind;
 
 #[test]
 fn repository_corpus_plans_and_builds() {
@@ -63,7 +64,7 @@ fn repository_corpus_plans_and_builds() {
     std::fs::create_dir_all(&dir).unwrap();
     let path = dir.join("kernel.mtimage");
     let options = BootOptions::default();
-    let report = build_image(&plan, &options, Box::new(TestCompleter::new()), &path)
+    let report = build_image(&plan, &options, Box::new(ValuesCompleter::new()), &path)
         .unwrap_or_else(|error| panic!("{error}"));
     println!("build: {report}");
     let bytes = std::fs::read(&path).unwrap();
@@ -71,6 +72,12 @@ fn repository_corpus_plans_and_builds() {
     assert_eq!(report.stats.classes, plan.summary.classes);
     assert_eq!(report.stats.methods, plan.summary.methods);
     assert_eq!(report.stats.blocks, plan.summary.blocks);
+    let value_classes = plan
+        .classes
+        .iter()
+        .filter(|c| c.kind == ClassKind::Value)
+        .count();
+    assert_eq!(report.stats.value_classes, value_classes);
 
     // Load, validate, inspect.
     let inspected = inspect_image(&bytes).unwrap_or_else(|error| panic!("{error}"));
@@ -81,6 +88,23 @@ fn repository_corpus_plans_and_builds() {
     assert!(inspected.header.has_sources());
     assert!(inspected.has_smalltalk);
     assert_eq!(inspected.persisted_roots, 1);
+    assert_eq!(inspected.descriptors, value_classes);
+    assert!(inspected.value_state.is_some(), "the values state restores");
+    let opened = open_image(&path).unwrap_or_else(|error| panic!("{error}"));
+    let opened_view = opened.view().unwrap();
+    let fraction = opened_view.class_named("Fraction").unwrap();
+    let fraction_descriptor = opened
+        .values
+        .describe_class(
+            &opened.heap,
+            class_index_of(&opened_view, fraction).unwrap(),
+        )
+        .expect("Fraction is declared");
+    assert_eq!(fraction_descriptor.field_names.len(), 2);
+    println!(
+        "value classes declared: {value_classes}; next nominal domain id {}",
+        opened.values.state().next_domain
+    );
     let missing: Vec<&str> = inspected
         .well_known
         .iter()
@@ -135,7 +159,7 @@ fn repository_corpus_plans_and_builds() {
     assert!(view.global("Transcript").is_some());
 
     // Determinism: a second build is byte-identical.
-    let (again, _) = build_image_bytes(&plan, &options, Box::new(TestCompleter::new())).unwrap();
+    let (again, _) = build_image_bytes(&plan, &options, Box::new(ValuesCompleter::new())).unwrap();
     assert_eq!(again, bytes, "two builds of the corpus differ");
     println!(
         "image {} bytes ({} objects, {} heap words), lowered and saved in {:.3} s",

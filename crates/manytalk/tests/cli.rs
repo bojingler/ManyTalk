@@ -73,6 +73,8 @@ fn build_inspect_verify_the_corpus() {
         "{out}"
     );
     assert!(out.contains("segment 2 (heap)"), "{out}");
+    assert!(out.contains("descriptors:      "), "{out}");
+    assert!(out.contains("value domains:    next nominal id"), "{out}");
 
     let verified = manytalk(&["verify", corpus_text, image_text]);
     assert!(verified.status.success(), "{}", stdout(&verified));

@@ -6,8 +6,9 @@ use std::path::{Path, PathBuf};
 
 use mt_boot::inspect::INSPECT_BASE;
 use mt_boot::{
-    BootOptions, BootPlan, HeapImageBuilder, ImageView, LowerError, TestCompleter,
-    build_image_bytes, image_flags, image_meta, inspect_image, lower_plan, plan_corpus,
+    BootOptions, BootPlan, CompleterError, HeapBuildError, HeapImageBuilder, ImageView, LowerError,
+    ValuesCompleter, build_image_bytes, class_index_of, image_flags, image_meta, inspect_image,
+    lower_plan, open_image_bytes, persisted_values_state, plan_corpus,
 };
 use mt_bytecode::layout::{block, method};
 use mt_bytecode::{Instruction, SpecialSelector};
@@ -17,7 +18,8 @@ use mt_core::layout::{
 };
 use mt_core::{Branch, Format, Oop, Tag};
 use mt_heap::{Heap, HeapConfig};
-use mt_syntax::tonel::InstanceShape;
+use mt_syntax::tonel::{ClassKind, InstanceShape};
+use mt_values::{Constraint, DeclarationError, DomainId, ValuesState};
 
 const SHARED: Tag = Tag(IMAGE_SHARED_TAG);
 
@@ -120,6 +122,10 @@ fn write_kernel(dir: &Path, extra_classes: &[(&str, &str)], globals: &str) {
             "Class { #name : #Float, #superclass : #Number, #kind : #value, #domain : #numeric, #type : #variableWord }",
         ),
         (
+            "Fraction",
+            "Class { #name : #Fraction, #superclass : #Number, #kind : #value, #domain : #numeric, #fields : [ #numerator, #denominator ] }",
+        ),
+        (
             "Character",
             "Class { #name : #Character, #superclass : #Magnitude, #kind : #value, #domain : #character, #type : #immediate }",
         ),
@@ -207,7 +213,7 @@ fn builds_and_reloads_a_small_kernel() {
     assert!(plan.is_ok(), "{:#?}", plan.errors);
     let options = BootOptions::default();
     let (bytes, report) =
-        build_image_bytes(&plan, &options, Box::new(TestCompleter::new())).unwrap();
+        build_image_bytes(&plan, &options, Box::new(ValuesCompleter::new())).unwrap();
     assert_eq!(report.stats.classes, plan.classes.len());
     assert_eq!(report.stats.methods, plan.methods.len());
     assert_eq!(
@@ -231,7 +237,7 @@ fn builds_and_reloads_a_small_kernel() {
     let heap = &loaded.heap;
     let view = ImageView::new(heap).unwrap();
     assert_eq!(heap.format(loaded.roots[0]), Format::Bytes);
-    assert_eq!(heap.len(loaded.roots[0]), 0);
+    assert_eq!(heap.len(loaded.roots[0]), ValuesState::BYTES);
     assert_eq!(heap.tag(loaded.roots[0]), Tag::VALUE);
 
     // Special objects.
@@ -489,8 +495,11 @@ fn builds_and_reloads_a_small_kernel() {
         class_of(&view, descriptor),
         view.class_named("ValueDescriptor").unwrap()
     );
-    assert_eq!(heap.tag(descriptor), Tag::RUNTIME);
-    assert_eq!(heap.len(descriptor), 5);
+    assert_eq!(heap.tag(descriptor), mt_values::layout::DESCRIPTOR_TAG);
+    assert_eq!(
+        heap.len(descriptor),
+        mt_values::layout::value_descriptor::SLOT_COUNT
+    );
     let point_record = heap
         .classes()
         .get(
@@ -637,7 +646,8 @@ fn builds_and_reloads_a_small_kernel() {
     // Literals of every kind.
     let literals_method = view.method_at(literals_class, "literals").unwrap();
     let array = view.slot(literals_method, method::LITERALS_START).unwrap();
-    assert_eq!(heap.tag(array), SHARED);
+    assert_eq!(heap.tag(array), Tag::VALUE, "literal arrays are read-only");
+    assert!(!heap.is_completed(array), "but not completed values");
     assert_eq!(heap.branch(array), Branch::Identity);
     assert_eq!(class_of(&view, array), view.class_named("Array").unwrap());
     let items = view.slots(array);
@@ -649,7 +659,8 @@ fn builds_and_reloads_a_small_kernel() {
     assert_eq!(heap.tag(items[2]), Tag::VALUE);
     assert_eq!(class_of(&view, items[2]), string);
     assert_eq!(Some(items[3]), view.find_symbol("sym"));
-    assert_eq!(heap.tag(items[4]), SHARED);
+    assert_eq!(heap.tag(items[4]), Tag::VALUE);
+    assert_eq!(heap.branch(items[4]), Branch::Identity);
     let nested = view.slots(items[4]);
     assert_eq!(Some(nested[0]), view.find_symbol("nested"));
     assert_eq!(nested[1].small_integer_value(), Some(2));
@@ -736,13 +747,15 @@ fn builds_and_reloads_a_small_kernel() {
         class_of(&view, manifest),
         view.class_named("CaptureManifest").unwrap()
     );
-    assert_eq!(heap.tag(manifest), Tag::RUNTIME);
+    assert_eq!(heap.tag(manifest), Tag::VALUE, "manifests are read-only");
+    assert_eq!(heap.branch(manifest), Branch::Identity);
     let manifest_layout = &plan.class("CaptureManifest").unwrap().layout.instance;
     let slot_of = |name: &str| manifest_layout.iter().position(|n| n == name).unwrap();
     let immutable = view.slots(view.slot(manifest, slot_of("immutableBindings")).unwrap());
     assert!(immutable.is_empty());
     let mutable = view.slots(view.slot(manifest, slot_of("mutableCells")).unwrap());
     assert_eq!(mutable.len(), 1);
+    assert_eq!(heap.tag(mutable[0]), Tag::VALUE);
     let triple = view.slots(mutable[0]);
     assert_eq!(view.text(triple[0]).as_deref(), Some("x"));
     assert_eq!(view.integer(triple[1]), Some(1));
@@ -832,7 +845,9 @@ fn builds_and_reloads_a_small_kernel() {
     assert_eq!(inspected.globals, plan.globals.len());
     assert!(inspected.has_smalltalk);
     assert_eq!(inspected.persisted_roots, 1);
-    assert_eq!(inspected.value_state_bytes, 0);
+    assert_eq!(inspected.value_state_bytes, ValuesState::BYTES);
+    assert!(inspected.value_state.is_some());
+    assert_eq!(inspected.descriptors, report.stats.value_classes);
     assert!(inspected.objects > 100);
     assert!(inspected.well_known.contains(&("Object", true)));
     assert!(inspected.well_known.contains(&("Message", false)));
@@ -854,15 +869,15 @@ fn builds_are_deterministic_and_sources_are_optional() {
     let plan = plan_kernel("determinism", TEST_CLASSES, GLOBALS);
     assert!(plan.is_ok(), "{:#?}", plan.errors);
     let options = BootOptions::default();
-    let (a, _) = build_image_bytes(&plan, &options, Box::new(TestCompleter::new())).unwrap();
-    let (b, _) = build_image_bytes(&plan, &options, Box::new(TestCompleter::new())).unwrap();
+    let (a, _) = build_image_bytes(&plan, &options, Box::new(ValuesCompleter::new())).unwrap();
+    let (b, _) = build_image_bytes(&plan, &options, Box::new(ValuesCompleter::new())).unwrap();
     assert_eq!(a, b, "two builds of the same plan are byte-identical");
 
     let other_salt = BootOptions {
         hash_salt: 12345,
         ..BootOptions::default()
     };
-    let (c, _) = build_image_bytes(&plan, &other_salt, Box::new(TestCompleter::new())).unwrap();
+    let (c, _) = build_image_bytes(&plan, &other_salt, Box::new(ValuesCompleter::new())).unwrap();
     assert_ne!(a, c, "the salt changes the hashes");
     assert_eq!(a.len(), c.len());
 
@@ -871,7 +886,7 @@ fn builds_are_deterministic_and_sources_are_optional() {
         ..BootOptions::default()
     };
     let (d, report) =
-        build_image_bytes(&plan, &without_sources, Box::new(TestCompleter::new())).unwrap();
+        build_image_bytes(&plan, &without_sources, Box::new(ValuesCompleter::new())).unwrap();
     assert!(d.len() < a.len(), "{} < {}", d.len(), a.len());
     assert!(report.stats.strings < 20);
     let loaded = Heap::load(&d, 0x8000).unwrap();
@@ -897,7 +912,7 @@ fn handles_survive_collection_at_every_allocation() {
     assert!(plan.is_ok(), "{:#?}", plan.errors);
     let options = BootOptions::default();
     let mut builder = HeapImageBuilder::with_config(
-        Box::new(TestCompleter::new()),
+        Box::new(ValuesCompleter::new()),
         HeapConfig {
             initial_words: 1 << 14,
             gc_stress: true,
@@ -926,7 +941,7 @@ fn handles_survive_collection_at_every_allocation() {
     );
     // The same reachability graph in the same order: identical to the unstressed build
     // except for the saved base, so the counts and every symbol agree.
-    let (plain, _) = build_image_bytes(&plan, &options, Box::new(TestCompleter::new())).unwrap();
+    let (plain, _) = build_image_bytes(&plan, &options, Box::new(ValuesCompleter::new())).unwrap();
     let plain_report = inspect_image(&plain).unwrap();
     assert_eq!(plain_report.objects, report.objects);
     assert_eq!(plain_report.heap_words, report.heap_words);
@@ -946,7 +961,7 @@ fn lowering_errors_name_the_cause() {
     let error = build_image_bytes(
         &plan,
         &BootOptions::default(),
-        Box::new(TestCompleter::new()),
+        Box::new(ValuesCompleter::new()),
     )
     .err()
     .unwrap();
@@ -961,7 +976,7 @@ fn lowering_errors_name_the_cause() {
     let error = build_image_bytes(
         &plan,
         &BootOptions::default(),
-        Box::new(TestCompleter::new()),
+        Box::new(ValuesCompleter::new()),
     )
     .err()
     .unwrap();
@@ -984,7 +999,7 @@ fn lowering_errors_name_the_cause() {
     let error = build_image_bytes(
         &plan,
         &BootOptions::default(),
-        Box::new(TestCompleter::new()),
+        Box::new(ValuesCompleter::new()),
     )
     .err()
     .unwrap();
@@ -1005,7 +1020,7 @@ fn lowering_errors_name_the_cause() {
     let error = build_image_bytes(
         &plan,
         &BootOptions::default(),
-        Box::new(TestCompleter::new()),
+        Box::new(ValuesCompleter::new()),
     )
     .err()
     .unwrap();
@@ -1029,7 +1044,7 @@ fn lowering_errors_name_the_cause() {
     let error = build_image_bytes(
         &plan,
         &BootOptions::default(),
-        Box::new(TestCompleter::new()),
+        Box::new(ValuesCompleter::new()),
     )
     .err()
     .unwrap();
@@ -1047,11 +1062,163 @@ fn lowering_errors_name_the_cause() {
     let (bytes, _) = build_image_bytes(
         &plan,
         &BootOptions::default(),
-        Box::new(TestCompleter::new()),
+        Box::new(ValuesCompleter::new()),
     )
     .unwrap();
     let report = inspect_image(&bytes).unwrap();
     assert!(!report.has_smalltalk);
     assert!(report.well_known.contains(&("Context", false)));
     assert_eq!(report.methods, plan.methods.len());
+}
+
+#[test]
+fn descriptors_and_state_come_from_mt_values() {
+    let plan = plan_kernel("descriptors", TEST_CLASSES, GLOBALS);
+    assert!(plan.is_ok(), "{:#?}", plan.errors);
+    let (bytes, report) = build_image_bytes(
+        &plan,
+        &BootOptions::default(),
+        Box::new(ValuesCompleter::new()),
+    )
+    .unwrap();
+    let value_classes = plan
+        .classes
+        .iter()
+        .filter(|c| c.kind == ClassKind::Value)
+        .count();
+    assert_eq!(report.stats.value_classes, value_classes);
+    assert_eq!(value_classes, 12);
+
+    let opened = open_image_bytes(&bytes, 0x5000_0000).unwrap();
+    let view = opened.view().unwrap();
+    let heap = &opened.heap;
+    let state = persisted_values_state(&view, &opened.roots).unwrap();
+    assert_eq!(opened.values.state(), state);
+    let descriptors = heap
+        .classes()
+        .iter()
+        .filter(|(_, r)| r.descriptor.is_some())
+        .count();
+    assert_eq!(descriptors, value_classes);
+
+    // A nominal class: fields are the interned Symbols, key and constraints by index.
+    let point = view.class_named("Point").unwrap();
+    let point_index = class_index_of(&view, point).unwrap();
+    let descriptor = opened
+        .values
+        .describe_class(heap, point_index)
+        .expect("Point is declared");
+    assert_eq!(
+        descriptor.field_names,
+        [
+            view.find_symbol("x").unwrap(),
+            view.find_symbol("y").unwrap()
+        ]
+    );
+    assert_eq!(descriptor.equality_key, [0]);
+    assert_eq!(descriptor.constraints, [Some(Constraint::Number), None]);
+    assert_eq!(descriptor.class_object, point);
+    assert_eq!(
+        heap.classes().get(point_index).unwrap().descriptor,
+        Some(view.slot(point, class_object::DESCRIPTOR).unwrap())
+    );
+    // Privileged classes name their domain; nominal classes get fresh ids.
+    let string = view.class_named("String").unwrap();
+    let string_descriptor = opened
+        .values
+        .describe_class(heap, class_index_of(&view, string).unwrap())
+        .unwrap();
+    assert_eq!(string_descriptor.domain, DomainId::TEXT);
+    assert!(string_descriptor.field_names.is_empty());
+    let fraction = view.class_named("Fraction").unwrap();
+    let fraction_descriptor = opened
+        .values
+        .describe_class(heap, class_index_of(&view, fraction).unwrap())
+        .unwrap();
+    assert_eq!(fraction_descriptor.domain, DomainId::NUMERIC);
+    assert_eq!(fraction_descriptor.field_names.len(), 2);
+    let undefined = view.class_named("UndefinedObject").unwrap();
+    let undefined_descriptor = opened
+        .values
+        .describe_class(heap, class_index_of(&view, undefined).unwrap())
+        .unwrap();
+    assert!(undefined_descriptor.field_names.is_empty());
+    assert_ne!(undefined_descriptor.domain, descriptor.domain);
+    assert_ne!(undefined_descriptor.domain, DomainId::TEXT);
+    // Abstract classes have none.
+    let boolean = view.class_named("Boolean").unwrap();
+    assert!(
+        opened
+            .values
+            .describe_class(heap, class_index_of(&view, boolean).unwrap())
+            .is_none()
+    );
+    // nil/true/false and every Symbol are completed values of mt-values' making.
+    for oop in [view.nil(), view.special(special_objects::TRUE)] {
+        assert!(opened.values.is_completed(heap, oop));
+    }
+    assert!(
+        opened
+            .values
+            .is_completed(heap, view.find_symbol("Point").unwrap())
+    );
+    // Symbols are equal by identity and by mt-values' semantic equality.
+    let a = view.find_symbol("x").unwrap();
+    assert!(opened.values.semantic_equal(heap, a, a));
+    assert!(
+        !opened
+            .values
+            .semantic_equal(heap, a, view.find_symbol("y").unwrap())
+    );
+}
+
+#[test]
+fn declaration_errors_are_reported() {
+    // A constraint outside the vocabulary is rejected by mt-values.
+    let plan = plan_kernel(
+        "bad-constraint",
+        &[(
+            "Weird",
+            "Class { #name : #Weird, #superclass : #ValueObject, #kind : #value, #fields : [ #x ], #constraints : { #x : #weird } }",
+        )],
+        "",
+    );
+    assert!(plan.is_ok(), "{:#?}", plan.errors);
+    let error = build_image_bytes(
+        &plan,
+        &BootOptions::default(),
+        Box::new(ValuesCompleter::new()),
+    )
+    .err()
+    .unwrap();
+    assert_eq!(
+        error,
+        LowerError::Builder(HeapBuildError::Completer(CompleterError::Declaration(
+            DeclarationError::UnknownConstraint { index: 0 }
+        )))
+    );
+    assert!(error.to_string().contains("constraint 0"), "{error}");
+
+    // mt-values needs every privileged class.
+    let dir = temp_dir("no-fraction");
+    write_kernel(&dir, &[], "");
+    std::fs::remove_file(dir.join("Kernel/Fraction.class.st")).unwrap();
+    let plan = plan_corpus(&dir, &BootOptions::default()).unwrap();
+    assert!(plan.is_ok(), "{:#?}", plan.errors);
+    let error = build_image_bytes(
+        &plan,
+        &BootOptions::default(),
+        Box::new(ValuesCompleter::new()),
+    )
+    .err()
+    .unwrap();
+    assert!(
+        matches!(
+            &error,
+            LowerError::Builder(HeapBuildError::Completer(CompleterError::Rejected(why)))
+                if why.contains("Fraction")
+        ),
+        "{error}"
+    );
+    let _ = std::fs::remove_dir_all(&dir);
 }

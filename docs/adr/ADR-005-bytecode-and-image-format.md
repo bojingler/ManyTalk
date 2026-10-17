@@ -154,7 +154,10 @@ module documentation is the authoritative table. Essentials:
   `0..n` and metaclass objects at `n..2n`; SYMBOL_TABLE sorted by UTF-8 bytes; WELL_KNOWN_CLASSES
   by name, all 32 present). Image flags: `RUNTIME_LAYOUT_VERSION` in bits 0–15, `HAS_SOURCES`
   in bit 16. Exactly one persisted root: the value-domain state bytes (`ValuesState`, 16 bytes) as
-  a completed ByteArray.
+  a completed ByteArray; `mt_boot::open_image` restores `mt_values::Values` from it. Boot order:
+  class records → completer installed and nil/true/false allocated uncompleted → symbols → class
+  objects → value-class declarations (interned field, key and constraint Symbols) → nil/true/false
+  completed → dictionaries, bindings, methods, globals, special objects.
 - Measured on the corpus (19 packages, 144 classes, 1 387 methods, 361 blocks): 1 078 208 bytes
   with sources (794 112 without), 15 705 objects, 288 class records, 1 674 symbols; lowering and
   saving take 3 ms in release; two builds are byte-identical.

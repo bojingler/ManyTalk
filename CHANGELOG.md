@@ -77,7 +77,9 @@ once 0.1.0 is cut at milestone M7.
   an `mt-heap` image following `mt-core::layout` (class and metaclass objects, method
   dictionaries, compiled code, manifests, globals, symbol table, special objects); `manytalk
   build`, `inspect` and `verify`; deterministic builds; the whole corpus becomes a 1.08 MB image in
-  3 ms; 32 tests. The value completer is a placeholder until mt-values is wired in.
+  3 ms; 32 tests. `mt-values` is wired in as the real value completer: all 20 corpus value classes
+  declare, every image value is completed by `mt-values`, the value-domain state is persisted as
+  root 0 and restored by `mt_boot::open_image`; literal arrays and capture manifests carry tag 1.
 
 ### Specification
 

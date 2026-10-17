@@ -19,12 +19,16 @@
 //! 2. [`lower_plan`] lowers a plan without errors through an [`ImageBuilder`] — a trait of
 //!    primitive heap operations whose [`HeapImageBuilder`] implementation owns an
 //!    `mt_heap::Heap`, a root set of handles (collection may run inside any allocation) and
-//!    a [`ValueCompleter`] that completes every value and declares every value class. The
-//!    layouts are those of `mt_core::layout` and `mt_bytecode::layout`; everything they leave
-//!    open is fixed and documented in [`lower`].
+//!    a [`ValueCompleter`] — [`ValuesCompleter`] over `mt_values::Values` — that completes
+//!    every value and declares every `#kind : #value` class (the boot order it imposes is
+//!    documented in [`values`]). The layouts are those of `mt_core::layout`,
+//!    `mt_bytecode::layout` and `mt_values::layout`; everything they leave open is fixed and
+//!    documented in [`lower`].
 //! 3. [`build_image`] writes the result with [`image_meta`]: bytecode version, corpus hash,
-//!    runtime layout version and the sources flag ([`image_flags`]). [`inspect`] reads images
-//!    back for `manytalk inspect` and for tests.
+//!    runtime layout version and the sources flag ([`image_flags`]), and persists the value
+//!    state as root 0. [`inspect`] reads images back: [`open_image`] restores the heap and
+//!    its `Values` for the interpreter's host, [`inspect_image`] reports for `manytalk
+//!    inspect`.
 //!
 //! # Invariants
 //!
@@ -57,10 +61,14 @@ pub use image::{
     ClassHandles, ClassSpec, CoreClasses, ImageBuilder, WellKnownObjects, heap_format, image_flags,
     image_meta, meta_is_compatible,
 };
-pub use inspect::{ImageHeader, ImageReport, ImageView, InspectError, inspect_image, read_header};
+pub use inspect::{
+    ImageHeader, ImageReport, ImageView, InspectError, OpenedImage, class_index_of, inspect_image,
+    known_classes, open_image, open_image_bytes, persisted_values_state, read_header,
+    restore_values,
+};
 pub use lower::{LowerError, LowerStats, lower_plan};
 pub use plan::{
     BootError, BootErrorKind, BootOptions, BootPlan, BootSummary, CLASS_OBJECT_SLOT_NAMES,
     ClassLayout, PlannedClass, PlannedMethod, plan_corpus,
 };
-pub use values::{CompleterError, TestCompleter, ValueClassDecl, ValueCompleter};
+pub use values::{CompleterError, TestCompleter, ValueClassDecl, ValueCompleter, ValuesCompleter};

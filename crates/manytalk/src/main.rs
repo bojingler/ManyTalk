@@ -17,24 +17,20 @@
 //! with the image header. The commands of later milestones report that they are not
 //! implemented and exit with status 2, so scripts fail loudly rather than silently.
 //!
-//! Values in a built image are completed by a [`mt_boot::ValueCompleter`]. Until the
-//! integrator wires `mt-values`, the binary uses [`mt_boot::TestCompleter`], a deterministic
-//! placeholder whose hashes are not the semantic hashes of §1.7.5; `build` says so.
+//! Values in a built image are completed and value classes declared by
+//! [`mt_boot::ValuesCompleter`], the [`mt_boot::ValueCompleter`] over `mt_values::Values`
+//! (§1.7–1.9); the image persists the value-domain state as its first root.
 
 mod cli;
 
 use std::process::ExitCode;
 
-use mt_boot::TestCompleter;
+use mt_boot::ValuesCompleter;
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
     match cli::parse(&args) {
-        Ok(command) => {
-            // The placeholder completer; the integrator replaces it with mt-values'.
-            let completer = Box::new(TestCompleter::new());
-            cli::run(command, completer)
-        }
+        Ok(command) => cli::run(command, Box::new(ValuesCompleter::new())),
         Err(message) => {
             eprintln!("manytalk: {message}\n");
             eprint!("{}", cli::USAGE);

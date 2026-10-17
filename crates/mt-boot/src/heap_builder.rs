@@ -10,9 +10,10 @@
 //! produce a byte-identical image.
 //!
 //! [`HeapImageBuilder::image_bytes`] drops the root set, allocates the completer's state
-//! bytes as a completed `ByteArray` value — the image's only persisted root — and calls
-//! `Heap::save`, which collects first so the image holds exactly the objects reachable from
-//! `nil`, the special-objects array, the class table and that root.
+//! bytes (`mt_values::ValuesState::to_bytes`, 16 bytes) as a completed `ByteArray` value —
+//! the image's only persisted root — and calls `Heap::save`, which collects first so the
+//! image holds exactly the objects reachable from `nil`, the special-objects array, the class
+//! table and that root.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -266,6 +267,7 @@ impl ImageBuilder for HeapImageBuilder {
         &mut self,
         classes: &CoreClasses,
     ) -> Result<WellKnownObjects<Handle>, HeapBuildError> {
+        self.completer.install(&self.heap, classes)?;
         self.core = Some(*classes);
         let mut handles = [Handle(0); 3];
         for (slot, class) in handles.iter_mut().zip([
@@ -274,7 +276,6 @@ impl ImageBuilder for HeapImageBuilder {
             classes.false_class,
         ]) {
             let oop = self.alloc(AllocRequest::pointers(class, 0).in_branch(Branch::Value))?;
-            self.completer.complete_pointer_value(&mut self.heap, oop)?;
             *slot = self.push(oop);
             if class == classes.undefined_object {
                 self.heap.set_nil(oop);
@@ -292,11 +293,9 @@ impl ImageBuilder for HeapImageBuilder {
         index: ClassIndex,
         name: Handle,
         class_object: Handle,
-        descriptor: Option<Handle>,
     ) -> Result<(), HeapBuildError> {
         let name_symbol = self.object(name)?;
         let class_object = self.object(class_object)?;
-        let descriptor = descriptor.map(|d| self.object(d)).transpose()?;
         let mut record = *self
             .heap
             .classes()
@@ -304,7 +303,6 @@ impl ImageBuilder for HeapImageBuilder {
             .ok_or(ClassTableError::NoSuchClass(index))?;
         record.name_symbol = name_symbol;
         record.class_object = class_object;
-        record.descriptor = descriptor;
         self.heap.classes_mut().set(index, record)?;
         Ok(())
     }
@@ -352,11 +350,62 @@ impl ImageBuilder for HeapImageBuilder {
         Ok(self.push(oop))
     }
 
-    fn declare_value_class(&mut self, decl: &ValueClassDecl<'_>) -> Result<Handle, HeapBuildError> {
+    fn declare_value_class(
+        &mut self,
+        decl: &ValueClassDecl<'_, Handle>,
+    ) -> Result<Handle, HeapBuildError> {
+        let resolve = |builder: &Self, handles: &[Handle]| -> Result<Vec<Oop>, HeapBuildError> {
+            handles.iter().map(|h| builder.object(*h)).collect()
+        };
+        let field_symbols = resolve(self, decl.field_symbols)?;
+        let key_symbols = resolve(self, decl.key_symbols)?;
+        let constraint_symbols = decl
+            .constraint_symbols
+            .iter()
+            .map(|(field, constraint)| Ok((self.object(*field)?, self.object(*constraint)?)))
+            .collect::<Result<Vec<(Oop, Oop)>, HeapBuildError>>()?;
+        let resolved = ValueClassDecl {
+            class_index: decl.class_index,
+            name: decl.name,
+            kind: decl.kind,
+            fields: decl.fields,
+            own_fields: decl.own_fields,
+            equality_key: decl.equality_key,
+            constraints: decl.constraints,
+            domain: decl.domain,
+            format: decl.format,
+            immediate: decl.immediate,
+            superclass: decl.superclass,
+            descriptor_class: decl.descriptor_class,
+            field_symbols: &field_symbols,
+            key_symbols: &key_symbols,
+            constraint_symbols: &constraint_symbols,
+        };
         let descriptor =
             self.completer
-                .declare_value_class(&mut self.heap, &mut self.roots, decl)?;
+                .declare_value_class(&mut self.heap, &mut self.roots, &resolved)?;
+        let mut record = *self
+            .heap
+            .classes()
+            .get(decl.class_index)
+            .ok_or(ClassTableError::NoSuchClass(decl.class_index))?;
+        if record.descriptor.is_none() {
+            record.descriptor = Some(descriptor);
+            self.heap.classes_mut().set(decl.class_index, record)?;
+        }
         Ok(self.push(descriptor))
+    }
+
+    fn complete_pointer_value(&mut self, object: Handle) -> Result<(), HeapBuildError> {
+        let oop = self.object(object)?;
+        self.completer.complete_pointer_value(&mut self.heap, oop)?;
+        Ok(())
+    }
+
+    fn freeze(&mut self, object: Handle) -> Result<(), HeapBuildError> {
+        let oop = self.object(object)?;
+        self.heap.set_tag(oop, Tag::VALUE);
+        Ok(())
     }
 
     fn allocate(
@@ -543,6 +592,9 @@ mod tests {
         let float = b
             .define_class(spec(Format::Words, Branch::Value, 0))
             .unwrap();
+        let descriptor_class = b
+            .define_class(spec(Format::Pointers, Branch::Identity, 5))
+            .unwrap();
         assert_eq!((undefined.get(), float.get()), (0, 6));
         b.set_immediate_classes(Some(array), None, None).unwrap();
         assert_eq!(b.heap().classes().immediates().small_integer, Some(array));
@@ -553,13 +605,34 @@ mod tests {
                 false_class: f,
                 symbol,
                 byte_array: bytes,
+                array,
+                value_descriptor: Some(descriptor_class),
+                string: None,
+                small_integer: None,
+                large_integer: None,
+                float: Some(float),
+                fraction: None,
+                character: None,
             })
             .unwrap();
         let nil = b.oop(known.nil).unwrap();
         assert_eq!(b.heap().nil(), nil);
-        assert!(b.heap().is_completed(nil));
-        assert_eq!(b.heap().tag(nil), Tag::VALUE);
+        assert!(
+            !b.heap().is_completed(nil),
+            "construction storage until declared"
+        );
+        assert_eq!(b.heap().branch(nil), Branch::Value);
         assert_eq!(b.heap().class_index(b.oop(known.true_object).unwrap()), t);
+        for object in [known.nil, known.true_object, known.false_object] {
+            b.complete_pointer_value(object).unwrap();
+            let oop = b.oop(object).unwrap();
+            assert!(b.heap().is_completed(oop));
+            assert_eq!(b.heap().tag(oop), Tag::VALUE);
+        }
+        assert!(matches!(
+            b.complete_pointer_value(known.nil),
+            Err(HeapBuildError::Completer(CompleterError::Completion(_)))
+        ));
 
         // Symbols are interned: one object per name, any number of handles.
         let a1 = b.intern_symbol("alpha").unwrap();
@@ -590,7 +663,7 @@ mod tests {
         assert_eq!(b.heap().word(b.oop(w).unwrap(), 0), 1.5f64.to_bits());
         assert_eq!(b.heap().tag(b.oop(w).unwrap()), Tag::VALUE);
 
-        // Identity objects, slots and the handle stack.
+        // Identity objects, slots, freezing and the handle stack.
         let mark = b.mark();
         let arr = b.allocate(array, Format::Pointers, 2, Tag(2)).unwrap();
         assert_eq!(b.heap().tag(b.oop(arr).unwrap()), Tag(2));
@@ -600,20 +673,52 @@ mod tests {
         let read = b.slot(arr, 1).unwrap();
         assert_eq!(b.oop(read).unwrap(), b.oop(beta).unwrap());
         assert_eq!(b.set_slot(n, 0, arr), Err(HeapBuildError::NotAnObject(n)));
+        b.freeze(arr).unwrap();
+        assert_eq!(b.heap().tag(b.oop(arr).unwrap()), Tag::VALUE);
+        assert_eq!(b.heap().branch(b.oop(arr).unwrap()), Branch::Identity);
+        assert!(!b.heap().is_completed(b.oop(arr).unwrap()));
+        assert_eq!(b.freeze(n), Err(HeapBuildError::NotAnObject(n)));
         b.release_to(mark);
         assert_eq!(b.oop(arr), Err(HeapBuildError::StaleHandle(arr)));
         assert_eq!(b.mark(), mark);
         assert!(b.oop(beta).is_ok(), "handles below the mark survive");
 
-        // Class records are patched in place.
-        let class_object = arr_substitute(&mut b, array);
-        b.complete_class_record(array, a1, class_object, None)
+        // Class records are patched in place; a declaration records the descriptor.
+        let class_object = b
+            .allocate(array, Format::Pointers, 0, Tag::RUNTIME)
             .unwrap();
-        let record = *b.heap().classes().get(array).unwrap();
+        b.complete_class_record(undefined, a1, class_object)
+            .unwrap();
+        let record = *b.heap().classes().get(undefined).unwrap();
         assert_eq!(record.name_symbol, b.oop(a1).unwrap());
-        assert!(record.class_object.is_reference());
+        assert_eq!(record.class_object, b.oop(class_object).unwrap());
+        assert_eq!(record.descriptor, None);
+        let decl = ValueClassDecl {
+            class_index: undefined,
+            name: "UndefinedObject",
+            kind: mt_syntax::tonel::ClassKind::Value,
+            fields: &[],
+            own_fields: &[],
+            equality_key: &[],
+            constraints: &[],
+            domain: None,
+            format: Format::Pointers,
+            immediate: false,
+            superclass: None,
+            descriptor_class: Some(descriptor_class),
+            field_symbols: &[],
+            key_symbols: &[],
+            constraint_symbols: &[],
+        };
+        let descriptor = b.declare_value_class(&decl).unwrap();
+        let record = *b.heap().classes().get(undefined).unwrap();
+        assert_eq!(record.descriptor, Some(b.oop(descriptor).unwrap()));
         assert_eq!(
-            b.complete_class_record(ClassIndex::new(99).unwrap(), a1, a1, None),
+            b.heap().class_index(b.oop(descriptor).unwrap()),
+            descriptor_class
+        );
+        assert_eq!(
+            b.complete_class_record(ClassIndex::new(99).unwrap(), a1, a1),
             Err(HeapBuildError::ClassTable(ClassTableError::NoSuchClass(
                 ClassIndex::new(99).unwrap()
             )))
@@ -639,12 +744,6 @@ mod tests {
         assert_eq!(loaded.heap.class_index(loaded.roots[0]), bytes);
         assert!(loaded.heap.is_completed(loaded.roots[0]));
         assert_eq!(loaded.heap.len(loaded.heap.image_root()), 10);
-    }
-
-    /// A fresh pointer object to stand in as a class object.
-    fn arr_substitute(b: &mut HeapImageBuilder, class: ClassIndex) -> Handle {
-        b.allocate(class, Format::Pointers, 0, Tag::RUNTIME)
-            .unwrap()
     }
 
     #[test]

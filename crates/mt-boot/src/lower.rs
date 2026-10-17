@@ -30,15 +30,29 @@
 //! | `CompiledMethod`, `CompiledBlock` | the corpus class | `CompiledCode`, 10 + literals | `RUNTIME` |
 //! | bytecodes | `ByteArray` | `Bytes`, completed value | `VALUE` |
 //! | TEMPS array and its pairs, PRAGMAS array and its pairs, PRIMITIVE declaration, block SOURCE span | `Array` | `Pointers` | `RUNTIME` |
-//! | `CaptureManifest` and its arrays | `CaptureManifest` / `Array` | `Pointers` | `RUNTIME` |
-//! | literal `#( )` array (nested ones too) | `Array` | `Pointers` | [`IMAGE_SHARED_TAG`] |
+//! | `CaptureManifest` and its arrays (entry triples, home descriptor, nested manifests) | `CaptureManifest` / `Array` | `Pointers`, identity branch | `VALUE` (read-only, set with `freeze` after filling) |
+//! | literal `#( )` array (nested ones too) | `Array` | `Pointers`, identity branch | `VALUE` (read-only, set with `freeze` after filling) |
 //! | global binding, class-variable binding | `Array` (2 slots, `global_binding` layout) | `Pointers` | [`IMAGE_SHARED_TAG`] |
 //! | globals table and its two arrays | `Array` | `Pointers` | [`IMAGE_SHARED_TAG`] |
 //! | instances bound to `#globals` (`Processor`, `Smalltalk`, `Transcript`) | the named class | the class's format, named slots `nil` | [`IMAGE_SHARED_TAG`] |
-//! | special-objects array, class-table array, well-known-classes array, special-selectors array, symbol table and its array, INSTANCE_VARIABLE_NAMES, CLASS_VARIABLES and SUBCLASSES arrays, value descriptors | `Array` (descriptors: `ValueDescriptor`) | `Pointers` | `RUNTIME` |
+//! | special-objects array, class-table array, well-known-classes array, special-selectors array, symbol table and its array, INSTANCE_VARIABLE_NAMES, CLASS_VARIABLES and SUBCLASSES arrays | `Array` | `Pointers` | `RUNTIME` |
+//! | value descriptor and its three arrays (`mt_values::layout`) | `ValueDescriptor` / `Array` | `Pointers`, 6 slots | `VALUE` (`DESCRIPTOR_TAG`) |
 //!
 //! Every "`Array`" above is an ordinary identity `Array` instance: the corpus has no class
-//! for these runtime structures and the interpreter addresses them by slot index only.
+//! for these runtime structures and the interpreter addresses them by slot index only. Tag 1
+//! (`Tag::VALUE`, alias `Tag::IMMUTABLE`) means "immutable contents": completed values carry
+//! it, and so do the read-only identity objects above, whose BRANCH bit still says identity.
+//!
+//! # Boot order
+//!
+//! Class and metaclass records; `install_well_known_objects` (the completer is installed with
+//! the core classes, `nil`/`true`/`false` are allocated as construction storage, `nil` is
+//! installed); class and metaclass objects, each recorded in its class record before every
+//! `#kind : #value` class is declared with its interned field, key and constraint Symbols
+//! (`ValueCompleter::declare_value_class`; abstract classes are not declared); `nil`, `true`
+//! and `false` complete against their descriptors; method dictionaries, bindings, methods,
+//! globals, the special objects. Symbols, Strings and the other byte and word values
+//! complete at creation because their domains are privileged.
 //!
 //! # Class and metaclass objects (`mt_core::layout::class_object`)
 //!
@@ -99,9 +113,9 @@
 //! Literals: SmallIntegers and Characters are immediates; an integer outside ±2⁶² is a
 //! `LargeInteger` byte value (two's complement, little-endian, minimal); a Float a one-word
 //! value; Strings, Symbols and ByteArrays byte values (Symbols interned); `nil`/`true`/`false`
-//! the well-known objects; a literal array an identity `Array` tagged
-//! [`IMAGE_SHARED_TAG`] (there is no read-only bit yet, see the ADR); a block its
-//! `CompiledBlock` object; `Global` and `ClassVariable` literals the binding objects.
+//! the well-known objects; a literal array a read-only identity `Array` (tag `VALUE`,
+//! ADR-004); a block its `CompiledBlock` object; `Global` and `ClassVariable` literals the
+//! binding objects.
 //! Scaled decimals are rejected (no corpus class yet).
 //!
 //! # Globals (`mt_core::layout::globals_table`, `global_binding`)
@@ -126,7 +140,8 @@
 //! `UndefinedObject`, `True`, `False`, `Symbol`, `Array`, `ByteArray` and `Metaclass`
 //! always; `String` for comments and sources; `CompiledMethod`/`CompiledBlock`/
 //! `CaptureManifest` for methods and blocks; `LargeInteger`/`Float` for such literals;
-//! `ValueDescriptor` is passed to the completer when present.
+//! `ValueDescriptor`, `String`, `SmallInteger`, `LargeInteger`, `Float`, `Fraction` and
+//! `Character` are passed to the completer, which (`mt-values`) requires all of them.
 
 use std::collections::BTreeMap;
 use std::fmt;
@@ -293,6 +308,8 @@ impl<E: fmt::Debug + fmt::Display> std::error::Error for LowerError<E> {}
 pub struct LowerStats {
     /// Classes (each with a metaclass).
     pub classes: usize,
+    /// Value classes declared through the completer (`#kind : #value`).
+    pub value_classes: usize,
     /// Methods installed.
     pub methods: usize,
     /// Compiled blocks.
@@ -315,8 +332,9 @@ impl fmt::Display for LowerStats {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} classes, {} methods, {} blocks, {} symbols, {} globals, {} literal arrays, {} large integers, {} floats, {} strings",
+            "{} classes ({} value classes declared), {} methods, {} blocks, {} symbols, {} globals, {} literal arrays, {} large integers, {} floats, {} strings",
             self.classes,
+            self.value_classes,
             self.methods,
             self.blocks,
             self.symbols,
@@ -360,6 +378,14 @@ pub fn lower_plan<B: ImageBuilder>(
         false_class: core.false_class,
         symbol: core.symbol,
         byte_array: core.byte_array,
+        array: core.array,
+        value_descriptor: core.value_descriptor,
+        string: core.string,
+        small_integer: core.small_integer,
+        large_integer: core.large_integer,
+        float: core.float,
+        fraction: core.fraction,
+        character: core.character,
     })?;
     Lowering {
         plan,
@@ -452,8 +478,11 @@ struct Core {
     metaclass: ClassIndex,
     metaclass_slots: usize,
     string: Option<ClassIndex>,
+    small_integer: Option<ClassIndex>,
     large_integer: Option<ClassIndex>,
     float: Option<ClassIndex>,
+    fraction: Option<ClassIndex>,
+    character: Option<ClassIndex>,
     compiled_method: Option<ClassIndex>,
     compiled_block: Option<ClassIndex>,
     capture_manifest: Option<ClassIndex>,
@@ -485,8 +514,11 @@ impl Core {
                 .class("Metaclass")
                 .map_or(class_object::SLOT_COUNT, |c| c.layout.instance.len()),
             string: optional("String"),
+            small_integer: optional("SmallInteger"),
             large_integer: optional("LargeInteger"),
             float: optional("Float"),
+            fraction: optional("Fraction"),
+            character: optional("Character"),
             compiled_method: optional("CompiledMethod"),
             compiled_block: optional("CompiledBlock"),
             capture_manifest: optional("CaptureManifest"),
@@ -546,6 +578,7 @@ impl<B: ImageBuilder> Lowering<'_, B> {
     fn run(mut self) -> Res<LowerStats, B> {
         self.create_class_objects()?;
         self.fill_class_objects()?;
+        self.complete_well_known_objects()?;
         self.create_method_dictionaries()?;
         self.create_global_bindings()?;
         self.lower_methods()?;
@@ -595,6 +628,25 @@ impl<B: ImageBuilder> Lowering<'_, B> {
             self.set(array, i, *item)?;
         }
         Ok(array)
+    }
+
+    /// A read-only identity array: filled, then tagged `VALUE`.
+    fn frozen_array_of(&mut self, items: &[B::Handle]) -> Res<B::Handle, B> {
+        let array = self.array_of(items, Tag::RUNTIME)?;
+        self.b.freeze(array)?;
+        Ok(array)
+    }
+
+    /// Completes `nil`, `true` and `false` once their classes are declared.
+    fn complete_well_known_objects(&mut self) -> Res<(), B> {
+        for object in [
+            self.known.nil,
+            self.known.true_object,
+            self.known.false_object,
+        ] {
+            self.b.complete_pointer_value(object)?;
+        }
+        Ok(())
     }
 
     fn symbols_array(&mut self, names: &[String], tag: Tag) -> Res<B::Handle, B> {
@@ -724,7 +776,24 @@ impl<B: ImageBuilder> Lowering<'_, B> {
             self.set(h.class, class_object::CLASS_INDEX, value)?;
             let value = self.int(kind_code(class.kind))?;
             self.set(h.class, class_object::KIND, value)?;
+            // The record carries the class object before the declaration, so that the
+            // descriptor's VALUE_CLASS can name it; the declaration records the descriptor.
+            self.b.complete_class_record(h.index, name, h.class)?;
             let descriptor = if class.kind == ClassKind::Value {
+                let mut field_symbols = Vec::with_capacity(class.layout.instance.len());
+                for field in &class.layout.instance {
+                    field_symbols.push(self.sym(field)?);
+                }
+                let mut key_symbols = Vec::with_capacity(class.equality_key.len());
+                for field in &class.equality_key {
+                    key_symbols.push(self.sym(field)?);
+                }
+                let mut constraint_symbols = Vec::with_capacity(class.constraints.len());
+                for (field, constraint) in &class.constraints {
+                    let field = self.sym(field)?;
+                    let constraint = self.sym(constraint)?;
+                    constraint_symbols.push((field, constraint));
+                }
                 let decl = ValueClassDecl {
                     class_index: h.index,
                     name: &class.name,
@@ -738,7 +807,11 @@ impl<B: ImageBuilder> Lowering<'_, B> {
                     immediate: class.shape == InstanceShape::Immediate,
                     superclass: superclass.map(|s| s.index),
                     descriptor_class: self.core.value_descriptor,
+                    field_symbols: &field_symbols,
+                    key_symbols: &key_symbols,
+                    constraint_symbols: &constraint_symbols,
                 };
+                self.stats.value_classes += 1;
                 Some(self.b.declare_value_class(&decl)?)
             } else {
                 None
@@ -754,8 +827,6 @@ impl<B: ImageBuilder> Lowering<'_, B> {
                 None => self.nil(),
             };
             self.set(h.class, class_object::DOMAIN, value)?;
-            self.b
-                .complete_class_record(h.index, name, h.class, descriptor)?;
 
             // The metaclass object.
             let value = superclass
@@ -781,7 +852,7 @@ impl<B: ImageBuilder> Lowering<'_, B> {
             self.set(h.metaclass, class_object::PACKAGE, package)?;
             let meta_name = self.sym(&format!("{} class", class.name))?;
             self.b
-                .complete_class_record(h.meta_index, meta_name, h.metaclass, None)?;
+                .complete_class_record(h.meta_index, meta_name, h.metaclass)?;
         }
         Ok(())
     }
@@ -1066,12 +1137,13 @@ impl<B: ImageBuilder> Lowering<'_, B> {
         let selector = self.sym(&home.selector)?;
         let depth = self.int(i64::from(home.depth))?;
         let has_nlr = self.boolean(home.has_non_local_return);
-        let value = self.array_of(&[class_name, selector, depth, has_nlr], Tag::RUNTIME)?;
+        let value = self.frozen_array_of(&[class_name, selector, depth, has_nlr])?;
         self.set(object, slots.home_descriptor, value)?;
-        let value = self.array_of(nested, Tag::RUNTIME)?;
+        let value = self.frozen_array_of(nested)?;
         self.set(object, slots.nested_dependencies, value)?;
         let value = self.boolean(home.has_non_local_return);
         self.set(object, slots.has_non_local_return, value)?;
+        self.b.freeze(object)?;
         Ok(object)
     }
 
@@ -1081,9 +1153,9 @@ impl<B: ImageBuilder> Lowering<'_, B> {
             let name = self.sym(&entry.name)?;
             let level = self.int(i64::from(entry.scope_level))?;
             let index = self.int(i64::from(entry.index))?;
-            items.push(self.array_of(&[name, level, index], Tag::RUNTIME)?);
+            items.push(self.frozen_array_of(&[name, level, index])?);
         }
-        self.array_of(&items, Tag::RUNTIME)
+        self.frozen_array_of(&items)
     }
 
     fn temps_array(&mut self, temps: &[TempDecl]) -> Res<B::Handle, B> {
@@ -1184,11 +1256,12 @@ impl<B: ImageBuilder> Lowering<'_, B> {
             Literal::Character(c) => Ok(self.b.character(*c)?),
             Literal::Array(items) => {
                 self.stats.literal_arrays += 1;
-                let array = self.array(items.len(), SHARED)?;
+                let array = self.array(items.len(), Tag::RUNTIME)?;
                 for (i, item) in items.iter().enumerate() {
                     let value = self.literal(item, home, reference)?;
                     self.set(array, i, value)?;
                 }
+                self.b.freeze(array)?;
                 Ok(array)
             }
             Literal::ByteArray(bytes) => Ok(self.b.value_bytes(self.core.byte_array, bytes)?),
@@ -1368,6 +1441,10 @@ mod tests {
             classes: 1,
             ..LowerStats::default()
         };
-        assert!(stats.to_string().starts_with("1 classes, 0 methods"));
+        assert!(
+            stats
+                .to_string()
+                .starts_with("1 classes (0 value classes declared), 0 methods")
+        );
     }
 }

@@ -5,32 +5,55 @@
 //! `true`, `false`, every Symbol, String, ByteArray, LargeInteger and Float literal, the
 //! bytecode byte arrays — is handed to a [`ValueCompleter`], which hashes it and calls
 //! `Heap::complete_value` (sets COMPLETED, writes the hash into IDENT_HASH, tags the object
-//! [`mt_core::Tag::VALUE`]). Every concrete value class of the plan is handed to
+//! [`mt_core::Tag::VALUE`]). Every `#kind : #value` class of the plan is handed to
 //! [`ValueCompleter::declare_value_class`], which answers the `ValueDescriptor` object that
 //! the class record and the class object's `DESCRIPTOR` slot reference.
 //!
-//! `mt-values` implements the trait over its real descriptors and domains; the integrator
-//! wires that implementation into `manytalk build`. [`TestCompleter`] is a deterministic
-//! placeholder (an FNV-1a hash over the class index and the payload) for tests and for the
-//! CLI until then. Its hashes are *not* the semantic hashes of §1.7.5; an image built with it
-//! must be rebuilt with the real completer before values are compared across images.
+//! [`ValuesCompleter`] is the real implementation over [`mt_values::Values`]; `manytalk
+//! build` uses it. [`TestCompleter`] is a deterministic placeholder (an FNV-1a hash over the
+//! class index and the payload, descriptors with every slot `nil`) for unit tests that need
+//! a heap but not value semantics; its hashes are *not* the semantic hashes of §1.7.5.
+//!
+//! # Boot order (fixed by `mt-values`)
+//!
+//! 1. Class records exist ([`ValueCompleter::install`] builds `Values` from the
+//!    [`CoreClasses`]: it needs the class indices of the privileged domains).
+//! 2. `nil`, `true`, `false` are allocated as construction storage and `nil` installed.
+//! 3. Symbols are interned: byte values of the privileged domains complete before any
+//!    descriptor exists.
+//! 4. Class objects are created and recorded, then every `#kind : #value` class is declared
+//!    with its interned field, key and constraint Symbols; the descriptor's `FIELD_NAMES`
+//!    are those very Symbol objects.
+//! 5. `nil`, `true` and `false` complete (their classes now have descriptors), then
+//!    everything else.
 
 use std::fmt;
 
 use mt_core::{AllocationClass, ClassIndex, Format, Oop, Tag, WorkerId};
-use mt_heap::{AllocError, CompletionError, Heap, Roots};
+use mt_heap::{AllocError, CompletionError as HeapCompletionError, Heap, Roots};
 use mt_syntax::tonel::ClassKind;
+use mt_values::{
+    CompletionError as ValuesCompletionError, Declaration, DeclarationError, DeclaredDomain,
+    PrivilegedDomain, Values,
+};
 
-/// Everything the planner knows about a value class, for [`ValueCompleter::declare_value_class`].
+use crate::image::CoreClasses;
+
+/// The worker every boot allocation is made by.
+const WORKER: WorkerId = WorkerId(0);
+
+/// Everything the planner knows about a value class, for
+/// [`ValueCompleter::declare_value_class`]. `S` is how the interned Symbols of the fields,
+/// the key and the constraints are referenced: builder handles while the lowering driver
+/// assembles the declaration, oops when it reaches the completer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct ValueClassDecl<'a> {
-    /// The class-table index of the value class (its record is already defined; the class
-    /// object exists but its slots may still be unfilled).
+pub struct ValueClassDecl<'a, S = Oop> {
+    /// The class-table index of the value class; its record carries the class object and
+    /// no descriptor yet.
     pub class_index: ClassIndex,
     /// The class name.
     pub name: &'a str,
-    /// `#value` or `#abstract` (abstract classes are declared so that the completer knows the
-    /// hierarchy; they have no instances).
+    /// Always [`ClassKind::Value`]: abstract value classes are not declared.
     pub kind: ClassKind,
     /// All fields along the superclass chain, in slot order.
     pub fields: &'a [String],
@@ -54,17 +77,29 @@ pub struct ValueClassDecl<'a> {
     /// The class index of the corpus class `ValueDescriptor`, when the corpus defines it:
     /// the class a completer gives its descriptor objects.
     pub descriptor_class: Option<ClassIndex>,
+    /// The interned Symbols of [`ValueClassDecl::fields`], in the same order.
+    pub field_symbols: &'a [S],
+    /// The interned Symbols of [`ValueClassDecl::equality_key`], in the same order.
+    pub key_symbols: &'a [S],
+    /// The interned `(field, constraint)` Symbol pairs of [`ValueClassDecl::constraints`].
+    pub constraint_symbols: &'a [(S, S)],
 }
 
 /// Why a completion or declaration failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CompleterError {
     /// The heap refused the completion (not a value, or already completed).
-    Completion(CompletionError),
+    Completion(HeapCompletionError),
     /// Allocating a descriptor failed.
     Alloc(AllocError),
     /// The declaration violates §1.7.1 (or the completer cannot serve it); the text says why.
     Rejected(String),
+    /// `mt-values` rejected the declaration.
+    Declaration(DeclarationError),
+    /// `mt-values` refused the completion.
+    Values(ValuesCompletionError),
+    /// A completion or declaration before [`ValueCompleter::install`].
+    NotInstalled,
 }
 
 impl fmt::Display for CompleterError {
@@ -73,14 +108,17 @@ impl fmt::Display for CompleterError {
             CompleterError::Completion(e) => write!(f, "value completion failed: {e}"),
             CompleterError::Alloc(e) => write!(f, "descriptor allocation failed: {e}"),
             CompleterError::Rejected(why) => write!(f, "value declaration rejected: {why}"),
+            CompleterError::Declaration(e) => write!(f, "value declaration rejected: {e}"),
+            CompleterError::Values(e) => write!(f, "value completion failed: {e}"),
+            CompleterError::NotInstalled => f.write_str("the value completer is not installed yet"),
         }
     }
 }
 
 impl std::error::Error for CompleterError {}
 
-impl From<CompletionError> for CompleterError {
-    fn from(e: CompletionError) -> Self {
+impl From<HeapCompletionError> for CompleterError {
+    fn from(e: HeapCompletionError) -> Self {
         CompleterError::Completion(e)
     }
 }
@@ -88,6 +126,18 @@ impl From<CompletionError> for CompleterError {
 impl From<AllocError> for CompleterError {
     fn from(e: AllocError) -> Self {
         CompleterError::Alloc(e)
+    }
+}
+
+impl From<DeclarationError> for CompleterError {
+    fn from(e: DeclarationError) -> Self {
+        CompleterError::Declaration(e)
+    }
+}
+
+impl From<ValuesCompletionError> for CompleterError {
+    fn from(e: ValuesCompletionError) -> Self {
+        CompleterError::Values(e)
     }
 }
 
@@ -99,8 +149,13 @@ impl From<AllocError> for CompleterError {
 /// across the call. `declare_value_class` may allocate (the descriptor is a heap object) and
 /// receives the builder's roots for the collections an allocation may trigger.
 pub trait ValueCompleter {
+    /// Called once, after every class record is defined and before the first allocation:
+    /// the completer learns the class indices of the privileged domains and the descriptor
+    /// class.
+    fn install(&mut self, heap: &Heap, classes: &CoreClasses) -> Result<(), CompleterError>;
+
     /// Completes a pointer value whose slots are final (`nil`, `true`, `false` today: zero
-    /// fields).
+    /// fields). The class must have been declared.
     fn complete_pointer_value(&mut self, heap: &mut Heap, oop: Oop) -> Result<(), CompleterError>;
 
     /// Completes a byte value (Symbol, String, ByteArray, LargeInteger).
@@ -109,9 +164,10 @@ pub trait ValueCompleter {
     /// Completes a word value (Float: one word holding the IEEE 754 binary64 bits).
     fn complete_words_value(&mut self, heap: &mut Heap, oop: Oop) -> Result<(), CompleterError>;
 
-    /// Declares a value class and answers its descriptor object, a runtime-protected heap
-    /// object the builder stores in the class record and the class object. Allocations go
-    /// through `heap` with `roots` as the external roots.
+    /// Declares a value class and answers its descriptor object, a heap object the builder
+    /// stores in the class object's `DESCRIPTOR` slot (the class record's `descriptor` is
+    /// set by the completer or, failing that, by the builder). Allocations go through `heap`
+    /// with `roots` as the external roots; the Symbols in `decl` are valid at the call.
     fn declare_value_class(
         &mut self,
         heap: &mut Heap,
@@ -119,16 +175,120 @@ pub trait ValueCompleter {
         decl: &ValueClassDecl<'_>,
     ) -> Result<Oop, CompleterError>;
 
-    /// Opaque state the completer wants persisted with the image (domain versions, the
-    /// numeric-domain descriptor version, ...). The builder stores it as the image's first
-    /// persisted root, a completed `ByteArray` value, and `manytalk inspect` reports its size.
+    /// Opaque state the completer wants persisted with the image (for `mt-values` the next
+    /// nominal domain id). The builder stores it as the image's first persisted root, a
+    /// completed `ByteArray` value; `manytalk inspect` and [`crate::inspect::open_image`]
+    /// restore it.
     fn state_bytes(&self) -> Vec<u8>;
 }
 
-/// A deterministic placeholder completer: FNV-1a over the heap's hash salt, the class index
-/// and the payload (slot words, bytes or words), folded to 32 bits. Its descriptors are
-/// `ValueDescriptor` instances with every slot `nil`, so it requires the corpus to define
-/// `ValueDescriptor`. It keeps counts for tests.
+/// The completer over [`mt_values::Values`]: real descriptors, nominal and privileged
+/// domains, semantic hashes (§1.7–1.9).
+#[derive(Debug, Default)]
+pub struct ValuesCompleter {
+    values: Option<Values>,
+    declared: usize,
+    completed: usize,
+}
+
+impl ValuesCompleter {
+    /// A completer that installs itself when the builder names the core classes.
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    /// The value-semantics state, once installed.
+    pub fn values(&self) -> Option<&Values> {
+        self.values.as_ref()
+    }
+
+    /// Value classes declared so far.
+    pub fn declared(&self) -> usize {
+        self.declared
+    }
+
+    /// Values completed so far.
+    pub fn completed(&self) -> usize {
+        self.completed
+    }
+
+    fn installed(&self) -> Result<&Values, CompleterError> {
+        self.values.as_ref().ok_or(CompleterError::NotInstalled)
+    }
+}
+
+impl ValueCompleter for ValuesCompleter {
+    fn install(&mut self, heap: &Heap, classes: &CoreClasses) -> Result<(), CompleterError> {
+        let known = classes.known_classes().map_err(|name| {
+            CompleterError::Rejected(format!(
+                "the corpus defines no class {name}, which mt-values needs for its privileged domains"
+            ))
+        })?;
+        self.values = Some(Values::new(heap, known));
+        Ok(())
+    }
+
+    fn complete_pointer_value(&mut self, heap: &mut Heap, oop: Oop) -> Result<(), CompleterError> {
+        self.installed()?.complete(heap, oop)?;
+        self.completed += 1;
+        Ok(())
+    }
+
+    fn complete_bytes_value(&mut self, heap: &mut Heap, oop: Oop) -> Result<(), CompleterError> {
+        self.installed()?.complete_bytes(heap, oop)?;
+        self.completed += 1;
+        Ok(())
+    }
+
+    fn complete_words_value(&mut self, heap: &mut Heap, oop: Oop) -> Result<(), CompleterError> {
+        self.installed()?.complete_bytes(heap, oop)?;
+        self.completed += 1;
+        Ok(())
+    }
+
+    fn declare_value_class(
+        &mut self,
+        heap: &mut Heap,
+        roots: &mut dyn Roots,
+        decl: &ValueClassDecl<'_>,
+    ) -> Result<Oop, CompleterError> {
+        let domain = match decl.domain {
+            None => DeclaredDomain::Nominal,
+            Some(name) => DeclaredDomain::Privileged(
+                PrivilegedDomain::from_name(name.as_bytes()).ok_or_else(|| {
+                    CompleterError::Rejected(format!(
+                        "{}: #{name} is not a privileged equality domain",
+                        decl.name
+                    ))
+                })?,
+            ),
+        };
+        let declaration = Declaration {
+            fields: decl.field_symbols,
+            equality_key: Some(decl.key_symbols),
+            constraints: decl.constraint_symbols,
+            domain,
+        };
+        let values = self.values.as_mut().ok_or(CompleterError::NotInstalled)?;
+        let descriptor =
+            values.declare_value_class(heap, WORKER, roots, decl.class_index, &declaration)?;
+        self.declared += 1;
+        Ok(descriptor)
+    }
+
+    fn state_bytes(&self) -> Vec<u8> {
+        self.values
+            .as_ref()
+            .map(|v| v.state().to_bytes().to_vec())
+            .unwrap_or_default()
+    }
+}
+
+/// A deterministic placeholder completer for tests: FNV-1a over the heap's hash salt, the
+/// class index and the payload (slot words, bytes or words), folded to 32 bits. Its
+/// descriptors are `ValueDescriptor` instances with every slot `nil`, so it requires the
+/// corpus to define `ValueDescriptor`. It keeps counts for tests. Not for images that are
+/// run: its hashes are not semantic hashes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct TestCompleter {
     /// Values completed so far.
@@ -173,6 +333,10 @@ impl TestCompleter {
 }
 
 impl ValueCompleter for TestCompleter {
+    fn install(&mut self, _heap: &Heap, _classes: &CoreClasses) -> Result<(), CompleterError> {
+        Ok(())
+    }
+
     fn complete_pointer_value(&mut self, heap: &mut Heap, oop: Oop) -> Result<(), CompleterError> {
         let payload: Vec<u8> = (0..heap.len(oop))
             .flat_map(|i| heap.slot(oop, i).raw().to_le_bytes())
@@ -204,7 +368,7 @@ impl ValueCompleter for TestCompleter {
                 decl.name
             ))
         })?;
-        let descriptor = heap.allocator(WorkerId(0), &mut [roots]).instantiate(
+        let descriptor = heap.allocator(WORKER, &mut [roots]).instantiate(
             class,
             0,
             Tag::RUNTIME,
@@ -237,6 +401,26 @@ mod tests {
         }
     }
 
+    fn decl<'a>(class: ClassIndex, descriptor_class: Option<ClassIndex>) -> ValueClassDecl<'a> {
+        ValueClassDecl {
+            class_index: class,
+            name: "Point",
+            kind: ClassKind::Value,
+            fields: &[],
+            own_fields: &[],
+            equality_key: &[],
+            constraints: &[],
+            domain: None,
+            format: Format::Pointers,
+            immediate: false,
+            superclass: None,
+            descriptor_class,
+            field_symbols: &[],
+            key_symbols: &[],
+            constraint_symbols: &[],
+        }
+    }
+
     #[test]
     fn placeholder_hash_is_deterministic_and_sensitive() {
         let c0 = ClassIndex::new(0).unwrap();
@@ -260,7 +444,7 @@ mod tests {
     }
 
     #[test]
-    fn completes_every_representation_and_declares_descriptors() {
+    fn placeholder_completes_every_representation_and_declares_descriptors() {
         let mut heap = Heap::new(HeapConfig {
             initial_words: 1 << 12,
             ..HeapConfig::default()
@@ -304,7 +488,7 @@ mod tests {
         assert_eq!(
             completer.complete_bytes_value(&mut heap, s),
             Err(CompleterError::Completion(
-                CompletionError::AlreadyCompleted
+                HeapCompletionError::AlreadyCompleted
             ))
         );
 
@@ -336,35 +520,19 @@ mod tests {
             .unwrap();
         assert_eq!(
             completer.complete_pointer_value(&mut heap, identity),
-            Err(CompleterError::Completion(CompletionError::NotValueBranch))
+            Err(CompleterError::Completion(
+                HeapCompletionError::NotValueBranch
+            ))
         );
         assert_eq!(completer.completed, 3);
 
-        let decl = ValueClassDecl {
-            class_index: pointers,
-            name: "Point",
-            kind: ClassKind::Value,
-            fields: &["x".to_string()],
-            own_fields: &["x".to_string()],
-            equality_key: &["x".to_string()],
-            constraints: &[],
-            domain: None,
-            format: Format::Pointers,
-            immediate: false,
-            superclass: None,
-            descriptor_class: None,
-        };
         let rejected = completer
-            .declare_value_class(&mut heap, &mut roots, &decl)
+            .declare_value_class(&mut heap, &mut roots, &decl(pointers, None))
             .unwrap_err();
         assert!(matches!(rejected, CompleterError::Rejected(ref why) if why.contains("Point")));
         assert!(rejected.to_string().contains("rejected"));
-        let decl = ValueClassDecl {
-            descriptor_class: Some(descriptor),
-            ..decl
-        };
         let d = completer
-            .declare_value_class(&mut heap, &mut roots, &decl)
+            .declare_value_class(&mut heap, &mut roots, &decl(pointers, Some(descriptor)))
             .unwrap();
         assert_eq!(heap.class_index(d), descriptor);
         assert_eq!(heap.len(d), 5);
@@ -375,5 +543,92 @@ mod tests {
             CompleterError::from(AllocError::LengthTooLarge(1)).to_string(),
             "descriptor allocation failed: element count 1 exceeds the allocation limit"
         );
+        assert_eq!(
+            CompleterError::NotInstalled.to_string(),
+            "the value completer is not installed yet"
+        );
+    }
+
+    #[test]
+    fn values_completer_requires_installation_and_the_known_classes() {
+        let mut heap = Heap::new(HeapConfig {
+            initial_words: 1 << 12,
+            ..HeapConfig::default()
+        });
+        let mut define = |format, branch, size| {
+            heap.classes_mut()
+                .define(record(format, branch, size))
+                .unwrap()
+        };
+        let value_descriptor = define(Format::Pointers, Branch::Identity, 6);
+        let array = define(Format::Pointers, Branch::Identity, 0);
+        let symbol = define(Format::Bytes, Branch::Value, 0);
+        let string = define(Format::Bytes, Branch::Value, 0);
+        let byte_array = define(Format::Bytes, Branch::Value, 0);
+        let small_integer = define(Format::Pointers, Branch::Value, 0);
+        let large_integer = define(Format::Bytes, Branch::Value, 0);
+        let float = define(Format::Words, Branch::Value, 0);
+        let fraction = define(Format::Pointers, Branch::Value, 2);
+        let character = define(Format::Pointers, Branch::Value, 0);
+        let mut roots = RootSet::new();
+        let mut completer = ValuesCompleter::new();
+        assert!(completer.values().is_none());
+        assert!(completer.state_bytes().is_empty());
+        let oop = heap
+            .alloc(
+                WORKER,
+                &mut roots,
+                AllocRequest::bytes(symbol, 1).in_branch(Branch::Value),
+            )
+            .unwrap();
+        roots.push(oop);
+        assert_eq!(
+            completer.complete_bytes_value(&mut heap, oop),
+            Err(CompleterError::NotInstalled)
+        );
+        assert_eq!(
+            completer.declare_value_class(&mut heap, &mut roots, &decl(symbol, None)),
+            Err(CompleterError::NotInstalled)
+        );
+        let core = CoreClasses {
+            undefined_object: array,
+            true_class: array,
+            false_class: array,
+            symbol,
+            byte_array,
+            array,
+            value_descriptor: Some(value_descriptor),
+            string: Some(string),
+            small_integer: Some(small_integer),
+            large_integer: Some(large_integer),
+            float: Some(float),
+            fraction: None,
+            character: Some(character),
+        };
+        let error = completer.install(&heap, &core).unwrap_err();
+        assert!(
+            matches!(&error, CompleterError::Rejected(why) if why.contains("Fraction")),
+            "{error}"
+        );
+        let core = CoreClasses {
+            fraction: Some(fraction),
+            ..core
+        };
+        completer.install(&heap, &core).unwrap();
+        assert!(completer.values().is_some());
+        assert_eq!(completer.state_bytes().len(), mt_values::ValuesState::BYTES);
+        // A Symbol completes before any descriptor exists (privileged domain).
+        heap.set_bytes(oop, b"a");
+        completer.complete_bytes_value(&mut heap, oop).unwrap();
+        assert!(heap.is_completed(oop));
+        assert_eq!(heap.tag(oop), Tag::VALUE);
+        assert_eq!(completer.completed(), 1);
+        // Declaring the Symbol class as a nominal domain is rejected by mt-values.
+        let error = completer
+            .declare_value_class(&mut heap, &mut roots, &decl(symbol, Some(value_descriptor)))
+            .unwrap_err();
+        assert!(matches!(error, CompleterError::Declaration(_)), "{error}");
+        assert!(error.to_string().contains("rejected"), "{error}");
+        assert_eq!(completer.declared(), 0);
     }
 }

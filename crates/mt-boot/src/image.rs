@@ -16,15 +16,21 @@
 //! - **Class records come before any object.** `Heap::alloc` writes a class index into every
 //!   header, and `nil` must exist before the first pointer object is allocated (fresh slots
 //!   are filled with `Heap::nil()`), so the order is: [`ImageBuilder::define_class`] for every
-//!   class and metaclass, [`ImageBuilder::install_well_known_objects`], then everything else;
-//!   [`ImageBuilder::complete_class_record`] patches the name symbol, class object and
-//!   descriptor into the records once they exist.
+//!   class and metaclass, [`ImageBuilder::install_well_known_objects`] (which also installs
+//!   the completer and allocates `nil`, `true` and `false` as construction storage), then
+//!   everything else; [`ImageBuilder::complete_class_record`] patches the name symbol and
+//!   class object into the records once they exist, and the value classes are declared
+//!   before `nil`, `true` and `false` are completed
+//!   ([`ImageBuilder::complete_pointer_value`]), because a nominal value completes only
+//!   against its descriptor (see [`crate::values`] for the whole order).
 //! - **Formats** are `mt_core::Format`; an instance shape of the Tonel header maps to one
 //!   with [`heap_format`]. Named slots come from the class record's `instance_size`; a
 //!   `Variable` shape is `Pointers` with indexed slots after the named ones.
 //! - **Values** are completed by the [`crate::ValueCompleter`] behind the builder:
 //!   [`ImageBuilder::value_bytes`] and [`ImageBuilder::value_words`] allocate in the value
 //!   branch and complete at once, [`ImageBuilder::declare_value_class`] answers a descriptor.
+//!   Read-only identity objects (literal arrays, capture manifests) are tagged
+//!   `Tag::VALUE` with [`ImageBuilder::freeze`] once their slots are filled.
 //! - **Image root**: the special-objects array (`mt_core::layout::special_objects`) installed
 //!   with [`ImageBuilder::set_image_root`]; [`ImageBuilder::write_image`] drops the root set
 //!   and calls `Heap::save` with [`image_meta`].
@@ -36,6 +42,7 @@ use mt_core::layout::RUNTIME_LAYOUT_VERSION;
 use mt_core::{Branch, ClassIndex, Format, Tag};
 use mt_heap::ImageMeta;
 use mt_syntax::tonel::InstanceShape;
+use mt_values::KnownClasses;
 
 use crate::plan::BootPlan;
 use crate::values::ValueClassDecl;
@@ -110,7 +117,10 @@ pub struct ClassSpec {
     pub superclass: Option<ClassIndex>,
 }
 
-/// The class indices the builder needs for the objects it creates on its own.
+/// The class indices the builder and the completer need for the objects they create on
+/// their own. The first six are required by the lowering; the rest are the value classes of
+/// the privileged domains and the descriptor class, which `mt-values` needs
+/// ([`CoreClasses::known_classes`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct CoreClasses {
     /// `UndefinedObject`, the class of `nil`.
@@ -121,8 +131,42 @@ pub struct CoreClasses {
     pub false_class: ClassIndex,
     /// `Symbol`, the class of every interned symbol.
     pub symbol: ClassIndex,
-    /// `ByteArray`, the class of the persisted value-domain state.
+    /// `ByteArray`, the class of the bytecodes and of the persisted value-domain state.
     pub byte_array: ClassIndex,
+    /// `Array`, the class of the runtime tables and descriptor arrays.
+    pub array: ClassIndex,
+    /// `ValueDescriptor`, the class of descriptor objects.
+    pub value_descriptor: Option<ClassIndex>,
+    /// `String` (`#text`).
+    pub string: Option<ClassIndex>,
+    /// `SmallInteger` (`#numeric`, immediate).
+    pub small_integer: Option<ClassIndex>,
+    /// `LargeInteger` (`#numeric`).
+    pub large_integer: Option<ClassIndex>,
+    /// `Float` (`#numeric`).
+    pub float: Option<ClassIndex>,
+    /// `Fraction` (`#numeric`).
+    pub fraction: Option<ClassIndex>,
+    /// `Character` (`#character`, immediate).
+    pub character: Option<ClassIndex>,
+}
+
+impl CoreClasses {
+    /// The known classes of `mt-values`, or the name of the first class the corpus lacks.
+    pub fn known_classes(&self) -> Result<KnownClasses, &'static str> {
+        Ok(KnownClasses {
+            value_descriptor: self.value_descriptor.ok_or("ValueDescriptor")?,
+            array: self.array,
+            symbol: self.symbol,
+            string: self.string.ok_or("String")?,
+            byte_array: self.byte_array,
+            small_integer: self.small_integer.ok_or("SmallInteger")?,
+            large_integer: self.large_integer.ok_or("LargeInteger")?,
+            float: self.float.ok_or("Float")?,
+            fraction: self.fraction.ok_or("Fraction")?,
+            character: self.character.ok_or("Character")?,
+        })
+    }
 }
 
 /// The class and metaclass created for one planned class.
@@ -171,21 +215,24 @@ pub trait ImageBuilder {
         small_float: Option<ClassIndex>,
     ) -> Result<(), Self::Error>;
 
-    /// Allocates `nil`, `true` and `false` as completed zero-field values of the given
-    /// classes, installs `nil` as the heap's `nil` (`Heap::set_nil`) and remembers the other
-    /// core classes. Must be the first allocation of pointer objects.
+    /// Installs the completer with the core classes ([`crate::ValueCompleter::install`]),
+    /// allocates `nil`, `true` and `false` as construction storage (value branch, not yet
+    /// completed: their classes have no descriptors yet) and installs `nil` as the heap's
+    /// `nil` (`Heap::set_nil`). Must be the first allocation of pointer objects; the three
+    /// are completed with [`ImageBuilder::complete_pointer_value`] once their classes are
+    /// declared.
     fn install_well_known_objects(
         &mut self,
         classes: &CoreClasses,
     ) -> Result<WellKnownObjects<Self::Handle>, Self::Error>;
 
-    /// Patches the name symbol, class object and optional descriptor into a class record.
+    /// Patches the name symbol and the class object into a class record (the descriptor is
+    /// recorded by [`ImageBuilder::declare_value_class`]).
     fn complete_class_record(
         &mut self,
         index: ClassIndex,
         name: Self::Handle,
         class_object: Self::Handle,
-        descriptor: Option<Self::Handle>,
     ) -> Result<(), Self::Error>;
 
     /// A SmallInteger immediate; an error when the value does not fit
@@ -213,11 +260,22 @@ pub trait ImageBuilder {
         words: &[u64],
     ) -> Result<Self::Handle, Self::Error>;
 
-    /// Declares a value class through the completer and answers its descriptor object.
+    /// Declares a value class through the completer and answers its descriptor object; the
+    /// class record's `descriptor` is set afterwards. The class record must already carry its
+    /// class object ([`ImageBuilder::complete_class_record`]) so that the descriptor can
+    /// name it.
     fn declare_value_class(
         &mut self,
-        decl: &ValueClassDecl<'_>,
+        decl: &ValueClassDecl<'_, Self::Handle>,
     ) -> Result<Self::Handle, Self::Error>;
+
+    /// Completes a pointer value whose slots are final (`nil`, `true`, `false`) through the
+    /// completer: sets COMPLETED, the semantic hash and the `VALUE` tag.
+    fn complete_pointer_value(&mut self, object: Self::Handle) -> Result<(), Self::Error>;
+
+    /// Marks a filled identity object read-only: its H1 tag becomes `Tag::VALUE`
+    /// (`Heap::set_tag`; the BRANCH bit stays identity).
+    fn freeze(&mut self, object: Self::Handle) -> Result<(), Self::Error>;
 
     /// Allocates an identity object of `class` with `format`, `len` elements in the unit of
     /// the format and the ownership tag `tag`; pointer slots start as `nil`, bytes and words
