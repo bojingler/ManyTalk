@@ -680,6 +680,11 @@ every seed (a fully constrained script is seed-independent, ADR-011 A.1 rule 4).
 
 ### The harness in use
 
+> Capture syntax in the stage-2 tests follows the M2 corpus. With ADR-012 a temporary assigned
+> once (such as a test's `log`) is imported by copy without any plan, and with ADR-013 the plans
+> that remain move to one `under:` argument (`Task execute: [ ... ] under: #(counter)`); the
+> implementing streams migrate the tests and this section together.
+
 The stage-2 tests of `corpus/Conformance-Concurrency`, `-Transfer`, `-Closures`,
 `-SafeCallables`, `-Schemas` and `-Exhaustion` share these patterns:
 

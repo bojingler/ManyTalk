@@ -14,6 +14,7 @@ The specification uses a precise vocabulary. Section references are to
 | Bearer capability | A capability whose passage delegates its permission (shared references, cancellation capabilities) | §4.14.3, §8.11.4 |
 | Barrier (Level 0) | An operation at which speculation must settle before proceeding (observation, control, publication, transaction entry) | §22.3–22.6 |
 | Base view / cut | The committed state at one serialization position from which a transaction reads | §16.7.2 |
+| Binding block | `[:x \| ...] value: expr`, inlined by the compiler: the standard-Smalltalk form of an immutable local, to which `\| x \|` and `\| x := expr \|` desugar (ADR-004, ADR-012) | §6.8.4 |
 | Boundary invocation | Executing a block as input for another logical process through a fresh environment built from its capture manifest | §6.8.2 |
 | Boundary validation | Recipient-relative check that crossing data reaches a defined boundary protocol | §7 |
 | Candidate outcome | A proposed result, failure or cancellation under unresolved assumptions; not application-visible | §16.7.8, §20.5 |
@@ -43,11 +44,13 @@ The specification uses a precise vocabulary. Section references are to
 | Helping | A worker running another process's continuation with that process's context and authority | §27.3 |
 | Hypothetical predecessor summary | A recorded prediction of an unresolved predecessor's contribution; authorises a candidate attempt only | §16.7.5 |
 | Identity object / value object | The two branches of `Object`; identity objects have allocation identity, values have none | §1 |
+| Immutable binding | A binding that cannot be rebound after initialisation, reflection included; imported by copying its reference. Method and block arguments, and plain or initialised temporaries (`\| x \|`, `\| x := expr \|`, ADR-012) | §6.8.4 |
 | Irrevocable prefix | The reference-language events a process has established and can no longer discard | §23.7.3 |
 | Level 0 | Implicit ordered speculation; an optimisation of reference semantics, optional for usefulness | §0, §21–26 |
 | Logical process | A `Process`: stable identity, logical stack, bindings, handlers, authority; independent of physical workers | §5.2 |
 | Managed discard | The baseline disposition of unclaimed transfer results: authority revoked forever, no callbacks, eventual reclamation | §4.20.1 |
 | Minimal failure representation | A non-allocating failure record (category, reason, origin, flags) always available for safe reporting | §27.6.4 |
+| Mutable lexical cell | A logical managed-storage cell declared `\| var y \|` (ADR-012); a capture needs an explicit policy — snapshot, live shared or borrowed — or boundary validation fails before acceptance | §6.8.5 |
 | Outcome-mediated cancellation | Cancellation delivered by observing a cancelled producer rather than by a request against the observer | §8.8 |
 | Owner-bound capability | A capability usable only by its recorded principal; copying it does not change that | §4.11.2 |
 | Physical worker | An OS thread executing logical work; may migrate processes and help | §5.3 |
@@ -60,7 +63,7 @@ The specification uses a precise vocabulary. Section references are to
 | Sequential lending | One footprint lent to an ordered sequence of invocations, one exclusive lease at a time | §4.16.4 |
 | Settlement | The end of a structured child's execution authority: execution ended, cleanup done, authority returned, terminal outcome established | §8.9, §10.2, Companion §1 |
 | Shared reference | A bearer capability for the slots of fixed-size shared storage, read-write or read-only | §4.14 |
-| Snapshot capture | Copying a binding's current contents into a fresh invocation-private binding | §6.8.5 |
+| Snapshot capture | Copying a cell's current contents into a fresh invocation-private binding; requested for a `var` cell through a capture plan (`under: #(name)`, ADR-013) | §6.8.5 |
 | Structured child | A child whose lifetime is bounded by a task scope or collection operation | §6.2, §10–12 |
 | System service | The single owner of system state with several writers or with effects (`Transcript`, change notification, packages); globals hold only a sealed reference to it; an actor from M3 (ADR-014) | §4.9, §13 |
 | Transfer unit | A sealed, explicitly created owned region that moves between owners as a whole | §4.17 |

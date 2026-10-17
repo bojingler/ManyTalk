@@ -44,6 +44,9 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
   and the invariants it maintains.
 - Every corpus class has a class comment; every package a package comment. Kernel code is
   Level 0-friendly and uses ManyTalk's facilities (ADR-009 Decision 3); a compatibility question
-  becomes a row in `docs/compatibility-plan.md`, not a kernel feature.
+  becomes a row in `docs/compatibility-plan.md`, not a kernel feature. Corpus code follows the
+  language conventions of `docs/development.md`: immutable temporaries with `var` for cells
+  (ADR-012), one `under:` plan per operation (ADR-013), sealed class-side state and system
+  services (ADR-014).
 - Commit messages: imperative subject line, body explaining the why, references to spec sections
   (`§4.16.3`) and conformance IDs (`F-34.3-017`) where relevant.

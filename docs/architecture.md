@@ -149,8 +149,9 @@ a bearer handle over the child record. Settlement proper still allocates nothing
 ## 5. Transactions (ADR-006)
 
 Instrumentation follows authority: only storage that two executions can hold authority over at
-once — shared regions, globals and class-side state, live-shared lexical cells — needs conflict
-detection. Process-owned, actor-owned and borrowed storage is single-writer for an attempt.
+once — shared regions, `var` class variables, live-shared lexical cells — needs conflict
+detection. Process-owned, actor-owned and borrowed storage is single-writer for an attempt, and
+sealed class-side and global bindings (ADR-014) are immutable, so they need none.
 
 Shared-domain locations are `VersionedCell { value, orec }` with `orec ∈ { Unlocked(v) |
 TxLocked(attempt) | Granted(lease) }` and a global clock (TL2-hybrid): transactional reads
@@ -179,12 +180,41 @@ slot reads, rolls back, establishes the receiving continuation and reconstructs 
 every process reserves a receiving-domain `TransactionFailure` per outstanding boundary so
 reporting never needs allocation.
 
-## 6. Syntax, sources, image (ADR-004, ADR-005) ADR-012 (accepted 2026-10-17) inverts the default for temporaries: `| x |` is an assign-once immutable binding, `| x := expr |` an initialised one, and only `| var y |` is a mutable cell, so captures of once-assigned temporaries need no snapshot plan; classic code loads under a package policy or is converted on import. ADR-013 passes every capture and authority plan with one `under:` keyword: a `CapturePlan` value of snapshot names, borrow requests and allocation requests, composed with `,`, validated whole before acceptance and never ambient. ADR-014 seals class-side and global bindings after their class's initialisation, so they are read as constants without the versioned-cell protocol; `var` class variables stay shared versioned cells, every rebinding is code modification, and mutable system state lives behind services that are actors from M3.
+## 6. Syntax, sources, image (ADR-004, ADR-005, ADR-012, ADR-013, ADR-014)
 
-Standard Smalltalk-80/ANSI syntax, unextended (decision D6). Immutable bindings are method and
-block arguments; an immutable local is a binding block `[:x | ...] value: expr` that the compiler
-inlines like `ifTrue:`. Capture plans are ordinary keyword messages resolved against the
-compiler's capture manifests. Declarations (value classes, escape schemas) are data in the Tonel
+Standard Smalltalk-80/ANSI syntax first (decision D6): every extension is a shortcut defined by
+its desugaring to a standard form. Method and block arguments are immutable bindings; an
+immutable local is a binding block `[:x | ...] value: expr` that the compiler inlines like
+`ifTrue:`.
+
+**Temporaries are immutable by default (ADR-012).** A plain `| x |` is an assign-once binding —
+exactly one assignment, at its declaring level, before any use or capture — `| x := expr |` an
+initialised binding, and only `| var y |` a mutable lexical cell. All three desugar to the binding
+block. A capture of a once-assigned temporary therefore imports a copy of its reference without
+any plan; only `var` cells need a snapshot policy (§6.8.5). Classic code loads under the package
+policy `#temporaries : #classic` or is converted on import (`manytalk convert`).
+
+**Capture and authority plans are values (ADR-013).** Every boundary-crossing operation has a
+plain form and one `under:` form (`futureUnder:`, `Task execute:under:`, `asSafeCallableUnder:`,
+from M4 `fork:under:` and the parallel collection operations). The argument is a `CapturePlan`
+composed with `,` from snapshot names, `BorrowRequest`s and `AllocationRequest`s, or built with a
+cascade (`CapturePlan build:`); a literal Symbol array is the snapshot shorthand, resolved against
+the compiler's capture manifest at compile time. A plan is inert, validated whole before
+acceptance, determines the ledger reservation, and is never read from a scope or a process.
+
+**Class-side state is sealed (ADR-014).** Class variables, class-side instance variables and the
+`#globals` bindings are bound during their class's initialisation — the boot phase for the corpus
+— and sealed afterwards, so their reads are plain loads and need no versioned-cell protocol; a
+`var` class variable stays a shared versioned cell. Every rebinding is code modification (§28.3):
+class redefinition, re-initialisation after a change, `Smalltalk at:put:`. Mutable system state
+lives behind services, which are actors from M3 (`Transcript`, `SystemChangeNotifier`, later
+`PackageManager`).
+
+ADR-012 to ADR-014 were accepted on 2026-10-17; their implementation follows the M2 merge
+(roadmap decisions D11–D13), and until then the corpus still shows the M2 forms
+(`futureSnapshotting:`, mutable temporaries).
+
+Declarations (value classes, escape schemas) are data in the Tonel
 class header, loaded through privileged primitives. The image format carries a header (format
 version, hash salt, corpus content hash), a protected-metadata segment (class table,
 region/subdivision tables, `IdTable` and generator state, value descriptors, equality domains,

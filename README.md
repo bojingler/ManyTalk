@@ -35,6 +35,11 @@ Level 0 (ordered speculation, spec stages 7–8) is deferred past the first outc
   equality and hashing are runtime-protected, not application methods.
 - **Transactions with execution-state rollback** and safe failure export across abort
   boundaries.
+- **Immutable by default.** Temporaries are assign-once bindings unless declared `var`,
+  class-side state is sealed after its class's initialisation, and every capture or authority plan
+  is one explicit value passed with `under:` — what crosses a process boundary, and who may change
+  shared state, is visible in the source (ADR-012 to ADR-014, accepted 2026-10-17; implementation
+  follows the M2 merge).
 - **Headless by default.** The image serves its own browser-based tools.
 
 ## Quickstart

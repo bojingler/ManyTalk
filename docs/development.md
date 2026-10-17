@@ -100,6 +100,20 @@ Cross-stream interfaces are fixed by ADRs before parallel work starts on both si
 - Every runtime allocation carries an `AllocationClass` (Application, Admission, Settlement,
   Reporting) so fault injection can distinguish them.
 - Standard Smalltalk first: syntax extensions only as shortcuts that desugar to a standard form.
+- Temporaries are immutable bindings (ADR-012): assign a plain `| x |` once, at its declaring
+  level, before using or capturing it, or initialise it in the bar (`| x := expr |`); declare
+  `| var y |` only for a real cell (an accumulator, a loop variable, an invocation-private
+  counter).
+- One plan per operation (ADR-013): what enters a child beyond its immutable bindings travels in
+  one `under:` argument — `[ ... ] futureUnder: #(total)` for a `var` cell, `scope fork: [ ... ]
+  under: (BorrowRequest exclusive: footprint)` from M4 — never in a scope, a process or a global.
+- Class-side state is constants (ADR-014): bind it in the class-side `initialize`, which runs in
+  the boot phase and is sealed afterwards; declare a class variable `var` only for a cell with a
+  named writer; no lazy initialisation; mutable system state belongs to a service, an actor from
+  M3, reached through a sealed reference.
+- The three conventions above are decided; the compiler enforces ADR-012 and ADR-014 once their
+  streams land, and ADR-013 then replaces the M2 façade selectors (`futureSnapshotting:` and
+  relatives).
 
 ## Debugging and fault injection
 
