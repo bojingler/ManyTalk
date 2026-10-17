@@ -1,4 +1,4 @@
-"A server-side WebSocket of RFC 6455 over a NetSocket (or a MemorySocket in tests). The class side completes the opening handshake: Sec-WebSocket-Accept is the Base64 of the SHA-1 of the client key and the GUID (section 4.2.2). receiveMessage answers complete text or binary messages, reassembling fragments and answering pings on the way; the send methods write unmasked frames; close performs an orderly close. Protocol violations are answered with status 1002 and end the connection. receiveMessage is called once input is waiting (HttpServer polls the socket first) and then waits at most frameTimeoutMillis for the rest of a frame, so a stalled peer cannot hold the server. One connection is driven by one logical process at a time; in M2 that process is a Task per connection."
+"A server-side WebSocket of RFC 6455 over a NetSocket (or a MemorySocket in tests). The class side completes the opening handshake: Sec-WebSocket-Accept is the Base64 of the SHA-1 of the client key and the GUID (section 4.2.2). receiveMessage answers complete text or binary messages, reassembling fragments and answering pings on the way; the send methods write unmasked frames; close performs an orderly close. Protocol violations are answered with status 1002 and end the connection. receiveMessage is called once input is waiting (the session polls with hasInput: first, a short read that parks its process, ADR-011 B.3) and then waits at most frameTimeoutMillis for the rest of a frame, so a stalled peer cannot hold the connection. One connection is driven by one logical process: its connection Task (ADR-011 H.5)."
 Class {
 	#name : #WebSocketConnection,
 	#superclass : #Object,
@@ -56,6 +56,13 @@ WebSocketConnection >> setSocket: aSocket [
 { #category : #testing }
 WebSocketConnection >> isOpen [
 	^ open
+]
+
+{ #category : #receiving }
+WebSocketConnection >> hasInput: milliseconds [
+	"Whether a message, or the end of the connection, is waiting on the socket, waiting at most milliseconds for it (a park of the calling process, ADR-011 B.3): what a session polls before receiveMessage so that it can serve its transcript queue between messages. A closed connection and a socket whose poll fails count as having input, so that the next receive discovers the end."
+	open ifFalse: [ ^ true ].
+	^ [ socket poll: milliseconds ] on: NetError do: [:ex | true ]
 ]
 
 { #category : #receiving }

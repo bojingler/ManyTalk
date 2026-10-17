@@ -8,7 +8,7 @@ server the image itself runs (`corpus/Web-Server`, `corpus/Web-Tools`; ADR-008,
 (`eval.evaluate`): anyone who can reach the server and present a valid session token has full
 control of the image and of everything the VM process can do on the host.
 
-The baseline protections, as implemented in milestone M1:
+The baseline protections, as implemented in milestones M1 and M2:
 
 - **Loopback only.** The server binds `127.0.0.1` on the configured port (default 8765). The
   `netListen` primitive binds loopback and nothing else; `mt-net` can bind another address only
@@ -37,15 +37,22 @@ The baseline protections, as implemented in milestone M1:
 - **No file access by default.** The image reaches the file system only through the `fileRead`
   primitive, which the CLI refuses unless `manytalk serve --assets-dir <dir>` was given; it then
   reads files inside that directory only (paths are canonicalised and must stay under it), and
-  only the six asset files of the page (seven request paths) are ever mapped to files.
+  only the seven asset files of the page (eight request paths) are ever mapped to files.
 - **Bounded input.** Request heads above 16 KiB, bodies above 1 MiB and WebSocket messages above
-  the frame limit are refused; a connection that sends nothing for ten seconds is dropped.
+  the frame limit are refused; a connection that sends nothing for ten seconds is dropped by
+  its own task.
+- **One task per connection** (M2, ADR-011 H.5). Each connection is served by its own task,
+  which imports nothing but values, shared references and a class; an evaluation that never
+  returns holds up its own tab only, and the processes tool shows every task. The diagnostics
+  it exposes (`diag.processes`: pids, bands, states, wait kinds, step counts, ledger counts) are
+  available to anyone who holds the token, which already grants evaluation; they reveal no
+  worker identity, record index or other process's priority.
 - **No TLS** in the baseline: the traffic never leaves the machine.
 
-Known limits of the M1 interim (ADR-008 implementation notes): the server is one cooperative
-logical process, so an authenticated user who evaluates an expression that never returns stops
-the server for everyone until it is restarted with Ctrl-C — a self-inflicted denial of service,
-not a privilege escalation. Milestone M2 gives every connection its own task.
+Known limits (ADR-008 implementation notes): every served request leaves a settled process in
+the scheduler's slot table, so a long-running server grows by one small record per connection;
+and an authenticated user can still spawn as many tasks as the admission ledger admits — a
+self-inflicted exhaustion, not a privilege escalation, as evaluation already is.
 
 Do not expose the server to a network. If remote access is needed, tunnel it (for example over
 SSH) and treat the tunnel as granting shell-equivalent access.

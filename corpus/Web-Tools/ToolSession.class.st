@@ -1,12 +1,14 @@
-"One browser tab's session over an authenticated WebSocketConnection (ADR-008). Requests have the form { id, op, args }; each is dispatched on op and answered with { id, result } or { id, error: { tag, text } }; server push takes the form { event, data }. HttpServer drives the session one message at a time with step whenever the connection has input (the M1 single-process server); run is the loop a Task per connection runs from M2; close ends the session from the server side.
+"One browser tab's session over an authenticated WebSocketConnection (ADR-008), run by the connection's own Task (ADR-011 H.5; ConnectionTask). Requests have the form { id, op, args }; each is dispatched on op and answered with { id, result } or { id, error: { tag, text } }; server push takes the form { event, data }. run is the task's loop: deliver the transcript text the server queued (pump), handle one message when one is waiting within a short poll (a park of the task, ADR-011 B.3), repeat until the connection ends; step handles one message; close ends the session from the server side.
 
-Operations. eval.evaluate with args source evaluates Smalltalk source and answers { printString, className }; transcript.subscribe and transcript.unsubscribe switch transcript.output events ({ text }) on and off for this session; session.ping answers pong. The read-only browsing operations of the system browser (namespace code.*, logical reflection through Behavior, ClassDescription, CompiledMethod and the descriptors; nothing is compiled or installed): code.packages answers [{ name, classes }] sorted by name, classes declared at run time counted under (unpackaged); code.classes { package } answers [{ name, superclass, kind, category }] sorted by name, kind being identity, value (a concrete value class) or abstract (a value class without a descriptor); code.class { name } answers { name, superclass, package, category, comment, kind, instanceVariableNames, classVariableNames, classInstanceVariableNames, definition } plus fields, equalityKey, constraints and domain for a value class with a descriptor and escapeSchema ({ tag, delivery, version, fields, omissions, causalLimit }) for an exception class with one, definition being a Tonel-style class header rendered for display (without #type, which the corpus cannot read); code.protocols { class, side } with side instance or class answers [{ name, selectors }] sorted, selectors sorted, the protocol being the method category or as yet unclassified; code.source { class, side, selector } answers { source, category, primitive, pragmas } with source nil in an image built without sources and pragmas as [{ selector, arguments }] (printStrings).
+Transcript. The server takes the text the host device accumulated (Transcript privateTake) once per turn and puts it on this session's SharedQueue when the session is subscribed; the session is the queue's only consumer and pushes each piece as a transcript.output event ({ text }). transcript.subscribe and transcript.unsubscribe switch the events on and off: the subscription is written to the second control cell the server reads (transcriptQueue:control:), so an unsubscribed session is offered nothing and whatever is still queued is dropped. Output written while no session is subscribed is dropped; a session that does not drain its queue (an evaluation in progress) loses the text beyond the queue's capacity (HttpServer class comment).
 
-Errors. Unknown operations get the error tag unknownOperation, unreadable requests and missing or mistyped arguments badRequest, failed evaluations evaluationFailed with the exception description, an unknown package, class or selector notFound. Everything here is logical reflection (section 28.1); no diagnostic view is exposed."
+Operations. eval.evaluate with args source evaluates Smalltalk source in this session's task — with the task's authority and allocation domain, blocking this connection only — and answers { printString, className }; session.ping answers pong. The read-only browsing operations of the system browser (namespace code.*, logical reflection through Behavior, ClassDescription, CompiledMethod and the descriptors; nothing is compiled or installed): code.packages answers [{ name, classes }] sorted by name, classes declared at run time counted under (unpackaged); code.classes { package } answers [{ name, superclass, kind, category }] sorted by name, kind being identity, value (a concrete value class) or abstract (a value class without a descriptor); code.class { name } answers { name, superclass, package, category, comment, kind, instanceVariableNames, classVariableNames, classInstanceVariableNames, definition } plus fields, equalityKey, constraints and domain for a value class with a descriptor and escapeSchema ({ tag, delivery, version, fields, omissions, causalLimit }) for an exception class with one, definition being a Tonel-style class header rendered for display (without #type, which the corpus cannot read); code.protocols { class, side } with side instance or class answers [{ name, selectors }] sorted, selectors sorted, the protocol being the method category or as yet unclassified; code.source { class, side, selector } answers { source, category, primitive, pragmas } with source nil in an image built without sources and pragmas as [{ selector, arguments }] (printStrings). lifecycle.self answers the lifecycle facts this session's own process holds authority for (section 8.11.7): { name, priority }. diag.processes is the one diagnostic operation (section 31; ADR-011 H.10): { processes: [{ pid, name, band, state, waitKind, steps }], ledger: { children, childrenCapacity, endpoints, endpointsCapacity, pendingEndpoints, readyEndpoints, abandonedEndpoints, discardedUnits, regions, sharedStorages } }, what RuntimeDiagnostics processes and ledgerCounts answer — implementation observations outside the logical lifecycle APIs, which the page labels as diagnostics; no worker identity, record index or other process's priority is exposed.
+
+Errors. Unknown operations get the error tag unknownOperation, unreadable requests and missing or mistyped arguments badRequest, failed evaluations evaluationFailed with the exception description, an unknown package, class or selector notFound."
 Class {
 	#name : #ToolSession,
 	#superclass : #Object,
-	#instVars : [ 'connection', 'transcriptListener' ],
+	#instVars : [ 'connection', 'subscribed', 'queue', 'control' ],
 	#category : 'Web-Tools'
 }
 
@@ -15,9 +17,16 @@ ToolSession class >> on: aWebSocketConnection [
 	^ self basicNew setConnection: aWebSocketConnection
 ]
 
+{ #category : #constants }
+ToolSession class >> pollTimeoutMillis [
+	"How long run waits for a message before serving the transcript queue again: the server's poll slice."
+	^ HttpServer pollTimeoutMillis
+]
+
 { #category : #initialization }
 ToolSession >> setConnection: aWebSocketConnection [
-	connection := aWebSocketConnection
+	connection := aWebSocketConnection.
+	subscribed := false
 ]
 
 { #category : #accessing }
@@ -25,15 +34,46 @@ ToolSession >> connection [
 	^ connection
 ]
 
+{ #category : #accessing }
+ToolSession >> isSubscribed [
+	"Whether transcript.output events are on."
+	^ subscribed
+]
+
+{ #category : #running }
+ToolSession >> transcriptQueue: aSharedQueueOrNil control: aSharedReferenceOrNil [
+	"The fan-out channel of ADR-011 H.5: the consumer side of the queue the server feeds, and the control cells whose second cell tells the server whether to feed it. Without a queue (the tests of the operations) nothing is pushed."
+	queue := aSharedQueueOrNil.
+	control := aSharedReferenceOrNil
+]
+
 { #category : #running }
 ToolSession >> run [
-	"Serve requests until the connection closes; whatever happens, stop listening to the Transcript."
-	[ [ self step ] whileTrue ] ensure: [ self finish ]
+	"Serve the connection until it ends (the body of the connection's Task, ADR-011 H.5): deliver the transcript text the server queued, then handle one message if one is waiting within the poll slice, and repeat; whatever ends the loop, the subscription is withdrawn."
+	[ [ self pump and: [ self stepIfInput ] ] whileTrue ] ensure: [ self finish ]
+]
+
+{ #category : #running }
+ToolSession >> stepIfInput [
+	"Handle one message when one is waiting within pollTimeoutMillis (the poll parks the task); true to go on."
+	^ (connection hasInput: self class pollTimeoutMillis)
+		ifTrue: [ self step ]
+		ifFalse: [ true ]
+]
+
+{ #category : #running }
+ToolSession >> pump [
+	"Push every piece of transcript text the server queued since the last pump as a transcript.output event, dropping what arrived while unsubscribed; false once the connection is gone."
+	queue isNil ifTrue: [ ^ true ].
+	[ queue isEmpty ] whileFalse: [ | text |
+		text := queue next.
+		(subscribed and: [ (self transcriptOutput: text) not ]) ifTrue: [ ^ false ] ].
+	^ true
 ]
 
 { #category : #running }
 ToolSession >> step [
-	"Handle one message; false once the connection is done, after which the session no longer listens to the Transcript. Binary messages are ignored."
+	"Handle one message; false once the connection is done, after which the session no longer receives transcript output. Binary messages are ignored."
 	| message |
 	message := connection receiveMessage.
 	message isNil ifTrue: [
@@ -45,13 +85,13 @@ ToolSession >> step [
 
 { #category : #running }
 ToolSession >> finish [
-	"The connection is done: stop listening to the Transcript."
+	"The connection is done: withdraw the transcript subscription."
 	self unsubscribeTranscript
 ]
 
 { #category : #running }
 ToolSession >> close [
-	"End the session from the server side: stop listening and close the connection."
+	"End the session from the server side: withdraw the subscription and close the connection."
 	self finish.
 	connection close
 ]
@@ -84,6 +124,8 @@ ToolSession >> dispatch: op args: args id: id [
 		self unsubscribeTranscript.
 		^ self reply: id result: true ].
 	op = 'session.ping' ifTrue: [ ^ self reply: id result: 'pong' ].
+	op = 'lifecycle.self' ifTrue: [ ^ self reply: id result: self selfDescription ].
+	op = 'diag.processes' ifTrue: [ ^ self reply: id result: self processesDiagnostics ].
 	^ self replyError: id tag: 'unknownOperation' text: 'unknown operation ', op
 ]
 
@@ -390,27 +432,67 @@ ToolSession >> send: aDictionary [
 
 { #category : #transcript }
 ToolSession >> subscribeTranscript [
-	"Interim (ADR-011 E.3, H.5): the Transcript registry is shared storage and rejects an
-	ordinary block with BoundaryViolation, so no output is pushed until the server's
-	transcriptTake fan-out over per-session SharedQueues replaces this listener (WS-E)."
-	transcriptListener isNil ifFalse: [ ^ self ].
-	transcriptListener := [:text | self transcriptOutput: text].
-	[ Transcript addListener: transcriptListener ]
-		on: BoundaryViolation
-		do: [:ex | transcriptListener := nil. ex return: nil ]
+	"Switch transcript.output events on: from now on the server offers this session every piece of transcript text it takes from the host device (ADR-011 H.5), through the second control cell it reads."
+	subscribed := true.
+	control isNil ifFalse: [ control at: 2 put: true ]
 ]
 
 { #category : #transcript }
 ToolSession >> unsubscribeTranscript [
-	transcriptListener isNil ifTrue: [ ^ self ].
-	Transcript removeListener: transcriptListener.
-	transcriptListener := nil
+	"Switch transcript.output events off; what is still queued is dropped at the next pump."
+	subscribed := false.
+	control isNil ifFalse: [ control at: 2 put: false ]
 ]
 
 { #category : #transcript }
 ToolSession >> transcriptOutput: aString [
-	"Push one piece of Transcript output; when the connection is gone, stop listening."
+	"Push one piece of Transcript output; answers whether it went out. When the connection is gone, the subscription is withdrawn."
 	[ self pushEvent: 'transcript.output' data: (Dictionary new at: 'text' put: aString; yourself) ]
 		on: NetError
-		do: [:ex | self unsubscribeTranscript ]
+		do: [:ex | self unsubscribeTranscript. ^ false ].
+	^ true
+]
+
+{ #category : #'operations - lifecycle' }
+ToolSession >> selfDescription [
+	"lifecycle.self: the lifecycle facts this session's own process holds authority for (section 8.11.7; ADR-011 H.10) — its name (connection <handle>, set by the connection task) and its base priority. Nothing about another process is answered here."
+	| process |
+	process := Processor activeProcess.
+	^ Dictionary new
+		at: 'name' put: process name;
+		at: 'priority' put: process priority;
+		yourself
+]
+
+{ #category : #'operations - diagnostics' }
+ToolSession >> processesDiagnostics [
+	"diag.processes: the section 31 diagnostics RuntimeDiagnostics answers — one row per process the scheduler knows and the admission ledger's counts. Implementation observations, not lifecycle state: the page labels them diagnostics (ADR-008)."
+	^ Dictionary new
+		at: 'processes' put: (RuntimeDiagnostics processes collect: [ :row | self describeProcessRow: row ]);
+		at: 'ledger' put: self ledgerDiagnostics;
+		yourself
+]
+
+{ #category : #'operations - diagnostics' }
+ToolSession >> describeProcessRow: anArray [
+	"One record of RuntimeDiagnostics processes ({ pid. name. band. state. waitKind. steps }) as { pid, name, band, state, waitKind, steps }: the name a String or null, state runnable, running, waiting or terminal, waitKind the logical kind of the wait or null."
+	^ Dictionary new
+		at: 'pid' put: (anArray at: 1);
+		at: 'name' put: (anArray at: 2);
+		at: 'band' put: (anArray at: 3);
+		at: 'state' put: (anArray at: 4) asString;
+		at: 'waitKind' put: ((anArray at: 5) isNil ifTrue: [ nil ] ifFalse: [ (anArray at: 5) asString ]);
+		at: 'steps' put: (anArray at: 6);
+		yourself
+]
+
+{ #category : #'operations - diagnostics' }
+ToolSession >> ledgerDiagnostics [
+	"The ten counts of RuntimeDiagnostics ledgerCounts under their names."
+	| counts result |
+	counts := RuntimeDiagnostics ledgerCounts.
+	result := Dictionary new.
+	#('children' 'childrenCapacity' 'endpoints' 'endpointsCapacity' 'pendingEndpoints' 'readyEndpoints' 'abandonedEndpoints' 'discardedUnits' 'regions' 'sharedStorages')
+		doWithIndex: [ :name :index | result at: name put: (counts at: index) ].
+	^ result
 ]

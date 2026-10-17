@@ -1580,12 +1580,55 @@ The corpus protocol of H as built, where it departs from the record:
   `should:raise:` as the exception's own class (`BoundaryViolation`, `OwnershipError`), not as
   `IndependentFailure`; the three tests that assumed descriptive delivery were adjusted.
 
+## Implementation notes (round 2, WS-E, 2026-10-17)
+
+Row "2 | WS-E" of I landed: one task per connection, `transcriptTake` and `diag.processes`,
+with `tools/browser_check.py --two-tabs` as the exit criterion (two tabs evaluating at once,
+the processes tool listing both connection tasks; ADR-008's implementation notes have the
+observed numbers). Where the code departs from H.5 and H.10:
+
+- **`transcriptTake`** is a kernel primitive in `mt-interp` (`primitives::system`, effect
+  external) over a new `Host::transcript_take` (default `None`): C.4 placed it in
+  `mt-facilities`, but it is a host-device operation like `transcriptWrite`, not a facility.
+  The CLI device (`manytalk::host`) keeps a bounded take buffer (1 MiB, oldest half dropped
+  beyond it) next to its other sinks, so `run` and `test` accumulate nothing unbounded without
+  a taker; `NullHost` drains its recorded transcript. The corpus wrapper is `TranscriptStream >>
+  privateTake` as C.4 named it, documented in `corpus/PRIMITIVES.md`.
+- **The task body is `ConnectionTask`** (`Web-Server`), not `ToolSession onHandle:token:queue:`:
+  the HTTP phase belongs to the server and the session class is a parameter (`HttpServer
+  sessionClass:`), so `EchoSession` and `ToolSession` share one task. The spawned block imports
+  six method arguments (handle, token text, assets directory, the queue's and the control
+  cells' `SharedReference`s, the session class) — the immutable-binding pattern of D.1 — and the
+  task names its process `connection <handle>`.
+- **Two shared objects per connection, not one.** Besides the `SharedQueue` of H.5 there is a
+  two-cell `SharedStorage` the task writes and the acceptor reads (state, subscription), so the
+  acceptor offers text to subscribed sessions only and `sessionCount` is observable; a full
+  queue drops the piece (the acceptor never waits on a session).
+- **The connection table is process-owned**, not a `SharedDictionary`: a `Task` is owner-bound
+  (C.5) and only the acceptor reads the table. The single-writer `SharedDictionary` of H.5
+  therefore has no use in the server; WS-C's class stays available.
+- **Waits are short polls** (`netRead` of one 20 ms slice per connection task, `netAccept` of
+  20 ms while connections are open): a parked read with no timeout would hold a pool thread
+  per idle connection, and nothing could wake it for transcript text. `POOL_THREADS` is 4.
+- **`lifecycle.self`** answers `{ name, priority }` (the process's own intrinsic observations,
+  §8.11.7) rather than "the session task's own `Future state`": the task does not hold its own
+  handle (the acceptor holds the `Task`), and its state while answering is by definition
+  running.
+- **Open for WS-A:** the scheduler keeps a settled child in its slot (`Executor::settle` →
+  `Scheduler::terminal(pid, Some(process))`), so every served request leaves a `terminal` row
+  in `processesSnapshot` and a `Process` object in memory; the processes tool hides those rows
+  by default. Releasing a child's slot after settlement (the `Future` carries the outcome) or a
+  `release` the acceptor could call from `pruneFinished` would close this.
+
 ## Open questions
 
 - **Transcript fan-out through the host device** (H.5) is an interim until the M3 actor; the
   alternative — the host delivering transcript text to browser sessions directly — was rejected
   because it moves tool logic into Rust (ADR-008 "Rust serves bytes only"). The owner may prefer
-  to pull the Transcript actor forward into M2's tail instead.
+  to pull the Transcript actor forward into M2's tail instead. (Implemented as the interim by
+  WS-E: the event follows the evaluation's reply instead of preceding it as the M1 listener did.)
+- **Settled children keep their scheduler slots** (WS-E's implementation notes): a long-running
+  `manytalk serve` grows by one slot and `Process` object per served request.
 - **Pools in M2**: one default pool plus a flag-configured second pool is the minimum that lets
   `Task execute:on:` exist; a `Pool` class with creation protocol is deferred to M4's task scopes.
 - **`SharedDictionary` single-writer discipline** is convention, not enforcement; an
