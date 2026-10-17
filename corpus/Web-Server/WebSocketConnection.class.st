@@ -78,7 +78,7 @@ WebSocketConnection >> receiveMessage [
 
 { #category : #private }
 WebSocketConnection >> readMessage [
-	| messageOpcode writer |
+	| var messageOpcode var writer |
 	messageOpcode := nil.
 	writer := nil.
 	[ true ] whileTrue: [ | frame |

@@ -24,7 +24,7 @@ ByteArray class >> new: size [
 
 { #category : #'instance creation' }
 ByteArray class >> withAll: aCollection [
-	| buffer index |
+	| buffer var index |
 	buffer := ByteBuffer new: aCollection size.
 	index := 0.
 	aCollection do: [ :each | buffer at: (index := index + 1) put: each ].

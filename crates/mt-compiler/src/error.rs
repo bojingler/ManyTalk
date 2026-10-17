@@ -27,9 +27,41 @@ pub enum PolicyRule {
     /// `super` used as a value rather than as the receiver of a message (Pharo accepts
     /// `t := super`; ManyTalk keeps the Smalltalk-80 rule).
     SuperAsValue,
+    /// A plain temporary (an assign-once binding under the `#immutable` policy) assigned by
+    /// more than one statement, or an initialised binding assigned at all (ADR-012 §2 rule 1).
+    ReassignedBinding,
+    /// A plain temporary or initialised binding assigned inside a block nested in its
+    /// declaring scope, inlined or not (ADR-012 §2 rule 1).
+    AssignmentInsideBlock,
+    /// A plain temporary assigned inside an expression (`(x := e) foo`, `^ x := e`, the
+    /// inner target of `a := x := e`) instead of by an assignment statement of its own: the
+    /// binding-block desugaring `[:x | rest] value: e` of ADR-012 §3 needs a statement.
+    AssignmentInExpression,
+    /// A binding read before its assignment statement or initialiser (ADR-012 §2 rule 2).
+    UseBeforeAssignment,
+    /// A block that references a binding before its assignment statement or initialiser; the
+    /// capture would copy `nil` silently (ADR-012 §2 rule 2).
+    CaptureBeforeAssignment,
+    /// A plain temporary that is never assigned (ADR-012 §2 rule 3).
+    UnassignedBinding,
 }
 
 impl PolicyRule {
+    /// The rules of the enforced immutable-binding form (ADR-012 §2).
+    pub const BINDING_RULES: [PolicyRule; 6] = [
+        PolicyRule::ReassignedBinding,
+        PolicyRule::AssignmentInsideBlock,
+        PolicyRule::AssignmentInExpression,
+        PolicyRule::UseBeforeAssignment,
+        PolicyRule::CaptureBeforeAssignment,
+        PolicyRule::UnassignedBinding,
+    ];
+
+    /// Whether the rule is one of [`PolicyRule::BINDING_RULES`].
+    pub fn is_binding_rule(self) -> bool {
+        PolicyRule::BINDING_RULES.contains(&self)
+    }
+
     /// A short name for reports.
     pub fn name(self) -> &'static str {
         match self {
@@ -40,6 +72,12 @@ impl PolicyRule {
             PolicyRule::CannotStoreIntoReservedWord => "store into reserved word",
             PolicyRule::NumberedPrimitive => "numbered primitive",
             PolicyRule::SuperAsValue => "super as value",
+            PolicyRule::ReassignedBinding => "reassigned binding",
+            PolicyRule::AssignmentInsideBlock => "assignment inside block",
+            PolicyRule::AssignmentInExpression => "assignment in expression",
+            PolicyRule::UseBeforeAssignment => "use before assignment",
+            PolicyRule::CaptureBeforeAssignment => "capture before assignment",
+            PolicyRule::UnassignedBinding => "unassigned binding",
         }
     }
 }
@@ -93,6 +131,11 @@ impl CompileError {
     /// Whether the error is a policy violation.
     pub fn is_policy(&self) -> bool {
         matches!(self.kind, CompileErrorKind::Policy(_))
+    }
+
+    /// Whether the error is a violation of the immutable-binding rule of ADR-012 §2.
+    pub fn is_binding_rule(&self) -> bool {
+        matches!(self.kind, CompileErrorKind::Policy(rule) if rule.is_binding_rule())
     }
 
     /// A one-line description with line and column, followed by the offending source line.

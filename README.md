@@ -15,7 +15,7 @@ coverage in a conformance matrix.
 |---|---|---|
 | M0 Foundation | — | done (2026-10-17) |
 | M1 Executable reference core | 1 | done (2026-10-17) |
-| M2 Scheduler and independent concurrency | 2 | in progress (started 2026-10-17; ADR-011 design round, slice 0 and slice 1 landed: the seeded reference executor with checkpoints and deadlock reports, the admission ledger with allocation-free settlement, the wait protocol, `[ ... ] future value`/`awaitOutcome`, `Task` with cancellation capabilities, shared storage as versioned cells, boundary validation, transfer units and endpoints with escrow, claim, abandonment and managed discard, failure publication through the trusted encoder; the M2 corpus protocol — `SharedQueue`, `SharedDictionary`, `Generator`, `TestRunner isolated`, `TransferResult build:`, `thisContext tempNames` — and the §33.6 examples 5, 9, 11, 21, 22; every stage-2 conformance row green in reference mode (stage-2 gate 87 of 87 rows from the plain build, the fault-injection build and the Rust rows); the web server is accept-and-spawn (one task per connection, transcript fan-out through `transcriptTake`) and the browser has a processes tool over `diag.processes`; 505 SUnit tests, 498 passing, 7 skipped without `--features fault-injection`; remaining: the parallel executor and the 1000-seed soak) |
+| M2 Scheduler and independent concurrency | 2 | in progress (started 2026-10-17; ADR-011 design round, slice 0 and slice 1 landed: the seeded reference executor with checkpoints and deadlock reports, the admission ledger with allocation-free settlement, the wait protocol, `[ ... ] future value`/`awaitOutcome`, `Task` with cancellation capabilities, shared storage as versioned cells, boundary validation, transfer units and endpoints with escrow, claim, abandonment and managed discard, failure publication through the trusted encoder; the M2 corpus protocol — `SharedQueue`, `SharedDictionary`, `Generator`, `TestRunner isolated`, `TransferResult build:`, `thisContext tempNames` — and the §33.6 examples 5, 9, 11, 21, 22; every stage-2 conformance row green in reference mode (stage-2 gate 87 of 87 rows from the plain build, the fault-injection build and the Rust rows); the web server is accept-and-spawn (one task per connection, transcript fan-out through `transcriptTake`) and the browser has a processes tool over `diag.processes`; temporaries are immutable by default (ADR-012 landed, the corpus converted); 507 SUnit tests, 500 passing, 7 skipped without `--features fault-injection`; remaining: the parallel executor and the 1000-seed soak) |
 | M3 Actors | 3 | planned |
 | M4 Structured execution | 4 | planned |
 | M5 Transactions | 5 | planned |
@@ -38,8 +38,8 @@ Level 0 (ordered speculation, spec stages 7–8) is deferred past the first outc
 - **Immutable by default.** Temporaries are assign-once bindings unless declared `var`,
   class-side state is sealed after its class's initialisation, and every capture or authority plan
   is one explicit value passed with `under:` — what crosses a process boundary, and who may change
-  shared state, is visible in the source (ADR-012 to ADR-014, accepted 2026-10-17; implementation
-  follows the M2 merge).
+  shared state, is visible in the source (ADR-012 to ADR-014, accepted 2026-10-17; ADR-012 implemented, the other two
+  follow).
 - **Headless by default.** The image serves its own browser-based tools.
 
 ## Quickstart

@@ -35,8 +35,9 @@
 //! - `Package` keys: `#name` (required), `#requires` (array of package names, default none),
 //!   `#globals` (the globals the package defines besides its classes: either an array of
 //!   names or a dictionary `{ #Processor : #ProcessorScheduler }` mapping each name to the
-//!   class whose instance the boot creates for it, or `nil`; default none), `#comment`
-//!   (alternative to the leading comment). Unknown keys are kept in
+//!   class whose instance the boot creates for it, or `nil`; default none), `#temporaries`
+//!   (the package policy of ADR-012 §6, [`TemporariesPolicy`]: `#immutable`, the default, or
+//!   `#classic`), `#comment` (alternative to the leading comment). Unknown keys are kept in
 //!   [`PackageHeader::extra`].
 //! - `Class` keys: `#name` and `#superclass` (required; `nil` for the root), `#category`,
 //!   `#kind` (`#identity` — the default —, `#value` or `#abstract`), `#type` (an instance
@@ -180,6 +181,38 @@ impl fmt::Display for TonelError {
 
 impl std::error::Error for TonelError {}
 
+/// The package policy for plain temporaries (ADR-012 §6), the manifest key `#temporaries`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum TemporariesPolicy {
+    /// `#immutable` (the default): a plain `| x |` is an assign-once binding (ADR-012 §2),
+    /// `| var x |` a mutable cell, `| x := expr |` an initialised binding.
+    #[default]
+    Immutable,
+    /// `#classic`: every plain temporary is a mutable cell, as in Smalltalk-80; the `var` and
+    /// initialised forms stay accepted. The bridge for unconverted classic code (ADR-009
+    /// Decision 3).
+    Classic,
+}
+
+impl TemporariesPolicy {
+    /// The manifest symbol: `immutable` or `classic`.
+    pub fn symbol(self) -> &'static str {
+        match self {
+            TemporariesPolicy::Immutable => "immutable",
+            TemporariesPolicy::Classic => "classic",
+        }
+    }
+
+    /// The policy named by a manifest symbol.
+    pub fn from_symbol(symbol: &str) -> Option<Self> {
+        match symbol {
+            "immutable" => Some(TemporariesPolicy::Immutable),
+            "classic" => Some(TemporariesPolicy::Classic),
+            _ => None,
+        }
+    }
+}
+
 /// The header of `package.st`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct PackageHeader {
@@ -189,6 +222,8 @@ pub struct PackageHeader {
     pub requires: Vec<String>,
     /// `#globals`: the globals the package defines besides its classes.
     pub globals: Vec<GlobalDecl>,
+    /// `#temporaries`: the policy for plain temporaries (ADR-012 §6).
+    pub temporaries: TemporariesPolicy,
     /// The leading comment or `#comment`.
     pub comment: Option<String>,
     /// Keys this reader does not interpret, in source order.
@@ -359,6 +394,8 @@ pub struct TonelPackage {
     pub requires: Vec<String>,
     /// `#globals`
     pub globals: Vec<GlobalDecl>,
+    /// `#temporaries`: how the package's methods compile plain temporaries (ADR-012 §6).
+    pub temporaries: TemporariesPolicy,
     /// The package comment.
     pub comment: Option<String>,
     /// The classes, in file-name order.
@@ -995,7 +1032,7 @@ impl<'a> Header<'a> {
     }
 }
 
-const PACKAGE_KEYS: [&str; 4] = ["name", "requires", "globals", "comment"];
+const PACKAGE_KEYS: [&str; 5] = ["name", "requires", "globals", "temporaries", "comment"];
 
 fn package_header(header: Header<'_>, comment: Option<String>) -> Result<PackageHeader> {
     let name = header.required_name("name")?;
@@ -1003,10 +1040,22 @@ fn package_header(header: Header<'_>, comment: Option<String>) -> Result<Package
     if requires.contains(&name) {
         return header.error(format!("package {name} requires itself"));
     }
+    let temporaries = match header.optional_name("temporaries")? {
+        None => TemporariesPolicy::default(),
+        Some(symbol) => match TemporariesPolicy::from_symbol(&symbol) {
+            Some(policy) => policy,
+            None => {
+                return header.error(format!(
+                    "#temporaries must be #immutable or #classic, found #{symbol}"
+                ));
+            }
+        },
+    };
     Ok(PackageHeader {
         name,
         requires,
         globals: global_decls(&header)?,
+        temporaries,
         comment: header.comment(comment)?,
         extra: header.unknown(&PACKAGE_KEYS),
     })
@@ -1387,6 +1436,7 @@ pub fn read_package(dir: &Path) -> Result<TonelPackage> {
         name: header.name,
         requires: header.requires,
         globals: header.globals,
+        temporaries: header.temporaries,
         comment: header.comment,
         classes,
         extensions,
@@ -1600,7 +1650,7 @@ Point >> printOn: aStream [
         assert_eq!(plus.node.arguments[0].name, "aPoint");
         let ctor = &class.methods[2];
         assert_eq!(ctor.node.arguments.len(), 2);
-        assert_eq!(ctor.node.temporaries[0].name, "p");
+        assert_eq!(ctor.node.temporaries[0].name(), "p");
         assert_eq!(ctor.line, 23);
         // The bracket matcher survived strings, characters, quoted symbols, literal arrays
         // with bracket symbols and a comment with a bracket.
@@ -1729,6 +1779,43 @@ Registry >> count [ ^ count ]
             schema.extra,
             [("note".to_string(), StonValue::String("kept".into()))]
         );
+    }
+
+    #[test]
+    fn reads_the_temporaries_policy_of_a_package() {
+        // ADR-012 §6: #immutable is the default, #classic the bridge for unconverted code.
+        let default = parse_package(Path::new("package.st"), "Package { #name : #P }").unwrap();
+        assert_eq!(default.temporaries, TemporariesPolicy::Immutable);
+        let classic = parse_package(
+            Path::new("package.st"),
+            "Package { #name : #'Legacy-Thing', #requires : [ ], #temporaries : #classic }",
+        )
+        .unwrap();
+        assert_eq!(classic.temporaries, TemporariesPolicy::Classic);
+        assert!(classic.extra.is_empty(), "{:?}", classic.extra);
+        let explicit = parse_package(
+            Path::new("package.st"),
+            "Package { #name : #P, #temporaries : 'immutable' }",
+        )
+        .unwrap();
+        assert_eq!(explicit.temporaries, TemporariesPolicy::Immutable);
+        let error = parse_package(
+            Path::new("package.st"),
+            "Package { #name : #P, #temporaries : #mutable }",
+        )
+        .unwrap_err();
+        assert!(
+            error
+                .message
+                .contains("#temporaries must be #immutable or #classic, found #mutable"),
+            "{error}"
+        );
+        assert_eq!(TemporariesPolicy::Classic.symbol(), "classic");
+        assert_eq!(
+            TemporariesPolicy::from_symbol("immutable"),
+            Some(TemporariesPolicy::Immutable)
+        );
+        assert_eq!(TemporariesPolicy::from_symbol("other"), None);
     }
 
     #[test]

@@ -29,7 +29,7 @@ SessionToken >> text [
 { #category : #testing }
 SessionToken >> matches: anObject [
 	"Whether anObject is the token text."
-	| mismatch |
+	| var mismatch |
 	(anObject isKindOf: String) ifFalse: [ ^ false ].
 	anObject size = text size ifFalse: [ ^ false ].
 	mismatch := 0.

@@ -10,11 +10,10 @@ run on the slice-1 facilities, 5 and 22 are written against `awaitOutcome`, `Out
 cancellation capability of the second facilities round and err until those land.
 
 The examples use the same capture, ownership, cancellation and reflection rules as application code.
-The narratives show the corpus as it runs today. ADR-012 and ADR-013 (accepted 2026-10-17) will
-simplify their capture syntax: in example 10 the invocation-private cell becomes `| var total |`
-with `asSafeCallableUnder: #(total)`, and in example 11 the once-assigned `bump`, `tally` and
-`reader` need no plan at all (`[ bump value ] future`). The narratives move with the corpus
-migration of those records.
+The narratives show the corpus as it runs today. ADR-012 is applied: once-assigned temporaries
+such as `bump`, `tally` and `reader` in example 11 need no plan, and invocation-private cells are
+declared `| var total |`. ADR-013 will replace the remaining plan selectors with `under:`
+(`asSafeCallableUnder: #(total)` in example 10); the narratives move with that stream.
 They arrive with the milestone that brings their facilities (see [../roadmap.md](../roadmap.md)).
 
 | # | Example | Stage | Milestone | Status |

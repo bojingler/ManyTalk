@@ -78,7 +78,7 @@ SharedQueueTest >> testConsumerInAnotherProcessSeesEveryElement [
 	| queue consumer |
 	queue := SharedQueue new: 4.
 	consumer := [ :reference |
-		[ | mine sum | mine := SharedQueue on: reference. sum := 0. 5 timesRepeat: [ sum := sum + mine next ]. sum ] future ]
+		[ | mine var sum | mine := SharedQueue on: reference. sum := 0. 5 timesRepeat: [ sum := sum + mine next ]. sum ] future ]
 			value: queue reference.
 	#(1 2 3 4 5) do: [ :each | queue nextPut: each ].
 	self assert: 15 equals: consumer value

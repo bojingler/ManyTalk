@@ -79,7 +79,7 @@ HttpServerTest >> testServesThePageOnlyWithTheToken [
 
 { #category : #tests }
 HttpServerTest >> testServesScriptsAndStylesWithoutAToken [
-	| response |
+	| var response |
 	response := self server routeRequest: (self request: 'GET /web/app.js HTTP/1.1').
 	self assert: response status equals: 200.
 	self assert: (response headerAt: 'Content-Type') equals: 'text/javascript; charset=utf-8'.
@@ -133,7 +133,7 @@ HttpServerTest >> testHandlesAWholeHttpConnection [
 
 { #category : #tests }
 HttpServerTest >> testAnswersBadRequestsAndSilentClients [
-	| socket |
+	| var socket |
 	socket := MemorySocket on: ('NONSENSE', self crlf, self crlf) utf8Encoded.
 	self server handleConnection: socket.
 	self assert: (WebText does: socket written utf8Decoded startWith: 'HTTP/1.1 400 Bad Request').

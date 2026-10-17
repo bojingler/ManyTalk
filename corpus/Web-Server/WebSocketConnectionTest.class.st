@@ -73,7 +73,7 @@ WebSocketConnectionTest >> testReassemblesFragmentsAndAnswersPings [
 
 { #category : #tests }
 WebSocketConnectionTest >> testAnswersCloseFrames [
-	| socket connection |
+	| var socket var connection |
 	socket := MemorySocket on: ((WebSocketFrame close: 1001 reason: 'going away') maskedWith: #[1 1 1 1]) encode.
 	connection := WebSocketConnection on: socket.
 	self assert: connection receiveMessage isNil.

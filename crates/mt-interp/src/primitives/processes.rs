@@ -9,7 +9,7 @@ use mt_heap::Heap;
 use mt_process::Process;
 
 use super::{PrimCall, PrimResult, fault, int_arg};
-use crate::runtime::{rt_int, rt_set_slot, rt_slot, small};
+use crate::runtime::{rt_int, rt_set_slot, rt_slot, small, symbol_is};
 use crate::{Interpreter, VmError};
 
 type Out = Result<PrimResult, VmError>;
@@ -204,7 +204,26 @@ pub fn context_temp_at(
     }
 }
 
-/// `Context >> tempAt:put:`; an argument slot answers `ImmutableError` (§6.8.4, ADR-004).
+/// Whether slot `i` (1-based) of `code` is declared `#binding` in its `TEMPS` table: an inlined
+/// binding-block parameter or loop variable, or an assign-once or initialised temporary
+/// (ADR-012 §5).
+fn is_binding_slot(heap: &Heap, code: Oop, i: usize) -> Result<bool, VmError> {
+    let temps = rt_slot(heap, code, block::TEMPS)?;
+    if !temps.is_reference() || !heap.format(temps).holds_oops() || i > heap.len(temps) {
+        return Ok(false);
+    }
+    let declaration = rt_slot(heap, temps, i - 1)?;
+    if !declaration.is_reference()
+        || !heap.format(declaration).holds_oops()
+        || heap.len(declaration) < 2
+    {
+        return Ok(false);
+    }
+    Ok(symbol_is(heap, rt_slot(heap, declaration, 1)?, b"binding"))
+}
+
+/// `Context >> tempAt:put:`; an argument or binding slot answers `ImmutableError` (§6.8.4,
+/// ADR-004, ADR-012 §5).
 pub fn context_temp_at_put(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -223,7 +242,7 @@ pub fn context_temp_at_put(
     }
     let code = rt_slot(heap, ctx, context::CODE)?;
     let num_args = rt_int(heap, code, block::NUM_ARGS)?;
-    if i <= num_args {
+    if i <= num_args || is_binding_slot(heap, code, i as usize)? {
         return Ok(fault(interp, heap, process, call, AccessFault::Immutable));
     }
     rt_set_slot(heap, ctx, context::NAMED_SLOTS + i as usize - 1, value)?;

@@ -10,7 +10,8 @@ let that process wait for the result; the control handle is owner-bound and neve
 ordinary shared data (§8.11.5, F-34.3-132), so sharing the observation handle can never silently
 share cancellation or scheduling authority.
 
-In the example a helper future receives the task's observation handle by snapshot, joins the
+In the example a helper future receives the task's observation handle as an immutable binding (a
+binding block's argument, imported by copy), joins the
 result (42) and tries to cancel: the handle has no cancellation protocol, the attempt fails, the
 task completes. The creator's attempt to send the control handle itself into a child is rejected
 before acceptance, and no reflective or protocol path upgrades the observation handle into a

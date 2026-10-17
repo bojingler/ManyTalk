@@ -17,7 +17,7 @@ Class {
 Fraction class >> numerator: n denominator: d [
 	"The canonical rational n/d: an Integer when exact, otherwise a reduced Fraction with a
 	positive denominator."
-	| gcd num den |
+	| gcd var num var den |
 	d isZero ifTrue: [ ^ (ZeroDivide dividend: n) signal ].
 	gcd := n gcd: d.
 	num := n // gcd.

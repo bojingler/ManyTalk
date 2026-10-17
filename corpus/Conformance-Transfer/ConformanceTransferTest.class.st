@@ -219,7 +219,7 @@ ConformanceTransferTest >> testTransferUnitSealsAndDissolves [
 { #category : #'tests - endpoints' }
 ConformanceTransferTest >> testRecipientTerminatesWhileProducerInsidePublication [
 	<conforms: 'F-34.3-011'>
-	| script log recipient before receiver producer |
+	| script log var recipient before var receiver var producer |
 	"§34.3 'transfer races with acceptance and termination' (§4.18.3, §4.20.4; Companion §1.5),
 	order 1: recipient R creates its receiver, spawns producer P and terminates while P is held
 	inside publication at #escrowPublishBeforeAcceptance (ADR-011 A.1, C.3): R's termination
@@ -244,8 +244,7 @@ ConformanceTransferTest >> testRecipientTerminatesWhileProducerInsidePublication
 				log at: 1 put: endpoint.
 				log at: 2 put: (Task execute: [ Processor activeProcess name: 'producer'. TransferResult build: [ Array new: 3 ] ] transferTo: endpoint) observation.
 				Checkpoint reach: #recipientReturns.
-				#returned ]
-			snapshotting: #(log).
+				#returned ].
 		self assert: recipient observation value == #returned.
 		receiver := log at: 1.
 		producer := log at: 2.
@@ -264,7 +263,7 @@ ConformanceTransferTest >> testRecipientTerminatesWhileProducerInsidePublication
 { #category : #'tests - endpoints' }
 ConformanceTransferTest >> testPublicationBeforeRecipientTermination [
 	<conforms: 'F-34.3-011'>
-	| script log recipient before receiver producer |
+	| script log var recipient before var receiver var producer |
 	"§34.3 'transfer races with acceptance and termination', order 2: P publishes (the endpoint
 	is Ready, the unit in escrow) and R terminates without claiming: the endpoint becomes
 	Abandoned at R's termination and the escrowed unit goes to managed discard atomically
@@ -286,8 +285,7 @@ ConformanceTransferTest >> testPublicationBeforeRecipientTermination [
 				log at: 2 put: (Task execute: [ Processor activeProcess name: 'producer'. TransferResult build: [ Array new: 3 ] ] transferTo: endpoint) observation.
 				Checkpoint reach: #recipientReturns.
 				log at: 3 put: endpoint state.
-				#returned ]
-			snapshotting: #(log).
+				#returned ].
 		self assert: recipient observation value == #returned.
 		receiver := log at: 1.
 		producer := log at: 2.
@@ -303,7 +301,7 @@ ConformanceTransferTest >> testPublicationBeforeRecipientTermination [
 { #category : #'tests - endpoints' }
 ConformanceTransferTest >> testClaimBeforeRecipientTermination [
 	<conforms: 'F-34.3-011'>
-	| script log recipient before receiver producer |
+	| script log var recipient before var receiver var producer |
 	"§34.3 'transfer races with acceptance and termination', order 3: R claims (the claim
 	acceptance moves the unit into R's domain) and terminates: the endpoint stays Claimed, the
 	unit is R-owned storage that termination makes inaccessible (Companion §1.2, §1.5 'Already
@@ -323,8 +321,7 @@ ConformanceTransferTest >> testClaimBeforeRecipientTermination [
 				log at: 2 put: (Task execute: [ Processor activeProcess name: 'producer'. TransferResult build: [ Array new: 3 ] ] transferTo: endpoint) observation.
 				log at: 3 put: endpoint claim size.
 				Checkpoint reach: #recipientReturns.
-				#returned ]
-			snapshotting: #(log).
+				#returned ].
 		self assert: recipient observation value == #returned.
 		receiver := log at: 1.
 		producer := log at: 2.
@@ -354,7 +351,7 @@ ConformanceTransferTest >> testMutationAfterUnitDefinitionFailsPublication [
 			| endpoint producer control |
 			endpoint := TransferReceiver new.
 			producer := (Task execute: [
-				| root result |
+				| var root result |
 				result := TransferResult build: [ root := Array new: 3 ].
 				root at: 1 put: OrderedCollection new.
 				result ] transferTo: endpoint) observation.
@@ -362,14 +359,13 @@ ConformanceTransferTest >> testMutationAfterUnitDefinitionFailsPublication [
 			log at: 2 put: endpoint state.
 			log at: 3 put: producer state.
 			control := TransferReceiver new.
-			[ | root result |
+			[ | var root result |
 			  result := TransferResult build: [ root := Array new: 3 ].
 			  root at: 1 put: 'value'.
 			  result ] futureTransferTo: control.
 			log at: 4 put: (control claim at: 1).
 			log at: 5 put: control state.
-			#done ]
-		snapshotting: #(log).
+			#done ].
 	self assert: recipient observation value == #done.
 	self assert: ((log at: 1) == #IndependentFailure or: [ (log at: 1) == #BoundaryViolation ]).
 	self assert: (log at: 2) == #failed.
@@ -383,7 +379,7 @@ ConformanceTransferTest >> testMutationAfterUnitDefinitionFailsPublication [
 { #category : #'tests - endpoints' }
 ConformanceTransferTest >> testCancellationBeforeClaimAcceptance [
 	<conforms: 'F-34.3-028'>
-	| script log recipient before receiver |
+	| script log var recipient before receiver |
 	"§34.3 'cancellation before and after claim acceptance' (§4.19.2 'Cancellation before
 	acceptance: no ownership change occurs'; §4.20.4), order 1: recipient task T claims a Ready
 	endpoint and is cancelled at the runtime-internal checkpoint #claimBeforeAcceptance (ADR-011
@@ -398,7 +394,7 @@ ConformanceTransferTest >> testCancellationBeforeClaimAcceptance [
 	self runSchedule: script during: [
 		recipient := Task
 			execute: [
-				| endpoint root |
+				| endpoint var root |
 				Processor activeProcess name: 'recipient'.
 				endpoint := TransferReceiver new.
 				log at: 1 put: endpoint.
@@ -406,8 +402,7 @@ ConformanceTransferTest >> testCancellationBeforeClaimAcceptance [
 				[ endpoint state == #ready ] whileFalse: [ Processor yield ].
 				[ root := endpoint claim.
 				  Checkpoint reach: #claimReturned ]
-					ensure: [ log at: 2 put: (root ifNil: [ #none ] ifNotNil: [ :r | r size ]) ] ]
-			snapshotting: #(log).
+					ensure: [ log at: 2 put: (root ifNil: [ #none ] ifNotNil: [ :r | r size ]) ] ].
 		Checkpoint await: #claimBeforeAcceptance.
 		recipient cancel.
 		Checkpoint reach: #cancelRequested.
@@ -423,7 +418,7 @@ ConformanceTransferTest >> testCancellationBeforeClaimAcceptance [
 { #category : #'tests - endpoints' }
 ConformanceTransferTest >> testCancellationAfterClaimAcceptance [
 	<conforms: 'F-34.3-028'>
-	| script log recipient before receiver |
+	| script log var recipient before receiver |
 	"§34.3 'cancellation before and after claim acceptance' (§4.19.2 'Cancellation after
 	acceptance: ownership remains with the recipient ... cancellation does not return the unit to
 	escrow'), order 2: T is cancelled at the checkpoint right after claim returned: T is
@@ -438,7 +433,7 @@ ConformanceTransferTest >> testCancellationAfterClaimAcceptance [
 	self runSchedule: script during: [
 		recipient := Task
 			execute: [
-				| endpoint root |
+				| endpoint var root |
 				Processor activeProcess name: 'recipient'.
 				endpoint := TransferReceiver new.
 				log at: 1 put: endpoint.
@@ -446,8 +441,7 @@ ConformanceTransferTest >> testCancellationAfterClaimAcceptance [
 				[ endpoint state == #ready ] whileFalse: [ Processor yield ].
 				[ root := endpoint claim.
 				  Checkpoint reach: #claimReturned ]
-					ensure: [ log at: 2 put: (root ifNil: [ #none ] ifNotNil: [ :r | r size ]) ] ]
-			snapshotting: #(log).
+					ensure: [ log at: 2 put: (root ifNil: [ #none ] ifNotNil: [ :r | r size ]) ] ].
 		Checkpoint await: #claimReturned.
 		recipient cancel.
 		Checkpoint reach: #cancelRequested.
@@ -480,8 +474,7 @@ ConformanceTransferTest >> testRepeatedClaimIsRejected [
 			root at: 1 put: 9.
 			log at: 3 put: (root at: 1).
 			log at: 4 put: endpoint state.
-			#done ]
-		snapshotting: #(log).
+			#done ].
 	self assert: recipient observation value == #done.
 	self assert: 3 equals: (log at: 1).
 	self assert: (log at: 2) == #alreadyClaimed.
@@ -517,8 +510,7 @@ ConformanceTransferTest >> testClaimAndAbandonmentAreOrderedAgainstTheEndpointSt
 			log at: 4 put: second state.
 			log at: 5 put: ([ second claim. #claimed ] on: TransferAbandoned do: [ :e | e return: #abandonedCondition ]).
 			log at: 6 put: (root at: 1).
-			#done ]
-		snapshotting: #(log).
+			#done ].
 	self assert: recipient observation value == #done.
 	self assert: 3 equals: (log at: 1).
 	self assert: (log at: 2) == #stateError.
@@ -532,7 +524,7 @@ ConformanceTransferTest >> testClaimAndAbandonmentAreOrderedAgainstTheEndpointSt
 { #category : #'tests - endpoints' }
 ConformanceTransferTest >> testRecipientTerminatesWhileProducerPending [
 	<conforms: 'F-34.3-031'>
-	| script log recipient before receiver producer |
+	| script log var recipient before var receiver var producer |
 	"§34.3 'recipient termination while a producer is pending' (§4.20.4 'It does not wait for a
 	noncooperating producer to terminate'; Companion §1.5), order 1: R spawns P, which holds at
 	an application checkpoint before building its result, and returns without claiming: the
@@ -556,8 +548,7 @@ ConformanceTransferTest >> testRecipientTerminatesWhileProducerPending [
 				log at: 1 put: endpoint.
 				log at: 2 put: (Task execute: [ Processor activeProcess name: 'producer'. Checkpoint reach: #producerWorking. TransferResult build: [ Array new: 3 ] ] transferTo: endpoint) observation.
 				Checkpoint reach: #recipientReturns.
-				#returned ]
-			snapshotting: #(log).
+				#returned ].
 		self assert: recipient observation value == #returned.
 		receiver := log at: 1.
 		producer := log at: 2.
@@ -574,7 +565,7 @@ ConformanceTransferTest >> testRecipientTerminatesWhileProducerPending [
 { #category : #'tests - endpoints' }
 ConformanceTransferTest >> testProducerPublishesBeforeRecipientTerminates [
 	<conforms: 'F-34.3-031'>
-	| script log recipient before receiver producer |
+	| script log var recipient before var receiver var producer |
 	"§34.3 'recipient termination while a producer is pending', order 2 (the control): P
 	publishes first — the endpoint is #ready when R returns — and R's termination abandons the
 	Ready endpoint, discarding the escrowed unit; P's outcome is the same Succeeded as in order 1."
@@ -594,8 +585,7 @@ ConformanceTransferTest >> testProducerPublishesBeforeRecipientTerminates [
 				log at: 2 put: (Task execute: [ Processor activeProcess name: 'producer'. TransferResult build: [ Array new: 3 ] ] transferTo: endpoint) observation.
 				Checkpoint reach: #recipientReturns.
 				log at: 3 put: endpoint state.
-				#returned ]
-			snapshotting: #(log).
+				#returned ].
 		self assert: recipient observation value == #returned.
 		receiver := log at: 1.
 		producer := log at: 2.
@@ -609,7 +599,7 @@ ConformanceTransferTest >> testProducerPublishesBeforeRecipientTerminates [
 { #category : #'tests - endpoints' }
 ConformanceTransferTest >> testAbandonmentWhileProducerInsidePublication [
 	<conforms: 'F-34.3-032'>
-	| script log recipient before |
+	| script log var recipient before |
 	"§34.3 'late producer completion after endpoint abandonment' (§4.20.2 'If a valid transfer
 	result subsequently reaches publication, the runtime atomically revokes producer authority
 	and sends the unit directly to managed discard. It never becomes claimable'), order 1: the
@@ -638,8 +628,7 @@ ConformanceTransferTest >> testAbandonmentWhileProducerInsidePublication [
 				log at: 1 put: endpoint state.
 				log at: 2 put: producer state.
 				log at: 3 put: ([ endpoint claim. #claimed ] on: TransferAbandoned do: [ :e | e return: #abandonedCondition ]).
-				#done ]
-			snapshotting: #(log).
+				#done ].
 		self assert: recipient observation value == #done ].
 	self assert: (log at: 1) == #abandoned.
 	self assert: (log at: 2) == #completed.
@@ -651,7 +640,7 @@ ConformanceTransferTest >> testAbandonmentWhileProducerInsidePublication [
 { #category : #'tests - endpoints' }
 ConformanceTransferTest >> testAbandonmentBeforeProducerOffers [
 	<conforms: 'F-34.3-032'>
-	| script log recipient before |
+	| script log var recipient before |
 	"§34.3 'late producer completion after endpoint abandonment', order 2 (§4.20.2 'If the
 	producer instead fails or is cancelled before offering a transfer result, no unaccepted unit
 	is silently taken from it'): the abandonment of the Pending endpoint requests P's
@@ -678,7 +667,7 @@ ConformanceTransferTest >> testAbandonmentBeforeProducerOffers [
 					unit := TransferUnit define: region.
 					[ Checkpoint reach: #producerWorking.
 					  TransferResult root: root unit: unit ]
-						ensure: [ log at: 5 put: root size ] ] snapshotting: #(log) transferTo: endpoint) observation.
+						ensure: [ log at: 5 put: root size ] ] transferTo: endpoint) observation.
 				Checkpoint await: #producerWorking.
 				endpoint abandon.
 				Checkpoint reach: #abandonRequested.
@@ -686,8 +675,7 @@ ConformanceTransferTest >> testAbandonmentBeforeProducerOffers [
 				log at: 1 put: endpoint state.
 				log at: 2 put: producer state.
 				log at: 3 put: ([ endpoint claim. #claimed ] on: TransferAbandoned do: [ :e | e return: #abandonedCondition ]).
-				#done ]
-			snapshotting: #(log).
+				#done ].
 		self assert: recipient observation value == #done ].
 	self assert: (log at: 1) == #abandoned.
 	self assert: (log at: 2) == #cancelled.
@@ -699,7 +687,7 @@ ConformanceTransferTest >> testAbandonmentBeforeProducerOffers [
 { #category : #'tests - endpoints' }
 ConformanceTransferTest >> testAbandonmentAfterReady [
 	<conforms: 'F-34.3-032'>
-	| script log recipient before |
+	| script log var recipient before |
 	"§34.3 'late producer completion after endpoint abandonment', order 3 (§4.20.2 'For a Ready
 	endpoint: the endpoint becomes Abandoned and its escrowed unit becomes inaccessible under
 	managed discard, atomically'; §4.20.3 idempotence): the recipient abandons after
@@ -726,8 +714,7 @@ ConformanceTransferTest >> testAbandonmentAfterReady [
 				log at: 4 put: ([ endpoint abandon. #idempotent ] on: Error do: [ :e | e return: e class name ]).
 				[ producer isPending ] whileTrue: [ Processor yield ].
 				log at: 5 put: producer state.
-				#done ]
-			snapshotting: #(log).
+				#done ].
 		self assert: recipient observation value == #done ].
 	self assert: (log at: 1) == #ready.
 	self assert: (log at: 2) == #abandoned.
@@ -762,8 +749,7 @@ ConformanceTransferTest >> testManagedDiscardLeavesNothingClaimable [
 			log at: 2 put: ([ endpoint claim. #claimed ] on: TransferAbandoned do: [ :e | e return: #abandonedCondition ]).
 			log at: 3 put: ([ endpoint abandon. #idempotent ] on: Error do: [ :e | e return: e class name ]).
 			log at: 4 put: producer state.
-			#done ]
-		snapshotting: #(log).
+			#done ].
 	self assert: recipient observation value == #done.
 	self assert: (log at: 1) == #abandoned.
 	self assert: (log at: 2) == #abandonedCondition.
@@ -776,7 +762,7 @@ ConformanceTransferTest >> testManagedDiscardLeavesNothingClaimable [
 { #category : #'tests - endpoints' }
 ConformanceTransferTest >> testNoImplicitClaimOfTransferResultStorage [
 	<conforms: 'F-34.3-112'>
-	| log recipient |
+	| var log var recipient |
 	"§34.3 'no implicit claim of transfer-result storage' (§4.18.1 'Ordinary value or join must
 	not implicitly claim the transfer', §9.5, §9.8.5 'It cannot claim storage, expose escrowed
 	contents, or discharge an unclaimed-result obligation'): transfer-result creation answers the
@@ -844,12 +830,12 @@ ConformanceTransferTest >> testTransferReceiverCaptureGrantsObservationOnly [
 	F.3) — and the endpoint is unchanged."
 	receiver := TransferReceiver new.
 	self assert: receiver state == #pending.
-	observer := [ receiver state ] asSafeCallableSnapshotting: #(receiver).
+	observer := [ receiver state ] asSafeCallable.
 	self assert: observer value == #pending.
-	self assert: ([ observer value ] futureSnapshotting: #(observer)) value == #pending.
-	claimer := [ receiver claim ] asSafeCallableSnapshotting: #(receiver).
-	self should: [ ([ claimer value ] futureSnapshotting: #(claimer)) value ] raise: OwnershipError.
-	self should: [ ([ receiver abandon ] futureSnapshotting: #(receiver)) value ] raise: OwnershipError.
+	self assert: ([ observer value ] future) value == #pending.
+	claimer := [ receiver claim ] asSafeCallable.
+	self should: [ ([ claimer value ] future) value ] raise: OwnershipError.
+	self should: [ ([ receiver abandon ] future) value ] raise: OwnershipError.
 	self assert: receiver state == #pending.
 	self assert: (receiver boundaryAssessmentFor: #child mode: #repeatedSharing) == #admissible
 ]
@@ -871,16 +857,15 @@ ConformanceTransferTest >> testOutgoingReferenceMutationBetweenAssessmentAndAcce
 			| endpoint producer |
 			endpoint := TransferReceiver new.
 			producer := (Task execute: [
-				| root result |
+				| var root result |
 				result := TransferResult build: [ root := Array with: 1 with: 'two' with: 3 ].
 				log at: 1 put: ((root at: 2) boundaryAssessmentFor: #child mode: #transfer).
 				root at: 2 put: OrderedCollection new.
-				result ] snapshotting: #(log) transferTo: endpoint) observation.
+				result ] transferTo: endpoint) observation.
 			log at: 2 put: ([ endpoint claim. #claimed ] on: Error do: [ :e | e return: e class name ]).
 			log at: 3 put: endpoint state.
 			log at: 4 put: producer state.
-			#done ]
-		snapshotting: #(log).
+			#done ].
 	self assert: recipient observation value == #done.
 	self assert: (log at: 1) == #admissible.
 	self deny: (log at: 2) == #claimed.
@@ -894,7 +879,7 @@ ConformanceTransferTest >> testOutgoingReferenceMutationBetweenAssessmentAndAcce
 ConformanceTransferTest >> testAssessedThenAbandonedBeforePublication [
 	<conforms: 'C-6-015'>
 	<conforms: 'C-6-016'>
-	| script log recipient before trace |
+	| script log var recipient before trace |
 	"Companion §6 'a positive shareability assessment becoming stale through revocation' and
 	'actual boundary validation rejecting that stale assessment without partial effect'
 	(Companion §5.3 'A positive assessment may become stale before use', §5.4), order 1:
@@ -922,12 +907,12 @@ ConformanceTransferTest >> testAssessedThenAbandonedBeforePublication [
 				Processor activeProcess name: 'recipient'.
 				endpoint := TransferReceiver new.
 				producer := (Task execute: [
-					| root result |
+					| var root result |
 					Processor activeProcess name: 'producer'.
 					result := TransferResult build: [ root := Array with: 1 with: 'two' ].
 					log at: 1 put: ((root at: 2) boundaryAssessmentFor: #child mode: #transfer).
 					Checkpoint reach: #assessed.
-					result ] snapshotting: #(log) transferTo: endpoint) observation.
+					result ] transferTo: endpoint) observation.
 				Checkpoint await: #escrowPublishBeforeAcceptance.
 				log at: 5 put: endpoint state.
 				endpoint abandon.
@@ -936,8 +921,7 @@ ConformanceTransferTest >> testAssessedThenAbandonedBeforePublication [
 				log at: 2 put: endpoint state.
 				log at: 3 put: ([ endpoint claim. #claimed ] on: TransferAbandoned do: [ :e | e return: #abandonedCondition ]).
 				log at: 4 put: producer state.
-				#done ]
-			snapshotting: #(log).
+				#done ].
 		self assert: recipient observation value == #done ].
 	trace := RuntimeDiagnostics checkpointTrace.
 	self assert: (log at: 1) == #admissible.
@@ -957,7 +941,7 @@ ConformanceTransferTest >> testAssessedThenAbandonedBeforePublication [
 ConformanceTransferTest >> testAssessedThenPublishedThenAbandoned [
 	<conforms: 'C-6-015'>
 	<conforms: 'C-6-016'>
-	| script log recipient before |
+	| script log var recipient before |
 	"Companion §6 'a positive shareability assessment becoming stale through revocation' and
 	'actual boundary validation rejecting that stale assessment without partial effect', order 2
 	(the control): P assesses and publishes (Ready) before the recipient abandons at
@@ -976,11 +960,11 @@ ConformanceTransferTest >> testAssessedThenPublishedThenAbandoned [
 				Processor activeProcess name: 'recipient'.
 				endpoint := TransferReceiver new.
 				producer := (Task execute: [
-					| root result |
+					| var root result |
 					Processor activeProcess name: 'producer'.
 					result := TransferResult build: [ root := Array with: 1 with: 'two' ].
 					log at: 1 put: ((root at: 2) boundaryAssessmentFor: #child mode: #transfer).
-					result ] snapshotting: #(log) transferTo: endpoint) observation.
+					result ] transferTo: endpoint) observation.
 				Checkpoint reach: #readyObserved.
 				log at: 5 put: endpoint state.
 				endpoint abandon.
@@ -988,8 +972,7 @@ ConformanceTransferTest >> testAssessedThenPublishedThenAbandoned [
 				log at: 2 put: endpoint state.
 				log at: 3 put: ([ endpoint claim. #claimed ] on: TransferAbandoned do: [ :e | e return: #abandonedCondition ]).
 				log at: 4 put: producer state.
-				#done ]
-			snapshotting: #(log).
+				#done ].
 		self assert: recipient observation value == #done ].
 	self assert: (log at: 1) == #admissible.
 	self assert: (log at: 5) == #ready.
@@ -1015,16 +998,15 @@ ConformanceTransferTest >> testDissolvedUnitFailsPublicationAfterPositiveAssessm
 			| endpoint producer |
 			endpoint := TransferReceiver new.
 			producer := (Task execute: [
-				| root result |
+				| var root result |
 				result := TransferResult build: [ root := Array with: 1 with: 'two' ].
 				log at: 1 put: ((root at: 2) boundaryAssessmentFor: #child mode: #transfer).
 				result unit unseal.
-				result ] snapshotting: #(log) transferTo: endpoint) observation.
+				result ] transferTo: endpoint) observation.
 			log at: 2 put: ([ endpoint claim. #claimed ] on: Error do: [ :e | e return: e class name ]).
 			log at: 3 put: endpoint state.
 			log at: 4 put: producer state.
-			#done ]
-		snapshotting: #(log).
+			#done ].
 	self assert: recipient observation value == #done.
 	self assert: (log at: 1) == #admissible.
 	self deny: (log at: 2) == #claimed.

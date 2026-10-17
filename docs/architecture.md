@@ -187,12 +187,16 @@ its desugaring to a standard form. Method and block arguments are immutable bind
 immutable local is a binding block `[:x | ...] value: expr` that the compiler inlines like
 `ifTrue:`.
 
-**Temporaries are immutable by default (ADR-012).** A plain `| x |` is an assign-once binding —
-exactly one assignment, at its declaring level, before any use or capture — `| x := expr |` an
-initialised binding, and only `| var y |` a mutable lexical cell. All three desugar to the binding
-block. A capture of a once-assigned temporary therefore imports a copy of its reference without
-any plan; only `var` cells need a snapshot policy (§6.8.5). Classic code loads under the package
-policy `#temporaries : #classic` or is converted on import (`manytalk convert`).
+**Temporaries are immutable by default (ADR-012, implemented 2026-10-17).** `| x |` is an
+assign-once binding (one assignment statement at its declaring level, before any read or
+capture; `[:x | rest] value: expr` at that statement), `| x := expr |` an initialised one, and
+only `| var y |` is a mutable cell. The compiler enforces the rule (`mt_compiler::bindings`),
+records bindings as `#binding` slots written only by `popBindTemporary` and imports them by copy
+(`#immutableBinding` in manifests), so captures of bindings need no snapshot plan; a captured
+binding is never rebound (a re-executed inlined block that would rebind one compiles as a real
+block). Classic code loads under the package policy `#temporaries : #classic` or is converted by
+`manytalk convert`, whose result compiles to the classic bytecode up to the reclassification;
+`manytalk lint` reports plan entries that name bindings.
 
 **Capture and authority plans are values (ADR-013).** Every boundary-crossing operation has a
 plain form and one `under:` form (`futureUnder:`, `Task execute:under:`, `asSafeCallableUnder:`,
@@ -210,9 +214,9 @@ class redefinition, re-initialisation after a change, `Smalltalk at:put:`. Mutab
 lives behind services, which are actors from M3 (`Transcript`, `SystemChangeNotifier`, later
 `PackageManager`).
 
-ADR-012 to ADR-014 were accepted on 2026-10-17; their implementation follows the M2 merge
-(roadmap decisions D11–D13), and until then the corpus still shows the M2 forms
-(`futureSnapshotting:`, mutable temporaries).
+ADR-012 is implemented; ADR-013 and ADR-014 are accepted and their streams follow, so until
+then the corpus still shows the M2 plan selectors (`futureSnapshotting:` and relatives) and
+unsealed class-side state.
 
 Declarations (value classes, escape schemas) are data in the Tonel
 class header, loaded through privileged primitives. The image format carries a header (format

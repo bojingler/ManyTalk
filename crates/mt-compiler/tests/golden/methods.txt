@@ -1193,3 +1193,380 @@ method Point>>DoIt
         0 pushNil
         1 returnMethod
 
+=== ADR-012 assign-once temporary bound by its statement
+setX: ax y: ay | old | old := x. x := ax. y := ay. ^ old
+---
+method Point>>setX:y:
+  arguments 2 temporaries 3 max-stack 1
+  temps ax(argument) ay(argument) old(binding)
+  literals
+  code
+        0 pushReceiverVariable 0
+        2 popBindTemporary 2                  ; old
+        4 pushTemporary 0                     ; ax
+        6 popStoreReceiverVariable 0
+        8 pushTemporary 1                     ; ay
+       10 popStoreReceiverVariable 1
+       12 pushTemporary 2                     ; old
+       14 returnMethod
+
+=== ADR-012 initialised binding and a var cell
+count: n | total := 0 var sum | sum := total. 1 to: n do: [ :i | sum := sum + i ]. ^ sum
+---
+method Point>>count:
+  arguments 1 temporaries 5 max-stack 3
+  temps n(argument) total(binding) sum(temporary) limit#1(temporary) i(binding)
+  literals
+    0 0
+    1 1
+  code
+        0 pushLiteral 0                       ; 0
+        2 popBindTemporary 1                  ; total
+        4 pushTemporary 1                     ; total
+        6 popStoreTemporary 2                 ; sum
+        8 pushLiteral 1                       ; 1
+       10 pushTemporary 0                     ; n
+       12 popStoreTemporary 3                 ; limit#1
+       14 dup
+       15 popBindTemporary 4                  ; i
+       17 pushTemporary 4                     ; i
+       19 pushTemporary 3                     ; limit#1
+       21 sendSpecial 8                       ; #<=
+       23 jumpIfFalse 19                      ; -> 45
+       26 pushTemporary 2                     ; sum
+       28 pushTemporary 4                     ; i
+       30 sendSpecial 0                       ; #+
+       32 popStoreTemporary 2                 ; sum
+       34 pushTemporary 4                     ; i
+       36 pushLiteral 1                       ; 1
+       38 sendSpecial 0                       ; #+
+       40 popBindTemporary 4                  ; i
+       42 jumpBackward 28                     ; -> 17
+       45 pop
+       46 pushTemporary 2                     ; sum
+       48 returnMethod
+
+=== ADR-012 captured temporary is an immutable binding
+adder: n | k | k := n * 2. ^ [ :a | a + k ]
+---
+method Point>>adder:
+  arguments 1 temporaries 2 max-stack 2
+  temps n(argument) k(binding)
+  literals
+    0 2
+    1 <block>
+  code
+        0 pushTemporary 0                     ; n
+        2 pushLiteral 0                       ; 2
+        4 sendSpecial 2                       ; #*
+        6 popBindTemporary 1                  ; k
+        8 createBlock 1 0                     ; block 1
+       11 returnMethod
+  block 1 depth 1
+    arguments 1 temporaries 1 max-stack 2 nlr false
+    temps a(argument)
+    manifest k (immutable binding, level 1, index 1)
+    literals
+    code
+          0 pushTemporary 0                     ; a
+          2 pushOuterTemporary 1 1              ; k
+          5 sendSpecial 0                       ; #+
+          7 returnBlock
+
+=== ADR-012 captured var cell is a mutable cell
+counter | var n | n := 0. ^ [ n := n + 1 ]
+---
+method Point>>counter
+  arguments 0 temporaries 1 max-stack 1
+  temps n(temporary)
+  literals
+    0 0
+    1 <block>
+  code
+        0 pushLiteral 0                       ; 0
+        2 popStoreTemporary 0                 ; n
+        4 createBlock 1 0                     ; block 1
+        7 returnMethod
+  block 1 depth 1
+    arguments 0 temporaries 0 max-stack 2 nlr false
+    manifest n (mutable cell, level 1, index 0)
+    literals
+      0 1
+    code
+          0 pushOuterTemporary 1 0              ; n
+          3 pushLiteral 0                       ; 1
+          5 sendSpecial 0                       ; #+
+          7 storeOuterTemporary 1 0             ; n
+         10 returnBlock
+
+=== ADR-012 binding statement as the value of a block
+last ^ [ :a | | t | t := a + 1 ]
+---
+method Point>>last
+  arguments 0 temporaries 0 max-stack 1
+  literals
+    0 <block>
+  code
+        0 createBlock 0 0                     ; block 0
+        3 returnMethod
+  block 0 depth 1
+    arguments 1 temporaries 2 max-stack 2 nlr false
+    temps a(argument) t(binding)
+    manifest (none)
+    literals
+      0 1
+    code
+          0 pushTemporary 0                     ; a
+          2 pushLiteral 0                       ; 1
+          4 sendSpecial 0                       ; #+
+          6 popBindTemporary 1                  ; t
+          8 pushTemporary 1                     ; t
+         10 returnBlock
+
+=== ADR-012 inlined block bindings are reset and bound by popBindTemporary
+nested: a ^ a ifTrue: [ | t | t := 1. t + 1 ] ifFalse: [ | u := 2 | u ]
+---
+method Point>>nested:
+  arguments 1 temporaries 3 max-stack 2
+  temps a(argument) t(binding) u(binding)
+  literals
+    0 1
+    1 2
+  code
+        0 pushTemporary 0                     ; a
+        2 jumpIfFalse 16                      ; -> 21
+        5 pushNil
+        6 popBindTemporary 1                  ; t
+        8 pushLiteral 0                       ; 1
+       10 popBindTemporary 1                  ; t
+       12 pushTemporary 1                     ; t
+       14 pushLiteral 0                       ; 1
+       16 sendSpecial 0                       ; #+
+       18 jump 6                              ; -> 27
+       21 pushLiteral 1                       ; 2
+       23 popBindTemporary 2                  ; u
+       25 pushTemporary 2                     ; u
+       27 returnMethod
+
+=== ADR-012 to:do: body binding captured by a closure is a real send
+collectBlocks | blocks | blocks := OrderedCollection new. 1 to: 3 do: [ :i | | t | t := i * 2. blocks add: [ t ] ]. ^ blocks
+---
+method Point>>collectBlocks
+  arguments 0 temporaries 1 max-stack 3
+  temps blocks(binding)
+  literals
+    0 OrderedCollection (global)
+    1 #new
+    2 1
+    3 3
+    4 <block>
+    5 #to:do:
+  code
+        0 pushGlobal 0                        ; OrderedCollection (global)
+        2 send 1 0                            ; #new
+        5 popBindTemporary 0                  ; blocks
+        7 pushLiteral 2                       ; 1
+        9 pushLiteral 3                       ; 3
+       11 createBlock 4 0                     ; block 4
+       14 send 5 2                            ; #to:do:
+       17 pop
+       18 pushTemporary 0                     ; blocks
+       20 returnMethod
+  block 4 depth 1
+    arguments 1 temporaries 2 max-stack 2 nlr false
+    temps i(argument) t(binding)
+    manifest blocks (immutable binding, level 1, index 0)
+    literals
+      0 2
+      1 <block>
+      2 #add:
+    code
+          0 pushTemporary 0                     ; i
+          2 pushLiteral 0                       ; 2
+          4 sendSpecial 2                       ; #*
+          6 popBindTemporary 1                  ; t
+          8 pushOuterTemporary 1 0              ; blocks
+         11 createBlock 1 0                     ; block 1
+         14 send 2 1                            ; #add:
+         17 returnBlock
+    block 1 depth 2
+      arguments 0 temporaries 0 max-stack 1 nlr false
+      manifest t (immutable binding, level 1, index 1)
+      literals
+      code
+            0 pushOuterTemporary 1 1              ; t
+            3 returnBlock
+
+=== ADR-012 while body binding captured by a closure is a real send
+drain: q | out | out := OrderedCollection new. [ q isEmpty ] whileFalse: [ | e | e := q next. out add: [ e ] ]. ^ out
+---
+method Point>>drain:
+  arguments 1 temporaries 2 max-stack 2
+  temps q(argument) out(binding)
+  literals
+    0 OrderedCollection (global)
+    1 #new
+    2 <block>
+    3 <block>
+    4 #whileFalse:
+  code
+        0 pushGlobal 0                        ; OrderedCollection (global)
+        2 send 1 0                            ; #new
+        5 popBindTemporary 1                  ; out
+        7 createBlock 2 0                     ; block 2
+       10 createBlock 3 0                     ; block 3
+       13 send 4 1                            ; #whileFalse:
+       16 pop
+       17 pushTemporary 1                     ; out
+       19 returnMethod
+  block 2 depth 1
+    arguments 0 temporaries 0 max-stack 1 nlr false
+    manifest q (immutable binding, level 1, index 0)
+    literals
+      0 #isEmpty
+    code
+          0 pushOuterTemporary 1 0              ; q
+          3 send 0 0                            ; #isEmpty
+          6 returnBlock
+  block 3 depth 1
+    arguments 0 temporaries 1 max-stack 2 nlr false
+    temps e(binding)
+    manifest q (immutable binding, level 1, index 0); out (immutable binding, level 1, index 1)
+    literals
+      0 #next
+      1 <block>
+      2 #add:
+    code
+          0 pushOuterTemporary 1 0              ; q
+          3 send 0 0                            ; #next
+          6 popBindTemporary 0                  ; e
+          8 pushOuterTemporary 1 1              ; out
+         11 createBlock 1 0                     ; block 1
+         14 send 2 1                            ; #add:
+         17 returnBlock
+    block 1 depth 2
+      arguments 0 temporaries 0 max-stack 1 nlr false
+      manifest e (immutable binding, level 1, index 0)
+      literals
+      code
+            0 pushOuterTemporary 1 0              ; e
+            3 returnBlock
+
+=== ADR-012 conditional inside a loop with a captured binding is a real send
+keep: q | out | out := OrderedCollection new. [ q isEmpty ] whileFalse: [ q next > 0 ifTrue: [ | e | e := q next. out add: [ e ] ] ]. ^ out
+---
+method Point>>keep:
+  arguments 1 temporaries 2 max-stack 2
+  temps q(argument) out(binding)
+  literals
+    0 OrderedCollection (global)
+    1 #new
+    2 #isEmpty
+    3 #next
+    4 0
+    5 <block>
+    6 #ifTrue:
+  code
+        0 pushGlobal 0                        ; OrderedCollection (global)
+        2 send 1 0                            ; #new
+        5 popBindTemporary 1                  ; out
+        7 pushTemporary 0                     ; q
+        9 send 2 0                            ; #isEmpty
+       12 jumpIfTrue 19                       ; -> 34
+       15 pushTemporary 0                     ; q
+       17 send 3 0                            ; #next
+       20 pushLiteral 4                       ; 0
+       22 sendSpecial 7                       ; #>
+       24 createBlock 5 0                     ; block 5
+       27 send 6 1                            ; #ifTrue:
+       30 pop
+       31 jumpBackward 27                     ; -> 7
+       34 pushNil
+       35 pop
+       36 pushTemporary 1                     ; out
+       38 returnMethod
+  block 5 depth 1
+    arguments 0 temporaries 1 max-stack 2 nlr false
+    temps e(binding)
+    manifest q (immutable binding, level 1, index 0); out (immutable binding, level 1, index 1)
+    literals
+      0 #next
+      1 <block>
+      2 #add:
+    code
+          0 pushOuterTemporary 1 0              ; q
+          3 send 0 0                            ; #next
+          6 popBindTemporary 0                  ; e
+          8 pushOuterTemporary 1 1              ; out
+         11 createBlock 1 0                     ; block 1
+         14 send 2 1                            ; #add:
+         17 returnBlock
+    block 1 depth 2
+      arguments 0 temporaries 0 max-stack 1 nlr false
+      manifest e (immutable binding, level 1, index 0)
+      literals
+      code
+            0 pushOuterTemporary 1 0              ; e
+            3 returnBlock
+
+=== ADR-012 loop body binding not captured stays inlined
+sumTo: n | var sum | sum := 0. 1 to: n do: [ :i | | t | t := i * i. sum := sum + t ]. ^ sum
+---
+method Point>>sumTo:
+  arguments 1 temporaries 5 max-stack 3
+  temps n(argument) sum(temporary) limit#1(temporary) i(binding) t(binding)
+  literals
+    0 0
+    1 1
+  code
+        0 pushLiteral 0                       ; 0
+        2 popStoreTemporary 1                 ; sum
+        4 pushLiteral 1                       ; 1
+        6 pushTemporary 0                     ; n
+        8 popStoreTemporary 2                 ; limit#1
+       10 dup
+       11 popBindTemporary 3                  ; i
+       13 pushTemporary 3                     ; i
+       15 pushTemporary 2                     ; limit#1
+       17 sendSpecial 8                       ; #<=
+       19 jumpIfFalse 30                      ; -> 52
+       22 pushNil
+       23 popBindTemporary 4                  ; t
+       25 pushTemporary 3                     ; i
+       27 pushTemporary 3                     ; i
+       29 sendSpecial 2                       ; #*
+       31 popBindTemporary 4                  ; t
+       33 pushTemporary 1                     ; sum
+       35 pushTemporary 4                     ; t
+       37 sendSpecial 0                       ; #+
+       39 popStoreTemporary 1                 ; sum
+       41 pushTemporary 3                     ; i
+       43 pushLiteral 1                       ; 1
+       45 sendSpecial 0                       ; #+
+       47 popBindTemporary 3                  ; i
+       49 jumpBackward 39                     ; -> 13
+       52 pop
+       53 pushTemporary 1                     ; sum
+       55 returnMethod
+
+=== ADR-012 doit with a binding and a cell
+| a var b | a := 3. b := a. b := b + 1. b
+---
+method Point>>DoIt
+  arguments 0 temporaries 2 max-stack 2
+  temps a(binding) b(temporary)
+  literals
+    0 3
+    1 1
+  code
+        0 pushLiteral 0                       ; 3
+        2 popBindTemporary 0                  ; a
+        4 pushTemporary 0                     ; a
+        6 popStoreTemporary 1                 ; b
+        8 pushTemporary 1                     ; b
+       10 pushLiteral 1                       ; 1
+       12 sendSpecial 0                       ; #+
+       14 popStoreTemporary 1                 ; b
+       16 pushTemporary 1                     ; b
+       18 returnMethod
+

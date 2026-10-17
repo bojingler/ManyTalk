@@ -30,6 +30,32 @@
 //!
 //! Temporaries of inlined blocks are set to `nil` whenever the inlined body is entered, so
 //! a loop body sees fresh temporaries on every iteration exactly as a real block would.
+//!
+//! # Temporaries as bindings (ADR-012)
+//!
+//! [`crate::bindings`] decides per declaration whether a temporary is a mutable cell
+//! (`TempKind::Temporary`) or an immutable binding (`TempKind::Binding`). Code generation
+//! follows the binding-block desugaring of ADR-012 §3 instruction for instruction:
+//!
+//! - the one assignment statement of an assign-once binding is `<expr> popBindTemporary`
+//!   (`[:x | rest] value: expr`), followed by `pushTemporary` when the statement's value is the
+//!   value of its block or doit (`[:x | x] value: expr`);
+//! - an initialised binding is `<expr> popBindTemporary` at the start of its scope, in
+//!   declaration order; an inlined block first resets its other temporaries to `nil`, so an
+//!   initialiser sees fresh cells as in a real block's new frame;
+//! - the `nil` reset of an inlined block's binding on entry is a `popBindTemporary` too, so the
+//!   bytecode of a converted method equals its classic compile except for the `TEMPS` kinds,
+//!   the manifest classification and `popStoreTemporary` → `popBindTemporary`.
+//!
+//! A captured binding must never be rebound (§6.8.4). An inlined block that runs more than once
+//! per activation of its real scope — a loop body or condition, or any inlined block inside
+//! one — rebinds its own bindings on every entry, so when a closure captures one of them the
+//! inline form compiles as an ordinary send instead (like the `to:do:` and binding-block
+//! exclusions of ADR-004): each evaluation then gets a fresh activation. Under the `#classic`
+//! policy no temporary is a binding and the inlining decisions are those of ADR-004; the
+//! converter asks for the classic decisions' *loop-shared* captured cells
+//! ([`crate::loop_shared_temporaries`]) and keeps them `var`, so a converted method makes the
+//! same decisions under `#immutable`.
 
 use std::collections::{BTreeMap, HashMap};
 
@@ -38,12 +64,16 @@ use mt_bytecode::{
     HomeDescriptor, Instruction, Literal, PragmaDecl, PrimitiveDecl, SourceSpan, SpecialSelector,
     TempDecl, TempKind, VerifyOptions, verify_method_with,
 };
-use mt_syntax::Span;
+use std::collections::BTreeSet;
+
 use mt_syntax::ast::{
-    self, BlockNode, DoItNode, Expression, MessageKind, MethodNode, Pragma, Statement, Variable,
+    self, BlockNode, DoItNode, Expression, MessageKind, MethodNode, Pragma, Statement, Temporary,
+    Variable,
 };
 use mt_syntax::lexer::is_reserved_word;
+use mt_syntax::{Span, TemporariesPolicy};
 
+use crate::bindings::{BindingAnalysis, Verdict, analyse_doit, analyse_method};
 use crate::error::{CompileError, CompileErrorKind, PolicyRule};
 use crate::scope::{ClassContext, GlobalScope};
 
@@ -96,6 +126,8 @@ struct Scope {
     /// Nesting of inlined loop bodies being compiled in this scope.
     loop_depth: u32,
     hidden: u32,
+    /// Slots of assign-once bindings (ADR-012): their one assignment statement binds them.
+    assign_once: BTreeSet<u16>,
 }
 
 impl Scope {
@@ -114,6 +146,7 @@ impl Scope {
             has_nlr: false,
             loop_depth: 0,
             hidden: 0,
+            assign_once: BTreeSet::new(),
         }
     }
 
@@ -191,6 +224,14 @@ struct InlinedFrame {
     temps: Vec<u16>,
 }
 
+/// What compiling a method found besides the code (used by the converter).
+#[derive(Default)]
+pub(crate) struct Findings {
+    /// Declarations (name spans) of temporaries declared in an inlined block that runs more
+    /// than once per activation of its real scope and that a closure captures.
+    pub(crate) loop_shared: Vec<Span>,
+}
+
 /// Compiles one method or doit.
 pub(crate) struct Compiler<'a> {
     class: &'a ClassContext,
@@ -198,6 +239,12 @@ pub(crate) struct Compiler<'a> {
     class_name: String,
     selector: String,
     scopes: Vec<Scope>,
+    policy: TemporariesPolicy,
+    /// The ADR-012 analysis of the unit being compiled.
+    analysis: BindingAnalysis,
+    /// Whether to collect [`Findings`] (the converter asks; compiling does not need them).
+    pub(crate) record_findings: bool,
+    pub(crate) findings: Findings,
 }
 
 fn literal_block(expression: &Expression, params: usize) -> Option<&BlockNode> {
@@ -245,6 +292,7 @@ impl<'a> Compiler<'a> {
         class: &'a ClassContext,
         globals: &'a dyn GlobalScope,
         selector: &str,
+        policy: TemporariesPolicy,
     ) -> Self {
         Self {
             class,
@@ -252,22 +300,47 @@ impl<'a> Compiler<'a> {
             class_name: class.method_class_name(),
             selector: selector.to_string(),
             scopes: Vec::new(),
+            policy,
+            analysis: BindingAnalysis::default(),
+            record_findings: false,
+            findings: Findings::default(),
         }
     }
 
     // ----- entry points -----------------------------------------------------------------
 
-    pub(crate) fn compile_method(mut self, node: &MethodNode) -> Result<CompiledMethod> {
+    /// Compiles a method; a violation of the binding rule (ADR-012 §2) is reported once the
+    /// rest of the method compiled, so other errors come first.
+    pub(crate) fn compile_method(&mut self, node: &MethodNode) -> Result<CompiledMethod> {
+        self.analysis = analyse_method(node, self.policy);
+        let method = self.method(node)?;
+        self.check_bindings()?;
+        Ok(method)
+    }
+
+    fn check_bindings(&self) -> Result<()> {
+        match self.analysis.first_violation() {
+            Some(violation) => Err(CompileError::policy(
+                violation.rule,
+                violation.message.clone(),
+                violation.span,
+            )),
+            None => Ok(()),
+        }
+    }
+
+    fn method(&mut self, node: &MethodNode) -> Result<CompiledMethod> {
         let (primitive, pragmas) = self.pragmas(&node.pragmas)?;
         self.scopes.push(Scope::new(false));
         self.declare(&node.arguments, TempKind::Argument)?;
-        self.declare(&node.temporaries, TempKind::Temporary)?;
+        self.declare_temporaries(&node.temporaries)?;
         if let Some(primitive) = &primitive
             && let Some(error_variable) = &primitive.error_variable
             && self.scope().lookup(error_variable).is_none()
         {
             self.add_slot(error_variable, TempKind::Temporary, node.span)?;
         }
+        self.initialise(&node.temporaries)?;
         self.method_body(&node.statements)?;
         let scope = self.scopes.pop().expect("method scope");
         let method = CompiledMethod {
@@ -286,9 +359,17 @@ impl<'a> Compiler<'a> {
         self.verify(method, node.span)
     }
 
-    pub(crate) fn compile_doit(mut self, node: &DoItNode) -> Result<CompiledMethod> {
+    pub(crate) fn compile_doit(&mut self, node: &DoItNode) -> Result<CompiledMethod> {
+        self.analysis = analyse_doit(node, self.policy);
+        let method = self.doit(node)?;
+        self.check_bindings()?;
+        Ok(method)
+    }
+
+    fn doit(&mut self, node: &DoItNode) -> Result<CompiledMethod> {
         self.scopes.push(Scope::new(false));
-        self.declare(&node.temporaries, TempKind::Temporary)?;
+        self.declare_temporaries(&node.temporaries)?;
+        self.initialise(&node.temporaries)?;
         self.doit_body(&node.statements)?;
         let scope = self.scopes.pop().expect("doit scope");
         let method = CompiledMethod {
@@ -502,6 +583,81 @@ impl<'a> Compiler<'a> {
         Ok(())
     }
 
+    /// The slot kind of a declared temporary: a binding when the analysis says so (ADR-012),
+    /// otherwise a mutable cell (a `var`, a `#classic` plain temporary, or a violation, which
+    /// the compiler reports after code generation).
+    fn temporary_kind(&self, temporary: &Temporary) -> TempKind {
+        match self.analysis.verdict(temporary.variable.span) {
+            Some(verdict) if verdict.is_binding() => TempKind::Binding,
+            _ => TempKind::Temporary,
+        }
+    }
+
+    /// The names of `block`'s own temporaries that are bindings.
+    fn binding_temporaries<'b>(&self, block: &'b BlockNode) -> Vec<&'b str> {
+        block
+            .temporaries
+            .iter()
+            .filter(|temporary| self.temporary_kind(temporary) == TempKind::Binding)
+            .map(Temporary::name)
+            .collect()
+    }
+
+    /// Declares a temporaries bar in the current frame with the kinds the analysis decided.
+    fn declare_temporaries(&mut self, temporaries: &[Temporary]) -> Result<()> {
+        for temporary in temporaries {
+            let kind = self.temporary_kind(temporary);
+            self.declare(std::slice::from_ref(&temporary.variable), kind)?;
+            if matches!(
+                self.analysis.verdict(temporary.variable.span),
+                Some(Verdict::Bound { .. })
+            ) {
+                let slot = self
+                    .scope()
+                    .lookup(temporary.name())
+                    .expect("just declared");
+                self.scope_mut().assign_once.insert(slot);
+            }
+        }
+        Ok(())
+    }
+
+    /// Stores the value on top of the stack into `slot` of the current frame: a bind for a
+    /// binding slot, a store for a cell.
+    fn pop_into(&mut self, slot: u16) {
+        let kind = self.scope().temps[usize::from(slot)].kind;
+        self.emit(if kind == TempKind::Binding {
+            Instruction::PopBindTemporary(slot)
+        } else {
+            Instruction::PopStoreTemporary(slot)
+        });
+    }
+
+    /// Runs the initialisers of a real scope's temporaries in declaration order (ADR-012 §3:
+    /// `| x := e | rest` is `[:x | rest] value: e`).
+    fn initialise(&mut self, temporaries: &[Temporary]) -> Result<()> {
+        for temporary in temporaries {
+            if let Some(initialiser) = temporary.initialiser() {
+                let slot = self
+                    .scope()
+                    .lookup(temporary.name())
+                    .expect("declared before the initialisers");
+                self.initialise_slot(slot, initialiser)?;
+            }
+        }
+        Ok(())
+    }
+
+    fn initialise_slot(&mut self, slot: u16, initialiser: &Expression) -> Result<()> {
+        let depth = self.depth();
+        if self.expression(initialiser)? == Flow::Value {
+            self.pop_into(slot);
+        } else {
+            self.set_depth(depth);
+        }
+        Ok(())
+    }
+
     /// The index of `literal` in the current literal frame, adding it when new. Equal
     /// literals share one slot; blocks are never shared.
     fn literal_index(&mut self, literal: Literal, span: Span) -> Result<u16> {
@@ -691,6 +847,26 @@ impl<'a> Compiler<'a> {
             ));
         }
         let binding = self.resolve(target)?;
+        if let Binding::Temp {
+            level: 0,
+            slot,
+            kind: TempKind::Binding,
+        } = binding
+            && self.scope().assign_once.contains(&slot)
+        {
+            // The binding statement of an assign-once temporary (ADR-012 §3): `x := e. rest`
+            // is `[:x | rest] value: e`, and as the value of its block `[:x | x] value: e`.
+            let depth = self.depth();
+            if self.expression(value)? == Flow::Diverges {
+                self.set_depth(depth);
+                return Ok(Flow::Diverges);
+            }
+            self.emit(Instruction::PopBindTemporary(slot));
+            if !for_effect {
+                self.emit(Instruction::PushTemporary(slot));
+            }
+            return Ok(Flow::Value);
+        }
         if let Binding::Temp { kind, .. } = binding
             && !kind.is_mutable()
         {
@@ -1108,7 +1284,8 @@ impl<'a> Compiler<'a> {
     fn closure(&mut self, block: &BlockNode) -> Result<Flow> {
         self.scopes.push(Scope::new(true));
         self.declare(&block.arguments, TempKind::Argument)?;
-        self.declare(&block.temporaries, TempKind::Temporary)?;
+        self.declare_temporaries(&block.temporaries)?;
+        self.initialise(&block.temporaries)?;
         self.block_body(&block.statements)?;
         let scope = self.scopes.pop().expect("block scope");
         let depth = self.scopes.len() as u16;
@@ -1165,6 +1342,64 @@ impl<'a> Compiler<'a> {
         selector: &str,
         arguments: &'b [Expression],
     ) -> Option<InlineForm<'b>> {
+        let form = self.inline_shape(receiver, selector, arguments)?;
+        if self.rebinds_captured_binding(&form) {
+            return None;
+        }
+        Some(form)
+    }
+
+    /// The inlined blocks of `form` that run more than once per activation of the real scope:
+    /// the blocks of a loop form, and every block of any form inside a loop.
+    fn reexecuted_blocks<'b>(&self, form: &InlineForm<'b>) -> Vec<&'b BlockNode> {
+        let loop_blocks: Vec<&'b BlockNode> = match form {
+            InlineForm::While { cond, body, .. } => std::iter::once(*cond).chain(*body).collect(),
+            InlineForm::Repeat { body } => vec![*body],
+            InlineForm::ToDo { body, .. } => vec![*body],
+            _ => Vec::new(),
+        };
+        if !loop_blocks.is_empty() || !self.in_loop() {
+            return loop_blocks;
+        }
+        match form {
+            InlineForm::IfTrue { then, .. } | InlineForm::And { then, .. } => vec![*then],
+            InlineForm::IfFalse { otherwise, .. } | InlineForm::Or { otherwise, .. } => {
+                vec![*otherwise]
+            }
+            InlineForm::IfTrueIfFalse {
+                then, otherwise, ..
+            } => vec![*then, *otherwise],
+            InlineForm::BindingBlock { block, .. } => vec![*block],
+            InlineForm::While { .. } | InlineForm::Repeat { .. } | InlineForm::ToDo { .. } => {
+                Vec::new()
+            }
+        }
+    }
+
+    /// Whether inlining `form` would rebind a binding temporary that a closure captured
+    /// (§6.8.4, ADR-012): see the module documentation.
+    fn rebinds_captured_binding(&self, form: &InlineForm<'_>) -> bool {
+        if self
+            .analysis
+            .temporaries
+            .iter()
+            .all(|report| !report.verdict.is_binding())
+        {
+            return false;
+        }
+        self.reexecuted_blocks(form).into_iter().any(|block| {
+            let names = self.binding_temporaries(block);
+            !names.is_empty() && self.body_captures(block, &names, false)
+        })
+    }
+
+    /// The shape of an inline form, before the ADR-012 rebinding check.
+    fn inline_shape<'b>(
+        &self,
+        receiver: &'b Expression,
+        selector: &str,
+        arguments: &'b [Expression],
+    ) -> Option<InlineForm<'b>> {
         let argument_block = |i: usize| literal_block(&arguments[i], 0);
         Some(match (selector, arguments.len()) {
             ("ifTrue:", 1) => InlineForm::IfTrue {
@@ -1212,7 +1447,7 @@ impl<'a> Compiler<'a> {
                 // variable is the body's own parameter, so the body's statements are
                 // examined directly (`block_captures` would treat it as shadowed).
                 let variable = body.arguments[0].name.as_str();
-                if self.statements_capture(&body.statements, &[variable], false) {
+                if self.body_captures(body, &[variable], false) {
                     return None;
                 }
                 InlineForm::ToDo {
@@ -1260,11 +1495,23 @@ impl<'a> Compiler<'a> {
     fn binding_block(&self, block: &BlockNode) -> Option<()> {
         if self.in_loop() {
             let names: Vec<&str> = block.arguments.iter().map(|a| a.name.as_str()).collect();
-            if self.statements_capture(&block.statements, &names, false) {
+            if self.body_captures(block, &names, false) {
                 return None;
             }
         }
         Some(())
+    }
+
+    /// Whether code in `block`'s own body — the initialisers of its temporaries and its
+    /// statements — references one of `names` from within a closure; the names are taken to
+    /// be visible in the body (the block's own parameters or temporaries, or outer names).
+    fn body_captures(&self, block: &BlockNode, names: &[&str], in_closure: bool) -> bool {
+        block
+            .temporaries
+            .iter()
+            .filter_map(Temporary::initialiser)
+            .any(|initialiser| self.expression_captures(initialiser, names, in_closure))
+            || self.statements_capture(&block.statements, names, in_closure)
     }
 
     /// Whether code in `block` (seen from inside a closure when `in_closure`) references one
@@ -1274,17 +1521,14 @@ impl<'a> Compiler<'a> {
             .iter()
             .copied()
             .filter(|name| {
-                !block
-                    .arguments
-                    .iter()
-                    .chain(&block.temporaries)
-                    .any(|v| v.name == *name)
+                !block.arguments.iter().any(|v| v.name == *name)
+                    && !block.temporaries.iter().any(|t| t.name() == *name)
             })
             .collect();
         if visible.is_empty() {
             return false;
         }
-        self.statements_capture(&block.statements, &visible, in_closure)
+        self.body_captures(block, &visible, in_closure)
     }
 
     fn statements_capture(
@@ -1373,7 +1617,7 @@ impl<'a> Compiler<'a> {
     }
 
     /// Opens a frame for an inlined block: parameters become `param_kind` slots,
-    /// temporaries become mutable slots.
+    /// temporaries become slots of the kind the analysis decided (ADR-012).
     fn begin_inlined(&mut self, block: &BlockNode, param_kind: TempKind) -> Result<InlinedFrame> {
         self.scope_mut().frames.push(Frame::default());
         let mut params = Vec::with_capacity(block.arguments.len());
@@ -1381,16 +1625,22 @@ impl<'a> Compiler<'a> {
             self.declare(std::slice::from_ref(argument), param_kind)?;
             params.push(self.scope().lookup(&argument.name).expect("just declared"));
         }
-        let mut temps = Vec::with_capacity(block.temporaries.len());
-        for temporary in &block.temporaries {
-            self.declare(std::slice::from_ref(temporary), TempKind::Temporary)?;
-            temps.push(self.scope().lookup(&temporary.name).expect("just declared"));
-        }
+        self.declare_temporaries(&block.temporaries)?;
+        let temps = block
+            .temporaries
+            .iter()
+            .map(|temporary| {
+                self.scope()
+                    .lookup(temporary.name())
+                    .expect("just declared")
+            })
+            .collect();
         Ok(InlinedFrame { params, temps })
     }
 
-    /// Compiles an inlined block's body: temporaries are set to nil on entry, then the
-    /// statements run. With `for_effect` nothing is left on the stack and `Flow::Value`
+    /// Compiles an inlined block's body: on entry every temporary without an initialiser is set
+    /// to nil, then the initialisers run in declaration order (a bind for a binding slot,
+    /// ADR-012), then the statements. With `for_effect` nothing is left on the stack and `Flow::Value`
     /// means that control continues; otherwise the last value is left on the stack.
     fn inlined_body(
         &mut self,
@@ -1398,9 +1648,18 @@ impl<'a> Compiler<'a> {
         frame: &InlinedFrame,
         for_effect: bool,
     ) -> Result<Flow> {
-        for slot in &frame.temps {
-            self.emit(Instruction::PushNil);
-            self.emit(Instruction::PopStoreTemporary(*slot));
+        // Every temporary without an initialiser is fresh (nil) before any initialiser runs,
+        // as in a real block's new frame; then the initialisers run in declaration order.
+        for (temporary, slot) in block.temporaries.iter().zip(&frame.temps) {
+            if temporary.initialiser().is_none() {
+                self.emit(Instruction::PushNil);
+                self.pop_into(*slot);
+            }
+        }
+        for (temporary, slot) in block.temporaries.iter().zip(&frame.temps) {
+            if let Some(initialiser) = temporary.initialiser() {
+                self.initialise_slot(*slot, initialiser)?;
+            }
         }
         if for_effect {
             self.inlined_statements_for_effect(&block.statements)
@@ -1430,6 +1689,22 @@ impl<'a> Compiler<'a> {
     }
 
     fn inline(&mut self, form: InlineForm<'_>, span: Span) -> Result<Flow> {
+        // Cells of re-executed inlined blocks that a closure captures are shared by every
+        // evaluation (the classic behaviour); the converter keeps them `var`.
+        let reexecuted = if self.record_findings {
+            self.reexecuted_blocks(&form)
+        } else {
+            Vec::new()
+        };
+        for block in reexecuted {
+            for temporary in &block.temporaries {
+                if self.temporary_kind(temporary) == TempKind::Temporary
+                    && self.body_captures(block, &[temporary.name()], false)
+                {
+                    self.findings.loop_shared.push(temporary.variable.span);
+                }
+            }
+        }
         match form {
             InlineForm::IfTrue { cond, then } => self.conditional(cond, Some(then), None, span),
             InlineForm::IfFalse { cond, otherwise } => {
@@ -1710,7 +1985,12 @@ mod tests {
     fn captures(source: &str, names: &[&str]) -> bool {
         let node = parse_method(source).unwrap();
         let class = ClassContext::empty("T", false);
-        let mut compiler = Compiler::new(&class, &PermissiveGlobals, &node.selector);
+        let mut compiler = Compiler::new(
+            &class,
+            &PermissiveGlobals,
+            &node.selector,
+            TemporariesPolicy::Classic,
+        );
         compiler.scopes.push(Scope::new(false));
         compiler.statements_capture(&node.statements, names, false)
     }

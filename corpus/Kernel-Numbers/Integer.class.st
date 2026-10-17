@@ -68,7 +68,7 @@ Integer >> rem: aNumber [
 { #category : #arithmetic }
 Integer >> gcd: anInteger [
 	"Greatest common divisor, never negative (Euclid)."
-	| a b t |
+	| var a var b var t |
 	a := self abs.
 	b := anInteger abs.
 	[ b = 0 ] whileFalse: [
@@ -85,7 +85,7 @@ Integer >> lcm: anInteger [
 
 { #category : #arithmetic }
 Integer >> factorial [
-	| result |
+	| var result |
 	self < 0 ifTrue: [ ^ self error: 'factorial of a negative number' ].
 	result := 1.
 	2 to: self do: [ :each | result := result * each ].
@@ -219,7 +219,7 @@ Integer >> adaptToFraction: aFraction andSend: aSelector [
 
 { #category : #enumerating }
 Integer >> timesRepeat: aBlock [
-	| count |
+	| var count |
 	count := 1.
 	[ count <= self ] whileTrue: [
 		aBlock value.
@@ -228,7 +228,7 @@ Integer >> timesRepeat: aBlock [
 
 { #category : #printing }
 Integer >> printOn: aStream base: base [
-	| digits magnitude |
+	| digits var magnitude |
 	self < 0 ifTrue: [ aStream nextPut: $- ].
 	magnitude := self abs.
 	magnitude < base ifTrue: [ ^ aStream nextPut: (Character digitValue: magnitude) ].

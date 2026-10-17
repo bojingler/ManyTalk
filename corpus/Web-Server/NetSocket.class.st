@@ -112,7 +112,7 @@ NetSocket >> next: count timeout: milliseconds [
 { #category : #reading }
 NetSocket >> readUntilDoubleCrlf: maxBytes timeout: milliseconds [
 	"The bytes before the first CR LF CR LF, consuming the terminator too; nil when the connection closes first; a NetError when maxBytes arrive without a terminator."
-	| scanned |
+	| var scanned |
 	scanned := 0.
 	[ true ] whileTrue: [ | index |
 		index := self indexOfDoubleCrlfFrom: position + scanned.

@@ -8,7 +8,7 @@ Class {
 { #category : #splitting }
 WebText class >> split: aString on: aCharacter [
 	"The pieces between occurrences of aCharacter, as an Array of Strings; empty pieces are kept."
-	| pieces start |
+	| pieces var start |
 	pieces := OrderedCollection new.
 	start := 1.
 	1 to: aString size do: [:index |
@@ -25,7 +25,7 @@ WebText class >> lines: aString [
 	| lines |
 	lines := OrderedCollection new.
 	(self split: aString on: (Character value: 10)) do: [:line |
-		| trimmed |
+		| var trimmed |
 		trimmed := line.
 		(trimmed size > 0 and: [ (trimmed at: trimmed size) asInteger = 13 ]) ifTrue: [ trimmed := trimmed copyFrom: 1 to: trimmed size - 1 ].
 		lines add: trimmed].
@@ -36,7 +36,7 @@ WebText class >> lines: aString [
 { #category : #trimming }
 WebText class >> trim: aString [
 	"aString without leading and trailing spaces, tabs, carriage returns and line feeds."
-	| start end |
+	| var start var end |
 	start := 1.
 	end := aString size.
 	[ start <= end and: [ self isBlankCode: (aString at: start) asInteger ] ] whileTrue: [ start := start + 1 ].
@@ -92,7 +92,7 @@ WebText class >> includesToken: aToken in: aHeaderValue [
 { #category : #converting }
 WebText class >> parseDecimal: aString [
 	"The non-negative integer the decimal digits of aString denote, or nil if aString is empty or holds anything else."
-	| value |
+	| var value |
 	aString size = 0 ifTrue: [ ^ nil ].
 	value := 0.
 	1 to: aString size do: [:index | | code |
@@ -105,7 +105,7 @@ WebText class >> parseDecimal: aString [
 { #category : #converting }
 WebText class >> percentDecode: aString [
 	"aString with every %XX replaced by the byte it denotes, decoded as UTF-8; a malformed escape is kept literally."
-	| writer index size |
+	| writer var index size |
 	writer := ByteWriter new.
 	index := 1.
 	size := aString size.

@@ -26,7 +26,7 @@ Class {
 { #category : #examples }
 Example10InvocationPrivateCells >> testIndependentInvocationPrivateCells [
 	<conforms: 'E-33.6-10'>
-	| total template accumulator first second |
+	| var total template accumulator first second |
 	total := 100.
 	"Without a policy for the mutable cell, construction is rejected before any handle exists."
 	self should: [ [ :amount | total := total + amount ] asSafeCallable ] raise: InvalidCapture.

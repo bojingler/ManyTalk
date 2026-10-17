@@ -49,7 +49,7 @@ ArrayedCollection class >> with: firstObject with: secondObject with: thirdObjec
 
 { #category : #'instance creation' }
 ArrayedCollection class >> withAll: aCollection [
-	| result index |
+	| result var index |
 	result := self new: aCollection size.
 	index := 0.
 	aCollection do: [ :each | result at: (index := index + 1) put: each ].

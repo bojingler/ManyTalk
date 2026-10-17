@@ -8,7 +8,8 @@ capability is a bearer capability (§8.11.4): it identifies one target, it permi
 and passing it delegates exactly that; it grants no access to the target's storage, context,
 result or scheduling, and its own status (isActive) is the only lifecycle fact it observes.
 
-In the example a helper future receives the capability by snapshot and cancels the task through
+In the example a helper future receives the capability as an immutable binding (a binding
+block's argument, imported by copy) and cancels the task through
 it; the creator observes the task's outcome as data — awaitOutcome answers a Cancelled outcome
 (§9.8.2) — and the capability reports that its authority has ended with the target's lifecycle. A
 second request against the terminal target is a no-op (§8.11.4). The observation handle could not
@@ -30,8 +31,8 @@ Example22CancellationDelegation >> testExplicitCancellationCapabilityDelegation 
 	(§8.11.5); the fresh capability is active while its target is not terminal."
 	capability := task cancellation.
 	self assert: capability isActive.
-	"The capability is a bearer capability (§8.11.4): the helper receives it by snapshot and
-	cancels the task with it — the stated permission and nothing else."
+	"The capability is a bearer capability (§8.11.4): the helper receives it as an immutable
+	binding and cancels the task with it — the stated permission and nothing else."
 	helper := [ :cap | [ cap cancel. #delegated ] future ] value: capability.
 	self assert: #delegated equals: helper value.
 	"The creator observes the outcome as data (§9.8.2): Cancelled, no exception, no

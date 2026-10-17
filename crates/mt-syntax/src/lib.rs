@@ -15,7 +15,8 @@
 //! doit          = [temporaries] statements
 //! pattern       = identifier | binary-selector identifier | { keyword identifier }+
 //! pragmas       = { '<' ( identifier | binary-selector literal | { keyword literal }+ ) '>' }
-//! temporaries   = '|' { identifier } '|'
+//! temporaries   = '|' { declaration } '|'
+//! declaration   = identifier | 'var' identifier | identifier ':=' primary
 //! statements    = { statement '.' } [ statement ] [ '.' ]
 //! statement     = '^' expression | expression
 //! expression    = identifier ':=' expression | cascade
@@ -40,6 +41,17 @@
 //! `"..."` are skipped and their spans recorded on the resulting node. The reserved words
 //! `self`, `super`, `thisContext`, `nil`, `true` and `false` cannot be assigned to or declared
 //! as variables.
+//!
+//! Inside a temporaries bar (ADR-012 §1), `var` followed by an identifier is a contextual
+//! marker declaring a mutable lexical cell (`| var total |`); anywhere else, and in `| var |`,
+//! it is an ordinary identifier. `name := primary` declares an initialised binding; the
+//! initialiser is a *primary* (a literal, a variable, a block, a brace array or a parenthesised
+//! expression) because the declaration list has no separators: `| count := 0  var total  item |`
+//! declares three temporaries, and `| x := self foo |` declares `x := self` and a temporary
+//! `foo` — write `| x := (self foo) |`. An initialiser followed by anything but a declaration
+//! or the closing bar is rejected with that hint; `var x := 1` is rejected (a cell takes no
+//! initialiser). The forms are recorded in [`ast::Temporary`]; what they mean (assign-once
+//! bindings, the package policy `#temporaries`) is the compiler's scope analysis.
 //!
 //! A `-` immediately followed by a digit is a negative number literal only where a primary
 //! is expected (`x := -1`, `3 - -4`, `#(1 -2)`); where an operator is expected it is binary
@@ -90,7 +102,9 @@ pub mod parser;
 pub mod tonel;
 
 pub use parser::{parse_doit, parse_expressions, parse_method};
-pub use tonel::{GlobalDecl, TonelError, TonelPackage, read_corpus, read_package};
+pub use tonel::{
+    GlobalDecl, TemporariesPolicy, TonelError, TonelPackage, read_corpus, read_package,
+};
 
 use std::fmt;
 

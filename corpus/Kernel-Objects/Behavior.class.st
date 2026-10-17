@@ -95,7 +95,7 @@ Behavior >> withAllSubclasses [
 
 { #category : #accessing }
 Behavior >> withAllSuperclasses [
-	| all class |
+	| all var class |
 	all := OrderedCollection new.
 	class := self.
 	[ class isNil ] whileFalse: [
@@ -177,7 +177,7 @@ Behavior >> includesSelector: aSymbol [
 { #category : #'accessing method dictionary' }
 Behavior >> lookupSelector: aSymbol [
 	"The method found by dispatch for aSymbol, or nil."
-	| class |
+	| var class |
 	class := self.
 	[ class isNil ] whileFalse: [
 		(class primMethodAt: aSymbol) ifNotNil: [ :method | ^ method ].
@@ -207,7 +207,7 @@ Behavior >> removeSelector: aSymbol [
 
 { #category : #testing }
 Behavior >> inheritsFrom: aClass [
-	| class |
+	| var class |
 	class := self superclass.
 	[ class isNil ] whileFalse: [
 		class == aClass ifTrue: [ ^ true ].

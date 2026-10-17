@@ -87,7 +87,7 @@ Collection >> select: aBlock [
 Collection >> size [
 	"The number of elements; counted through do: unless a subclass knows. Not part of the
 	Iterable contract (ADR-010): streams have no size."
-	| count |
+	| var count |
 	count := 0.
 	self do: [ :each | count := count + 1 ].
 	^ count
@@ -156,7 +156,7 @@ Collection >> sorted [
 
 { #category : #converting }
 Collection >> asArray [
-	| result index |
+	| result var index |
 	result := Array new: self size.
 	index := 0.
 	self do: [ :each | result at: (index := index + 1) put: each ].

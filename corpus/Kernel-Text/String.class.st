@@ -174,7 +174,7 @@ String >> asLowercase [
 { #category : #converting }
 String >> asInteger [
 	"The Integer denoted by the leading decimal digits (optional -), or nil."
-	| value sign index |
+	| var value var sign var index |
 	index := 1.
 	sign := 1.
 	(self notEmpty and: [ self first = $- ]) ifTrue: [ sign := -1. index := 2 ].
@@ -193,7 +193,7 @@ String >> asNumber [
 
 { #category : #converting }
 String >> trimmed [
-	| start stop |
+	| var start var stop |
 	start := 1.
 	stop := self size.
 	[ start <= stop and: [ (self at: start) isSeparator ] ] whileTrue: [ start := start + 1 ].

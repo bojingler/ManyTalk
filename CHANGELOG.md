@@ -386,6 +386,21 @@ once 0.1.0 is cut at milestone M7.
   services that are actors from M3 (`Transcript`, `SystemChangeNotifier`, later `PackageManager`),
   saved idle in the image; classic packages load under `#classVariables : #classic` or are
   converted. Compatibility row 32. Implementation follows the ADR-012 compiler stream.
+- ADR-012 implemented (work stream B3): temporaries are assign-once bindings by default
+  (`| x |`), `| x := expr |` initialised (the initialiser is a primary), `| var x |` mutable
+  cells; six compile errors naming the fix (`ReassignedBinding`, `AssignmentInsideBlock`,
+  `AssignmentInExpression`, `UseBeforeAssignment`, `CaptureBeforeAssignment`,
+  `UnassignedBinding`); bindings are `#binding` slots written only by `popBindTemporary` and
+  imported by copy without a plan, and a re-executed inlined block that declares a captured
+  binding compiles as a real block (no bytecode or layout version change); `Context >>
+  tempAt:put:` refuses binding slots; the package policy `#temporaries : #classic`; `manytalk
+  convert` (idempotent, round-trips with `--to-classic`), `manytalk lint [--fix]`
+  (`redundant-snapshot`) and `manytalk inspect <corpus-dir>` (policy per package). Corpus
+  converted: 200 `var` markers, 67 redundant capture-plan entries removed, every method compiling
+  to the bytecode of its classic form up to the reclassification. Pharo 12: all 89,255 compilable
+  methods convert and compile under `#immutable` with identical bytecode; 18.5 % of plain
+  temporaries gained `var`. Suite 507 tests, 500 passing, 7 skipped without the fault-injection
+  feature.
 
 ### Changed
 

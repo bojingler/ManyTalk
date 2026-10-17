@@ -18,7 +18,7 @@ and the production VM must agree on every row.
 | D7 | Claude Code artifacts excluded from git |
 | D8 | Bootstrap in three phases — Rust lowering, in-image boot (`Smalltalk bootstrap` in the shared boot process), self-hosting boot — and a corpus that uses ManyTalk's facilities itself (ADR-009, accepted 2026-10-17) |
 | D10 | Collections and streams share the Iterable contract: `do:` required, the derived protocol in terms of it, enumeration may consume, repeatability by tier (value sequence always, owned collection while unmutated, stream never); two roots because of the branch rule, `Iterable` (identity) and `ValueSequence` (value), aligned by a contract test (ADR-010; requested 2026-10-17 after GNU Smalltalk) | Done 2026-10-17: `Iterable`, `Stream`, `CollectStream`, `SelectStream`, `Kernel-Tests` (`IterableContractTest` over 12 classes, `StreamTest`), compatibility rows 20–23; `WriteStream` is not iterable (decided in ADR-010); open: `Generator` over a logical process (M2) |
-| D11 | Temporaries are immutable bindings by default: `\| x \|` assign-once, `\| x := expr \|` initialised, `\| var y \|` a mutable cell; one syntactic rule enforced by the compiler; classic packages load under `#temporaries : #classic` or are converted by `manytalk convert` (ADR-012; requested 2026-10-17 after M2 showed 95 capture-plan clauses, nearly all naming temporaries assigned once) |
+| D11 | Temporaries are immutable bindings by default: `\| x \|` assign-once, `\| x := expr \|` initialised, `\| var y \|` a mutable cell; one syntactic rule enforced by the compiler; classic packages load under `#temporaries : #classic` or are converted by `manytalk convert` (ADR-012; requested 2026-10-17 after M2 showed 95 capture-plan clauses, nearly all naming temporaries assigned once) Done 2026-10-17 (WS-B3): parser forms, the rule with six error kinds, `#binding` slots, the package policy, `manytalk convert` and `lint --fix`; corpus migrated (200 `var` markers, 67 redundant plan entries removed); Pharo 12 check green (all 89,255 compilable methods convert with identical bytecode, 18.5 % of plain temporaries gained `var`) |
 | D12 | One capture-and-authority plan per operation, passed with `under:`: `CapturePlan` values (snapshot names, `BorrowRequest`s, `AllocationRequest`s) composed with `,` or built with a cascade (`CapturePlan build:`); plain and `under:` forms only, no keyword per facet; the transfer receiver stays in the operation; no ambient plans (ADR-013; requested 2026-10-17, keyword confirmed by the owner) |
 | D13 | Class-side state is sealed after its class's initialisation (the boot phase for the corpus): class variables and class-side instance variables are constants unless declared `var`, global bindings are sealed, and every rebinding is code modification (§28.3, `Smalltalk at:put:` for the §28.6.2 workflow); system state with several writers lives behind services, actors from M3 (`Transcript`, `SystemChangeNotifier`, later `PackageManager`) (ADR-014; requested 2026-10-17, `var` confirmed by the owner) |
 
@@ -161,7 +161,9 @@ build/results-fi.json build/rust.json --stage 2 --require-mode reference` (87 of
 (`ConnectionTask`, `HttpRequestHandler`; the acceptor spawns and prunes), the `transcriptTake`
 fan-out over per-connection `SharedQueue`s and `<mt-processes>` over `diag.processes` and
 `lifecycle.self`, with the two-tab browser check green (the second tab answered in 14 ms while
-the first evaluated for 3.3 s); suite 505 tests, 498 passing. Remaining for M2: the parallel
+the first evaluated for 3.3 s); suite 505 tests, 498 passing. ADR-012 landed the same evening
+(WS-B3): temporaries are immutable by default, the corpus is converted and 67 redundant capture
+plans are gone; suite 507 tests, 500 passing. Remaining for M2: the parallel
 executor with the 1000-seed soak and the 16-core futures demo (WS-A2), the two-thread
 shared-cell stress test and `Task priority:` (after the heap sharing of A.2).
 

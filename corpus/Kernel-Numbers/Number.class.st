@@ -105,7 +105,7 @@ Number >> raisedTo: aNumber [
 
 { #category : #arithmetic }
 Number >> raisedToPositiveInteger: anInteger [
-	| result base exponent |
+	| var result var base var exponent |
 	result := 1.
 	base := self.
 	exponent := anInteger.
@@ -279,7 +279,7 @@ Number >> to: stop by: step [
 Number >> to: stop do: aBlock [
 	"Evaluate aBlock for each number from the receiver to stop in steps of 1. The compiler
 	inlines this form for a literal block; the method serves non-literal blocks."
-	| index |
+	| var index |
 	index := self.
 	[ index <= stop ] whileTrue: [
 		aBlock value: index.
@@ -288,7 +288,7 @@ Number >> to: stop do: aBlock [
 
 { #category : #intervals }
 Number >> to: stop by: step do: aBlock [
-	| index |
+	| var index |
 	step isZero ifTrue: [ ^ self error: 'step must not be zero' ].
 	index := self.
 	step > 0

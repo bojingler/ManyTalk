@@ -49,13 +49,17 @@ ContextReflectionTest >> testNestedBlockDependenciesAreIncludedOnce [
 
 { #category : #tests }
 ContextReflectionTest >> testManifestNameAccessors [
-	| counter manifest |
+	"A var temporary is a mutable cell of the manifest, an assign-once temporary an immutable
+	binding (ADR-012 §4); the block's own argument is neither."
+	| var counter bound manifest |
 	counter := 0.
-	manifest := [ :x | x + counter ] compiledBlock captureManifest.
+	bound := 1.
+	manifest := [ :x | x + counter + bound ] compiledBlock captureManifest.
 	self assert: #(counter) equals: manifest mutableCellNames.
-	self assert: manifest immutableBindingNames isEmpty.
+	self assert: #(bound) equals: manifest immutableBindingNames.
 	self assert: (manifest includesBinding: #counter).
+	self assert: (manifest includesBinding: #bound).
 	self deny: (manifest includesBinding: #x).
-	self assert: #(counter) equals: manifest allBindingNames.
+	self assert: #(bound counter) equals: manifest allBindingNames.
 	self assert: 3 equals: (manifest mutableCells first) size
 ]

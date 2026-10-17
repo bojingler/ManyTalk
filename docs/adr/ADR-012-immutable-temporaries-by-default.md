@@ -2,7 +2,9 @@
 
 Status: Accepted (owner approval 2026-10-17: "please incorporate ADR-012 as suggested"; the two
 sub-choices left to the owner — the marker `var` and the syntactic single-assignment rule — were
-taken as suggested and remain overturnable until the compiler stream lands)
+taken as suggested); implemented 2026-10-17 by the compiler stream WS-B3 (see "Implementation
+notes (WS-B3)": a sixth error kind, `AssignmentInExpression`, and the treatment of captured
+bindings in re-executed inlined blocks were added there)
 Date: 2026-10-17
 Spec: §6.8.3 (capture manifests), §6.8.4 (enforced immutable-binding form: "Ordinary assignable
 Smalltalk temporaries remain mutable cells unless such a form or an equivalent enforced rule
@@ -181,6 +183,111 @@ of redundant plan clauses; every omission is a compile error with the fix in its
    commands), `docs/getting-started.md` (the forms), class comments that mention capture plans,
    compatibility row 30, CHANGELOG, README status.
 
+## Implementation notes (WS-B3, 2026-10-17)
+
+Everything the record left to the stream, and what the implementation found.
+
+- **Grammar** (`mt-syntax`, crate docs and `ast::Temporary`): `declaration = identifier | 'var'
+  identifier | identifier ':=' primary`. `var` is a marker only when an identifier follows it
+  inside the bar — `| var |` and `| var := 3 |` declare a temporary named `var`, `| var var |` a
+  cell named `var`; outside a bar it is an ordinary identifier. The **initialiser is a primary**
+  (a literal, a variable, a block, a brace array or a parenthesised expression), because the bar
+  has no separators: `| count := 0  var total  item |` declares three temporaries, and
+  `| x := self foo |` declares `x := self` and a temporary `foo` (whose `UnassignedBinding`
+  message names that misparse and the fix `| x := (self foo) |`). An initialiser followed by
+  anything but a declaration or the closing bar is a parse error with the same hint;
+  `| var x := 1 |` is rejected (a cell takes no initialiser). The parser is the same under both
+  policies; the AST records the form per declaration (`Plain`, `Var { marker }`,
+  `Initialised { initialiser }`) with spans.
+- **The rule** (`mt-compiler::bindings`): "assignment statement" is read literally — the whole
+  expression of an expression statement of the declaring scope. An assignment elsewhere at the
+  declaring level (`(x := e) foo`, `^ x := e`, the inner target of `a := x := e`, a brace-array
+  element) is a sixth error kind, **`AssignmentInExpression`** (deviation: §2 names five kinds;
+  this one says why such code needs `var`, and it keeps the desugaring of §3 exact). The six kinds
+  are `PolicyRule` variants (`PolicyRule::BINDING_RULES`), reported as
+  `CompileErrorKind::Policy(rule)` with a message naming the fix (`declare | var x |`); the
+  compiler reports the first violation in source order once the rest of the method compiled, so
+  duplicate, undeclared and the other policy errors come first. An initialised binding is a
+  binding under both policies (its desugaring is a binding block): any assignment to it is
+  `ReassignedBinding` or `AssignmentInsideBlock`, a read in its own or an earlier initialiser
+  `UseBeforeAssignment`. A declared variable named by a primitive's `error:` keyword stays a cell
+  (the primitive failure writes it). The value of a binding statement that ends a block or a
+  doit is the bound value (`[:x | x] value: e`).
+- **Code** (`codegen`, golden cases `ADR-012 …`): a binding statement is `<e> popBindTemporary n`
+  (`pushTemporary n` follows in value position), initialisers run in declaration order at the
+  start of their scope — in an inlined block after the nil reset of its other temporaries, so an
+  initialiser reading a later-declared `var` cell sees `nil` on every iteration, as in a real
+  block's fresh frame — and the nil reset of an inlined block's binding is `pushNil
+  popBindTemporary n`. `TEMPS` kind `#binding`, manifest `#immutableBinding`; `var` cells
+  `#temporary` / `#mutableCell`. No opcode was added; `BYTECODE_VERSION` stays 2 and no layout
+  changed.
+- **Captured bindings in loops** (left implicit by the record): an inlined block that runs more
+  than once per activation of its real scope — a loop body or condition, or any inlined block
+  inside one — would rebind its own bindings on every entry, so when a real closure captures one
+  of them the inline form compiles as an ordinary send (`to:do:`, `whileTrue:`, `ifTrue:` …),
+  extending the ADR-004 exclusions for loop variables and binding blocks; a captured binding is
+  never rebound (§6.8.4) and each closure keeps the value of its own evaluation. The classic
+  compile shares such a cell between evaluations, so the converter marks these temporaries `var`
+  (reason *captured in a re-executed inlined block*), which keeps both behaviour and bytecode.
+- **Runtime** (`mt-interp`, `Context >> tempAt:put:`): the primitive refused argument slots only;
+  it now also refuses slots whose `TEMPS` kind is `#binding` (ImmutableError), which §5 and the
+  ADR-005 note assumed. Tested by `ConformanceExecutionTest >> testReflectiveStoreIntoBindingIsRejected`.
+- **Package policy**: `#temporaries : #immutable | #classic` in `package.st`
+  (`TonelPackage::temporaries`, default `#immutable`; any other symbol is a read error), applied by
+  the planner per package (an extension method follows the package that defines it). Doits —
+  `Compiler evaluate:`, the workspace, `manytalk run --eval` — always compile under `#immutable`
+  (open question 2 answered: no policy argument). The image does not record the policy (no
+  layout change; package records in the image come with method editing), so **`manytalk inspect
+  <corpus-dir>`** reports it per package (deviation: §6 says *inspect*; an image has no package
+  table yet).
+- **Converter** (`mt_compiler::convert`, `manytalk convert <dir> [--in-place | --out DIR]
+  [--to-classic] [--initialised] [--verbose]`): textual edits from the span-carrying AST; marks
+  `var` for every violation of §2 and for the loop-shared captures above. A **never-assigned
+  temporary is marked `var`** (it keeps the classic `nil` cell; deleting unused ones would not
+  round-trip). The output of every changed file is read back and re-analysed before anything is
+  written; converting converted code changes nothing; `--to-classic` is the exact inverse without
+  `--initialised` (with it, exact for one statement per line, otherwise equal up to whitespace).
+  `--initialised` folds a scope's first binding statement into `| x := e |`, parenthesising a
+  non-primary, unless `e` reads a temporary of the same bar. Package manifests are never edited
+  (a `#classic` package gets a note). A temporary named `var` in classic code is the one
+  ambiguity of the contextual marker (see the Pharo numbers): `| a var b |` now declares a cell
+  `b`.
+- **Lint** (open question 3): the command is **`manytalk lint <corpus-dir> [--fix]`**, the check
+  **`redundant-snapshot`** (`mt_compiler::plans`). It plans the corpus as `build` does and decides
+  by the block's compiled manifest, exactly as the runtime resolves the plan; it reports
+  `file:line:column`, exits 1 on findings, and `--fix` rewrites: redundant names leave the literal
+  array, and an empty plan becomes the plain message the corpus defines as the plan message with
+  `#()` — `futureSnapshotting:` → `future`, `futureSnapshotting:transferTo:` →
+  `futureTransferTo:`, `asSafeCallableSnapshotting:` → `asSafeCallable`,
+  `execute:snapshotting:[transferTo:]` → `execute:[transferTo:]`, `on:snapshotting:` → `on:`;
+  any other plan message keeps `#()`. Plans on blocks held in variables and free-standing
+  `CapturePlan snapshotting:` are not checked.
+- **Corpus migration**: `manytalk convert corpus --in-place` marked **188** temporaries `var` in 122
+  methods of 49 files (168 assigned inside a block, 20 reassigned; no use or capture before
+  assignment, no unassigned or loop-shared temporary), the Web packages included (47 markers,
+  `Web-Server` and `Web-Tools`) because the corpus builds only converted; 924 plain temporaries
+  stayed bindings. `manytalk lint corpus` then reported **80** redundant plan entries; **67** were
+  removed by `--fix`, and **13** stay because their test is about the snapshot itself: the cells
+  were declared `var` in F-34.3-036 (`counter`), 038 (`owned`, `ro`), 132 (`task`), 143 (`block`),
+  146 (`owned`, `control`, `task`) and E-33.6-09 (`block`). Two tests asserted what the converter
+  cannot see — `ContextReflectionTest >> testManifestNameAccessors` reflects on the manifest
+  classification (`counter` is now `var`, and the test also checks a binding), and
+  `ConformanceExecutionTest` compiled a classic doit string (now `| var t |`). Class comments and
+  the narratives 09 and 11 describing removed plans were updated. Converting the migrated corpus
+  changes nothing, the lint is clean, and `crates/mt-boot/tests/temporaries.rs` proves that every
+  one of its 2 142 methods compiles under `#immutable` to the bytecode of its `--to-classic` form
+  under `#classic` up to the reclassification — no behaviour changed, no loop was de-inlined.
+- **Pharo 12 (§8)**: under `#classic` 138 076 methods parse, 89 255 compile (408 policy
+  rejections, 48 413 undeclared — 9 of them a temporary named `var` before another temporary,
+  which the contextual marker now reads as `var <name>`), 0 panics. All 89 255 were converted in
+  memory and compiled under `#immutable`: **0 rejections, 0 bytecode differences** beyond the
+  reclassification (`mt_compiler::convert::equivalent_modulo_bindings`); 4 458 methods changed.
+  Of 35 975 plain temporaries **6 661 gained `var` (18.5 %)**: 4 495 assigned inside a block,
+  1 363 reassigned, 741 assigned inside an expression, 23 captured and 4 read before their
+  assignment, 21 never assigned (12 of them unused) and 14 captured in a re-executed inlined
+  block; 29 314 stay bindings. The record's estimate of one in six holds (statement-only
+  assignments cost the 741 expression cases).
+
 ## Amendment (ADR-013, 2026-10-17)
 
 Plans are passed with `under:` (ADR-013). The lint of §7 also covers `under:` arguments: in a
@@ -199,6 +306,12 @@ outside the class-side `initialize`.
 
 - Flow-based definite assignment (an inlined conditional assigning in both branches) — deferred
   until real code asks for it.
-- Whether `Compiler evaluate:` should take a policy argument for classic snippets (default: no;
-  the workspace is native).
-- The lint's name and whether it should rewrite as well as report.
+- Whether `Compiler evaluate:` should take a policy argument for classic snippets — answered
+  no for now (doits are native); revisit with classic parcels (M10).
+- Whether an assignment that *starts* its statement (`(x := e) foo`, `^ x := e`) should count as
+  the binding statement: it has an exact desugaring (`[:x | x foo. rest] value: e`) and would
+  spare 741 of the Pharo markers; kept out of version one for the simplest rule.
+- `CompilationError` raised by `Compiler evaluate:` carries `cannot compile: <source>`, not the
+  compiler's message: the `compilerEvaluate` primitive fails without passing the message on
+  (mt-interp, the host's `compile_and_install`), so the workspace shows the generic text too; the
+  message with its fix is visible in `manytalk build` and `manytalk run --eval`.

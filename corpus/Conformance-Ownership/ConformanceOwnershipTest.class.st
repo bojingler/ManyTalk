@@ -103,7 +103,7 @@ ConformanceOwnershipTest >> testStaleRangeDescriptorAfterStructuralMutation [
 
 { #category : #tests }
 ConformanceOwnershipTest >> testAllocationDomainRestoredOnException [
-	| region outer allocated |
+	| region outer var allocated |
 	region := OwnedRegion create.
 	outer := AllocationDomain current.
 	allocated := nil.
