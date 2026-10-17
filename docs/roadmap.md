@@ -25,7 +25,7 @@ and the production VM must agree on every row.
 |---|---|---|---|
 | [M0 Foundation](#m0-foundation) | — | S | done (2026-10-17) |
 | [M1 Executable reference core](#m1-executable-reference-core) | 1 | XL | done (2026-10-17) |
-| [M2 Scheduler and independent concurrency](#m2-scheduler-and-independent-concurrency) | 2 | L | next |
+| [M2 Scheduler and independent concurrency](#m2-scheduler-and-independent-concurrency) | 2 | L | in progress (started 2026-10-17) |
 | [M3 Actors](#m3-actors) | 3 | M | planned |
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | planned |
 | [M5 Transactions](#m5-transactions) | 5 | L | planned |
@@ -112,6 +112,15 @@ quiescence handshake, `--reference` deterministic scheduler with checkpoints, gr
 access barrier, `SharedStorage` as versioned cells, boundary validation, capture plans, futures
 and tasks with the §8.11.2 handle table, `awaitOutcome`, transfer results and endpoints,
 trusted failure encoder, process inspector.
+
+Progress (2026-10-17): started with a design round — ADR-011 fixes the cross-stream interfaces
+(reference executor and wait protocol, facility layouts and primitives, shared storage as
+versioned cells, endpoints, failure publication, ledger skeleton, the Checkpoint hook), the
+`spikes/multi-worker-heap` spike measures the quiescence handshake, per-worker TLABs, stop-the-world
+collection across workers and work stealing on 16 cores, and the stage-2 conformance plan
+(`docs/conformance.md`, `conformance/stage2-plan.toml`) assigns the 59 rows their test form and
+package. Implementation streams follow the ADR: reference executor (WS-A), facilities (WS-F),
+corpus (WS-C), conformance (WS-D), processes tool (WS-E), parallel executor (WS-A2).
 
 Exit: every stage-2 matrix row green — the §34.3 groups for futures, transfers, closures, safe
 callables, outcome observation, endpoints and handles, plus the escape-schema bullets that do not
