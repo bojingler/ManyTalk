@@ -1,0 +1,17 @@
+[package]
+name = "mt-process"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Logical Process, segmented stacks, frames with epochs, contexts, unwinding, cancellation state, dynamic bindings, checkpoints"
+
+[lints]
+workspace = true
+
+[dependencies]
+mt-core = { path = "../mt-core" }
+mt-heap = { path = "../mt-heap" }
+mt-authority = { path = "../mt-authority" }
+mt-ledger = { path = "../mt-ledger" }

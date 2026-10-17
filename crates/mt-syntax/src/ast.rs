@@ -1,0 +1,309 @@
+//! The abstract syntax tree produced by [`crate::parser`].
+//!
+//! The tree is owned (names are `String`s) so it may outlive the source text; every node
+//! records the byte [`Span`] it was parsed from. Notes for the compiler:
+//!
+//! - Pseudo-variables `self`, `super` and `thisContext` are [`Expression::Variable`]s with
+//!   those names; `nil`, `true` and `false` are [`Literal`]s. The parser guarantees that no
+//!   reserved word is ever an assignment target, argument or temporary.
+//! - A [`Expression::Send`] with receiver `Variable("super")` is a super send.
+//! - A [`Expression::Cascade`] holds the receiver *of the first message* and all messages,
+//!   so `Transcript show: 'a'; cr` has receiver `Transcript` and two messages.
+//! - Keyword selectors are stored joined (`at:put:`); the message kind tells how many
+//!   arguments to expect (`Unary` 0, `Binary` 1, `Keyword` = number of colons).
+//! - Integer literals keep their text; `value` is `None` when the value does not fit in
+//!   `i64`, in which case [`crate::lexer::NumberParts::parse`] on the text gives the radix
+//!   and digits for building a large integer. Radix floats and `1e-3` are `Float`s.
+//! - Inside a `primitive:` pragma a bare identifier argument (`error: ec`) is recorded as
+//!   [`Literal::Symbol`].
+//! - Statements after a `^` return are kept (Pharo accepts them with a warning); the
+//!   compiler should report them as unreachable.
+//! - `true`, `false` and `nil` may appear as *unary selectors* (`RBCondition true`), in
+//!   which case they are ordinary [`Expression::Send`]s.
+
+use crate::Span;
+
+/// A method definition: pattern, declarations and body.
+#[derive(Clone, Debug, PartialEq)]
+pub struct MethodNode {
+    /// The selector (`foo`, `+`, `at:put:`).
+    pub selector: String,
+    /// The argument names, one per keyword part or one for a binary selector.
+    pub arguments: Vec<Variable>,
+    /// The declared temporaries.
+    pub temporaries: Vec<Variable>,
+    /// Pragmas, in source order, whether written before or after the temporaries.
+    pub pragmas: Vec<Pragma>,
+    /// The body.
+    pub statements: Vec<Statement>,
+    /// Spans of all comments in the method, in source order.
+    pub comments: Vec<Span>,
+    /// From the first token of the pattern to the last token of the body.
+    pub span: Span,
+}
+
+/// An expression sequence evaluated on its own (a doit); see [`crate::parse_doit`].
+#[derive(Clone, Debug, PartialEq)]
+pub struct DoItNode {
+    /// The declared temporaries.
+    pub temporaries: Vec<Variable>,
+    /// The statements.
+    pub statements: Vec<Statement>,
+    /// Spans of all comments, in source order.
+    pub comments: Vec<Span>,
+    /// From the first to the last token.
+    pub span: Span,
+}
+
+/// A block closure literal.
+#[derive(Clone, Debug, PartialEq)]
+pub struct BlockNode {
+    /// The block parameters (`:x`).
+    pub arguments: Vec<Variable>,
+    /// The declared temporaries.
+    pub temporaries: Vec<Variable>,
+    /// The body.
+    pub statements: Vec<Statement>,
+    /// From `[` to `]` inclusive.
+    pub span: Span,
+}
+
+/// A variable occurrence or declaration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Variable {
+    /// The name.
+    pub name: String,
+    /// The span of the name.
+    pub span: Span,
+}
+
+/// A method pragma such as `<primitive: 60>`.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Pragma {
+    /// The selector (`primitive:`, `primitive:module:`, `foo`, `+`).
+    pub selector: String,
+    /// One literal per keyword part (none for a unary pragma).
+    pub arguments: Vec<Literal>,
+    /// From `<` to `>` inclusive.
+    pub span: Span,
+}
+
+/// One statement of a body.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Statement {
+    /// An expression evaluated for effect or as the block value.
+    Expression(Expression),
+    /// `^ expression` — a method return, non-local when inside a block.
+    Return {
+        /// The returned expression.
+        value: Expression,
+        /// From `^` to the end of the expression.
+        span: Span,
+    },
+}
+
+impl Statement {
+    /// The span of the statement.
+    pub fn span(&self) -> Span {
+        match self {
+            Statement::Expression(e) => e.span(),
+            Statement::Return { span, .. } => *span,
+        }
+    }
+}
+
+/// How a message is written, which fixes its arity.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum MessageKind {
+    /// `receiver foo`
+    Unary,
+    /// `receiver + argument`
+    Binary,
+    /// `receiver at: i put: v`
+    Keyword,
+}
+
+/// One message of a cascade.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Message {
+    /// The selector.
+    pub selector: String,
+    /// The arguments.
+    pub arguments: Vec<Expression>,
+    /// Unary, binary or keyword.
+    pub kind: MessageKind,
+    /// From the selector to the end of the last argument.
+    pub span: Span,
+}
+
+/// An expression.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Expression {
+    /// A literal constant.
+    Literal {
+        /// The value.
+        value: Literal,
+        /// The literal's span (for a negative number this includes the `-`).
+        span: Span,
+    },
+    /// A variable reference, including the pseudo-variables.
+    Variable(Variable),
+    /// `target := value`
+    Assignment {
+        /// The assigned variable.
+        target: Variable,
+        /// The assigned expression.
+        value: Box<Expression>,
+        /// From the target to the end of the value.
+        span: Span,
+    },
+    /// A message send.
+    Send {
+        /// The receiver.
+        receiver: Box<Expression>,
+        /// The selector.
+        selector: String,
+        /// The arguments.
+        arguments: Vec<Expression>,
+        /// Unary, binary or keyword.
+        kind: MessageKind,
+        /// From the receiver to the end of the last argument (or the unary selector).
+        span: Span,
+    },
+    /// `receiver m1; m2; m3` — every message is sent to the same receiver.
+    Cascade {
+        /// The receiver of all messages.
+        receiver: Box<Expression>,
+        /// The messages, at least two.
+        messages: Vec<Message>,
+        /// From the receiver to the end of the last message.
+        span: Span,
+    },
+    /// A block literal.
+    Block(BlockNode),
+    /// `{ e1. e2 }` — an `Array` built at run time.
+    BraceArray {
+        /// The elements; normally all [`Statement::Expression`], but Pharo accepts a `^`
+        /// return as an element (`{ 1. ^ 2 }`) and so does the parser.
+        elements: Vec<Statement>,
+        /// From `{` to `}` inclusive.
+        span: Span,
+    },
+}
+
+impl Expression {
+    /// The span of the expression.
+    pub fn span(&self) -> Span {
+        match self {
+            Expression::Literal { span, .. }
+            | Expression::Assignment { span, .. }
+            | Expression::Send { span, .. }
+            | Expression::Cascade { span, .. }
+            | Expression::BraceArray { span, .. } => *span,
+            Expression::Variable(v) => v.span,
+            Expression::Block(b) => b.span,
+        }
+    }
+}
+
+/// A literal constant.
+#[derive(Clone, Debug, PartialEq)]
+pub enum Literal {
+    /// An integer in any radix, possibly with a non-negative exponent (`42`, `16rFF`, `1e3`).
+    Integer {
+        /// The literal text, including a leading `-` for negative literals.
+        text: String,
+        /// The value when it fits in `i64`.
+        value: Option<i64>,
+    },
+    /// A float (`1.5`, `1.0e-5`, `2r1.1e2`, `1e-3`).
+    Float {
+        /// The literal text.
+        text: String,
+        /// The value.
+        value: f64,
+    },
+    /// A scaled decimal (`1.5s2`, `3s`).
+    ScaledDecimal {
+        /// The literal text.
+        text: String,
+        /// The scale: the digits after `s`, or the number of fraction digits when omitted.
+        scale: u32,
+    },
+    /// A string with quote escapes resolved.
+    String(String),
+    /// A symbol without the `#` (`foo`, `at:put:`, `+`, or any text from `#'...'`).
+    Symbol(String),
+    /// A character.
+    Character(char),
+    /// A literal array `#( ... )`, including nested `( ... )`.
+    Array(Vec<Literal>),
+    /// A byte array `#[ ... ]`.
+    ByteArray(Vec<u8>),
+    /// `true`
+    True,
+    /// `false`
+    False,
+    /// `nil`
+    Nil,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spans_are_reported_for_every_node_kind() {
+        let var = Variable {
+            name: "x".into(),
+            span: Span::new(0, 1),
+        };
+        let lit = Expression::Literal {
+            value: Literal::Nil,
+            span: Span::new(5, 8),
+        };
+        assert_eq!(Expression::Variable(var.clone()).span(), Span::new(0, 1));
+        assert_eq!(lit.span(), Span::new(5, 8));
+        let assign = Expression::Assignment {
+            target: var.clone(),
+            value: Box::new(lit.clone()),
+            span: Span::new(0, 8),
+        };
+        assert_eq!(assign.span(), Span::new(0, 8));
+        let send = Expression::Send {
+            receiver: Box::new(lit.clone()),
+            selector: "foo".into(),
+            arguments: vec![],
+            kind: MessageKind::Unary,
+            span: Span::new(5, 12),
+        };
+        assert_eq!(send.span(), Span::new(5, 12));
+        let cascade = Expression::Cascade {
+            receiver: Box::new(lit.clone()),
+            messages: vec![],
+            span: Span::new(5, 20),
+        };
+        assert_eq!(cascade.span(), Span::new(5, 20));
+        let block = Expression::Block(BlockNode {
+            arguments: vec![],
+            temporaries: vec![],
+            statements: vec![],
+            span: Span::new(1, 3),
+        });
+        assert_eq!(block.span(), Span::new(1, 3));
+        let brace = Expression::BraceArray {
+            elements: vec![],
+            span: Span::new(2, 4),
+        };
+        assert_eq!(brace.span(), Span::new(2, 4));
+        assert_eq!(Statement::Expression(lit.clone()).span(), Span::new(5, 8));
+        assert_eq!(
+            Statement::Return {
+                value: lit,
+                span: Span::new(3, 8)
+            }
+            .span(),
+            Span::new(3, 8)
+        );
+    }
+}

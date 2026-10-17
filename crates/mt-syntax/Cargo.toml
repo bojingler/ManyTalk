@@ -1,0 +1,13 @@
+[package]
+name = "mt-syntax"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Lexer, parser, AST and Tonel reader for ManyTalk sources"
+
+[lints]
+workspace = true
+
+[dependencies]

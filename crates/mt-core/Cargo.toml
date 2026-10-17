@@ -1,0 +1,13 @@
+[package]
+name = "mt-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Oop tagging, object header layout, object IDs and error categories; no logic"
+
+[lints]
+workspace = true
+
+[dependencies]

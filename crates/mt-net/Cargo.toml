@@ -1,0 +1,14 @@
+[package]
+name = "mt-net"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "External-effect primitives: sockets, files, clock and entropy on a bounded blocking-service pool"
+
+[lints]
+workspace = true
+
+[dependencies]
+mt-core = { path = "../mt-core" }

@@ -1,0 +1,21 @@
+[package]
+name = "mt-interp"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Interpreter loop, send and method cache with code-modification epoch, closures and capture manifests, primitive table with effect classification"
+
+[lints]
+workspace = true
+
+[dependencies]
+mt-core = { path = "../mt-core" }
+mt-heap = { path = "../mt-heap" }
+mt-values = { path = "../mt-values" }
+mt-bytecode = { path = "../mt-bytecode" }
+mt-authority = { path = "../mt-authority" }
+mt-process = { path = "../mt-process" }
+mt-sched = { path = "../mt-sched" }
+mt-ledger = { path = "../mt-ledger" }

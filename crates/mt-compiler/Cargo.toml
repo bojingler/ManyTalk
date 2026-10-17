@@ -1,0 +1,16 @@
+[package]
+name = "mt-compiler"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Scope analysis, capture manifests, non-local-return analysis, declarative-form validation and bytecode generation"
+
+[lints]
+workspace = true
+
+[dependencies]
+mt-core = { path = "../mt-core" }
+mt-bytecode = { path = "../mt-bytecode" }
+mt-syntax = { path = "../mt-syntax" }

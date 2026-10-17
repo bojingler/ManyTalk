@@ -1,0 +1,22 @@
+[package]
+name = "mt-tx"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+description = "Transaction attempts, undo and redo logs, read-sets, the closed-child acceptor loop, witnesses and failure export"
+
+[lints]
+workspace = true
+
+[dependencies]
+mt-core = { path = "../mt-core" }
+mt-heap = { path = "../mt-heap" }
+mt-values = { path = "../mt-values" }
+mt-authority = { path = "../mt-authority" }
+mt-process = { path = "../mt-process" }
+mt-sched = { path = "../mt-sched" }
+mt-ledger = { path = "../mt-ledger" }
+mt-interp = { path = "../mt-interp" }
+mt-facilities = { path = "../mt-facilities" }
