@@ -96,6 +96,13 @@ validation → outside handler selection. Resumption → `TransactionBoundaryErr
 reserves one receiving-domain `TransactionFailure` per outstanding boundary at entry (entry fails
 before effect otherwise); `MinimalFailure` lives in every checkpoint and ledger record.
 
+*Amended 2026-10-18 (ADR-016):* a field declared `#projection` is encoded at the encode step into
+a fresh `ProjectedDescription` by raw slot reads, and those reads belong to the failing attempt's
+witness; a reference-free completed value allocated in the aborted attempt is copied out without
+reference validation. An enabled describer (ADR-016 §4, off by default) runs inside the aborting
+attempt at the interception, before tentative unwinding: its writes are discarded by rollback,
+its reads join the witness, and only its result leaves, copied out by the encoder.
+
 ### Level 0 staging
 
 Restricted Level 0 (stage 7) is speculative pure prefetch: a send whose checked effect summary is

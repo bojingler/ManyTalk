@@ -44,7 +44,7 @@ Two 64-bit words precede every heap object and travel with it through relocation
 | H0 3 | BRANCH | 0 identity, 1 value (§1) |
 | H0 4 | COMPLETED | construction storage vs completed value (§1.3) |
 | H0 5 | HAS_ID | a 64-bit object ID exists in the side table |
-| H0 8–15 | FORMAT | pointers, bytes, words, compiled code, weak, overflow length |
+| H0 8–15 | FORMAT | pointers, bytes, words, compiled code, weak (bits 8–13); reference-free (bit 14, ADR-016); overflow length (bit 15) |
 | H0 16–39 | CLASS_INDEX | class table index; the class record holds the optional value descriptor |
 | H0 40–63 | SIZE | slot count; larger objects use a length word |
 | H1 0–31 | IDENT_HASH | assigned at allocation from a per-worker address-independent generator (§2.2); for values replaced at completion by the semantic hash so `identityHash = hash` (§1.1) |
@@ -53,7 +53,9 @@ Two 64-bit words precede every heap object and travel with it through relocation
 Immediates (SmallInteger, Character, SmallFloat) are tagged words in the value branch. One tag
 pattern is reserved for internal deferred references (§25). The tag scheme is Spur-style: bit 0
 set = SmallInteger (63-bit), `000` reference, `010` Character, `100` SmallFloat (reserved), `110`
-deferred (reserved). FORMAT bits 8–14 hold the kind and bit 15 flags an overflow length word.
+deferred (reserved). FORMAT bits 8–13 hold the kind, bit 14 marks a completed value as
+reference-free (no identity reference at any depth; set at completion, ADR-016 §2) and bit 15
+flags an overflow length word.
 
 **Object IDs** (§2.1) are separate from hashes. A 64-bit ID is a 48-bit counter value in the low
 bits plus 16 high bits reserved for future use (zero today, preserved verbatim, never
@@ -225,6 +227,14 @@ tentatively, settles children, encodes payloads through the immutable schema des
 slot reads, rolls back, establishes the receiving continuation and reconstructs a fresh exception;
 every process reserves a receiving-domain `TransactionFailure` per outstanding boundary so
 reporting never needs allocation.
+
+Beyond the fixed vocabulary of §19.11 (ADR-016), the baseline stays strictly declarative: the
+encoder never runs application code. A reference-free completed value crosses every boundary
+without a walk, whatever its size. A class may declare an export projection, which the encoder
+turns into a fresh `ProjectedDescription` — a bounded description with explicit truncation, cycle
+and unreadable marks that never preserves identity or aliasing — so identity graphs such as parse
+trees and reports can cross as data. Application describers are an optional, off-by-default
+extension outside conformance that runs in the failing execution, contained, before the encoder.
 
 ## 6. Syntax, sources, image (ADR-004, ADR-005, ADR-012, ADR-013, ADR-014)
 

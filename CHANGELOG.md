@@ -462,6 +462,18 @@ once 0.1.0 is cut at milestone M7.
   15 workers and 100 µs bodies 7.2×; 10 µs bodies stop scaling beyond 4 workers. With the
   ADR-012 to ADR-014 work merged: suite 533 tests, 526 passing, 7 skipped without the
   fault-injection feature, under either executor.
+- ADR-016 (accepted 2026-10-18, on the owner's proposal of an optional trusted serializer with a
+  strictly declarative baseline): failure export stays declarative — the trusted encoder never
+  runs application code (§19.3, §19.11.5) — and goes beyond the fixed vocabulary in three
+  layers: reference-free completed values (no identity reference at any depth, marked at
+  completion in FORMAT bit 14, the ADR-001 amendment) cross every boundary without the
+  boundary engine's bounded walk; classes declare export projections (`#exportProjection`, the
+  field kinds `#projection` and `#described`) that the encoder turns into bounded, explicitly
+  marked `ProjectedDescription` values; application describers are an optional, off-by-default
+  extension outside conformance, run contained in the failing execution before the encoder
+  (read authority only, pure effects, budget, fallback). Implementation: §2–3 in a slice beside
+  M3; describers not before M5a. Amendments to ADR-001, ADR-004, ADR-006 and ADR-011; roadmap
+  D15; glossary.
 
 ### Changed
 

@@ -1853,6 +1853,19 @@ rounds, H3 borrows and leases, H4 transfers, H7 code modification, H8 service co
 2 records the code and ordering of each in its implementation notes and adds the cross-worker
 visibility tests and shared-cell litmus tests of ADR-015 §6 to its soak.
 
+## Amendment (ADR-016, 2026-10-18)
+
+F keeps its vocabulary and its rule that the encoder runs no application code; ADR-016 adds to it
+in a slice after M2. D: the boundary engine admits a completed value marked reference-free
+(ADR-001 FORMAT bit 14) without walking it, so `MAX_DEPTH`/`MAX_NODES` bound only values that
+embed identity references. F.2: `#completedValue` export becomes O(1) for such values; the field
+kinds `#projection` and `#described` encode an object through its class's declared export
+projection into a fresh `ProjectedDescription` (raw slot reads, the failing execution's read
+authority, explicit truncation, cycle and unreadable marks, `Reporting` allocations ending in the
+minimal failure on exhaustion). F.3: typed reconstruction installs that description in the
+field. An optional describer (ADR-016 §4, off by default and outside conformance) runs in the
+failing child before publication, never inside the encoder.
+
 ## Implementation notes (slice 2, WS-A2, 2026-10-17)
 
 Slice 2 landed the parallel executor of A.2 on a shared heap: `manytalk run|test --parallel`

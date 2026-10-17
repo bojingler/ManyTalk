@@ -178,3 +178,11 @@ described here.
 
 - Whether nested literal arrays inside `#(...)` are also read-only identity arrays (default yes).
 - Selector flavour where the specification leaves a corpus choice (decision queue item 9).
+
+## Amendment (ADR-016, 2026-10-18)
+
+Two more class-header declarations, data like `#escapeSchema` and established through the same
+privileged path: `#exportProjection : { #fields : { … }, #limits : { … } }` (a declarative
+description of instances for failure export) and `#exportDescriber : #selector` (an optional,
+off-by-default describer method, ADR-016 §4). Escape schemas gain the field kinds `#projection`
+and `#described`. Neither declaration adds syntax.

@@ -21,6 +21,7 @@ Decision, Consequences and, where a spike produced numbers, Evidence.
 | [ADR-013](ADR-013-one-plan-per-operation-under.md) | One capture-and-authority plan per operation, passed with `under:` (`CapturePlan` value composed with `,` or built with a cascade) | Accepted (2026-10-17) |
 | [ADR-014](ADR-014-sealed-class-side-state-and-system-services.md) | Sealed class-side state (constants after boot, `var` for mutable class variables, rebinding only through code modification) and system services (actors from M3) | Accepted (2026-10-17) |
 | [ADR-015](ADR-015-memory-model-race-freedom-through-ownership.md) | Memory model: data-race freedom through ownership (plain access for owned and immutable data, sequentially consistent access only for shared cells, synchronizing hand-overs) | Accepted (2026-10-17) |
+| [ADR-016](ADR-016-failure-export-projections-and-describers.md) | Failure export beyond the fixed vocabulary: reference-free values crossing without a walk, declarative export projections, optional contained describers outside the baseline | Accepted (2026-10-18) |
 
 Template:
 
