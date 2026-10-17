@@ -33,7 +33,7 @@ semantics, failure, effect category (§30.1).
 | Name | Arguments | Semantics | Failure | Effect category |
 |---|---|---|---|---|
 | `netListen` | `port` (0–65535; 0 = any free port) | Binds `127.0.0.1:port` and answers the listener handle. | Port in use or not permitted → `NetError`. | external effect |
-| `netLocalPort` | `listener` | Answers the port the listener is bound to (needed after `netListen: 0`). | Not an open listener → `NetError`. | external effect |
+| `netLocalPort` | `listener` | Answers the port the listener is bound to (needed after `netListen` with port 0). | Not an open listener → `NetError`. | external effect |
 | `netAccept` | `listener`, `ms` or `nil` | Waits for a connection and answers its connection handle; answers `nil` when the timeout passes first. | Listener closed meanwhile → `NetError`. | external effect (suspends) |
 | `netRead` | `connection`, `max` (1–1 048 576), `ms` or `nil` | Answers a `ByteArray` of 1 to `max` bytes as soon as any arrive; an empty `ByteArray` at end of file; `nil` when the timeout passes first. | Closed handle, reset connection, `max` out of range → `NetError`. | external effect (suspends) |
 | `netWrite` | `connection`, `ByteArray`, `ms` or `nil` | Sends the bytes and answers how many were sent; fewer than the size only when the timeout passes. | Peer gone, closed handle → `NetError`. | external effect (suspends) |
