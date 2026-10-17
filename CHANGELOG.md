@@ -412,6 +412,14 @@ once 0.1.0 is cut at milestone M7.
   word access) and the verification plan (visibility tests per hand-over under the soak, model
   checks, litmus tests, the §34.4 ownership-check measurement) are recorded. Amendments to ADR-002,
   ADR-006 and ADR-011; roadmap D14; glossary.
+- ADR-002 amendment (2026-10-17, confirmed by the owner): regions and transfer units are logical
+  ownership domains, never root sets — membership is the subdivision tag each object carries from
+  allocation, region state is one table entry, the authority tables hold no object references;
+  liveness is ordinary reachability, so unreachable members of a region or a sealed unit are
+  reclaimable at any time, before or after transfer (§4.12.1, §4.21, §29); §4.17.1 fixes what
+  changes owner, not what survives; escrow validation is scoped to the root's graph so publication
+  never depends on collection timing; registrations are the one explicit retention; regions offer
+  no member enumeration (§28.4).
 
 ### Changed
 

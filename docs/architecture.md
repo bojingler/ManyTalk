@@ -78,6 +78,12 @@ reference. Runtime-protected structures reference each other by id, never by add
   principal, issuer, lifetime, state, grant_class: Ordinary | TransactionLocal(attempt), ledger links, wait_queue }`
 - `SharedRef { region, RW | RO }`, `TransferUnit { region }`, `Endpoint { state, recipient_domain, unit, disposition }`
 
+A region is a logical ownership domain, never a root set: membership is the subdivision tag each
+object carries from allocation, region state is one table entry (so transfer and discard touch no
+object), and liveness is ordinary reachability, so the collector reclaims unreachable members of a
+region or a sealed unit at any time; escrow publication validates only what the root reaches, and
+explicit registrations are the one structure that keeps members alive (ADR-002 amendment).
+
 Each process carries an `AuthorityContext { home_domain, alloc_stack, leases, cache_rd[16],
 cache_wr[16] }`; the two caches are per-operation tag sets (a hit means "this tag may be read" or
 "may be written"), which is what makes the fast path two loads and one compare.

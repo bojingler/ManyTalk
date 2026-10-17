@@ -59,7 +59,7 @@ The specification uses a precise vocabulary. Section references are to
 | Publication | Making effects visible outside the tentative domain (transaction publication, escrow publication, actor publication) | §16.1, §4.18.3, §22.2 |
 | Quiescence | Coordinating in-flight accesses before an authority change takes effect | §4.8, §4.15.3 |
 | Reference language / executor | ManyTalk with Level 0 disabled; the oracle against which speculation is judged | §21.1, §34.2 |
-| Region | A unit of owned storage with one ownership domain; may contain registered subregions and ranges | §4.2, §4.12 |
+| Region | A logical ownership domain: every object carries its region's subdivision tag from allocation; liveness stays ordinary reachability, so unreachable members are reclaimable at any time (ADR-002 amendment); may contain registered subregions and ranges | §4.2, §4.12 |
 | Safe callable | A runtime-protected, repeatedly shareable handle to code plus an immutable capture template, invoked synchronously in the caller's process | §6.9 |
 | Sealed binding | A class-side or global binding that ordinary execution can no longer rebind: sealed after its class's initialisation (the boot phase for the corpus); only code modification rebinds it (ADR-014) | §4.9, §28.3 |
 | Sequential lending | One footprint lent to an ordered sequence of invocations, one exclusive lease at a time | §4.16.4 |
