@@ -123,7 +123,9 @@ the interpreter's contract) fixed these corpus choices:
 - Exceptions: six control primitives plus two always-failing marker primitives (`handlerMarker`,
   `unwindMarker`); every built-in exception carries a typed `#escapeSchema`.
 - Primitive dispatch by selector and arity (`integerArithmetic`, `floatCompare`, `blockValue`, …)
-  keeps the table at 119 entries.
+  keeps the table at 119 entries (123 since the browser's reflection primitives `behaviorPackage`,
+  `methodCategory`, `methodSource` and `methodPrimitiveName` of the same day, ADR-005 bytecode
+  version 2).
 
 ## Reader and compiler notes (M1b, 2026-10-17)
 

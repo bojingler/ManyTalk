@@ -11,8 +11,15 @@
 // from this tab's sessionStorage, or from the token form; it is never shown in a prompt() or
 // logged.
 //
-// The tool modules (`mt-transcript.js`, `mt-workspace.js`) import `client` from this module;
-// this module imports none of them, so there is no import cycle.
+// The tool modules (`mt-transcript.js`, `mt-workspace.js`, `mt-browser.js`) import `client`
+// from this module; this module imports none of them, so there is no import cycle.
+//
+// The main menu (`<nav class="mt-menu" role="tablist">` in index.html) selects one view:
+// Browser (first, selected when the page opens), Workspace (workspace and transcript side by
+// side) or Transcript (full width). The selection is remembered per tab in sessionStorage;
+// the menu is keyboard operable as a tablist (Tab reaches the selected item, Left/Right/Home/End
+// move and select). The one <mt-transcript> element is moved into the pane of the view that
+// shows it, so its contents survive switching views.
 
 const RECONNECT_MIN_MS = 500;
 const RECONNECT_MAX_MS = 10_000;
@@ -277,3 +284,82 @@ if (initialToken) {
   rememberToken(initialToken);
 }
 client.connect(initialToken);
+
+// ---------------------------------------------------------------------------------------------
+// Main menu: one view at a time.
+
+const VIEW_KEY = 'manytalk.view';
+const menu = document.querySelector('.mt-menu');
+
+/** Selects the view `name`; answers the name actually selected. */
+export function selectView(name, focusItem = false) {
+  if (!menu) {
+    return null;
+  }
+  const items = [...menu.querySelectorAll('[role="tab"]')];
+  const names = items.map((item) => item.dataset.view);
+  const chosen = names.includes(name) ? name : names[0];
+  for (const item of items) {
+    const selected = item.dataset.view === chosen;
+    item.setAttribute('aria-selected', String(selected));
+    item.tabIndex = selected ? 0 : -1;
+    if (selected && focusItem) {
+      item.focus();
+    }
+  }
+  for (const panel of document.querySelectorAll('.mt-view')) {
+    panel.hidden = panel.dataset.view !== chosen;
+  }
+  const transcript = document.querySelector('mt-transcript');
+  const host = document.querySelector(`.mt-view[data-view="${chosen}"] .mt-transcript-host`);
+  if (transcript && host && transcript.parentElement !== host) {
+    host.append(transcript);
+  }
+  try {
+    sessionStorage.setItem(VIEW_KEY, chosen);
+  } catch {
+    // Storage unavailable: the selection lives for this page only.
+  }
+  document.dispatchEvent(new CustomEvent('mt-view', { detail: chosen }));
+  return chosen;
+}
+
+/** The view selected now, or null without a menu. */
+export function selectedView() {
+  const item = menu ? menu.querySelector('[role="tab"][aria-selected="true"]') : null;
+  return item ? item.dataset.view : null;
+}
+
+if (menu) {
+  menu.addEventListener('click', (event) => {
+    const item = event.target.closest('[role="tab"]');
+    if (item && menu.contains(item)) {
+      selectView(item.dataset.view);
+    }
+  });
+  menu.addEventListener('keydown', (event) => {
+    const items = [...menu.querySelectorAll('[role="tab"]')];
+    const current = items.findIndex((item) => item.getAttribute('aria-selected') === 'true');
+    let next = current;
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+      next = (current + 1) % items.length;
+    } else if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+      next = (current - 1 + items.length) % items.length;
+    } else if (event.key === 'Home') {
+      next = 0;
+    } else if (event.key === 'End') {
+      next = items.length - 1;
+    } else {
+      return;
+    }
+    event.preventDefault();
+    selectView(items[next].dataset.view, true);
+  });
+  let remembered = '';
+  try {
+    remembered = sessionStorage.getItem(VIEW_KEY) || '';
+  } catch {
+    remembered = '';
+  }
+  selectView(remembered || 'browser');
+}

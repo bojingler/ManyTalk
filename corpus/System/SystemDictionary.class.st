@@ -42,10 +42,27 @@ SystemDictionary >> keys [
 
 { #category : #accessing }
 SystemDictionary >> classNamed: aSymbol [
-	"The class bound to aSymbol, or nil."
+	"The class bound to aSymbol; failing that, a class of that name declared at run time
+	(ValueClass named:..., which no global names); nil when there is none."
 	| value |
-	value := self at: aSymbol ifAbsent: [ ^ nil ].
-	^ value isClass ifTrue: [ value ] ifFalse: [ nil ]
+	value := self at: aSymbol ifAbsent: [ nil ].
+	(value notNil and: [ value isClass ]) ifTrue: [ ^ value ].
+	^ Object allSubclasses detect: [ :each | each name == aSymbol ] ifNone: [ nil ]
+]
+
+{ #category : #'accessing classes' }
+SystemDictionary >> allClasses [
+	"Every class of the image (not the metaclasses), as an Array sorted by name: Object and
+	all its subclasses, including classes declared at run time, which are reachable through
+	their superclass's subclasses although no global names them. A read of protected
+	metadata; the result is a fresh owned Array."
+	^ Object withAllSubclasses sorted: [ :a :b | a name <= b name ]
+]
+
+{ #category : #'accessing classes' }
+SystemDictionary >> allClassesDo: aBlock [
+	"Evaluate aBlock with every class of the image, in name order."
+	self allClasses do: aBlock
 ]
 
 { #category : #private }

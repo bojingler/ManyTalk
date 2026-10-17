@@ -27,9 +27,10 @@
 //! | class object | its metaclass | `Pointers`, `class_side` slots (≥ 15) | `RUNTIME` |
 //! | metaclass object | `Metaclass` | `Pointers`, `Metaclass`'s instance slots (15) | `RUNTIME` |
 //! | method dictionary and its two arrays | `Array` | `Pointers` | `RUNTIME` |
-//! | `CompiledMethod`, `CompiledBlock` | the corpus class | `CompiledCode`, 10 + literals | `RUNTIME` |
+//! | `CompiledMethod`, `CompiledBlock` | the corpus class | `CompiledCode`, 11 header slots + literals | `RUNTIME` |
 //! | bytecodes | `ByteArray` | `Bytes`, completed value | `VALUE` |
 //! | TEMPS array and its pairs, PRAGMAS array and its pairs, PRIMITIVE declaration, block SOURCE span | `Array` | `Pointers` | `RUNTIME` |
+//! | the argument Array of a pragma | `Array` | `Pointers`, identity branch | `VALUE` (read-only, like a literal array: the corpus reads it through `CompiledMethod >> pragmas`) |
 //! | `CaptureManifest` and its arrays (entry triples, home descriptor, nested manifests) | `CaptureManifest` / `Array` | `Pointers`, identity branch | `VALUE` (read-only, set with `freeze` after filling) |
 //! | literal `#( )` array (nested ones too) | `Array` | `Pointers`, identity branch | `VALUE` (read-only, set with `freeze` after filling) |
 //! | global binding, class-variable binding | `Array` (2 slots, `global_binding` layout) | `Pointers` | [`IMAGE_SHARED_TAG`] |
@@ -99,6 +100,10 @@
 //!   `nil` when sources are omitted (`BootOptions::include_sources`); for a block a 2-slot
 //!   Array `[start, end]` of SmallIntegers, the block's byte range in its method's source, or
 //!   `nil` when sources are omitted.
+//! - **CATEGORY** (methods, ADR-005 bytecode version 2): the method's `{ #category : ... }`
+//!   Symbol from the Tonel source (the protocol browsers group selectors by), or `nil` when the
+//!   source declared none (doits). Blocks hold `nil` in the matching **RESERVED** slot so both
+//!   literal frames start at slot 11.
 //! - **HOME_METHOD** (blocks): the `CompiledMethod` object; **HOME_DEPTH** a SmallInteger;
 //!   **CONTAINS_NLR** `true`/`false`.
 //! - **MANIFEST** (blocks): a `CaptureManifest` instance whose slots follow the corpus
@@ -1277,7 +1282,8 @@ impl<B: ImageBuilder> Lowering<'_, B> {
                     class_variables: &self.class_variable_bindings,
                 };
                 let mut code = CodeLowerer::new(&mut *self.b, &mut bindings, classes, self.known);
-                let method = code.lower_method(&planned.method, owner, source)?;
+                let method =
+                    code.lower_method(&planned.method, owner, source, planned.category.as_deref())?;
                 (method, code.stats())
             };
             self.stats.add_code(&code_stats);
@@ -1472,12 +1478,14 @@ impl<'a, B: ImageBuilder> CodeLowerer<'a, B> {
 
     /// Lowers `m` as a method of the class or metaclass object `owner` (its `CLASS` slot).
     /// `source` is stored in `SOURCE` when given; without it the blocks' `SOURCE` spans are
-    /// `nil` too.
+    /// `nil` too. `category` is the method's protocol (`{ #category : ... }`), interned into
+    /// `CATEGORY`; `None` stores `nil` (doits).
     pub fn lower_method(
         &mut self,
         m: &CompiledMethod,
         owner: B::Handle,
         source: Option<&str>,
+        category: Option<&str>,
     ) -> Res<B::Handle, B> {
         let reference = m.reference();
         let class = required(
@@ -1520,6 +1528,11 @@ impl<'a, B: ImageBuilder> CodeLowerer<'a, B> {
             None => self.nil(),
         };
         self.set(object, method::SOURCE, value)?;
+        let value = match category {
+            Some(name) => self.sym(name)?,
+            None => self.nil(),
+        };
+        self.set(object, method::CATEGORY, value)?;
         for (i, literal) in m.literals.iter().enumerate() {
             let value = self.literal(literal, object, &reference, source.is_some())?;
             self.set(object, method::LITERALS_START + i, value)?;
@@ -1566,6 +1579,8 @@ impl<'a, B: ImageBuilder> CodeLowerer<'a, B> {
             self.nil()
         };
         self.set(object, block::SOURCE, value)?;
+        let value = self.nil();
+        self.set(object, block::RESERVED, value)?;
         let mut nested = Vec::new();
         for (i, literal) in compiled.literals.iter().enumerate() {
             let value = self.literal(literal, home, reference, with_source)?;
@@ -1649,11 +1664,14 @@ impl<'a, B: ImageBuilder> CodeLowerer<'a, B> {
         let array = self.array(pragmas.len(), Tag::RUNTIME)?;
         for (i, pragma) in pragmas.iter().enumerate() {
             let selector = self.sym(&pragma.selector)?;
+            // The arguments are literal data the corpus reads (`CompiledMethod >> pragmaAt:`),
+            // so they are a read-only literal array, not a protected runtime table.
             let arguments = self.array(pragma.arguments.len(), Tag::RUNTIME)?;
             for (j, argument) in pragma.arguments.iter().enumerate() {
                 let value = self.literal(argument, home, reference, with_source)?;
                 self.set(arguments, j, value)?;
             }
+            self.b.freeze(arguments)?;
             let pair = self.array_of(&[selector, arguments], Tag::RUNTIME)?;
             self.set(array, i, pair)?;
         }

@@ -178,6 +178,40 @@ SequenceableCollection >> swap: firstIndex with: secondIndex [
 	self at: secondIndex put: temp
 ]
 
+{ #category : #sorting }
+SequenceableCollection >> sorted: sortBlock [
+	"A new Array of my elements ordered by the two-argument sortBlock (true when its first
+	argument may precede its second): a stable top-down merge sort over copies, so the
+	receiver is never modified and a read-only literal sorts like any other sequence."
+	| size half |
+	size := self size.
+	size <= 1 ifTrue: [ ^ Array withAll: self ].
+	half := size // 2.
+	^ self
+		mergeSorted: ((self copyFrom: 1 to: half) sorted: sortBlock)
+		with: ((self copyFrom: half + 1 to: size) sorted: sortBlock)
+		using: sortBlock
+]
+
+{ #category : #private }
+SequenceableCollection >> mergeSorted: left with: right using: sortBlock [
+	"The stable merge of the two sorted Arrays left and right into a new Array: an element of
+	left precedes an element of right unless sortBlock says the right one may not follow it."
+	| result i j |
+	result := Array new: left size + right size.
+	i := 1.
+	j := 1.
+	1 to: result size do: [ :k |
+		(j > right size or: [ i <= left size and: [ sortBlock value: (left at: i) value: (right at: j) ] ])
+			ifTrue: [
+				result at: k put: (left at: i).
+				i := i + 1 ]
+			ifFalse: [
+				result at: k put: (right at: j).
+				j := j + 1 ] ].
+	^ result
+]
+
 { #category : #converting }
 SequenceableCollection >> readStream [
 	^ ReadStream on: self

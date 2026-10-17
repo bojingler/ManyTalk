@@ -1,10 +1,11 @@
 # Web tools
 
 The image is headless; its development tools are a web application the image itself serves
-(mission statement, ADR-008). This guide covers what exists after milestone M1 — the
-**transcript** and the **workspace** — how `manytalk serve` starts them, the URL and token flow,
-the WebSocket protocol of `ToolSession`, the security headers, the interim process model, how
-`--assets-dir` works, and how to add a tool. `SECURITY.md` has the threat model.
+(mission statement, ADR-008). This guide covers what exists after milestone M1 — the view-only
+**system browser**, the **workspace** and the **transcript** behind one main menu — how
+`manytalk serve` starts them, the URL and token flow, the WebSocket protocol of `ToolSession`,
+the security headers, the interim process model, how `--assets-dir` works, and how to add a
+tool. `SECURITY.md` has the threat model.
 
 ## Starting the tools
 
@@ -23,11 +24,26 @@ serving http://127.0.0.1:8765/?token=3f2a9c0d6b8e4f1a7c5d2e9b0a6f4c3d
 press Ctrl-C to stop
 ```
 
-Open the URL in Safari or Chrome. The page shows the connection status, the **Workspace**
-(type `3 + 4`, press **Do it** or Ctrl/Cmd-D; **Print it** or Ctrl/Cmd-P inserts the result
-after the selection) and the **Transcript**, which shows what the image writes to `Transcript`
-(`Transcript show: 'hi'` evaluated in the workspace appears there). Ctrl-C ends the process;
-the operating system closes the listener with it, and the image file is untouched.
+Open the URL in Safari or Chrome. The page shows the connection status and a main menu with
+three items: **Browser** (selected when the page opens), **Workspace** and **Transcript**.
+The Browser shows packages, classes, protocols and selectors of the live image with the class
+definition or method source in a read-only pane; the Workspace view shows the workspace (type
+`3 + 4`, press **Do it** or Ctrl/Cmd-D; **Print it** or Ctrl/Cmd-P inserts the result after
+the selection) next to the transcript, which shows what the image writes to `Transcript`
+(`Transcript show: 'hi'` evaluated in the workspace appears there); the Transcript view shows
+the same transcript full width. Ctrl-C ends the process; the operating system closes the
+listener with it, and the image file is untouched.
+
+## The main menu
+
+`<nav class="mt-menu" role="tablist">` in `index.html` selects one view at a time; `app.js`
+implements it (`selectView`, `selectedView`). The selected item is remembered per browser tab in
+`sessionStorage` (`manytalk.view`), so a reload comes back to the same view and a new tab opens
+on the Browser. Keyboard: Tab reaches the selected item, Left/Right (or Up/Down), Home and End
+move the selection and activate it, as a tablist does; the items are ordinary buttons, so Enter
+and Space work too. There is exactly one `<mt-transcript>` element: the menu moves it into the
+pane of the view that shows it (the Workspace view next to the workspace, the Transcript view
+full width), so its contents survive switching views.
 
 Standard output carries nothing but those two lines: transcript output goes to the browser, and
 errors go to standard error. The token appears nowhere else (SECURITY.md).
@@ -54,16 +70,37 @@ Restarting `serve` rotates the token; an old URL then answers `403`.
 
 | Tool | Element | File | WebSocket operations | Classification |
 |---|---|---|---|---|
+| Browser (view-only) | `<mt-browser>` | `web/mt-browser.js` | `code.packages`, `code.classes`, `code.class`, `code.protocols`, `code.source` | logical reflection (§28.1), read-only: `Smalltalk allClasses`, `Behavior`/`ClassDescription` accessors, `CompiledMethod` protocol and source, value descriptors and escape schemas; nothing is compiled or installed |
 | Transcript | `<mt-transcript>` | `web/mt-transcript.js` | `transcript.subscribe`, `transcript.unsubscribe`; receives `transcript.output` events | logical: program output through the public `Transcript` protocol (`addListener:`) |
 | Workspace | `<mt-workspace>` | `web/mt-workspace.js` | `eval.evaluate` | logical reflection (§28.1): `Compiler evaluate:` in the server's process, with its authority and allocation domain |
-| Connection status and token form | (page glue) | `web/app.js` | `session.ping` | session housekeeping, neither lifecycle nor diagnostic |
+| Main menu, connection status and token form | (page glue) | `web/app.js` | `session.ping` | session housekeeping, neither lifecycle nor diagnostic |
 
-Planned for milestone M7 (ADR-008): `<mt-browser>` over `code.*` (browsing and editing through
-the synchronised code-modification protocol, §28.3, with class-header edits classified per
-§28.6.1), `<mt-inspector>`, `<mt-processes>` over `lifecycle.*` (processes, actors, regions as
-the logical lifecycle APIs expose them) and `diag.*` (workers, attempts, grants, ledger —
-labelled *diagnostics* in the UI, §31: diagnostics are not lifecycle APIs), and
-`<mt-debugger>`. The rule for every operation: anything an application could not observe
+### The browser
+
+Four lists — packages, classes, protocols (with an **Instance** / **Class** side switch) and
+selectors — and a read-only source pane. Selecting a package loads its classes
+(`code.classes`); selecting a class shows its Tonel-style definition and class comment
+(`code.class`) and loads the protocols of the selected side (`code.protocols`, the method
+categories, `as yet unclassified` for a method without one); selecting a protocol lists its
+selectors; selecting a selector shows the method source with its category, primitive and
+pragmas in the heading (`code.source`). Lists are keyboard operable (Tab to a list, Up/Down,
+Home, End). Everything is loaded lazily on selection, a request error is shown in the pane
+with its tag, and the lists reload (keeping the selection where it still exists) whenever the
+connection (re)connects. Classes declared at run time (`ValueClass named:…`) belong to no
+package and appear under `(unpackaged)`. The browser does not edit: no compile, no save, no
+class definition change — that is the editing half planned for M7.
+
+Known limits of this first version, observed in a real browser session on 2026-10-17: the four
+lists are about ten rows tall, so long packages (`Kernel-Exceptions` has 25 classes) need
+scrolling; and the binary selectors (`+`, `-`, `*`, …) are shown but carry no accessible name in
+the selectors list, so screen readers and the `find` tools cannot address them by text.
+
+Planned for milestone M7 (ADR-008): editing in `<mt-browser>` over the rest of `code.*`
+(method saves through the synchronised code-modification protocol, §28.3, class-header edits
+classified per §28.6.1), `<mt-inspector>`, `<mt-processes>` over `lifecycle.*` (processes,
+actors, regions as the logical lifecycle APIs expose them) and `diag.*` (workers, attempts,
+grants, ledger — labelled *diagnostics* in the UI, §31: diagnostics are not lifecycle APIs),
+and `<mt-debugger>`. The rule for every operation: anything an application could not observe
 through the logical APIs is a `diag.*` operation and is shown as such.
 
 ## Protocol
@@ -86,9 +123,55 @@ numbers its requests; the server answers each by id and pushes events without an
 { "id": 4, "result": "pong" }
 ```
 
+The browser's read operations (`code.*`, all read-only):
+
+```json
+{ "id": 5, "op": "code.packages", "args": {} }
+{ "id": 5, "result": [ { "name": "Kernel-Numbers", "classes": 6 }, { "name": "Kernel-Objects", "classes": 12 } ] }
+
+{ "id": 6, "op": "code.classes", "args": { "package": "Kernel-Numbers" } }
+{ "id": 6, "result": [ { "name": "Float", "superclass": "Number", "kind": "value", "category": "Kernel-Numbers" },
+                       { "name": "Integer", "superclass": "Number", "kind": "abstract", "category": "Kernel-Numbers" } ] }
+
+{ "id": 7, "op": "code.class", "args": { "name": "Fraction" } }
+{ "id": 7, "result": { "name": "Fraction", "superclass": "Number", "package": "Kernel-Numbers",
+                       "category": "Kernel-Numbers", "kind": "value", "comment": "I am …",
+                       "instanceVariableNames": [], "classVariableNames": [], "classInstanceVariableNames": [],
+                       "fields": ["numerator", "denominator"], "equalityKey": ["numerator", "denominator"],
+                       "constraints": {}, "domain": "numeric",
+                       "definition": "Class {\n\t#name : #Fraction,\n\t#superclass : #Number,\n\t#kind : #value, …\n}" } }
+
+{ "id": 8, "op": "code.protocols", "args": { "class": "Integer", "side": "instance" } }
+{ "id": 8, "result": [ { "name": "arithmetic", "selectors": ["*", "+", "-", "/", "//", "\\\\", "factorial", "gcd:", "lcm:", "quo:", "rem:"] }, … ] }
+
+{ "id": 9, "op": "code.source", "args": { "class": "Integer", "side": "instance", "selector": "+" } }
+{ "id": 9, "result": { "source": "+ aNumber  \n\t<primitive: #integerArithmetic>\n\t^ aNumber adaptToInteger: self andSend: #+",
+                       "category": "arithmetic", "primitive": "integerArithmetic", "pragmas": [] } }
+
+{ "id": 10, "op": "code.class", "args": { "name": "Nope" } }
+{ "id": 10, "error": { "tag": "notFound", "text": "no class named Nope" } }
+```
+
+Shapes: `code.packages` answers `[{ name, classes }]` sorted by name, with the classes declared
+at run time counted under `(unpackaged)`; `code.classes { package }` answers `[{ name,
+superclass, kind, category }]` sorted by name, `kind` being `identity`, `value` (a concrete value
+class) or `abstract` (a value class without a descriptor); `code.class { name }` answers `{ name,
+superclass, package, category, comment, kind, instanceVariableNames, classVariableNames,
+classInstanceVariableNames, definition }` plus `fields`, `equalityKey`, `constraints` (field →
+constraint, declared ones only) and `domain` (`numeric`, `text`, …, or `nominal`) for a value
+class with a descriptor, and `escapeSchema` `{ tag, delivery, version, fields, omissions,
+causalLimit }` for an exception class with one; `definition` is a Tonel-style class header
+rendered for display (without `#type`, which the corpus cannot read); `code.protocols { class,
+side }` (`side` is `instance` or `class`) answers `[{ name, selectors }]` sorted with sorted
+selectors; `code.source { class, side, selector }` answers `{ source, category, primitive,
+pragmas }` with `source` `null` in an image built with `--no-sources`, `primitive` the
+`primitive:` name or `null`, and `pragmas` as `[{ selector, arguments }]` with the arguments as
+printStrings.
+
 Error tags: `badRequest` (not a JSON object, `op` not a string, `args` not an object, a missing
-argument — the `id` is echoed when there was one, `null` otherwise), `unknownOperation`,
-`evaluationFailed` (the exception's `description`). Compile errors are `evaluationFailed` too:
+or mistyped argument — the `id` is echoed when there was one, `null` otherwise),
+`unknownOperation`, `evaluationFailed` (the exception's `description`), `notFound` (an unknown
+package, class or selector in a `code.*` request). Compile errors are `evaluationFailed` too:
 `Compiler evaluate:` signals `CompilationError`, whose description names position and problem.
 Binary frames are ignored; pings are answered; a close frame is answered and ends the session,
 which then stops listening to the `Transcript`.
@@ -106,7 +189,7 @@ built binary.
 |---|---|
 | `GET /?token=…`, `GET /index.html?token=…` | `200`, the page |
 | `GET /`, `GET /index.html` without the right token | `403` |
-| `GET /web/app.js`, `/web/mt-transcript.js`, `/web/mt-workspace.js`, `/web/style.css` | `200`, the asset with its media type |
+| `GET /web/app.js`, `/web/mt-transcript.js`, `/web/mt-workspace.js`, `/web/mt-browser.js`, `/web/style.css` | `200`, the asset with its media type |
 | `GET /ws?token=…` with the RFC 6455 headers | `101 Switching Protocols`, then frames |
 | `GET /ws` without the right token | `403` (checked first) |
 | `GET /ws?token=…` without the upgrade headers | `400` |
@@ -191,8 +274,9 @@ the page is finished, run `python3 web/embed.py`, rebuild the image and commit t
    (a promise) and subscribes with `client.events.on(eventName, handler)` and
    `client.events.on('client.state', …)` for reconnects; `customElements.define`. No inline
    styles: add classes to `web/style.css`.
-3. **Page.** Add `<mt-<name>>` and `<script type="module" src="/web/mt-<name>.js">` to
-   `web/index.html`, after `app.js`.
+3. **Page.** Add `<mt-<name>>` inside a `<section class="mt-view" data-view="<name>">` panel
+   with a matching `<button role="tab" data-view="<name>">` in the main menu, and
+   `<script type="module" src="/web/mt-<name>.js">` to `web/index.html`, after `app.js`.
 4. **Routing.** Add a row to `ROUTES` in `web/embed.py`, run it, rebuild the image;
    `HttpServerTest` checks the embedded assets are served.
 5. **Documentation.** Add the tool to the table above with its classification, and its
@@ -227,8 +311,11 @@ target/release/manytalk serve --port 8788 &
 python3 tools/browser_check.py 'http://127.0.0.1:8788/?token=…' build/first-light.png
 ```
 
-It waits for the connection, evaluates through the workspace component and through a real click on
-"Do it", reads the transcript pane, collects console errors, exceptions and log entries, and saves a
-screenshot. The protocol-level tests cannot see a page that connects but renders nothing: the
-transcript component once shadowed the DOM's `append` with its own text method, so its output
-element was never attached, and only this check caught it.
+It waits for the connection, records that the Browser is the selected menu item, switches to the
+Workspace view with a real click on the menu item, evaluates through the workspace component and
+through a real click on "Do it", reads the transcript pane, clicks the Browser menu item, selects
+`Kernel-Numbers`, `Integer`, `arithmetic` and `+` through clicks on the list items and checks that
+the source pane shows the class definition and then the method source, collects console errors,
+exceptions and log entries, and saves a screenshot. The protocol-level tests cannot see a page that
+connects but renders nothing: the transcript component once shadowed the DOM's `append` with its
+own text method, so its output element was never attached, and only this check caught it.

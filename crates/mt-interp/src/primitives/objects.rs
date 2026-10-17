@@ -761,6 +761,50 @@ pub fn behavior_category(
     )?)
 }
 
+/// `ClassDescription >> package`: the package Symbol of the class's source directory, or
+/// `nil` for a class declared at run time (`valueClassDeclare`), which belongs to no package.
+pub fn behavior_package(
+    _: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    ret(rt_slot(
+        heap,
+        call.receiver(process),
+        class_object::PACKAGE,
+    )?)
+}
+
+/// `ExceptionEscapeSchema class >> for: anExceptionClass` (§19.11.2): the
+/// `ExceptionEscapeSchema` instance the image builder placed in the argument class's
+/// `DESCRIPTOR` slot, or `nil` when the argument is not a class object or that class
+/// established no schema of its own (schemas are not inherited; a value class's slot holds its
+/// value descriptor, which is not answered here).
+pub fn escape_schema_for(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let class = call.arg(process, 0);
+    if !class.is_reference()
+        || heap.tag(class) != Tag::RUNTIME
+        || heap.len(class) < class_object::SLOT_COUNT
+    {
+        return Ok(PrimResult::Fail);
+    }
+    let descriptor = rt_slot(heap, class, class_object::DESCRIPTOR)?;
+    if descriptor.is_null() || descriptor == interp.nil {
+        return ret(interp.nil);
+    }
+    let schema_class = interp.class_index_of_class(heap, call.receiver(process))?;
+    if heap.class_index_of(descriptor) != Some(schema_class) {
+        return ret(interp.nil);
+    }
+    ret(descriptor)
+}
+
 /// `ClassDescription >> comment` (`''` when none).
 pub fn behavior_comment(
     interp: &mut Interpreter,

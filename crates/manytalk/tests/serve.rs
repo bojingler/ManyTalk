@@ -1,6 +1,7 @@
 //! `manytalk serve` on the built binary: the printed URL, the token-gated page, the public
-//! assets, serving from `--assets-dir`, and one `eval.evaluate` round trip with transcript
-//! output over a hand-rolled RFC 6455 client. Standard library only (ADR-007).
+//! assets, serving from `--assets-dir`, one `eval.evaluate` round trip with transcript output
+//! and one `code.source` round trip (the browser's read-only reflection) over a hand-rolled
+//! RFC 6455 client. Standard library only (ADR-007).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpStream};
@@ -119,6 +120,11 @@ impl Drop for Server {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+/// Whether `haystack` contains `needle`.
+fn contains(haystack: &[u8], needle: &[u8]) -> bool {
+    haystack.windows(needle.len()).any(|w| w == needle)
 }
 
 fn connect(port: u16) -> TcpStream {
@@ -271,6 +277,14 @@ fn serves_the_page_with_the_token_and_evaluates_over_the_websocket() {
         String::from_utf8_lossy(&body)
     );
     assert!(body.windows(14).any(|w| w == b"<mt-transcript"));
+    assert!(contains(&body, b"<mt-browser"));
+    assert!(contains(&body, b"class=\"mt-menu\" role=\"tablist\""));
+    let (status, head, _) = get(port, "/web/mt-browser.js");
+    assert_eq!(status, 200, "{head}");
+    assert!(
+        head.contains("Content-Type: text/javascript; charset=utf-8"),
+        "{head}"
+    );
     let (status, head, body) = get(port, "/web/app.js");
     assert_eq!(status, 200, "{head}");
     assert!(
@@ -319,6 +333,26 @@ fn serves_the_page_with_the_token_and_evaluates_over_the_websocket() {
         r#"{"id": 4, "op": "session.ping", "args": {}}"#,
     );
     assert!(read_text(&mut socket).contains("\"result\":\"pong\""));
+
+    // The browser's reflection: one method source with its category and primitive.
+    send_text(
+        &mut socket,
+        r#"{"id": 5, "op": "code.source", "args": {"class": "Integer", "side": "instance", "selector": "+"}}"#,
+    );
+    let reply = read_text(&mut socket);
+    assert!(reply.contains("\"id\":5"), "{reply}");
+    assert!(reply.contains("\"source\":\"+ aNumber"), "{reply}");
+    assert!(reply.contains("\"category\":\"arithmetic\""), "{reply}");
+    assert!(
+        reply.contains("\"primitive\":\"integerArithmetic\""),
+        "{reply}"
+    );
+    send_text(
+        &mut socket,
+        r#"{"id": 6, "op": "code.class", "args": {"name": "NoSuchClassAnywhere"}}"#,
+    );
+    let reply = read_text(&mut socket);
+    assert!(reply.contains("\"tag\":\"notFound\""), "{reply}");
 
     // A second tab works while the first is open: the server serves connections in turn.
     let (status, _, _) = get(port, &format!("/?token={token}"));

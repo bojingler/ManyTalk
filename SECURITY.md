@@ -37,7 +37,7 @@ The baseline protections, as implemented in milestone M1:
 - **No file access by default.** The image reaches the file system only through the `fileRead`
   primitive, which the CLI refuses unless `manytalk serve --assets-dir <dir>` was given; it then
   reads files inside that directory only (paths are canonicalised and must stay under it), and
-  only the five asset paths of the page are ever mapped to files.
+  only the six asset files of the page (seven request paths) are ever mapped to files.
 - **Bounded input.** Request heads above 16 KiB, bodies above 1 MiB and WebSocket messages above
   the frame limit are refused; a connection that sends nothing for ten seconds is dropped.
 - **No TLS** in the baseline: the traffic never leaves the machine.

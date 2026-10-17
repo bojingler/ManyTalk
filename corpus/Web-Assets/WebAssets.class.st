@@ -8,7 +8,7 @@ Class {
 { #category : #routing }
 WebAssets class >> paths [
 	"Every request path served."
-	^ #('/' '/index.html' '/web/app.js' '/web/mt-transcript.js' '/web/mt-workspace.js' '/web/style.css')
+	^ #('/' '/index.html' '/web/app.js' '/web/mt-transcript.js' '/web/mt-workspace.js' '/web/mt-browser.js' '/web/style.css')
 ]
 
 { #category : #routing }
@@ -19,6 +19,7 @@ WebAssets class >> at: aPath [
 	aPath = '/web/app.js' ifTrue: [ ^ self appJs ].
 	aPath = '/web/mt-transcript.js' ifTrue: [ ^ self mtTranscriptJs ].
 	aPath = '/web/mt-workspace.js' ifTrue: [ ^ self mtWorkspaceJs ].
+	aPath = '/web/mt-browser.js' ifTrue: [ ^ self mtBrowserJs ].
 	aPath = '/web/style.css' ifTrue: [ ^ self styleCss ].
 	^ nil
 ]
@@ -31,6 +32,7 @@ WebAssets class >> contentTypeFor: aPath [
 	aPath = '/web/app.js' ifTrue: [ ^ 'text/javascript; charset=utf-8' ].
 	aPath = '/web/mt-transcript.js' ifTrue: [ ^ 'text/javascript; charset=utf-8' ].
 	aPath = '/web/mt-workspace.js' ifTrue: [ ^ 'text/javascript; charset=utf-8' ].
+	aPath = '/web/mt-browser.js' ifTrue: [ ^ 'text/javascript; charset=utf-8' ].
 	aPath = '/web/style.css' ifTrue: [ ^ 'text/css; charset=utf-8' ].
 	^ nil
 ]
@@ -43,13 +45,14 @@ WebAssets class >> fileNameFor: aPath [
 	aPath = '/web/app.js' ifTrue: [ ^ 'app.js' ].
 	aPath = '/web/mt-transcript.js' ifTrue: [ ^ 'mt-transcript.js' ].
 	aPath = '/web/mt-workspace.js' ifTrue: [ ^ 'mt-workspace.js' ].
+	aPath = '/web/mt-browser.js' ifTrue: [ ^ 'mt-browser.js' ].
 	aPath = '/web/style.css' ifTrue: [ ^ 'style.css' ].
 	^ nil
 ]
 
 { #category : #assets }
 WebAssets class >> indexHtml [
-	"web/index.html, 1653 bytes."
+	"web/index.html, 3449 bytes."
 	^ '<!doctype html>
 <html lang="en">
 <head>
@@ -65,6 +68,17 @@ WebAssets class >> indexHtml [
 <body>
   <header class="mt-header">
     <h1 class="mt-title">ManyTalk</h1>
+    <nav class="mt-menu" role="tablist" aria-label="Tools">
+      <button type="button" class="mt-menu-item" role="tab" id="menu-browser" data-view="browser"
+              aria-controls="view-browser" aria-selected="true"
+              title="System browser: packages, classes, protocols and method sources (read-only)">Browser</button>
+      <button type="button" class="mt-menu-item" role="tab" id="menu-workspace" data-view="workspace"
+              aria-controls="view-workspace" aria-selected="false" tabindex="-1"
+              title="Workspace next to the transcript">Workspace</button>
+      <button type="button" class="mt-menu-item" role="tab" id="menu-transcript" data-view="transcript"
+              aria-controls="view-transcript" aria-selected="false" tabindex="-1"
+              title="Transcript, full width">Transcript</button>
+    </nav>
     <span id="status" class="mt-status" data-state="disconnected" role="status">Not connected</span>
     <form id="token-form" class="mt-token" hidden autocomplete="off">
       <label for="token">Session token</label>
@@ -73,19 +87,33 @@ WebAssets class >> indexHtml [
       <button type="submit" class="mt-button">Connect</button>
     </form>
   </header>
-  <main class="mt-tools">
-    <section class="mt-pane" aria-labelledby="workspace-heading">
-      <h2 id="workspace-heading" class="mt-pane-title">Workspace</h2>
-      <mt-workspace></mt-workspace>
+  <main class="mt-views">
+    <section id="view-browser" class="mt-view mt-tools" role="tabpanel" aria-labelledby="menu-browser" data-view="browser">
+      <section class="mt-pane mt-pane-full" aria-labelledby="browser-heading">
+        <h2 id="browser-heading" class="mt-pane-title">Browser</h2>
+        <mt-browser></mt-browser>
+      </section>
     </section>
-    <section class="mt-pane" aria-labelledby="transcript-heading">
-      <h2 id="transcript-heading" class="mt-pane-title">Transcript</h2>
-      <mt-transcript></mt-transcript>
+    <section id="view-workspace" class="mt-view mt-tools" role="tabpanel" aria-labelledby="menu-workspace" data-view="workspace" hidden>
+      <section class="mt-pane" aria-labelledby="workspace-heading">
+        <h2 id="workspace-heading" class="mt-pane-title">Workspace</h2>
+        <mt-workspace></mt-workspace>
+      </section>
+      <section class="mt-pane mt-transcript-host" aria-labelledby="transcript-heading">
+        <h2 id="transcript-heading" class="mt-pane-title">Transcript</h2>
+        <mt-transcript></mt-transcript>
+      </section>
+    </section>
+    <section id="view-transcript" class="mt-view mt-tools" role="tabpanel" aria-labelledby="menu-transcript" data-view="transcript" hidden>
+      <section class="mt-pane mt-pane-full mt-transcript-host" aria-labelledby="transcript-full-heading">
+        <h2 id="transcript-full-heading" class="mt-pane-title">Transcript</h2>
+      </section>
     </section>
   </main>
   <script type="module" src="/web/app.js"></script>
   <script type="module" src="/web/mt-transcript.js"></script>
   <script type="module" src="/web/mt-workspace.js"></script>
+  <script type="module" src="/web/mt-browser.js"></script>
 </body>
 </html>
 ' utf8Encoded
@@ -93,7 +121,7 @@ WebAssets class >> indexHtml [
 
 { #category : #assets }
 WebAssets class >> appJs [
-	"web/app.js, 7678 bytes."
+	"web/app.js, 10903 bytes."
 	^ '// ManyTalk web tools: the WebSocket client and the page glue (ADR-008).
 //
 // Protocol, one WebSocket per tab:
@@ -107,8 +135,15 @@ WebAssets class >> appJs [
 // from this tab''s sessionStorage, or from the token form; it is never shown in a prompt() or
 // logged.
 //
-// The tool modules (`mt-transcript.js`, `mt-workspace.js`) import `client` from this module;
-// this module imports none of them, so there is no import cycle.
+// The tool modules (`mt-transcript.js`, `mt-workspace.js`, `mt-browser.js`) import `client`
+// from this module; this module imports none of them, so there is no import cycle.
+//
+// The main menu (`<nav class="mt-menu" role="tablist">` in index.html) selects one view:
+// Browser (first, selected when the page opens), Workspace (workspace and transcript side by
+// side) or Transcript (full width). The selection is remembered per tab in sessionStorage;
+// the menu is keyboard operable as a tablist (Tab reaches the selected item, Left/Right/Home/End
+// move and select). The one <mt-transcript> element is moved into the pane of the view that
+// shows it, so its contents survive switching views.
 
 const RECONNECT_MIN_MS = 500;
 const RECONNECT_MAX_MS = 10_000;
@@ -373,6 +408,85 @@ if (initialToken) {
   rememberToken(initialToken);
 }
 client.connect(initialToken);
+
+// ---------------------------------------------------------------------------------------------
+// Main menu: one view at a time.
+
+const VIEW_KEY = ''manytalk.view'';
+const menu = document.querySelector(''.mt-menu'');
+
+/** Selects the view `name`; answers the name actually selected. */
+export function selectView(name, focusItem = false) {
+  if (!menu) {
+    return null;
+  }
+  const items = [...menu.querySelectorAll(''[role="tab"]'')];
+  const names = items.map((item) => item.dataset.view);
+  const chosen = names.includes(name) ? name : names[0];
+  for (const item of items) {
+    const selected = item.dataset.view === chosen;
+    item.setAttribute(''aria-selected'', String(selected));
+    item.tabIndex = selected ? 0 : -1;
+    if (selected && focusItem) {
+      item.focus();
+    }
+  }
+  for (const panel of document.querySelectorAll(''.mt-view'')) {
+    panel.hidden = panel.dataset.view !== chosen;
+  }
+  const transcript = document.querySelector(''mt-transcript'');
+  const host = document.querySelector(`.mt-view[data-view="${chosen}"] .mt-transcript-host`);
+  if (transcript && host && transcript.parentElement !== host) {
+    host.append(transcript);
+  }
+  try {
+    sessionStorage.setItem(VIEW_KEY, chosen);
+  } catch {
+    // Storage unavailable: the selection lives for this page only.
+  }
+  document.dispatchEvent(new CustomEvent(''mt-view'', { detail: chosen }));
+  return chosen;
+}
+
+/** The view selected now, or null without a menu. */
+export function selectedView() {
+  const item = menu ? menu.querySelector(''[role="tab"][aria-selected="true"]'') : null;
+  return item ? item.dataset.view : null;
+}
+
+if (menu) {
+  menu.addEventListener(''click'', (event) => {
+    const item = event.target.closest(''[role="tab"]'');
+    if (item && menu.contains(item)) {
+      selectView(item.dataset.view);
+    }
+  });
+  menu.addEventListener(''keydown'', (event) => {
+    const items = [...menu.querySelectorAll(''[role="tab"]'')];
+    const current = items.findIndex((item) => item.getAttribute(''aria-selected'') === ''true'');
+    let next = current;
+    if (event.key === ''ArrowRight'' || event.key === ''ArrowDown'') {
+      next = (current + 1) % items.length;
+    } else if (event.key === ''ArrowLeft'' || event.key === ''ArrowUp'') {
+      next = (current - 1 + items.length) % items.length;
+    } else if (event.key === ''Home'') {
+      next = 0;
+    } else if (event.key === ''End'') {
+      next = items.length - 1;
+    } else {
+      return;
+    }
+    event.preventDefault();
+    selectView(items[next].dataset.view, true);
+  });
+  let remembered = '''';
+  try {
+    remembered = sessionStorage.getItem(VIEW_KEY) || '''';
+  } catch {
+    remembered = '''';
+  }
+  selectView(remembered || ''browser'');
+}
 ' utf8Encoded
 ]
 
@@ -605,8 +719,483 @@ customElements.define(''mt-workspace'', MtWorkspace);
 ]
 
 { #category : #assets }
+WebAssets class >> mtBrowserJs [
+	"web/mt-browser.js, 17681 bytes."
+	^ '// <mt-browser>: a view-only system browser over the image''s logical reflection (§28.1):
+// four lists (packages, classes, protocols with an instance/class side switch, selectors) and a
+// read-only source pane that shows the class definition and comment while no selector is
+// selected and the method source (with its category, primitive and pragmas) once one is.
+// Everything is loaded lazily through the code.* operations (docs/web-tools.md):
+//   code.packages  {}                         → [{ name, classes }]
+//   code.classes   { package }                → [{ name, superclass, kind, category }]
+//   code.class     { name }                   → { definition, comment, ... }
+//   code.protocols { class, side }            → [{ name, selectors }]
+//   code.source    { class, side, selector }  → { source, category, primitive, pragmas }
+// Request errors are shown in the source pane; the lists reload when the connection
+// (re)connects. Editing is not offered: nothing here compiles or installs code (milestone M7).
+//
+// Light DOM only (the strict Content-Security-Policy forbids inline styles): the classes live
+// in style.css under .mt-browser-* and .mt-list*. No method of this class carries a DOM method
+// name (append, remove, focus, click, ...): a method named append would shadow Element.append,
+// which #build relies on, and the element would render nothing (see mt-transcript.js).
+
+import { client } from ''./app.js'';
+
+const LISTS = [''packages'', ''classes'', ''protocols'', ''selectors''];
+const SIDES = [''instance'', ''class''];
+
+class MtBrowser extends HTMLElement {
+  #lists = {};
+  #sideButtons = [];
+  #heading = null;
+  #text = null;
+  #status = null;
+  #unsubscribe = [];
+  #generation = 0;
+  #selection = { package: null, klass: null, side: ''instance'', protocol: null, selector: null };
+  #classInfo = null;
+
+  connectedCallback() {
+    if (this.#text === null) {
+      this.#build();
+    }
+    this.#unsubscribe.push(
+      client.events.on(''client.state'', (state) => {
+        if (state === ''connected'') {
+          this.refresh();
+        }
+      }),
+    );
+    if (client.isConnected) {
+      this.refresh();
+    } else {
+      this.#showText(''Connecting to the image…'', '''');
+    }
+  }
+
+  disconnectedCallback() {
+    for (const unsubscribe of this.#unsubscribe) {
+      unsubscribe();
+    }
+    this.#unsubscribe = [];
+  }
+
+  /** The current selection: package, klass (class name), side, protocol, selector. */
+  get selection() {
+    return { ...this.#selection };
+  }
+
+  /** Reloads the package list and re-applies the current selection as far as it still exists. */
+  async refresh() {
+    const generation = ++this.#generation;
+    const previous = { ...this.#selection };
+    this.#setStatus(''Loading packages'', ''busy'');
+    try {
+      const packages = await client.request(''code.packages'');
+      if (generation !== this.#generation) {
+        return;
+      }
+      const names = packages.map((entry) => entry.name);
+      this.#fillList(''packages'', packages.map((entry) => ({
+        value: entry.name,
+        label: entry.name,
+        detail: String(entry.classes),
+      })), previous.package);
+      this.#setStatus('''', ''idle'');
+      if (previous.package !== null && names.includes(previous.package)) {
+        await this.selectPackage(previous.package, previous);
+      } else {
+        this.#selection = { package: null, klass: null, side: previous.side, protocol: null, selector: null };
+        this.#fillList(''classes'', [], null);
+        this.#fillList(''protocols'', [], null);
+        this.#fillList(''selectors'', [], null);
+        this.#showText(`${names.length} packages. Select a package to browse its classes.`, ''Browser'');
+      }
+    } catch (error) {
+      this.#showError(error);
+    }
+  }
+
+  /** Selects a package and loads its classes; `restore` re-applies a deeper selection. */
+  async selectPackage(name, restore = null) {
+    this.#selection = { package: name, klass: null, side: this.#selection.side, protocol: null, selector: null };
+    this.#classInfo = null;
+    this.#markSelected(''packages'', name);
+    this.#fillList(''classes'', [], null);
+    this.#fillList(''protocols'', [], null);
+    this.#fillList(''selectors'', [], null);
+    this.#setStatus(`Loading classes of ${name}`, ''busy'');
+    try {
+      const classes = await client.request(''code.classes'', { package: name });
+      if (this.#selection.package !== name) {
+        return;
+      }
+      this.#fillList(''classes'', classes.map((entry) => ({
+        value: entry.name,
+        label: entry.name,
+        detail: entry.kind === ''identity'' ? '''' : entry.kind,
+        title: entry.superclass ? `${entry.name} inherits from ${entry.superclass}` : entry.name,
+      })), null);
+      this.#setStatus('''', ''idle'');
+      const wanted = restore && classes.some((entry) => entry.name === restore.klass) ? restore.klass : null;
+      if (wanted !== null) {
+        await this.selectClass(wanted, restore);
+      } else {
+        this.#showText(`${classes.length} classes in ${name}. Select a class to see its definition.`, name);
+      }
+    } catch (error) {
+      this.#showError(error);
+    }
+  }
+
+  /** Selects a class: shows its definition and comment and loads the protocols of the side. */
+  async selectClass(name, restore = null) {
+    this.#selection = { ...this.#selection, klass: name, protocol: null, selector: null };
+    this.#markSelected(''classes'', name);
+    this.#fillList(''protocols'', [], null);
+    this.#fillList(''selectors'', [], null);
+    this.#setStatus(`Loading ${name}`, ''busy'');
+    try {
+      const [info, protocols] = await Promise.all([
+        client.request(''code.class'', { name }),
+        client.request(''code.protocols'', { class: name, side: this.#selection.side }),
+      ]);
+      if (this.#selection.klass !== name) {
+        return;
+      }
+      this.#classInfo = info;
+      this.#showClass(info);
+      this.#fillProtocols(protocols);
+      this.#setStatus('''', ''idle'');
+      if (restore && protocols.some((entry) => entry.name === restore.protocol)) {
+        this.selectProtocol(restore.protocol);
+        const protocol = protocols.find((entry) => entry.name === restore.protocol);
+        if (restore.selector && protocol.selectors.includes(restore.selector)) {
+          await this.selectSelector(restore.selector);
+        }
+      }
+    } catch (error) {
+      this.#showError(error);
+    }
+  }
+
+  /** Switches between the instance and the class side of the selected class. */
+  async selectSide(side) {
+    if (!SIDES.includes(side) || side === this.#selection.side) {
+      return;
+    }
+    this.#selection = { ...this.#selection, side, protocol: null, selector: null };
+    for (const button of this.#sideButtons) {
+      button.setAttribute(''aria-pressed'', String(button.dataset.side === side));
+    }
+    this.#fillList(''protocols'', [], null);
+    this.#fillList(''selectors'', [], null);
+    const name = this.#selection.klass;
+    if (name === null) {
+      return;
+    }
+    this.#setStatus(`Loading ${name} ${side} side`, ''busy'');
+    try {
+      const protocols = await client.request(''code.protocols'', { class: name, side });
+      if (this.#selection.klass !== name || this.#selection.side !== side) {
+        return;
+      }
+      this.#fillProtocols(protocols);
+      if (this.#classInfo) {
+        this.#showClass(this.#classInfo);
+      }
+      this.#setStatus('''', ''idle'');
+    } catch (error) {
+      this.#showError(error);
+    }
+  }
+
+  /** Selects a protocol: lists its selectors (already loaded with the protocols). */
+  selectProtocol(name) {
+    const item = this.#lists.protocols.querySelector(`[data-value="${cssEscape(name)}"]`);
+    if (!item) {
+      return;
+    }
+    this.#selection = { ...this.#selection, protocol: name, selector: null };
+    this.#markSelected(''protocols'', name);
+    const selectors = JSON.parse(item.dataset.selectors);
+    this.#fillList(''selectors'', selectors.map((selector) => ({ value: selector, label: selector })), null);
+    if (this.#classInfo) {
+      this.#showClass(this.#classInfo);
+    }
+  }
+
+  /** Selects a selector and shows the method source. */
+  async selectSelector(selector) {
+    const { klass, side } = this.#selection;
+    if (klass === null) {
+      return;
+    }
+    this.#selection = { ...this.#selection, selector };
+    this.#markSelected(''selectors'', selector);
+    this.#setStatus(`Loading ${klass}${side === ''class'' ? '' class'' : ''''}>>${selector}`, ''busy'');
+    try {
+      const method = await client.request(''code.source'', { class: klass, side, selector });
+      if (this.#selection.klass !== klass || this.#selection.side !== side || this.#selection.selector !== selector) {
+        return;
+      }
+      this.#showMethod(klass, side, selector, method);
+      this.#setStatus('''', ''idle'');
+    } catch (error) {
+      this.#showError(error);
+    }
+  }
+
+  // -------------------------------------------------------------------------------------------
+
+  #fillProtocols(protocols) {
+    this.#fillList(''protocols'', protocols.map((entry) => ({
+      value: entry.name,
+      label: entry.name,
+      detail: String(entry.selectors.length),
+      data: { selectors: JSON.stringify(entry.selectors) },
+    })), null);
+  }
+
+  #showClass(info) {
+    const side = this.#selection.side === ''class'' ? '' class'' : '''';
+    const parts = [info.package, info.kind];
+    if (info.kind === ''value'' && info.domain) {
+      parts.push(`domain ${info.domain}`);
+    }
+    this.#heading.textContent = `${info.name}${side}  ·  ${parts.filter(Boolean).join(''  ·  '')}`;
+    const lines = [info.definition];
+    if (info.comment) {
+      lines.push('''', `"${info.comment.replace(/"/g, ''""'')}"`);
+    }
+    if (info.escapeSchema) {
+      const schema = info.escapeSchema;
+      const fields = Object.entries(schema.fields ?? {}).map(([field, kind]) => `${field}: ${kind}`).join('', '');
+      lines.push('''', `Escape schema #${schema.tag} (${schema.delivery ?? ''unspecified''} delivery, version ${schema.version ?? ''?''})`
+        + (fields ? `: ${fields}` : ''''));
+    }
+    if (Array.isArray(info.fields)) {
+      lines.push('''', `Value fields: ${info.fields.join('', '') || ''(none)''}; equality key: ${(info.equalityKey ?? []).join('', '') || ''(none)''}`);
+    }
+    this.#text.textContent = lines.join(''\n'');
+    this.#text.dataset.kind = ''class'';
+  }
+
+  #showMethod(klass, side, selector, method) {
+    const head = `${klass}${side === ''class'' ? '' class'' : ''''} >> ${selector}`;
+    const parts = [method.category ?? ''as yet unclassified''];
+    if (method.primitive) {
+      parts.push(`primitive ${method.primitive}`);
+    }
+    for (const pragma of method.pragmas ?? []) {
+      parts.push(formatPragma(pragma));
+    }
+    this.#heading.textContent = `${head}  ·  ${parts.join(''  ·  '')}`;
+    this.#text.textContent = typeof method.source === ''string''
+      ? method.source
+      : ''(this image was built without sources: manytalk build --no-sources)'';
+    this.#text.dataset.kind = ''method'';
+  }
+
+  #showText(text, heading) {
+    this.#heading.textContent = heading;
+    this.#text.textContent = text;
+    this.#text.dataset.kind = ''info'';
+  }
+
+  #showError(error) {
+    const message = error && error.message ? error.message : String(error);
+    const tag = error && error.tag ? ` [${error.tag}]` : '''';
+    this.#setStatus(`${message}${tag}`, ''error'');
+    this.#heading.textContent = ''Request failed'';
+    this.#text.textContent = `${message}${tag}`;
+    this.#text.dataset.kind = ''error'';
+  }
+
+  #setStatus(text, kind) {
+    this.#status.textContent = text;
+    this.#status.dataset.kind = kind;
+  }
+
+  /** Replaces the items of a list; each item is { value, label, detail?, title?, data? }. */
+  #fillList(name, items, selected) {
+    const list = this.#lists[name];
+    list.replaceChildren();
+    for (const item of items) {
+      const li = document.createElement(''li'');
+      li.className = ''mt-list-item'';
+      li.setAttribute(''role'', ''option'');
+      li.dataset.value = item.value;
+      li.setAttribute(''aria-selected'', String(item.value === selected));
+      li.tabIndex = -1;
+      if (item.title) {
+        li.title = item.title;
+      }
+      for (const [key, value] of Object.entries(item.data ?? {})) {
+        li.dataset[key] = value;
+      }
+      const label = document.createElement(''span'');
+      label.className = ''mt-list-label'';
+      label.textContent = item.label;
+      li.append(label);
+      if (item.detail) {
+        const detail = document.createElement(''span'');
+        detail.className = ''mt-list-detail'';
+        detail.textContent = item.detail;
+        li.append(detail);
+      }
+      list.append(li);
+    }
+    list.dataset.count = String(items.length);
+  }
+
+  #markSelected(name, value) {
+    for (const item of this.#lists[name].children) {
+      const selected = item.dataset.value === value;
+      item.setAttribute(''aria-selected'', String(selected));
+      if (selected) {
+        item.scrollIntoView({ block: ''nearest'' });
+      }
+    }
+  }
+
+  #activate(name, value) {
+    if (name === ''packages'') {
+      this.selectPackage(value);
+    } else if (name === ''classes'') {
+      this.selectClass(value);
+    } else if (name === ''protocols'') {
+      this.selectProtocol(value);
+    } else if (name === ''selectors'') {
+      this.selectSelector(value);
+    }
+  }
+
+  #onListKeyDown(name, event) {
+    const list = this.#lists[name];
+    const items = [...list.children];
+    if (items.length === 0) {
+      return;
+    }
+    const current = items.findIndex((item) => item.getAttribute(''aria-selected'') === ''true'');
+    let next = current;
+    if (event.key === ''ArrowDown'') {
+      next = Math.min(items.length - 1, current + 1);
+    } else if (event.key === ''ArrowUp'') {
+      next = Math.max(0, current - 1);
+    } else if (event.key === ''Home'') {
+      next = 0;
+    } else if (event.key === ''End'') {
+      next = items.length - 1;
+    } else {
+      return;
+    }
+    event.preventDefault();
+    if (next !== current) {
+      this.#activate(name, items[next].dataset.value);
+    }
+  }
+
+  #build() {
+    this.classList.add(''mt-tool'', ''mt-browser'');
+    const lists = document.createElement(''div'');
+    lists.className = ''mt-browser-lists'';
+    const titles = { packages: ''Packages'', classes: ''Classes'', protocols: ''Protocols'', selectors: ''Selectors'' };
+    for (const name of LISTS) {
+      const column = document.createElement(''div'');
+      column.className = ''mt-browser-column'';
+      column.dataset.list = name;
+      const head = document.createElement(''div'');
+      head.className = ''mt-browser-column-head'';
+      const title = document.createElement(''h3'');
+      title.className = ''mt-browser-column-title'';
+      title.id = `browser-${name}-title`;
+      title.textContent = titles[name];
+      head.append(title);
+      if (name === ''protocols'') {
+        head.append(this.#buildSideSwitch());
+      }
+      const list = document.createElement(''ul'');
+      list.className = ''mt-list'';
+      list.setAttribute(''role'', ''listbox'');
+      list.setAttribute(''aria-labelledby'', title.id);
+      list.tabIndex = 0;
+      list.dataset.list = name;
+      list.addEventListener(''click'', (event) => {
+        const item = event.target.closest(''.mt-list-item'');
+        if (item && list.contains(item)) {
+          this.#activate(name, item.dataset.value);
+        }
+      });
+      list.addEventListener(''keydown'', (event) => this.#onListKeyDown(name, event));
+      this.#lists[name] = list;
+      column.append(head, list);
+      lists.append(column);
+    }
+
+    const source = document.createElement(''div'');
+    source.className = ''mt-browser-source'';
+    this.#heading = document.createElement(''div'');
+    this.#heading.className = ''mt-browser-heading'';
+    this.#text = document.createElement(''pre'');
+    this.#text.className = ''mt-browser-text'';
+    this.#text.tabIndex = 0;
+    this.#text.setAttribute(''aria-label'', ''Source'');
+    this.#text.dataset.kind = ''info'';
+    source.append(this.#heading, this.#text);
+
+    this.#status = document.createElement(''div'');
+    this.#status.className = ''mt-browser-status'';
+    this.#status.setAttribute(''role'', ''status'');
+    this.#status.dataset.kind = ''idle'';
+
+    this.append(lists, source, this.#status);
+  }
+
+  #buildSideSwitch() {
+    const group = document.createElement(''div'');
+    group.className = ''mt-side-switch'';
+    group.setAttribute(''role'', ''group'');
+    group.setAttribute(''aria-label'', ''Side'');
+    for (const side of SIDES) {
+      const button = document.createElement(''button'');
+      button.type = ''button'';
+      button.className = ''mt-side-button'';
+      button.dataset.side = side;
+      button.textContent = side === ''instance'' ? ''Instance'' : ''Class'';
+      button.title = side === ''instance'' ? ''Instance-side methods'' : ''Class-side methods (the metaclass)'';
+      button.setAttribute(''aria-pressed'', String(side === this.#selection.side));
+      button.addEventListener(''click'', () => this.selectSide(side));
+      this.#sideButtons.push(button);
+      group.append(button);
+    }
+    return group;
+  }
+}
+
+/** `<conforms: ''F-34.3-047''>` from { selector, arguments }; keyword parts interleave the arguments. */
+function formatPragma(pragma) {
+  const selector = String(pragma.selector ?? '''');
+  const args = Array.isArray(pragma.arguments) ? pragma.arguments : [];
+  if (!selector.endsWith('':'') || args.length === 0) {
+    return `<${selector}${args.length ? ` ${args.join('' '')}` : ''''}>`;
+  }
+  const parts = selector.split('':'').filter(Boolean);
+  const words = parts.map((part, i) => `${part}: ${args[i] ?? ''''}`);
+  return `<${words.join('' '')}>`;
+}
+
+function cssEscape(text) {
+  return typeof CSS !== ''undefined'' && CSS.escape ? CSS.escape(text) : text.replace(/["\\]/g, ''\\$&'');
+}
+
+customElements.define(''mt-browser'', MtBrowser);
+' utf8Encoded
+]
+
+{ #category : #assets }
 WebAssets class >> styleCss [
-	"web/style.css, 4281 bytes."
+	"web/style.css, 8057 bytes."
 	^ '/* ManyTalk web tools. Light and dark follow the system; no external fonts or resources. */
 
 :root {
@@ -723,6 +1312,57 @@ body {
   font: 13px var(--mt-mono);
 }
 
+.mt-menu {
+  display: flex;
+  gap: 4px;
+  padding: 2px;
+  border: 1px solid var(--mt-border);
+  border-radius: 6px;
+  background: var(--mt-bg);
+}
+
+.mt-menu-item {
+  padding: 3px 12px;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--mt-muted);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+
+.mt-menu-item:hover {
+  color: var(--mt-fg);
+}
+
+.mt-menu-item[aria-selected="true"] {
+  background: var(--mt-pane);
+  border-color: var(--mt-border);
+  color: var(--mt-fg);
+}
+
+.mt-menu-item:focus-visible {
+  outline: 2px solid var(--mt-focus);
+  outline-offset: 1px;
+}
+
+.mt-views {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.mt-view {
+  flex: 1;
+  min-height: 0;
+}
+
+.mt-view[hidden] {
+  display: none;
+}
+
 .mt-tools {
   flex: 1;
   display: grid;
@@ -730,6 +1370,10 @@ body {
   gap: 16px;
   padding: 16px;
   min-height: 0;
+}
+
+.mt-pane-full {
+  grid-column: 1 / -1;
 }
 
 .mt-pane {
@@ -784,7 +1428,10 @@ body {
 .mt-button:focus-visible,
 .mt-token input:focus-visible,
 .mt-workspace-text:focus-visible,
-.mt-transcript-output:focus-visible {
+.mt-transcript-output:focus-visible,
+.mt-list:focus-visible,
+.mt-browser-text:focus-visible,
+.mt-side-button:focus-visible {
   outline: 2px solid var(--mt-focus);
   outline-offset: 1px;
 }
@@ -837,6 +1484,171 @@ body {
   .mt-token input {
     min-width: 0;
     width: 100%;
+  }
+}
+
+/* Browser */
+
+.mt-browser-lists {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  height: 240px;
+  border-bottom: 1px solid var(--mt-border);
+}
+
+.mt-browser-column {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  border-right: 1px solid var(--mt-border);
+}
+
+.mt-browser-column:last-child {
+  border-right: 0;
+}
+
+.mt-browser-column-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--mt-border);
+  background: var(--mt-bg);
+}
+
+.mt-browser-column-title {
+  margin: 0;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--mt-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.mt-side-switch {
+  display: flex;
+  gap: 2px;
+}
+
+.mt-side-button {
+  padding: 1px 8px;
+  border: 1px solid var(--mt-border);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--mt-muted);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.mt-side-button[aria-pressed="true"] {
+  background: var(--mt-accent);
+  border-color: var(--mt-accent);
+  color: var(--mt-accent-fg);
+}
+
+.mt-list {
+  flex: 1;
+  margin: 0;
+  padding: 4px 0;
+  overflow: auto;
+  list-style: none;
+  font: 13px/1.4 var(--mt-mono);
+}
+
+.mt-list-item {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 1px 10px;
+  cursor: default;
+  white-space: nowrap;
+}
+
+.mt-list-item:hover {
+  background: var(--mt-bg);
+}
+
+.mt-list-item[aria-selected="true"] {
+  background: var(--mt-accent);
+  color: var(--mt-accent-fg);
+}
+
+.mt-list-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.mt-list-detail {
+  flex: none;
+  font-size: 11px;
+  opacity: 0.7;
+}
+
+.mt-browser-source {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.mt-browser-heading {
+  min-height: 1.6em;
+  padding: 6px 12px;
+  border-bottom: 1px solid var(--mt-border);
+  font: 13px/1.4 var(--mt-mono);
+  color: var(--mt-muted);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.mt-browser-text {
+  flex: 1;
+  min-height: 16em;
+  margin: 0;
+  padding: 12px;
+  overflow: auto;
+  font: 13px/1.5 var(--mt-mono);
+  white-space: pre-wrap;
+  word-break: break-word;
+  tab-size: 4;
+}
+
+.mt-browser-text[data-kind="error"] {
+  color: var(--mt-error);
+}
+
+.mt-browser-text[data-kind="info"] {
+  color: var(--mt-muted);
+}
+
+.mt-browser-status {
+  min-height: 1.6em;
+  padding: 4px 12px;
+  border-top: 1px solid var(--mt-border);
+  font-size: 12px;
+  color: var(--mt-muted);
+}
+
+.mt-browser-status[data-kind="error"] {
+  color: var(--mt-error);
+}
+
+@media (max-width: 900px) {
+  .mt-browser-lists {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    height: auto;
+  }
+
+  .mt-browser-column {
+    height: 160px;
+    border-bottom: 1px solid var(--mt-border);
+  }
+
+  .mt-browser-column:nth-child(2n) {
+    border-right: 0;
   }
 }
 ' utf8Encoded

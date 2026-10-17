@@ -118,6 +118,40 @@ What landed with `manytalk serve` (work stream E2), and the interim it records:
   the first is connected, checks that standard output holds nothing but the URL and the hint,
   and serves a modified `style.css` from `--assets-dir`.
 
+## Implementation notes (view-only browser, 2026-10-17)
+
+The read half of `<mt-browser>` landed after M1 closed (work stream E3), with the owner's
+decision of 2026-10-17 to build it in the corpus over logical reflection (§28.1) rather than as
+a stand-alone file viewer:
+
+- **Operations.** `ToolSession` dispatches the read-only `code.*` operations `code.packages`,
+  `code.classes`, `code.class`, `code.protocols` and `code.source` (shapes in
+  `docs/web-tools.md`), answering `notFound` for an unknown package, class or selector and
+  `badRequest` for a missing or mistyped argument. They are built on corpus reflection only:
+  `Smalltalk allClasses` / `allClassesDo:` (`Object withAllSubclasses`, so classes declared at
+  run time, which no global names, are included under `(unpackaged)`), `ClassDescription >>
+  package`, `Behavior >> protocols` / `selectorsInProtocol:` (grouping by `CompiledMethod >>
+  category`, `as yet unclassified` for `nil`), `CompiledMethod >> sourceCode` / `primitiveName`,
+  `ValueObject class >> valueDescriptor` and `ExceptionEscapeSchema class >> for:`. No editing:
+  nothing is compiled or installed, and the editing half (method saves through §28.3,
+  class-header edits classified per §28.6.1) remains in milestone M7.
+- **Page.** `index.html` gained a main menu (`<nav class="mt-menu" role="tablist">`, page glue in
+  `app.js`) with the items Browser (first, selected when the page opens), Workspace (workspace
+  and transcript side by side) and Transcript (full width); the selection is kept per tab in
+  `sessionStorage` and the menu is keyboard operable as a tablist. `web/mt-browser.js` is the
+  fourth module (light DOM, no inline style, no DOM method names on the element); it is routed
+  as `/web/mt-browser.js` through `web/embed.py`, so the public asset table has seven paths
+  for six files.
+- **Prerequisites that landed with it.** Method protocols in the image (ADR-005 bytecode
+  version 2: the `CATEGORY` slot), the primitives `behaviorPackage`, `methodCategory`,
+  `methodSource`, `methodPrimitiveName`, the implementation of the documented `escapeSchemaFor`,
+  pragma argument arrays lowered read-only so `CompiledMethod >> pragmas` is usable from the
+  corpus, and `Collection >> sorted:` / `sorted` (a pure merge sort answering a new Array).
+- **Verification.** `ToolSessionTest` covers every operation over a `RecordingConnection`
+  (happy path and `notFound`), `crates/manytalk/tests/serve.rs` performs one `code.source` and
+  one `notFound` round trip over a real socket, and `tools/browser_check.py` drives the menu and
+  the browser down to a method source in headless Chrome.
+
 ## Open questions
 
 - Passing the network error kind into the image (for example `<primitive: #name error: code>`).

@@ -188,6 +188,11 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         objects::behavior_comment,
     ),
     entry(
+        "behaviorPackage",
+        E::ImmutableRead,
+        objects::behavior_package,
+    ),
+    entry(
         "classVariableNames",
         E::ImmutableRead,
         objects::class_variable_names,
@@ -373,6 +378,13 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("methodSelector", E::ImmutableRead, blocks::method_selector),
     entry("methodClass", E::ImmutableRead, blocks::method_class),
     entry("methodNumArgs", E::ImmutableRead, blocks::method_num_args),
+    entry("methodCategory", E::ImmutableRead, blocks::method_category),
+    entry("methodSource", E::ImmutableRead, blocks::method_source),
+    entry(
+        "methodPrimitiveName",
+        E::ImmutableRead,
+        blocks::method_primitive_name,
+    ),
     entry("methodPragmas", E::ManagedReadWrite, blocks::method_pragmas),
     entry(
         "safeCallableCreate",
@@ -437,7 +449,11 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::External,
         exceptions::unhandled_exception,
     ),
-    entry("escapeSchemaFor", E::ImmutableRead, not_implemented),
+    entry(
+        "escapeSchemaFor",
+        E::ImmutableRead,
+        objects::escape_schema_for,
+    ),
     // Ownership
     entry("regionCreate", E::Authority, ownership::region_create),
     entry(
@@ -588,7 +604,7 @@ mod tests {
         sorted.sort_unstable();
         sorted.dedup();
         assert_eq!(sorted.len(), names.len(), "duplicate primitive names");
-        assert_eq!(PRIMITIVES.len(), 119 + 12);
+        assert_eq!(PRIMITIVES.len(), 123 + 12);
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         assert_eq!(
             lookup(b"blockValue"),

@@ -49,13 +49,15 @@ ExceptionEscapeSchema >> delivery [
 
 { #category : #accessing }
 ExceptionEscapeSchema >> fields [
-	"A Dictionary from field Symbol to representation-kind Symbol."
+	"The payload fields as a read-only Array of (field Symbol, representation-kind Symbol)
+	pairs in header order, as the image builder lays them out (ADR-005)."
 	^ fields
 ]
 
 { #category : #accessing }
 ExceptionEscapeSchema >> omissions [
-	"A Dictionary from omitted field Symbol to its reconstruction default."
+	"The explicit omissions as a read-only Array of (omitted field Symbol, reconstruction
+	default) pairs in header order."
 	^ omissions
 ]
 

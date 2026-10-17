@@ -734,7 +734,7 @@ pub fn compile_doit_into_image(
     let mut bindings = LiveBindings;
     let handle = {
         let mut code = CodeLowerer::new(&mut live, &mut bindings, classes, known);
-        code.lower_method(&method, owner, keep_source.then_some(source))?
+        code.lower_method(&method, owner, keep_source.then_some(source), None)?
     };
     live.oop(handle).map_err(|e| LiveError::Lower(e.into()))
 }

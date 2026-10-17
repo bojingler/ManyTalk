@@ -75,7 +75,7 @@ fn build_inspect_verify_the_corpus() {
     let inspected = manytalk(&["inspect", image_text]);
     assert!(inspected.status.success(), "{}", stderr(&inspected));
     let out = stdout(&inspected);
-    assert!(out.contains("bytecode version: 1"), "{out}");
+    assert!(out.contains("bytecode version: 2"), "{out}");
     assert!(out.contains("corpus hash:"), "{out}");
     assert!(out.contains("with sources"), "{out}");
     assert!(out.contains("boot:             done"), "{out}");

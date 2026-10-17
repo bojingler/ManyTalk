@@ -85,6 +85,15 @@ Behavior >> allSubclasses [
 ]
 
 { #category : #accessing }
+Behavior >> withAllSubclasses [
+	"The receiver followed by all its subclasses, as an OrderedCollection."
+	| all |
+	all := OrderedCollection with: self.
+	all addAll: self allSubclasses.
+	^ all
+]
+
+{ #category : #accessing }
 Behavior >> withAllSuperclasses [
 	| all class |
 	all := OrderedCollection new.
@@ -128,6 +137,36 @@ Behavior >> primMethodAt: aSymbol [
 { #category : #'accessing method dictionary' }
 Behavior >> selectors [
 	^ self methodDictionary keys
+]
+
+{ #category : #'accessing method dictionary' }
+Behavior >> protocols [
+	"The names of the protocols the receiver's own methods are filed under (their categories,
+	'as yet unclassified' for a method without one), sorted, as an Array of Strings. An
+	immutable read of protected metadata through the method dictionary snapshot."
+	| names |
+	names := Set new.
+	self methodDictionary do: [ :method | names add: (self protocolOf: method) ].
+	^ names sorted
+]
+
+{ #category : #'accessing method dictionary' }
+Behavior >> selectorsInProtocol: aString [
+	"The receiver's own selectors filed under the protocol aString ('as yet unclassified'
+	selects the methods without a category), sorted, as an Array of Symbols."
+	| selectors |
+	selectors := OrderedCollection new.
+	self methodDictionary keysAndValuesDo: [ :selector :method |
+		(self protocolOf: method) = aString ifTrue: [ selectors add: selector ] ].
+	^ selectors sorted
+]
+
+{ #category : #'accessing method dictionary' }
+Behavior >> protocolOf: aCompiledMethod [
+	"The protocol name of aCompiledMethod as a String: its category, or 'as yet unclassified'."
+	^ aCompiledMethod category
+		ifNil: [ 'as yet unclassified' ]
+		ifNotNil: [ :category | category asString ]
 ]
 
 { #category : #'accessing method dictionary' }

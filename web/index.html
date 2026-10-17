@@ -13,6 +13,17 @@
 <body>
   <header class="mt-header">
     <h1 class="mt-title">ManyTalk</h1>
+    <nav class="mt-menu" role="tablist" aria-label="Tools">
+      <button type="button" class="mt-menu-item" role="tab" id="menu-browser" data-view="browser"
+              aria-controls="view-browser" aria-selected="true"
+              title="System browser: packages, classes, protocols and method sources (read-only)">Browser</button>
+      <button type="button" class="mt-menu-item" role="tab" id="menu-workspace" data-view="workspace"
+              aria-controls="view-workspace" aria-selected="false" tabindex="-1"
+              title="Workspace next to the transcript">Workspace</button>
+      <button type="button" class="mt-menu-item" role="tab" id="menu-transcript" data-view="transcript"
+              aria-controls="view-transcript" aria-selected="false" tabindex="-1"
+              title="Transcript, full width">Transcript</button>
+    </nav>
     <span id="status" class="mt-status" data-state="disconnected" role="status">Not connected</span>
     <form id="token-form" class="mt-token" hidden autocomplete="off">
       <label for="token">Session token</label>
@@ -21,18 +32,32 @@
       <button type="submit" class="mt-button">Connect</button>
     </form>
   </header>
-  <main class="mt-tools">
-    <section class="mt-pane" aria-labelledby="workspace-heading">
-      <h2 id="workspace-heading" class="mt-pane-title">Workspace</h2>
-      <mt-workspace></mt-workspace>
+  <main class="mt-views">
+    <section id="view-browser" class="mt-view mt-tools" role="tabpanel" aria-labelledby="menu-browser" data-view="browser">
+      <section class="mt-pane mt-pane-full" aria-labelledby="browser-heading">
+        <h2 id="browser-heading" class="mt-pane-title">Browser</h2>
+        <mt-browser></mt-browser>
+      </section>
     </section>
-    <section class="mt-pane" aria-labelledby="transcript-heading">
-      <h2 id="transcript-heading" class="mt-pane-title">Transcript</h2>
-      <mt-transcript></mt-transcript>
+    <section id="view-workspace" class="mt-view mt-tools" role="tabpanel" aria-labelledby="menu-workspace" data-view="workspace" hidden>
+      <section class="mt-pane" aria-labelledby="workspace-heading">
+        <h2 id="workspace-heading" class="mt-pane-title">Workspace</h2>
+        <mt-workspace></mt-workspace>
+      </section>
+      <section class="mt-pane mt-transcript-host" aria-labelledby="transcript-heading">
+        <h2 id="transcript-heading" class="mt-pane-title">Transcript</h2>
+        <mt-transcript></mt-transcript>
+      </section>
+    </section>
+    <section id="view-transcript" class="mt-view mt-tools" role="tabpanel" aria-labelledby="menu-transcript" data-view="transcript" hidden>
+      <section class="mt-pane mt-pane-full mt-transcript-host" aria-labelledby="transcript-full-heading">
+        <h2 id="transcript-full-heading" class="mt-pane-title">Transcript</h2>
+      </section>
     </section>
   </main>
   <script type="module" src="/web/app.js"></script>
   <script type="module" src="/web/mt-transcript.js"></script>
   <script type="module" src="/web/mt-workspace.js"></script>
+  <script type="module" src="/web/mt-browser.js"></script>
 </body>
 </html>

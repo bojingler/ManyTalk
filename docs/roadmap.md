@@ -96,7 +96,12 @@ web server (one cooperative server process, token-gated page, `fileRead` behind 
 ADR-008 implementation notes), `docs/web-tools.md` and `SECURITY.md` describe the served protocol,
 and the browser transcript first light is verified in headless Chrome with
 `tools/browser_check.py` (which caught the transcript component not rendering). 118 corpus tests
-pass from the image; every exit criterion above holds.
+pass from the image; every exit criterion above holds. **View-only system browser landed
+2026-10-17** (pulled forward from M7 at the owner's request; ADR-008 implementation notes):
+main menu with the Browser first, `code.*` read operations over logical reflection, bytecode
+version 2 so that method protocols live in the image; M7 keeps the editing half (method saves
+through §28.3, class-header classification §28.6.1), the inspector and the debugger. Corpus
+suite: 127 tests.
 
 ### M2 Scheduler and independent concurrency
 

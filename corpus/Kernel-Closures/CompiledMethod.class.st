@@ -1,8 +1,11 @@
 "I am the executable form of a method: bytecode, literals, the selector and the class I was
 installed in, plus my pragmas (spec §28.3: methods are validated resources; installing or
-removing me is a code-modification boundary). I am runtime-protected; the accessors are
-primitives. pragmas answers an Array of Associations from pragma selector to argument Array,
-for instance #conforms: -> #('F-34.3-047'), which is how the conformance runner finds its rows."
+removing me is a code-modification boundary), my protocol (category, the Tonel method category
+browsers group selectors by) and, in an image built with sources, my source text (sourceCode).
+I am runtime-protected; the accessors are primitives and every one of them is an immutable read
+(§28.1 logical reflection). pragmas answers an Array of Associations from pragma selector to
+argument Array, for instance #conforms: -> #('F-34.3-047'), which is how the conformance runner
+finds its rows; the primitive: declaration is not among them and is answered by primitiveName."
 Class {
 	#name : #CompiledMethod,
 	#superclass : #IdentityObject,
@@ -49,8 +52,26 @@ CompiledMethod >> pragmaAt: aSymbol [
 
 { #category : #accessing }
 CompiledMethod >> primitiveName [
-	"The symbolic name from the primitive: pragma of the method, or nil."
-	^ (self pragmaAt: #primitive:) ifNotNil: [ :arguments | arguments first ]
+	"The symbolic name from the primitive: declaration of the method, or nil when it has none
+	(the declaration is not among pragmas)."
+	<primitive: #methodPrimitiveName>
+	self primitiveFailed
+]
+
+{ #category : #accessing }
+CompiledMethod >> category [
+	"The protocol the method was filed under in its source ({ #category : #accessing }), as a
+	Symbol, or nil for a method compiled without one (a doit)."
+	<primitive: #methodCategory>
+	self primitiveFailed
+]
+
+{ #category : #accessing }
+CompiledMethod >> sourceCode [
+	"The source text of the method (pattern and body) as a String, or nil in an image built
+	without sources (manytalk build --no-sources)."
+	<primitive: #methodSource>
+	self primitiveFailed
 ]
 
 { #category : #testing }

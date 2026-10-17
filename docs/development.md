@@ -22,7 +22,7 @@
 | `python3 tools/conformance_sync.py [--sync\|--check\|--report]` | Link `<conforms: 'ID'>` pragmas in `corpus/` to matrix rows; `--sync` flips missing → planned |
 | `python3 tools/conformance_results.py RESULTS.json [--stage N]` | Record a test run (results schema in `docs/conformance.md`) as passing/failing; `--stage N` is the milestone gate |
 | `python3 -B -m unittest discover -s tools/tests` | Tests of the Python tools (gate in `scripts/check.sh`) |
-| `python3 tools/browser_check.py <url> <screenshot.png>` | Drive the served tool page in headless Chrome over DevTools: connection, evaluation, transcript, console problems, screenshot (`docs/web-tools.md`) |
+| `python3 tools/browser_check.py <url> <screenshot.png>` | Drive the served tool page in headless Chrome over DevTools: connection, main menu, evaluation, transcript, the system browser down to a method source, console problems, screenshot (`docs/web-tools.md`) |
 | `python3 web/embed.py [--check]` | Regenerate (or verify) `corpus/Web-Assets/WebAssets.class.st` from `web/` |
 | `cargo test -p mt-boot --test corpus` | Read and compile the whole corpus; fails on any read or compile error |
 | `MANYTALK_PHARO_SOURCES=<file> cargo test -p mt-syntax --release -- pharo` | Parser acceptance over the Pharo 12 sources (skipped without the variable) |

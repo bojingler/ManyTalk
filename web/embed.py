@@ -21,6 +21,7 @@ ROUTES = [
     ("/web/app.js", "app.js", "appJs", "text/javascript; charset=utf-8"),
     ("/web/mt-transcript.js", "mt-transcript.js", "mtTranscriptJs", "text/javascript; charset=utf-8"),
     ("/web/mt-workspace.js", "mt-workspace.js", "mtWorkspaceJs", "text/javascript; charset=utf-8"),
+    ("/web/mt-browser.js", "mt-browser.js", "mtBrowserJs", "text/javascript; charset=utf-8"),
     ("/web/style.css", "style.css", "styleCss", "text/css; charset=utf-8"),
 ]
 

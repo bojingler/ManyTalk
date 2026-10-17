@@ -416,6 +416,11 @@ fn builds_and_reloads_a_small_kernel() {
         .unwrap();
     assert!(source.starts_with("yourself"), "{source}");
     assert_eq!(heap.len(yourself), method::LITERALS_START);
+    assert_eq!(
+        view.slot(yourself, method::CATEGORY),
+        view.find_symbol("accessing"),
+        "the method protocol is interned into CATEGORY (bytecode version 2)"
+    );
     // Inherited lookup and own-dictionary lookup differ.
     let literals_class = view.class_named("Literals").unwrap();
     assert_eq!(view.lookup(literals_class, "yourself"), Some(yourself));
@@ -816,6 +821,11 @@ fn builds_and_reloads_a_small_kernel() {
     let arguments = view.slots(pragma[1]);
     assert_eq!(view.text(arguments[0]).as_deref(), Some("F-1"));
     assert_eq!(heap.tag(pragmas[0]), Tag::RUNTIME);
+    assert_eq!(
+        heap.tag(pragma[1]),
+        Tag::VALUE,
+        "pragma arguments are a read-only literal array the corpus can read"
+    );
     let arithmetic = view.method_at(literals_class, "arithmetic:").unwrap();
     let decoded = Instruction::decode_all(view.bytecodes(arithmetic).unwrap()).unwrap();
     assert!(

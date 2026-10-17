@@ -134,20 +134,31 @@ serving http://127.0.0.1:8765/?token=3f2a9c0d6b8e4f1a7c5d2e9b0a6f4c3d
 press Ctrl-C to stop
 ```
 
-Open that URL in Safari or Chrome. The **Workspace** evaluates the selection or the current
-line with **Do it** (Ctrl/Cmd-D) and shows the result; **Print it** (Ctrl/Cmd-P) inserts it
-after the selection. The **Transcript** shows what the image writes to `Transcript`: evaluate
-`Transcript show: 'hi'; cr. 3 + 4` and `hi` appears in the transcript pane while `7` appears in
-the workspace. Without the token the page answers `403`; `--port 0` picks a free port;
-`--assets-dir web/` serves the page from the working copy while you edit it. Ctrl-C stops the
-server. [web-tools.md](web-tools.md) has the protocol, the security headers and the interim
+Open that URL in Safari or Chrome. The main menu at the top has three items; the **Browser**
+is selected when the page opens. It is a view-only system browser of the live image: pick a
+package (say `Kernel-Numbers`), then a class (`Integer`) — the pane below shows the class
+definition as a Tonel header and the class comment — then a protocol (`arithmetic`) and a
+selector (`+`), and the pane shows the method source with its category, primitive and pragmas.
+The **Instance** / **Class** switch above the protocols shows the class side. Everything is read
+from the image, so what you see is what `manytalk build` compiled from `corpus/` (and
+`manytalk verify` proves the two agree); editing arrives with milestone M7.
+
+The **Workspace** item shows the workspace next to the transcript: the workspace evaluates the
+selection or the current line with **Do it** (Ctrl/Cmd-D) and shows the result; **Print it**
+(Ctrl/Cmd-P) inserts it after the selection. The transcript shows what the image writes to
+`Transcript`: evaluate `Transcript show: 'hi'; cr. 3 + 4` and `hi` appears in the transcript
+pane while `7` appears in the workspace. The **Transcript** item shows the same transcript full
+width. The selected item is remembered per browser tab; the menu is keyboard operable (Tab to
+it, Left/Right to switch). Without the token the page answers `403`; `--port 0` picks a free
+port; `--assets-dir web/` serves the page from the working copy while you edit it. Ctrl-C stops
+the server. [web-tools.md](web-tools.md) has the protocol, the security headers and the interim
 process model (one cooperative process: evaluations run one at a time).
 
 ## 7. Not yet available
 
 - Futures, tasks, actors, structured scopes and transactions arrive with milestones M2–M6; see
-  [roadmap.md](roadmap.md). Until then the web server runs as one cooperative process and the
-  class browser, inspector and debugger of the web tools are not there yet.
+  [roadmap.md](roadmap.md). Until then the web server runs as one cooperative process; the
+  browser is view-only (editing, the inspector and the debugger arrive with M7).
 
 ## 8. Where to look next
 

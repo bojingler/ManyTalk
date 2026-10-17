@@ -11,7 +11,7 @@ use mt_process::{Frame, FrameKind, Process};
 
 use super::{PrimCall, PrimResult};
 use crate::placeholders::{
-    association_object, global_names, pragma_object, safe_callable_template,
+    association_object, global_names, pragma_object, primitive_declaration, safe_callable_template,
 };
 use crate::placeholders::{capture_manifest_object as cm, manifest_entry, safe_callable_object};
 use crate::runtime::{rt_int, rt_set_slot, rt_slot, small};
@@ -184,6 +184,50 @@ pub fn method_num_args(
     call: &PrimCall,
 ) -> Out {
     method_slot(interp, heap, call, process, method::NUM_ARGS)
+}
+
+/// `CompiledMethod >> category`: the protocol Symbol from the source, or `nil`.
+pub fn method_category(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    method_slot(interp, heap, call, process, method::CATEGORY)
+}
+
+/// `CompiledMethod >> sourceCode`: the source String, or `nil` in an image built without
+/// sources.
+pub fn method_source(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    method_slot(interp, heap, call, process, method::SOURCE)
+}
+
+/// `CompiledMethod >> primitiveName`: the name Symbol of the `PRIMITIVE` declaration, or `nil`
+/// for a method without a `primitive:` pragma (the declaration itself stays runtime-protected).
+pub fn method_primitive_name(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let m = call.receiver(process);
+    if !interp.is_instance_of_well_known(heap, m, well_known_classes::COMPILED_METHOD) {
+        return Ok(PrimResult::Fail);
+    }
+    let declaration = rt_slot(heap, m, method::PRIMITIVE)?;
+    if declaration.is_null() || declaration == interp.nil {
+        return ret(interp.nil);
+    }
+    ret(rt_slot(
+        heap,
+        declaration,
+        primitive_declaration::PLACEHOLDER_NAME,
+    )?)
 }
 
 /// `CompiledMethod >> pragmas`: a fresh Array of `selector -> arguments` Associations.

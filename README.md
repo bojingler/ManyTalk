@@ -49,7 +49,9 @@ target/release/manytalk test --coverage -o build/results.json  # run the image's
 target/release/manytalk serve                                  # serve the browser tools on 127.0.0.1, prints the URL
 ```
 
-Open the printed URL (it carries the per-launch session token) for the transcript and workspace.
+Open the printed URL (it carries the per-launch session token): the page opens on a view-only
+system browser (packages, classes, protocols, method sources of the live image), with the
+workspace and the transcript behind the next menu items.
 `scripts/check.sh` runs the build, test, lint and documentation gates.
 
 ## Documentation

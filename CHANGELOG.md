@@ -153,6 +153,27 @@ once 0.1.0 is cut at milestone M7.
 - **Milestone M1 complete (2026-10-17)**: `manytalk run --eval`, booted deterministic images,
   `verify`, all 28 stage-1 conformance rows passing, browser transcript first light,
   getting-started and web-tools guides, every kernel class commented.
+- View-only system browser (work stream E3, 2026-10-17): `<mt-browser>` behind a new main menu
+  (Browser first, Workspace, Transcript; selection kept per tab; keyboard tablist) over the
+  read-only `code.packages`, `code.classes`, `code.class`, `code.protocols` and `code.source`
+  operations of `ToolSession` (logical reflection §28.1, no editing; the editing half stays in
+  M7). Packages, classes with kind, protocols with an instance/class switch, selectors, and a
+  source pane with the class definition and comment or the method source. Verified in headless
+  Chrome (`tools/browser_check.py` now browses down to a method) and in a real Chrome session.
+- Bytecode version 2 (ADR-005): compiled methods carry their protocol in a `CATEGORY` slot
+  (blocks a matching reserved slot so both literal frames start at 11); primitives
+  `behaviorPackage`, `methodCategory`, `methodSource`, `methodPrimitiveName` (123 kernel
+  primitives); `escapeSchemaFor` implemented; pragma argument arrays lowered read-only. Corpus
+  reflection: `CompiledMethod >> category`/`sourceCode`, `ClassDescription >> package`,
+  `Behavior >> protocols`/`selectorsInProtocol:`/`protocolOf:`/`withAllSubclasses`,
+  `Smalltalk allClasses`/`allClassesDo:`, `Collection >> sorted:`/`sorted` (stable merge sort
+  answering a new Array; `SortedCollection` and in-place sorting deferred, compatibility row 19).
+
+### Fixed
+
+- `CompiledMethod >> primitiveName` always answered `nil` (the lowering excludes `primitive:`
+  from PRAGMAS); `CompiledMethod >> pragmas` answered arrays the corpus could not read
+  (`OwnershipError`); `ExceptionEscapeSchema for:` always answered `nil`.
 
 ### Specification
 

@@ -92,7 +92,8 @@ and its restored image lay objects out identically (tested word for word).
   PRAGMAS, SOURCE; block: NUM_ARGS, NUM_TEMPS, MAX_STACK, HOME_METHOD, HOME_DEPTH, CONTAINS_NLR,
   BYTECODES, TEMPS, MANIFEST, SOURCE — followed by the literals from slot 10; bytecodes live in a
   separate `Bytes` object (ADR-001 implementation notes). Integers outside ±2^62 lower to
-  `LargeInteger` byte objects.
+  `LargeInteger` byte objects. (Amended by bytecode version 2 below: eleven header slots, the
+  literals from slot 11.)
 - **Image root**: a special-objects array with the indices Nil, True, False, Smalltalk,
   ClassTable, SymbolTable, EntryPoint (`mt_boot::SpecialObject`); the builder hands out root-set
   handles rather than oops because collection may run inside any allocation (ADR-003), and drops
@@ -115,6 +116,37 @@ To confirm when M1c lowers code into the heap: the interpreter exposes its primi
 rejected until a non-moving space exists; `CompiledCode` records have `instance_size` 10 with
 the literals as the indexed part; the instance layouts of the corpus classes `CompiledMethod`,
 `CompiledBlock` and `CaptureManifest` (Kernel-Closures) must match these slots.
+
+## Implementation notes (bytecode version 2: method protocols, 2026-10-17)
+
+The view-only system browser (ADR-008 implementation notes) and §28.1 reflection need the
+protocol a method is filed under, which the Tonel reader already parsed (`{ #category : #name
+}`, `PlannedMethod::category`) and the lowering dropped. `BYTECODE_VERSION` is now **2**:
+
+- **Slot.** `method::CATEGORY = 10` holds the protocol as an interned Symbol, or `nil` for a
+  doit (`mt-boot::live` passes none) or a method whose source declared no category; the method
+  literal frame starts at slot 11. Blocks gained the matching `block::RESERVED = 10` (`nil`) so
+  that `method::LITERALS_START == block::LITERALS_START`: the interpreter addresses the literal
+  frame of whatever code a frame runs with one constant, and a layout test asserts the equality.
+  `CompiledCode` records therefore have `instance_size` 11 with the literals as the indexed part.
+- **Reading it.** Compiled code is runtime-protected, so the corpus reaches the new slot through
+  the immutable-read primitives `methodCategory` (`CompiledMethod >> category`) and
+  `methodSource` (`sourceCode`, the SOURCE slot, `nil` in a `--no-sources` image); with them came
+  `methodPrimitiveName` (the name of the `PRIMITIVE` declaration, which is not among `pragmas`,
+  so the former `pragmaAt: #primitive:` implementation always answered `nil`) and
+  `behaviorPackage` (`ClassDescription >> package`, the class object's `PACKAGE` slot, `nil` for
+  run-time classes); the documented `escapeSchemaFor` is implemented (the `DESCRIPTOR` slot when
+  it holds an `ExceptionEscapeSchema`). `corpus/PRIMITIVES.md` has the rows (123 kernel
+  primitives).
+- **Pragma arguments.** The argument Array of a pragma is now lowered as a read-only literal
+  array (`Tag::VALUE`, like `#( )`), not as a `RUNTIME` table: `CompiledMethod >> pragmas` and
+  `pragmaAt:` answer it to the corpus, which the browser's `code.source` uses. The PRAGMAS array
+  and its pairs stay `RUNTIME`.
+- **Where the version shows.** The image header carries it; `manytalk verify` compares it,
+  `manytalk inspect` prints `bytecode version: 2` and `crates/manytalk/tests/cli.rs` asserts it;
+  `crates/mt-boot/tests/image_round_trip.rs` checks the `CATEGORY` slot and the read-only pragma
+  arguments. The golden disassembly (`mt-compiler`) is unchanged: it describes the compiler's
+  model, not the heap layout.
 
 ## Implementation notes (M1b slice 2 lowering, 2026-10-17)
 

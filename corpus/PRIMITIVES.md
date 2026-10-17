@@ -58,6 +58,7 @@ Conventions:
 | `behaviorIsAbstract` | `Behavior >> isAbstract` | true for Object, the branch roots, `#kind : #abstract` classes and every class `basicNew` refuses. | never | immutable read |
 | `behaviorCategory` | `ClassDescription >> category` | The `#category` String of the class header. | never | immutable read |
 | `behaviorComment` | `ClassDescription >> comment` | The class comment String ('' when none). | never | immutable read |
+| `behaviorPackage` | `ClassDescription >> package` | The Symbol naming the package the class was loaded from (its source directory); nil for a class declared at run time, which belongs to no package. | never | immutable read |
 | `classVariableNames` | `Class >> classVariableNames` | Array of Strings from `#classVars`. | never | immutable read |
 | `metaclassSoleInstance` | `Metaclass >> soleInstance` | The class whose metaclass the receiver is. | never | immutable read |
 
@@ -146,6 +147,9 @@ values from their kind.
 | `methodSelector` | `CompiledMethod >> selector` | The selector Symbol. | never | immutable read |
 | `methodClass` | `CompiledMethod >> methodClass` | The class or metaclass the method was compiled for. | never | immutable read |
 | `methodNumArgs` | `CompiledMethod >> numArgs` | The arity. | never | immutable read |
+| `methodCategory` | `CompiledMethod >> category` | The protocol Symbol of the method's `{ #category : ... }` line (the CATEGORY slot, ADR-005 bytecode version 2), or nil for a doit. | never | immutable read |
+| `methodSource` | `CompiledMethod >> sourceCode` | The method source String (`pattern body`), or nil in an image built with `--no-sources`. | never | immutable read |
+| `methodPrimitiveName` | `CompiledMethod >> primitiveName` | The name Symbol of the method's `primitive:` declaration, or nil for a method without one; `primitive:` is not among `pragmas`. | never | immutable read |
 | `methodPragmas` | `CompiledMethod >> pragmas` | A fresh Array of Associations `selector -> Array of literal arguments`, in source order. | never | managed read |
 | `safeCallableCreate` | `BlockClosure >> asSafeCallableSnapshotting: bindingNames` | Constructs a SafeCallable (§6.9.9): resolves `bindingNames` (Array of Symbols) against the manifest, copies immutable bindings after admissibility validation, snapshots the named mutable cells, rejects other mutable cells, captured source closures, borrowed bindings, leases, capabilities, contexts and process-owned mutable storage, rejects a lexical non-local return, records arity; one acceptance, tentative inside a transaction (§6.9.10). | any rejection → body signals `InvalidCapture` | managed write |
 | `safeCallableValue` | `SafeCallable >> value`, `value:`, `value:value:`, `value:value:value:` | Invokes the callable synchronously in the current process with a fresh private environment from the template (§6.9.4–6.9.5). | arity mismatch | (that of the body) |

@@ -54,7 +54,9 @@ HttpServerTest >> testServesScriptsAndStylesWithoutAToken [
 	self assert: (response headerAt: 'Content-Type') equals: 'text/css; charset=utf-8'.
 	self assert: response body equals: WebAssets styleCss.
 	self assert: (self server routeRequest: (self request: 'GET /web/mt-transcript.js HTTP/1.1')) body equals: WebAssets mtTranscriptJs.
-	self assert: (self server routeRequest: (self request: 'GET /web/mt-workspace.js HTTP/1.1')) body equals: WebAssets mtWorkspaceJs
+	self assert: (self server routeRequest: (self request: 'GET /web/mt-workspace.js HTTP/1.1')) body equals: WebAssets mtWorkspaceJs.
+	self assert: (self server routeRequest: (self request: 'GET /web/mt-browser.js HTTP/1.1')) body equals: WebAssets mtBrowserJs.
+	self assert: WebAssets paths size equals: 7
 ]
 
 { #category : #tests }

@@ -5,14 +5,19 @@ DevTools protocol, with the Python standard library only.
     manytalk serve --port 8788            # prints serving http://127.0.0.1:8788/?token=...
     python3 tools/browser_check.py 'http://127.0.0.1:8788/?token=...' build/first-light.png
 
-Loads the page, waits for the status element to report "connected", evaluates
-`Transcript show: 'hi from the browser'; cr. 3 + 4` through the workspace component's doIt(),
-evaluates `6 * 7` through a real click on "Do it" (DevTools input events), evaluates `1 / 0`
-to see the error reported, reads the transcript pane, collects console errors, exceptions and
-log entries (a CSP violation or a 404 would show here), saves a screenshot and prints a JSON
-summary. Exit status 0 does not mean success: read the summary (connection_state, doIt,
-click, error_case, browser_problems). This is the check that found the transcript component
-not rendering in a browser while every protocol-level test passed (docs/web-tools.md).
+Loads the page, waits for the status element to report "connected", records which main-menu
+item is selected (the Browser opens first), switches to the Workspace view with a real click on
+the menu item (DevTools input events), evaluates `Transcript show: 'hi from the browser'; cr.
+3 + 4` through the workspace component's doIt(), evaluates `6 * 7` through a real click on
+"Do it", evaluates `1 / 0` to see the error reported, reads the transcript pane, then clicks the
+Browser menu item, selects the package Kernel-Numbers, the class Integer, the protocol
+arithmetic and the selector + through clicks on the list items, reads the source pane after
+each step and checks that it holds the class definition and then the method source. It collects
+console errors, exceptions and log entries (a CSP violation or a 404 would show here), saves a
+screenshot and prints a JSON summary. Exit status 0 does not mean success: read the summary
+(connection_state, initial_view, doIt, click, error_case, browser, browser_problems). This is
+the check that found the transcript component not rendering in a browser while every
+protocol-level test passed (docs/web-tools.md).
 
 Chrome is expected at CHROME; the DevTools port is PORT; a throw-away profile is used.
 """
@@ -130,7 +135,78 @@ class Cdp:
         finally:
             self.ws.sock.settimeout(30)
 
+def wait_until(cdp, expression, seconds=10.0):
+    """Polls the JavaScript expression until it is truthy; answers its value (None on timeout)."""
+    deadline = time.time() + seconds
+    while time.time() < deadline:
+        value = cdp.evaluate(expression)
+        if value:
+            return value
+        time.sleep(0.1)
+    return None
+
+def click_element(cdp, selector_js):
+    """Clicks the centre of the element the JavaScript expression answers, through input events."""
+    rect = json.loads(cdp.evaluate(f"""
+      (() => {{ const el = {selector_js}; if (!el) return 'null';
+               el.scrollIntoView({{block: 'nearest'}});
+               const r = el.getBoundingClientRect();
+               return JSON.stringify({{x: r.x + r.width / 2, y: r.y + r.height / 2, w: r.width, h: r.height}}); }})()
+    """))
+    if rect is None or rect["w"] == 0:
+        raise RuntimeError(f"nothing to click for {selector_js}")
+    for kind in ("mousePressed", "mouseReleased"):
+        cdp.call("Input.dispatchMouseEvent", type=kind, x=rect["x"], y=rect["y"], button="left", clickCount=1)
+
+def select_in_browser(cdp, list_name, value):
+    """Waits for the list item and clicks it (a DOM click on the <li>); answers the pane state."""
+    item = f"document.querySelector('mt-browser .mt-list[data-list=\"{list_name}\"] .mt-list-item[data-value=\"{value}\"]')"
+    if wait_until(cdp, f"!!{item}") is None:
+        raise RuntimeError(f"{value} never appeared in the {list_name} list")
+    cdp.evaluate(f"{item}.click()")
+    wait_until(cdp, f"{item}.getAttribute('aria-selected') === 'true' && document.querySelector('mt-browser .mt-browser-status').dataset.kind !== 'busy'")
+
+def browser_pane(cdp):
+    return json.loads(cdp.evaluate("""
+      (() => { const b = document.querySelector('mt-browser');
+               return JSON.stringify({ heading: b.querySelector('.mt-browser-heading').textContent,
+                                       text: b.querySelector('.mt-browser-text').textContent,
+                                       kind: b.querySelector('.mt-browser-text').dataset.kind,
+                                       status: b.querySelector('.mt-browser-status').textContent,
+                                       counts: [...b.querySelectorAll('.mt-list')].map(l => Number(l.dataset.count || 0)) }); })()
+    """))
+
+def run_browser_steps(cdp, summary):
+    # the Browser menu item, through a real click
+    click_element(cdp, "document.querySelector('.mt-menu [data-view=\"browser\"]')")
+    wait_until(cdp, "document.querySelector('.mt-menu [aria-selected=\"true\"]').dataset.view === 'browser' && !document.getElementById('view-browser').hidden")
+    result = {"view": cdp.evaluate("document.querySelector('.mt-menu [aria-selected=\"true\"]').dataset.view")}
+    select_in_browser(cdp, "packages", "Kernel-Numbers")
+    select_in_browser(cdp, "classes", "Integer")
+    wait_until(cdp, "document.querySelector('mt-browser .mt-browser-text').textContent.includes('#name : #Integer')")
+    pane = browser_pane(cdp)
+    result["definition_head"] = pane["text"][:80]
+    result["definition_ok"] = "#name : #Integer" in pane["text"] and "#superclass : #Number" in pane["text"]
+    result["class_heading"] = pane["heading"]
+    select_in_browser(cdp, "protocols", "arithmetic")
+    select_in_browser(cdp, "selectors", "+")
+    wait_until(cdp, "document.querySelector('mt-browser .mt-browser-text').dataset.kind === 'method'")
+    pane = browser_pane(cdp)
+    result["method_heading"] = pane["heading"]
+    result["source_head"] = pane["text"][:60]
+    result["source_ok"] = pane["text"].startswith("+ aNumber") and "integerArithmetic" in pane["text"]
+    result["heading_ok"] = "Integer >> +" in pane["heading"] and "arithmetic" in pane["heading"]
+    result["list_counts"] = pane["counts"]
+    result["selection"] = json.loads(cdp.evaluate("JSON.stringify(document.querySelector('mt-browser').selection)"))
+    result["remembered_view"] = cdp.evaluate("sessionStorage.getItem('manytalk.view')")
+    summary["browser"] = result
+
 def run_steps(cdp, summary):
+    # 0. the page opens on the Browser; switch to the Workspace view through a real menu click
+    summary["initial_view"] = cdp.evaluate("(document.querySelector('.mt-menu [aria-selected=\"true\"]') || {}).dataset?.view ?? null")
+    click_element(cdp, "document.querySelector('.mt-menu [data-view=\"workspace\"]')")
+    wait_until(cdp, "!document.getElementById('view-workspace').hidden")
+    summary["workspace_view"] = cdp.evaluate("document.querySelector('.mt-menu [aria-selected=\"true\"]').dataset.view")
     # 1. the component's own entry point, as the keyboard shortcut uses it
     summary["doIt"] = json.loads(cdp.evaluate("""
       (async () => {
@@ -169,6 +245,8 @@ def run_steps(cdp, summary):
                      const st = ws.querySelector('.mt-workspace-status');
                      return JSON.stringify({ result: st.textContent, kind: st.dataset.kind }); })()
     """, await_promise=True))
+    # 4. the system browser: menu, lists and the source pane
+    run_browser_steps(cdp, summary)
 
 def main():
     page_url, shot_path = sys.argv[1], sys.argv[2]
@@ -211,7 +289,9 @@ def main():
         summary["title"] = cdp.evaluate("document.title")
         summary["dom"] = json.loads(cdp.evaluate("""
           JSON.stringify({
-            defined: [customElements.get('mt-workspace') != null, customElements.get('mt-transcript') != null],
+            defined: [customElements.get('mt-workspace') != null, customElements.get('mt-transcript') != null, customElements.get('mt-browser') != null],
+            browser: !!document.querySelector('mt-browser .mt-browser-text'),
+            menu: [...document.querySelectorAll('.mt-menu [role="tab"]')].map(b => b.dataset.view),
             workspace: !!document.querySelector('mt-workspace'),
             textarea: !!document.querySelector('mt-workspace textarea'),
             workspaceStatus: !!document.querySelector('mt-workspace .mt-workspace-status'),

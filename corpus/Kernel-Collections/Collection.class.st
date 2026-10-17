@@ -187,6 +187,21 @@ Collection >> copyWith: anObject [
 	^ self copy add: anObject; yourself
 ]
 
+{ #category : #sorting }
+Collection >> sorted: sortBlock [
+	"A new Array of my elements ordered by the two-argument sortBlock, which answers true when
+	its first argument may precede its second; a stable merge sort. Pure with respect to the
+	receiver: nothing is sorted in place (SortedCollection and sort: are compatibility-parcel
+	candidates, docs/compatibility-plan.md)."
+	^ self asArray sorted: sortBlock
+]
+
+{ #category : #sorting }
+Collection >> sorted [
+	"A new Array of my elements in ascending order of <=."
+	^ self sorted: [ :a :b | a <= b ]
+]
+
 { #category : #converting }
 Collection >> asArray [
 	| result index |

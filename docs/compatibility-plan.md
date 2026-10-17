@@ -33,3 +33,4 @@ familiar name), `none` (no bridge: the difference is intentional and documented)
 | 16 | Fraction with denominator 1 | `Fraction numerator: 3 denominator: 1` answers a Fraction | normalises to the Integer (canonical numeric domain) | none — intentional | none |
 | 17 | Mutable collection literals and `#(...)` of strings | elements mutable | strings inside literal arrays are values | as row 2 | deferred |
 | 18 | `Object>>initialize` on `new` | dialect-specific | `Behavior>>new` sends `initialize` (as Pharo) | none | kernel |
+| 19 | Sorting | `asSortedCollection:`, in-place `sort:` / `sort`, `SortedCollection` | `Collection>>sorted:` / `sorted` answer a new Array (stable merge sort, pure, Level 0-friendly); nothing sorts in place and there is no `SortedCollection` | `SortedCollection` and `asSortedCollection:` in the parcel; in-place `sort:` on owned `Array`/`OrderedCollection` if ever needed | deferred |
