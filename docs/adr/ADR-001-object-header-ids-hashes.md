@@ -120,6 +120,15 @@ per object) — the spike's unchecked toy heap did 1.64 ms; the difference is ch
 and bounds-checked indexing. 39 tests incl. the ported fuzz suite (1 M objects, 28 collections,
 save/restore every second round) and an 8 745-flip image-corruption sweep with zero panics.
 
+## Implementation notes (ADR-014: sealed class-side state, 2026-10-17)
+
+ADR-014 offered a reserved header bit of the class object for the sealed state of class-side
+instance variables; none was taken. Sealing uses the H1 tag, whose value 1 the barrier already
+treats as immutable contents: a sealed global or class-variable binding is retagged 1, and a
+class side is sealed when its metaclass's declarations record (`class_object::
+CLASS_SIDE_DECLARATIONS`, ADR-005 note) is. H0 bits 6–7 stay reserved for the transaction and
+Level 0 barriers (ADR-006 hook 2).
+
 ## Open questions
 
 - Hash width: 32 bits (default) versus full SmallInteger range.

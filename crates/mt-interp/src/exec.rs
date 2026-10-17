@@ -11,7 +11,7 @@ use mt_heap::Heap;
 use mt_process::{FaultCompletion, FrameKind, Pending, Process, ProcessState};
 
 use crate::blocks::HomeStatus;
-use crate::runtime::{require, rt_bytes, rt_slot, special};
+use crate::runtime::{require, rt_bytes, rt_int, rt_slot, special};
 use crate::{Interpreter, Step, VmError};
 
 /// How an instruction ended.
@@ -203,6 +203,20 @@ fn exec(
                     if f == AccessFault::Ownership
                         && interp.is_class_side_slot(heap, frame.receiver, n as usize)
                     {
+                        // A sealed class side refuses the store before effect unless the
+                        // variable is declared `var` (ADR-014 §1, §4.9); this check precedes
+                        // the boundary validation below.
+                        if interp.is_sealed_class_side_slot(heap, frame.receiver, n as usize) {
+                            if pops {
+                                process.stack.pop();
+                            }
+                            return Ok(Exec::Control(interp.raise_fault(
+                                heap,
+                                process,
+                                AccessFault::Immutable,
+                                FaultCompletion::Discard,
+                            )));
+                        }
                         // Class-side state is shared storage (ADR-011 E.3): the stored value
                         // must be admissible for repeated sharing.
                         if let Err(f) =
@@ -529,6 +543,69 @@ impl Interpreter {
             class_object,
             mt_core::layout::well_known_classes::METACLASS,
         )
+    }
+
+    /// Whether a store into class-side slot `slot` of the class object `receiver` is refused
+    /// because its class side is sealed (ADR-014 §1): the metaclass's declarations record
+    /// (`class_object::CLASS_SIDE_DECLARATIONS`) is read-only and the variable of the slot is
+    /// not declared `var` by the metaclass of the chain that adds it. A slot no metaclass of the
+    /// chain names (an instance variable of `Class` itself) is sealed with its class side. Reads
+    /// are unaffected; an unsealed class side (the boot phase, a hand-built class) answers
+    /// `false` at once.
+    pub fn is_sealed_class_side_slot(&self, heap: &Heap, receiver: Oop, slot: usize) -> bool {
+        let declarations_of = |metaclass: Oop| -> Option<Oop> {
+            let declarations =
+                rt_slot(heap, metaclass, class_object::CLASS_SIDE_DECLARATIONS).ok()?;
+            (declarations.is_reference()
+                && declarations != self.nil
+                && heap.format(declarations) == mt_core::Format::Pointers)
+                .then_some(declarations)
+        };
+        let Some(index) = heap.class_index_of(receiver) else {
+            return false;
+        };
+        let Ok(metaclass) = self.class_object(heap, index) else {
+            return false;
+        };
+        match declarations_of(metaclass) {
+            Some(declarations) if heap.tag(declarations) == mt_core::Tag::IMMUTABLE => {}
+            _ => return false,
+        }
+        // The metaclass of the chain whose own class-instance variables contain the slot: a
+        // metaclass's FORMAT counts the named slots of its instance, the class object, and its
+        // INSTANCE_VARIABLE_NAMES are the last of them.
+        let mut current = metaclass;
+        for _ in 0..u16::MAX {
+            let is_metaclass = rt_slot(heap, current, class_object::THIS_CLASS)
+                .is_ok_and(|this| this.is_reference() && this != self.nil);
+            if !is_metaclass {
+                break;
+            }
+            let total = rt_int(heap, current, class_object::FORMAT)
+                .ok()
+                .and_then(class_object::decode)
+                .map_or(0, |(_, named)| named as usize);
+            let names = rt_slot(heap, current, class_object::INSTANCE_VARIABLE_NAMES)
+                .ok()
+                .filter(|n| n.is_reference() && *n != self.nil);
+            let own = names.map_or(0, |n| heap.len(n));
+            if (total.saturating_sub(own)..total).contains(&slot) {
+                let Some(name) = names.and_then(|n| rt_slot(heap, n, slot + own - total).ok())
+                else {
+                    return true;
+                };
+                let declared_var = declarations_of(current).is_some_and(|declarations| {
+                    (0..heap.len(declarations))
+                        .any(|i| rt_slot(heap, declarations, i).is_ok_and(|d| d == name))
+                });
+                return !declared_var;
+            }
+            match rt_slot(heap, current, class_object::SUPERCLASS) {
+                Ok(next) if next.is_reference() && next != self.nil => current = next,
+                _ => break,
+            }
+        }
+        true
     }
 
     /// The store hook of ADR-006 hook 4 for outer temporaries, captured cells, dynamic bindings,

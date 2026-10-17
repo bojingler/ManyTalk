@@ -239,8 +239,23 @@ pub mod class_object {
     pub const NAME: usize = 3;
     /// Array of Symbols: the slots this class adds (not the inherited ones), in layout order.
     pub const INSTANCE_VARIABLE_NAMES: usize = 4;
-    /// Array of [`super::global_binding`] objects for the class variables, or `nil`.
+    /// Array of [`super::global_binding`] objects for the class variables, or `nil`. For a
+    /// metaclass object the slot holds the class side's declarations record instead (see
+    /// [`CLASS_SIDE_DECLARATIONS`]): class variables belong to the class.
     pub const CLASS_VARIABLES: usize = 5;
+    /// For a **metaclass** object, slot [`CLASS_VARIABLES`] holds the **class-side
+    /// declarations** of its sole instance (ADR-014): an Array of the Symbols of the class
+    /// variables and class-side instance variables that class declares `var` (every one of
+    /// them under the package policy `#classVariables : #classic`), possibly empty. The Array
+    /// carries the class side's **sealed state** in its H1 tag: runtime-protected (tag 0) until
+    /// the class side is sealed, read-only (tag 1) afterwards — sealing retags it together with
+    /// every class-variable binding not declared `var`, and the interpreter's class-side store
+    /// path refuses a store into a class-side instance variable that is not declared `var` once
+    /// it is read-only. `nil` means no `var` declarations and an unsealed class side (a
+    /// metaclass built by hand, or by an image of runtime layout version 2 before ADR-014). No
+    /// slot index, object size or header bit changed: H0 bits 6–7 stay reserved for the
+    /// transaction and Level 0 barriers (ADR-001).
+    pub const CLASS_SIDE_DECLARATIONS: usize = CLASS_VARIABLES;
     /// Symbol: the category, or `nil`.
     pub const CATEGORY: usize = 6;
     /// String: the class comment, or `nil`.
@@ -294,8 +309,12 @@ pub mod method_dictionary {
     pub const SLOT_COUNT: usize = 3;
 }
 
-/// A global or class-variable binding: the mutable cell that `pushGlobal` / `storeGlobal`
-/// address through a binding literal.
+/// A global or class-variable binding: the cell that `pushGlobal` / `storeGlobal` address
+/// through a binding literal. Its H1 tag is its sealed state (ADR-014): `IMAGE_SHARED_TAG`
+/// while it is a mutable shared cell (a `var` class variable, any binding during the boot
+/// phase), tag 1 (read-only) once sealed — the access barrier then refuses every ordinary and
+/// reflective store with `ImmutableError`, reads stay plain loads, and only code modification
+/// (`Smalltalk at:put:`, §28.3) rebinds it.
 pub mod global_binding {
     /// Symbol: the variable name.
     pub const KEY: usize = 0;

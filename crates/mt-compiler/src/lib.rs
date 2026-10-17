@@ -21,7 +21,9 @@
 //!   ([`TemporariesPolicy`], ADR-012 §6). The default is `#immutable`; doits always compile
 //!   under it (`Compiler evaluate:`, the workspace).
 //! - [`bindings`] is the ADR-012 rule analysis, [`convert`] the method-level converter behind
-//!   `manytalk convert` and [`plans`] the redundant-snapshot check behind `manytalk lint`.
+//!   `manytalk convert`, [`class_side`] its class-side half (ADR-014 §6: `var` on class-side
+//!   variables assigned outside a class-side `initialize`) and [`plans`] the
+//!   redundant-snapshot check behind `manytalk lint`.
 //!
 //! Every result has passed [`mt_bytecode::verify_method`]; a verifier rejection is
 //! reported as [`CompileErrorKind::Verifier`] and indicates a compiler defect.
@@ -87,6 +89,7 @@
 //!   `#classic` the output is that of the pre-ADR-012 compiler.
 
 pub mod bindings;
+pub mod class_side;
 pub mod codegen;
 pub mod convert;
 pub mod error;

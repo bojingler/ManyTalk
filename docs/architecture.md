@@ -206,17 +206,20 @@ cascade (`CapturePlan build:`); a literal Symbol array is the snapshot shorthand
 the compiler's capture manifest at compile time. A plan is inert, validated whole before
 acceptance, determines the ledger reservation, and is never read from a scope or a process.
 
-**Class-side state is sealed (ADR-014).** Class variables, class-side instance variables and the
-`#globals` bindings are bound during their class's initialisation — the boot phase for the corpus
-— and sealed afterwards, so their reads are plain loads and need no versioned-cell protocol; a
-`var` class variable stays a shared versioned cell. Every rebinding is code modification (§28.3):
-class redefinition, re-initialisation after a change, `Smalltalk at:put:`. Mutable system state
-lives behind services, which are actors from M3 (`Transcript`, `SystemChangeNotifier`, later
-`PackageManager`).
+**Class-side state is sealed (ADR-014, implemented 2026-10-17).** Class variables, class-side
+instance variables and the global bindings are bound during their class's initialisation — the
+boot phase for the corpus — and sealed afterwards (`Smalltalk bootstrapSeal`), so their reads are
+plain loads and need no versioned-cell protocol; a `var` class variable (`'var Armed'`) stays a
+shared versioned cell. The sealed state is an H1 tag: a sealed binding is tag 1, which the access
+barrier already refuses to write (`ImmutableError`), and a class side is sealed when its
+metaclass's declarations record is, which the class-side store path checks before the ADR-011 E.3
+validation. Every rebinding is code modification (§28.3): `Smalltalk at:put:` today (it advances
+the code-modification epoch and is refused inside a transaction), class redefinition and
+re-initialisation after a change with M7. Mutable system state lives behind services, which are
+actors from M3 (`Transcript`, `SystemChangeNotifier`, later `PackageManager`).
 
-ADR-012 is implemented; ADR-013 and ADR-014 are accepted and their streams follow, so until
-then the corpus still shows the M2 plan selectors (`futureSnapshotting:` and relatives) and
-unsealed class-side state.
+ADR-012 and ADR-014 are implemented; ADR-013 is accepted and its stream follows, so until then
+the corpus still shows the M2 plan selectors (`futureSnapshotting:` and relatives).
 
 Declarations (value classes, escape schemas) are data in the Tonel
 class header, loaded through privileged primitives. The image format carries a header (format

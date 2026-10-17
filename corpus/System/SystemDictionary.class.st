@@ -1,8 +1,13 @@
 "I am the class of the global Smalltalk, the dictionary of global bindings (classes and the
 well-known globals Processor, Transcript, Smalltalk). Bindings are runtime metadata (spec §4.9)
-shared by every process; at:put: is the synchronised binding-modification protocol of §1.10 and
-§28.3: it rebinds a name without altering the objects bound before, is a code-modification
-boundary, and is forbidden inside a transaction. Reads are ordinary shared managed-memory reads."
+shared by every process, and every one of them is sealed (ADR-014): bootstrapSeal seals the
+bindings of the boot phase and at:put: seals what it binds, so an assignment to a global in a
+method or a doit fails with ImmutableError and reads are plain loads of a constant. at:put: is
+the synchronised binding-modification protocol of §1.10 and §28.3 and the one way to rebind a
+name: it binds a new global or rebinds an existing one without altering the objects bound
+before, validates the value for repeated sharing (BoundaryViolation, ADR-011 E.3), advances the
+code-modification epoch and is forbidden inside a transaction (TransactionEffectError). Mutable
+system state is therefore a var class variable or lives behind a service, never in a global."
 Class {
 	#name : #SystemDictionary,
 	#superclass : #IdentityObject,
@@ -21,8 +26,10 @@ SystemDictionary >> at: aSymbol ifAbsent: aBlock [
 
 { #category : #accessing }
 SystemDictionary >> at: aSymbol put: anObject [
-	"Bind aSymbol to anObject, creating the binding when needed (§1.10). Fails with
-	TransactionEffectError inside a transaction."
+	"Bind aSymbol to anObject, creating the binding when needed (§1.10): code modification
+	(§28.3, ADR-014 §3) — the binding is left sealed and the code-modification epoch advances.
+	Signals TransactionEffectError inside a transaction and BoundaryViolation for a value that
+	may not be shared (ADR-011 E.3), before any effect."
 	<primitive: #globalAtPut>
 	^ self error: 'cannot bind ', aSymbol printString
 ]
@@ -82,10 +89,12 @@ SystemDictionary >> bootstrap [
 	privileged boot process whose allocation domain is the image-shared region, and saves the
 	image afterwards. Everything allocated here is shared storage that every later process may
 	read: the instances declared by #globals get their initialize, classes get their class-side
-	initialize, and the result is checked before the image is written. Keep this small: it runs
-	with privileged allocation authority."
+	initialize, class-side state and global bindings are sealed (ADR-014), and the result is
+	checked before the image is written. Keep this small: it runs with privileged allocation
+	authority."
 	self bootstrapGlobals.
 	self bootstrapClasses.
+	self bootstrapSeal.
 	self bootstrapCheck
 ]
 
@@ -107,6 +116,26 @@ SystemDictionary >> bootstrapClasses [
 	(Object class includesSelector: #initialize) ifTrue: [ Object initialize ].
 	Object allSubclasses do: [ :class |
 		(class class includesSelector: #initialize) ifTrue: [ class initialize ] ]
+]
+
+{ #category : #bootstrap }
+SystemDictionary >> bootstrapSeal [
+	"Seal what the boot phase bound (ADR-014 §1, §3; spec §4.9, §28.3). For every class, the
+	class variables and class-side instance variables not declared var become constants: an
+	ordinary or reflective store into one fails with ImmutableError and leaves the value, a read
+	is a plain load. Every global binding — the #globals of the package manifests, the class
+	names — becomes read-only, so rebinding one is code modification through at:put:. Runs after
+	bootstrapClasses, which binds the class-side constants, and before bootstrapCheck; only the
+	boot process may seal."
+	Object withAllSubclasses do: [ :class | class privateSealClassSide ].
+	self privateSealGlobals
+]
+
+{ #category : #private }
+SystemDictionary >> privateSealGlobals [
+	"Seal every global binding (ADR-014 §3). Privileged: the boot process only (bootstrapSeal)."
+	<primitive: #bindingsSeal>
+	^ self error: 'global bindings are sealed by the boot phase only (ADR-014)'
 ]
 
 { #category : #bootstrap }

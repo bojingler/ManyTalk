@@ -1,6 +1,7 @@
 //! Tonel package directories for the source-level commands (`convert`, `lint`, `inspect
 //! <corpus-dir>`): which directories are packages, the per-file mapping of method edits to file
-//! offsets, and the corpus report with each package's temporaries policy (ADR-012 §6).
+//! offsets, and the corpus report with each package's temporaries policy (ADR-012 §6) and
+//! class-variables policy (ADR-014 §6).
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -85,7 +86,8 @@ pub fn position(path: &Path, text: &str, offset: usize) -> String {
 }
 
 /// `manytalk inspect <corpus-dir>`: the packages in load order with their temporaries policy
-/// (ADR-012 §6), classes, methods and requirements.
+/// (ADR-012 §6), class-variables policy (ADR-014 §6), classes, methods and requirements, and the
+/// class-side variables declared `var`.
 pub fn inspect_corpus(dir: &Path) -> ExitCode {
     let packages = match read_corpus(dir) {
         Ok(packages) => packages,
@@ -96,14 +98,15 @@ pub fn inspect_corpus(dir: &Path) -> ExitCode {
     };
     println!("{}:", dir.display());
     println!(
-        "  {:<28} {:<11} {:>7} {:>8}  requires",
-        "package", "temporaries", "classes", "methods"
+        "  {:<28} {:<11} {:<14} {:>7} {:>8}  requires",
+        "package", "temporaries", "classVariables", "classes", "methods"
     );
     for package in &packages {
         println!(
-            "  {:<28} {:<11} {:>7} {:>8}  {}",
+            "  {:<28} {:<11} {:<14} {:>7} {:>8}  {}",
             package.name,
             format!("#{}", package.temporaries.symbol()),
+            format!("#{}", package.class_variables.symbol()),
             package.classes.len(),
             package.method_count(),
             package.requires.join(" ")
@@ -120,6 +123,41 @@ pub fn inspect_corpus(dir: &Path) -> ExitCode {
         classic.len(),
         if classic.is_empty() { "" } else { ": " },
         classic.join(", ")
+    );
+    let classic_class_variables: Vec<&str> = packages
+        .iter()
+        .filter(|p| p.class_variables == mt_syntax::ClassVariablesPolicy::Classic)
+        .map(|p| p.name.as_str())
+        .collect();
+    println!(
+        "class variables:  {} package(s) under #classic{}{}",
+        classic_class_variables.len(),
+        if classic_class_variables.is_empty() {
+            ""
+        } else {
+            ": "
+        },
+        classic_class_variables.join(", ")
+    );
+    let declarations: Vec<String> = packages
+        .iter()
+        .flat_map(|p| &p.classes)
+        .flat_map(|class| {
+            class
+                .class_side
+                .iter()
+                .filter(|d| d.var)
+                .map(move |d| format!("{}.{}", class.name, d.name))
+        })
+        .collect();
+    println!(
+        "var class-side:   {}{}",
+        declarations.len(),
+        if declarations.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", declarations.join(" "))
+        }
     );
     println!(
         "methods:          {} in {} classes",

@@ -150,6 +150,13 @@ not declared `var`, and the `#globals` bindings of the package manifests, become
 system state lives behind services (ADR-014 §5), which from M3 are actors that can be saved idle
 in the image.
 
+*Implemented 2026-10-17 (WS-B4, ADR-014 implementation notes):* `bootstrapSeal` sends
+`privateSealClassSide` to every class (`Object withAllSubclasses`) and `privateSealGlobals` to
+`Smalltalk`; both reach the privileged primitive `bindingsSeal`, which only the boot process may
+run — its home region is the image-shared region, the same privilege that lets it allocate shared
+storage. Every global binding is sealed, the class names included, not only the `#globals`. Two
+builds stay byte-identical.
+
 ## Consequences
 
 - `manytalk build` = lower → boot → save; `run` initialises nothing; `test` drives one process

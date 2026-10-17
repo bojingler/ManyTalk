@@ -29,6 +29,9 @@ values?
    ordinary code-modification protocol (§28.3).
 4. **Optionally rebind the name.** `Smalltalk at: #ExampleMoney put: version2` makes code
    compiled from now on mean the new version. Code and values holding the old class are unaffected.
+   The rebinding is code modification (§28.3, ADR-014 §3): the name's binding is sealed — an
+   assignment `ExampleMoney := version2` fails with `ImmutableError` — so `at:put:` is the one way
+   to rebind it; it advances the code-modification epoch and is refused inside a transaction.
 5. **Leave existing values with their original descriptors.** Establishing a version migrates
    nothing.
 

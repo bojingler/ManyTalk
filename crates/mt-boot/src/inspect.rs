@@ -12,7 +12,7 @@ use mt_core::layout::{
     class_object, global_binding, globals_table, method_dictionary, special_objects, symbol_table,
     well_known_classes,
 };
-use mt_core::{ClassIndex, Format, Oop};
+use mt_core::{ClassIndex, Format, Oop, Tag};
 use mt_heap::{Heap, HeapConfig, ImageError, ImageMeta, LoadedImage, MAGIC};
 use mt_values::{KnownClasses, StateError, Values, ValuesState};
 
@@ -348,6 +348,38 @@ impl<'h> ImageView<'h> {
             .unwrap_or_default()
     }
 
+    /// The class side's declarations record of a class (ADR-014): its metaclass's
+    /// `class_object::CLASS_SIDE_DECLARATIONS` Array, `None` when the metaclass has none.
+    fn class_side_declarations(&self, class: Oop) -> Option<Oop> {
+        let metaclass = self.class_of(class)?;
+        let declarations = self.slot(metaclass, class_object::CLASS_SIDE_DECLARATIONS)?;
+        (declarations != self.nil() && self.has_slots(declarations)).then_some(declarations)
+    }
+
+    /// The class-side variables a class declares `var` (ADR-014 §2), as text.
+    pub fn var_declarations(&self, class: Oop) -> Vec<String> {
+        self.class_side_declarations(class)
+            .map(|names| {
+                self.slots(names)
+                    .into_iter()
+                    .filter_map(|n| self.text(n))
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
+    /// Whether the class side of a class is sealed (ADR-014 §1): its declarations record is
+    /// read-only.
+    pub fn class_side_sealed(&self, class: Oop) -> bool {
+        self.class_side_declarations(class)
+            .is_some_and(|declarations| self.heap.tag(declarations) == Tag::IMMUTABLE)
+    }
+
+    /// Whether a global or class-variable binding is sealed (ADR-014): read-only, tag 1.
+    pub fn is_sealed_binding(&self, binding: Oop) -> bool {
+        self.has_slots(binding) && self.heap.tag(binding) == Tag::IMMUTABLE
+    }
+
     /// The distinct primitive names declared by the methods of the image, sorted.
     pub fn primitive_names(&self) -> BTreeSet<String> {
         let mut names = BTreeSet::new();
@@ -601,6 +633,14 @@ pub struct ImageReport {
     pub value_state: Option<ValuesState>,
     /// Class records with a value descriptor.
     pub descriptors: usize,
+    /// Classes whose class side is sealed (ADR-014).
+    pub sealed_class_sides: usize,
+    /// Class-variable bindings over every class.
+    pub class_variables: usize,
+    /// Class-variable bindings that are sealed; the others are `var` (or the image is pre-boot).
+    pub sealed_class_variables: usize,
+    /// Global bindings that are sealed.
+    pub sealed_globals: usize,
     /// The well-known classes: name and whether the image has it.
     pub well_known: Vec<(&'static str, bool)>,
     /// Whether `Smalltalk` is bound in the special objects.
@@ -662,6 +702,16 @@ impl fmt::Display for ImageReport {
             None => writeln!(f, "value domains:    state absent or not restorable")?,
         }
         writeln!(f, "descriptors:      {}", self.descriptors)?;
+        writeln!(
+            f,
+            "sealed:           {} of {} class sides, {} of {} class variables, {} of {} globals (ADR-014)",
+            self.sealed_class_sides,
+            self.classes,
+            self.sealed_class_variables,
+            self.class_variables,
+            self.sealed_globals,
+            self.globals
+        )?;
         writeln!(f, "primitives used:  {}", self.primitive_names.len())?;
         writeln!(
             f,
@@ -715,19 +765,40 @@ pub fn inspect_image(bytes: &[u8]) -> Result<ImageReport, InspectError> {
         .iter()
         .filter(|(_, r)| r.descriptor.is_some())
         .count();
+    let classes: Vec<Oop> = class_table
+        .iter()
+        .copied()
+        .filter(|c| {
+            view.slot(*c, class_object::THIS_CLASS)
+                .is_some_and(|t| t == view.nil())
+        })
+        .collect();
+    let class_variables: Vec<Oop> = classes
+        .iter()
+        .flat_map(|c| view.class_variable_bindings(*c))
+        .collect();
+    let globals = view.global_names();
     Ok(ImageReport {
         file_bytes: bytes.len(),
         class_records: heap.classes().len(),
-        classes: class_table
+        classes: classes.len(),
+        sealed_class_sides: classes
             .iter()
-            .filter(|c| {
-                view.slot(**c, class_object::THIS_CLASS)
-                    .is_some_and(|t| t == view.nil())
-            })
+            .filter(|c| view.class_side_sealed(**c))
+            .count(),
+        class_variables: class_variables.len(),
+        sealed_class_variables: class_variables
+            .iter()
+            .filter(|b| view.is_sealed_binding(**b))
+            .count(),
+        sealed_globals: globals
+            .iter()
+            .filter_map(|name| view.global_binding(name))
+            .filter(|b| view.is_sealed_binding(*b))
             .count(),
         methods: view.method_count(),
         symbols: view.symbols().len(),
-        globals: view.global_names().len(),
+        globals: globals.len(),
         objects: view.object_count(),
         heap_words: heap.used_words(),
         persisted_roots: roots.len(),
