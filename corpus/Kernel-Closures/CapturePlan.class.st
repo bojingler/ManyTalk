@@ -24,11 +24,13 @@ snapshotting:borrowing:allocating: sets the three facets directly (nil for an em
 name that is not a Symbol is InvalidArgument.
 
 Equality. My equality key is the set of my snapshot names (snapshotKey: the distinct names in
-ascending order, a String value) and the two request Arrays, which contribute their identity
-(§1.4) and are one shared empty Array when empty: plans naming the same cells are equal
-whatever the order or repetition of the names. Value equality of plans holding requests waits
-for the request values of M4. printOn: lists the elements, CapturePlan(#counter #total), so a
-diagnostic can show the plan a child was accepted under (§31).
+ascending order, a String value) and my requests in plan order (requestKey: a chain of
+Association values, request -> rest, nil at the end; ADR-018 B.1): plans naming the same cells
+are equal whatever the order or repetition of the names, and plans holding equal requests —
+BorrowRequests and AllocationRequests are values whose fields are their keys, a descriptor
+contributing its identity (§1.4) — are equal and print alike. printOn: lists the elements,
+CapturePlan(#counter #total), so a diagnostic can show the plan a child was accepted under
+(§31).
 
 I am inert data: creating, composing or holding me reads no protected contents, grants no
 borrow, transfers nothing, creates no child and makes no closure shareable (§6.8.6, §4.21.2).
@@ -43,8 +45,8 @@ Class {
 	#name : #CapturePlan,
 	#superclass : #ValueObject,
 	#kind : #value,
-	#fields : [ #snapshotting, #borrowing, #allocating, #snapshotKey ],
-	#equalityKey : [ #snapshotKey, #borrowing, #allocating ],
+	#fields : [ #snapshotting, #borrowing, #allocating, #snapshotKey, #requestKey ],
+	#equalityKey : [ #snapshotKey, #requestKey ],
 	#category : 'Kernel-Closures'
 }
 
@@ -62,13 +64,16 @@ CapturePlan class >> snapshotting: cellNames borrowing: borrowRequests allocatin
 	into one) or nil for an empty facet. The request facets hold BorrowRequests and
 	AllocationRequests from M4; no operation of M2 accepts a plan that has any (InvalidCapture
 	before acceptance, asIndependentPlan)."
-	| names |
+	| names borrows allocations |
 	names := self namesFrom: cellNames.
+	borrows := self requestsFrom: borrowRequests.
+	allocations := self requestsFrom: allocationRequests.
 	^ self basicNew
 		setSnapshotting: names
-			borrowing: (self requestsFrom: borrowRequests)
-			allocating: (self requestsFrom: allocationRequests)
-			key: (self keyOf: names);
+			borrowing: borrows
+			allocating: allocations
+			key: (self keyOf: names)
+			requestKey: (self requestKeyOf: borrows , allocations);
 		complete
 ]
 
@@ -136,12 +141,21 @@ CapturePlan class >> keyOf: names [
 	^ builder contents
 ]
 
+{ #category : #private }
+CapturePlan class >> requestKeyOf: requests [
+	"The equality key of the request facets (ADR-018 B.1): the requests in plan order as a chain
+	of Association values (request -> rest, nil at the end), so that plans holding equal
+	requests are equal; nil for none."
+	^ requests reversed inject: nil into: [ :rest :each | Association key: each value: rest ]
+]
+
 { #category : #initialization }
-CapturePlan >> setSnapshotting: names borrowing: borrowRequests allocating: allocationRequests key: aString [
+CapturePlan >> setSnapshotting: names borrowing: borrowRequests allocating: allocationRequests key: aString requestKey: aChain [
 	snapshotting := names.
 	borrowing := borrowRequests.
 	allocating := allocationRequests.
-	snapshotKey := aString
+	snapshotKey := aString.
+	requestKey := aChain
 ]
 
 { #category : #accessing }
@@ -199,6 +213,47 @@ CapturePlan >> asIndependentPlan [
 	self hasRequests ifTrue: [
 		^ InvalidCapture signal: 'borrow and allocation requests are accepted only by structured operations (TaskScope fork:under:, the parallel collection operations; spec §4.21.2-4.21.3): an independent future, task or generator and a safe callable take snapshot entries only, not ', self printString ].
 	^ self
+]
+
+{ #category : #converting }
+CapturePlan >> asStructuredPlanFor: anOperation [
+	"Answer myself for a structured operation (ADR-018 B.1, B.7) — #fork (fork:under:), #forkAll
+	(forkAll:under:) or #collection (a parallel collection or reduction) — after checking that
+	it takes my borrow requests' assignments: exclusiveEach: lends one footprint per child, so a
+	single fork refuses it; sequential: lends in input order, so only a collection takes it, and
+	at most once. InvalidArgument otherwise, before any effect. A borrowing entry that names a
+	lexical cell — a Symbol, or a request whose footprint is one — is InvalidCapture: M4 lends
+	objects, never a cell (B.9, §6.8.5); the cell's referent is borrowed through its footprint and
+	the cell itself snapshotted. The runtime validates the rest at the operation's compound
+	acceptance: footprints, authority, overlaps, live grants, the number of footprints of an
+	exclusiveEach: (B.3)."
+	| sequentials |
+	(#(#fork #forkAll #collection) includes: anOperation) ifFalse: [
+		^ InvalidArgument signal: 'a structured operation is #fork, #forkAll or #collection, not ', anOperation printString ].
+	borrowing do: [ :each |
+		(self namesABinding: each) ifTrue: [
+			^ InvalidCapture signal: 'borrowed bindings of lexical cells are not supported (spec §6.8.5, ADR-018 B.9): borrow the object the cell refers to through its footprint, or snapshot the cell; not ', each printString ].
+		(each isKindOf: BorrowRequest) ifFalse: [
+			^ InvalidArgument signal: 'a plan borrows with BorrowRequests, not ', each printString ] ].
+	(anOperation == #fork and: [ borrowing anySatisfy: [ :each | each assignment == #each ] ]) ifTrue: [
+		^ InvalidArgument signal: 'exclusiveEach: lends one footprint per child: use forkAll:under: or a parallel collection' ].
+	sequentials := borrowing select: [ :each | each assignment == #sequential ].
+	(anOperation ~~ #collection and: [ sequentials notEmpty ]) ifTrue: [
+		^ InvalidArgument signal: 'sequential: lends to the invocations of a parallel collection or reduction in input order' ].
+	sequentials size > 1 ifTrue: [ ^ InvalidArgument signal: 'a plan lends sequentially at most once' ].
+	^ self
+]
+
+{ #category : #private }
+CapturePlan >> namesABinding: aBorrowingEntry [
+	"Whether aBorrowingEntry names a lexical cell rather than storage (ADR-018 B.9): a Symbol, or
+	a BorrowRequest whose footprint is a Symbol or an Array holding one."
+	| footprint |
+	aBorrowingEntry isSymbol ifTrue: [ ^ true ].
+	(aBorrowingEntry isKindOf: BorrowRequest) ifFalse: [ ^ false ].
+	footprint := aBorrowingEntry footprint.
+	footprint isSymbol ifTrue: [ ^ true ].
+	^ (footprint isKindOf: Array) and: [ footprint anySatisfy: [ :each | each isSymbol ] ]
 ]
 
 { #category : #composing }

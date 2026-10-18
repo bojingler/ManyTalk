@@ -432,6 +432,66 @@ build found a stale reference in `Future >> awaitOutcome` that predates the slic
 unchanged, and the stage-3 gate at `--require-soak 100` (98 rows). Round 1 (WS-A6, WS-A8 from
 A6.2, WS-F3, WS-A7, WS-D4) starts from here.
 
+WS-A6 progress (grants and borrows; ADR-018 "Implementation notes (WS-A6)"): slice A6.1 done
+(2026-10-18) — the ledger's lease slab with indices pre-assigned at reservation, holder chains,
+the lease tree and allocation-free returns; the grant table and the barrier's slow path with
+subtree grants (owners suspended, holders admitted, sub-leases suspending their lender, writes
+under a lease validated and never cached); the acceptance and return API WS-F3 consumes, and
+`Interpreter::return_all` filled. Rust tests and an executor test over the kernel image (also
+under collector stress) cover it; no corpus operation grants before WS-F3's round 2. Slice A6.2
+done (2026-10-18): range grants decided per object and slot and confirmed by identity,
+range-aware resolution in every primitive that resolves before a bulk access, the structural
+refusals of C.8 (`BorrowConflict` for resizes, completion, registration, unregistration and
+transfer-unit definition of lent storage), and the borrow and plan coverage of `validate_result`
+and `validate_structured`; WS-A8 starts from this slice. Slice A6.3 done (2026-10-18):
+shared-storage borrows — the manager's `#sharedStorage` footprint and the owner's `#region`
+footprint, grants over shared cells accepted inside a world stop and returned without one, the
+shared primitives refusing what a grant suspends — and `BorrowTest`. Slice A6.4 done
+(2026-10-18): plans resolved for their operation and validated whole (disjoint plans), sequential
+lending through one reused record, delegation end to end, `BorrowLease` handles with the explicit
+return's masked wait, the grants inspection and the lease diagnostics, and plans holding equal
+requests equal. Slice A6.5 done (2026-10-18): H3 under the parallel executor (eight holders in a
+pool of four workers, also under collector stress), borrowed bindings `InvalidCapture` (B.9),
+requests as one-element plans, and the ADR-002 and ADR-015 notes; WS-A6's round 1 is complete,
+its acceptance and return API waiting for WS-F3's structured operations.
+
+WS-D4 progress (round 1, 2026-10-18; ADR-018 "Implementation notes (WS-D4)"):
+`TestCase >> assert:equals:` builds its failure description only when it fails (ADR-017 WS-K2
+owner question 2), and printing large operands had been most of the suite's time: the suite runs
+in 1.6 s instead of 12.6 s under each executor. Schedule scripts bind occurrences
+(`ScheduleScript >> checkpoint:for:occurrence:`, ADR-018 I): the *n*-th arrival of a role at a
+checkpoint — of any process with a `nil` role — while the role's other arrivals pass, so a script
+can hold one turn of an actor or one callback of a collection. `close` arrives at the new
+runtime-internal checkpoint `#actorClosed` right after the closing transition, and C-6-009's
+script releases its woken sender there (D17). `conformance/stage4-plan.toml` plans the 75 stage-4
+rows (`stage_plan.py --stage 4 --check` passes) and the conformance packages hold the tests of
+their 62 rows — `Conformance-Borrowing`, `Conformance-Allocation` and `Conformance-Structured`
+(new), `Conformance-Exhaustion` and `Conformance-Closures` — and F-34.3-146's and F-34.3-033's M4
+legs: 84 tests written as the specification demands, each skipping with the slices it waits for
+until round 2 removes the skip. The rows are `planned`; the 13 examples and patterns are WS-C5's.
+767 SUnit tests (674 passing, 93 skipped) under each executor.
+
+WS-A7 slice A7.1 progress (2026-10-18; ADR-018 "Implementation notes (WS-A7, slice A7.1)"): done.
+Every `Process` object is runtime-protected, and a child's region is created at its first
+allocation from the tag credit its admission secured, so a child that only computes never touches
+the authority tables' write lock and leaves no region behind. Run-time creation is counted
+against the tag budget (`ResourceExhausted` before any effect; an actor's home tag is reserved
+with its record). The regions of forgotten processes and reclaimed actors retire in batches
+without changing a verdict or a descriptor's answer, so a long run keeps only its live regions.
+ADR-011's futures demo, re-measured (ADR-018 Evidence), keeps its per-future overhead (4.0 µs on
+one worker) and its scaling, and ends every run with the session's nine regions instead of one
+more per future; the stage-3 soak selection over 100 seeds holds about 4000 live regions — units
+left sealed and managed discards, which G.3 keeps — where e26a62b held 144 709. Slice A7.2
+(drivers) builds on WS-F3's collections (F3.3).
+
+WS-A7 slice A7.2 progress (2026-10-18; ADR-018 "Implementation notes (WS-A7, slice A7.2)"): done.
+A collection's or reduction's invocations are started by drivers, scheduler entries in the bands
+that are not processes: as many as the pool has workers, each claiming up to 16 ready positions a
+step (one under the reference executor, so a seed decides the interleaving) and materialising
+them at once on its worker, where thieves may take them; the owner's join helps them. A spinning
+or parked invocation cannot keep a later one from starting. G.5's exit measurement and the levers
+of G.4 are slice A7.3's (round 2).
+
 WS-F3 progress (round 1, 2026-10-18; ADR-018 "Implementation notes (WS-F3)"). F3.1–F3.2, task
 scopes: done. `TaskScope run:`, `fork:`, `forkAll:`, `join`, `state`, `ScopedResult >> value` and
 `outcome` run over the ledger's scope records: forks poll their scope's cancellation word, joins
@@ -462,22 +522,6 @@ lending and structured work in turns. After the round WS-F3 answered WS-D4's que
 failure positions are 1-based, a scope's exit is a cancellation point, a request held at a
 transfer collection's handoff is accepted by the join — and 25 of WS-D4's skeleton tests run
 (827 tests, 749 passing and 78 skipped).
-
-WS-D4 progress (round 1, 2026-10-18; ADR-018 "Implementation notes (WS-D4)"):
-`TestCase >> assert:equals:` builds its failure description only when it fails (ADR-017 WS-K2
-owner question 2), and printing large operands had been most of the suite's time: the suite runs
-in 1.6 s instead of 12.6 s under each executor. Schedule scripts bind occurrences
-(`ScheduleScript >> checkpoint:for:occurrence:`, ADR-018 I): the *n*-th arrival of a role at a
-checkpoint — of any process with a `nil` role — while the role's other arrivals pass, so a script
-can hold one turn of an actor or one callback of a collection. `close` arrives at the new
-runtime-internal checkpoint `#actorClosed` right after the closing transition, and C-6-009's
-script releases its woken sender there (D17). `conformance/stage4-plan.toml` plans the 75 stage-4
-rows (`stage_plan.py --stage 4 --check` passes) and the conformance packages hold the tests of
-their 62 rows — `Conformance-Borrowing`, `Conformance-Allocation` and `Conformance-Structured`
-(new), `Conformance-Exhaustion` and `Conformance-Closures` — and F-34.3-146's and F-34.3-033's M4
-legs: 84 tests written as the specification demands, each skipping with the slices it waits for
-until round 2 removes the skip. The rows are `planned`; the 13 examples and patterns are WS-C5's.
-767 SUnit tests (674 passing, 93 skipped) under each executor.
 
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;

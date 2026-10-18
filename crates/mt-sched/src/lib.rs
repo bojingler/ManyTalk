@@ -42,6 +42,18 @@
 //!   wherever it is — a queued process moves into the new band of its queue, a waiting one is
 //!   queued in it when woken, a running one when it next yields or parks; a push that read the
 //!   old band meanwhile relocates the process itself, so the change is never lost.
+//! - **Forgotten pids** (ADR-018 G.3, M4): [`Scheduler::forget_settled`] records every pid it
+//!   forgets in the pid's slot shard, under the write lock it takes anyway, and
+//!   [`Scheduler::take_forgotten`] hands them to the interpreter's next retirement batch, which
+//!   retires the regions of their domains (`mt_interp::retirement`).
+//! - **Drivers** (ADR-018 G.1, M4): a structured operation's invocations are started by drivers,
+//!   slots of kind [`SlotKind::Driver`] without a process, whose ids lie beyond the pid space
+//!   ([`Scheduler::is_driver`]): ordinary runnable entries of the bands, picked, requeued and
+//!   stolen like processes, never listed by [`Scheduler::pids`] or [`Scheduler::snapshot`].
+//!   [`Scheduler::request_drivers`] adds the missing ones of an operation,
+//!   [`Scheduler::retire_driver`] retires one that found nothing ready unless a position became
+//!   ready meanwhile, and [`Scheduler::helper_hint`] answers a runnable driver to an owner that
+//!   joins its operation; the executor steps them (`mt_interp::executor`).
 //!
 //! # Invariants maintained
 //!
@@ -74,5 +86,5 @@ pub use schedule::{
 };
 pub use scheduler::{
     BANDS, DEFAULT_BAND, DEFAULT_QUANTUM, DEFAULT_WEIGHTS, FrameContext, Mode, Parked, ProcessInfo,
-    ProcessSlot, Reach, Scheduler, ScriptStatus, SlotState,
+    ProcessSlot, Reach, Scheduler, ScriptStatus, SlotKind, SlotState,
 };

@@ -109,6 +109,14 @@ ActorTestRecorder >> process [
 ]
 
 { #category : #observing }
+ActorTestRecorder >> regionDescriptor [
+	"A fresh region the turn creates — the actor's (ADR-017 A.3) — answered by its descriptor,
+	which crosses every boundary. Once the actor is reclaimed its regions retire and the
+	descriptor answers as before (ADR-018 G.3)."
+	^ OwnedRegion create descriptor
+]
+
+{ #category : #observing }
 ActorTestRecorder >> currentActor [
 	^ Actor current
 ]

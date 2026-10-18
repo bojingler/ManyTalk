@@ -49,12 +49,17 @@
 //!   `leases`, B.2), [`ScopeRecord`] with its inline [`Aggregate`] (module `scopes`, E.2, D.5),
 //!   the capacities [`Capacities::leases`] and [`Capacities::aggregates`] (`--ledger-leases`,
 //!   `--ledger-aggregates`) and the widened [`Plan`], whose lease and scope counts
-//!   [`Ledger::reserve`] commits against them. WS-A6 and WS-A8 add the lease slab. WS-F3 added
-//!   the scope slab (module `scopes`): [`Ledger::accept_scope`], the forks of a task scope
+//!   [`Ledger::reserve`] commits against them. WS-F3 added the scope slab (module `scopes`): [`Ledger::accept_scope`], the forks of a task scope
 //!   ([`Ledger::accept_fork`], their position in [`ChildRecord::position`]), the allocation-free
 //!   [`Ledger::settle_member`] and [`Ledger::cancel_scope`] with the aggregate's retention rule
 //!   and §8.9's arbitration, the readiness of a reduction's positions ([`Topology`]) and
 //!   [`Ledger::claim_positions`], the interface WS-A7's drivers use.
+//! - The lease slab (ADR-018 B.2, B.3, B.6; WS-A6, module `leases`): a reservation takes its
+//!   lease slots at once, so their indices are known before acceptance
+//!   ([`Reservation::lease_idx`]); [`Ledger::accept_lease`] fills them after the authority
+//!   tables installed the grants; each record is linked into its holder's chain (by pid) and the
+//!   lease tree; [`Ledger::begin_lease_return`] and [`Ledger::finish_lease_return`] return one
+//!   without allocating, after its sub-leases.
 //!
 //! # Invariants maintained
 //!
@@ -93,7 +98,10 @@ pub use actors::{
     Accepted, ActorInit, ActorRecord, ActorReservation, ActorState, Admission, Close, MessageKind,
     PendingAdmission, Queued, Refused, TurnEnd,
 };
-pub use leases::{GrantClass, Holder, Issuer, LeaseKind, LeaseRecord, LeaseState};
+pub use leases::{
+    GrantClass, Holder, Issuer, LeaseInfo, LeaseInit, LeaseKind, LeaseRecord, LeaseState,
+    ReturnStep,
+};
 pub use scopes::{
     AGGREGATE_ENTRIES, Aggregate, CancelInfo, CancelSource, FailureEntry, LEAF, MemberSettled,
     NO_POSITION, OPERATION_ENTRIES, PositionState, RecordedOutcome, ScopeInfo, ScopeInit,
@@ -1147,6 +1155,57 @@ impl<T> Slab<T> {
         }
     }
 
+    /// Takes a free slot out of the free list without storing anything in it and answers
+    /// `(slot, generation)`: the index a later [`insert_taken`](Self::insert_taken) will answer,
+    /// known before the record exists (a reservation's pre-assigned lease index, ADR-018 B.3
+    /// step 4). `None` when no slot is free. Allocates nothing.
+    pub fn take_free(&mut self) -> Option<(u32, u32)> {
+        let index = self.free_head?;
+        let entry = &mut self.entries[index as usize];
+        self.free_head = entry.next_free.take();
+        Some((index, entry.generation))
+    }
+
+    /// Stores `value` in a slot [`take_free`](Self::take_free) took, under the generation it
+    /// answered; `false` (and nothing stored) when the slot holds a record or its generation
+    /// moved. Allocates nothing.
+    pub fn insert_taken(&mut self, slot: u32, generation: u32, value: T) -> bool {
+        let Some(entry) = self.entries.get_mut(slot as usize) else {
+            return false;
+        };
+        if entry.generation != generation || entry.value.is_some() {
+            return false;
+        }
+        entry.value = Some(value);
+        self.live += 1;
+        true
+    }
+
+    /// Hands a slot [`take_free`](Self::take_free) took and nothing filled back to the free
+    /// list (a reservation released before acceptance). Allocates nothing.
+    pub fn put_free(&mut self, slot: u32) {
+        if let Some(entry) = self.entries.get_mut(slot as usize)
+            && entry.value.is_none()
+        {
+            entry.next_free = self.free_head;
+            self.free_head = Some(slot);
+        }
+    }
+
+    /// Advances the generation of the live record at `slot` (generation `generation`), keeping
+    /// the record: every index naming the old generation reads as stale from now on, while the
+    /// record and its slot stay reserved (the one lease record a sequential-lending operation
+    /// reuses for every grant, ADR-018 B.7). Answers the new generation, `None` for a stale
+    /// index. Allocates nothing.
+    pub fn bump_generation(&mut self, slot: u32, generation: u32) -> Option<u32> {
+        let entry = self.entries.get_mut(slot as usize)?;
+        if entry.generation != generation || entry.value.is_none() {
+            return None;
+        }
+        entry.generation = entry.generation.wrapping_add(1);
+        Some(entry.generation)
+    }
+
     /// Every live record, mutably, in slot order.
     pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
         self.entries.iter_mut().filter_map(|e| e.value.as_mut())
@@ -1254,9 +1313,15 @@ pub struct Reservation<'l> {
     ledger: &'l Ledger,
     children: u32,
     endpoints: u32,
-    /// Lease capacity committed against [`Capacities::leases`] (ADR-018 A.5); the lease slab
-    /// that accepts it arrives with WS-A6.
+    /// Lease capacity committed against [`Capacities::leases`] (ADR-018 A.5) and not yet
+    /// accepted.
     leases: u32,
+    /// The lease records' indices, pre-assigned at reservation in acceptance order (ADR-018
+    /// B.3): the authority tables install the grants under them before
+    /// [`Ledger::accept_lease`] fills the records, which answers them in this order.
+    lease_slots: Vec<LeaseIdx>,
+    /// How many of [`lease_slots`](Self::lease_slots) are accepted.
+    leases_accepted: usize,
     /// Scope capacity committed against [`Capacities::aggregates`] (ADR-018 A.5), accepted by
     /// [`Ledger::accept_scope`].
     scopes: u16,
@@ -1278,6 +1343,19 @@ impl Reservation<'_> {
     /// Lease records still reserved (ADR-018 A.5).
     pub fn leases(&self) -> u32 {
         self.leases
+    }
+
+    /// The index the `i`-th lease of this reservation will have once accepted (ADR-018 B.3
+    /// step 4: the grants are installed under it before the record exists); `None` past the
+    /// reserved count. Indices are answered in acceptance order: [`Ledger::accept_lease`] fills
+    /// them first to last.
+    pub fn lease_idx(&self, i: usize) -> Option<LeaseIdx> {
+        self.lease_slots.get(i).copied()
+    }
+
+    /// Every pre-assigned lease index, in acceptance order (accepted ones included).
+    pub fn lease_indices(&self) -> &[LeaseIdx] {
+        &self.lease_slots
     }
 
     /// Scope records still reserved (ADR-018 A.5).
@@ -1306,6 +1384,13 @@ impl Drop for Reservation<'_> {
                 .fetch_sub(self.endpoints, Ordering::AcqRel);
         }
         if self.leases > 0 {
+            // The pre-assigned slots nothing filled go back to the free list.
+            let mut table = lock(&ledger.leases);
+            for idx in &self.lease_slots[self.leases_accepted..] {
+                table.slab.put_free(idx.slot);
+            }
+            table.reserved = table.reserved.saturating_sub(self.leases);
+            drop(table);
             ledger
                 .committed_leases
                 .fetch_sub(self.leases, Ordering::AcqRel);
@@ -1439,6 +1524,13 @@ pub struct LedgerCounts {
     pub reserved_endpoints: u32,
     /// Live scope records: task scopes, collections and reductions (ADR-018 E.2).
     pub scopes: u32,
+    /// Live lease records (ADR-018 B.2): active borrows and allocation leases, and those whose
+    /// return is under way.
+    pub leases: u32,
+    /// Lease capacity (`--ledger-leases`).
+    pub leases_capacity: u32,
+    /// Lease capacity reserved but not accepted.
+    pub reserved_leases: u32,
 }
 
 /// The admission ledger (ADR-011 C.3, G).
@@ -1446,6 +1538,9 @@ pub struct Ledger {
     /// The child records in [`CHILD_SHARDS`] slabs, each behind its own lock.
     children: Box<[Mutex<ChildShard>]>,
     endpoints: Mutex<EndpointSlab>,
+    /// The lease records (ADR-018 B.2, D.1) with each holder's chain head; after the child
+    /// shards and before the endpoints in the lock order (D.1).
+    pub(crate) leases: Mutex<leases::LeaseTable>,
     capacities: Capacities,
     /// Children live or reserved: a reservation succeeds only while this stays within the
     /// capacity (§27.6.2–27.6.3), checked without a lock.
@@ -1488,6 +1583,7 @@ impl Ledger {
                 .map(|_| Mutex::new(ChildShard::default()))
                 .collect(),
             endpoints: Mutex::new(EndpointSlab::default()),
+            leases: Mutex::new(leases::LeaseTable::default()),
             capacities,
             committed_children: AtomicU32::new(0),
             committed_endpoints: AtomicU32::new(0),
@@ -1511,6 +1607,7 @@ impl Ledger {
         }
         drop(lock(&ledger.endpoints));
         drop(lock(&ledger.scopes));
+        drop(lock(&ledger.leases));
         drop(lock(&ledger.attempts));
         ledger
     }
@@ -1684,11 +1781,21 @@ impl Ledger {
         if scopes > 0 {
             self.reserve_scope_slots(scopes);
         }
+        // The lease records' slots are taken now, so their indices are known before acceptance
+        // (ADR-018 B.3: the grants are installed under them first); the slab and the holders'
+        // chain heads grow here, outside acceptance, never at accept or return.
+        let lease_slots = if plan.leases > 0 {
+            self.take_lease_slots(plan.leases)
+        } else {
+            Vec::new()
+        };
         Ok(Reservation {
             ledger: self,
             children: plan.children,
             endpoints: plan.endpoints,
             leases: plan.leases,
+            lease_slots,
+            leases_accepted: 0,
             scopes: plan.scopes,
             shard,
         })
@@ -2034,6 +2141,10 @@ impl Ledger {
         let endpoints = lock(&self.endpoints);
         let count_state =
             |s: EndpointState| endpoints.iter().filter(|e| e.state() == s).count() as u32;
+        let (leases, reserved_leases) = {
+            let table = lock(&self.leases);
+            (table.slab.len() as u32, table.reserved)
+        };
         LedgerCounts {
             children,
             children_capacity: self.capacities.children,
@@ -2046,6 +2157,9 @@ impl Ledger {
             reserved_children,
             reserved_endpoints: endpoints.reserved,
             scopes,
+            leases,
+            leases_capacity: self.capacities.leases,
+            reserved_leases,
         }
     }
 
@@ -2060,6 +2174,9 @@ impl Ledger {
             record.trace(visitor);
         }
         self.trace_scopes(visitor);
+        for record in lock(&self.leases).slab.iter_mut() {
+            record.trace(visitor);
+        }
         self.trace_actors(visitor);
     }
 }

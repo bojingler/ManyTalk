@@ -323,9 +323,9 @@ pub struct Process {
     pub invocation: Option<(ScopeIdx, u32)>,
     /// Whether the process holds an unspent tag credit its admission secured (ADR-018 D.2,
     /// G.3): the tag of the home region it creates should it ever allocate in its default
-    /// domain. Settlement hands an unspent credit back (D.3). Since M4.0's `home_tag` still
-    /// creates the region eagerly, a materialisation spends the credit at once and this stays
-    /// `false` until WS-A7 makes the region lazy.
+    /// domain. A child's region is created at that first allocation (`Interpreter::home_tag`,
+    /// WS-A7), which spends the credit; settlement hands an unspent one back (D.3). `false` for a
+    /// process whose region exists from the start — a host's process, a turn.
     pub tag_credit: bool,
     generation: u64,
 }

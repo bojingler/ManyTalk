@@ -73,9 +73,11 @@ RegionControl >> printOn: aStream [
 
 { #category : #borrowing }
 RegionControl >> wholeRegionFootprint [
-	"A FootprintDescriptor of the whole region (spec §4.13.4: a whole-region grant; ADR-018 B.3):
-	what the owner lends read-only to let children read the region's data, or exclusively.
-	Owner only (OwnershipError). Not available before WS-A6."
+	"A fresh FootprintDescriptor of kind #region covering the whole region — every subdivision,
+	registered or not (spec §4.13.4: a whole-region grant; ADR-018 B.3): what the owner lends
+	read-only to let children read the region's data, or exclusively. Owner only
+	(OwnershipError). It is no registration: registeredFootprints does not list it and
+	unregister: refuses it (InvalidFootprint)."
 	<primitive: #regionWholeFootprint>
-	^ self error: 'RegionControl wholeRegionFootprint is not available yet (primitive #regionWholeFootprint, ADR-018 B.3)'
+	^ OwnershipError signal: 'only the owner of a region may lend it whole'
 ]

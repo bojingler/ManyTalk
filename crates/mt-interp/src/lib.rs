@@ -83,6 +83,7 @@ pub mod exec;
 pub mod executor;
 pub mod placeholders;
 pub mod primitives;
+pub mod retirement;
 pub mod runtime;
 pub mod send;
 pub mod structured;
@@ -103,7 +104,10 @@ use mt_sched::{Mode, Scheduler};
 use mt_values::{KnownClasses, Values};
 
 pub use executor::{Executor, Run};
-pub use primitives::{PrimCall, PrimResult, PrimitiveEntry, PrimitiveRegistry, primitive_table};
+pub use primitives::{
+    BorrowAssignment, BorrowPlan, BorrowRefusal, FootprintCoverage, GrantSet, LeaseReturn,
+    PrimCall, PrimResult, PrimitiveEntry, PrimitiveRegistry, SequentialLending, primitive_table,
+};
 pub use runtime::{AllocFault, KnownSelectors};
 pub use send::MethodCache;
 pub use traits::{
@@ -160,7 +164,7 @@ pub enum VmError {
     /// A value was expected on the operand stack and was missing.
     StackUnderflow,
     /// The admission ledger refused the record of a host-created process (§27.6.3), or the pid
-    /// space is spent (ADR-018 A.1).
+    /// space (ADR-018 A.1) or the tag budget (G.3) is spent.
     AdmissionExhausted,
     /// The allocation path refused a tag (ADR-018 A.7): fatal until WS-A8 signals
     /// `ResourceExhausted` in the allocating process instead (C.6).
@@ -341,6 +345,8 @@ pub struct World {
     resized_count: AtomicUsize,
     /// The governor `faultInject` installed for the running block.
     fault_scope: Mutex<Option<Arc<CountingGovernor>>>,
+    /// The retirement batches of the session (ADR-018 G.3; [`retirement`]).
+    pub(crate) retirement: retirement::RetirementState,
 }
 
 impl Default for World {
@@ -361,6 +367,7 @@ impl World {
             resized: RwLock::new(HashMap::new()),
             resized_count: AtomicUsize::new(0),
             fault_scope: Mutex::new(None),
+            retirement: retirement::RetirementState::default(),
         };
         // Lazily initialised std locks are touched once here, never first inside a settlement.
         drop(lock(&world.outcomes));
@@ -442,6 +449,10 @@ pub struct Interpreter {
     pub ledger: Arc<Ledger>,
     /// The state shared by every interpreter of the session (ADR-011 A.2).
     pub world: Arc<World>,
+    /// The object memory, for the steps that write runtime-protected words without a worker's
+    /// handle: a lease's return restores a shared storage's marks inside a settlement (ADR-018
+    /// B.5, B.6), which receives no heap. Never used to allocate.
+    pub(crate) shared_heap: Arc<mt_heap::SharedHeap>,
     /// The Symbols settlement writes.
     pub(crate) outcome_symbols: OutcomeSymbols,
     /// The Symbols and selectors of the actor machinery (ADR-017; `actors`).
@@ -576,6 +587,7 @@ impl Interpreter {
             sched,
             ledger,
             world,
+            shared_heap: Arc::clone(heap.shared()),
             outcome_symbols: OutcomeSymbols::default(),
             actor_symbols: actors::ActorSymbols::default(),
             failure_encoder,
@@ -731,9 +743,10 @@ impl Interpreter {
         }
     }
 
-    /// Creates a process with a fresh process-owned region (§4.3) and its `Process` object,
-    /// without any activation. [`Interpreter::spawn`] adds the entry activation. A host's
-    /// process: the 48-bit pid space spent (ADR-018 A.1) is `VmError::AdmissionExhausted`.
+    /// Creates a process with a fresh process-owned region (§4.3) and its runtime-protected
+    /// `Process` object (ADR-018 G.2), without any activation. [`Interpreter::spawn`] adds the
+    /// entry activation. A host's process: the 48-bit pid space spent (ADR-018 A.1) or the tag
+    /// budget spent (G.3) is `VmError::AdmissionExhausted`.
     pub fn new_process(&mut self, heap: &mut Heap) -> Result<Process, VmError> {
         self.new_process_rooted(heap, None)
     }
@@ -747,9 +760,12 @@ impl Interpreter {
         creator: Option<&mut Process>,
     ) -> Result<Process, VmError> {
         let pid = self.sched.next_pid().ok_or(VmError::AdmissionExhausted)?;
-        let region = self
+        // A host's process has its region from the start (only children create theirs lazily,
+        // ADR-018 G.3); a spent tag budget refuses it before any effect.
+        let (region, _) = self
             .authority
-            .create_region(mt_authority::Domain::Process(pid));
+            .try_create_region(mt_authority::Domain::Process(pid))
+            .map_err(|_| VmError::AdmissionExhausted)?;
         self.new_process_in(heap, region, pid, creator)
     }
 
@@ -778,9 +794,10 @@ impl Interpreter {
             mt_authority::AuthorityContext::new(pid, region, mt_authority::SubdivisionId(tag.0));
         let mut process = Process::new(pid, Oop::NULL, ctx);
         if let Some(class) = self.well_known_class(mt_core::layout::well_known_classes::PROCESS) {
+            // Runtime-protected, as every `Process` object (ADR-018 G.2, Companion §2.1).
             let request =
                 mt_heap::AllocRequest::pointers(class, mt_core::layout::process_object::SLOT_COUNT)
-                    .with_tag(tag);
+                    .with_tag(mt_core::Tag::RUNTIME);
             let object = match creator {
                 Some(creator) => {
                     let mut roots: [&mut dyn Roots; 2] = [creator, &mut process];
@@ -1129,16 +1146,14 @@ impl Interpreter {
 
     /// Returns every lease `holder` still holds (ADR-018 B.6, D.3; §4.16.2): the mandatory
     /// return of a structured child's or an invocation's leases at its settlement — its
-    /// `holder_next` chain, descendant-first by structure, allocation-free, with no world stop —,
-    /// which settlement calls before the outcome becomes visible (authority returns first,
-    /// §4.22.7, §10.3), so no exit of a holder escapes it. Answers how many leases it returned.
-    ///
-    /// **Stub of slice M4.0** (A.7): no lease exists before WS-A6, which fills this entry
-    /// point; the executor's settlement already calls it for every child it settles, so neither
-    /// stream changes the other's code.
+    /// `holder_next` chain, each lease with the leases delegated beneath it, descendant-first,
+    /// allocation-free, with no world stop —, which settlement calls before the outcome becomes
+    /// visible (authority returns first, §4.22.7, §10.3), so no exit of a holder escapes it.
+    /// Answers how many leases it returned. One atomic load while no lease lives anywhere, so
+    /// the settlement of every child of a plan without requests takes no lock (B.3). The
+    /// implementation is `primitives`' ownership module's (WS-A6, slice A6.1).
     pub fn return_all(&self, holder: mt_ledger::Holder) -> usize {
-        let _ = holder;
-        0
+        self.return_all_leases(holder)
     }
 
     /// Removes and answers the parked process with `pid`.

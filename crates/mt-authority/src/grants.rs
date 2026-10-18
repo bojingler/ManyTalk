@@ -1,0 +1,1882 @@
+//! The grant table (ADR-018 B.2–B.4, B.6; ADR-002's "grant tree"): what the access barrier
+//! consults about borrows — the authority of an accepted lease, under the `LeaseIdx` its ledger
+//! record shares (`mt_ledger::LeaseRecord`, the bookkeeping half).
+//!
+//! **Acceptance** (B.3): [`AuthorityTables::validate_grants`] checks a plan's requests without
+//! effect under the read lock — the issuer's authority over each footprint's region first, then
+//! the footprint's validity, the requests' pairwise compatibility and their compatibility with
+//! the live grants —; [`AuthorityTables::reserve_grants`] secures the table's capacity outside
+//! acceptance; [`AuthorityTables::install_grants`] validates once more under the write lock and
+//! installs every grant or none, without allocating: the acceptance point. **Return** (B.6):
+//! [`AuthorityTables::remove_grant`] removes one, without allocating; it only restores authority,
+//! so it needs no quiescence.
+//!
+//! **Verdicts** (B.4): [`AuthorityTables::verdict`] is the barrier's slow path. The owner of a
+//! region, or the active turn of its actor, is admitted unless a live grant covering the
+//! subdivision suspends it — an exclusive grant to another holder, or any read-only grant for a
+//! write (§4.15.4–4.15.6); a non-owner is admitted when a lease in its context covers the
+//! subdivision with the operation's mode, unless a sub-lease delegated from that lease covers it
+//! too and suspends the holder (§4.15.2: lending a part suspends the lender's own access to it).
+//! An owner's verdict is cached as before; a lease's read verdict too, but a write under a lease
+//! is never cached: the barrier validates the stored value against the domain that owns the
+//! target ([`Verdict::Lease`], B.4 step 5).
+//!
+//! **Overlap** (§4.13.4): two coverages overlap when they share a logical location — an ancestor
+//! subtree overlaps its descendants, a subtree every range of an object in it, two ranges of one
+//! object (identity-confirmed) when their intervals meet; a zero-length range overlaps nothing.
+//! A delegated request must lie inside the lease it is delegated from (§4.15.2: delegation cannot
+//! enlarge a footprint).
+//!
+//! Slice A6.1 accepts subtree coverages (a registered subregion, a whole region) and unions of
+//! them; A6.2 adds ranges, A6.3 shared storage, WS-A8 fresh storage.
+
+use std::collections::HashMap;
+use std::hash::BuildHasherDefault;
+
+use mt_core::{ErrorCategory, LeaseIdx, Oop, Pid};
+use mt_ledger::{GrantClass, LeaseKind};
+
+use crate::context::{Access, AuthorityContext};
+use crate::tables::{
+    AuthorityTables, Domain, FootprintId, IdHasher, Principal, RegionId, SubdivisionId,
+};
+
+/// What a borrow's holder may lend on (§4.15.2; ADR-018 B.8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Delegation {
+    /// Nothing (the default).
+    None,
+    /// Read-only sub-borrows of registered footprints inside its own.
+    ReadOnly,
+    /// Disjoint exclusive sub-borrows (of an exclusive lease) or read-only ones, the holder's own
+    /// access to each part suspended while it is lent.
+    Partition,
+}
+
+/// What a grant covers (ADR-018 B.2). Built before acceptance, never inside it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Coverage {
+    /// A registered subregion, or a whole region (its root subdivision), with every subdivision
+    /// beneath it.
+    Subtree(SubdivisionId),
+    /// Logical slots `first..first + len` (0-based, indexed slots) of one object, confirmed by
+    /// identity: `hash` finds the grant, `target` decides (an identity hash is not unique).
+    Range {
+        /// The target object (a root of the tables while the grant lives).
+        target: Oop,
+        /// Its identity hash.
+        hash: u32,
+        /// First logical slot.
+        first: u32,
+        /// Number of slots (a zero-length range covers nothing).
+        len: u32,
+        /// The layout version the registration recorded.
+        layout: u32,
+        /// The subdivision the target belongs to.
+        sub: SubdivisionId,
+    },
+    /// A union of pairwise disjoint coverages.
+    Union(Vec<Coverage>),
+    /// An allocation lease's fresh storage (ADR-018 C.2; WS-A8).
+    Fresh(SubdivisionId),
+    /// Every cell of a `SharedStorage` (ADR-018 B.5): `storage` is its storage object.
+    SharedCells {
+        /// The storage object (a root of the tables while the grant lives).
+        storage: Oop,
+    },
+}
+
+impl Coverage {
+    /// Visits the oops the coverage holds.
+    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        match self {
+            Coverage::Range { target, .. } => visitor(target),
+            Coverage::SharedCells { storage } => visitor(storage),
+            Coverage::Union(parts) => parts.iter_mut().for_each(|p| p.trace(visitor)),
+            Coverage::Subtree(_) | Coverage::Fresh(_) => {}
+        }
+    }
+
+    /// Whether the coverage, or a part of it, is a range.
+    pub fn has_ranges(&self) -> bool {
+        match self {
+            Coverage::Range { .. } => true,
+            Coverage::Union(parts) => parts.iter().any(Coverage::has_ranges),
+            _ => false,
+        }
+    }
+}
+
+/// One installed grant: what the barrier consults (ADR-018 B.2).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Grant {
+    /// The lease (its ledger record has the same index).
+    pub lease: LeaseIdx,
+    /// Exclusive or read-only (allocation leases: WS-A8).
+    pub kind: LeaseKind,
+    /// Ordinary, or transaction-local (M5).
+    pub class: GrantClass,
+    /// The holder's pid.
+    pub holder: Pid,
+    /// What the holder may lend on.
+    pub delegation: Delegation,
+    /// What it covers.
+    pub coverage: Coverage,
+    /// The lease it is delegated from, if any.
+    pub parent: Option<LeaseIdx>,
+    /// The region its footprint belongs to; `None` for shared storage.
+    pub region: Option<RegionId>,
+    /// The borrowed footprint.
+    pub footprint: FootprintId,
+    /// The highest version an exclusive shared-storage grant replaced in its cells' orecs, which
+    /// its return resumes from (B.5); 0 otherwise.
+    pub saved_version: u64,
+}
+
+/// One request of a plan, resolved for acceptance (ADR-018 B.3 step 1): the borrow request's
+/// mode and delegation, the footprint with its region and coverage, the designated holder.
+///
+/// A coverage holds oops (a range's target, a shared storage), which a collection moves: a
+/// caller resolves its requests after the operation's last allocation before acceptance — the
+/// descriptors they come from are rooted in the plan — or traces them ([`GrantRequest::trace`])
+/// across its allocations. Once installed, a grant's oops are roots of the tables.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GrantRequest {
+    /// Exclusive or read-only.
+    pub kind: LeaseKind,
+    /// Ordinary (transaction-local grants are M5's).
+    pub class: GrantClass,
+    /// What the holder may lend on.
+    pub delegation: Delegation,
+    /// The footprint the request names.
+    pub footprint: FootprintId,
+    /// The region the footprint's descriptor names (`REGION`); `None` for shared storage.
+    pub region: Option<RegionId>,
+    /// What the footprint covers.
+    pub coverage: Coverage,
+    /// The designated holder's pid.
+    pub holder: Pid,
+    /// The lease of the issuer's this request is delegated from: filled by validation (`None`
+    /// when the issuer is the owner or the manager).
+    pub parent: Option<LeaseIdx>,
+    /// Whether the issuer is the manager of the shared storage the request covers (checked by
+    /// the caller, which reads the storage object).
+    pub manager: bool,
+}
+
+impl GrantRequest {
+    /// Visits the oops the request's coverage holds (for a caller that keeps requests across an
+    /// allocation).
+    pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        self.coverage.trace(visitor);
+    }
+}
+
+/// Why a plan's requests were refused (B.3: before any effect).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct GrantRefusal {
+    /// `OwnershipError`, `InvalidFootprint` or `BorrowConflict` (§4.11.4).
+    pub category: ErrorCategory,
+    /// The position of the refused request in the plan.
+    pub request: usize,
+    /// Why, for the message text.
+    pub reason: &'static str,
+}
+
+impl GrantRefusal {
+    const fn new(category: ErrorCategory, request: usize, reason: &'static str) -> GrantRefusal {
+        GrantRefusal {
+            category,
+            request,
+            reason,
+        }
+    }
+}
+
+/// The slow path's admission (ADR-018 B.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    /// Ownership (the owner or the active turn of the owning actor), or the shared domain: the
+    /// barrier caches it for the operation as before.
+    Owner,
+    /// A lease of the context admits the access to storage of `domain`: a read verdict is
+    /// cached; a write is never cached, and its stored value must pass
+    /// `boundary::validate(.., Recipient::Owner(domain), ..)` before the store (B.4 step 5).
+    Lease(Domain),
+    /// The subdivision has live range grants (B.4 step 4): this one access is admitted, decided
+    /// for its object and slots, and nothing is cached. `Some(domain)` when a lease of the
+    /// context admitted it — a write then validates its stored value as under [`Verdict::Lease`].
+    RangeChecked(Option<Domain>),
+}
+
+impl Verdict {
+    /// The domain a write under this verdict stores into when a lease admitted it (B.4 step 5),
+    /// `None` under ownership.
+    pub fn lease_domain(self) -> Option<Domain> {
+        match self {
+            Verdict::Owner => None,
+            Verdict::Lease(domain) => Some(domain),
+            Verdict::RangeChecked(domain) => domain,
+        }
+    }
+}
+
+/// The slots of one object an access touches (ADR-018 B.4 step 4), asked for only when its
+/// subdivision has live range grants: the object, confirmed by identity, the logical indexed
+/// slots `first..first + len` (0-based) and whether named slots are touched too — ranges cover
+/// indexed slots only, so a named slot is governed by the subdivision's verdict alone.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SlotProbe {
+    /// The object.
+    pub target: Oop,
+    /// Its identity hash.
+    pub hash: u32,
+    /// The first logical indexed slot.
+    pub first: u32,
+    /// How many indexed slots (0: none).
+    pub len: u32,
+    /// Whether named slots are touched.
+    pub named: bool,
+}
+
+type GrantMap<K, V> = HashMap<K, V, BuildHasherDefault<IdHasher>>;
+
+/// The grants of the authority tables: by lease, the active ones per region (the "grant tree"
+/// of ADR-002, a short list per region), the range grants per target identity hash (confirmed by
+/// the target the grant holds: a hash alone is not unique) and the grants per holder. Grant
+/// entries hold oops (range targets, shared storages): roots of the tables.
+#[derive(Debug, Default)]
+pub(crate) struct GrantTable {
+    by_lease: GrantMap<LeaseIdx, Grant>,
+    by_region: GrantMap<u32, Vec<LeaseIdx>>,
+    /// One entry per range part of a live grant, by the target's identity hash (B.2).
+    ranges: GrantMap<u32, Vec<LeaseIdx>>,
+    /// The live grants of each holder, by pid (`validate_result`'s borrow coverage, B.4).
+    by_holder: GrantMap<u64, Vec<LeaseIdx>>,
+    /// The live grants over shared storages (B.5): they have no region.
+    shared: Vec<LeaseIdx>,
+}
+
+impl GrantTable {
+    /// The grant of `lease`, if it is installed.
+    pub(crate) fn get(&self, lease: LeaseIdx) -> Option<&Grant> {
+        self.by_lease.get(&lease)
+    }
+
+    /// The live grants over `region`'s storage.
+    pub(crate) fn of_region(&self, region: RegionId) -> &[LeaseIdx] {
+        self.by_region.get(&region.0).map_or(&[], Vec::as_slice)
+    }
+
+    /// The live grants with a range over an object of identity hash `hash`.
+    pub(crate) fn ranges_of(&self, hash: u32) -> &[LeaseIdx] {
+        self.ranges.get(&hash).map_or(&[], Vec::as_slice)
+    }
+
+    /// The live grants over shared storages.
+    pub(crate) fn of_shared(&self) -> &[LeaseIdx] {
+        &self.shared
+    }
+
+    /// The live grants held by `pid`.
+    pub(crate) fn held_by(&self, pid: u64) -> &[LeaseIdx] {
+        self.by_holder.get(&pid).map_or(&[], Vec::as_slice)
+    }
+
+    /// Whether no grant lives.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.by_lease.is_empty()
+    }
+
+    /// Visits every oop the grants hold.
+    pub(crate) fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        for grant in self.by_lease.values_mut() {
+            grant.coverage.trace(visitor);
+        }
+    }
+}
+
+/// Calls `f` for every range part of `coverage`.
+fn for_each_range(coverage: &Coverage, f: &mut dyn FnMut(&Coverage)) {
+    match coverage {
+        Coverage::Range { .. } => f(coverage),
+        Coverage::Union(parts) => parts.iter().for_each(|p| for_each_range(p, f)),
+        _ => {}
+    }
+}
+
+/// Whether a range part of `coverage` contains every slot `probe` touches (none of them named).
+fn range_contains(coverage: &Coverage, probe: &SlotProbe) -> bool {
+    let mut found = false;
+    for_each_range(coverage, &mut |part| {
+        if let Coverage::Range {
+            target, first, len, ..
+        } = part
+            && *target == probe.target
+            && *first <= probe.first
+            && u64::from(probe.first) + u64::from(probe.len) <= u64::from(*first) + u64::from(*len)
+        {
+            found = true;
+        }
+    });
+    found && probe.len > 0 && !probe.named
+}
+
+/// Whether a range part of `coverage` shares a slot with `probe` (identity-confirmed).
+fn range_overlaps(coverage: &Coverage, probe: &SlotProbe) -> bool {
+    let mut found = false;
+    for_each_range(coverage, &mut |part| {
+        if let Coverage::Range {
+            target, first, len, ..
+        } = part
+            && *target == probe.target
+            && *len > 0
+            && probe.len > 0
+            && u64::from(*first) < u64::from(probe.first) + u64::from(probe.len)
+            && u64::from(probe.first) < u64::from(*first) + u64::from(*len)
+        {
+            found = true;
+        }
+    });
+    found
+}
+
+/// Whether `kind` permits `op` to its holder.
+fn mode_permits(kind: LeaseKind, op: Access) -> bool {
+    match kind {
+        LeaseKind::Exclusive | LeaseKind::Allocation => true,
+        LeaseKind::ReadOnly => op == Access::Read,
+    }
+}
+
+/// Whether grant `g` suspends `op` by `pid` over the storage it covers (§4.15.4–4.15.5): an
+/// exclusive grant to another holder suspends everything, a read-only grant every write.
+fn suspends(g: &Grant, pid: u64, op: Access) -> bool {
+    match g.kind {
+        LeaseKind::Exclusive | LeaseKind::Allocation => g.holder.0 != pid,
+        LeaseKind::ReadOnly => op == Access::Write,
+    }
+}
+
+impl AuthorityTables {
+    /// Whether `sub` is `ancestor` or lies beneath it in its region's subdivision tree.
+    pub fn sub_within(&self, sub: SubdivisionId, ancestor: SubdivisionId) -> bool {
+        let mut at = Some(sub);
+        while let Some(s) = at {
+            if s == ancestor {
+                return true;
+            }
+            at = self.subdivision(s.tag()).and_then(|r| r.parent);
+        }
+        false
+    }
+
+    /// Whether some of `object`'s storage (tagged `tag`, identity hash `hash`) lies in what
+    /// grant `g` covers: a subtree containing its subdivision, or a range of it (the borrow
+    /// coverage of `validate_result`, ADR-018 B.4).
+    pub(crate) fn grant_covers_object(
+        &self,
+        g: &Grant,
+        tag: mt_core::Tag,
+        object: Oop,
+        hash: u32,
+    ) -> bool {
+        let probe = SlotProbe {
+            target: object,
+            hash,
+            first: 0,
+            len: u32::MAX,
+            named: false,
+        };
+        self.covers_sub(&g.coverage, SubdivisionId(tag.0)) || range_overlaps(&g.coverage, &probe)
+    }
+
+    /// Whether `coverage` covers every object of subdivision `sub` (a subtree containing it).
+    fn covers_sub(&self, coverage: &Coverage, sub: SubdivisionId) -> bool {
+        match coverage {
+            Coverage::Subtree(s) | Coverage::Fresh(s) => self.sub_within(sub, *s),
+            Coverage::Union(parts) => parts.iter().any(|p| self.covers_sub(p, sub)),
+            Coverage::Range { .. } | Coverage::SharedCells { .. } => false,
+        }
+    }
+
+    /// Whether two coverages share a logical location (§4.13.4).
+    pub fn coverages_overlap(&self, a: &Coverage, b: &Coverage) -> bool {
+        match (a, b) {
+            (Coverage::Union(parts), other) | (other, Coverage::Union(parts)) => {
+                parts.iter().any(|p| self.coverages_overlap(p, other))
+            }
+            (
+                Coverage::Subtree(x) | Coverage::Fresh(x),
+                Coverage::Subtree(y) | Coverage::Fresh(y),
+            ) => self.sub_within(*x, *y) || self.sub_within(*y, *x),
+            (Coverage::Subtree(x) | Coverage::Fresh(x), Coverage::Range { sub, len, .. })
+            | (Coverage::Range { sub, len, .. }, Coverage::Subtree(x) | Coverage::Fresh(x)) => {
+                *len > 0 && self.sub_within(*sub, *x)
+            }
+            (
+                Coverage::Range {
+                    target: t1,
+                    first: f1,
+                    len: l1,
+                    ..
+                },
+                Coverage::Range {
+                    target: t2,
+                    first: f2,
+                    len: l2,
+                    ..
+                },
+            ) => {
+                t1 == t2
+                    && *l1 > 0
+                    && *l2 > 0
+                    && u64::from(*f1) < u64::from(*f2) + u64::from(*l2)
+                    && u64::from(*f2) < u64::from(*f1) + u64::from(*l1)
+            }
+            (Coverage::SharedCells { storage: s1 }, Coverage::SharedCells { storage: s2 }) => {
+                s1 == s2
+            }
+            (Coverage::SharedCells { .. }, _) | (_, Coverage::SharedCells { .. }) => false,
+        }
+    }
+
+    /// Whether `inner` lies inside `outer` (§4.15.2: delegation cannot enlarge a footprint). A
+    /// part of `inner` must lie inside one part of `outer` (conservative for a range that spans
+    /// two parts of a union).
+    pub fn coverage_contains(&self, outer: &Coverage, inner: &Coverage) -> bool {
+        match (outer, inner) {
+            (_, Coverage::Union(parts)) => parts.iter().all(|p| self.coverage_contains(outer, p)),
+            (Coverage::Union(parts), _) => parts.iter().any(|p| self.coverage_contains(p, inner)),
+            (
+                Coverage::Subtree(o) | Coverage::Fresh(o),
+                Coverage::Subtree(i) | Coverage::Fresh(i),
+            ) => self.sub_within(*i, *o),
+            (Coverage::Subtree(o) | Coverage::Fresh(o), Coverage::Range { sub, .. }) => {
+                self.sub_within(*sub, *o)
+            }
+            (
+                Coverage::Range {
+                    target: t1,
+                    first: f1,
+                    len: l1,
+                    ..
+                },
+                Coverage::Range {
+                    target: t2,
+                    first: f2,
+                    len: l2,
+                    ..
+                },
+            ) => {
+                t1 == t2
+                    && f1 <= f2
+                    && u64::from(*f2) + u64::from(*l2) <= u64::from(*f1) + u64::from(*l1)
+            }
+            (Coverage::SharedCells { storage: s1 }, Coverage::SharedCells { storage: s2 }) => {
+                s1 == s2
+            }
+            _ => false,
+        }
+    }
+
+    /// The live grant of `lease`, if installed.
+    pub fn grant(&self, lease: LeaseIdx) -> Option<&Grant> {
+        self.grants.get(lease)
+    }
+
+    /// The live grants over `region`'s storage, in installation order up to removals.
+    pub fn grants_of_region(&self, region: RegionId) -> Vec<Grant> {
+        self.grants
+            .of_region(region)
+            .iter()
+            .filter_map(|&l| self.grants.get(l).cloned())
+            .collect()
+    }
+
+    /// Whether a live grant names `region` (ADR-018 G.3: such a region never retires).
+    pub fn region_has_grants(&self, region: RegionId) -> bool {
+        !self.grants.of_region(region).is_empty()
+    }
+
+    /// Whether a live grant's footprint is `footprint` or a union containing it (§4.13.5:
+    /// unregistration of a registration a live lease depends on is `BorrowConflict`).
+    pub fn footprint_is_lent(&self, footprint: FootprintId) -> bool {
+        let Some(record) = self.footprint(footprint) else {
+            return false;
+        };
+        self.grants.of_region(record.region).iter().any(|&l| {
+            self.grants.get(l).is_some_and(|g| {
+                g.footprint == footprint
+                    || self.footprint(g.footprint).is_some_and(|f| match &f.kind {
+                        crate::tables::FootprintKind::Union(parts) => parts.contains(&footprint),
+                        _ => false,
+                    })
+            })
+        })
+    }
+
+    /// Whether `lease` is `start` or one of its ancestors in the lease tree.
+    fn is_lease_ancestor(&self, lease: LeaseIdx, start: Option<LeaseIdx>) -> bool {
+        let mut at = start;
+        while let Some(l) = at {
+            if l == lease {
+                return true;
+            }
+            at = self.grants.get(l).and_then(|g| g.parent);
+        }
+        false
+    }
+
+    /// Step 1 of B.3 for `requests`, without effect (§4.15.3 step 1–2, §4.16.3): for each
+    /// request in order, the issuer's authority over the footprint's region — its owner, the
+    /// active turn of its actor, the holder of a live lease whose delegation permits the request
+    /// and which contains it (that lease becomes the request's `parent`), or the manager of the
+    /// shared storage — else `OwnershipError`; then the footprint's validity in that region
+    /// (`InvalidFootprint`); then its compatibility with the requests before it (overlapping
+    /// footprints of which one is exclusive: `InvalidFootprint`) and with the live grants (an
+    /// overlapping live grant is compatible only when both are read-only or it is the lease the
+    /// request is delegated from or one of that lease's ancestors: `BorrowConflict` otherwise; an
+    /// ordinary grant is never waited for, §4.11.3).
+    pub fn validate_grants(
+        &self,
+        issuer: &AuthorityContext,
+        requests: &mut [GrantRequest],
+    ) -> Result<(), GrantRefusal> {
+        let principal = Principal::of(issuer);
+        for i in 0..requests.len() {
+            let parent = self.issuer_authority(issuer, principal, &requests[i], i)?;
+            requests[i].parent = parent;
+            let request = &requests[i];
+            self.footprint_valid_for(request, i)?;
+            for earlier in &requests[..i] {
+                if self.coverages_overlap(&earlier.coverage, &request.coverage)
+                    && (earlier.kind != LeaseKind::ReadOnly || request.kind != LeaseKind::ReadOnly)
+                {
+                    return Err(GrantRefusal::new(
+                        ErrorCategory::InvalidFootprint,
+                        i,
+                        "the plan's footprints overlap and one of them is lent exclusively",
+                    ));
+                }
+            }
+            self.compatible_with_live(request, i)?;
+        }
+        Ok(())
+    }
+
+    /// The issuer's authority over request `i` (B.3 step 1): `Ok(None)` for the owner, the
+    /// active turn of the owning actor or the manager, `Ok(Some(lease))` for the holder of a
+    /// lease that may delegate it.
+    fn issuer_authority(
+        &self,
+        issuer: &AuthorityContext,
+        principal: Principal,
+        request: &GrantRequest,
+        i: usize,
+    ) -> Result<Option<LeaseIdx>, GrantRefusal> {
+        let refused = GrantRefusal::new(
+            ErrorCategory::OwnershipError,
+            i,
+            "only the owner of the footprint's region, the manager of the shared storage or the holder of a lease that may delegate it can lend it",
+        );
+        if !matches!(request.kind, LeaseKind::Exclusive | LeaseKind::ReadOnly) {
+            // Allocation requests are validated by C.1 (WS-A8), never as a borrow.
+            return Err(GrantRefusal::new(
+                ErrorCategory::InvalidFootprint,
+                i,
+                "a borrow is exclusive or read-only",
+            ));
+        }
+        match request.region {
+            Some(region) => {
+                let Some(record) = self.region(region) else {
+                    return Err(refused);
+                };
+                if principal.holds(record.domain) {
+                    return Ok(None);
+                }
+            }
+            None => {
+                if request.manager {
+                    return Ok(None);
+                }
+            }
+        }
+        for &lease in &issuer.leases {
+            let Some(g) = self.grants.get(lease) else {
+                continue;
+            };
+            if g.holder.0 != issuer.pid || g.region != request.region {
+                continue;
+            }
+            let permitted = match (g.delegation, g.kind, request.kind) {
+                (Delegation::None, _, _) => false,
+                (_, _, LeaseKind::ReadOnly) => true,
+                (Delegation::Partition, LeaseKind::Exclusive, LeaseKind::Exclusive) => true,
+                _ => false,
+            };
+            if permitted && self.coverage_contains(&g.coverage, &request.coverage) {
+                return Ok(Some(lease));
+            }
+        }
+        Err(refused)
+    }
+
+    /// The footprint of request `i` is a valid registration of its region (B.3 step 1).
+    fn footprint_valid_for(&self, request: &GrantRequest, i: usize) -> Result<(), GrantRefusal> {
+        let in_region = self
+            .footprint(request.footprint)
+            .is_some_and(|f| Some(f.region) == request.region || request.region.is_none());
+        if !in_region || !self.footprint_is_valid(request.footprint) {
+            return Err(GrantRefusal::new(
+                ErrorCategory::InvalidFootprint,
+                i,
+                "the footprint is not a valid registration of its region",
+            ));
+        }
+        // A range's target must still be the registered object of that region (identity
+        // confirmed: the caller resolved it from the descriptor, whose hash the record keeps).
+        let mut ranges_ok = true;
+        for_each_range(&request.coverage, &mut |part| {
+            if let Coverage::Range { sub, .. } = part {
+                ranges_ok &= self.subdivision(sub.tag()).map(|s| s.region) == request.region;
+            }
+        });
+        if !ranges_ok {
+            return Err(GrantRefusal::new(
+                ErrorCategory::InvalidFootprint,
+                i,
+                "a range's object is not a member of the footprint's region",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Request `i` against the live grants (B.3 step 1, §4.11.3).
+    fn compatible_with_live(&self, request: &GrantRequest, i: usize) -> Result<(), GrantRefusal> {
+        let live = match request.region {
+            Some(region) => self.grants.of_region(region),
+            None => self.grants.of_shared(),
+        };
+        for &lease in live {
+            let Some(g) = self.grants.get(lease) else {
+                continue;
+            };
+            if !self.coverages_overlap(&g.coverage, &request.coverage)
+                || self.is_lease_ancestor(lease, request.parent)
+                || (g.kind == LeaseKind::ReadOnly && request.kind == LeaseKind::ReadOnly)
+            {
+                continue;
+            }
+            return Err(GrantRefusal::new(
+                ErrorCategory::BorrowConflict,
+                i,
+                "an incompatible grant is live over the footprint",
+            ));
+        }
+        Ok(())
+    }
+
+    /// Step 2 of B.3 for the table: secures the capacity `requests` will take, so that
+    /// [`install_grants`](Self::install_grants) allocates nothing.
+    pub fn reserve_grants(&mut self, requests: &[GrantRequest]) {
+        let n = requests.len();
+        self.grants.by_lease.reserve(n);
+        self.grants.shared.reserve(n);
+        // The per-region, per-holder and per-target lists are created here, so acceptance only
+        // pushes onto lists whose capacity this secured.
+        for request in requests {
+            if let Some(region) = request.region {
+                self.grants
+                    .by_region
+                    .entry(region.0)
+                    .or_default()
+                    .reserve(n);
+            }
+            self.grants
+                .by_holder
+                .entry(request.holder.0)
+                .or_default()
+                .reserve(n);
+            for_each_range(&request.coverage, &mut |part| {
+                if let Coverage::Range { hash, .. } = part {
+                    self.grants.ranges.entry(*hash).or_default().reserve(n * 4);
+                }
+            });
+        }
+    }
+
+    /// Step 4 of B.3, the acceptance point: validates `requests` once more — another holder may
+    /// have installed a grant since step 1 — and installs one grant per request under `leases`
+    /// (the indices the ledger reservation pre-assigned, in request order), all or none. Allocates
+    /// nothing after [`reserve_grants`](Self::reserve_grants) for the same requests. The caller
+    /// flushes the issuer's caches afterwards; under ownership no other principal can hold a
+    /// verdict the new grants suspend (B.3).
+    pub fn install_grants(
+        &mut self,
+        issuer: &AuthorityContext,
+        requests: &mut [GrantRequest],
+        leases: &[LeaseIdx],
+    ) -> Result<(), GrantRefusal> {
+        assert_eq!(
+            requests.len(),
+            leases.len(),
+            "one pre-assigned lease index per request"
+        );
+        self.validate_grants(issuer, requests)?;
+        // Nothing grows when step 2 reserved for these requests; an acceptance over the same
+        // region that ran in between may have taken that capacity, which this tops up.
+        self.reserve_grants(requests);
+        for (request, &lease) in requests.iter().zip(leases) {
+            let grant = Grant {
+                lease,
+                kind: request.kind,
+                class: request.class,
+                holder: request.holder,
+                delegation: request.delegation,
+                coverage: request.coverage.clone(),
+                parent: request.parent,
+                region: request.region,
+                footprint: request.footprint,
+                saved_version: 0,
+            };
+            match request.region {
+                Some(region) => self
+                    .grants
+                    .by_region
+                    .entry(region.0)
+                    .or_default()
+                    .push(lease),
+                None => self.grants.shared.push(lease),
+            }
+            self.grants
+                .by_holder
+                .entry(request.holder.0)
+                .or_default()
+                .push(lease);
+            // A range takes its object's subdivision off the cached path (B.4 step 4).
+            for_each_range(&request.coverage, &mut |part| {
+                if let Coverage::Range { hash, sub, .. } = part {
+                    self.grants.ranges.entry(*hash).or_default().push(lease);
+                    if let Some(s) = self.subdivision_entry(*sub) {
+                        s.range_grants += 1;
+                    }
+                }
+            });
+            self.grants.by_lease.insert(lease, grant);
+        }
+        Ok(())
+    }
+
+    /// Removes the grant of `lease` (B.6: the second step of a return, after the ledger record
+    /// became `Returning`) and answers it. Allocates nothing; it restores authority only, so no
+    /// verdict anyone cached becomes wrong and no quiescence is needed — a returning holder
+    /// flushes its own caches. A subdivision whose last range grant goes returns to the cached
+    /// path.
+    pub fn remove_grant(&mut self, lease: LeaseIdx) -> Option<Grant> {
+        let grant = self.grants.by_lease.remove(&lease)?;
+        if let Some(region) = grant.region
+            && let Some(list) = self.grants.by_region.get_mut(&region.0)
+            && let Some(at) = list.iter().position(|&l| l == lease)
+        {
+            list.swap_remove(at);
+        }
+        if grant.region.is_none()
+            && let Some(at) = self.grants.shared.iter().position(|&l| l == lease)
+        {
+            self.grants.shared.swap_remove(at);
+        }
+        if let Some(list) = self.grants.by_holder.get_mut(&grant.holder.0)
+            && let Some(at) = list.iter().position(|&l| l == lease)
+        {
+            list.swap_remove(at);
+        }
+        for_each_range(&grant.coverage, &mut |part| {
+            if let Coverage::Range { hash, sub, .. } = part {
+                if let Some(list) = self.grants.ranges.get_mut(hash)
+                    && let Some(at) = list.iter().position(|&l| l == lease)
+                {
+                    list.swap_remove(at);
+                }
+                if let Some(s) = self.subdivision_entry(*sub) {
+                    s.range_grants = s.range_grants.saturating_sub(1);
+                }
+            }
+        });
+        Some(grant)
+    }
+
+    /// Whether a lease of `ctx` covers some of the storage of `target` (tagged `tag`, identity
+    /// hash `hash`): a subtree containing its subdivision or a range of it.
+    pub fn context_leases_cover(
+        &self,
+        ctx: &AuthorityContext,
+        tag: mt_core::Tag,
+        target: Oop,
+        hash: u32,
+    ) -> bool {
+        let sub = SubdivisionId(tag.0);
+        let probe = SlotProbe {
+            target,
+            hash,
+            first: 0,
+            len: u32::MAX,
+            named: false,
+        };
+        ctx.leases.iter().any(|&l| {
+            self.grants.get(l).is_some_and(|g| {
+                g.holder.0 == ctx.pid
+                    && (self.covers_sub(&g.coverage, sub) || range_overlaps(&g.coverage, &probe))
+            })
+        })
+    }
+
+    /// Records the version an exclusive shared-storage grant replaced (B.5), set inside the
+    /// acceptance's world stop when the grant's marks are made.
+    pub fn set_saved_version(&mut self, lease: LeaseIdx, version: u64) {
+        if let Some(grant) = self.grants.by_lease.get_mut(&lease) {
+            grant.saved_version = version;
+        }
+    }
+
+    /// Whether `ctx` may perform `op` on the cells of shared storage `storage` while grants live
+    /// over it (ADR-018 B.5; §4.15.4–4.15.6, F-34.3-018): with an exclusive grant only its holder
+    /// reaches the cells — the manager included, everyone else is refused — and a holder of a
+    /// read-only sub-lease of it may read; with read-only grants everyone reads and nobody
+    /// writes. `OwnershipError` before any cell is touched. The shared primitives ask only when
+    /// the storage's `STATE` records a grant.
+    pub fn shared_access(
+        &self,
+        ctx: &AuthorityContext,
+        storage: Oop,
+        op: Access,
+    ) -> Result<(), crate::AccessFault> {
+        let refused = Err(crate::AccessFault::Ownership);
+        let over =
+            |g: &&Grant| matches!(g.coverage, Coverage::SharedCells { storage: s } if s == storage);
+        let live: Vec<&Grant> = self
+            .grants
+            .of_shared()
+            .iter()
+            .filter_map(|&l| self.grants.get(l))
+            .filter(over)
+            .collect();
+        let held = |g: &Grant| g.holder.0 == ctx.pid && ctx.leases.contains(&g.lease);
+        match live.iter().find(|g| g.kind == LeaseKind::Exclusive) {
+            Some(exclusive) => {
+                let lent_on = live
+                    .iter()
+                    .any(|g| g.parent == Some(exclusive.lease) && suspends(g, ctx.pid, op));
+                if held(exclusive) && !lent_on {
+                    return Ok(());
+                }
+                // A read-only sub-lease of the exclusive grant reads.
+                let reader = live
+                    .iter()
+                    .any(|g| g.kind == LeaseKind::ReadOnly && g.parent.is_some() && held(g));
+                if op == Access::Read && reader {
+                    return Ok(());
+                }
+                refused
+            }
+            None if op == Access::Write && !live.is_empty() => refused,
+            None => Ok(()),
+        }
+    }
+
+    /// The live grants `pid` holds (ADR-018 B.4: the borrow coverage of `validate_result`).
+    pub fn grants_held_by(&self, pid: u64) -> impl Iterator<Item = &Grant> {
+        self.grants
+            .held_by(pid)
+            .iter()
+            .filter_map(|&l| self.grants.get(l))
+    }
+
+    /// Whether a live grant covers the storage of `target`, an object tagged `tag` whose identity
+    /// hash is `hash`: a subtree containing its subdivision, or a range of it (ADR-018 C.8: the
+    /// structural operations a grant forbids — registration, a resize, a layout change — refuse
+    /// with `BorrowConflict` while one does).
+    pub fn storage_is_lent(&self, tag: mt_core::Tag, target: Oop, hash: u32) -> bool {
+        if self.grants.is_empty() {
+            return false;
+        }
+        let Some(region) = self.region_of_tag(tag) else {
+            return false;
+        };
+        let sub = SubdivisionId(tag.0);
+        let by_subtree = self.grants.of_region(region).iter().any(|&l| {
+            self.grants
+                .get(l)
+                .is_some_and(|g| self.covers_sub(&g.coverage, sub))
+        });
+        let probe = SlotProbe {
+            target,
+            hash,
+            first: 0,
+            len: u32::MAX,
+            named: false,
+        };
+        by_subtree
+            || self.grants.ranges_of(hash).iter().any(|&l| {
+                self.grants
+                    .get(l)
+                    .is_some_and(|g| range_overlaps(&g.coverage, &probe))
+            })
+    }
+
+    /// The slow path of the barrier with grants (ADR-018 B.4 steps 1 and 3; ADR-002 (a)–(c)):
+    /// the verdict for `ctx`'s `op` on objects tagged `tag`, or the refusal. Unknown and retired
+    /// tags, escrowed, discarded and runtime regions refuse; the shared domain admits; the owner
+    /// (or the active turn of the owning actor) is admitted unless a live grant covering the
+    /// subdivision suspends it; a non-owner is admitted by a lease of its context that covers
+    /// the subdivision with the operation's mode and whose own sub-leases do not suspend it there.
+    /// A subdivision with live range grants answers per object and slot: without them (a check
+    /// by tag alone) it refuses — use [`verdict_at`](Self::verdict_at).
+    pub fn verdict(
+        &self,
+        ctx: &AuthorityContext,
+        tag: mt_core::Tag,
+        op: Access,
+    ) -> Result<Verdict, crate::AccessFault> {
+        self.verdict_at(ctx, tag, op, || None)
+    }
+
+    /// [`verdict`](Self::verdict) for one access to known slots (ADR-018 B.4 step 4): when the
+    /// subdivision has live range grants, `probe` names the object and the slots, and the access
+    /// is decided for them, never cached ([`Verdict::RangeChecked`]): a lease of the context
+    /// whose range contains every slot touched admits it (unless a sub-lease it issued covers
+    /// one of them); otherwise the subdivision's verdict admits it unless a range grant over one
+    /// of those slots suspends the context there — an exclusive range lent to another holder,
+    /// or any read-only range for a write. A bulk access is thereby admitted only when the whole
+    /// interval is. `probe` runs only for such a subdivision; `None` refuses.
+    pub fn verdict_at(
+        &self,
+        ctx: &AuthorityContext,
+        tag: mt_core::Tag,
+        op: Access,
+        probe: impl FnOnce() -> Option<SlotProbe>,
+    ) -> Result<Verdict, crate::AccessFault> {
+        use crate::AccessFault::Ownership;
+        let Some(sub) = self.subdivision(tag) else {
+            return Err(Ownership);
+        };
+        if sub.range_grants == 0 {
+            return self.subtree_verdict(ctx, tag, op);
+        }
+        let Some(probe) = probe() else {
+            return Err(Ownership);
+        };
+        let domain = self.region(sub.region).map(|r| r.domain);
+        // A range lease of the context containing every slot touched.
+        for &lease in &ctx.leases {
+            let Some(g) = self.grants.get(lease) else {
+                continue;
+            };
+            if g.holder.0 != ctx.pid
+                || g.region != Some(sub.region)
+                || !mode_permits(g.kind, op)
+                || !range_contains(&g.coverage, &probe)
+            {
+                continue;
+            }
+            let lent_on = self.grants.ranges_of(probe.hash).iter().any(|&l| {
+                self.grants.get(l).is_some_and(|h| {
+                    h.parent == Some(lease)
+                        && range_overlaps(&h.coverage, &probe)
+                        && suspends(h, ctx.pid, op)
+                })
+            });
+            if !lent_on && let Some(domain) = domain {
+                return Ok(Verdict::RangeChecked(Some(domain)));
+            }
+        }
+        // The subdivision's verdict, unless a range over a slot touched suspends the context.
+        let verdict = self.subtree_verdict(ctx, tag, op)?;
+        let suspended = self.grants.ranges_of(probe.hash).iter().any(|&l| {
+            self.grants
+                .get(l)
+                .is_some_and(|g| range_overlaps(&g.coverage, &probe) && suspends(g, ctx.pid, op))
+        });
+        if suspended {
+            return Err(Ownership);
+        }
+        Ok(Verdict::RangeChecked(verdict.lease_domain()))
+    }
+
+    /// The verdict by subdivision alone (steps 1 and 3 of B.4), ranges aside.
+    fn subtree_verdict(
+        &self,
+        ctx: &AuthorityContext,
+        tag: mt_core::Tag,
+        op: Access,
+    ) -> Result<Verdict, crate::AccessFault> {
+        use crate::AccessFault::Ownership;
+        let Some(sub) = self.subdivision(tag) else {
+            return Err(Ownership);
+        };
+        // A retired tag belongs to no region (ADR-017 H, ADR-018 G.3).
+        let region_id = sub.region;
+        let Some(region) = self.region(region_id) else {
+            return Err(Ownership);
+        };
+        let sub_id = SubdivisionId(tag.0);
+        match region.domain {
+            Domain::Shared => return Ok(Verdict::Owner),
+            // An alias into an escrowed or discarded unit fails before touching contents
+            // (§4.19, §4.20.1; F-34.3-033; ADR-011 E.3).
+            Domain::Escrow | Domain::Discarded | Domain::Runtime => return Err(Ownership),
+            Domain::Process(_) | Domain::Actor(_) => {}
+        }
+        let grants: &[LeaseIdx] = if self.grants.is_empty() {
+            &[]
+        } else {
+            self.grants.of_region(region_id)
+        };
+        // Ownership (§4.2; turn authority §14.1, ADR-017 A.3), suspended by a covering grant.
+        if Principal::of(ctx).holds(region.domain) {
+            let suspended = grants.iter().any(|&l| {
+                self.grants.get(l).is_some_and(|g| {
+                    self.covers_sub(&g.coverage, sub_id) && suspends(g, ctx.pid, op)
+                })
+            });
+            return if suspended {
+                Err(Ownership)
+            } else {
+                Ok(Verdict::Owner)
+            };
+        }
+        // A lease of the context (§4.15.4–4.15.5), unless one of its sub-leases suspends it here.
+        for &lease in &ctx.leases {
+            let Some(g) = self.grants.get(lease) else {
+                continue;
+            };
+            if g.region != Some(region_id)
+                || g.holder.0 != ctx.pid
+                || !mode_permits(g.kind, op)
+                || !self.covers_sub(&g.coverage, sub_id)
+            {
+                continue;
+            }
+            let lent_on = grants.iter().any(|&l| {
+                self.grants.get(l).is_some_and(|h| {
+                    h.parent == Some(lease)
+                        && self.covers_sub(&h.coverage, sub_id)
+                        && suspends(h, ctx.pid, op)
+                })
+            });
+            if !lent_on {
+                return Ok(Verdict::Lease(region.domain));
+            }
+        }
+        Err(Ownership)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::tables::FootprintKind;
+    use mt_core::{ActorId, Tag};
+
+    struct World {
+        t: AuthorityTables,
+        region: RegionId,
+        root: SubdivisionId,
+        whole: FootprintId,
+        a: (SubdivisionId, FootprintId),
+        a1: (SubdivisionId, FootprintId),
+        b: (SubdivisionId, FootprintId),
+        owner: AuthorityContext,
+    }
+
+    /// A region of process 1 with subregions `a` (and `a1` inside it) and `b`, and a footprint
+    /// of the whole region.
+    fn world() -> World {
+        let mut t = AuthorityTables::new();
+        let region = t.create_region(Domain::Process(1));
+        let root = SubdivisionId(t.root_tag(region).0);
+        let a = t.register_subregion(1, root).unwrap();
+        let a1 = t.register_subregion(1, a.0).unwrap();
+        let b = t.register_subregion(1, root).unwrap();
+        let whole = t.whole_region_footprint(1, region).unwrap();
+        let owner = AuthorityContext::new(1, region, root);
+        World {
+            t,
+            region,
+            root,
+            whole,
+            a,
+            a1,
+            b,
+            owner,
+        }
+    }
+
+    fn request(
+        w: &World,
+        kind: LeaseKind,
+        (sub, footprint): (SubdivisionId, FootprintId),
+        holder: u64,
+    ) -> GrantRequest {
+        GrantRequest {
+            kind,
+            class: GrantClass::Ordinary,
+            delegation: Delegation::None,
+            footprint,
+            region: Some(w.region),
+            coverage: Coverage::Subtree(sub),
+            holder: Pid(holder),
+            parent: None,
+            manager: false,
+        }
+    }
+
+    fn lease(slot: u32) -> LeaseIdx {
+        LeaseIdx::new(slot, 0)
+    }
+
+    fn holder(pid: u64, w: &World, leases: &[LeaseIdx]) -> AuthorityContext {
+        let mut ctx = AuthorityContext::new(pid, w.region, w.root);
+        ctx.leases = leases.to_vec();
+        ctx
+    }
+
+    impl World {
+        /// Installs `requests` under leases `first..`, the acceptance under the allocation
+        /// guard (B.3: allocation-free on the reserved capacity).
+        fn install(
+            &mut self,
+            issuer: &AuthorityContext,
+            mut requests: Vec<GrantRequest>,
+            first: u32,
+        ) -> Result<Vec<LeaseIdx>, GrantRefusal> {
+            let leases: Vec<LeaseIdx> = (0..requests.len() as u32)
+                .map(|i| lease(first + i))
+                .collect();
+            self.t.reserve_grants(&requests);
+            let _zone = mt_core::NoAllocZone::enter();
+            self.t.install_grants(issuer, &mut requests, &leases)?;
+            Ok(leases)
+        }
+    }
+
+    #[test]
+    fn an_exclusive_subtree_grant_suspends_the_owner_and_admits_the_holder() {
+        // §4.15.4, B.4 step 3: the owner's retained aliases fault while the holder works; the
+        // owner's other subdivisions are untouched; the return restores the owner.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let r = request(&w, LeaseKind::Exclusive, w.a, 7);
+        let leases = w.install(&owner, vec![r], 0).unwrap();
+        let child = holder(7, &w, &leases);
+        for op in [Access::Read, Access::Write] {
+            assert_eq!(
+                w.t.verdict(&w.owner, w.a.0.tag(), op),
+                Err(crate::AccessFault::Ownership)
+            );
+            assert_eq!(
+                w.t.verdict(&w.owner, w.a1.0.tag(), op),
+                Err(crate::AccessFault::Ownership),
+                "a descendant subregion is covered"
+            );
+            assert_eq!(w.t.verdict(&w.owner, w.b.0.tag(), op), Ok(Verdict::Owner));
+            assert_eq!(w.t.verdict(&w.owner, w.root.tag(), op), Ok(Verdict::Owner));
+            assert_eq!(
+                w.t.verdict(&child, w.a.0.tag(), op),
+                Ok(Verdict::Lease(Domain::Process(1)))
+            );
+            assert_eq!(
+                w.t.verdict(&child, w.b.0.tag(), op),
+                Err(crate::AccessFault::Ownership),
+                "outside the footprint"
+            );
+            let stranger = holder(8, &w, &leases);
+            assert_eq!(
+                w.t.verdict(&stranger, w.a.0.tag(), op),
+                Err(crate::AccessFault::Ownership),
+                "a lease index in another process's context grants nothing"
+            );
+        }
+        assert!(w.t.region_has_grants(w.region));
+        assert!(w.t.footprint_is_lent(w.a.1));
+        assert!(!w.t.footprint_is_lent(w.b.1));
+        let removed = {
+            let _zone = mt_core::NoAllocZone::enter();
+            w.t.remove_grant(leases[0]).unwrap()
+        };
+        assert_eq!((removed.holder, removed.footprint), (Pid(7), w.a.1));
+        assert_eq!(
+            w.t.verdict(&w.owner, w.a.0.tag(), Access::Write),
+            Ok(Verdict::Owner)
+        );
+        assert_eq!(
+            w.t.verdict(&child, w.a.0.tag(), Access::Read),
+            Err(crate::AccessFault::Ownership)
+        );
+        assert!(!w.t.region_has_grants(w.region));
+        assert_eq!(w.t.remove_grant(leases[0]), None, "once");
+    }
+
+    #[test]
+    fn a_read_only_grant_stops_every_writer_and_admits_every_reader() {
+        // §4.15.5: no alias writes while a read-only lease lives — not the owner's, not the
+        // borrower's; reads proceed; compatible read-only grants coexist.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let leases = w
+            .install(
+                &owner,
+                vec![
+                    request(&w, LeaseKind::ReadOnly, (w.root, w.whole), 7),
+                    request(&w, LeaseKind::ReadOnly, w.a, 8),
+                ],
+                0,
+            )
+            .unwrap();
+        let first = holder(7, &w, &leases[..1]);
+        let second = holder(8, &w, &leases[1..]);
+        for tag in [w.root.tag(), w.a.0.tag(), w.b.0.tag()] {
+            assert_eq!(w.t.verdict(&w.owner, tag, Access::Read), Ok(Verdict::Owner));
+            assert_eq!(
+                w.t.verdict(&w.owner, tag, Access::Write),
+                Err(crate::AccessFault::Ownership)
+            );
+            assert_eq!(
+                w.t.verdict(&first, tag, Access::Read),
+                Ok(Verdict::Lease(Domain::Process(1)))
+            );
+            assert_eq!(
+                w.t.verdict(&first, tag, Access::Write),
+                Err(crate::AccessFault::Ownership)
+            );
+        }
+        assert_eq!(
+            w.t.verdict(&second, w.a1.0.tag(), Access::Read),
+            Ok(Verdict::Lease(Domain::Process(1)))
+        );
+        assert_eq!(
+            w.t.verdict(&second, w.b.0.tag(), Access::Read),
+            Err(crate::AccessFault::Ownership)
+        );
+        // A further exclusive grant over any overlapping part conflicts; a disjoint read-only
+        // one is fine.
+        let refusal = w
+            .install(&owner, vec![request(&w, LeaseKind::Exclusive, w.b, 9)], 5)
+            .unwrap_err();
+        assert_eq!(
+            (refusal.category, refusal.request),
+            (ErrorCategory::BorrowConflict, 0)
+        );
+        assert!(
+            w.install(&owner, vec![request(&w, LeaseKind::ReadOnly, w.b, 9)], 5)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn validation_checks_authority_first_then_validity_then_overlap_and_conflicts() {
+        // B.3 step 1 in §4.15.3's order; a refusal installs nothing (F-34.3-021).
+        let mut w = world();
+        let owner = w.owner.clone();
+        let stranger = AuthorityContext::new(5, w.region, w.root);
+        let mut stolen = vec![request(&w, LeaseKind::Exclusive, w.a, 7)];
+        assert_eq!(
+            w.t.validate_grants(&stranger, &mut stolen)
+                .unwrap_err()
+                .category,
+            ErrorCategory::OwnershipError,
+            "a non-owner without a lease"
+        );
+        // An invalid footprint: OwnershipError still comes first for a stranger.
+        w.t.unregister(1, w.b.1).unwrap();
+        let mut invalid = vec![request(&w, LeaseKind::Exclusive, w.b, 7)];
+        assert_eq!(
+            w.t.validate_grants(&stranger, &mut invalid)
+                .unwrap_err()
+                .category,
+            ErrorCategory::OwnershipError
+        );
+        assert_eq!(
+            w.t.validate_grants(&owner, &mut invalid)
+                .unwrap_err()
+                .category,
+            ErrorCategory::InvalidFootprint
+        );
+        // Overlapping requests of one plan, one of them exclusive (§4.16.3).
+        let mut overlapping = vec![
+            request(&w, LeaseKind::ReadOnly, w.a1, 7),
+            request(&w, LeaseKind::Exclusive, w.a, 8),
+        ];
+        let refusal = w.t.validate_grants(&owner, &mut overlapping).unwrap_err();
+        assert_eq!(
+            (refusal.category, refusal.request),
+            (ErrorCategory::InvalidFootprint, 1)
+        );
+        let mut readers = vec![
+            request(&w, LeaseKind::ReadOnly, w.a1, 7),
+            request(&w, LeaseKind::ReadOnly, w.a, 8),
+        ];
+        assert_eq!(w.t.validate_grants(&owner, &mut readers), Ok(()));
+        // A live exclusive grant conflicts with every overlapping request, an ancestor's or a
+        // descendant's (§4.13.4).
+        w.install(&owner, vec![request(&w, LeaseKind::Exclusive, w.a1, 7)], 0)
+            .unwrap();
+        for target in [w.a, w.a1, (w.root, w.whole)] {
+            let mut later = vec![request(&w, LeaseKind::ReadOnly, target, 9)];
+            assert_eq!(
+                w.t.validate_grants(&owner, &mut later)
+                    .unwrap_err()
+                    .category,
+                ErrorCategory::BorrowConflict
+            );
+        }
+        // Nothing was installed by the refusals: one grant lives.
+        assert_eq!(w.t.grants_of_region(w.region).len(), 1);
+        // A turn issues over its actor's regions (ADR-018 H).
+        let mut t = AuthorityTables::new();
+        let actor = ActorId::new(3, 0);
+        let home = t.create_region(Domain::Actor(actor));
+        let root = SubdivisionId(t.root_tag(home).0);
+        let part = t
+            .register_subregion(
+                Principal {
+                    pid: 4,
+                    actor: Some(actor),
+                },
+                root,
+            )
+            .unwrap();
+        let turn = AuthorityContext::for_turn(4, home, root, actor);
+        let mut lent = vec![GrantRequest {
+            region: Some(home),
+            ..request(&w, LeaseKind::Exclusive, part, 6)
+        }];
+        assert_eq!(t.validate_grants(&turn, &mut lent), Ok(()));
+        assert_eq!(lent[0].parent, None);
+        let plain = AuthorityContext::new(4, home, root);
+        assert_eq!(
+            t.validate_grants(&plain, &mut lent).unwrap_err().category,
+            ErrorCategory::OwnershipError,
+            "the turn's pid outside the turn"
+        );
+    }
+
+    #[test]
+    fn delegation_partitions_and_suspends_the_lenders_part() {
+        // §4.15.2, B.8: an exclusive #partition lease lends disjoint parts on; the lender loses
+        // its own access to a lent part while it is lent, keeps the rest; #none lends nothing,
+        // #readOnly only read-only; a delegation cannot enlarge the footprint.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let mut top = request(&w, LeaseKind::Exclusive, w.a, 7);
+        top.delegation = Delegation::Partition;
+        let parent = w.install(&owner, vec![top], 0).unwrap()[0];
+        let lender = holder(7, &w, &[parent]);
+        let sub = request(&w, LeaseKind::Exclusive, w.a1, 8);
+        let mut checked = vec![sub.clone()];
+        assert_eq!(w.t.validate_grants(&lender, &mut checked), Ok(()));
+        assert_eq!(
+            checked[0].parent,
+            Some(parent),
+            "delegated from the lender's lease"
+        );
+        let leases = w.install(&lender, vec![sub], 1).unwrap();
+        let borrower = holder(8, &w, &leases);
+        assert_eq!(
+            w.t.verdict(&lender, w.a1.0.tag(), Access::Read),
+            Err(crate::AccessFault::Ownership),
+            "the lent part is suspended for the lender"
+        );
+        assert_eq!(
+            w.t.verdict(&lender, w.a.0.tag(), Access::Write),
+            Ok(Verdict::Lease(Domain::Process(1))),
+            "the rest of its footprint is not"
+        );
+        assert_eq!(
+            w.t.verdict(&borrower, w.a1.0.tag(), Access::Write),
+            Ok(Verdict::Lease(Domain::Process(1)))
+        );
+        assert_eq!(
+            w.t.verdict(&w.owner, w.a.0.tag(), Access::Read),
+            Err(crate::AccessFault::Ownership)
+        );
+        // Enlarging, or lending what another holder holds, is refused.
+        let mut wider = vec![request(&w, LeaseKind::Exclusive, w.b, 9)];
+        assert_eq!(
+            w.t.validate_grants(&lender, &mut wider)
+                .unwrap_err()
+                .category,
+            ErrorCategory::OwnershipError
+        );
+        let mut again = vec![request(&w, LeaseKind::ReadOnly, w.a1, 9)];
+        assert_eq!(
+            w.t.validate_grants(&lender, &mut again)
+                .unwrap_err()
+                .category,
+            ErrorCategory::BorrowConflict,
+            "the part is lent exclusively already"
+        );
+        // #none and #readOnly.
+        let mut plain = request(&w, LeaseKind::Exclusive, w.b, 10);
+        plain.delegation = Delegation::None;
+        let none = w.install(&owner, vec![plain], 2).unwrap()[0];
+        let mut reader = request(&w, LeaseKind::ReadOnly, w.b, 11);
+        assert_eq!(
+            w.t.validate_grants(&holder(10, &w, &[none]), &mut [reader.clone()])
+                .unwrap_err()
+                .category,
+            ErrorCategory::OwnershipError
+        );
+        let mut shared = request(&w, LeaseKind::ReadOnly, (w.root, w.whole), 12);
+        shared.delegation = Delegation::ReadOnly;
+        let mut t2 = world();
+        let o2 = t2.owner.clone();
+        shared.footprint = t2.whole;
+        shared.region = Some(t2.region);
+        shared.coverage = Coverage::Subtree(t2.root);
+        let ro = t2.install(&o2, vec![shared], 0).unwrap()[0];
+        let ro_holder = holder(12, &t2, &[ro]);
+        reader.region = Some(t2.region);
+        reader.footprint = t2.a.1;
+        reader.coverage = Coverage::Subtree(t2.a.0);
+        let mut exclusive = reader.clone();
+        exclusive.kind = LeaseKind::Exclusive;
+        assert_eq!(t2.t.validate_grants(&ro_holder, &mut [reader]), Ok(()));
+        assert_eq!(
+            t2.t.validate_grants(&ro_holder, &mut [exclusive])
+                .unwrap_err()
+                .category,
+            ErrorCategory::OwnershipError,
+            "a read-only lease delegates read-only access only"
+        );
+    }
+
+    #[test]
+    fn coverages_overlap_and_contain_by_the_rules_of_4_13_4() {
+        let w = world();
+        let t = &w.t;
+        let sub = |s: SubdivisionId| Coverage::Subtree(s);
+        assert!(
+            t.coverages_overlap(&sub(w.root), &sub(w.a1.0)),
+            "an ancestor overlaps"
+        );
+        assert!(t.coverages_overlap(&sub(w.a1.0), &sub(w.a.0)));
+        assert!(!t.coverages_overlap(&sub(w.a.0), &sub(w.b.0)));
+        let union = Coverage::Union(vec![sub(w.a1.0), sub(w.b.0)]);
+        assert!(t.coverages_overlap(&union, &sub(w.b.0)));
+        assert!(!t.coverages_overlap(&union, &Coverage::Union(vec![])));
+        let range = |first, len| Coverage::Range {
+            target: Oop::small_integer(1).unwrap(),
+            hash: 1,
+            first,
+            len,
+            layout: 0,
+            sub: w.a1.0,
+        };
+        assert!(t.coverages_overlap(&range(0, 2), &range(1, 3)));
+        assert!(!t.coverages_overlap(&range(0, 2), &range(2, 3)));
+        assert!(
+            !t.coverages_overlap(&range(0, 0), &range(0, 3)),
+            "an empty range"
+        );
+        assert!(
+            t.coverages_overlap(&range(0, 1), &sub(w.a.0)),
+            "a range in a subtree"
+        );
+        assert!(!t.coverages_overlap(&range(0, 1), &sub(w.b.0)));
+        assert!(t.coverage_contains(&sub(w.a.0), &sub(w.a1.0)));
+        assert!(!t.coverage_contains(&sub(w.a1.0), &sub(w.a.0)));
+        assert!(t.coverage_contains(&sub(w.root), &union));
+        assert!(!t.coverage_contains(&sub(w.a.0), &union));
+        assert!(t.coverage_contains(&range(0, 4), &range(1, 2)));
+        assert!(!t.coverage_contains(&range(1, 2), &range(0, 4)));
+        let storage = Coverage::SharedCells {
+            storage: Oop::small_integer(9).unwrap(),
+        };
+        assert!(t.coverages_overlap(&storage, &storage.clone()));
+        assert!(!t.coverages_overlap(&storage, &sub(w.root)));
+        assert!(matches!(
+            t.footprint(w.whole).unwrap().kind,
+            FootprintKind::WholeRegion(_)
+        ));
+        assert!(!union.has_ranges() && range(0, 1).has_ranges());
+        assert_eq!(Tag(w.root.0), w.root.tag());
+    }
+
+    #[test]
+    fn grants_hold_their_oops_as_roots() {
+        let mut t = AuthorityTables::new();
+        let target = Oop::small_integer(41).unwrap();
+        let lease = lease(3);
+        t.grants.by_lease.insert(
+            lease,
+            Grant {
+                lease,
+                kind: LeaseKind::Exclusive,
+                class: GrantClass::Ordinary,
+                holder: Pid(2),
+                delegation: Delegation::None,
+                coverage: Coverage::Union(vec![
+                    Coverage::Range {
+                        target,
+                        hash: 0,
+                        first: 0,
+                        len: 1,
+                        layout: 0,
+                        sub: SubdivisionId(2),
+                    },
+                    Coverage::SharedCells { storage: target },
+                ]),
+                parent: None,
+                region: None,
+                footprint: FootprintId(0),
+                saved_version: 0,
+            },
+        );
+        let mut seen = 0;
+        mt_heap::Roots::trace(&mut t, &mut |oop| {
+            if *oop == target {
+                seen += 1;
+            }
+        });
+        assert_eq!(seen, 2);
+        assert!(!t.grants.is_empty());
+    }
+
+    /// A range of `target` (identity hash `hash`) in subdivision `sub`, as a request of `w`.
+    fn range_request(
+        w: &World,
+        kind: LeaseKind,
+        footprint: FootprintId,
+        (target, hash, first, len): (Oop, u32, u32, u32),
+        sub: SubdivisionId,
+        holder: u64,
+    ) -> GrantRequest {
+        GrantRequest {
+            coverage: Coverage::Range {
+                target,
+                hash,
+                first,
+                len,
+                layout: 0,
+                sub,
+            },
+            ..request(w, kind, (sub, footprint), holder)
+        }
+    }
+
+    fn probe(target: Oop, hash: u32, first: u32, len: u32) -> SlotProbe {
+        SlotProbe {
+            target,
+            hash,
+            first,
+            len,
+            named: false,
+        }
+    }
+
+    #[test]
+    fn range_grants_are_decided_per_object_and_slot_and_never_by_tag() {
+        // ADR-018 B.4 step 4, §4.13.4: an exclusive range lent to a holder suspends the owner
+        // over those slots only; the holder reaches those slots only; a bulk access is admitted
+        // only when the whole interval is; another object of the same identity hash is not
+        // covered (identity confirmed, B.2); the return puts the subdivision back on the
+        // cached path.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let (array, twin) = (
+            Oop::small_integer(77).unwrap(),
+            Oop::small_integer(78).unwrap(),
+        );
+        let hash = 0xAB;
+        let lent = w.t.register_range(1, w.region, hash, 10, 2, 3).unwrap();
+        let rest = w.t.register_range(1, w.region, hash, 10, 6, 2).unwrap();
+        let r = range_request(
+            &w,
+            LeaseKind::Exclusive,
+            lent,
+            (array, hash, 2, 3),
+            w.root,
+            7,
+        );
+        let leases = w.install(&owner, vec![r], 0).unwrap();
+        let child = holder(7, &w, &leases);
+        let tag = w.root.tag();
+        assert_eq!(w.t.subdivision(tag).unwrap().range_grants, 1);
+        let at = |t: &AuthorityTables, ctx: &AuthorityContext, p: SlotProbe, op| {
+            t.verdict_at(ctx, tag, op, || Some(p))
+        };
+        assert_eq!(
+            w.t.verdict(&w.owner, tag, Access::Read),
+            Err(crate::AccessFault::Ownership),
+            "never decided by tag alone"
+        );
+        for op in [Access::Read, Access::Write] {
+            assert_eq!(
+                at(&w.t, &w.owner, probe(array, hash, 0, 2), op),
+                Ok(Verdict::RangeChecked(None)),
+                "the owner outside the range"
+            );
+            assert_eq!(
+                at(&w.t, &w.owner, probe(array, hash, 3, 1), op),
+                Err(crate::AccessFault::Ownership)
+            );
+            assert_eq!(
+                at(&w.t, &w.owner, probe(array, hash, 0, 10), op),
+                Err(crate::AccessFault::Ownership),
+                "a bulk access over the lent slots"
+            );
+            assert_eq!(
+                at(&w.t, &w.owner, probe(twin, hash, 3, 1), op),
+                Ok(Verdict::RangeChecked(None)),
+                "another object of the same identity hash"
+            );
+            let named = SlotProbe {
+                named: true,
+                ..probe(array, hash, 0, 0)
+            };
+            assert_eq!(
+                at(&w.t, &w.owner, named, op),
+                Ok(Verdict::RangeChecked(None))
+            );
+            assert_eq!(
+                at(&w.t, &child, probe(array, hash, 2, 3), op),
+                Ok(Verdict::RangeChecked(Some(Domain::Process(1))))
+            );
+            assert_eq!(
+                at(&w.t, &child, probe(array, hash, 1, 2), op),
+                Err(crate::AccessFault::Ownership),
+                "partly outside the holder's range"
+            );
+            assert_eq!(
+                at(&w.t, &child, named, op),
+                Err(crate::AccessFault::Ownership)
+            );
+        }
+        assert!(w.t.storage_is_lent(tag, array, hash));
+        assert!(!w.t.storage_is_lent(tag, twin, hash));
+        assert!(w.t.context_leases_cover(&child, tag, array, hash));
+        assert!(!w.t.context_leases_cover(&w.owner, tag, array, hash));
+        assert!(w.t.footprint_is_lent(lent) && !w.t.footprint_is_lent(rest));
+        // Overlapping requests conflict; the disjoint range and the twin's slots do not.
+        let refused = |w: &World, r: GrantRequest| {
+            w.t.validate_grants(&w.owner, &mut [r])
+                .map_err(|e| e.category)
+        };
+        let again = range_request(
+            &w,
+            LeaseKind::ReadOnly,
+            lent,
+            (array, hash, 2, 3),
+            w.root,
+            8,
+        );
+        assert_eq!(refused(&w, again), Err(ErrorCategory::BorrowConflict));
+        let whole = request(&w, LeaseKind::ReadOnly, (w.root, w.whole), 8);
+        assert_eq!(
+            refused(&w, whole),
+            Err(ErrorCategory::BorrowConflict),
+            "the whole region contains the range"
+        );
+        let other = range_request(
+            &w,
+            LeaseKind::Exclusive,
+            rest,
+            (array, hash, 6, 2),
+            w.root,
+            8,
+        );
+        assert_eq!(refused(&w, other), Ok(()));
+        let mut plan = vec![
+            range_request(
+                &w,
+                LeaseKind::Exclusive,
+                rest,
+                (array, hash, 6, 2),
+                w.root,
+                8,
+            ),
+            range_request(
+                &w,
+                LeaseKind::Exclusive,
+                rest,
+                (array, hash, 7, 1),
+                w.root,
+                9,
+            ),
+        ];
+        assert_eq!(
+            w.t.validate_grants(&w.owner, &mut plan)
+                .map_err(|e| (e.category, e.request)),
+            Err((ErrorCategory::InvalidFootprint, 1))
+        );
+        // The return restores the cached path.
+        let _zone = mt_core::NoAllocZone::enter();
+        assert!(w.t.remove_grant(leases[0]).is_some());
+        drop(_zone);
+        assert_eq!(w.t.subdivision(tag).unwrap().range_grants, 0);
+        assert_eq!(
+            w.t.verdict(&w.owner, tag, Access::Write),
+            Ok(Verdict::Owner)
+        );
+        assert!(!w.t.storage_is_lent(tag, array, hash));
+    }
+
+    #[test]
+    fn a_range_lent_on_from_a_subtree_lease_suspends_its_lender_there_only() {
+        // B.8 with ranges: the holder of a #partition subtree lease lends a range of an object
+        // in it; the lender keeps the rest of the object and of its subtree.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let mut top = request(&w, LeaseKind::Exclusive, w.a, 7);
+        top.delegation = Delegation::Partition;
+        let parent = w.install(&owner, vec![top], 0).unwrap()[0];
+        let lender = holder(7, &w, &[parent]);
+        let (array, hash) = (Oop::small_integer(90).unwrap(), 0xCD);
+        let range = w.t.register_range(1, w.region, hash, 4, 1, 2).unwrap();
+        let sub = range_request(
+            &w,
+            LeaseKind::Exclusive,
+            range,
+            (array, hash, 1, 2),
+            w.a.0,
+            8,
+        );
+        let leases = w.install(&lender, vec![sub], 1).unwrap();
+        let borrower = holder(8, &w, &leases);
+        let tag = w.a.0.tag();
+        let at = |ctx: &AuthorityContext, p: SlotProbe| {
+            w.t.verdict_at(ctx, tag, Access::Write, || Some(p))
+        };
+        assert_eq!(
+            at(&lender, probe(array, hash, 1, 1)),
+            Err(crate::AccessFault::Ownership),
+            "the lent slots"
+        );
+        assert_eq!(
+            at(&lender, probe(array, hash, 3, 1)),
+            Ok(Verdict::RangeChecked(Some(Domain::Process(1))))
+        );
+        assert_eq!(
+            at(&borrower, probe(array, hash, 1, 2)),
+            Ok(Verdict::RangeChecked(Some(Domain::Process(1))))
+        );
+        assert_eq!(
+            at(&borrower, probe(array, hash, 0, 1)),
+            Err(crate::AccessFault::Ownership)
+        );
+        assert_eq!(
+            w.t.verdict(&lender, w.a1.0.tag(), Access::Write),
+            Ok(Verdict::Lease(Domain::Process(1))),
+            "the lender's other subdivisions stay on the cached path"
+        );
+    }
+
+    #[test]
+    fn shared_storage_is_lent_by_its_manager_and_suspends_every_other_access() {
+        // ADR-018 B.5; §4.15.2, §4.15.4–4.15.5, F-34.3-018: only the manager lends; an
+        // exclusive grant admits its holder alone (a read-only sub-lease of it reads), read-only
+        // grants coexist and stop every writer; another storage is untouched.
+        let mut w = world();
+        let storage = Oop::small_integer(500).unwrap();
+        let other = Oop::small_integer(501).unwrap();
+        let footprint = w.t.shared_storage_footprint(0x55);
+        assert!(w.t.footprint_is_valid(footprint));
+        assert_eq!(
+            w.t.unregister(1, footprint),
+            Err(ErrorCategory::OwnershipError),
+            "not a registration of anybody's region"
+        );
+        let cells = |kind, holder, manager| GrantRequest {
+            kind,
+            class: GrantClass::Ordinary,
+            delegation: Delegation::ReadOnly,
+            footprint,
+            region: None,
+            coverage: Coverage::SharedCells { storage },
+            holder: Pid(holder),
+            parent: None,
+            manager,
+        };
+        let manager = w.owner.clone();
+        assert_eq!(
+            w.t.validate_grants(&manager, &mut [cells(LeaseKind::Exclusive, 7, false)])
+                .map_err(|e| e.category),
+            Err(ErrorCategory::OwnershipError),
+            "not the manager"
+        );
+        let exclusive = w
+            .install(&manager, vec![cells(LeaseKind::Exclusive, 7, true)], 0)
+            .unwrap()[0];
+        let holder7 = holder(7, &w, &[exclusive]);
+        let reader = |w: &World, pid| holder(pid, w, &[]);
+        assert_eq!(w.t.shared_access(&holder7, storage, Access::Write), Ok(()));
+        for op in [Access::Read, Access::Write] {
+            assert_eq!(
+                w.t.shared_access(&manager, storage, op),
+                Err(crate::AccessFault::Ownership),
+                "the manager too"
+            );
+            assert_eq!(
+                w.t.shared_access(&reader(&w, 9), storage, op),
+                Err(crate::AccessFault::Ownership)
+            );
+            assert_eq!(
+                w.t.shared_access(&manager, other, op),
+                Ok(()),
+                "another storage"
+            );
+        }
+        assert_eq!(
+            w.t.validate_grants(&manager, &mut [cells(LeaseKind::ReadOnly, 8, true)])
+                .map_err(|e| e.category),
+            Err(ErrorCategory::BorrowConflict)
+        );
+        // The holder lends read-only on (its delegation permits it).
+        let sub = w
+            .install(&holder7, vec![cells(LeaseKind::ReadOnly, 8, false)], 1)
+            .unwrap()[0];
+        let holder8 = holder(8, &w, &[sub]);
+        assert_eq!(w.t.shared_access(&holder8, storage, Access::Read), Ok(()));
+        assert_eq!(
+            w.t.shared_access(&holder8, storage, Access::Write),
+            Err(crate::AccessFault::Ownership)
+        );
+        assert_eq!(
+            w.t.shared_access(&holder7, storage, Access::Write),
+            Err(crate::AccessFault::Ownership),
+            "lent read-only: its holder's writes are suspended"
+        );
+        assert_eq!(w.t.shared_access(&holder7, storage, Access::Read), Ok(()));
+        w.t.remove_grant(sub);
+        w.t.remove_grant(exclusive);
+        // Read-only grants coexist; every writer stops, every reader reads.
+        let readers = w
+            .install(
+                &manager,
+                vec![
+                    cells(LeaseKind::ReadOnly, 7, true),
+                    cells(LeaseKind::ReadOnly, 8, true),
+                ],
+                2,
+            )
+            .unwrap();
+        for ctx in [&manager, &holder(7, &w, &readers)] {
+            assert_eq!(w.t.shared_access(ctx, storage, Access::Read), Ok(()));
+            assert_eq!(
+                w.t.shared_access(ctx, storage, Access::Write),
+                Err(crate::AccessFault::Ownership)
+            );
+        }
+        w.t.set_saved_version(readers[0], 9);
+        assert_eq!(w.t.grant(readers[0]).unwrap().saved_version, 9);
+        let mut seen = 0;
+        mt_heap::Roots::trace(&mut w.t, &mut |oop| {
+            if *oop == storage {
+                seen += 1;
+            }
+        });
+        assert_eq!(seen, 2, "the storage is a root while lent");
+    }
+}

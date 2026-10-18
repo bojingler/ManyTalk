@@ -205,3 +205,9 @@ authority tables counts the tags issued and the tag credits admissions hold. A l
 most 2³² − 3 tags (2 to 2³² − 2): `u32::MAX` is the empty marker of the per-operation caches of
 ADR-002, so no subdivision carries it. Logical process ids are 48 bits wide, the width of the
 object-ID counter (D5), and like object IDs never reissued; the header is unchanged.
+
+*Built by WS-A7, slice A7.1 (2026-10-18; ADR-018 "Implementation notes (WS-A7, slice A7.1)"):*
+run-time creation takes its tag from the budget — `OwnedRegion create`, a subregion's
+registration and a host's process refuse a spent budget before any effect — or from a tag credit
+an admission secured (a child's lazy home region, an actor's home region), so exhausting the
+space is a `ResourceExhausted`, never a wrapped or reissued tag.

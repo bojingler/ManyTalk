@@ -724,6 +724,122 @@ once 0.1.0 is cut at milestone M7.
   `AllocationDelegationDepthExceeded`, as skeletons; `tools/stage_plan.py` `STAGES[4]` with an
   empty `conformance/stage4-plan.toml`. No structured operation runs yet; the suite's counts are
   unchanged.
+- M4 WS-A6 slice A6.1, the grant table (ADR-018 B.2–B.4, B.6; "Implementation notes (WS-A6)"):
+  the ledger's lease slab, whose reservation pre-assigns the lease indices so that the authority
+  tables install the grants under them before the records are filled, with each holder's chain
+  (by pid) and the lease tree, a return that waits for sub-leases and frees the record without
+  allocating, and a reusable sequential-lending record (`Ledger::accept_lease`,
+  `begin_lease_return`, `finish_lease_return`, `regrant_lease`); the grant table in
+  `mt_authority::grants` (`Coverage`, `Grant`, `GrantRequest`, `validate_grants`,
+  `reserve_grants`, `install_grants`, `remove_grant`) and the barrier's slow path with grants
+  (`AuthorityTables::verdict`): an owner suspended by an exclusive grant to another holder or, for
+  writes, by any read-only grant, a holder admitted by a lease of its context unless a sub-lease
+  it issued covers the storage, the shared domain as before; every write under a lease is
+  validated against the target's domain and never cached, and primitives resolve whole objects
+  with `resolve_object` (`Resolution::ValidateStores`); `AuthorityContext.leases`; whole-region
+  footprints (`FootprintKind::WholeRegion`); `unregister:` of a lent registration is
+  `BorrowConflict` and a region a grant names does not retire; the interpreter's acceptance and
+  return API for WS-F3 (`validate_borrows`, `reserve_borrows`, `install_borrows`,
+  `accept_borrows`, `establish` answering a `GrantSet`, `return_lease`) and the filled
+  `Interpreter::return_all`, which settlement already calls. No corpus operation grants yet.
+- M4 WS-A6 slice A6.2, ranges and structural refusals (ADR-018 B.4 steps 4–5, C.8): range
+  grants indexed by their target's identity hash and confirmed by identity, which take their
+  object's subdivision off the cached path; `AuthorityTables::verdict_at` decides such an
+  access per object and slot (`SlotProbe`, `Verdict::RangeChecked`), so a bulk access is
+  admitted only when its whole interval is; `resolve_object` resolves a primitive's bulk access
+  for the whole object, and every primitive that resolved a tag before a bulk access now resolves
+  the object (`shallowCopy`, `complete`, the `StringBuilder` primitives, host arguments, graph
+  reads, the unhandled-error report, the signal of an exception, the failure encoder and the
+  export projection); while a live grant covers some of an object's storage, `basicResize:`,
+  `complete`, `registerRangeOf:from:length:`, `registerDisjointRanges:`,
+  `registerSubregionContaining:`, `unregister:` and `TransferUnit define:` answer
+  `BorrowConflict` before any effect (§4.13.4); `validate_result` admits storage the invoker's
+  borrow leases cover and `validate_structured` storage in the plan's footprints;
+  `Interpreter::footprint_coverage` resolves a footprint descriptor for a plan.
+- M4 WS-A6 slice A6.3, shared-storage borrows (ADR-018 B.5): `SharedStorageControl >>
+  footprint` (the manager's `#sharedStorage` descriptor, its target a read-only reference) and
+  `RegionControl >> wholeRegionFootprint` (the owner's `#region` descriptor), with
+  `FootprintDescriptor >> isWholeRegion` and `isSharedStorage`; a grant over shared storage is
+  accepted inside a world stop, which marks the storage (`readonly_count`, or
+  `EXCLUSIVE_ACTIVE` and `Granted` orecs), and its return restores the marks without a stop,
+  every cell above every earlier version; `SharedReference >> at:` and `at:put:` signal
+  `OwnershipError` while a grant suspends them — every write under a read-only grant, every
+  access but its holder's under an exclusive one — and the holder writes in place;
+  `Kernel-Tests` `BorrowTest`.
+- M4 WS-A6 slice A6.4, plans with requests (ADR-018 B.1, B.6–B.8, J, K): plans resolved for
+  their operation by B.7's table (`Interpreter::resolve_borrows`, `BorrowAssignment`,
+  `BorrowPlan`, `BorrowRefusal`) and validated whole, so a disjoint plan's overlapping
+  footprints are `InvalidFootprint` before any child; sequential lending through one reused
+  record (`admit_sequential`, `grant_sequential`, `end_sequential`); `BorrowLease` handles
+  (`new_borrow_lease`) with `return` — a masked wait while a lease lent on from it lives — and
+  `isReturned`/`footprint`; `OwnedRegion >> grants`, `RuntimeDiagnostics leases` and five more
+  `ledgerCounts` elements; `CapturePlan`'s `requestKey` (plans holding equal requests are
+  equal), `BorrowRequest`'s derived `key`, `CapturePlanBuilder`'s borrow and allocation
+  messages and `CapturePlan >> asStructuredPlanFor:`.
+- M4 WS-A6 slice A6.5 (ADR-018 B.1, B.9; ADR-015 H3): an executor test of H3 under the
+  parallel executor — eight subregions lent in one acceptance to eight holders in a pool of four
+  workers, rewritten word by word and read back by the owner, also under collector stress; a
+  borrowing entry naming a lexical cell is `InvalidCapture` (`asStructuredPlanFor:`,
+  `BorrowRefusal::InvalidCapture`); `BorrowRequest >> asCapturePlan`; the implementation notes
+  of ADR-002 and ADR-015 for grants and borrows; the diagnostics primitives take one lock at a
+  time.
+- Occurrence-qualified schedule-script bindings (WS-D4, M4; ADR-018 I, D17):
+  `ScheduleScript >> checkpoint:for:occurrence:` binds the *n*-th arrival of a role at a
+  checkpoint — of any process with a `nil` role — and lets the role's other arrivals pass
+  unconstrained, so a script can hold the third turn of an actor (every turn runs under the
+  actor's name) or the second callback of a collection without relabelling a process.
+  `mt_sched::schedule` counts the arrivals per name (`Checkpoint::occurrence`,
+  `ScheduleScript::checkpoint_for_occurrence`, `ScheduleProgress::count_arrival`), the scheduler
+  constrains only the bound one and does not count a holder's re-arrival, and `scheduleInstall`
+  reads an optional fourth element of each checkpoint entry; a non-positive occurrence is
+  `InvalidArgument` at declaration. `Kernel-Tests` `SchedulerTest` gains four tests and
+  `mt-sched` two.
+- The runtime-internal checkpoint `#actorClosed` (WS-D4, M4; ADR-018 I, D17): `ActorControl >>
+  close` arrives at it right after `Closing` is linearized, the queue drained and the waiting
+  senders woken, before it answers, so a script orders a send after the transition by ordering it
+  after `#actorClosed`. A hold there re-executes `close`, which finds the actor closing and
+  answers the control; a closing turn's arrival is recorded even when its own cancellation is
+  delivered at the hold. C-6-009's script (`ActorMailboxTest >>
+  testClosingWhileSendersAwaitCapacity`) releases the woken sender there instead of at a
+  checkpoint of its own; the stage-3 plan lists it and `tools/stage_plan.py` admits it for stage
+  3. `Kernel-Tests` `ActorTest` gains two tests.
+- The stage-4 conformance plan and the row skeletons (WS-D4, M4; ADR-018 M):
+  `conformance/stage4-plan.toml` plans the 75 stage-4 rows — forms, packages, primary streams,
+  scripted orders with their runtime checkpoints, injections, assertion sketches and the stance on
+  each ambiguous row — and `tools/stage_plan.py --stage 4 --check` passes (a tool test pins ADR-018
+  M.1's counts). The new packages `Conformance-Borrowing` (9 tests), `Conformance-Allocation` (38)
+  and `Conformance-Structured` (23), with `Conformance-Exhaustion`'s
+  `ConformanceStructuredExhaustionTest` (10) and two tests in `Conformance-Closures`, cover the 62
+  rows of the conformance packages, one method per scripted order; each test is written as the
+  specification demands and skips with `needs <slices> (ADR-018 N)` until the streams it names
+  land. F-34.3-146 gains its borrowed leg and F-34.3-033 its in-image retained-alias leg (M.2),
+  skipped likewise. `conformance_sync.py --sync` links them, so the 62 rows are `planned` and no
+  row turns `passing`; the 13 example and pattern rows are planned for WS-C5.
+  `docs/conformance.md` gains "Stage 4 plan" (the rows, the ambiguous ones, the structured harness,
+  the gate). The suite grows to 767 tests, 674 passing and 93 skipped.
+- M4 WS-A7 slice A7.1, cheaper children (ADR-018 G.2–G.3; "Implementation notes (WS-A7, slice
+  A7.1)"): every `Process` object is runtime-protected; a child's region is created at its first
+  allocation in its default domain (`Interpreter::home_tag`) from the tag credit its admission
+  secured (`Process::tag_credit`, handed back in settlement by a child that never allocates), so
+  children that only compute take no authority-tables write lock; `OwnedRegion create`, a subregion's
+  registration, `childCreate`, `actorSpawn` (its home region's tag reserved with its record) and
+  a host's process refuse a spent tag budget before any effect; the regions of forgotten processes
+  and reclaimed actors retire in batches (`mt_interp::retirement`: the scheduler records the pids
+  it forgets, the ledger counts reclaims, one pass over the live regions per batch), each tag
+  keeping its kind bit and each freed footprint its validity, so no verdict or descriptor answer
+  changes and a soak or a server keeps only its live regions; `unregister:` frees the
+  registration's record. Tests in `mt-authority`, `mt-facilities` and
+  `ConcurrencyFacilitiesTest` (3).
+- M4 WS-A7 slice A7.2, drivers (ADR-018 G.1; "Implementation notes (WS-A7, slice A7.2)"): a
+  collection's or reduction's invocations are started by drivers — scheduler entries of kind
+  `SlotKind::Driver(scope)` without a process, with ids beyond the pid space, so no reflection
+  lists them — as many as the pool has workers at admission and one more at a readiness when none
+  is live (`Scheduler::request_drivers`, behind WS-F3's `Interpreter::materialise_ready`); a driver
+  step (`Executor::run_driver`) claims up to 16 ready positions (one in reference mode, so a seed
+  decides every interleaving), materialises them at once and requeues itself behind them, and
+  retires when nothing is ready unless a position became ready meanwhile; an owner joining its
+  operation helps one of its drivers (`helper_hint` for `WaitReason::Scope`). Tests in `mt-sched`
+  (2) and `mt-facilities` (3).
 - M4 WS-F3.1–F3.2, task scopes (ADR-018 E, D.3, D.5–D.6, J; "Implementation notes (WS-F3)"):
   `TaskScope run:` admits a scope record with its inline aggregate (`--ledger-aggregates`), the
   owner's dynamic-binding snapshot and a preallocated minimal `ScopeFailure`, and runs its block
@@ -796,40 +912,6 @@ once 0.1.0 is cut at milestone M7.
   25 of WS-D4's skeleton tests run (`Conformance-Structured`, `-Exhaustion`, `-Closures`), five
   of them with a change of the test: a skip before the scope opens, a start flag, one writer per
   log. The suite: 827 tests, 749 passing and 78 skipped.
-- Occurrence-qualified schedule-script bindings (WS-D4, M4; ADR-018 I, D17):
-  `ScheduleScript >> checkpoint:for:occurrence:` binds the *n*-th arrival of a role at a
-  checkpoint — of any process with a `nil` role — and lets the role's other arrivals pass
-  unconstrained, so a script can hold the third turn of an actor (every turn runs under the
-  actor's name) or the second callback of a collection without relabelling a process.
-  `mt_sched::schedule` counts the arrivals per name (`Checkpoint::occurrence`,
-  `ScheduleScript::checkpoint_for_occurrence`, `ScheduleProgress::count_arrival`), the scheduler
-  constrains only the bound one and does not count a holder's re-arrival, and `scheduleInstall`
-  reads an optional fourth element of each checkpoint entry; a non-positive occurrence is
-  `InvalidArgument` at declaration. `Kernel-Tests` `SchedulerTest` gains four tests and
-  `mt-sched` two.
-- The runtime-internal checkpoint `#actorClosed` (WS-D4, M4; ADR-018 I, D17): `ActorControl >>
-  close` arrives at it right after `Closing` is linearized, the queue drained and the waiting
-  senders woken, before it answers, so a script orders a send after the transition by ordering it
-  after `#actorClosed`. A hold there re-executes `close`, which finds the actor closing and
-  answers the control; a closing turn's arrival is recorded even when its own cancellation is
-  delivered at the hold. C-6-009's script (`ActorMailboxTest >>
-  testClosingWhileSendersAwaitCapacity`) releases the woken sender there instead of at a
-  checkpoint of its own; the stage-3 plan lists it and `tools/stage_plan.py` admits it for stage
-  3. `Kernel-Tests` `ActorTest` gains two tests.
-- The stage-4 conformance plan and the row skeletons (WS-D4, M4; ADR-018 M):
-  `conformance/stage4-plan.toml` plans the 75 stage-4 rows — forms, packages, primary streams,
-  scripted orders with their runtime checkpoints, injections, assertion sketches and the stance on
-  each ambiguous row — and `tools/stage_plan.py --stage 4 --check` passes (a tool test pins ADR-018
-  M.1's counts). The new packages `Conformance-Borrowing` (9 tests), `Conformance-Allocation` (38)
-  and `Conformance-Structured` (23), with `Conformance-Exhaustion`'s
-  `ConformanceStructuredExhaustionTest` (10) and two tests in `Conformance-Closures`, cover the 62
-  rows of the conformance packages, one method per scripted order; each test is written as the
-  specification demands and skips with `needs <slices> (ADR-018 N)` until the streams it names
-  land. F-34.3-146 gains its borrowed leg and F-34.3-033 its in-image retained-alias leg (M.2),
-  skipped likewise. `conformance_sync.py --sync` links them, so the 62 rows are `planned` and no
-  row turns `passing`; the 13 example and pattern rows are planned for WS-C5.
-  `docs/conformance.md` gains "Stage 4 plan" (the rows, the ambiguous ones, the structured harness,
-  the gate). The suite grows to 767 tests, 674 passing and 93 skipped.
 
 ### Changed
 

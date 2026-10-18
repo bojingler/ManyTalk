@@ -503,9 +503,12 @@ pub fn processes_snapshot(
     ret(outer)
 }
 
-/// `RuntimeDiagnostics class >> ledgerCounts`: a read-only Array of ten SmallIntegers
+/// `RuntimeDiagnostics class >> ledgerCounts`: a read-only Array of fifteen SmallIntegers
 /// `{ children. childrenCapacity. endpoints. endpointsCapacity. pendingEndpoints.
-/// readyEndpoints. abandonedEndpoints. discardedUnits. regions. sharedStorages }`.
+/// readyEndpoints. abandonedEndpoints. discardedUnits. regions. sharedStorages. leases.
+/// leasesCapacity. scopes. aggregatesCapacity. temporaryFootprints }` (ADR-018 J: the last five
+/// appended in M4, so earlier indices keep their meaning; `scopes` is WS-F3's and
+/// `temporaryFootprints` WS-A8's to count, 0 until their slabs exist).
 pub fn ledger_counts(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -524,6 +527,11 @@ pub fn ledger_counts(
         counts.abandoned_endpoints,
         counts.discarded_units,
         regions,
+        0,
+        counts.leases,
+        counts.leases_capacity,
+        0,
+        interp.ledger.capacities().aggregates,
         0,
     ];
     let array = interp.new_array(heap, process, values.len())?;
@@ -993,6 +1001,12 @@ impl Interpreter {
 
     /// A child process for `childCreate`: `pid` was taken from the scheduler, `requested` is the
     /// record's cancellation word; the `Process` object is allocated with the creator rooted.
+    ///
+    /// Cheaper children (ADR-018 G.2–G.3): the `Process` object is runtime-protected (Companion
+    /// §2.1), so the child needs no region to exist, and its own region is created at its first
+    /// allocation in its default domain (`Interpreter::home_tag`), from the tag credit the
+    /// caller marks it as holding (`Process::tag_credit`). A child that only computes never takes the
+    /// authority tables' write lock.
     pub fn new_child_process(
         &mut self,
         heap: &mut Heap,
@@ -1001,17 +1015,12 @@ impl Interpreter {
         requested: Arc<std::sync::atomic::AtomicBool>,
         priority: u8,
     ) -> Result<Process, VmError> {
-        let region = self
-            .authority
-            .create_region(mt_authority::Domain::Process(pid.0));
-        let tag = self.authority.root_tag(region);
-        let ctx =
-            mt_authority::AuthorityContext::new(pid.0, region, mt_authority::SubdivisionId(tag.0));
+        let ctx = mt_authority::AuthorityContext::unbound(pid.0);
         let mut child = Process::new(pid.0, Oop::NULL, ctx);
         child.cancel = mt_process::Cancellation::with_handle(requested);
         if let Some(class) = self.well_known_class(well_known_classes::PROCESS) {
-            let request =
-                mt_heap::AllocRequest::pointers(class, process_object::SLOT_COUNT).with_tag(tag);
+            let request = mt_heap::AllocRequest::pointers(class, process_object::SLOT_COUNT)
+                .with_tag(Tag::RUNTIME);
             let mut roots: [&mut dyn Roots; 2] = [creator, &mut child];
             let object = self.alloc_rooted(heap, &mut roots, request)?;
             rt_set_slot(heap, object, process_object::PID, small(pid.as_small()))?;

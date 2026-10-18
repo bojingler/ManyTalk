@@ -26,7 +26,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use mt_core::Oop;
 use mt_core::layout::shared_storage_object as so;
-use mt_heap::Heap;
+use mt_heap::{Heap, SharedHeap};
 
 /// The global version clock of ADR-006 (`GVC`). Read by every shared write, advanced by no
 /// one before M5's transactional commits.
@@ -131,7 +131,7 @@ fn wait_for_hold(hold: Orec, waits: &mut u32) -> Result<(), CellError> {
 }
 
 /// Whether `storage` has the layout of a storage object and `i` indexes one of its cells.
-fn cell_ok(heap: &Heap, storage: Oop, i: usize) -> bool {
+fn cell_ok(heap: &SharedHeap, storage: Oop, i: usize) -> bool {
     storage.is_reference()
         && heap.format(storage).holds_oops()
         && heap.len(storage) >= so::NAMED_SLOTS
@@ -140,7 +140,7 @@ fn cell_ok(heap: &Heap, storage: Oop, i: usize) -> bool {
 }
 
 /// The number of cells of `storage` (its `SIZE` slot), or `None` for anything else.
-pub fn cell_count(heap: &Heap, storage: Oop) -> Option<usize> {
+pub fn cell_count(heap: &SharedHeap, storage: Oop) -> Option<usize> {
     if !storage.is_reference()
         || !heap.format(storage).holds_oops()
         || heap.len(storage) < so::NAMED_SLOTS
@@ -153,7 +153,7 @@ pub fn cell_count(heap: &Heap, storage: Oop) -> Option<usize> {
 
 /// The `STATE` word of `storage` (§4.16.6; ADR-011 C.2): `readonly_count` in the low bits,
 /// `EXCLUSIVE_ACTIVE` and `PENDING_EXTERNAL` above.
-pub fn state(heap: &Heap, storage: Oop) -> Option<i64> {
+pub fn state(heap: &SharedHeap, storage: Oop) -> Option<i64> {
     if !storage.is_reference()
         || !heap.format(storage).holds_oops()
         || heap.len(storage) < so::NAMED_SLOTS
@@ -166,7 +166,7 @@ pub fn state(heap: &Heap, storage: Oop) -> Option<i64> {
 /// The `STATE` check a writer performs before touching a cell: a non-zero `readonly_count` or
 /// an active exclusive grant sends it to the grant wait of §4.16.6 (M4; reported as an error
 /// until leases exist).
-pub fn state_permits_write(heap: &Heap, storage: Oop) -> Result<(), CellError> {
+pub fn state_permits_write(heap: &SharedHeap, storage: Oop) -> Result<(), CellError> {
     let state = state(heap, storage).ok_or(CellError::Bounds)?;
     if state & so::EXCLUSIVE_ACTIVE != 0 {
         return Err(CellError::ExclusiveActive);
@@ -178,13 +178,13 @@ pub fn state_permits_write(heap: &Heap, storage: Oop) -> Result<(), CellError> {
 }
 
 /// Loads the orec of cell `i` (sequentially consistent).
-fn load_orec(heap: &Heap, storage: Oop, i: usize) -> Result<Orec, CellError> {
+fn load_orec(heap: &SharedHeap, storage: Oop, i: usize) -> Result<Orec, CellError> {
     Orec::from_oop(heap.slot_seqcst(storage, so::orec_slot(i))).ok_or(CellError::Corrupt)
 }
 
 /// Reads cell `i` of `storage` (ADR-011 E.2): load the orec, spin while `TxLocked`, load the
 /// value, reload the orec; equal and unlocked → the value, else retry. One linearizable event.
-pub fn read_cell(heap: &Heap, storage: Oop, i: usize) -> Result<Oop, CellError> {
+pub fn read_cell(heap: &SharedHeap, storage: Oop, i: usize) -> Result<Oop, CellError> {
     if !cell_ok(heap, storage, i) {
         return Err(CellError::Bounds);
     }
@@ -243,6 +243,99 @@ pub fn write_cell(heap: &Heap, storage: Oop, i: usize, value: Oop) -> Result<u64
     let version = clock.max(old) + 1;
     heap.set_slot_seqcst(storage, orec_slot, Orec::Unlocked(version).to_oop());
     Ok(version)
+}
+
+/// Adds `delta` to the storage's `STATE` word with a compare-exchange loop (grants are accepted
+/// inside a world stop, but returns run concurrently with other returns). Answers the new word.
+fn update_state(heap: &SharedHeap, storage: Oop, f: impl Fn(i64) -> i64) -> Option<i64> {
+    loop {
+        let current = heap.slot_seqcst(storage, so::STATE);
+        let word = current.small_integer_value()?;
+        let next = Oop::small_integer(f(word))?;
+        if heap
+            .compare_exchange_slot(storage, so::STATE, current, next)
+            .is_ok()
+        {
+            return next.small_integer_value();
+        }
+    }
+}
+
+/// A read-only grant over every cell takes effect (ADR-018 B.5, §4.15.5): `readonly_count`
+/// grows by one, so every write through any `SharedReference` fails while it lives. The caller
+/// runs it inside the acceptance's world stop, so no write is in flight.
+pub fn grant_read_only(heap: &SharedHeap, storage: Oop) {
+    let _ = update_state(heap, storage, |w| w + 1);
+}
+
+/// A read-only grant's return (B.6): `readonly_count` shrinks by one. Allocation-free and
+/// without a world stop: it only restores authority.
+pub fn return_read_only(heap: &SharedHeap, storage: Oop) {
+    let _ = update_state(heap, storage, |w| {
+        if w & so::READONLY_COUNT_MASK > 0 {
+            w - 1
+        } else {
+            w
+        }
+    });
+}
+
+/// An exclusive grant over every cell takes effect (ADR-018 B.5, §4.15.4; ADR-006 hook 6):
+/// `EXCLUSIVE_ACTIVE` is set and every cell's orec becomes `Granted(lease_slot)`. Answers the
+/// highest version it replaced, which the return resumes from, so versions only grow. The caller
+/// runs it inside the acceptance's world stop: no ordinary writer holds a cell.
+pub fn grant_exclusive(heap: &SharedHeap, storage: Oop, lease_slot: u32) -> u64 {
+    let mut saved = 0;
+    if let Some(n) = cell_count(heap, storage) {
+        for i in 0..n {
+            if let Ok(Orec::Unlocked(v)) = load_orec(heap, storage, i) {
+                saved = saved.max(v);
+            }
+            heap.set_slot_seqcst(
+                storage,
+                so::orec_slot(i),
+                Orec::Granted(lease_slot).to_oop(),
+            );
+        }
+    }
+    let _ = update_state(heap, storage, |w| w | so::EXCLUSIVE_ACTIVE);
+    saved
+}
+
+/// An exclusive grant's return (B.6): every orec becomes `Unlocked(saved_version + 1)` and then
+/// `EXCLUSIVE_ACTIVE` is cleared — a writer that sees the bit cleared finds the cells unlocked
+/// at versions above every version before the grant (M5's TL2 validation sees the change).
+/// Allocation-free and without a world stop: nobody but the returning holder reached the cells.
+pub fn return_exclusive(heap: &SharedHeap, storage: Oop, saved_version: u64) {
+    if let Some(n) = cell_count(heap, storage) {
+        let released = Orec::Unlocked(saved_version + 1).to_oop();
+        for i in 0..n {
+            heap.set_slot_seqcst(storage, so::orec_slot(i), released);
+        }
+    }
+    let _ = update_state(heap, storage, |w| w & !so::EXCLUSIVE_ACTIVE);
+}
+
+/// A write by the holder of an exclusive grant (ADR-018 B.5): the cell's orec stays
+/// `Granted`, the value is stored sequentially consistent; the return releases the versions.
+/// The caller checked the holder (`AuthorityTables::shared_access`) and validated the value.
+pub fn write_granted_cell(
+    heap: &Heap,
+    storage: Oop,
+    i: usize,
+    value: Oop,
+) -> Result<(), CellError> {
+    if !cell_ok(heap, storage, i) {
+        return Err(CellError::Bounds);
+    }
+    heap.set_slot_seqcst(storage, so::value_slot(i), value);
+    Ok(())
+}
+
+/// Whether the storage's `STATE` word records a grant: one load, the shared primitives' fast
+/// path while nothing is lent.
+pub fn has_grants(heap: &Heap, storage: Oop) -> bool {
+    state(heap, storage).is_some_and(|w| w & (so::READONLY_COUNT_MASK | so::EXCLUSIVE_ACTIVE) != 0)
 }
 
 /// Initialises the cells of a freshly allocated storage object: every value `initial`, every
@@ -404,5 +497,56 @@ mod tests {
         heap.set_slot(s, so::orec_slot(0), int(-1));
         assert_eq!(read_cell(&heap, s, 0), Err(CellError::Corrupt));
         assert_eq!(write_cell(&heap, s, 0, int(1)), Err(CellError::Corrupt));
+    }
+
+    #[test]
+    fn grants_mark_the_storage_and_their_returns_restore_it_with_higher_versions() {
+        // ADR-018 B.5: a read-only grant counts in STATE and stops every writer; an exclusive
+        // grant sets EXCLUSIVE_ACTIVE and Granted orecs, its holder writes in place, and the
+        // return releases every cell above every version before the grant.
+        let mut heap = heap();
+        let mut roots = RootSet::new();
+        let s = storage(&mut heap, &mut roots, 3, int(0));
+        assert!(!has_grants(&heap, s));
+        assert_eq!(write_cell(&heap, s, 0, int(1)), Ok(1));
+        assert_eq!(write_cell(&heap, s, 0, int(2)), Ok(2));
+        grant_read_only(&heap, s);
+        grant_read_only(&heap, s);
+        assert!(has_grants(&heap, s));
+        assert_eq!(state(&heap, s), Some(2));
+        assert_eq!(
+            write_cell(&heap, s, 1, int(5)),
+            Err(CellError::ReadOnlyGranted)
+        );
+        assert_eq!(read_cell(&heap, s, 0), Ok(int(2)), "reads proceed");
+        return_read_only(&heap, s);
+        return_read_only(&heap, s);
+        return_read_only(&heap, s);
+        assert_eq!(state(&heap, s), Some(0), "never below zero");
+        let saved = grant_exclusive(&heap, s, 7);
+        assert_eq!(saved, 2, "the highest version replaced");
+        assert_eq!(state(&heap, s), Some(so::EXCLUSIVE_ACTIVE));
+        assert_eq!(load_orec(&heap, s, 2), Ok(Orec::Granted(7)));
+        assert_eq!(
+            write_cell(&heap, s, 1, int(5)),
+            Err(CellError::ExclusiveActive)
+        );
+        assert_eq!(write_granted_cell(&heap, s, 1, int(9)), Ok(()));
+        assert_eq!(
+            write_granted_cell(&heap, s, 3, int(9)),
+            Err(CellError::Bounds)
+        );
+        assert_eq!(read_cell(&heap, s, 1), Ok(int(9)), "a granted cell reads");
+        return_exclusive(&heap, s, saved);
+        assert!(!has_grants(&heap, s));
+        for i in 0..3 {
+            assert_eq!(load_orec(&heap, s, i), Ok(Orec::Unlocked(3)));
+        }
+        assert_eq!(
+            write_cell(&heap, s, 1, int(10)),
+            Ok(4),
+            "versions only grow"
+        );
+        assert_eq!(read_cell(&heap, s, 1), Ok(int(10)));
     }
 }

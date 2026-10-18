@@ -191,14 +191,12 @@ impl Interpreter {
         Ok(())
     }
 
-    /// The tag credit of a materialised child (ADR-018 D.2, G.3). **Interim body**: M4.0's
-    /// `home_tag` creates the child's home region eagerly at materialisation, which took a tag of
-    /// its own, so the credit is spent at once and handed back here; the process holds no
-    /// unspent credit. When WS-A7 makes the region lazy, this marks the credit as held instead
-    /// (`child.tag_credit = true`), `home_tag` spends it, and settlement hands back an unspent one.
+    /// The tag credit of a materialised child (ADR-018 D.2, G.3): the child holds it
+    /// (`Process::tag_credit`) until its first allocation in its default domain creates its
+    /// region from it (`Interpreter::home_tag`, WS-A7), and settlement hands back an unspent one
+    /// (D.3).
     pub(crate) fn credit_materialised(&self, child: &mut Process) {
-        child.tag_credit = false;
-        self.authority.return_tag_credits(1);
+        child.tag_credit = true;
     }
 
     /// Allocates the one-shot `SafeCallable` of a structured child over `built` (§6.9.3; as
@@ -2530,8 +2528,14 @@ fn admit_positions(
 }
 
 impl Interpreter {
-    /// Claims and materialises every ready position of `scope` (G.1's interim: at admission and
-    /// at readiness; WS-A7's drivers take this over). `creator` stays rooted.
+    /// Starts the ready positions of `scope` through its drivers (ADR-018 G.1; WS-A7): at
+    /// admission — `creator` the owner — the operation gets as many drivers as its pool has
+    /// workers (one in reference mode); a settlement that makes a position ready (F.6) —
+    /// `creator` the settled member — re-enqueues one if none is live. The drivers, entries of
+    /// the scheduler's bands that are not processes, claim and materialise the positions when
+    /// they are picked (`Executor`'s driver dispatch, [`Interpreter::materialise_claimed`]);
+    /// nothing is materialised here, and `heap` and `takes_authority`, which the interim
+    /// materialisation took, are read by the driver.
     pub(crate) fn materialise_ready(
         &mut self,
         heap: &mut Heap,
@@ -2539,25 +2543,44 @@ impl Interpreter {
         scope: ScopeIdx,
         takes_authority: bool,
     ) -> Result<(), VmError> {
-        let mut claimed = [0u32; 64];
-        loop {
-            let n = self.ledger.claim_positions(scope, &mut claimed);
-            if n == 0 {
-                return Ok(());
-            }
-            for (k, &position) in claimed[..n].iter().enumerate() {
-                if let Err(error) =
-                    self.materialise_invocation(heap, creator, scope, position, takes_authority)
-                {
-                    // Every claimed position settles whatever happens: the rest of this claim
-                    // never started.
-                    for &rest in &claimed[k + 1..n] {
-                        self.settle_unstarted(scope, rest);
-                    }
-                    return Err(error);
+        let _ = (heap, takes_authority);
+        let Some((band, pool)) = self.ledger.with_scope(scope, |r| (r.band, r.pool)) else {
+            return Ok(());
+        };
+        let readiness = creator.invocation.is_some_and(|(s, _)| s == scope);
+        let want = if readiness {
+            1
+        } else {
+            self.sched.pool_workers(pool)
+        };
+        self.sched.request_drivers(scope, want, band, pool);
+        Ok(())
+    }
+
+    /// Materialises the positions of `scope` a driver claimed (ADR-018 G.1, F.3): each in turn
+    /// through [`materialise_invocation`](Self::materialise_invocation), so a driver keeps no
+    /// claimed position unstarted; when one fails with a fault, the rest of the claim settles
+    /// cancelled without running (every claimed position settles, §27.6.7) and the fault is
+    /// answered. `anchor` is rooted across the allocations (a driver has no process of its own).
+    pub(crate) fn materialise_claimed(
+        &mut self,
+        heap: &mut Heap,
+        anchor: &mut Process,
+        scope: ScopeIdx,
+        claimed: &[u32],
+        takes_authority: bool,
+    ) -> Result<(), VmError> {
+        for (k, &position) in claimed.iter().enumerate() {
+            if let Err(error) =
+                self.materialise_invocation(heap, anchor, scope, position, takes_authority)
+            {
+                for &rest in &claimed[k + 1..] {
+                    self.settle_unstarted(scope, rest);
                 }
+                return Err(error);
             }
         }
+        Ok(())
     }
 
     /// Materialises the claimed position `position` of `scope` (ADR-018 F.3; the interface of

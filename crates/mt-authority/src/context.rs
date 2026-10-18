@@ -48,9 +48,11 @@ impl Selection {
     }
 }
 
-/// The authority a logical process executes with (ADR-002 `AuthorityContext`). Leases arrive
-/// with M4; the two caches are flushed by the quiescence handshake (M2) and may be flushed at
-/// any time without affecting correctness: a flush only costs slow-path refills.
+/// The authority a logical process executes with (ADR-002 `AuthorityContext`): its home, its
+/// allocation selections, the leases it holds (ADR-018 B.2) and the two per-operation caches,
+/// which the quiescence handshake (M2), a grant's acceptance by this process as issuer and a
+/// lease's return by this process as holder flush (ADR-018 B.3, B.6). A flush is always safe:
+/// it only costs slow-path refills.
 ///
 /// A turn of an actor carries **turn authority** (§14.1; ADR-017 A.3): [`actor`](Self::actor)
 /// names the actor whose regions the slow path admits, set by
@@ -70,6 +72,11 @@ pub struct AuthorityContext {
     pub home: Selection,
     /// Selected allocation domains, innermost last (`allocateDuring:`, §4.12.2).
     pub alloc_stack: Vec<Selection>,
+    /// The leases the process holds (ADR-018 B.2): borrows and allocation leases its accepted
+    /// plans granted it, filled when the process materialises and shrunk when one returns. The
+    /// barrier's slow path admits a non-owner through the grant of one of them; an index whose
+    /// lease has returned names no grant and admits nothing.
+    pub leases: Vec<LeaseIdx>,
     /// Tags that may be read: a hit at `tag & 15` equal to `tag` means "read allowed".
     pub cache_rd: [u32; CACHE_WAYS],
     /// Tags that may be written.
@@ -89,6 +96,7 @@ impl AuthorityContext {
             actor: None,
             home: Selection::region(region, subdivision),
             alloc_stack: Vec::new(),
+            leases: Vec::new(),
             cache_rd: [EMPTY; CACHE_WAYS],
             cache_wr: [EMPTY; CACHE_WAYS],
         }
@@ -110,7 +118,30 @@ impl AuthorityContext {
         }
     }
 
-    /// The tag of the process's own region.
+    /// A context for process `pid` whose default region does not exist yet (ADR-018 G.3): a
+    /// child's home region is created at its first allocation in its default domain, through
+    /// `Interpreter::home_tag`, which binds it here ([`bind_home`](Self::bind_home)). Until then
+    /// [`has_home`](Self::has_home) answers `false` and the home names no region
+    /// ([`crate::NO_REGION`]) and the runtime tag, which no allocation of the program receives.
+    pub fn unbound(pid: u64) -> AuthorityContext {
+        AuthorityContext::new(pid, crate::tables::NO_REGION, SubdivisionId(Tag::RUNTIME.0))
+    }
+
+    /// Whether the process's own region exists (ADR-018 G.3): always for a host's process and a
+    /// turn, from its first allocation on for a child.
+    #[inline]
+    pub fn has_home(&self) -> bool {
+        self.home.region != crate::tables::NO_REGION
+    }
+
+    /// Binds the process's own region, created lazily (ADR-018 G.3).
+    pub fn bind_home(&mut self, region: RegionId, subdivision: SubdivisionId) {
+        debug_assert!(!self.has_home(), "the home region is bound once");
+        self.home = Selection::region(region, subdivision);
+    }
+
+    /// The tag of the process's own region (the runtime tag while it does not exist,
+    /// [`has_home`](Self::has_home)).
     pub fn home_tag(&self) -> Tag {
         self.home.tag()
     }
@@ -222,6 +253,25 @@ mod tests {
             !turn.permits(Tag(4), Access::Read),
             "a turn starts with empty caches"
         );
+    }
+
+    #[test]
+    fn an_unbound_home_is_bound_once() {
+        // ADR-018 G.3: a child's context starts without its region; the allocation path binds it.
+        let mut c = AuthorityContext::unbound(9);
+        assert!(!c.has_home());
+        assert_eq!(c.home.region, crate::tables::NO_REGION);
+        assert_eq!(
+            c.home_tag(),
+            Tag::RUNTIME,
+            "no program allocation receives it"
+        );
+        assert_eq!((c.pid, c.actor), (9, None));
+        c.bind_home(RegionId(4), SubdivisionId(7));
+        assert!(c.has_home());
+        assert_eq!(c.home_tag(), Tag(7));
+        assert_eq!(c.alloc_tag(), Tag(7));
+        assert!(AuthorityContext::new(1, RegionId(0), SubdivisionId(2)).has_home());
     }
 
     #[test]

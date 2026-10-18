@@ -1567,6 +1567,69 @@ the creating process's time per future on 15 workers, and the shares listed in C
 records G.5's measurements here, before and after, with their load averages, as ADR-011's
 Evidence does.
 
+**Independent children after G.2–G.3 (WS-A7, slice A7.1, 2026-10-18).** ADR-011's futures demo
+("M2 exit measurements": K futures of a loop of L iterations in batches of B, against the same
+loops inline; the 20-producer variant spreads creation over 20 futures), run before (e26a62b) and
+after slice A7.1 on the M4 Max of ADR-011's Evidence, `manytalk run [--parallel --workers N]`, the
+two binaries interleaved run by run so that they share the machine's load, medians of three; each
+run also answers the live regions at its end (`ledgerCounts`). Other agents built and tested on
+the machine throughout; the one-minute load averages are given, and rows whose load rose above
+about 6 are not comparable with ADR-011's figures.
+
+| Body | Executor | Inline ms | Before: futures ms | speed-up | regions | After: futures ms | speed-up | regions | Load |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 ms | reference | 1044 | 1038 | 1.00× | 1009 | 1043 | 1.00× | 9 | 2.3–2.3 |
+|  | parallel, 1 worker | 1033 | 1027 | 1.00× | 1009 | 1044 | 0.99× | 9 | 2.3–2.2 |
+|  | 2 workers | 1032 | 524 | 1.96× | 1009 | 525 | 1.97× | 9 | 2.2–2.4 |
+|  | 4 workers | 1056 | 267 | 3.96× | 1009 | 270 | 3.91× | 9 | 2.4–2.5 |
+|  | 8 workers | 1046 | 136 | 7.68× | 1009 | 138 | 7.59× | 9 | 2.5–2.4 |
+|  | 15 workers | 1071 | 89 | 11.79× | 1009 | 87 | 12.56× | 9 | 2.4–2.3 |
+| 100 µs | reference | 1029 | 1087 | 0.94× | 10009 | 1103 | 0.94× | 9 | 2.3–2.5 |
+|  | parallel, 1 worker | 1020 | 1065 | 0.95× | 10009 | 1086 | 0.95× | 9 | 2.5–2.2 |
+|  | 2 workers | 1020 | 541 | 1.88× | 10009 | 549 | 1.87× | 9 | 2.2–2.0 |
+|  | 4 workers | 1061 | 279 | 3.87× | 10009 | 279 | 3.73× | 9 | 2.0–3.4 |
+|  | 8 workers | 1022 | 150 | 6.75× | 10009 | 150 | 6.87× | 9 | 3.4–4.2 |
+|  | 15 workers | 1038 | 101 | 10.19× | 10009 | 98 | 10.67× | 9 | 4.2–3.9 |
+| 10 µs | reference | 1062 | 1493 | 0.70× | 100009 | 1489 | 0.73× | 9 | 3.9–3.3 |
+|  | parallel, 1 worker | 1072 | 1540 | 0.69× | 100009 | 1843 | 0.59× | 9 | 3.3–5.1 |
+|  | 2 workers | 1110 | 870 | 1.29× | 100009 | 920 | 1.19× | 9 | 5.1–5.6 |
+|  | 4 workers | 1089 | 526 | 2.07× | 100009 | 519 | 2.10× | 9 | 5.6–5.5 |
+|  | 8 workers | 1110 | 570 | 1.91× | 100009 | 584 | 1.94× | 9 | 5.5–5.7 |
+|  | 15 workers | 1070 | 566 | 1.90× | 100009 | 564 | 1.88× | 9 | 5.7–5.2 |
+| 1 µs | reference | 276 | 1106 | 0.24× | 200009 | 1081 | 0.26× | 9 | 5.2–4.9 |
+|  | parallel, 1 worker | 271 | 1079 | 0.25× | 200009 | 1041 | 0.26× | 9 | 4.9–4.6 |
+|  | 2 workers | 271 | 852 | 0.32× | 200009 | 856 | 0.32× | 9 | 4.6–5.4 |
+|  | 4 workers | 272 | 891 | 0.30× | 200009 | 856 | 0.32× | 9 | 5.4–5.3 |
+|  | 8 workers | 272 | 973 | 0.28× | 200009 | 966 | 0.28× | 9 | 5.3–5.1 |
+|  | 15 workers | 272 | 953 | 0.28× | 200009 | 951 | 0.29× | 9 | 5.1–4.9 |
+| 10 µs, 20 producers | reference | 1049 | 1518 | 0.68× | 100029 | 1517 | 0.70× | 18 | 4.9–4.5 |
+|  | parallel, 1 worker | 1052 | 1473 | 0.71× | 100029 | 1479 | 0.71× | 29 | 4.5–5.0 |
+|  | 2 workers | 1062 | 785 | 1.34× | 100029 | 786 | 1.36× | 17 | 5.0–5.0 |
+|  | 4 workers | 1073 | 453 | 2.36× | 100029 | 462 | 2.33× | 11 | 5.0–5.6 |
+|  | 8 workers | 1072 | 264 | 4.03× | 100029 | 255 | 4.23× | 12 | 5.6–7.3 |
+|  | 15 workers | 1327 | 702 | 1.90× | 100029 | 817 | 1.62× | 10 | 7.3–10.5 |
+| 1 µs, 20 producers | reference | 160 | 718 | 0.23× | 100029 | 725 | 0.22× | 16 | 10.5–12.9 |
+|  | parallel, 1 worker | 160 | 710 | 0.23× | 100029 | 717 | 0.22× | 29 | 12.9–16.7 |
+|  | 2 workers | 158 | 517 | 0.31× | 100029 | 489 | 0.31× | 17 | 16.7–18.9 |
+|  | 4 workers | 170 | 413 | 0.42× | 100029 | 430 | 0.39× | 11 | 18.9–21.4 |
+|  | 8 workers | 170 | 294 | 0.58× | 100029 | 265 | 0.64× | 11 | 21.4–23.1 |
+|  | 15 workers | 168 | 346 | 0.46× | 100029 | 839 | 0.21× | 11 | 23.1–23.1 |
+
+- *Regions.* Before, every future left its region in the tables for the rest of the session: K
+  plus the session's nine at the end of every run. After, a future that only computes creates
+  none, and the session ends with its nine (up to 29 while the producers' own regions wait for a
+  batch).
+- *Overhead per future.* Unchanged: on one parallel worker, from the 10 µs row re-run seven times
+  on a quiet machine (load 3.6–3.1), 4.07 µs before (inline 1043 ms, futures 1450 ms) and 4.03 µs
+  after (1051 and 1454 ms); the 1 µs row seven times, 5.2 and 4.9 µs, at a load of 17. The region
+  a future no longer creates was not where its time went (the tables' lock was 2 % of the M2
+  profile); what remains is G.4's and A7.3's.
+- *Scaling.* 1 ms futures reach 11.8× before and 12.6× after on 15 workers, 100 µs futures 10.2×
+  and 10.7× (ADR-011: 12.0× and 10.3×); 10 µs futures from one producer stay at about 1.9×
+  (ADR-011: 2.0×). The 20-producer rows on 8 and 15 workers ran at loads of 6 to 25 and are not
+  comparable with ADR-011's 6.1×; before and after agree within the noise there too (a seven-run
+  re-run at a load of 17–25: 552 and 573 ms for 10 µs on 15 workers, 301 and 289 ms for 1 µs).
+
 ## Amendments to earlier ADRs (for the integrator, with slice M4.0)
 
 - **ADR-001.** H1's tag stays 32 bits; its space is now the long-run limit of an image lineage
@@ -1911,6 +1974,503 @@ skipped, in 605 s and 630 s), and the fault-injection build's `ConformanceExhaus
 in 150 s and 157 s); `manytalk lint corpus` (no finding) and `manytalk convert corpus` (nothing to
 change).
 
+## Implementation notes (WS-A6)
+
+WS-A6 builds grants and borrows (B, N) in five slices on M4.0. Where the record left a choice or
+the code showed it imprecise, the smallest choice the specification allows was taken; the
+departures are listed per slice.
+
+**Slice A6.1 (2026-10-18): the grant table, subtree grants, the slow path, acceptance and return.**
+
+- *Lease indices are known before acceptance.* B.3 step 4 installs the grants and only then
+  accepts the ledger records, while a grant and its record share one `LeaseIdx`. `Ledger::reserve`
+  therefore takes the plan's lease slots out of the slab's free list at reservation
+  (`Reservation::lease_idx(i)`): the tables install the grants under those indices, and
+  `Ledger::accept_lease` fills the records in the same order afterwards, which cannot fail. A
+  reservation dropped unaccepted hands the slots back. The slab and the holders' chain heads grow
+  at reservation, never at acceptance or return.
+- *The holder chain is headed by the holder's pid*, which is known before acceptance (a fork's pid
+  is drawn first, an invocation's is `base + i`), whereas a fork's `ChildIdx` exists only after its
+  record is accepted. `Interpreter::return_all(Holder::Child(idx))` reads the pid from the child
+  record, which lives until `settle_child` frees it, right after `return_all`;
+  `Holder::Invocation` is resolved by an allocation-free sweep of the lease records until WS-F3's
+  scope slab can answer `base_pid + position`. One atomic load (`Ledger::has_leases`) answers
+  every settlement while no lease lives anywhere, so plans without requests take no lock.
+- *A returned record is freed at once*, not when its holder settles (B.6): a stale index — the
+  holder's `BorrowLease`, its context's lease list — reads as returned through the slot's next
+  generation, so nothing needs the record afterwards, and `ledgerCounts` shows only live leases. A
+  sequential-lending record (`LeaseRecord.sequential`, B.7) is kept `Returned` for the next grant
+  (`Ledger::regrant_lease`, which advances its generation) and freed at the operation's end
+  (`Ledger::free_lease`); the API lands now, its use with A6.4.
+- *The return walks without a stack.* `Interpreter::return_lease` is one step of B.6 (the record
+  `Returning`, then — while a lease delegated from it lives — `LeaseReturn::Wait`, else the grant
+  removed under the tables' write lock and the record finished under the lease lock, its waiters
+  and its parent's woken), each lock taken alone (D.1). `return_all` returns every lease of the
+  holder descendant-first by repeatedly returning the leaf reached through first children; every
+  step runs in a `NoAllocZone`, and the executor test below runs it under the debug allocator
+  guard.
+- *Store validation lands with the slow path* (B.4 step 5, listed under A6.2 in N): the verdict of
+  a write admitted by a lease is never cached, and the barrier's slow path validates the stored
+  reference with `Recipient::Owner(domain)` before the store (`Verdict::Lease`). Byte and word
+  stores carry no reference. Primitives use `resolve_object`, whose `Resolution::ValidateStores`
+  tells a bulk writer to validate each reference (`validate_store`); the tag-only `resolve`
+  answers `OwnershipError` for a write under a lease, which it cannot validate. A6.2 moves the
+  primitives' call sites to `resolve_object` with ranges.
+- *Whole-region footprints are a footprint kind* (`FootprintKind::WholeRegion`), not a
+  registration: in no registration list, never unregistered, valid while the region lives.
+- *The issuer's authority* is the owner's, the active turn's, or a lease of the issuer's context
+  that contains the request and whose delegation permits it (B.8: `#readOnly` lends read-only,
+  `#partition` lends disjoint exclusive parts of an exclusive lease or read-only ones); the
+  delegating lease becomes the request's `parent`. A live grant that overlaps a request is
+  compatible when both are read-only or when it is the request's parent lease or one of that
+  lease's ancestors. Requests of one plan conflict when they overlap and one is exclusive
+  (`InvalidFootprint`, §4.16.3) — read-only requests over one footprint may coexist. A lease's
+  holder is suspended where a sub-lease it issued covers the subdivision (B.4 step 3). The shared
+  storage manager's check reads the storage object, so it is the caller's (`GrantRequest.manager`).
+  `mt_core::ErrorCategory` has no `InvalidArgument`; a request that is not a borrow is
+  `InvalidFootprint` (allocation requests are C.1's).
+- `unregister:` of a lent registration answers `BorrowConflict` (§4.13.5) and `retire_region`
+  refuses a region a live grant names (G.3) from this slice on; the other structural refusals of
+  C.8 are A6.2's. `AuthorityTables::lease` and `return_lease`, M1's stubs, are gone.
+- *The checkpoints of a mandatory return* (I) are arrived at by settlement, which WS-F3 owns
+  (`#leaseReturnBeforeAcceptance` during result assembly, `#leaseReturned` after settlement
+  proper); `Interpreter::holds_leases(pid)` tells it whether the settling process holds any.
+- *The API delivered to WS-F3* (B.3, B.6): `Interpreter::validate_borrows` (step 1, read lock),
+  `reserve_borrows` (the tables' part of step 2; the ledger's is the caller's `Plan::leases`),
+  `install_borrows` (step 4, the acceptance point, flushing the issuer's caches), `accept_borrows`
+  (the records, once the holders' records exist) or `establish` for both when they do, answering
+  a `GrantSet`; `return_lease` (an explicit return's step) and `return_all`. A child's
+  `AuthorityContext.leases` starts from `GrantSet::of(pid)`.
+- *Verification.* Rust tests: the lease slab (pre-assigned indices, descendant-first returns that
+  wake the waiting parent, chain unlinking, the sequential record's re-grant), the grant table
+  (exclusive and read-only subtree verdicts, validation order, plan overlaps, live conflicts,
+  delegation with the lender's part suspended, overlap and containment), the barrier (lease reads
+  cached, lease writes validated and never cached, the tag-only `resolve` refusing), and an
+  executor test over the kernel image in which the owner's alias faults while a spawned process
+  holds an exclusive lease, the holder's store of its own private Array is refused, settlement
+  returns the lease and the owner reads the holder's write — also under collector stress at every
+  allocation.
+
+**Slice A6.2 (2026-10-18): range grants, range-aware resolution, structural refusals, coverage.**
+
+- *Range grants* (B.2, B.4 step 4). A grant's range parts are indexed by their target's identity
+  hash and confirmed by the target the grant holds (a root of the tables); each part raises its
+  object's subdivision's `range_grants` count, which takes the whole subdivision off the cached
+  path: every access to it, by anyone, is decided per object and slot and never cached
+  (`Verdict::RangeChecked`). `AuthorityTables::verdict_at` takes the access's `SlotProbe` — the
+  object, the logical indexed slots touched and whether named slots are touched (ranges cover
+  indexed slots only) — and admits the holder of a range lease that contains every slot touched
+  (unless a sub-lease it issued covers one), or else the subdivision's own verdict unless a range
+  over a slot touched suspends the context (an exclusive range lent to another, a read-only range
+  for a write). A bulk access is admitted only when its whole interval is. The barrier builds the
+  probe on a miss only, from the physical index (the class's fixed fields are the named slots);
+  a check by tag alone (`verdict`, `check`, `resolve`) refuses such a subdivision.
+- *Range-aware resolution.* `resolve_object` decides a primitive's bulk access for the whole
+  object, so the primitives that resolved a tag before a bulk access now resolve the object:
+  `shallowCopy`, `ValueObject >> complete`, the `StringBuilder` primitives, the host operations'
+  byte arguments, the graph reads of `authorize_graph_read`, `Error >> defaultAction`, the signal
+  of an exception (a `Context` is stored into it: under a lease that is a `BoundaryViolation`, a
+  `Context` never entering borrowed storage) and, in `mt-facilities`, the failure encoder's and the
+  export projection's reads (one line each; WS-F's files). The tag-only `resolve` stays for code
+  that has no object and refuses what it cannot decide.
+- *Structural refusals* (C.8, §4.13.4). While a live grant covers some of an object's storage, a
+  structural operation on it answers `BorrowConflict` before any effect to the owner and to a
+  holder of a lease over it (a holder has no structural authority, §4.22.10) and `OwnershipError`
+  to anyone else: `basicResize:`, `ValueObject >> complete` (completion relabels the storage as a
+  value), `registerRangeOf:from:length:` and `registerDisjointRanges:` over a lent object,
+  `registerSubregionContaining:` of a lent member; `unregister:` of a registration a live lease
+  depends on (A6.1); `TransferUnit define:` of a region a live grant covers (`AuthorityTables::seal`;
+  the primitive in `mt-facilities` signals it, a minimal change there).
+- *Coverage of the structured validations* (B.4). `validate_result` admits, besides the
+  invoker's own domain, an identity object some of whose storage a live grant the invoker holds
+  covers (a subtree containing its subdivision, or a range of it) and stops the walk there, as for
+  the invoker's own objects; WS-A8 adds the fresh-storage ancestry. `validate_structured` admits a
+  reference whose storage lies in a footprint of the plan's coverage — a subregion or whole region
+  containing its subdivision, a range whose object the entry's `target` confirms by identity, a
+  union's parts (a union of ranges over several objects is passed as one entry per part) — and
+  stops the walk. `Recipient::Owner` is unchanged: M4.0 gave it its final verdict.
+- *Resolving a plan's footprints* for WS-F3: `Interpreter::footprint_coverage(heap, descriptor)`
+  answers the footprint id, the region the descriptor's `REGION` names (so the issuer's authority
+  is checked before validity, G.3) and the coverage. A coverage holds oops: a caller resolves its
+  requests after the operation's last allocation before acceptance, or traces them
+  (`GrantRequest::trace`); installed grants are roots of the tables.
+- *Verification.* Rust tests: range verdicts per slot for owner and holder, a bulk access over a
+  lent slot refused, identity confirmation against an object of the same hash, the cached path
+  restored at return, a range lent on from a subtree lease (grant table); slot, byte and
+  whole-object accesses through the barrier (barrier); `validate_result` through a borrowed
+  subregion and a borrowed range, `validate_structured` through every footprint kind (boundary);
+  and an executor test over the kernel image — an owner process lends a range of its Array while
+  it waits at a checkpoint, then reaches the other slots and objects but not the lent ones, sees
+  every structural operation refused with `BorrowConflict`, and reads the holder's write once the
+  holder, which reached the lent slots only and could neither resize nor store its own private
+  Array, has settled — also under collector stress at every allocation.
+
+**Slice A6.3 (2026-10-18): shared-storage borrows.**
+
+- *The footprint* (B.5, J). `SharedStorageControl >> footprint` answers, to the control's
+  principal only (`OwnershipError`), a fresh read-only `FootprintDescriptor` of kind
+  `#sharedStorage` whose `target` is a read-only `SharedReference` to the storage — the storage
+  object itself is never answered (§4.14.1) — and whose `region` is nil; its record
+  (`FootprintKind::SharedStorage`, by the storage's identity hash, filed under the shared
+  region) is no registration. `RegionControl >> wholeRegionFootprint` answers the owner's `#region`
+  descriptor (A6.1's `FootprintKind::WholeRegion`). `FootprintDescriptor` gains `isWholeRegion`
+  and `isSharedStorage` (corpus choices). `Interpreter::footprint_coverage` resolves a
+  shared-storage descriptor to `Coverage::SharedCells` with the storage's manager pid
+  (`FootprintCoverage::manager`), from which a caller sets `GrantRequest::manager`.
+- *Acceptance inside a world stop* (B.3). `Interpreter::install_borrows` now takes the issuing
+  process and the heap: when a request covers shared cells it roots the requests' oops in the
+  interpreter's scratch holder, stops the world, re-reads them, installs the grants and sets the
+  marks — `readonly_count + 1` for a read-only grant; `EXCLUSIVE_ACTIVE` and every orec
+  `Granted(lease slot)` for an exclusive one, the highest version replaced kept in the grant
+  (`Grant::saved_version`, not in the ledger record as B.2 sketched: the return reads the grant it
+  removes) — and then lets the world go. Requests without shared cells take no stop.
+- *Return without a stop* (B.6). The return restores the marks after removing the grant:
+  `readonly_count - 1`, or every orec `Unlocked(saved_version + 1)` and then `EXCLUSIVE_ACTIVE`
+  cleared, by compare-exchange on `STATE`. The settlement that runs `return_all` receives no heap,
+  so the interpreter keeps the session's `SharedHeap` (`Interpreter::shared_heap`, never used to
+  allocate) for these writes.
+- *The shared primitives* (`mt-facilities`, a minimal change in WS-F's file). `sharedAt` and
+  `sharedAtPut` ask the tables only when `STATE` records a grant
+  (`AuthorityTables::shared_access`): an exclusive grant admits its holder alone — a holder of a
+  read-only sub-lease of it to read, the exclusive holder's own writes suspended while it lends
+  read-only — and refuses everyone else, the manager included; read-only grants admit every reader
+  and no writer; a refusal is `OwnershipError` before any cell is touched (§4.15.6). The holder of
+  an exclusive grant writes in place (`write_granted_cell`): its cell's orec stays `Granted`.
+- *Verification.* Rust tests: the marks and their restoration with growing versions (shared),
+  the manager-only issue, the exclusive holder alone, a read-only sub-lease, coexisting
+  read-only grants and the storage as a root (grant table), and an executor test over the kernel
+  image in which a manager lends its storage exclusively, its own reference reaches no cell while
+  the holder writes and reads one, and after the holder's settlement the manager reads the write
+  and writes again — also under collector stress at every allocation. `BorrowTest` (4 tests): the
+  two footprints, their crossing of a boundary, and the lease handles made by acceptance only.
+
+**Slice A6.4 (2026-10-18): plans with requests, disjoint plans, sequential lending, delegation,
+the lease primitives.**
+
+- *Plans resolved for their operation* (B.1, B.7). `Interpreter::resolve_borrows(heap, issuer,
+  borrowing, assignment, holder)` reads a plan's `BorrowRequest`s by position, resolves their
+  descriptors and applies B.7's table for `BorrowAssignment::Fork`, `ForkAll(n)` or
+  `Collection(n)`: `#single` exclusive for one child or position only (`InvalidFootprint`
+  otherwise), read-only to every one — one grant per position, which the lease capacity bounds:
+  a read-only footprint lent to a collection of more positions than `--ledger-leases` is
+  `ResourceExhausted` at its reservation (owner question below) —; `#each` footprint *i* to
+  position *i*, as many as there are, never for a single fork (`InvalidArgument`); `#sequential`
+  for a collection only, at most once. Then the whole plan, the sequential request included, is
+  validated at once in §4.15.3's order: overlapping exclusive footprints of a disjoint plan are
+  `InvalidFootprint` before any child (§4.16.3, F-34.3-023's runtime half). It answers a
+  `BorrowPlan` (the grants with their holder positions and request indices; `leases()` for the
+  plan's reservation). `BorrowRefusal` distinguishes `InvalidArgument`, `InvalidFootprint` and the
+  tables' refusals.
+- *Delegation* (B.8) is the tables' (A6.1): a request a holder issues from its own lease takes
+  that lease as parent; the slice exercises it end to end.
+- *Sequential lending* (B.7, §4.16.4). `admit_sequential` fills the operation's one record
+  `Returned` — under its parent, in no holder's chain — and flushes the issuer's caches;
+  `grant_sequential` re-grants it to the invocation about to start under the slot's next
+  generation (a predecessor's handle reads as returned) and installs the grant against the
+  issuer's authority as admitted; the probe `(BeforeCompoundAcceptance, Application,
+  LeaseGrant)` precedes it, and a grant asked for while the predecessor's lives is refused (§4.7:
+  never two at once); the invocation's settlement returns it through `return_all`, which keeps the
+  record; `end_sequential` frees it. `#leaseGranted` is the invocation's to arrive at (WS-F3).
+- *The lease handles* (A.2, J). `Interpreter::new_borrow_lease` makes a `BorrowLease` (WS-F3.6
+  puts them into `ChildAuthority`). `leaseReturn` is the explicit return of B.6: the holder only;
+  while a lease delegated from it lives it parks on `WaitReason::Lease` with the cancellation mask
+  raised for the wait (lowered when the re-executed send resumes it), so cancellation cannot
+  abandon it (§4.16.1); then the handle reads as returned, the holder's lease list shrinks, its
+  caches are flushed; `#leaseReturnBeforeAcceptance` and `#leaseReturned` are arrived at, and a
+  second return is a no-op. `leaseState` answers `isReturned` and `footprint` (the allocation
+  lease's `destination` and `remainingRedelegationDepth` are WS-A8's).
+- *Inspection and diagnostics* (K). `OwnedRegion >> grants` lists, to the owner, the ordinary
+  grants it lends from the region — not what a holder lends on, which is the holder's (§4.16.7's
+  ordinary treatment); `RuntimeDiagnostics leases` lists every live lease as `{ kind. class.
+  state. holderPid. depth. coverage }`; `ledgerCounts` appends `{ leases. leasesCapacity. scopes.
+  aggregatesCapacity. temporaryFootprints }` (J), `scopes` and `temporaryFootprints` 0 until
+  WS-F3's and WS-A8's slabs count them. `SchedulerTest` and the executor's diagnostics test check
+  the fifteen elements (a one-line change in each).
+- *The corpus* (B.1). `CapturePlan` keeps its three Array fields and gains `requestKey`, its
+  requests in plan order as a chain of `Association` values: plans holding equal requests are
+  equal (ADR-013 open question 3). `BorrowRequest` gains a fifth field, `key` — the descriptor, or
+  the footprints of an `exclusiveEach:` as such a chain — because the Array an `exclusiveEach:`
+  holds is an identity object, which would make equal requests unequal (`mt_core::layout::
+  borrow_request::KEY`, a layout addition the resolver does not read). `CapturePlanBuilder`
+  gains `exclusive:`, `readOnly:`, `exclusiveEach:`, `sequential:`, `borrow:`, `allocate:into:`,
+  `allocate:fromLease:` and `request:`; `CapturePlan >> asStructuredPlanFor:` checks the
+  assignments an operation takes (`#fork`, `#forkAll`, `#collection`) for the façades WS-F3
+  owns.
+- *Verification.* Rust tests: the sequential record filled returned, re-granted, kept and freed
+  (ledger); an executor test resolving three plans — `exclusiveEach:` by position and size,
+  overlapping footprints refused before any child, `sequential:` only for a collection — and
+  lending one subregion sequentially to two invocations through one record; an executor test in
+  which H's explicit return of its `#partition` lease parks, masked, until G — to whom H lent it
+  on — settles, with a stranger refused, a second return a no-op, and the owner's inspection and
+  the diagnostics listing the grants meanwhile. `BorrowTest` gains four tests: request values,
+  plans holding equal requests, structured assignments, grants and diagnostics.
+
+**Slice A6.5 (2026-10-18): H3 across workers, borrowed bindings, the hand-over notes.**
+
+- *H3 under the parallel executor* (ADR-015 §6's leg for borrows). `mt-interp`'s executor test
+  `borrows_hand_storage_over_between_workers_word_by_word` lends eight subregions exclusively in
+  one acceptance (a disjoint plan) to eight holders running in a pool of four workers, each
+  rewriting its Array word by word under its lease (6464 stores, every one through the slow
+  path); their settlements return the leases on whichever worker settles them, and the owner
+  then reads every word — also under collector stress (a collection at every third allocation of
+  each worker). The test thread waits for a process to park inside the executor, so it answers
+  the other workers' world stops. ADR-002 and ADR-015 record the slow path and the hand-over in
+  their implementation notes.
+- *One lock at a time.* The diagnostics primitives (`leasesSnapshot`, `regionGrants`) now read
+  the grants under the tables' lock and the lease records under the ledger's afterwards, as the
+  acceptance and return paths do. D.1 would allow the ledger's lock under the tables'; no WS-A6
+  path needs it, and none takes the tables' lock under a ledger lock.
+- *Borrowed bindings* (B.9; WS-D4's question to WS-A6 and WS-F3.6). A borrowing entry that names
+  a lexical cell — a Symbol in the borrowing facet (F-34.3-040's form), or a `BorrowRequest`
+  whose footprint is a Symbol or an `exclusiveEach:` Array holding one — is `InvalidCapture`
+  before acceptance: `CapturePlan >> asStructuredPlanFor:` signals it, and
+  `Interpreter::resolve_borrows` answers `BorrowRefusal::InvalidCapture`. Any other entry that is
+  not a request stays `InvalidArgument`.
+- *Requests are plans* (ADR-013 §2, B.1). `BorrowRequest >> asCapturePlan` answers the
+  one-element plan, so `under:` takes a request and `,` composes one
+  (`#(box) asCapturePlan , (BorrowRequest exclusive: footprint)`). `AllocationRequest >>
+  asCapturePlan` is C.1's (WS-A8).
+- *The checkpoints of a return* (I; WS-D4's question to WS-A6 and WS-F3). The explicit
+  `BorrowLease >> return` arrives at `#leaseReturnBeforeAcceptance` and `#leaseReturned` once per
+  lease it returns, under the returning holder's name. The mandatory return is one walk inside
+  settlement's `NoAllocZone` (`return_all`), where no process can hold at a checkpoint, so WS-A6
+  proposes that settlement (WS-F3) arrive at each of the two once per settling child that holds
+  a lease (`Interpreter::holds_leases`) — `#leaseReturnBeforeAcceptance` during result assembly,
+  `#leaseReturned` after settlement proper —, under the child's name. Every invocation of a
+  sequential lending then passes `#leaseReturned` before the next `#leaseGranted`, since
+  `grant_sequential` refuses while the predecessor's grant lives (B.7, F-34.3-024).
+- *Verification of every slice* (A6.1–A6.5): `scripts/check.sh`; the whole suite under both
+  executors with equal counts; `BorrowTest`, `CapturePlanTest` and `SchedulerTest` under
+  `MANYTALK_GC_STRESS=1` in a debug build under both executors and over parallel seeds 1..100;
+  the seed-7 Scheduler checkpoint trace unchanged. With a collection at every allocation in a
+  debug build, a test takes up to about 35 s under the parallel executor's 15 workers on a loaded
+  machine, beyond the 10 s that `manytalk test` allows a parallel test by default, so those runs
+  pass `--timeout 600`. No stage-4 skeleton of WS-D4 waits for WS-A6 alone (each needs WS-F3.6
+  too), so none is unskipped.
+
+**Owner questions (WS-A6).**
+
+1. *A read-only footprint lent to a collection* (B.7) takes one grant and one ledger record per
+   position, so a collection wider than the lease capacity (`--ledger-leases`, 16384 by default)
+   is `ResourceExhausted` at its reservation although its read-only grants never conflict. One
+   grant held by the operation's pid block (`base .. base + n`) would cost one record at any width,
+   but it changes B.2's holder (one pid) and the holder chains (keyed by pid). Keep one grant per
+   position, or add the block grant in round 2 together with WS-F3's scope slab?
+2. *A returned lease record is freed at its return* (A6.1 above), not at its holder's settlement
+   as B.6 describes: a stale handle reads as returned through the slot's next generation, and
+   `ledgerCounts` counts live leases only. Confirm, or keep returned records until settlement?
+
+## Implementation notes (WS-D4, round 1, 2026-10-18)
+
+WS-D4 branched from M4.0 (e26a62b) and builds the harness side of I and M: occurrence-qualified
+bindings, the `#actorClosed` checkpoint, the stage-4 plan and the test skeletons of the rows.
+Where the record left a choice, the smallest one the specification allows was taken:
+
+**Occurrence-qualified bindings (I).** `mt_sched::schedule::Checkpoint` gains an optional
+`occurrence` (a `NonZeroU32`); `ScheduleScript::checkpoint_for_occurrence` declares one and
+`checkpoint_full`, the form `scheduleInstall` uses, takes it as a fourth argument.
+`ScheduleProgress::count_arrival` counts the arrivals at a declared name of the processes its
+role matches — per (role, name), since a name is still declared once — and answers whether this
+one is the bound arrival; `Scheduler::reach` calls it after the role and before the holder logic.
+
+- A binding without an occurrence keeps M2's meaning: the role's first arrival binds and another
+  process of the role at the consumed name is `AlreadyReached`. `occurrence: 1` binds the first
+  arrival and lets the role's later ones pass unconstrained.
+- The holding process's re-arrival (its re-executed primitive) is recognised before counting. Once
+  the bound arrival has passed — at once, or released after a hold — the binding is spent: the
+  holder entry is dropped, so the same process's later arrivals at the name are new ones, counted
+  and unconstrained (a seeded decision point in reference mode). A plain binding keeps its holder,
+  whose later arrivals pass as re-arrivals, as before.
+- A `nil` role counts every process, which is how the unnamed invocations of a collection are
+  bound (`checkpoint: #callbackStarted for: nil occurrence: 2`).
+- The corpus checks the occurrence at declaration (`ScheduleScript >> checkpoint:in:for:occurrence:`
+  signals `InvalidArgument` unless it is a positive integer); the primitive reads an optional
+  fourth element of each checkpoint entry and fails on anything but `nil` or a SmallInteger in
+  1..2³² − 1, as it fails on other malformed entries. The change is in
+  `mt_interp::primitives::concurrency::schedule_install`, a file WS-F3 also edits (`child_create`
+  for binding snapshots): another function, no shared lines.
+
+**`#actorClosed` (I).** Arrived at in `mt_interp::actors::prim_close` after
+`Interpreter::close_actor` returns, so after every step of the closing — the transition, the
+senders' wake, the drained requests' settlement and reports, the active turn's cancellation
+request — none of which parks. A hold re-executes the primitive, which takes its existing early
+return for an actor that is no longer accepting and does not arrive again: the arrival is
+recorded by the script, but its pass does not appear in `checkpointTrace` (a pass is recorded
+when a process proceeds). A turn closing its own actor parks there with its own cancellation
+pending (the close woke it), so the cancellation is delivered at the hold, after the arrival was
+recorded. In reference mode the checkpoint is one more seeded decision point after every `close`
+no script declares; the seed-7 `SchedulerTest` trace is unchanged (it closes no actor) and the
+closing tests pass over 300 reference and 3000 parallel seeds. C-6-009's script now releases its
+woken sender at `#actorClosed` (its own `#closed` is gone), so the stage-3 plan's C-6-009 row
+names the checkpoint and `tools/stage_plan.py` admits `actorClosed` in `STAGES[3]` as well as
+`STAGES[4]`.
+
+**The stage-4 plan and the row skeletons (M.1, M.2, M.4).** `conformance/stage4-plan.toml` plans
+the 75 rows with M.1's forms, packages, primary streams, orders and injections; a tool test pins
+M.1's counts (53 `sunit`, 14 `interleaving`, 8 `fault-injection`; WS-A6 8, WS-A8 30, WS-F3 24,
+WS-C5 13; Allocation 29, Structured 17, Examples 13, Exhaustion 7, Borrowing 7, Closures 2). The
+62 rows of the conformance packages have 82 tests — `Conformance-Borrowing` (9),
+`Conformance-Allocation` (38), `Conformance-Structured` (23), and in `Conformance-Exhaustion`
+(10, `ConformanceStructuredExhaustionTest`) and `Conformance-Closures` (2) — one method per order
+of an interleaving row, the scripts named after their orders; the 13 example and pattern rows are
+WS-C5's and have none yet. Every test, and each of M.2's two legs (F-34.3-146 in
+`SafeCallableTest`, F-34.3-033 in `ConformanceTransferTest`), is written as the specification
+demands and calls `self skip: 'needs <slices> (ADR-018 N)'` first, naming the slices of N it
+waits for; round 2 removes the skip. Children report through `SharedStorage` logs and class-side
+helpers, never capturing the test case (B.4's structured boundary rule), and lendable data lives
+in an explicit `OwnedRegion` (open question 13).
+
+- **The skeletons' rows are `planned`.** `conformance_sync.py --sync` links every `<conforms:>`
+  pragma and moves a row that gains tests from `missing` to `planned`, and `--check` fails on a
+  pragma the matrix does not list and on a `missing` row with tests, so the rows cannot stay
+  `missing` once their skeletons exist. Nothing is claimed early: `conformance_results.py` never
+  counts a skip as passing, and the stage-4 gate needs every test passed. The legs sit on rows
+  that are `passing`; a skip keeps a row's status and `--require-soak` accepts a skip with a
+  message, so the stage-2 and stage-3 gates are unchanged.
+- **X-27.6.10-05's Rust companion is not linked** (M.1 says it is linked by hand).
+  `tools/stage_plan.py` admits `mt-conformance::` tests on `rust-harness` rows only, so listing
+  `mt-conformance::lease_rows::nested_return_allocates_nothing` beside the `fault-injection` row
+  would fail `--stage 4 --check`. When WS-A8 writes the companion, round 2 either admits one Rust
+  companion beside a fault-injection row's corpus tests in the tool or runs it unlisted in the
+  gate's step 2; the row's `ambiguity` says so.
+- **F-34.3-033's leg cannot follow M.2's order.** A scope exits only after its children have
+  settled and a producer publishes only at its own settlement, so the owner cannot publish its
+  region while the borrowing child still holds an alias. The leg checks the borrower's retained
+  alias right after its explicit `lease return`, publishes after the scope settled, and leaves a
+  live alias into the discarded unit to the Rust row.
+- **B.9's borrowed-binding request has no constructor.** F-34.3-040 names the cell in the plan's
+  borrowing facet (`CapturePlan snapshotting:borrowing:allocating:` with a Symbol), the form M2's
+  safe-callable test uses, and expects `InvalidCapture` before acceptance; WS-A6 and WS-F3.6 decide
+  whether a `BorrowRequest` naming a binding is refused the same way.
+
+The skeletons assume answers the owning streams give in round 1 or 2; each is the row's
+`ambiguity` in the plan and is listed in docs/conformance.md "Stage 4 plan":
+
+- *WS-F3:* `StructuredFailure >> positions` are 1-based input positions (F.2's pids `base + i`
+  read 0-based); an `ensure:` block that completes normally runs unmasked, so F-34.3-079's masked
+  leg unwinds through a cleanup the unwinder arms, and an empty scope's exit is a cancellation
+  point; whether a request held at a transfer collection's handoff is delivered at the hold or
+  accepted by the masked join is F3.5's (F-34.3-046 asserts only the outcome).
+- *WS-A6 and WS-F3:* a mandatory return arrives at `#leaseReturnBeforeAcceptance` and
+  `#leaseReturned` under the settled child's process name, and I leaves open whether it passes
+  `#leaseReturned` once per child or once per lease, so scripts bind a role's first pass only;
+  F-34.3-024 expects each `#leaseReturned` before the next `#leaseGranted` in the trace (B.7).
+- *WS-A8 and WS-A6:* the exceptions C does not name — an ineligible destination is
+  `OwnershipError` and a duplicate lease name `InvalidArgument` (C.1, B.3 step 1), growth refused
+  by a live grant `BorrowConflict`, an object outside the lease's fresh storage `InvalidFootprint`
+  or `OwnershipError` (F-34.3-134 accepts either), a sealed destination at acceptance
+  `RegionSealed`, which J does not list for `scopeFork` (F-34.3-172); `FootprintDescriptor >>
+  isTemporary` (C.7) and `temporarySlotsOf:indices:` taking 1-based named-slot positions; a
+  refused allocation charging nothing to a quota (C.6; F-34.3-171).
+- *Observation:* `Process` answers no pid and no query answers an object's region, so callbacks
+  find their pids through `RuntimeDiagnostics processes` (F-34.3-005) and membership is observed
+  through registration and the owner's access after the outermost return (F-34.3-093, -164);
+  `RuntimeDiagnostics leases` has no specified layout, so the tests read `ledgerCounts` elements
+  11 to 15 (J).
+
+**Eager failure texts** (ADR-017, WS-K2 owner question 2; slice D4.0, a commit of its own).
+`TestCase >> assert:equals:` builds its description only when it fails; printing large operands
+had been most of the suite's time (12.6 s → 1.6 s under each executor).
+
+## Implementation notes (WS-A7, slice A7.1, 2026-10-18)
+
+Slice A7.1 builds G.2 and G.3 on M4.0 (e26a62b): runtime-protected `Process` objects, lazy default
+regions through `Interpreter::home_tag`, the creation calls counted against the tag budget, and
+retirement at `forget_settled` and at an actor's reclamation over M4.0's map storage. Where the
+record left a choice or the code showed it imprecise, the smallest choice the specification
+allows was taken:
+
+- **Every `Process` object is runtime-protected** (G.2), not only a child's: a host's process
+  (`Interpreter::new_process`) and a turn's (`materialise_turn`) allocate theirs with
+  `Tag::RUNTIME` too, so the corpus's "my storage is runtime-protected" holds for every instance
+  (Companion §2.1). Nothing changes for a program: `Process` was already a protocol object of the
+  boundary engine, and its primitives read and write it trusted.
+- **The unbound home** is `AuthorityContext::unbound(pid)`: the home names `NO_REGION` and the
+  runtime tag until `Interpreter::home_tag` creates the region and binds it
+  (`AuthorityContext::has_home`, `bind_home`; three additive methods in `context.rs`, WS-A6's
+  file). The tag a leak would give an object is the runtime tag, which grants nothing, never the
+  caches' empty marker. `home_tag` is one `#[inline]` branch while the region exists; the creation
+  is `#[cold]`. Children are the only lazy processes: a host's process and a turn have their
+  regions from the start, and an actor's home is created at its spawn.
+- **The credit a child holds is WS-F3's `Process::tag_credit`** (D.2, D.3). A7.1 first kept it
+  in a value with a destructor; merged with WS-F3 (F3.1–F3.3, which reserve the credits of
+  independent children, forks and invocations at admission and hand back an unspent one in
+  settlement, before the outcome is published), the child's flag is the one representation:
+  `credit_materialised` marks the credit held (its interim body handed it back at once, the
+  region being eager), `Interpreter::home_tag` spends it on the lazy region
+  (`SharedTables::create_region_from_credit`), and `return_unspent_credit` in settlement returns
+  it when the child never allocated. `mt_authority::TagCredit`, a credit with a destructor, stays
+  for a local scope: `actorSpawn` keeps its home region's credit in one from its reservation,
+  after the actor and child reservations, to the region's creation right after acceptance, so
+  every path that refuses the spawn in between returns it.
+- **Creation counted against the budget.** `AuthorityTables::try_create_region` takes a tag only
+  when the tags issued and the credits held leave one, `create_region_from_credit` spends a held
+  credit, and `register_subregion` checks the budget after the owner and validity checks
+  (`ErrorCategory::ResourceFailure`, which the primitive signals as `ResourceExhausted`).
+  `OwnedRegion create` (and so `TransferResult build:`) signals `ResourceExhausted` before any
+  effect, a host's process is `VmError::AdmissionExhausted`, `childCreate` and `actorSpawn` refuse
+  at their reservation. `create_region` stays the uncounted form of the boot, a restore and the
+  tests (its debug assertion guards the space).
+- **Retirement is batched in `mt_interp::retirement`.** `Scheduler::forget_settled` records the
+  pid in its slot shard under the write lock it takes anyway; `Interpreter::retire_settled` takes
+  the pids, collects the candidate regions under the tables' read lock (one pass over the live
+  regions: unsealed process regions of a taken pid, and unsealed actor regions when the ledger's
+  reclaim count moved since the last scan), asks the ledger which of those actors are gone
+  (`with_actor` answers `None` for a reclaimed id, which never names a record again) with no
+  tables lock held — D.1's lock order —, and retires the confirmed regions under one write lock
+  (`AuthorityTables::retire`, of which M4.0's `retire_region` is now the one-region case),
+  freeing all their footprint records in one pass. The ledger keeps no queue of reclaimed actors:
+  the scan finds every region of the actor's domain, units claimed into it included, which the
+  actor record's `regions` list does not hold. A batch runs when the forgotten pids reach
+  `max(256, live regions / 8)` or the reclaims `max(16, live regions / 16)` — at most eight region
+  visits per forgotten process, sixteen per reclaimed actor —, asked at the top of
+  `Executor::run_one` (a few relaxed loads while nothing is due; `settle_from` is untouched), and
+  is forced whenever a host forgets a process (`Executor::forget`), so `manytalk test` retires at
+  every test's end. WS-A6's guard that a region a live grant names does not retire
+  (`region_has_grants`, in `retire_region` on its branch) lives in `AuthorityTables::retirable`
+  since main's 29d7707 was merged into WS-A7, so every batch consults it.
+- **Descriptors answer as before.** `regionIsSealed` answers `false` for a region id below the
+  mark without a record (only unsealed regions retire). A `FootprintDescriptor` never leaves its
+  owner's domain — a range holds its target, a subregion its members, a union its parts, all
+  owner-private, so the boundary engine refuses it everywhere else — so after the owner is gone
+  only `isValid`, which the validity bits keep, could have been asked of it.
+- **An unregistered footprint's record is freed at `unregister:`** (G.3), its id answering
+  invalid; a subregion's subdivision stays, since its members keep the tag. The primitive checks
+  the owner through the control first, so the tables' answer for an id without a record
+  (`InvalidFootprint`) is the one an owner met before for an invalid registration. A temporary
+  footprint's record is WS-A8's (C.7).
+- **What remains of a child.** A forgotten child that never allocated leaves nothing in the
+  tables; one that did leaves its regions until the next batch, then one bit per tag.
+  `ledgerCounts`' `regions` counts the live ones.
+- **What a soak keeps** (an observation and an owner question). G.3 leaves sealed,
+  escrowed, discarded, transferred and shared regions alone, and a unit a recipient claims stays
+  sealed in its domain until the recipient unseals it (§4.17.3), so the units programs never
+  unseal and every managed discard stay live after their owners are gone. The stage-3 soak
+  selection over 100 parallel seeds (tests run seed by seed within each test, so every earlier
+  test has run 100 times when `ConcurrencyFacilitiesTest` starts) holds about 4000 live regions
+  there — 1400 managed discards among them, the rest units claimed and left sealed — against
+  144 709 on e26a62b, where every child's and actor's region stayed: about 40 regions per round
+  of the selection instead of about 1450. The residue grows with the transfers a program leaves
+  sealed or discards, no longer with its processes and actors. Retiring it would keep one sealed
+  bit per retired region id (for `isSealed`) and a third kind per retired tag (a discarded unit's
+  objects classify `Discarded`), two bitsets beside M4.0's; this slice does not change the
+  storage. *Owner question (WS-A7):* retire a forgotten owner's sealed units and every managed
+  discard too, with those two bitsets, so that a soak's live regions stop growing with its
+  transfers? Default: no, G.3 as written.
+
+Tests: `mt-authority` (run-time creation against the budget and from credits, the batch with its
+candidates and skipped regions, a credit spent or handed back, `retire_owners` with the
+actors judged outside the lock, an unregistered footprint's record freed, the unbound home),
+`mt-sched` (each forgotten pid recorded once and taken by one batch), `mt-facilities` (children
+creating their regions lazily from credits and retiring with them under collector stress,
+runtime-protected `Process` objects of a host, a child and a turn, a spent budget refusing a
+future, a spawn and `OwnedRegion create` before any effect, a reclaimed actor's regions retiring
+with the actor kind bit and its `RegionDescriptor` answering `isSealed` false), and
+`ConcurrencyFacilitiesTest` (children that only compute create no region; 1000 allocating
+children keep the live regions within a batch and a round of where they were — the batch being
+256 in a plain run of the suite and growing with what a soak leaves; a `RegionDescriptor` answers
+as before its region retires); the first two of these three fail on e26a62b.
+
 ## Implementation notes (WS-F3, round 1, 2026-10-18)
 
 WS-F3 builds task scopes, parallel collections, reductions and transfer collections without
@@ -2144,114 +2704,54 @@ reference and 300 parallel seeds, in the fault-injection build over 100 parallel
 `MANYTALK_GC_STRESS` in debug builds (every allocation under the reference executor, 183 s; every third under the parallel
 executor over seeds 1–3, 240 s; the fault-injection build at every allocation, 201 s).
 
-## Implementation notes (WS-D4, round 1, 2026-10-18)
+## Implementation notes (WS-A7, slice A7.2, 2026-10-18)
 
-WS-D4 branched from M4.0 (e26a62b) and builds the harness side of I and M: occurrence-qualified
-bindings, the `#actorClosed` checkpoint, the stage-4 plan and the test skeletons of the rows.
-Where the record left a choice, the smallest one the specification allows was taken:
+Slice A7.2 builds G.1's drivers on WS-F3's F3.3 (ffd6260, merged with F3.1–F3.2 into WS-A7's
+branch, and main's 58ea526 before it): `Ledger::claim_positions` and
+`Interpreter::materialise_invocation` are the interface, as F3.3 left it. Where the record left a
+choice, the smallest choice the specification allows was taken:
 
-**Occurrence-qualified bindings (I).** `mt_sched::schedule::Checkpoint` gains an optional
-`occurrence` (a `NonZeroU32`); `ScheduleScript::checkpoint_for_occurrence` declares one and
-`checkpoint_full`, the form `scheduleInstall` uses, takes it as a fourth argument.
-`ScheduleProgress::count_arrival` counts the arrivals at a declared name of the processes its
-role matches — per (role, name), since a name is still declared once — and answers whether this
-one is the bound arrival; `Scheduler::reach` calls it after the role and before the holder logic.
+- **A driver is a slot of kind `Driver(scope)`** (`mt_sched::SlotKind`) in the scheduler's slot
+  table, without a process, whose id lies beyond the 48-bit pid space (`Pid::LIMIT` upwards, a
+  counter of its own): drivers take no pid, `Scheduler::is_driver` tells them apart without a
+  lookup, and `Scheduler::pids` — and with it `snapshot` (`RuntimeDiagnostics processes`), the wait
+  chains, the deadlock report and the root and cache walks — lists processes only. A driver is
+  counted live while it exists, so a host never sees quiescence while an invocation waits to
+  start. The live drivers of each operation are kept by scope (`Scheduler::drivers_of`).
+- **Dispatch** is `Executor::run_driver`, a function of its own that `run_one` calls for a picked
+  driver id before it would take a process (`settle_from` is untouched). A step claims up to
+  `DRIVER_CHUNK` (16) ready positions under the parallel executor and one under the reference
+  executor — so a seed decides every interleaving —, materialises each at once
+  (`Interpreter::materialise_claimed`, F3.3's loop body for one claim, which settles the rest of a
+  claim cancelled when a materialisation faults) and goes back into its band behind the
+  invocations it spawned, which `Scheduler::spawn` hands to spinning idle workers or the pool's
+  injection queue. A driver has no process; an empty one stands in as the rooted creator.
+- **How many.** `Interpreter::materialise_ready`, F3.3's interim entry, now requests drivers
+  instead of materialising (`Scheduler::request_drivers`, which adds only the missing ones): at
+  admission — its creator is the owner — as many as the pool has workers (`pool_workers`, one in
+  reference mode); at readiness — its creator is the settled invocation of that very operation —
+  one, which is G.1's "re-enqueues a driver if none is queued". Its signature is F3.3's, so the
+  admission in `collectionRun` and the readiness after settlement in `settle_from` call it
+  unchanged.
+- **Retiring without losing a readiness.** A step that claims nothing retires its driver through
+  `Scheduler::retire_driver`, which asks for one more position under the driver table's lock —
+  the lock `request_drivers` takes — and keeps the driver if one became ready meanwhile; a
+  readiness that comes later finds no driver and requests one. Lock order: the driver table's
+  lock is taken before an operation's lock in the ledger (`claim_positions`) and never while a
+  ledger lock is held; the scheduler still never calls into the ledger itself.
+- **Helping.** `Scheduler::helper_hint` answers, for a `WaitReason::Scope` wait — an owner joining
+  its collection or reduction —, a runnable driver of that operation, which `run_one` then
+  prefers (§27.3: the owner's worker starts the invocations first).
+- **Not built (G.4):** a re-armed native process per driver and a `Process` object created only
+  when observed wait for A7.3's measurement.
 
-- A binding without an occurrence keeps M2's meaning: the role's first arrival binds and another
-  process of the role at the consumed name is `AlreadyReached`. `occurrence: 1` binds the first
-  arrival and lets the role's later ones pass unconstrained.
-- The holding process's re-arrival (its re-executed primitive) is recognised before counting. Once
-  the bound arrival has passed — at once, or released after a hold — the binding is spent: the
-  holder entry is dropped, so the same process's later arrivals at the name are new ones, counted
-  and unconstrained (a seeded decision point in reference mode). A plain binding keeps its holder,
-  whose later arrivals pass as re-arrivals, as before.
-- A `nil` role counts every process, which is how the unnamed invocations of a collection are
-  bound (`checkpoint: #callbackStarted for: nil occurrence: 2`).
-- The corpus checks the occurrence at declaration (`ScheduleScript >> checkpoint:in:for:occurrence:`
-  signals `InvalidArgument` unless it is a positive integer); the primitive reads an optional
-  fourth element of each checkpoint entry and fails on anything but `nil` or a SmallInteger in
-  1..2³² − 1, as it fails on other malformed entries. The change is in
-  `mt_interp::primitives::concurrency::schedule_install`, a file WS-F3 also edits (`child_create`
-  for binding snapshots): another function, no shared lines.
-
-**`#actorClosed` (I).** Arrived at in `mt_interp::actors::prim_close` after
-`Interpreter::close_actor` returns, so after every step of the closing — the transition, the
-senders' wake, the drained requests' settlement and reports, the active turn's cancellation
-request — none of which parks. A hold re-executes the primitive, which takes its existing early
-return for an actor that is no longer accepting and does not arrive again: the arrival is
-recorded by the script, but its pass does not appear in `checkpointTrace` (a pass is recorded
-when a process proceeds). A turn closing its own actor parks there with its own cancellation
-pending (the close woke it), so the cancellation is delivered at the hold, after the arrival was
-recorded. In reference mode the checkpoint is one more seeded decision point after every `close`
-no script declares; the seed-7 `SchedulerTest` trace is unchanged (it closes no actor) and the
-closing tests pass over 300 reference and 3000 parallel seeds. C-6-009's script now releases its
-woken sender at `#actorClosed` (its own `#closed` is gone), so the stage-3 plan's C-6-009 row
-names the checkpoint and `tools/stage_plan.py` admits `actorClosed` in `STAGES[3]` as well as
-`STAGES[4]`.
-
-**The stage-4 plan and the row skeletons (M.1, M.2, M.4).** `conformance/stage4-plan.toml` plans
-the 75 rows with M.1's forms, packages, primary streams, orders and injections; a tool test pins
-M.1's counts (53 `sunit`, 14 `interleaving`, 8 `fault-injection`; WS-A6 8, WS-A8 30, WS-F3 24,
-WS-C5 13; Allocation 29, Structured 17, Examples 13, Exhaustion 7, Borrowing 7, Closures 2). The
-62 rows of the conformance packages have 82 tests — `Conformance-Borrowing` (9),
-`Conformance-Allocation` (38), `Conformance-Structured` (23), and in `Conformance-Exhaustion`
-(10, `ConformanceStructuredExhaustionTest`) and `Conformance-Closures` (2) — one method per order
-of an interleaving row, the scripts named after their orders; the 13 example and pattern rows are
-WS-C5's and have none yet. Every test, and each of M.2's two legs (F-34.3-146 in
-`SafeCallableTest`, F-34.3-033 in `ConformanceTransferTest`), is written as the specification
-demands and calls `self skip: 'needs <slices> (ADR-018 N)'` first, naming the slices of N it
-waits for; round 2 removes the skip. Children report through `SharedStorage` logs and class-side
-helpers, never capturing the test case (B.4's structured boundary rule), and lendable data lives
-in an explicit `OwnedRegion` (open question 13).
-
-- **The skeletons' rows are `planned`.** `conformance_sync.py --sync` links every `<conforms:>`
-  pragma and moves a row that gains tests from `missing` to `planned`, and `--check` fails on a
-  pragma the matrix does not list and on a `missing` row with tests, so the rows cannot stay
-  `missing` once their skeletons exist. Nothing is claimed early: `conformance_results.py` never
-  counts a skip as passing, and the stage-4 gate needs every test passed. The legs sit on rows
-  that are `passing`; a skip keeps a row's status and `--require-soak` accepts a skip with a
-  message, so the stage-2 and stage-3 gates are unchanged.
-- **X-27.6.10-05's Rust companion is not linked** (M.1 says it is linked by hand).
-  `tools/stage_plan.py` admits `mt-conformance::` tests on `rust-harness` rows only, so listing
-  `mt-conformance::lease_rows::nested_return_allocates_nothing` beside the `fault-injection` row
-  would fail `--stage 4 --check`. When WS-A8 writes the companion, round 2 either admits one Rust
-  companion beside a fault-injection row's corpus tests in the tool or runs it unlisted in the
-  gate's step 2; the row's `ambiguity` says so.
-- **F-34.3-033's leg cannot follow M.2's order.** A scope exits only after its children have
-  settled and a producer publishes only at its own settlement, so the owner cannot publish its
-  region while the borrowing child still holds an alias. The leg checks the borrower's retained
-  alias right after its explicit `lease return`, publishes after the scope settled, and leaves a
-  live alias into the discarded unit to the Rust row.
-- **B.9's borrowed-binding request has no constructor.** F-34.3-040 names the cell in the plan's
-  borrowing facet (`CapturePlan snapshotting:borrowing:allocating:` with a Symbol), the form M2's
-  safe-callable test uses, and expects `InvalidCapture` before acceptance; WS-A6 and WS-F3.6 decide
-  whether a `BorrowRequest` naming a binding is refused the same way.
-
-The skeletons assume answers the owning streams give in round 1 or 2; each is the row's
-`ambiguity` in the plan and is listed in docs/conformance.md "Stage 4 plan":
-
-- *WS-F3:* `StructuredFailure >> positions` are 1-based input positions (F.2's pids `base + i`
-  read 0-based); an `ensure:` block that completes normally runs unmasked, so F-34.3-079's masked
-  leg unwinds through a cleanup the unwinder arms, and an empty scope's exit is a cancellation
-  point; whether a request held at a transfer collection's handoff is delivered at the hold or
-  accepted by the masked join is F3.5's (F-34.3-046 asserts only the outcome).
-- *WS-A6 and WS-F3:* a mandatory return arrives at `#leaseReturnBeforeAcceptance` and
-  `#leaseReturned` under the settled child's process name, and I leaves open whether it passes
-  `#leaseReturned` once per child or once per lease, so scripts bind a role's first pass only;
-  F-34.3-024 expects each `#leaseReturned` before the next `#leaseGranted` in the trace (B.7).
-- *WS-A8 and WS-A6:* the exceptions C does not name — an ineligible destination is
-  `OwnershipError` and a duplicate lease name `InvalidArgument` (C.1, B.3 step 1), growth refused
-  by a live grant `BorrowConflict`, an object outside the lease's fresh storage `InvalidFootprint`
-  or `OwnershipError` (F-34.3-134 accepts either), a sealed destination at acceptance
-  `RegionSealed`, which J does not list for `scopeFork` (F-34.3-172); `FootprintDescriptor >>
-  isTemporary` (C.7) and `temporarySlotsOf:indices:` taking 1-based named-slot positions; a
-  refused allocation charging nothing to a quota (C.6; F-34.3-171).
-- *Observation:* `Process` answers no pid and no query answers an object's region, so callbacks
-  find their pids through `RuntimeDiagnostics processes` (F-34.3-005) and membership is observed
-  through registration and the owner's access after the outermost return (F-34.3-093, -164);
-  `RuntimeDiagnostics leases` has no specified layout, so the tests read `ledgerCounts` elements
-  11 to 15 (J).
-
-**Eager failure texts** (ADR-017, WS-K2 owner question 2; slice D4.0, a commit of its own).
-`TestCase >> assert:equals:` builds its description only when it fails; printing large operands
-had been most of the suite's time (12.6 s → 1.6 s under each executor).
+Tests: `mt-sched` (drivers are entries of the bands that no reflection lists — FIFO with the
+processes of their band, helped by the owner's scope wait, retiring only when nothing became
+ready, ids never reused — and an operation starts with its pool's worker count), and
+`mt-facilities` (one seed gives one interleaving of a collection's callbacks, the drivers retire;
+a spinning callback cannot keep a later one from starting, §27.2, §27.4; a driver materialises
+under collector stress at every allocation). `ParallelCollectionTest` and `TaskScopeTest` pass over
+reference and parallel seeds 1..300, the fault-injection build's over 50 seeds, and
+`ParallelCollectionTest` under `MANYTALK_GC_STRESS` in debug builds (every allocation under the
+reference executor, every third under the parallel one over seeds 1..3, both in the
+fault-injection build too).

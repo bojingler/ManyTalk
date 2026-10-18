@@ -34,6 +34,8 @@ amendment 'M4 slice 0'), and the system
 services of ADR-017 J TranscriptServiceTest (the asynchronous Transcript, flush,
 contents, subscriptions, the default reporter) and SystemChangeNotifierTest (the change records
 of addSelector:withMethod:, removeSelector:, Smalltalk at:put: and ValueClass named:...) with the
-fixtures ServiceSubscriberFixture and SystemChangeFixture. Kernel packages never require SUnit;
+fixtures ServiceSubscriberFixture and SystemChangeFixture. M4 adds BorrowTest (ADR-018 B:
+footprints to lend, borrow requests and plans holding them, the lease handles and the
+diagnostics of grants). Kernel packages never require SUnit;
 this package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

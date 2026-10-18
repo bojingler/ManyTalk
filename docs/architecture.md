@@ -337,6 +337,63 @@ and `validate_structured` (`mt-authority`); the fallible allocation path
 which settlement calls, as a stub (`mt-interp`); the structured primitive rows registered failing
 (`mt_interp::structured`, `mt_facilities::structured`); the `Kernel-Structured` skeleton.
 
+**Grants and borrows (WS-A6, ADR-018 B).** A lease is two records under one `LeaseIdx`: its
+bookkeeping in the ledger's lease slab — holder chain by pid, lease tree, waiters, handle — and its
+authority in the tables' grant table (`mt_authority::grants`): coverage (a subtree, a range of one
+identity-confirmed object, a union, fresh storage, a shared storage's cells), mode, delegation,
+holder, parent. A compound acceptance validates the plan under the tables' read lock, reserves
+the ledger's records (whose indices the reservation pre-assigns) and the table's capacity, then
+installs every grant under the write lock — the acceptance point — before the records are filled;
+the issuer flushes its caches. The slow path admits an owner unless a covering grant suspends it
+and a non-owner through a lease of its context; owners' and lease reads' verdicts are cached, a
+write under a lease never is and has its stored reference validated against the target's domain.
+A return removes the grant and frees the record without allocating, descendant-first, and
+`Interpreter::return_all` runs it for every settling holder. A lent range takes its object's
+subdivision off the cached path: every access to it is decided per object and slot (the barrier
+probes the slots on a miss), primitives resolve whole objects (`resolve_object`), and structural
+operations on lent storage answer `BorrowConflict` (ADR-018 C.8). A grant over a shared
+storage is accepted inside a world stop, which marks the storage's `STATE` and orecs (B.5); the
+shared primitives consult the grant table only while `STATE` records a grant. A plan's borrow
+requests are resolved for the operation that carries them (`Interpreter::resolve_borrows`, B.7's
+assignments) and validated whole; a sequential lending reuses one ledger record; a borrowing
+entry that names a lexical cell is `InvalidCapture` (B.9).
+
+**The stage-4 harness (WS-D4; ADR-018 I and M).** A schedule script binds a checkpoint to a role
+and, since M4, to the role's *n*-th arrival there (`checkpoint:for:occurrence:`): the scheduler
+asks the installed `ScheduleProgress` to count the arrivals of the matching processes per name and
+constrains only the bound one, so the turns of one actor, which share its name, and the unnamed
+invocations of a collection can be ordered one by one. `ActorControl >> close` arrives at
+`#actorClosing` before the closing transition and at `#actorClosed` after it, before it answers.
+The stage-4 rows are planned in `conformance/stage4-plan.toml`, and the conformance packages
+`Conformance-Borrowing`, `Conformance-Allocation` and `Conformance-Structured` hold their tests as
+skeletons that skip until the streams of ADR-018 N land (docs/conformance.md "Stage 4 plan").
+
+**Cheaper children, slice A7.1 (ADR-018 G.2–G.3, built 2026-10-18).** Every `Process` object is
+runtime-protected, so a child needs no region to exist: its `AuthorityContext` starts unbound and
+`Interpreter::home_tag`, the allocation path's default branch, creates its region at its first
+allocation from the tag credit its admission secured (`Process::tag_credit`; settlement hands an
+unspent one back). A child that only computes never takes the tables' write lock. Run-time
+creation is counted against the tag budget —
+`OwnedRegion create`, a subregion's registration, a host's process, a child's or an actor's
+admission refuse a spent budget with `ResourceExhausted` before any effect; an actor's home tag is
+reserved with its record. Retirement is batched: `Scheduler::forget_settled` records the pid in its
+slot shard, the ledger counts reclaimed actors, and `Interpreter::retire_settled` — asked at every
+scheduling decision, forced when a host forgets a process — scans the live regions once and retires
+those of forgotten processes and of actors whose record is gone, freeing their footprint records in
+one pass (`mt_interp::retirement`).
+
+**Drivers, slice A7.2 (ADR-018 G.1, built 2026-10-18).** A collection's or reduction's invocations
+are started by drivers: scheduler entries of kind `SlotKind::Driver(scope)` without a process, whose
+ids lie beyond the pid space, so no reflection lists them, runnable in the bands like processes —
+picked, requeued, stolen. An operation starts with as many as its pool has workers (one under the
+reference executor) and a settlement that makes a position ready requests one if none is live
+(`Interpreter::materialise_ready`, `Scheduler::request_drivers`). A driver step
+(`Executor::run_driver`) claims up to 16 ready positions — one under the reference executor, so a
+seed decides every interleaving — materialises them at once as runnable processes and requeues
+itself behind them, so it never holds a claimed position unstarted; a step that finds nothing
+ready retires the driver unless a position became ready meanwhile. An owner joining its operation
+helps one of its drivers (`helper_hint` for `WaitReason::Scope`).
+
 **Structured execution (WS-F3, round 1, built 2026-10-18).** A structured operation is a scope
 record in the ledger (`mt_ledger::scopes`): its owner, the cancellation word every member polls
 as its own, sticky (`Cancellation::sticky`), its members by position, the unsettled count, the
@@ -372,16 +429,6 @@ A transfer collection gives each position a private endpoint received by the inv
 its callbacks publish into escrow at their settlement, and the join hands every unit to the
 invoker in one world stop, all or none, or discards every escrowed unit before it delivers a
 failure or a cancellation (§11.9).
-
-**The stage-4 harness (WS-D4; ADR-018 I and M).** A schedule script binds a checkpoint to a role
-and, since M4, to the role's *n*-th arrival there (`checkpoint:for:occurrence:`): the scheduler
-asks the installed `ScheduleProgress` to count the arrivals of the matching processes per name and
-constrains only the bound one, so the turns of one actor, which share its name, and the unnamed
-invocations of a collection can be ordered one by one. `ActorControl >> close` arrives at
-`#actorClosing` before the closing transition and at `#actorClosed` after it, before it answers.
-The stage-4 rows are planned in `conformance/stage4-plan.toml`, and the conformance packages
-`Conformance-Borrowing`, `Conformance-Allocation` and `Conformance-Structured` hold their tests as
-skeletons that skip until the streams of ADR-018 N land (docs/conformance.md "Stage 4 plan").
 
 ## 5. Transactions (ADR-006)
 

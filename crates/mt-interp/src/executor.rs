@@ -105,6 +105,10 @@ use crate::runtime::{rt_set_slot, small};
 use crate::structured::ResultRule;
 use crate::{Interpreter, Step, VmError};
 
+/// The positions a driver claims and starts in one step under the parallel executor (ADR-018
+/// G.1, §11.8: a chunk is only a scheduling batch); one in reference mode.
+pub const DRIVER_CHUNK: usize = 16;
+
 /// The trusted failure encoder settlement runs at result assembly (ADR-011 F.2), installed by
 /// `mt_facilities::install` (the encoder lives above this crate): answers `Some(description)`,
 /// a read-only `FailureDescription` allocated with `AllocationClass::Reporting` in the
@@ -497,7 +501,8 @@ impl<'vm> Executor<'vm> {
     /// Forgets a settled host process that will not be re-armed: its raw outcome, its host mark
     /// and its slot (`Scheduler::forget_settled`). A process that has not settled is left alone.
     /// A test runner calls this after every test, so a long run keeps nothing per finished test
-    /// (ADR-011 A.2).
+    /// (ADR-011 A.2) — not even the regions: a retirement batch runs at once (ADR-018 G.3), for
+    /// this process and whatever else is pending.
     pub fn forget(&mut self, pid: Pid) {
         if self
             .sched
@@ -506,6 +511,7 @@ impl<'vm> Executor<'vm> {
         {
             self.interp.world_outcomes().remove(&pid.0);
             self.sched.forget_settled(pid);
+            self.interp.retire_settled(true);
         }
     }
 
@@ -522,6 +528,9 @@ impl<'vm> Executor<'vm> {
     /// One scheduling decision of the loop of ADR-011 A.1.
     fn run_one(&mut self) -> Progress {
         self.sched.fire_timers();
+        // Region retirement (ADR-018 G.3): a batch when enough forgotten processes or reclaimed
+        // actors are pending; a few relaxed loads otherwise.
+        self.interp.retire_settled(false);
         let Some(pid) = self.sched.pick(self.worker) else {
             if self.pool_worker {
                 self.idle_wait();
@@ -554,6 +563,9 @@ impl<'vm> Executor<'vm> {
             self.idle_wait();
             return Progress::Idle;
         };
+        if Scheduler::is_driver(pid) {
+            return self.run_driver(pid);
+        }
         let Some(mut process) = self.sched.take(pid) else {
             return Progress::Ran(0);
         };
@@ -626,6 +638,49 @@ impl<'vm> Executor<'vm> {
             }
         }
         Progress::Ran(ran)
+    }
+
+    /// One step of the driver `id` (ADR-018 G.1): it claims the next ready positions of its
+    /// operation — one in reference mode, so the seed decides every interleaving, up to
+    /// [`DRIVER_CHUNK`] in parallel mode (§11.8) — and materialises every one of them at once as a
+    /// process runnable on this worker, where thieves may take it, then goes back into its band
+    /// behind them, so it never keeps a claimed position unstarted while an invocation of its
+    /// runs (§27.4). Once the operation's word is set the materialisation settles a claimed
+    /// position cancelled instead. A driver that finds nothing ready retires, unless a position
+    /// became ready meanwhile (`Scheduler::retire_driver`). A driver has no process: an empty one
+    /// stands in as the materialisation's rooted creator.
+    fn run_driver(&mut self, id: Pid) -> Progress {
+        let Some(scope) = self.sched.driver_scope(id) else {
+            return Progress::Ran(0);
+        };
+        let chunk = if self.is_parallel() { DRIVER_CHUNK } else { 1 };
+        let ledger = Arc::clone(&self.interp.ledger);
+        let mut claimed = [0u32; DRIVER_CHUNK];
+        let mut n = ledger.claim_positions(scope, &mut claimed[..chunk]);
+        if n == 0 {
+            let retired = self.sched.retire_driver(id, scope, || {
+                ledger.claim_positions(scope, &mut claimed[..1]) == 1
+            });
+            if retired {
+                return Progress::Ran(0);
+            }
+            n = 1;
+        }
+        let takes_authority = self.interp.takes_authority(self.heap, scope);
+        let mut anchor = Process::new(0, Oop::NULL, mt_authority::AuthorityContext::unbound(0));
+        if let Err(error) = self.interp.materialise_claimed(
+            self.heap,
+            &mut anchor,
+            scope,
+            &claimed[..n],
+            takes_authority,
+        ) {
+            self.interp.host_mut().report_unhandled(&format!(
+                "an invocation of a structured operation could not start: {error}"
+            ));
+        }
+        self.sched.requeue_driver(id);
+        Progress::Ran(n as u64)
     }
 
     /// Settlement of ADR-011 C.3 (see the module documentation): result assembly, which may
