@@ -682,9 +682,31 @@ once 0.1.0 is cut at milestone M7.
   terminated or reclaimed actor restores terminated (`ActorTestRecorder retired` in the kernel
   image). Tests: `mt-ledger`, `mt-authority`, `mt-core` and executor tests, and
   `Kernel-Tests` `ActorReclamationTest` (5).
+- M4 design round (2026-10-18): ADR-018 (Proposed) fixes the runtime interfaces of structured
+  execution — borrow and allocation requests as plan values, the grant table and lease records,
+  compound acceptance and allocation-free return, fresh storage with bounded redelegation, quotas
+  and temporary footprints, `TaskScope` with its scope boundary, parallel and transfer collections
+  and reductions as compact operations with lazy invocations and scheduler drivers, one aggregate
+  (K = 16) and arbitration, cheaper children, the `#actorClosed` checkpoint and occurrence-qualified
+  roles, a region and lease inspector, the stage-4 gate and the work streams of M4. Revised the
+  same day after an independent review: an owner that ends in a fatal error settles its structured
+  children first, exhaustion under a lease is a catchable `ResourceExhausted`, primitive fills
+  under a lease are validated, results are judged by lease ancestry, the regions of forgotten
+  processes and reclaimed actors are retired without changing a verdict (WS-A5's finding), and
+  slice M4.0 also lands the shared boundary signatures, the tables' map storage and 48-bit pids
+  (runtime layout version 5). A second revision states the 32-bit tag space as the long-run limit
+  of an image (exhaustion is `ResourceExhausted`; reissuing retired tags is an owner's question,
+  by default in M7), moves the minimal failure record's origin out of its packed form so that
+  48-bit pids fit, validates results written into fresh result collections for their
+  destination, allocates a transfer collection's result in the invoker's home region, and frees a
+  fatal owner's scope records.
 
 ### Changed
 
+- Conformance matrix (ADR-018 review): F-34.3-142 is re-staged from 4 to 8, since every scenario
+  of §27.6.10 includes rows 3 and 6 (its stage-4 rows are X-27.6.10-04, -05 and -07), and
+  R-4.22.11-01 from 4 to 6, since its pattern includes transactional rollback (its ordinary parts
+  are E-33.6-12 to -14); stage 4 has 75 rows and the stage-4 gate covers 173.
 - ADR-017 is accepted as built, with the departures in its implementation notes, after the
   acceptance review of 2026-10-18 (roadmap decision D17). Its open questions are answered as
   recommended: freeing actor records is M4's first slice, the unused `STATE` slot of

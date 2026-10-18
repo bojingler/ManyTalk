@@ -34,7 +34,7 @@ and the production VM must agree on every row.
 | [M1 Executable reference core](#m1-executable-reference-core) | 1 | XL | done (2026-10-17) |
 | [M2 Scheduler and independent concurrency](#m2-scheduler-and-independent-concurrency) | 2 | L | done (2026-10-18) |
 | [M3 Actors](#m3-actors) | 3 | M | done (2026-10-18) |
-| [M4 Structured execution](#m4-structured-execution) | 4 | XL | planned |
+| [M4 Structured execution](#m4-structured-execution) | 4 | XL | in progress (started 2026-10-18) |
 | [M5 Transactions](#m5-transactions) | 5 | L | planned |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | planned |
 | [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | M | planned |
@@ -368,6 +368,38 @@ default capacity and in linear time: the actor suites took 11.9 s for 100 parall
 for 300 (22.9 s and 136.1 s before), and the 200-seed soak peaked at 183 MB instead of 321 MB; the
 stage-3 gate passes at `--require-soak 200` (98 rows). 670 SUnit tests (661 passing, 9 skipped)
 under each executor.
+
+Progress (2026-10-18): started with a design round. ADR-018 (Proposed) fixes the runtime
+interfaces: borrow and allocation requests as values (`BorrowRequest exclusive:`, `readOnly:`,
+`exclusiveEach:`, `sequential:`; `AllocationRequest into:named:`, `fromLease:named:`) passed in
+the one `under:` plan; a grant table in the authority tables beside lease records in the ledger,
+accepted with the child under the tables' lock and the issuer's cache flush (a world stop only for
+shared storage) and returned allocation-free without one; per-access range grants and
+store validation for writes under a lease; fresh subdivisions per allocation lease, consolidated
+by the lease's end, with bounded redelegation, a tree-wide quota and temporary footprints;
+`TaskScope` with forks, joins that accept the owner's cancellation without abandoning settlement,
+a scope boundary for body failures and scoped result handles; parallel collections, transfer
+collections and the three reductions as compact operations whose invocations materialise lazily,
+started by scheduler drivers; one aggregate with the K = 16 retention rule and §8.9's arbitration
+for all of them; an owner that ends fatally settles its structured children first, and
+exhaustion under a lease is a catchable `ResourceExhausted`; `Process` objects runtime-protected,
+regions created lazily and retired with their process or reclaimed actor (WS-A5's finding); the
+`#actorClosed` checkpoint and occurrence-qualified roles; a region and lease inspector; the
+stage-4 gate. The record was revised the same day after an independent review (primitive fills
+under a lease validated, results judged by lease ancestry, the build order); the review re-staged
+F-34.3-142 to stage 8 and R-4.22.11-01 to stage 6, so stage 4 has 75 rows. A second review made
+the 32-bit tag space the stated long-run limit of an image (its exhaustion a `ResourceExhausted`;
+reissuing retired tags is an owner's question, by default in M7), kept 48-bit pids by moving the
+minimal failure record's origin out of its packed form, and validated results written into fresh
+result collections for their destination. Slice M4.0 (the
+vocabulary, runtime layout version 5, the shared boundary signatures and table storage, 48-bit
+pids) follows WS-A5; round 1: WS-A6 (grants and borrows), WS-A8 (allocation leases, from A6.2),
+WS-F3 (scopes, collections, reductions), WS-A7 (cheaper children and drivers), WS-D4 (the harness
+and the row skeletons); round 2: plans in structured operations, the exit measurement, the rows
+green, WS-C5 (examples, kernel adoption, lint) and WS-E5 (the inspector); round 3: the soak and
+the stage-4 gate (`--stage 4 --require-mode reference,parallel --require-soak 1000`). The record
+proposes moving the in-image compiler's adoption of `parallelCollect:` to M7, where that compiler
+appears.
 
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;
