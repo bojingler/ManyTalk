@@ -79,9 +79,19 @@ pub fn region_create(
         return out;
     }
     // A turn's regions belong to its actor (ADR-017 A.3; §14.1), every other process's to
-    // itself (§4.3).
+    // itself (§4.3). The region's tag comes from the budget: a spent budget is
+    // `ResourceExhausted` before any effect (ADR-018 G.3; the exception is allocated in the home
+    // region, which a child without one creates from its admission's credit).
     let principal = Principal::of(&process.authority);
-    let region = interp.authority.create_region(principal.domain());
+    let Ok((region, _)) = interp.authority.try_create_region(principal.domain()) else {
+        return interp.signal_well_known_from_primitive(
+            heap,
+            process,
+            call,
+            well_known_classes::RESOURCE_EXHAUSTED,
+            "the tag space is exhausted",
+        );
+    };
     if let Some(actor) = principal.actor {
         interp.ledger.add_actor_region(actor, region.0);
     }
@@ -208,14 +218,18 @@ pub fn region_is_sealed(
         descriptor,
         region_descriptor_object::PLACEHOLDER_REGION_ID,
     )?;
-    let Some(region) = u32::try_from(id)
-        .ok()
-        .map(RegionId)
-        .and_then(|r| interp.authority.region(r))
-    else {
+    let Some(id) = u32::try_from(id).ok().map(RegionId) else {
         return Ok(PrimResult::Fail);
     };
-    Ok(PrimResult::Return(interp.boolean(region.sealed.is_some())))
+    match interp.authority.region(id) {
+        Some(region) => Ok(PrimResult::Return(interp.boolean(region.sealed.is_some()))),
+        // A retired region (ADR-018 G.3): only unsealed regions retire, so its descriptor answers
+        // `false` as it did before, whenever the batch ran.
+        None if id.0 < interp.authority.next_region_id() => {
+            Ok(PrimResult::Return(interp.false_object))
+        }
+        None => Ok(PrimResult::Fail),
+    }
 }
 
 /// `AllocationDomain class >> current`: the selected authority object, or `nil`.
@@ -793,11 +807,23 @@ pub fn region_register_subregion(
             return Ok(out);
         }
     }
-    let Ok((subdivision, id)) = interp
+    let (subdivision, id) = match interp
         .authority
         .register_subregion(&process.authority, SubdivisionId(root.0))
-    else {
-        return Ok(PrimResult::Fail);
+    {
+        Ok(registered) => registered,
+        // The subregion's tag: a spent budget is a resource failure before any effect (ADR-018
+        // G.3).
+        Err(mt_core::ErrorCategory::ResourceFailure) => {
+            return interp.signal_well_known_from_primitive(
+                heap,
+                process,
+                call,
+                well_known_classes::RESOURCE_EXHAUSTED,
+                "the tag space is exhausted",
+            );
+        }
+        Err(_) => return Ok(PrimResult::Fail),
     };
     for i in 0..count {
         let member = rt_slot(heap, members, i)?;

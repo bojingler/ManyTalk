@@ -123,7 +123,30 @@ impl AuthorityContext {
         }
     }
 
-    /// The tag of the process's own region.
+    /// A context for process `pid` whose default region does not exist yet (ADR-018 G.3): a
+    /// child's home region is created at its first allocation in its default domain, through
+    /// `Interpreter::home_tag`, which binds it here ([`bind_home`](Self::bind_home)). Until then
+    /// [`has_home`](Self::has_home) answers `false` and the home names no region
+    /// ([`crate::NO_REGION`]) and the runtime tag, which no allocation of the program receives.
+    pub fn unbound(pid: u64) -> AuthorityContext {
+        AuthorityContext::new(pid, crate::tables::NO_REGION, SubdivisionId(Tag::RUNTIME.0))
+    }
+
+    /// Whether the process's own region exists (ADR-018 G.3): always for a host's process and a
+    /// turn, from its first allocation on for a child.
+    #[inline]
+    pub fn has_home(&self) -> bool {
+        self.home.region != crate::tables::NO_REGION
+    }
+
+    /// Binds the process's own region, created lazily (ADR-018 G.3).
+    pub fn bind_home(&mut self, region: RegionId, subdivision: SubdivisionId) {
+        debug_assert!(!self.has_home(), "the home region is bound once");
+        self.home = Selection::region(region, subdivision);
+    }
+
+    /// The tag of the process's own region (the runtime tag while it does not exist,
+    /// [`has_home`](Self::has_home)).
     pub fn home_tag(&self) -> Tag {
         self.home.tag()
     }
@@ -235,6 +258,25 @@ mod tests {
             !turn.permits(Tag(4), Access::Read),
             "a turn starts with empty caches"
         );
+    }
+
+    #[test]
+    fn an_unbound_home_is_bound_once() {
+        // ADR-018 G.3: a child's context starts without its region; the allocation path binds it.
+        let mut c = AuthorityContext::unbound(9);
+        assert!(!c.has_home());
+        assert_eq!(c.home.region, crate::tables::NO_REGION);
+        assert_eq!(
+            c.home_tag(),
+            Tag::RUNTIME,
+            "no program allocation receives it"
+        );
+        assert_eq!((c.pid, c.actor), (9, None));
+        c.bind_home(RegionId(4), SubdivisionId(7));
+        assert!(c.has_home());
+        assert_eq!(c.home_tag(), Tag(7));
+        assert_eq!(c.alloc_tag(), Tag(7));
+        assert!(AuthorityContext::new(1, RegionId(0), SubdivisionId(2)).has_home());
     }
 
     #[test]

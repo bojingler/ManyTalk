@@ -1567,6 +1567,69 @@ the creating process's time per future on 15 workers, and the shares listed in C
 records G.5's measurements here, before and after, with their load averages, as ADR-011's
 Evidence does.
 
+**Independent children after G.2–G.3 (WS-A7, slice A7.1, 2026-10-18).** ADR-011's futures demo
+("M2 exit measurements": K futures of a loop of L iterations in batches of B, against the same
+loops inline; the 20-producer variant spreads creation over 20 futures), run before (e26a62b) and
+after slice A7.1 on the M4 Max of ADR-011's Evidence, `manytalk run [--parallel --workers N]`, the
+two binaries interleaved run by run so that they share the machine's load, medians of three; each
+run also answers the live regions at its end (`ledgerCounts`). Other agents built and tested on
+the machine throughout; the one-minute load averages are given, and rows whose load rose above
+about 6 are not comparable with ADR-011's figures.
+
+| Body | Executor | Inline ms | Before: futures ms | speed-up | regions | After: futures ms | speed-up | regions | Load |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 ms | reference | 1044 | 1038 | 1.00× | 1009 | 1043 | 1.00× | 9 | 2.3–2.3 |
+|  | parallel, 1 worker | 1033 | 1027 | 1.00× | 1009 | 1044 | 0.99× | 9 | 2.3–2.2 |
+|  | 2 workers | 1032 | 524 | 1.96× | 1009 | 525 | 1.97× | 9 | 2.2–2.4 |
+|  | 4 workers | 1056 | 267 | 3.96× | 1009 | 270 | 3.91× | 9 | 2.4–2.5 |
+|  | 8 workers | 1046 | 136 | 7.68× | 1009 | 138 | 7.59× | 9 | 2.5–2.4 |
+|  | 15 workers | 1071 | 89 | 11.79× | 1009 | 87 | 12.56× | 9 | 2.4–2.3 |
+| 100 µs | reference | 1029 | 1087 | 0.94× | 10009 | 1103 | 0.94× | 9 | 2.3–2.5 |
+|  | parallel, 1 worker | 1020 | 1065 | 0.95× | 10009 | 1086 | 0.95× | 9 | 2.5–2.2 |
+|  | 2 workers | 1020 | 541 | 1.88× | 10009 | 549 | 1.87× | 9 | 2.2–2.0 |
+|  | 4 workers | 1061 | 279 | 3.87× | 10009 | 279 | 3.73× | 9 | 2.0–3.4 |
+|  | 8 workers | 1022 | 150 | 6.75× | 10009 | 150 | 6.87× | 9 | 3.4–4.2 |
+|  | 15 workers | 1038 | 101 | 10.19× | 10009 | 98 | 10.67× | 9 | 4.2–3.9 |
+| 10 µs | reference | 1062 | 1493 | 0.70× | 100009 | 1489 | 0.73× | 9 | 3.9–3.3 |
+|  | parallel, 1 worker | 1072 | 1540 | 0.69× | 100009 | 1843 | 0.59× | 9 | 3.3–5.1 |
+|  | 2 workers | 1110 | 870 | 1.29× | 100009 | 920 | 1.19× | 9 | 5.1–5.6 |
+|  | 4 workers | 1089 | 526 | 2.07× | 100009 | 519 | 2.10× | 9 | 5.6–5.5 |
+|  | 8 workers | 1110 | 570 | 1.91× | 100009 | 584 | 1.94× | 9 | 5.5–5.7 |
+|  | 15 workers | 1070 | 566 | 1.90× | 100009 | 564 | 1.88× | 9 | 5.7–5.2 |
+| 1 µs | reference | 276 | 1106 | 0.24× | 200009 | 1081 | 0.26× | 9 | 5.2–4.9 |
+|  | parallel, 1 worker | 271 | 1079 | 0.25× | 200009 | 1041 | 0.26× | 9 | 4.9–4.6 |
+|  | 2 workers | 271 | 852 | 0.32× | 200009 | 856 | 0.32× | 9 | 4.6–5.4 |
+|  | 4 workers | 272 | 891 | 0.30× | 200009 | 856 | 0.32× | 9 | 5.4–5.3 |
+|  | 8 workers | 272 | 973 | 0.28× | 200009 | 966 | 0.28× | 9 | 5.3–5.1 |
+|  | 15 workers | 272 | 953 | 0.28× | 200009 | 951 | 0.29× | 9 | 5.1–4.9 |
+| 10 µs, 20 producers | reference | 1049 | 1518 | 0.68× | 100029 | 1517 | 0.70× | 18 | 4.9–4.5 |
+|  | parallel, 1 worker | 1052 | 1473 | 0.71× | 100029 | 1479 | 0.71× | 29 | 4.5–5.0 |
+|  | 2 workers | 1062 | 785 | 1.34× | 100029 | 786 | 1.36× | 17 | 5.0–5.0 |
+|  | 4 workers | 1073 | 453 | 2.36× | 100029 | 462 | 2.33× | 11 | 5.0–5.6 |
+|  | 8 workers | 1072 | 264 | 4.03× | 100029 | 255 | 4.23× | 12 | 5.6–7.3 |
+|  | 15 workers | 1327 | 702 | 1.90× | 100029 | 817 | 1.62× | 10 | 7.3–10.5 |
+| 1 µs, 20 producers | reference | 160 | 718 | 0.23× | 100029 | 725 | 0.22× | 16 | 10.5–12.9 |
+|  | parallel, 1 worker | 160 | 710 | 0.23× | 100029 | 717 | 0.22× | 29 | 12.9–16.7 |
+|  | 2 workers | 158 | 517 | 0.31× | 100029 | 489 | 0.31× | 17 | 16.7–18.9 |
+|  | 4 workers | 170 | 413 | 0.42× | 100029 | 430 | 0.39× | 11 | 18.9–21.4 |
+|  | 8 workers | 170 | 294 | 0.58× | 100029 | 265 | 0.64× | 11 | 21.4–23.1 |
+|  | 15 workers | 168 | 346 | 0.46× | 100029 | 839 | 0.21× | 11 | 23.1–23.1 |
+
+- *Regions.* Before, every future left its region in the tables for the rest of the session: K
+  plus the session's nine at the end of every run. After, a future that only computes creates
+  none, and the session ends with its nine (up to 29 while the producers' own regions wait for a
+  batch).
+- *Overhead per future.* Unchanged: on one parallel worker, from the 10 µs row re-run seven times
+  on a quiet machine (load 3.6–3.1), 4.07 µs before (inline 1043 ms, futures 1450 ms) and 4.03 µs
+  after (1051 and 1454 ms); the 1 µs row seven times, 5.2 and 4.9 µs, at a load of 17. The region
+  a future no longer creates was not where its time went (the tables' lock was 2 % of the M2
+  profile); what remains is G.4's and A7.3's.
+- *Scaling.* 1 ms futures reach 11.8× before and 12.6× after on 15 workers, 100 µs futures 10.2×
+  and 10.7× (ADR-011: 12.0× and 10.3×); 10 µs futures from one producer stay at about 1.9×
+  (ADR-011: 2.0×). The 20-producer rows on 8 and 15 workers ran at loads of 6 to 25 and are not
+  comparable with ADR-011's 6.1×; before and after agree within the noise there too (a seven-run
+  re-run at a load of 17–25: 552 and 573 ms for 10 µs on 15 workers, 301 and 289 ms for 1 µs).
+
 ## Amendments to earlier ADRs (for the integrator, with slice M4.0)
 
 - **ADR-001.** H1's tag stays 32 bits; its space is now the long-run limit of an image lineage
@@ -2462,6 +2525,24 @@ walk.**
   with and without the `fault-injection` feature; `AllocationLeaseTest` (`asCapturePlan`, plan
   names, a registration that is no temporary footprint).
 
+**The merge of main's 12b2e57 (WS-A7, WS-F3's F3.1–F3.3; after A8.4).** `home_tag` is WS-A7's
+hook on WS-A8's allocation path: `runtime_tag` delegates to it, so the objects the runtime creates
+under a selected lease (C.2) — closures, exceptions, handles, the reserved `ResourceExhausted` of
+A8.3 — create a child's lazy home region at the first need, from its admission's tag credit; a
+spent budget for a process without a credit (`AllocFault::TagSpaceExhausted`) reaches the send
+as every `AllocFault` does, as `ResourceExhausted`. `Process` carries both `tag_credit` (WS-A7)
+and `reserved_exhaustion` (WS-A8). A fresh subdivision's tag comes from a credit as WS-A7's
+`create_region_from_credit` takes one (the credit returned, the tag issued under the write lock).
+`unregister:` frees a registration's record (WS-A7) and still refuses a temporary footprint; a
+temporary footprint freed at its lease's end is invalidated before WS-A7's `free_footprint`, so its
+freed-validity bit is clear and the return's settlement zone allocates nothing (row 5's companion
+passes on the merged tree). A region a live allocation grant names never retires
+(`AuthorityTables::retirable`), so a lease's fresh subdivisions and temporaries outlive no region.
+For WS-F3.6: a scope's failure Arrays and cancellation descriptions (`structured.rs`) are allocated
+in the invoker's allocation domain — in fresh storage, charged to the quota, under a selected
+lease — before they become values; C.2 would put them in the home region (`new_runtime_array`,
+`runtime_tag`).
+
 ## Implementation notes (WS-D4, round 1, 2026-10-18)
 
 WS-D4 branched from M4.0 (e26a62b) and builds the harness side of I and M: occurrence-qualified
@@ -2573,3 +2654,292 @@ The skeletons assume answers the owning streams give in round 1 or 2; each is th
 **Eager failure texts** (ADR-017, WS-K2 owner question 2; slice D4.0, a commit of its own).
 `TestCase >> assert:equals:` builds its description only when it fails; printing large operands
 had been most of the suite's time (12.6 s → 1.6 s under each executor).
+
+## Implementation notes (WS-A7, slice A7.1, 2026-10-18)
+
+Slice A7.1 builds G.2 and G.3 on M4.0 (e26a62b): runtime-protected `Process` objects, lazy default
+regions through `Interpreter::home_tag`, the creation calls counted against the tag budget, and
+retirement at `forget_settled` and at an actor's reclamation over M4.0's map storage. Where the
+record left a choice or the code showed it imprecise, the smallest choice the specification
+allows was taken:
+
+- **Every `Process` object is runtime-protected** (G.2), not only a child's: a host's process
+  (`Interpreter::new_process`) and a turn's (`materialise_turn`) allocate theirs with
+  `Tag::RUNTIME` too, so the corpus's "my storage is runtime-protected" holds for every instance
+  (Companion §2.1). Nothing changes for a program: `Process` was already a protocol object of the
+  boundary engine, and its primitives read and write it trusted.
+- **The unbound home** is `AuthorityContext::unbound(pid)`: the home names `NO_REGION` and the
+  runtime tag until `Interpreter::home_tag` creates the region and binds it
+  (`AuthorityContext::has_home`, `bind_home`; three additive methods in `context.rs`, WS-A6's
+  file). The tag a leak would give an object is the runtime tag, which grants nothing, never the
+  caches' empty marker. `home_tag` is one `#[inline]` branch while the region exists; the creation
+  is `#[cold]`. Children are the only lazy processes: a host's process and a turn have their
+  regions from the start, and an actor's home is created at its spawn.
+- **The credit a child holds is WS-F3's `Process::tag_credit`** (D.2, D.3). A7.1 first kept it
+  in a value with a destructor; merged with WS-F3 (F3.1–F3.3, which reserve the credits of
+  independent children, forks and invocations at admission and hand back an unspent one in
+  settlement, before the outcome is published), the child's flag is the one representation:
+  `credit_materialised` marks the credit held (its interim body handed it back at once, the
+  region being eager), `Interpreter::home_tag` spends it on the lazy region
+  (`SharedTables::create_region_from_credit`), and `return_unspent_credit` in settlement returns
+  it when the child never allocated. `mt_authority::TagCredit`, a credit with a destructor, stays
+  for a local scope: `actorSpawn` keeps its home region's credit in one from its reservation,
+  after the actor and child reservations, to the region's creation right after acceptance, so
+  every path that refuses the spawn in between returns it.
+- **Creation counted against the budget.** `AuthorityTables::try_create_region` takes a tag only
+  when the tags issued and the credits held leave one, `create_region_from_credit` spends a held
+  credit, and `register_subregion` checks the budget after the owner and validity checks
+  (`ErrorCategory::ResourceFailure`, which the primitive signals as `ResourceExhausted`).
+  `OwnedRegion create` (and so `TransferResult build:`) signals `ResourceExhausted` before any
+  effect, a host's process is `VmError::AdmissionExhausted`, `childCreate` and `actorSpawn` refuse
+  at their reservation. `create_region` stays the uncounted form of the boot, a restore and the
+  tests (its debug assertion guards the space).
+- **Retirement is batched in `mt_interp::retirement`.** `Scheduler::forget_settled` records the
+  pid in its slot shard under the write lock it takes anyway; `Interpreter::retire_settled` takes
+  the pids, collects the candidate regions under the tables' read lock (one pass over the live
+  regions: unsealed process regions of a taken pid, and unsealed actor regions when the ledger's
+  reclaim count moved since the last scan), asks the ledger which of those actors are gone
+  (`with_actor` answers `None` for a reclaimed id, which never names a record again) with no
+  tables lock held — D.1's lock order —, and retires the confirmed regions under one write lock
+  (`AuthorityTables::retire`, of which M4.0's `retire_region` is now the one-region case),
+  freeing all their footprint records in one pass. The ledger keeps no queue of reclaimed actors:
+  the scan finds every region of the actor's domain, units claimed into it included, which the
+  actor record's `regions` list does not hold. A batch runs when the forgotten pids reach
+  `max(256, live regions / 8)` or the reclaims `max(16, live regions / 16)` — at most eight region
+  visits per forgotten process, sixteen per reclaimed actor —, asked at the top of
+  `Executor::run_one` (a few relaxed loads while nothing is due; `settle_from` is untouched), and
+  is forced whenever a host forgets a process (`Executor::forget`), so `manytalk test` retires at
+  every test's end. WS-A6's guard that a region a live grant names does not retire
+  (`region_has_grants`, in `retire_region` on its branch) lives in `AuthorityTables::retirable`
+  since main's 29d7707 was merged into WS-A7, so every batch consults it.
+- **Descriptors answer as before.** `regionIsSealed` answers `false` for a region id below the
+  mark without a record (only unsealed regions retire). A `FootprintDescriptor` never leaves its
+  owner's domain — a range holds its target, a subregion its members, a union its parts, all
+  owner-private, so the boundary engine refuses it everywhere else — so after the owner is gone
+  only `isValid`, which the validity bits keep, could have been asked of it.
+- **An unregistered footprint's record is freed at `unregister:`** (G.3), its id answering
+  invalid; a subregion's subdivision stays, since its members keep the tag. The primitive checks
+  the owner through the control first, so the tables' answer for an id without a record
+  (`InvalidFootprint`) is the one an owner met before for an invalid registration. A temporary
+  footprint's record is WS-A8's (C.7).
+- **What remains of a child.** A forgotten child that never allocated leaves nothing in the
+  tables; one that did leaves its regions until the next batch, then one bit per tag.
+  `ledgerCounts`' `regions` counts the live ones.
+- **What a soak keeps** (an observation and an owner question). G.3 leaves sealed,
+  escrowed, discarded, transferred and shared regions alone, and a unit a recipient claims stays
+  sealed in its domain until the recipient unseals it (§4.17.3), so the units programs never
+  unseal and every managed discard stay live after their owners are gone. The stage-3 soak
+  selection over 100 parallel seeds (tests run seed by seed within each test, so every earlier
+  test has run 100 times when `ConcurrencyFacilitiesTest` starts) holds about 4000 live regions
+  there — 1400 managed discards among them, the rest units claimed and left sealed — against
+  144 709 on e26a62b, where every child's and actor's region stayed: about 40 regions per round
+  of the selection instead of about 1450. The residue grows with the transfers a program leaves
+  sealed or discards, no longer with its processes and actors. Retiring it would keep one sealed
+  bit per retired region id (for `isSealed`) and a third kind per retired tag (a discarded unit's
+  objects classify `Discarded`), two bitsets beside M4.0's; this slice does not change the
+  storage. *Owner question (WS-A7):* retire a forgotten owner's sealed units and every managed
+  discard too, with those two bitsets, so that a soak's live regions stop growing with its
+  transfers? Default: no, G.3 as written.
+
+Tests: `mt-authority` (run-time creation against the budget and from credits, the batch with its
+candidates and skipped regions, a credit spent or handed back, `retire_owners` with the
+actors judged outside the lock, an unregistered footprint's record freed, the unbound home),
+`mt-sched` (each forgotten pid recorded once and taken by one batch), `mt-facilities` (children
+creating their regions lazily from credits and retiring with them under collector stress,
+runtime-protected `Process` objects of a host, a child and a turn, a spent budget refusing a
+future, a spawn and `OwnedRegion create` before any effect, a reclaimed actor's regions retiring
+with the actor kind bit and its `RegionDescriptor` answering `isSealed` false), and
+`ConcurrencyFacilitiesTest` (children that only compute create no region; 1000 allocating
+children keep the live regions within a batch and a round of where they were — the batch being
+256 in a plain run of the suite and growing with what a soak leaves; a `RegionDescriptor` answers
+as before its region retires); the first two of these three fail on e26a62b.
+
+## Implementation notes (WS-F3, round 1, 2026-10-18)
+
+WS-F3 builds task scopes, parallel collections, reductions and transfer collections without
+plans (N: F3.1–F3.5) on M4.0. F3.1 and F3.2 land in one commit — a join cannot exist without the
+delivery of F3.2 —, F3.3, F3.4 and F3.5 in one each, their notes below added as they land. Where
+the record left a choice or the code showed it imprecise, the smallest choice the specification
+allows was taken:
+
+**Records (E.2, D.1, D.5).**
+
+- A task scope's members are held **by position in the scope record** — the forks' pids
+  (`ScopeRecord::members`) beside the per-position state bytes —, not as a chain of `ChildRecord`s
+  through `settle_next`: a fork's record is freed at its settlement, which would break the chain,
+  and a cancellation wakes the running members by walking the positions, allocation-free. A fork's
+  `ChildRecord` names its scope and gains `position` (`Ledger::fork_of`); `first_fork` and `forks`
+  are gone (`members.len()` counts the forks).
+- A collection's or reduction's record is **`Settling` from its admission**: every member is
+  established there and nothing joins it later, so its last settlement records the outcome. A task
+  scope is `Open` until its first join or its exit.
+- What each position combines and when it becomes ready is the record's **`Topology`**: per
+  position two operands, `LEAF | k` for element `k` of the runtime-protected input Array (a
+  reduction's `initial` is element 0) or `j` for position `j`'s result, and the position that
+  consumes its result. A fold's position `i` combines the accumulator of `i − 1` with input `i`; a
+  fixed tree's `count` nodes are built level by level (pairs left to right, an unpaired last element
+  promoted) and numbered in left-to-right postorder, the root last — the aggregation order of
+  §12.7. The ready positions form an intrusive stack, so a claim allocates nothing; a collection
+  admitted at once claims in ascending order. A settlement that brings a consumer's last operand
+  pushes it, unless the word is set.
+- The aggregate keeps the retention rule of D.5 (sorted insertion by position, the largest evicted
+  into `omitted`) and two operation-level entries, more counted (`omitted_operation`). §8.9's
+  arbitration is `Aggregate::arbitrate`. Setting the word (`cancel_members`) wakes every running
+  member and settles every position that has not started cancelled in the same critical section, so
+  no driver ever claims one after a failure. A recorded outcome never changes (`cancel_scope`
+  answers `false` once it is recorded: a cancellation a repeated join accepts is that observation's
+  alone, E.5), except through `fail_operation`, F.5's handoff failure before delivery.
+- Lock order: the scope lock is taken before a child shard (a fork's acceptance) and is held while
+  the members are woken; the scheduler never calls into the ledger, so the wakes cannot invert it.
+
+**Task scopes (E.3–E.9).**
+
+- `TaskScope >> join` pushes the same **`StructuredJoin` frame** a collection's primitive pushes;
+  the frame raises the mask from its push to its pop (the drop hook releases it) and remembers
+  whether the owner was unmasked when the join began (`accepts`). A request is then accepted by the
+  join itself (`Cancellation::accept_in_join`, which ignores the join's own mask): while the scope
+  settles it is recorded as C and propagated; once the outcome is recorded it is this
+  observation's C. The **exit waits like a join** with the same rule (E.6 says so; a scope exited
+  without a join is joined there), the owner's request accepted there as C.
+- **The boundary.** The unwinder stops at the innermost exit frame whose body runs (or the
+  innermost `ensure:`, whichever is above), hands it the transfer and returns; the frame's marker
+  becomes `RuntimeCleanup` once the exit begins. Handler search for an exception of the global
+  `Error` stops at a `ScopeBoundary` marker: the unfinished children's cancellation is requested,
+  then the body unwinds with `Terminate(Unhandled(error))`, which the exit treats as the body
+  failure B. A `Terminate(Unhandled)` that reaches the boundary otherwise is a body failure too.
+  `Notification` and `Warning` pass with their ordinary semantics. SUnit's `TestFailure` and
+  `TestSkipped` are errors, so an assertion failing inside a scope's body reaches the test as a
+  `ScopeFailure` whose cause is the failure (the kernel tests skip before they open a scope;
+  WS-C5's `TestRunner` over scopes may unwrap it).
+- **§10.8's "must not duplicate".** A `ScopeFailure` the scope's own join delivered that escapes the
+  body is signalled again as itself from below the boundary (the record keeps the last delivered
+  failure, `delivered_failure`), not wrapped as a body failure carrying the aggregate a second time.
+- `#scopeForkAccepted` is arrived at by the façades through `TaskScope >> accepted:`, one send after
+  the primitive; `#scopeJoinParked` before every park of a join or an exit, arrived at before the
+  owner registers as the scope's waiter, so a hold never doubles as a wait.
+- A fork block of one argument receives a fresh, empty `ChildAuthority` (no plan carries a request
+  in round 1); `childAuthorityAt` answers `#()` for `allocations` and `leases` and signals
+  `KeyNotFound` for `allocationNamed:` (the holder only).
+- **Bindings (E.9).** `scopeRun`, `collectionRun` and `reductionRun` snapshot the owner's dynamic
+  bindings once into a runtime-protected Array of key/value pairs in the record; each child adopts
+  the pairs whose value passes `validate_structured` for it. `childCreate` adopts the creator's
+  bindings that pass `Recipient::Child` (closing M2's gap). Keys are adopted by identity, unchecked:
+  the child only compares them.
+- A fork whose materialisation fails after its acceptance settles with a minimal failure
+  (`ApplicationExhaustion` for a refused heap, `VmFault` otherwise, §27.6.7), so no accepted member
+  is left unsettled.
+- The scoped-result observations (`scopedResultValue`, `scopedResultOutcome`) are **implemented in
+  `mt_facilities::structured`** instead of `mt_interp::structured` (a departure from J): they share
+  the future observation's materialisation of packed minimal records and its `Outcome`
+  (`futures::outcome_of_receiver`, extracted from `awaitOutcome`). `NoResult` carries the child's
+  `Outcome` in its `outcome` slot.
+
+**Delivery (D.5, row 7).** The delivered failure is allocated by the owner (Reporting class), its
+`failures` holding `FailureDescription`s or the packed SmallInteger of a minimal record (the
+layout allows both), its `positions` parallel, its `operationFailures` apart, `omitted`, and a fresh
+`CancellationDescription` (origin the owner) when C was incorporated. `isTruncated` is true for row
+7's stand-in and also when failures were omitted (§27.6.6: an explicit truncation indicator). A
+task scope's failures Array is built at its first delivery and kept in the `TaskScope`'s `FAILURES`
+slot, so repeated joins share it (F-34.3-074). Row 7 — and a heap that cannot allocate the failure
+(`VmError::Allocation`) — signals the minimal failure preallocated at admission with its kind,
+`isTruncated` and the total count as `omitted`; every later delivery of the outcome signals it
+again.
+
+**D.6.** `Executor::settle_from` asks `Interpreter::settle_owned_operations` before it assembles a
+process that ended in `Step::Error`: the scopes the process owns (a walk over the slab by owner
+pid) are closed and cancelled, and the settlement parks on `WaitReason::Scope` of the first that has
+not settled (`SettlePhase::Structured`), re-checking at every wake; then the records are freed —
+transfer collections disposed of first — and the process settles `Failed(VmFault)`.
+
+**Tag credits (D.2).** Forks, invocations and independent children reserve their credits at
+admission (`reserve_tag_credits`, `ResourceExhausted` when the space cannot cover them) and hand
+them back on every refusal. Since M4.0's `home_tag` still creates the home region at
+materialisation, which takes a tag of its own, `Interpreter::credit_materialised` hands the credit
+back at once — the one place WS-A7 changes to keep it (`Process::tag_credit`, which settlement hands
+back when unspent, D.3). A collection's credits for positions that never materialised are counted in
+its record and handed back when the record is freed.
+
+**Diagnostics.** `RuntimeDiagnostics scopes` answers read-only rows `{ kind. state. ownerPid.
+positions. unsettled. cancelled }`. `ledgerCounts` keeps its ten elements in round 1 (WS-A6 appends
+the lease counts too; the five elements of J are appended once at the merge).
+
+**Collections (F.1–F.4, G.1's interim; F3.3).**
+
+- The primitives take an **Array receiver**: the corpus methods snapshot any other receiver with
+  `asArray` (its `do:` order) and send the private selector again, which is the structural
+  stability of §11.2 by snapshot; the elements are read through the barrier and copied into the
+  runtime-protected input Array. Each input is judged with `validate_structured` for the pid of the
+  invocation that takes it.
+- The pid block is drawn before the template is judged (`Scheduler::next_pids`, one `fetch_add`,
+  `None` past the 48-bit limit — an addition to `mt-sched`), since the template's judge takes a pid;
+  a refused admission leaves a gap in the pids, which are never reused anyway.
+- `Ledger::claim_positions(scope, &mut [u32]) -> usize` and
+  `Interpreter::materialise_invocation(heap, creator, scope, position, takes_authority)` are the
+  interface WS-A7's drivers use (with `Interpreter::materialise_ready`, which claims in chunks of 64
+  and materialises each). The materialisation takes a `creator` process to keep rooted — the owner
+  at admission, the settled member at readiness —, which a driver, having no process, will replace.
+  Until G.1, the owner materialises every ready position at admission and the worker whose
+  settlement made a reduction position ready materialises it after settlement proper. A
+  materialisation the runtime cannot complete is an operation-level failure (Companion §4.5): the
+  word is set and the claimed position settles cancelled with the others that never started.
+- **`#callbackStarted`** is arrived at by the corpus entry methods `SafeCallable >>
+  privateCallback:`, `privateCallback:with:` and `privateCallback:with:with:` (a `Kernel-Structured`
+  extension), which the runtime activates without a send, as a turn's `runOn:`; a cancellation the
+  operation received before the invocation began is delivered at their first send.
+  `#collectionAdmitted` is arrived at by the join frame's first step (`ScopeRecord::arrived`), since
+  the primitive includes the join and a hold at the façade would follow the whole operation.
+- Results: a `parallelCollect:` callback's result is judged with `validate_result` for the invoker
+  and written into the result Array at settlement proper; a `parallelDo:` callback's is discarded
+  unjudged. The empty operation's cancellation point is `Process::accept_cancellation`.
+
+## Implementation notes (WS-A7, slice A7.2, 2026-10-18)
+
+Slice A7.2 builds G.1's drivers on WS-F3's F3.3 (ffd6260, merged with F3.1–F3.2 into WS-A7's
+branch, and main's 58ea526 before it): `Ledger::claim_positions` and
+`Interpreter::materialise_invocation` are the interface, as F3.3 left it. Where the record left a
+choice, the smallest choice the specification allows was taken:
+
+- **A driver is a slot of kind `Driver(scope)`** (`mt_sched::SlotKind`) in the scheduler's slot
+  table, without a process, whose id lies beyond the 48-bit pid space (`Pid::LIMIT` upwards, a
+  counter of its own): drivers take no pid, `Scheduler::is_driver` tells them apart without a
+  lookup, and `Scheduler::pids` — and with it `snapshot` (`RuntimeDiagnostics processes`), the wait
+  chains, the deadlock report and the root and cache walks — lists processes only. A driver is
+  counted live while it exists, so a host never sees quiescence while an invocation waits to
+  start. The live drivers of each operation are kept by scope (`Scheduler::drivers_of`).
+- **Dispatch** is `Executor::run_driver`, a function of its own that `run_one` calls for a picked
+  driver id before it would take a process (`settle_from` is untouched). A step claims up to
+  `DRIVER_CHUNK` (16) ready positions under the parallel executor and one under the reference
+  executor — so a seed decides every interleaving —, materialises each at once
+  (`Interpreter::materialise_claimed`, F3.3's loop body for one claim, which settles the rest of a
+  claim cancelled when a materialisation faults) and goes back into its band behind the
+  invocations it spawned, which `Scheduler::spawn` hands to spinning idle workers or the pool's
+  injection queue. A driver has no process; an empty one stands in as the rooted creator.
+- **How many.** `Interpreter::materialise_ready`, F3.3's interim entry, now requests drivers
+  instead of materialising (`Scheduler::request_drivers`, which adds only the missing ones): at
+  admission — its creator is the owner — as many as the pool has workers (`pool_workers`, one in
+  reference mode); at readiness — its creator is the settled invocation of that very operation —
+  one, which is G.1's "re-enqueues a driver if none is queued". Its signature is F3.3's, so the
+  admission in `collectionRun` and the readiness after settlement in `settle_from` call it
+  unchanged.
+- **Retiring without losing a readiness.** A step that claims nothing retires its driver through
+  `Scheduler::retire_driver`, which asks for one more position under the driver table's lock —
+  the lock `request_drivers` takes — and keeps the driver if one became ready meanwhile; a
+  readiness that comes later finds no driver and requests one. Lock order: the driver table's
+  lock is taken before an operation's lock in the ledger (`claim_positions`) and never while a
+  ledger lock is held; the scheduler still never calls into the ledger itself.
+- **Helping.** `Scheduler::helper_hint` answers, for a `WaitReason::Scope` wait — an owner joining
+  its collection or reduction —, a runnable driver of that operation, which `run_one` then
+  prefers (§27.3: the owner's worker starts the invocations first).
+- **Not built (G.4):** a re-armed native process per driver and a `Process` object created only
+  when observed wait for A7.3's measurement.
+
+Tests: `mt-sched` (drivers are entries of the bands that no reflection lists — FIFO with the
+processes of their band, helped by the owner's scope wait, retiring only when nothing became
+ready, ids never reused — and an operation starts with its pool's worker count), and
+`mt-facilities` (one seed gives one interleaving of a collection's callbacks, the drivers retire;
+a spinning callback cannot keep a later one from starting, §27.2, §27.4; a driver materialises
+under collector stress at every allocation). `ParallelCollectionTest` and `TaskScopeTest` pass over
+reference and parallel seeds 1..300, the fault-injection build's over 50 seeds, and
+`ParallelCollectionTest` under `MANYTALK_GC_STRESS` in debug builds (every allocation under the
+reference executor, every third under the parallel one over seeds 1..3, both in the
+fault-injection build too).

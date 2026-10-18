@@ -1,0 +1,233 @@
+"The kernel's tests of parallel collections (spec §11, §8.8–8.10, Companion §4.4–4.5; ADR-018
+F.1–F.4, F.3, G.1's interim; WS-F3): parallelCollect: by input position and parallelDo:
+answering its receiver, any collection snapshot in its do: order, empty input, the common
+capture template with a private cell per callback, inputs and results judged at the boundary,
+a callback failure delivered as a CollectionFailure by position, a callback's ^ as CannotReturn,
+distinct callback processes, the inherited bindings, a cancelled observation cancelling the
+operation and the owner's cancellation reaching the callbacks, the runtime-internal checkpoints,
+and the injection rows 1 and 2 of §27.6.10 (skipped without the cargo feature fault-injection).
+The conformance rows these shapes serve live in Conformance-Structured and
+Conformance-Exhaustion."
+Class {
+	#name : #ParallelCollectionTest,
+	#superclass : #TestCase,
+	#category : 'Kernel-Tests'
+}
+
+{ #category : #fixture }
+ParallelCollectionTest >> collectReturning [
+	"A callback's ^ cannot return from this activation (§11.5)."
+	^ #(1 2) parallelCollect: [ :i | ^ i ]
+]
+
+{ #category : #fixture }
+ParallelCollectionTest >> requireFaultInjection [
+	"Skip the test in an image without the fault hook."
+	(RuntimeFaultInjection failAt: #beforeCompoundAcceptance class: #admission operation: #collectionAdmit nth: 1 during: [ nil ]) == #notAvailable
+		ifTrue: [ self skip: 'needs feature fault-injection' ]
+]
+
+{ #category : #fixture }
+ParallelCollectionTest >> waitForALiveCollection [
+	"Yield until a parallel collection is admitted (RuntimeDiagnostics scopes, ADR-018 K)."
+	[ RuntimeDiagnostics scopes anySatisfy: [ :row | (row at: 1) == #collect ] ] whileFalse: [ Processor yield ]
+]
+
+{ #category : #tests }
+ParallelCollectionTest >> testCollectAnswersTheResultsInInputOrder [
+	"§11.4: results by input position, whatever the callbacks' order."
+	self assert: #(1 4 9 16 25) equals: ((1 to: 5) parallelCollect: [ :i | i * i ]).
+	self assert: #(2 4 6) equals: (#(1 2 3) parallelCollect: [ :i | i * 2 ]).
+	self assert: #(11 12) equals: ((OrderedCollection with: 1 with: 2) parallelCollect: [ :i | i + 10 ])
+]
+
+{ #category : #tests }
+ParallelCollectionTest >> testAnyCollectionIsSnapshotInItsDoOrder [
+	"§11.2, F.1: a receiver that is not an Array is snapshot in its do: order first."
+	| set |
+	set := Set new.
+	set add: 3; add: 1; add: 2.
+	self assert: 6 equals: ((set parallelCollect: [ :i | i ]) inject: 0 into: [ :a :b | a + b ])
+]
+
+{ #category : #tests }
+ParallelCollectionTest >> testDoAnswersTheReceiverAfterEveryInvocation [
+	"§11.6: every invocation is required; parallelDo: answers the receiver."
+	| log receiver |
+	log := SharedStorage size: 3 initial: nil.
+	receiver := #(1 2 3).
+	self assert: receiver == (receiver parallelDo: [ :i | log at: i put: i * 10 ]).
+	self assert: #(10 20 30) equals: ((1 to: 3) collect: [ :i | log at: i ])
+]
+
+{ #category : #tests }
+ParallelCollectionTest >> testEmptyInputInvokesNothing [
+	"§11.6 'Empty input': the empty result collection, the receiver."
+	self assert: #() equals: (#() parallelCollect: [ :i | 1 / 0 ]).
+	self assert: #() equals: (#() parallelDo: [ :i | 1 / 0 ])
+]
+
+{ #category : #tests }
+ParallelCollectionTest >> testEmptyInputSucceedsInACleanup [
+	"F-34.3-079's masked leg (F.2): inside an ensure: cleanup the empty operation answers."
+	| log task outcome |
+	log := SharedStorage size: 2 initial: nil.
+	task := Task execute: [
+		[ log at: 2 put: #waiting. Checkpoint await: #neverArrivesForTheEmptyOperation ]
+			ensure: [ log at: 1 put: (#() parallelCollect: [ :i | i ]) size ] ].
+	[ (log at: 2) isNil ] whileTrue: [ Processor yield ].
+	task cancel.
+	outcome := task observation awaitOutcome.
+	self assert: outcome isCancelled.
+	self assert: 0 equals: (log at: 1)
+]
+
+{ #category : #tests }
+ParallelCollectionTest >> testACallbackFailureIsACollectionFailureByPosition [
+	"§11.6, D.5: the failure names its input position (1-based input 4 is position 3)."
+	| failure |
+	failure := [ (1 to: 6) parallelCollect: [ :i | i = 4 ifTrue: [ 1 / 0 ]. i ] ]
+		on: CollectionFailure
+		do: [ :f | f return: f ].
+	self assert: #collect equals: failure kind.
+	self assert: #(3) equals: failure positions.
+	self assert: #ZeroDivide equals: failure failures first className.
+	self assert: failure operationFailures isEmpty
+]
+
+{ #category : #tests }
+ParallelCollectionTest >> testACallbacksNonLocalReturnIsCannotReturn [
+	"§11.5: a callback's ^ is CannotReturn, a child failure."
+	| failure |
+	failure := [ self collectReturning ] on: CollectionFailure do: [ :f | f return: f ].
+	self assert: #CannotReturn equals: failure failures first className
+]
+
+{ #category : #tests }
+ParallelCollectionTest >> testAChildPrivateResultFailsItsInvocation [
+	"§11.4, F.4: a newly child-owned mutable result fails the invocation (BoundaryViolation)."
+	| failure |
+	failure := [ #(1) parallelCollect: [ :i | OrderedCollection new ] ]
+		on: CollectionFailure
+		do: [ :f | f return: f ].
+	self assert: #BoundaryViolation equals: failure failures first className
+]
+
+{ #category : #tests }
+ParallelCollectionTest >> testAProcessOwnedInputIsRefusedBeforeAnyCallback [
+	"F.2, §7.1: each input is crossing data for its invocation; a refusal establishes nothing."
+	| log |
+	log := SharedStorage size: 1 initial: nil.
+	self should: [ { OrderedCollection new } parallelDo: [ :x | log at: 1 put: #ran ] ] raise: BoundaryViolation.
+	self assert: (log at: 1) isNil
+]
+
+{ #category : #tests }
+ParallelCollectionTest >> testEachCallbackGetsItsOwnCellsFromOneSnapshot [
+	"F-34.3-039's shape (§6.8.6): one snapshot at admission, a private cell per callback, the
+	source unchanged."
+	| var total results |
+	total := 100.
+	results := (1 to: 3) parallelCollect: [ :i | total := total + i. total ] under: #(total).
+	self assert: #(101 102 103) equals: results.
+	self assert: 100 equals: total
+]
+
+{ #category : #tests }
+ParallelCollectionTest >> testEveryInvocationIsADistinctStableProcess [
+	"F-34.3-005's shape (§11.1, Companion §2.2): distinct callback processes, none the invoker,
+	stable across a park."
+	| processes stable |
+	processes := (1 to: 6) parallelCollect: [ :i | Processor activeProcess ].
+	self assert: 6 equals: (processes collect: [ :p | p identityHash ]) asSet size.
+	self deny: (processes includes: Processor activeProcess).
+	stable := (1 to: 4) parallelCollect: [ :i |
+		| before |
+		before := Processor activeProcess.
+		Processor yield.
+		before == Processor activeProcess ].
+	self assert: #(true true true true) equals: stable
+]
+
+{ #category : #tests }
+ParallelCollectionTest >> testInvocationsStartFromTheInheritableBindings [
+	"§11.3, E.9: dynamic bindings derived from the operation's one snapshot."
+	self assert: #(6 7 8) equals: (StructuredTestFixture binding value: 5 during: [
+		(1 to: 3) parallelCollect: [ :i | StructuredTestFixture binding value + i ] ])
+]
+
+{ #category : #tests }
+ParallelCollectionTest >> testACallbackMayTakeItsChildAuthority [
+	"F.1: a callback takes its ChildAuthority as one more argument; without a plan it is empty."
+	self assert: #(0 0) equals: (#(1 2) parallelCollect: [ :i :authority | authority leases size ])
+]
+
+{ #category : #tests }
+ParallelCollectionTest >> testACancelledObservationCancelsTheOperation [
+	"F-34.3-067's shape (§8.8, §8.10): a callback observing a cancelled future cancels the
+	operation; its invoker had no request and receives cancellation."
+	| producer cancelled task outcome |
+	producer := Task execute: [ Checkpoint await: #neverArrivesForTheProducer ].
+	cancelled := producer observation.
+	3 timesRepeat: [ Processor yield ].
+	producer cancel.
+	[ cancelled isPending ] whileTrue: [ Processor yield ].
+	task := Task execute: [ (1 to: 3) parallelCollect: [ :i | i = 2 ifTrue: [ cancelled value ]. i ] ].
+	outcome := task observation awaitOutcome.
+	self assert: outcome isCancelled
+]
+
+{ #category : #tests }
+ParallelCollectionTest >> testTheOwnersCancellationDeliversNoPartialResult [
+	"F-34.3-068's shape (§11.6, E.5): the join accepts the owner's cancellation, the callbacks are
+	cancelled and settle, and the owner receives cancellation without a result."
+	| log task outcome |
+	log := SharedStorage size: 1 initial: #untouched.
+	task := Task execute: [
+		log at: 1 put: ((1 to: 3) parallelCollect: [ :i | Checkpoint await: #neverArrivesForTheCallbacks ]) ].
+	self waitForALiveCollection.
+	task cancel.
+	outcome := task observation awaitOutcome.
+	self assert: outcome isCancelled.
+	self assert: #untouched equals: (log at: 1)
+]
+
+{ #category : #tests }
+ParallelCollectionTest >> testInvocationsArriveAtTheRuntimeCheckpoints [
+	"ADR-018 I: the admission's checkpoints and each invocation's #callbackStarted."
+	| trace |
+	(1 to: 2) parallelDo: [ :i | i ].
+	trace := RuntimeDiagnostics checkpointTrace.
+	self assert: (trace includes: #collectionBeforeAdmission).
+	self assert: (trace includes: #collectionAdmitted).
+	self assert: (trace includes: #callbackStarted)
+]
+
+{ #category : #tests }
+ParallelCollectionTest >> testARefusedAdmissionEstablishesNothing [
+	"Row 1 of §27.6.10 (Companion §4.3): nothing is established, no callback runs."
+	| var signalled log |
+	self requireFaultInjection.
+	log := SharedStorage size: 1 initial: nil.
+	signalled := false.
+	self
+		assert: (RuntimeFaultInjection failAt: #beforeCompoundAcceptance class: #admission operation: #collectionAdmit nth: 1 during: [
+			[ (1 to: 4) parallelDo: [ :i | log at: 1 put: i ] ] on: ResourceExhausted do: [ :e | signalled := true. e return: nil ] ]).
+	self assert: signalled.
+	self assert: (log at: 1) isNil.
+	self deny: (RuntimeDiagnostics scopes anySatisfy: [ :row | (row at: 1) == #do ])
+]
+
+{ #category : #tests }
+ParallelCollectionTest >> testAnInvocationThatCannotStartIsAnOperationLevelFailure [
+	"Row 2 of §27.6.10, C-6-013's shape (Companion §4.5): an operation-level failure, apart from
+	the child failures; the invocations that never started settle cancelled."
+	| var failure |
+	self requireFaultInjection.
+	self
+		assert: (RuntimeFaultInjection failAt: #afterChildAcceptance class: #application operation: #collectionInvoke nth: 1 during: [
+			failure := [ (1 to: 4) parallelCollect: [ :i | i ] ] on: CollectionFailure do: [ :f | f return: f ] ]).
+	self assert: failure failures isEmpty.
+	self assert: 1 equals: failure operationFailures size.
+	self assert: failure cancellation notNil
+]

@@ -45,6 +45,10 @@ pub use ownership::{
     region_grants, region_whole_footprint, shared_storage_footprint,
 };
 
+/// The activation of a one-shot callable for a process other than the running one, which
+/// structured execution shares with `childCreate` (ADR-018 E.3, F.3).
+pub(crate) use blocks::activate_safe_callable_for;
+
 /// How a primitive ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PrimResult {

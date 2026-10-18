@@ -6,8 +6,7 @@ every fork has settled and the scope's outcome has been delivered (§10.8).
 	TaskScope run: [ :scope |
 		| first second |
 		first := scope fork: [ self computeFirst ].
-		second := scope fork: [ :authority | self grow: authority ]
-			under: (AllocationRequest into: region named: #growth).
+		second := scope fork: [ self computeSecond ].
 		scope join.
 		self combine: first value with: second value ]
 
@@ -15,24 +14,30 @@ fork: and fork:under: admit one child each (Companion §4.2: a refused fork is n
 children run on); forkAll: and forkAll:under: admit an Array of blocks atomically, all or none
 (§4.16.3), answering an Array of ScopedResults. A fork block takes no argument or one, its
 ChildAuthority; whatever enters the child beyond its immutable bindings travels in the one
-under: plan (ADR-013): snapshots, BorrowRequests and AllocationRequests. Every child polls my
-cancellation word (§8.6, §10.5): a child failure or cancellation, an accepted cancellation of
-mine and a failure of the body cancel the unfinished children.
+under: plan (ADR-013): snapshots now, BorrowRequests and AllocationRequests from ADR-018's round 2.
+Every child runs in my owner's band and pool and starts from the dynamic bindings my owner had
+when I was created, those whose values may cross to it (§6.2, §10.4); it polls my cancellation
+word (§8.6, §10.5): a child failure or cancellation, an accepted cancellation of my owner and a
+failure of the body cancel the unfinished children.
 
 join closes me and waits until every child has settled, then delivers the recorded outcome —
 failure over cancellation over success (§8.9, §10.5): myself, a ScopeFailure, or
 outcome-mediated cancellation (§8.8). An unmasked owner's cancellation arriving meanwhile is
-accepted by the join and propagated, and the join keeps waiting (§10.7). Repeated joins
-re-observe the recorded outcome. An Error escaping the body reaches the boundary below it: the
-children are cancelled and settled, and a ScopeFailure whose cause is the error is signalled
-from below the boundary (§10.8). After exit, fork:, join and the other control operations signal
-ScopeStateError; state and isSettled read the recorded outcome (§10.9).
+accepted by the join and propagated, and the join keeps waiting (§10.7); a join inside an ensure:
+cleanup leaves it pending. Repeated joins re-observe the recorded outcome: a fresh ScopeFailure
+each time over the identical failures Array, no child run again. An Error escaping the body
+reaches the boundary below it: the children are cancelled and settled, and a ScopeFailure whose
+cause is the error is signalled from below the boundary, carrying the child failures no join has
+delivered (§10.8); a Notification or a Warning passes the boundary as usual. After exit, fork:,
+join and the other control operations signal ScopeStateError; state and isSettled read the
+recorded outcome (§10.9).
 
 I am runtime-protected (mt_core::layout::task_scope; the slots are reached by the scope*
 primitives) and owner-bound (§8.11.2): every control operation checks the owner before
 inspecting anything (OwnershipError, F-34.3-076) and no boundary passes me. No cancel is exposed
-(§10.9 says if exposed). Not available before ADR-018's round 1 (WS-F3): the primitives fail into
-their method bodies, which signal so."
+(§10.9 says if exposed). The runtime-internal checkpoints are #scopeForkBeforeAcceptance (inside
+the fork, before acceptance), #scopeForkAccepted (my fork methods, after it) and #scopeJoinParked
+(before each park of a join or of the exit)."
 Class {
 	#name : #TaskScope,
 	#superclass : #IdentityObject,
@@ -56,16 +61,17 @@ TaskScope class >> run: aBlock [
 TaskScope class >> privateRun: aBlock [
 	"The scopeRun primitive (ADR-018 E.2, E.6): admits the scope with its aggregate
 	(#scopeRun), activates aBlock above the scope's exit frame and answers the block's value
-	after exit. Forbidden in a transaction (§10.6)."
+	after exit. Forbidden in a transaction (§10.6). Fails for a block that does not take the
+	scope."
 	<primitive: #scopeRun>
-	^ self error: 'TaskScope run: is not available yet (primitive #scopeRun, ADR-018 E)'
+	^ InvalidArgument signal: 'TaskScope run: takes a block of one argument, the scope'
 ]
 
 { #category : #forking }
 TaskScope >> fork: aBlock [
 	"Admit one child running aBlock (no argument, or its ChildAuthority) and answer its
 	ScopedResult (§10.2, §10.3)."
-	^ self privateFork: aBlock plan: nil
+	^ self accepted: (self privateFork: aBlock plan: nil)
 ]
 
 { #category : #forking }
@@ -73,37 +79,46 @@ TaskScope >> fork: aBlock under: aPlan [
 	"Admit one child running aBlock under aPlan — one CapturePlan, BorrowRequest or
 	AllocationRequest (ADR-013) — and answer its ScopedResult; the plan's grants and leases are
 	accepted with the child, all or none (§4.15.3)."
-	^ self privateFork: aBlock plan: aPlan
+	^ self accepted: (self privateFork: aBlock plan: aPlan)
 ]
 
 { #category : #forking }
 TaskScope >> forkAll: blocks [
 	"Admit one child per block of the Array blocks atomically, all or none, and answer an Array
 	of their ScopedResults in order (§4.16.3)."
-	^ self privateForkAll: blocks plan: nil
+	^ self accepted: (self privateForkAll: blocks plan: nil)
 ]
 
 { #category : #forking }
 TaskScope >> forkAll: blocks under: aPlan [
 	"forkAll: with one plan for the whole operation (a disjoint plan gives footprint i to block i,
 	§4.16.3)."
-	^ self privateForkAll: blocks plan: aPlan
+	^ self accepted: (self privateForkAll: blocks plan: aPlan)
+]
+
+{ #category : #private }
+TaskScope >> accepted: anObject [
+	"The runtime-internal checkpoint after a fork's acceptance (ADR-018 I), arrived at one send
+	after the primitive so that a hold there never re-executes the acceptance."
+	Checkpoint reach: #scopeForkAccepted.
+	^ anObject
 ]
 
 { #category : #private }
 TaskScope >> privateFork: aBlock plan: aPlanOrNil [
 	"The scopeFork primitive (ADR-018 E.3, B.3): the owner only, an open scope, not in a
 	transaction; the plan resolved for the structured recipient, then one compound acceptance
-	of the child's record, grants, leases and ScopedResult (#scopeFork)."
+	of the child's record and ScopedResult (#scopeFork). Fails for a receiver that is not a
+	scope."
 	<primitive: #scopeFork>
-	^ self error: 'TaskScope fork: is not available yet (primitive #scopeFork, ADR-018 E.3)'
+	^ self primitiveFailed
 ]
 
 { #category : #private }
 TaskScope >> privateForkAll: blocks plan: aPlanOrNil [
 	"The scopeFork primitive for an Array of blocks, accepted in one acceptance (§4.16.3)."
 	<primitive: #scopeFork>
-	^ self error: 'TaskScope forkAll: is not available yet (primitive #scopeFork, ADR-018 E.3)'
+	^ self primitiveFailed
 ]
 
 { #category : #joining }
@@ -111,14 +126,14 @@ TaskScope >> join [
 	"Close the scope, wait until every child has settled and deliver the recorded outcome:
 	the receiver, a ScopeFailure, or outcome-mediated cancellation (§10.5, §10.7, §8.8)."
 	<primitive: #scopeJoin>
-	^ self error: 'TaskScope join is not available yet (primitive #scopeJoin, ADR-018 E.5)'
+	^ self primitiveFailed
 ]
 
 { #category : #accessing }
 TaskScope >> state [
 	"#open, #settling, #settled or #exited (§10.9), for the owner only."
 	<primitive: #scopeState>
-	^ self error: 'TaskScope state is not available yet (primitive #scopeState, ADR-018 E.2)'
+	^ self primitiveFailed
 ]
 
 { #category : #testing }

@@ -663,7 +663,10 @@ impl Interpreter {
             kind: queued.kind,
         });
         if let Some(class) = self.well_known_class(well_known_classes::PROCESS) {
-            let request = AllocRequest::pointers(class, process_object::SLOT_COUNT).with_tag(tag);
+            // Runtime-protected, as every `Process` object (ADR-018 G.2, Companion §2.1): the
+            // turn's process allocates in its actor's home region, its `Process` object does not.
+            let request =
+                AllocRequest::pointers(class, process_object::SLOT_COUNT).with_tag(Tag::RUNTIME);
             let object = {
                 struct Both<'a, 'b>(&'a mut [&'b mut dyn Roots], &'a mut Process);
                 impl Roots for Both<'_, '_> {
@@ -1346,6 +1349,12 @@ pub fn prim_spawn(
             "the admission ledger has no child record left",
         );
     };
+    // The home region's tag, reserved with the record (ADR-018 G.3, D.2): the region is created
+    // right after acceptance from this credit, so a spent tag budget refuses the spawn here,
+    // before any effect, and never later. A refusal below hands the credit back.
+    let Ok(home_credit) = mt_authority::TagCredit::reserve(&interp.authority) else {
+        return interp.actor_exhausted(heap, process, call, mark, "the tag space is exhausted");
+    };
     // The init message's pid, drawn before acceptance: the 48-bit space spent (ADR-018 A.1) is a
     // resource failure, never a wrap.
     let Some(pid) = interp.sched.next_pid().map(Pid) else {
@@ -1425,9 +1434,7 @@ pub fn prim_spawn(
         small(spawner.as_small()),
     )?;
     rt_set_slot(heap, control, actor_control::REFERENCE, reference)?;
-    let region = interp
-        .authority
-        .create_region(mt_authority::Domain::Actor(aid));
+    let (region, _) = home_credit.create_region(mt_authority::Domain::Actor(aid));
     ledger.add_actor_region(aid, region.0);
     let init = ChildInit {
         pid,

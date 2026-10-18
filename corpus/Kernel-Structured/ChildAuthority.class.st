@@ -11,8 +11,9 @@ allocationNamed: answers the AllocationLease the plan named so (KeyNotFound othe
 allocations all of them, leases every lease. I am runtime-protected
 (mt_core::layout::child_authority) and holder-bound: only the child I was made for may use me
 (§7.5, OwnershipError), and no boundary passes me. The leases return when the child settles,
-whatever happens (§4.16.2). Not available before ADR-018's round 2 (WS-F3.6, over WS-A6 and
-WS-A8)."
+whatever happens (§4.16.2). Until ADR-018's round 2 (WS-F3.6, over WS-A6 and WS-A8) no plan
+carries a request, so a child's authority is empty: allocations and leases answer #() and
+allocationNamed: signals KeyNotFound."
 Class {
 	#name : #ChildAuthority,
 	#superclass : #IdentityObject,
@@ -29,19 +30,19 @@ ChildAuthority class >> new [
 ChildAuthority >> allocationNamed: aSymbol [
 	"The AllocationLease the plan named aSymbol; KeyNotFound when none has that name."
 	<primitive: #childAuthorityAt>
-	^ self error: 'ChildAuthority allocationNamed: is not available yet (primitive #childAuthorityAt, ADR-018 E.1)'
+	^ self primitiveFailed
 ]
 
 { #category : #accessing }
 ChildAuthority >> allocations [
 	"The AllocationLeases of the plan's allocation requests, in request order."
 	<primitive: #childAuthorityAt>
-	^ self error: 'ChildAuthority allocations is not available yet (primitive #childAuthorityAt, ADR-018 E.1)'
+	^ self primitiveFailed
 ]
 
 { #category : #accessing }
 ChildAuthority >> leases [
 	"Every lease the child holds: its BorrowLeases, then its AllocationLeases."
 	<primitive: #childAuthorityAt>
-	^ self error: 'ChildAuthority leases is not available yet (primitive #childAuthorityAt, ADR-018 E.1)'
+	^ self primitiveFailed
 ]

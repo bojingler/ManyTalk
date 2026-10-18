@@ -92,9 +92,13 @@ Collection >> privateParallel: aBlock kind: aSymbol plan: aPlanOrNil [
 	"The collectionRun primitive (ADR-018 F.2–F.5): one admission of every position — the
 	common snapshots, the arguments validated per position, the plan's grants, the result
 	Array, the pid block — then the invocations and the structured join. aSymbol is #collect,
-	#do or #collectTransfer. Forbidden in a transaction."
+	#do or #collectTransfer. Forbidden in a transaction. The primitive takes an Array: any
+	other receiver is snapshot into one first, in its do: order (§11.2)."
 	<primitive: #collectionRun>
-	^ self error: 'parallel collection operations are not available yet (primitive #collectionRun, ADR-018 F)'
+	| array |
+	array := self asArray.
+	array == self ifTrue: [ ^ self primitiveFailed ].
+	^ array privateParallel: aBlock kind: aSymbol plan: aPlanOrNil
 ]
 
 { #category : #'*Kernel-Structured' }

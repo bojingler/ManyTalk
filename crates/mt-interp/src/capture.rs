@@ -315,6 +315,26 @@ fn admissible(
     )
 }
 
+/// The boundary rule a template's captures are judged by.
+#[derive(Clone, Copy, Debug)]
+enum Judge {
+    /// An ordinary recipient (`childCreate`, safe callables).
+    Recipient(Recipient),
+    /// A structured child (ADR-018 B.4, E.3, F.2): `validate_structured`, which WS-A6 extends
+    /// with the plan's grant coverage; round 1 accepts no plan with requests, so the coverage is
+    /// empty.
+    Structured(mt_core::Pid),
+}
+
+fn judged(interp: &Interpreter, heap: &Heap, value: Oop, judge: Judge) -> Result<(), Violation> {
+    match judge {
+        Judge::Recipient(recipient) => admissible(interp, heap, value, recipient),
+        Judge::Structured(child) => {
+            boundary::validate_structured(heap, &interp.authority, value, child, &[])
+        }
+    }
+}
+
 /// Reads every binding of `plan` from `closure`'s context chain, validates it (and the receiver,
 /// when the block references `self`) with the boundary engine for `recipient`, and records
 /// `(level, index, value)` in a read-only template together with the names (ADR-011 D.1).
@@ -330,12 +350,58 @@ pub fn build_template(
     recipient: Recipient,
     reject_nlr: bool,
 ) -> Result<Result<BuiltTemplate, TemplateError>, VmError> {
+    build_judged(
+        interp,
+        heap,
+        process,
+        closure,
+        plan,
+        Judge::Recipient(recipient),
+        reject_nlr,
+    )
+}
+
+/// [`build_template`] for a structured child (ADR-018 B.4, E.3, F.2): the receiver and every
+/// captured binding are judged by `mt_authority::boundary::validate_structured` for `child` —
+/// a fork's pid, or for a collection's common template, built once for every invocation, a pid
+/// of the operation's block (the verdicts do not depend on which) — and a lexical non-local
+/// return is admitted: executed in the child it finds no home and signals `CannotReturn`, a child
+/// failure (§11.5, §6.8.8). Round 1 accepts no plan with requests, so no grant covers anything
+/// yet; WS-F3.6 passes the accepted plan's coverage.
+pub fn build_template_structured(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    closure: Oop,
+    plan: &ResolvedPlan,
+    child: mt_core::Pid,
+) -> Result<Result<BuiltTemplate, TemplateError>, VmError> {
+    build_judged(
+        interp,
+        heap,
+        process,
+        closure,
+        plan,
+        Judge::Structured(child),
+        false,
+    )
+}
+
+fn build_judged(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    closure: Oop,
+    plan: &ResolvedPlan,
+    judge: Judge,
+    reject_nlr: bool,
+) -> Result<Result<BuiltTemplate, TemplateError>, VmError> {
     if reject_nlr && plan.has_nlr {
         return Ok(Err(TemplateError::NonLocalReturn));
     }
     let receiver = if plan.references_self {
         let r = rt_slot(heap, closure, block_closure::RECEIVER)?;
-        if let Err(v) = admissible(interp, heap, r, recipient) {
+        if let Err(v) = judged(interp, heap, r, judge) {
             return Ok(Err(TemplateError::Boundary(v)));
         }
         r
@@ -344,7 +410,7 @@ pub fn build_template(
     };
     for &(_, level, index, _) in &plan.entries {
         let value = captured_value(interp, heap, closure, level, index)?;
-        if let Err(v) = admissible(interp, heap, value, recipient) {
+        if let Err(v) = judged(interp, heap, value, judge) {
             return Ok(Err(TemplateError::Boundary(v)));
         }
     }

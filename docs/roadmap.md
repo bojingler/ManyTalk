@@ -490,6 +490,44 @@ legs: 84 tests written as the specification demands, each skipping with the slic
 until round 2 removes the skip. The rows are `planned`; the 13 examples and patterns are WS-C5's.
 767 SUnit tests (674 passing, 93 skipped) under each executor.
 
+WS-A7 slice A7.1 progress (2026-10-18; ADR-018 "Implementation notes (WS-A7, slice A7.1)"): done.
+Every `Process` object is runtime-protected, and a child's region is created at its first
+allocation from the tag credit its admission secured, so a child that only computes never touches
+the authority tables' write lock and leaves no region behind. Run-time creation is counted
+against the tag budget (`ResourceExhausted` before any effect; an actor's home tag is reserved
+with its record). The regions of forgotten processes and reclaimed actors retire in batches
+without changing a verdict or a descriptor's answer, so a long run keeps only its live regions.
+ADR-011's futures demo, re-measured (ADR-018 Evidence), keeps its per-future overhead (4.0 µs on
+one worker) and its scaling, and ends every run with the session's nine regions instead of one
+more per future; the stage-3 soak selection over 100 seeds holds about 4000 live regions — units
+left sealed and managed discards, which G.3 keeps — where e26a62b held 144 709. Slice A7.2
+(drivers) builds on WS-F3's collections (F3.3).
+
+WS-A7 slice A7.2 progress (2026-10-18; ADR-018 "Implementation notes (WS-A7, slice A7.2)"): done.
+A collection's or reduction's invocations are started by drivers, scheduler entries in the bands
+that are not processes: as many as the pool has workers, each claiming up to 16 ready positions a
+step (one under the reference executor, so a seed decides the interleaving) and materialising
+them at once on its worker, where thieves may take them; the owner's join helps them. A spinning
+or parked invocation cannot keep a later one from starting. G.5's exit measurement and the levers
+of G.4 are slice A7.3's (round 2).
+
+WS-F3 progress (round 1, 2026-10-18; ADR-018 "Implementation notes (WS-F3)"). F3.1–F3.2, task
+scopes: done. `TaskScope run:`, `fork:`, `forkAll:`, `join`, `state`, `ScopedResult >> value` and
+`outcome` run over the ledger's scope records: forks poll their scope's cancellation word, joins
+accept the owner's cancellation without abandoning the wait, the aggregate keeps 16 failures by
+position, every delivery follows §8.9, the exit protocol of §10.8 turns a body's `Error` into a
+`ScopeFailure` below the scope's boundary, rows 1, 2 and 7 of §27.6.10 hold, and a process that
+ends fatally settles its structured children first (D.6). Children inherit the admissible dynamic
+bindings (E.9, independent children too) and admissions secure tag credits (D.2). `TaskScopeTest`
+(28 tests) passes in both executors, over 1000 parallel seeds and under collector stress. Plans
+with requests wait for WS-F3.6.
+F3.3, parallel collections: done. `parallelCollect:` and `parallelDo:` admit every position at
+once and materialise each invocation as a process of its own when it is claimed — the interface
+WS-A7's drivers take over (`Ledger::claim_positions`, `Interpreter::materialise_invocation`) —,
+deliver the results in input order, a `CollectionFailure` by position or cancellation without a
+partial result, and treat an invocation that cannot start as an operation-level failure
+(`ParallelCollectionTest`, 18 tests).
+
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;
 Companion §6 structured-admission bullets; §33.6 examples 1–3, 8, 12–14, 23, 27–29;

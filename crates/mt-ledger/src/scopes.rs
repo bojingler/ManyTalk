@@ -3,21 +3,59 @@
 //! aggregate inline, so `--ledger-aggregates` bounds the structured operations alive at once
 //! (D.1).
 //!
-//! **Slice M4.0 declares the types only** (ADR-018 A.5): no slab holds a `ScopeRecord` yet and
-//! nothing admits one; [`crate::Plan::scopes`] is committed against
-//! [`crate::Capacities::aggregates`] by [`crate::Ledger::reserve`]. WS-F3 adds the slab, the
-//! retention rule of [`Aggregate`] (§27.6.6: the earliest K entries in aggregation order),
-//! `record_scope`'s arbitration (§8.9) and the walks of settlement (D.3, D.6).
+//! M4.0 declared the types; WS-F3 adds the slab and the operations on it:
+//!
+//! - **Admission.** [`crate::Ledger::reserve`] commits a plan's scopes against
+//!   [`crate::Capacities::aggregates`] and grows the slab outside acceptance;
+//!   [`crate::Ledger::accept_scope`] flips one reserved slot into a record — a task scope's, whose
+//!   forks join it one by one ([`crate::Ledger::accept_fork`], Companion §4.2), or a collection's
+//!   or reduction's, whose every position is an obligation from admission on (Companion §4.4)
+//!   with the [`Topology`] that says what each invocation combines and when it becomes ready
+//!   (F.6: a fold's invocation i + 1 after i, a fixed tree's node after its two operands).
+//! - **Settlement** ([`crate::Ledger::settle_member`], inside the executor's `NoAllocZone`,
+//!   D.3): the member's position state, a failure inserted into the [`Aggregate`] by position
+//!   (§27.6.6: the earliest K = 16 entries in aggregation order are retained however the failures
+//!   arrive, the rest counted), a failure or cancellation setting the cancellation word every
+//!   member polls (E.4) — which wakes the members and settles the positions that never started
+//!   cancelled without running them (Companion §4.5) —, a consumer made ready by its last operand,
+//!   and the unsettled count, whose reaching zero in a closed scope records the outcome by §8.9's
+//!   arbitration ([`Aggregate::arbitrate`]: failure, with or without cancellation, over
+//!   cancellation over success) and wakes the owner.
+//! - **Claims** ([`crate::Ledger::claim_positions`]): the ready positions, in readiness order
+//!   (ascending position for a collection), handed to whoever materialises them — the owner at
+//!   admission and the settling worker at readiness in round 1, WS-A7's drivers from A7.2 on
+//!   (G.1). Claiming allocates nothing: the ready positions form an intrusive stack.
+//! - **Exit** ([`crate::Ledger::free_scope`]): the owner frees the record once it has copied
+//!   what it keeps; D.6 frees the records of an owner that ended fatally after their members
+//!   settled ([`crate::Ledger::scopes_owned_by`]).
+//!
+//! Every mutation runs under the slab's one lock; the lock order is the ledger's (actor → scope →
+//! child shard → lease → endpoint, D.1), so a fork's acceptance takes a child shard inside the
+//! scope lock and nothing takes the scope lock inside another ledger lock. Wakes are issued under
+//! the scope lock through the caller's closures (the scheduler never calls into the ledger).
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
-use mt_core::{ActorId, ChildIdx, LeaseIdx, Oop, Pid};
+use mt_core::{ActorId, ChildIdx, EndpointIdx, LeaseIdx, NoAllocZone, Oop, Pid, PoolId, ScopeIdx};
 
-use crate::{MinimalFailure, WaitList};
+use crate::{ChildInit, Ledger, MinimalFailure, Reservation, Settled, Slab, WaitList, lock};
 
 /// The failure entries an aggregate retains: K = 16 (ADR-003; §27.6.6).
 pub const AGGREGATE_ENTRIES: usize = 16;
+
+/// The operation-level failures an aggregate retains (Companion §4.5, §4.7): more are counted in
+/// [`Aggregate::omitted_operation`].
+pub const OPERATION_ENTRIES: usize = 2;
+
+/// No position: the consumer of a reduction's root, the end of the ready stack, an unused
+/// operand.
+pub const NO_POSITION: u32 = u32::MAX;
+
+/// The bit that marks an operand as a leaf: `LEAF | k` names element `k` of the operation's
+/// input Array (for a reduction, `initial` is element 0); an operand without it names the
+/// result of another position.
+pub const LEAF: u32 = 1 << 31;
 
 /// Lifecycle of a scope (E.2; `task_scope::STATE` carries its Symbol).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -74,8 +112,31 @@ pub enum ScopeKind {
     Associative,
 }
 
-/// The state of one position of a collection or reduction (E.2, F.3): a byte per position,
-/// secured at admission.
+impl ScopeKind {
+    /// The Symbol a `StructuredFailure`'s `kind` answers (`#scope`, `#collect`, …).
+    pub const fn symbol(self) -> &'static str {
+        match self {
+            ScopeKind::Forks => "scope",
+            ScopeKind::Collect => "collect",
+            ScopeKind::Do => "do",
+            ScopeKind::CollectTransfer => "collectTransfer",
+            ScopeKind::Fold => "fold",
+            ScopeKind::FixedTree => "fixedTree",
+            ScopeKind::Associative => "associative",
+        }
+    }
+
+    /// Whether the operation is a reduction (§12), whose positions combine operands.
+    pub const fn is_reduction(self) -> bool {
+        matches!(
+            self,
+            ScopeKind::Fold | ScopeKind::FixedTree | ScopeKind::Associative
+        )
+    }
+}
+
+/// The state of one position (E.2, F.3): a byte per position, secured at admission. A fork's
+/// position is `Running` from its acceptance.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum PositionState {
@@ -83,7 +144,7 @@ pub enum PositionState {
     Unstarted = 0,
     /// Ready to be claimed and materialised.
     Ready = 1,
-    /// Its process is materialised.
+    /// Claimed: its process is (being) materialised, or it runs.
     Running = 2,
     /// Settled with a result.
     Succeeded = 3,
@@ -104,6 +165,14 @@ impl PositionState {
             4 => PositionState::Failed,
             _ => PositionState::Cancelled,
         }
+    }
+
+    /// Whether the position has settled.
+    pub const fn is_settled(self) -> bool {
+        matches!(
+            self,
+            PositionState::Succeeded | PositionState::Failed | PositionState::Cancelled
+        )
     }
 }
 
@@ -134,12 +203,19 @@ impl RecordedOutcome {
 /// a member's cancellation, the body's cancellation.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct CancelInfo {
-    /// The owner's cancellation was accepted (by a join, E.5).
+    /// The owner's cancellation was accepted (by a join or a scope's exit, E.5).
     pub owner_accepted: bool,
     /// A member settled cancelled.
     pub child_cancelled: bool,
     /// The scope's body was cancelled (E.6).
     pub body_cancelled: bool,
+}
+
+impl CancelInfo {
+    /// Whether any cancellation was incorporated (the C of §8.9).
+    pub const fn any(self) -> bool {
+        self.owner_accepted || self.child_cancelled || self.body_cancelled
+    }
 }
 
 /// One retained failure (D.5): its minimal record, whose `position` is its aggregation order,
@@ -175,9 +251,9 @@ impl FailureEntry {
 /// failure never allocates (§27.6.8).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Aggregate {
-    /// Whether any failure was established (the arbitration of §8.9).
+    /// Whether any failure was established (the F of §8.9).
     pub failure_present: bool,
-    /// The incorporated cancellation.
+    /// The incorporated cancellation (the C of §8.9).
     pub cancellation: CancelInfo,
     /// The retained child failures, sorted by position; the first `len` are in use.
     pub entries: [FailureEntry; AGGREGATE_ENTRIES],
@@ -185,12 +261,16 @@ pub struct Aggregate {
     pub len: u8,
     /// Child failures not retained (saturating).
     pub omitted: u32,
-    /// Whether the delivered aggregate is explicitly truncated (row 7 of §27.6.10).
+    /// Whether the delivered aggregate is explicitly truncated: the delivered failure could not
+    /// be allocated and the operation's preallocated minimal failure stands in (row 7 of
+    /// §27.6.10). Child failures beyond K are reported by `omitted`.
     pub truncated: bool,
     /// Operation-level failures (an admission or materialisation failure, a handoff failure).
-    pub operation: [FailureEntry; 2],
+    pub operation: [FailureEntry; OPERATION_ENTRIES],
     /// Operation-level entries in use.
     pub operation_len: u8,
+    /// Operation-level failures not retained (saturating).
+    pub omitted_operation: u32,
     /// Reporting failures counted (descriptions that could not be allocated).
     pub reporting: u32,
 }
@@ -215,9 +295,67 @@ impl Aggregate {
             len: 0,
             omitted: 0,
             truncated: false,
-            operation: [FailureEntry::EMPTY; 2],
+            operation: [FailureEntry::EMPTY; OPERATION_ENTRIES],
             operation_len: 0,
+            omitted_operation: 0,
             reporting: 0,
+        }
+    }
+
+    /// Records a child failure (§27.6.6, D.5): failures arrive in completion order and are kept
+    /// sorted by `entry.minimal.position`; a full aggregate keeps the K earliest positions,
+    /// evicting its largest into `omitted` when an earlier one arrives, so the retained entries
+    /// are the same whatever the arrival order. Allocation-free.
+    pub fn record_failure(&mut self, entry: FailureEntry) {
+        self.failure_present = true;
+        let mut len = usize::from(self.len).min(AGGREGATE_ENTRIES);
+        let position = entry.minimal.position;
+        if len == AGGREGATE_ENTRIES {
+            if position >= self.entries[len - 1].minimal.position {
+                self.omitted = self.omitted.saturating_add(1);
+                return;
+            }
+            self.omitted = self.omitted.saturating_add(1);
+            len -= 1;
+        }
+        let at = self.entries[..len].partition_point(|e| e.minimal.position < position);
+        self.entries.copy_within(at..len, at + 1);
+        self.entries[at] = entry;
+        self.len = (len + 1) as u8;
+    }
+
+    /// Records an operation-level failure (Companion §4.5): kept apart from the child failures,
+    /// never one of them. Allocation-free.
+    pub fn record_operation_failure(&mut self, entry: FailureEntry) {
+        self.failure_present = true;
+        let len = usize::from(self.operation_len);
+        if len < OPERATION_ENTRIES {
+            self.operation[len] = entry;
+            self.operation_len += 1;
+        } else {
+            self.omitted_operation = self.omitted_operation.saturating_add(1);
+        }
+    }
+
+    /// The retained child failures, ordered by position.
+    pub fn failures(&self) -> &[FailureEntry] {
+        &self.entries[..usize::from(self.len).min(AGGREGATE_ENTRIES)]
+    }
+
+    /// The retained operation-level failures.
+    pub fn operation_failures(&self) -> &[FailureEntry] {
+        &self.operation[..usize::from(self.operation_len).min(OPERATION_ENTRIES)]
+    }
+
+    /// The outcome §8.9 arbitrates: failure (with or without cancellation) over cancellation
+    /// over success.
+    pub const fn arbitrate(&self) -> RecordedOutcome {
+        if self.failure_present {
+            RecordedOutcome::Failed
+        } else if self.cancellation.any() {
+            RecordedOutcome::Cancelled
+        } else {
+            RecordedOutcome::Successful
         }
     }
 
@@ -227,18 +365,182 @@ impl Aggregate {
         for entry in &mut self.entries[..len] {
             visitor(&mut entry.description);
         }
-        let len = usize::from(self.operation_len).min(self.operation.len());
+        let len = usize::from(self.operation_len).min(OPERATION_ENTRIES);
         for entry in &mut self.operation[..len] {
             visitor(&mut entry.description);
         }
     }
 }
 
+/// What the positions of a collection or reduction combine and when they become ready (ADR-018
+/// F.2, F.6), fixed at admission: per position its operands — `LEAF | k` for element `k` of the
+/// input Array, `j` for the result of position `j`, [`NO_POSITION`] for none — and the position
+/// that consumes its result. A position is ready once every operand that is a result is there.
+/// Positions are the aggregation order: input positions for a collection, fold positions for a
+/// fold, left-to-right postorder for a tree (§12.7).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Topology {
+    /// Per position, its two operands.
+    pub operands: Vec<[u32; 2]>,
+    /// Per position, the position consuming its result, or [`NO_POSITION`].
+    pub consumer: Vec<u32>,
+}
+
+impl Topology {
+    /// A collection of `count` invocations, position `i` taking input element `i` (§11.4).
+    pub fn collection(count: u32) -> Topology {
+        Topology {
+            operands: (0..count).map(|i| [LEAF | i, NO_POSITION]).collect(),
+            consumer: vec![NO_POSITION; count as usize],
+        }
+    }
+
+    /// A sequential fold over `count` inputs (§12.2): the input Array holds `initial` and then the
+    /// elements, position `i` combines the accumulator — `initial` for position 0, the result of
+    /// position `i − 1` otherwise — with input element `i`, and its result is position `i + 1`'s
+    /// accumulator.
+    pub fn fold(count: u32) -> Topology {
+        let operands = (0..count)
+            .map(|i| {
+                let accumulator = if i == 0 { LEAF } else { i - 1 };
+                [accumulator, LEAF | (i + 1)]
+            })
+            .collect();
+        let consumer = (0..count)
+            .map(|i| if i + 1 < count { i + 1 } else { NO_POSITION })
+            .collect();
+        Topology { operands, consumer }
+    }
+
+    /// The fixed tree over `count` inputs (§12.3): the leaves are `initial` and the elements (the
+    /// input Array's `count + 1` elements, in order); at each level adjacent leaves or results are
+    /// paired left to right, each pair one combining node, an unpaired last element promoted
+    /// unchanged; the tree depends on `count` alone. The `count` nodes are numbered in
+    /// left-to-right postorder, the root last.
+    pub fn fixed_tree(count: u32) -> Topology {
+        if count == 0 {
+            return Topology::default();
+        }
+        // Build level by level with provisional node ids, then renumber in postorder.
+        let mut built: Vec<[u32; 2]> = Vec::with_capacity(count as usize);
+        let mut level: Vec<u32> = (0..=count).map(|k| LEAF | k).collect();
+        while level.len() > 1 {
+            let mut next = Vec::with_capacity(level.len().div_ceil(2));
+            for pair in level.chunks(2) {
+                if let [left, right] = *pair {
+                    next.push(built.len() as u32);
+                    built.push([left, right]);
+                } else {
+                    next.push(pair[0]);
+                }
+            }
+            level = next;
+        }
+        let root = level[0];
+        let mut position = vec![NO_POSITION; built.len()];
+        let mut next_position = 0u32;
+        // Iterative postorder: (node, children visited?).
+        let mut stack = vec![(root, false)];
+        while let Some((node, expanded)) = stack.pop() {
+            if node & LEAF != 0 {
+                continue;
+            }
+            if expanded {
+                position[node as usize] = next_position;
+                next_position += 1;
+                continue;
+            }
+            let [left, right] = built[node as usize];
+            stack.push((node, true));
+            stack.push((right, false));
+            stack.push((left, false));
+        }
+        let renumber = |operand: u32| {
+            if operand & LEAF != 0 {
+                operand
+            } else {
+                position[operand as usize]
+            }
+        };
+        let mut operands = vec![[NO_POSITION; 2]; built.len()];
+        let mut consumer = vec![NO_POSITION; built.len()];
+        for (node, &[left, right]) in built.iter().enumerate() {
+            let p = position[node] as usize;
+            operands[p] = [renumber(left), renumber(right)];
+            for operand in [left, right] {
+                if operand & LEAF == 0 {
+                    consumer[position[operand as usize] as usize] = p as u32;
+                }
+            }
+        }
+        Topology { operands, consumer }
+    }
+
+    /// The number of positions.
+    pub fn len(&self) -> usize {
+        self.operands.len()
+    }
+
+    /// Whether there is no position.
+    pub fn is_empty(&self) -> bool {
+        self.operands.is_empty()
+    }
+
+    /// How many operands of `position` are results of other positions.
+    fn pending_of(&self, position: usize) -> u8 {
+        self.operands[position]
+            .iter()
+            .filter(|&&o| o != NO_POSITION && o & LEAF == 0)
+            .count() as u8
+    }
+}
+
+/// What [`crate::Ledger::accept_scope`] needs (ADR-018 E.2, F.2): everything settlement and exit
+/// need, prepared before acceptance (the vectors grow here, never later).
+#[derive(Debug)]
+pub struct ScopeInit {
+    /// The operation.
+    pub kind: ScopeKind,
+    /// The owner's pid.
+    pub owner: Pid,
+    /// The actor whose turn owns the operation, if any (§14, H).
+    pub owner_actor: Option<ActorId>,
+    /// The owner's band, which every member inherits (§6.2, E.9).
+    pub band: u8,
+    /// The owner's pool, which every member inherits (§6.2, E.9).
+    pub pool: PoolId,
+    /// The cancellation word every member polls (E.4).
+    pub cancel: Arc<AtomicBool>,
+    /// A collection's or reduction's pid block: position `i` is pid `base_pid + i` (F.2); a
+    /// task scope's is `Pid(0)`.
+    pub base_pid: Pid,
+    /// A collection's or reduction's positions; empty for a task scope.
+    pub topology: Topology,
+    /// Tag credits secured for positions not materialised yet (D.2; G.3).
+    pub credits: u32,
+    /// A transfer collection's endpoint per position (F.5); empty otherwise.
+    pub endpoints: Vec<EndpointIdx>,
+    /// The `task_scope` handle, or `Oop::NULL`.
+    pub handle: Oop,
+    /// The result Array (a collection's results, a reduction's node results), or `Oop::NULL`.
+    pub results: Oop,
+    /// The input snapshot Array, or `Oop::NULL`.
+    pub inputs: Oop,
+    /// The preallocated minimal `StructuredFailure` (D.5, row 7), or `Oop::NULL`.
+    pub minimal_failure: Oop,
+    /// The callbacks' `SafeCallable` (the common capture template, F.2), or `Oop::NULL`.
+    pub callable: Oop,
+    /// The dynamic-binding snapshot (`key, value` pairs in an Array, E.9), or `Oop::NULL`.
+    pub bindings: Oop,
+    /// The receiver of a collection operation (`parallelDo:` answers it), or `Oop::NULL`.
+    pub receiver: Oop,
+}
+
 /// One structured operation from admission to exit (ADR-018 E.2): its lifecycle, kind and
-/// owner, the cancellation word its members poll (E.4), its members — the fork chain, or a
-/// collection's pid block and per-position states and leases —, the unsettled count, the
-/// aggregate, the recorded outcome, the owner's waiters, and its oops. Everything settlement and
-/// exit need is secured at admission (D.2).
+/// owner, the cancellation word its members poll (E.4), its members — a task scope's forks by
+/// position, or a collection's pid block, per-position states, operands and leases —, the
+/// unsettled count, the aggregate, the recorded outcome, the owner's waiters, and its oops.
+/// Everything settlement and exit need is secured at admission (D.2).
 #[derive(Debug)]
 pub struct ScopeRecord {
     /// Lifecycle ([`ScopeState`]).
@@ -249,22 +551,34 @@ pub struct ScopeRecord {
     pub owner: Pid,
     /// The actor whose turn owns the operation, if any (§14, H).
     pub owner_actor: Option<ActorId>,
+    /// The owner's band, which every member inherits (§6.2, E.9).
+    pub band: u8,
+    /// The owner's pool, which every member inherits (§6.2, E.9).
+    pub pool: PoolId,
     /// The cancellation word every member polls as its own, sticky (E.4): a fork's
     /// `ChildRecord.requested` is the same word.
     pub cancel: Arc<AtomicBool>,
-    /// Forks: the first record of the chain through `ChildRecord.settle_next`.
-    pub first_fork: Option<ChildIdx>,
-    /// Forks: the positions handed out so far (the next fork's position).
-    pub forks: u32,
+    /// Forks: each fork's pid by position (the members a cancellation wakes).
+    pub members: Vec<Pid>,
     /// A collection's pid block: position `i` is pid `base_pid + i` (F.2).
     pub base_pid: Pid,
-    /// A collection's or reduction's number of positions.
+    /// A collection's or reduction's number of positions (a task scope's forks so far).
     pub count: u32,
-    /// The per-position states ([`PositionState`]), secured at admission.
+    /// The per-position states ([`PositionState`]), secured at admission (grown by each fork).
     pub positions: Vec<AtomicU8>,
     /// The per-position leases, secured at admission (`None` without a plan).
     pub position_leases: Vec<Option<LeaseIdx>>,
-    /// Members not yet settled; the owner is woken when it reaches zero.
+    /// Per position, its operands ([`Topology::operands`]).
+    pub operands: Vec<[u32; 2]>,
+    /// Per position, the position consuming its result ([`Topology::consumer`]).
+    pub consumer: Vec<u32>,
+    /// Per position, the operands that are results not available yet.
+    pending: Vec<u8>,
+    /// The ready stack: per position, the next ready position ([`NO_POSITION`] ends it).
+    ready_next: Vec<u32>,
+    /// The top of the ready stack.
+    ready_head: u32,
+    /// Members not yet settled; the owner is woken when it reaches zero in a closed scope.
     pub unsettled: AtomicU32,
     /// The failure aggregate (D.5).
     pub aggregate: Aggregate,
@@ -272,6 +586,20 @@ pub struct ScopeRecord {
     pub recorded: Option<RecordedOutcome>,
     /// Whether the recorded outcome has been delivered (E.5, E.6).
     pub delivered: bool,
+    /// Whether the owner has arrived at `#collectionAdmitted` (a collection's or reduction's
+    /// join arrives there once, on its first step; ADR-018 I).
+    pub arrived: bool,
+    /// Whether a transfer collection's handoff has been accepted (F.5, §11.9.3): its result
+    /// collection is in `results` and its units are the invoker's.
+    pub handed_off: bool,
+    /// Whether row 7's fallback is in effect: every delivery signals the preallocated minimal
+    /// failure (D.5).
+    pub fallback: bool,
+    /// Tag credits held for positions not materialised yet (D.2): returned by the owner when it
+    /// frees the record.
+    pub credits: u32,
+    /// A transfer collection's endpoint per position (F.5).
+    pub endpoints: Vec<EndpointIdx>,
     /// The owner, waiting in a join or at exit (`WaitReason::Scope`).
     pub waiters: WaitList,
     /// The `task_scope` handle, or `Oop::NULL` for a collection (a ledger root).
@@ -282,6 +610,15 @@ pub struct ScopeRecord {
     pub inputs: Oop,
     /// The minimal `StructuredFailure` preallocated at admission (D.5, row 7), or `Oop::NULL`.
     pub minimal_failure: Oop,
+    /// The callbacks' `SafeCallable` (a ledger root), or `Oop::NULL`.
+    pub callable: Oop,
+    /// The dynamic-binding snapshot (a ledger root), or `Oop::NULL`.
+    pub bindings: Oop,
+    /// The receiver of a collection operation (a ledger root), or `Oop::NULL`.
+    pub receiver: Oop,
+    /// The `ScopeFailure` a join delivered last (a ledger root), or `Oop::NULL`: a failure
+    /// escaping the body that is this very exception is not wrapped again at exit (§10.8).
+    pub delivered_failure: Oop,
 }
 
 impl ScopeRecord {
@@ -290,73 +627,919 @@ impl ScopeRecord {
         ScopeState::from_u8(self.state.load(Ordering::Acquire))
     }
 
+    /// The state of `position`.
+    pub fn position_state(&self, position: u32) -> Option<PositionState> {
+        self.positions
+            .get(position as usize)
+            .map(|s| PositionState::from_u8(s.load(Ordering::Acquire)))
+    }
+
+    /// The pid of the member at `position`: a fork's, or `base_pid + position`.
+    pub fn member_pid(&self, position: u32) -> Pid {
+        match self.kind {
+            ScopeKind::Forks => self
+                .members
+                .get(position as usize)
+                .copied()
+                .unwrap_or(Pid(0)),
+            _ => Pid(self.base_pid.0 + u64::from(position)),
+        }
+    }
+
+    /// The pid of the first member that has not settled (the known edge of a `#scope` wait,
+    /// ADR-018 J), if any.
+    pub fn first_unsettled(&self) -> Option<Pid> {
+        (0..self.positions.len() as u32)
+            .find(|&p| self.position_state(p).is_some_and(|s| !s.is_settled()))
+            .map(|p| self.member_pid(p))
+    }
+
+    /// Whether the cancellation word is set.
+    pub fn is_cancelled(&self) -> bool {
+        self.cancel.load(Ordering::Acquire)
+    }
+
+    fn set_position(&self, position: u32, state: PositionState) {
+        if let Some(s) = self.positions.get(position as usize) {
+            s.store(state as u8, Ordering::Release);
+        }
+    }
+
+    fn push_ready(&mut self, position: u32) {
+        self.set_position(position, PositionState::Ready);
+        self.ready_next[position as usize] = self.ready_head;
+        self.ready_head = position;
+    }
+
+    /// Records the outcome if the scope is closed and nothing is unsettled; answers whether it
+    /// did (the caller wakes the owner).
+    fn try_record(&mut self) -> bool {
+        if self.state() != ScopeState::Settling || self.unsettled.load(Ordering::Acquire) != 0 {
+            return false;
+        }
+        self.recorded = Some(self.aggregate.arbitrate());
+        self.state
+            .store(ScopeState::Settled as u8, Ordering::Release);
+        true
+    }
+
+    /// Sets the cancellation word (E.4) if it is not set yet: wakes every running member and
+    /// settles every position that has not started cancelled, without running it (Companion
+    /// §4.5). Answers whether this call set the word. Allocation-free.
+    fn cancel_members(&mut self, wake: &mut dyn FnMut(Pid)) -> bool {
+        if self.cancel.swap(true, Ordering::AcqRel) {
+            return false;
+        }
+        let mut never_started = 0u32;
+        for position in 0..self.positions.len() as u32 {
+            match self.position_state(position) {
+                Some(PositionState::Running) => wake(self.member_pid(position)),
+                Some(PositionState::Unstarted | PositionState::Ready) => {
+                    self.set_position(position, PositionState::Cancelled);
+                    never_started += 1;
+                }
+                _ => {}
+            }
+        }
+        self.ready_head = NO_POSITION;
+        if never_started > 0 {
+            self.aggregate.cancellation.child_cancelled = true;
+            self.unsettled.fetch_sub(never_started, Ordering::AcqRel);
+        }
+        true
+    }
+
     /// Visits the record's oops.
     pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
         visitor(&mut self.handle);
         visitor(&mut self.results);
         visitor(&mut self.inputs);
         visitor(&mut self.minimal_failure);
+        visitor(&mut self.callable);
+        visitor(&mut self.bindings);
+        visitor(&mut self.receiver);
+        visitor(&mut self.delivered_failure);
         self.aggregate.trace(visitor);
     }
+}
+
+/// Why a scope's cancellation is requested by the runtime ([`crate::Ledger::cancel_scope`], E.4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CancelSource {
+    /// The owner's cancellation was accepted by a join or a scope's exit (E.5): C.
+    OwnerAccepted,
+    /// The scope's body failed or its cancellation was accepted at exit (E.6); `cancelled`
+    /// records the body's accepted cancellation as C.
+    Body {
+        /// Whether the body's cancellation was accepted (C), rather than a failure.
+        cancelled: bool,
+    },
+    /// An operation-level failure (Companion §4.5): recorded apart from child failures.
+    Operation(FailureEntry),
+    /// The owner ended fatally (D.6): the outcome will never be observed.
+    Fatal,
+}
+
+/// What [`crate::Ledger::settle_member`] did.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MemberSettled {
+    /// This settlement set the cancellation word (a failure or cancellation was established).
+    pub cancelled: bool,
+    /// The scope reached `Settled`; its owner has been woken.
+    pub settled: bool,
+    /// A reduction position this settlement made ready (it is on the ready stack, to be
+    /// claimed and materialised).
+    pub ready: Option<u32>,
+}
+
+/// The slab of scope records and the scopes reserved but not yet accepted.
+#[derive(Debug, Default)]
+pub(crate) struct ScopeSlab {
+    pub(crate) slab: Slab<ScopeRecord>,
+    pub(crate) reserved: u32,
+}
+
+impl Ledger {
+    /// Grows the scope slab for `n` reserved records (outside acceptance; [`Ledger::reserve`]).
+    pub(crate) fn reserve_scope_slots(&self, n: u32) {
+        let mut scopes = lock(&self.scopes);
+        scopes.reserved += n;
+        let total = scopes.slab.len() + scopes.reserved as usize;
+        scopes.slab.ensure_capacity(total);
+    }
+
+    /// Releases `n` reserved but unaccepted scope slots (a dropped [`Reservation`]).
+    pub(crate) fn release_scope_slots(&self, n: u32) {
+        let mut scopes = lock(&self.scopes);
+        scopes.reserved = scopes.reserved.saturating_sub(n);
+    }
+
+    /// Flips one reserved scope into a record (ADR-018 E.2, F.2): an `Open` task scope with no
+    /// member yet, or a collection or reduction whose every position is an obligation from here
+    /// on — `Settling` from the start, since nothing joins it later —, the positions whose
+    /// operands are all there ready (pushed so that they are claimed in ascending order).
+    ///
+    /// # Panics
+    ///
+    /// When `reservation` holds no scope capacity (a programming error, never exhaustion).
+    pub fn accept_scope(&self, reservation: &mut Reservation<'_>, init: ScopeInit) -> ScopeIdx {
+        assert!(
+            reservation.scopes > 0,
+            "accept_scope without a reserved scope record"
+        );
+        let count = init.topology.len();
+        let pending: Vec<u8> = (0..count).map(|p| init.topology.pending_of(p)).collect();
+        let mut record = ScopeRecord {
+            state: AtomicU8::new(ScopeState::Open as u8),
+            kind: init.kind,
+            owner: init.owner,
+            owner_actor: init.owner_actor,
+            band: init.band,
+            pool: init.pool,
+            cancel: init.cancel,
+            members: Vec::new(),
+            base_pid: init.base_pid,
+            count: count as u32,
+            positions: (0..count)
+                .map(|_| AtomicU8::new(PositionState::Unstarted as u8))
+                .collect(),
+            position_leases: vec![None; count],
+            operands: init.topology.operands,
+            consumer: init.topology.consumer,
+            pending,
+            ready_next: vec![NO_POSITION; count],
+            ready_head: NO_POSITION,
+            unsettled: AtomicU32::new(count as u32),
+            aggregate: Aggregate::new(),
+            recorded: None,
+            delivered: false,
+            arrived: false,
+            handed_off: false,
+            fallback: false,
+            credits: init.credits,
+            endpoints: init.endpoints,
+            waiters: WaitList::new(),
+            handle: init.handle,
+            results: init.results,
+            inputs: init.inputs,
+            minimal_failure: init.minimal_failure,
+            callable: init.callable,
+            bindings: init.bindings,
+            receiver: init.receiver,
+            delivered_failure: Oop::NULL,
+        };
+        // A collection's or reduction's members are all established at admission: it is closed
+        // from the start, and its last settlement records the outcome. A task scope is open until
+        // its first join or its exit (§10.2).
+        if init.kind != ScopeKind::Forks {
+            record
+                .state
+                .store(ScopeState::Settling as u8, Ordering::Release);
+        }
+        for position in (0..count).rev() {
+            if record.pending[position] == 0 {
+                record.push_ready(position as u32);
+            }
+        }
+        let mut scopes = lock(&self.scopes);
+        let (slot, generation) = scopes
+            .slab
+            .insert(record)
+            .expect("reserved capacity is present");
+        scopes.reserved = scopes.reserved.saturating_sub(1);
+        drop(scopes);
+        reservation.scopes -= 1;
+        ScopeIdx::new(slot, generation)
+    }
+
+    /// Accepts one fork of the open task scope `scope` (ADR-018 E.3, Companion §4.2): the child
+    /// record from `reservation`, linked to the scope with its position (the next one), its
+    /// state `Running` and the scope's unsettled count raised. `None` when the scope is gone or
+    /// no longer open — nothing is accepted then.
+    pub fn accept_fork(
+        &self,
+        reservation: &mut Reservation<'_>,
+        scope: ScopeIdx,
+        init: ChildInit,
+    ) -> Option<(ChildIdx, u32)> {
+        let mut scopes = lock(&self.scopes);
+        let record = scopes.slab.get_mut(scope.slot, scope.generation)?;
+        if record.state() != ScopeState::Open {
+            return None;
+        }
+        let position = record.members.len() as u32;
+        let pid = init.pid;
+        let idx = self.accept_child(reservation, init);
+        self.with_child_mut(idx, |r| {
+            r.scope = Some(scope);
+            r.position = position;
+        });
+        record.members.push(pid);
+        record
+            .positions
+            .push(AtomicU8::new(PositionState::Running as u8));
+        record.position_leases.push(None);
+        record.count = position + 1;
+        record.unsettled.fetch_add(1, Ordering::AcqRel);
+        Some((idx, position))
+    }
+
+    /// The scope and position of fork `idx`, if its record lives and is a fork.
+    pub fn fork_of(&self, idx: ChildIdx) -> Option<(ScopeIdx, u32)> {
+        self.with_child(idx, |r| r.scope.map(|s| (s, r.position)))
+            .flatten()
+    }
+
+    /// Runs `f` on scope `idx` under the slab's lock; `None` for a stale index.
+    pub fn with_scope<R>(&self, idx: ScopeIdx, f: impl FnOnce(&ScopeRecord) -> R) -> Option<R> {
+        lock(&self.scopes).slab.get(idx.slot, idx.generation).map(f)
+    }
+
+    /// Runs `f` on scope `idx`, mutably, under the slab's lock; `None` for a stale index.
+    pub fn with_scope_mut<R>(
+        &self,
+        idx: ScopeIdx,
+        f: impl FnOnce(&mut ScopeRecord) -> R,
+    ) -> Option<R> {
+        lock(&self.scopes)
+            .slab
+            .get_mut(idx.slot, idx.generation)
+            .map(f)
+    }
+
+    /// The state of scope `idx`, or `None` once its record is freed.
+    pub fn scope_state(&self, idx: ScopeIdx) -> Option<ScopeState> {
+        self.with_scope(idx, ScopeRecord::state)
+    }
+
+    /// The cancellation word of scope `idx` (E.4).
+    pub fn scope_word(&self, idx: ScopeIdx) -> Option<Arc<AtomicBool>> {
+        self.with_scope(idx, |r| Arc::clone(&r.cancel))
+    }
+
+    /// Closes scope `idx` (the first join or the exit, §10.2): `Open` becomes `Settling`, and
+    /// `Settled` at once when nothing is unsettled, the outcome recorded. Answers the state.
+    pub fn close_scope(&self, idx: ScopeIdx) -> Option<ScopeState> {
+        self.with_scope_mut(idx, |r| {
+            if r.state() == ScopeState::Open {
+                r.state.store(ScopeState::Settling as u8, Ordering::Release);
+            }
+            r.try_record();
+            r.state()
+        })
+    }
+
+    /// Records `pid` as waiting for scope `idx` to settle (`WaitReason::Scope`): `false` when the
+    /// scope has settled meanwhile or is gone, in which case the caller reads it instead of
+    /// parking. Checked and pushed under the lock settlement takes, so no wake is lost.
+    pub fn push_scope_waiter(&self, idx: ScopeIdx, pid: Pid) -> bool {
+        self.with_scope_mut(idx, |r| {
+            if r.state() != ScopeState::Settling {
+                return false;
+            }
+            r.waiters.push(pid);
+            true
+        })
+        .unwrap_or(false)
+    }
+
+    /// Requests the cancellation of scope `idx`'s unfinished members on the runtime's behalf
+    /// (E.4, E.6, D.6, Companion §4.5): records the source — C for the owner's accepted
+    /// cancellation or the body's, an operation-level failure apart from child failures — sets
+    /// the word, wakes every running member through `wake` and settles every position that has
+    /// not started cancelled. When that settles a closed scope, the outcome is recorded and the
+    /// owner's waiters are handed to `wake_owner`. Answers whether the source was incorporated:
+    /// `false` once the outcome is recorded — a recorded outcome never changes (§10.7), so a
+    /// cancellation accepted by a repeated join is that observation's alone —, `None` for a stale
+    /// index. Allocation-free.
+    pub fn cancel_scope(
+        &self,
+        idx: ScopeIdx,
+        source: CancelSource,
+        mut wake: impl FnMut(Pid),
+        wake_owner: impl FnOnce(&mut WaitList),
+    ) -> Option<bool> {
+        let _zone = NoAllocZone::enter();
+        let mut owner_waiters = None;
+        let incorporated = self.with_scope_mut(idx, |r| {
+            if r.recorded.is_some() {
+                return false;
+            }
+            match source {
+                CancelSource::OwnerAccepted => r.aggregate.cancellation.owner_accepted = true,
+                CancelSource::Body { cancelled } => {
+                    if cancelled {
+                        r.aggregate.cancellation.body_cancelled = true;
+                    }
+                }
+                CancelSource::Operation(entry) => r.aggregate.record_operation_failure(entry),
+                CancelSource::Fatal => {}
+            }
+            r.cancel_members(&mut wake);
+            if r.try_record() {
+                owner_waiters = Some(std::mem::take(&mut r.waiters));
+            }
+            true
+        });
+        if let Some(mut waiters) = owner_waiters {
+            wake_owner(&mut waiters);
+        }
+        incorporated
+    }
+
+    /// Records an operation-level failure established after every member settled but before the
+    /// outcome was delivered — a transfer collection whose handoff cannot be prepared (row 4 of
+    /// §27.6.10, §11.9.5): the failure joins the aggregate apart from the child failures and the
+    /// recorded outcome becomes `Failed` (§8.9; nobody observed it yet). Allocation-free.
+    pub fn fail_operation(&self, idx: ScopeIdx, entry: FailureEntry) -> bool {
+        let _zone = NoAllocZone::enter();
+        self.with_scope_mut(idx, |r| {
+            if r.delivered {
+                return false;
+            }
+            r.aggregate.record_operation_failure(entry);
+            if r.recorded.is_some() {
+                r.recorded = Some(r.aggregate.arbitrate());
+            }
+            true
+        })
+        .unwrap_or(false)
+    }
+
+    /// The settlement of member `position` of scope `idx` with `outcome` (ADR-018 D.3, after the
+    /// member's leases returned and its outcome was published): its position state; a failure
+    /// recorded in the aggregate at its position (`outcome`'s minimal record's position is
+    /// replaced by it), a cancellation as C; either sets the cancellation word, waking the running
+    /// members through `wake` and settling the positions that never started cancelled; a
+    /// reduction's consumer made ready once its operands are there (answered, for the caller to
+    /// claim and materialise); the unsettled count lowered and, in a closed scope at zero, the
+    /// outcome recorded and the owner's waiters handed to `wake_owner`. Allocation-free (a
+    /// [`NoAllocZone`]); `None` for a stale index.
+    pub fn settle_member(
+        &self,
+        idx: ScopeIdx,
+        position: u32,
+        outcome: &Settled,
+        mut wake: impl FnMut(Pid),
+        wake_owner: impl FnOnce(&mut WaitList),
+    ) -> Option<MemberSettled> {
+        let _zone = NoAllocZone::enter();
+        let mut owner_waiters = None;
+        let done = self.with_scope_mut(idx, |r| {
+            let mut done = MemberSettled::default();
+            let already = r.position_state(position).is_none_or(|s| s.is_settled());
+            if already {
+                return done;
+            }
+            match *outcome {
+                Settled::Succeeded(_) => {
+                    r.set_position(position, PositionState::Succeeded);
+                    if let Some(&consumer) = r.consumer.get(position as usize)
+                        && consumer != NO_POSITION
+                        && let Some(pending) = r.pending.get_mut(consumer as usize)
+                    {
+                        *pending = pending.saturating_sub(1);
+                        if *pending == 0
+                            && !r.is_cancelled()
+                            && r.position_state(consumer) == Some(PositionState::Unstarted)
+                        {
+                            r.push_ready(consumer);
+                            done.ready = Some(consumer);
+                        }
+                    }
+                }
+                Settled::Failed(description, minimal) => {
+                    r.set_position(position, PositionState::Failed);
+                    let minimal = MinimalFailure {
+                        position: u64::from(position),
+                        ..minimal
+                    };
+                    r.aggregate.record_failure(FailureEntry {
+                        minimal,
+                        description,
+                    });
+                    done.cancelled = r.cancel_members(&mut wake);
+                }
+                Settled::Cancelled(_) => {
+                    r.set_position(position, PositionState::Cancelled);
+                    r.aggregate.cancellation.child_cancelled = true;
+                    done.cancelled = r.cancel_members(&mut wake);
+                }
+            }
+            r.unsettled.fetch_sub(1, Ordering::AcqRel);
+            if r.try_record() {
+                owner_waiters = Some(std::mem::take(&mut r.waiters));
+                done.settled = true;
+            }
+            done
+        })?;
+        if let Some(mut waiters) = owner_waiters {
+            wake_owner(&mut waiters);
+        }
+        Some(done)
+    }
+
+    /// Claims up to `out.len()` ready positions of scope `idx` for materialisation (ADR-018 F.3,
+    /// G.1): each becomes `Running` and is written to `out`, in readiness order (ascending for a
+    /// collection admitted at once). Answers how many; none once the word is set (the positions
+    /// that never started were settled cancelled with it) or for a stale index. Allocation-free.
+    pub fn claim_positions(&self, idx: ScopeIdx, out: &mut [u32]) -> usize {
+        self.with_scope_mut(idx, |r| {
+            let mut n = 0;
+            while n < out.len() && r.ready_head != NO_POSITION && !r.is_cancelled() {
+                let position = r.ready_head;
+                r.ready_head = r.ready_next[position as usize];
+                r.ready_next[position as usize] = NO_POSITION;
+                r.set_position(position, PositionState::Running);
+                out[n] = position;
+                n += 1;
+            }
+            n
+        })
+        .unwrap_or(0)
+    }
+
+    /// Spends one of scope `idx`'s tag credits for a materialised position (D.2): answers whether
+    /// one was held.
+    pub fn spend_scope_credit(&self, idx: ScopeIdx) -> bool {
+        self.with_scope_mut(idx, |r| {
+            if r.credits == 0 {
+                return false;
+            }
+            r.credits -= 1;
+            true
+        })
+        .unwrap_or(false)
+    }
+
+    /// Frees scope `idx`'s record (the exit of E.6, a collection's delivery, D.6): answers the tag
+    /// credits it still held, which the caller hands back to the authority tables (D.2), or
+    /// `None` for a stale index.
+    pub fn free_scope(&self, idx: ScopeIdx) -> Option<u32> {
+        let record = lock(&self.scopes).slab.remove(idx.slot, idx.generation)?;
+        self.committed_scopes.fetch_sub(1, Ordering::AcqRel);
+        let credits = record.credits;
+        drop(record);
+        Some(credits)
+    }
+
+    /// The scopes, collections and reductions `owner` owns that are still live (D.6: a process
+    /// that ends fatally settles them first).
+    pub fn scopes_owned_by(&self, owner: Pid) -> Vec<ScopeIdx> {
+        let scopes = lock(&self.scopes);
+        let mut owned = Vec::new();
+        for slot in 0..scopes.slab.capacity() as u32 {
+            if let Some((generation, record)) = scopes.slab.entry_at(slot)
+                && record.owner == owner
+            {
+                owned.push(ScopeIdx::new(slot, generation));
+            }
+        }
+        owned
+    }
+
+    /// Live scope records (`ledgerCounts`' `scopes`, `RuntimeDiagnostics scopes`).
+    pub fn scope_count(&self) -> u32 {
+        lock(&self.scopes).slab.len() as u32
+    }
+
+    /// A row per live structured operation for `RuntimeDiagnostics scopes` (ADR-018 K): kind,
+    /// state, owner, positions and unsettled members — counts and pids, never contents.
+    pub fn scopes_snapshot(&self) -> Vec<ScopeInfo> {
+        lock(&self.scopes)
+            .slab
+            .iter()
+            .map(|r| ScopeInfo {
+                kind: r.kind,
+                state: r.state(),
+                owner: r.owner,
+                positions: r.positions.len() as u32,
+                unsettled: r.unsettled.load(Ordering::Acquire),
+                cancelled: r.is_cancelled(),
+            })
+            .collect()
+    }
+
+    /// Visits every oop the scope records hold.
+    pub(crate) fn trace_scopes(&self, visitor: &mut dyn FnMut(&mut Oop)) {
+        for record in lock(&self.scopes).slab.iter_mut() {
+            record.trace(visitor);
+        }
+    }
+}
+
+/// One row of [`crate::Ledger::scopes_snapshot`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ScopeInfo {
+    /// The operation.
+    pub kind: ScopeKind,
+    /// Its lifecycle.
+    pub state: ScopeState,
+    /// The owner's pid.
+    pub owner: Pid,
+    /// Its positions (a task scope's forks so far).
+    pub positions: u32,
+    /// Members not settled yet.
+    pub unsettled: u32,
+    /// Whether the cancellation word is set.
+    pub cancelled: bool,
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{Capacities, Plan, Reason, flags};
+
+    fn entry(position: u64) -> FailureEntry {
+        FailureEntry {
+            minimal: MinimalFailure {
+                position,
+                ..MinimalFailure::new(Reason::ApplicationExhaustion, position + 100)
+            },
+            description: Oop::small_integer(position as i64).unwrap(),
+        }
+    }
 
     #[test]
-    fn scope_records_and_aggregates_are_fixed_size_data() {
+    fn the_aggregate_keeps_the_earliest_k_by_position_whatever_the_arrival_order() {
+        // §27.6.6, D.5: forty failures arriving in a scrambled order leave positions 0–15,
+        // sorted, and 24 omitted; any other order leaves the same.
+        let orders: [Vec<u64>; 3] = [
+            (0..40).collect(),
+            (0..40).rev().collect(),
+            (0..40).map(|i| (i * 17) % 40).collect(),
+        ];
+        for order in orders {
+            let mut aggregate = Aggregate::new();
+            for &p in &order {
+                aggregate.record_failure(entry(p));
+            }
+            let kept: Vec<u64> = aggregate
+                .failures()
+                .iter()
+                .map(|e| e.minimal.position)
+                .collect();
+            assert_eq!(kept, (0..16).collect::<Vec<_>>(), "order {order:?}");
+            assert_eq!(aggregate.omitted, 24);
+            assert!(aggregate.failure_present);
+            assert_eq!(aggregate.arbitrate(), RecordedOutcome::Failed);
+        }
+    }
+
+    #[test]
+    fn arbitration_is_failure_over_cancellation_over_success() {
         let mut aggregate = Aggregate::new();
-        assert_eq!(aggregate, Aggregate::default());
-        assert_eq!(aggregate.entries.len(), AGGREGATE_ENTRIES);
-        aggregate.len = 2;
-        aggregate.entries[0].description = Oop::small_integer(1).unwrap();
-        aggregate.operation_len = 1;
-        let mut record = ScopeRecord {
-            state: AtomicU8::new(ScopeState::Open as u8),
-            kind: ScopeKind::Forks,
-            owner: Pid(3),
+        assert_eq!(aggregate.arbitrate(), RecordedOutcome::Successful);
+        aggregate.cancellation.owner_accepted = true;
+        assert_eq!(aggregate.arbitrate(), RecordedOutcome::Cancelled);
+        aggregate.record_operation_failure(entry(0));
+        assert_eq!(aggregate.arbitrate(), RecordedOutcome::Failed);
+        assert_eq!(aggregate.failures().len(), 0, "kept apart");
+        assert_eq!(aggregate.operation_failures().len(), 1);
+        for _ in 0..3 {
+            aggregate.record_operation_failure(entry(1));
+        }
+        assert_eq!(aggregate.operation_failures().len(), OPERATION_ENTRIES);
+        assert_eq!(aggregate.omitted_operation, 2);
+        let mut visited = 0;
+        aggregate.trace(&mut |_| visited += 1);
+        assert_eq!(visited, OPERATION_ENTRIES);
+        assert!(!CancelInfo::default().any());
+    }
+
+    #[test]
+    fn topologies_follow_the_contracts_of_section_12() {
+        let collect = Topology::collection(3);
+        assert_eq!(collect.len(), 3);
+        assert!((0..3).all(|p| collect.pending_of(p) == 0));
+        // A fold: one invocation per input, each after its predecessor.
+        let fold = Topology::fold(3);
+        assert_eq!(
+            fold.operands,
+            vec![[LEAF, LEAF | 1], [0, LEAF | 2], [1, LEAF | 3]]
+        );
+        assert_eq!(fold.consumer, vec![1, 2, NO_POSITION]);
+        // The fixed tree over initial, a, b, c, d (§12.3): ((i a)(b c)) d → nodes in postorder:
+        // 0 = (i a), 1 = (b c), 2 = (0 1), 3 = (2 d).
+        let tree = Topology::fixed_tree(4);
+        assert_eq!(
+            tree.operands,
+            vec![
+                [LEAF, LEAF | 1],
+                [LEAF | 2, LEAF | 3],
+                [0, 1],
+                [2, LEAF | 4]
+            ]
+        );
+        assert_eq!(tree.consumer, vec![2, 2, 3, NO_POSITION]);
+        assert_eq!(
+            (0..4).map(|p| tree.pending_of(p)).collect::<Vec<_>>(),
+            vec![0, 0, 2, 1]
+        );
+        // Every node consumes exactly two operands; the leaves appear once, in order.
+        for n in 1..40u32 {
+            let tree = Topology::fixed_tree(n);
+            assert_eq!(tree.len(), n as usize, "n inputs, n nodes");
+            let mut leaves: Vec<u32> = tree
+                .operands
+                .iter()
+                .flatten()
+                .filter(|&&o| o & LEAF != 0)
+                .map(|&o| o & !LEAF)
+                .collect();
+            leaves.sort_unstable();
+            assert_eq!(leaves, (0..=n).collect::<Vec<_>>());
+            assert_eq!(
+                tree.consumer.iter().filter(|&&c| c == NO_POSITION).count(),
+                1,
+                "one root"
+            );
+            assert_eq!(
+                tree.consumer[n as usize - 1],
+                NO_POSITION,
+                "the root is last"
+            );
+            for (p, &[left, right]) in tree.operands.iter().enumerate() {
+                for operand in [left, right] {
+                    if operand & LEAF == 0 {
+                        assert!(operand < p as u32, "postorder: operands first");
+                    }
+                }
+            }
+        }
+        assert!(Topology::fixed_tree(0).is_empty());
+    }
+
+    fn init(kind: ScopeKind, topology: Topology) -> ScopeInit {
+        ScopeInit {
+            kind,
+            owner: Pid(7),
             owner_actor: None,
+            band: 1,
+            pool: PoolId::DEFAULT,
             cancel: Arc::new(AtomicBool::new(false)),
-            first_fork: None,
-            forks: 0,
-            base_pid: Pid(0),
-            count: 0,
-            positions: Vec::new(),
-            position_leases: Vec::new(),
-            unsettled: AtomicU32::new(0),
-            aggregate,
-            recorded: None,
-            delivered: false,
-            waiters: WaitList::new(),
+            base_pid: Pid(100),
+            topology,
+            credits: 0,
+            endpoints: Vec::new(),
             handle: Oop::NULL,
             results: Oop::NULL,
             inputs: Oop::NULL,
             minimal_failure: Oop::NULL,
-        };
-        assert_eq!(record.state(), ScopeState::Open);
-        let mut visited = 0;
-        record.trace(&mut |_| visited += 1);
-        assert_eq!(
-            visited,
-            4 + 2 + 1,
-            "four oops, two entries, one operation entry"
-        );
-        for (v, state) in [
-            ScopeState::Open,
-            ScopeState::Settling,
-            ScopeState::Settled,
-            ScopeState::Exited,
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            assert_eq!(ScopeState::from_u8(v as u8), state);
+            callable: Oop::NULL,
+            bindings: Oop::NULL,
+            receiver: Oop::NULL,
         }
-        assert_eq!(ScopeState::Settling.symbol(), "settling");
-        assert_eq!(PositionState::from_u8(4), PositionState::Failed);
-        assert_eq!(PositionState::from_u8(9), PositionState::Cancelled);
-        assert_eq!(RecordedOutcome::Successful.symbol(), "successful");
-        assert_eq!(CancelInfo::default(), aggregate.cancellation);
+    }
+
+    const ONE_SCOPE: Plan = Plan {
+        children: 0,
+        endpoints: 0,
+        leases: 0,
+        scopes: 1,
+    };
+
+    #[test]
+    fn a_collection_claims_in_order_and_settles_to_its_owner() {
+        let ledger = Ledger::new(Capacities::default());
+        let mut reservation = ledger.reserve(ONE_SCOPE).unwrap();
+        let idx = ledger.accept_scope(
+            &mut reservation,
+            init(ScopeKind::Collect, Topology::collection(3)),
+        );
+        drop(reservation);
+        assert_eq!(ledger.scope_count(), 1);
+        let mut out = [0u32; 8];
+        assert_eq!(ledger.claim_positions(idx, &mut out), 3);
+        assert_eq!(&out[..3], &[0, 1, 2], "ascending");
+        assert_eq!(ledger.claim_positions(idx, &mut out), 0);
+        assert_eq!(
+            ledger.scope_state(idx),
+            Some(ScopeState::Settling),
+            "a collection is closed from its admission"
+        );
+        assert_eq!(ledger.close_scope(idx), Some(ScopeState::Settling));
+        assert!(ledger.push_scope_waiter(idx, Pid(7)));
+        let mut woken = Vec::new();
+        for p in 0..3 {
+            let done = ledger
+                .settle_member(
+                    idx,
+                    p,
+                    &Settled::Succeeded(Oop::NULL),
+                    |_| panic!("no member is woken"),
+                    |w| woken.extend(w.drain()),
+                )
+                .unwrap();
+            assert_eq!(done.settled, p == 2);
+        }
+        assert_eq!(woken, vec![Pid(7)]);
+        assert_eq!(ledger.scope_state(idx), Some(ScopeState::Settled));
+        assert_eq!(
+            ledger.with_scope(idx, |r| r.recorded).flatten(),
+            Some(RecordedOutcome::Successful)
+        );
+        assert_eq!(ledger.free_scope(idx), Some(0));
+        assert_eq!(ledger.scope_count(), 0);
+        assert_eq!(ledger.scope_state(idx), None);
+        assert!(ledger.reserve(ONE_SCOPE).is_ok(), "capacity returned");
+    }
+
+    #[test]
+    fn a_failure_cancels_the_unstarted_and_wakes_the_running() {
+        // Companion §4.5, E.4: a fold's position 0 fails; position 1 and 2 never start and settle
+        // cancelled; the failure is recorded at its position.
+        let ledger = Ledger::new(Capacities::default());
+        let mut reservation = ledger.reserve(ONE_SCOPE).unwrap();
+        let idx = ledger.accept_scope(&mut reservation, init(ScopeKind::Fold, Topology::fold(3)));
+        drop(reservation);
+        let mut out = [0u32; 4];
+        assert_eq!(ledger.claim_positions(idx, &mut out), 1, "only the first");
+        assert_eq!(out[0], 0);
+        ledger.close_scope(idx);
+        let failed = Settled::Failed(
+            Oop::NULL,
+            MinimalFailure::new(Reason::ApplicationExhaustion, 100)
+                .with_flag(flags::DETAIL_OMITTED),
+        );
+        let mut woken = Vec::new();
+        let done = ledger
+            .settle_member(idx, 0, &failed, |p| woken.push(p), |_| {})
+            .unwrap();
+        assert!(done.cancelled && done.settled && done.ready.is_none());
+        assert!(woken.is_empty(), "nobody else runs");
+        ledger.with_scope(idx, |r| {
+            assert!(r.is_cancelled());
+            assert_eq!(r.position_state(1), Some(PositionState::Cancelled));
+            assert_eq!(r.position_state(2), Some(PositionState::Cancelled));
+            assert_eq!(r.recorded, Some(RecordedOutcome::Failed));
+            assert_eq!(r.aggregate.failures()[0].minimal.position, 0);
+            assert!(r.aggregate.cancellation.child_cancelled);
+        });
+        assert_eq!(ledger.claim_positions(idx, &mut out), 0);
+    }
+
+    #[test]
+    fn readiness_follows_the_operands_and_forks_join_one_by_one() {
+        let ledger = Ledger::new(Capacities::default());
+        let mut reservation = ledger.reserve(ONE_SCOPE).unwrap();
+        let tree = ledger.accept_scope(
+            &mut reservation,
+            init(ScopeKind::FixedTree, Topology::fixed_tree(4)),
+        );
+        drop(reservation);
+        let mut out = [0u32; 4];
+        assert_eq!(ledger.claim_positions(tree, &mut out), 2);
+        let ok = Settled::Succeeded(Oop::NULL);
+        let first = ledger.settle_member(tree, 0, &ok, |_| {}, |_| {}).unwrap();
+        assert_eq!(first.ready, None, "node 2 still waits for node 1");
+        let second = ledger.settle_member(tree, 1, &ok, |_| {}, |_| {}).unwrap();
+        assert_eq!(second.ready, Some(2));
+        assert_eq!(ledger.claim_positions(tree, &mut out), 1);
+        assert_eq!(out[0], 2);
+        // A task scope: forks join while it is open, never after it closed.
+        let mut reservation = ledger
+            .reserve(Plan {
+                children: 2,
+                scopes: 1,
+                ..Plan::default()
+            })
+            .unwrap();
+        let scope = ledger.accept_scope(
+            &mut reservation,
+            init(ScopeKind::Forks, Topology::default()),
+        );
+        let child = |pid: u64| crate::ChildInit {
+            pid: Pid(pid),
+            handle: Oop::NULL,
+            requested: ledger.scope_word(scope).unwrap(),
+            hash: 0,
+            id: None,
+            pool: mt_core::PoolId::DEFAULT,
+            base_priority: 1,
+            control_principal: Pid(7),
+            result_mode: crate::ResultMode::Repeated,
+            parent: None,
+            actor: None,
+        };
+        let (a, position) = ledger
+            .accept_fork(&mut reservation, scope, child(20))
+            .unwrap();
+        assert_eq!(position, 0);
+        assert_eq!(ledger.fork_of(a), Some((scope, 0)));
+        assert_eq!(ledger.close_scope(scope), Some(ScopeState::Settling));
+        assert!(
+            ledger
+                .accept_fork(&mut reservation, scope, child(21))
+                .is_none(),
+            "closed: nothing accepted"
+        );
+        assert_eq!(reservation.children(), 1, "the refused fork took nothing");
+        drop(reservation);
+        let mut woken = Vec::new();
+        let cancelled = ledger.cancel_scope(
+            scope,
+            CancelSource::OwnerAccepted,
+            |p| woken.push(p),
+            |_| {},
+        );
+        assert_eq!(cancelled, Some(true));
+        assert_eq!(woken, vec![Pid(20)], "the running fork is woken");
+        assert_eq!(
+            ledger.cancel_scope(
+                scope,
+                CancelSource::Fatal,
+                |_| panic!("set already"),
+                |_| {}
+            ),
+            Some(true)
+        );
+        let done = ledger
+            .settle_member(scope, 0, &Settled::Cancelled(Oop::NULL), |_| {}, |_| {})
+            .unwrap();
+        assert!(done.settled && !done.cancelled);
+        assert_eq!(
+            ledger.with_scope(scope, |r| r.recorded).flatten(),
+            Some(RecordedOutcome::Cancelled)
+        );
+        assert_eq!(
+            ledger.cancel_scope(scope, CancelSource::OwnerAccepted, |_| {}, |_| {}),
+            Some(false),
+            "a recorded outcome never changes"
+        );
+        assert_eq!(ledger.scopes_owned_by(Pid(7)).len(), 2);
+        assert_eq!(ledger.scopes_snapshot().len(), 2);
+    }
+
+    #[test]
+    fn settlement_and_cancellation_allocate_nothing() {
+        // §27.6.8: the guard of mt-heap panics on an allocation inside the zone in debug builds;
+        // here the zone is entered by the calls themselves and the test drives every branch.
+        let ledger = Ledger::new(Capacities::default());
+        let mut reservation = ledger.reserve(ONE_SCOPE).unwrap();
+        let idx = ledger.accept_scope(
+            &mut reservation,
+            init(ScopeKind::Collect, Topology::collection(40)),
+        );
+        drop(reservation);
+        let mut out = [0u32; 40];
+        assert_eq!(ledger.claim_positions(idx, &mut out), 40);
+        ledger.close_scope(idx);
+        for p in 0..40u32 {
+            let outcome = if p % 2 == 0 {
+                Settled::Failed(
+                    Oop::NULL,
+                    MinimalFailure::new(Reason::ApplicationExhaustion, u64::from(p)),
+                )
+            } else {
+                Settled::Succeeded(Oop::NULL)
+            };
+            ledger.settle_member(idx, p, &outcome, |_| {}, |_| {});
+        }
+        ledger.with_scope(idx, |r| {
+            assert_eq!(r.aggregate.failures().len(), AGGREGATE_ENTRIES);
+            assert_eq!(r.aggregate.omitted, 4);
+            assert_eq!(r.state(), ScopeState::Settled);
+        });
     }
 }

@@ -8,10 +8,25 @@
 //! registration, sealing, escrow and boundary validation only. Structural changes that must be
 //! seen by every worker at once (grant acceptance, escrow, discard) are followed by the
 //! quiescence handshake the interpreter runs (`Quiescer`), which flushes every worker's caches.
+//!
+//! # Tag credits and retirement (ADR-018 D.2, G.3; WS-A7)
+//!
+//! A tag credit is one tag an admission secured from the budget (`reserve_tag_credits`) for a
+//! region that may be created later — a child's home region, created at its first allocation
+//! (the child holds the credit in `Process::tag_credit` and settlement hands back an unspent one),
+//! or an actor's home region, created right after its record is accepted.
+//! [`SharedTables::create_region_from_credit`] spends one; a [`TagCredit`] is a credit held by a
+//! local scope, a value with a destructor that hands it back (one atomic decrement,
+//! allocation-free) on every path that does not spend it — `actorSpawn` keeps its home region's
+//! credit in one from its reservation to the region's creation.
+//! [`SharedTables::retire_owners`] is one retirement batch: the candidates are collected under
+//! the read lock, the caller's judgement of the actors runs outside every tables lock (it takes
+//! the ledger's, which is never taken inside the tables' lock outside a world stop, ADR-018 D.1),
+//! and the confirmed regions retire under one write lock.
 
-use std::sync::{RwLock, RwLockReadGuard, RwLockWriteGuard};
+use std::sync::{Arc, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-use mt_core::{ErrorCategory, Oop, Tag};
+use mt_core::{ActorId, ErrorCategory, Oop, Tag};
 
 use crate::barrier::AccessFault;
 use crate::boundary::BoundaryKinds;
@@ -25,6 +40,56 @@ use crate::tables::{
 #[derive(Debug)]
 pub struct SharedTables {
     inner: RwLock<AuthorityTables>,
+}
+
+/// One tag credit an admission secured from the tag budget (ADR-018 D.2, G.3), held by a local
+/// scope: the tag of a region the admitted work creates later, so that the creation cannot fail
+/// for want of a tag. Spent by [`TagCredit::create_region`]; dropped unspent, it hands the credit
+/// back to the budget — one atomic decrement under the read lock, allocation-free — so every path
+/// that refuses the admission after the reservation returns it. Never dropped while its holder
+/// holds the tables' lock.
+#[must_use = "an unspent credit returns to the budget when dropped"]
+pub struct TagCredit {
+    tables: Option<Arc<SharedTables>>,
+}
+
+impl TagCredit {
+    /// Secures one credit from `tables`' budget: `Err` when the tags issued and the credits held
+    /// leave none, and nothing changes.
+    pub fn reserve(tables: &Arc<SharedTables>) -> Result<TagCredit, TagSpaceExhausted> {
+        tables.reserve_tag_credits(1)?;
+        Ok(TagCredit {
+            tables: Some(Arc::clone(tables)),
+        })
+    }
+
+    /// Spends the credit on a fresh region of `domain` and answers it with its root tag
+    /// ([`SharedTables::create_region_from_credit`]). Cannot fail.
+    pub fn create_region(mut self, domain: Domain) -> (RegionId, Tag) {
+        let tables = self.tables.take().expect("an unspent credit");
+        let created = tables.create_region_from_credit(domain);
+        // The credit's reference to the tables goes outside the lock.
+        drop(tables);
+        created
+    }
+}
+
+impl Drop for TagCredit {
+    fn drop(&mut self) {
+        if let Some(tables) = self.tables.take() {
+            tables.return_tag_credits(1);
+        }
+    }
+}
+
+impl std::fmt::Debug for TagCredit {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.tables.is_some() {
+            "TagCredit"
+        } else {
+            "TagCredit(spent)"
+        })
+    }
 }
 
 impl Default for SharedTables {
@@ -70,9 +135,57 @@ impl SharedTables {
         self.read().shared_region()
     }
 
-    /// [`AuthorityTables::create_region`].
+    /// [`AuthorityTables::create_region`]: the uncounted creation of the boot, a restore and the
+    /// tests.
     pub fn create_region(&self, domain: Domain) -> RegionId {
         self.write().create_region(domain)
+    }
+
+    /// [`AuthorityTables::try_create_region`]: run-time creation without a credit, refused
+    /// before any effect once the budget is spent (ADR-018 G.3). Answers the region and the tag
+    /// of its root subdivision, read under the same lock.
+    pub fn try_create_region(&self, domain: Domain) -> Result<(RegionId, Tag), TagSpaceExhausted> {
+        let mut tables = self.write();
+        let region = tables.try_create_region(domain)?;
+        Ok((region, tables.root_tag(region)))
+    }
+
+    /// [`AuthorityTables::create_region_from_credit`]: spends one tag credit the caller holds —
+    /// a process's `tag_credit`, or a [`TagCredit`] — on a fresh region of `domain` and answers it
+    /// with its root tag (ADR-018 D.2, G.3). Cannot fail.
+    pub fn create_region_from_credit(&self, domain: Domain) -> (RegionId, Tag) {
+        let mut tables = self.write();
+        let region = tables.create_region_from_credit(domain);
+        (region, tables.root_tag(region))
+    }
+
+    /// One retirement batch (ADR-018 G.3): every region of `Domain::Process(pid)` for a pid in
+    /// `pids` (forgotten processes, sorted ascending) retires and, when `actor_gone` is given,
+    /// every region of an actor for which it answers `true` (reclaimed). The candidates are
+    /// collected under the read lock, `actor_gone` is asked with no tables lock held, and the
+    /// confirmed regions retire under one write lock ([`AuthorityTables::retire`]). Answers the
+    /// number of regions retired.
+    pub fn retire_owners(
+        &self,
+        pids: &[u64],
+        actor_gone: Option<&dyn Fn(ActorId) -> bool>,
+    ) -> usize {
+        let candidates = self
+            .read()
+            .retirement_candidates(pids, actor_gone.is_some());
+        let confirmed: Vec<RegionId> = candidates
+            .into_iter()
+            .filter(|&(_, domain)| match domain {
+                Domain::Process(_) => true,
+                Domain::Actor(actor) => actor_gone.is_some_and(|gone| gone(actor)),
+                _ => false,
+            })
+            .map(|(region, _)| region)
+            .collect();
+        if confirmed.is_empty() {
+            return 0;
+        }
+        self.write().retire(&confirmed)
     }
 
     /// [`AuthorityTables::region`] (a copy).
@@ -381,5 +494,67 @@ mod tests {
         let tag = t.root_tag(b);
         assert!(t.retire_region(b));
         assert_eq!(t.retired_tag_kind(tag), Some(RetiredKind::Actor));
+    }
+
+    #[test]
+    fn a_tag_credit_is_spent_by_a_creation_or_handed_back_when_dropped() {
+        // ADR-018 D.2, G.3 (WS-A7): a credit secures a tag; spent, it becomes a region's tag;
+        // dropped unspent, it returns to the budget.
+        let t = Arc::new(SharedTables::new());
+        let issued = t.tag_budget().issued;
+        // A credit a process holds as a flag (`Process::tag_credit`) is reserved and spent
+        // through the tables.
+        assert_eq!(t.reserve_tag_credits(1), Ok(()));
+        let (held, _) = t.create_region_from_credit(Domain::Process(3));
+        assert!(t.owns(3, held));
+        assert_eq!(t.tag_budget().credits, 0);
+        let issued = issued + 1;
+        let a = TagCredit::reserve(&t).unwrap();
+        let b = TagCredit::reserve(&t).unwrap();
+        assert_eq!(t.tag_budget().credits, 2);
+        assert_eq!(format!("{a:?}"), "TagCredit");
+        let (region, tag) = a.create_region(Domain::Process(4));
+        assert_eq!(t.root_tag(region), tag);
+        assert!(t.owns(4, region));
+        assert_eq!(
+            (t.tag_budget().issued, t.tag_budget().credits),
+            (issued + 1, 1)
+        );
+        drop(b);
+        assert_eq!(t.tag_budget().credits, 0, "handed back");
+        assert_eq!(Arc::strong_count(&t), 1, "no credit keeps the tables");
+        // A spent budget refuses a credit and a creation before any effect.
+        t.retire_tags(crate::TAG_LIMIT - 1);
+        let c = TagCredit::reserve(&t).unwrap();
+        assert_eq!(
+            TagCredit::reserve(&t).map(|_| ()),
+            Err(TagSpaceExhausted {
+                requested: 1,
+                available: 0
+            })
+        );
+        assert!(t.try_create_region(Domain::Process(5)).is_err());
+        let (late, _) = c.create_region(Domain::Process(5));
+        assert!(t.owns(5, late));
+        assert!(t.try_create_region(Domain::Process(5)).is_err());
+    }
+
+    #[test]
+    fn retirement_batches_retire_forgotten_processes_and_gone_actors() {
+        // ADR-018 G.3 (WS-A7): process regions by the forgotten pids, actor regions by the
+        // caller's judgement, asked outside the tables' lock (the closure reads the tables).
+        let t = SharedTables::new();
+        let (gone, live) = (ActorId::new(1, 0), ActorId::new(2, 0));
+        let p = t.try_create_region(Domain::Process(7)).unwrap().0;
+        let q = t.try_create_region(Domain::Process(8)).unwrap().0;
+        let g = t.try_create_region(Domain::Actor(gone)).unwrap().0;
+        let l = t.try_create_region(Domain::Actor(live)).unwrap().0;
+        assert_eq!(t.retire_owners(&[7], None), 1);
+        assert!(t.region(p).is_none() && t.region(q).is_some());
+        let judge = |actor: ActorId| actor == gone && t.region_count() > 0;
+        assert_eq!(t.retire_owners(&[], Some(&judge)), 1);
+        assert!(t.region(g).is_none() && t.region(l).is_some());
+        assert_eq!(t.retire_owners(&[7, 9], Some(&judge)), 0, "nothing left");
+        assert_eq!(t.region_count(), 3, "shared, q, l");
     }
 }

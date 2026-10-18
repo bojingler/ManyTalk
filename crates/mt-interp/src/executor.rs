@@ -47,6 +47,27 @@
 //! endpoints are abandoned (§4.20.4) — a `Ready` unit goes to managed discard through
 //! `AuthorityTables::discard` — with their records freed once their producers have settled.
 //!
+//! # Structured children (ADR-018 D.3, D.6, E.7, F.3–F.6; WS-F3)
+//!
+//! A fork of a task scope settles as a child whose record names its scope and position
+//! (`Ledger::fork_of`); a callback invocation of a collection or reduction has no child record —
+//! its process carries `Process.invocation` — and settles into its operation's position. At
+//! result assembly a structured child's result is judged by its rule
+//! (`Interpreter::result_rule`): a fork's, a collection's and a reduction's root for the invoker
+//! (`validate_result`), a reduction's intermediate for the invocation that consumes it
+//! (`validate_structured`, §12.6), a `parallelDo:` callback's discarded; a transfer collection's
+//! callback publishes into escrow like a transfer-mode child. Settlement proper follows D.3:
+//! the leases return (`Interpreter::return_all`), an unspent tag credit is handed back, the
+//! outcome is published (a fork's `ScopedResult` through its record, an invocation's result into
+//! the result Array), and the scope records the member — its failure in the aggregate, a failure
+//! or cancellation setting the word every member polls, the owner woken at the last settlement
+//! (`Interpreter::settle_structured_member`). A reduction position that settlement made ready is
+//! materialised after settlement proper, on this worker (G.1's interim). **D.6**: a process that
+//! ends in `Step::Error` while it owns structured operations is not settled at once — their words
+//! are set, the settlement parks on `WaitReason::Scope` until every member has settled
+//! (`Interpreter::settle_owned_operations`), the records are freed, and only then does it settle
+//! `Failed` with the minimal `VmFault`.
+//!
 //! # Turns (ADR-017 C.4)
 //!
 //! A turn of an actor settles exactly as a child, with two rules at result assembly: the init
@@ -74,14 +95,19 @@ use mt_core::{
 };
 use mt_heap::{AllocRequest, Heap, Roots};
 use mt_ledger::{
-    ChildInit, EndpointState, MessageKind, MinimalFailure, Plan, Reason,
+    ChildInit, EndpointState, Holder, MessageKind, MinimalFailure, Plan, Reason,
     Recipient as EndpointRecipient, ResultMode, Settled, WaitList, flags as failure_flags,
 };
 use mt_process::{Process, Termination, WaitReason};
 use mt_sched::{Reach, Scheduler, SlotState};
 
 use crate::runtime::{rt_set_slot, small};
+use crate::structured::ResultRule;
 use crate::{Interpreter, Step, VmError};
+
+/// The positions a driver claims and starts in one step under the parallel executor (ADR-018
+/// G.1, §11.8: a chunk is only a scheduling batch); one in reference mode.
+pub const DRIVER_CHUNK: usize = 16;
 
 /// The trusted failure encoder settlement runs at result assembly (ADR-011 F.2), installed by
 /// `mt_facilities::install` (the encoder lives above this crate): answers `Some(description)`,
@@ -99,6 +125,9 @@ enum SettlePhase {
     Assemble,
     /// Publication is done: settlement proper continues with this outcome.
     Record(Settled),
+    /// A fatal end waits for the members of the structured operations the process owns (ADR-018
+    /// D.6): checked again, then result assembly.
+    Structured,
 }
 
 /// A settlement held at a runtime-internal checkpoint (`#escrowPublishBeforeAcceptance`,
@@ -472,7 +501,8 @@ impl<'vm> Executor<'vm> {
     /// Forgets a settled host process that will not be re-armed: its raw outcome, its host mark
     /// and its slot (`Scheduler::forget_settled`). A process that has not settled is left alone.
     /// A test runner calls this after every test, so a long run keeps nothing per finished test
-    /// (ADR-011 A.2).
+    /// (ADR-011 A.2) — not even the regions: a retirement batch runs at once (ADR-018 G.3), for
+    /// this process and whatever else is pending.
     pub fn forget(&mut self, pid: Pid) {
         if self
             .sched
@@ -481,6 +511,7 @@ impl<'vm> Executor<'vm> {
         {
             self.interp.world_outcomes().remove(&pid.0);
             self.sched.forget_settled(pid);
+            self.interp.retire_settled(true);
         }
     }
 
@@ -497,6 +528,9 @@ impl<'vm> Executor<'vm> {
     /// One scheduling decision of the loop of ADR-011 A.1.
     fn run_one(&mut self) -> Progress {
         self.sched.fire_timers();
+        // Region retirement (ADR-018 G.3): a batch when enough forgotten processes or reclaimed
+        // actors are pending; a few relaxed loads otherwise.
+        self.interp.retire_settled(false);
         let Some(pid) = self.sched.pick(self.worker) else {
             if self.pool_worker {
                 self.idle_wait();
@@ -529,6 +563,9 @@ impl<'vm> Executor<'vm> {
             self.idle_wait();
             return Progress::Idle;
         };
+        if Scheduler::is_driver(pid) {
+            return self.run_driver(pid);
+        }
         let Some(mut process) = self.sched.take(pid) else {
             return Progress::Ran(0);
         };
@@ -603,6 +640,49 @@ impl<'vm> Executor<'vm> {
         Progress::Ran(ran)
     }
 
+    /// One step of the driver `id` (ADR-018 G.1): it claims the next ready positions of its
+    /// operation — one in reference mode, so the seed decides every interleaving, up to
+    /// [`DRIVER_CHUNK`] in parallel mode (§11.8) — and materialises every one of them at once as a
+    /// process runnable on this worker, where thieves may take it, then goes back into its band
+    /// behind them, so it never keeps a claimed position unstarted while an invocation of its
+    /// runs (§27.4). Once the operation's word is set the materialisation settles a claimed
+    /// position cancelled instead. A driver that finds nothing ready retires, unless a position
+    /// became ready meanwhile (`Scheduler::retire_driver`). A driver has no process: an empty one
+    /// stands in as the materialisation's rooted creator.
+    fn run_driver(&mut self, id: Pid) -> Progress {
+        let Some(scope) = self.sched.driver_scope(id) else {
+            return Progress::Ran(0);
+        };
+        let chunk = if self.is_parallel() { DRIVER_CHUNK } else { 1 };
+        let ledger = Arc::clone(&self.interp.ledger);
+        let mut claimed = [0u32; DRIVER_CHUNK];
+        let mut n = ledger.claim_positions(scope, &mut claimed[..chunk]);
+        if n == 0 {
+            let retired = self.sched.retire_driver(id, scope, || {
+                ledger.claim_positions(scope, &mut claimed[..1]) == 1
+            });
+            if retired {
+                return Progress::Ran(0);
+            }
+            n = 1;
+        }
+        let takes_authority = self.interp.takes_authority(self.heap, scope);
+        let mut anchor = Process::new(0, Oop::NULL, mt_authority::AuthorityContext::unbound(0));
+        if let Err(error) = self.interp.materialise_claimed(
+            self.heap,
+            &mut anchor,
+            scope,
+            &claimed[..n],
+            takes_authority,
+        ) {
+            self.interp.host_mut().report_unhandled(&format!(
+                "an invocation of a structured operation could not start: {error}"
+            ));
+        }
+        self.sched.requeue_driver(id);
+        Progress::Ran(n as u64)
+    }
+
     /// Settlement of ADR-011 C.3 (see the module documentation): result assembly, which may
     /// allocate and may park at a settlement checkpoint, then the allocation-free settlement
     /// proper. Cancellation is masked from here on (§8.4: mandatory settlement).
@@ -618,6 +698,29 @@ impl<'vm> Executor<'vm> {
     }
 
     fn settle_from(&mut self, pid: Pid, mut process: Box<Process>, raw: Step, phase: SettlePhase) {
+        // ADR-018 D.6: a process that ends fatally with structured obligations settles them
+        // first — its operations cancelled, its settlement parked until their members settled.
+        let phase = match (raw, phase) {
+            (Step::Error(_), SettlePhase::Assemble | SettlePhase::Structured) => {
+                if let Some(reason) =
+                    self.interp
+                        .settle_owned_operations(self.heap, &mut process, pid)
+                {
+                    self.interp.world.stash_settlement(
+                        pid.0,
+                        PendingSettlement {
+                            raw,
+                            phase: SettlePhase::Structured,
+                        },
+                    );
+                    let _ = self.sched.park(pid, process, reason);
+                    return;
+                }
+                SettlePhase::Assemble
+            }
+            (_, SettlePhase::Structured) => SettlePhase::Assemble,
+            (_, phase) => phase,
+        };
         // The raw outcome's oop is rooted across the allocations of result assembly.
         let mark = self.interp.scratch.len();
         let rooted = match raw {
@@ -629,7 +732,9 @@ impl<'vm> Executor<'vm> {
         };
         let assembled = match phase {
             SettlePhase::Record(settled) => Assembled::Settled(settled),
-            SettlePhase::Assemble => self.assemble(pid, &mut process, &raw),
+            SettlePhase::Assemble | SettlePhase::Structured => {
+                self.assemble(pid, &mut process, &raw)
+            }
         };
         let raw = if rooted {
             let v = self.interp.scratch[mark];
@@ -671,13 +776,17 @@ impl<'vm> Executor<'vm> {
         let raw = with_raw_oop(raw, self.interp.scratch[mark + 1]);
         self.interp.scratch.truncate(mark);
         let turn = process.turn.zip(process.child);
+        let mut ready = None;
         if let Some(idx) = process.child {
             // Authority returns before the outcome becomes visible (ADR-018 D.3, B.6; §4.22.7):
             // every lease the child still holds, allocation-free. WS-A6 fills the entry point.
-            self.interp.return_all(mt_ledger::Holder::Child(idx));
+            self.interp.return_all(Holder::Child(idx));
+            self.return_unspent_credit(&mut process);
             if let Some(ep) = process.transfer_endpoint {
                 self.settle_endpoint(ep, &settled, pid);
             }
+            // A fork's scope and position, read before its record is freed (D.3).
+            let fork = ledger.fork_of(idx);
             let interp: &Interpreter = self.interp;
             let heap: &mut Heap = self.heap;
             let sched = &self.sched;
@@ -687,6 +796,22 @@ impl<'vm> Executor<'vm> {
                 |handle, outcome, origin| interp.publish_outcome(heap, handle, outcome, origin),
                 |waiters| sched.wake_all(waiters),
             );
+            if let Some((scope, position)) = fork {
+                self.interp
+                    .settle_structured_member(self.heap, scope, position, &settled);
+            }
+        } else if let Some((scope, position)) = process.invocation {
+            // A callback invocation (F.3): its leases, its credit, its endpoint, then its
+            // position (D.3).
+            self.interp.return_all(Holder::Invocation(scope, position));
+            self.return_unspent_credit(&mut process);
+            if let Some(ep) = process.transfer_endpoint {
+                self.settle_endpoint(ep, &settled, pid);
+            }
+            ready = self
+                .interp
+                .settle_structured_member(self.heap, scope, position, &settled)
+                .map(|_| scope);
         }
         if let Some(mut waiters) = self.deferred_wake.take() {
             // Still settlement (§27.6.8): the wakes allocate nothing.
@@ -694,6 +819,19 @@ impl<'vm> Executor<'vm> {
             self.sched.wake_all(&mut waiters);
         }
         self.interp.settling = false;
+        if let Some(scope) = ready {
+            // G.1's interim: the reduction position this settlement made ready starts here,
+            // after settlement proper; the settled process stays rooted meanwhile.
+            let takes_authority = self.interp.takes_authority(self.heap, scope);
+            if let Err(error) =
+                self.interp
+                    .materialise_ready(self.heap, &mut process, scope, takes_authority)
+            {
+                self.interp
+                    .host_mut()
+                    .report_unhandled(&format!("a reduction step could not start: {error}"));
+            }
+        }
         process.child = None;
         if process.hosted {
             // A host's process: kept with its raw outcome for the host to read and re-arm. A
@@ -758,24 +896,25 @@ impl<'vm> Executor<'vm> {
                 MessageKind::Request => {}
             }
         }
-        let result_mode = match (process.child, process.transfer_endpoint) {
-            (Some(_), Some(ep)) => ResultMode::Transfer(ep),
-            _ => ResultMode::Repeated,
+        // A transfer-mode child, a request in transfer mode, a transfer collection's callback
+        // (ADR-018 F.5): the endpoint fixed at acceptance.
+        let result_mode = match process.transfer_endpoint {
+            Some(ep) => ResultMode::Transfer(ep),
+            None => ResultMode::Repeated,
         };
         match *raw {
             Step::Done(v) => match result_mode {
-                ResultMode::Repeated => match validate(
-                    self.heap,
-                    &self.interp.authority,
-                    v,
-                    Recipient::Repeated,
-                    Mode::RepeatedSharing,
-                ) {
-                    Ok(()) => Assembled::Settled(Settled::Succeeded(v)),
-                    // §9.4, F-34.3-006: an inadmissible result is a safe boundary failure.
-                    Err(violation) => {
-                        Assembled::Settled(self.boundary_failure(process, violation.describe()))
-                    }
+                ResultMode::Repeated => match self.interp.result_rule(process) {
+                    // A `parallelDo:` callback's result is discarded (§11.4).
+                    ResultRule::Discard => Assembled::Settled(Settled::Succeeded(self.interp.nil)),
+                    rule => match self.interp.judge_result(self.heap, v, rule) {
+                        Ok(()) => Assembled::Settled(Settled::Succeeded(v)),
+                        // §9.4, F-34.3-006; §10.3, §11.4 (ADR-018 E.7, F.4): an inadmissible
+                        // result is a safe boundary failure of the child.
+                        Err(violation) => {
+                            Assembled::Settled(self.boundary_failure(process, violation.describe()))
+                        }
+                    },
                 },
                 ResultMode::Transfer(ep) => self.assemble_transfer(pid, process, v, ep),
             },
@@ -1163,6 +1302,14 @@ impl<'vm> Executor<'vm> {
         }
         if terminal {
             ledger.free_endpoint(ep);
+        }
+    }
+
+    /// Hands back an unspent tag credit of a settling child (ADR-018 D.3, G.3): one atomic
+    /// decrement, allocation-free.
+    fn return_unspent_credit(&mut self, process: &mut Process) {
+        if std::mem::take(&mut process.tag_credit) {
+            self.interp.authority.return_tag_credits(1);
         }
     }
 
