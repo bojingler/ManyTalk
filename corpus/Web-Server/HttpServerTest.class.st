@@ -1,4 +1,4 @@
-"The server of ADR-008 in the M2 process model (ADR-011 H.5), without a network: the routing of HttpRequestHandler through HttpServer (the token-gated page, public assets, errors, the token check on /ws), whole connections over MemorySockets (a request answered and closed, bad requests, a complete upgrade whose EchoSession runs to the close frame, a declined upgrade), the ConnectionTask over a MemorySocket (a request served, a session run with the control cells written, a silent peer dropped after the head wait), the acceptor's table over a real Task spawned for a handle no socket answers to (the task ends on the network failure, is forgotten by pruneFinished, is cancelled by shutDown), the transcript take protocol of the host device, and the fan-out records (offerTranscript: feeds subscribed sessions with room on their queue)."
+"The server of ADR-008: the routing of HttpRequestHandler through HttpServer (the token-gated page, public assets, errors, the token check on /ws), whole connections over MemorySockets (a request answered and closed, bad requests, a complete upgrade whose EchoSession runs to the close frame, a declined upgrade), the ConnectionTask over a MemorySocket (a request served, a session run with the control cell written, a silent peer dropped after the head wait), the connection table over a real Task spawned for a handle no socket answers to (the task ends on the network failure, is forgotten by pruneFinished, is cancelled by shutDown — through the observation and the cancellation capability the table keeps, ADR-017 J), and the listener actor of M3 (ADR-017 J), bound to a free loopback port: it serves in turns under its name and terminates after #stop, its last slice closing it. Everything but the listener actor runs without a network."
 Class {
 	#name : #HttpServerTest,
 	#superclass : #TestCase,
@@ -177,30 +177,25 @@ HttpServerTest >> testDeclinedUpgradesAreClosed [
 { #category : #tests }
 HttpServerTest >> testConnectionTaskServesARequest [
 	| control socket task |
-	control := SharedStorage size: 2 initial: nil.
-	control at: 1 put: #request.
+	control := SharedStorage size: 1 initial: #request.
 	socket := MemorySocket on: ('GET /web/style.css HTTP/1.1', self crlf, 'Host: 127.0.0.1', self crlf, self crlf) utf8Encoded.
-	task := ConnectionTask onSocket: socket handler: self handler queueReference: nil controlReference: control.
+	task := ConnectionTask onSocket: socket handler: self handler controlReference: control.
 	self assert: task run isNil.
 	self assert: (WebText does: socket written utf8Decoded startWith: 'HTTP/1.1 200 OK').
 	self deny: socket isOpen.
-	self assert: (control at: 1) == #request.
-	self assert: (control at: 2) isNil
+	self assert: (control at: 1) == #request
 ]
 
 { #category : #tests }
 HttpServerTest >> testConnectionTaskRunsAnUpgradedSession [
-	| handler control queue socket task |
+	| handler control socket task |
 	handler := self handler.
 	handler sessionClass: EchoSession.
-	control := SharedStorage size: 2 initial: nil.
-	control at: 1 put: #request.
-	queue := SharedQueue new: 4.
+	control := SharedStorage size: 1 initial: #request.
 	socket := MemorySocket on: self upgradeBytes.
-	task := ConnectionTask onSocket: socket handler: handler queueReference: queue reference controlReference: control.
+	task := ConnectionTask onSocket: socket handler: handler controlReference: control.
 	task run.
 	self assert: (control at: 1) == #session.
-	self assert: (control at: 2) isNil.
 	self deny: socket isOpen.
 	self assertEchoedOn: socket
 ]
@@ -210,7 +205,7 @@ HttpServerTest >> testConnectionTaskDropsASilentPeer [
 	| socket task |
 	socket := MemorySocket on: #[].
 	socket beSilent.
-	task := ConnectionTask onSocket: socket handler: self handler queueReference: nil controlReference: nil.
+	task := ConnectionTask onSocket: socket handler: self handler controlReference: nil.
 	task headTimeoutMillis: 0.
 	task run.
 	self assert: socket written equals: #[].
@@ -225,10 +220,10 @@ HttpServerTest >> testSpawnsATaskPerAcceptedConnection [
 	record := server accepted: self bogusHandle.
 	self assert: server connectionCount equals: 1.
 	self assert: server sessionCount equals: 0.
-	self assert: (record task isKindOf: Task).
+	self assert: (record observation isKindOf: Future).
+	self assert: (record cancellation isKindOf: CancellationCapability).
 	self assert: record handle equals: self bogusHandle.
 	self deny: record hasSession.
-	self deny: record isSubscribed.
 	outcome := record outcome.
 	self assert: outcome isSucceeded.
 	self assert: outcome result isNil.
@@ -251,36 +246,42 @@ HttpServerTest >> testShutDownCancelsTheConnectionTasks [
 ]
 
 { #category : #tests }
-HttpServerTest >> testOffersTranscriptToSubscribedSessionsWithRoom [
-	| subscribedQueue subscribed otherQueue other |
-	subscribedQueue := SharedQueue new: 2.
-	subscribed := ServerConnection onHandle: 1 queue: subscribedQueue control: (SharedStorage size: 2 initial: nil).
-	subscribed control at: 1 put: #session; at: 2 put: true.
-	otherQueue := SharedQueue new: 2.
-	other := ServerConnection onHandle: 2 queue: otherQueue control: (SharedStorage size: 2 initial: nil).
-	other control at: 1 put: #session.
-	self assert: subscribed hasSession.
-	self assert: subscribed isSubscribed.
-	self deny: other isSubscribed.
-	self assert: (subscribed offerTranscript: 'one').
-	self deny: (other offerTranscript: 'one').
-	self assert: (subscribed offerTranscript: 'two').
-	self deny: (subscribed offerTranscript: 'dropped').
-	self assert: subscribedQueue size equals: 2.
-	self assert: (SharedQueue on: subscribedQueue reference) next equals: 'one'.
-	self assert: otherQueue isEmpty.
-	self deny: subscribed isFinished
+HttpServerTest >> testRecordsTheConnectionStateFromItsControlCell [
+	| record |
+	record := ServerConnection onHandle: 1 control: (SharedStorage size: 1 initial: #request).
+	self deny: record hasSession.
+	self deny: record isFinished.
+	record control at: 1 put: #session.
+	self assert: record hasSession.
+	record cancel
 ]
 
 { #category : #tests }
-HttpServerTest >> testTakesTranscriptOutputFromTheDevice [
-	"The take protocol of ADR-011 C.4: privateTake answers everything written since the last take, once, and nil when nothing was written."
-	| taken |
-	Transcript privateTake.
-	self assert: Transcript privateTake isNil.
-	Transcript show: 'take '; show: 'me'.
-	taken := Transcript privateTake.
-	self assert: (taken isKindOf: String).
-	self assert: (taken includesSubstring: 'take me').
-	self assert: Transcript privateTake isNil
+HttpServerTest >> testListenerActorServesUntilStopped [
+	"ADR-017 J: spawnListener binds a free loopback port and hands it to a listener actor whose turns are serving slices, under the name the processes tool shows; #stop is served between two slices, shuts the server down, and the slice queued behind it closes the actor. Nothing queued is discarded, so the actor reports nothing to its reporter, the Transcript service; afterwards every message is refused before acceptance."
+	| server reference var row queue deadline pieces |
+	server := self server.
+	server sessionClass: EchoSession.
+	reference := server spawnListener.
+	self deny: server isStarted.
+	self assert: reference name equals: HttpServer listenerName.
+	self assert: reference isAccepting.
+	self assert: (reference request: #isRunning) value.
+	row := RuntimeDiagnostics actors detect: [ :each | (each at: 9) = reference identityHash ] ifNone: [ nil ].
+	self assert: row notNil.
+	self assert: (row at: 5) isNil.
+	queue := SharedQueue new: 16.
+	Transcript subscribe: queue reference.
+	reference send: #stop.
+	deadline := SystemClock monotonicMillis + 10000.
+	[ reference isTerminated or: [ SystemClock monotonicMillis > deadline ] ] whileFalse: [ Processor yield ].
+	Transcript flush.
+	Transcript unsubscribe: queue reference.
+	self assert: reference isTerminated.
+	self should: [ reference request: #isRunning ] raise: ActorUnavailable.
+	row := RuntimeDiagnostics actors detect: [ :each | (each at: 9) = reference identityHash ] ifNone: [ nil ].
+	self assert: (row at: 8) equals: 0.
+	pieces := OrderedCollection new.
+	[ queue isEmpty ] whileFalse: [ pieces add: queue next ].
+	self deny: (pieces anySatisfy: [ :each | each includesSubstring: HttpServer listenerName ])
 ]

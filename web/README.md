@@ -14,7 +14,7 @@ here; `--check` tells whether the generated class is current.
 | `mt-browser.js` | `<mt-browser>`: the view-only system browser — packages, classes, protocols (instance/class side), selectors and a read-only source pane over `code.packages`, `code.classes`, `code.class`, `code.protocols`, `code.source` |
 | `mt-transcript.js` | `<mt-transcript>`: shows `transcript.output` events, auto-scrolls, clears |
 | `mt-workspace.js` | `<mt-workspace>`: textarea with Do it (Ctrl/Cmd-D) and Print it (Ctrl/Cmd-P) over `eval.evaluate` |
-| `mt-processes.js` | `<mt-processes>`: the processes tool — this connection's task over `lifecycle.self` (labelled lifecycle), the scheduler's processes and the admission ledger's counts over `diag.processes` (labelled diagnostics, §31); Refresh button and an auto-refresh checkbox |
+| `mt-processes.js` | `<mt-processes>`: the processes tool — this connection's task over `lifecycle.self` (labelled lifecycle), the scheduler's processes and the admission ledger's counts over `diag.processes`, and the Actors section over `diag.actors` and `diag.waitChains` with wait cycles highlighted (labelled diagnostics, §31, §31.1); Refresh button, an auto-refresh checkbox, and **Stop server…** over `server.stop` (ADR-017 J) |
 | `style.css` | System font stack, light and dark through `prefers-color-scheme` |
 | `embed.py` | Generates `corpus/Web-Assets/WebAssets.class.st` (`--check` verifies it is current) |
 | `EMBED.md` | How the assets are embedded now and by `mt-boot` later |

@@ -627,6 +627,39 @@ once 0.1.0 is cut at milestone M7.
   stage-3 gate with the extended soak selection (`--filter Conformance-Actors --filter
   ActorTest --ledger-actors 200000`). The `ActorTest` methods that were first versions of these
   rows carry no `<conforms:>` pragma and stay runtime tests.
+- M3 WS-E4, system services and tools as actors (ADR-017 J; ADR-008, ADR-014 M3 notes):
+  - *The `Transcript` service.* `TranscriptService` (`System`) owns the transcript — a bounded
+    buffer of recent output (`Transcript contents`), subscribers that are actor references
+    (`transcriptOutput:`) or `SharedQueue` references (`ServiceSubscribers`; a service never waits
+    for a subscriber), and the host device. The boot phase spawns it (mailbox 1024, waiting
+    admission) and seals its reference in `TranscriptStream`'s class variable `Service`; the
+    image carries it idle. `Transcript subscribe:`/`unsubscribe:` (one-way) and `flush` (a
+    request answered after everything written before). It is the default reporter of actor
+    failures: `Actor spawn:` fills a spec without a reporter with `Actor defaultReporter`.
+  - *`SystemChangeNotifier`* (`System`): the code-modification methods announce an immutable
+    `SystemChange` (`kind`, `className`, `side`, `selector`, `epoch`) after their primitive
+    succeeded — `Smalltalk at:put:` and System's extensions `addSelector:withMethod:`,
+    `removeSelector:` and `ValueClass named:…` over the kernel's new primitive methods
+    `primAddSelector:withMethod:`, `primRemoveSelector:`, `primNamed:…`, `primAt:put:`; actor
+    subscribers receive `systemChanged:`.
+  - *The web listener as an actor.* `HttpServer` is the behaviour of the listener actor `web
+    server` (built from an `HttpListenerSpec` the binding process hands over): one serving slice
+    per turn, ending with `serveNext` sent to itself. **Clean stop**: `manytalk serve` sends
+    `#stop` on a line `stop` or the end of standard input when it is a terminal, a pipe or a
+    socket (never `/dev/null` or a file), and the page's new `server.stop` operation (**Stop
+    server…** in the processes tool) does the same; the server cancels its connections, closes
+    the listener and exits 0 with `manytalk serve: stopped`. `Executor::run_all_until` lets the
+    CLI drive the executor in slices.
+  - *Actor inspector.* `diag.actors` and `diag.waitChains` (labelled diagnostics, bounded to
+    `limit` records — 50 by default, the live actors and the cycles first — with the totals) and
+    an Actors section in `<mt-processes>` with wait chains, cycles highlighted with the actors on
+    them;
+    `tools/browser_check.py` checks the section, and `--actor-cycle` creates a request cycle from
+    the workspace and checks it highlighted.
+  - *Tests:* `TranscriptServiceTest`, `SystemChangeNotifierTest` (17 tests), the listener actor in
+    `HttpServerTest`, the subscription, the inspector and `server.stop` in `ToolSessionTest`;
+    `serve.rs` stops the server three ways and checks `/dev/null` stops nothing; 665 corpus
+    tests (656 passing, 9 skipped).
 
 ### Changed
 
@@ -646,6 +679,21 @@ once 0.1.0 is cut at milestone M7.
 - `Transcript addListener:` rejects a listener that may not cross into shared storage (an
   ordinary block is process-owned); a `SafeCallable` is accepted. The web transcript's fan-out
   runs through `transcriptTake` and per-connection queues instead (ADR-011 H.5).
+- `Transcript` output is asynchronous (M3, ADR-017 J): `show:` and the rest of the stream protocol
+  send one-way messages to the `Transcript` service, ordered per sender; `manytalk run` drains
+  the service before it prints the result and `manytalk test` after every test, so their output
+  stays complete; code that reads the transcript after writing it sends `Transcript flush`. The
+  line of a failed one-way actor message without a reporter now comes from the service:
+  `actor (unnamed): …` for an unnamed actor, where the runtime wrote the table index.
+- The web server is no longer an acceptor process: `WebTools serveOn:` spawns the listener actor
+  and answers its reference instead of running a loop (`HttpServer >> run` is gone), and the hint
+  under `manytalk serve`'s URL names how to stop it. A connection record keeps its task's
+  observation and cancellation capability, the session subscribes its own queue with the
+  `Transcript` service (the session protocol's `transcriptQueue:control:` became `listener:`),
+  and the accept wait is 250 ms per slice.
+- `SharedDictionary`'s class comment documents the single-writer convention as M3's answer
+  (unenforced) and the actor-owned `Dictionary` as the multi-writer pattern.
+
 - `SchedulerTest`'s two boundary tests import the owned object and the `Task` through a
   binding block (an immutable binding): an unnamed mutable cell is `InvalidCapture` before any
   boundary check (F-34.3-036).
@@ -664,6 +712,12 @@ once 0.1.0 is cut at milestone M7.
   or `secondary` under `--secondary-pool N`; §6.6) and `<mt-processes>` has a Pool column. The
   `manytalk test` summary reports a secondary pool's workers apart ("3 workers + 2 in the
   secondary pool" instead of "5 workers").
+
+### Removed
+
+- `transcriptTake` (M2): the primitive, `TranscriptStream >> privateTake`, `Host::transcript_take`
+  and the CLI's 1 MiB take buffer — the `Transcript` service writes the device and fans the output
+  out to its subscribers itself (ADR-008 M3 notes).
 
 ### Fixed
 

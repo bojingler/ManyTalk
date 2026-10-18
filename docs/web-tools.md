@@ -1,12 +1,12 @@
 # Web tools
 
 The image is headless; its development tools are a web application the image itself serves
-(mission statement, ADR-008). This guide covers what exists after milestone M2 — the view-only
-**system browser**, the **workspace**, the **transcript** and the **processes** tool behind
-one main menu — how `manytalk serve` starts them, the URL and token flow, the WebSocket
-protocol of `ToolSession`, the security headers, the process model (one task per connection,
-ADR-011 H.5), how `--assets-dir` works, and how to add a tool. `SECURITY.md` has the threat
-model.
+(mission statement, ADR-008). This guide covers what exists in milestone M3 — the view-only
+**system browser**, the **workspace**, the **transcript** and the **processes** tool with its
+actor inspector behind one main menu — how `manytalk serve` starts and stops them, the URL and
+token flow, the WebSocket protocol of `ToolSession`, the security headers, the process model (a
+listener actor, one task per connection, the `Transcript` service; ADR-017 J, ADR-011 H.5), how
+`--assets-dir` works, and how to add a tool. `SECURITY.md` has the threat model.
 
 ## Starting the tools
 
@@ -17,12 +17,13 @@ target/release/manytalk serve --assets-dir web/    # serve the page from the wor
 ```
 
 `serve` loads the image (building `build/kernel.mtimage` from `corpus/` when it is missing, as
-`run` does), creates the server in the image (`WebTools serverOn:assetsDir:`), binds
-`127.0.0.1` and prints exactly one line with the URL, then a hint:
+`run` does), binds `127.0.0.1` and spawns the listener actor in the image (`WebTools
+spawnListenerOn:assetsDir:`), and prints exactly one line with the URL, then a hint how to stop
+it:
 
 ```
 serving http://127.0.0.1:8765/?token=3f2a9c0d6b8e4f1a7c5d2e9b0a6f4c3d
-press Ctrl-C to stop
+type stop (or press Ctrl-D) to stop the server cleanly; Ctrl-C ends it at once
 ```
 
 Open the URL in Safari or Chrome. The page shows the connection status and a main menu with
@@ -33,9 +34,36 @@ workspace (type `3 + 4`, press **Do it** or Ctrl/Cmd-D; **Print it** or Ctrl/Cmd
 result after the selection) next to the transcript, which shows what the image writes to
 `Transcript` (`Transcript show: 'hi'` evaluated in the workspace appears there); the Transcript
 view shows the same transcript full width; the Processes view shows this connection's task and
-the scheduler's processes. Every browser tab is served by its own task, so an evaluation that
-takes long holds up its own tab only. Ctrl-C ends the process; the operating system closes the
-listener and the connections with it, and the image file is untouched.
+the scheduler's processes and actors. Every browser tab is served by its own task, so an
+evaluation that takes long holds up its own tab only.
+
+### Stopping the server (ADR-008, decided in M3)
+
+A **clean stop** sends `#stop` to the listener actor: its `stop` cancels every connection task
+and closes the listener, the slice queued behind it closes the actor, and once the actor has
+terminated `serve` lets the cancelled tasks settle (at most five seconds), drains the
+`Transcript` service and exits with status 0, printing `manytalk serve: stopped` on standard
+error. Three things ask for it:
+
+| Trigger | When |
+|---|---|
+| a line `stop` on standard input | standard input is a terminal, a pipe or a socket |
+| the end of standard input (Ctrl-D in a terminal, a supervising program closing the pipe) | the same |
+| **Stop server…** in the Processes view (`server.stop`, after a confirmation) | always |
+
+Standard input is **not** watched when it is `/dev/null`, another character device or a regular
+file — what a background job of a script or of a non-interactive shell (Claude Code's included)
+gets —, so `nohup manytalk serve … &` keeps serving whatever happens to its input, and the hint
+then reads `press Ctrl-C to stop`. A background job of an interactive shell still has the terminal
+as its standard input; reading it would suspend the server (`suspended (tty input)`, `SIGTTIN`),
+so redirect it:
+
+```sh
+nohup target/release/manytalk serve --port 8790 > build/serve.log 2>&1 < /dev/null &
+```
+
+Ctrl-C (or any signal) still ends the process at once: the operating system closes the listener
+and the connections, and the image file is untouched either way.
 
 ## The main menu
 
@@ -74,9 +102,9 @@ Restarting `serve` rotates the token; an old URL then answers `403`.
 | Tool | Element | File | WebSocket operations | Classification |
 |---|---|---|---|---|
 | Browser (view-only) | `<mt-browser>` | `web/mt-browser.js` | `code.packages`, `code.classes`, `code.class`, `code.protocols`, `code.source` | logical reflection (§28.1), read-only: `Smalltalk allClasses`, `Behavior`/`ClassDescription` accessors, `CompiledMethod` protocol and source, value descriptors and escape schemas; nothing is compiled or installed |
-| Transcript | `<mt-transcript>` | `web/mt-transcript.js` | `transcript.subscribe`, `transcript.unsubscribe`; receives `transcript.output` events | logical: program output through the public `Transcript` protocol, fanned out by the server over a per-connection `SharedQueue` (§4.14; ADR-011 H.5) |
+| Transcript | `<mt-transcript>` | `web/mt-transcript.js` | `transcript.subscribe`, `transcript.unsubscribe`; receives `transcript.output` events | logical: program output through the public `Transcript` protocol, offered by the `Transcript` service actor to the session's subscribed `SharedQueue` (§4.14; ADR-014 §5, ADR-017 J) |
 | Workspace | `<mt-workspace>` | `web/mt-workspace.js` | `eval.evaluate` | logical reflection (§28.1): `Compiler evaluate:` in the connection's own task (§9), with the task's authority and allocation domain |
-| Processes | `<mt-processes>` | `web/mt-processes.js` | `lifecycle.self`, `diag.processes` | two kinds, labelled on the page: *lifecycle* — the session's own task name and priority, facts it holds authority for (§8.11.7); *diagnostics* — `RuntimeDiagnostics processes` and `ledgerCounts` (§31): implementation observations, never lifecycle APIs |
+| Processes | `<mt-processes>` | `web/mt-processes.js` | `lifecycle.self`, `diag.processes`, `diag.actors`, `diag.waitChains`, `server.stop` | two kinds, labelled on the page: *lifecycle* — the session's own task name and priority, facts it holds authority for (§8.11.7); *diagnostics* — `RuntimeDiagnostics processes`, `ledgerCounts`, `actors` and `waitChains` (§31, §31.1): implementation observations, never lifecycle APIs; `server.stop` is a control operation of the server (ADR-008) |
 | Main menu, connection status and token form | (page glue) | `web/app.js` | `session.ping` | session housekeeping, neither lifecycle nor diagnostic |
 
 ### The browser
@@ -101,7 +129,7 @@ the selectors list, so screen readers and the `find` tools cannot address them b
 
 ### The processes tool
 
-Three sections and a toolbar. **This connection** (badge *lifecycle*) names the task serving
+Four sections and a toolbar. **This connection** (badge *lifecycle*) names the task serving
 this tab — `connection <handle>`, the socket handle `mt-net` handed out — and its base
 priority, from `lifecycle.self`: the only lifecycle facts the session holds authority for
 (§8.11.7); nothing about another process is answered there. **Processes of the scheduler**
@@ -111,11 +139,23 @@ task created with `Task execute:on: #secondary` when the image runs with `--seco
 §6.6), state (`runnable`, `running`, `waiting`, `terminal`), the logical kind of a wait
 (`service` for a socket read or accept, `future`, `checkpoint`, `sleep`, …) and the interpreter
 steps so far — one row per process the scheduler
-knows: the acceptor `web server`, one `connection <n>` per connection (served asset requests
-included), and whatever the evaluations spawned. The row of this connection's own task is
-marked. **Admission ledger** (badge *diagnostics*) lists the ten counts of `RuntimeDiagnostics
-ledgerCounts`. The toolbar has **Refresh**, **Auto-refresh every second** (while the view is
-shown and the connection is up) and **Show ended processes**: a host's process stays in its
+knows: the listener actor's current turn `web server` (each serving slice is a fresh process
+named after the actor, so its pid changes from slice to slice), one `connection <n>` per
+connection (served asset requests included), the turns of the actors that are running, and
+whatever the evaluations spawned. The row of this connection's own task is marked. **Actors**
+(badge *diagnostics*, ADR-017 J, §31.1) lists `RuntimeDiagnostics actors` — name, state, the
+active turn's pid, queued messages, the mailbox capacity (`unbounded` without one), senders
+waiting for room, turns and failures; counts and pids only, never actor contents; at most 50
+rows, the live actors first, with a note when there are more — and below it
+the **wait chains** of `RuntimeDiagnostics waitChains`, one sentence per edge ("process 12 (turn
+of 'A') waits for a request to 'B', active (turn 15)"; an edge the runtime cannot follow, such
+as the listener's accept, is marked an unknown dependency). A chain that returns to a process or
+actor already on it is a **cycle** — a logical deadlock the runtime names but does not resolve
+(§15.9.1) — and is highlighted, together with the rows of the actors on it. **Admission ledger**
+(badge *diagnostics*) lists the ten counts of `RuntimeDiagnostics ledgerCounts`. The toolbar has **Refresh**, **Auto-refresh every second** (while the view is
+shown and the connection is up), **Show ended processes** and, at its end, **Stop server…** (the
+`server.stop` operation after a confirmation: every connection closes, this tab's included, and
+`manytalk serve` exits). **Show ended processes**: a host's process stays in its
 slot once it has settled, so that the host can read its outcome, and its `terminal` row is
 hidden by default; a settled child — a connection's task included — leaves no row, because the
 scheduler forgets it (ADR-011 A.2). The badges are the §31 distinction made visible: diagnostics are implementation
@@ -150,10 +190,11 @@ numbers its requests; the server answers each by id and pushes events without an
 ```
 
 The reply comes from the connection's task at once; the transcript event follows a little
-later, because the text travels through the host device, the acceptor and the session's queue
-(the process model below), so a client must not expect the event before the reply.
+later, because the text travels as a message to the `Transcript` service actor, whose turn puts
+it on the session's queue (the process model below), so a client must not expect the event
+before the reply.
 
-The processes tool (one logical, one diagnostic operation):
+The processes tool (one logical operation and, since M3, three diagnostic ones and the server's stop):
 
 ```json
 { "id": 11, "op": "lifecycle.self", "args": {} }
@@ -173,6 +214,50 @@ for an unnamed process); `diag.processes` answers `{ processes, ledger }` — `p
 records of `RuntimeDiagnostics processes` as `[{ pid, name, band, pool, state, waitKind, steps }]`
 (`pool` `default` or `secondary`; `state` one of `runnable`, `running`, `waiting`, `terminal`;
 `waitKind` a wait's logical kind or `null`), `ledger` the ten counts of `RuntimeDiagnostics ledgerCounts` under their names.
+
+The actor inspector (ADR-017 J; two diagnostic operations) and the server's stop:
+
+```json
+{ "id": 13, "op": "diag.actors", "args": {} }
+{ "id": 13, "result": { "total": 6, "terminated": 0,
+                        "actors": [ { "name": "Transcript", "state": "accepting", "activeTurn": null, "queued": 0, "capacity": 1024,
+                                      "pendingSenders": 0, "turns": 13, "failures": 0, "referenceHash": 3793061756 },
+                                    { "name": "web server", "state": "accepting", "activeTurn": 2324, "queued": 0, "capacity": null,
+                                      "pendingSenders": 0, "turns": 2261, "failures": 0, "referenceHash": 902745113 }, … ] } }
+
+{ "id": 14, "op": "diag.waitChains", "args": { "limit": 10 } }
+{ "id": 14, "result": { "total": 2, "cycles": 1,
+                        "chains": [ { "cycle": true, "edges": [ { "pid": 2327, "actor": "A", "waitKind": "future", "request": "active",
+                                                                  "target": "B", "targetPid": 2328, "known": true },
+                                                                { "pid": 2328, "actor": "B", "waitKind": "future", "request": "queued",
+                                                                  "target": "A", "targetPid": 2327, "known": true } ] },
+                                    { "cycle": false, "edges": [ { "pid": 2324, "actor": "web server", "waitKind": "service", "request": null,
+                                                                   "target": null, "targetPid": null, "known": false } ] } ] } }
+
+{ "id": 15, "op": "server.stop", "args": {} }
+{ "id": 15, "result": true }
+```
+
+Both diagnostic answers are **bounded**, because the records of a session's actors are never
+freed (ADR-017 open question 4) and every answer is rendered as JSON by the session's own task:
+at most `limit` records (an optional argument, 1 to 1000, default 50) — the actors that are not
+terminated first, the cycles first —, with `total` (and `terminated`, `cycles`) counting them
+all; an invalid `limit` is a `badRequest`. `diag.actors` answers the records of
+`RuntimeDiagnostics actors` (§31.1, ADR-017 F.1) as `{ total, terminated, actors: [{
+name, state, activeTurn, queued, capacity, pendingSenders, turns, failures, referenceHash }] }` —
+`state` `accepting`, `closing` or `terminated`, `activeTurn` a pid or `null`, `capacity` `null`
+for an unbounded mailbox, `referenceHash` the identity hash of the actor's reference (no table
+index is exposed); `diag.waitChains` answers `RuntimeDiagnostics waitChains` (ADR-017 F.2) as `{
+total, cycles, chains: [{ cycle, edges }] }` with `edges` `[{ pid, actor, waitKind, request,
+target, targetPid, known }]` —
+`actor` the actor whose turn the waiting process runs (or `null`), `request` `queued` or `active`
+for a request to an actor and `pending` for a sender waiting for mailbox room, `target` the actor
+waited on, `targetPid` the process the wait depends on, `known` `false` for the dependencies the
+runtime cannot follow (a service, a sleep, a checkpoint), which end their chain. `server.stop`
+answers `true` and then sends `#stop` to the listener actor that serves the connection, which
+cancels every connection task — this one included, so the socket closes right after the reply —
+and makes `manytalk serve` exit 0; a session that no listener actor serves (a test's) answers the
+error `unavailable`.
 
 The browser's read operations (`code.*`, all read-only):
 
@@ -222,7 +307,8 @@ printStrings.
 Error tags: `badRequest` (not a JSON object, `op` not a string, `args` not an object, a missing
 or mistyped argument — the `id` is echoed when there was one, `null` otherwise),
 `unknownOperation`, `evaluationFailed` (the exception's `description`), `notFound` (an unknown
-package, class or selector in a `code.*` request). Compile errors are `evaluationFailed` too:
+package, class or selector in a `code.*` request), `unavailable` (`server.stop` without a
+listener actor). Compile errors are `evaluationFailed` too:
 `Compiler evaluate:` signals `CompilationError`, whose description names position and problem.
 Binary frames are ignored; pings are answered; a close frame is answered and ends the session,
 which then withdraws its transcript subscription.
@@ -266,69 +352,80 @@ the custom elements build light DOM styled by `style.css` instead of shadow DOM 
 sheets; the explicit `connect-src` exists because some browsers do not count `ws:` under
 `'self'`. No external resource, no build step, no Node toolchain.
 
-## Process model: one task per connection (M2, ADR-011 H.5)
+## Process model: a listener actor, one task per connection (M3, ADR-017 J)
 
-The server process is the **acceptor** (`HttpServer run`, named `web server`): it binds the
-listener and repeats one turn — accept the next connection (`netAccept` parks the process,
-ADR-011 B.3), spawn one `Task` for it, fan the transcript out, forget finished tasks. The task
-(`ConnectionTask`) is built inside the child from the values that crossed its boundary — the
-socket handle (a SmallInteger), the token text, the assets directory, the `SharedReference`s
-of the connection's transcript queue and control cells, and the session class (`ToolSession`)
-— and serves the connection to completion: it waits for the request head by polling the socket
-with short reads (each a park of the task), lets an `HttpRequestHandler` answer the request or
-complete the WebSocket upgrade, and runs the `ToolSession` until the connection ends, closing
-the socket whatever happens. The task's process is named `connection <handle>`, which is what
-the processes tool shows. Nothing of the server crosses: not the server object, not a block,
-not a socket object (`BoundaryViolation` otherwise), and only values, shared references and a
-class are imported — the pattern of ADR-011 D.1/C.5 that the spec requires of every child.
+The server is an **actor** whose behaviour is the `HttpServer` (the M2 acceptor process became
+it in M3). `manytalk serve` evaluates `WebTools spawnListenerOn:assetsDir:` in a process of its
+own: it binds the port there — a port that cannot be bound fails the command at once — and
+hands the bound listener to a new actor named `web server` (`HttpServer >> spawnListener`; the
+actor is built in its init turn from an `HttpListenerSpec`, values only: the listener's handle,
+the port, the token text, the assets directory, the session class). Every later turn is one
+**serving slice**, `serveNext`: accept a connection if one arrives within 250 ms (`netAccept`
+parks the turn, ADR-011 B.3) and spawn one `Task` for it, forget finished tasks, and end the
+turn by sending `serveNext` to the actor itself — a later-message continuation (§15.9.4), so a
+message accepted meanwhile, such as `#stop`, is served between two slices. Each turn is a fresh
+process named after the actor (§13.2), which is the `web server` row of the processes tool. A
+slice that fails is reported on the Transcript and serving goes on.
 
-`ToolSession run` is the task's loop: deliver the transcript text the server queued, handle one
-message if one is waiting within the poll slice (`hasInput:`, a short read that parks the
-task), repeat. An evaluation runs inside the task, so one that does not return holds up its own
-tab only; the other tabs, the acceptor and new connections keep going (the exit criterion of
-ADR-011 I, checked by `tools/browser_check.py --two-tabs` and `crates/manytalk/tests/serve.rs`).
+The task (`ConnectionTask`) stays a `Task`: it is built inside the child from the values that
+crossed its boundary — the socket handle (a SmallInteger), the token text, the assets directory,
+the `SharedReference` of the connection's control cell, the session class (`ToolSession`) and the
+listener actor's reference (an `ActorReference`, a protocol object) — and serves the connection
+to completion: it waits for the request head by polling the socket with short reads (each a park
+of the task), lets an `HttpRequestHandler` answer the request or complete the WebSocket upgrade,
+and runs the `ToolSession` until the connection ends, closing the socket whatever happens. The
+task's process is named `connection <handle>`. Nothing of the server crosses: not the server
+object, not a block, not a socket object (`BoundaryViolation` otherwise) — the pattern of
+ADR-011 D.1/C.5 that the spec requires of every child, and of every turn (§14.3: a task created
+in a turn receives no actor-exclusive authority).
 
-**Transcript fan-out.** `Transcript show:` from any process hands its text to the host device
-(`transcriptWrite`); the acceptor takes what accumulated since its last turn with
-`Transcript privateTake` (the `transcriptTake` primitive, ADR-011 C.4; an external input, like
-reading a clock) and offers it to every connection record whose session is subscribed — the
-session writes its subscription into the second of two control cells the acceptor reads — and
-whose `SharedQueue` has room; the session, the queue's only consumer, pushes each piece as a
-`transcript.output` event. Latency is at most two poll slices (20 ms each). A session that does
-not drain its queue, because it is evaluating, loses the pieces beyond the queue's capacity
-(256, one piece per acceptor turn); output written while no session is subscribed is dropped.
-The in-image `Transcript addListener:` registry is not used by the tools: it is shared storage
-and admits `SafeCallable`s only (ADR-011 E.3), and a multi-writer registry cannot be built
-safely from M2's facilities; M3's Transcript actor replaces the device round trip.
+`ToolSession run` is the task's loop: push the transcript text queued for the session, handle one
+message if one is waiting within the poll slice (`hasInput:`, a short read that parks the task),
+repeat. An evaluation runs inside the task, so one that does not return holds up its own tab
+only; the other tabs, the listener and new connections keep going (the exit criterion of ADR-011
+I, checked by `tools/browser_check.py --two-tabs` and `crates/manytalk/tests/serve.rs`).
 
-**The connection table** is process-owned by the acceptor, which alone reads and writes it: a
-`Task` is owner-bound and cannot live in shared storage (ADR-011 C.5), so the
-`SharedDictionary` of H.5 was not needed — the per-connection *shared* state is the queue and
-the two control cells (state and subscription). `pruneFinished` forgets records whose task has
-ended (`Future state`, a Level 0 observation) and reports a *failed* task — a bug, since network
-failures end a task normally — on the Transcript, which reaches the browser sessions and nothing
-else. `shutDown` cancels every task (delivered at its park, ADR-011 B.4; the task's `ensure:`
-closes the socket) and closes the listener. The CLI only drives the acceptor
-(`crates/manytalk/src/serve.rs`): no connection or session state lives in Rust, and Rust serves
-no bytes beyond the socket primitives and the transcript device.
+**Transcript fan-out** (ADR-014 §5, ADR-017 J). `Transcript show:` from any process is a one-way
+message to the `Transcript` service actor; its turn writes the text to the host device (which
+`serve` discards) and offers it to every subscriber. `transcript.subscribe` creates the
+session's `SharedQueue` (256 pieces) and subscribes its reference with the service — the
+service's turns are the queue's one producer, the session its one consumer —, and
+`transcript.unsubscribe` and the end of the session withdraw it (a one-way message, safe while
+the task unwinds). The latency is one poll slice (20 ms). The service never waits for a
+subscriber: a session that does not drain its queue, because it is evaluating, misses the pieces
+beyond the queue's capacity; output written while a session is not subscribed never reaches it.
+M2's device round trip — the acceptor taking the text with `transcriptTake` and feeding
+per-connection queues — is retired with its primitive (ADR-008).
+
+**The connection table** belongs to the listener actor (its behaviour's state) and only its turns
+read and write it. A `Task` is owner-bound to the process that created it (ADR-011 C.5), and each
+turn is a fresh process, so the table keeps for each connection what any later turn may use: the
+task's observation (a `Future`) and a `CancellationCapability` (`ServerConnection`), besides the
+handle and the control cell the task writes (`#request`, then `#session`). `pruneFinished`
+forgets records whose task has ended (`Future >> isPending`, a Level 0 observation) and reports a
+*failed* task — a bug, since network failures end a task normally — on the Transcript.
+`#stop` runs `stop`: `shutDown` cancels every task through its capability (delivered at its park,
+ADR-011 B.4; the task's `ensure:` closes the socket) and closes the listener; the `serveNext`
+queued behind it then closes the actor (`Actor currentControl close`), so nothing queued is
+discarded and the actor reports nothing. The CLI only drives the executor in slices and watches
+its standard input and the listener actor's state in between (`crates/manytalk/src/serve.rs`):
+no connection, session or transcript state lives in Rust, and Rust serves no bytes beyond the
+socket primitives and the transcript device.
 
 What follows from this:
 
 - Several tabs evaluate concurrently; a reload while a tab is connected works; an evaluation
   that never returns costs its own tab (close the tab: the task ends when the socket does).
-- Every wait of the server is a short-timeout service operation (an accept of 20 ms while
-  connections are open, 1 s otherwise; a read poll of 20 ms per connection task), and an
-  operation holds a thread of the blocking-service pool for its wait, so with 4 pool threads
-  more than three idle connections queue behind each other for a slice; the latency grows by
-  about 20 ms per three tabs. A peer that stalls inside a request or a frame is bounded by the
-  ten-second head and frame timeouts of its own task.
+- Every wait of the server is a short-timeout service operation (an accept of 250 ms per slice,
+  a read poll of 20 ms per connection task), and an operation holds a thread of the
+  blocking-service pool for its wait, so with 4 pool threads more than three idle connections
+  queue behind each other for a slice; the latency grows by about 20 ms per three tabs. A peer
+  that stalls inside a request or a frame is bounded by the ten-second head and frame timeouts of
+  its own task. A stop waits for the slice in progress: at most 250 ms.
 - A served request leaves no process behind: its connection task is a child, and the scheduler
-  forgets a settled child (ADR-011 A.2). Only a host's process, such as the `web server`
-  acceptor, keeps a `terminal` row once it ends; the processes tool hides such rows by default.
-
-Milestone M3 makes the listener and the sessions actors and `Transcript` an actor whose
-`show:` is an asynchronous send (ADR-009, P1), replacing the device round trip; ADR-008 records
-the M2 model and its deviations from H.5.
+  forgets a settled child (ADR-011 A.2); a slice leaves none either, since a turn's process is a
+  child of its actor's message. The listener actor's record lives for the session (ADR-017 open
+  question 4), one record, however many slices and connections it served.
 
 ## Developing the page: `--assets-dir`
 
@@ -353,8 +450,8 @@ the page is finished, run `python3 web/embed.py`, rebuild the image and commit t
 ## Adding a tool
 
 1. **Operation.** Add the `op` to `ToolSession>>dispatch:args:id:` in its namespace (`eval.*`,
-   `code.*`, `lifecycle.*`, `transcript.*`, or `diag.*` for anything the logical APIs do not
-   expose), answering through `reply:result:` or `replyError:tag:text:`; push events with
+   `code.*`, `lifecycle.*`, `transcript.*`, `server.*` for the control of the server itself,
+   or `diag.*` for anything the logical APIs do not expose), answering through `reply:result:` or `replyError:tag:text:`; push events with
    `pushEvent:data:`. Results must be what `Json render:` can write: `Dictionary` with string
    keys, `Array`/`OrderedCollection`, `String`, `Symbol`, `Integer`, `Float`, booleans, `nil`.
    Add a test to `ToolSessionTest` over a `RecordingConnection`. The operation runs in the
@@ -377,12 +474,13 @@ the page is finished, run `python3 web/embed.py`, rebuild the image and commit t
 ## Verifying
 
 ```sh
-target/release/manytalk serve --port 0 &            # prints serving http://127.0.0.1:PORT/?token=TOKEN
+target/release/manytalk serve --port 0 < /dev/null &  # prints serving http://127.0.0.1:PORT/?token=TOKEN
 curl -i http://127.0.0.1:PORT/                       # HTTP/1.1 403 Forbidden
 curl -i "http://127.0.0.1:PORT/?token=TOKEN"         # HTTP/1.1 200 OK, text/html, the security headers
 curl -i http://127.0.0.1:PORT/web/app.js             # HTTP/1.1 200 OK, text/javascript
 curl -i http://127.0.0.1:PORT/ws                     # HTTP/1.1 403 Forbidden
 curl -i http://127.0.0.1:PORT/nope                   # HTTP/1.1 404 Not Found
+kill %1                                              # standard input is /dev/null: only a signal stops it
 ```
 
 `cargo test -p manytalk --test serve` starts the binary with `--port 0`, performs the requests
@@ -392,13 +490,22 @@ while the first is connected, checks that nothing but the URL and the hint reach
 output, serves a modified `style.css` from `--assets-dir`, and — the exit criterion of ADR-011
 I for the web stream — runs a long evaluation on one WebSocket while a short one on a second is
 answered at once, asks `diag.processes` from the second and finds both `connection <n>` tasks
-and the `web server` acceptor listed. `tools/browser_check.py --two-tabs` does the same through
-the page and also checks that every row is in the `default` pool. `manytalk test --filter Web` runs the SUnit suites of
-`Web-Server` and `Web-Tools` inside the image (use the release binary; the SHA-1 and asset
-tests are slow under a debug interpreter): among them the `ConnectionTask` over a
-`MemorySocket`, a real `Task` spawned by `HttpServer accepted:` for a handle no socket answers
-to (it ends on the network failure and `pruneFinished` forgets it; `shutDown` cancels it), the
-device's take protocol and the fan-out records.
+and the listener's `web server` turn listed. Since M3 it also checks the actor inspector
+(`diag.actors` lists the `Transcript` service, the `SystemChangeNotifier` and the `web server`
+listener, `diag.waitChains` the listener's accept as an unknown edge) and the three clean stops:
+a line `stop` and the end of standard input when it is a pipe, and the `server.stop` operation
+from a WebSocket with standard input at `/dev/null`, which on its own stops nothing — each time
+the open WebSocket is closed, the port refuses connections afterwards, `manytalk serve: stopped`
+is on standard error and the exit status is 0. `tools/browser_check.py --two-tabs` does the same
+through the page and also checks that every row is in the `default` pool. `manytalk test
+--filter Web` runs the SUnit suites of `Web-Server` and `Web-Tools` inside the image (use the
+release binary; the SHA-1 and asset tests are slow under a debug interpreter): among them the
+`ConnectionTask` over a `MemorySocket`, a real `Task` spawned by `HttpServer accepted:` for a
+handle no socket answers to (it ends on the network failure and `pruneFinished` forgets it;
+`shutDown` cancels it through the capability the table keeps), the listener actor bound to a free
+loopback port and stopped (`HttpServerTest >> testListenerActorServesUntilStopped`), the session's
+transcript subscription with the `Transcript` service, `diag.actors`, `diag.waitChains` and
+`server.stop` (`ToolSessionTest`).
 
 ### In a real browser
 
@@ -406,24 +513,34 @@ device's take protocol and the fan-out records.
 (standard library only, macOS path to Chrome in the script):
 
 ```sh
-target/release/manytalk serve --port 8788 &
+target/release/manytalk serve --port 8788 > build/serve.log 2>&1 < /dev/null &
 python3 tools/browser_check.py 'http://127.0.0.1:8788/?token=…' build/first-light.png
 python3 tools/browser_check.py --two-tabs 'http://127.0.0.1:8788/?token=…' build/two-tabs.png
+python3 tools/browser_check.py --actor-cycle 'http://127.0.0.1:8788/?token=…' build/actor-cycle.png
+kill %1
 ```
 
 The single-tab check waits for the connection, records that the Browser is the selected menu
 item, switches to the Workspace view with a real click on the menu item, evaluates through the
 workspace component and through a real click on "Do it", waits for the transcript pane to show
-the output, clicks the Browser menu item, selects `Kernel-Numbers`, `Integer`, `arithmetic` and
-`+` through clicks on the list items and checks that the source pane shows the class definition
-and then the method source, collects console errors, exceptions and log entries, and saves a
-screenshot. The two-tab check opens two tabs on the same server, starts a busy loop of a few
-seconds in the first through the workspace without waiting for it, evaluates `6 * 7` in the
-second while the first is still busy, opens the Processes view in the second with real clicks
-on the menu item and on **Refresh**, and checks that both connection tasks (one marked as this
-connection) and the acceptor are listed before the first evaluation finishes; its summary's
-`two_tabs.ok` says whether every check held (observed 2026-10-17: the second tab answered after
-16 ms while the first took 3.4 s, 28 connection rows — one per asset request — with the two
-live ones `runnable` and `running`). The protocol-level tests cannot see a page that
+the output, opens the Processes view with real clicks on the menu item and on **Refresh** and
+checks the Actors section (the `Transcript`, `SystemChangeNotifier` and `web server` actors are
+listed, the wait chains list is there; `actors.ok`), clicks the Browser menu item, selects
+`Kernel-Numbers`, `Integer`, `arithmetic` and `+` through clicks on the list items and checks
+that the source pane shows the class definition and then the method source, collects console
+errors, exceptions and log entries, and saves a screenshot. The two-tab check opens two tabs on
+the same server, starts a busy loop of a few seconds in the first through the workspace without
+waiting for it, evaluates `6 * 7` in the second while the first is still busy, opens the
+Processes view in the second with real clicks on the menu item and on **Refresh**, and checks
+that both connection tasks (one marked as this connection) and the listener's `web server` turn
+are listed before the first evaluation finishes; its summary's `two_tabs.ok` says whether every
+check held (observed 2026-10-17: the second tab answered after 16 ms while the first took 3.4 s;
+observed again with the listener actor on 2026-10-18: 57 ms against 3.6 s). The actor-cycle
+check (`--actor-cycle`) evaluates in the workspace a doit that spawns two actors of the test
+fixture `ActorTestRecorder` and starts the request cycle of F-34.3-114 between them (§15.9.1),
+then refreshes the Processes view until `diag.waitChains` reports it, and checks that the chain
+is marked a cycle and highlighted together with both actors' rows (`actor_cycle.ok`; the
+screenshot shows the Actors section). The two actors stay deadlocked for the server's lifetime:
+run it against a throw-away server only. The protocol-level tests cannot see a page that
 connects but renders nothing: the transcript component once shadowed the DOM's `append` with its
 own text method, so its output element was never attached, and only this check caught it.

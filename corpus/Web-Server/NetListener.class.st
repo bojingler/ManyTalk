@@ -14,6 +14,12 @@ NetListener class >> on: aPort [
 	^ self basicNew setHandle: handle port: (self primLocalPort: handle)
 ]
 
+{ #category : #'instance creation' }
+NetListener class >> onHandle: aHandle port: aPort [
+	"The listener whose SmallInteger handle another process bound and handed over (the listener actor of HttpServer is built this way, ADR-017 J); nothing is bound here."
+	^ self basicNew setHandle: aHandle port: aPort
+]
+
 { #category : #primitives }
 NetListener class >> primListen: aPort [
 	<primitive: #netListen>

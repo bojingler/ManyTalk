@@ -1,14 +1,17 @@
 //! `manytalk serve` on the built binary: the printed URL, the token-gated page, the public
 //! assets, serving from `--assets-dir`, one `eval.evaluate` round trip with transcript output
-//! (fanned out through `transcriptTake` and the session's `SharedQueue`, ADR-011 H.5), one
-//! `code.source` round trip (the browser's read-only reflection), and two tabs evaluating
-//! concurrently — one task per connection — with `diag.processes` listing both connection tasks,
-//! over a hand-rolled RFC 6455 client. Standard library only (ADR-007).
+//! (from the `Transcript` service actor into the session's `SharedQueue`, ADR-017 J), one
+//! `code.source` round trip (the browser's read-only reflection), two tabs evaluating
+//! concurrently — one task per connection — with `diag.processes` listing both connection tasks
+//! and the listener actor's turn, `diag.actors` and `diag.waitChains`, and the clean stop of
+//! ADR-008 (decided in M3): a `stop` line or the end of standard input when it is a pipe, the
+//! `server.stop` operation from a WebSocket, and standard input at `/dev/null` stopping nothing.
+//! Over a hand-rolled RFC 6455 client. Standard library only (ADR-007).
 
 use std::io::{BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, TcpStream};
 use std::path::{Path, PathBuf};
-use std::process::{Child, ChildStdout, Command, Stdio};
+use std::process::{Child, ChildStdin, ChildStdout, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
 /// Longest wait for any byte from the server before the test fails instead of hanging.
@@ -53,21 +56,30 @@ fn kernel(name: &str) -> Option<PathBuf> {
 /// A running `manytalk serve`, killed when dropped.
 struct Server {
     child: Child,
+    stdin: Option<ChildStdin>,
     stdout: BufReader<ChildStdout>,
     port: u16,
     token: String,
 }
 
 impl Server {
-    /// Starts `manytalk serve --port 0` on `image` with `extra` arguments and reads the URL line.
+    /// Starts `manytalk serve --port 0` on `image` with `extra` arguments and standard input at
+    /// `/dev/null` (which never stops it), and reads the URL line.
     fn start(image: &Path, extra: &[&str]) -> Server {
+        Server::start_with(image, extra, false)
+    }
+
+    /// [`start`](Self::start) with standard input a pipe the test holds when `piped`.
+    fn start_with(image: &Path, extra: &[&str], piped: bool) -> Server {
         let mut child = manytalk()
             .args(["serve", "--image", image.to_str().unwrap(), "--port", "0"])
             .args(extra)
+            .stdin(if piped { Stdio::piped() } else { Stdio::null() })
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .spawn()
             .expect("the manytalk binary runs");
+        let stdin = child.stdin.take();
         let mut stdout = BufReader::new(child.stdout.take().unwrap());
         let mut line = String::new();
         stdout.read_line(&mut line).unwrap();
@@ -95,12 +107,41 @@ impl Server {
         let mut hint = String::new();
         stdout.read_line(&mut hint).unwrap();
         assert!(hint.contains("Ctrl-C"), "hint line: {hint:?}");
+        if piped {
+            assert!(hint.contains("stop"), "hint line: {hint:?}");
+        } else {
+            assert_eq!(hint.trim_end(), "press Ctrl-C to stop");
+        }
         Server {
             child,
+            stdin,
             stdout,
             port,
             token: token.to_string(),
         }
+    }
+
+    /// Waits until the server exits on its own (at most `PATIENCE`); answers its status, the
+    /// rest of its standard output and its standard error.
+    fn wait_for_exit(mut self) -> (ExitStatus, String, String) {
+        let deadline = Instant::now() + PATIENCE;
+        let status = loop {
+            if let Some(status) = self.child.try_wait().unwrap() {
+                break status;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "the server did not stop within {PATIENCE:?}"
+            );
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        let mut rest = String::new();
+        self.stdout.read_to_string(&mut rest).unwrap();
+        let mut err = String::new();
+        if let Some(mut stderr) = self.child.stderr.take() {
+            stderr.read_to_string(&mut err).unwrap();
+        }
+        (status, rest, err)
     }
 
     /// Kills the server and answers whatever else it printed to standard output and error.
@@ -330,9 +371,9 @@ fn serves_the_page_with_the_token_and_evaluates_over_the_websocket() {
         &mut socket,
         r#"{"id": 2, "op": "eval.evaluate", "args": {"source": "Transcript show: 'hi'. 3 + 4"}}"#,
     );
-    // The reply comes from the session's task at once; the transcript text travels through the
-    // host device, the acceptor's `transcriptTake` and the session's `SharedQueue` (ADR-011
-    // H.5), so the `transcript.output` event follows within two poll slices, in either order.
+    // The reply comes from the session's task at once; the transcript text is a one-way message
+    // to the `Transcript` service actor, whose turn puts it on the session's `SharedQueue`
+    // (ADR-017 J), so the `transcript.output` event follows within a poll slice, in either order.
     let frames = read_texts_until(&mut socket, 4, |frames| {
         frames.iter().any(|f| f.contains("\"id\":2"))
             && frames
@@ -441,7 +482,8 @@ fn serves_two_tabs_concurrently_and_lists_both_connection_tasks() {
     let short_answered = started.elapsed();
 
     // The processes tool, asked from the second tab while the first computes, lists both
-    // connection tasks (named by their connection tasks), the acceptor and the ledger counts.
+    // connection tasks (named by their connection tasks), the listener actor's turn (`web
+    // server`, ADR-017 J) and the ledger counts.
     send_text(
         &mut short,
         r#"{"id": 2, "op": "diag.processes", "args": {}}"#,
@@ -557,6 +599,164 @@ fn serves_the_assets_from_a_directory() {
         String::from_utf8_lossy(&missing.stderr).contains("cannot use --assets-dir"),
         "{}",
         String::from_utf8_lossy(&missing.stderr)
+    );
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+/// Whether nothing accepts connections on `port` any more.
+fn refuses_connections(port: u16) -> bool {
+    TcpStream::connect_timeout(
+        &(Ipv4Addr::LOCALHOST, port).into(),
+        Duration::from_millis(500),
+    )
+    .is_err()
+}
+
+/// The clean stop of ADR-008 (decided in M3, ADR-017 J): with standard input a pipe, a line
+/// `stop` sends `#stop` to the listener actor; the connection tasks are cancelled, the listener
+/// closed, the actor terminates and the command exits 0 — and an open WebSocket is closed.
+#[test]
+fn a_stop_line_on_standard_input_stops_the_server_cleanly() {
+    let Some(image) = kernel("stop-line") else {
+        return;
+    };
+    let mut server = Server::start_with(&image, &[], true);
+    let (port, token) = (server.port, server.token.clone());
+    let mut socket = upgrade(port, &token);
+    send_text(
+        &mut socket,
+        r#"{"id": 1, "op": "session.ping", "args": {}}"#,
+    );
+    assert!(read_text(&mut socket).contains("\"result\":\"pong\""));
+    let mut stdin = server.stdin.take().unwrap();
+    writeln!(stdin, "something else").unwrap();
+    writeln!(stdin, "stop").unwrap();
+    stdin.flush().unwrap();
+    let (status, rest, err) = server.wait_for_exit();
+    assert_eq!(status.code(), Some(0), "stderr: {err}");
+    assert_eq!(rest, "", "unexpected standard output: {rest}");
+    assert!(err.contains("manytalk serve: stopped"), "{err}");
+    assert!(
+        err.contains("type stop"),
+        "the hint for another line: {err}"
+    );
+    assert!(
+        !err.contains(&token),
+        "the token leaked to standard error: {err}"
+    );
+    // The session's task was cancelled with the others: its socket is closed.
+    let mut byte = [0u8; 1];
+    assert!(matches!(socket.read(&mut byte), Ok(0) | Err(_)));
+    assert!(refuses_connections(port));
+    drop(stdin);
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+/// The end of standard input (a pipe closed by the supervising program) stops the server the
+/// same way.
+#[test]
+fn the_end_of_standard_input_stops_the_server_cleanly() {
+    let Some(image) = kernel("stop-eof") else {
+        return;
+    };
+    let mut server = Server::start_with(&image, &[], true);
+    let port = server.port;
+    let (status, _, _) = get(port, "/web/style.css");
+    assert_eq!(status, 200);
+    drop(server.stdin.take());
+    let (status, rest, err) = server.wait_for_exit();
+    assert_eq!(status.code(), Some(0), "stderr: {err}");
+    assert_eq!(rest, "");
+    assert!(err.contains("manytalk serve: stopped"), "{err}");
+    assert!(refuses_connections(port));
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+/// The `server.stop` operation stops the server from the page (ADR-008, ADR-017 J): it answers
+/// first, then the connection closes and the command exits 0. Standard input at `/dev/null`
+/// would never have stopped it.
+#[test]
+fn the_server_stop_operation_stops_the_server_cleanly() {
+    let Some(image) = kernel("stop-op") else {
+        return;
+    };
+    let server = Server::start(&image, &[]);
+    let (port, token) = (server.port, server.token.clone());
+    // A server whose standard input is /dev/null keeps serving.
+    std::thread::sleep(Duration::from_millis(500));
+    let (status, _, _) = get(port, &format!("/?token={token}"));
+    assert_eq!(status, 200);
+    let mut socket = upgrade(port, &token);
+    // Work an evaluation leaves parked for good — two actors in a request cycle (§15.9.1) — does
+    // not keep the server from stopping cleanly, although it is a deadlock once the listener is
+    // gone.
+    send_text(
+        &mut socket,
+        r#"{"id": 8, "op": "eval.evaluate", "args": {"source": "| a b | a := (Actor spawn: ActorTestRecorder with: (ActorSpec named: 'cycleA')) reference. b := (Actor spawn: ActorTestRecorder with: (ActorSpec named: 'cycleB')) reference. a send: #relayTo: with: b. 'cycle'"}}"#,
+    );
+    assert!(read_text(&mut socket).contains("'cycle'"));
+    send_text(&mut socket, r#"{"id": 9, "op": "server.stop", "args": {}}"#);
+    let reply = read_text(&mut socket);
+    assert!(reply.contains("\"id\":9"), "{reply}");
+    assert!(reply.contains("\"result\":true"), "{reply}");
+    let (status, rest, err) = server.wait_for_exit();
+    assert_eq!(status.code(), Some(0), "stderr: {err}");
+    assert_eq!(rest, "");
+    assert!(err.contains("manytalk serve: stopped"), "{err}");
+    let mut byte = [0u8; 1];
+    assert!(matches!(socket.read(&mut byte), Ok(0) | Err(_)));
+    assert!(refuses_connections(port));
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+/// The actor inspector's operations (ADR-017 J, §31.1): `diag.actors` lists the system services
+/// and the listener actor, `diag.waitChains` the known wait chains — the listener's turn waits
+/// on its accept, an unknown edge.
+#[test]
+fn the_actor_diagnostics_list_the_services_and_the_listener() {
+    let Some(image) = kernel("diag-actors") else {
+        return;
+    };
+    let server = Server::start(&image, &[]);
+    let (port, token) = (server.port, server.token.clone());
+    let mut socket = upgrade(port, &token);
+    send_text(&mut socket, r#"{"id": 1, "op": "diag.actors", "args": {}}"#);
+    let reply = read_text(&mut socket);
+    assert!(reply.contains("\"id\":1"), "{reply}");
+    for name in ["Transcript", "SystemChangeNotifier", "web server"] {
+        assert!(
+            reply.contains(&format!("\"name\":\"{name}\"")),
+            "{name} missing in {reply}"
+        );
+    }
+    assert!(reply.contains("\"state\":\"accepting\""), "{reply}");
+    assert!(reply.contains("\"capacity\":1024"), "{reply}");
+    assert!(reply.contains("\"referenceHash\":"), "{reply}");
+    // Bounded: a session's actor records are never freed (ADR-017 open question 4).
+    assert!(reply.contains("\"total\":"), "{reply}");
+    assert!(reply.contains("\"terminated\":"), "{reply}");
+    send_text(
+        &mut socket,
+        r#"{"id": 2, "op": "diag.waitChains", "args": {"limit": 10}}"#,
+    );
+    let reply = read_text(&mut socket);
+    assert!(reply.contains("\"id\":2"), "{reply}");
+    assert!(reply.contains("\"cycles\":0"), "{reply}");
+    assert!(reply.contains("\"cycle\":false"), "{reply}");
+    assert!(reply.contains("\"actor\":\"web server\""), "{reply}");
+    assert!(reply.contains("\"known\":false"), "{reply}");
+    // The listener's turn is a process named after the actor (ADR-017 A4.1).
+    send_text(
+        &mut socket,
+        r#"{"id": 3, "op": "diag.processes", "args": {}}"#,
+    );
+    let reply = read_text(&mut socket);
+    assert!(reply.contains("\"name\":\"web server\""), "{reply}");
+    let (rest, err) = server.finish();
+    assert_eq!(rest, "");
+    assert!(
+        !err.contains(&token),
+        "the token leaked to standard error: {err}"
     );
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }

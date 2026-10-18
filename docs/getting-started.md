@@ -64,9 +64,15 @@ $ target/release/manytalk run --eval "(ValueClass named: #P2 fields: #(x y) equa
 a P2
 ```
 
-`Transcript` output goes to stdout; the last line is the expression's value. The value class
-declared in the last example exists only in that process's image copy: declarations at run time
-are the §28.6 new-version route, declarations in Tonel headers the ordinary one.
+`Transcript` output goes to stdout; the last line is the expression's value. Since milestone M3
+the transcript is a service actor (ADR-017 J): `Transcript show:` sends the text to it as a
+one-way message, and its turns write it to the terminal — asynchronously, but in order per
+sender. `run` waits for the service before it prints the result, so the output above always
+comes first; code that must know its output was written sends `Transcript flush`, which answers
+once everything written before it is out (`manytalk test` waits the same way after every test).
+The value class declared in the last example exists only in that process's image copy:
+declarations at run time are the §28.6 new-version route, declarations in Tonel headers the
+ordinary one.
 
 An unhandled exception prints a safe report (class, signal context, the sending methods) to
 stderr and exits with status 1:
@@ -172,7 +178,7 @@ token is shown:
 ```sh
 $ target/release/manytalk serve
 serving http://127.0.0.1:8765/?token=3f2a9c0d6b8e4f1a7c5d2e9b0a6f4c3d
-press Ctrl-C to stop
+type stop (or press Ctrl-D) to stop the server cleanly; Ctrl-C ends it at once
 ```
 
 Open that URL in Safari or Chrome. The main menu at the top has four items; the **Browser**
@@ -193,9 +199,31 @@ width. The selected item is remembered per browser tab; the menu is keyboard ope
 it, Left/Right to switch). Without the token the page answers `403`; `--port 0` picks a free
 port; `--assets-dir web/` serves the page from the working copy while you edit it. The
 **Processes** item shows the task serving your tab (every tab has one, so a long evaluation
-holds up its own tab only) and, labelled as diagnostics, the scheduler's processes and the
-admission ledger's counts. Ctrl-C stops the server. [web-tools.md](web-tools.md) has the
-protocol, the security headers and the process model (one task per connection).
+holds up its own tab only) and, labelled as diagnostics, the scheduler's processes, the actors
+with their wait chains — a request cycle between actors is highlighted — and the admission
+ledger's counts. [web-tools.md](web-tools.md) has the protocol, the security headers and the
+process model (a listener actor, one task per connection).
+
+**Stopping the server.** The listener is an actor (ADR-017 J); a clean stop cancels every
+connection, closes the listener and exits with status 0 (`manytalk serve: stopped` on stderr):
+
+- in the terminal that runs `serve`, type `stop` and Enter, or press Ctrl-D (end of input);
+- from a program that started `serve` with a pipe as its standard input: write a line `stop`,
+  or close the pipe;
+- from the page: **Stop server…** in the Processes view (the `server.stop` operation).
+
+Ctrl-C still ends the process at once. Standard input is watched only when it is a terminal, a
+pipe or a socket: when it is `/dev/null` or a file — what a background job of a script or of a
+non-interactive shell gets — nothing on it stops the server, and the hint says `press Ctrl-C to
+stop`. A background job of an *interactive* shell still has the terminal as its standard input,
+and reading it would suspend the server (`suspended (tty input)`), so start such a job with
+standard input redirected:
+
+```sh
+nohup target/release/manytalk serve --port 8790 > build/serve.log 2>&1 < /dev/null &
+```
+
+The log then holds the URL with the token: keep it out of version control (`build/` is ignored).
 
 ## 7. Futures
 
@@ -220,10 +248,10 @@ for #y`. `Kernel-Tests/SchedulerTest.class.st` is the worked example.
 
 ## 8. Not yet available
 
-- Shared storage, transfer results, `awaitOutcome`, actors, structured scopes and transactions
-  arrive with the rest of M2 and milestones M3–M6; see [roadmap.md](roadmap.md). The web
-  server's listener and sessions become actors in M3; the browser is view-only (editing, the
-  inspector and the debugger arrive with M7).
+- Structured scopes, parallel collections and transactions arrive with milestones M4–M6; see
+  [roadmap.md](roadmap.md). The web server's listener and the system services (`Transcript`,
+  `SystemChangeNotifier`) are actors since M3, the connections stay tasks; the browser is
+  view-only (editing, the inspector and the debugger arrive with M7).
 
 ## 9. Where to look next
 

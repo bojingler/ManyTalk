@@ -854,9 +854,12 @@ impl Interpreter {
     /// Reports a failed (`kind` `#failed`) or discarded (`#discarded`) one-way message of actor
     /// `aid` to its reporter (§15.4; ADR-017 C.6): an `actorFailure:` send of a fresh read-only
     /// `ActorFailureReport` to the reporter actor; without a reporter, one line on the host's
-    /// transcript device (the stand-in for the `Transcript` service until WS-E4). A report that
-    /// cannot be delivered — the reporter is the failing actor itself, closed, full, or the
-    /// ledger is exhausted — is dropped and counted.
+    /// transcript device. Since WS-E4 the corpus gives every actor spawned without a reporter
+    /// the `Transcript` service as its reporter (`Actor class >> withDefaultReporter:`, ADR-017
+    /// open question 9), so the line is the fallback of the actors spawned before the service
+    /// (the early boot phase) and of the service itself. A report that cannot be delivered —
+    /// the reporter is the failing actor itself, closed, full, or the ledger is exhausted — is
+    /// dropped and counted.
     #[allow(clippy::too_many_arguments)]
     pub fn report(
         &mut self,

@@ -230,7 +230,7 @@ Scope: §13–15, §15.9, §31.1, Companion §3, §34.1 restricted stage first. 
 regions, FIFO acceptance linearization, fresh turn process per turn, non-reentrant exclusion
 across waits enforced by the scheduler, requests, lifecycle, bounded mailboxes, wait-chain
 diagnostics, actor inspector.
-System services become actors (ADR-014): `Transcript` (buffer and subscribers; the host device and `transcriptTake` stay its I/O) and `SystemChangeNotifier` (immutable change records to subscribed actors and queues); an idle actor is quiescent and can be saved in the image.
+System services become actors (ADR-014): `Transcript` (buffer and subscribers; the host device stays its output, and since WS-E4 its subscribers replace `transcriptTake`) and `SystemChangeNotifier` (immutable change records to subscribed actors and queues); an idle actor is quiescent and can be saved in the image.
 Assigned to M3 at the ADR acceptance review (2026-10-18): a clean stop of the web server from the
 terminal (ADR-008) and `SharedDictionary`'s single-writer discipline (ADR-011).
 Alongside M3, one slice implements ADR-016 §2–3: reference-free values (FORMAT bit 14, admitted
@@ -304,6 +304,19 @@ appends, `Exception >> signal`, `Error >> defaultAction`, the host primitives (`
 refuse with `OwnershipError` before any effect, which is part of §34.1 isolation through
 retained aliases and native interfaces. `PrimitiveBarrierTest` joined the stage-3 soak
 selection.
+
+WS-E4 progress (ADR-017, "Implementation notes (WS-E4)"; ADR-008 and ADR-014 M3 notes, 2026-10-18):
+the `Transcript` service (`TranscriptService`: a bounded buffer, subscribers that are actors or
+`SharedQueue`s, the device) spawned at boot and saved idle, `Transcript show:` a one-way message,
+`flush` a request, the CLI draining it in `run`, after every test and after a clean stop, and the
+default reporter of actor failures; the `SystemChangeNotifier` with immutable `SystemChange`
+records from `addSelector:withMethod:`, `removeSelector:`, `Smalltalk at:put:` and `ValueClass
+named:…`; the web listener as an actor (one serving slice per turn, a continuation message to
+itself) with the clean stop — a `stop` line or the end of a watched standard input (terminal,
+pipe or socket; never `/dev/null`) and the `server.stop` operation, exit 0; the actor inspector
+(`diag.actors`, `diag.waitChains`, the Actors section of the processes tool with cycles
+highlighted, `tools/browser_check.py --actor-cycle`); `transcriptTake` retired; `SharedDictionary`'s
+single writer documented beside the actor-owned dictionary as the multi-writer pattern. 665 tests: 656 passed, 9 skipped.
 
 Exit: "actor waits with active-turn exclusion" and the six "Actors" bullets; §34.1 isolation;
 Companion §6 mailbox bullets.
@@ -382,7 +395,7 @@ with the facilities of work streams A and F in the same milestone.
 |---|---|
 | M1 | `Smalltalk bootstrap`: `#globals` instances and class-side `initialize` run in the shared boot process during `manytalk build`; value classes for all immutable kernel data; escape schemas on every exception |
 | M2 | `Future`/`Task` facilities; `TestRunner` runs each test in its own `Task` and records outcomes through `awaitOutcome` (safe descriptions, not exceptions); one task per web connection; `SharedStorage`-backed `SharedDictionary` for the web session table (single writer) and `SharedQueue` for transcript fan-out (ADR-011 H.5 — the listener registry in shared storage is dropped: a multi-writer registry cannot be built safely from M2's facilities); sort blocks and predicates offered to other processes as `SafeCallable`s — delivered 2026-10-17: `SharedQueue`/`SharedDictionary` (façades owned, only the `SharedReference` crosses; waits are `Processor yield` polling until a shared-cell wait primitive), `Generator` over a producer `Task`, `TestRunner isolated` (the CLI keeps its host driver), `TransferResult build:`; the web session table stayed process-owned (a `Task` is owner-bound and cannot enter shared storage) — the per-connection shared state is one `SharedQueue` and two control cells, fed by `transcriptTake` |
-| M3 | `Transcript` as an actor (`show:` asynchronous, `addListener:` a request); listener and session actors in the web server; `ToolSession` actor; wait-chain diagnostics in `RuntimeDiagnostics` |
+| M3 | `Transcript` as an actor (`show:` asynchronous, `flush` a request; subscribers are actors or `SharedQueue`s, `addListener:` stays a synchronous registry of `SafeCallable`s); `SystemChangeNotifier` announcing code modifications; the web server's listener as an actor (sessions stay tasks: a connection's work is not a mailbox's) — delivered 2026-10-18 by WS-E4; wait-chain diagnostics in `RuntimeDiagnostics` and the actor inspector of the processes tool |
 | M4 | `Collection` parallel protocols (`parallelCollect:`, `parallelDo:`, `parallelFold:`, `parallelReduceFixed:`, `parallelCollectTransfer:`) with authority plans, used by the kernel (`parallelSort:` via safe callables); `TestRunner` under a `TaskScope`; allocation leases and temporary footprints in the graph-building examples as kernel patterns; the in-image compiler compiles packages with `parallelCollect:` |
 | M5–M6 | `atomic:` for compound updates of `SharedDictionary` and of data globals; transactional collection operations in the examples |
 | M7 | Tools classify class-header edits through the §28.6 value-evolution workflow; `Smalltalk bootstrap` compiles the corpus with the in-image compiler (fixpoint) |

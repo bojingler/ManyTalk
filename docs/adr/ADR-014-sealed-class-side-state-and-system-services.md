@@ -6,7 +6,8 @@ rebinding through code modification; the treatment of `Smalltalk at:put:` as cod
 (§3) was added while recording, to keep the §28.6.2 workflow, and is overturnable until the
 implementing stream lands); §1–§4 and §6 implemented 2026-10-17 by WS-B4 (see "Implementation
 notes (WS-B4)": where the sealed state lives, the sealing primitive, the converter); §5's services
-are M3
+are M3: `Transcript` and `SystemChangeNotifier` implemented as actors 2026-10-18 by WS-E4 (see
+"Implementation notes (M3 services, WS-E4)")
 Date: 2026-10-17
 Spec: §3.3–3.4 (strong isolation and sequential consistency of shared accesses), §4.9 ("Global-
 binding cells and class-side shared state are shared managed storage. A globally accessible
@@ -124,8 +125,8 @@ The services named so far:
 
 | Service | Home | Milestone |
 |---|---|---|
-| `Transcript` | an actor owning the buffer and the subscribers; the host device and the `transcriptTake` fan-out stay its I/O | M3 (planned in the roadmap) |
-| `SystemChangeNotifier` | an actor publishing immutable change records (class, selector, kind, code-modification epoch) to subscribed actors and queues; the web class browser subscribes through its connection task's queue | M3 actor; M7 with the editing browser, earlier if run-time class definition needs notifications |
+| `Transcript` | an actor owning the buffer and the subscribers; the host device and the `transcriptTake` fan-out stay its I/O (*M3:* the device stays its output; the fan-out is its own subscribers, and `transcriptTake` is retired — notes below) | M3 (done, WS-E4) |
+| `SystemChangeNotifier` | an actor publishing immutable change records (class, selector, kind, code-modification epoch) to subscribed actors and queues; the web class browser subscribes through its connection task's queue | M3 actor (done, WS-E4); M7 with the editing browser, earlier if run-time class definition needs notifications |
 | `PackageManager` | an actor owning the package registry and applying loads and unloads through the §3 code-modification path, which serialises code modification with one writer | M7 (browser save), M10 (parcels) |
 
 ### 6. Classic code
@@ -288,6 +289,47 @@ What the record left to the stream, the choices made and what the implementation
 - **Not done here**: the browser renders class definitions from `classVariableNames`, which
   answers names, so `var` markers do not show in `code.class` (a reflective query of the record
   would need a primitive); §5 (M3).
+
+## Implementation notes (M3 services, WS-E4, 2026-10-18)
+
+§5's first two services, as ADR-017 J specified them; where the implementation decided something
+§5 left open:
+
+- **Where the reference lives.** Each service's `ActorReference` is a class variable, `Service`,
+  bound by the class-side `initialize` of its façade class — `TranscriptStream` (the class of the
+  sealed `Transcript` global) and `SystemChangeNotifier` (façade on its class side, behaviour on
+  its instance side) — which `bootstrapClasses` runs, and sealed by `bootstrapSeal` with every
+  other constant (§1): a sealed reference to the owner of the state, §4.9's handle protocol. The
+  inspect line of the corpus image reads `13 of 15 class variables` sealed (the two `var` ones of
+  the fixtures stay cells), and `manytalk convert` marks nothing.
+- **Spawned in the boot phase, saved idle.** Both are spawned with a bounded mailbox that admits
+  by waiting (capacity 1024, Companion §3.2: a writer that outpaces the service waits instead of
+  piling up accepted messages in the admission ledger); their init turns run when `manytalk build` drains the boot
+  phase (ADR-017 H), so the image carries them idle (`manytalk inspect`: `actors: 3`, with the
+  fixture `Kernel-Tests` spawns). After a restore an actor has no spawner, so neither can be
+  closed through a control; neither needs to stop.
+- **Transcript.** `TranscriptService` owns a bounded buffer of recent output (16 KiB beyond the
+  latest piece; `Transcript contents`) and the subscribers (`ServiceSubscribers`: actor
+  references, which receive `transcriptOutput:`, and the `SharedReference`s of `SharedQueue`s,
+  which receive the pieces while they have room — a service never waits for a subscriber).
+  Every `nextPutAll:` of the global — so `show:`, `cr`, `tab`, `print:` — is a one-way `write:`;
+  output before the service exists (early boot, a pre-boot image) and from the service's own turns
+  goes straight to the device. `Transcript flush` is a request answered after everything accepted
+  before it. The in-image listener registry (`addListener:`, SafeCallables only, ADR-011 E.3)
+  stays as it was, invoked in the writing process.
+- **SystemChangeNotifier.** The change record is `SystemChange`, a value of Symbols and an
+  Integer — `kind` (`#methodAdded`, `#methodChanged`, `#methodRemoved`, `#classDeclared`,
+  `#globalBound`), `className`, `side`, `selector`, `epoch` (`RuntimeDiagnostics
+  codeModificationEpoch` read just after the change) — so it is reference-free (ADR-016 §2) and
+  crosses into every subscriber. The code-modification methods announce after their primitive
+  succeeded: `SystemDictionary >> at:put:`, and System's extensions `Behavior >>
+  addSelector:withMethod:`, `removeSelector:` and `ValueClass class >> named:fields:…` over the
+  kernel's primitive methods (`primAddSelector:withMethod:`, `primRemoveSelector:`,
+  `primNamed:…`), so that the kernel packages do not reach into System. A change that fails is
+  not announced.
+- **Subscriptions** are one-way messages ordered with the subscriber's own writes and changes;
+  `flush` (a request) tells when they are in effect. Blocks are refused before a message is sent
+  (`InvalidArgument`), as §5 requires.
 
 ## Open questions
 

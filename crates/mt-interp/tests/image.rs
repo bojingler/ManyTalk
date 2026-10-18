@@ -244,10 +244,12 @@ impl Session {
         self.interp
             .start_send(&mut self.heap, &mut self.process, receiver, sel, args)
             .unwrap();
-        // A bounded run: an interpreted loop that never ends is reported with its frames.
+        // A bounded run: an interpreted loop that never ends is reported with its frames. A
+        // yield offers the worker to other processes — the turns of the system services a code
+        // modification notifies (ADR-017 J), which these tests never run: the send goes on.
         for _ in 0..50_000_000u64 {
             match self.interp.step(&mut self.heap, &mut self.process) {
-                Step::Continue => {}
+                Step::Continue | Step::Yield => {}
                 other => return other,
             }
         }

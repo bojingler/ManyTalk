@@ -21,6 +21,11 @@
 //! with `seeds_run` and `failed_seeds`; `--seed N` is a single-seed run. Per result the host
 //! records `orders` (the schedule scripts the test completed) and, for a failing entry,
 //! `checkpoints` (the names passed, in order).
+//!
+//! `Transcript` output is asynchronous since M3 (the `Transcript` service actor, ADR-017 J): after
+//! every test — once its trace is read — and before the transcript section, the runner drains
+//! the service ([`Session::drain_transcript`]), so the section holds every test's output, in
+//! order per sender, and no transcript turn of one test runs inside the next.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -187,6 +192,15 @@ fn run_test(session: &mut Session, test: &TestMethod, seed: u64) -> SeedResult {
     } else {
         message
     };
+    // The test's `Transcript` output is a one-way send to the service actor (ADR-017 J): drain
+    // the service now, after the trace was read, so the transcript section is complete and the
+    // next test starts with an idle service (its turns pass checkpoints and could otherwise run
+    // inside the next test's script or trace).
+    let deadline = session
+        .options
+        .effective_timeout()
+        .map(|limit| Instant::now() + limit);
+    session.drain_transcript(deadline);
     SeedResult {
         seed,
         status,
@@ -552,6 +566,12 @@ pub fn run(args: &TestArgs) -> ExitCode {
         }
         results.push(result);
     }
+    session.drain_transcript(
+        session
+            .options
+            .effective_timeout()
+            .map(|limit| Instant::now() + limit),
+    );
     let transcript = session.reports.transcript.borrow();
     if !transcript.is_empty() {
         println!("transcript:");

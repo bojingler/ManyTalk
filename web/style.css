@@ -557,6 +557,83 @@ body {
   text-align: right;
 }
 
+.mt-toolbar-end {
+  margin-left: auto;
+}
+
+.mt-button-danger {
+  color: var(--mt-error);
+}
+
+.mt-button-danger:hover {
+  border-color: var(--mt-error);
+}
+
+.mt-processes-subheading {
+  margin: 10px 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--mt-muted);
+}
+
+.mt-actors-rows tr[data-state="terminated"] {
+  color: var(--mt-muted);
+}
+
+.mt-actors-rows tr[data-cycle="true"],
+.mt-chain[data-cycle="true"] {
+  background: color-mix(in srgb, var(--mt-error) 12%, transparent);
+  box-shadow: inset 3px 0 0 var(--mt-error);
+}
+
+.mt-table-activeTurn,
+.mt-table-queued,
+.mt-table-capacity,
+.mt-table-pendingSenders,
+.mt-table-turns,
+.mt-table-failures {
+  text-align: right;
+}
+
+.mt-chains {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font: 13px/1.5 var(--mt-mono);
+}
+
+.mt-chain,
+.mt-chain-empty {
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--mt-border);
+}
+
+.mt-chain-empty {
+  color: var(--mt-muted);
+}
+
+.mt-chain-head {
+  font-weight: 600;
+}
+
+.mt-kind.mt-cycle {
+  color: var(--mt-error);
+  border-color: var(--mt-error);
+}
+
+.mt-chain-edges {
+  margin: 2px 0 0;
+  padding-left: 18px;
+}
+
+.mt-chain-edge[data-known="false"] {
+  color: var(--mt-muted);
+}
+
+.mt-actors-problem {
+  color: var(--mt-error);
+}
+
 .mt-processes-status {
   min-height: 1.6em;
   padding: 4px 12px;

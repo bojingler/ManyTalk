@@ -2,10 +2,13 @@
 over the mt-net primitives (documented in this directory's PRIMITIVES.md), request and response
 objects, RFC 6455 framing, Base64, Hex, SHA-1, JSON, session tokens, the clock, entropy and
 file sources, and the unit tests of each. The server binds to 127.0.0.1, opens the tool page
-and every WebSocket only with the session token, and since M2 is accept-and-spawn (ADR-011 H.5):
-HttpServer accepts and spawns one Task per connection (ConnectionTask over an
-HttpRequestHandler), fans the Transcript out to the sessions over per-connection SharedQueues
-(Transcript privateTake) and forgets finished tasks (ServerConnection records)."
+and every WebSocket only with the session token, and is accept-and-spawn (ADR-011 H.5): it
+accepts and spawns one Task per connection (ConnectionTask over an HttpRequestHandler) and
+forgets finished tasks (ServerConnection records). Since M3 HttpServer is the behaviour of the
+listener actor (ADR-017 J): every turn is one serving slice ending with a later message to
+itself, so #stop — from manytalk serve or the server.stop operation — is served between two
+slices (HttpListenerSpec carries what the actor is built from). The sessions receive the
+Transcript from the Transcript service, with which each subscribes its own SharedQueue."
 Package {
 	#name : #'Web-Server',
 	#requires : [ #'Kernel-Objects', #'Kernel-Collections', #'Kernel-Text', #'Kernel-Numbers', #'Kernel-Exceptions', #'Kernel-Processes', #'Kernel-Concurrency', #'Kernel-Shared', #'System', #'SUnit', #'Web-Assets' ]

@@ -86,9 +86,18 @@ fn build_inspect_verify_the_corpus() {
     assert!(out.contains("segment 2 (heap)"), "{out}");
     assert!(out.contains("descriptors:      "), "{out}");
     assert!(out.contains("value domains:    next nominal id"), "{out}");
-    // ADR-017 H: the actor Kernel-Tests spawns at boot travels in the image (roots 1 and 2).
+    // ADR-017 H: the actors the boot phase spawns travel in the image idle (roots 1 and 2): the
+    // system services of ADR-017 J and the one Kernel-Tests spawns.
     assert!(out.contains("persisted roots:  3"), "{out}");
-    assert!(out.contains("actors:           1"), "{out}");
+    assert!(out.contains("actors:           3"), "{out}");
+    assert!(
+        out.contains("'Transcript' accepting, mailbox 1024 (wait), 1 region"),
+        "{out}"
+    );
+    assert!(
+        out.contains("'SystemChangeNotifier' accepting, mailbox 1024 (wait), 1 region"),
+        "{out}"
+    );
     assert!(
         out.contains("'persisted' accepting, mailbox unbounded, 1 region"),
         "{out}"

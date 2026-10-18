@@ -1994,6 +1994,18 @@ bounded by the new `Limits::projection_depth`, `projection_nodes`, `projection_b
 `sequence_len`, every allocation Reporting and preceded by the fault hook; it never violates,
 so a typed schema stays typed. F.3 — reconstruction installs the description unchanged.
 
+## Amendment (ADR-017 J, M3 WS-E4, 2026-10-18)
+
+H.5's transcript fan-out is replaced as H.5 itself announced ("M3's Transcript actor replaces the
+device round trip"): `Transcript show:` is a one-way message to the `Transcript` service actor,
+which writes the host device and offers each piece to its subscribers, and every web session
+subscribes its own `SharedQueue`. The `transcriptTake` primitive of C.4 (`TranscriptStream >>
+privateTake`, `Host::transcript_take`, the CLI's take buffer) is retired with the acceptor that
+took from it; the kernel table has 129 entries. H.5's acceptor process became the listener actor
+(ADR-008, M3 notes), whose connection table keeps each task's observation and cancellation
+capability, since a `Task` answers only the process that created it and each turn is a fresh
+process.
+
 ## Implementation notes (slice 2, WS-A2, 2026-10-17)
 
 Slice 2 landed the parallel executor of A.2 on a shared heap: `manytalk run|test --parallel`
