@@ -761,8 +761,8 @@ once 0.1.0 is cut at milestone M7.
 - M4 WS-A7 slice A7.1, cheaper children (ADR-018 G.2–G.3; "Implementation notes (WS-A7, slice
   A7.1)"): every `Process` object is runtime-protected; a child's region is created at its first
   allocation in its default domain (`Interpreter::home_tag`) from the tag credit its admission
-  secured (`Process::tag_credit`, handed back in settlement by a child that never allocates), so children
-  that only compute take no authority-tables write lock; `OwnedRegion create`, a subregion's
+  secured (`Process::tag_credit`, handed back in settlement by a child that never allocates), so
+  children that only compute take no authority-tables write lock; `OwnedRegion create`, a subregion's
   registration, `childCreate`, `actorSpawn` (its home region's tag reserved with its record) and
   a host's process refuse a spent tag budget before any effect; the regions of forgotten processes
   and reclaimed actors retire in batches (`mt_interp::retirement`: the scheduler records the pids
@@ -771,6 +771,16 @@ once 0.1.0 is cut at milestone M7.
   changes and a soak or a server keeps only its live regions; `unregister:` frees the
   registration's record. Tests in `mt-authority`, `mt-facilities` and
   `ConcurrencyFacilitiesTest` (3).
+- M4 WS-A7 slice A7.2, drivers (ADR-018 G.1; "Implementation notes (WS-A7, slice A7.2)"): a
+  collection's or reduction's invocations are started by drivers — scheduler entries of kind
+  `SlotKind::Driver(scope)` without a process, with ids beyond the pid space, so no reflection
+  lists them — as many as the pool has workers at admission and one more at a readiness when none
+  is live (`Scheduler::request_drivers`, behind WS-F3's `Interpreter::materialise_ready`); a driver
+  step (`Executor::run_driver`) claims up to 16 ready positions (one in reference mode, so a seed
+  decides every interleaving), materialises them at once and requeues itself behind them, and
+  retires when nothing is ready unless a position became ready meanwhile; an owner joining its
+  operation helps one of its drivers (`helper_hint` for `WaitReason::Scope`). Tests in `mt-sched`
+  (2) and `mt-facilities` (3).
 - M4 WS-F3.1–F3.2, task scopes (ADR-018 E, D.3, D.5–D.6, J; "Implementation notes (WS-F3)"):
   `TaskScope run:` admits a scope record with its inline aggregate (`--ledger-aggregates`), the
   owner's dynamic-binding snapshot and a preallocated minimal `ScopeFailure`, and runs its block

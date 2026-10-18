@@ -914,3 +914,62 @@ fn a_reclaimed_actors_regions_retire_and_its_descriptors_answer_as_before() {
     drop(executor);
     assert_eq!(answer, Run::Done(s.interp.false_object()));
 }
+
+/// A collection whose callbacks yield in between, answering the sum of its results.
+const YIELDING_COLLECTION: &str = "((1 to: 12) parallelCollect: [ :i | Processor yield. Checkpoint reach: #stepped. i * i ]) inject: 0 into: [ :a :b | a + b ]";
+
+#[test]
+fn drivers_start_a_collections_invocations_deterministically_under_a_seed() {
+    // ADR-018 G.1 (WS-A7): in reference mode one driver claims one position per step, so the
+    // seed decides every interleaving: two sessions of one seed pass the same checkpoints in the
+    // same order. The drivers retire once nothing is ready and no reflection ever lists one.
+    let trace = |seed: u64| {
+        let mut s = Session::open(seed);
+        assert_eq!(s.int(YIELDING_COLLECTION), 650);
+        assert_eq!(s.sched.driver_count(), 0, "every driver retired");
+        assert!(
+            s.sched.pids().iter().all(|p| p.0 < mt_core::Pid::LIMIT),
+            "drivers are not processes"
+        );
+        s.trace()
+    };
+    let a = trace(9);
+    assert_eq!(a, trace(9), "one seed, one interleaving");
+    assert_eq!(a.iter().filter(|n| *n == "callbackStarted").count(), 12);
+    assert_eq!(a.iter().filter(|n| *n == "stepped").count(), 12);
+}
+
+#[test]
+fn a_spinning_invocation_cannot_keep_a_later_one_from_starting() {
+    // ADR-018 G.1, §27.2, §27.4: drivers are ordinary entries of the bands, so while the first
+    // callback spins for a flag only a later callback sets, the driver still gets its turn and
+    // starts that later callback (one worker, the reference executor).
+    let mut s = Session::open(4);
+    assert_eq!(
+        s.int(
+            "| flag results | flag := SharedStorage size: 1 initial: false. \
+             results := (1 to: 3) parallelCollect: [ :i | \
+                i = 1 ifTrue: [ [ flag at: 1 ] whileFalse: [ Processor yield ] ]. \
+                i = 3 ifTrue: [ flag at: 1 put: true ]. i ]. \
+             results = #(1 2 3) ifTrue: [ 1 ] ifFalse: [ 0 ]"
+        ),
+        1
+    );
+    assert_eq!(s.sched.driver_count(), 0);
+}
+
+#[test]
+fn drivers_materialise_under_collector_stress() {
+    // ADR-018 G.1: a driver has no process; the empty stand-in it roots and the operation's
+    // record keep every oop of the materialisation current across a collection at every
+    // allocation.
+    let mut s = Session::open(12);
+    assert_eq!(s.int("3 + 4"), 7);
+    s.heap.set_gc_stress(true);
+    assert_eq!(
+        s.int("((1 to: 6) parallelCollect: [ :i | (Array new: i) size ]) inject: 0 into: [ :a :each | a + each ]"),
+        21
+    );
+    s.heap.set_gc_stress(false);
+    assert_eq!(s.sched.driver_count(), 0);
+}

@@ -461,6 +461,14 @@ more per future; the stage-3 soak selection over 100 seeds holds about 4000 live
 left sealed and managed discards, which G.3 keeps — where e26a62b held 144 709. Slice A7.2
 (drivers) builds on WS-F3's collections (F3.3).
 
+WS-A7 slice A7.2 progress (2026-10-18; ADR-018 "Implementation notes (WS-A7, slice A7.2)"): done.
+A collection's or reduction's invocations are started by drivers, scheduler entries in the bands
+that are not processes: as many as the pool has workers, each claiming up to 16 ready positions a
+step (one under the reference executor, so a seed decides the interleaving) and materialising
+them at once on its worker, where thieves may take them; the owner's join helps them. A spinning
+or parked invocation cannot keep a later one from starting. G.5's exit measurement and the levers
+of G.4 are slice A7.3's (round 2).
+
 WS-F3 progress (round 1, 2026-10-18; ADR-018 "Implementation notes (WS-F3)"). F3.1–F3.2, task
 scopes: done. `TaskScope run:`, `fork:`, `forkAll:`, `join`, `state`, `ScopedResult >> value` and
 `outcome` run over the ledger's scope records: forks poll their scope's cancellation word, joins

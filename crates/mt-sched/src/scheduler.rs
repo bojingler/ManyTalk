@@ -21,7 +21,7 @@ thread_local! {
 }
 
 use mt_authority::{Domain, Quiescer};
-use mt_core::{CheckpointId, ChildIdx, Deadline, Oop, Pid, PoolId, ServiceId, WorkerId};
+use mt_core::{CheckpointId, ChildIdx, Deadline, Oop, Pid, PoolId, ScopeIdx, ServiceId, WorkerId};
 use mt_ledger::WaitList;
 use mt_process::{Process, WaitReason};
 
@@ -131,11 +131,27 @@ impl SlotState {
     }
 }
 
-/// One process of the scheduler (ADR-011 A.1 `ProcessSlot`), indexed by its `Pid`.
+/// What a scheduler entry is (ADR-018 G.1): a logical process, or a driver of a structured
+/// operation — an entry in the bands that is not a process, which starts the operation's ready
+/// invocations when it is picked ([`Scheduler::request_drivers`]). A driver's id lies beyond the
+/// 48-bit pid space ([`Scheduler::is_driver`]), so it takes no pid and is never reflected:
+/// [`Scheduler::pids`], [`Scheduler::snapshot`] and the wait chains list processes only.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum SlotKind {
+    /// A logical process.
+    Process,
+    /// A driver of the structured operation `ScopeIdx` (a collection or a reduction).
+    Driver(ScopeIdx),
+}
+
+/// One process of the scheduler (ADR-011 A.1 `ProcessSlot`), indexed by its `Pid`, or one driver
+/// of a structured operation (ADR-018 G.1, [`SlotKind::Driver`]), indexed by its id.
 #[derive(Debug)]
 pub struct ProcessSlot {
-    /// The process while no worker runs it (`None` while `Running`).
+    /// The process while no worker runs it (`None` while `Running`, and always for a driver).
     process: Mutex<Option<Box<Process>>>,
+    /// A process, or a driver of a structured operation.
+    kind: SlotKind,
     state: AtomicU8,
     /// A wake that arrived while the process was `Running`, consumed by the next `park`.
     wake_pending: AtomicBool,
@@ -152,8 +168,13 @@ pub struct ProcessSlot {
 
 impl ProcessSlot {
     fn new(band: u8, pool: PoolId) -> ProcessSlot {
+        ProcessSlot::of_kind(SlotKind::Process, band, pool)
+    }
+
+    fn of_kind(kind: SlotKind, band: u8, pool: PoolId) -> ProcessSlot {
         let slot = ProcessSlot {
             process: Mutex::new(None),
+            kind,
             state: AtomicU8::new(SlotState::Running as u8),
             wake_pending: AtomicBool::new(false),
             band: AtomicU8::new(band),
@@ -169,6 +190,11 @@ impl ProcessSlot {
     /// The lifecycle state.
     pub fn state(&self) -> SlotState {
         SlotState::from_u8(self.state.load(Ordering::Acquire))
+    }
+
+    /// A process, or a driver of a structured operation (ADR-018 G.1).
+    pub fn kind(&self) -> SlotKind {
+        self.kind
     }
 
     /// The priority band.
@@ -620,6 +646,7 @@ impl SlotTable {
                     .unwrap_or_else(PoisonError::into_inner)
                     .slots
                     .keys()
+                    .filter(|&&p| p < Pid::LIMIT)
                     .map(|&p| Pid(p))
                     .collect::<Vec<Pid>>()
             })
@@ -735,6 +762,10 @@ pub struct Scheduler {
     live: AtomicUsize,
     /// Pids forgotten and not yet taken by a retirement batch (ADR-018 G.3).
     forgotten: AtomicUsize,
+    /// The live drivers of each structured operation (ADR-018 G.1), by scope.
+    drivers: Mutex<HashMap<ScopeIdx, Vec<Pid>>>,
+    /// The next driver id, counted from [`Pid::LIMIT`] up, beyond every pid.
+    next_driver: AtomicU64,
     picks: AtomicU64,
     steals: AtomicU64,
 }
@@ -795,6 +826,8 @@ impl Scheduler {
             next_pid: AtomicU64::new(1),
             live: AtomicUsize::new(0),
             forgotten: AtomicUsize::new(0),
+            drivers: Mutex::new(HashMap::new()),
+            next_driver: AtomicU64::new(Pid::LIMIT),
             picks: AtomicU64::new(0),
             steals: AtomicU64::new(0),
         };
@@ -811,6 +844,7 @@ impl Scheduler {
         drop(lock(&self.checkpoints));
         drop(lock(&self.services));
         drop(lock(&self.timers));
+        drop(lock(&self.drivers));
         self.runnable.notify_all();
     }
 
@@ -981,7 +1015,8 @@ impl Scheduler {
         self.slots.get(pid.0)
     }
 
-    /// Every pid that has a slot, ascending.
+    /// Every pid that has a slot, ascending: the processes; drivers are not listed (ADR-018
+    /// G.1).
     pub fn pids(&self) -> Vec<Pid> {
         self.slots.pids()
     }
@@ -1614,20 +1649,144 @@ impl Scheduler {
         true
     }
 
-    /// The process a parking process should help (B.5): for a `Future` wait, the producer
-    /// when it is runnable (`producer_of` maps the child record to its pid).
+    /// The entry a parking process should help (B.5): for a `Future` wait, the producer when it
+    /// is runnable (`producer_of` maps the child record to its pid); for a `Scope` wait — an
+    /// owner joining its collection or reduction — a runnable driver of that operation, so the
+    /// owner's worker starts its invocations first (ADR-018 G.1).
     pub fn helper_hint(
         &self,
         reason: &WaitReason,
         producer_of: impl Fn(ChildIdx) -> Option<Pid>,
     ) -> Option<Pid> {
+        let runnable = |pid: &Pid| {
+            self.slot(*pid)
+                .is_some_and(|s| s.state() == SlotState::Runnable)
+        };
         match reason {
-            WaitReason::Future(child) => producer_of(*child).filter(|pid| {
-                self.slot(*pid)
-                    .is_some_and(|s| s.state() == SlotState::Runnable)
-            }),
+            WaitReason::Future(child) => producer_of(*child).filter(runnable),
+            WaitReason::Scope(scope) => {
+                let drivers = lock(&self.drivers).get(scope).cloned()?;
+                drivers.into_iter().find(runnable)
+            }
             _ => None,
         }
+    }
+
+    // --- drivers (ADR-018 G.1) ---
+
+    /// Whether `id` names a driver: driver ids lie beyond the 48-bit pid space.
+    pub const fn is_driver(id: Pid) -> bool {
+        id.0 >= Pid::LIMIT
+    }
+
+    /// The workers that serve `pool`: the drivers a structured operation of that pool starts
+    /// with (one in reference mode, whose one worker serves every pool).
+    pub fn pool_workers(&self, pool: PoolId) -> u32 {
+        if self.is_reference() {
+            return 1;
+        }
+        self.pool_range(pool).len().max(1) as u32
+    }
+
+    /// Ensures that structured operation `scope` has `want` live drivers (ADR-018 G.1): adds the
+    /// missing ones as runnable entries in `band` and `pool` — ordinary entries of the bands,
+    /// served as processes are, which start the operation's ready invocations when they are
+    /// picked — and answers how many it has now. Each driver's id lies beyond the pid space.
+    pub fn request_drivers(&self, scope: ScopeIdx, want: u32, band: u8, pool: PoolId) -> u32 {
+        let band = band.min(2);
+        let mut added = Vec::new();
+        let live = {
+            let mut drivers = lock(&self.drivers);
+            let entry = drivers.entry(scope).or_default();
+            while (entry.len() as u32) < want {
+                let id = Pid(self.next_driver.fetch_add(1, Ordering::Relaxed));
+                let slot = Arc::new(ProcessSlot::of_kind(SlotKind::Driver(scope), band, pool));
+                self.slots
+                    .shard(id.0)
+                    .write()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .slots
+                    .insert(id.0, Arc::clone(&slot));
+                entry.push(id);
+                added.push((id, slot));
+            }
+            entry.len() as u32
+        };
+        for (id, slot) in added {
+            slot.set_state(SlotState::Runnable);
+            let live = self.live.fetch_add(1, Ordering::AcqRel) + 1;
+            self.reserve_injection(live);
+            if self.is_reference() {
+                self.push_runnable(id, band);
+            } else {
+                self.spawn_parallel(id, &slot);
+            }
+        }
+        live
+    }
+
+    /// The structured operation driver `id` serves, `None` for a process or an id without a
+    /// slot.
+    pub fn driver_scope(&self, id: Pid) -> Option<ScopeIdx> {
+        match self.slot(id)?.kind() {
+            SlotKind::Driver(scope) => Some(scope),
+            SlotKind::Process => None,
+        }
+    }
+
+    /// The live drivers of `scope` (diagnostics and tests).
+    pub fn drivers_of(&self, scope: ScopeIdx) -> Vec<Pid> {
+        lock(&self.drivers).get(&scope).cloned().unwrap_or_default()
+    }
+
+    /// Every live driver (diagnostics and tests).
+    pub fn driver_count(&self) -> usize {
+        lock(&self.drivers).values().map(Vec::len).sum()
+    }
+
+    /// Puts driver `id` back into its band after a step that started invocations (the picked
+    /// driver is `Running`).
+    pub fn requeue_driver(&self, id: Pid) {
+        let Some(slot) = self.slot(id) else {
+            return;
+        };
+        slot.set_state(SlotState::Runnable);
+        if self.is_reference() {
+            self.push(id, slot.band(), true);
+        } else {
+            let surplus = self.own_deque().is_none_or(|deque| deque.queue.len() > 0);
+            self.push_parallel(id, &slot, surplus);
+        }
+    }
+
+    /// Retires driver `id` of `scope` after a step that found nothing ready (ADR-018 G.1), unless
+    /// `claim` — asked under the driver table's lock, which [`request_drivers`](Self::request_drivers)
+    /// takes too — claims a position that became ready meanwhile: then the driver stays (`false`)
+    /// and starts it. Otherwise its slot goes (`true`), and a settlement that makes a position
+    /// ready afterwards finds no driver and requests one, so no ready position is left without
+    /// one. `claim` takes the operation's lock in the ledger (the driver table's lock is never
+    /// taken while a ledger lock is held).
+    pub fn retire_driver(&self, id: Pid, scope: ScopeIdx, claim: impl FnOnce() -> bool) -> bool {
+        {
+            let mut drivers = lock(&self.drivers);
+            if claim() {
+                return false;
+            }
+            if let Some(entry) = drivers.get_mut(&scope) {
+                entry.retain(|&d| d != id);
+                if entry.is_empty() {
+                    drivers.remove(&scope);
+                }
+            }
+        }
+        self.settle_slot(id, None, false);
+        self.slots
+            .shard(id.0)
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .slots
+            .remove(&id.0);
+        true
     }
 
     /// Settles the slot: the process (if given back) stays for the host, the state is
@@ -2600,6 +2759,83 @@ mod tests {
         a.reseed(8);
         let ra2 = run_rounds(&a, 64);
         assert_ne!(ra2, ra);
+    }
+
+    #[test]
+    fn drivers_are_entries_of_the_bands_that_no_reflection_lists() {
+        // ADR-018 G.1: a driver is a runnable entry beside the processes — picked in turn with
+        // them, FIFO within its band (fairness), helped by its operation's owner — whose id lies
+        // beyond the pid space, so no pid listing, snapshot or wait chain shows it.
+        let sched = reference(5);
+        let scope = ScopeIdx::new(3, 1);
+        let other = ScopeIdx::new(4, 1);
+        let p = spawn_n(&sched, 1, 1)[0];
+        assert_eq!(sched.request_drivers(scope, 2, 1, PoolId::DEFAULT), 2);
+        assert_eq!(
+            sched.request_drivers(scope, 2, 1, PoolId::DEFAULT),
+            2,
+            "only the missing ones are added"
+        );
+        assert_eq!(sched.request_drivers(scope, 1, 1, PoolId::DEFAULT), 2);
+        let drivers = sched.drivers_of(scope);
+        assert_eq!(drivers.len(), 2);
+        assert!(drivers.iter().all(|&d| Scheduler::is_driver(d)));
+        assert!(!Scheduler::is_driver(p));
+        assert_eq!(sched.driver_scope(drivers[0]), Some(scope));
+        assert_eq!(sched.driver_scope(p), None);
+        assert_eq!(sched.pids(), vec![p], "drivers are not processes");
+        assert_eq!(sched.snapshot().len(), 1);
+        assert_eq!((sched.live_count(), sched.runnable_count()), (3, 3));
+        assert_eq!(sched.pool_workers(PoolId::DEFAULT), 1, "reference mode");
+        // The owner joining the operation helps one of its runnable drivers; another
+        // operation's wait finds none.
+        let hint = sched.helper_hint(&WaitReason::Scope(scope), |_| None);
+        assert!(hint.is_some_and(|d| drivers.contains(&d)));
+        assert_eq!(sched.helper_hint(&WaitReason::Scope(other), |_| None), None);
+        // FIFO within the band: the process, then both drivers, then the process again.
+        let first = sched.pick(WorkerId(0)).unwrap();
+        assert_eq!(first, p);
+        let proc_box = sched.take(p).unwrap();
+        sched.requeue(p, proc_box);
+        let d1 = sched.pick(WorkerId(0)).unwrap();
+        assert_eq!(d1, drivers[0]);
+        assert_eq!(
+            sched.take(d1).map(|_| ()),
+            None,
+            "a driver holds no process"
+        );
+        sched.requeue_driver(d1);
+        let d2 = sched.pick(WorkerId(0)).unwrap();
+        assert_eq!(d2, drivers[1]);
+        // A driver that finds nothing ready retires, unless a position became ready meanwhile.
+        assert!(!sched.retire_driver(d2, scope, || true), "it claimed one");
+        sched.requeue_driver(d2);
+        assert_eq!(sched.pick(WorkerId(0)), Some(p));
+        assert_eq!(sched.pick(WorkerId(0)), Some(d1));
+        assert!(sched.retire_driver(d1, scope, || false));
+        assert_eq!(sched.pick(WorkerId(0)), Some(d2));
+        assert!(sched.retire_driver(d2, scope, || false));
+        assert!(sched.drivers_of(scope).is_empty() && sched.driver_count() == 0);
+        assert_eq!(sched.slot(d1).map(|_| ()), None, "the slot goes");
+        assert_eq!(sched.live_count(), 1, "the process alone");
+        assert_eq!(
+            sched.request_drivers(scope, 1, 1, PoolId::DEFAULT),
+            1,
+            "a readiness after the last retirement requests a new one"
+        );
+        assert_ne!(sched.drivers_of(scope), vec![d1], "ids are never reused");
+    }
+
+    #[test]
+    fn parallel_drivers_take_the_pools_worker_count() {
+        // ADR-018 G.1: an operation starts with as many drivers as its pool has workers.
+        let sched = Scheduler::new(Mode::Parallel { workers: 4 }).with_secondary_pool(2);
+        assert_eq!(sched.pool_workers(PoolId::DEFAULT), 4);
+        assert_eq!(sched.pool_workers(PoolId::SECONDARY), 2);
+        let scope = ScopeIdx::new(0, 0);
+        assert_eq!(sched.request_drivers(scope, 4, 1, PoolId::DEFAULT), 4);
+        assert_eq!(sched.runnable_count(), 4);
+        assert!(sched.pids().is_empty());
     }
 
     #[test]

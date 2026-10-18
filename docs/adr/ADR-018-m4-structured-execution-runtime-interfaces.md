@@ -2322,3 +2322,55 @@ the lease counts too; the five elements of J are appended once at the merge).
 - Results: a `parallelCollect:` callback's result is judged with `validate_result` for the invoker
   and written into the result Array at settlement proper; a `parallelDo:` callback's is discarded
   unjudged. The empty operation's cancellation point is `Process::accept_cancellation`.
+
+## Implementation notes (WS-A7, slice A7.2, 2026-10-18)
+
+Slice A7.2 builds G.1's drivers on WS-F3's F3.3 (ffd6260, merged with F3.1–F3.2 into WS-A7's
+branch, and main's 58ea526 before it): `Ledger::claim_positions` and
+`Interpreter::materialise_invocation` are the interface, as F3.3 left it. Where the record left a
+choice, the smallest choice the specification allows was taken:
+
+- **A driver is a slot of kind `Driver(scope)`** (`mt_sched::SlotKind`) in the scheduler's slot
+  table, without a process, whose id lies beyond the 48-bit pid space (`Pid::LIMIT` upwards, a
+  counter of its own): drivers take no pid, `Scheduler::is_driver` tells them apart without a
+  lookup, and `Scheduler::pids` — and with it `snapshot` (`RuntimeDiagnostics processes`), the wait
+  chains, the deadlock report and the root and cache walks — lists processes only. A driver is
+  counted live while it exists, so a host never sees quiescence while an invocation waits to
+  start. The live drivers of each operation are kept by scope (`Scheduler::drivers_of`).
+- **Dispatch** is `Executor::run_driver`, a function of its own that `run_one` calls for a picked
+  driver id before it would take a process (`settle_from` is untouched). A step claims up to
+  `DRIVER_CHUNK` (16) ready positions under the parallel executor and one under the reference
+  executor — so a seed decides every interleaving —, materialises each at once
+  (`Interpreter::materialise_claimed`, F3.3's loop body for one claim, which settles the rest of a
+  claim cancelled when a materialisation faults) and goes back into its band behind the
+  invocations it spawned, which `Scheduler::spawn` hands to spinning idle workers or the pool's
+  injection queue. A driver has no process; an empty one stands in as the rooted creator.
+- **How many.** `Interpreter::materialise_ready`, F3.3's interim entry, now requests drivers
+  instead of materialising (`Scheduler::request_drivers`, which adds only the missing ones): at
+  admission — its creator is the owner — as many as the pool has workers (`pool_workers`, one in
+  reference mode); at readiness — its creator is the settled invocation of that very operation —
+  one, which is G.1's "re-enqueues a driver if none is queued". Its signature is F3.3's, so the
+  admission in `collectionRun` and the readiness after settlement in `settle_from` call it
+  unchanged.
+- **Retiring without losing a readiness.** A step that claims nothing retires its driver through
+  `Scheduler::retire_driver`, which asks for one more position under the driver table's lock —
+  the lock `request_drivers` takes — and keeps the driver if one became ready meanwhile; a
+  readiness that comes later finds no driver and requests one. Lock order: the driver table's
+  lock is taken before an operation's lock in the ledger (`claim_positions`) and never while a
+  ledger lock is held; the scheduler still never calls into the ledger itself.
+- **Helping.** `Scheduler::helper_hint` answers, for a `WaitReason::Scope` wait — an owner joining
+  its collection or reduction —, a runnable driver of that operation, which `run_one` then
+  prefers (§27.3: the owner's worker starts the invocations first).
+- **Not built (G.4):** a re-armed native process per driver and a `Process` object created only
+  when observed wait for A7.3's measurement.
+
+Tests: `mt-sched` (drivers are entries of the bands that no reflection lists — FIFO with the
+processes of their band, helped by the owner's scope wait, retiring only when nothing became
+ready, ids never reused — and an operation starts with its pool's worker count), and
+`mt-facilities` (one seed gives one interleaving of a collection's callbacks, the drivers retire;
+a spinning callback cannot keep a later one from starting, §27.2, §27.4; a driver materialises
+under collector stress at every allocation). `ParallelCollectionTest` and `TaskScopeTest` pass over
+reference and parallel seeds 1..300, the fault-injection build's over 50 seeds, and
+`ParallelCollectionTest` under `MANYTALK_GC_STRESS` in debug builds (every allocation under the
+reference executor, every third under the parallel one over seeds 1..3, both in the
+fault-injection build too).
