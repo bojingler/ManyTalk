@@ -24,7 +24,7 @@ Two 64-bit header words precede every heap object.
 | H0 3 | BRANCH | 0 identity, 1 value |
 | H0 4 | COMPLETED | construction storage vs completed value (§1.3) |
 | H0 5 | HAS_ID | an object ID exists in the side table |
-| H0 8–15 | FORMAT | pointers, bytes, words, compiled code, weak, overflow-length |
+| H0 8–15 | FORMAT | pointers, bytes, words, compiled code, weak (bits 8–13); REFERENCE_FREE (bit 14, ADR-016 amendment below); overflow-length (bit 15) |
 | H0 16–39 | CLASS_INDEX | 24-bit class-table index; the class record holds the optional value descriptor |
 | H0 40–63 | SIZE | slot count; larger objects store a length word |
 | H1 0–31 | IDENT_HASH | assigned at allocation from a per-worker, address-independent xorshift stream; for values replaced at completion by the cached semantic hash so `identityHash = hash` (§1.1) |
@@ -156,3 +156,23 @@ Level 0 barriers (ADR-006 hook 2).
   an inline ID only for a class whose instances reach ≥ 27–60 % ID density among ≥ 10^5 live,
   *moving* objects. A mostly non-moving old generation would make this moot for long-lived
   ID-bearing classes such as `Process`.
+
+## Amendment (ADR-016: reference-free values, 2026-10-18)
+
+Approved by the owner on 2026-10-18 ("ADR-016 and the amendment to ADR-001 approved").
+
+- **FORMAT bit 14 is `REFERENCE_FREE`.** The format kind narrows from bits 8–14 to bits 8–13
+  (64 kinds; five are used), and bit 15 stays `OVERFLOW_LENGTH`. The H0 bits 6–7 remain reserved
+  for the transaction and Level 0 barriers (ADR-006 hook 2).
+- **Meaning.** Set only on a completed value whose representation contains no identity reference
+  at any depth (ADR-016 §2): every slot an immediate, `nil`, `true`, `false` or a reference-free
+  completed value; completed byte and word values qualify. A clear bit means "not known to be
+  reference-free", never "has references", so the mark is a conservative cache.
+- **Written once.** Value completion computes it from the slots' marks in O(slots) and writes it
+  together with COMPLETED; nothing clears it afterwards. The collector copies H0 with the object,
+  and the image saves and restores it.
+- **Read by** the boundary engine (admission without the walk) and the failure encoder
+  (`#completedValue` in O(1)). Equality, hashing, the barrier and reflection do not read it.
+- **Compatibility.** Every image written before the change carries the bit clear, which is
+  correct. The implementing change bumps the runtime layout version as every header change does
+  (ADR-005) and changes `Header0::FORMAT_MASK` from `0x7F` to `0x3F`.

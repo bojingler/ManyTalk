@@ -28,6 +28,7 @@ The specification uses a precise vocabulary. Section references are to
 | Deferred reference | An internal Level 0 placeholder for a not-yet-validated result; never application-visible | §25 |
 | Definitive identity hash | A hash that is final before application code can observe it, including in tentative execution | §2.2 |
 | Derived cancellation | Attempt-local cancellation caused by an established child outcome; discarded on retry, unlike external requests | §16.7.12 |
+| Describer | An optional, off-by-default method a class names for failure export; runs contained in the failing execution before the trusted encoder, never inside it, outside conformance (ADR-016 §4) | §19.11 |
 | Descriptor | A runtime-protected description (region, footprint, transfer unit, value, schema) that identifies but grants nothing | §4.11.2, §1.7 |
 | Diagnostics | Implementation observations (workers, attempts, grants) outside the logical lifecycle APIs and outside the Level 0 refinement guarantee | §31, §21.6 |
 | Disjoint-borrow plan | A complete partition plan validated all-or-none before any callback runs | §4.16.3 |
@@ -36,6 +37,7 @@ The specification uses a precise vocabulary. Section references are to
 | Escape schema | A declarative description of how an exception's payload survives an abort boundary | §19.11 |
 | Escrow | The ownership domain of a transfer unit between publication and claim; nobody has application access | §4.18.3 |
 | Established outcome | A child outcome accepted at its logical position in the current parent attempt | §16.7.8 |
+| Export projection | A class-header declaration of which fields describe an instance when a failure crosses a boundary; the trusted encoder applies it with raw slot reads (ADR-016 §3) | §19.11.5, §19.11.7 |
 | Failure witness | Evidence justifying a failed child's outcome that survives the child's rollback | §16.7.9 |
 | Footprint | Registered storage (subregion, range or union) that a borrow covers; never a transitive graph | §4.13.1 |
 | Fresh-storage footprint | The storage allocated under an allocation lease, accessible only to its designated child until return | §4.21.5 |
@@ -56,8 +58,10 @@ The specification uses a precise vocabulary. Section references are to
 | Owner-bound capability | A capability usable only by its recorded principal; copying it does not change that | §4.11.2 |
 | Physical worker | An OS thread executing logical work; may migrate processes and help | §5.3 |
 | Plain access | A relaxed single-word load or store with no fence and no log: the access path of owned, actor-owned and immutable data after the authority probe (ADR-015) | §3.2, §4.2 |
+| Projected description | The fresh, bounded value an export projection produces: tag, safe class name, described fields and explicit marks; never the original object (ADR-016) | §19.5, §19.11.7 |
 | Publication | Making effects visible outside the tentative domain (transaction publication, escrow publication, actor publication) | §16.1, §4.18.3, §22.2 |
 | Quiescence | Coordinating in-flight accesses before an authority change takes effect | §4.8, §4.15.3 |
+| Reference-free value | A completed value with no identity reference at any depth, marked at completion (FORMAT bit 14) and admitted across boundaries without a walk (ADR-016 §2) | §1.3, §7 |
 | Reference language / executor | ManyTalk with Level 0 disabled; the oracle against which speculation is judged | §21.1, §34.2 |
 | Region | A logical ownership domain: every object carries its region's subdivision tag from allocation; liveness stays ordinary reachability, so unreachable members are reclaimable at any time (ADR-002 amendment); may contain registered subregions and ranges | §4.2, §4.12 |
 | Safe callable | A runtime-protected, repeatedly shareable handle to code plus an immutable capture template, invoked synchronously in the caller's process | §6.9 |
