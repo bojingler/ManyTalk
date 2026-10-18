@@ -547,7 +547,7 @@ impl AuthorityTables {
     /// Run-time creation of a region from a tag credit an admission secured (ADR-018 D.2, G.3: a
     /// child's lazy home region, an actor's home region): the credit becomes the region's tag, so
     /// the creation cannot fail and leaves what the budget has available unchanged. The caller
-    /// holds the credit ([`crate::TagCredit`], which hands it to the tables here).
+    /// holds the credit (a process's `tag_credit`, or a [`crate::TagCredit`]).
     pub fn create_region_from_credit(&mut self, domain: Domain) -> RegionId {
         debug_assert!(
             self.tag_credits.load(Ordering::Acquire) > 0,

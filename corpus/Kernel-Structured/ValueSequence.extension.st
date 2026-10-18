@@ -77,7 +77,10 @@ ValueSequence >> parallelReduce: aBlock initial: anObject under: aPlan [
 ValueSequence >> privateParallel: aBlock kind: aSymbol plan: aPlanOrNil [
 	"The collectionRun primitive (ADR-018 F.2–F.5), as for Collection."
 	<primitive: #collectionRun>
-	^ self error: 'parallel collection operations are not available yet (primitive #collectionRun, ADR-018 F)'
+	| array |
+	array := self asArray.
+	array == self ifTrue: [ ^ self primitiveFailed ].
+	^ array privateParallel: aBlock kind: aSymbol plan: aPlanOrNil
 ]
 
 { #category : #'*Kernel-Structured' }

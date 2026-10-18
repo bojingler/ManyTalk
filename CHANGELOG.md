@@ -760,8 +760,8 @@ once 0.1.0 is cut at milestone M7.
   the gate). The suite grows to 767 tests, 674 passing and 93 skipped.
 - M4 WS-A7 slice A7.1, cheaper children (ADR-018 G.2–G.3; "Implementation notes (WS-A7, slice
   A7.1)"): every `Process` object is runtime-protected; a child's region is created at its first
-  allocation in its default domain (`Interpreter::home_tag`) from a tag credit its admission
-  secured (`mt_authority::TagCredit`, handed back by a child that never allocates), so children
+  allocation in its default domain (`Interpreter::home_tag`) from the tag credit its admission
+  secured (`Process::tag_credit`, handed back in settlement by a child that never allocates), so children
   that only compute take no authority-tables write lock; `OwnedRegion create`, a subregion's
   registration, `childCreate`, `actorSpawn` (its home region's tag reserved with its record) and
   a host's process refuse a spent tag budget before any effect; the regions of forgotten processes
@@ -771,6 +771,49 @@ once 0.1.0 is cut at milestone M7.
   changes and a soak or a server keeps only its live regions; `unregister:` frees the
   registration's record. Tests in `mt-authority`, `mt-facilities` and
   `ConcurrencyFacilitiesTest` (3).
+- M4 WS-F3.1–F3.2, task scopes (ADR-018 E, D.3, D.5–D.6, J; "Implementation notes (WS-F3)"):
+  `TaskScope run:` admits a scope record with its inline aggregate (`--ledger-aggregates`), the
+  owner's dynamic-binding snapshot and a preallocated minimal `ScopeFailure`, and runs its block
+  above the scope's exit frame; `fork:` and `forkAll:` (all or none) admit structured children —
+  the owner only, an open scope, the captures judged for the structured recipient, a child record,
+  a tag credit and a `ScopedResult` each, `#scopeForkBeforeAcceptance` and `#scopeForkAccepted` —
+  that poll the scope's sticky cancellation word, run in the owner's band and pool and start from
+  the inheritable bindings of the snapshot; `join` closes the scope and waits masked in a
+  `StructuredJoin` frame, accepting the owner's cancellation as C without abandoning the wait
+  (`#scopeJoinParked`), then delivers the recorded outcome by §8.9 — the scope, a fresh
+  `ScopeFailure` over the identical failures Array (K = 16 retained by position, the rest counted,
+  operation-level failures apart, the incorporated cancellation), or outcome-mediated
+  cancellation; repeated joins re-observe it. The exit protocol of §10.8: the unwinder stops at
+  the scope's boundary, handler search for an `Error` does not cross it (the children are
+  cancelled and settled and a `ScopeFailure` whose cause is the error is signalled from below the
+  boundary, with only the child failures no join delivered), a caught join failure is not
+  signalled again, a valid return completes after settlement. `ScopedResult >> value` and
+  `outcome` (owner only; `ScopeStateError` before settlement, `NoResult` for a failed or cancelled
+  fork); `TaskScope >> state`; `ChildAuthority` for a fork block that takes one (empty until
+  WS-F3.6); `RuntimeDiagnostics scopes`. A child's failure or cancellation, the owner's accepted
+  cancellation and a body failure cancel the unfinished children. Rows 1, 2 and 7 of §27.6.10
+  (`ScopeRun`, `ScopeFork`, `AggregateBuild`). D.6: a process that ends in a fatal error cancels
+  and settles the structured operations it owns before it settles, freeing their records.
+  `childCreate` now starts an independent child from its creator's inheritable bindings (E.9) and
+  secures a tag credit (D.2). The ledger's scope slab (`Ledger::accept_scope`, `accept_fork`,
+  `settle_member`, `cancel_scope`, `claim_positions` over a `Topology` of operands and readiness)
+  and `Scheduler::next_pids`. `TaskScopeTest` (28 tests, 3 of them under the fault-injection
+  build).
+- M4 WS-F3.3, parallel collections (ADR-018 F.1–F.4, F.3, G.1's interim): `parallelCollect:` and
+  `parallelDo:` (and their `under:` forms with snapshot plans) over any collection — snapshot in
+  its `do:` order into a runtime-protected input Array — admit every position at once
+  (`FaultOperation::CollectionAdmit`, `#collectionBeforeAdmission`): the common capture template
+  judged once with a private environment per callback, each input judged for its invocation, the
+  binding snapshot, the result Array in the invoker's allocation domain, a pid block
+  (`Scheduler::next_pids`) and the tag credits; each invocation is a compact position whose
+  process materialises when it is claimed (`Ledger::claim_positions`,
+  `Interpreter::materialise_invocation`, the interface of WS-A7's drivers; until they land, every
+  ready position is materialised at admission) and enters at `SafeCallable >> privateCallback:`
+  (`#callbackStarted`); a result is judged for the invoker and written into its slot at
+  settlement. The join delivers the results in input order, the receiver, a `CollectionFailure`
+  by input position (operation-level failures apart: an invocation that cannot start, row 2), or
+  cancellation without a partial result; empty input answers after the operation's cancellation
+  point. `ParallelCollectionTest` (18 tests, 2 of them under the fault-injection build).
 
 ### Changed
 

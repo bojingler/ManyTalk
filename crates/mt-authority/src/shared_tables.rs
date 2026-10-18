@@ -11,12 +11,14 @@
 //!
 //! # Tag credits and retirement (ADR-018 D.2, G.3; WS-A7)
 //!
-//! A [`TagCredit`] is one tag an admission secured from the budget for a region that may be
-//! created later — a child's home region, created at its first allocation, or an actor's home
-//! region, created right after its record is accepted. It is a value with a destructor: spent by
-//! [`SharedTables::create_region_from_credit`], or handed back to the budget (one atomic
-//! decrement, allocation-free) when it is dropped unspent — when a child that never allocated is
-//! dropped after its settlement, or when an admission is refused after securing it.
+//! A tag credit is one tag an admission secured from the budget (`reserve_tag_credits`) for a
+//! region that may be created later — a child's home region, created at its first allocation
+//! (the child holds the credit in `Process::tag_credit` and settlement hands back an unspent one),
+//! or an actor's home region, created right after its record is accepted.
+//! [`SharedTables::create_region_from_credit`] spends one; a [`TagCredit`] is a credit held by a
+//! local scope, a value with a destructor that hands it back (one atomic decrement,
+//! allocation-free) on every path that does not spend it — `actorSpawn` keeps its home region's
+//! credit in one from its reservation to the region's creation.
 //! [`SharedTables::retire_owners`] is one retirement batch: the candidates are collected under
 //! the read lock, the caller's judgement of the actors runs outside every tables lock (it takes
 //! the ledger's, which is never taken inside the tables' lock outside a world stop, ADR-018 D.1),
@@ -40,12 +42,12 @@ pub struct SharedTables {
     inner: RwLock<AuthorityTables>,
 }
 
-/// One tag credit an admission secured from the tag budget (ADR-018 D.2, G.3): the tag of a
-/// region the admitted work may create later, so that the creation cannot fail for want of a
-/// tag. Spent by [`SharedTables::create_region_from_credit`]; dropped unspent, it hands the
-/// credit back to the budget — one atomic decrement under the read lock, allocation-free, so it
-/// may be dropped in a settlement — which is how a child that settles without having allocated
-/// returns its credit. Never dropped while its holder holds the tables' lock.
+/// One tag credit an admission secured from the tag budget (ADR-018 D.2, G.3), held by a local
+/// scope: the tag of a region the admitted work creates later, so that the creation cannot fail
+/// for want of a tag. Spent by [`TagCredit::create_region`]; dropped unspent, it hands the credit
+/// back to the budget — one atomic decrement under the read lock, allocation-free — so every path
+/// that refuses the admission after the reservation returns it. Never dropped while its holder
+/// holds the tables' lock.
 #[must_use = "an unspent credit returns to the budget when dropped"]
 pub struct TagCredit {
     tables: Option<Arc<SharedTables>>,
@@ -61,9 +63,14 @@ impl TagCredit {
         })
     }
 
-    /// Takes the tables out of the credit, which then owes nothing when dropped.
-    fn spend(mut self) -> Arc<SharedTables> {
-        self.tables.take().expect("an unspent credit")
+    /// Spends the credit on a fresh region of `domain` and answers it with its root tag
+    /// ([`SharedTables::create_region_from_credit`]). Cannot fail.
+    pub fn create_region(mut self, domain: Domain) -> (RegionId, Tag) {
+        let tables = self.tables.take().expect("an unspent credit");
+        let created = tables.create_region_from_credit(domain);
+        // The credit's reference to the tables goes outside the lock.
+        drop(tables);
+        created
     }
 }
 
@@ -143,21 +150,13 @@ impl SharedTables {
         Ok((region, tables.root_tag(region)))
     }
 
-    /// [`AuthorityTables::create_region_from_credit`]: spends `credit` on a fresh region of
-    /// `domain` and answers it with its root tag (ADR-018 D.2, G.3). Cannot fail.
-    pub fn create_region_from_credit(&self, domain: Domain, credit: TagCredit) -> (RegionId, Tag) {
-        let owner = credit.spend();
-        debug_assert!(
-            std::ptr::eq(Arc::as_ptr(&owner), self),
-            "a credit of other tables"
-        );
+    /// [`AuthorityTables::create_region_from_credit`]: spends one tag credit the caller holds —
+    /// a process's `tag_credit`, or a [`TagCredit`] — on a fresh region of `domain` and answers it
+    /// with its root tag (ADR-018 D.2, G.3). Cannot fail.
+    pub fn create_region_from_credit(&self, domain: Domain) -> (RegionId, Tag) {
         let mut tables = self.write();
         let region = tables.create_region_from_credit(domain);
-        let tag = tables.root_tag(region);
-        drop(tables);
-        // The credit's reference to the tables goes outside the lock.
-        drop(owner);
-        (region, tag)
+        (region, tables.root_tag(region))
     }
 
     /// One retirement batch (ADR-018 G.3): every region of `Domain::Process(pid)` for a pid in
@@ -475,11 +474,18 @@ mod tests {
         // dropped unspent, it returns to the budget.
         let t = Arc::new(SharedTables::new());
         let issued = t.tag_budget().issued;
+        // A credit a process holds as a flag (`Process::tag_credit`) is reserved and spent
+        // through the tables.
+        assert_eq!(t.reserve_tag_credits(1), Ok(()));
+        let (held, _) = t.create_region_from_credit(Domain::Process(3));
+        assert!(t.owns(3, held));
+        assert_eq!(t.tag_budget().credits, 0);
+        let issued = issued + 1;
         let a = TagCredit::reserve(&t).unwrap();
         let b = TagCredit::reserve(&t).unwrap();
         assert_eq!(t.tag_budget().credits, 2);
         assert_eq!(format!("{a:?}"), "TagCredit");
-        let (region, tag) = t.create_region_from_credit(Domain::Process(4), a);
+        let (region, tag) = a.create_region(Domain::Process(4));
         assert_eq!(t.root_tag(region), tag);
         assert!(t.owns(4, region));
         assert_eq!(
@@ -500,7 +506,7 @@ mod tests {
             })
         );
         assert!(t.try_create_region(Domain::Process(5)).is_err());
-        let (late, _) = t.create_region_from_credit(Domain::Process(5), c);
+        let (late, _) = c.create_region(Domain::Process(5));
         assert!(t.owns(5, late));
         assert!(t.try_create_region(Domain::Process(5)).is_err());
     }

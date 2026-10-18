@@ -53,10 +53,10 @@ pub enum Marker {
     /// A transaction abort boundary (M5); handler search stops here.
     AbortBoundary,
     /// A task scope's boundary (ADR-018 E.6, A.4): the [`NativeKind::ScopeExit`] frame below a
-    /// `TaskScope run:` block. The unwinder stops here as at an `ensure:` activation — never
-    /// discarding the frame with a bounded hook, because the exit waits and may allocate — and
-    /// hands it the pending transfer; handler search for an `Error` does not continue below it.
-    /// Nothing pushes it before WS-F3.
+    /// `TaskScope run:` block while the body runs. The unwinder stops here as at an `ensure:`
+    /// activation — never discarding the frame with a bounded hook, because the exit waits and
+    /// may allocate — and hands it the pending transfer; handler search for an `Error` does not
+    /// continue below it. Once the exit begins the frame is marked `RuntimeCleanup`.
     ScopeBoundary,
 }
 
@@ -176,21 +176,60 @@ pub enum NativeKind {
     /// installed governor on every exit (ADR-011 G), and its normal completion answers whether
     /// the governor fired.
     FaultScope,
-    /// A task scope's exit (ADR-018 E.6, A.4), marked [`Marker::ScopeBoundary`]: `TaskScope
-    /// run:` activates its block above it; on every exit of the block the frame closes the scope,
-    /// waits for its children (`WaitReason::Scope`) and delivers or replaces the pending transfer.
-    /// Nothing pushes it before WS-F3.
+    /// A task scope's exit (ADR-018 E.6, A.4), marked [`Marker::ScopeBoundary`] while the body
+    /// runs: `TaskScope run:` activates its block above it; on every exit of the block — its
+    /// value returned here, or a transfer the unwinder hands over ([`ScopePhase::Exit`]) — the
+    /// frame closes the scope, waits for its children (`WaitReason::Scope`) with the mask raised
+    /// and delivers or replaces the transfer (§10.8). Its drop hook releases the exit's mask.
     ScopeExit {
         /// The scope.
         scope: ScopeIdx,
+        /// The body runs, or the exit protocol does.
+        phase: ScopePhase,
     },
-    /// The join of a parallel collection or reduction (ADR-018 E.5, A.4): parks on
-    /// `WaitReason::Scope`, is stepped again on every wake and delivers the outcome once the
-    /// operation has settled. Nothing pushes it before WS-F3.
+    /// A structured join (ADR-018 E.5, A.4): `TaskScope >> join`, and the join of a parallel
+    /// collection or reduction, which their primitives push over their receiver and arguments.
+    /// The mask is raised from the push to the pop (the drop hook releases it); the frame parks
+    /// on `WaitReason::Scope`, is stepped again on every wake and delivers the outcome once the
+    /// operation has settled.
     StructuredJoin {
         /// The operation's scope record.
         scope: ScopeIdx,
+        /// Whether the owner was unmasked when the join began: a cancellation request arriving
+        /// while it waits is then accepted by the join as C, recorded and propagated, and the
+        /// join keeps waiting (§10.7); an owner already masked — a join inside an `ensure:`
+        /// cleanup — leaves the request pending (§8.4).
+        accepts: bool,
     },
+}
+
+/// The phase of a task scope's exit frame (ADR-018 E.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScopePhase {
+    /// The scope's body runs above the frame, which is the scope's boundary: the unwinder stops
+    /// here and handler search for an `Error` does not continue below it.
+    Body,
+    /// The exit protocol runs (§10.8): the scope is closed and the frame waits, with the mask
+    /// raised, until every child has settled, then completes or replaces `transfer`.
+    Exit {
+        /// What reached the frame.
+        transfer: ExitTransfer,
+        /// Whether the owner was unmasked when the exit began, so that the exit accepts a
+        /// cancellation request arriving while it waits as C (E.5's rule for joins).
+        accepts: bool,
+    },
+}
+
+/// What reached a scope's exit frame (ADR-018 E.6, §10.8).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ExitTransfer {
+    /// The body returned normally; its value is on the frame's operand stack.
+    Normal,
+    /// A pending control transfer the unwinder handed to the frame: a valid non-local exit
+    /// (`Return`, `HandlerReturn`, `Retry`), accepted cancellation (`Terminate(Cancelled)`) or a
+    /// body failure B (`Terminate(Unhandled(B))`, an `Error` no handler inside the body
+    /// accepted).
+    Pending(Pending),
 }
 
 /// A frame record. Temporaries and operands live in the process's value stack from `base`
@@ -303,6 +342,14 @@ impl NativeKind {
                 visitor(selector);
                 visitor(lookup_class);
             }
+            NativeKind::ScopeExit {
+                phase:
+                    ScopePhase::Exit {
+                        transfer: ExitTransfer::Pending(pending),
+                        ..
+                    },
+                ..
+            } => pending.trace(visitor),
             NativeKind::AfterFault(_)
             | NativeKind::AllocateDuring { .. }
             | NativeKind::FaultScope

@@ -2106,17 +2106,17 @@ allows was taken:
   caches' empty marker. `home_tag` is one `#[inline]` branch while the region exists; the creation
   is `#[cold]`. Children are the only lazy processes: a host's process and a turn have their
   regions from the start, and an actor's home is created at its spawn.
-- **The credit is a value with a destructor**, `mt_authority::TagCredit`, reserved with the
-  ledger's reservation (D.2) and kept in the new `Process::home_credit` until the region is
-  created from it (`SharedTables::create_region_from_credit`); dropped unspent it hands the credit
-  back, one atomic decrement. A child that never allocated therefore returns its credit when its
-  settled process is dropped — right after settlement proper, in the same `settle_from` call —
-  rather than at D.3's position before its outcome is published, which is WS-F3's code: nothing
-  but `tag_budget()` can observe the difference. WS-F3 may take the credit at D.3's step
-  (`process.home_credit.take()`) and reserves the credits of forks and invocations with the same
-  type. N lists "the tag credits of D.2" under WS-F3; A7.1 reserves the credit of an independent
-  child in `childCreate` itself, because the lazy region needs it, and an actor spawn's
-  (`actorSpawn`, after the actor and child reservations).
+- **The credit a child holds is WS-F3's `Process::tag_credit`** (D.2, D.3). A7.1 first kept it
+  in a value with a destructor; merged with WS-F3 (F3.1–F3.3, which reserve the credits of
+  independent children, forks and invocations at admission and hand back an unspent one in
+  settlement, before the outcome is published), the child's flag is the one representation:
+  `credit_materialised` marks the credit held (its interim body handed it back at once, the
+  region being eager), `Interpreter::home_tag` spends it on the lazy region
+  (`SharedTables::create_region_from_credit`), and `return_unspent_credit` in settlement returns
+  it when the child never allocated. `mt_authority::TagCredit`, a credit with a destructor, stays
+  for a local scope: `actorSpawn` keeps its home region's credit in one from its reservation,
+  after the actor and child reservations, to the region's creation right after acceptance, so
+  every path that refuses the spawn in between returns it.
 - **Creation counted against the budget.** `AuthorityTables::try_create_region` takes a tag only
   when the tags issued and the credits held leave one, `create_region_from_credit` spends a held
   credit, and `register_subregion` checks the budget after the owner and validity checks
@@ -2173,7 +2173,7 @@ allows was taken:
   transfers? Default: no, G.3 as written.
 
 Tests: `mt-authority` (run-time creation against the budget and from credits, the batch with its
-candidates and skipped regions, `TagCredit` spent or handed back, `retire_owners` with the
+candidates and skipped regions, a credit spent or handed back, `retire_owners` with the
 actors judged outside the lock, an unregistered footprint's record freed, the unbound home),
 `mt-sched` (each forgotten pid recorded once and taken by one batch), `mt-facilities` (children
 creating their regions lazily from credits and retiring with them under collector stress,
@@ -2184,3 +2184,141 @@ with the actor kind bit and its `RegionDescriptor` answering `isSealed` false), 
 children keep the live regions within a batch and a round of where they were — the batch being
 256 in a plain run of the suite and growing with what a soak leaves; a `RegionDescriptor` answers
 as before its region retires); the first two of these three fail on e26a62b.
+
+## Implementation notes (WS-F3, round 1, 2026-10-18)
+
+WS-F3 builds task scopes, parallel collections, reductions and transfer collections without
+plans (N: F3.1–F3.5) on M4.0. F3.1 and F3.2 land in one commit — a join cannot exist without the
+delivery of F3.2 —, F3.3, F3.4 and F3.5 in one each, their notes below added as they land. Where
+the record left a choice or the code showed it imprecise, the smallest choice the specification
+allows was taken:
+
+**Records (E.2, D.1, D.5).**
+
+- A task scope's members are held **by position in the scope record** — the forks' pids
+  (`ScopeRecord::members`) beside the per-position state bytes —, not as a chain of `ChildRecord`s
+  through `settle_next`: a fork's record is freed at its settlement, which would break the chain,
+  and a cancellation wakes the running members by walking the positions, allocation-free. A fork's
+  `ChildRecord` names its scope and gains `position` (`Ledger::fork_of`); `first_fork` and `forks`
+  are gone (`members.len()` counts the forks).
+- A collection's or reduction's record is **`Settling` from its admission**: every member is
+  established there and nothing joins it later, so its last settlement records the outcome. A task
+  scope is `Open` until its first join or its exit.
+- What each position combines and when it becomes ready is the record's **`Topology`**: per
+  position two operands, `LEAF | k` for element `k` of the runtime-protected input Array (a
+  reduction's `initial` is element 0) or `j` for position `j`'s result, and the position that
+  consumes its result. A fold's position `i` combines the accumulator of `i − 1` with input `i`; a
+  fixed tree's `count` nodes are built level by level (pairs left to right, an unpaired last element
+  promoted) and numbered in left-to-right postorder, the root last — the aggregation order of
+  §12.7. The ready positions form an intrusive stack, so a claim allocates nothing; a collection
+  admitted at once claims in ascending order. A settlement that brings a consumer's last operand
+  pushes it, unless the word is set.
+- The aggregate keeps the retention rule of D.5 (sorted insertion by position, the largest evicted
+  into `omitted`) and two operation-level entries, more counted (`omitted_operation`). §8.9's
+  arbitration is `Aggregate::arbitrate`. Setting the word (`cancel_members`) wakes every running
+  member and settles every position that has not started cancelled in the same critical section, so
+  no driver ever claims one after a failure. A recorded outcome never changes (`cancel_scope`
+  answers `false` once it is recorded: a cancellation a repeated join accepts is that observation's
+  alone, E.5), except through `fail_operation`, F.5's handoff failure before delivery.
+- Lock order: the scope lock is taken before a child shard (a fork's acceptance) and is held while
+  the members are woken; the scheduler never calls into the ledger, so the wakes cannot invert it.
+
+**Task scopes (E.3–E.9).**
+
+- `TaskScope >> join` pushes the same **`StructuredJoin` frame** a collection's primitive pushes;
+  the frame raises the mask from its push to its pop (the drop hook releases it) and remembers
+  whether the owner was unmasked when the join began (`accepts`). A request is then accepted by the
+  join itself (`Cancellation::accept_in_join`, which ignores the join's own mask): while the scope
+  settles it is recorded as C and propagated; once the outcome is recorded it is this
+  observation's C. The **exit waits like a join** with the same rule (E.6 says so; a scope exited
+  without a join is joined there), the owner's request accepted there as C.
+- **The boundary.** The unwinder stops at the innermost exit frame whose body runs (or the
+  innermost `ensure:`, whichever is above), hands it the transfer and returns; the frame's marker
+  becomes `RuntimeCleanup` once the exit begins. Handler search for an exception of the global
+  `Error` stops at a `ScopeBoundary` marker: the unfinished children's cancellation is requested,
+  then the body unwinds with `Terminate(Unhandled(error))`, which the exit treats as the body
+  failure B. A `Terminate(Unhandled)` that reaches the boundary otherwise is a body failure too.
+  `Notification` and `Warning` pass with their ordinary semantics. SUnit's `TestFailure` and
+  `TestSkipped` are errors, so an assertion failing inside a scope's body reaches the test as a
+  `ScopeFailure` whose cause is the failure (the kernel tests skip before they open a scope;
+  WS-C5's `TestRunner` over scopes may unwrap it).
+- **§10.8's "must not duplicate".** A `ScopeFailure` the scope's own join delivered that escapes the
+  body is signalled again as itself from below the boundary (the record keeps the last delivered
+  failure, `delivered_failure`), not wrapped as a body failure carrying the aggregate a second time.
+- `#scopeForkAccepted` is arrived at by the façades through `TaskScope >> accepted:`, one send after
+  the primitive; `#scopeJoinParked` before every park of a join or an exit, arrived at before the
+  owner registers as the scope's waiter, so a hold never doubles as a wait.
+- A fork block of one argument receives a fresh, empty `ChildAuthority` (no plan carries a request
+  in round 1); `childAuthorityAt` answers `#()` for `allocations` and `leases` and signals
+  `KeyNotFound` for `allocationNamed:` (the holder only).
+- **Bindings (E.9).** `scopeRun`, `collectionRun` and `reductionRun` snapshot the owner's dynamic
+  bindings once into a runtime-protected Array of key/value pairs in the record; each child adopts
+  the pairs whose value passes `validate_structured` for it. `childCreate` adopts the creator's
+  bindings that pass `Recipient::Child` (closing M2's gap). Keys are adopted by identity, unchecked:
+  the child only compares them.
+- A fork whose materialisation fails after its acceptance settles with a minimal failure
+  (`ApplicationExhaustion` for a refused heap, `VmFault` otherwise, §27.6.7), so no accepted member
+  is left unsettled.
+- The scoped-result observations (`scopedResultValue`, `scopedResultOutcome`) are **implemented in
+  `mt_facilities::structured`** instead of `mt_interp::structured` (a departure from J): they share
+  the future observation's materialisation of packed minimal records and its `Outcome`
+  (`futures::outcome_of_receiver`, extracted from `awaitOutcome`). `NoResult` carries the child's
+  `Outcome` in its `outcome` slot.
+
+**Delivery (D.5, row 7).** The delivered failure is allocated by the owner (Reporting class), its
+`failures` holding `FailureDescription`s or the packed SmallInteger of a minimal record (the
+layout allows both), its `positions` parallel, its `operationFailures` apart, `omitted`, and a fresh
+`CancellationDescription` (origin the owner) when C was incorporated. `isTruncated` is true for row
+7's stand-in and also when failures were omitted (§27.6.6: an explicit truncation indicator). A
+task scope's failures Array is built at its first delivery and kept in the `TaskScope`'s `FAILURES`
+slot, so repeated joins share it (F-34.3-074). Row 7 — and a heap that cannot allocate the failure
+(`VmError::Allocation`) — signals the minimal failure preallocated at admission with its kind,
+`isTruncated` and the total count as `omitted`; every later delivery of the outcome signals it
+again.
+
+**D.6.** `Executor::settle_from` asks `Interpreter::settle_owned_operations` before it assembles a
+process that ended in `Step::Error`: the scopes the process owns (a walk over the slab by owner
+pid) are closed and cancelled, and the settlement parks on `WaitReason::Scope` of the first that has
+not settled (`SettlePhase::Structured`), re-checking at every wake; then the records are freed —
+transfer collections disposed of first — and the process settles `Failed(VmFault)`.
+
+**Tag credits (D.2).** Forks, invocations and independent children reserve their credits at
+admission (`reserve_tag_credits`, `ResourceExhausted` when the space cannot cover them) and hand
+them back on every refusal. Since M4.0's `home_tag` still creates the home region at
+materialisation, which takes a tag of its own, `Interpreter::credit_materialised` hands the credit
+back at once — the one place WS-A7 changes to keep it (`Process::tag_credit`, which settlement hands
+back when unspent, D.3). A collection's credits for positions that never materialised are counted in
+its record and handed back when the record is freed.
+
+**Diagnostics.** `RuntimeDiagnostics scopes` answers read-only rows `{ kind. state. ownerPid.
+positions. unsettled. cancelled }`. `ledgerCounts` keeps its ten elements in round 1 (WS-A6 appends
+the lease counts too; the five elements of J are appended once at the merge).
+
+**Collections (F.1–F.4, G.1's interim; F3.3).**
+
+- The primitives take an **Array receiver**: the corpus methods snapshot any other receiver with
+  `asArray` (its `do:` order) and send the private selector again, which is the structural
+  stability of §11.2 by snapshot; the elements are read through the barrier and copied into the
+  runtime-protected input Array. Each input is judged with `validate_structured` for the pid of the
+  invocation that takes it.
+- The pid block is drawn before the template is judged (`Scheduler::next_pids`, one `fetch_add`,
+  `None` past the 48-bit limit — an addition to `mt-sched`), since the template's judge takes a pid;
+  a refused admission leaves a gap in the pids, which are never reused anyway.
+- `Ledger::claim_positions(scope, &mut [u32]) -> usize` and
+  `Interpreter::materialise_invocation(heap, creator, scope, position, takes_authority)` are the
+  interface WS-A7's drivers use (with `Interpreter::materialise_ready`, which claims in chunks of 64
+  and materialises each). The materialisation takes a `creator` process to keep rooted — the owner
+  at admission, the settled member at readiness —, which a driver, having no process, will replace.
+  Until G.1, the owner materialises every ready position at admission and the worker whose
+  settlement made a reduction position ready materialises it after settlement proper. A
+  materialisation the runtime cannot complete is an operation-level failure (Companion §4.5): the
+  word is set and the claimed position settles cancelled with the others that never started.
+- **`#callbackStarted`** is arrived at by the corpus entry methods `SafeCallable >>
+  privateCallback:`, `privateCallback:with:` and `privateCallback:with:with:` (a `Kernel-Structured`
+  extension), which the runtime activates without a send, as a turn's `runOn:`; a cancellation the
+  operation received before the invocation began is delivered at their first send.
+  `#collectionAdmitted` is arrived at by the join frame's first step (`ScopeRecord::arrived`), since
+  the primitive includes the join and a hold at the façade would follow the whole operation.
+- Results: a `parallelCollect:` callback's result is judged with `validate_result` for the invoker
+  and written into the result Array at settlement proper; a `parallelDo:` callback's is discarded
+  unjudged. The empty operation's cancellation point is `Process::accept_cancellation`.

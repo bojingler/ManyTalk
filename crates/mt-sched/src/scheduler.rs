@@ -963,6 +963,19 @@ impl Scheduler {
         (pid < Pid::LIMIT).then_some(pid)
     }
 
+    /// A block of `count` fresh pids, `base .. base + count`, drawn with one `fetch_add` (ADR-018
+    /// F.2: position `i` of a parallel collection or reduction is pid `base + i` from its
+    /// admission on, never reused); `None` when the block would pass the 48-bit limit — a
+    /// resource failure at admission, never a wrap.
+    pub fn next_pids(&self, count: u64) -> Option<u64> {
+        // A block wider than the space is refused before the draw, so the counter never wraps.
+        if count >= Pid::LIMIT {
+            return None;
+        }
+        let base = self.next_pid.fetch_add(count, Ordering::Relaxed);
+        (base.checked_add(count)? <= Pid::LIMIT).then_some(base)
+    }
+
     /// The slot of `pid`, if the process exists.
     pub fn slot(&self, pid: Pid) -> Option<Arc<ProcessSlot>> {
         self.slots.get(pid.0)
@@ -2544,6 +2557,25 @@ mod tests {
             sched.requeue(pid, p);
         }
         (picks, quanta)
+    }
+
+    #[test]
+    fn a_pid_block_is_contiguous_and_never_passes_the_limit() {
+        // ADR-018 F.2: a collection's positions take pids base .. base + count in one draw.
+        let sched = reference(1);
+        let first = sched.next_pid().expect("a pid");
+        let base = sched.next_pids(5).expect("a block");
+        assert_eq!(base, first + 1);
+        assert_eq!(sched.next_pid(), Some(base + 5), "the block is spent");
+        sched.next_pid.store(Pid::LIMIT - 3, Ordering::Relaxed);
+        assert_eq!(sched.next_pids(3), Some(Pid::LIMIT - 3), "up to the limit");
+        sched.next_pid.store(Pid::LIMIT - 3, Ordering::Relaxed);
+        assert_eq!(
+            sched.next_pids(4),
+            None,
+            "never past it: a resource failure"
+        );
+        assert_eq!(sched.next_pids(u64::MAX), None, "never a wrap");
     }
 
     #[test]

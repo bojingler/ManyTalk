@@ -333,7 +333,7 @@ impl Interpreter {
     /// child's first allocation in its default domain — one predictable branch on the allocation
     /// path while it exists — so a child that only computes, writes borrowed storage or
     /// allocates under a lease never takes the authority tables' write lock. The region is
-    /// created from the tag credit the child's admission secured (`Process::home_credit`, D.2),
+    /// created from the tag credit the child's admission secured (`Process::tag_credit`, D.2),
     /// so the creation cannot fail; a process without a credit takes a tag from what the budget
     /// has left and answers [`AllocFault::TagSpaceExhausted`] when nothing is (fatal until WS-A8
     /// signals it, C.6). C.2 allocates the objects the runtime creates for the execution itself
@@ -351,12 +351,12 @@ impl Interpreter {
     #[cold]
     fn create_home(&self, process: &mut Process) -> Result<Tag, AllocFault> {
         let domain = mt_authority::Principal::of(&process.authority).domain();
-        let (region, tag) = match process.home_credit.take() {
-            Some(credit) => self.authority.create_region_from_credit(domain, credit),
-            None => self
-                .authority
+        let (region, tag) = if std::mem::take(&mut process.tag_credit) {
+            self.authority.create_region_from_credit(domain)
+        } else {
+            self.authority
                 .try_create_region(domain)
-                .map_err(|_| AllocFault::TagSpaceExhausted)?,
+                .map_err(|_| AllocFault::TagSpaceExhausted)?
         };
         process
             .authority

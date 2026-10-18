@@ -461,6 +461,23 @@ more per future; the stage-3 soak selection over 100 seeds holds about 4000 live
 left sealed and managed discards, which G.3 keeps — where e26a62b held 144 709. Slice A7.2
 (drivers) builds on WS-F3's collections (F3.3).
 
+WS-F3 progress (round 1, 2026-10-18; ADR-018 "Implementation notes (WS-F3)"). F3.1–F3.2, task
+scopes: done. `TaskScope run:`, `fork:`, `forkAll:`, `join`, `state`, `ScopedResult >> value` and
+`outcome` run over the ledger's scope records: forks poll their scope's cancellation word, joins
+accept the owner's cancellation without abandoning the wait, the aggregate keeps 16 failures by
+position, every delivery follows §8.9, the exit protocol of §10.8 turns a body's `Error` into a
+`ScopeFailure` below the scope's boundary, rows 1, 2 and 7 of §27.6.10 hold, and a process that
+ends fatally settles its structured children first (D.6). Children inherit the admissible dynamic
+bindings (E.9, independent children too) and admissions secure tag credits (D.2). `TaskScopeTest`
+(28 tests) passes in both executors, over 1000 parallel seeds and under collector stress. Plans
+with requests wait for WS-F3.6.
+F3.3, parallel collections: done. `parallelCollect:` and `parallelDo:` admit every position at
+once and materialise each invocation as a process of its own when it is claimed — the interface
+WS-A7's drivers take over (`Ledger::claim_positions`, `Interpreter::materialise_invocation`) —,
+deliver the results in input order, a `CollectionFailure` by position or cancellation without a
+partial result, and treat an invocation that cannot start as an operation-level failure
+(`ParallelCollectionTest`, 18 tests).
+
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;
 Companion §6 structured-admission bullets; §33.6 examples 1–3, 8, 12–14, 23, 27–29;

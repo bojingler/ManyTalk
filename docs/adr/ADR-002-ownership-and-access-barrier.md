@@ -403,8 +403,7 @@ A7.1)"):*
 - **A child's default region is created lazily**: its `AuthorityContext` starts unbound
   (`AuthorityContext::unbound`, `has_home`, `bind_home`) and `Interpreter::home_tag` creates the
   region at the first allocation in the default domain from the child's tag credit
-  (`mt_authority::TagCredit`, reserved at admission and handed back unspent when the child is
-  dropped).
+  (`Process::tag_credit`, reserved at admission and handed back unspent in settlement).
 - **Creation is counted against the tag budget** (`AuthorityTables::try_create_region`,
   `create_region_from_credit`; a subregion's registration answers `ResourceFailure`), so a spent
   budget is a `ResourceExhausted` before any effect.

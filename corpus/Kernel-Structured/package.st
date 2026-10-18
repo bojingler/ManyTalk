@@ -10,9 +10,10 @@ parallelCollect:, parallelDo:, parallelCollectTransfer:, parallelFold:initial:,
 parallelReduceFixed:initial:, parallelReduce:initial:, each with an under: form taking one plan
 (ADR-013) — are extensions here, beside the scope they share.
 
-This package is the skeleton of slice M4.0 (ADR-018 A.6): the classes with their comments and
-every primitive registered as failing into its method body, which signals that structured
-execution is not available yet. The machinery arrives with WS-F3 (scopes, forks, joins, exits,
-collections, reductions, transfer collections), the plans' grants and leases with WS-A6 and
-WS-A8 (Kernel-Ownership)."
+Slice M4.0 (ADR-018 A.6) laid the classes down with every primitive failing into its method
+body; WS-F3's round 1 runs task scopes — forks, joins, the exit protocol and its boundary, outcome
+delivery (F3.1–F3.2) — and parallelCollect: and parallelDo: (F3.3), with reductions and
+transfer collections following in F3.4–F3.5. The plans' grants and leases arrive with WS-A6 and WS-A8 (Kernel-Ownership) and reach
+structured operations in WS-F3.6: until then a plan with a borrow or allocation request is
+refused (InvalidCapture) and a ChildAuthority is empty."
 Package { #name : #'Kernel-Structured', #requires : [ #'Kernel-Concurrency', #'Kernel-Ownership', #'Kernel-Collections' ] }

@@ -58,9 +58,10 @@
 //!
 //! WS-A7 (ADR-018 G.3) adds the run-time creation and retirement calls over that storage:
 //! creation counted against the tag budget ([`AuthorityTables::try_create_region`], a subregion's
-//! registration) or spending a [`TagCredit`] an admission secured
-//! ([`SharedTables::create_region_from_credit`]: a child's lazy home region, an actor's home
-//! region), and batched retirement of the regions of forgotten processes and reclaimed actors
+//! registration) or spending a tag credit an admission secured
+//! ([`SharedTables::create_region_from_credit`]: a child's lazy home region; [`TagCredit`]: an
+//! actor's home region), and batched retirement of the regions of forgotten processes and reclaimed
+//! actors
 //! ([`SharedTables::retire_owners`]) with no verdict or descriptor answer changing.
 
 mod barrier;

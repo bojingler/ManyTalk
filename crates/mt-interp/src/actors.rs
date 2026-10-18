@@ -1434,9 +1434,7 @@ pub fn prim_spawn(
         small(spawner.as_small()),
     )?;
     rt_set_slot(heap, control, actor_control::REFERENCE, reference)?;
-    let (region, _) = interp
-        .authority
-        .create_region_from_credit(mt_authority::Domain::Actor(aid), home_credit);
+    let (region, _) = home_credit.create_region(mt_authority::Domain::Actor(aid));
     ledger.add_actor_region(aid, region.0);
     let init = ChildInit {
         pid,
