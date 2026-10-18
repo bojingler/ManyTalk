@@ -130,8 +130,19 @@ AllocationRequest >> source [
 AllocationRequest >> asCapturePlan [
 	"The plan that allocates as I describe and requests nothing else (ADR-013 §2), so an operation
 	takes me as its under: argument and a composition as an element:
-	(BorrowRequest exclusive: slots) , (AllocationRequest into: region named: #growth)."
+	(BorrowRequest exclusive: slots) , (AllocationRequest into: region named: #growth). Made in
+	the process's own region whatever allocation domain is selected, as every plan is: a builder
+	redelegates its lease while it allocates under it (spec §4.22.11)."
+	AllocationDomain current isNil ifFalse: [ ^ AllocationDomain select: nil during: [ self asCapturePlan ] ].
 	^ CapturePlan snapshotting: nil borrowing: nil allocating: { self }
+]
+
+{ #category : #composing }
+AllocationRequest >> , aPlanOrElement [
+	"The plan of my request followed by the elements of aPlanOrElement (anything that answers
+	asCapturePlan): (AllocationRequest fromLease: growth named: #growth) , (BorrowRequest
+	exclusiveEach: ranges)."
+	^ self asCapturePlan , aPlanOrElement
 ]
 
 { #category : #printing }

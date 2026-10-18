@@ -38,9 +38,28 @@ The accepting operation validates me whole before acceptance — every mutable c
 name resolving to exactly one binding (ADR-011 D.1), the captures admissible — and authority is
 checked there, against the process applying me. Independent operations (futures, tasks,
 generators) and safe callables take snapshot entries only: a plan with a borrow or allocation
-request is InvalidCapture before acceptance (asIndependentPlan; §4.21.2, §6.8.7, §6.9.3). A plan
-over a literal Array of Symbols holds read-only data only and is deeply shareable, a constant; a
-composed or built plan holds Arrays its creating process owns and is used by that process."
+request is InvalidCapture before acceptance (asIndependentPlan; §4.21.2, §6.8.7, §6.9.3).
+
+Shareability follows the elements (ADR-013 §3). My facets are read-only Arrays — a literal kept
+as it is, any other collection copied with Array >> asReadOnlyCopy (ADR-018 F.7, answering
+ADR-013's open question 4) —, so a plan of snapshot names, composed or built, is deeply
+shareable, a constant; a plan holding requests crosses only where its requests may (a request
+from a lease holds a holder-bound handle: never).
+
+Plans under a selected allocation domain (WS-C5; the integrator's decision on WS-F3.6's question
+3). I am made in the creating process's own region whatever allocation domain is selected — by
+snapshotting:borrowing:allocating:, by , and by build: —, as BorrowRequests and
+AllocationRequests are: a plan is the runtime's input to its operation, never data of a lease's
+destination. So a builder that allocates under its lease composes its descendants' plans there
+(§4.22.11, §4.23.9): (BorrowRequest exclusiveEach: ranges) , (AllocationRequest fromLease:
+growth named: #growth). A container the program allocates itself is another matter: a brace
+Array or a collection made inside allocateDuring: is fresh storage of the destination, and a
+request stored into it is validated for the destination (ADR-018 B.4 step 5) — a request from a
+lease, or one over an Array the issuer owns, is refused at that very store with a
+BoundaryViolation that says to assemble the plan outside the lease selection. No later step
+could admit it soundly — the destination's graph may not hold a holder-bound lease handle or the
+issuer's private storage (§4.21.7) —, so the refusal stands and the plan is composed with , or
+build: instead."
 Class {
 	#name : #CapturePlan,
 	#superclass : #ValueObject,
@@ -61,10 +80,17 @@ CapturePlan class >> snapshotting: cellNames [
 { #category : #'instance creation' }
 CapturePlan class >> snapshotting: cellNames borrowing: borrowRequests allocating: allocationRequests [
 	"The plan with its three facets given directly, each an Array (any collection is copied
-	into one) or nil for an empty facet. The request facets hold BorrowRequests and
-	AllocationRequests from M4; no operation of M2 accepts a plan that has any (InvalidCapture
-	before acceptance, asIndependentPlan)."
+	into a read-only one) or nil for an empty facet. The request facets hold BorrowRequests and
+	AllocationRequests (M4); no independent operation accepts a plan that has any
+	(InvalidCapture before acceptance, asIndependentPlan). The plan is made in the current
+	process's own region whatever allocation domain is selected (ADR-018 C.2; WS-C5), as its
+	requests are: a plan is the runtime's input to its operation, never storage of a lease's
+	destination, so a builder composes its descendants' plans while it allocates under its lease
+	(spec §4.22.11, §4.23.9)."
 	| names borrows allocations |
+	AllocationDomain current isNil ifFalse: [
+		^ AllocationDomain select: nil during: [
+			self snapshotting: cellNames borrowing: borrowRequests allocating: allocationRequests ] ].
 	names := self namesFrom: cellNames.
 	borrows := self requestsFrom: borrowRequests.
 	allocations := self requestsFrom: allocationRequests.
@@ -82,9 +108,13 @@ CapturePlan class >> build: aBlock [
 	"The cascade form (ADR-013 §2): evaluate aBlock with a fresh CapturePlanBuilder and answer
 	the plan it describes — CapturePlan build: [ :plan | plan snapshot: #counter; snapshot:
 	#total ] equals #(counter total) asCapturePlan. The builder is owned by the current process
-	and used only inside aBlock: build: closes it."
+	and used only inside aBlock: build: closes it. The builder and what it collects are made in
+	the process's own region whatever allocation domain is selected, as the plan is; aBlock
+	itself runs in the caller's domain."
 	| builder |
-	builder := CapturePlanBuilder new.
+	builder := AllocationDomain current isNil
+		ifTrue: [ CapturePlanBuilder new ]
+		ifFalse: [ AllocationDomain select: nil during: [ CapturePlanBuilder new ] ].
 	aBlock value: builder.
 	^ builder plan
 ]
@@ -99,10 +129,10 @@ CapturePlan class >> noEntries [
 
 { #category : #private }
 CapturePlan class >> namesFrom: cellNames [
-	"cellNames as an Array of distinct Symbols in first-occurrence order that no other object
-	can change: a read-only Array without repetitions is kept, so a literal stays a shareable
-	constant; anything else is copied; nil is the empty facet. InvalidArgument for anything but
-	a collection of Symbols."
+	"cellNames as a read-only Array of distinct Symbols in first-occurrence order: a read-only
+	Array without repetitions is kept, so a literal stays a shareable constant; anything else is
+	copied into a read-only Array (Array >> asReadOnlyCopy, ADR-018 F.7); nil is the empty facet.
+	InvalidArgument for anything but a collection of Symbols."
 	| names distinct |
 	cellNames isNil ifTrue: [ ^ self noEntries ].
 	cellNames isSymbol ifTrue: [ ^ InvalidArgument signal: 'a capture plan names its cells with an Array of Symbols: write #(', cellNames, ')' ].
@@ -113,21 +143,22 @@ CapturePlan class >> namesFrom: cellNames [
 	distinct := OrderedCollection new.
 	names do: [ :each | (distinct includes: each) ifFalse: [ distinct add: each ] ].
 	(distinct size = names size and: [ names isReadOnly ]) ifTrue: [ ^ names ].
-	^ distinct asArray
+	^ distinct asArray asReadOnlyCopy
 ]
 
 { #category : #private }
 CapturePlan class >> requestsFrom: requests [
-	"requests as an Array no other object can change (a read-only Array is kept, anything else
-	copied), or the empty facet for nil or an empty collection. The elements are M4's to
-	validate."
+	"requests as a read-only Array no other object can change (a read-only Array is kept,
+	anything else copied with asReadOnlyCopy, ADR-018 F.7), or the empty facet for nil or an
+	empty collection. The elements are validated by the accepting operation
+	(asStructuredPlanFor:, ADR-018 B.3)."
 	| array |
 	requests isNil ifTrue: [ ^ self noEntries ].
 	requests isCollection ifFalse: [ ^ InvalidArgument signal: 'a request facet of a capture plan is an Array, not ', requests printString ].
 	array := requests asArray.
 	array isEmpty ifTrue: [ ^ self noEntries ].
-	(array == requests and: [ array isReadOnly not ]) ifTrue: [ ^ array copy ].
-	^ array
+	array isReadOnly ifTrue: [ ^ array ].
+	^ array asReadOnlyCopy
 ]
 
 { #category : #private }
@@ -178,8 +209,8 @@ CapturePlan >> allocating [
 
 { #category : #private }
 CapturePlan >> exposed: anArray [
-	"anArray itself when it is read-only, otherwise a copy: an Array a composed plan holds is
-	owned by its creating process and must not change under the plan."
+	"anArray itself when it is read-only — every facet is since WS-C5 (ADR-018 F.7) —,
+	otherwise a copy: no caller may change a plan's facet under it."
 	^ anArray isReadOnly ifTrue: [ anArray ] ifFalse: [ anArray copy ]
 ]
 
@@ -267,8 +298,11 @@ CapturePlan >> namesABinding: aBorrowingEntry [
 CapturePlan >> , aPlanOrElement [
 	"A new plan with my elements followed by those of aPlanOrElement (anything that answers
 	asCapturePlan): the snapshot names merged, first occurrence kept, and the request facets
-	concatenated (ADR-013 §2). Composing reads, grants and creates nothing."
+	concatenated (ADR-013 §2). Composing reads, grants and creates nothing. The composition is
+	made in the process's own region whatever allocation domain is selected, as every plan is
+	(snapshotting:borrowing:allocating:)."
 	| other |
+	AllocationDomain current isNil ifFalse: [ ^ AllocationDomain select: nil during: [ self , aPlanOrElement ] ].
 	other := aPlanOrElement asCapturePlan.
 	^ self class
 		snapshotting: snapshotting , other snapshotting

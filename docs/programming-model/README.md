@@ -8,7 +8,10 @@ pragma of its matrix row. The narrative documents in this directory add the long
 examples 7 and 10; the M2 corpus stream (ADR-011 H.9) adds 5, 9, 11, 21 and 22 — 9, 11 and 21
 run on the slice-1 facilities, 5 and 22 on `awaitOutcome`, `Outcome` and the cancellation
 capability of the second facilities round. M3's stage-3 conformance stream (WS-D3, ADR-017 L)
-adds example 6 on the actor runtime of ADR-017.
+adds example 6 on the actor runtime of ADR-017. M4's corpus stream (WS-C5, ADR-018 M.1, N) adds the
+structured-execution examples 1–3, 8, 12–14, 23 and 27–29 with the corpus patterns of §4.22.12.5
+(`TreeBuilder`, R-4.22.12.5-01, in example 28) and §4.23.9 (R-4.23.9-01, in example 23); example
+29 needs a development binary with the cargo feature `fault-injection` and skips without it.
 
 The examples use the same capture, ownership, cancellation and reflection rules as application code.
 The narratives show the corpus as it runs today. ADR-012 is applied: once-assigned temporaries
@@ -16,25 +19,28 @@ such as `bump`, `tally` and `reader` in example 11 need no plan, and invocation-
 declared `| var total |`. ADR-013 is applied too: the plan that remains travels as the one
 `under:` argument of the operation (`asSafeCallableUnder: #(total)` in example 10,
 `futureUnder: #(block)` in example 9); where the specification writes `asSafeCallableSnapshotting:`
-or `futureSnapshotting:`, the narratives say so and show the corpus form.
+or `futureSnapshotting:`, the narratives say so and show the corpus form — and so for the
+structured operations' illustrative forms (`fork:snapshotting:borrowing:allocating:`,
+`parallelCollect:allocatingFrom:named:`, `parallelDo:snapshotting:borrowingDisjoint:`), which
+`manytalk lint --fix` rewrites into the one `under:` plan (compatibility row 31).
 They arrive with the milestone that brings their facilities (see [../roadmap.md](../roadmap.md)).
 
 | # | Example | Stage | Milestone | Status |
 |---|---|---|---|---|
-| 1 | Why storing a child-private allocation into a borrowed parent structure may fail | 4 | M4 | planned |
-| 2 | How an explicit allocation lease permits ordinary graph growth | 4 | M4 | planned |
-| 3 | Why ordinary child failure does not undo an inserted node | 4 | M4 | planned |
+| 1 | [Why storing a child-private allocation into a borrowed parent structure may fail](01-private-node-in-borrowed-slot.md) | 4 | M4 | executable (`Example01PrivateNodeInBorrowedSlot`) |
+| 2 | [How an explicit allocation lease permits ordinary graph growth](02-allocation-lease-growth.md) | 4 | M4 | executable (`Example02AllocationLeaseGrowth`) |
+| 3 | [Why ordinary child failure does not undo an inserted node](03-failure-keeps-inserted-node.md) | 4 | M4 | executable (`Example03FailureKeepsInsertedNode`) |
 | 4 | How the corresponding transactional operation rolls back | 6 | M6 | planned |
 | 5 | [How `awaitOutcome` handles producer cancellation as data while preserving observer cancellation](05-await-outcome.md) | 2 | M2 | executable (`Example05AwaitOutcome`) |
 | 6 | [An actor wait cycle and at least one non-reentrant asynchronous composition avoiding it](06-actor-wait-cycle.md) | 3 | M3 | executable (`Example06ActorWaitCycle`) |
 | 7 | [A value-version workflow that constructs replacements without changing existing values](07-value-versions.md) | 1 | M1 | executable (`Example07ValueVersions`) |
-| 8 | Passing a safe callable as captured data to a parallel collection callback | 4 | M4 | planned |
+| 8 | [Passing a safe callable as captured data to a parallel collection callback](08-safe-callable-in-collection.md) | 4 | M4 | executable (`Example08SafeCallableInCollection`) |
 | 9 | [Rejection of an ordinary captured block despite snapshot capture of its binding](09-captured-block-rejected.md) | 2 | M2 | executable (`Example09CapturedBlockRejected`) |
 | 10 | [Independent invocation-private cells initialised from one safe-callable template](10-invocation-private-cells.md) | 1 | M1 | executable (`Example10InvocationPrivateCells`) |
 | 11 | [Shared callable state expressed through an explicit shared capability](11-shared-callable-state.md) | 2 | M2 | executable (`Example11SharedCallableState`) |
-| 12 | Recursive graph construction through bounded descendant allocation leases | 4 | M4 | planned |
-| 13 | Depth exhaustion without partial child or lease acceptance | 4 | M4 | planned |
-| 14 | Ordinary recursive-construction failure preserving partial progress | 4 | M4 | planned |
+| 12 | [Recursive graph construction through bounded descendant allocation leases](12-recursive-construction.md) | 4 | M4 | executable (`Example12RecursiveConstruction`, the pattern `TreeBuilder`) |
+| 13 | [Depth exhaustion without partial child or lease acceptance](13-depth-exhaustion.md) | 4 | M4 | executable (`Example13DepthExhaustion`) |
+| 14 | [Ordinary recursive-construction failure preserving partial progress](14-partial-progress.md) | 4 | M4 | executable (`Example14PartialProgress`) |
 | 15 | Transactional recursive-construction failure discarding the corresponding allocation graph | 6 | M6 | planned |
 | 16 | A domain-specific exception retaining its class and supported payload through typed reconstruction | 5 | M5 | planned |
 | 17 | Explicit omission of a working object without retaining a hidden reference | 5 | M5 | planned |
@@ -43,16 +49,16 @@ They arrive with the milestone that brings their facilities (see [../roadmap.md]
 | 20 | Nontransactional Level 0 suffix recovery after an ordinary effect has become irreversible | 8 | M9 | after the first outcome |
 | 21 | [Observation-handle sharing without delegation of cancellation authority](21-observation-handle.md) | 2 | M2 | executable (`Example21ObservationHandle`) |
 | 22 | [Explicit cancellation-capability delegation](22-cancellation-delegation.md) | 2 | M2 | executable (`Example22CancellationDelegation`) |
-| 23 | Partitioned initialization of an ancestor-created indexed object through temporary fresh-storage footprints | 4 | M4 | planned |
+| 23 | [Partitioned initialization of an ancestor-created indexed object through temporary fresh-storage footprints](23-partitioned-initialization.md) | 4 | M4 | executable (`Example23PartitionedInitialization`, with §4.23.9's required example, R-4.23.9-01) |
 | 24 | A later transactional candidate failure delayed by predecessor validation | 6 | M6 | planned |
 | 25 | Ordered aggregation with schedule-dependent failure membership | 6 | M6 | planned |
 | 26 | The transaction-order/access-authority counterexample in §20.13 | 6 | M6 | planned |
-| 27 | Known-depth and parallelism-budget allocation policies | 4 | M4 | planned |
-| 28 | Explicit local construction after allocation redelegation depth is exhausted | 4 | M4 | planned |
-| 29 | Minimal safe failure delivery and authority return under allocator exhaustion | 4 | M4 | planned |
+| 27 | [Known-depth and parallelism-budget allocation policies](27-delegation-policies.md) | 4 | M4 | executable (`Example27DelegationPolicies`) |
+| 28 | [Explicit local construction after allocation redelegation depth is exhausted](28-local-construction.md) | 4 | M4 | executable (`Example28LocalConstruction`, with §4.22.12.5's pattern, R-4.22.12.5-01) |
+| 29 | [Minimal safe failure delivery and authority return under allocator exhaustion](29-minimal-failure-under-exhaustion.md) | 4 | M4 | executable (`Example29MinimalFailureUnderExhaustion`; needs `--features fault-injection`) |
 
 Conventions for a new example: class `ExampleNN<Topic>` in `corpus/Examples-ProgrammingModel/`,
-fixtures named `Example<Topic>...`, a class comment that explains the behaviour with the spec
+fixtures named `Example<Topic>...` (a pattern the specification names keeps its name: `TreeBuilder`), a class comment that explains the behaviour with the spec
 sections it rests on, one `test*` method per required behaviour with the `<conforms:>` pragma, and
 a narrative `NN-<topic>.md` here. The example is written ManyTalk-native (ADR-009 Decision 3); a
 behaviour the kernel deliberately lacks becomes a row in [../compatibility-plan.md](../compatibility-plan.md).

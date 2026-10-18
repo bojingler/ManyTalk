@@ -2734,6 +2734,13 @@ allocating, and the first observation's materialisation reads it, because a 48-b
 would need 72 bits where a SmallInteger holds 62. `FailureDescription of:` answers the 24-bit form,
 its origin being the caller.
 
+*WS-C5 (round 2, 2026-10-18; ADR-018 "Implementation notes (WS-C5)").* D.2's `Violation` gains
+`PlanUnderLease`, a reporting variant: a store under a lease (`Recipient::Owner`, ADR-018 B.4 step
+5) of a `CapturePlan`, `BorrowRequest` or `AllocationRequest` that the walk refuses answers it in
+place of the walk's violation, so the `BoundaryViolation` says to assemble the plan outside the
+lease selection; the verdict is unchanged. `BoundaryKinds` lists the two request classes from the
+well-known classes and `CapturePlan` by name (`add_plan_element`), as it lists `RegionControl`.
+
 ## Fix notes (WS-K3, M4): sleeps under `manytalk serve` and `manytalk run` (2026-10-18)
 
 WS-E5 found that `SystemClock sleepMillis:` under `manytalk serve` could last until the server

@@ -24,7 +24,8 @@ values, derived at creation), not by the identity of the Array that holds them.
 
 I answer the one-element plan that holds me (asCapturePlan, ADR-013 §2), so an operation takes
 me as its under: argument and a composition as an element: #(total) asCapturePlan ,
-(BorrowRequest readOnly: aFootprint). A lexical cell is never lent (ADR-018 B.9): a footprint
+(BorrowRequest readOnly: aFootprint); , composes from me too, (BorrowRequest exclusive: slots) ,
+(AllocationRequest into: region named: #growth) (WS-C5). A lexical cell is never lent (ADR-018 B.9): a footprint
 that is a Symbol names a binding, and the operation refuses it with InvalidCapture before
 acceptance."
 Class {
@@ -137,8 +138,19 @@ BorrowRequest >> assignment [
 
 { #category : #converting }
 BorrowRequest >> asCapturePlan [
-	"The plan that borrows as I describe and requests nothing else (ADR-013 §2)."
+	"The plan that borrows as I describe and requests nothing else (ADR-013 §2), made in the
+	process's own region whatever allocation domain is selected, as every plan is (CapturePlan
+	class >> snapshotting:borrowing:allocating:)."
+	AllocationDomain current isNil ifFalse: [ ^ AllocationDomain select: nil during: [ self asCapturePlan ] ].
 	^ CapturePlan snapshotting: nil borrowing: { self } allocating: nil
+]
+
+{ #category : #composing }
+BorrowRequest >> , aPlanOrElement [
+	"The plan of my request followed by the elements of aPlanOrElement (anything that answers
+	asCapturePlan), so a plan of requests is written as ADR-013 §2 writes it:
+	(BorrowRequest exclusive: slots) , (AllocationRequest into: region named: #growth)."
+	^ self asCapturePlan , aPlanOrElement
 ]
 
 { #category : #testing }

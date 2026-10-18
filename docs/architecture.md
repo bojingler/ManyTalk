@@ -468,6 +468,20 @@ operation ends; a sequential lending reuses one record, granted to each invocati
 `AllocationLease` handles. The mandatory return passes `#leaseReturned` (`Scheduler::pass`, which
 never holds) before the holder's outcome is visible.
 
+**The corpus side (WS-C5, round 2).** A plan is runtime input, never data of a lease's
+destination: the kernel makes every `CapturePlan` — its constructors, `,`, `build:`, a request's
+`asCapturePlan` — in the creating process's own region whatever allocation domain is selected, as
+the requests are, with read-only facets (`Array >> asReadOnlyCopy`, a tag-1 copy that crosses
+boundaries with its elements validated), so a builder composes its descendants' plans while it
+allocates under its lease. A container the program allocates under the lease is fresh storage, and
+a request stored into it is refused by the store validation of ADR-018 B.4 step 5 with
+`Violation::PlanUnderLease`, whose text says to assemble the plan outside the lease selection. The
+kernel uses the structured facilities itself: `parallelSort:` sorts read-only slices in
+`parallelCollect:` callbacks under the sort block as a safe callable and merges them in the
+invoker, and `TestRunner isolated` runs each test as the single fork of a `TaskScope` that a `Task`
+owns, so a test's cancellation reaches the runner as data. The §33.6 examples of stage 4 and the
+patterns of §4.22.12.5 (`TreeBuilder`) and §4.23.9 live in `Examples-ProgrammingModel`.
+
 **The region and lease inspector (WS-E5; ADR-018 K, ADR-008).** The web tools' Regions view
 (`<mt-regions>`) has a logical part and a diagnostic one, as the namespaces of ADR-008 separate
 them. `lifecycle.regions` is ordinary authority state: the connection's `ToolSession` keeps the

@@ -12,8 +12,10 @@ decision; StringTest the substring search, and OrderedCollectionTest the order a
 of a collection used as a queue (WS-K2). SchedulerTest covers the reference executor and the
 slice-1 concurrency facades of ADR-011 (futures, scripted interleavings, cancellation at a park,
 the diagnostics). The M2 corpus protocol of ADR-011 H has its tests here too: SharedQueueTest
-and SharedDictionaryTest (H.2), GeneratorTest (H.7), TestRunnerTest with its TestRunnerFixture (H.4; the isolated leg
-waits for awaitOutcome) and AssertionOperandFixture (assert:equals: describes only a failure)
+and SharedDictionaryTest (H.2), GeneratorTest (H.7), TestRunnerTest with its TestRunnerFixture (H.4; since
+ADR-018 F.7 the isolated runner runs each test as the fork of a TaskScope, and
+TestRunnerScopeFixture covers failures and skips inside scopes and a test that ends cancelled)
+and AssertionOperandFixture (assert:equals: describes only a failure)
 and ContextReflectionTest (tempNames, §28.1); CapturePlanTest covers the
 plan value of ADR-013 and the rule that the under: façades of independent operations take
 snapshot entries only. The memory-model tests of ADR-015 §6 run in the parallel soak:
@@ -38,6 +40,7 @@ fixtures ServiceSubscriberFixture and SystemChangeFixture. M4 adds BorrowTest (A
 footprints to lend, borrow requests and plans holding them, the lease handles and the
 diagnostics of grants) and AllocationLeaseTest (ADR-018 C: allocation requests as values, leases
 made by acceptance only; the runtime side of allocation leases runs over the kernel image in
-mt-interp's tests). Kernel packages never require SUnit;
+mt-interp's tests); WS-C5 adds ParallelSortTest (SequenceableCollection >> parallelSort: and Array
+>> asReadOnlyCopy, ADR-018 F.7). Kernel packages never require SUnit;
 this package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

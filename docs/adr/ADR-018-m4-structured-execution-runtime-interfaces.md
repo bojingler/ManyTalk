@@ -3317,3 +3317,171 @@ suites, `StructuredPlanTest` included. Over 100 seeds the dry run reported 159 o
 passing — the 13 examples and patterns (WS-C5, round 2) and F-34.3-137 (A8.5) missing — and the
 soak gate passed; the files were then ingested through `conformance_results.py`, so the matrix
 records the 61 stage-4 rows of the conformance packages `passing`.
+
+## Implementation notes (WS-C5, round 2, 2026-10-18)
+
+WS-C5 builds the corpus side of round 2 (N): the 13 example and pattern rows, the kernel's use of
+the structured facilities (F.7, E.9), the plan lint, plans composed under a selected lease (the
+integrator's decision on WS-F3.6's question 3) and the getting-started section. Where the record
+left a choice, the smallest the specification allows was taken.
+
+**The examples and patterns (M.1; `corpus/Examples-ProgrammingModel`, narratives in
+`docs/programming-model/`).** One class per example, each test carrying its row's pragma:
+`Example01PrivateNodeInBorrowedSlot`, `Example02AllocationLeaseGrowth`,
+`Example03FailureKeepsInsertedNode`, `Example08SafeCallableInCollection`,
+`Example12RecursiveConstruction`, `Example13DepthExhaustion`, `Example14PartialProgress`,
+`Example23PartitionedInitialization` (E-33.6-23 and R-4.23.9-01), `Example27DelegationPolicies`,
+`Example28LocalConstruction` (E-33.6-28, two tests, and R-4.22.12.5-01) and
+`Example29MinimalFailureUnderExhaustion` (`fault-injection`, skipped without the feature before its
+scope opens). The pattern class keeps the specification's name, `TreeBuilder`: `build:allocating:`
+is §4.22.12.5's pattern (the depth checked before the branch, `buildLocally:` the synchronous
+recursion), `parallelBuild:allocating:` §4.22.11 as written; the fixtures are `ExampleGraphNode`
+(a variable class with a payload: its indexed child slots are §4.21.1's receiving slot, lent as a
+one-slot range or a temporary footprint), `ExampleTreeNode` (records `Processor activeProcess` at
+`new` and counts its subtree in `children:` by reading the child nodes, so a test observes which
+logical process built every node and that a builder read its consolidated children),
+`ExampleTreePlan` (a value whose children sit in a read-only Array, so a plan crosses into every
+callback), `ExampleFault` (a child reports a refusal as a Symbol) and `ExampleContext` (a boot-time
+`DynamicBinding`). Choices:
+
+- *Example 1* lends an exclusive range (the row's form): the child's private node is refused with
+  `BoundaryViolation` before the store, slot 2 (not lent) is `OwnershipError`, a value may be
+  stored. *Example 2* observes region membership by registering a range of the installed node and
+  identity by `==` with the child's result. *Example 3* fails after the insertion; its `ensure:`
+  runs before the join's `ScopeFailure`.
+- *Example 8* answers Associations from its callbacks: a fresh Array of the callback's own is not
+  admissible for the invoker (§11.4), which the first draft showed as a `CollectionFailure`.
+- *Example 12* grants the plan's height (the known-depth policy); every one of the fifteen nodes is
+  built by its own callback process, and ranges of the result collections register in the owner's
+  region. *Example 13* gives the builder depth 0: `parallelBuild:` and a logging collection are both
+  refused before acceptance, leases and scopes unchanged, the lease intact, the local fallback
+  succeeds.
+- *Example 14* cannot use `TreeBuilder`, which installs only results: its builder installs every
+  node at once into a slot its parent lent it as a temporary footprint (§4.23 inside §4.22), with
+  the plan `(BorrowRequest exclusiveEach: slots) , (AllocationRequest fromLease: growth named:
+  #growth)` composed under the lease. The failing builder waits until its siblings have installed
+  their nodes: a failure cancels unfinished siblings (§11.6), so without the wait the partial
+  progress shown would depend on the schedule.
+- *Example 23*'s pattern method is §4.23.9's code with one `under:` plan (`buffer` and `input` are
+  assign-once bindings) and Intervals as partitions, their `{ first. size }` pairs as
+  specifications; the out-of-range write of R-4.23.9-01 is refused with `OwnershipError` (the slot
+  is lent to the next callback) and every callback completes.
+- *Example 28*'s second test demonstrates five of §4.22.12.6's differences (process identity,
+  dynamic context, handler boundaries, failure aggregation, non-local return); which of several
+  failing callbacks failed before the others were cancelled is schedule-dependent, so the test
+  asserts the form of the `CollectionFailure`, not its membership (E-33.6-25's point, stage 6).
+- *Example 29*'s minimal record answers `reason` `#encodingExhaustion` and `origin` the child's pid;
+  the lease count is back where it was when the join's `ScopeFailure` is handled.
+
+**Kernel adoption (F.7, E.9).**
+
+- `arrayAsReadOnlyCopy` (`mt_interp::structured`): the receiver read through the barrier as a whole
+  (`resolve_object`, `OwnershipError` before any effect), the copy allocated as a runtime object of
+  the home region whatever is selected (C.2) and then tagged `Tag::VALUE`. It belongs to no domain
+  and launders nothing: the boundary engine descends into a tag-1 object, so each element is
+  validated wherever the copy crosses, a store of it under a lease included. A read-only object is
+  its own `copy` (the `shallowCopy` primitive answers a tag-1 receiver), which `Array`'s class
+  comment had said otherwise; it now names `Array withAll:` for a writable copy.
+- `SequenceableCollection >> parallelSort:` (Kernel-Structured): the sort block converted with
+  `asSafeCallable` (`SafeCallable >> asSafeCallable` answers itself), at most 64 read-only slices of
+  at least 64 elements sorted by `parallelCollect:` callbacks with `sorted:` (each answering
+  `asReadOnlyCopy`), and a pairwise stable merge in the invoking process. A process-owned element
+  is refused at the admission (`BoundaryViolation`), an error of the sort block is a
+  `CollectionFailure`.
+- `TestRunner isolated` runs each test as the single fork of a `TaskScope` of its own and records
+  the fork's `Outcome` (`ScopedResult >> outcome`; the join's `ScopeFailure` caught, so the exit does
+  not signal it again). **Departure:** the scope's owner is a `Task` the runner awaits as data
+  (`TestRunner class >> outcomeOfCase:selector:`), not the runner's process. A scope delivers a
+  cancelled child's outcome to its owner as outcome-mediated cancellation (§10.7, §8.8), which no
+  handler stops, so a test that ends cancelled would cancel the run; through the task it is
+  recorded as an error and the run goes on (`TestRunnerTest`, with `TestRunnerScopeFixture`).
+  `TestCase >> runCase` reports a `ScopeFailure` whose cause is a `TestFailure` or a `TestSkipped`
+  — an assertion or a skip inside a scope the test opens (§10.8) — as that failure or skip, in
+  every runner and under `manytalk test`'s host driver. SUnit requires Kernel-Structured.
+- `DynamicBinding`'s class comment states E.9's inheritable bindings: a binding whose value passes
+  the child's boundary rule is inherited (for a structured child, storage its plan lends counts),
+  any other shows its default; independent children snapshot at creation, structured children
+  start from their operation's one snapshot.
+
+**The plan lint (N; compatibility row 31).** `plan-selector` covers the specification's M4 forms on
+the structured operations (`fork:`, `forkAll:`, the parallel collection operations and the
+reductions), with or without a snapshot facet: `fork:borrowing:` (§4.15.3),
+`fork:snapshotting:borrowing:allocating:` (§4.21.11), `parallelCollect:allocatingFrom:named:`
+(§4.22.11; two keyword parts, one facet) and `parallelDo:snapshotting:borrowingDisjoint:` (§4.23.9).
+`--fix` makes one `under:` plan: a brace array's elements as they are, `borrowingDisjoint: r` →
+`BorrowRequest exclusiveEach: r`, `allocatingFrom: g named: n` → `AllocationRequest fromLease: g
+named: n`, composed with `,` in plan order, a remaining snapshot first as `#(n) asCapturePlan`; a
+facet that is no brace array keeps `CapturePlan snapshotting:borrowing:allocating:`; an empty
+facet gives the plain message. Unknown facet keywords, mixed opaque facets and effect-reordering
+rewrites are reported without a fix; `TreeBuilder build: plan allocating: growth` and other
+non-operations stay unreported. The corpus has no such selector.
+
+**Plans assembled under a selected lease (the integrator's decision; found unsound as stated).**
+The decision asked `under:` to read a plan's container with the issuer's authority and copy its
+requests, so that a brace Array or a `CapturePlan` assembled inside `allocateDuring:` works. The
+refusal is not in `under:`: a request from a lease (holding a holder-bound `AllocationLease`) or a
+disjoint plan's request (holding an Array the issuer owns) is refused at the program's own store
+into the fresh container — `{ request }` is `Array with:`, an `at:put:` into storage of the
+destination, validated by B.4 step 5 — before `under:` runs. Making that store succeed would put an
+owner-bound capability or the issuer's private storage into the destination's graph (§4.21.7: not
+"owner-bound capabilities disguised as ordinary data"), and B.4 step 5's unwalked admission of the
+destination's own objects rests on every such store being validated. So the refusal stays, and:
+
+- every plan the kernel makes is made in the process's own region whatever allocation domain is
+  selected, as the requests already were (WS-F3.6): `CapturePlan snapshotting:borrowing:allocating:`
+  (and so `snapshotting:` and `Array >> asCapturePlan`), `CapturePlan >> ,`, `CapturePlan build:`
+  with the `CapturePlanBuilder`'s collections (its block runs in the caller's domain), and the
+  requests' `asCapturePlan`; `BorrowRequest >> ,` and `AllocationRequest >> ,` compose from a
+  request, so ADR-013 §2's `(BorrowRequest exclusive: q) , (AllocationRequest into: r named: #g)`
+  holds as written — a builder composes its descendants' plans while it allocates (example 14);
+- a plan's facets are read-only Arrays (`asReadOnlyCopy`), so a plan of names is a shareable
+  constant however it was made (ADR-013 open question 4, answered as F.7 announced), and nobody can
+  change a facet under a plan;
+- the refused store of a plan or a request under a lease reports `Violation::PlanUnderLease`
+  (`mt_authority::boundary`, a reporting variant: the verdict is the walk's), whose text says
+  "assemble the plan outside the lease selection — compose it with , or CapturePlan build: …";
+  `BoundaryKinds` lists the request classes and `CapturePlan` (added by name, as `RegionControl`
+  is).
+
+**Getting started.** `docs/getting-started.md` section 8 shows a scope with forks (and a child's
+failure delivered as a `ScopeFailure`), a collection under a read-only whole-region borrow (and
+the same collection refused without it) and an allocation lease growing an owner's Array; every
+snippet was run with `manytalk run --eval`.
+
+**What the examples revealed.** No example needed the runtime to answer differently. Two
+observations for the owning streams: (1) an empty collection or reduction does not validate its
+plan — `#() parallelCollect: b under: (BorrowRequest exclusive: anUnregisteredFootprint)` and an
+`exclusiveEach:` of two footprints over no position answer `#()`, where one position is refused
+(`InvalidFootprint`, `InvalidArgument`); §11.2 establishes the plan "before callbacks begin" and
+F.2 answers empty input after the cancellation point only, so whether an empty operation must
+refuse an invalid plan is WS-F3's (or the owner's) to decide — at depth 0, `#() parallelCollect: …
+under: (AllocationRequest fromLease: …)` answering `#()` is what §4.22.11's builder needs at its
+leaves; (2) a callback's unhandled exception prints its report to standard error before the
+collection's failure is delivered, which every structured example shows in `manytalk test`'s
+output.
+
+**Verification** (2026-10-18, on main's d9ff12b, 16-core Apple Silicon, other streams building
+meanwhile). `scripts/check.sh`; the whole suite 892 tests — 864 passing, 28 skipped (27 without
+the cargo feature, and example 29) — under `manytalk test` and under `manytalk test --parallel`,
+and all 892 passing in the fault-injection build; `Examples-ProgrammingModel`, `ParallelSortTest`,
+`TestRunnerTest` and `CapturePlanTest` (45 tests) over 100 reference and 100 parallel seeds, in
+the plain and in the fault-injection build; the same 45 under `MANYTALK_GC_STRESS` in debug
+builds — at every allocation under the reference executor (`ParallelSortTest` and
+`TestRunnerTest` 388 s), at every third under the parallel executor over seeds 1–3 (848 s) — and
+example 29 in the fault-injection build both ways; the seed-7 `manytalk test --filter Scheduler`
+output, checkpoint trace included, identical to d9ff12b's; `manytalk lint corpus` (no finding)
+and `manytalk convert corpus` (nothing to change); `conformance_sync.py --check`,
+`spec_matrix.py --check` and `stage_plan.py --stage 4 --check` (the tool test that pinned the 13
+example rows as unlinked now expects every row linked). The stage-4 gate of docs/conformance.md
+at 100 seeds, as a dry run — the plain and fault-injection reference runs, the Rust rows, both
+soaks (499 and 78 tests) and `MT_SOAK_SEEDS=100` — reported `stage gate 4 passed: all 173 row(s)
+passing` and `soak gate passed`, the 13 rows of WS-C5 and F-34.3-137 moving `planned → passing`;
+nothing was written: round 3 ingests the 1000-seed gate.
+
+**Owner questions (WS-C5).** (1) An empty structured operation does not validate its plan
+(observation 1 above): should it refuse an invalid plan as a non-empty one does? (2) `TestRunner
+isolated` gives each test's scope a `Task` of its own so that a cancelled test cannot cancel the
+run; the alternative — the runner's process owning the scope, a cancelled test then ending the
+run as it does in the in-process mode — is the owner's to prefer. (3) The integrator's reading of
+WS-F3.6's question 3 could not be built soundly (above): is "plans made by the kernel in the own
+region, the program's own containers refused with a message" the rule to keep?

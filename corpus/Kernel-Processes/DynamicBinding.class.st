@@ -2,8 +2,23 @@
 binding established by the innermost active value:during: of the current logical process, or my
 default when none is active. value:during: establishes the binding immediately before the body
 runs and restores the previous one on every exit (normal return, exception, non-local return,
-cancellation) through ensure:. A child process starts from a snapshot of the inheritable
-bindings at its creation (§6.2); rebinding in one process never rebinds another."
+cancellation) through ensure:. Rebinding in one process never rebinds another.
+
+Inheritable bindings (§6.2, §10.4, §11.3; ADR-018 E.9). A child process starts from a snapshot
+of its creator's bindings, taken at its creation, and a binding is inheritable when its value
+may cross to the child: it passes the child's boundary rule (§7) — a value, a read-only literal,
+a shared or protocol object (a SharedReference, a SafeCallable, a class, a Symbol), or, for a
+structured child, storage its accepted plan lends it. Any other binding — a process-owned Array,
+an ordinary block, an owner-bound handle — is not inherited: the child sees my default for it,
+never the creator's object, and its creation still succeeds. Independent children (a future, a
+Task) snapshot the creator's bindings when they are created; structured children start from one
+snapshot their operation took once — TaskScope run: when the scope is created, a parallel
+collection or reduction at its admission — so every fork and every callback of one operation
+sees the same bindings whatever runs meanwhile, and rebinding in the owner afterwards reaches
+none of them. A callback's bindings come from that common snapshot, never from the callback that
+ran before it on the same worker (§11.3). The child's own value:during: rebinds only the child.
+Whether the creation that would carry an inadmissible binding should be rejected instead is the
+owner's open question 3 of ADR-018; the default above applies."
 Class {
 	#name : #DynamicBinding,
 	#superclass : #IdentityObject,

@@ -1,0 +1,74 @@
+# Example 2 — How an explicit allocation lease permits ordinary graph growth
+
+Spec: §33.6 item 2, §4.21.1–4.21.5, §4.21.9, §4.21.11. Executable form:
+`corpus/Examples-ProgrammingModel/Example02AllocationLeaseGrowth.class.st` (matrix row
+E-33.6-02). Run it with `manytalk test --filter Example02`. Written against the allocation
+leases of ADR-018 C.
+
+## The plan of §4.21.11
+
+The specification's combined interface:
+
+```smalltalk
+TaskScope run: [ :scope |
+    scope
+        fork: [ :authority |
+            (authority allocationNamed: #growth) allocateDuring: [ borrowedNode child: Node new ] ]
+        snapshotting: #(borrowedNode)
+        borrowing: { BorrowRequest exclusive: childSlotFootprint }
+        allocating: { AllocationRequest into: ownerRegion named: #growth }.
+    scope join ]
+```
+
+In the corpus the three facets become one `under:` argument (ADR-013) and the snapshot clause
+disappears — `parent` is an assign-once binding, imported by copy (ADR-012):
+
+```smalltalk
+scope
+    fork: [ :authority |
+        (authority allocationNamed: #growth) allocateDuring: [
+            parent childAt: 1 put: (ExampleGraphNode payload: #child slots: 1) ] ]
+    under: (BorrowRequest exclusive: slot) , (AllocationRequest into: region named: #growth)
+```
+
+`,` composes the two requests into one `CapturePlan`; the child, its borrow and its lease are one
+acceptance (§4.21.3).
+
+## Inside the lease
+
+`authority allocationNamed: #growth` answers the child's `AllocationLease` — the child's
+`ChildAuthority` holds the leases its plan granted. `allocateDuring:` makes the lease the default
+allocation domain of the child's process for the block (§4.21.4): every object allocated there,
+by the constructor too, is *fresh* storage that belongs to the owner's region from allocation on
+(§4.21.5). While the lease lives only the child reaches it — the owner is excluded through every
+alias.
+
+So the store passes: the node is an object of the slot's own domain, which is what a store under
+a lease is validated for (ADR-018 B.4 step 5). The owner's graph grows by an ordinary assignment.
+A fresh node may still not keep the child's private objects: `node childAt: 1 put: private` is
+refused with `BoundaryViolation`, because the node is the owner's (§4.21.7: a constructor cannot
+silently retain child-private storage in a parent-owned result).
+
+## After the join
+
+When the child settles, the borrow and the lease return before its outcome is published (§4.21.9;
+ADR-018 D.3). Return changes neither identity nor membership nor ownership:
+
+```smalltalk
+installed := child value.
+installed == (parent childAt: 1).                                   "true: the very node"
+(region registerRangeOf: installed from: 1 length: 1) isValid.      "true: a member of the region"
+installed childAt: 1 put: (ExampleGraphNode payload: #grandchild slots: 0).   "ordinary ownership"
+```
+
+The child could answer the node as its result because the result is judged by the owner's
+authority once the child's grants have returned (ADR-018 E.7): fresh storage of a lease the child
+held is the owner's then. No transfer protocol is needed — destination ownership existed from
+allocation on (§4.21.9, §11.4).
+
+## Why this matters
+
+- Allocation and access are separately authorized: the borrow authorizes the slot, the lease the
+  allocation. Neither implies the other, and neither is inferred from lexical nesting.
+- Removing the allocation plan sends `ExampleGraphNode payload:slots:` to the child's own region,
+  and the store is not admissible (example 1, §4.21.11's last sentence).

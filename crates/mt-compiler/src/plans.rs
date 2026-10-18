@@ -22,14 +22,21 @@
 //! - **`plan-selector`**: a send of a keyword-per-facet plan selector, the M2 façades and the
 //!   specification's illustrative forms (ADR-013 §4, compatibility row 31): a selector with a
 //!   `snapshotting:` keyword after an operation keyword (`execute:snapshotting:`,
-//!   `fork:snapshotting:borrowing:allocating:`, `parallelCollect:snapshotting:`), whose
-//!   `borrowing:` and `allocating:` parts are then facets too, or one of the merged first
-//!   keywords `futureSnapshotting:`, `asSafeCallableSnapshotting:` and
-//!   `privateSpawnSnapshotting:`. A selector whose first keyword is a facet keyword
-//!   (`CapturePlan snapshotting:`) builds a plan; `borrowing:` or `allocating:` without a
-//!   snapshot facet are ordinary keywords (`TreeBuilder build: plan allocating: growth`, §4.22);
-//!   the M4 forms without one (`fork:borrowing:`, §4.15.3) and facet keywords M4 has still to
-//!   define (`borrowingDisjoint:`, `allocatingFrom:`, §11) are left to M4's record.
+//!   `fork:snapshotting:borrowing:allocating:`, `parallelCollect:snapshotting:`), whose other
+//!   facet keywords are then facets too, or one of the merged first keywords
+//!   `futureSnapshotting:`, `asSafeCallableSnapshotting:` and `privateSpawnSnapshotting:`; and,
+//!   for the structured operations of M4 (`fork:`, `forkAll:`, `parallelCollect:`,
+//!   `parallelDo:`, `parallelCollectTransfer:`, `parallelFold:initial:`,
+//!   `parallelReduceFixed:initial:`, `parallelReduce:initial:`; ADR-018 E.1, F.1), any facet
+//!   keyword even without a snapshot facet: `fork:borrowing:` (§4.15.3),
+//!   `parallelCollect:allocatingFrom:named:` (§4.22.11, §4.22.12.5),
+//!   `parallelDo:snapshotting:borrowingDisjoint:` (§4.23.9) and their kin. The facets are
+//!   `snapshotting:` (names), `borrowing:` and `allocating:` (Arrays of requests),
+//!   `borrowingDisjoint:` (a disjoint plan, `BorrowRequest exclusiveEach:`) and `allocatingFrom:
+//!   lease named: name` (a descendant lease, `AllocationRequest fromLease:named:`). A selector
+//!   whose first keyword is a facet keyword (`CapturePlan snapshotting:`) builds a plan, and on
+//!   any other operation `borrowing:` or `allocating:` without a snapshot facet are ordinary
+//!   keywords (`TreeBuilder build: plan allocating: growth`, §4.22.11).
 //!
 //! The names are decided by the compiled capture manifest of the block the plan applies to,
 //! exactly as the runtime resolves the plan: the receiver when it is a block literal
@@ -55,23 +62,43 @@
 //! | `Task execute: b snapshotting: n transferTo: r` | `Task execute: b transferTo: r under: n` |
 //! | `Generator on: b snapshotting: n` | `Generator on: b under: n` |
 //! | `Generator on: b snapshotting: n capacity: c` | `(Generator on: b under: n) capacity: c` |
-//! | `scope fork: b snapshotting: n borrowing: q allocating: a` | `scope fork: b under: (CapturePlan snapshotting: n borrowing: q allocating: a)` |
-//! | `b futureUnder: #()`, `Task execute: b under: #()`, … | `b future`, `Task execute: b`, … |
+//! | `scope fork: b borrowing: { BorrowRequest exclusive: f }` | `scope fork: b under: (BorrowRequest exclusive: f)` |
+//! | `scope fork: b borrowing: { q } allocating: { a }` | `scope fork: b under: q , a` (a keyword-message element parenthesised) |
+//! | `scope fork: b snapshotting: #(n) borrowing: { q } allocating: { a }` | `scope fork: b under: #(n) asCapturePlan , q , a` (`under: q , a` once `n` is an immutable binding: ADR-013 §2's form of §4.21.11) |
+//! | `items parallelCollect: b allocatingFrom: g named: #growth` | `items parallelCollect: b under: (AllocationRequest fromLease: g named: #growth)` |
+//! | `items parallelDo: b snapshotting: #(n) borrowingDisjoint: r` | `items parallelDo: b under: #(n) asCapturePlan , (BorrowRequest exclusiveEach: r)` |
+//! | `scope fork: b snapshotting: n borrowing: q allocating: a`, `q` or `a` no brace array | `scope fork: b under: (CapturePlan snapshotting: n borrowing: q allocating: a)` (`#()` for an absent facet) |
+//! | `b futureUnder: #()`, `Task execute: b under: #()`, `scope fork: b borrowing: #()`, … | `b future`, `Task execute: b`, `scope fork: b`, … |
+//!
+//! The plan lists its parts in plan order — the snapshot names left after the redundant ones
+//! are removed, then the borrow requests, then the allocation requests (ADR-013 §2), each facet's
+//! in the order the selector gives them: the elements of a `borrowing:` or `allocating:` brace
+//! array, `BorrowRequest exclusiveEach:` for `borrowingDisjoint:`, `AllocationRequest
+//! fromLease:named:` for `allocatingFrom:named:`. One part is the plan itself; several are
+//! composed with `,` (a request answers `,` as a plan does), the names converted first
+//! (`#(n) asCapturePlan`, since `Array >> ,` concatenates). A `borrowing:` or `allocating:`
+//! argument that is not a brace array (`borrowing: requests`) is a collection whose elements the
+//! source does not show, so such a plan keeps the general form `CapturePlan
+//! snapshotting:borrowing:allocating:`, the alias of compatibility row 31.
 //!
 //! The private façade `privateSpawnSnapshotting:transferTo:on:controlled:` becomes
 //! `privateSpawnUnder:transferTo:on:controlled:` in place. The layout is kept: a moved keyword
 //! part takes the line break and indentation of the position it moves to, comments travel with
-//! their keyword part, and a `nil` or literal-empty facet counts as absent. No fix is offered —
-//! the finding is reported for a rewrite by hand — when the rewrite would change the order in
-//! which two arguments with possible effects are evaluated, when `capacity:` would have to be
-//! taken out of a cascade or follows an argument with possible effects, or when the source
-//! between the keyword parts is not plain trivia.
+//! their keyword part, and a `nil` or literal-empty `snapshotting:`, `borrowing:` or
+//! `allocating:` facet counts as absent. No fix is offered — the finding is reported for a
+//! rewrite by hand — when the rewrite would change the order in which two arguments with possible
+//! effects are evaluated, when `capacity:` would have to be taken out of a cascade or follows an
+//! argument with possible effects, when the source between the keyword parts is not plain
+//! trivia, for a facet keyword the rewrite does not know (`borrowingSequentially:`, an
+//! `allocatingFrom:` without `named:`), for a `borrowing:` argument that is not a brace array
+//! beside another borrow facet (or likewise for allocations), for a brace-array element that
+//! returns, and for a message that already has an `under:` part.
 
 use std::collections::BTreeMap;
 
 use mt_bytecode::{CaptureKind, CompiledBlock, CompiledMethod, Literal as CodeLiteral};
 use mt_syntax::Span;
-use mt_syntax::ast::{BlockNode, Expression, Literal, MethodNode, Statement};
+use mt_syntax::ast::{BlockNode, Expression, Literal, MessageKind, MethodNode, Statement};
 
 use crate::convert::{TextEdit, skip_trivia};
 
@@ -193,8 +220,83 @@ fn collect_blocks<'m>(
     }
 }
 
-/// The plan facets of a keyword-per-facet selector.
-const FACETS: [&str; 3] = ["snapshotting:", "borrowing:", "allocating:"];
+/// One plan facet of a keyword-per-facet selector, and what the `under:` plan holds for it
+/// (ADR-013 §2; ADR-018 B.1, C.1).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Facet {
+    /// `snapshotting: names`, or a merged first keyword (`futureSnapshotting:`): the names.
+    Snapshot,
+    /// `borrowing: requests` (§4.15.3, §4.21.11): an Array of `BorrowRequest`s.
+    Borrowing,
+    /// `allocating: requests` (§4.21.11): an Array of `AllocationRequest`s.
+    Allocating,
+    /// `borrowingDisjoint: footprints` (§4.23.9): the disjoint plan `BorrowRequest
+    /// exclusiveEach: footprints`.
+    BorrowingDisjoint,
+    /// `allocatingFrom: lease named: name` (§4.22.11, §4.22.12.5), two keyword parts: the
+    /// descendant lease `AllocationRequest fromLease: lease named: name`.
+    AllocatingFrom,
+}
+
+impl Facet {
+    /// The facet a keyword-per-facet selector carries at keyword part `index`, if any.
+    fn at(keywords: &[&str], index: usize) -> Option<Facet> {
+        if index == 0 {
+            return MERGED.contains(&keywords[0]).then_some(Facet::Snapshot);
+        }
+        match keywords[index] {
+            "snapshotting:" => Some(Facet::Snapshot),
+            "borrowing:" => Some(Facet::Borrowing),
+            "allocating:" => Some(Facet::Allocating),
+            "borrowingDisjoint:" => Some(Facet::BorrowingDisjoint),
+            "allocatingFrom:" if keywords.get(index + 1) == Some(&"named:") => {
+                Some(Facet::AllocatingFrom)
+            }
+            _ => None,
+        }
+    }
+
+    /// The keyword parts the facet occupies.
+    fn parts(self) -> usize {
+        if self == Facet::AllocatingFrom { 2 } else { 1 }
+    }
+
+    /// Whether the facet's requests lend existing storage (they precede the allocation
+    /// requests in the plan).
+    fn borrows(self) -> bool {
+        matches!(self, Facet::Borrowing | Facet::BorrowingDisjoint)
+    }
+
+    /// Whether the facet's requests are allocation leases.
+    fn allocates(self) -> bool {
+        matches!(self, Facet::Allocating | Facet::AllocatingFrom)
+    }
+
+    /// Whether a `nil` or empty argument leaves the facet out (the M2 façades took `nil` as no
+    /// names; an empty Array of requests requests nothing). A disjoint plan or a descendant
+    /// lease is never absent: `exclusiveEach: #()` still has to match the operation's size.
+    fn may_be_absent(self) -> bool {
+        matches!(self, Facet::Snapshot | Facet::Borrowing | Facet::Allocating)
+    }
+}
+
+/// The structured operations of M4 (ADR-018 E.1, F.1): their illustrative forms put a borrow or
+/// allocation facet in the selector even without a snapshot facet (`fork:borrowing:`, §4.15.3;
+/// `parallelCollect:allocatingFrom:named:`, §4.22.11).
+const STRUCTURED: [&str; 8] = [
+    "fork:",
+    "forkAll:",
+    "parallelCollect:",
+    "parallelDo:",
+    "parallelCollectTransfer:",
+    "parallelFold:",
+    "parallelReduceFixed:",
+    "parallelReduce:",
+];
+
+/// The prefixes of facet keywords: a keyword with one of them that is no facet the rewrite knows
+/// (`borrowingSequentially:`, an `allocatingFrom:` without `named:`) is reported without a fix.
+const FACET_PREFIXES: [&str; 3] = ["snapshotting", "borrowing", "allocating"];
 
 /// The merged first keyword of the unary operations (`futureSnapshotting:`).
 const MERGED_FACET: &str = "Snapshotting:";
@@ -252,6 +354,44 @@ struct Names {
     wrapped: bool,
     /// The names in order.
     names: Vec<String>,
+}
+
+/// One part of the plan a keyword-per-facet selector becomes, in plan order: the snapshot
+/// names, then the borrow requests, then the allocation requests (ADR-013 §2).
+#[derive(Clone, Debug)]
+enum PlanPart {
+    /// The snapshot facet after the fix: the original argument or the shortened names.
+    Names(Arg),
+    /// One request: an element of a `borrowing:` or `allocating:` brace array, or the request a
+    /// `borrowingDisjoint:` or `allocatingFrom:named:` facet stands for.
+    Element {
+        /// The request's source text.
+        text: String,
+        /// Whether the text must be parenthesised as an operand of `,`.
+        parens: bool,
+        /// The facet it comes from.
+        facet: Facet,
+        /// The facet's argument index, and for a brace element its position there.
+        origin: (usize, Option<usize>),
+    },
+    /// A `borrowing:` or `allocating:` argument that is not a brace array (`borrowing:
+    /// requests`): a collection whose elements the source does not show.
+    Opaque {
+        /// The facet.
+        facet: Facet,
+        /// Its argument index.
+        index: usize,
+    },
+}
+
+impl PlanPart {
+    /// The facet of a request part; `None` for the names.
+    fn facet(&self) -> Option<Facet> {
+        match self {
+            PlanPart::Names(_) => None,
+            PlanPart::Element { facet, .. } | PlanPart::Opaque { facet, .. } => Some(*facet),
+        }
+    }
 }
 
 struct Finder<'m, 's> {
@@ -348,29 +488,33 @@ impl<'m> Finder<'m, '_> {
         let Some(parts) = self.parts(site, &keywords) else {
             return;
         };
-        // The facet arguments of a keyword-per-facet selector, or the one `under:` argument.
-        let facets: Vec<(usize, &str)> = if legacy {
-            keywords
-                .iter()
-                .enumerate()
-                .filter_map(|(i, k)| facet_of(i, k).map(|facet| (i, facet)))
-                .collect()
+        // The facets of a keyword-per-facet selector, or the one `under:` argument.
+        let facets: Vec<(usize, Facet)> = if legacy {
+            facets_of(&keywords)
         } else {
-            vec![(plan_index.unwrap_or_default(), "snapshotting:")]
+            vec![(plan_index.unwrap_or_default(), Facet::Snapshot)]
         };
+        // The keyword parts the facets occupy (`allocatingFrom:named:` takes two).
+        let facet_parts: Vec<usize> = facets
+            .iter()
+            .flat_map(|&(i, facet)| i..i + facet.parts())
+            .collect();
         let snapshot_index = facets
             .iter()
-            .find(|(_, facet)| *facet == "snapshotting:")
+            .find(|(_, facet)| *facet == Facet::Snapshot)
             .map(|(i, _)| *i);
-        let block = self.block_of(site, &facets);
+        let block = self.block_of(site, &facet_parts);
         // A literal plan of an `under:` form is checked only against a known block.
         if !legacy && block.is_none() {
             return;
         }
         // An absent facet of a keyword-per-facet selector: `nil` (which the M2 façades took as
-        // no names) or an empty literal or brace array. An `under:` argument is a plan, so
-        // only an empty literal plan is empty there (`nil asCapturePlan` fails).
-        let absent = |i: usize| legacy && is_absent(&site.arguments[i]);
+        // no names) or an empty literal or brace array, for the facets that may be absent. An
+        // `under:` argument is a plan, so only an empty literal plan is empty there (`nil
+        // asCapturePlan` fails).
+        let absent = |i: usize, facet: Facet| {
+            legacy && facet.may_be_absent() && is_absent(&site.arguments[i])
+        };
         let names = snapshot_index.and_then(|i| literal_names(&site.arguments[i], legacy));
         let (mut redundant, mut unknown, mut remaining) = (Vec::new(), Vec::new(), Vec::new());
         if let (Some(names), Some(block)) = (&names, block) {
@@ -394,15 +538,10 @@ impl<'m> Finder<'m, '_> {
             remaining = names.names.clone();
         }
         let empty_as_written = names.as_ref().is_some_and(|n| n.names.is_empty());
-        let requests: Vec<usize> = facets
-            .iter()
-            .filter(|(i, facet)| *facet != "snapshotting:" && !absent(*i))
-            .map(|(i, _)| *i)
-            .collect();
         // The snapshot facet after the fix: absent, the original argument, or a shortened array.
         let snapshot = match (snapshot_index, &names) {
             (None, _) => None,
-            (Some(i), _) if absent(i) => None,
+            (Some(i), _) if absent(i, Facet::Snapshot) => None,
             (Some(_), Some(names)) if names.names.is_empty() => None,
             (Some(_), Some(_)) if !redundant.is_empty() && remaining.is_empty() => None,
             (Some(i), Some(names)) if !redundant.is_empty() => Some(Arg::Text(
@@ -421,30 +560,37 @@ impl<'m> Finder<'m, '_> {
         let capacity = legacy
             && last > 0
             && keywords[last] == CAPACITY
-            && facets.iter().all(|(i, _)| *i > 0 && *i < last);
+            && facet_parts.iter().all(|i| *i > 0 && *i < last);
         // The arguments in their evaluation order after the fix: the operation's own, then the
         // facets in the order of the plan (snapshot, borrow, allocation requests).
         let mut order: Vec<usize> = (0..keywords.len())
-            .filter(|i| !facets.iter().any(|(f, _)| f == i))
+            .filter(|i| !facet_parts.contains(i))
             .filter(|i| !(capacity && *i == last))
             .collect();
-        for facet in FACETS {
+        let groups: [fn(Facet) -> bool; 3] =
+            [|f| f == Facet::Snapshot, Facet::borrows, Facet::allocates];
+        for group in groups {
             order.extend(
                 facets
                     .iter()
-                    .filter(|(i, f)| *f == facet && !absent(*i))
-                    .map(|(i, _)| *i),
+                    .filter(|&&(i, f)| group(f) && !absent(i, f))
+                    .flat_map(|&(i, f)| i..i + f.parts()),
             );
         }
         if keywords[0] == PRIVATE_SPAWN.0 {
             order = (0..keywords.len()).collect();
         }
-        let plan = plan_argument(snapshot, &requests, &facets, site, self.source);
-        let shape = rewrite(&keywords, &facets, plan.clone(), capacity);
+        // Where the report points: the first facet, or the first keyword that looks like one
+        // when the rewrite knows none of them (`parallelDo:borrowingSequentially:`).
+        let reported = facets.first().map(|(i, _)| *i).unwrap_or_else(|| {
+            (1..keywords.len())
+                .find(|&i| unknown_facet(i, keywords[i]))
+                .unwrap_or_default()
+        });
         let mut finding = PlanFinding {
             selector: site.selector.to_string(),
             plan: names.as_ref().map(|n| n.span),
-            keyword: parts[facets[0].0].keyword,
+            keyword: parts[reported].keyword,
             legacy,
             empty,
             redundant,
@@ -454,23 +600,42 @@ impl<'m> Finder<'m, '_> {
             replacement: String::new(),
             unfixable: None,
         };
-        let Some(shape) = shape else {
-            finding.unfixable = Some("no `under:` form for this selector");
+        let unfixable = |mut finding: PlanFinding, reason: &'static str| {
+            finding.unfixable = Some(reason);
             finding.replacement = site.selector.to_string();
-            self.findings.push(finding);
-            return;
+            finding
         };
         if legacy
             && keywords
                 .iter()
                 .enumerate()
-                .any(|(i, k)| unknown_facet(i, k))
+                .any(|(i, k)| !facet_parts.contains(&i) && unknown_facet(i, k))
         {
-            finding.unfixable = Some("a facet keyword whose plan element arrives with M4");
-            finding.replacement = site.selector.to_string();
-            self.findings.push(finding);
+            self.findings.push(unfixable(
+                finding,
+                "a facet keyword the rewrite does not know",
+            ));
             return;
         }
+        if legacy && keywords.contains(&"under:") {
+            self.findings.push(unfixable(
+                finding,
+                "the message already has an `under:` part",
+            ));
+            return;
+        }
+        let plan = match self.plan_argument(snapshot, &facets, site, &absent) {
+            Ok(plan) => plan,
+            Err(reason) => {
+                self.findings.push(unfixable(finding, reason));
+                return;
+            }
+        };
+        let Some(shape) = rewrite(&keywords, &facet_parts, plan.clone(), capacity) else {
+            self.findings
+                .push(unfixable(finding, "no `under:` form for this selector"));
+            return;
+        };
         finding.replacement = describe(&shape, capacity, self.source, site.arguments);
         let changes_message = legacy || plan.is_none() || matches!(plan, Some(Arg::Text(..)));
         if !changes_message {
@@ -515,15 +680,15 @@ impl<'m> Finder<'m, '_> {
     }
 
     /// The compiled block the plan applies to: the receiver when it is a block literal,
-    /// otherwise the first block-literal argument that is not a facet.
-    fn block_of(&self, site: &Site<'_>, facets: &[(usize, &str)]) -> Option<&'m CompiledBlock> {
+    /// otherwise the first block-literal argument that is not part of a facet (`facet_parts`).
+    fn block_of(&self, site: &Site<'_>, facet_parts: &[usize]) -> Option<&'m CompiledBlock> {
         let literal = match site.receiver {
             Expression::Block(block) => Some(block),
             _ => site
                 .arguments
                 .iter()
                 .enumerate()
-                .filter(|(i, _)| !facets.iter().any(|(f, _)| f == i))
+                .filter(|(i, _)| !facet_parts.contains(i))
                 .find_map(|(_, argument)| match argument {
                     Expression::Block(block) => Some(block),
                     _ => None,
@@ -546,6 +711,160 @@ impl<'m> Finder<'m, '_> {
             &self.source[span.start..names.span.start],
             &self.source[names.span.end..span.end]
         )
+    }
+
+    /// The plan argument after the fix (ADR-013 §2): `None` for an empty plan, the snapshot names
+    /// alone, one request, the parts composed with `,` (names first, converted with
+    /// `asCapturePlan`), or — when a `borrowing:` or `allocating:` argument is no brace array —
+    /// `CapturePlan snapshotting:borrowing:allocating:` over the facets. `Err` names why no fix
+    /// is offered.
+    fn plan_argument(
+        &self,
+        snapshot: Option<Arg>,
+        facets: &[(usize, Facet)],
+        site: &Site<'_>,
+        absent: &dyn Fn(usize, Facet) -> bool,
+    ) -> Result<Option<Arg>, &'static str> {
+        let arguments = site.arguments;
+        let text = |i: usize| self.text(arguments[i].span()).to_string();
+        let mut plan: Vec<PlanPart> = snapshot.into_iter().map(PlanPart::Names).collect();
+        let groups: [fn(Facet) -> bool; 2] = [Facet::borrows, Facet::allocates];
+        for group in groups {
+            for &(i, facet) in facets.iter().filter(|&&(i, f)| group(f) && !absent(i, f)) {
+                match facet {
+                    Facet::Borrowing | Facet::Allocating => match &arguments[i] {
+                        Expression::BraceArray { elements, .. } => {
+                            for (position, element) in elements.iter().enumerate() {
+                                let Statement::Expression(element) = element else {
+                                    return Err("a brace-array element returns");
+                                };
+                                plan.push(PlanPart::Element {
+                                    text: self.text(element.span()).to_string(),
+                                    parens: needs_parens(element),
+                                    facet,
+                                    origin: (i, Some(position)),
+                                });
+                            }
+                        }
+                        _ => plan.push(PlanPart::Opaque { facet, index: i }),
+                    },
+                    Facet::BorrowingDisjoint => plan.push(PlanPart::Element {
+                        text: format!("BorrowRequest exclusiveEach: {}", text(i)),
+                        parens: true,
+                        facet,
+                        origin: (i, None),
+                    }),
+                    Facet::AllocatingFrom => plan.push(PlanPart::Element {
+                        text: format!(
+                            "AllocationRequest fromLease: {} named: {}",
+                            text(i),
+                            text(i + 1)
+                        ),
+                        parens: true,
+                        facet,
+                        origin: (i, None),
+                    }),
+                    Facet::Snapshot => {}
+                }
+            }
+        }
+        let names_text = |arg: &Arg| match arg {
+            Arg::Original(i) => text(*i),
+            Arg::Text(_, shortened) => shortened.clone(),
+        };
+        // Where the plan stands: in the place of the first facet's argument.
+        let at = facets[0].0;
+        match plan.as_slice() {
+            [] => return Ok(None),
+            [PlanPart::Names(names)] => return Ok(Some(names.clone())),
+            _ => {}
+        }
+        if plan
+            .iter()
+            .any(|part| matches!(part, PlanPart::Opaque { .. }))
+        {
+            // The general form: the requests stay collections.
+            let names = plan
+                .iter()
+                .find_map(|part| match part {
+                    PlanPart::Names(arg) => Some(names_text(arg)),
+                    _ => None,
+                })
+                .unwrap_or_else(|| "#()".to_string());
+            let facet = |borrows: bool| -> Result<String, &'static str> {
+                let group: Vec<&PlanPart> = plan
+                    .iter()
+                    .filter(|part| part.facet().is_some_and(|f| f.borrows() == borrows))
+                    .collect();
+                match group.as_slice() {
+                    [] => Ok("#()".to_string()),
+                    [PlanPart::Opaque { index, .. }] => Ok(text(*index)),
+                    _ if group
+                        .iter()
+                        .any(|part| matches!(part, PlanPart::Opaque { .. })) =>
+                    {
+                        Err(if borrows {
+                            "a `borrowing:` argument that is no brace array beside other borrow requests"
+                        } else {
+                            "an `allocating:` argument that is no brace array beside other allocation requests"
+                        })
+                    }
+                    _ => {
+                        // Elements only: one brace array as written, or a new one.
+                        let origins: Vec<usize> = group
+                            .iter()
+                            .filter_map(|part| match part {
+                                PlanPart::Element {
+                                    origin: (index, Some(_)),
+                                    ..
+                                } => Some(*index),
+                                _ => None,
+                            })
+                            .collect();
+                        if origins.len() == group.len() && origins.iter().all(|i| *i == origins[0])
+                        {
+                            return Ok(text(origins[0]));
+                        }
+                        let elements: Vec<&str> = group
+                            .iter()
+                            .filter_map(|part| match part {
+                                PlanPart::Element { text, .. } => Some(text.as_str()),
+                                _ => None,
+                            })
+                            .collect();
+                        Ok(format!("{{ {} }}", elements.join(". ")))
+                    }
+                }
+            };
+            return Ok(Some(Arg::Text(
+                at,
+                format!(
+                    "(CapturePlan snapshotting: {names} borrowing: {} allocating: {})",
+                    facet(true)?,
+                    facet(false)?
+                ),
+            )));
+        }
+        // Names and requests composed with `,`: the names first, converted, since `Array >> ,`
+        // concatenates; one request alone is the plan.
+        let pieces: Vec<String> = plan
+            .iter()
+            .map(|part| match part {
+                PlanPart::Names(arg) => {
+                    let names = names_text(arg);
+                    let wrapped = matches!(arg, Arg::Original(i) if needs_parens(&arguments[*i]));
+                    if wrapped {
+                        format!("({names}) asCapturePlan")
+                    } else {
+                        format!("{names} asCapturePlan")
+                    }
+                }
+                PlanPart::Element { text, parens, .. } if *parens => format!("({text})"),
+                PlanPart::Element { text, .. } => text.clone(),
+                PlanPart::Opaque { .. } => unreachable!("handled above"),
+            })
+            .collect();
+        Ok(Some(Arg::Text(at, pieces.join(" , "))))
     }
 
     /// The edits turning the message into `shape`; `order` lists the original arguments in
@@ -660,31 +979,44 @@ impl<'m> Finder<'m, '_> {
 }
 
 /// Whether a selector puts a plan facet in the selector (ADR-013 §4): a merged first keyword
-/// (`futureSnapshotting:`) or a `snapshotting:` part after an operation keyword. A selector
-/// that starts with a facet keyword (`CapturePlan snapshotting:borrowing:allocating:`) builds
-/// a plan; `borrowing:` or `allocating:` alone are ordinary keywords too
-/// (`TreeBuilder build: plan allocating: growth`, §4.22).
+/// (`futureSnapshotting:`), a `snapshotting:` part after an operation keyword, or any facet
+/// keyword after the first keyword of a structured operation (`fork:borrowing:`,
+/// `parallelCollect:allocatingFrom:named:`; ADR-018 E.1, F.1). A selector that starts with a
+/// facet keyword (`CapturePlan snapshotting:borrowing:allocating:`) builds a plan, and on any
+/// other operation `borrowing:` or `allocating:` alone are ordinary keywords (`TreeBuilder
+/// build: plan allocating: growth`, §4.22.11).
 fn is_legacy(keywords: &[&str]) -> bool {
-    MERGED.contains(&keywords[0]) || keywords[1..].contains(&"snapshotting:")
+    MERGED.contains(&keywords[0])
+        || keywords[1..].contains(&"snapshotting:")
+        || (STRUCTURED.contains(&keywords[0])
+            && keywords[1..]
+                .iter()
+                .any(|keyword| FACET_PREFIXES.iter().any(|p| keyword.starts_with(p))))
 }
 
-/// The facet a keyword part of a keyword-per-facet selector carries.
-fn facet_of(index: usize, keyword: &str) -> Option<&'static str> {
-    if index == 0 && MERGED.contains(&keyword) {
-        return Some("snapshotting:");
+/// The facets of a keyword-per-facet selector with the index of their first keyword part, in
+/// selector order.
+fn facets_of(keywords: &[&str]) -> Vec<(usize, Facet)> {
+    let mut facets = Vec::new();
+    let mut index = 0;
+    while index < keywords.len() {
+        match Facet::at(keywords, index) {
+            Some(facet) => {
+                facets.push((index, facet));
+                index += facet.parts();
+            }
+            None => index += 1,
+        }
     }
-    if index > 0 {
-        return FACETS.iter().copied().find(|facet| *facet == keyword);
-    }
-    None
+    facets
 }
 
-/// A keyword of a keyword-per-facet selector that looks like a facet the rewrite does not know
-/// (`borrowingDisjoint:`, `allocatingFrom:`, §11): its plan element is M4's to define.
+/// A keyword of a keyword-per-facet selector, outside every facet the rewrite knows, that looks
+/// like a facet (`borrowingSequentially:`, an `allocatingFrom:` without `named:`): reported
+/// without a fix.
 fn unknown_facet(index: usize, keyword: &str) -> bool {
     index > 0
-        && facet_of(index, keyword).is_none()
-        && ["snapshotting", "borrowing", "allocating"]
+        && FACET_PREFIXES
             .iter()
             .any(|prefix| keyword.starts_with(prefix))
 }
@@ -757,58 +1089,36 @@ fn is_absent(argument: &Expression) -> bool {
     }
 }
 
-/// The plan argument after the fix: `None` for an empty plan, the snapshot names alone, or
-/// `CapturePlan snapshotting:borrowing:allocating:` over the facets.
-fn plan_argument(
-    snapshot: Option<Arg>,
-    requests: &[usize],
-    facets: &[(usize, &str)],
-    site: &Site<'_>,
-    source: &str,
-) -> Option<Arg> {
-    if requests.is_empty() {
-        return snapshot;
+/// Whether `expression` must be parenthesised as an operand of `,` or as the receiver of
+/// `asCapturePlan`: a binary or keyword send, a cascade or an assignment that the source does not
+/// parenthesise as a whole (the span of a parenthesised expression includes its parentheses, so a
+/// wholly parenthesised send starts before its receiver).
+fn needs_parens(expression: &Expression) -> bool {
+    match expression {
+        Expression::Send {
+            receiver,
+            kind,
+            span,
+            ..
+        } => *kind != MessageKind::Unary && span.start == receiver.span().start,
+        Expression::Cascade { receiver, span, .. } => span.start == receiver.span().start,
+        Expression::Assignment { target, span, .. } => span.start == target.span.start,
+        Expression::Literal { .. }
+        | Expression::Variable(_)
+        | Expression::Block(_)
+        | Expression::BraceArray { .. } => false,
     }
-    let text_of = |facet: &str| -> String {
-        if facet == "snapshotting:" {
-            return match &snapshot {
-                Some(Arg::Original(i)) => {
-                    let span = site.arguments[*i].span();
-                    source[span.start..span.end].to_string()
-                }
-                Some(Arg::Text(_, text)) => text.clone(),
-                None => "#()".to_string(),
-            };
-        }
-        facets
-            .iter()
-            .find(|(i, f)| *f == facet && requests.contains(i))
-            .map_or_else(
-                || "#()".to_string(),
-                |(i, _)| {
-                    let span = site.arguments[*i].span();
-                    source[span.start..span.end].to_string()
-                },
-            )
-    };
-    let text = format!(
-        "(CapturePlan snapshotting: {} borrowing: {} allocating: {})",
-        text_of("snapshotting:"),
-        text_of("borrowing:"),
-        text_of("allocating:")
-    );
-    Some(Arg::Text(facets[0].0, text))
 }
 
 /// The rewritten message for a plan argument (`None`: the plain form), or `None` when the
-/// selector has no `under:` form. With `capacity`, the last keyword part stays outside.
+/// selector has no `under:` form. `facet_indices` are the keyword parts the plan's facets occupy;
+/// with `capacity`, the last keyword part stays outside.
 fn rewrite(
     keywords: &[&str],
-    facets: &[(usize, &str)],
+    facet_indices: &[usize],
     plan: Option<Arg>,
     capacity: bool,
 ) -> Option<Shape> {
-    let facet_indices: Vec<usize> = facets.iter().map(|(i, _)| *i).collect();
     if keywords[0] == PRIVATE_SPAWN.0 {
         // The façade is renamed in place; its plan stays the first argument.
         let mut targets: Vec<(String, Arg)> = keywords
@@ -857,7 +1167,7 @@ fn rewrite(
                 );
             }
         }
-    } else if under_keyword && facets.len() == 1 && facets[0].0 == 0 {
+    } else if under_keyword && facet_indices == [0] {
         // `futureUnder: plan` with an empty plan → `future`.
         let unary = &keywords[0][..keywords[0].len() - "Under:".len()];
         return Some(match plan {
@@ -909,12 +1219,16 @@ fn reorderable(a: &Expression, b: &Expression) -> bool {
     is_constant(a) || is_constant(b) || (is_variable(a) && is_variable(b))
 }
 
-/// A literal or a block literal: evaluating it reads and changes nothing.
+/// A literal, a block literal, or a brace array of such: evaluating it reads and changes nothing
+/// (a brace array allocates a fresh Array, which nothing else can observe).
 fn is_constant(expression: &Expression) -> bool {
-    matches!(
-        expression,
-        Expression::Literal { .. } | Expression::Block(_)
-    )
+    match expression {
+        Expression::Literal { .. } | Expression::Block(_) => true,
+        Expression::BraceArray { elements, .. } => elements
+            .iter()
+            .all(|element| matches!(element, Statement::Expression(e) if is_constant(e))),
+        _ => false,
+    }
 }
 
 /// A variable read: it changes nothing.
@@ -1120,7 +1434,17 @@ mod tests {
                 .is_empty()
         );
         assert!(check("foo: p ^ self build: p allocating: 3").0.is_empty());
-        assert!(check("foo: s ^ s fork: [ 1 ] borrowing: #()").0.is_empty());
+        // §4.22.11's builder takes its lease as an ordinary argument: no operation, no facet.
+        assert!(
+            check("foo: plan with: growth ^ TreeBuilder build: plan allocating: growth")
+                .0
+                .is_empty()
+        );
+        assert!(
+            check("foo: plan with: growth ^ self build: plan borrowing: growth")
+                .0
+                .is_empty()
+        );
     }
 
     #[test]
@@ -1178,22 +1502,44 @@ mod tests {
 
     #[test]
     fn illustrative_forms_build_the_plan() {
+        // §4.21.11 with a mutable cell: the names first, converted, then the requests.
+        let (findings, fixed) = check(
+            "foo: s with: f with: r | var n | n := 1. ^ s fork: [ n ] snapshotting: #(n) borrowing: { BorrowRequest exclusive: f } allocating: { AllocationRequest into: r named: #growth }",
+        );
+        assert_eq!(findings[0].checks(), [PlanCheck::PlanSelector]);
+        assert_eq!(
+            findings[0].replacement,
+            "fork:under: #(n) asCapturePlan , (BorrowRequest exclusive: f) , (AllocationRequest into: r named: #growth)"
+        );
+        assert_eq!(
+            fixed,
+            "foo: s with: f with: r | var n | n := 1. ^ s fork: [ n ] under: #(n) asCapturePlan , (BorrowRequest exclusive: f) , (AllocationRequest into: r named: #growth)"
+        );
+        // §4.21.11 as written, `borrowedNode` an immutable binding: ADR-013 §2's form.
         assert_eq!(
             rewritten(
-                "foo: s | var n | n := 1. ^ s fork: [ n ] snapshotting: #(n) borrowing: { 1 } allocating: { 2 }"
+                "foo: s with: f with: r | borrowedNode | borrowedNode := Object new. ^ s\n\t\tfork: [ :authority | borrowedNode ]\n\t\tsnapshotting: #(borrowedNode)\n\t\tborrowing: { BorrowRequest exclusive: f }\n\t\tallocating: { AllocationRequest into: r named: #growth }"
             ),
-            "foo: s | var n | n := 1. ^ s fork: [ n ] under: (CapturePlan snapshotting: #(n) borrowing: { 1 } allocating: { 2 })"
+            "foo: s with: f with: r | borrowedNode | borrowedNode := Object new. ^ s\n\t\tfork: [ :authority | borrowedNode ]\n\t\tunder: (BorrowRequest exclusive: f) , (AllocationRequest into: r named: #growth)"
+        );
+        // A facet that is no brace array keeps the general form (compatibility row 31).
+        assert_eq!(
+            rewritten(
+                "foo: s with: q with: a | var n | n := 1. ^ s fork: [ n ] snapshotting: #(n) borrowing: q allocating: a"
+            ),
+            "foo: s with: q with: a | var n | n := 1. ^ s fork: [ n ] under: (CapturePlan snapshotting: #(n) borrowing: q allocating: a)"
         );
         assert_eq!(
-            rewritten("foo: s ^ s fork: [ 1 ] snapshotting: #() borrowing: { 1 }"),
-            "foo: s ^ s fork: [ 1 ] under: (CapturePlan snapshotting: #() borrowing: { 1 } allocating: #())"
+            rewritten("foo: s with: q ^ s fork: [ 1 ] snapshotting: #() borrowing: q"),
+            "foo: s with: q ^ s fork: [ 1 ] under: (CapturePlan snapshotting: #() borrowing: q allocating: #())"
         );
-        // A facet M4 has still to define is reported without a fix.
-        let (findings, _) = check(
-            "foo: items | var n | n := 1. ^ items parallelDo: [ :i | n ] snapshotting: #(n) borrowingDisjoint: #()",
+        // Beside an opaque facet the brace array of the other stays as written.
+        assert_eq!(
+            rewritten(
+                "foo: s with: q with: r ^ s fork: [ 1 ] borrowing: q allocating: { AllocationRequest into: r named: #growth }"
+            ),
+            "foo: s with: q with: r ^ s fork: [ 1 ] under: (CapturePlan snapshotting: #() borrowing: q allocating: { AllocationRequest into: r named: #growth })"
         );
-        assert!(findings[0].fix.is_empty());
-        assert!(findings[0].unfixable.is_some());
         assert_eq!(
             rewritten("foo: s ^ s fork: [ 1 ] snapshotting: #() borrowing: {} allocating: nil"),
             "foo: s ^ s fork: [ 1 ]"
@@ -1203,6 +1549,193 @@ mod tests {
                 "foo: items | var n | n := 1. ^ items parallelCollect: [ :i | i + n ] snapshotting: #(n)"
             ),
             "foo: items | var n | n := 1. ^ items parallelCollect: [ :i | i + n ] under: #(n)"
+        );
+    }
+
+    #[test]
+    fn structured_operations_take_their_facets_in_under() {
+        // §4.15.3: `fork:borrowing:` with no snapshot facet is a plan selector now.
+        let (findings, fixed) = check(
+            "foo: s with: f ^ s fork: [ :leases | 1 ] borrowing: { BorrowRequest exclusive: f }",
+        );
+        assert_eq!(findings.len(), 1);
+        assert_eq!(findings[0].checks(), [PlanCheck::PlanSelector]);
+        assert_eq!(
+            findings[0].replacement,
+            "fork:under: (BorrowRequest exclusive: f)"
+        );
+        assert_eq!(
+            fixed,
+            "foo: s with: f ^ s fork: [ :leases | 1 ] under: (BorrowRequest exclusive: f)"
+        );
+        // §4.15.3 as written: `requests` is a collection the source does not show.
+        assert_eq!(
+            rewritten("foo: s with: requests ^ s fork: [ :leases | 1 ] borrowing: requests"),
+            "foo: s with: requests ^ s fork: [ :leases | 1 ] under: (CapturePlan snapshotting: #() borrowing: requests allocating: #())"
+        );
+        // Two facets of brace elements: composed with `,`, ADR-013 §2's form.
+        assert_eq!(
+            rewritten(
+                "foo: s with: f with: r ^ s fork: [ :a | 1 ] borrowing: { BorrowRequest exclusive: f } allocating: { AllocationRequest into: r named: #growth }"
+            ),
+            "foo: s with: f with: r ^ s fork: [ :a | 1 ] under: (BorrowRequest exclusive: f) , (AllocationRequest into: r named: #growth)"
+        );
+        // Several elements of one brace array, parenthesised as written or a variable.
+        assert_eq!(
+            rewritten(
+                "foo: s with: f with: g with: request ^ s fork: [ 1 ] borrowing: { (BorrowRequest exclusive: f). BorrowRequest readOnly: g. request }"
+            ),
+            "foo: s with: f with: g with: request ^ s fork: [ 1 ] under: (BorrowRequest exclusive: f) , (BorrowRequest readOnly: g) , request"
+        );
+        assert_eq!(
+            rewritten("foo: s with: request ^ s fork: [ 1 ] borrowing: { request }"),
+            "foo: s with: request ^ s fork: [ 1 ] under: request"
+        );
+        // forkAll: with a disjoint plan.
+        assert_eq!(
+            rewritten(
+                "foo: s with: blocks with: footprints ^ s forkAll: blocks borrowing: { BorrowRequest exclusiveEach: footprints }"
+            ),
+            "foo: s with: blocks with: footprints ^ s forkAll: blocks under: (BorrowRequest exclusiveEach: footprints)"
+        );
+        // An empty facet: the plain message.
+        let (findings, fixed) = check("foo: s ^ s fork: [ 1 ] borrowing: #()");
+        assert_eq!(findings[0].checks(), [PlanCheck::PlanSelector]);
+        assert_eq!(findings[0].replacement, "fork:");
+        assert_eq!(fixed, "foo: s ^ s fork: [ 1 ]");
+        assert_eq!(
+            rewritten("foo: items ^ items parallelDo: [ :i | i ] allocating: nil"),
+            "foo: items ^ items parallelDo: [ :i | i ]"
+        );
+        // A reduction keeps its own keyword parts before the plan.
+        assert_eq!(
+            rewritten(
+                "foo: items with: f ^ items parallelFold: [ :a :b | a + b ] initial: 0 borrowing: { BorrowRequest sequential: f }"
+            ),
+            "foo: items with: f ^ items parallelFold: [ :a :b | a + b ] initial: 0 under: (BorrowRequest sequential: f)"
+        );
+    }
+
+    #[test]
+    fn descendant_leases_and_disjoint_plans_become_requests() {
+        // §4.22.11: one descendant lease per callback.
+        let (findings, fixed) = check(
+            "foo: plan with: growth ^ plan children parallelCollect: [ :childPlan :authority | childPlan ] allocatingFrom: growth named: #growth",
+        );
+        assert_eq!(findings[0].checks(), [PlanCheck::PlanSelector]);
+        assert_eq!(
+            findings[0].selector,
+            "parallelCollect:allocatingFrom:named:"
+        );
+        assert_eq!(
+            findings[0].replacement,
+            "parallelCollect:under: (AllocationRequest fromLease: growth named: #growth)"
+        );
+        assert_eq!(
+            fixed,
+            "foo: plan with: growth ^ plan children parallelCollect: [ :childPlan :authority | childPlan ] under: (AllocationRequest fromLease: growth named: #growth)"
+        );
+        // The layout of §4.22.12.5: the plan takes the place of `allocatingFrom:`.
+        assert_eq!(
+            rewritten(
+                "foo: plan with: growth | children | children := plan children\n\t\tparallelCollect: [ :childPlan :authority | childPlan ]\n\t\tallocatingFrom: growth\n\t\tnamed: #growth. ^ children"
+            ),
+            "foo: plan with: growth | children | children := plan children\n\t\tparallelCollect: [ :childPlan :authority | childPlan ]\n\t\tunder: (AllocationRequest fromLease: growth named: #growth). ^ children"
+        );
+        // §4.23.9: `buffer` and `input` are immutable bindings, so only the disjoint plan stays.
+        let (findings, fixed) = check(
+            "foo: input with: growth with: specifications | buffer ranges | buffer := Array new: input size. ranges := growth temporaryDisjointRangesOf: buffer specifications: specifications. ^ specifications\n\t\tparallelDo: [ :partition :authority | buffer at: partition put: (input at: partition) ]\n\t\tsnapshotting: #(buffer input)\n\t\tborrowingDisjoint: ranges",
+        );
+        assert_eq!(
+            findings[0].checks(),
+            [PlanCheck::RedundantSnapshot, PlanCheck::PlanSelector]
+        );
+        assert_eq!(findings[0].redundant, ["buffer", "input"]);
+        assert_eq!(
+            findings[0].replacement,
+            "parallelDo:under: (BorrowRequest exclusiveEach: ranges)"
+        );
+        assert!(fixed.ends_with(
+            "^ specifications\n\t\tparallelDo: [ :partition :authority | buffer at: partition put: (input at: partition) ]\n\t\tunder: (BorrowRequest exclusiveEach: ranges)"
+        ));
+        // A `var` cell stays a snapshot, converted before the composition.
+        assert_eq!(
+            rewritten(
+                "foo: items with: ranges | var n | n := 1. ^ items parallelDo: [ :i | n ] snapshotting: #(n) borrowingDisjoint: ranges"
+            ),
+            "foo: items with: ranges | var n | n := 1. ^ items parallelDo: [ :i | n ] under: #(n) asCapturePlan , (BorrowRequest exclusiveEach: ranges)"
+        );
+        // Names that are no literal are converted too; a keyword expression is parenthesised.
+        assert_eq!(
+            rewritten(
+                "foo: items with: names with: f ^ items parallelDo: [ :i | i ] snapshotting: names borrowing: { BorrowRequest readOnly: f }"
+            ),
+            "foo: items with: names with: f ^ items parallelDo: [ :i | i ] under: names asCapturePlan , (BorrowRequest readOnly: f)"
+        );
+        assert_eq!(
+            rewritten(
+                "foo: items with: f ^ items parallelDo: [ :i | i ] snapshotting: (self namesFor: items) borrowing: { BorrowRequest readOnly: f }"
+            ),
+            "foo: items with: f ^ items parallelDo: [ :i | i ] under: (self namesFor: items) asCapturePlan , (BorrowRequest readOnly: f)"
+        );
+        // The example of §6.9.1: `transformation` is an immutable binding.
+        assert_eq!(
+            rewritten(
+                "foo: items with: factor | transformation | transformation := [ :item | item * factor ] asSafeCallable. ^ items parallelCollect: [ :item | transformation value: item ] snapshotting: #(transformation)"
+            ),
+            "foo: items with: factor | transformation | transformation := [ :item | item * factor ] asSafeCallable. ^ items parallelCollect: [ :item | transformation value: item ]"
+        );
+        // A facet that is no brace array keeps the general form (§20.13.2's counterexample lends
+        // `disjointPlan` beside the snapshot of a cell).
+        assert_eq!(
+            rewritten(
+                "foo: disjointPlan | var storage | storage := Array new: 2. ^ (1 to: 2) parallelCollect: [ :position :authority | storage at: 2 ] snapshotting: #(storage) borrowing: disjointPlan"
+            ),
+            "foo: disjointPlan | var storage | storage := Array new: 2. ^ (1 to: 2) parallelCollect: [ :position :authority | storage at: 2 ] under: (CapturePlan snapshotting: #(storage) borrowing: disjointPlan allocating: #())"
+        );
+    }
+
+    #[test]
+    fn m4_rewrites_that_cannot_be_made_safely_are_reported() {
+        // The plan lists borrows before allocations: two arguments with possible effects would
+        // change their order.
+        let (findings, fixed) = check(
+            "foo: s ^ s fork: [ 1 ] allocating: { self allocation } borrowing: { self borrow }",
+        );
+        assert_eq!(findings[0].checks(), [PlanCheck::PlanSelector]);
+        assert!(findings[0].fix.is_empty());
+        assert!(findings[0].unfixable.is_some());
+        assert!(fixed.contains("allocating:"));
+        // Constants on either side keep the order unobservable.
+        assert_eq!(
+            rewritten("foo: s with: f ^ s fork: [ 1 ] allocating: { 3 } borrowing: { f }"),
+            "foo: s with: f ^ s fork: [ 1 ] under: f , 3"
+        );
+        // A facet keyword the rewrite does not know, and `allocatingFrom:` without `named:`.
+        for source in [
+            "foo: items with: f ^ items parallelDo: [ :i | i ] borrowingSequentially: f",
+            "foo: items with: g ^ items parallelCollect: [ :i | i ] allocatingFrom: g",
+        ] {
+            let (findings, fixed) = check(source);
+            assert_eq!(findings[0].checks(), [PlanCheck::PlanSelector], "{source}");
+            assert!(findings[0].fix.is_empty(), "{source}");
+            assert_eq!(fixed, source);
+        }
+        // An opaque borrow facet beside another borrow facet, and a message that already has an
+        // `under:` part (a `^` inside a brace array never compiles, ADR-004).
+        for source in [
+            "foo: s with: q with: r ^ s fork: [ 1 ] borrowing: q borrowingDisjoint: r",
+            "foo: s with: q with: p ^ s fork: [ 1 ] borrowing: q under: p",
+        ] {
+            let (findings, fixed) = check(source);
+            assert_eq!(findings.len(), 1, "{source}");
+            assert!(findings[0].unfixable.is_some(), "{source}");
+            assert_eq!(fixed, source);
+        }
+        // A disjoint plan is never absent: its size must still match the operation's.
+        assert_eq!(
+            rewritten("foo: items ^ items parallelDo: [ :i | i ] borrowingDisjoint: #()"),
+            "foo: items ^ items parallelDo: [ :i | i ] under: (BorrowRequest exclusiveEach: #())"
         );
     }
 

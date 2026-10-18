@@ -9,15 +9,21 @@
 //! - `unknown-snapshot`: a name of a literal plan that the block's capture manifest does not
 //!   have; the runtime rejects it with `InvalidCapture` (`UnknownName`, ADR-011 D.1).
 //! - `plan-selector`: a send of a keyword-per-facet plan selector (`futureSnapshotting:`,
-//!   `execute:snapshotting:transferTo:`, `on:snapshotting:capacity:`, the specification's
-//!   illustrative `fork:snapshotting:borrowing:allocating:`, …), which ADR-013 replaces by one
+//!   `execute:snapshotting:transferTo:`, `on:snapshotting:capacity:`, and the specification's
+//!   illustrative forms of the structured operations of M4: `fork:borrowing:`,
+//!   `fork:snapshotting:borrowing:allocating:`, `parallelCollect:allocatingFrom:named:`,
+//!   `parallelDo:snapshotting:borrowingDisjoint:` and their kin), which ADR-013 replaces by one
 //!   `under:` argument; the rewrite is the import bridge of compatibility row 31.
 //!
 //! `--fix` applies the combined fix of every finding: redundant names leave the literal array, a
-//! keyword-per-facet selector becomes the `under:` form, and an empty plan becomes the plain
-//! message (`futureUnder: #()` → `future`). Unknown names and rewrites that would reorder
-//! effects are left for a rewrite by hand. A fix inside an argument that another fix moves is
-//! applied on a second pass over the re-planned corpus.
+//! keyword-per-facet selector becomes the `under:` form — the facets of M4 become the request
+//! values of ADR-018 B.1 and C.1 (`borrowingDisjoint: r` → `BorrowRequest exclusiveEach: r`,
+//! `allocatingFrom: g named: n` → `AllocationRequest fromLease: g named: n`, the elements of a
+//! `borrowing:` or `allocating:` brace array as they are), composed with `,` —, and an empty plan
+//! becomes the plain message (`futureUnder: #()` → `future`, `fork: b borrowing: #()` → `fork:
+//! b`). Unknown names, unknown facet keywords and rewrites that would reorder effects are left
+//! for a rewrite by hand. A fix inside an argument that another fix moves is applied on a second
+//! pass over the re-planned corpus.
 //!
 //! The corpus is planned exactly as `manytalk build` plans it (each package under its
 //! temporaries policy), so every finding is decided by the capture manifest the runtime would
@@ -49,8 +55,12 @@ findings of ADR-012 and ADR-013:
   unknown-snapshot     a name of a literal plan that the block does not capture; InvalidCapture
                        at run time
   plan-selector        a keyword-per-facet plan selector (futureSnapshotting:,
-                       execute:snapshotting:transferTo:, on:snapshotting:capacity:,
-                       fork:snapshotting:borrowing:allocating:, ...) instead of one under:
+                       execute:snapshotting:transferTo:, on:snapshotting:capacity:, and the
+                       specification's M4 forms of fork:, forkAll:, parallelCollect:,
+                       parallelDo:, parallelCollectTransfer: and the reductions: fork:borrowing:,
+                       fork:snapshotting:borrowing:allocating:,
+                       parallelCollect:allocatingFrom:named:,
+                       parallelDo:snapshotting:borrowingDisjoint:, ...) instead of one under:
                        argument
 
 A plan is checked when its block is a literal (the receiver, or the first block argument). Exit
@@ -60,9 +70,16 @@ Options:
   --fix                      remove redundant names, rewrite keyword-per-facet selectors into the
                              under: forms (futureSnapshotting: n transferTo: r → futureTransferTo: r
                              under: n; on: b snapshotting: n capacity: c → (on: b under: n)
-                             capacity: c) and turn an empty plan into the plain message
-                             (futureUnder: #() → future, execute: b under: #() → execute: b, ...);
-                             unknown names and rewrites that would reorder effects stay
+                             capacity: c; fork: b borrowing: { q } allocating: { a } → fork: b
+                             under: q , a; parallelCollect: b allocatingFrom: g named: #growth →
+                             parallelCollect: b under: (AllocationRequest fromLease: g named:
+                             #growth); parallelDo: b borrowingDisjoint: r → parallelDo: b under:
+                             (BorrowRequest exclusiveEach: r); a borrowing: or allocating:
+                             argument that is no brace array → under: (CapturePlan snapshotting:
+                             n borrowing: q allocating: a)) and turn an empty plan into the plain
+                             message (futureUnder: #() → future, execute: b under: #() →
+                             execute: b, fork: b borrowing: #() → fork: b, ...); unknown names,
+                             unknown facet keywords and rewrites that would reorder effects stay
 ";
 
 /// The most passes `--fix` makes when fixes nest.

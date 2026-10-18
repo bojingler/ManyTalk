@@ -1112,7 +1112,9 @@ descriptor. WS-D4's round 2 reviewed those changes (each kept, ADR-018 "Implemen
 (WS-D4, round 2)"), ran every skeleton over 1000 reference and 300 parallel seeds — one race of
 a test was closed (F-34.3-022's second order) — and under `MANYTALK_GC_STRESS`, linked
 X-27.6.10-05's Rust companion, and recorded the results: 61 of the 62 rows of the conformance
-packages are `passing`, F-34.3-137 is `planned`, and the 13 examples and patterns are WS-C5's.
+packages are `passing`, F-34.3-137 is `planned`, and the 13 examples and patterns are WS-C5's:
+its round 2 wrote their tests in `Examples-ProgrammingModel` (`planned` until the gate ingests
+their results; ADR-018 "Implementation notes (WS-C5)").
 
 ### Vocabulary
 
@@ -1139,7 +1141,8 @@ bind: `scopeForkBeforeAcceptance`, `scopeForkAccepted`, `scopeJoinParked`,
 The tests are those `conformance_sync.py` links (the count per class; X-27.6.10-05's Rust
 companion linked by hand, declared in its plan entry's `companions`), the streams the plan's
 (primary first). Since round 2 every test of a conformance package runs but F-34.3-137's; the
-examples and patterns are WS-C5's, written in its round 2.
+examples and patterns are WS-C5's, written in its round 2 (one class per example, the pattern
+tests in examples 23 and 28).
 
 | ID | Facility | Form (orders; checkpoints) | Tests | Streams |
 |---|---|---|---|---|
@@ -1205,19 +1208,19 @@ examples and patterns are WS-C5's, written in its round 2.
 | X-27.6.10-04 | exhaustion | fault-injection (`#duringTransferCollectionAssembly`, `#application`) | `ConformanceStructuredExhaustionTest` (1) | WS-F3, WS-D4 |
 | X-27.6.10-05 | exhaustion | fault-injection (`#duringNestedLeaseReturn`, `#admission`) | `ConformanceStructuredExhaustionTest` (1), companion `mt-conformance::lease_rows::nested_return_allocates_nothing` | WS-A8, WS-F3, WS-D4 |
 | X-27.6.10-07 | exhaustion | fault-injection (`#duringAggregateConstruction`, `#reporting`) | `ConformanceStructuredExhaustionTest` (2) | WS-F3, WS-D4 |
-| E-33.6-01 | allocation-leases | sunit | — (WS-C5) | WS-C5, WS-A6, WS-F3 |
-| E-33.6-02 | allocation-leases | sunit | — (WS-C5) | WS-C5, WS-A8, WS-F3 |
-| E-33.6-03 | allocation-leases | sunit | — (WS-C5) | WS-C5, WS-A8, WS-F3 |
-| E-33.6-08 | parallel-collections | sunit | — (WS-C5) | WS-C5, WS-F3 |
-| E-33.6-12 | redelegation | sunit | — (WS-C5) | WS-C5, WS-A8, WS-F3 |
-| E-33.6-13 | redelegation | sunit | — (WS-C5) | WS-C5, WS-A8, WS-F3 |
-| E-33.6-14 | redelegation | sunit | — (WS-C5) | WS-C5, WS-A8, WS-F3 |
-| E-33.6-23 | temporary-footprints | sunit | — (WS-C5) | WS-C5, WS-A8, WS-A6, WS-F3 |
-| E-33.6-27 | redelegation | sunit | — (WS-C5) | WS-C5, WS-A8, WS-F3 |
-| E-33.6-28 | redelegation | sunit | — (WS-C5) | WS-C5, WS-A8, WS-F3 |
-| E-33.6-29 | exhaustion | fault-injection (`#duringFailureEncoding`, `#reporting`) | — (WS-C5) | WS-C5, WS-A8, WS-F3 |
-| R-4.22.12.5-01 | redelegation | sunit | — (WS-C5) | WS-C5, WS-A8, WS-F3 |
-| R-4.23.9-01 | temporary-footprints | sunit | — (WS-C5) | WS-C5, WS-A8, WS-A6, WS-F3 |
+| E-33.6-01 | allocation-leases | sunit | `Example01PrivateNodeInBorrowedSlot` (1) | WS-C5, WS-A6, WS-F3 |
+| E-33.6-02 | allocation-leases | sunit | `Example02AllocationLeaseGrowth` (1) | WS-C5, WS-A8, WS-F3 |
+| E-33.6-03 | allocation-leases | sunit | `Example03FailureKeepsInsertedNode` (1) | WS-C5, WS-A8, WS-F3 |
+| E-33.6-08 | parallel-collections | sunit | `Example08SafeCallableInCollection` (1) | WS-C5, WS-F3 |
+| E-33.6-12 | redelegation | sunit | `Example12RecursiveConstruction` (1) | WS-C5, WS-A8, WS-F3 |
+| E-33.6-13 | redelegation | sunit | `Example13DepthExhaustion` (1) | WS-C5, WS-A8, WS-F3 |
+| E-33.6-14 | redelegation | sunit | `Example14PartialProgress` (1) | WS-C5, WS-A8, WS-F3 |
+| E-33.6-23 | temporary-footprints | sunit | `Example23PartitionedInitialization` (1) | WS-C5, WS-A8, WS-A6, WS-F3 |
+| E-33.6-27 | redelegation | sunit | `Example27DelegationPolicies` (1) | WS-C5, WS-A8, WS-F3 |
+| E-33.6-28 | redelegation | sunit | `Example28LocalConstruction` (2) | WS-C5, WS-A8, WS-F3 |
+| E-33.6-29 | exhaustion | fault-injection (`#duringFailureEncoding`, `#reporting`) | `Example29MinimalFailureUnderExhaustion` (1) | WS-C5, WS-A8, WS-F3 |
+| R-4.22.12.5-01 | redelegation | sunit | `Example28LocalConstruction` (1) | WS-C5, WS-A8, WS-F3 |
+| R-4.23.9-01 | temporary-footprints | sunit | `Example23PartitionedInitialization` (1) | WS-C5, WS-A8, WS-A6, WS-F3 |
 
 Counts: 8 `fault-injection`, 14 `interleaving`, 53 `sunit`
 
@@ -1376,6 +1379,11 @@ passed`: the 14 rows missing are WS-C5's 13 examples and patterns (written in it
 F-34.3-137 (WS-A8's A8.5). Those files were ingested (`conformance_results.py … --require-mode
 reference,parallel --require-soak 100`): 61 stage-4 rows `passing`, F-34.3-137 `planned`, the 13
 `missing`. Round 3 runs the gate at `--require-soak 1000`.
+
+**WS-C5's round 2** (on main d9ff12b, with WS-A8.5) linked the 13 example and pattern rows
+(`planned`). The gate above at 100 seeds, as a dry run — 892 tests in the reference run, the
+fault-injection build's 18, the soaks' 499 and 78 — reported `stage gate 4 passed: all 173 row(s)
+passing` and `soak gate passed`; nothing was ingested (ADR-018 "Implementation notes (WS-C5)").
 
 ## Adding a requirement test
 

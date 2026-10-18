@@ -53,6 +53,13 @@ SafeCallable >> valueWithArguments: anArray [
 	^ self numArgsError: anArray size
 ]
 
+{ #category : #converting }
+SafeCallable >> asSafeCallable [
+	"I am already a safe callable: a protocol that takes a block or a callable converts either
+	with asSafeCallable (SequenceableCollection >> parallelSort:)."
+	^ self
+]
+
 { #category : #accessing }
 SafeCallable >> numArgs [
 	<primitive: #safeCallableNumArgs>

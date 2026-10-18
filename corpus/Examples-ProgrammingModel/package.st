@@ -10,6 +10,18 @@ and 22 (Example22CancellationDelegation), written against awaitOutcome, Outcome 
 cancellation capability of WS-F2; stage 3 (ADR-017 L) adds 6 (Example06ActorWaitCycle: an actor
 wait cycle shown by RuntimeDiagnostics waitChains and broken by cancellation, and the
 correlation-identifier composition of §15.9.2 that avoids it) with the actor behaviours
-ExampleWarehouse, ExamplePricer and ExampleQuoteClient; the others arrive with the milestones
-that bring their facilities (docs/roadmap.md)."
-Package { #name : #'Examples-ProgrammingModel', #requires : [ #SUnit ] }
+ExampleWarehouse, ExamplePricer and ExampleQuoteClient. Stage 4 (ADR-018 M.1; WS-C5) adds the
+structured-execution examples over task scopes, parallel collections, borrows, allocation leases,
+redelegation and temporary footprints: 1 (Example01PrivateNodeInBorrowedSlot), 2
+(Example02AllocationLeaseGrowth), 3 (Example03FailureKeepsInsertedNode), 8
+(Example08SafeCallableInCollection), 12 (Example12RecursiveConstruction), 13
+(Example13DepthExhaustion), 14 (Example14PartialProgress), 23 (Example23PartitionedInitialization,
+with §4.23.9's required example, pattern R-4.23.9-01), 27 (Example27DelegationPolicies), 28
+(Example28LocalConstruction, with §4.22.12.5's pattern R-4.22.12.5-01) and 29
+(Example29MinimalFailureUnderExhaustion, which needs the cargo feature fault-injection); the
+pattern class TreeBuilder (§4.22.11, §4.22.12.5) and the fixtures ExampleGraphNode,
+ExampleTreeNode, ExampleTreePlan, ExampleFault and ExampleContext. Children never capture the test
+case: they report through SharedStorage cells and class-side helpers (ADR-018 B.4), and lendable
+data lives in an explicit OwnedRegion. The remaining examples arrive with the milestones that
+bring their facilities (docs/roadmap.md)."
+Package { #name : #'Examples-ProgrammingModel', #requires : [ #SUnit, #'Kernel-Structured', #'Kernel-Ownership', #'Kernel-Shared', #'Kernel-Concurrency' ] }

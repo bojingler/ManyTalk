@@ -3533,14 +3533,46 @@ pub fn prim_scoped_result_outcome(
     unavailable()
 }
 
-/// `Array >> asReadOnlyCopy` (`arrayAsReadOnlyCopy`, ADR-018 F.7): a fresh read-only identity
-/// Array (tag 1) with the receiver's elements, the kernel's slices for `parallelSort:`. Fails
-/// into its body until ADR-018's round 2 (WS-C5).
+/// `Array >> asReadOnlyCopy` (`arrayAsReadOnlyCopy`, ADR-018 F.7; WS-C5): a fresh read-only
+/// identity Array — tag 1, like a literal array — holding the receiver's elements, the kernel's
+/// slices for `parallelSort:` and the read-only Arrays a composed `CapturePlan` or a value may
+/// hold (ADR-013 open question 4). The receiver is read through the barrier as a whole
+/// (`resolve_object`, range-aware: `OwnershipError` before any effect when the process may not
+/// read every slot). The copy is allocated as a runtime object in the process's home region
+/// whatever allocation domain is selected (ADR-018 C.2) and then marked read-only: it belongs to
+/// no domain, every process may read it, its writes fail with `ImmutableError`, and the boundary
+/// engine validates its elements one by one wherever it crosses (rule 2 of
+/// `mt_authority::boundary`) — so it launders nothing: a process-owned element still stops it at
+/// every boundary, and a store of it into fresh or borrowed storage still validates each element
+/// for the destination (B.4 step 5). An allocation the heap refuses is `ResourceExhausted` at the
+/// send (C.6). Fails into the method body for a receiver that is not an `Array`.
 pub fn prim_array_as_read_only_copy(
-    _: &mut Interpreter,
-    _: &mut Heap,
-    _: &mut Process,
-    _: &PrimCall,
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
 ) -> Out {
-    unavailable()
+    let receiver = call.receiver(process);
+    if !receiver.is_reference() || !interp.is_instance_of_well_known(heap, receiver, w::ARRAY) {
+        return Ok(PrimResult::Fail);
+    }
+    if let Err(f) = mt_authority::resolve_object(
+        &interp.authority,
+        &mut process.authority,
+        heap,
+        receiver,
+        mt_authority::Access::Read,
+    ) {
+        return Ok(crate::primitives::fault(interp, heap, process, call, f));
+    }
+    let len = interp.logical_len(heap, receiver);
+    let copy = interp.new_runtime_array(heap, process, len)?;
+    // The allocation may have moved the receiver: re-read it from the frame.
+    let receiver = call.receiver(process);
+    for i in 0..len {
+        let element = rt_slot(heap, receiver, i)?;
+        rt_set_slot(heap, copy, i, element)?;
+    }
+    heap.set_tag(copy, Tag::VALUE);
+    ret(copy)
 }

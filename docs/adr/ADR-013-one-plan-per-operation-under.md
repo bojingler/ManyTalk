@@ -335,11 +335,28 @@ request classes to `Kernel-Ownership` with every constructor above (values read 
 failing into its body; `requestKey`, the builder messages and the façades' validation are
 WS-A6's and WS-F3's.
 
+*WS-C5 (round 2, 2026-10-18; ADR-018 "Implementation notes (WS-C5)").* **Open question 4 is
+answered:** a plan's facets are read-only Arrays — a literal kept, any other collection copied
+with `Array >> asReadOnlyCopy` — so `#(a) asCapturePlan , #(b)` and a built plan of names are
+shareable constants like the literal shorthand, and the accessors hand the facets out as they
+are. `BorrowRequest >> ,` and `AllocationRequest >> ,` compose from a request, so §2's
+`(BorrowRequest exclusive: childSlotFootprint) , (AllocationRequest into: ownerRegion named:
+#growth)` holds as written. Every plan is made in the creating process's own region whatever
+allocation domain is selected — the constructors, `,`, `build:` with its builder, a request's
+`asCapturePlan` — because a plan is the runtime's input to its operation, never data of a lease's
+destination; a container the program itself allocates under a lease (a brace Array of requests)
+stays fresh storage, whose store of a request from a lease is refused with a `BoundaryViolation`
+saying to assemble the plan outside the lease selection. `manytalk lint`'s `plan-selector` covers
+the specification's M4 forms (`fork:borrowing:`, `fork:snapshotting:borrowing:allocating:`,
+`parallelCollect:allocatingFrom:named:`, `parallelDo:snapshotting:borrowingDisjoint:` and their
+kin) and rewrites them into one `under:` plan, as compatibility row 31 records.
+
 ## Open questions
 
 - The read-only borrow constructor's name and the allocation limits' names (M4's record).
 - Whether diagnostics show the accepted plan per task in the processes tool (§31; WS-E).
 - Value equality of the request facets (M4): a value key for `BorrowRequest`s and
   `AllocationRequest`s, as `snapshotKey` is for the names (WS-C4's notes).
-- Deeply shareable composed plans: a primitive that freezes a fresh Array, or a value sequence
-  class, would let `#(a) asCapturePlan , #(b)` be a constant like the literal shorthand.
+- ~~Deeply shareable composed plans: a primitive that freezes a fresh Array, or a value sequence
+  class, would let `#(a) asCapturePlan , #(b)` be a constant like the literal shorthand.~~
+  Answered by `Array >> asReadOnlyCopy` (ADR-018 F.7; WS-C5, amendment above).
