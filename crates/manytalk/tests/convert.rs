@@ -375,6 +375,122 @@ fn lint_rewrites_plan_selectors_and_reports_unknown_names() {
     );
 }
 
+const M4_PLANS: &str = "\"Plans written with the specification's illustrative M4 selectors.\"
+Class { #name : #Grower, #superclass : nil }
+
+{ #category : #examples }
+Grower >> grow: aScope slot: aFootprint into: aRegion [
+	^ aScope
+		fork: [ :authority | authority ]
+		borrowing: { BorrowRequest exclusive: aFootprint }
+		allocating: { AllocationRequest into: aRegion named: #growth }
+]
+
+{ #category : #examples }
+Grower >> children: aPlan allocating: growth [
+	^ aPlan
+		parallelCollect: [ :childPlan :authority | childPlan ]
+		allocatingFrom: growth
+		named: #growth
+]
+
+{ #category : #examples }
+Grower >> copy: input into: buffer ranges: ranges [
+	^ input
+		parallelDo: [ :partition :authority | buffer at: partition put: (input at: partition) ]
+		snapshotting: #(buffer input)
+		borrowingDisjoint: ranges
+]
+
+{ #category : #examples }
+Grower >> build: aPlan growth: growth [
+	\"Not an operation: the lease is an ordinary argument (spec 4.22.11).\"
+	^ self children: aPlan allocating: growth
+]
+";
+
+/// The stand-ins of the request classes the rewritten plans name (the corpus defines them in
+/// Kernel-Ownership).
+const M4_REQUESTS: &str = "\"Stand-ins of the plan requests.\"
+Class { #name : #BorrowRequest, #superclass : nil }
+
+{ #category : #requests }
+BorrowRequest class >> exclusive: aFootprint [
+	^ aFootprint
+]
+
+{ #category : #requests }
+BorrowRequest class >> exclusiveEach: footprints [
+	^ footprints
+]
+";
+
+const M4_ALLOCATIONS: &str = "\"Stand-ins of the plan requests.\"
+Class { #name : #AllocationRequest, #superclass : nil }
+
+{ #category : #requests }
+AllocationRequest class >> into: aRegion named: aSymbol [
+	^ aRegion
+]
+
+{ #category : #requests }
+AllocationRequest class >> fromLease: aLease named: aSymbol [
+	^ aLease
+]
+";
+
+#[test]
+fn lint_rewrites_the_specifications_m4_plan_selectors() {
+    let dir = temp_dir("m4-plans");
+    let package = dir.join("Growers");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(package.join("package.st"), "Package { #name : #Growers }\n").unwrap();
+    let file = package.join("Grower.class.st");
+    std::fs::write(&file, M4_PLANS).unwrap();
+    std::fs::write(package.join("BorrowRequest.class.st"), M4_REQUESTS).unwrap();
+    std::fs::write(package.join("AllocationRequest.class.st"), M4_ALLOCATIONS).unwrap();
+    let root = dir.to_str().unwrap();
+
+    let linted = manytalk(&["lint", root]);
+    assert_eq!(linted.status.code(), Some(1), "{}", stderr(&linted));
+    let report = stdout(&linted);
+    for expected in [
+        "Grower.class.st:8:3: plan-selector: fork:borrowing:allocating: puts the plan in the selector (ADR-013: one under: argument); write fork:under: (BorrowRequest exclusive: aFootprint) , (AllocationRequest into: aRegion named: #growth)",
+        "Grower.class.st:16:3: plan-selector: parallelCollect:allocatingFrom:named: puts the plan in the selector (ADR-013: one under: argument); write parallelCollect:under: (AllocationRequest fromLease: growth named: #growth)",
+        "Grower.class.st:24:17: redundant-snapshot: parallelDo:snapshotting:borrowingDisjoint: names the immutable bindings buffer, input; write parallelDo:under: (BorrowRequest exclusiveEach: ranges)",
+        "Grower.class.st:24:3: plan-selector: parallelDo:snapshotting:borrowingDisjoint: puts the plan in the selector (ADR-013: one under: argument); write parallelDo:under: (BorrowRequest exclusiveEach: ranges)",
+        "1 redundant snapshot plan, 0 plans with unknown names, 3 keyword-per-facet plan selectors",
+    ] {
+        assert!(report.contains(expected), "{expected}\n{report}");
+    }
+    assert!(!report.contains("children:allocating:"), "{report}");
+
+    // --fix rewrites every one; nothing remains.
+    let fixed = manytalk(&["lint", root, "--fix"]);
+    assert_eq!(fixed.status.code(), Some(0), "{}", stdout(&fixed));
+    assert!(
+        stdout(&fixed).contains("fixed 3 plan(s) in 1 file(s)"),
+        "{}",
+        stdout(&fixed)
+    );
+    let text = std::fs::read_to_string(&file).unwrap();
+    for expected in [
+        "\t^ aScope\n\t\tfork: [ :authority | authority ]\n\t\tunder: (BorrowRequest exclusive: aFootprint) , (AllocationRequest into: aRegion named: #growth)\n]",
+        "\t^ aPlan\n\t\tparallelCollect: [ :childPlan :authority | childPlan ]\n\t\tunder: (AllocationRequest fromLease: growth named: #growth)\n]",
+        "\t^ input\n\t\tparallelDo: [ :partition :authority | buffer at: partition put: (input at: partition) ]\n\t\tunder: (BorrowRequest exclusiveEach: ranges)\n]",
+        "\t^ self children: aPlan allocating: growth\n]",
+    ] {
+        assert!(text.contains(expected), "{expected}\n{text}");
+    }
+    let again = manytalk(&["lint", root]);
+    assert_eq!(again.status.code(), Some(0), "{}", stdout(&again));
+    assert!(
+        stdout(&again).contains("0 keyword-per-facet plan selectors"),
+        "{}",
+        stdout(&again)
+    );
+}
+
 #[test]
 fn inspect_reports_the_temporaries_policy_per_package() {
     let dir = temp_dir("inspect");
