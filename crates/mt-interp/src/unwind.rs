@@ -381,15 +381,26 @@ impl Interpreter {
         let records_context = exception.is_reference()
             && heap.format(exception).holds_oops()
             && heap.len(exception) > exception_object::PLACEHOLDER_SIGNAL_CONTEXT;
-        if records_context
-            && let Err(f) = mt_authority::resolve(
+        if records_context {
+            // A store under a lease would put the signalling Context into the destination's
+            // graph, which no store under a lease admits (ADR-018 B.4 step 5).
+            let resolution = mt_authority::resolve_object(
                 &self.authority,
                 &mut process.authority,
-                heap.tag(exception),
+                heap,
+                exception,
                 mt_authority::Access::Write,
-            )
-        {
-            return crate::primitives::fault(self, heap, process, call, f);
+            );
+            let fault = match resolution {
+                Ok(mt_authority::Resolution::Plain) => None,
+                Ok(mt_authority::Resolution::ValidateStores(_)) => Some(
+                    mt_authority::AccessFault::Boundary(mt_authority::Violation::Context),
+                ),
+                Err(f) => Some(f),
+            };
+            if let Some(f) = fault {
+                return crate::primitives::fault(self, heap, process, call, f);
+            }
         }
         // The signalling activation is the nearest Smalltalk frame: a runtime-raised exception
         // sits above an `AfterFault` continuation.

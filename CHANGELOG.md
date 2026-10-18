@@ -742,6 +742,20 @@ once 0.1.0 is cut at milestone M7.
   return API for WS-F3 (`validate_borrows`, `reserve_borrows`, `install_borrows`,
   `accept_borrows`, `establish` answering a `GrantSet`, `return_lease`) and the filled
   `Interpreter::return_all`, which settlement already calls. No corpus operation grants yet.
+- M4 WS-A6 slice A6.2, ranges and structural refusals (ADR-018 B.4 steps 4–5, C.8): range
+  grants indexed by their target's identity hash and confirmed by identity, which take their
+  object's subdivision off the cached path; `AuthorityTables::verdict_at` decides such an
+  access per object and slot (`SlotProbe`, `Verdict::RangeChecked`), so a bulk access is
+  admitted only when its whole interval is; `resolve_object` resolves a primitive's bulk access
+  for the whole object, and every primitive that resolved a tag before a bulk access now resolves
+  the object (`shallowCopy`, `complete`, the `StringBuilder` primitives, host arguments, graph
+  reads, the unhandled-error report, the signal of an exception, the failure encoder and the
+  export projection); while a live grant covers some of an object's storage, `basicResize:`,
+  `complete`, `registerRangeOf:from:length:`, `registerDisjointRanges:`,
+  `registerSubregionContaining:`, `unregister:` and `TransferUnit define:` answer
+  `BorrowConflict` before any effect (§4.13.4); `validate_result` admits storage the invoker's
+  borrow leases cover and `validate_structured` storage in the plan's footprints;
+  `Interpreter::footprint_coverage` resolves a footprint descriptor for a plan.
 
 ### Changed
 

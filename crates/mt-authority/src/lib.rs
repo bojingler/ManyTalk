@@ -84,7 +84,7 @@ pub use boundary::{
     validate_structured,
 };
 pub use context::{Access, AuthorityContext, CACHE_WAYS, Selection};
-pub use grants::{Coverage, Delegation, Grant, GrantRefusal, GrantRequest, Verdict};
+pub use grants::{Coverage, Delegation, Grant, GrantRefusal, GrantRequest, SlotProbe, Verdict};
 pub use mt_ledger::GrantClass;
 pub use quiesce::{Quiescer, SingleWorker};
 pub use shared_tables::SharedTables;

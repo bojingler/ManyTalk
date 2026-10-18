@@ -60,8 +60,20 @@ pub fn unit_define(
     // Authority first: the seal is the acceptance; the descriptor allocation follows and is
     // undone by unsealing if it fails.
     // A turn seals a region of its actor for a transfer out (ADR-017 A.3; §14.3).
-    let Ok(unit) = interp.authority.seal(&process.authority, region) else {
-        return fail();
+    let unit = match interp.authority.seal(&process.authority, region) {
+        Ok(unit) => unit,
+        // A live grant over the region (ADR-018 C.8): defining a unit is a structural change.
+        Err(mt_core::ErrorCategory::BorrowConflict) => {
+            return crate::support::signal_named(
+                interp,
+                heap,
+                process,
+                call,
+                "BorrowConflict",
+                "a live grant covers the region: it cannot become a transfer unit while lent",
+            );
+        }
+        Err(_) => return fail(),
     };
     let pins = Pins::open(interp);
     let descriptor = pins.hold(interp, descriptor);

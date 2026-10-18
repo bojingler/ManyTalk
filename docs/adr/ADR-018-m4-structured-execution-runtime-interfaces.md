@@ -1987,3 +1987,57 @@ departures are listed per slice.
   holds an exclusive lease, the holder's store of its own private Array is refused, settlement
   returns the lease and the owner reads the holder's write — also under collector stress at every
   allocation.
+
+**Slice A6.2 (2026-10-18): range grants, range-aware resolution, structural refusals, coverage.**
+
+- *Range grants* (B.2, B.4 step 4). A grant's range parts are indexed by their target's identity
+  hash and confirmed by the target the grant holds (a root of the tables); each part raises its
+  object's subdivision's `range_grants` count, which takes the whole subdivision off the cached
+  path: every access to it, by anyone, is decided per object and slot and never cached
+  (`Verdict::RangeChecked`). `AuthorityTables::verdict_at` takes the access's `SlotProbe` — the
+  object, the logical indexed slots touched and whether named slots are touched (ranges cover
+  indexed slots only) — and admits the holder of a range lease that contains every slot touched
+  (unless a sub-lease it issued covers one), or else the subdivision's own verdict unless a range
+  over a slot touched suspends the context (an exclusive range lent to another, a read-only range
+  for a write). A bulk access is admitted only when its whole interval is. The barrier builds the
+  probe on a miss only, from the physical index (the class's fixed fields are the named slots);
+  a check by tag alone (`verdict`, `check`, `resolve`) refuses such a subdivision.
+- *Range-aware resolution.* `resolve_object` decides a primitive's bulk access for the whole
+  object, so the primitives that resolved a tag before a bulk access now resolve the object:
+  `shallowCopy`, `ValueObject >> complete`, the `StringBuilder` primitives, the host operations'
+  byte arguments, the graph reads of `authorize_graph_read`, `Error >> defaultAction`, the signal
+  of an exception (a `Context` is stored into it: under a lease that is a `BoundaryViolation`, a
+  `Context` never entering borrowed storage) and, in `mt-facilities`, the failure encoder's and the
+  export projection's reads (one line each; WS-F's files). The tag-only `resolve` stays for code
+  that has no object and refuses what it cannot decide.
+- *Structural refusals* (C.8, §4.13.4). While a live grant covers some of an object's storage, a
+  structural operation on it answers `BorrowConflict` before any effect to the owner and to a
+  holder of a lease over it (a holder has no structural authority, §4.22.10) and `OwnershipError`
+  to anyone else: `basicResize:`, `ValueObject >> complete` (completion relabels the storage as a
+  value), `registerRangeOf:from:length:` and `registerDisjointRanges:` over a lent object,
+  `registerSubregionContaining:` of a lent member; `unregister:` of a registration a live lease
+  depends on (A6.1); `TransferUnit define:` of a region a live grant covers (`AuthorityTables::seal`;
+  the primitive in `mt-facilities` signals it, a minimal change there).
+- *Coverage of the structured validations* (B.4). `validate_result` admits, besides the
+  invoker's own domain, an identity object some of whose storage a live grant the invoker holds
+  covers (a subtree containing its subdivision, or a range of it) and stops the walk there, as for
+  the invoker's own objects; WS-A8 adds the fresh-storage ancestry. `validate_structured` admits a
+  reference whose storage lies in a footprint of the plan's coverage — a subregion or whole region
+  containing its subdivision, a range whose object the entry's `target` confirms by identity, a
+  union's parts (a union of ranges over several objects is passed as one entry per part) — and
+  stops the walk. `Recipient::Owner` is unchanged: M4.0 gave it its final verdict.
+- *Resolving a plan's footprints* for WS-F3: `Interpreter::footprint_coverage(heap, descriptor)`
+  answers the footprint id, the region the descriptor's `REGION` names (so the issuer's authority
+  is checked before validity, G.3) and the coverage. A coverage holds oops: a caller resolves its
+  requests after the operation's last allocation before acceptance, or traces them
+  (`GrantRequest::trace`); installed grants are roots of the tables.
+- *Verification.* Rust tests: range verdicts per slot for owner and holder, a bulk access over a
+  lent slot refused, identity confirmation against an object of the same hash, the cached path
+  restored at return, a range lent on from a subtree lease (grant table); slot, byte and
+  whole-object accesses through the barrier (barrier); `validate_result` through a borrowed
+  subregion and a borrowed range, `validate_structured` through every footprint kind (boundary);
+  and an executor test over the kernel image — an owner process lends a range of its Array while
+  it waits at a checkpoint, then reaches the other slots and objects but not the lent ones, sees
+  every structural operation refused with `BorrowConflict`, and reads the holder's write once the
+  holder, which reached the lent slots only and could neither resize nor store its own private
+  Array, has settled — also under collector stress at every allocation.

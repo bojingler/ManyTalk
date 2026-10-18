@@ -1129,3 +1129,181 @@ fn lease_to_a_spawned_process(stress: Option<u32>) {
     let array = s.interp.pinned()[0];
     assert_eq!(s.heap.slot(array, 1), s.interp.nil());
 }
+
+/// ADR-018 B.4 step 4 and C.8 (WS-A6, slice A6.2), through the corpus: a range of an Array the
+/// owner registered is lent exclusively to a spawned process while the owner waits at a
+/// checkpoint. The owner then reaches the Array's other slots and its other objects but not the
+/// lent ones, a bulk copy over them faults, and every structural operation on the lent storage —
+/// `basicResize:`, `unregister:`, a new registration over it, moving it into a subregion,
+/// `TransferUnit define:` — answers `BorrowConflict`; the holder reaches only the lent slots,
+/// cannot resize and cannot store its own private Array. Its settlement returns the lease and
+/// the owner reads its write.
+#[test]
+fn a_lent_range_is_checked_per_slot_and_refuses_structural_change() {
+    lent_range(None);
+}
+
+/// The same under collector stress: the grant's range target is a root of the tables.
+#[test]
+fn a_lent_range_survives_collector_stress() {
+    lent_range(Some(1));
+}
+
+fn lent_range(stress: Option<u32>) {
+    use mt_authority::{Delegation, GrantRequest, RegionId};
+    use mt_interp::placeholders::region_control_object as rc;
+    use mt_ledger::{GrantClass, Holder, LeaseKind, Plan};
+
+    let mut s = Session::open(1, None);
+    if let Some(every) = stress {
+        s.heap.set_gc_stress_every(every);
+    }
+    let (run, owner_pid) = s.eval(
+        "| r a b fp checks | \
+         r := OwnedRegion create. \
+         a := r allocateDuring: [ Array new: 4 ]. \
+         b := r allocateDuring: [ Array new: 2 ]. \
+         fp := r registerRangeOf: a from: 2 length: 2. \
+         Checkpoint await: #lent. \
+         checks := { \
+           ([ a at: 1 ] on: OwnershipError do: [ :e | e return: #fault ]) isNil. \
+           ([ a at: 2 ] on: OwnershipError do: [ :e | e return: #fault ]) == #fault. \
+           ([ a at: 4 put: 9 ] on: OwnershipError do: [ :e | e return: #fault ]) = 9. \
+           ([ a copy. #copied ] on: OwnershipError do: [ :e | e return: #fault ]) == #fault. \
+           ([ b copy. #copied ] on: OwnershipError do: [ :e | e return: #fault ]) == #copied. \
+           ([ a basicResize: 1. #resized ] on: BorrowConflict do: [ :e | e return: #conflict ]) == #conflict. \
+           ([ r unregister: fp. #gone ] on: BorrowConflict do: [ :e | e return: #conflict ]) == #conflict. \
+           ([ r registerRangeOf: a from: 1 length: 1. #registered ] on: BorrowConflict do: [ :e | e return: #conflict ]) == #conflict. \
+           ([ r registerSubregionContaining: { a }. #moved ] on: BorrowConflict do: [ :e | e return: #conflict ]) == #conflict. \
+           ([ TransferUnit define: r. #sealed ] on: BorrowConflict do: [ :e | e return: #conflict ]) == #conflict. \
+           ([ r registerRangeOf: b from: 1 length: 1. #registered ] on: BorrowConflict do: [ :e | e return: #conflict ]) == #registered }. \
+         checks inject: 0 into: [ :acc :each | acc * 2 + (each ifTrue: [ 1 ] ifFalse: [ 0 ]) ]",
+    );
+    assert!(matches!(run, Run::Deadlock(_)), "{run:?}");
+    // The owner's OwnedRegion, its first registration and the lent Array. The resolved coverage
+    // holds the Array: it is resolved afresh after the last allocation before the acceptance
+    // (B.3; the installed grant is a root of the tables).
+    let region = (0..s.interp.authority.next_region_id())
+        .map(RegionId)
+        .find(|&r| {
+            s.interp.authority.region(r).map(|r| r.domain)
+                == Some(mt_authority::Domain::Process(owner_pid.0))
+                && !s.interp.authority.region_control(r).is_null()
+        })
+        .expect("the owner's OwnedRegion");
+    let resolve = |s: &Session| {
+        let control = s.interp.authority.region_control(region);
+        let t = mt_authority::Trusted::primitive();
+        let list = mt_authority::read_slot_trusted(&s.heap, control, rc::PLACEHOLDER_FOOTPRINTS, t)
+            .unwrap();
+        let descriptor = mt_authority::read_slot_trusted(&s.heap, list, 0, t).unwrap();
+        s.interp.footprint_coverage(&s.heap, descriptor).unwrap()
+    };
+    let resolved = resolve(&s);
+    assert_eq!(resolved.region, Some(region));
+    let array = match resolved.coverage {
+        mt_authority::Coverage::Range {
+            target, first, len, ..
+        } => {
+            assert_eq!((first, len), (1, 2));
+            target
+        }
+        ref other => panic!("{other:?}"),
+    };
+    s.interp.pinned().push(array);
+    // The holder: `self` is the Array.
+    let method = s.compile(
+        "{ ([ self at: 2 put: 5. true ] on: OwnershipError do: [ :e | e return: false ]). \
+           ([ self at: 1 ] on: OwnershipError do: [ :e | e return: #fault ]) == #fault. \
+           ([ self copy. false ] on: OwnershipError do: [ :e | e return: true ]). \
+           ([ self basicResize: 1. false ] on: BorrowConflict do: [ :e | e return: true ]). \
+           ([ self at: 3 put: (Array new: 1). false ] on: BoundaryViolation do: [ :e | e return: true ]) } \
+         inject: 0 into: [ :acc :each | acc * 2 + (each ifTrue: [ 1 ] ifFalse: [ 0 ]) ]",
+    );
+    let array = s.interp.pinned()[0];
+    let child = s.interp.spawn(&mut s.heap, array, method, &[]).unwrap();
+    let child_pid = Pid(child.pid);
+    s.interp.park(child);
+    let resolved = resolve(&s);
+    // The grant, issued by the owner (its caches flushed as the issuer's are at acceptance).
+    let mut issuer = s
+        .sched
+        .with_process(owner_pid, |p| p.authority.clone())
+        .unwrap();
+    let mut requests = vec![GrantRequest {
+        kind: LeaseKind::Exclusive,
+        class: GrantClass::Ordinary,
+        delegation: Delegation::None,
+        footprint: resolved.footprint,
+        region: resolved.region,
+        coverage: resolved.coverage.clone(),
+        holder: child_pid,
+        parent: None,
+        manager: false,
+    }];
+    s.interp.validate_borrows(&issuer, &mut requests).unwrap();
+    let ledger = Arc::clone(&s.interp.ledger);
+    let mut reservation = ledger
+        .reserve(Plan {
+            leases: 1,
+            ..Plan::default()
+        })
+        .unwrap();
+    s.interp.reserve_borrows(&requests);
+    s.interp
+        .install_borrows(&mut issuer, &mut requests, &reservation)
+        .unwrap();
+    s.sched.with_process(owner_pid, |p| p.authority.flush());
+    let lease = reservation.lease_idx(0).unwrap();
+    // The owner resumes once #lent is arrived at.
+    assert_eq!(s.int("Checkpoint reach: #lent. 0"), 0);
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    assert_eq!(
+        executor.run_until(owner_pid, Some(50_000_000), None),
+        Run::Done(Oop::small_integer(0b111_1111_1111).unwrap()),
+        "every owner check (bit 10 first)"
+    );
+    // The holder.
+    let mut child = s.interp.unpark(child_pid.0).unwrap();
+    child.authority.leases.push(lease);
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    executor.admit(child).unwrap();
+    let idx = s
+        .sched
+        .with_process(child_pid, |p| p.child)
+        .flatten()
+        .unwrap();
+    s.interp
+        .accept_borrows(&issuer, &requests, &mut reservation, |_| Holder::Child(idx));
+    drop(reservation);
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    assert_eq!(
+        executor.run_until(child_pid, Some(50_000_000), None),
+        Run::Done(Oop::small_integer(0b1_1111).unwrap()),
+        "every holder check (bit 4 first)"
+    );
+    assert_eq!(
+        ledger.counts().leases,
+        0,
+        "returned at the holder's settlement"
+    );
+    // The owner reads the holder's write.
+    let mut owner = s.sched.take_terminal(owner_pid).unwrap();
+    let at = s.interp.symbol_named(&s.heap, "at:").unwrap();
+    let array = s.interp.pinned()[0];
+    s.interp
+        .start_send(
+            &mut s.heap,
+            &mut owner,
+            array,
+            at,
+            &[Oop::small_integer(2).unwrap()],
+        )
+        .unwrap();
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    executor.readmit(owner).unwrap();
+    assert_eq!(
+        executor.run_until(owner_pid, Some(10_000_000), None),
+        Run::Done(Oop::small_integer(5).unwrap())
+    );
+}

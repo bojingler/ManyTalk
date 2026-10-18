@@ -583,6 +583,11 @@ impl AuthorityTables {
             .expect("a live subdivision")
     }
 
+    /// The live subdivision `id`, mutably (the grant table's range counts, ADR-018 B.4 step 4).
+    pub(crate) fn subdivision_entry(&mut self, id: SubdivisionId) -> Option<&mut Subdivision> {
+        self.subdivisions.get_mut(&id.0)
+    }
+
     /// The tag of a region's root subdivision: what ordinary members and fresh allocations
     /// into the region carry in H1.
     pub fn root_tag(&self, region: RegionId) -> Tag {
@@ -1036,7 +1041,8 @@ impl AuthorityTables {
     }
 
     /// Seals `region` for a transfer unit (§4.17.1): `OwnershipError` for a non-owner,
-    /// `RegionSealed` when already sealed.
+    /// `BorrowConflict` while a live grant covers the region (ADR-018 C.8), `RegionSealed` when
+    /// already sealed.
     pub fn seal(
         &mut self,
         principal: impl Into<Principal>,
@@ -1044,6 +1050,11 @@ impl AuthorityTables {
     ) -> Result<UnitId, ErrorCategory> {
         if !self.owns(principal, region) {
             return Err(ErrorCategory::OwnershipError);
+        }
+        // A unit's definition is a structural change no live grant over the region permits
+        // (ADR-018 C.8).
+        if self.region_has_grants(region) {
+            return Err(ErrorCategory::BorrowConflict);
         }
         let Some(entry) = self.regions.get_mut(&region.0) else {
             return Err(ErrorCategory::OwnershipError);

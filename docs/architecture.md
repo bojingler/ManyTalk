@@ -348,7 +348,10 @@ the issuer flushes its caches. The slow path admits an owner unless a covering g
 and a non-owner through a lease of its context; owners' and lease reads' verdicts are cached, a
 write under a lease never is and has its stored reference validated against the target's domain.
 A return removes the grant and frees the record without allocating, descendant-first, and
-`Interpreter::return_all` runs it for every settling holder.
+`Interpreter::return_all` runs it for every settling holder. A lent range takes its object's
+subdivision off the cached path: every access to it is decided per object and slot (the barrier
+probes the slots on a miss), primitives resolve whole objects (`resolve_object`), and structural
+operations on lent storage answer `BorrowConflict` (ADR-018 C.8).
 
 ## 5. Transactions (ADR-006)
 

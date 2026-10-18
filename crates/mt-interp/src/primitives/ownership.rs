@@ -7,8 +7,8 @@
 //! which is how `basicResize:` finds the ranges a shrink cannot preserve.
 
 use mt_authority::{
-    AccessFault, AuthorityContext, FootprintId, FootprintKind, GrantRefusal, GrantRequest,
-    Principal, RegionId, Selection, SubdivisionId, resolve,
+    AccessFault, AuthorityContext, Coverage, FootprintId, FootprintKind, GrantRefusal,
+    GrantRequest, Principal, RegionId, Selection, SubdivisionId, resolve_object,
 };
 use mt_core::layout::{IMAGE_SHARED_TAG, well_known_classes};
 use mt_core::{
@@ -289,6 +289,71 @@ fn owner_or_signal(
     )))
 }
 
+/// Signals `BorrowConflict` (§4.11.4) from a primitive, before any effect.
+fn signal_borrow_conflict(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    message: &str,
+) -> PrimResult {
+    process.stack.truncate(call.base - 1);
+    match interp.signal_named(
+        heap,
+        process,
+        global_names::BORROW_CONFLICT,
+        message,
+        FaultCompletion::PushValue,
+    ) {
+        Some(step) => PrimResult::Control(step),
+        None => PrimResult::Fail,
+    }
+}
+
+/// The structural refusal of ADR-018 C.8 (§4.13.4: while a footprint is borrowed its membership
+/// and layout are stable): when a live grant covers some of `target`'s storage, a structural
+/// operation on it — a resize, a completion, a registration — answers `BorrowConflict` before
+/// any effect to a principal that could otherwise perform it (the owner, or a holder of a lease
+/// over it, which has no structural authority, §4.22.10) and `OwnershipError` to anyone else.
+/// `None` when nothing lent covers `target`.
+pub(super) fn lent_storage_conflict(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    target: Oop,
+) -> Option<PrimResult> {
+    if !target.is_reference() {
+        return None;
+    }
+    let tag = heap.tag(target);
+    let hash = heap.ident_hash(target);
+    let (lent, entitled) = {
+        let tables = interp.authority.read();
+        let lent = tables.storage_is_lent(tag, target, hash);
+        let owner = tables
+            .region_of_tag(tag)
+            .is_some_and(|r| tables.owns(&process.authority, r));
+        (
+            lent,
+            owner || tables.context_leases_cover(&process.authority, tag, target, hash),
+        )
+    };
+    if !lent {
+        return None;
+    }
+    if entitled {
+        return Some(signal_borrow_conflict(
+            interp,
+            heap,
+            process,
+            call,
+            "a live grant covers the storage: its membership and layout are stable while it is lent (§4.13.4)",
+        ));
+    }
+    Some(fault(interp, heap, process, call, AccessFault::Ownership))
+}
+
 /// Signals `RegionSealed` (or fails when the image lacks the class) for a sealed region.
 fn unsealed_or_signal(
     interp: &mut Interpreter,
@@ -537,6 +602,9 @@ pub fn region_register_range(
     {
         return Ok(PrimResult::Fail);
     }
+    if let Some(out) = lent_storage_conflict(interp, heap, process, call, target) {
+        return Ok(out);
+    }
     let size = indexed_size(interp, heap, target) as u32;
     let Ok(id) = interp.authority.register_range(
         &process.authority,
@@ -619,6 +687,11 @@ pub fn region_register_disjoint_ranges(
         }
         parsed.push((target, first, len));
     }
+    for &(target, _, _) in &parsed {
+        if let Some(out) = lent_storage_conflict(interp, heap, process, call, target) {
+            return Ok(out);
+        }
+    }
     let results = interp.new_array(heap, process, count)?;
     let mark = interp.scratch.len();
     interp.scratch.push(results);
@@ -696,6 +769,12 @@ pub fn region_register_subregion(
         }
         seen.push(member);
     }
+    // Moving members into a subregion relocates their logical membership (§4.13.2, §4.13.4).
+    for member in seen {
+        if let Some(out) = lent_storage_conflict(interp, heap, process, call, member) {
+            return Ok(out);
+        }
+    }
     let Ok((subdivision, id)) = interp
         .authority
         .register_subregion(&process.authority, SubdivisionId(root.0))
@@ -755,6 +834,14 @@ pub fn region_unregister(
     }
     match interp.authority.unregister(&process.authority, id) {
         Ok(()) => Ok(PrimResult::Return(control)),
+        // §4.13.5: unregistration does not revoke an accepted borrow (ADR-018 C.8).
+        Err(mt_core::ErrorCategory::BorrowConflict) => Ok(signal_borrow_conflict(
+            interp,
+            heap,
+            process,
+            call,
+            "a live lease depends on the registration (§4.13.5)",
+        )),
         Err(_) => Ok(PrimResult::Fail),
     }
 }
@@ -958,11 +1045,16 @@ pub fn basic_resize(
     if tag == Tag::RUNTIME {
         return Ok(fault(interp, heap, process, call, AccessFault::Ownership));
     }
+    // A resize of lent storage is a layout change no grant permits (ADR-018 C.8, §4.13.4).
+    if let Some(out) = lent_storage_conflict(interp, heap, process, call, receiver) {
+        return Ok(out);
+    }
     if tag.0 != IMAGE_SHARED_TAG
-        && let Err(f) = resolve(
+        && let Err(f) = resolve_object(
             &interp.authority,
             &mut process.authority,
-            tag,
+            heap,
+            receiver,
             mt_authority::Access::Write,
         )
     {
@@ -1047,7 +1139,87 @@ pub enum LeaseReturn {
     Wait(LeaseIdx),
 }
 
+/// What a `FootprintDescriptor` names, for a borrow request (ADR-018 B.3 step 1).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct FootprintCoverage {
+    /// The footprint id its hidden slot carries.
+    pub footprint: FootprintId,
+    /// The region its `REGION` descriptor names — read from the descriptor object, not from the
+    /// footprint record, so that the issuer's authority is checked before the footprint's
+    /// validity (B.3, G.3) — or `None` for a shared storage's footprint.
+    pub region: Option<RegionId>,
+    /// What it covers.
+    pub coverage: Coverage,
+}
+
 impl Interpreter {
+    /// Resolves `descriptor`, a `FootprintDescriptor`, into what a grant would cover (ADR-018
+    /// B.2–B.3): a subregion or the whole region as a subtree, a range as identity-confirmed
+    /// slots of its target (the descriptor holds the target, the record its identity hash), a
+    /// union part by part. A footprint whose record is gone (a retired region's, G.3) covers
+    /// nothing; the issuer check refuses it first. `None` for anything that is not a descriptor.
+    pub fn footprint_coverage(&self, heap: &Heap, descriptor: Oop) -> Option<FootprintCoverage> {
+        let footprint = footprint_of(self, heap, descriptor)?;
+        let region = rt_slot(heap, descriptor, fd::PLACEHOLDER_REGION)
+            .ok()
+            .filter(|r| {
+                r.is_reference() && heap.len(*r) > region_descriptor_object::PLACEHOLDER_REGION_ID
+            })
+            .and_then(|r| rt_int(heap, r, region_descriptor_object::PLACEHOLDER_REGION_ID).ok())
+            .and_then(|id| u32::try_from(id).ok())
+            .map(RegionId);
+        let coverage = self.descriptor_coverage(heap, descriptor, 0)?;
+        Some(FootprintCoverage {
+            footprint,
+            region,
+            coverage,
+        })
+    }
+
+    /// The coverage of one descriptor (a union's parts recursively, to a bounded depth).
+    fn descriptor_coverage(&self, heap: &Heap, descriptor: Oop, depth: usize) -> Option<Coverage> {
+        let id = footprint_of(self, heap, descriptor)?;
+        let Some(record) = self.authority.footprint(id) else {
+            return Some(Coverage::Union(Vec::new()));
+        };
+        Some(match record.kind {
+            FootprintKind::Subregion(sub) | FootprintKind::WholeRegion(sub) => {
+                Coverage::Subtree(sub)
+            }
+            FootprintKind::Range {
+                first,
+                len,
+                layout_ver,
+                ..
+            } => {
+                let target = rt_slot(heap, descriptor, fd::PLACEHOLDER_TARGET).ok()?;
+                if !target.is_reference() {
+                    return Some(Coverage::Union(Vec::new()));
+                }
+                Coverage::Range {
+                    target,
+                    hash: heap.ident_hash(target),
+                    first,
+                    len,
+                    layout: layout_ver,
+                    sub: SubdivisionId(heap.tag(target).0),
+                }
+            }
+            FootprintKind::Union(_) => {
+                if depth > 8 {
+                    return None;
+                }
+                let parts = rt_slot(heap, descriptor, fd::PLACEHOLDER_PARTS).ok()?;
+                let mut coverages = Vec::with_capacity(heap.len(parts));
+                for i in 0..heap.len(parts) {
+                    let part = rt_slot(heap, parts, i).ok()?;
+                    coverages.push(self.descriptor_coverage(heap, part, depth + 1)?);
+                }
+                Coverage::Union(coverages)
+            }
+        })
+    }
+
     /// Step 1 of a compound acceptance (ADR-018 B.3): validates a plan's resolved borrow
     /// requests for `issuer` without effect, under the tables' read lock, in §4.15.3's order —
     /// issuer authority, footprint validity, the plan's own overlaps, the live grants. Fills each

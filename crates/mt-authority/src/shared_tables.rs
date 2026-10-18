@@ -136,6 +136,18 @@ impl SharedTables {
         self.read().verdict(ctx, tag, op)
     }
 
+    /// [`AuthorityTables::verdict_at`]: the slow path for one access to known slots (ADR-018
+    /// B.4 step 4).
+    pub fn verdict_at(
+        &self,
+        ctx: &AuthorityContext,
+        tag: Tag,
+        op: Access,
+        probe: impl FnOnce() -> Option<crate::grants::SlotProbe>,
+    ) -> Result<crate::grants::Verdict, AccessFault> {
+        self.read().verdict_at(ctx, tag, op, probe)
+    }
+
     /// [`AuthorityTables::register_subregion`].
     pub fn register_subregion(
         &self,

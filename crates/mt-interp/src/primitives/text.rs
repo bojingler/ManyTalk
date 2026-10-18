@@ -2,7 +2,7 @@
 //! characters").
 
 use mt_authority::{
-    Access, AccessFault, Denied, Trusted, read_bytes, resolve, write_byte_trusted,
+    Access, AccessFault, Denied, Trusted, read_bytes, resolve_object, write_byte_trusted,
     write_slot_resolving,
 };
 use mt_core::Tag;
@@ -271,10 +271,11 @@ fn append_to_builder(
             AccessFault::Immutable,
         )));
     }
-    if let Err(f) = resolve(
+    if let Err(f) = resolve_object(
         &interp.authority,
         &mut process.authority,
-        tag,
+        heap,
+        builder,
         Access::Write,
     ) {
         return Ok(Some(fault(interp, heap, process, call, f)));
@@ -304,10 +305,11 @@ fn append_to_builder(
         return Ok(Some(PrimResult::Fail));
     }
     let grow = count + bytes.len() > capacity;
-    if let Err(f) = resolve(
+    if let Err(f) = resolve_object(
         &interp.authority,
         &mut process.authority,
-        heap.tag(buffer),
+        heap,
+        buffer,
         if grow { Access::Read } else { Access::Write },
     ) {
         return Ok(Some(fault(interp, heap, process, call, f)));

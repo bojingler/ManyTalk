@@ -209,6 +209,8 @@ pub mod global_names {
     pub const TRANSACTION_EFFECT_ERROR: &str = "TransactionEffectError";
     /// Signalled by structural operations on a sealed region (§4.17.1).
     pub const REGION_SEALED: &str = "RegionSealed";
+    /// An incompatible live grant (§4.11.4; ADR-018 C.8).
+    pub const BORROW_CONFLICT: &str = "BorrowConflict";
     /// Signalled by `scheduleInstall` for an unusable script and by a checkpoint reached out of
     /// script (ADR-011 A.1).
     pub const INVALID_SCHEDULE: &str = "InvalidSchedule";

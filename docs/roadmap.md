@@ -438,7 +438,12 @@ the lease tree and allocation-free returns; the grant table and the barrier's sl
 subtree grants (owners suspended, holders admitted, sub-leases suspending their lender, writes
 under a lease validated and never cached); the acceptance and return API WS-F3 consumes, and
 `Interpreter::return_all` filled. Rust tests and an executor test over the kernel image (also
-under collector stress) cover it; no corpus operation grants before WS-F3's round 2.
+under collector stress) cover it; no corpus operation grants before WS-F3's round 2. Slice A6.2
+done (2026-10-18): range grants decided per object and slot and confirmed by identity,
+range-aware resolution in every primitive that resolves before a bulk access, the structural
+refusals of C.8 (`BorrowConflict` for resizes, completion, registration, unregistration and
+transfer-unit definition of lent storage), and the borrow and plan coverage of `validate_result`
+and `validate_structured`; WS-A8 starts from this slice.
 
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;
