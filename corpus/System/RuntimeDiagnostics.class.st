@@ -85,6 +85,17 @@ RuntimeDiagnostics class >> classTableIncludes: aClass [
 	self primitiveFailed
 ]
 
+{ #category : #values }
+RuntimeDiagnostics class >> isReferenceFree: anObject [
+	"Whether anObject is reference-free (ADR-016 §2): an immediate, nil, or a completed value
+	whose representation holds no identity reference at any depth — the mark completion records
+	in the header (FORMAT bit 14) and the boundary engine and the failure encoder read, admitting
+	such a value in O(1). An implementation observation for tests (§31): equality, hashing and
+	the value's protocol never observe the mark, and no application primitive answers it."
+	<primitive: #valueIsReferenceFree>
+	self primitiveFailed
+]
+
 { #category : #memory }
 RuntimeDiagnostics class >> collectGarbage [
 	"Runs a stop-the-world collection led by the calling worker and answers the number of

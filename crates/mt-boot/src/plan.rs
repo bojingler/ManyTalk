@@ -11,8 +11,8 @@ use mt_compiler::{
 };
 use mt_syntax::Span;
 use mt_syntax::tonel::{
-    ClassDef, ClassKind, ClassVariablesPolicy, EscapeSchema, InstanceShape, MethodDef, TonelError,
-    TonelPackage, read_corpus,
+    ClassDef, ClassKind, ClassVariablesPolicy, EscapeSchema, ExportProjectionDecl, InstanceShape,
+    MethodDef, TonelError, TonelPackage, read_corpus,
 };
 
 use mt_core::layout::class_object;
@@ -75,6 +75,7 @@ pub const CLASS_OBJECT_SLOT_NAMES: [&str; class_object::SLOT_COUNT] = [
     "<subclasses>",
     "<package>",
     "<domain>",
+    "<exportProjection>",
 ];
 
 /// The classes whose instances are class or metaclass objects and therefore start with the
@@ -142,6 +143,10 @@ pub struct PlannedClass {
     pub domain: Option<String>,
     /// The escape schema of an exception class (§19.11.1).
     pub escape_schema: Option<EscapeSchema>,
+    /// The class's declared export projection (ADR-016 §3), validated by the plan
+    /// ([`crate::projection::validate_projection`]); a kernel collection or stream gets its
+    /// built-in one from the lowering instead ([`crate::projection::KERNEL_PROJECTIONS`]).
+    pub export_projection: Option<ExportProjectionDecl>,
     /// Distance from the root (0 for the root).
     pub depth: usize,
     /// The defining file.
@@ -181,8 +186,13 @@ pub enum BootErrorKind {
     /// A class or method defined twice in the corpus.
     Duplicate,
     /// An escape schema that names a field the class does not store, declares a runtime-handled
-    /// field as payload, or leaves a stored field unaccounted for (§19.11.1, ADR-011 F.2).
+    /// field as payload, leaves a stored field unaccounted for or declares an unsupported
+    /// representation kind (§19.11.1, §19.11.4, ADR-011 F.2).
     Schema,
+    /// An export projection that is not complete and sound (ADR-016 §3): an unknown key, a
+    /// field that is not an instance variable or is named twice, an unsupported kind, an
+    /// unknown, repeated or out-of-range limit, or a declaration on a kernel class.
+    Projection,
     /// A method that does not compile.
     Compile(CompileErrorKind),
 }
@@ -422,6 +432,7 @@ impl<'a> Planner<'a> {
                 self.class_side_layout(name);
                 self.class_variables(name);
                 self.validate_escape_schema(name);
+                self.validate_export_projection(name);
             }
         }
         let classes = self.planned_classes();
@@ -724,8 +735,26 @@ impl<'a> Planner<'a> {
                 ));
             }
         }
+        problems.extend(crate::projection::validate_schema_kinds(
+            name,
+            &schema.fields,
+        ));
         for message in problems {
             self.error(BootErrorKind::Schema, &path, message);
+        }
+    }
+
+    /// Validates a class's `#exportProjection` completely (ADR-016 §3) against its instance
+    /// layout: see [`crate::projection::validate_projection`].
+    fn validate_export_projection(&mut self, name: &'a str) {
+        let def = self.def(name);
+        let Some(projection) = &def.export_projection else {
+            return;
+        };
+        let layout = self.instance_layout(name);
+        let path = def.path.clone();
+        for message in crate::projection::validate_projection(name, &layout, projection) {
+            self.error(BootErrorKind::Projection, &path, message);
         }
     }
 
@@ -769,6 +798,7 @@ impl<'a> Planner<'a> {
             constraints: def.constraints.clone(),
             domain: def.domain.clone(),
             escape_schema: def.escape_schema.clone(),
+            export_projection: def.export_projection.clone(),
             depth,
             path: def.path.clone(),
         }
@@ -1208,7 +1238,7 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
             .find(|m| m.selector == "noteInstance")
             .unwrap();
         let text = mt_bytecode::disassemble_method(&note.method);
-        assert!(text.contains("pushReceiverVariable 21"), "{text}");
+        assert!(text.contains("pushReceiverVariable 22"), "{text}");
         assert_eq!(note.method.class_name, "Registry class");
         let as_point = plan
             .methods_of("Object", false)

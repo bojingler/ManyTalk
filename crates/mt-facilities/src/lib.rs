@@ -52,6 +52,7 @@ mod actors;
 mod endpoints;
 pub mod failure;
 mod futures;
+mod projection;
 mod support;
 mod tasks;
 

@@ -1600,3 +1600,82 @@ fn allocation_helpers_normalise_and_round_trip() {
     assert_eq!(fx.values.known().privileged_format(fx.object), None);
     assert_eq!(fx.values.hash_salt(), fx.heap.hash_salt());
 }
+
+/// The cost of completion (§1.3) on a value-heavy load: ADR-016 §2 adds an O(slots) step to it
+/// (the reference-free mark of FORMAT bit 14, computed from the slots' marks). Measured before
+/// and after that change and recorded in ADR-016's implementation notes:
+/// `cargo test --release -p mt-values --test values -- --ignored completion_cost --nocapture`.
+/// Only completion is timed; allocation and filling happen before the clock starts.
+#[test]
+#[ignore = "benchmark: run in release with --ignored --nocapture"]
+fn completion_cost_benchmark() {
+    use std::time::Instant;
+    const SMALL: usize = 1_000_000;
+    const STRINGS: usize = 20_000;
+    const STRING_BYTES: usize = 4096;
+    let median = |mut runs: Vec<f64>| {
+        runs.sort_by(f64::total_cmp);
+        runs[runs.len() / 2]
+    };
+    let mut flat = Vec::new();
+    let mut nested = Vec::new();
+    let mut strings = Vec::new();
+    for round in 0..5 {
+        let mut fx = Fx::with_config(round, 1 << 24, Format::Words);
+        let pair = fx.value_class(&["x", "y"]);
+        // 1. A million two-field values over SmallIntegers.
+        let mark = fx.roots.len();
+        for i in 0..SMALL {
+            let storage = fx.storage(pair);
+            fx.heap
+                .set_slot(storage, 0, Oop::small_integer(i as i64).unwrap());
+            fx.heap.set_slot(storage, 1, Oop::small_integer(7).unwrap());
+            fx.roots.push(storage);
+        }
+        let start = Instant::now();
+        for k in 0..SMALL {
+            let storage = fx.roots[mark + k];
+            fx.values.complete(&mut fx.heap, storage).unwrap();
+        }
+        flat.push(start.elapsed().as_nanos() as f64 / SMALL as f64);
+        // 2. A million two-field values whose fields are completed values (each refers to two
+        // values of the first batch): the mark reads the referents' headers.
+        let mark2 = fx.roots.len();
+        for i in 0..SMALL {
+            let storage = fx.storage(pair);
+            let a = fx.roots[mark + i];
+            let b = fx.roots[mark + (i * 7919) % SMALL];
+            fx.heap.set_slot(storage, 0, a);
+            fx.heap.set_slot(storage, 1, b);
+            fx.roots.push(storage);
+        }
+        let start = Instant::now();
+        for k in 0..SMALL {
+            let storage = fx.roots[mark2 + k];
+            fx.values.complete(&mut fx.heap, storage).unwrap();
+        }
+        nested.push(start.elapsed().as_nanos() as f64 / SMALL as f64);
+        fx.roots.truncate(mark);
+        // 3. Long Strings: the mark is O(1), hashing the bytes dominates.
+        let text: Vec<u8> = (0..STRING_BYTES).map(|i| b'a' + (i % 26) as u8).collect();
+        let string_class = fx.known.string;
+        for _ in 0..STRINGS {
+            let storage = fx.indexed_storage(string_class, Format::Bytes, STRING_BYTES);
+            fx.heap.set_bytes(storage, &text);
+            fx.roots.push(storage);
+        }
+        let start = Instant::now();
+        for k in 0..STRINGS {
+            let storage = fx.roots[mark + k];
+            fx.values.complete_bytes(&mut fx.heap, storage).unwrap();
+        }
+        strings.push(start.elapsed().as_nanos() as f64 / STRINGS as f64);
+    }
+    println!(
+        "completion, median of 5 rounds: {:.1} ns per two-field value over immediates, \
+         {:.1} ns per two-field value over values, {:.0} ns per {STRING_BYTES}-byte String",
+        median(flat),
+        median(nested),
+        median(strings)
+    );
+}

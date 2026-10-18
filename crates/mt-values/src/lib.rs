@@ -27,7 +27,8 @@
 //! - **Completion is all-or-nothing and happens once.** [`Values::complete`] checks every field
 //!   (initialised, no deferred reference, no construction storage, no self reference, declared
 //!   constraints hold, privileged representations well formed) and only then calls
-//!   `Heap::complete_value`, which sets COMPLETED, writes the semantic hash and the value tag.
+//!   `Heap::complete_value`, which sets COMPLETED with the reference-free mark (ADR-016 §2),
+//!   writes the semantic hash and the value tag.
 //!   Because every value component must already be completed, the direct value-to-value graph
 //!   is acyclic by construction (§1.4, §1.9.1).
 //! - **Protected equality.** [`Values::semantic_equal`] and [`Values::semantic_hash`] read

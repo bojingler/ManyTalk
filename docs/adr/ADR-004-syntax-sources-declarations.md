@@ -192,3 +192,15 @@ privileged path: `#exportProjection : { #fields : { … }, #limits : { … } }` 
 description of instances for failure export) and `#exportDescriber : #selector` (an optional,
 off-by-default describer method, ADR-016 §4). Escape schemas gain the field kinds `#projection`
 and `#described`. Neither declaration adds syntax.
+
+*Implemented 2026-10-18 (WS-V; ADR-016 implementation notes):* the Tonel reader keeps
+`#exportProjection` as `ClassDef::export_projection` (`ExportProjectionDecl`: `#fields` → kind
+Symbols, `#limits` → integers, other keys kept for the validator), and the boot plan validates it
+completely (`BootErrorKind::Projection`: unknown keys, fields that are not instance variables or
+are named twice, unsupported kinds, unknown, repeated or out-of-range limits, a declaration on a
+kernel class). The plan now also rejects an escape-schema field kind outside the vocabulary
+(`#scalar #immutableText #immutableBytes #completedValue #survivingReference #optional
+#boundedSequence #projection #described`, §19.11.4). The run-time form is the façade
+`ValueClass named:fields:equalityKey:constraints:exportProjection:` with `{ #fields -> { … }.
+#limits -> { … } }`, through the same validator. `#exportDescriber` is not read (ADR-016 §4 is
+not built); a header that declares it keeps the key as unknown data.

@@ -20,6 +20,9 @@ collection led elsewhere, a claimed transfer unit, a published value), and Share
 runs the store-buffering, message-passing and IRIW shapes on shared cells. M2's exit added
 TaskSchedulingTest (Task priority: and its band changes, the pool designators of Task
 execute:on:) and RuntimeTablesTest (the symbol table and run-time value-class definitions changed
-by several processes at once: symbol identity, subclasses and the class table). Kernel packages
-never require SUnit; this package does, so it loads after the kernel and the system."
+by several processes at once: symbol identity, subclasses and the class table). ADR-016 §2–3
+added ReferenceFreeValueTest (reference-free values across futures, shared cells and the
+encoder) and ExportProjectionTest (export projections and ProjectedDescriptions) with their
+fixtures. Kernel packages never require SUnit; this package does, so it loads after the kernel
+and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

@@ -9,7 +9,7 @@
 
 use std::sync::atomic::Ordering;
 
-use mt_core::{AttemptId, Branch, ClassIndex, Format, Header0, Oop, WorkerId};
+use mt_core::{AttemptId, Branch, ClassIndex, Format, Header0, Oop, OopKind, WorkerId};
 
 use crate::alloc::WorkerState;
 use crate::classes::{ClassRecord, ClassTable, ImmediateClasses};
@@ -471,7 +471,7 @@ impl Heap {
             .into_iter()
             .chain(class_oops)
             .chain(persisted.iter().copied());
-        validate(&words, &chunks, saved_base, roots, &ids)?;
+        validate(&words, &chunks, saved_base, nil, roots, &ids)?;
 
         let config = HeapConfig {
             base,
@@ -529,11 +529,15 @@ impl Heap {
 
 /// Structural validation of a loaded heap before relocation: every chunk is a sequence of
 /// well-formed objects, every reference (in pointer objects, roots and the `IdTable`) points at
-/// an object start, no deferred reference exists, and HAS_ID agrees with the `IdTable`.
+/// an object start, no deferred reference exists, HAS_ID agrees with the `IdTable`, and every
+/// REFERENCE_FREE mark (ADR-016 §2) sits on a completed value whose slots keep it reference-free
+/// — immediates, `nil` or marked values — so a hand-made or corrupted image cannot let the
+/// boundary engine skip the walk over an identity reference.
 fn validate(
     words: &[u64],
     chunks: &[Chunk],
     base: u64,
+    nil: Oop,
     roots: impl Iterator<Item = Oop>,
     ids: &IdTable,
 ) -> Result<(), ImageError> {
@@ -579,6 +583,41 @@ fn validate(
             if shape.format.holds_oops() {
                 for &w in &words[i + shape.body_offset..i + shape.total_words()] {
                     check(Oop::from_raw(w), "dangling slot reference")?;
+                }
+            }
+            i += shape.total_words();
+        }
+    }
+    // The reference-free marks (every reference was checked above, so `index_of` succeeds).
+    let marked = |o: Oop| -> bool {
+        match o.kind() {
+            OopKind::SmallInteger | OopKind::Character | OopKind::SmallFloat => true,
+            OopKind::Reference => {
+                o == nil
+                    || index_of(o).is_some_and(|k| Header0::from_raw(words[k]).reference_free())
+            }
+            OopKind::Null | OopKind::Deferred => false,
+        }
+    };
+    for c in chunks {
+        let mut i = c.start;
+        while i < c.top {
+            let shape = shape_at(words, i).expect("validated above");
+            let h0 = shape.header;
+            if h0.reference_free() {
+                let sound = h0.completed()
+                    && h0.branch() == Branch::Value
+                    && match shape.format {
+                        Format::Bytes | Format::Words => true,
+                        Format::Pointers => words[i + shape.body_offset..i + shape.total_words()]
+                            .iter()
+                            .all(|&w| marked(Oop::from_raw(w))),
+                        Format::CompiledCode | Format::Weak => false,
+                    };
+                if !sound {
+                    return Err(ImageError::Corrupt(
+                        "reference-free mark on an object that is not a reference-free value",
+                    ));
                 }
             }
             i += shape.total_words();

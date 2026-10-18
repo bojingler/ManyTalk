@@ -559,6 +559,22 @@ pub enum LiveError {
     Lower(LowerError<HeapBuildError>),
     /// `mt-values` rejected a run-time value declaration (§1.7.1).
     Declaration(DeclarationError),
+    /// The export projection declared with a run-time value class is not complete and sound
+    /// (ADR-016 §3); the problems, joined.
+    Projection(String),
+}
+
+/// An export projection declared with a run-time value class (ADR-016 §3): `(field Symbol,
+/// representation-kind Symbol)` pairs, `(limit Symbol, value)` pairs, and the names of any other
+/// keys the declaration had (a complete validation refuses them).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct LiveProjection {
+    /// The described fields with their kinds, in declaration order.
+    pub fields: Vec<(Oop, Oop)>,
+    /// The declared limits.
+    pub limits: Vec<(Oop, i64)>,
+    /// Keys other than `#fields` and `#limits`.
+    pub unknown: Vec<String>,
 }
 
 impl fmt::Display for LiveError {
@@ -572,6 +588,7 @@ impl fmt::Display for LiveError {
             LiveError::Layout(what) => write!(f, "unexpected image layout: {what}"),
             LiveError::Lower(e) => write!(f, "{e}"),
             LiveError::Declaration(e) => write!(f, "invalid value declaration: {e}"),
+            LiveError::Projection(problems) => write!(f, "invalid export projection: {problems}"),
         }
     }
 }
@@ -772,6 +789,13 @@ pub fn compile_doit_into_image(
 ///
 /// `name` is the class-name Symbol, `superclass` a value class object (`ValueObject` for the
 /// façade), `own_fields`, `equality_key` and `constraints` interned Symbols of the image.
+///
+/// `projection` is the class's export projection (ADR-016 §3), declared with the definition: it
+/// is validated completely before anything is created (`crate::projection::validate_projection_parts`
+/// against the class's fields: a problem is [`LiveError::Projection`] and no class exists) and
+/// established with the class as a fresh read-only `ExportProjection` in its
+/// `class_object::EXPORT_PROJECTION` slot, exactly as the boot lowers a header's
+/// `#exportProjection`.
 #[allow(clippy::too_many_arguments)]
 pub fn define_value_class(
     heap: &mut Heap,
@@ -782,6 +806,7 @@ pub fn define_value_class(
     own_fields: &[Oop],
     equality_key: Option<&[Oop]>,
     constraints: &[(Oop, Oop)],
+    projection: Option<&LiveProjection>,
 ) -> Result<Oop, LiveError> {
     let (metaclass_class, super_index, super_meta, super_meta_index, chain_fields, name_text) = {
         let view = ImageView::new(heap).map_err(|e| LiveError::Layout(e.to_string()))?;
@@ -814,10 +839,70 @@ pub fn define_value_class(
             name_text,
         )
     };
+    // ADR-016 §3: a projection declared with the class is validated completely before
+    // anything is created, against the class's whole field list.
+    let projection_class = match projection {
+        None => None,
+        Some(projection) => {
+            let view = ImageView::new(heap).map_err(|e| LiveError::Layout(e.to_string()))?;
+            let text = |oop: Oop| view.text(oop).unwrap_or_default();
+            let layout: Vec<String> = chain_fields
+                .iter()
+                .chain(own_fields)
+                .map(|&field| text(field))
+                .collect();
+            let fields: Vec<(String, String)> = projection
+                .fields
+                .iter()
+                .map(|&(field, kind)| (text(field), text(kind)))
+                .collect();
+            let limits: Vec<(String, i64)> = projection
+                .limits
+                .iter()
+                .map(|&(limit, value)| (text(limit), value))
+                .collect();
+            let unknown: Vec<&str> = projection.unknown.iter().map(String::as_str).collect();
+            let problems = crate::projection::validate_projection_parts(
+                &name_text, &layout, &fields, &limits, &unknown,
+            );
+            if !problems.is_empty() {
+                return Err(LiveError::Projection(problems.join("; ")));
+            }
+            let class = view
+                .class_named("ExportProjection")
+                .and_then(|c| class_index_of(&view, c))
+                .ok_or_else(|| {
+                    LiveError::Layout("the image has no class ExportProjection".into())
+                })?;
+            // The limit slots by name, the values as declared (validated above).
+            let limit_slots: Vec<(usize, i64)> = limits
+                .iter()
+                .filter_map(|(name, value)| {
+                    use mt_core::layout::export_projection as ep;
+                    let slot = match name.as_str() {
+                        "depth" => ep::DEPTH_LIMIT,
+                        "nodes" => ep::NODE_LIMIT,
+                        "bytes" => ep::BYTE_LIMIT,
+                        "sequenceLength" => ep::SEQUENCE_LIMIT,
+                        _ => return None,
+                    };
+                    Some((slot, *value))
+                })
+                .collect();
+            Some((class, limit_slots))
+        }
+    };
     // Validate the declaration before anything is created: a dry run of mt-values' checks
     // against a record that does not exist is impossible, so check the cheap structural
     // facts here and let `declare` reject the rest after the records exist (see below).
     let mut live = LiveHeap::new(heap, roots, values).map_err(|e| LiveError::Lower(e.into()))?;
+    // The projection's Symbols, rooted before the first allocation.
+    let projection_fields: Vec<(Handle, Handle)> = projection.map_or_else(Vec::new, |p| {
+        p.fields
+            .iter()
+            .map(|&(field, kind)| (live.handle(field), live.handle(kind)))
+            .collect()
+    });
     let name_h = live.handle(name);
     let super_h = live.handle(superclass);
     let super_meta_h = live.handle(super_meta);
@@ -971,6 +1056,50 @@ pub fn define_value_class(
     )?;
     live.set_slot(class, class_object::DESCRIPTOR, descriptor)
         .map_err(lower)?;
+    // ADR-016 §3: the projection, established with the class as the boot lowers a header's.
+    if let Some((projection_class, limit_slots)) = projection_class {
+        use mt_core::layout::export_projection as ep;
+        let object = live
+            .allocate(
+                projection_class,
+                Format::Pointers,
+                ep::SLOT_COUNT,
+                Tag::RUNTIME,
+            )
+            .map_err(lower)?;
+        live.set_slot(object, ep::PROJECTED_CLASS, class)
+            .map_err(lower)?;
+        let version = live
+            .small_integer(crate::projection::EXPORT_PROJECTION_VERSION)
+            .map_err(lower)?;
+        live.set_slot(object, ep::VERSION, version).map_err(lower)?;
+        let pairs = live
+            .allocate(
+                live.array_class,
+                Format::Pointers,
+                projection_fields.len(),
+                Tag::RUNTIME,
+            )
+            .map_err(lower)?;
+        for (i, &(field, kind)) in projection_fields.iter().enumerate() {
+            let pair = live
+                .allocate(live.array_class, Format::Pointers, 2, Tag::RUNTIME)
+                .map_err(lower)?;
+            live.set_slot(pair, 0, field).map_err(lower)?;
+            live.set_slot(pair, 1, kind).map_err(lower)?;
+            live.freeze(pair).map_err(lower)?;
+            live.set_slot(pairs, i, pair).map_err(lower)?;
+        }
+        live.freeze(pairs).map_err(lower)?;
+        live.set_slot(object, ep::FIELDS, pairs).map_err(lower)?;
+        for (slot, value) in limit_slots {
+            let value = live.small_integer(value).map_err(lower)?;
+            live.set_slot(object, slot, value).map_err(lower)?;
+        }
+        live.freeze(object).map_err(lower)?;
+        live.set_slot(class, class_object::EXPORT_PROJECTION, object)
+            .map_err(lower)?;
+    }
     // ADR-014 §1: a class defined at run time is sealed when its definition completes. A value
     // class has neither a class-side `initialize` nor class-side variables of its own, so the
     // definition is complete here: the inherited class-side instance variables (`nil`) become

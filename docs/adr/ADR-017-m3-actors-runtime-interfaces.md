@@ -118,7 +118,10 @@ boundary and stops the walk, like `Future`. `ActorControl` is owner-bound
 cannot read or change it after acceptance, which is why its arguments are copied into a
 runtime-protected Array at acceptance. Well-known classes 50 to 57 (layout version 3):
 `ActorReference`, `ActorControl`, `ActorMessage`, `ActorFailureReport`, `MailboxFull`,
-`ActorUnavailable`, `ActorTerminated`, `ActorSpec`.
+`ActorUnavailable`, `ActorTerminated`, `ActorSpec`. *Integrator note (merge of WS-V, 2026-10-18):*
+ADR-016's slice landed first and took well-known classes 50 (`ExportProjection`) and 51
+(`ProjectedDescription`) and the class-object slot 15 (`EXPORT_PROJECTION`, so class objects
+have 16 runtime slots); the actor classes are therefore 52 to 59, and layout version 3 is shared.
 
 #### A.2 The actor record (`mt-ledger`, `ActorTable`)
 
@@ -686,7 +689,8 @@ every departure from the sections above, with its reason.
 
 ### A4.0 vocabulary
 
-- **`mt-core`**: `RUNTIME_LAYOUT_VERSION` 3; the well-known classes 50–57; the layouts
+- **`mt-core`**: `RUNTIME_LAYOUT_VERSION` 3; the well-known classes 52–59 (50–57 until the merge
+  of main before A4.3 brought ADR-016's 50–51; the integrator note in A.1); the layouts
   `actor_reference`, `actor_control`, `actor_message`, `actor_failure_report`, `actor_spec` and
   `actor_table_entry` (persisted root 1, H); the `FaultOperation`s `ActorSpawn`, `ActorSend`,
   `ActorTurn` (the corpus symbols `#actorSpawn`, `#actorSend`, `#actorTurn`).

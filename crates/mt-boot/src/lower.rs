@@ -57,8 +57,9 @@
 //!
 //! # Class and metaclass objects (`mt_core::layout::class_object`)
 //!
-//! A class object has `class_side.len()` slots: the fifteen runtime slots, then the
-//! class-instance variables. SUPERCLASS is the superclass's class object or `nil`;
+//! A class object has `class_side.len()` slots: the sixteen runtime slots (fifteen before
+//! runtime layout version 3), then the class-instance variables. SUPERCLASS is the
+//! superclass's class object or `nil`;
 //! FORMAT is `class_object::encode(heap format, instance layout length)`; NAME the class
 //! Symbol; INSTANCE_VARIABLE_NAMES an Array of the Symbols of the slots this class adds;
 //! CLASS_VARIABLES an Array (possibly empty) of binding objects for the class variables this
@@ -66,9 +67,10 @@
 //! CLASS_INDEX the SmallInteger class index; KIND `KIND_IDENTITY` / `KIND_VALUE` /
 //! `KIND_ABSTRACT`; DESCRIPTOR the completer's descriptor for a `#value` class, else `nil`;
 //! SUBCLASSES an Array (possibly empty) of the direct subclasses' class objects in plan
-//! order; PACKAGE the package Symbol; DOMAIN the `#domain` Symbol or `nil`.
+//! order; PACKAGE the package Symbol; DOMAIN the `#domain` Symbol or `nil`;
+//! EXPORT_PROJECTION the class's own `ExportProjection` (see "Export projections") or `nil`.
 //!
-//! A metaclass object has `Metaclass`'s instance slots (fifteen): SUPERCLASS is the
+//! A metaclass object has `Metaclass`'s instance slots (sixteen): SUPERCLASS is the
 //! superclass's metaclass object, or for the root class the class object of `Class` (or
 //! `nil`); FORMAT is `encode(Pointers, class_side.len())`; NAME `nil`;
 //! INSTANCE_VARIABLE_NAMES the Symbols of the class-instance variables this class declares;
@@ -79,7 +81,8 @@
 //! seals the class side (ADR-014; class variables themselves are reached through binding
 //! literals, never by lookup); CATEGORY and COMMENT `nil`; THIS_CLASS the class object;
 //! CLASS_INDEX the metaclass index; KIND `KIND_IDENTITY`; DESCRIPTOR `nil`; SUBCLASSES the direct
-//! subclasses' metaclass objects; PACKAGE the package Symbol; DOMAIN `nil`.
+//! subclasses' metaclass objects; PACKAGE the package Symbol; DOMAIN `nil`; EXPORT_PROJECTION
+//! `nil`.
 //!
 //! # Method dictionaries (`mt_core::layout::method_dictionary`)
 //!
@@ -144,8 +147,27 @@
 //! `DESCRIPTOR` `nil` (§19.11.2: schemas are not inherited). The plan validates the header
 //! before lowering (`BootPlan`, `BootErrorKind::Schema`; §19.11.1, ADR-011 F.2): every field
 //! and omission names a stored instance variable, the runtime-handled `signalContext` and
-//! `cause` are never payload and need no omission, and every other stored variable is a field
-//! or an explicit omission.
+//! `cause` are never payload and need no omission, every other stored variable is a field
+//! or an explicit omission, and every kind is one of
+//! `mt_core::layout::exception_escape_schema::REPRESENTATION_KINDS` (§19.11.4).
+//!
+//! # Export projections (ADR-016 §3)
+//!
+//! A class's `#exportProjection` header — validated completely by the plan
+//! (`crate::projection::validate_projection`, `BootErrorKind::Projection`) — becomes an
+//! `ExportProjection` instance in the class object's `EXPORT_PROJECTION` slot; so does the
+//! built-in projection of every kernel collection and stream the plan contains
+//! (`crate::projection::KERNEL_PROJECTIONS`). The corpus class's instance layout must be exactly
+//! `crate::projection::EXPORT_PROJECTION_SLOTS`, the order of
+//! `mt_core::layout::export_projection`, because the encoder reads by position (the lowering
+//! refuses another layout with `LowerError::MissingSlot`). PROJECTED_CLASS = the class object;
+//! VERSION = SmallInteger 1; FIELDS = Array of 2-slot Arrays `[field Symbol, kind Symbol]` in
+//! header order (empty for a kernel projection); KERNEL = the extraction Symbol of a kernel
+//! projection or `nil`; DEPTH_LIMIT, NODE_LIMIT, BYTE_LIMIT, SEQUENCE_LIMIT = the declared
+//! `#depth`, `#nodes`, `#bytes`, `#sequenceLength` or `nil`. The instance and every Array are
+//! read-only (tag 1, `freeze`); its identity is the projection's nominal tag. Only the class's
+//! own declaration is lowered: a subclass without one holds `nil`, and the encoder finds the
+//! superclass's along the chain (marking the description `#inherited`).
 //!
 //! # Globals (`mt_core::layout::globals_table`, `global_binding`)
 //!
@@ -185,7 +207,7 @@ use mt_core::layout::{
     special_objects, symbol_table, well_known_classes,
 };
 use mt_core::{Branch, ClassIndex, Format, Oop, Tag};
-use mt_syntax::tonel::{ClassKind, EscapeSchema, InstanceShape, StonValue};
+use mt_syntax::tonel::{ClassKind, EscapeSchema, ExportProjectionDecl, InstanceShape, StonValue};
 
 use crate::bigint::BigInt;
 use crate::image::{
@@ -395,6 +417,9 @@ pub struct LowerStats {
     pub value_classes: usize,
     /// Exception classes with a lowered `#escapeSchema`.
     pub escape_schemas: usize,
+    /// Classes with an established export projection (ADR-016 §3): declared ones and the
+    /// built-in kernel ones.
+    pub export_projections: usize,
     /// Methods installed.
     pub methods: usize,
     /// Compiled blocks.
@@ -429,10 +454,11 @@ impl fmt::Display for LowerStats {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} classes ({} value classes declared, {} escape schemas), {} methods, {} blocks, {} symbols, {} globals, {} literal arrays, {} large integers, {} floats, {} strings",
+            "{} classes ({} value classes declared, {} escape schemas, {} export projections), {} methods, {} blocks, {} symbols, {} globals, {} literal arrays, {} large integers, {} floats, {} strings",
             self.classes,
             self.value_classes,
             self.escape_schemas,
+            self.export_projections,
             self.methods,
             self.blocks,
             self.symbols,
@@ -587,6 +613,9 @@ struct Core {
     manifest_slots: Option<ManifestSlots>,
     escape_schema: Option<ClassIndex>,
     escape_schema_slots: Option<EscapeSchemaSlots>,
+    /// `ExportProjection`, whose instance layout must be exactly
+    /// [`crate::projection::EXPORT_PROJECTION_SLOTS`] (the encoder reads it by position).
+    export_projection: Option<ClassIndex>,
 }
 
 impl Core {
@@ -622,6 +651,17 @@ impl Core {
             ),
             None => None,
         };
+        if let Some(class) = plan.class("ExportProjection") {
+            let expected = crate::projection::EXPORT_PROJECTION_SLOTS;
+            if let Some(k) = (0..expected.len())
+                .find(|&k| class.layout.instance.get(k).map(String::as_str) != Some(expected[k]))
+            {
+                return Err(LowerError::MissingSlot {
+                    class: class.name.clone(),
+                    slot: format!("{} at position {k}", expected[k]),
+                });
+            }
+        }
         Ok(Core {
             undefined_object: required("UndefinedObject", "nil")?,
             true_class: required("True", "true")?,
@@ -646,6 +686,7 @@ impl Core {
             manifest_slots,
             escape_schema: optional("ExceptionEscapeSchema"),
             escape_schema_slots,
+            export_projection: optional("ExportProjection"),
         })
     }
 
@@ -1053,6 +1094,17 @@ impl<B: ImageBuilder> Lowering<'_, B> {
                 None => self.nil(),
             };
             self.set(h.class, class_object::DOMAIN, value)?;
+            // ADR-016 §3: the class's own export projection — declared (validated by the
+            // plan) or the built-in one of a kernel collection or stream — or `nil`.
+            let kernel = crate::projection::kernel_projection_of(&class.name);
+            let value = match (&class.export_projection, kernel) {
+                (Some(decl), _) => self.export_projection(h.class, Some(decl), None)?,
+                (None, Some(kernel)) if self.core.export_projection.is_some() => {
+                    self.export_projection(h.class, None, Some(kernel))?
+                }
+                _ => self.nil(),
+            };
+            self.set(h.class, class_object::EXPORT_PROJECTION, value)?;
 
             // The metaclass object.
             let value = superclass
@@ -1176,6 +1228,58 @@ impl<B: ImageBuilder> Lowering<'_, B> {
         self.set(object, slots.causal_limit, value)?;
         self.b.freeze(object)?;
         self.stats.escape_schemas += 1;
+        Ok(object)
+    }
+
+    /// The `ExportProjection` of a class (ADR-016 §3; see the module doc): a declared one from
+    /// the header, or the built-in one named `kernel`. A fresh read-only identity object, whose
+    /// identity is the projection's nominal tag.
+    fn export_projection(
+        &mut self,
+        class_object: B::Handle,
+        decl: Option<&ExportProjectionDecl>,
+        kernel: Option<&str>,
+    ) -> Res<B::Handle, B> {
+        use mt_core::layout::export_projection as ep;
+        let class = self.required(
+            self.core.export_projection,
+            "ExportProjection",
+            "export projections",
+        )?;
+        let object = self
+            .b
+            .allocate(class, Format::Pointers, ep::SLOT_COUNT, Tag::RUNTIME)?;
+        self.set(object, ep::PROJECTED_CLASS, class_object)?;
+        let value = self.int(crate::projection::EXPORT_PROJECTION_VERSION)?;
+        self.set(object, ep::VERSION, value)?;
+        let mut fields = Vec::new();
+        for (name, kind) in decl.map_or(&[][..], |d| &d.fields[..]) {
+            let name = self.sym(name)?;
+            let kind = self.sym(kind)?;
+            fields.push(self.frozen_array_of(&[name, kind])?);
+        }
+        let value = self.frozen_array_of(&fields)?;
+        self.set(object, ep::FIELDS, value)?;
+        let value = match kernel {
+            Some(kernel) => self.sym(kernel)?,
+            None => self.nil(),
+        };
+        self.set(object, ep::KERNEL, value)?;
+        for (slot, name) in [
+            (ep::DEPTH_LIMIT, "depth"),
+            (ep::NODE_LIMIT, "nodes"),
+            (ep::BYTE_LIMIT, "bytes"),
+            (ep::SEQUENCE_LIMIT, "sequenceLength"),
+        ] {
+            let limit = decl.and_then(|d| d.limits.iter().find(|(n, _)| n == name));
+            let value = match limit {
+                Some((_, limit)) => self.int(*limit)?,
+                None => self.nil(),
+            };
+            self.set(object, slot, value)?;
+        }
+        self.b.freeze(object)?;
+        self.stats.export_projections += 1;
         Ok(object)
     }
 
@@ -1870,7 +1974,9 @@ mod tests {
         assert!(
             stats
                 .to_string()
-                .starts_with("1 classes (0 value classes declared, 0 escape schemas), 0 methods")
+                .starts_with(
+                    "1 classes (0 value classes declared, 0 escape schemas, 0 export projections), 0 methods"
+                )
         );
     }
 }

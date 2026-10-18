@@ -56,6 +56,7 @@ pub mod inspect;
 pub mod live;
 pub mod lower;
 pub mod plan;
+pub mod projection;
 pub mod sha256;
 pub mod values;
 
@@ -72,7 +73,9 @@ pub use inspect::{
     known_classes, open_image, open_image_bytes, persisted_values_state, read_header,
     restore_values,
 };
-pub use live::{LiveBindings, LiveError, LiveHeap, compile_doit_into_image, define_value_class};
+pub use live::{
+    LiveBindings, LiveError, LiveHeap, LiveProjection, compile_doit_into_image, define_value_class,
+};
 pub use lower::{
     Bindings, CodeClasses, CodeLowerer, ESCAPE_SCHEMA_SLOTS, ESCAPE_SCHEMA_VERSION,
     EscapeSchemaSlots, LowerError, LowerStats, ManifestSlots, MapBindings, lower_plan,
@@ -80,5 +83,9 @@ pub use lower::{
 pub use plan::{
     BootError, BootErrorKind, BootOptions, BootPlan, BootSummary, CLASS_OBJECT_SLOT_NAMES,
     ClassLayout, PlannedClass, PlannedMethod, plan_corpus,
+};
+pub use projection::{
+    EXPORT_PROJECTION_SLOTS, EXPORT_PROJECTION_VERSION, KERNEL_PROJECTIONS, PROJECTION_LIMITS,
+    REPRESENTATION_KINDS, kernel_projection_of, validate_projection, validate_projection_parts,
 };
 pub use values::{CompleterError, TestCompleter, ValueClassDecl, ValueCompleter, ValuesCompleter};
