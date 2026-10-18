@@ -699,6 +699,32 @@ once 0.1.0 is cut at milestone M7.
   read a caller-supplied argument Array without the barrier — `actorSend`,
   `perform:withArguments:`, both `valueWithArguments:` and `fromFields:` — so a retained alias
   into an actor-owned unit delivered its contents; they now signal `OwnershipError` first.
+- More primitives that touched application storage without the access barrier, the same defect
+  as the argument Arrays above (WS-K1, M3; ADR-002, the note on primitives in its ADR-017
+  amendment). An object sent to an actor in a transfer envelope faulted on a plain `at:`
+  through the sender's retained alias, but these primitives still read or wrote it through the
+  same alias. Each now signals `OwnershipError` before any effect (§4.1, §4.11.4):
+  - `ValueObject >> complete`, which completed the foreign storage and so made it a value that
+    every execution could read;
+  - `StringBuilder >> nextPut:` and `nextPutAll:`, which wrote into, or on growth copied out
+    of, a `ByteBuffer` that a reflective store had made foreign;
+  - `Exception >> signal`, which recorded its context in a foreign exception and ran that
+    exception's handlers;
+  - `Error >> defaultAction`, which handed a foreign exception's `messageText` to the host's
+    report;
+  - the host primitives `netWrite`, `fileRead` and `valueClassDeclare`, whose arguments the host
+    read without an authority context, so the primitive now authorizes what the host reads;
+  - `scheduleInstall` (its Arrays now read with A4.7's `read_arguments`), `checkpointReach`,
+    `checkpointAwait` and `faultInject`, which read the names and Arrays they were given.
+
+  A `StringBuilder` in region 0 now refuses a process-owned buffer (`BoundaryViolation`). A
+  byte count planted beyond the buffer with `instVarAt:put:` makes the primitive fail; before,
+  it read past the buffer and stopped the runtime with a Rust panic. The rule — a primitive
+  reads and writes the application storage it receives through the barrier, and the trusted
+  accessors serve runtime-protected objects, completed values and storage already authorized —
+  is stated on `mt_authority::Trusted`. `Kernel-Tests` `PrimitiveBarrierTest` (9 tests, in the
+  stage-3 soak selection) holds one regression test per primitive and one for the byte count;
+  each fails on the previous build.
 
 ### Specification
 

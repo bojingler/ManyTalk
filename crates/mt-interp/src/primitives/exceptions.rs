@@ -130,7 +130,11 @@ pub fn exception_outer(
     Ok(interp.begin_outer(process, call))
 }
 
-/// `Error >> defaultAction`: report and terminate the process after its cleanups (§8.3).
+/// `Error >> defaultAction`: report and terminate the process after its cleanups (§8.3). The
+/// report hands the exception's `messageText` to the host, so the process must be able to read
+/// the exception (§4.1, ADR-002). Another principal's exception, reached through a retained
+/// alias, signals `OwnershipError` at the send instead, before anything is reported or
+/// terminated.
 pub fn unhandled_exception(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -138,6 +142,16 @@ pub fn unhandled_exception(
     call: &PrimCall,
 ) -> Out {
     let exception = call.receiver(process);
+    if exception.is_reference()
+        && let Err(f) = mt_authority::resolve(
+            &interp.authority,
+            &mut process.authority,
+            heap.tag(exception),
+            mt_authority::Access::Read,
+        )
+    {
+        return Ok(super::fault(interp, heap, process, call, f));
+    }
     Ok(PrimResult::Control(
         interp.unhandled(heap, process, exception),
     ))

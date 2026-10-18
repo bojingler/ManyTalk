@@ -23,7 +23,7 @@
 
 use std::sync::Arc;
 
-use mt_authority::Recipient;
+use mt_authority::{AccessFault, Recipient};
 use mt_bytecode::layout::{block, method};
 use mt_core::layout::{process_object, task_object, transfer_receiver, well_known_classes};
 use mt_core::{
@@ -38,7 +38,7 @@ use mt_process::{FaultCompletion, Marker, NativeKind, Pending, Process, Terminat
 use mt_sched::{FrameContext, Reach, ScheduleScript};
 
 use super::blocks::{activate_safe_callable_for, allocate_safe_callable};
-use super::{PrimCall, PrimResult, int_arg};
+use super::{PrimCall, PrimResult, authorize_reads, fault, int_arg, read_arguments};
 use crate::capture::{self, PlanError, TemplateError};
 use crate::placeholders::global_names;
 use crate::runtime::{rt_bytes, rt_int, rt_set_slot, rt_slot, small, symbol_is};
@@ -173,7 +173,8 @@ impl Interpreter {
     }
 }
 
-/// The text of a Symbol or String argument, or `None`.
+/// The text of a Symbol or String argument, or `None`. It reads the bytes without the barrier:
+/// the callers authorize their name arguments first (`authorize_reads`, §4.1, ADR-002).
 fn text_arg(heap: &Heap, oop: Oop) -> Option<String> {
     if oop.is_reference() && heap.format(oop) == mt_core::Format::Bytes {
         Some(String::from_utf8_lossy(heap.bytes(oop)).into_owned())
@@ -196,6 +197,10 @@ pub fn checkpoint_reach(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    let argument = call.arg(process, 0);
+    if let Some(refused) = authorize_reads(interp, heap, process, call, &[argument], 0) {
+        return Ok(refused);
+    }
     let Some(name) = text_arg(heap, call.arg(process, 0)) else {
         return Ok(PrimResult::Fail);
     };
@@ -231,6 +236,10 @@ pub fn checkpoint_await(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    let argument = call.arg(process, 0);
+    if let Some(refused) = authorize_reads(interp, heap, process, call, &[argument], 0) {
+        return Ok(refused);
+    }
     let Some(name) = text_arg(heap, call.arg(process, 0)) else {
         return Ok(PrimResult::Fail);
     };
@@ -249,39 +258,63 @@ pub fn checkpoint_await(
     }
 }
 
+/// The elements of an Array of a schedule script, read through the barrier
+/// ([`read_arguments`]): `Ok(None)` for anything but an Array (`nil` reads as empty), the fault
+/// for an Array the process may not read.
+fn script_elements(
+    interp: &Interpreter,
+    heap: &Heap,
+    process: &mut Process,
+    oop: Oop,
+) -> Result<Option<Vec<Oop>>, AccessFault> {
+    if oop == interp.nil || oop.is_null() {
+        return Ok(Some(Vec::new()));
+    }
+    if !interp.is_instance_of_well_known(heap, oop, well_known_classes::ARRAY) {
+        return Ok(None);
+    }
+    read_arguments(interp, heap, process, oop, interp.logical_len(heap, oop)).map(Some)
+}
+
 /// `ScheduleScript >> primInstall: name checkpoints: anArray orders: anArray`: the
 /// checkpoints are 3-element Arrays `{ name. contextOrNil. roleOrNil }`, the orders 2-element
-/// Arrays `{ first. then }`; validation and installation errors signal `InvalidSchedule`.
+/// Arrays `{ first. then }`; validation and installation errors signal `InvalidSchedule`. The
+/// two Arrays and their entries are read through the barrier (`script_elements`), and every
+/// name is authorized before its bytes are read (`authorize_reads`): storage the process may
+/// not read signals `OwnershipError` and installs nothing (§4.1, ADR-002).
 pub fn schedule_install(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    let nil = interp.nil;
-    let name = text_arg(heap, call.arg(process, 0)).unwrap_or_else(|| "script".to_owned());
-    let elements = |oop: Oop| -> Result<Vec<Oop>, VmError> {
-        if oop == nil || oop.is_null() {
-            return Ok(Vec::new());
-        }
-        if !interp.is_instance_of_well_known(heap, oop, well_known_classes::ARRAY) {
-            return Err(VmError::Layout("schedule script arrays"));
-        }
-        (0..interp.logical_len(heap, oop))
-            .map(|i| rt_slot(heap, oop, i))
-            .collect()
-    };
-    let (Ok(checkpoints), Ok(orders)) = (
-        elements(call.arg(process, 1)),
-        elements(call.arg(process, 2)),
-    ) else {
-        return Ok(PrimResult::Fail);
-    };
-    let mut script = ScheduleScript::new();
-    for entry in checkpoints {
-        let Ok(parts) = elements(entry) else {
-            return Ok(PrimResult::Fail);
+    // The parts of the checkpoint entries and of the order entries, and every name among them.
+    let mut entries: [Vec<Vec<Oop>>; 2] = Default::default();
+    let mut names = vec![call.arg(process, 0)];
+    for (list, position) in entries.iter_mut().zip([1, 2]) {
+        let array = call.arg(process, position);
+        let elements = match script_elements(interp, heap, process, array) {
+            Ok(Some(elements)) => elements,
+            Ok(None) => return Ok(PrimResult::Fail),
+            Err(f) => return Ok(fault(interp, heap, process, call, f)),
         };
+        for entry in elements {
+            let parts = match script_elements(interp, heap, process, entry) {
+                Ok(Some(parts)) => parts,
+                Ok(None) => return Ok(PrimResult::Fail),
+                Err(f) => return Ok(fault(interp, heap, process, call, f)),
+            };
+            names.extend(parts.iter().copied());
+            list.push(parts);
+        }
+    }
+    if let Some(refused) = authorize_reads(interp, heap, process, call, &names, 0) {
+        return Ok(refused);
+    }
+    let name = text_arg(heap, call.arg(process, 0)).unwrap_or_else(|| "script".to_owned());
+    let [checkpoints, orders] = entries;
+    let mut script = ScheduleScript::new();
+    for parts in checkpoints {
         let Some(cp_name) = parts.first().and_then(|o| text_arg(heap, *o)) else {
             return Ok(PrimResult::Fail);
         };
@@ -289,10 +322,7 @@ pub fn schedule_install(
         let role = parts.get(2).and_then(|o| text_arg(heap, *o));
         script = script.checkpoint_full(cp_name, context, role);
     }
-    for entry in orders {
-        let Ok(parts) = elements(entry) else {
-            return Ok(PrimResult::Fail);
-        };
+    for parts in orders {
         let (Some(first), Some(then)) = (
             parts.first().and_then(|o| text_arg(heap, *o)),
             parts.get(1).and_then(|o| text_arg(heap, *o)),
@@ -520,6 +550,14 @@ pub fn fault_inject(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    let names = [
+        call.arg(process, 0),
+        call.arg(process, 1),
+        call.arg(process, 2),
+    ];
+    if let Some(refused) = authorize_reads(interp, heap, process, call, &names, 0) {
+        return Ok(refused);
+    }
     let (point, class, operation, nth, block) = (
         text_arg(heap, call.arg(process, 0)),
         text_arg(heap, call.arg(process, 1)),

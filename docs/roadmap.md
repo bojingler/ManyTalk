@@ -295,6 +295,16 @@ states the stage-3 gate and the extended soak selection. Under `MANYTALK_GC_STRE
 while another worker collects, leaves a stale reply handle in the ledger — reported to WS-A4 with
 its evidence and fix (ADR-017, WS-D3 notes). The 1000-seed gate run is round 3's.
 
+WS-K1 (fix stream, 2026-10-18; ADR-002, the note on primitives in its ADR-017 amendment): an
+audit of the trusted accessors found more primitives than A4.7's five that read or wrote
+application storage without the barrier, so a retained alias into a unit sent to an actor
+reached the unit through them. The primitives are value completion, the `StringBuilder`
+appends, `Exception >> signal`, `Error >> defaultAction`, the host primitives (`netWrite`,
+`fileRead`, `valueClassDeclare`) and the schedule-script and checkpoint names. All of them now
+refuse with `OwnershipError` before any effect, which is part of §34.1 isolation through
+retained aliases and native interfaces. `PrimitiveBarrierTest` joined the stage-3 soak
+selection.
+
 Exit: "actor waits with active-turn exclusion" and the six "Actors" bullets; §34.1 isolation;
 Companion §6 mailbox bullets.
 

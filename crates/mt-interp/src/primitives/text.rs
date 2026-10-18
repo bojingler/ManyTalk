@@ -1,12 +1,15 @@
 //! Characters, strings, symbols and bytes (`corpus/PRIMITIVES.md` "Text, symbols, bytes,
 //! characters").
 
-use mt_authority::{Access, AccessFault, Denied, Trusted, read_bytes, resolve, write_byte_trusted};
+use mt_authority::{
+    Access, AccessFault, Denied, Trusted, read_bytes, resolve, write_byte_trusted,
+    write_slot_resolving,
+};
 use mt_core::Tag;
 use mt_heap::AllocRequest;
 
 use crate::placeholders::string_builder_object as sb;
-use crate::runtime::{rt_set_slot, rt_slot};
+use crate::runtime::{rt_bytes, rt_slot};
 use mt_core::Oop;
 use mt_core::layout::well_known_classes;
 use mt_heap::Heap;
@@ -195,9 +198,18 @@ pub fn bytes_decode_utf8(
     Ok(PrimResult::Return(interp.new_string(heap, process, &text)?))
 }
 
-/// Appends `bytes` (`chars` characters) to the `StringBuilder` receiver: the builder must be
-/// writable by the process; the `ByteBuffer` in slot `buffer` is replaced by a larger one (same
-/// class, same allocation domain as the process) when full.
+/// Appends `bytes` (`chars` characters) to the `StringBuilder` receiver. The builder and its
+/// buffer are application storage, and both go through the barrier under the process's
+/// authority (§4.1, ADR-002). The builder must be writable. The `ByteBuffer` in its slot
+/// `buffer` is authorized on its own, because authority over the builder does not extend to
+/// what it references (§4.4): a reflective `instVarAt:put:`, or the transfer of the buffer's
+/// region, makes the buffer another principal's while the builder stays the process's. An
+/// append in place writes the buffer and needs Write. When the buffer is full, it is only read:
+/// it is copied into a larger one (same class, the process's allocation domain) that replaces
+/// it, so it needs Read. Every check precedes the first effect, so a refused buffer leaves the
+/// builder and the buffer untouched (`OwnershipError`). The builder's own slots are stored
+/// through the barrier too: a builder in region 0 refuses a process-owned buffer
+/// (`BoundaryViolation`, §4.9; ADR-011 E.3).
 fn append_to_builder(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -231,6 +243,7 @@ fn append_to_builder(
     ) {
         return Ok(Some(fault(interp, heap, process, call, f)));
     }
+    // The builder is authorized (Write includes Read): its slots are read directly.
     let buffer = rt_slot(heap, builder, sb::PLACEHOLDER_BUFFER)?;
     let Some(count) = rt_slot(heap, builder, sb::PLACEHOLDER_BYTE_COUNT)?.small_integer_value()
     else {
@@ -250,7 +263,20 @@ fn append_to_builder(
     }
     let count = count as usize;
     let capacity = interp.logical_len(heap, buffer);
-    if count + bytes.len() > capacity {
+    if count > capacity {
+        // A count beyond the buffer (planted with `instVarAt:put:`): a malformed builder.
+        return Ok(Some(PrimResult::Fail));
+    }
+    let grow = count + bytes.len() > capacity;
+    if let Err(f) = resolve(
+        &interp.authority,
+        &mut process.authority,
+        heap.tag(buffer),
+        if grow { Access::Read } else { Access::Write },
+    ) {
+        return Ok(Some(fault(interp, heap, process, call, f)));
+    }
+    if grow {
         let new_len = (capacity * 2).max(count + bytes.len()).max(16);
         let class = heap.class_index(buffer);
         let tag = interp.alloc_tag(process);
@@ -259,14 +285,24 @@ fn append_to_builder(
             process,
             AllocRequest::bytes(class, new_len).with_tag(tag),
         )?;
+        // The allocation was a GC point: re-read the builder and its (authorized) old buffer.
         let builder = call.receiver(process);
         let old = rt_slot(heap, builder, sb::PLACEHOLDER_BUFFER)?;
-        let kept = heap.bytes(old)[..count].to_vec();
+        let kept = rt_bytes(heap, old)?[..count].to_vec();
         for (i, b) in kept.iter().enumerate() {
             write_byte_trusted(heap, grown, i, *b, Trusted::primitive())
                 .map_err(|_| VmError::Layout("buffer copy"))?;
         }
-        rt_set_slot(heap, builder, sb::PLACEHOLDER_BUFFER, grown)?;
+        if let Err(f) = write_slot_resolving(
+            &interp.authority,
+            &mut process.authority,
+            heap,
+            builder,
+            sb::PLACEHOLDER_BUFFER,
+            grown,
+        ) {
+            return Ok(Some(fault(interp, heap, process, call, f)));
+        }
     }
     let builder = call.receiver(process);
     let buffer = rt_slot(heap, builder, sb::PLACEHOLDER_BUFFER)?;
@@ -274,18 +310,23 @@ fn append_to_builder(
         write_byte_trusted(heap, buffer, count + i, *b, Trusted::primitive())
             .map_err(|_| VmError::Layout("buffer append"))?;
     }
-    rt_set_slot(
-        heap,
-        builder,
-        sb::PLACEHOLDER_BYTE_COUNT,
-        small((count + bytes.len()) as i64),
-    )?;
-    rt_set_slot(
-        heap,
-        builder,
-        sb::PLACEHOLDER_CHARACTER_COUNT,
-        small(chars_before + chars),
-    )?;
+    for (slot, value) in [
+        (
+            sb::PLACEHOLDER_BYTE_COUNT,
+            small((count + bytes.len()) as i64),
+        ),
+        (sb::PLACEHOLDER_CHARACTER_COUNT, small(chars_before + chars)),
+    ] {
+        write_slot_resolving(
+            &interp.authority,
+            &mut process.authority,
+            heap,
+            builder,
+            slot,
+            value,
+        )
+        .map_err(|_| VmError::Layout("builder counts"))?;
+    }
     interp.epoch_store_hook(0);
     Ok(None)
 }

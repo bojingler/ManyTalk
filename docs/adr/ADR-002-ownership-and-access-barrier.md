@@ -298,6 +298,44 @@ M3 slice A4.0 implements ADR-017 A.3 in this record's terms:
   `valueFromFields`, `actorSend`) read its elements with the process's authority
   (`primitives::read_arguments`) and signal `OwnershipError` before any effect; trusted reads
   had let a retained alias into an actor-owned unit deliver its contents.
+- **Every primitive reads and writes the application storage it receives through the barrier**
+  (WS-K1, extending the note above). Application storage is anything but a runtime-protected
+  object (tag 0) or a completed value. A primitive receives it as its receiver, as an argument,
+  or through an object it reached that way: authority over an object does not extend to what it
+  references (§4.4). The primitive uses `read_slot_resolving`, `write_slot_resolving`,
+  `read_bytes` or `read_arguments`, or, before a bulk access, `resolve` for the object's tag and
+  the operation. It authorizes before its first effect, so a refusal (`OwnershipError`, §4.11.4)
+  leaves everything unchanged. The trusted accessors (`read_slot_trusted` and the other
+  `*_trusted` functions, and `rt_slot`, `rt_set_slot`, `rt_bytes` over them) serve
+  runtime-protected objects and completed values, storage the primitive has just allocated, and
+  storage the barrier has admitted for the same access: receiving an object is never authority
+  to touch it (§4.1). An audit of the trusted accessors found more primitives that bypassed the
+  barrier, so that a retained alias into a unit sent to an actor reached its contents:
+  - `valueComplete` needs Write on the construction storage. Without the check, completion also
+    relabelled the foreign storage as a value that every execution could read.
+  - `stringBuilderNextPut` and `stringBuilderNextPutAll` authorize the `ByteBuffer` apart from
+    the builder: Read for the growth copy, Write for an append in place. They store the
+    builder's slots through the barrier, so a builder in region 0 refuses a process-owned buffer
+    (`BoundaryViolation`). A byte count beyond the buffer fails instead of panicking.
+  - `exceptionSignal` needs Write on the exception before it records the signal context: a
+    foreign exception signals `OwnershipError` at the `signal` send, and no handler is searched
+    for it (§5.1). The context itself is still stored with the trusted accessor, as a
+    runtime-handled field (§19.11.1). Region 0 holds the boot process's own exceptions
+    (ADR-009), and a validated store would refuse the `Context` there, so that no exception
+    could be signalled in that process, not even the resulting `BoundaryViolation`.
+  - `unhandledException` (`Error >> defaultAction`) needs Read on the exception before its
+    report hands the `messageText` to the host.
+  - The host (`mt_interp::traits::Host`) has no authority context, so the primitive that calls
+    it authorizes what the host reads. `host_operation` and `host_service` authorize every
+    byte-object argument (`netWrite`'s bytes, `fileRead`'s path). `valueClassDeclare` authorizes
+    the declaration graph to the six steps the host reads (`primitives::authorize_graph_read`:
+    the Arrays and Dictionaries, the Associations or pairs in them, their Symbols); a graph
+    beyond 65,536 objects fails into `InvalidDeclaration`.
+  - `scheduleInstall` reads its Arrays with `read_arguments`; it, `checkpointReach`,
+    `checkpointAwait` and `faultInject` authorize the names they read.
+
+  `Kernel-Tests` `PrimitiveBarrierTest` holds one regression test per primitive of this list,
+  under both executors.
 
 ## Open questions
 

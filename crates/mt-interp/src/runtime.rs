@@ -17,12 +17,18 @@ use crate::{Interpreter, VmError};
 pub(crate) const T: Trusted = Trusted::primitive();
 
 /// Trusted slot read of a runtime structure; a wrong format or index is a layout error.
+///
+/// No ownership check. It serves runtime-protected objects and completed values, storage the
+/// primitive has just allocated, and storage the barrier has admitted for this access. A
+/// primitive that receives application storage reads it through the barrier instead
+/// ([`mt_authority::Trusted`], ADR-002).
 #[inline]
 pub(crate) fn rt_slot(heap: &Heap, oop: Oop, index: usize) -> Result<Oop, VmError> {
     read_slot_trusted(heap, oop, index, T).map_err(|_| VmError::Layout("slot read"))
 }
 
-/// Trusted slot write of a runtime structure.
+/// Trusted slot write of a runtime structure, under the rule of [`rt_slot`]: no ownership
+/// check and no region-0 store validation.
 #[inline]
 pub(crate) fn rt_set_slot(
     heap: &mut Heap,
@@ -36,7 +42,7 @@ pub(crate) fn rt_set_slot(
     })
 }
 
-/// Trusted read of the bytes of a byte object.
+/// Trusted read of the bytes of a byte object, under the rule of [`rt_slot`].
 #[inline]
 pub(crate) fn rt_bytes(heap: &Heap, oop: Oop) -> Result<&[u8], VmError> {
     bytes_trusted(heap, oop, T).map_err(|_| VmError::Layout("byte object"))

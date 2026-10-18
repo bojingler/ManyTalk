@@ -959,7 +959,8 @@ MT_RESULTS=build/rust.json cargo test -p mt-conformance --test ledger_rows
     --filter Examples-ProgrammingModel --filter SchedulerTest --filter ConcurrencyFacilitiesTest \
     --filter HandOverTest --filter SharedCellLitmusTest --filter TaskSchedulingTest \
     --filter RuntimeTablesTest --filter ReferenceFreeValueTest --filter ExportProjectionTest \
-    --filter Conformance-Actors --filter ActorTest --coverage -o build/results-soak.json
+    --filter Conformance-Actors --filter ActorTest --filter PrimitiveBarrierTest \
+    --coverage -o build/results-soak.json
 ./target/fi/release/manytalk test --parallel --seeds 1..1000 --filter ConformanceExhaustionTest \
     --filter ExportProjectionTest --coverage -o build/results-fi-soak.json
 MT_RESULTS=build/results-soak.json MT_SOAK_SEEDS=1000 cargo test -p mt-conformance --test ledger_rows
@@ -997,6 +998,15 @@ and WS-D3 (2026-10-18), the whole suite is 634 tests, 625 passing and 9 skipped,
 executor; the extended selection — 274 tests with A4.7's `ActorTest` (45) — took 161 s for 200
 seeds, the gate passing at `--require-soak 200` (98 and 87 rows); C-6-008's acceptance-first order
 passes 40 parallel seeds under `MANYTALK_GC_STRESS` 3 and 7 each.
+
+`PrimitiveBarrierTest` (WS-K1; ADR-002, the note on primitives) joined the extended selection. Its
+9 tests check that the primitives receiving application storage — value completion, the
+`StringBuilder` appends, `Exception >> signal`, `Error >> defaultAction`, the host primitives, the
+schedule-script and checkpoint names — refuse a retained alias into a unit an actor owns now, with
+`OwnershipError` before any effect. No row lists them; they are in the soak because every row's
+isolation rests on the barrier. Each test spawns one keeper actor, 9 per seed, which the raised
+`--ledger-actors` covers: at the default capacity of 4096 records, 1000 seeds exhaust the table.
+1000 seeds of the 9 tests took 6.3 s under 15 workers (2026-10-18).
 
 ## Adding a requirement test
 

@@ -1,0 +1,183 @@
+"Primitives that receive application storage meet the access barrier as ordinary code does. Spec
+§4.1: every protected access, reflection and managed native interfaces included, is justified by
+the current execution's authority, and an unauthorized read or write is rejected before it
+touches contents. §4.2: an actor's storage belongs to its active turn. §4.11.4: the refusal is
+OwnershipError. ADR-002 states the rule in its note on primitives (WS-K1).
+
+Each test makes storage foreign the way an actor transfer does (§34.1: actor-private isolation
+must hold through retained aliases, reflection and native interfaces). It builds an object in a
+transfer unit (TransferResult build:, §33.5) and sends the envelope to a
+PrimitiveBarrierTestKeeper actor, which owns the unit from acceptance on (ADR-017 B.4). It then
+passes its retained alias to one primitive. A plain access through the alias signals
+OwnershipError, and so does the primitive, before any effect. The keeper then reports, from
+inside the actor, that the storage is untouched.
+
+The primitives: ValueObject >> complete; the StringBuilder appends, whose ByteBuffer is
+authorized apart from the builder (§4.4); Exception >> signal; Error >> defaultAction, whose
+report hands the messageText to the host; the host operations netWrite and fileRead and the
+declaration of ValueClass, whose arguments the host reads without an authority context, so the
+primitive authorizes them first; ScheduleScript's install and Checkpoint reach:.
+testBuilderCountBeyondTheBufferFails covers a malformed builder that the same reflective stores
+can make, which stopped the runtime before. No §34.3 row of stages 1 and 2 asks for this
+behaviour (F-34.3-033 is managed discard, its alias leg a Rust row), so the tests carry no
+conforms: pragma. They run under both executors and in the parallel soak."
+Class {
+	#name : #PrimitiveBarrierTest,
+	#superclass : #TestCase,
+	#category : 'Kernel-Tests'
+}
+
+{ #category : #support }
+PrimitiveBarrierTest >> withKeeper: aBlock [
+	"Evaluate aBlock with the reference of a fresh keeper actor; close the actor afterwards."
+	| control |
+	control := Actor spawn: PrimitiveBarrierTestKeeper with: (ActorSpec named: 'primitiveBarrierKeeper').
+	^ [ aBlock value: control reference ] ensure: [ control close ]
+]
+
+{ #category : #support }
+PrimitiveBarrierTest >> foreign: aBlock keptBy: aKeeper [
+	"Build aBlock's result in a fresh transfer unit (TransferResult build:, §33.5), send the
+	envelope to aKeeper, and answer the retained alias of the root once the keeper's turn has
+	taken it. The process may still compare the alias and send messages to it, but the contents
+	are the actor's: existing aliases keep no revoked authority (§4.6)."
+	| envelope root |
+	envelope := TransferResult build: aBlock.
+	root := envelope root.
+	aKeeper send: #keep: with: envelope.
+	(aKeeper request: #yourself) value.
+	^ root
+]
+
+{ #category : #tests }
+PrimitiveBarrierTest >> testCompleteRefusesForeignConstructionStorage [
+	"ValueObject >> complete reads the fields of its receiver and rewrites its header into a value
+	that every execution may read: a write. Another principal's construction storage is refused
+	and stays construction storage."
+	self withKeeper: [ :keeper | | storage |
+		storage := self foreign: [ ReferenceFreeLinkFixture basicNew setPayload: #foreign next: nil ] keptBy: keeper.
+		self should: [ storage payload ] raise: OwnershipError.
+		self should: [ storage complete ] raise: OwnershipError.
+		self deny: (keeper request: #keptIsCompleted) value.
+		self should: [ storage payload ] raise: OwnershipError ]
+]
+
+{ #category : #tests }
+PrimitiveBarrierTest >> testBuilderAppendRefusesAForeignBuffer [
+	"The ByteBuffer behind a StringBuilder is storage of its own (§4.4). A reflective store
+	plants another principal's buffer in the process's own builder; appending in place would
+	write the buffer, so both appends are refused and both objects keep their contents."
+	self withKeeper: [ :keeper | | buffer builder |
+		buffer := self foreign: [ ByteBuffer new: 8 ] keptBy: keeper.
+		self should: [ buffer at: 1 ] raise: OwnershipError.
+		builder := StringBuilder new.
+		builder instVarAt: 1 put: buffer.
+		self should: [ builder nextPut: $a ] raise: OwnershipError.
+		self should: [ builder nextPutAll: 'abc' ] raise: OwnershipError.
+		self assert: 0 equals: builder size.
+		self assert: #[0 0 0 0 0 0 0 0] equals: (keeper request: #keptBytes) value ]
+]
+
+{ #category : #tests }
+PrimitiveBarrierTest >> testBuilderGrowthRefusesToCopyAForeignBuffer [
+	"A full buffer is copied into a larger one in the process's own region: the copy would read
+	another principal's bytes. It is refused, and the builder keeps its buffer and its count."
+	self withKeeper: [ :keeper | | buffer builder |
+		buffer := self foreign: [ (ByteBuffer new: 3) at: 1 put: 115; at: 2 put: 101; at: 3 put: 99; yourself ] keptBy: keeper.
+		builder := StringBuilder new.
+		builder instVarAt: 1 put: buffer; instVarAt: 2 put: 3; instVarAt: 3 put: 3.
+		self should: [ builder nextPut: $! ] raise: OwnershipError.
+		self should: [ builder nextPutAll: '!' ] raise: OwnershipError.
+		self assert: 3 equals: builder size.
+		self assert: (builder instVarAt: 1) == buffer.
+		self assert: #[115 101 99] equals: (keeper request: #keptBytes) value ]
+]
+
+{ #category : #tests }
+PrimitiveBarrierTest >> testBuilderCountBeyondTheBufferFails [
+	"The same reflective stores can plant a byte count beyond the builder's own buffer. The
+	builder is then malformed: the append fails into its body instead of reading past the end
+	of the buffer (which stopped the whole runtime before)."
+	| builder |
+	builder := StringBuilder new.
+	builder instVarAt: 2 put: 100.
+	self should: [ builder nextPut: $a ] raise: Error.
+	self assert: 100 equals: (builder instVarAt: 2)
+]
+
+{ #category : #tests }
+PrimitiveBarrierTest >> testSignalRefusesAForeignException [
+	"Signalling records the signal context in the exception: a write, as the store of
+	messageText: is. Another principal's exception is refused at the signal send (§5.1): no
+	handler is searched for it, and no context is recorded in it."
+	self withKeeper: [ :keeper | | exception outcome |
+		exception := self foreign: [ ZeroDivide new ] keptBy: keeper.
+		self should: [ exception messageText: 'changed' ] raise: OwnershipError.
+		outcome := [ [ exception signal. #resumed ]
+				on: ZeroDivide
+				do: [ :e | e return: #handledTheForeignException ] ]
+			on: OwnershipError
+			do: [ :e | e return: #refused ].
+		self assert: #refused equals: outcome.
+		self assert: (keeper request: #keptSignalContextIsNil) value ]
+]
+
+{ #category : #tests }
+PrimitiveBarrierTest >> testDefaultActionRefusesAForeignError [
+	"Error >> defaultAction reports the exception through the host, its messageText included,
+	and then terminates the process. Another principal's error is refused at the send: nothing
+	is reported, and the process goes on."
+	self withKeeper: [ :keeper | | error outcome |
+		error := self foreign: [ Error new messageText: 'the actor''s text'; yourself ] keptBy: keeper.
+		self should: [ error messageText ] raise: OwnershipError.
+		outcome := [ error defaultAction. #reported ] on: OwnershipError do: [ :e | e return: #refused ].
+		self assert: #refused equals: outcome ]
+]
+
+{ #category : #tests }
+PrimitiveBarrierTest >> testHostOperationsRefuseForeignBytes [
+	"netWrite and fileRead hand a byte object to the host, which reads it without an authority
+	context. The primitive authorizes the object first, before anything is read or submitted."
+	self withKeeper: [ :keeper | | bytes refusal |
+		bytes := self foreign: [ ByteBuffer new: 4 ] keptBy: keeper.
+		"No listener ever answered this handle: a write that reached the host would fail with
+		NetError."
+		self should: [ NetSocket primWrite: 999999 bytes: bytes timeout: 10 ] raise: OwnershipError.
+		"The read is refused at its own send, in this method's activation. Its fallback body,
+		which names the path, never runs: an OwnershipError from there would be signalled in an
+		activation whose receiver is the path."
+		refusal := [ SystemFile read: bytes. nil ] on: OwnershipError do: [ :e | e return: e ].
+		self assert: (refusal isKindOf: OwnershipError).
+		self assert: refusal signalerContext home receiver == self ]
+]
+
+{ #category : #tests }
+PrimitiveBarrierTest >> testValueClassDeclarationRefusesForeignArguments [
+	"The host reads a declaration's Arrays, Dictionaries, Associations and Symbols, down to the
+	pairs of an export projection. Each is authorized first, so a foreign one fails before any
+	class exists, whether it is an argument or nested in a value."
+	self withKeeper: [ :keeper | | fields pairs |
+		fields := self foreign: [ Array with: #alpha with: #beta ] keptBy: keeper.
+		pairs := self foreign: [ Array with: #alpha -> #immutableText with: #beta -> #immutableText ] keptBy: keeper.
+		self should: [ fields at: 1 ] raise: OwnershipError.
+		self should: [ ValueClass named: #PrimitiveBarrierForeignFields fields: fields ] raise: OwnershipError.
+		self
+			should: [ ValueClass named: #PrimitiveBarrierForeignProjection fields: #(alpha beta) equalityKey: #(alpha) constraints: nil
+				exportProjection: { #fields -> pairs } ]
+			raise: OwnershipError ]
+]
+
+{ #category : #tests }
+PrimitiveBarrierTest >> testScheduleInstallRefusesForeignNames [
+	"The test infrastructure reads names too: ScheduleScript's install reads its Arrays and the
+	names in them, and Checkpoint reach: reads its name. Foreign ones are refused, and no
+	script is installed."
+	self withKeeper: [ :keeper | | checkpoints name |
+		checkpoints := self foreign: [ Array with: (Array with: #primitiveBarrierProbe with: nil with: nil) ] keptBy: keeper.
+		name := self foreign: [ (ByteBuffer new: 1) at: 1 put: 120; yourself ] keptBy: keeper.
+		self
+			should: [ (ScheduleScript named: #primitiveBarrier) primInstall: #primitiveBarrier checkpoints: checkpoints orders: #() ]
+			raise: OwnershipError.
+		self assert: (ScheduleScript named: #primitiveBarrier) uninstall isNil.
+		self should: [ Checkpoint reach: name ] raise: OwnershipError ]
+]

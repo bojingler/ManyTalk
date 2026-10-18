@@ -16,6 +16,18 @@ use crate::shared_tables::SharedTables;
 /// A token proving that the caller is a trusted runtime path (a primitive implementation or
 /// the interpreter reading its own structures). Application-level accesses never hold one, so
 /// a `Tag::RUNTIME` object is unreachable from bytecodes and reflection.
+///
+/// The accessors that take the token skip the ownership check, so their use follows one rule
+/// (ADR-002, the note on primitives in its ADR-017 amendment). A primitive that receives
+/// application storage reads and writes it through the barrier: [`read_slot_resolving`],
+/// [`write_slot_resolving`], [`read_bytes`], or [`resolve`] for the object's tag and the
+/// operation before a bulk access.
+/// It does so under the calling process's authority and before its first effect. Application
+/// storage is anything but a runtime-protected object or a completed value, whether it is the
+/// receiver, an argument, or an object reached through them (§4.4). The trusted accessors serve
+/// runtime-protected objects and completed values, storage the primitive has just allocated,
+/// and storage it has authorized that way for the same access. Receiving an object is never
+/// authority to touch its contents (§4.1).
 #[derive(Clone, Copy, Debug)]
 pub struct Trusted(());
 
@@ -314,7 +326,8 @@ pub fn read_bytes<'h>(
 }
 
 /// Trusted read of oop slot `index`: no ownership check (the runtime reads its own
-/// structures), only the physical slot check.
+/// structures), only the physical slot check. Application storage only after the barrier
+/// admitted the read ([`Trusted`]).
 #[inline]
 pub fn read_slot_trusted(
     heap: &Heap,
@@ -329,7 +342,9 @@ pub fn read_slot_trusted(
 }
 
 /// Trusted write of oop slot `index`: a completed value still refuses
-/// ([`AccessFault::Immutable`], §1.3); everything else is written.
+/// ([`AccessFault::Immutable`], §1.3); everything else is written, without the ownership check
+/// and without the region-0 store validation. Application storage only after the barrier
+/// admitted the write ([`Trusted`]).
 #[inline]
 pub fn write_slot_trusted(
     heap: &mut Heap,
@@ -435,6 +450,7 @@ pub fn write_word_trusted(
 }
 
 /// Trusted read of the whole byte content of a byte object (symbol names, bytecodes).
+/// Application storage only after the barrier admitted the read ([`Trusted`]).
 pub fn bytes_trusted(heap: &Heap, oop: Oop, _: Trusted) -> Result<&[u8], AccessFault> {
     if !(oop.is_reference() && heap.format(oop) == Format::Bytes) {
         return Err(AccessFault::NoSuchSlot);

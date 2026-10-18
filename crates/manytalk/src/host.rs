@@ -348,6 +348,8 @@ fn timeout(heap: &Heap, oop: Oop) -> Result<Option<Duration>, HostError> {
     Ok(Some(Duration::from_millis(millis(oop)?)))
 }
 
+/// The bytes of a byte-object argument, read directly: the primitive has authorized the read
+/// under the calling process's authority (`mt_interp::Host`, ADR-002).
 fn bytes_of(heap: &Heap, oop: Oop) -> Result<Vec<u8>, HostError> {
     if oop.is_reference() && heap.format(oop) == Format::Bytes {
         Ok(heap.bytes(oop).to_vec())
@@ -478,6 +480,8 @@ impl Host for CliHost {
         export_projection: Oop,
     ) -> Result<Oop, HostError> {
         let nil = heap.nil();
+        // `valueClassDeclare` has authorized the read of this argument graph, six steps deep,
+        // under the calling process's authority (`mt_interp::Host`, ADR-002).
         let elements = |oop: Oop| -> Result<Vec<Oop>, HostError> {
             if oop.is_reference() && heap.format(oop) == Format::Pointers {
                 Ok((0..heap.len(oop)).map(|i| heap.slot(oop, i)).collect())

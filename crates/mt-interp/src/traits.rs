@@ -225,6 +225,14 @@ pub struct CompileRequest {
 
 /// The hosting tool: transcript sink, compiler access and the blocking-service operations of
 /// the `Web-*` packages (`mt-net`). The interpreter never performs I/O itself.
+///
+/// A host has no authority context, so it reads application storage only where the calling
+/// primitive has authorized the read under the process's authority (§4.1, ADR-002, WS-K1
+/// note). For [`net_operation`](Self::net_operation) and [`submit`](Self::submit) that is
+/// every byte-object argument. For [`define_value_class`](Self::define_value_class) it is the
+/// argument graph to six steps: the Arrays and Dictionaries, the Associations or pairs in them,
+/// and their Symbols. A host that reads anything else of an argument needs the primitive to
+/// authorize it first.
 pub trait Host {
     /// `transcriptWrite`: hands UTF-8 bytes to the transcript sink.
     fn transcript_write(&mut self, bytes: &[u8]);
@@ -259,7 +267,8 @@ pub trait Host {
     /// (ADR-016 §3: a sequence or Dictionary of `#fields` and `#limits` Associations, each a
     /// sequence or Dictionary of Associations) — and answers the class object without binding
     /// its name (§1.7, §1.10). Creating a class needs the image builder, so the host provides
-    /// it; the default declines and the primitive fails into `InvalidDeclaration`.
+    /// it; the default declines and the primitive fails into `InvalidDeclaration`. The primitive
+    /// has authorized the read of the argument graph to six steps before the call.
     #[allow(clippy::too_many_arguments)]
     fn define_value_class(
         &mut self,
@@ -288,7 +297,9 @@ pub trait Host {
     /// B.3 "stay synchronous external effects"): `op` is the primitive name, `args` the receiver
     /// and arguments; the answer is pushed as the primitive's result. Also the fallback of the
     /// suspending primitives when [`submit`](Self::submit) is not supported, so a host without
-    /// a service pool still works for a process stepped outside the scheduler.
+    /// a service pool still works for a process stepped outside the scheduler. The primitive
+    /// has authorized the read of every byte-object argument; the host reads no other argument
+    /// contents.
     fn net_operation(
         &mut self,
         heap: &mut Heap,
