@@ -6,6 +6,12 @@
 //! output is asynchronous since M3 (the `Transcript` service actor, ADR-017 J): the command
 //! drains the service ([`Session::drain_transcript`]) before it prints the result, so the
 //! evaluation's output comes first, complete and ordered per sender.
+//!
+//! `SystemClock sleepMillis:` lasts its duration in real time: the command runs the reference
+//! executor on the monotonic clock ([`Clock::Monotonic`], ADR-011 notes "WS-K3"), as `--parallel`
+//! does, rather than on the virtual clock of `manytalk test`, on which a sleep with nothing else
+//! to run would end at once. The seed still decides every scheduling choice; when a sleep ends
+//! is the clock's.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -13,6 +19,7 @@ use std::process::ExitCode;
 use mt_core::layout::special_objects;
 use mt_interp::Step;
 use mt_process::Termination;
+use mt_sched::Clock;
 
 use crate::session::{Outcome, RuntimeOptions, Session, ensure_image};
 
@@ -36,7 +43,12 @@ pub fn run(args: &RunArgs) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let mut session = match Session::open_with(&image, true, &args.runtime) {
+    // Sleeps in real time (ADR-011 notes "WS-K3"): the virtual clock is `manytalk test`'s.
+    let options = RuntimeOptions {
+        clock: Clock::Monotonic,
+        ..args.runtime.clone()
+    };
+    let mut session = match Session::open_with(&image, true, &options) {
         Ok(session) => session,
         Err(message) => {
             eprintln!("manytalk run: {message}");

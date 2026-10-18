@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::time::{Duration, Instant};
 
 fn manytalk(args: &[&str]) -> Output {
     Command::new(env!("CARGO_BIN_EXE_manytalk"))
@@ -339,4 +340,52 @@ fn futures_run_under_the_reference_executor_and_deadlocks_are_reported() {
     ]);
     assert!(stderr(&seeded).contains("(seed 5)"), "{}", stderr(&seeded));
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+/// `manytalk run` sleeps in real time (ADR-011 notes "WS-K3"): its reference executor measures
+/// sleeps on the monotonic clock, so a sleep with nothing else to run lasts its duration — on
+/// the virtual clock of `manytalk test` it ends at once —, so does a sleeping future's, and
+/// `--parallel` agrees.
+#[test]
+fn sleeps_last_their_duration_in_real_time() {
+    let Some(image) = kernel("sleep") else {
+        return;
+    };
+    let image = image.to_str().unwrap();
+    let cases = [
+        (
+            "| t | t := SystemClock monotonicMillis. SystemClock sleepMillis: 300. SystemClock monotonicMillis - t",
+            300,
+        ),
+        (
+            "| t f | t := SystemClock monotonicMillis. f := [ SystemClock sleepMillis: 200. SystemClock monotonicMillis - t ] future. f value",
+            200,
+        ),
+    ];
+    for flags in [&[][..], &["--parallel"][..]] {
+        for (expression, millis) in cases {
+            let started = Instant::now();
+            let output =
+                manytalk(&[&["run", "--image", image, "--eval", expression][..], flags].concat());
+            let elapsed = started.elapsed();
+            assert!(
+                output.status.success(),
+                "{flags:?} {expression}: {}",
+                stderr(&output)
+            );
+            let slept: u64 = stdout(&output)
+                .trim()
+                .parse()
+                .unwrap_or_else(|_| panic!("{flags:?}: not a duration: {}", stdout(&output)));
+            assert!(
+                (millis..millis + 5000).contains(&slept),
+                "{flags:?} {expression}: slept {slept} ms of {millis}"
+            );
+            assert!(
+                elapsed >= Duration::from_millis(millis),
+                "{flags:?} {expression}: the command took {elapsed:?}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(Path::new(image).parent().unwrap());
 }

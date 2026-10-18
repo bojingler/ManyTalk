@@ -110,7 +110,9 @@ pub enum WaitReason {
     Checkpoint(CheckpointId),
     /// A submitted blocking-service operation (`mt-net`) whose completion has not arrived.
     Service(ServiceId),
-    /// `clockSleepMillis`; reference mode advances a virtual clock when idle (B.3).
+    /// `clockSleepMillis`, until the deadline on the scheduler's clock: the virtual clock of
+    /// reference mode advances to it when nothing else can run, the monotonic one passes it in
+    /// real time (B.3; `mt_sched::Clock`).
     Sleep(Deadline),
 }
 

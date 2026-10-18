@@ -1702,6 +1702,20 @@ region of `Domain::Actor(id)` once the actor's record is gone — units claimed 
 included — each tag keeping the actor kind bit (ADR-018 "Implementation notes (WS-A7, slice
 A7.1)"). A turn's `Process` object is runtime-protected (G.2).
 
+## Fix note (WS-K3, M4): sleeps beside the listener actor (2026-10-18)
+
+J's listener actor waits for connections in 250 ms `netAccept` slices, and each connection task
+polls `netRead`, so a served image almost always has a service operation pending. The reference
+executor's virtual clock advances only while none is pending (ADR-011 A.1). A sleep in a served
+image — evaluated from the workspace, or in a child it forked — therefore waited until the server
+stopped.
+
+`manytalk serve` and `manytalk run` now measure sleeps on the monotonic clock. `manytalk test`
+keeps the virtual one: ADR-011 "Fix notes (WS-K3, M4)" has the rule per command, the evidence and
+the tests. Nothing in J changes: the listener's slices, `#stop` and the clean stop are as built.
+After a stop, a task an evaluation left sleeping is abandoned when the grace period (5 s) ends
+instead of finishing at once.
+
 ## Open questions (answered at the acceptance review, 2026-10-18)
 
 1. **Admission behaviour per send?** Default: declared per mailbox (`ActorSpec admission:`,

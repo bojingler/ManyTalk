@@ -1423,7 +1423,9 @@ and its reason:
   when the registration comes, so no completion is lost; a wake of a `Running` process sets
   `wake_pending` as written.
 - The virtual clock of reference mode starts at 0 and advances only when nothing is runnable and
-  no service is pending; `clockSleepMillis` is `WaitReason::Sleep` in the interpreter
+  no service is pending (since WS-K3 the clock of `manytalk test` and the boot phase only:
+  `manytalk run` and `manytalk serve` sleep on the monotonic clock, "Fix notes (WS-K3, M4)");
+  `clockSleepMillis` is `WaitReason::Sleep` in the interpreter
   (`primitives::system::clock_sleep`), not a host service; `netAccept`, `netRead`, `netWrite` and
   `fileRead` are submitted; a host without `submit` and a process outside the scheduler fall back
   to the synchronous `net_operation`. `Mode::Parallel` is accepted and treated as reference mode
@@ -2727,6 +2729,136 @@ allocating, and the first observation's materialisation reads it, because a 48-b
 would need 72 bits where a SmallInteger holds 62. `FailureDescription of:` answers the 24-bit form,
 its origin being the caller.
 
+## Fix notes (WS-K3, M4): sleeps under `manytalk serve` and `manytalk run` (2026-10-18)
+
+WS-E5 found that `SystemClock sleepMillis:` under `manytalk serve` could last until the server
+stopped (ADR-008 notes "M4, the region and lease inspector"; ADR-018 K's notes). A.1's clock rule
+was the cause. The clock is now the command's choice: the virtual clock stays the test device of
+`manytalk test`, and `manytalk run` and `manytalk serve` sleep on the monotonic clock, as the
+parallel executor always has.
+
+### Evidence
+
+- **`serve`** (0c83ac7, release build; `manytalk serve --port 8793 < /dev/null`, two WebSockets).
+  The evaluation `| t | t := SystemClock monotonicMillis. Task execute: [ SystemClock
+  sleepMillis: 200. Transcript show: 'slept ', (SystemClock monotonicMillis - t) printString ].
+  'forked'` answered at once, and the task wrote nothing within 10 s. An evaluation sleeping
+  200 ms itself did not answer within 10 s. With `--parallel` both took about 0.2 s (`slept 200`).
+- **`run`**. A 1000 ms sleep measured 0 ms on the monotonic clock (the whole command took 7 ms);
+  a future's 500 ms sleep measured 0 ms too. With `--parallel`: 1000 ms and 499 ms.
+
+### Cause
+
+The executor (`run_one`) advances the virtual clock to the earliest deadline only when nothing
+is runnable **and no service operation is pending** (`Scheduler::advance_to_next_timer`, slice 1
+notes). A service completion is an external event that the virtual clock cannot order against,
+so a sleep waits for every pending operation.
+
+`manytalk serve`'s listener actor waits for connections in 250 ms `netAccept` slices (ADR-017 J),
+and every connection task polls `netRead`. So whenever nothing was runnable, an operation was
+pending: the clock never moved, and every sleep in a served image waited for the server's end.
+The runtime had made the sleeper depend on unrelated processes: the kind of runtime-created
+obstruction §27.4 rules out.
+
+`manytalk run` met the opposite surprise. With nothing pending, a sleep jumped the clock and
+returned at once. The parallel executor was never affected: its clock is monotonic (A.2).
+
+### The rule per command
+
+| Command | Executor | Sleeps end |
+|---|---|---|
+| `manytalk test` | reference | on the virtual clock (unchanged): once nothing else can run and no service operation is pending |
+| `manytalk build` (boot phase, drain) | reference | on the virtual clock (unchanged) |
+| `manytalk run`, `manytalk serve` | reference | on the monotonic clock (new): after their duration in real time, whatever else is runnable or pending |
+| any command with `--parallel` or `--workers N` | parallel | on the monotonic clock (unchanged) |
+
+Reading a clock is an external input (§30.1), and replay need not reproduce timing (§32). So the
+clock that measures a sleep is the host's choice, not the program's.
+
+- **The virtual clock** is a test device. A test's interleaving, sleeps included, is a function
+  of its seed, and a test never waits for a sleep.
+- **The monotonic clock** serves a user: a command asked for 200 ms waits 200 ms. `manytalk run`
+  still draws every scheduling decision from its seed, so a program that does not sleep replays
+  exactly as before. In one that sleeps, where a sleep ends follows real time, as under
+  `--parallel`, and the decisions after it may differ from run to run.
+- **The rejected alternative** was a virtual clock that catches up with the monotonic one while
+  services are pending. It would still end `run`'s sleeps at once when nothing is pending. It
+  would also keep nothing deterministic for `serve`, whose service completions are not.
+
+No flag selects the clock (owner question 2).
+
+### Fix
+
+- **`mt_sched::Clock`** (`Virtual`, `Monotonic`), with `Scheduler::with_clock` and `clock`.
+  Reference mode starts on the virtual clock. Parallel mode stays on the monotonic clock whatever
+  is asked.
+- **Reading the clock.** `now` and `deadline_in` read the chosen clock. On the monotonic clock,
+  `deadline_in` rounds the current millisecond up, so a sleep never ends before its duration has
+  passed. This holds under either executor; before, a sleep could end up to 1 ms early.
+- **The idle wait.** `Scheduler::until_next_timer` answers the time to the earliest deadline on
+  the monotonic clock. The reference executor's idle wait (`IDLE_SLICE`, 20 ms, cut short by a
+  service completion) ends there instead of up to a slice later. In a release build, a sleep of
+  5 to 300 ms with nothing else to run ended about 1 to 2 ms after its duration, the rounding
+  included; the operating system's timer slack adds more under load. `advance_to_next_timer`
+  answers `false` on the monotonic clock (before: in parallel mode). The parallel executor's
+  2 ms idle slices are unchanged.
+- **The commands.** `manytalk::session::RuntimeOptions::clock` defaults to the virtual clock and
+  is applied by `Session::over_with`. `run` and `serve` choose `Clock::Monotonic`; `test` and the
+  boot phase keep the default.
+
+### Not changed
+
+- **`manytalk test`, byte for byte.** The whole suite's output under the reference executor
+  equals 0c83ac7's except for the elapsed time. `--filter Scheduler --seed 7` prints the same
+  checkpoint trace, `#(#childAccepted #seededLeft #childAccepted #awaitOutcomeParked
+  #seededRight)`. The virtual clock's coupling of sleeps to pending services stays a property of
+  `manytalk test` until M10's replay records service completions (open question "Deterministic
+  service completions in reference mode").
+- **Deadlock reports.** A deadlock is reported only once no timer is pending, as before. A timer
+  outlives a sleep that ended otherwise (a cancellation delivered at its park). Under `run`, as
+  under `--parallel` before, a deadlock beside a sleep cancelled with 3 s left is therefore
+  reported 3 s later (measured; owner question 1). The virtual clock jumps over such a timer at
+  once.
+- **A clean stop of `serve`.** A task that an evaluation left sleeping no longer finishes at once
+  after the stop: it is abandoned when the grace period (5 s) ends.
+
+### Tests
+
+- **`mt-sched`.** `sleeps_run_on_the_monotonic_clock_when_the_host_chooses_it`: a 200 ms sleep
+  with no jump and no early end, `until_next_timer`, and parallel mode keeping its clock. The
+  virtual-clock test now also checks the default clock.
+- **`mt-interp/tests/executor.rs`.** `a_pending_service_holds_a_virtual_sleep_but_not_a_monotonic_one`
+  is the reproduction: a 100 ms sleep beside an accept pending for 800 ms times out after 500 ms
+  on the virtual clock and ends after its 100 ms on the monotonic one.
+  `a_sleep_on_the_monotonic_clock_lasts_its_duration` sleeps 300 ms with nothing else to run and
+  checks that two 200 ms futures overlap.
+- **`crates/manytalk/tests/serve.rs`.** In `a_forked_sleep_ends_in_real_time_while_the_listener_waits`,
+  a task forked from the workspace sleeps 200 ms and writes after 200–5000 ms while the listener
+  waits, and a sleeping evaluation answers after its sleep. With `serve` put back on the virtual
+  clock, the test fails after 20 s.
+- **`crates/manytalk/tests/run.rs`.** `sleeps_last_their_duration_in_real_time`: a 300 ms sleep
+  and a future's 200 ms sleep, under both executors.
+- **`manytalk`'s session unit test.** The virtual clock is the default of `RuntimeOptions`.
+
+### Verification
+
+On the final code (2026-10-18): `scripts/check.sh` green. The whole suite has 852 tests, 774
+passing and 78 skipped, under `manytalk test` (release build, 1.7 s) and under `manytalk test
+--parallel` (1.9 s). The reference run's output equals 0c83ac7's but for the elapsed time, and so
+does `manytalk test --filter Scheduler --seed 7`'s. `cargo test -p manytalk --test serve` passes
+its 9 tests and `--test run` its 13. The reproduction against the fixed binary: the forked task
+wrote `slept 203` after 0.22 s, the sleeping evaluation answered `206` after 0.21 s, and `manytalk
+run` measured 1006 ms for a 1000 ms sleep (1000 ms with `--parallel`). No browser check was
+needed: the page is unchanged.
+
+### Owner questions
+
+1. **Cancelled sleeps.** Should a sleep that ends otherwise (a cancellation at its park) drop its
+   timer, so that a deadlock beside it is reported at once on every clock? This needs a
+   generation check when the timer fires, or a removal from the heap.
+2. **A clock flag.** Should `manytalk run` offer the virtual clock (`--virtual-clock`), so that a
+   program that sleeps replays its whole interleaving from its seed, as under `manytalk test`?
+
 ## Open questions
 
 - **Transcript fan-out through the host device** (H.5) is an interim until the M3 actor; the
@@ -2763,7 +2895,9 @@ its origin being the caller.
   to M5.*
 - **Deterministic service completions in reference mode**: external I/O is non-deterministic by
   nature; a recorded-completion replay (`--replay`) is M10's replay contract (§32), not M2.
-  *Assigned to M10.*
+  *Assigned to M10.* Until then the virtual clock, which waits for every pending service
+  operation, is the clock of `manytalk test` only; `manytalk run` and `manytalk serve` sleep on
+  the monotonic clock ("Fix notes (WS-K3, M4)").
 - ~~**Short futures from one producer** (M2 exit; owner question).~~ Decided at M2's close: the
   criterion is met as restated and cheaper futures move to M4 ("Owner decisions at M2's close",
   item 1); the levers below are M4's starting points. The scheduler no longer limits

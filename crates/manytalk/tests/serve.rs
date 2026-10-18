@@ -5,9 +5,10 @@
 //! concurrently — one task per connection — with `diag.processes` listing both connection tasks
 //! and the listener actor's turn, `diag.actors` and `diag.waitChains`, the region and lease
 //! inspector of ADR-018 K (`lifecycle.regions` over a region one tab's evaluation answered,
-//! `diag.grants` listing that tab's task scope from another tab), and the clean stop of
-//! ADR-008 (decided in M3): a `stop` line or the end of standard input when it is a pipe, the
-//! `server.stop` operation from a WebSocket, and standard input at `/dev/null` stopping nothing.
+//! `diag.grants` listing that tab's task scope from another tab), sleeps in real time while the
+//! listener waits (ADR-011 notes "WS-K3"), and the clean stop of ADR-008 (decided in M3): a
+//! `stop` line or the end of standard input when it is a pipe, the `server.stop` operation from
+//! a WebSocket, and standard input at `/dev/null` stopping nothing.
 //! Over a hand-rolled RFC 6455 client. Standard library only (ADR-007).
 
 use std::io::{BufRead, BufReader, Read, Write};
@@ -305,6 +306,30 @@ fn read_texts_until(
         frames.push(read_text(stream));
     }
     frames
+}
+
+/// [`read_text`] with a deadline: `None` when no frame has started by `deadline` (a frame that
+/// has started is read whole).
+fn read_text_by(stream: &mut TcpStream, deadline: Instant) -> Option<String> {
+    let wait = deadline.saturating_duration_since(Instant::now());
+    stream
+        .set_read_timeout(Some(wait.max(Duration::from_millis(1))))
+        .unwrap();
+    let mut first = [0u8; 1];
+    let started = match stream.peek(&mut first) {
+        Ok(n) => n > 0,
+        Err(error)
+            if matches!(
+                error.kind(),
+                std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+            ) =>
+        {
+            false
+        }
+        Err(error) => panic!("reading a frame: {error}"),
+    };
+    stream.set_read_timeout(Some(PATIENCE)).unwrap();
+    started.then(|| read_text(stream))
 }
 
 #[test]
@@ -812,10 +837,9 @@ fn the_region_inspector_shows_regions_and_structured_diagnostics() {
     assert!(name.starts_with("connection "), "{reply}");
 
     // The owner's evaluation holds a task scope open while its child waits three seconds on the
-    // monotonic clock (not `SystemClock sleepMillis:`: under the reference executor a sleep ends
-    // on the virtual clock, which advances only while no service operation is pending, and a
-    // served image always has one); the observer finds the scope under diagnostics, owned by the
-    // owner's connection task.
+    // monotonic clock (a loop written while a sleep in a served image ended only on the virtual
+    // clock; since WS-K3 `SystemClock sleepMillis:` would do, see the last test); the observer
+    // finds the scope under diagnostics, owned by the owner's connection task.
     send_text(
         &mut owner,
         r#"{"id": 4, "op": "eval.evaluate", "args": {"source": "TaskScope run: [ :scope | scope fork: [ | until | until := SystemClock monotonicMillis + 3000. [ SystemClock monotonicMillis < until ] whileTrue: [ Processor yield ] ]. scope join ]. 'scope held'"}}"#,
@@ -862,6 +886,94 @@ fn the_region_inspector_shows_regions_and_structured_diagnostics() {
     assert!(!reply.contains(&owned), "{reply}");
     let (rest, err) = server.finish();
     assert_eq!(rest, "");
+    assert!(
+        !err.contains(&token),
+        "the token leaked to standard error: {err}"
+    );
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+/// Sleeps in a served image last their duration (ADR-011 notes "WS-K3"). `manytalk serve` runs
+/// the reference executor on the monotonic clock: a task forked from the workspace that sleeps
+/// 200 ms writes to the Transcript about 200 ms later, while the listener waits for a connection
+/// and this tab's connection task for its next frame — on the virtual clock of `manytalk test`,
+/// which advances only while no service operation is pending, it stayed parked until the server
+/// stopped — and an evaluation that sleeps 200 ms answers after its sleep.
+#[test]
+fn a_forked_sleep_ends_in_real_time_while_the_listener_waits() {
+    let Some(image) = kernel("sleep") else {
+        return;
+    };
+    let server = Server::start(&image, &[]);
+    let (port, token) = (server.port, server.token.clone());
+    let mut socket = upgrade(port, &token);
+    send_text(
+        &mut socket,
+        r#"{"id": 1, "op": "transcript.subscribe", "args": {}}"#,
+    );
+    assert!(read_text(&mut socket).contains("\"result\":true"));
+
+    // The evaluation answers at once; its child writes after its sleep. Frames come in no fixed
+    // order, and the virtual clock would never end the sleep: wait at most 20 s for both.
+    let sent = Instant::now();
+    send_text(
+        &mut socket,
+        r#"{"id": 2, "op": "eval.evaluate", "args": {"source": "| t | t := SystemClock monotonicMillis. Task execute: [ SystemClock sleepMillis: 200. Transcript show: 'slept ', (SystemClock monotonicMillis - t) printString ]. 'forked'"}}"#,
+    );
+    let deadline = sent + Duration::from_secs(20);
+    let (mut reply, mut event) = (None, None);
+    while reply.is_none() || event.is_none() {
+        let frame = read_text_by(&mut socket, deadline).unwrap_or_else(|| {
+            panic!("within 20 s: the reply {reply:?}, the forked task's output {event:?}")
+        });
+        if frame.contains("\"id\":2") {
+            reply = Some(frame);
+        } else if frame.contains("slept ") {
+            event = Some((frame, sent.elapsed()));
+        }
+    }
+    let reply = reply.unwrap();
+    assert!(reply.contains("'forked'"), "{reply}");
+    let (event, after) = event.unwrap();
+    assert!(event.contains("\"event\":\"transcript.output\""), "{event}");
+    let slept: u64 = event
+        .split("slept ")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .and_then(|millis| millis.parse().ok())
+        .unwrap_or_else(|| panic!("no duration in {event}"));
+    assert!(
+        (200..5000).contains(&slept),
+        "the child slept {slept} ms of 200: {event}"
+    );
+    assert!(after >= Duration::from_millis(200), "{after:?}");
+
+    // An evaluation that sleeps answers after its sleep, and the listener goes on serving.
+    let sent = Instant::now();
+    send_text(
+        &mut socket,
+        r#"{"id": 3, "op": "eval.evaluate", "args": {"source": "| t | t := SystemClock monotonicMillis. SystemClock sleepMillis: 200. SystemClock monotonicMillis - t"}}"#,
+    );
+    let reply = read_text_by(&mut socket, sent + Duration::from_secs(20))
+        .unwrap_or_else(|| panic!("the sleeping evaluation did not answer within 20 s"));
+    let after = sent.elapsed();
+    assert!(reply.contains("\"id\":3"), "{reply}");
+    let slept: u64 = reply
+        .split("\"printString\":\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .and_then(|millis| millis.parse().ok())
+        .unwrap_or_else(|| panic!("no duration in {reply}"));
+    assert!(
+        (200..5000).contains(&slept),
+        "slept {slept} ms of 200: {reply}"
+    );
+    assert!(after >= Duration::from_millis(200), "{after:?}");
+    let (status, _, _) = get(port, "/web/style.css");
+    assert_eq!(status, 200);
+
+    let (rest, err) = server.finish();
+    assert_eq!(rest, "", "unexpected standard output: {rest}");
     assert!(
         !err.contains(&token),
         "the token leaked to standard error: {err}"

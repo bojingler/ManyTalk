@@ -1170,6 +1170,21 @@ once 0.1.0 is cut at milestone M7.
   `ConformanceExhaustionTest` (F-34.3-027), on 04fccdd as well; the variant is now the
   interpreter's Symbol, read after the allocation, and the unit test of the packed record's 48-bit
   origin observes under collector stress.
+- `SystemClock sleepMillis:` under `manytalk serve` could last until the server stopped, in a
+  workspace evaluation or in a child it forked (WS-K3, M4; ADR-011 "Fix notes (WS-K3, M4)", found
+  by WS-E5). The reference executor ended a sleep on its virtual clock, which advances only while
+  no service operation is pending, and a served image always has one: the listener actor's
+  accept, or a connection's read poll. Under `manytalk run` a sleep returned at once instead,
+  having nothing to wait for. The clock is now the command's (`mt_sched::Clock`,
+  `Scheduler::with_clock`): `manytalk test` and the boot phase keep the virtual clock, a test
+  device whose sleeps replay with the seed; `run` and `serve` sleep on the monotonic clock, as the
+  parallel executor always has, with the reference executor's idle wait ending at the earliest
+  deadline (`Scheduler::until_next_timer`). On the monotonic clock a sleep no longer ends up to
+  1 ms early. `manytalk test`'s output is unchanged byte for byte, the seed-7 checkpoint trace
+  included. New tests: the reproduction at the executor (a sleep beside a pending accept), a
+  forked 200 ms sleep in a served image ending in real time while the listener waits
+  (`crates/manytalk/tests/serve.rs`; it fails after 20 s on the old rule), `run` sleeps under both
+  executors, and the scheduler's monotonic clock.
 
 ### Specification
 

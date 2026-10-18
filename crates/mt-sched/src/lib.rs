@@ -15,8 +15,14 @@
 //!   service table and the timer heap.
 //! - The executor loop (`mt_interp::executor`, which steps the interpreter) is: `pick` →
 //!   `take` → run a quantum → `requeue` / `park` / settle; when nothing is runnable it fires
-//!   timers (jumping the virtual clock in reference mode), waits for a service completion or
-//!   reports a deadlock ([`Scheduler::deadlock_report`]).
+//!   timers (jumping the virtual clock when no service operation is pending), waits for a
+//!   service completion — on the monotonic clock at most until the earliest deadline
+//!   ([`Scheduler::until_next_timer`]) — or reports a deadlock ([`Scheduler::deadlock_report`]).
+//! - **The clock** ([`Clock`], ADR-011 notes "WS-K3"): sleeps end on the virtual clock in
+//!   reference mode unless the host chooses the monotonic one ([`Scheduler::with_clock`]):
+//!   `manytalk test` and the boot phase keep the virtual clock, a test device whose sleeps end
+//!   as soon as nothing else can run and no service operation is pending; `manytalk run` and
+//!   `manytalk serve` sleep in real time, as the parallel executor always does.
 //! - **Reference mode** (`Mode::Reference { seed }`) draws every scheduling decision from one
 //!   [`Xorshift64Star`]: the band when several have runnable work, the quantum when another
 //!   process is runnable, the order of simultaneous wakes, the yield at an unscripted
@@ -85,6 +91,6 @@ pub use schedule::{
     Arrival, Checkpoint, ScheduleError, ScheduleProgress, ScheduleScript, ValidatedScript,
 };
 pub use scheduler::{
-    BANDS, DEFAULT_BAND, DEFAULT_QUANTUM, DEFAULT_WEIGHTS, FrameContext, Mode, Parked, ProcessInfo,
-    ProcessSlot, Reach, Scheduler, ScriptStatus, SlotKind, SlotState,
+    BANDS, Clock, DEFAULT_BAND, DEFAULT_QUANTUM, DEFAULT_WEIGHTS, FrameContext, Mode, Parked,
+    ProcessInfo, ProcessSlot, Reach, Scheduler, ScriptStatus, SlotKind, SlotState,
 };

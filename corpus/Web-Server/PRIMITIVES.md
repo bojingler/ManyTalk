@@ -23,11 +23,14 @@ semantics, failure, effect category (§30.1).
   process's authority (ADR-002, the note on primitives; §4.1). A byte object the process may
   not read (another principal's, through a retained alias) signals `OwnershipError` before
   anything is read, sent or submitted.
-- **Suspension**: `netAccept`, `netRead`, `netWrite` and
-  `clockSleepMillis` block in the operating system; the interpreter submits them to the
-  bounded blocking-service pool (§27.1) and parks the invoking logical process until the
-  completion arrives (ADR-011 B.3), so the server's acceptor and every connection task wait
-  without holding the interpreter. A submitted operation holds one pool thread for its wait,
+- **Suspension**: `netAccept`, `netRead` and `netWrite` block in the operating system; the
+  interpreter submits them to the bounded blocking-service pool (§27.1) and parks the invoking
+  logical process until the completion arrives (ADR-011 B.3), so the server's acceptor and every
+  connection task wait without holding the interpreter. `clockSleepMillis` parks the process
+  until a deadline on the scheduler's clock (ADR-011 B.3 and its notes "WS-K3"): the monotonic
+  clock under `manytalk run`, `manytalk serve` and `--parallel`, so the sleep lasts its duration;
+  under `manytalk test`'s reference executor a virtual clock, on which it ends as soon as nothing
+  else can run and no service operation is pending. A submitted operation holds one pool thread for its wait,
   which is why the server waits in short slices (`HttpServer pollTimeoutMillis`) rather than
   without a timeout. Every other primitive completes in bounded time and may run inline
   (`fileRead` runs on the pool too, but a local file read is bounded).
@@ -48,7 +51,7 @@ semantics, failure, effect category (§30.1).
 | `netClose` | `handle` | Releases a listener or connection and wakes any operation blocked on it (which then fails). | Unknown handle → `NetError`. | external effect |
 | `clockMonotonicMillis` | — | Milliseconds on a monotonic clock with an arbitrary origin; never decreases. | Unavailable → `Error`. | external effect |
 | `clockWallMillis` | — | Milliseconds since 1970-01-01T00:00:00Z; may jump. | Unavailable → `Error`. | external effect |
-| `clockSleepMillis` | `ms` | Suspends the calling process for `ms` milliseconds; answers `nil`. | Unavailable → `Error`. | suspension |
+| `clockSleepMillis` | `ms` | Suspends the calling process for `ms` milliseconds on the scheduler's clock (above); answers `nil`. | Unavailable → `Error`. | suspension |
 | `entropyBytes` | `count` (0–65 536) | Answers a `ByteArray` of `count` operating-system random bytes (§30.4: external entropy, not the process-local generator). | No source on this platform, `count` too large → `Error`. | external effect |
 | `fileRead` | `path` (a `String`) | Answers a `ByteArray` with the whole contents of the file at `path` (at most 16 MiB), as the host resolves it. The host decides which files an image may read: `manytalk serve --assets-dir <dir>` grants the files inside `<dir>` (the path is canonicalised and must stay under it), every other command refuses every read. A path the process may not read signals `OwnershipError` first. | Refused path, missing or unreadable file, directory, file too large → `Error`. | external effect |
 

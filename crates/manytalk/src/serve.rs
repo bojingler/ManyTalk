@@ -23,6 +23,15 @@
 //! in Rust. The listener's reference is pinned ([`mt_interp::Interpreter::pinned`]) so that it
 //! survives collections between the slices.
 //!
+//! # Sleeps (ADR-011 notes "WS-K3")
+//!
+//! The executor measures sleeps on the monotonic clock ([`Clock::Monotonic`]), so
+//! `SystemClock sleepMillis:` evaluated from the workspace, or in a child it forks, lasts its
+//! duration. On the virtual clock of `manytalk test` a sleep ends only when nothing is runnable
+//! and no service operation is pending — and a served image nearly always has one, the
+//! listener's accept or a connection's read poll, so its sleeps did not end until the server
+//! stopped.
+//!
 //! # Clean stop (ADR-008, decided in M3)
 //!
 //! Between two slices the command looks at a flag a watcher thread of standard input sets, and
@@ -60,6 +69,7 @@ use mt_interp::actors::Undelivered;
 use mt_interp::{Run, Step};
 use mt_ledger::ActorState;
 use mt_process::Termination;
+use mt_sched::Clock;
 
 use crate::session::{Outcome, RuntimeOptions, Session, ensure_image};
 
@@ -248,7 +258,13 @@ enum Ended {
 fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
     let assets_root = args.assets_dir.as_deref().map(assets_root).transpose()?;
     let image = ensure_image(args.image.as_deref(), "serve")?;
-    let mut session = Session::open_with(&image, false, &args.runtime)?;
+    // Sleeps in real time (ADR-011 notes "WS-K3"): the listener's accept is always pending,
+    // and the virtual clock advances only when no service operation is.
+    let options = RuntimeOptions {
+        clock: Clock::Monotonic,
+        ..args.runtime.clone()
+    };
+    let mut session = Session::open_with(&image, false, &options)?;
     session.warn_if_pre_boot("serve");
     session.settings.discard_transcript.set(true);
     *session.settings.file_root.borrow_mut() = assets_root.clone();

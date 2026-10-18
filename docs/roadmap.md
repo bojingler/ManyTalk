@@ -556,6 +556,16 @@ lifecycle part, the generic rendering and, from a second tab, the scope a tab's 
 open; its lease leg (a lent subregion seen with its holder, then returned) runs once WS-F3.6 is
 merged. 844 tests (766 passing, 78 skipped) under each executor.
 
+WS-K3 (fix stream, 2026-10-18; ADR-011 "Fix notes (WS-K3, M4)"): `SystemClock sleepMillis:` under
+`manytalk serve` lasted until the server stopped — found by WS-E5. The reference executor ended a
+sleep on its virtual clock, which advances only while no service operation is pending, and a
+served image always has one, the listener's accept. Under `manytalk run` a sleep returned at
+once. The clock is now the command's: `manytalk test` and the boot phase keep the virtual clock,
+a test device whose sleeps replay with the seed; `run` and `serve` sleep on the monotonic clock,
+as the parallel executor always has, and the reference executor's idle wait ends at the earliest
+deadline. `manytalk test`'s output is unchanged byte for byte (the seed-7 checkpoint trace
+included); 852 tests (774 passing, 78 skipped) under each executor.
+
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;
 Companion §6 structured-admission bullets; §33.6 examples 1–3, 8, 12–14, 23, 27–29;
