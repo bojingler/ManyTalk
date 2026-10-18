@@ -24,6 +24,7 @@ and the production VM must agree on every row.
 | D14 | Memory model through ownership: plain access (relaxed single-word atomics, no fence, no log) for owned, actor-owned and immutable data; sequentially consistent operations only for shared cells; every movement of a process, authority or turn between workers through one of eight listed synchronizing hand-overs; attempts switch handlers instead of testing per access (ADR-015; requested and accepted 2026-10-17) |
 | D15 | Failure export stays strictly declarative in the baseline (§19.11): reference-free completed values cross every boundary without a walk (FORMAT bit 14); classes may declare export projections that the trusted encoder turns into bounded `ProjectedDescription` values; application describers are an optional, off-by-default extension outside conformance that runs contained in the failing execution, never inside the encoder (ADR-016; requested and accepted 2026-10-18) |
 | D16 | The records of M0–M2 bind: ADR-001 to ADR-005, ADR-007, ADR-008 and ADR-011 are accepted, and ADR-006 in part (its instrumentation rule and day-one hooks; the transaction design stays Proposed until M5). Every open question of these records is answered or assigned to the milestone that decides it (acceptance review, accepted 2026-10-18) |
+| D17 | The record of M3 binds: ADR-017 is accepted as built, with the departures in its implementation notes, and its open questions are answered as recommended; freeing actor records is M4's first slice; no priority band is reserved for system services (acceptance review, accepted 2026-10-18) |
 
 ## Milestones
 
@@ -326,8 +327,8 @@ seeds in 51 minutes (1.25 GB peak; actor records live for the session, ADR-017 o
 the fault-injection build's 65 tests passed 1000 seeds; `cargo test -p manytalk --test serve`
 (7), the browser checks (single tab, two tabs, an actor cycle highlighted in the Actors section)
 and the seed-7 scheduler trace are unchanged or green (`docs/conformance.md`, "At M3's close").
-ADR-017 stays Proposed until the owner's acceptance review; its open questions' defaults apply,
-and the streams' owner questions are collected in its "Verification at M3's close".
+ADR-017 was accepted as built on 2026-10-18 (D17); its open questions and the streams' questions
+are answered in the record ("Open questions", "Verification at M3's close").
 
 Exit: "actor waits with active-turn exclusion" and the six "Actors" bullets; §34.1 isolation;
 Companion §6 mailbox bullets.
@@ -345,6 +346,12 @@ children created in bulk inside `parallelCollect:` and `parallelDo:`, and a chea
 — its capture and boundary work (caching boundary verdicts, ADR-011), the per-child ledger
 reservation, the authority tables' lock — so that bodies of about 10 µs scale with the worker
 count.
+First slice (D17; ADR-017 open question 4): freeing actor records — a terminated actor's record
+slot is reused, references check a generation number, and `RuntimeDiagnostics actors` lists live
+actors — so the soak stays linear in its seeds and needs no `--ledger-actors`, and a long-running
+server keeps no terminated actor. M4's design round also adds an `#actorClosed` checkpoint after
+the closing transition and considers per-turn roles for scripts (ADR-017, WS-D3); the next runtime
+layout bump removes the unused `actor_reference::STATE` slot.
 
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;

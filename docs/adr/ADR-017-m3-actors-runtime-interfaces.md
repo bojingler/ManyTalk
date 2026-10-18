@@ -1,7 +1,9 @@
 # ADR-017: M3 runtime interfaces — actors: identity and regions, acceptance, turns, mailboxes, requests, lifecycle, wait-chain diagnostics, system services
 
-Status: Proposed (design round of milestone M3, 2026-10-18; defaults apply until the owner decides
-otherwise; the implementation streams start from this record)
+Status: Accepted (owner approval 2026-10-18 after the acceptance review: "ADR-017 accepted as built, with the departures in its implementation notes; open questions as recommended; freeing actor records is M4's first slice; no priority band reserved for system services").
+Written as the design round of milestone M3 (2026-10-18), implemented by its streams (see the
+implementation notes, whose departures are part of the accepted record) and closed with M3 on
+2026-10-18 (see "Verification at M3's close")
 Date: 2026-10-18
 Spec: §13 (actor identity and turns), §14 (actor authority and structured work), §15 (mailboxes,
 requests and termination), §15.9 (request composition and turn boundaries), §31.1 (actor
@@ -1323,27 +1325,53 @@ The owner questions the streams raised, beside the open questions below (default
   slices** (four turns a second when idle), and **a runtime default reporter** for actors spawned
   before the `Transcript` service (WS-E4).
 
-## Open questions (defaults apply until the owner decides)
+*Decided at the acceptance review (2026-10-18; roadmap D17), with the record as built:* freeing
+actor records is M4's first slice (open question 4); region ids and units are not persisted, saves
+stay quiescent through stage 6 (A7); a restored actor is closed only by its own turns; the
+deadlock report keeps its wording; the `'persisted'` fixture stays in the kernel image; the
+`STATE` slot goes at the next runtime layout bump; `#actorClosed` and per-turn roles go to M4's
+design round; `manytalk serve` gets no terminal-input flag (`< /dev/null`, as documented); the
+listener keeps its 250 ms slices; no runtime default reporter. ADR-011's question deferred to M3
+("Owner decisions at M2's close", item 3) is closed: no priority band is reserved for system
+services, which run in the default band (§27.2: base priority affects latency only).
+
+## Open questions (answered at the acceptance review, 2026-10-18)
 
 1. **Admission behaviour per send?** Default: declared per mailbox (`ActorSpec admission:`,
    Companion §3.1), no per-send override; a later `send:…ifFull:` form could add one.
+   *Closed at the acceptance review (2026-10-18):* as built, per mailbox; a per-send form when a use
+   appears.
 2. **Actor-owned data in a message to the same actor?** Default: refused, as for any recipient
    (restricted stage, §34.1); a later relaxation would let continuations carry actor-owned state.
+   *Closed:* refused, as built; a relaxation would be an amendment.
 3. **Supervision** (§15.4)? Default: none; an actor stays available after any turn failure, an init
    failure closes it.
+   *Closed:* none in the baseline; a supervision policy would be a later `ActorSpec` element.
 4. **Reclaiming terminated actors' records?** Default: not in M3 (records live for the session,
    4096 by default); reclamation needs weak references to the reference object.
+   *Assigned to M4's first slice (acceptance review, 2026-10-18; roadmap D17):* a terminated actor's
+   record slot is reused, references check a generation number (no weak references needed), and
+   `RuntimeDiagnostics actors` lists live actors; unreachable idle actors wait for weak references.
 5. **Declared initialization environment** (§13.3)? Default: empty in M3; `ActorSpec bindings:`
    (an Array of `DynamicBinding` → value associations, boundary-validated) when a use appears.
+   *Closed:* empty; `ActorSpec bindings:` when a use appears.
 6. **Asynchronous `Transcript`?** Default: yes, with draining at CLI boundaries and `Transcript
    flush` as a request.
+   *Closed:* yes, as built by WS-E4.
 7. **Who may close an actor?** Default: the spawner's process and the actor's own turns; services
    stop themselves on a `#stop` message.
+   *Closed:* as built; an actor restored from an image is closed only by its own turns (A4.6).
 8. **Waiting-admission fairness?** Default: FIFO hand-off among waiting senders (B.5), stronger
    than Companion §3.6 requires.
+   *Closed:* FIFO hand-off, as built.
 9. **Default reporter?** Default: the `Transcript` service; the service itself reports nowhere.
+   *Closed:* as built, filled in by the corpus at spawn (WS-E4); no runtime default for actors
+   spawned before the service.
 10. **`SharedDictionary`?** Default: single writer by convention, the actor-owned dictionary
     documented as the multi-writer pattern; no enforcement.
+    *Closed:* as built, documented in the class comments (WS-E4).
 11. **`request:` answering a `Task`?** Default: yes (cancellation needs the owner-bound handle);
     `(anActor request: #x) value` reads as a future.
+    *Closed:* yes, as built.
 12. **Answering `self` from a request** (C.5)? Default: the actor's reference.
+    *Closed:* the actor's reference, as built.

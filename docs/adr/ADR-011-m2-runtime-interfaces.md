@@ -2703,6 +2703,8 @@ The owner accepted the integrator's recommendations on the five questions of the
 3. **A `Task`'s priority range stays all three bands.** §8.11.6 asks only that the handle
    records an accepted range and checks it. Base priority affects latency only (§27.2); whether
    a band is reserved for system services is revisited with M3's service actors.
+   *Decided at ADR-017's acceptance (2026-10-18, roadmap D17):* no band is reserved; the
+   `Transcript`, `SystemChangeNotifier` and listener actors run in the default band.
 4. **The processes tool shows each process's pool** (`pool` in the rows of `diag.processes`,
    `ToolSession >> describeProcessRow:`, a Pool column in `<mt-processes>`; ADR-008 note), and
    the `manytalk test` summary reports a secondary pool's workers apart from the default

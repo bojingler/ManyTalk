@@ -669,6 +669,12 @@ once 0.1.0 is cut at milestone M7.
 
 ### Changed
 
+- ADR-017 is accepted as built, with the departures in its implementation notes, after the
+  acceptance review of 2026-10-18 (roadmap decision D17). Its open questions are answered as
+  recommended: freeing actor records is M4's first slice, the unused `STATE` slot of
+  `ActorReference` goes at the next runtime layout bump, an `#actorClosed` checkpoint and per-turn
+  roles go to M4's design round, and no priority band is reserved for system services (ADR-011's
+  question deferred to M3).
 - ADR-001 to ADR-005, ADR-007, ADR-008 and ADR-011 are accepted, and ADR-006 in part (its
   instrumentation rule and day-one hooks; the transaction design stays Proposed until M5), after
   the acceptance review of 2026-10-18 (roadmap decision D16). Every open question of these
