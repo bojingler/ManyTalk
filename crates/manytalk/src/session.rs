@@ -107,6 +107,9 @@ pub struct RuntimeOptions {
     pub capacities: Capacities,
     /// The largest quantum reference mode draws.
     pub quantum: u32,
+    /// `--secondary-pool N`: a secondary pool (ADR-011 H.1, §6.6) with N worker threads of its
+    /// own under the parallel executor; the reference executor's one worker serves it too.
+    pub secondary_pool: Option<u32>,
 }
 
 impl Default for RuntimeOptions {
@@ -119,6 +122,7 @@ impl Default for RuntimeOptions {
             band_weights: DEFAULT_WEIGHTS,
             capacities: Capacities::default(),
             quantum: DEFAULT_QUANTUM,
+            secondary_pool: None,
         }
     }
 }
@@ -328,11 +332,13 @@ impl Session {
         let effects = primitive_effects();
         let reports = Arc::new(ReportSink::default());
         let settings = Arc::new(HostSettings::default());
-        let sched = Arc::new(
-            Scheduler::new(options.scheduler_mode())
-                .with_weights(options.band_weights)
-                .with_quantum(options.quantum),
-        );
+        let mut scheduler = Scheduler::new(options.scheduler_mode())
+            .with_weights(options.band_weights)
+            .with_quantum(options.quantum);
+        if let Some(workers) = options.secondary_pool {
+            scheduler = scheduler.with_secondary_pool(workers);
+        }
+        let sched = Arc::new(scheduler);
         let ledger = Arc::new(Ledger::new(options.capacities));
         // A debugging aid (docs/development.md): `MANYTALK_GC_STRESS=N` collects at every N-th
         // allocation of each worker, which turns a missed root into a prompt failure.
@@ -362,10 +368,12 @@ impl Session {
         interp.set_value_semantics(Box::new(ValuesAdapter(values.clone())));
         interp.set_big_integers(Box::new(BigIntegerAdapter(values.clone())));
         interp.set_host(Box::new(host(&values)));
-        // The pool workers of parallel mode (ADR-011 A.2): worker 0 is this thread.
+        // The pool workers of parallel mode (ADR-011 A.2): worker 0 is this thread; the default
+        // pool's workers come first, then a secondary pool's (`Scheduler::worker_threads`).
         let mut threads = Vec::new();
-        if let ExecutorMode::Parallel { workers } = options.executor {
+        if let ExecutorMode::Parallel { .. } = options.executor {
             let shared = Arc::clone(heap.shared());
+            let workers = sched.worker_threads();
             shared.ensure_workers(workers.max(1));
             for i in 1..workers.max(1) {
                 let worker_heap = shared.attach(WorkerId(i));

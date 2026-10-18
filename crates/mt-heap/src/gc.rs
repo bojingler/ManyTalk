@@ -74,6 +74,18 @@ impl Roots for RootSet {
     }
 }
 
+/// Why a collection runs. Only a space that filled up says anything about the allocation rate,
+/// so only [`Cause::Full`] may grow the threshold by the time-based rule of
+/// `SharedHeap::collect_world`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Cause {
+    /// An allocation found the active space above the threshold.
+    Full,
+    /// Requested: [`crate::Heap::collect`] (`RuntimeDiagnostics collectGarbage`), the stress
+    /// mode, an image save.
+    Requested,
+}
+
 /// Collection statistics.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct GcStats {
@@ -345,8 +357,22 @@ impl SharedHeap {
     /// One stop-the-world collection of the active space into the other one. The leader has
     /// stopped the world (every other worker is parked or held with its roots lent in `lent`);
     /// `roots` are the leader's own holders. Rebuilds the chunk table and the `IdTable`, flips
-    /// the active space, grows the GC threshold when the survivors fill more than half of it.
-    pub(crate) fn collect_world(&self, roots: &mut [&mut dyn Roots], lent: &[&WorkerSlot]) {
+    /// the active space, and grows the GC threshold when the survivors fill more than half of
+    /// it. With several workers attached, a collection that a full space forced (`cause`
+    /// [`Cause::Full`]) also doubles the threshold when the mutators ran for less than eight
+    /// pauses since the previous collection — but never beyond the initial threshold times the
+    /// number of workers, one worker's budget each: the copy is single-threaded and stops every
+    /// worker, so under N allocating workers a fixed threshold makes collection N times as
+    /// frequent for the same pause (ADR-011 A.2, the M2 exit measurements). A requested
+    /// collection never grows it by time (`RuntimeDiagnostics collectGarbage` in a loop would
+    /// otherwise read as pressure), and one worker keeps the space-based rule alone, so
+    /// reference mode collects where it always did.
+    pub(crate) fn collect_world(
+        &self,
+        roots: &mut [&mut dyn Roots],
+        lent: &[&WorkerSlot],
+        cause: Cause,
+    ) {
         let started = Instant::now();
         let from_i = self.active.load(Ordering::Acquire);
         let (from, to) = (&self.spaces[from_i], &self.spaces[1 - from_i]);
@@ -361,14 +387,28 @@ impl SharedHeap {
         from.reset();
         let used = to.top();
         let capacity = self.capacity_words();
-        if used > capacity / 2 {
-            let target = (capacity * 2)
-                .max(used * 2)
-                .min(self.config.max_words)
-                .max(capacity);
+        let pause = started.elapsed();
+        let workers = self.worker_count() as usize;
+        let busy = {
+            let mut last_end = self
+                .last_collection_end
+                .lock()
+                .unwrap_or_else(|e| e.into_inner());
+            let mutators = last_end.map(|end| started.saturating_duration_since(end));
+            *last_end = Some(Instant::now());
+            cause == Cause::Full && workers > 1 && mutators.is_some_and(|ran| ran < pause * 8)
+        };
+        let target = if used > capacity / 2 {
+            (capacity * 2).max(used * 2)
+        } else if busy {
+            (capacity * 2).min(self.config.initial_words.saturating_mul(workers))
+        } else {
+            capacity
+        };
+        let target = target.min(self.config.max_words).max(capacity);
+        if target != capacity {
             self.threshold.store(target, Ordering::Release);
         }
-        let pause = started.elapsed();
         let mut stats = self.stats.lock().unwrap_or_else(|e| e.into_inner());
         stats.collections += 1;
         stats.objects_copied += collected.objects;

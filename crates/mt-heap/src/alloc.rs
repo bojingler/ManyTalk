@@ -14,6 +14,7 @@ use mt_core::{
     AllocationClass, AttemptId, Branch, ClassIndex, Format, Header0, Header1, Oop, Tag, WorkerId,
 };
 
+use crate::gc::Cause;
 use crate::handshake::RoundKind;
 use crate::ids::{IdExhausted, IdGenerator, mix64};
 use crate::space::{
@@ -301,8 +302,22 @@ impl Heap {
     }
 
     /// Writes the private top of every open chunk of this worker into the shared chunk table,
-    /// so that the table is exact at a safepoint (the collector and `attempt_of` read it).
+    /// so that the table is exact at a safepoint (the collector and `attempt_of` read it). A
+    /// worker with one allocation frame whose chunk and top are what it published last skips
+    /// the table's lock: an idle worker publishes at every wait, and the table is shared by
+    /// every worker (ADR-011 A.2, M2 exit measurements).
     pub(crate) fn publish_tlab(&self) {
+        let signature = match self.state.frames.as_slice() {
+            [only] => Some((
+                self.collections_seen,
+                only.chunk.unwrap_or(usize::MAX),
+                only.top,
+            )),
+            _ => None,
+        };
+        if signature.is_some() && signature == self.published.get() {
+            return;
+        }
         let mut chunks = self.shared.chunks.lock().unwrap_or_else(|e| e.into_inner());
         for f in &self.state.frames {
             if let Some(ci) = f.chunk
@@ -311,6 +326,7 @@ impl Heap {
                 c.top = f.top;
             }
         }
+        self.published.set(signature);
     }
 
     /// Opens a chunk of `words` words below `limit` for the current frame; `None` when the space
@@ -347,13 +363,15 @@ impl Heap {
     /// Reserves `total` words for the current frame: the TLAB, a fresh chunk, or a dedicated
     /// chunk for a large object. `None` when the space is full up to `limit`.
     fn reserve(&mut self, total: usize, limit: usize) -> Option<usize> {
-        let chunk_words = self.chunk_words();
         let frame = self.state.frames.last_mut().expect("base frame");
         if frame.chunk.is_some() && frame.top + total <= frame.end {
             let start = frame.top;
             frame.top += total;
             return Some(start);
         }
+        // The slow path: a new chunk (no shared state is read on the fast path above).
+        let chunk_words = self.chunk_words();
+        let frame = self.state.frames.last_mut().expect("base frame");
         if total > chunk_words {
             return self.open_chunk(total, limit, true);
         }
@@ -452,7 +470,7 @@ impl Heap {
         total: usize,
     ) -> Result<usize, AllocError> {
         loop {
-            if self.lead(roots, RoundKind::Collect, |_, _| ()) {
+            if self.lead(roots, RoundKind::Collect, Cause::Full, |_, _| ()) {
                 let limit = self.shared.config.max_words;
                 return self.reserve(total, limit).ok_or(AllocError::OutOfMemory {
                     requested_words: total,

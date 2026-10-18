@@ -13,6 +13,7 @@ use mt_core::{AttemptId, Branch, ClassIndex, Format, Header0, Oop, WorkerId};
 
 use crate::alloc::WorkerState;
 use crate::classes::{ClassRecord, ClassTable, ImmediateClasses};
+use crate::gc::Cause;
 use crate::handshake::RoundKind;
 use crate::ids::{IdGenerator, IdTable};
 use crate::space::{CHUNK_WORDS, Chunk, SPACE_STRIDE, Space, shape_at};
@@ -177,11 +178,16 @@ impl Heap {
         }
         let mut out = None;
         let mut target = Some(&mut out);
-        while !self.lead(roots, RoundKind::Collect, |heap, roots| {
-            if let Some(slot) = target.take() {
-                *slot = Some(heap.write_image(roots, meta));
-            }
-        }) {}
+        while !self.lead(
+            roots,
+            RoundKind::Collect,
+            Cause::Requested,
+            |heap, roots| {
+                if let Some(slot) = target.take() {
+                    *slot = Some(heap.write_image(roots, meta));
+                }
+            },
+        ) {}
         Ok(out.expect("the save ran inside the round it led"))
     }
 

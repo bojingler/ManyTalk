@@ -60,8 +60,10 @@ BlockClosure >> privateSpawnUnder: aCapturePlan transferTo: aReceiverOrNil on: a
 	TransferReceiver the result mode is transfer and the receiver's endpoint is bound to this
 	child (one producer per endpoint, §4.18.1). The primitive signals BoundaryViolation,
 	InvalidCapture, ResourceExhausted, TransactionEffectError, OwnershipError (a receiver of
-	another process) and TransferStateError (a receiver already bound or terminal) itself; it
-	fails for an unknown pool designator (#default is the only pool)."
+	another process) and TransferStateError (a receiver already bound or terminal) itself, and
+	InvalidArgument for a pool designator other than #default and #secondary or for a secondary
+	pool the VM did not configure (§27.4). aPoolOrNil nil keeps the creator's pool (§6.2); the
+	child inherits the creator's base priority."
 	<primitive: #childCreate>
 	^ InvalidCapture signal: 'the block cannot be spawned with this receiver or pool'
 ]

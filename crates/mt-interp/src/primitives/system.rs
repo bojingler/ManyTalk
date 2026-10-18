@@ -268,53 +268,65 @@ pub fn bindings_seal(
     if process.txn.is_some() || !is_boot_process(interp, process) {
         return Ok(PrimResult::Fail);
     }
+    // Sealing changes object headers (tags) that every worker reads: it runs with the world
+    // stopped, like every other header change after allocation (ADR-015 §1, §5.2). The boot
+    // phase that calls it has one worker, so the stop is immediate there.
     let receiver = call.receiver(process);
     if receiver == special(heap, interp, special_objects::SMALLTALK)? {
-        let globals = special(heap, interp, special_objects::GLOBALS)?;
-        let bindings = rt_slot(heap, globals, globals_table::BINDINGS)?;
-        let size = rt_int(heap, globals, globals_table::SIZE)? as usize;
+        let stop = interp.stop_world(heap, process);
+        let globals = special(&stop, interp, special_objects::GLOBALS)?;
+        let bindings = rt_slot(&stop, globals, globals_table::BINDINGS)?;
+        let size = rt_int(&stop, globals, globals_table::SIZE)? as usize;
         for i in 0..size {
-            let binding = rt_slot(heap, bindings, i)?;
-            heap.set_tag(binding, Tag::IMMUTABLE);
+            let binding = rt_slot(&stop, bindings, i)?;
+            stop.set_tag(binding, Tag::IMMUTABLE);
         }
-        return Ok(PrimResult::Return(receiver));
+        drop(stop);
+        return Ok(PrimResult::Return(call.receiver(process)));
     }
-    let Some(mut declarations) = class_side_declarations(interp, heap, receiver)? else {
+    let Some(declarations) = class_side_declarations(interp, heap, receiver)? else {
         return Ok(PrimResult::Fail);
     };
+    // A metaclass without a record gets an empty one, allocated before the stop.
+    let mark = interp.scratch.len();
     if declarations == interp.nil {
         let array_class = interp.require_class(well_known_classes::ARRAY)?;
-        declarations = interp.alloc(
+        let fresh = interp.alloc(
             heap,
             process,
             AllocRequest::pointers(array_class, 0).with_tag(Tag::RUNTIME),
         )?;
-        let metaclass = interp.class_of(heap, call.receiver(process))?;
-        rt_set_slot(
-            heap,
-            metaclass,
-            class_object::CLASS_SIDE_DECLARATIONS,
-            declarations,
-        )?;
+        interp.scratch.push(fresh);
     }
+    let stop = interp.stop_world(heap, process);
     let class = call.receiver(process);
-    let bindings = rt_slot(heap, class, class_object::CLASS_VARIABLES)?;
+    let metaclass = interp.class_of(&stop, class)?;
+    let declarations = match interp.scratch.get(mark).copied() {
+        Some(fresh) => {
+            stop.set_slot(metaclass, class_object::CLASS_SIDE_DECLARATIONS, fresh);
+            fresh
+        }
+        None => rt_slot(&stop, metaclass, class_object::CLASS_SIDE_DECLARATIONS)?,
+    };
+    let bindings = rt_slot(&stop, class, class_object::CLASS_VARIABLES)?;
     if bindings.is_reference()
         && bindings != interp.nil
-        && heap.format(bindings) == Format::Pointers
+        && stop.format(bindings) == Format::Pointers
     {
-        for i in 0..heap.len(bindings) {
-            let binding = rt_slot(heap, bindings, i)?;
-            let key = rt_slot(heap, binding, global_binding::KEY)?;
-            let declared_var = (0..heap.len(declarations))
-                .any(|j| rt_slot(heap, declarations, j).is_ok_and(|name| name == key));
+        for i in 0..stop.len(bindings) {
+            let binding = rt_slot(&stop, bindings, i)?;
+            let key = rt_slot(&stop, binding, global_binding::KEY)?;
+            let declared_var = (0..stop.len(declarations))
+                .any(|j| rt_slot(&stop, declarations, j).is_ok_and(|name| name == key));
             if !declared_var {
-                heap.set_tag(binding, Tag::IMMUTABLE);
+                stop.set_tag(binding, Tag::IMMUTABLE);
             }
         }
     }
-    heap.set_tag(declarations, Tag::IMMUTABLE);
-    Ok(PrimResult::Return(class))
+    stop.set_tag(declarations, Tag::IMMUTABLE);
+    drop(stop);
+    interp.scratch.truncate(mark);
+    Ok(PrimResult::Return(call.receiver(process)))
 }
 
 /// `RuntimeDiagnostics class >> codeModificationEpoch` and `isSealed:` (§31 diagnostics;

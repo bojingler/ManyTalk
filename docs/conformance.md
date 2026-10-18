@@ -677,7 +677,8 @@ python3 tools/conformance_results.py build/results.json build/results-fi.json bu
 #    fault-injection build; the Rust rows over 1000 seeds, merged into the soak file
 ./target/release/manytalk test --parallel --seeds 1..1000 --filter Conformance- \
     --filter Examples-ProgrammingModel --filter SchedulerTest --filter ConcurrencyFacilitiesTest \
-    --filter HandOverTest --filter SharedCellLitmusTest --coverage -o build/results-soak.json
+    --filter HandOverTest --filter SharedCellLitmusTest --filter TaskSchedulingTest \
+    --filter RuntimeTablesTest --coverage -o build/results-soak.json
 ./target/fi/release/manytalk test --parallel --seeds 1..1000 --filter ConformanceExhaustionTest \
     --coverage -o build/results-fi-soak.json
 MT_RESULTS=build/results-soak.json MT_SOAK_SEEDS=1000 cargo test -p mt-conformance --test ledger_rows
@@ -703,17 +704,25 @@ reference failure.
 
 **Why a selection.** The soak runs the packages that hold every test a stage-1 or stage-2 row
 lists — `Conformance-*` (the fault-injection tests skip in the plain build and run in the
-fault-injection build's soak) and `Examples-ProgrammingModel`. It adds four classes of
+fault-injection build's soak) and `Examples-ProgrammingModel`. It adds six classes of
 `Kernel-Tests`:
 
 - `SchedulerTest` and `ConcurrencyFacilitiesTest`, the executor's and the facilities' own suites;
 - `HandOverTest`, ADR-015's cross-worker visibility tests for the hand-overs H1, H2, H4 and H6;
 - `SharedCellLitmusTest`, the store-buffering, message-passing and IRIW litmus tests on executor
-  workers.
+  workers;
+- `TaskSchedulingTest`, `Task priority:` with its band changes and the pool designators of
+  `Task execute:on:` (ADR-011 C.4, H.1; M2's exit);
+- `RuntimeTablesTest`, the paths that change runtime-shared tables run from several processes at
+  once — symbols interned through `asSymbol` and the live compiler, value classes defined and
+  published as code modifications — checking symbol identity, `subclasses` and the class table
+  (ADR-015 H7; M2's exit).
 
-The 170 tests take 519 s over 1000 seeds under 15 workers, about 0.5 s per seed (load
-average 4–11; 168 tests and 524 s before the merge with ADR-012 to ADR-014). The whole suite takes 76 s per seed in parallel mode,
-because a few Kernel and Web-Server tests run for seconds, so 1000 seeds of it would take a day.
+The 182 tests take 533 s over 1000 seeds under 15 workers, about 0.5 s per seed, with a peak
+resident size of 333 MB (load average 3.9–5.5; 170 tests and 519 s before M2's exit, 168 tests
+and 524 s before the merge with ADR-012 to ADR-014). The whole suite takes 82 s per seed in
+parallel mode, because a few Kernel and Web-Server tests run for seconds, so 1000 seeds of it
+would take a day.
 The full suite runs once under each executor instead: `manytalk test --parallel --timeout 120`
 must report the same counts as `manytalk test`. `WebSocketFrameTest>>testSixtyFourBitLength` alone
 runs for more than the 10 s default limit of parallel mode.

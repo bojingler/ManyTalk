@@ -607,6 +607,11 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::Diagnostics,
         concurrency::collect_garbage,
     ),
+    entry(
+        "classTableIncludes",
+        E::Diagnostics,
+        objects::class_table_includes,
+    ),
     entry("faultInject", E::Diagnostics, concurrency::fault_inject),
     entry(
         "childCreate",
@@ -763,10 +768,11 @@ mod tests {
         sorted.dedup();
         assert_eq!(sorted.len(), names.len(), "duplicate primitive names");
         // The kernel table of `corpus/PRIMITIVES.md` (`transcriptTake` included, the
-        // `bindingsSeal` and `codeModificationState` of ADR-014, and the `collectGarbage` of M2
-        // slice 2 for the H2 hand-over tests of ADR-015), the twelve `Web-*` host primitives and
-        // the twelve concurrency primitives of M2 slice 1.
-        assert_eq!(PRIMITIVES.len(), 127 + 12 + 12);
+        // `bindingsSeal` and `codeModificationState` of ADR-014, the `collectGarbage` of M2
+        // slice 2 for the H2 hand-over tests of ADR-015 and the `classTableIncludes` of M2's
+        // exit), the twelve `Web-*` host primitives and the twelve concurrency primitives of M2
+        // slice 1.
+        assert_eq!(PRIMITIVES.len(), 128 + 12 + 12);
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();
         assert_eq!(registry.len(), PRIMITIVES.len());

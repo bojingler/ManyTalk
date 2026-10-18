@@ -354,8 +354,11 @@ pub mod process_object {
     pub const PID: usize = 0;
     /// String naming the process, or `nil`.
     pub const NAME: usize = 1;
-    /// SmallInteger: the base priority band (0 low, 1 normal, 2 high; §6.6, ADR-011 A.1) for the
-    /// own-process accessors; `nil` until the scheduler records it (M2).
+    /// SmallInteger: the base priority band (0 low, 1 normal, 2 high; §6.6, ADR-011 A.1) the
+    /// process was created with (a child's is its creator's, §6.2); `nil` until the scheduler
+    /// records it. The band the process runs in now is the scheduler's (`Task >> priority:`
+    /// changes it there, never in the child's own objects), and `Process >> priority` answers
+    /// that one.
     pub const BAND: usize = 2;
     /// Number of slots.
     pub const SLOT_COUNT: usize = 3;
@@ -646,6 +649,10 @@ pub mod future_object {
 /// independent child; every use checks [`task_object::PRINCIPAL`] against the active process and fails with
 /// `OwnershipError` otherwise, and a boundary rejects it (ADR-011 C.5). Runtime-protected, no
 /// corpus instance variables.
+///
+/// [`PRIORITY`](task_object::PRIORITY) was appended at M2's exit (`Task >> priority`, ADR-011
+/// C.4) without a layout-version change: a `Task` is owner-bound, so no global, class-side
+/// variable or shared cell may hold one (ADR-011 E.3) and no image contains one.
 pub mod task_object {
     /// SmallInteger: the packed `ChildIdx`, or `nil` once terminal.
     pub const CHILD: usize = 0;
@@ -657,8 +664,12 @@ pub mod task_object {
     pub const PERMISSIONS: usize = 3;
     /// Array of two SmallIntegers: the inclusive band range `priority:` accepts.
     pub const PRIORITY_RANGE: usize = 4;
+    /// SmallInteger: the child's base priority (its band, §8.11.6), as the principal last set
+    /// it or the child inherited it; kept once the task is terminal, so `priority` answers the
+    /// base priority the task ran with.
+    pub const PRIORITY: usize = 5;
     /// Number of slots.
-    pub const SLOT_COUNT: usize = 5;
+    pub const SLOT_COUNT: usize = 6;
     /// [`PERMISSIONS`] bit: the holder may change the base priority within [`PRIORITY_RANGE`].
     pub const PERMISSION_PRIORITY: i64 = 1;
 }
@@ -975,6 +986,7 @@ mod tests {
                 task_object::OBSERVATION,
                 task_object::PERMISSIONS,
                 task_object::PRIORITY_RANGE,
+                task_object::PRIORITY,
             ],
             task_object::SLOT_COUNT,
         );

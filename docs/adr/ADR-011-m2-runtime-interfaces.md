@@ -1198,6 +1198,123 @@ cores, the spike's machine), `manytalk` release build; each figure gives its loa
     are therefore what the exit criterion needs below about 100 µs. The criterion's "≥ 10 µs"
     granularity is not met by this slice.
 
+**M2 exit measurements (WS-A3, 2026-10-18).** The same machine and the same futures demo as
+slice 2 — `manytalk run [--parallel --workers N] --eval '...'`, medians of three runs, the
+speed-up being the inline time over the futures time. *Before* is the slice-2 binary as merged
+(c6fc730), *after* this change; both were measured in one session, one after the other. Each
+figure gives the one-minute load average at its start and its end. macOS counts runnable
+threads, the benchmark's own included: the slice-2 binary's 1 µs row on 15 workers drove it to
+38 with wake storms. The evaluated program, with K, B and L set per row:
+
+    | k := 100000  b := 10000  l := 50  t0  inline  t1  futures  var total  var fsum |
+    t0 := SystemClock monotonicMillis.
+    total := 0.
+    1 to: k do: [:j | | var acc | acc := 0. 1 to: l do: [:i | acc := acc + (i * 2)].
+        total := total + acc].
+    inline := SystemClock monotonicMillis - t0.
+    t1 := SystemClock monotonicMillis.
+    fsum := 0.
+    1 to: k by: b do: [:start | | batch |
+        batch := (1 to: b) collect: [:j |
+            [ | var acc | acc := 0. 1 to: l do: [:i | acc := acc + (i * 2)]. acc ] future ].
+        batch do: [:f | fsum := fsum + f value]].
+    futures := SystemClock monotonicMillis - t1.
+    { inline. futures. total = fsum }
+
+The rows are slice 2's: L = 50, 500 and 5000 give bodies of about 10 µs, 100 µs and 1 ms, with
+K = 100 000, 10 000 and 1000 and B = 10 000, 10 000 and 1000. A 1 µs row is added: L = 5,
+K = 200 000, B = 10 000 (a million futures exceed `run`'s step budget in reference mode).
+
+| Body | Executor | Inline ms | Before: futures ms | speed-up | After: futures ms | speed-up | Load before | Load after |
+|---|---|---|---|---|---|---|---|---|
+| 10 µs | reference | 1041 | 1477 | 0.70× | 1460 | 0.71× | 4.1–3.9 | 4.5–4.0 |
+|  | parallel, 1 worker | 1038 | 1426 | 0.74× | 1431 | 0.73× | 3.9–3.7 | 4.0–3.8 |
+|  | 2 workers | 1045 | 792 | 1.31× | 769 | 1.36× | 3.7–3.7 | 3.8–3.6 |
+|  | 4 workers | 1048 | 495 | 2.09× | 434 | 2.41× | 3.7–3.6 | 3.6–3.4 |
+|  | 8 workers | 1044 | 1871 | 0.56× | 522 | 2.00× | 3.6–3.5 | 3.4–3.5 |
+|  | 15 workers | 1037 | 4044 | 0.26× | 531 | 1.95× | 3.5–5.0 | 3.5–3.4 |
+| 100 µs | reference | 1027 | 1078 | 0.95× | 1088 | 0.94× | 5.0–4.8 | 3.4–4.0 |
+|  | parallel, 1 worker | 1022 | 1077 | 0.94× | 1082 | 0.94× | 4.8–4.8 | 4.0–6.0 |
+|  | 2 workers | 1021 | 543 | 1.90× | 548 | 1.86× | 4.8–4.6 | 6.0–5.9 |
+|  | 4 workers | 1030 | 281 | 3.66× | 279 | 3.69× | 4.6–4.8 | 5.9–5.9 |
+|  | 8 workers | 1033 | 168 | 6.08× | 156 | 6.62× | 4.8–4.6 | 5.9–5.7 |
+|  | 15 workers | 1035 | 177 | 5.85× | 101 | 10.25× | 4.6–4.6 | 5.7–5.4 |
+| 1 ms | reference | 1046 | 1050 | 0.98× | 1040 | 1.01× | 4.6–4.4 | 5.4–5.0 |
+|  | parallel, 1 worker | 1039 | 1051 | 1.00× | 1039 | 1.00× | 4.4–4.1 | 5.0–4.7 |
+|  | 2 workers | 1046 | 527 | 1.99× | 526 | 1.99× | 4.1–4.2 | 4.7–4.5 |
+|  | 4 workers | 1063 | 267 | 3.86× | 269 | 3.95× | 4.2–4.2 | 4.5–4.7 |
+|  | 8 workers | 1046 | 144 | 7.39× | 138 | 7.58× | 4.2–4.3 | 4.7–4.9 |
+|  | 15 workers | 1043 | 96 | 11.07× | 87 | 11.99× | 4.3–4.4 | 4.9–4.9 |
+| 1 µs | reference | 273 | 1057 | 0.26× | 1044 | 0.26× | 4.4–4.4 | 4.9–4.6 |
+|  | parallel, 1 worker | 269 | 1031 | 0.27× | 1021 | 0.26× | 4.4–4.3 | 4.6–4.3 |
+|  | 2 workers | 268 | 2341 | 0.12× | 805 | 0.33× | 4.3–4.3 | 4.3–4.1 |
+|  | 4 workers | 269 | 3500 | 0.08× | 825 | 0.33× | 4.3–4.6 | 4.1–4.1 |
+|  | 8 workers | 273 | 4775 | 0.06× | 894 | 0.31× | 4.6–5.9 | 4.1–4.4 |
+|  | 15 workers | 272 | 8955 | 0.03× | 879 | 0.31× | 5.9–38.4 | 4.4–4.1 |
+
+*Parallel creation.* The same bodies, created by 20 producer futures instead of by the
+top-level process: each producer makes K / 20 children in batches of 500 and sums them, and the
+top-level process sums the producers (K = 100 000; the inline loop as above):
+
+    producers := (1 to: p) collect: [:q | [ | var sum | sum := 0.
+        1 to: k // p by: 500 do: [:start | | batch |
+            batch := (1 to: 500) collect: [:j |
+                [ | var acc | acc := 0. 1 to: l do: [:i | acc := acc + (i * 2)]. acc ] future ].
+            batch do: [:f | sum := sum + f value]].
+        sum ] future ].
+    fsum := 0.
+    producers do: [:f | fsum := fsum + f value].
+
+| Body | Executor | Inline ms | Before: futures ms | speed-up | After: futures ms | speed-up | Load before | Load after |
+|---|---|---|---|---|---|---|---|---|
+| 10 µs | reference | 1054 | 1505 | 0.69× | 1494 | 0.71× | 4.9–4.5 | 5.0–4.8 |
+|  | parallel, 1 worker | 1040 | 1473 | 0.71× | 1472 | 0.71× | 4.5–4.3 | 4.8–5.0 |
+|  | 2 workers | 1046 | 768 | 1.36× | 762 | 1.37× | 4.3–4.7 | 5.0–5.0 |
+|  | 4 workers | 1051 | 422 | 2.49× | 401 | 2.62× | 4.7–4.5 | 5.0–5.3 |
+|  | 8 workers | 1051 | 419 | 2.49× | 240 | 4.38× | 4.5–4.6 | 5.3–5.2 |
+|  | 15 workers | 1047 | 634 | 1.63× | 172 | 6.09× | 4.6–4.3 | 5.2–5.1 |
+| 1 µs | reference | 136 | 552 | 0.24× | 547 | 0.25× | 4.3–4.1 | 5.1–5.1 |
+|  | parallel, 1 worker | 135 | 532 | 0.25× | 533 | 0.25× | 4.1–4.1 | 5.1–5.1 |
+|  | 2 workers | 136 | 320 | 0.42× | 300 | 0.45× | 4.1–4.1 | 5.1–5.1 |
+|  | 4 workers | 135 | 255 | 0.53× | 168 | 0.80× | 4.1–4.1 | 5.1–5.1 |
+|  | 8 workers | 137 | 434 | 0.31× | 124 | 1.10× | 4.1–3.9 | 5.1–5.1 |
+|  | 15 workers | 136 | 655 | 0.21× | 119 | 1.14× | 3.9–3.9 | 5.1–5.1 |
+
+- *Long and medium bodies.* Futures of 1 ms reach 12.0× on 15 workers (11.1× before), close to
+  the roughly 14× this machine allows (the spike's measure, four of its 16 cores being
+  efficiency cores). Futures of 100 µs reach 10.3× on 15 workers (5.9× before, where 8 workers
+  were faster than 15).
+- *Short bodies from one producer.* Futures of 10 µs no longer collapse: 2.4× on 4 workers and
+  2.0× on 8 and on 15 (before: 2.1×, 0.56× and 0.26×). Futures of 1 µs stay at 0.31–0.33× from 2
+  to 15 workers (before: 0.12× falling to 0.03×). **The goal — 10 µs futures scaling with the
+  worker count, 1 µs futures scaling with batch stealing — is not met for this program.** The
+  limit is its one producer, which creates, awaits and sums every future itself. On 15 workers
+  its loop takes 5.3 µs per future (531 ms for 100 000). Creating a trivial future alone costs
+  it 3.1–3.3 µs on one worker and 3.5–3.9 µs on 15 (100 000 `[ j ] future` in batches of 10 000,
+  the creation loop timed alone). A 10 µs body therefore keeps about two other workers busy
+  whatever their number, and a 1 µs body less than one.
+- *Short bodies from 20 producers.* With creation spread over the workers the executor scales:
+  10 µs futures reach 6.1× on 15 workers (1.6× before) and 1 µs futures 1.1× (0.21× before).
+  What bounds them is the cost of a future itself, not the scheduler. On one worker a future
+  costs 3.9 µs of overhead beside its body — creation, the child's start and settlement, `value`
+  — as before this change, since the changes removed contention, not single-thread cost. Beside
+  a 1 µs body that leaves at most about a quarter of the workers' time for bodies. On 15 workers
+  the same work also takes more CPU time: the parallel-creation futures of 10 µs take 1.46 s of
+  CPU time on one worker and 2.3–2.4 s on 15 (`/usr/bin/time`, the futures part alone), a factor
+  of 1.6, which the profile below locates.
+- *Where the time goes on 15 workers* (macOS `sample`, the parallel-creation program with a
+  million bodies of 10 µs): of 8130 samples over the 15 workers, the dispatch loop takes 78 %
+  (child creation 13 %, settlement 6 %); workers parked at the safepoints of collections 7 %;
+  the ledger's child-shard locks 3 %; the authority tables' lock — written by every child's
+  region creation, read by boundary validation — 2 %; the deque and injection-queue locks about
+  1 %; sleeping idle workers 2 %.
+- *The soak and the suite.* The 1000-seed soak of `docs/conformance.md` — 182 test methods over
+  1000 seeds on 15 workers — passes in 533 s with a peak resident size of 333 MB (load average
+  3.9 at the start, 5.5 at the end; slice 2: 351 MB). A first version of the threshold rule let
+  the same soak reach 4.1 GB (notes, "Heap"). The whole suite takes 83 s under the reference
+  executor and 82 s under the parallel executor on 15 workers, with the same counts: 545 tests,
+  538 passing, 7 skipped.
+
 From M0: the versioned-cell budget of ADR-006 (shared read ≤ 1 ns, write without tick ≤ 2 ns
 in-cluster) and the barrier budget of ADR-002 (2.2–2.4 % in dispatch-bound code) are the
 numbers E.2 and E.3 must stay within.
@@ -2295,6 +2412,8 @@ ADR-015 and their implementations) met in one merge. Decisions beyond the textua
       reader on another worker relies on address dependency to see the grown arrays.
     - *The fix:* it joins the code-modification world stop as `addSelector:withMethod:` did:
       allocate first, then publish inside the stop.
+  - Both are closed by M2's exit (WS-A3; "Implementation notes (M2 exit)" below), with tests
+    that run the two paths concurrently in the soak.
 - **Verification of the merged tree:** `scripts/check.sh` green; the whole suite 533 tests, 526
   passing, 7 skipped under each executor (76 s reference, 78 s parallel on 15 workers); the
   fault-injection build 7 of 7; the Rust rows 3 of 3; the soak 170 tests over seeds 1..1000 with 163
@@ -2306,6 +2425,214 @@ ADR-015 and their implementations) met in one merge. Decisions beyond the textua
   while the first evaluated for 3.4 s). The boot phase seals 236 of 236 class sides, 4 of 6 class
   variables and 239 of 239 globals.
 
+## Implementation notes (M2 exit, WS-A3, 2026-10-18)
+
+M2's exit needed three things: short futures that scale, `Task priority:` with pools, and the
+parallel safety of the code paths that change runtime tables. The measurements are in Evidence
+("M2 exit measurements"). Reference mode is unchanged: `manytalk test --filter Scheduler --seed
+7` prints the same checkpoint trace as before, and the suite's counts changed only by the new
+tests. Where the code departs from the record, the departure and its reason:
+
+**Short futures: what the profile showed.** The slice-2 program on 15 workers spent 97 % of its
+samples waiting for locks or for work, and less than 3 % interpreting. In order of cost:
+
+- *The idle protocol.* Idle workers slept on one condition variable under the injection queue's
+  mutex. Every woken worker took that mutex again and locked every deque to test for work.
+- *Steals.* A thief locked every victim's deque in turn and took one task. It checked the
+  task's pool through the global slot table while it held the victim's lock.
+- *Wakes.* Every child's settlement woke every idle worker (`notify_all`), and every spawn took
+  the injection queue's lock to reserve capacity.
+- *The host.* Worker 0 ran the deadlock report, which locks every queue, before every idle wait.
+
+Once those were gone, global locks that every child creation and settlement took became the
+limit: the ledger's three slab mutexes, the checkpoint lock of `#childAccepted`, and — slice 2's
+one per-allocation shared lock — the heap's worker-slot `RwLock`, read inside the TLAB size
+computation at every allocation. The chunk table's lock at every idle wait came last.
+
+**Short futures: what changed** (parallel mode; the reference paths are untouched).
+
+- *Slot table.* 64 shards of hash maps instead of one `RwLock<Vec>`. A lookup read-locks one
+  shard, and a forgotten slot leaves no entry, so a long run keeps only its live processes.
+- *Run queues.* Each deque and each injection queue mirrors its length in an atomic that the
+  lock guard rewrites on release (sequentially consistent). Thieves and idle workers read
+  emptiness without locking.
+- *Batch stealing* (Evidence: "half the victim's queue"). A thief `try_lock`s the first
+  non-empty deque of its pool from a rotating start and takes its front half — the oldest work,
+  highest band first. It runs the first process and keeps the rest, in order, in its own deque.
+  The owner keeps popping its front, so each deque stays FIFO per band (§27.2).
+- *Spawning into idle workers* (Evidence: "bulk spawn into the stealers' deques or the
+  injector"). Smalltalk creates futures one at a time, so there is no batch to hand over; the
+  departure is that each child is placed on its own. It goes straight into the deque of a
+  **spinning** idle worker of its pool, claimed by clearing that worker's idle bit, so nobody
+  has to steal it and nobody has to be woken. Without a spinner it goes to the pool's injection
+  queue, or to the creator's own deque when the injection queue's lock is contended. The
+  creator's own deque therefore stays empty and its quantum can run on.
+- *Injection queues.* One per pool. A worker takes one process and a share of the rest (length
+  over the pool's workers), and every eighth pick looks at the injection queue before its own
+  deque, so a worker whose deque never empties still serves it (§27.2 across queues).
+- *Idle protocol.* An idle worker sets its bit and polls for up to 512 rounds, yielding every
+  64. At most four workers of a pool poll at once. Then it parks on its own thread for the 2 ms
+  slice in which timers fire. A push claims one idle worker and unparks it if it sleeps — one
+  wake per push, and none while a worker of the pool polls, since a polling worker finds the
+  process itself. The last poller to find work wakes a successor, so the next push meets a
+  poller instead of paying a wake. A worker that slept a whole slice unclaimed sleeps at once
+  next time. *Lost wakes:* the announcement and the queue lengths are sequentially consistent
+  (a Dekker pair), as are the claim and the sleeping flag. Either the worker's last look sees
+  the pushed process, or the pusher sees the worker and claims it, and an unpark before the park
+  makes the park return at once. The slice-2 protections (`wake_pending` left set in parallel
+  mode, endpoint waiters registered only on `Pending`, deferred claimer wakes) are kept.
+- *Run on.* A process whose quantum ended runs on, up to 64 quanta, while its worker's deque is
+  empty and the injection queue is empty or has an idle taker
+  (`Scheduler::may_run_on`). Requeueing it would only expose it to a thief.
+- *Fewer wakes and checks.* A child's settlement wakes nobody; only a host process's settlement
+  or quiescence (no live process left) rouses the idle workers. Timers and parked settlements
+  are counted in atomics, so the executor's every pick takes no lock when there are none. The
+  host suspects a deadlock only after an idle slice brought no work.
+- *Checkpoints.* Without an installed script, a checkpoint pass in parallel mode records its
+  arrival — an epoch per name — and its trace entry, timestamped, in the passing worker's own
+  log. It takes no shared lock. `Checkpoint await:` counts itself before it looks for the
+  arrival, and a pass looks for awaiters after it records, so either the awaiter sees the
+  arrival or the pass takes the lock and wakes it. `checkpointTrace` merges the logs by time.
+  Reference mode keeps the one locked trace.
+- *Ledger.* Child records live in 16 shards, each behind its own lock. A `ChildIdx` slot is
+  `local · 16 + shard`, and a thread reserves round the shards from an offset of its own.
+  Admission is a compare-exchange on atomic "live plus reserved" counts against the capacities,
+  so `live + reserved <= capacity` holds without a lock. The attempt log of `Ledger::check` is
+  kept in the fault-injection build or when a test switches it on (G requirement 3: no shared
+  per-admission structure on the production path). The endpoint sweep of a settlement is
+  skipped while no endpoint exists. `settlement_barrier` takes every shard's lock once.
+- *Heap.* The worker count is an atomic, and the TLAB size is computed on the slow path only;
+  the fast path reads no shared state. A worker publishes its TLAB top into the chunk table only
+  when it changed. The copy is single-threaded and stops everyone, and under N allocating
+  workers a fixed threshold made collection N times as frequent. So with several workers a
+  collection that a full space forced also doubles the threshold when the mutators ran for less
+  than eight pauses since the previous collection — up to the initial threshold times the number
+  of workers, one worker's budget each (8 MB per worker by default). A requested collection
+  (`collectGarbage`, the stress mode, an image save) never grows it by time, and one worker
+  keeps the space-based rule alone, so reference mode collects where it always did. *A defect
+  the soak found:* a first version had neither the cause nor the bound, and `HandOverTest`'s
+  explicit collections, run back to back, read as pressure: the threshold doubled up to the
+  2 GB reservation and the 1000-seed soak peaked at 4.1 GB resident. With both, a 300-seed
+  soak peaks at 102 MB, and the 1000-seed soak's figure is in Evidence.
+- *Executor.* A process carries `hosted`, `marked_running` and `transfer_endpoint`, so its
+  settlement looks up no shared table for them (`World.hosted` is gone).
+
+**Chase–Lev: not adopted.** The record makes it conditional on the mutex being the limit once
+batch stealing and bulk spawn are in. It is not: profiled on 15 workers creating futures in
+parallel, the deque and injection-queue locks account for about 1 % of the workers' samples.
+The dispatch loop takes 78 %; the shared costs that remain are the single-threaded collection
+(7 % parked at safepoints), the ledger's child shards (3 %) and the authority tables' lock,
+which every child's region creation takes for writing and boundary validation for reading
+(2 %). ADR-007 stays unchanged.
+
+**Short futures: the goal.** It is met for bodies of 100 µs and more, and short bodies scale
+once creation is parallel; it is not met for the slice-2 program's 10 µs and 1 µs rows. On 15
+workers, 1 ms futures went from 11.1× to 12.0× and 100 µs futures from 5.9× to 10.3×. The
+single-producer 10 µs futures no longer collapse — 2.4× on 4 workers, 2.0× on 15, where slice 2
+fell to 0.26× — but they do not scale with the worker count either, and 1 µs futures stay at
+0.3×. That program has one producer, which creates, awaits and sums every future itself: about
+5 µs of its own time per future on 15 workers. A 10 µs body therefore keeps about two other
+workers busy whatever their number, and a 1 µs body less than one. Created by 20 producers, the
+same 10 µs bodies reach 6.1× on 15 workers (1.6× before) and 1 µs bodies 1.1× (0.21×).
+What bounds those is the cost of a future itself — about 3.9 µs of overhead per future on one
+worker, unchanged by this work — and the extra CPU time the same work takes on 15 workers, not
+the scheduler. The figures are in Evidence ("M2 exit measurements"). Reaching the spike's
+12–14× for 10 µs bodies would need a future that costs well under a microsecond, which is
+interpreter and primitive work beyond M2's exit (owner question).
+
+**`Task priority:` (C.4 `taskPriority`, `taskSetPriority`; §6.2, §6.6, §8.11.6).**
+
+- A base priority is a band: 0 low, 1 normal, 2 high. A child inherits its creator's band
+  (§6.2); slice 1 put every child in band 1.
+- The `Task` handle records its permission. `PERMISSIONS` holds `PERMISSION_PRIORITY`,
+  `PRIORITY_RANGE` is `#(0 2)`, and a new slot `task_object.PRIORITY` holds the band.
+  `RUNTIME_LAYOUT_VERSION` stays 2: a `Task` is owner-bound, so no global, class-side variable
+  or shared cell may hold one (E.3), and no image contains one (ADR-005 note).
+- `priority:` checks, in order, before any effect: the principal (`OwnershipError`, §8.11.8),
+  a transaction (`TransactionEffectError`, §8.11.6), the permission (`OwnershipError`) and the
+  range (`InvalidPriority`).
+- It then changes the ledger record's `base_priority`, the scheduler slot and the handle's
+  `PRIORITY` together. Once the task's outcome is observable — the observation's `STATE` read
+  with acquire — `priority:` is a no-op for the principal, as cancelling a terminal target is
+  (§8.11.4), and `priority` keeps answering the band the task ran with.
+- *The band-change protocol* is `Scheduler::set_band`. The slot's band is stored (sequentially
+  consistent) and every push reads it. A queued process moves into the new band of its queue at
+  the back: the queue its slot's `queue_at` names, or the one queue in reference mode. A
+  waiting process is queued in the new band when woken; a running one when it next yields or
+  parks. A push that read the old band meanwhile relocates the process itself. A batch steal
+  places each stolen process by its slot's current band. Base priority affects latency only:
+  the weighted round-robin serves every band (§27.2), and settlement waits for no band.
+- `Process >> priority` answers the band the scheduler holds. A child's `Process` object keeps
+  the band it was created with in `BAND`, since the principal never writes another process's
+  objects (ADR-015 §5).
+- *Tests.* `Kernel-Tests.TaskSchedulingTest` (9 tests, both executors, also with a secondary
+  pool) covers inheritance; a waiting, a queued and a running child changing band; a grandchild
+  inheriting a changed band; the range; terminal tasks; and the pools. The reference executor
+  shows the band order deterministically in `mt-interp`'s
+  `base_priority_orders_the_bands_in_reference_mode`: two equal loops, one lowered to 0 and one
+  raised to 2, finish high band first under seeds 1 to 20, and swapping the priorities swaps
+  the order. `a_queued_task_moves_into_its_new_band` covers a child that has never run. The
+  scheduler's own tests cover relocation in both modes. No test asserts an order under the
+  parallel executor, where two bands run at once on different workers.
+
+**Pools (H.1, §6.6, §27.1–27.4).**
+
+- `Task execute:on:` and `execute:on:under:` take `#default` or `#secondary`; without `on:` a
+  child keeps its creator's pool (§6.2). A pool without workers, or another designator, is
+  refused with `InvalidArgument` before anything is created (§27.4: an unsatisfiable pool
+  configuration is rejected, never silently accepted).
+- `RuntimeDiagnostics processes` reports each process's pool as a seventh element.
+- *How the secondary pool gets its workers* is a decision the record left open. It is made as
+  the smallest one the specification allows, and is an owner question: `--secondary-pool N`
+  starts N worker threads of its own beside the default pool's N (ADR-003: "one default pool of
+  cores − 1 workers plus a flag-configured second pool"). They have their own deques and their
+  own injection queue, so eligibility is structural: a default worker never holds a secondary
+  process, and helping is pool-checked. The reference executor's one worker serves every pool;
+  a single physical worker is eligible for both, which keeps the pool's service promise.
+- A `Pool` class with a creation protocol still waits for M4's task scopes.
+
+**Parallel safety of the code paths that change runtime tables.**
+
+- *Symbols.* The symbol-table lock moved from `World` to `SharedHeap::symbols_lock`, below both
+  crates that intern. `Interpreter::intern` and `mt_boot::LiveHeap::intern_symbol` look up and
+  insert under it. Neither holds it across an allocation: the Symbol is allocated first (and a
+  doubled table, outside the lock, when the table is full), and under the lock the table is
+  searched again — a Symbol another worker interned meanwhile wins — and changed in place.
+  Every lookup (`find_symbol`, `symbol_named`, the live compiler's search) takes the lock too,
+  so none sees entries half shifted. The interpreter's lookup and insertion point are binary
+  searches now, as the live compiler's were: slice 2 scanned the table linearly without the
+  lock, and a linear scan under the lock would have serialized every worker's `asSymbol` for the
+  length of the table.
+- *Run-time value classes.* `mt_boot::define_value_class` creates the records, the class and
+  metaclass objects and the descriptor, and publishes nothing. The `valueClassDeclare` primitive
+  publishes them as a code modification (`publish_new_class`, H7): it allocates the larger
+  `SUBCLASSES` arrays of the superclass and its metaclass, and a larger `CLASS_TABLE` when
+  needed. With the world stopped it re-reads the current arrays, copies and extends them,
+  publishes them and advances the code-modification epoch. A preparation another definition
+  made stale is made again.
+- *The audit.* Every other primitive and host path that writes a runtime-shared table:
+  - global bindings and the globals table: `globalAtPut`, inside the stop since slice 2;
+  - method dictionaries: `behaviorInstallMethod` and `behaviorRemoveSelector`, also inside it;
+  - the sealing of bindings (`bindingsSeal`): it retags headers, which ADR-015 §5.2 confines to
+    handshake rounds, so it now runs inside a world stop too, although only the
+    single-worker boot phase calls it;
+  - class records in the heap's `ClassTable`: append-only under its definition mutex; only a
+    record not yet published is ever set;
+  - value descriptors: fresh objects with domain ids from an atomic generator;
+  - escape schemas: frozen at boot, no run-time writer;
+  - the `World`: every field behind its lock or an atomic.
+
+  No other path writes a table another worker reads. One diagnostic read is recorded, not
+  changed: `processesSnapshot` reads another process's `NAME` slot as one word (benign), and the
+  name may be a String that process owns.
+- *Tests.* `Kernel-Tests.RuntimeTablesTest` (3 tests, in the soak) interns fresh names from
+  several processes through `asSymbol` and `Compiler evaluate:` at once and checks one identity
+  per name. It defines value classes concurrently and checks `subclasses`, the metaclasses and
+  the class table, through the new diagnostic `RuntimeDiagnostics classTableIncludes:`
+  (primitive `classTableIncludes`, kernel table 128 + 12 + 12). A third test mixes both. Built
+  with the slice-2 binary, the same tests fail within the first seeds ("the selector is not
+  interned").
+
 ## Open questions
 
 - **Transcript fan-out through the host device** (H.5) is an interim until the M3 actor; the
@@ -2313,10 +2640,16 @@ ADR-015 and their implementations) met in one merge. Decisions beyond the textua
   because it moves tool logic into Rust (ADR-008 "Rust serves bytes only"). The owner may prefer
   to pull the Transcript actor forward into M2's tail instead. (Implemented as the interim by
   WS-E: the event follows the evaluation's reply instead of preceding it as the M1 listener did.)
-- **Settled children keep their scheduler slots** (WS-E's implementation notes): a long-running
-  `manytalk serve` grows by one slot and `Process` object per served request.
+- ~~**Settled children keep their scheduler slots** (WS-E's implementation notes): a long-running
+  `manytalk serve` grows by one slot and `Process` object per served request.~~ Slice 2 forgets a
+  settled child's process and slot (`Scheduler::forget_settled`) but left an empty entry per pid
+  in the slot vector; since M2's exit the sharded slot table drops the entry.
 - **Pools in M2**: one default pool plus a flag-configured second pool is the minimum that lets
   `Task execute:on:` exist; a `Pool` class with creation protocol is deferred to M4's task scopes.
+  M2's exit implements it with `--secondary-pool N` starting N workers of its own beside the
+  default pool's (notes "M2 exit"). Owner question: should the secondary pool's workers instead
+  be carved out of the default pool's cores − 1, so that the two pools never oversubscribe the
+  cores?
 - **`SharedDictionary` single-writer discipline** is convention, not enforcement; an
   owner-bound write path (`SharedStorageControl` as the only writer) would enforce it at the cost
   of making the control a non-bearer argument of every `at:put:`. Decide with WS-C's first use.
@@ -2329,3 +2662,10 @@ ADR-015 and their implementations) met in one merge. Decisions beyond the textua
   fits a SmallInteger; M5's per-boundary `TransactionFailure` reservation stays open.
 - **Deterministic service completions in reference mode**: external I/O is non-deterministic by
   nature; a recorded-completion replay (`--replay`) is M10's replay contract (§32), not M2.
+- **Short futures from one producer** (M2 exit; owner question). The scheduler no longer limits
+  them; the cost of a future does: about 3.9 µs of overhead on one worker and about 5 µs of the
+  producer's own time per future on 15 workers. The levers, with their share of the samples on
+  15 workers: the work of creation itself (`childCreate`'s capture and boundary work, 13 %),
+  parallel copying by the parked workers (the collection, 7 %), the ledger's child shards (3 %;
+  more shards or a per-worker reservation) and the authority tables' lock taken by every
+  child's region (2 %). Whether M2's exit waits for any of them is the owner's decision.

@@ -95,6 +95,7 @@ use mt_core::{
 };
 
 use crate::alloc::{Several, WorkerState};
+use crate::gc::Cause;
 use crate::handshake::{Handshake, RoundKind};
 use crate::space::{Shape, Space};
 
@@ -190,9 +191,17 @@ pub struct SharedHeap {
     spare_ids: Mutex<IdTable>,
     idgen: Mutex<IdGenerator>,
     slots: RwLock<Vec<Arc<WorkerSlot>>>,
+    /// `slots.len()`, readable without the lock: the TLAB size depends on it, and allocation
+    /// must not take a shared lock (ADR-011 Evidence: no shared per-allocation state).
+    slot_count: std::sync::atomic::AtomicU32,
     handshake: Handshake,
     collections: AtomicU64,
     stats: Mutex<GcStats>,
+    /// When the last collection ended (the leader's clock), for the threshold's time-based
+    /// growth under several workers (`collect_world`).
+    last_collection_end: Mutex<Option<std::time::Instant>>,
+    /// The symbol-table lock: see [`SharedHeap::symbols_lock`].
+    symbols: Mutex<()>,
     /// Collect at every n-th allocation of each worker (0 = never; `gc_stress` is n = 1).
     stress_every: std::sync::atomic::AtomicU32,
     fault_armed: AtomicBool,
@@ -244,9 +253,12 @@ impl SharedHeap {
                     .map(|i| Arc::new(WorkerSlot::new(i)))
                     .collect(),
             ),
+            slot_count: std::sync::atomic::AtomicU32::new(config.workers),
             handshake: Handshake::new(),
             collections: AtomicU64::new(0),
             stats: Mutex::new(GcStats::default()),
+            last_collection_end: Mutex::new(None),
+            symbols: Mutex::new(()),
             stress_every: std::sync::atomic::AtomicU32::new(u32::from(config.gc_stress)),
             fault_armed: AtomicBool::new(false),
             fault: Mutex::new(None),
@@ -265,6 +277,8 @@ impl SharedHeap {
         drop(lock(&self.spare_ids));
         drop(lock(&self.idgen));
         drop(lock(&self.stats));
+        drop(lock(&self.last_collection_end));
+        drop(lock(&self.symbols));
         drop(lock(&self.fault));
         drop(self.slots.read().unwrap_or_else(PoisonError::into_inner));
     }
@@ -313,6 +327,7 @@ impl SharedHeap {
             collections_seen: self.collections(),
             stress_count: 0,
             stopping: false,
+            published: std::cell::Cell::new(None),
         }
     }
 
@@ -324,14 +339,26 @@ impl SharedHeap {
             let id = slots.len() as u32;
             slots.push(Arc::new(WorkerSlot::new(id)));
         }
+        self.slot_count.store(slots.len() as u32, Ordering::Release);
     }
 
-    /// Number of worker slots.
+    /// Number of worker slots (one atomic load).
     pub fn worker_count(&self) -> u32 {
-        self.slots
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .len() as u32
+        self.slot_count.load(Ordering::Acquire)
+    }
+
+    /// The lock of the image's symbol table (`special_objects::SYMBOL_TABLE`), the one table
+    /// every interning path shares: the interpreter's `Interpreter::intern` and the live
+    /// compiler's `LiveHeap::intern_symbol` (`mt-boot`) both look a name up and insert it
+    /// under it, so two workers never insert the same Symbol twice or lose an insertion, and a
+    /// lookup never sees the entries half shifted (ADR-015: the table is runtime-protected
+    /// metadata, changed under its own lock). It lives here, below both crates. The discipline:
+    /// it is held only around reads and in-place writes of the table and **never across an
+    /// allocation** — an allocation is a GC point, and a worker that holds the lock while it
+    /// waits for a collection round would block every other worker that wants the lock before
+    /// its next safepoint.
+    pub fn symbols_lock(&self) -> MutexGuard<'_, ()> {
+        lock(&self.symbols)
     }
 
     /// The handshake slot of `worker`, if it exists.
@@ -851,6 +878,9 @@ pub struct Heap {
     /// Whether this worker holds the world stopped ([`Heap::stop_world`]): it may not allocate,
     /// since it could not collect inside its own round.
     pub(crate) stopping: bool,
+    /// What `publish_tlab` last wrote into the chunk table — `(collections_seen, chunk, top)`
+    /// of a single allocation frame — so that an unchanged TLAB is not published again.
+    pub(crate) published: std::cell::Cell<Option<(u64, usize, usize)>>,
 }
 
 impl std::fmt::Debug for Heap {
@@ -996,13 +1026,15 @@ impl Heap {
 
     /// Leads a round of `kind` with the world stopped: takes leadership (parking through the
     /// rounds of other requesters meanwhile), waits until every other worker is parked or held,
-    /// collects when `kind` is a collection (tracing `roots`, the lent roots and the heap's own),
-    /// runs `f`, releases everyone. Answers `true` when this call led a collection and `false`
-    /// when it parked through another requester's round instead (the caller re-evaluates).
+    /// collects when `kind` is a collection (tracing `roots`, the lent roots and the heap's own;
+    /// `cause` says why, for the threshold), runs `f`, releases everyone. Answers `true` when
+    /// this call led a collection and `false` when it parked through another requester's round
+    /// instead (the caller re-evaluates).
     pub(crate) fn lead(
         &mut self,
         roots: &mut [&mut dyn Roots],
         kind: RoundKind,
+        cause: Cause,
         f: impl FnOnce(&mut Heap, &mut [&mut dyn Roots]),
     ) -> bool {
         debug_assert!(
@@ -1021,7 +1053,7 @@ impl Heap {
         self.shared.handshake.wait_parked(&others);
         self.publish_tlab();
         if kind == RoundKind::Collect {
-            self.shared.collect_world(roots, &others);
+            self.shared.collect_world(roots, &others, cause);
         }
         f(self, roots);
         self.refresh();
@@ -1039,9 +1071,12 @@ impl Heap {
         f: impl FnOnce(&mut Heap, &mut [&mut dyn Roots]),
     ) {
         let mut f = Some(f);
-        while !self.lead(roots, RoundKind::Quiesce, |heap, roots| {
-            f.take().expect("led once")(heap, roots)
-        }) {}
+        while !self.lead(
+            roots,
+            RoundKind::Quiesce,
+            Cause::Requested,
+            |heap, roots| f.take().expect("led once")(heap, roots),
+        ) {}
     }
 
     /// Stop-the-world semispace collection, led by this worker: every oop reachable from
@@ -1050,7 +1085,7 @@ impl Heap {
     /// `IdTable` is rebuilt for the survivors with HAS_ID; weak slots and references into
     /// discarded chunks are cleared to `nil`; every worker's TLAB is gone afterwards.
     pub fn collect(&mut self, roots: &mut [&mut dyn Roots]) {
-        while !self.lead(roots, RoundKind::Collect, |_, _| ()) {}
+        while !self.lead(roots, RoundKind::Collect, Cause::Requested, |_, _| ()) {}
     }
 
     /// The safepoint of the dispatch loop (ADR-011 A.2): when [`Heap::attention`] has
@@ -1232,6 +1267,49 @@ mod tests {
         assert_eq!(worker.join().unwrap(), heap.nil());
         assert_eq!(heap.epoch(), 2);
         assert!(!heap.in_progress());
+    }
+
+    #[test]
+    fn the_threshold_grows_by_time_only_under_pressure_and_at_most_one_budget_per_worker() {
+        // Two workers attached: the time-based rule of `collect_world` applies. Worker 1 idles
+        // (held around every round) while worker 0 collects.
+        let heap = Heap::new(HeapConfig {
+            initial_words: 1 << 12,
+            max_words: 1 << 16,
+            workers: 2,
+            ..HeapConfig::default()
+        });
+        let class = heap.classes_mut().define(record()).unwrap();
+        let mut other = Arc::clone(heap.shared()).attach(WorkerId(1));
+        let done = Arc::new(AtomicBool::new(false));
+        let worker = {
+            let done = Arc::clone(&done);
+            std::thread::spawn(move || {
+                let mut roots = RootSet::new();
+                other.idle(&mut [&mut roots], || {
+                    while !done.load(Ordering::Acquire) {
+                        std::thread::yield_now();
+                    }
+                });
+            })
+        };
+        let mut heap = heap;
+        let mut mine = RootSet::new();
+        // Requested collections back to back say nothing about the allocation rate.
+        for _ in 0..8 {
+            heap.collect(&mut [&mut mine]);
+        }
+        assert_eq!(heap.capacity_words(), 1 << 12);
+        // Collections forced by a full space, back to back (nothing survives): the threshold
+        // may double by time, but never beyond the initial threshold per worker.
+        let budget = (1 << 12) * heap.shared().worker_count() as usize;
+        let before = heap.stats().collections;
+        while heap.stats().collections < before + 8 {
+            heap_alloc(&mut heap, &mut mine, class);
+        }
+        assert!(heap.capacity_words() <= budget);
+        done.store(true, Ordering::Release);
+        worker.join().unwrap();
     }
 
     fn heap_alloc(heap: &mut Heap, roots: &mut RootSet, class: ClassIndex) -> Oop {

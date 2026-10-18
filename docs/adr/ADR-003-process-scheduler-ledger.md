@@ -198,6 +198,20 @@ adjustments:
   seed. It confirms a suspected deadlock with the world stopped, and the per-test timeout
   defaults to 10 s.
 
+*Amended 2026-10-18 (ADR-011, "Implementation notes (M2 exit)"):*
+
+- *Deques.* They stay mutex-protected. A thief steals the front half of a victim's deque in one
+  batch, and a spawn goes straight into the deque of a polling idle worker or into the pool's
+  injection queue. An idle worker polls briefly, then sleeps on its own thread until a push
+  claims it, and is never woken by every push. The measurements did not call for Chase–Lev: once
+  the herd and the one-task steals were gone, the queue locks took about 1 % of the samples.
+- *Bands.* `Task priority:` changes a child's band through `Scheduler::set_band`, wherever the
+  child is. Children inherit their creator's band.
+- *Pools.* `--secondary-pool N` adds a second pool with N workers and an injection queue of its
+  own, so pool eligibility is structural. The reference executor's one worker serves every pool.
+- *Ledger.* Child records are kept in 16 shards behind their own locks, and admission is counted
+  in atomics.
+
 The two open questions below are answered:
 
 - *Collection inside allocation.* The discipline was kept and extended: allocation sites,

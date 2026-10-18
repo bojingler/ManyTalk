@@ -171,10 +171,17 @@ bindings are sealed after the boot phase and every rebinding is code modificatio
 tests, 519 passing. The parallel
 executor (WS-A2) merged with all of this on 2026-10-18 (ADR-011, merge notes): 533 tests, 526
 passing, 7 skipped under each executor; the 1000-seed soak is clean and the one-command stage-2
-gate over both executors passes all 87 rows. Remaining for M2: scaling of short futures to the
-exit criterion's granularity (batch stealing and bulk spawn; Chase–Lev deques if the measurements
-call for them), `Task priority:` and pools, and the parallel safety of the live compiler's symbol
-interning and of run-time class definition.
+gate over both executors passes all 87 rows. M2's exit work (WS-A3, 2026-10-18; ADR-011,
+"Implementation notes (M2 exit)") added batch stealing, spawning into polling idle workers,
+per-pool injection queues and an idle protocol with one wake per push; a sharded slot table,
+ledger and checkpoint log, and no shared lock on the allocation fast path (Chase–Lev deques are
+not needed: the queue locks take about 1 % of the samples); `Task priority:` with a band-change
+protocol under both executors; `Task execute:on:` with a secondary pool (`--secondary-pool N`);
+and parallel-safe symbol interning (one lock for the interpreter and the live compiler) and
+run-time value-class definition (published as a code modification). Suite 545 tests, 538
+passing, 7 skipped under each executor; the 1000-seed soak of 182 tests and the one-command
+gate pass. Remaining for M2: the owner's decision on the exit criterion for short futures
+created by a single producer (below).
 
 Parallel executor measurements (WS-A2, 2026-10-17; ADR-011 Evidence has the details):
 the parallel executor (slice 2) passes the whole suite with the reference counts (504 tests,
@@ -190,6 +197,21 @@ the parallel executor (slice 2) passes the whole suite with the reference counts
 
 The overhead of one independent future (creation, settlement, `value`) is 3.2 µs. Batch
 stealing and bulk spawn are needed before short futures scale.
+
+M2 exit measurements (WS-A3, 2026-10-18; ADR-011 Evidence, "M2 exit measurements"), the same
+program and machine, before and after:
+
+- 1 ms futures: 11.1× → 12.0× on 15 workers; 100 µs futures: 5.9× → 10.3×.
+- 10 µs futures from one producer: 0.26× → 2.0× on 15 workers; they peak at 4 workers as
+  before (2.1× → 2.4×) but no longer collapse beyond. The producer creates, awaits and sums
+  every future, about 5 µs of its own time each on 15 workers, so it keeps about two other
+  workers busy whatever their number; 1 µs futures stay at 0.3×.
+- 10 µs futures created by 20 producers: 1.6× → 6.1×; 1 µs futures by 20 producers: 0.21× →
+  1.1×. The executor scales once creation is parallel.
+- The exit criterion "futures scale on 16 cores" therefore holds for bodies of 100 µs and more
+  and for 10 µs bodies created in parallel. It does not hold for 10 µs bodies created by one
+  producer, which that producer bounds, nor for 1 µs bodies, which a future's own overhead of
+  about 3.9 µs bounds — neither is the scheduler. The owner decides whether that meets the exit.
 
 Exit: every stage-2 matrix row green — the §34.3 groups for futures, transfers, closures, safe
 callables, outcome observation, endpoints and handles, plus the escape-schema bullets that do not

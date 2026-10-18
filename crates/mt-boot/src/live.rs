@@ -139,12 +139,6 @@ impl<'h> LiveHeap<'h> {
             .map_err(|e| HeapBuildError::Completer(CompleterError::Values(e)))
     }
 
-    /// Slot `index` of the special-objects array as a handle.
-    fn special_handle(&mut self, index: usize) -> Handle {
-        let oop = self.special(index);
-        self.handle(oop)
-    }
-
     /// Element count of the object behind a handle.
     fn len_of(&self, handle: Handle) -> Result<usize, HeapBuildError> {
         Ok(self.heap.len(self.object(handle)?))
@@ -172,18 +166,6 @@ impl<'h> LiveHeap<'h> {
         record.class_object = class_object;
         self.heap.classes_mut().set(index, record)?;
         Ok(())
-    }
-
-    /// A copy of the array behind `array` with `item` appended (runtime-protected `Array`).
-    fn appended(&mut self, array: Handle, item: Handle) -> Result<Handle, HeapBuildError> {
-        let len = self.len_of(array)?;
-        let grown = self.allocate(self.array_class, Format::Pointers, len + 1, Tag::RUNTIME)?;
-        for i in 0..len {
-            let value = self.slot(array, i)?;
-            self.set_slot(grown, i, value)?;
-        }
-        self.set_slot(grown, len, item)?;
-        Ok(grown)
     }
 
     /// An empty method dictionary (`mt_core::layout::method_dictionary`).
@@ -367,43 +349,79 @@ impl ImageBuilder for LiveHeap<'_> {
     }
 
     fn intern_symbol(&mut self, name: &str) -> Result<Handle, HeapBuildError> {
+        // The symbol table is shared with every worker's interpreter (`Interpreter::intern`):
+        // lookups and insertions run under the heap's symbol lock, which is never held across
+        // an allocation (ADR-011 A.2, ADR-015: an allocation is a GC point). The Symbol and a
+        // larger table are allocated first; under the lock the table is searched again — a
+        // Symbol another worker interned meanwhile wins — and changed in place.
         let bytes = name.as_bytes();
-        let at = match self.search_symbol(bytes)? {
-            Ok(position) => {
+        let shared = std::sync::Arc::clone(self.heap.shared());
+        {
+            let _symbols = shared.symbols_lock();
+            if let Ok(position) = self.search_symbol(bytes)? {
                 let (_, symbols, _) = self.symbol_table()?;
                 let existing = self.heap.slot(symbols, position);
+                drop(_symbols);
                 return Ok(self.handle(existing));
             }
-            Err(at) => at,
-        };
-        // A fresh Symbol, rooted before the table may grow.
+        }
+        // A fresh Symbol, rooted before anything else is allocated.
         let symbol = self
             .alloc(AllocRequest::bytes(self.symbol_class, bytes.len()).in_branch(Branch::Value))?;
         self.heap.set_bytes(symbol, bytes);
         self.complete_bytes(symbol)?;
         let handle = self.handle(symbol);
-        let (_, symbols, size) = self.symbol_table()?;
-        if size == self.heap.len(symbols) {
-            let grown = self.alloc(
-                AllocRequest::pointers(self.array_class, (size * 2).max(8)).with_tag(Tag::RUNTIME),
+        let mut larger: Option<Handle> = None;
+        loop {
+            let full = {
+                let _symbols = shared.symbols_lock();
+                let at = match self.search_symbol(bytes)? {
+                    Ok(position) => {
+                        let (_, symbols, _) = self.symbol_table()?;
+                        let existing = self.heap.slot(symbols, position);
+                        drop(_symbols);
+                        return Ok(self.handle(existing));
+                    }
+                    Err(at) => at,
+                };
+                let (table, mut symbols, size) = self.symbol_table()?;
+                if size == self.heap.len(symbols) {
+                    // Full: move the entries into the prepared larger array, if it fits.
+                    let prepared = larger
+                        .map(|h| self.object(h))
+                        .transpose()?
+                        .filter(|grown| self.heap.len(*grown) > size);
+                    if let Some(grown) = prepared {
+                        for i in 0..size {
+                            let entry = self.heap.slot(symbols, i);
+                            self.heap.set_slot(grown, i, entry);
+                        }
+                        self.heap.set_slot(table, symbol_table::SYMBOLS, grown);
+                        symbols = grown;
+                    }
+                }
+                if self.heap.len(symbols) > size {
+                    for i in (at..size).rev() {
+                        let entry = self.heap.slot(symbols, i);
+                        self.heap.set_slot(symbols, i + 1, entry);
+                    }
+                    let symbol = self.oop(handle)?;
+                    self.heap.set_slot(symbols, at, symbol);
+                    let new_size = Oop::small_integer(size as i64 + 1).expect("a table size");
+                    self.heap.set_slot(table, symbol_table::SIZE, new_size);
+                    return Ok(handle);
+                }
+                size
+            };
+            // Outside the lock: a larger array for the next round.
+            let grown = self.allocate(
+                self.array_class,
+                Format::Pointers,
+                (full * 2).max(8),
+                Tag::RUNTIME,
             )?;
-            let (table, symbols, _) = self.symbol_table()?;
-            for i in 0..size {
-                let entry = self.heap.slot(symbols, i);
-                self.heap.set_slot(grown, i, entry);
-            }
-            self.heap.set_slot(table, symbol_table::SYMBOLS, grown);
+            larger = Some(grown);
         }
-        let (table, symbols, size) = self.symbol_table()?;
-        for i in (at..size).rev() {
-            let entry = self.heap.slot(symbols, i);
-            self.heap.set_slot(symbols, i + 1, entry);
-        }
-        let symbol = self.oop(handle)?;
-        self.heap.set_slot(symbols, at, symbol);
-        let new_size = Oop::small_integer(size as i64 + 1).expect("a table size");
-        self.heap.set_slot(table, symbol_table::SIZE, new_size);
-        Ok(handle)
     }
 
     fn interned_symbols(&mut self) -> Result<Vec<Handle>, HeapBuildError> {
@@ -738,10 +756,14 @@ pub fn compile_doit_into_image(
 /// `ValueClass named:fields:equalityKey:constraints:`): class-table records for both, class
 /// and metaclass objects with the `mt_core::layout::class_object` slots (empty method
 /// dictionaries, `KIND_VALUE`, `PACKAGE` and `CATEGORY` `nil` — a run-time class belongs to
-/// no package), the superclass's and its metaclass's `SUBCLASSES` extended, the `CLASS_TABLE`
-/// special array grown to hold the two new entries, and the value descriptor established
-/// through `mt_values::Values::declare_value_class` (fields = the superclass chain's fields
-/// followed by `own_fields`, a fresh nominal domain). The class side is **sealed** when the
+/// no package), and the value descriptor established through
+/// `mt_values::Values::declare_value_class` (fields = the superclass chain's fields followed by
+/// `own_fields`, a fresh nominal domain). The new classes are **not published**: the
+/// superclass's and its metaclass's `SUBCLASSES` and the `CLASS_TABLE` special array, which
+/// every worker reads, are extended by the caller as a code modification with the world stopped
+/// (ADR-015 H7; the `valueClassDeclare` primitive of `mt-interp` does it, allocating the larger
+/// arrays first). Until then nothing reachable refers to the new objects. The class side is
+/// **sealed** when the
 /// definition completes (ADR-014 §1): the metaclass's declarations record
 /// (`class_object::CLASS_SIDE_DECLARATIONS`) is an empty read-only Array — a run-time value
 /// class declares no class-side variables and has no class-side `initialize`. Answers the class
@@ -948,51 +970,6 @@ pub fn define_value_class(
         &constraint_handles,
     )?;
     live.set_slot(class, class_object::DESCRIPTOR, descriptor)
-        .map_err(lower)?;
-    // Subclass lists and the class-table array.
-    let subclasses = live
-        .slot(super_h, class_object::SUBCLASSES)
-        .map_err(lower)?;
-    let grown = live.appended(subclasses, class).map_err(lower)?;
-    live.set_slot(super_h, class_object::SUBCLASSES, grown)
-        .map_err(lower)?;
-    let meta_subclasses = live
-        .slot(super_meta_h, class_object::SUBCLASSES)
-        .map_err(lower)?;
-    let grown = live.appended(meta_subclasses, metaclass).map_err(lower)?;
-    live.set_slot(super_meta_h, class_object::SUBCLASSES, grown)
-        .map_err(lower)?;
-    let table = live.special_handle(special_objects::CLASS_TABLE);
-    let needed = meta_index.get() as usize + 1;
-    let table = if live.len_of(table).map_err(lower)? < needed {
-        let old_len = live.len_of(table).map_err(lower)?;
-        let new_table = live
-            .allocate(
-                live.array_class,
-                Format::Pointers,
-                needed.max(old_len * 2),
-                Tag::RUNTIME,
-            )
-            .map_err(lower)?;
-        for i in 0..old_len {
-            let entry = live.slot(table, i).map_err(lower)?;
-            live.set_slot(new_table, i, entry).map_err(lower)?;
-        }
-        let special = live.special_handle(0);
-        let root = live.heap().image_root();
-        let _ = special;
-        live.heap.set_slot(
-            root,
-            special_objects::CLASS_TABLE,
-            live.object(new_table).map_err(lower)?,
-        );
-        new_table
-    } else {
-        table
-    };
-    live.set_slot(table, class_index.get() as usize, class)
-        .map_err(lower)?;
-    live.set_slot(table, meta_index.get() as usize, metaclass)
         .map_err(lower)?;
     // ADR-014 §1: a class defined at run time is sealed when its definition completes. A value
     // class has neither a class-side `initialize` nor class-side variables of its own, so the

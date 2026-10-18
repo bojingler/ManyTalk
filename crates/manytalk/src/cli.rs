@@ -64,6 +64,9 @@ Runtime options (before or after the command; ADR-011 A):
                             (default 1,4,16)
   --ledger-children <n>     admission-ledger capacity for child records (default 65536)
   --ledger-endpoints <n>    admission-ledger capacity for endpoint records (default 16384)
+  --secondary-pool <n>      configure the secondary pool (§6.6; `Task execute:on: #secondary`):
+                            under the parallel executor <n> worker threads of its own beside
+                            the default pool's; the reference executor's one worker serves both
 ";
 
 /// Help of `manytalk build`.
@@ -311,6 +314,16 @@ fn parse_runtime_flag(
             runtime.capacities.endpoints =
                 u32::try_from(parse_u64(&value(args, i, "--ledger-endpoints")?)?)
                     .map_err(|_| "--ledger-endpoints is too large".to_string())?;
+        }
+        "--secondary-pool" => {
+            let text = value(args, i, "--secondary-pool")?;
+            let workers = u32::try_from(parse_u64(&text)?)
+                .ok()
+                .filter(|n| (1..=4096).contains(n))
+                .ok_or_else(|| {
+                    format!("`{text}` is not a secondary-pool worker count between 1 and 4096")
+                })?;
+            runtime.secondary_pool = Some(workers);
         }
         _ => return Ok(false),
     }
@@ -1062,11 +1075,18 @@ mod tests {
             "100",
             "--ledger-endpoints",
             "10",
+            "--secondary-pool",
+            "2",
         ]))
         .unwrap();
         let Command::Test(test) = command else {
             panic!("{command:?}");
         };
+        assert_eq!(test.runtime.secondary_pool, Some(2));
+        assert_eq!(
+            parse(&args(&["test", "--secondary-pool", "0"])).unwrap_err(),
+            "`0` is not a secondary-pool worker count between 1 and 4096"
+        );
         assert_eq!(test.runtime.seed, 7);
         assert_eq!(test.runtime.seeds, Some((1, 3)));
         assert_eq!(test.runtime.timeout, Some(Duration::from_secs_f64(2.5)));

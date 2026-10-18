@@ -134,10 +134,25 @@ one deterministic seedable worker and named checkpoints. As built in M2 slice 2 
 its implementation notes):
 
 - The deques are mutex-protected band queues; Chase–Lev waits for a measurement that shows the
-  lock.
+  lock (at M2's exit the queue locks took about 1 % of the samples, so it is not adopted).
 - Cancellation reaches a parked target by a wake, not through the attention word.
 - `--reference` stays the default.
 - `--parallel`/`--workers N` select the parallel executor.
+
+At M2's exit (ADR-011, "Implementation notes (M2 exit)") the parallel scheduler gained the
+levers that short futures need:
+
+- *Batch stealing.* A thief takes the front half of a victim's deque in one steal.
+- *Spawning into idle workers.* A spawn goes into the deque of a polling idle worker, or into the
+  pool's injection queue.
+- *Idle workers.* An idle worker polls for a few tens of microseconds, then sleeps on its own
+  thread until a push wakes it — one worker per push.
+- *Global locks.* The slot table is sharded, the ledger's child records live in 16 shards
+  with atomic admission, and no shared lock remains on the allocation fast path.
+- *Base priority.* `Task priority:` changes a child's band wherever the child is, and children
+  inherit their creator's band (§6.2, §8.11.6).
+- *Pools.* `--secondary-pool N` adds a second pool with workers of its own (`Task execute:on:
+  #secondary`, §6.6).
 
 **The shared heap (M2 slice 2).** One `SharedHeap` serves every worker:
 
@@ -150,17 +165,23 @@ its implementation notes):
   safepoint handshake (`mt_heap::handshake`). The leader sets every other worker's attention
   word and waits until each slot is `PARKED` (or takes an `IDLE` slot to `HELD`). It then copies
   the live graph, tracing the roots the parked workers *lent* in place, and releases the round.
-  Authority quiescence and image save are the same round without a copy. A code modification
-  (§28.3) rewrites its method dictionary or the globals table inside such a round (a *world
-  stop*, ADR-015 H7).
+  The threshold doubles when the survivors fill half of it and, with several workers, when
+  collections forced by a full space come less than eight pauses apart (up to 8 MB per worker
+  by default). Authority quiescence and image save are the same round without a copy. A code
+  modification (§28.3) rewrites its method dictionary or the globals table inside such a round
+  (a *world stop*, ADR-015 H7).
 - *Hand-overs.* Owned words are plain relaxed atomics with no fence (ADR-015). Every movement of
   a process or of authority between workers is a synchronizing hand-over: the scheduler's slot
   and queue mutexes, the round's acknowledge and release, the ledger's locks, the service
   queue. ADR-011's slice-2 notes list each with its ordering.
 - *Shared state.* State every worker must see lives in the session's `World` (code epoch,
-  outcomes, fault scope, symbol lock) and in `SharedTables` (`RwLock<AuthorityTables>`).
-  Facility handles are published with release/acquire ordering: settlement writes `STATE` last,
-  and observers read it first.
+  outcomes, fault scope) and in `SharedTables` (`RwLock<AuthorityTables>`). The symbol table is
+  read and changed under the heap's symbol lock (`SharedHeap::symbols_lock`), which the
+  interpreter's interning and the live compiler's share. Facility handles are published with
+  release/acquire ordering: settlement writes `STATE` last, and observers read it first.
+- *Code modification.* The code-modification world stop (ADR-015 H7) covers method
+  installation and removal, `Smalltalk at:put:`, the publication of a value class declared at
+  run time (its superclass's `SUBCLASSES` and the class table) and the sealing of bindings.
 
 The **admission ledger** (§27.6) holds fixed-capacity slabs of `ChildRecord`, `LeaseRecord`,
 `EndpointRecord` and `AggregateRecord`, reserved at VM start and grown only outside acceptance.

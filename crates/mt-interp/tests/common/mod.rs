@@ -622,6 +622,8 @@ impl World {
         }
     }
 
+    /// Inserts the Symbol `h` into the symbol table in byte order, the order the runtime's
+    /// binary search expects (`mt_interp::runtime::find_symbol`, as in a built image).
     fn register_symbol(&mut self, h: Handle) {
         let table = self.symbol_table;
         let symbols_oop = self.heap.slot(self.oop(table), symbol_table::SYMBOLS);
@@ -632,7 +634,15 @@ impl World {
             .unwrap() as usize;
         assert!(size < self.heap.len(symbols_oop), "symbol table full");
         let s = self.oop(h);
-        self.heap.set_slot(symbols_oop, size, s);
+        let name = self.heap.bytes(s).to_vec();
+        let at = (0..size)
+            .find(|&i| self.heap.bytes(self.heap.slot(symbols_oop, i)) > name.as_slice())
+            .unwrap_or(size);
+        for i in (at..size).rev() {
+            let entry = self.heap.slot(symbols_oop, i);
+            self.heap.set_slot(symbols_oop, i + 1, entry);
+        }
+        self.heap.set_slot(symbols_oop, at, s);
         self.set(table, symbol_table::SIZE, small(size as i64 + 1));
     }
 

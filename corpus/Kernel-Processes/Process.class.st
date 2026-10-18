@@ -38,7 +38,9 @@ Process >> name: aString [
 
 { #category : #accessing }
 Process >> priority [
-	"The base priority (§6.6), an Integer; requires intrinsic or declared authority."
+	"The base priority (§6.6), an Integer band — 0 low, 1 normal, 2 high — as the scheduler holds
+	it now: inherited from the creator, changed by the principal of a Task through priority:
+	(§8.11.6). Requires intrinsic or declared authority."
 	<primitive: #processPriority>
 	^ OwnershipError signal: 'a process reference does not grant lifecycle inspection'
 ]

@@ -1,17 +1,23 @@
 //! The shared scheduling state of ADR-011 A.1: slots, bands, park and wake, seeded decisions,
 //! checkpoints, services, timers, the deadlock report.
 
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use std::cmp::Reverse;
 use std::collections::{BinaryHeap, HashMap, HashSet, VecDeque};
+use std::hash::{BuildHasherDefault, Hasher};
+use std::ops::{Deref, DerefMut};
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
-use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, RwLock};
+use std::sync::{Arc, Condvar, Mutex, MutexGuard, OnceLock, PoisonError, RwLock};
+use std::thread::Thread;
 use std::time::{Duration, Instant};
 
 thread_local! {
     /// The worker the current thread runs the executor loop of (`Scheduler::enter_worker`);
     /// its requeues and wakes go to its own deque, a non-worker thread's to the injector.
     static CURRENT_WORKER: Cell<Option<u32>> = const { Cell::new(None) };
+    /// A thief's buffer for the half of a victim's deque it takes (parallel mode), reused so
+    /// that a steal allocates only while the buffer grows.
+    static STEAL_BUFFER: RefCell<Vec<Pid>> = const { RefCell::new(Vec::new()) };
 }
 
 use mt_authority::{Domain, Quiescer};
@@ -24,6 +30,10 @@ use crate::schedule::{Arrival, ScheduleProgress, ValidatedScript};
 
 /// The band a process runs in unless a facility says otherwise (1 = normal; 0 low, 2 high).
 pub const DEFAULT_BAND: u8 = 1;
+
+/// The bands a process may run in: base priorities `0` (low), `1` (normal) and `2` (high)
+/// (ADR-003; §8.11.6's accepted range of `Task >> priority:` is a sub-range of this one).
+pub const BANDS: std::ops::RangeInclusive<u8> = 0..=2;
 
 /// Weighted round-robin weights of the three bands (ADR-011 A.1, ADR-003 amendment).
 pub const DEFAULT_WEIGHTS: [u32; 3] = [1, 4, 16];
@@ -38,6 +48,30 @@ const TRACE_LIMIT: usize = 4096;
 /// The payload of `WaitReason::Checkpoint` while a process waits for an undeclared name
 /// through `Checkpoint await:` (no declaration position exists for it).
 const AWAIT_UNDECLARED: CheckpointId = CheckpointId(u16::MAX);
+
+/// Parallel mode: a worker's every `INJECTOR_EVERY`-th pick looks at its pool's injection queue
+/// before its own deque, so a worker whose own deque never runs empty still serves the injector
+/// (the service guarantee of §27.2 across queues).
+const INJECTOR_EVERY: u32 = 8;
+
+/// Parallel mode: polls an idle worker makes for work before it sleeps. Waking a sleeping
+/// thread costs several microseconds, the length of a short future (ADR-011 Evidence), so a
+/// worker that ran out of work looks again for a few tens of microseconds first.
+const IDLE_SPINS: u32 = 512;
+
+/// Parallel mode: most workers of one pool polling for work at once. One pushed process can
+/// use one of them; more would only contend for the same queue's lock (the herd the M2 exit
+/// measurements showed).
+const SPINNERS_MAX: usize = 4;
+
+/// [`ProcessSlot::queue_at`]: the process sits in its pool's injection queue.
+const AT_INJECTOR: u32 = u32::MAX;
+/// [`ProcessSlot::queue_at`]: the process is in no queue the scheduler recorded.
+const AT_NONE: u32 = u32::MAX - 1;
+
+/// Shards of the slot table: a lookup takes one shard's read lock, so workers looking up
+/// different processes do not contend on one lock word.
+const SLOT_SHARDS: usize = 64;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -57,7 +91,7 @@ pub enum Mode {
     /// the real clock, no seeded decision (an unscripted checkpoint is a no-op), a wall-clock
     /// timeout per test instead of structural deadlock detection alone.
     Parallel {
-        /// Number of worker threads (`--workers N`).
+        /// Number of worker threads of the default pool (`--workers N`).
         workers: u32,
     },
 }
@@ -105,8 +139,15 @@ pub struct ProcessSlot {
     state: AtomicU8,
     /// A wake that arrived while the process was `Running`, consumed by the next `park`.
     wake_pending: AtomicBool,
+    /// The band: the process's base priority (§6.6, §8.11.6). Changed by
+    /// [`Scheduler::set_band`]; read by every push, so a process is queued in the band it has
+    /// when it becomes runnable.
     band: AtomicU8,
     pool: PoolId,
+    /// Parallel mode: the queue the process was last pushed onto (a worker's deque by index,
+    /// `AT_INJECTOR` or `AT_NONE`), a hint for helping and band changes that is re-checked under
+    /// that queue's lock.
+    queue_at: AtomicU32,
 }
 
 impl ProcessSlot {
@@ -117,6 +158,7 @@ impl ProcessSlot {
             wake_pending: AtomicBool::new(false),
             band: AtomicU8::new(band),
             pool,
+            queue_at: AtomicU32::new(AT_NONE),
         };
         // A std mutex initialises its lock lazily on first use (a boxed pthread mutex on
         // macOS); the first lock of this one must not be the wake inside a settlement.
@@ -131,7 +173,7 @@ impl ProcessSlot {
 
     /// The priority band.
     pub fn band(&self) -> u8 {
-        self.band.load(Ordering::Relaxed)
+        self.band.load(Ordering::SeqCst)
     }
 
     /// The pool the process is eligible for.
@@ -229,6 +271,8 @@ pub struct ProcessInfo {
     pub wait_kind: Option<&'static str>,
     /// Interpreter steps executed so far.
     pub steps: u64,
+    /// The pool the process is eligible for (§6.6; a logical association, not a worker).
+    pub pool: PoolId,
 }
 
 struct Queues {
@@ -256,38 +300,342 @@ impl Queues {
         }
         false
     }
+
+    /// Moves `pid` into `band` (at the back) when it sits in another band; `true` when it was
+    /// found in a band (moved or already there).
+    fn rebind(&mut self, pid: Pid, band: usize) -> bool {
+        for b in 0..3 {
+            if let Some(i) = self.bands[b].iter().position(|&p| p == pid) {
+                if b != band {
+                    self.bands[b].remove(i);
+                    self.bands[band].push_back(pid);
+                }
+                return true;
+            }
+        }
+        false
+    }
 }
 
-/// The work deque of one worker (ADR-011 A.2: `Mutex<VecDeque<Pid>>` behind `push/pop/steal`,
-/// one per band): the owner pushes at the back and pops at the front — a process that yields
-/// goes behind the others of its band, which is the service guarantee of §27.2 on one worker —,
-/// a thief takes from the back. The record names Chase–Lev as the lock-free successor; it needs
-/// `unsafe` outside `mt-heap` (ADR-007) and is deferred until the soak shows this lock.
-struct WorkDeque {
+/// Three band queues behind one lock (ADR-011 A.2: the mutex deque behind `push/pop/steal`),
+/// with their total length mirrored in an atomic that the guard rewrites when it is dropped:
+/// idle workers, thieves and the deadlock check read emptiness without taking the lock.
+struct RunQueue {
     bands: Mutex<Queues>,
+    len: AtomicUsize,
     /// Weighted round-robin position of the owner's band choice (no randomness in parallel
     /// mode).
     turn: AtomicU32,
 }
 
-impl WorkDeque {
-    fn new() -> WorkDeque {
-        let deque = WorkDeque {
+/// The locked [`RunQueue`]; dropping it publishes the length (sequentially consistent, the
+/// half of the lost-wake protocol a pusher contributes: see [`Scheduler::idle_parallel`]).
+struct RunQueueGuard<'a> {
+    guard: MutexGuard<'a, Queues>,
+    len: &'a AtomicUsize,
+}
+
+impl Deref for RunQueueGuard<'_> {
+    type Target = Queues;
+
+    fn deref(&self) -> &Queues {
+        &self.guard
+    }
+}
+
+impl DerefMut for RunQueueGuard<'_> {
+    fn deref_mut(&mut self) -> &mut Queues {
+        &mut self.guard
+    }
+}
+
+impl Drop for RunQueueGuard<'_> {
+    fn drop(&mut self) {
+        self.len.store(self.guard.len(), Ordering::SeqCst);
+    }
+}
+
+impl RunQueue {
+    fn new() -> RunQueue {
+        let queue = RunQueue {
             bands: Mutex::new(Queues::empty()),
+            len: AtomicUsize::new(0),
             turn: AtomicU32::new(0),
         };
-        drop(lock(&deque.bands));
-        deque
+        drop(lock(&queue.bands));
+        queue
     }
 
+    fn lock(&self) -> RunQueueGuard<'_> {
+        RunQueueGuard {
+            guard: lock(&self.bands),
+            len: &self.len,
+        }
+    }
+
+    /// The lock if nobody holds it (a thief passes a contended victim by).
+    fn try_lock(&self) -> Option<RunQueueGuard<'_>> {
+        let guard = match self.bands.try_lock() {
+            Ok(guard) => guard,
+            Err(std::sync::TryLockError::Poisoned(poisoned)) => poisoned.into_inner(),
+            Err(std::sync::TryLockError::WouldBlock) => return None,
+        };
+        Some(RunQueueGuard {
+            guard,
+            len: &self.len,
+        })
+    }
+
+    /// The length without the lock (exact once every guard is dropped).
     fn len(&self) -> usize {
-        lock(&self.bands).len()
+        self.len.load(Ordering::SeqCst)
+    }
+}
+
+/// The work deque of one worker (ADR-011 A.2: `Mutex<VecDeque<Pid>>` behind `push/pop/steal`,
+/// one per band): the owner pushes at the back and pops at the front — a process that yields
+/// goes behind the others of its band, which is the service guarantee of §27.2 on one worker —,
+/// a thief takes the front half (the oldest work, batch stealing). The record names Chase–Lev as
+/// the lock-free successor; it needs `unsafe` outside `mt-heap` (ADR-007) and stays deferred
+/// while the lock is not the limit (ADR-011 Evidence, M2 exit measurements). On its own cache
+/// line, so that the length one worker publishes does not share a line with another's.
+#[repr(align(128))]
+struct WorkDeque {
+    queue: RunQueue,
+    /// The pool this worker serves (§6.6); a deque holds processes of that pool only.
+    pool: PoolId,
+    /// Picks so far ([`INJECTOR_EVERY`]).
+    ticks: AtomicU32,
+}
+
+impl WorkDeque {
+    fn new(pool: PoolId) -> WorkDeque {
+        WorkDeque {
+            queue: RunQueue::new(),
+            pool,
+            ticks: AtomicU32::new(0),
+        }
+    }
+}
+
+/// Parallel mode's idle workers (ADR-011 A.2 "a push wakes one idle worker"): one bit per
+/// worker, set while the worker waits for work and not yet claimed by a pusher; whether it
+/// sleeps (parked on its thread) or still spins; its thread, to unpark. A pusher claims a bit
+/// by clearing it, so each push wakes at most one worker and no two pushers wake the same one.
+///
+/// Waking a sleeping thread is a system call of several microseconds — as long as a short
+/// future (ADR-011 Evidence) —, so a push wakes a sleeper only while no worker of the pool
+/// spins: a spinning worker finds the pushed process itself. The last spinner that finds work
+/// wakes one sleeper to spin in its place, so the wake is paid off the pusher's path (the
+/// spinning-thread chain of work-stealing runtimes).
+struct IdleWorkers {
+    bits: Box<[AtomicU64]>,
+    sleeping: Box<[AtomicBool]>,
+    /// Whether the worker's last idle wait slept its whole slice without being claimed or
+    /// finding work: it then sleeps at once next time instead of polling first, so a worker idle
+    /// for long costs no spinning.
+    dozing: Box<[AtomicBool]>,
+    threads: Box<[OnceLock<Thread>]>,
+    rotor: AtomicUsize,
+    /// Workers of each pool (by `PoolId`) polling for work right now.
+    spinning: [AtomicUsize; 2],
+}
+
+impl IdleWorkers {
+    fn new(workers: usize) -> IdleWorkers {
+        IdleWorkers {
+            bits: (0..workers.div_ceil(64).max(1))
+                .map(|_| AtomicU64::new(0))
+                .collect(),
+            sleeping: (0..workers).map(|_| AtomicBool::new(false)).collect(),
+            dozing: (0..workers).map(|_| AtomicBool::new(false)).collect(),
+            threads: (0..workers).map(|_| OnceLock::new()).collect(),
+            rotor: AtomicUsize::new(0),
+            spinning: [AtomicUsize::new(0), AtomicUsize::new(0)],
+        }
+    }
+
+    fn spinners(&self, pool: PoolId) -> &AtomicUsize {
+        &self.spinning[usize::from(pool.0.min(1))]
+    }
+
+    fn bit(w: usize) -> (usize, u64) {
+        (w / 64, 1u64 << (w % 64))
+    }
+
+    /// Announces worker `w` idle.
+    fn announce(&self, w: usize) {
+        let (word, bit) = Self::bit(w);
+        self.bits[word].fetch_or(bit, Ordering::SeqCst);
+    }
+
+    /// Whether `w` is announced and unclaimed.
+    fn is_announced(&self, w: usize) -> bool {
+        let (word, bit) = Self::bit(w);
+        self.bits[word].load(Ordering::SeqCst) & bit != 0
+    }
+
+    /// Withdraws `w`'s announcement (a no-op when a pusher claimed it meanwhile).
+    fn retract(&self, w: usize) {
+        let (word, bit) = Self::bit(w);
+        self.bits[word].fetch_and(!bit, Ordering::SeqCst);
+    }
+
+    /// Whether any worker in `range` is announced (one load per 64 workers).
+    fn any_in(&self, range: std::ops::Range<usize>) -> bool {
+        if range.is_empty() {
+            return false;
+        }
+        (range.start / 64..=(range.end - 1) / 64).any(|word| {
+            let low = (word * 64).max(range.start);
+            let high = ((word + 1) * 64).min(range.end);
+            let mask = (low..high).fold(0u64, |m, w| m | Self::bit(w).1);
+            self.bits[word].load(Ordering::SeqCst) & mask != 0
+        })
+    }
+
+    /// Claims one announced worker of `range` other than `except`, starting at a rotating
+    /// position: its bit is cleared, so it is this caller's to wake. With `awake_only` a
+    /// sleeping worker is passed over (handing it work would cost the caller the wake).
+    fn claim(
+        &self,
+        range: std::ops::Range<usize>,
+        except: Option<usize>,
+        awake_only: bool,
+    ) -> Option<usize> {
+        let n = range.len();
+        if n == 0 || !self.any_in(range.clone()) {
+            return None;
+        }
+        let start = self.rotor.fetch_add(1, Ordering::Relaxed);
+        for k in 0..n {
+            let w = range.start + (start + k) % n;
+            if Some(w) == except || (awake_only && self.sleeping[w].load(Ordering::SeqCst)) {
+                continue;
+            }
+            let (word, bit) = Self::bit(w);
+            if self.bits[word].load(Ordering::SeqCst) & bit != 0
+                && self.bits[word].fetch_and(!bit, Ordering::SeqCst) & bit != 0
+            {
+                return Some(w);
+            }
+        }
+        None
+    }
+
+    /// Unparks `w` if it sleeps (its park returns at once if the unpark comes first).
+    fn rouse(&self, w: usize) {
+        if self.sleeping[w].load(Ordering::SeqCst)
+            && let Some(thread) = self.threads[w].get()
+        {
+            thread.unpark();
+        }
+    }
+
+    /// Unparks every registered worker (shutdown, quiescence, a host's process settled).
+    fn rouse_all(&self) {
+        for (w, thread) in self.threads.iter().enumerate() {
+            if self.sleeping[w].load(Ordering::SeqCst)
+                && let Some(thread) = thread.get()
+            {
+                thread.unpark();
+            }
+        }
+    }
+}
+
+/// A hasher for pid keys (the multiplicative hash of a dense counter; std only, ADR-007).
+#[derive(Default)]
+struct PidHasher(u64);
+
+impl Hasher for PidHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0.rotate_left(8) ^ u64::from(b)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        }
+    }
+
+    fn write_u32(&mut self, n: u32) {
+        self.0 = (u64::from(n) ^ self.0).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+}
+
+type PidMap<V> = HashMap<u32, V, BuildHasherDefault<PidHasher>>;
+
+/// The process slots by pid, sharded: a lookup read-locks one of [`SLOT_SHARDS`] shards, so
+/// the workers of slice 2 do not all touch one lock word, and a forgotten slot leaves no entry
+/// behind (a long run keeps only its live processes).
+struct SlotTable {
+    shards: Box<[RwLock<PidMap<Arc<ProcessSlot>>>]>,
+}
+
+impl SlotTable {
+    fn new() -> SlotTable {
+        let table = SlotTable {
+            shards: (0..SLOT_SHARDS)
+                .map(|_| RwLock::new(PidMap::default()))
+                .collect(),
+        };
+        for shard in table.shards.iter() {
+            drop(shard.read().unwrap_or_else(PoisonError::into_inner));
+        }
+        table
+    }
+
+    fn shard(&self, pid: u32) -> &RwLock<PidMap<Arc<ProcessSlot>>> {
+        &self.shards[pid as usize % SLOT_SHARDS]
+    }
+
+    fn get(&self, pid: u32) -> Option<Arc<ProcessSlot>> {
+        self.shard(pid)
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&pid)
+            .cloned()
+    }
+
+    fn pids(&self) -> Vec<Pid> {
+        let mut pids: Vec<Pid> = self
+            .shards
+            .iter()
+            .flat_map(|shard| {
+                shard
+                    .read()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .keys()
+                    .map(|&p| Pid(p))
+                    .collect::<Vec<Pid>>()
+            })
+            .collect();
+        pids.sort_unstable();
+        pids
     }
 }
 
 struct Installed {
     name: String,
     progress: ScheduleProgress<'static>,
+}
+
+/// A checkpoint name as parallel mode's lock-free passes record it: the shared spelling and the
+/// clear epoch in which it was last arrived at (`Checkpoint await:` asks for "since the last
+/// clear").
+#[derive(Debug)]
+struct NameRecord {
+    text: Arc<str>,
+    arrived: AtomicU64,
+}
+
+/// One worker's share of parallel mode's checkpoint bookkeeping: the passes it recorded, each
+/// with the time it happened (the merged trace orders by it), and the names it has met.
+#[derive(Default)]
+struct PassLog {
+    passes: VecDeque<(u64, Arc<str>)>,
+    names: HashMap<String, Arc<NameRecord>>,
 }
 
 /// Submitted service operations (B.3): the pid waiting for each, and the completions that
@@ -308,9 +656,12 @@ struct CheckpointState {
     /// Processes parked by `Checkpoint await:` on a name.
     awaiters: Vec<(Pid, String)>,
     /// Every name arrived at since the last clear (declared or not), for `await`.
-    arrived: HashSet<String>,
+    arrived: HashSet<Arc<str>>,
     /// Pass events since the last clear.
-    trace: VecDeque<String>,
+    trace: VecDeque<Arc<str>>,
+    /// The names met so far, each allocated once: a pass records a shared name, so the hot
+    /// checkpoints (`#childAccepted` at every creation) allocate nothing under the lock.
+    names: HashMap<String, Arc<str>>,
     /// Names of scripts that were complete when uninstalled, for the host's `orders`.
     completed: Vec<String>,
 }
@@ -322,24 +673,54 @@ pub struct Scheduler {
     weights: [u32; 3],
     quantum_max: u32,
     rng: Mutex<Xorshift64Star>,
-    slots: RwLock<Vec<Option<Arc<ProcessSlot>>>>,
+    slots: SlotTable,
     /// The injection queue: every runnable process in reference mode; in parallel mode the
-    /// spawns and wakes of non-worker threads (the host, the service pool).
-    queues: Mutex<Queues>,
-    /// One deque per worker in parallel mode; empty in reference mode.
+    /// default pool's spawns and wakes from threads that are not its workers (the host, the
+    /// service pool, a settlement) and from another pool's workers.
+    queues: RunQueue,
+    /// Parallel mode: the injection queue of the secondary pool (unused without one, and in
+    /// reference mode, whose one worker serves every pool from `queues`).
+    secondary_queue: RunQueue,
+    /// Whether a secondary pool is configured (`--secondary-pool`, ADR-011 H.1).
+    secondary: bool,
+    /// Parallel mode: the workers of the secondary pool, after the default pool's (indices
+    /// `default_workers..default_workers + secondary_workers`).
+    secondary_workers: u32,
+    /// One deque per worker in parallel mode (the default pool's, then the secondary pool's);
+    /// empty in reference mode.
     deques: Vec<WorkDeque>,
+    /// Parallel mode's idle workers.
+    idle: IdleWorkers,
     runnable: Condvar,
-    /// Workers waiting in `wait_for_runnable` (a push notifies only when someone waits).
+    /// Workers waiting on `runnable` (reference mode, and a thread that is not a worker).
     idle_workers: AtomicUsize,
+    /// Capacity every band of each injection queue has reserved (a settlement's wake goes to
+    /// an injection queue and must not grow it, §27.6.8).
+    reserved: AtomicUsize,
     checkpoints: Mutex<CheckpointState>,
+    /// Parallel mode: whether a script is installed. Without one, a checkpoint pass records
+    /// its arrival and its trace entry in the passing worker's own [`PassLog`] and takes no
+    /// shared lock: every creation passes `#childAccepted` (ADR-011 A.1; the M2 exit
+    /// measurements showed this lock at 8 % of 15 workers).
+    script_installed: AtomicBool,
+    /// Processes registered in `CheckpointState::awaiters`: while any waits, a pass takes the
+    /// lock to wake them.
+    awaiting: AtomicUsize,
+    /// Parallel mode: the clear epoch (advanced by `clear_trace` and `install_script`).
+    trace_epoch: AtomicU64,
+    /// Parallel mode: one pass log per worker, and one more for threads that are not workers.
+    pass_logs: Box<[Mutex<PassLog>]>,
+    /// Parallel mode: every name met so far.
+    name_records: Mutex<HashMap<String, Arc<NameRecord>>>,
     services: Mutex<ServiceTable>,
     timers: Mutex<BinaryHeap<Reverse<(Deadline, Pid)>>>,
+    /// Timers not yet fired (read without the lock by the executor's every step).
+    timer_count: AtomicUsize,
     clock: AtomicU64,
     origin: Instant,
     next_pid: AtomicU32,
     live: AtomicUsize,
     picks: AtomicU64,
-    picks_turn: AtomicU32,
     steals: AtomicU64,
 }
 
@@ -360,31 +741,45 @@ impl Scheduler {
             Mode::Reference { seed } => seed,
             Mode::Parallel { .. } => 1,
         };
+        let deques: Vec<WorkDeque> = match mode {
+            Mode::Reference { .. } => Vec::new(),
+            Mode::Parallel { workers } => (0..workers.max(1))
+                .map(|_| WorkDeque::new(PoolId::DEFAULT))
+                .collect(),
+        };
         let sched = Scheduler {
             mode,
             seed: AtomicU64::new(seed),
             weights: DEFAULT_WEIGHTS,
             quantum_max: DEFAULT_QUANTUM,
             rng: Mutex::new(Xorshift64Star::new(seed)),
-            slots: RwLock::new(Vec::new()),
-            queues: Mutex::new(Queues::empty()),
-            deques: match mode {
-                Mode::Reference { .. } => Vec::new(),
-                Mode::Parallel { workers } => {
-                    (0..workers.max(1)).map(|_| WorkDeque::new()).collect()
-                }
-            },
+            slots: SlotTable::new(),
+            queues: RunQueue::new(),
+            secondary_queue: RunQueue::new(),
+            secondary: false,
+            secondary_workers: 0,
+            idle: IdleWorkers::new(deques.len()),
+            deques,
             runnable: Condvar::new(),
             idle_workers: AtomicUsize::new(0),
+            reserved: AtomicUsize::new(0),
             checkpoints: Mutex::new(CheckpointState::default()),
+            script_installed: AtomicBool::new(false),
+            awaiting: AtomicUsize::new(0),
+            trace_epoch: AtomicU64::new(1),
+            pass_logs: Self::pass_logs_for(match mode {
+                Mode::Reference { .. } => 0,
+                Mode::Parallel { workers } => workers.max(1) as usize,
+            }),
+            name_records: Mutex::new(HashMap::new()),
             services: Mutex::new(ServiceTable::default()),
             timers: Mutex::new(BinaryHeap::new()),
+            timer_count: AtomicUsize::new(0),
             clock: AtomicU64::new(0),
             origin: Instant::now(),
             next_pid: AtomicU32::new(1),
             live: AtomicUsize::new(0),
             picks: AtomicU64::new(0),
-            picks_turn: AtomicU32::new(0),
             steals: AtomicU64::new(0),
         };
         sched.warm_locks();
@@ -395,8 +790,8 @@ impl Scheduler {
     /// macOS) happens here and never inside a settlement, which allocates nothing (§27.6.8).
     fn warm_locks(&self) {
         drop(lock(&self.rng));
-        drop(lock(&self.queues));
-        drop(self.slots.read().unwrap_or_else(PoisonError::into_inner));
+        drop(self.queues.lock());
+        drop(self.secondary_queue.lock());
         drop(lock(&self.checkpoints));
         drop(lock(&self.services));
         drop(lock(&self.timers));
@@ -414,6 +809,35 @@ impl Scheduler {
     pub fn with_quantum(mut self, quantum: u32) -> Scheduler {
         self.quantum_max = quantum.max(1);
         self
+    }
+
+    /// The same scheduler with a secondary pool (`--secondary-pool N`; ADR-011 H.1, §6.6):
+    /// `Task execute:on: #secondary` then admits children that only the secondary pool's
+    /// workers run. In parallel mode the pool gets `workers` worker threads of its own, after
+    /// the default pool's (worker indices `N..N + workers`); the default pool keeps its N. In
+    /// reference mode the one worker serves every pool (`workers` is ignored): a single physical
+    /// worker is eligible for both, which keeps the pool's service promise (§27.4).
+    pub fn with_secondary_pool(mut self, workers: u32) -> Scheduler {
+        self.secondary = true;
+        if let Mode::Parallel { .. } = self.mode {
+            let workers = workers.max(1);
+            self.secondary_workers = workers;
+            self.deques
+                .extend((0..workers).map(|_| WorkDeque::new(PoolId::SECONDARY)));
+            self.idle = IdleWorkers::new(self.deques.len());
+            self.pass_logs = Self::pass_logs_for(self.deques.len());
+        }
+        self
+    }
+
+    fn pass_logs_for(workers: usize) -> Box<[Mutex<PassLog>]> {
+        (0..=workers)
+            .map(|_| {
+                let log = Mutex::new(PassLog::default());
+                drop(lock(&log));
+                log
+            })
+            .collect()
     }
 
     /// The mode.
@@ -441,7 +865,7 @@ impl Scheduler {
         matches!(self.mode, Mode::Reference { .. })
     }
 
-    /// Number of workers the scheduler was configured for (1 in reference mode).
+    /// Number of workers of the default pool (1 in reference mode).
     pub fn workers(&self) -> u32 {
         match self.mode {
             Mode::Reference { .. } => 1,
@@ -449,18 +873,70 @@ impl Scheduler {
         }
     }
 
+    /// Number of worker threads every pool together needs: the default pool's and the
+    /// secondary pool's (1 in reference mode).
+    pub fn worker_threads(&self) -> u32 {
+        match self.mode {
+            Mode::Reference { .. } => 1,
+            Mode::Parallel { .. } => self.deques.len() as u32,
+        }
+    }
+
+    /// Whether `pool` exists: the default pool always, the secondary one when configured
+    /// (§27.4: a child of a pool without workers would never run, so creation rejects it).
+    pub fn has_pool(&self, pool: PoolId) -> bool {
+        pool == PoolId::DEFAULT || (pool == PoolId::SECONDARY && self.secondary)
+    }
+
+    /// The pool worker `worker` serves (the default pool in reference mode, whose one worker
+    /// serves every pool).
+    pub fn pool_of_worker(&self, worker: WorkerId) -> PoolId {
+        self.deques
+            .get(worker.0 as usize)
+            .map_or(PoolId::DEFAULT, |d| d.pool)
+    }
+
+    /// The worker indices of `pool` in parallel mode.
+    fn pool_range(&self, pool: PoolId) -> std::ops::Range<usize> {
+        let total = self.deques.len();
+        let secondary = self.secondary_workers as usize;
+        if pool == PoolId::SECONDARY {
+            total - secondary..total
+        } else {
+            0..total - secondary
+        }
+    }
+
+    /// The injection queue of `pool` (in reference mode the one queue).
+    fn injector(&self, pool: PoolId) -> &RunQueue {
+        if pool == PoolId::SECONDARY && !self.is_reference() {
+            &self.secondary_queue
+        } else {
+            &self.queues
+        }
+    }
+
     /// Declares the current thread the executor loop of `worker` (parallel mode): its requeues
-    /// and wakes go to its own deque. A thread that never calls this (the service pool, a host
-    /// outside the loop) pushes to the injection queue. No API answers a worker identity to
-    /// Smalltalk code (ADR-006 hook 10); this is the executor's own bookkeeping.
+    /// and wakes go to its own deque, and an idle wait parks the thread, which a push unparks.
+    /// A thread that never calls this (the service pool, a host outside the loop) pushes to the
+    /// injection queue. No API answers a worker identity to Smalltalk code (ADR-006 hook 10);
+    /// this is the executor's own bookkeeping.
     pub fn enter_worker(&self, worker: WorkerId) {
         CURRENT_WORKER.with(|w| w.set(Some(worker.0)));
+        if let Some(thread) = self.idle.threads.get(worker.0 as usize) {
+            let _ = thread.set(std::thread::current());
+        }
+    }
+
+    /// The index of the current thread's worker in parallel mode, if it has a deque.
+    fn current_worker(&self) -> Option<usize> {
+        let index = CURRENT_WORKER.with(Cell::get)? as usize;
+        (index < self.deques.len()).then_some(index)
     }
 
     /// The deque of the current thread's worker, if it has one.
     fn own_deque(&self) -> Option<&WorkDeque> {
-        let index = CURRENT_WORKER.with(Cell::get)?;
-        self.deques.get(index as usize)
+        self.current_worker().map(|w| &self.deques[w])
     }
 
     /// A fresh pid: the index of the slot the process will occupy.
@@ -470,24 +946,18 @@ impl Scheduler {
 
     /// The slot of `pid`, if the process exists.
     pub fn slot(&self, pid: Pid) -> Option<Arc<ProcessSlot>> {
-        self.slots
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(pid.0 as usize)
-            .cloned()
-            .flatten()
+        self.slots.get(pid.0)
     }
 
     /// Every pid that has a slot, ascending.
     pub fn pids(&self) -> Vec<Pid> {
-        self.slots
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-            .enumerate()
-            .filter(|(_, s)| s.is_some())
-            .map(|(i, _)| Pid(i as u32))
-            .collect()
+        self.slots.pids()
+    }
+
+    /// The band of a live process (its base priority as the scheduler holds it), if it has a
+    /// slot.
+    pub fn band_of(&self, pid: Pid) -> Option<u8> {
+        self.slot(pid).map(|slot| slot.band())
     }
 
     fn push_runnable(&self, pid: Pid, band: u8) {
@@ -497,30 +967,139 @@ impl Scheduler {
     /// Pushes `pid` onto the current worker's deque (or the injection queue) and, with
     /// `wake_idle`, wakes one idle worker for it.
     fn push(&self, pid: Pid, band: u8, wake_idle: bool) {
-        // A push from inside settlement (a `NoAllocZone`, §27.6.8) goes to the injection queue,
-        // whose bands `spawn` keeps large enough for every live process; a worker's own deque is
-        // not reserved, and growing it there would allocate.
+        if !self.is_reference() {
+            if let Some(slot) = self.slot(pid) {
+                self.push_parallel(pid, &slot, wake_idle);
+            }
+            return;
+        }
+        // Reference mode (ADR-011 A.1): the one queue, and the one worker woken.
+        self.queues.lock().bands[band.min(2) as usize].push_back(pid);
+        if wake_idle {
+            let _serialised = lock(&self.queues.bands);
+            self.runnable.notify_one();
+        }
+    }
+
+    /// Parallel mode's push (ADR-011 A.2): onto the current worker's own deque when it serves
+    /// the process's pool, otherwise — another pool's worker, a thread that is not a worker, or
+    /// a push from inside a settlement (a `NoAllocZone`, §27.6.8: only the injection queues'
+    /// bands are reserved for every live process) — onto the pool's injection queue; then, with
+    /// `wake_idle`, one idle worker of the pool is woken (one wake per push).
+    fn push_parallel(&self, pid: Pid, slot: &ProcessSlot, wake_idle: bool) {
+        let pool = slot.pool();
         let own = if mt_core::no_alloc::is_active() {
             None
         } else {
-            self.own_deque()
+            self.current_worker()
+                .filter(|&w| self.deques[w].pool == pool)
         };
+        let band = slot.band();
         match own {
-            Some(deque) => {
-                lock(&deque.bands).bands[band.min(2) as usize].push_back(pid);
+            Some(w) => {
+                let mut queue = self.deques[w].queue.lock();
+                queue.bands[band.min(2) as usize].push_back(pid);
+                slot.queue_at.store(w as u32, Ordering::SeqCst);
             }
             None => {
-                lock(&self.queues).bands[band.min(2) as usize].push_back(pid);
+                let mut queue = self.injector(pool).lock();
+                queue.bands[band.min(2) as usize].push_back(pid);
+                slot.queue_at.store(AT_INJECTOR, Ordering::SeqCst);
             }
         }
-        if wake_idle && (self.idle_workers.load(Ordering::Acquire) > 0 || self.is_reference()) {
-            // Under the injector's lock, which a waiter holds from its emptiness check into
-            // its wait: the notification is never lost between the two. One new runnable
-            // process needs one worker: waking every idle worker for it made them all contend
-            // for the queue locks (the soak's profile, ADR-011 A.2). The reference worker is the
-            // only waiter of its mode, so it is woken either way.
-            let _serialised = lock(&self.queues);
-            self.runnable.notify_one();
+        self.settle_band(pid, slot, band);
+        if wake_idle {
+            self.wake_one(pool, own);
+        }
+    }
+
+    /// Parallel mode's spawn of a child (bulk spawn, ADR-011 Evidence): straight into the deque
+    /// of a spinning idle worker of the child's pool — no thief has to take it from the
+    /// creator's deque, and nobody has to be woken —, or onto the creator's own deque, from
+    /// which a spinning worker steals a batch (a sleeping one is woken only while none spins,
+    /// [`wake_one`](Self::wake_one)). A creator outside the pool, or a thread that is not a
+    /// worker, pushes onto the pool's injection queue as [`push_parallel`](Self::push_parallel)
+    /// does.
+    fn spawn_parallel(&self, pid: Pid, slot: &ProcessSlot) {
+        let pool = slot.pool();
+        let me = self
+            .current_worker()
+            .filter(|&w| self.deques[w].pool == pool && !mt_core::no_alloc::is_active());
+        let Some(me) = me else {
+            self.push_parallel(pid, slot, true);
+            return;
+        };
+        let Some(target) = self.idle.claim(self.pool_range(pool), Some(me), true) else {
+            // No worker spins: the child goes to the pool's injection queue rather than the
+            // creator's own deque, so that the creator's quantum can run on instead of queueing
+            // behind its children and being stolen with them — unless other creators hold the
+            // injection queue, in which case the creator's own deque takes it (classic work
+            // stealing: thieves take batches from there).
+            let band = slot.band();
+            match self.injector(pool).try_lock() {
+                Some(mut queue) => {
+                    queue.bands[band.min(2) as usize].push_back(pid);
+                    slot.queue_at.store(AT_INJECTOR, Ordering::SeqCst);
+                }
+                None => {
+                    let mut queue = self.deques[me].queue.lock();
+                    queue.bands[band.min(2) as usize].push_back(pid);
+                    slot.queue_at.store(me as u32, Ordering::SeqCst);
+                }
+            }
+            self.settle_band(pid, slot, band);
+            self.wake_one(pool, Some(me));
+            return;
+        };
+        let band = slot.band();
+        {
+            let mut queue = self.deques[target].queue.lock();
+            queue.bands[band.min(2) as usize].push_back(pid);
+            slot.queue_at.store(target as u32, Ordering::SeqCst);
+        }
+        self.settle_band(pid, slot, band);
+        self.idle.rouse(target);
+    }
+
+    /// The pusher's half of the band-change protocol ([`Scheduler::set_band`]): a push that
+    /// read the band before a concurrent change moves the process into the new band itself, so
+    /// whichever of the two comes second places it.
+    fn settle_band(&self, pid: Pid, slot: &ProcessSlot, pushed: u8) {
+        if slot.band() != pushed {
+            self.relocate(pid, slot);
+        }
+    }
+
+    /// Moves a queued `pid` into its slot's current band, in the queue `queue_at` names
+    /// (parallel mode); a process no longer there is left alone (its next push uses the band).
+    fn relocate(&self, pid: Pid, slot: &ProcessSlot) {
+        let queue = match slot.queue_at.load(Ordering::SeqCst) {
+            AT_NONE => return,
+            AT_INJECTOR => self.injector(slot.pool()),
+            // Inside a settlement only the reserved injection queues may be touched (§27.6.8);
+            // the process's next push places it.
+            _ if mt_core::no_alloc::is_active() => return,
+            w => match self.deques.get(w as usize) {
+                Some(deque) => &deque.queue,
+                None => return,
+            },
+        };
+        let mut queue = queue.lock();
+        let band = slot.band().min(2) as usize;
+        queue.rebind(pid, band);
+    }
+
+    /// Wakes one idle worker of `pool` other than `except` for a pushed process (parallel mode;
+    /// one wake per push): none while a worker of the pool spins, because a spinning worker
+    /// finds the process itself; otherwise a sleeping one is claimed and unparked. The push's
+    /// queue length and the spinner count are both sequentially consistent: either this call
+    /// sees the spinner, or the spinner's last look after it stopped spinning sees the process.
+    fn wake_one(&self, pool: PoolId, except: Option<usize>) {
+        if self.idle.spinners(pool).load(Ordering::SeqCst) > 0 {
+            return;
+        }
+        if let Some(w) = self.idle.claim(self.pool_range(pool), except, false) {
+            self.idle.rouse(w);
         }
     }
 
@@ -552,51 +1131,158 @@ impl Scheduler {
         queues.bands.iter_mut().find_map(VecDeque::pop_front)
     }
 
-    /// Parallel mode: own deque, then the injection queue, then a steal from another worker's
-    /// deque (the back, where the owner pushes), pool eligibility checked on the stolen pid.
+    /// Parallel mode: the worker's own deque, its pool's injection queue (first on every
+    /// [`INJECTOR_EVERY`]-th pick), then a batch steal: the front half of another deque of the
+    /// pool (deques hold one pool's processes, so no pid needs an eligibility check).
     fn pick_parallel(&self, worker: WorkerId) -> Option<Pid> {
-        let n = self.deques.len();
         let me = worker.0 as usize;
-        if let Some(deque) = self.deques.get(me) {
-            let mut queues = lock(&deque.bands);
-            if let Some(pid) = self.pop_weighted(&mut queues, &deque.turn) {
-                return Some(pid);
-            }
-        }
+        let Some(deque) = self.deques.get(me) else {
+            // A thread that is not a worker serves the default pool's injection queue only.
+            let mut queue = self.queues.lock();
+            return self.pop_weighted(&mut queue, &self.queues.turn);
+        };
+        let pool = deque.pool;
+        let injector = self.injector(pool);
+        let tick = deque.ticks.fetch_add(1, Ordering::Relaxed);
+        if tick % INJECTOR_EVERY == 0
+            && injector.len() > 0
+            && let Some(pid) = self.take_injected(injector, me)
         {
-            let mut queues = lock(&self.queues);
-            if let Some(pid) = self.pop_weighted(&mut queues, &self.picks_turn) {
+            return Some(pid);
+        }
+        if deque.queue.len() > 0 {
+            let mut queue = deque.queue.lock();
+            if let Some(pid) = self.pop_weighted(&mut queue, &deque.queue.turn) {
                 return Some(pid);
             }
         }
-        let my_pool = self.worker_pool(worker);
-        for k in 1..n.max(1) {
-            let victim = (me + k) % n;
-            let deque = &self.deques[victim];
-            let mut queues = lock(&deque.bands);
-            for band in (0..3).rev() {
-                let Some(pid) = queues.bands[band].pop_back() else {
+        if injector.len() > 0
+            && let Some(pid) = self.take_injected(injector, me)
+        {
+            return Some(pid);
+        }
+        self.steal(me, pool)
+    }
+
+    /// Takes one process from `injector` to run and, when more wait there, a share of them
+    /// (one per worker of the pool) into worker `me`'s deque.
+    fn take_injected(&self, injector: &RunQueue, me: usize) -> Option<Pid> {
+        let pool = self.deques[me].pool;
+        let share = {
+            let mut queue = injector.lock();
+            let pid = self.pop_weighted(&mut queue, &injector.turn)?;
+            let extra = queue.len() / self.pool_range(pool).len().max(1);
+            STEAL_BUFFER.with(|buffer| {
+                let mut buffer = buffer.borrow_mut();
+                buffer.clear();
+                for band in (0..3).rev() {
+                    while buffer.len() < extra {
+                        match queue.bands[band].pop_front() {
+                            Some(p) => buffer.push(p),
+                            None => break,
+                        }
+                    }
+                }
+            });
+            pid
+        };
+        self.adopt_buffer(me);
+        Some(share)
+    }
+
+    /// Batch stealing (ADR-011 Evidence: "half the victim's queue"): the front half of the
+    /// first non-empty deque of the pool, from a rotating start, highest band first; one stolen
+    /// process runs now, the others join this worker's deque in their order.
+    fn steal(&self, me: usize, pool: PoolId) -> Option<Pid> {
+        let range = self.pool_range(pool);
+        let n = range.len();
+        let start = self.deques[me].ticks.load(Ordering::Relaxed) as usize;
+        for k in 0..n {
+            let victim = range.start + (start + k) % n;
+            if victim == me || self.deques[victim].queue.len() == 0 {
+                continue;
+            }
+            let first = {
+                let Some(mut queue) = self.deques[victim].queue.try_lock() else {
                     continue;
                 };
-                if self.slot(pid).is_none_or(|s| s.pool() == my_pool) {
-                    self.steals.fetch_add(1, Ordering::Relaxed);
-                    return Some(pid);
-                }
-                // Not eligible for this pool: put it back where it was.
-                queues.bands[band].push_back(pid);
+                let quota = queue.len().div_ceil(2);
+                STEAL_BUFFER.with(|buffer| {
+                    let mut buffer = buffer.borrow_mut();
+                    buffer.clear();
+                    for band in (0..3).rev() {
+                        while buffer.len() < quota {
+                            match queue.bands[band].pop_front() {
+                                Some(p) => buffer.push(p),
+                                None => break,
+                            }
+                        }
+                    }
+                    if buffer.is_empty() {
+                        None
+                    } else {
+                        Some(buffer.remove(0))
+                    }
+                })
+            };
+            let Some(first) = first else {
+                continue;
+            };
+            let moved = STEAL_BUFFER.with(|buffer| buffer.borrow().len());
+            self.steals.fetch_add(1 + moved as u64, Ordering::Relaxed);
+            if let Some(slot) = self.slot(first) {
+                slot.queue_at.store(AT_NONE, Ordering::SeqCst);
             }
+            self.adopt_buffer(me);
+            return Some(first);
         }
         None
     }
 
-    /// The pool `worker` serves: one default pool in M2 (§6.6; ADR-011 A.2 "one default pool").
-    fn worker_pool(&self, _worker: WorkerId) -> PoolId {
-        PoolId::DEFAULT
+    /// Moves the processes in this thread's steal buffer into worker `me`'s deque, each in its
+    /// slot's current band (a band change made while it was in transit is honoured), and
+    /// records where they are.
+    fn adopt_buffer(&self, me: usize) {
+        STEAL_BUFFER.with(|buffer| {
+            let buffer = buffer.borrow();
+            if buffer.is_empty() {
+                return;
+            }
+            // Slot lookups under this worker's own lock: the slot table's shard locks are
+            // never held while a queue lock is taken, so the order cannot invert.
+            let mut queue = self.deques[me].queue.lock();
+            for &pid in buffer.iter() {
+                let slot = self.slot(pid);
+                let band = slot.as_ref().map_or(DEFAULT_BAND, |s| s.band());
+                queue.bands[band.min(2) as usize].push_back(pid);
+                if let Some(slot) = slot {
+                    slot.queue_at.store(me as u32, Ordering::SeqCst);
+                }
+            }
+        });
+        STEAL_BUFFER.with(|buffer| buffer.borrow_mut().clear());
     }
 
-    /// Steals so far (diagnostics of the soak).
+    /// Steals so far (diagnostics of the soak): processes taken from another queue.
     pub fn steals(&self) -> u64 {
         self.steals.load(Ordering::Relaxed)
+    }
+
+    /// Parallel mode: whether the process worker `worker` just ran for a quantum may simply
+    /// run on (ADR-011 A.2): nothing else waits in the worker's own deque, and whatever waits
+    /// in its pool's injection queue has an idle worker to take it, so requeueing the process
+    /// would only expose it to a thief and bounce it between workers. Always `false` in
+    /// reference mode, whose every decision is the seed's.
+    pub fn may_run_on(&self, worker: WorkerId) -> bool {
+        if self.is_reference() {
+            return false;
+        }
+        let Some(deque) = self.deques.get(worker.0 as usize) else {
+            return false;
+        };
+        deque.queue.len() == 0
+            && (self.injector(deque.pool).len() == 0
+                || self.idle.any_in(self.pool_range(deque.pool)))
     }
 
     /// Admits `process` (whose `pid` names its slot) as runnable in `band` and `pool`. A slot
@@ -606,20 +1292,20 @@ impl Scheduler {
         let pid = Pid(process.pid);
         let band = band.min(2);
         let slot = {
-            let mut slots = self.slots.write().unwrap_or_else(PoisonError::into_inner);
-            let index = pid.0 as usize;
-            if slots.len() <= index {
-                slots.resize_with(index + 1, || None);
-            }
-            match &slots[index] {
+            let mut shard = self
+                .slots
+                .shard(pid.0)
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            match shard.get(&pid.0) {
                 Some(existing) if existing.state() == SlotState::Terminal => {
-                    existing.band.store(band, Ordering::Relaxed);
+                    existing.band.store(band, Ordering::SeqCst);
                     Arc::clone(existing)
                 }
                 Some(_) => panic!("spawn: pid {} is still alive", pid.0),
                 None => {
                     let slot = Arc::new(ProcessSlot::new(band, pool));
-                    slots[index] = Some(Arc::clone(&slot));
+                    shard.insert(pid.0, Arc::clone(&slot));
                     slot
                 }
             }
@@ -628,16 +1314,30 @@ impl Scheduler {
         slot.wake_pending.store(false, Ordering::Release);
         slot.set_state(SlotState::Runnable);
         let live = self.live.fetch_add(1, Ordering::AcqRel) + 1;
-        {
-            // Every live process fits every band without growing a queue later: wakes happen
-            // inside settlement, which must not allocate (§27.6.8).
-            let mut queues = lock(&self.queues);
-            for queue in queues.bands.iter_mut() {
-                queue.reserve(live.saturating_sub(queue.len()));
+        self.reserve_injection(live);
+        if self.is_reference() {
+            self.push_runnable(pid, band);
+        } else {
+            self.spawn_parallel(pid, &slot);
+        }
+        pid
+    }
+
+    /// Every live process fits every band of each injection queue without growing it later:
+    /// wakes happen inside settlement, which must not allocate (§27.6.8). Reserved by doubling,
+    /// so a spawn takes the injection queues' locks only when the reservation grows.
+    fn reserve_injection(&self, live: usize) {
+        if live <= self.reserved.load(Ordering::Acquire) {
+            return;
+        }
+        let target = live.max(16) * 2;
+        for queue in [&self.queues, &self.secondary_queue] {
+            let mut queue = queue.lock();
+            for band in queue.bands.iter_mut() {
+                band.reserve(target.saturating_sub(band.len()));
             }
         }
-        self.push_runnable(pid, band);
-        pid
+        self.reserved.fetch_max(target, Ordering::AcqRel);
     }
 
     /// Picks the next runnable process for `worker` (weighted round-robin over the bands; the
@@ -647,12 +1347,13 @@ impl Scheduler {
             let pid = self.pick_parallel(worker)?;
             self.picks.fetch_add(1, Ordering::Relaxed);
             if let Some(slot) = self.slot(pid) {
+                slot.queue_at.store(AT_NONE, Ordering::SeqCst);
                 slot.wake_pending.store(false, Ordering::Release);
                 slot.set_state(SlotState::Running);
             }
             return Some(pid);
         }
-        let mut queues = lock(&self.queues);
+        let mut queues = self.queues.lock();
         let non_empty = [0usize, 1, 2].map(|b| !queues.bands[b].is_empty());
         let count = non_empty.iter().filter(|&&b| b).count();
         if count == 0 {
@@ -719,11 +1420,17 @@ impl Scheduler {
         slot.wake_pending.store(false, Ordering::Release);
         slot.set_state(SlotState::Runnable);
         // The worker that requeues picks next. An idle worker is woken only when this worker's
-        // deque holds other work too: woken for a process that yields alone, it would steal it
-        // and the process would bounce between workers at every quantum (ADR-011 A.2; the
-        // futures demo measured a fifth more time for a loop that only yields).
-        let surplus = self.own_deque().is_none_or(|deque| deque.len() > 0);
-        self.push(pid, slot.band(), surplus);
+        // deque holds other work too: woken for a process that yields alone, an idle worker
+        // would steal it and the process would bounce between workers at every quantum
+        // (ADR-011 A.2; the futures demo measured a fifth more time for a loop that only
+        // yields).
+        if self.is_reference() {
+            let surplus = self.own_deque().is_none_or(|deque| deque.queue.len() > 0);
+            self.push(pid, slot.band(), surplus);
+        } else {
+            let surplus = self.own_deque().is_none_or(|deque| deque.queue.len() > 0);
+            self.push_parallel(pid, &slot, surplus);
+        }
     }
 
     /// Parks `process` on `reason` (B.2): records the wait edge, flushes the authority caches
@@ -734,6 +1441,7 @@ impl Scheduler {
         process.wait_edge = Some(reason);
         if let WaitReason::Sleep(deadline) = reason {
             lock(&self.timers).push(Reverse((deadline, pid)));
+            self.timer_count.fetch_add(1, Ordering::AcqRel);
         }
         let Some(slot) = self.slot(pid) else {
             return Parked::Waiting;
@@ -746,10 +1454,19 @@ impl Scheduler {
             if let Some(p) = lock(&slot.process).as_mut() {
                 p.last_wait = p.wait_edge.take();
             }
-            self.push_runnable(pid, slot.band());
+            self.push_slot(pid, &slot, true);
             return Parked::WokenMeanwhile;
         }
         Parked::Waiting
+    }
+
+    /// [`push`](Self::push) with the slot in hand.
+    fn push_slot(&self, pid: Pid, slot: &ProcessSlot, wake_idle: bool) {
+        if self.is_reference() {
+            self.push(pid, slot.band(), wake_idle);
+        } else {
+            self.push_parallel(pid, slot, wake_idle);
+        }
     }
 
     /// Wakes a `Waiting` process (idempotent): `true` iff it was waiting. A wake of a
@@ -765,7 +1482,7 @@ impl Scheduler {
             if let Some(p) = lock(&slot.process).as_mut() {
                 p.last_wait = p.wait_edge.take();
             }
-            self.push_runnable(pid, slot.band());
+            self.push_slot(pid, &slot, true);
             return true;
         }
         // A wake of a process that is neither waiting nor running is moot. Reference mode clears
@@ -794,7 +1511,7 @@ impl Scheduler {
     /// process now"); `false` when it is not runnable.
     pub fn prefer(&self, pid: Pid) -> bool {
         if self.is_reference() {
-            let mut queues = lock(&self.queues);
+            let mut queues = self.queues.lock();
             for band in queues.bands.iter_mut() {
                 if let Some(i) = band.iter().position(|&p| p == pid) {
                     band.remove(i);
@@ -804,19 +1521,56 @@ impl Scheduler {
             }
             return false;
         }
-        // Parallel mode: take the producer from wherever it waits — the injector or any
-        // worker's deque — and run it next on this worker ("run the awaited process now").
-        let Some(band) = self.slot(pid).map(|s| s.band().min(2) as usize) else {
+        // Parallel mode: take the producer from the queue it was pushed onto and run it next on
+        // this worker ("run the awaited process now"), only when this worker serves its pool
+        // (§6.6, §27.3: helping is permitted only on an eligible worker).
+        let Some(slot) = self.slot(pid) else {
             return false;
         };
-        let found = lock(&self.queues).remove(pid)
-            || self.deques.iter().any(|d| lock(&d.bands).remove(pid));
-        if !found {
+        let Some(me) = self.current_worker() else {
+            return false;
+        };
+        if self.deques[me].pool != slot.pool() || slot.state() != SlotState::Runnable {
             return false;
         }
-        match self.own_deque() {
-            Some(deque) => lock(&deque.bands).bands[band].push_front(pid),
-            None => lock(&self.queues).bands[band].push_front(pid),
+        let queue = match slot.queue_at.load(Ordering::SeqCst) {
+            AT_NONE => return false,
+            AT_INJECTOR => self.injector(slot.pool()),
+            w => match self.deques.get(w as usize) {
+                Some(deque) => &deque.queue,
+                None => return false,
+            },
+        };
+        if !queue.lock().remove(pid) {
+            return false;
+        }
+        let band = slot.band().min(2) as usize;
+        self.deques[me].queue.lock().bands[band].push_front(pid);
+        slot.queue_at.store(me as u32, Ordering::SeqCst);
+        true
+    }
+
+    /// Changes the band (base priority) of a live process (`Task >> priority:`, ADR-011 C.4,
+    /// §8.11.6) wherever it is: a process in a run queue moves into the new band of that queue
+    /// at once (at the back: it joins the band's FIFO); a waiting process is queued in the new
+    /// band when it is woken; a running one when it next yields or parks. In parallel mode a
+    /// push that read the old band meanwhile relocates the process itself (`settle_band`), so
+    /// the change is never lost. Base priority affects latency only (§27.2): every band keeps
+    /// the weighted round-robin's service. `false` when the process has no slot or is
+    /// terminal.
+    pub fn set_band(&self, pid: Pid, band: u8) -> bool {
+        let Some(slot) = self.slot(pid) else {
+            return false;
+        };
+        if slot.state() == SlotState::Terminal {
+            return false;
+        }
+        let band = band.min(2);
+        slot.band.store(band, Ordering::SeqCst);
+        if self.is_reference() {
+            self.queues.lock().rebind(pid, band as usize);
+        } else {
+            self.relocate(pid, &slot);
         }
         true
     }
@@ -840,6 +1594,10 @@ impl Scheduler {
     /// Settles the slot: the process (if given back) stays for the host, the state is
     /// `Terminal`, the live count drops.
     pub fn terminal(&self, pid: Pid, process: Option<Box<Process>>) {
+        self.settle_slot(pid, process, true);
+    }
+
+    fn settle_slot(&self, pid: Pid, process: Option<Box<Process>>, kept: bool) {
         let Some(slot) = self.slot(pid) else {
             return;
         };
@@ -849,11 +1607,25 @@ impl Scheduler {
         // The state goes terminal before the live count drops: a host that sees the count at
         // zero then finds every slot terminal (its target's outcome included).
         slot.set_state(SlotState::Terminal);
-        if was_live {
-            self.live.fetch_sub(1, Ordering::AcqRel);
+        let live = if was_live {
+            self.live.fetch_sub(1, Ordering::AcqRel) - 1
+        } else {
+            self.live.load(Ordering::Acquire)
+        };
+        if self.is_reference() {
+            let _serialised = lock(&self.queues.bands);
+            self.runnable.notify_all();
+            return;
         }
-        let _serialised = lock(&self.queues);
-        self.runnable.notify_all();
+        // Parallel mode: a host waits for its own processes (`run_until`) and for quiescence
+        // (`run_all`); a child's settlement wakes nobody (its observers are woken through the
+        // ledger's wait list), so the idle workers are not stirred at every settlement.
+        if kept || live == 0 {
+            let _serialised = lock(&self.queues.bands);
+            self.runnable.notify_all();
+            drop(_serialised);
+            self.idle.rouse_all();
+        }
     }
 
     /// Settles a process nobody takes back — a child, whose handle carries its outcome — and
@@ -862,11 +1634,12 @@ impl Scheduler {
     /// or a server, no longer keeps every finished process). A wake or a lookup of the pid
     /// afterwards finds nothing, as for a pid that never existed.
     pub fn forget_settled(&self, pid: Pid) {
-        self.terminal(pid, None);
-        let mut slots = self.slots.write().unwrap_or_else(PoisonError::into_inner);
-        if let Some(entry) = slots.get_mut(pid.0 as usize) {
-            *entry = None;
-        }
+        self.settle_slot(pid, None, false);
+        self.slots
+            .shard(pid.0)
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&pid.0);
     }
 
     /// Takes a settled process out of its slot (a host re-arming it with a new entry send).
@@ -891,7 +1664,12 @@ impl Scheduler {
 
     /// Processes in the run queues (the injector and every worker's deque).
     pub fn runnable_count(&self) -> usize {
-        lock(&self.queues).len() + self.deques.iter().map(WorkDeque::len).sum::<usize>()
+        if self.is_reference() {
+            return lock(&self.queues.bands).len();
+        }
+        self.queues.len()
+            + self.secondary_queue.len()
+            + self.deques.iter().map(|d| d.queue.len()).sum::<usize>()
     }
 
     /// Processes a worker is stepping right now.
@@ -919,9 +1697,14 @@ impl Scheduler {
     /// Blocks the calling worker until a process is runnable or `timeout` passes; `true` iff
     /// one is runnable. Wakes and spawns notify, so no runnable process is missed.
     pub fn wait_for_runnable(&self, timeout: Duration) -> bool {
+        if !self.is_reference()
+            && let Some(w) = self.current_worker()
+        {
+            return self.idle_parallel(w, timeout);
+        }
         self.idle_workers.fetch_add(1, Ordering::AcqRel);
-        let queues = lock(&self.queues);
-        if queues.len() > 0 || self.deques.iter().any(|d| d.len() > 0) {
+        let queues = lock(&self.queues.bands);
+        if queues.len() > 0 || self.deques.iter().any(|d| d.queue.len() > 0) {
             drop(queues);
             self.idle_workers.fetch_sub(1, Ordering::AcqRel);
             return true;
@@ -930,16 +1713,80 @@ impl Scheduler {
             .runnable
             .wait_timeout(queues, timeout)
             .unwrap_or_else(PoisonError::into_inner);
-        let runnable = queues.len() > 0 || self.deques.iter().any(|d| d.len() > 0);
+        let runnable = queues.len() > 0 || self.deques.iter().any(|d| d.queue.len() > 0);
         drop(queues);
         self.idle_workers.fetch_sub(1, Ordering::AcqRel);
         runnable
+    }
+
+    /// Whether worker `w` has work to look at: its own deque, its pool's injection queue, or a
+    /// deque of its pool to steal from.
+    fn has_work_for(&self, w: usize) -> bool {
+        let pool = self.deques[w].pool;
+        self.deques[w].queue.len() > 0
+            || self.injector(pool).len() > 0
+            || self
+                .pool_range(pool)
+                .any(|v| self.deques[v].queue.len() > 0)
+    }
+
+    /// Parallel mode's idle wait (ADR-011 A.2, the lost-wake protocol): the worker announces
+    /// itself idle, polls for work for a few tens of microseconds, then sleeps on its own thread
+    /// until a push claims and unparks it or `timeout` passes (the 2 ms slice in which timers
+    /// fire). The announcement and a pusher's queue length are both sequentially consistent:
+    /// either the worker's last look sees the pushed process, or the pusher sees the
+    /// announcement and wakes the worker, and an unpark that comes before the park makes the
+    /// park return at once.
+    fn idle_parallel(&self, w: usize, timeout: Duration) -> bool {
+        let pool = self.deques[w].pool;
+        self.idle.announce(w);
+        let spinners = self.idle.spinners(pool);
+        if !self.idle.dozing[w].load(Ordering::Relaxed)
+            && spinners.fetch_add(1, Ordering::SeqCst) >= SPINNERS_MAX
+        {
+            spinners.fetch_sub(1, Ordering::SeqCst);
+        } else if !self.idle.dozing[w].load(Ordering::Relaxed) {
+            let mut found = false;
+            for spin in 0..IDLE_SPINS {
+                if !self.idle.is_announced(w) || self.has_work_for(w) {
+                    found = true;
+                    break;
+                }
+                if spin % 64 == 63 {
+                    std::thread::yield_now();
+                } else {
+                    std::hint::spin_loop();
+                }
+            }
+            let last = spinners.fetch_sub(1, Ordering::SeqCst) == 1;
+            if found {
+                self.idle.retract(w);
+                // The last spinner leaves to work: another worker takes over the polling, so
+                // the next push finds a spinner instead of paying a wake itself.
+                if last {
+                    self.wake_one(pool, Some(w));
+                }
+                return true;
+            }
+        }
+        self.idle.sleeping[w].store(true, Ordering::SeqCst);
+        if self.idle.is_announced(w) && !self.has_work_for(w) {
+            std::thread::park_timeout(timeout);
+        }
+        self.idle.sleeping[w].store(false, Ordering::SeqCst);
+        // Still announced: nobody claimed this worker (a timeout or a spurious return).
+        let unclaimed = self.idle.is_announced(w);
+        self.idle.retract(w);
+        let work = self.has_work_for(w);
+        self.idle.dozing[w].store(unclaimed && !work, Ordering::Relaxed);
+        work
     }
 
     /// Wakes every worker waiting in [`wait_for_runnable`](Self::wait_for_runnable) (the
     /// executor's shutdown, after setting the workers' stop bits).
     pub fn wake_workers(&self) {
         self.runnable.notify_all();
+        self.idle.rouse_all();
     }
 
     // --- services and timers (B.3) ---
@@ -999,15 +1846,22 @@ impl Scheduler {
         Deadline(self.now().saturating_add(millis))
     }
 
-    /// Wakes every process whose deadline has passed; answers how many.
+    /// Wakes every process whose deadline has passed; answers how many. Without a pending
+    /// timer this is one atomic load (the executor asks before every pick).
     pub fn fire_timers(&self) -> usize {
+        if self.timer_count.load(Ordering::Acquire) == 0 {
+            return 0;
+        }
         let now = self.now();
         let mut fired = 0;
         loop {
             let next = {
                 let mut timers = lock(&self.timers);
                 match timers.peek() {
-                    Some(Reverse((deadline, _))) if deadline.0 <= now => timers.pop(),
+                    Some(Reverse((deadline, _))) if deadline.0 <= now => {
+                        self.timer_count.fetch_sub(1, Ordering::AcqRel);
+                        timers.pop()
+                    }
                     _ => None,
                 }
             };
@@ -1045,21 +1899,123 @@ impl Scheduler {
 
     // --- checkpoints (A.1) ---
 
-    fn record_pass(state: &mut CheckpointState, name: &str) {
+    /// The shared spelling of `name` (allocated the first time it is met).
+    fn intern(state: &mut CheckpointState, name: &str) -> Arc<str> {
+        if let Some(shared) = state.names.get(name) {
+            return Arc::clone(shared);
+        }
+        let shared: Arc<str> = Arc::from(name);
+        state.names.insert(name.to_owned(), Arc::clone(&shared));
+        shared
+    }
+
+    fn record_pass(&self, state: &mut CheckpointState, name: &str) {
+        if !self.is_reference() {
+            self.note_parallel(name, true);
+            return;
+        }
+        let name = Self::intern(state, name);
         if state.trace.len() >= TRACE_LIMIT {
             state.trace.pop_front();
         }
-        state.trace.push_back(name.to_owned());
+        state.trace.push_back(name);
+    }
+
+    /// Parallel mode: the current thread's pass log.
+    fn pass_log(&self) -> &Mutex<PassLog> {
+        let last = self.pass_logs.len().saturating_sub(1);
+        &self.pass_logs[self.current_worker().unwrap_or(last).min(last)]
+    }
+
+    /// Parallel mode: the record of `name`, through `log`'s cache of the names this worker met.
+    fn name_record(&self, log: &mut PassLog, name: &str) -> Arc<NameRecord> {
+        if let Some(record) = log.names.get(name) {
+            return Arc::clone(record);
+        }
+        let record = Arc::clone(
+            lock(&self.name_records)
+                .entry(name.to_owned())
+                .or_insert_with(|| {
+                    Arc::new(NameRecord {
+                        text: Arc::from(name),
+                        arrived: AtomicU64::new(0),
+                    })
+                }),
+        );
+        log.names.insert(name.to_owned(), Arc::clone(&record));
+        record
+    }
+
+    /// Parallel mode: records that `name` was arrived at in the current clear epoch (for
+    /// `await:`) and, with `pass`, the pass in this worker's part of the trace.
+    fn note_parallel(&self, name: &str, pass: bool) {
+        let mut log = lock(self.pass_log());
+        let record = self.name_record(&mut log, name);
+        record
+            .arrived
+            .store(self.trace_epoch.load(Ordering::SeqCst), Ordering::SeqCst);
+        if pass {
+            if log.passes.len() >= TRACE_LIMIT {
+                log.passes.pop_front();
+            }
+            let at = self.origin.elapsed().as_nanos() as u64;
+            log.passes.push_back((at, Arc::clone(&record.text)));
+        }
+    }
+
+    /// Parallel mode's pass of an unscripted checkpoint without the checkpoint lock: records the
+    /// arrival, then — when nobody awaits a checkpoint — the pass, and answers `true`; `false`
+    /// when an awaiter must be woken under the lock (the caller takes the locked path, which
+    /// records the pass).
+    fn pass_unscripted(&self, name: &str) -> bool {
+        let mut log = lock(self.pass_log());
+        let record = self.name_record(&mut log, name);
+        record
+            .arrived
+            .store(self.trace_epoch.load(Ordering::SeqCst), Ordering::SeqCst);
+        if self.awaiting.load(Ordering::SeqCst) > 0 {
+            return false;
+        }
+        if log.passes.len() >= TRACE_LIMIT {
+            log.passes.pop_front();
+        }
+        let at = self.origin.elapsed().as_nanos() as u64;
+        log.passes.push_back((at, Arc::clone(&record.text)));
+        true
+    }
+
+    /// Whether `name` was arrived at since the last clear.
+    fn has_arrived(&self, state: &CheckpointState, name: &str) -> bool {
+        if self.is_reference() {
+            return state.arrived.contains(name);
+        }
+        let mut log = lock(self.pass_log());
+        let record = self.name_record(&mut log, name);
+        record.arrived.load(Ordering::SeqCst) == self.trace_epoch.load(Ordering::SeqCst)
+    }
+
+    /// Forgets the passes and arrivals of parallel mode: a new clear epoch.
+    fn clear_parallel(&self) {
+        self.trace_epoch.fetch_add(1, Ordering::SeqCst);
+        for log in self.pass_logs.iter() {
+            lock(log).passes.clear();
+        }
     }
 
     /// Wakes the processes awaiting `name` and the held processes whose predecessors are now
     /// complete; the lists shrink, nothing is allocated.
     fn release(&self, state: &mut CheckpointState, name: &str) {
-        state.arrived.insert(name.to_owned());
+        if !self.is_reference() {
+            self.note_parallel(name, false);
+        } else if !state.arrived.contains(name) {
+            let name = Self::intern(state, name);
+            state.arrived.insert(name);
+        }
         let mut i = 0;
         while i < state.awaiters.len() {
             if state.awaiters[i].1 == name {
                 let (pid, _) = state.awaiters.swap_remove(i);
+                self.awaiting.fetch_sub(1, Ordering::SeqCst);
                 self.wake(pid);
             } else {
                 i += 1;
@@ -1087,6 +2043,17 @@ impl Scheduler {
         process_name: Option<&str>,
         context: &FrameContext,
     ) -> Reach {
+        // Parallel mode without a script (ADR-011 A.1: an unscripted checkpoint is a no-op
+        // there, save the bookkeeping): the arrival and the pass go to this worker's own log.
+        // The arrival is recorded before the awaiters are counted and `await:` counts itself
+        // before it looks for the arrival, both sequentially consistent: either the awaiter sees
+        // this arrival, or this pass sees the awaiter and takes the lock to wake it.
+        if !self.is_reference()
+            && !self.script_installed.load(Ordering::SeqCst)
+            && self.pass_unscripted(name)
+        {
+            return Reach::Proceed;
+        }
         let mut state = lock(&self.checkpoints);
         let declared = state.script.as_ref().and_then(|installed| {
             let checkpoint = installed.progress.validated().checkpoint(name)?;
@@ -1103,7 +2070,7 @@ impl Scheduler {
         let Some((pin, index)) = declared else {
             // Unconstrained (rule 3): a seeded decision point in reference mode when another
             // process could run instead (rule 4).
-            Self::record_pass(&mut state, name);
+            self.record_pass(&mut state, name);
             self.release(&mut state, name);
             drop(state);
             if self.is_reference() && self.runnable_count() > 0 && lock(&self.rng).next_bool() {
@@ -1129,7 +2096,7 @@ impl Scheduler {
                     .is_none_or(|s| s.progress.is_released(name));
                 if released {
                     state.held.retain(|(p, n)| !(*p == pid && n == name));
-                    Self::record_pass(&mut state, name);
+                    self.record_pass(&mut state, name);
                     Reach::Proceed
                 } else {
                     Reach::Hold(id)
@@ -1147,7 +2114,7 @@ impl Scheduler {
                 match arrival {
                     Ok(Arrival { proceed: true }) => {
                         state.holders.insert(name.to_owned(), pid);
-                        Self::record_pass(&mut state, name);
+                        self.record_pass(&mut state, name);
                         self.release(&mut state, name);
                         Reach::Proceed
                     }
@@ -1167,7 +2134,16 @@ impl Scheduler {
     /// clear, holds otherwise; records nothing.
     pub fn await_checkpoint(&self, pid: Pid, name: &str) -> Reach {
         let mut state = lock(&self.checkpoints);
-        if state.arrived.contains(name) {
+        let registered = state.awaiters.iter().any(|(p, n)| *p == pid && n == name);
+        // Counted before the arrival is looked for (see `reach`).
+        if !registered {
+            self.awaiting.fetch_add(1, Ordering::SeqCst);
+        }
+        if self.has_arrived(&state, name) {
+            if registered {
+                state.awaiters.retain(|(p, n)| !(*p == pid && n == name));
+            }
+            self.awaiting.fetch_sub(1, Ordering::SeqCst);
             return Reach::Proceed;
         }
         let id = state
@@ -1175,7 +2151,7 @@ impl Scheduler {
             .as_ref()
             .and_then(|s| s.progress.validated().index_of(name))
             .map_or(AWAIT_UNDECLARED, |i| CheckpointId(i as u16));
-        if !state.awaiters.iter().any(|(p, n)| *p == pid && n == name) {
+        if !registered {
             state.awaiters.push((pid, name.to_owned()));
         }
         Reach::Hold(id)
@@ -1199,6 +2175,8 @@ impl Scheduler {
             name: name.to_owned(),
             progress: script.into_progress(),
         });
+        self.clear_parallel();
+        self.script_installed.store(true, Ordering::SeqCst);
         Ok(())
     }
 
@@ -1215,6 +2193,8 @@ impl Scheduler {
         state.holders.clear();
         let held = std::mem::take(&mut state.held);
         let awaiters = std::mem::take(&mut state.awaiters);
+        self.awaiting.fetch_sub(awaiters.len(), Ordering::SeqCst);
+        self.script_installed.store(false, Ordering::SeqCst);
         drop(state);
         for (pid, _) in held.into_iter().chain(awaiters) {
             self.wake(pid);
@@ -1237,11 +2217,29 @@ impl Scheduler {
             ),
             None => (false, true, Vec::new()),
         };
+        let trace = if self.is_reference() {
+            state.trace.iter().map(|name| name.to_string()).collect()
+        } else {
+            // The workers' logs merged in the order the passes happened, the newest
+            // `TRACE_LIMIT` of them.
+            let mut passes: Vec<(u64, Arc<str>)> = self
+                .pass_logs
+                .iter()
+                .flat_map(|log| lock(log).passes.iter().cloned().collect::<Vec<_>>())
+                .collect();
+            passes.sort_by_key(|(at, _)| *at);
+            let skip = passes.len().saturating_sub(TRACE_LIMIT);
+            passes
+                .into_iter()
+                .skip(skip)
+                .map(|(_, name)| name.to_string())
+                .collect()
+        };
         ScriptStatus {
             installed,
             complete,
             remaining,
-            trace: state.trace.iter().cloned().collect(),
+            trace,
         }
     }
 
@@ -1250,6 +2248,7 @@ impl Scheduler {
         let mut state = lock(&self.checkpoints);
         state.trace.clear();
         state.arrived.clear();
+        self.clear_parallel();
     }
 
     /// The names of the scripts completed and uninstalled since the last call (the host's
@@ -1283,6 +2282,7 @@ impl Scheduler {
                     state: slot.state(),
                     wait_kind,
                     steps,
+                    pool: slot.pool(),
                 })
             })
             .collect()
@@ -1295,6 +2295,8 @@ impl Scheduler {
         if self.runnable_count() > 0 || self.pending_services() > 0 || self.pending_timers() > 0 {
             return None;
         }
+        // Parallel mode: a worker on its way into or out of a queue is not visible in the
+        // queues' lengths, but its slot says `Runnable` or `Running` (checked per slot below).
         let state = lock(&self.checkpoints);
         let mut parts = Vec::new();
         for pid in self.pids() {
@@ -1869,5 +2871,166 @@ mod tests {
         sched.trace_roots(&mut |_| visited += 1);
         assert_eq!(visited, 2, "the Process object of each parked process");
         assert!(format!("{sched:?}").contains("Reference"));
+    }
+
+    fn parallel(workers: u32) -> Scheduler {
+        Scheduler::new(Mode::Parallel { workers })
+    }
+
+    #[test]
+    fn a_band_change_moves_a_queued_process_and_reaches_a_parked_one() {
+        // Reference mode: the one queue; the change is a relocation, deterministic.
+        let sched = reference(1);
+        let pids = spawn_n(&sched, 3, 1);
+        assert!(sched.set_band(pids[2], 2));
+        assert_eq!(sched.slot(pids[2]).unwrap().band(), 2);
+        // Two bands with work: the high band wins 16 of 21 draws, so it is picked first here
+        // under seed 1 and the normal band holds the other two.
+        let picked = sched.pick(WorkerId(0)).unwrap();
+        assert_eq!(picked, pids[2], "the relocated process is in the high band");
+        let p = sched.take(picked).unwrap();
+        // A parked process takes its new band when woken.
+        sched.park(picked, p, WaitReason::Future(ChildIdx::new(1, 1)));
+        assert!(sched.set_band(picked, 0));
+        assert!(sched.wake(picked));
+        assert_eq!(
+            lock(&sched.queues.bands).bands[0]
+                .iter()
+                .copied()
+                .collect::<Vec<_>>(),
+            vec![picked]
+        );
+        // A terminal process keeps its band.
+        let first = sched.pick(WorkerId(0)).unwrap();
+        let p = sched.take(first).unwrap();
+        sched.terminal(first, Some(p));
+        assert!(!sched.set_band(first, 2));
+        assert!(!sched.set_band(Pid(9999), 2), "no such process");
+    }
+
+    #[test]
+    fn parallel_band_changes_relocate_wherever_the_process_waits() {
+        let sched = parallel(2);
+        // Pushed from a thread that is no worker: the injection queue.
+        let pid = spawn_n(&sched, 1, 1)[0];
+        assert_eq!(sched.queues.len(), 1);
+        assert!(sched.set_band(pid, 2));
+        assert_eq!(
+            lock(&sched.queues.bands).bands[2].len(),
+            1,
+            "moved within the injector"
+        );
+        assert_eq!(sched.pick(WorkerId(1)), Some(pid));
+        // Requeued by worker 1 onto its own deque, then changed there.
+        sched.enter_worker(WorkerId(1));
+        let p = sched.take(pid).unwrap();
+        sched.requeue(pid, p);
+        assert_eq!(sched.deques[1].queue.len(), 1);
+        assert!(sched.set_band(pid, 0));
+        assert_eq!(lock(&sched.deques[1].queue.bands).bands[0].len(), 1);
+        CURRENT_WORKER.with(|w| w.set(None));
+    }
+
+    #[test]
+    fn a_thief_takes_half_of_a_victims_deque_in_one_steal() {
+        let sched = parallel(2);
+        // Six runnable processes in worker 0's deque (spawned from this thread, which is no
+        // worker, into the injection queue, then moved there as worker 0's own requeues would).
+        let pids = spawn_n(&sched, 6, 1);
+        {
+            let mut injector = sched.queues.lock();
+            let mut own = sched.deques[0].queue.lock();
+            while let Some(pid) = injector.bands[1].pop_front() {
+                own.bands[1].push_back(pid);
+            }
+        }
+        assert_eq!(sched.deques[0].queue.len(), 6);
+        // Worker 1 has nothing: it steals the front half (the oldest three), runs the first.
+        let stolen = sched.pick(WorkerId(1)).expect("a steal");
+        assert_eq!(stolen, pids[0]);
+        assert_eq!(sched.deques[0].queue.len(), 3);
+        assert_eq!(
+            sched.deques[1].queue.len(),
+            2,
+            "the rest of the batch stays with the thief"
+        );
+        assert_eq!(sched.steals(), 3);
+        // Each deque stays FIFO: the thief runs its batch in order, the victim its remainder.
+        assert_eq!(sched.pick(WorkerId(1)), Some(pids[1]));
+        assert_eq!(sched.pick(WorkerId(0)), Some(pids[3]));
+    }
+
+    #[test]
+    fn a_secondary_pool_has_its_own_workers_and_queue() {
+        let sched = parallel(2).with_secondary_pool(1);
+        assert_eq!(sched.worker_threads(), 3);
+        assert!(sched.has_pool(PoolId::SECONDARY));
+        assert_eq!(sched.pool_of_worker(WorkerId(2)), PoolId::SECONDARY);
+        assert_eq!(sched.pool_of_worker(WorkerId(1)), PoolId::DEFAULT);
+        let pid = sched.next_pid();
+        sched.spawn(process(pid), 1, PoolId::SECONDARY);
+        let pid = Pid(pid);
+        // The default pool's workers never see it (§6.6: pool eligibility constrains execution).
+        assert_eq!(sched.pick(WorkerId(0)), None);
+        assert_eq!(sched.pick(WorkerId(1)), None);
+        assert_eq!(sched.pick(WorkerId(2)), Some(pid));
+        // Helping is pool-checked too: a default worker does not take a secondary process.
+        sched.enter_worker(WorkerId(0));
+        let p = sched.take(pid).unwrap();
+        CURRENT_WORKER.with(|w| w.set(None));
+        sched.requeue(pid, p);
+        sched.enter_worker(WorkerId(0));
+        assert!(!sched.prefer(pid));
+        CURRENT_WORKER.with(|w| w.set(None));
+        // Reference mode: one worker serves every pool.
+        let reference = reference(1).with_secondary_pool(4);
+        assert!(reference.has_pool(PoolId::SECONDARY));
+        assert_eq!(reference.worker_threads(), 1);
+        let pid = reference.next_pid();
+        reference.spawn(process(pid), 1, PoolId::SECONDARY);
+        assert_eq!(reference.pick(WorkerId(0)), Some(Pid(pid)));
+        assert!(!reference_has_no_secondary());
+    }
+
+    fn reference_has_no_secondary() -> bool {
+        reference(1).has_pool(PoolId::SECONDARY)
+    }
+
+    #[test]
+    fn an_idle_worker_sleeps_until_a_push_from_another_thread() {
+        let sched = Arc::new(parallel(2));
+        let waiter = {
+            let sched = Arc::clone(&sched);
+            std::thread::spawn(move || {
+                sched.enter_worker(WorkerId(1));
+                let started = Instant::now();
+                // Long enough that only the push can end it early.
+                let found = sched.wait_for_runnable(Duration::from_secs(20));
+                (found, started.elapsed())
+            })
+        };
+        std::thread::sleep(Duration::from_millis(30));
+        let pid = sched.next_pid();
+        sched.spawn(process(pid), 1, PoolId::DEFAULT);
+        let (found, waited) = waiter.join().unwrap();
+        assert!(found, "the push is seen");
+        assert!(
+            waited < Duration::from_secs(10),
+            "woken, not timed out: {waited:?}"
+        );
+        // A pushed process is never missed: many rounds of wait-and-push from two threads.
+        for _ in 0..200 {
+            let sched2 = Arc::clone(&sched);
+            let waiter = std::thread::spawn(move || {
+                sched2.enter_worker(WorkerId(1));
+                while !sched2.wait_for_runnable(Duration::from_secs(20)) {}
+                let pid = sched2.pick(WorkerId(1)).expect("the pushed process");
+                let p = sched2.take(pid).unwrap();
+                sched2.terminal(pid, Some(p));
+            });
+            let pid = sched.next_pid();
+            sched.spawn(process(pid), 1, PoolId::DEFAULT);
+            waiter.join().unwrap();
+        }
     }
 }

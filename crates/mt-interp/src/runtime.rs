@@ -130,17 +130,47 @@ pub(crate) fn special(heap: &Heap, interp: &Interpreter, index: usize) -> Result
     rt_slot(heap, interp.special, index)
 }
 
-/// The interned Symbol spelled `name`, if any (a linear scan of the symbol table).
+/// The interned Symbol spelled `name`, if any: a binary search of the symbol table under the
+/// heap's symbol lock (`SharedHeap::symbols_lock`; another worker may be inserting), so the
+/// lock is held for O(log n) reads, never for a scan of the table.
 pub fn find_symbol(heap: &Heap, interp: &Interpreter, name: &str) -> Option<Oop> {
+    find_symbol_bytes(heap, interp, name.as_bytes())
+}
+
+/// [`find_symbol`] for a name given as bytes.
+fn find_symbol_bytes(heap: &Heap, interp: &Interpreter, name: &[u8]) -> Option<Oop> {
+    let _symbols = heap.symbols_lock();
     let table = special(heap, interp, special_objects::SYMBOL_TABLE).ok()?;
     if table.is_null() || table == interp.nil {
         return None;
     }
     let symbols = rt_slot(heap, table, symbol_table::SYMBOLS).ok()?;
     let size = rt_int(heap, table, symbol_table::SIZE).ok()? as usize;
-    (0..size)
-        .filter_map(|i| rt_slot(heap, symbols, i).ok())
-        .find(|&s| symbol_is(heap, s, name.as_bytes()))
+    let at = search_symbols(heap, symbols, size, name).ok()?.ok()?;
+    rt_slot(heap, symbols, at).ok()
+}
+
+/// Binary search of the first `size` entries of the symbol array `symbols`, which are sorted in
+/// byte order (the boot image's order, kept by every insertion here and in the live compiler,
+/// `mt_boot::LiveHeap`): `Ok(index)` of the Symbol spelled `name`, or `Err(insertion point)`.
+/// The caller holds the symbol lock.
+fn search_symbols(
+    heap: &Heap,
+    symbols: Oop,
+    size: usize,
+    name: &[u8],
+) -> Result<Result<usize, usize>, VmError> {
+    let (mut low, mut high) = (0usize, size);
+    while low < high {
+        let mid = low + (high - low) / 2;
+        let entry = rt_slot(heap, symbols, mid)?;
+        match rt_bytes(heap, entry)?.cmp(name) {
+            std::cmp::Ordering::Less => low = mid + 1,
+            std::cmp::Ordering::Greater => high = mid,
+            std::cmp::Ordering::Equal => return Ok(Ok(mid)),
+        }
+    }
+    Ok(Err(low))
 }
 
 /// The privileged value classes for `mt_values`, from the well-known classes; `None` when any
@@ -324,39 +354,36 @@ impl Interpreter {
         process: &mut Process,
         name: &[u8],
     ) -> Result<Oop, VmError> {
-        let text = std::str::from_utf8(name).unwrap_or("");
-        if let Some(existing) = find_symbol(heap, self, text) {
+        if let Some(existing) = find_symbol_bytes(heap, self, name) {
             return Ok(existing);
         }
-        // Several workers may intern at once (ADR-011 A.2): every insertion runs under the
-        // world's symbol lock, which is never held across an allocation (a GC point that may
-        // need every worker to park). An unlocked lookup may miss an entry that an insertion is
-        // shifting; the locked re-check below sees the table as it is.
-        let world = Arc::clone(&self.world);
+        // Several workers may intern at once (ADR-011 A.2), and so may the live compiler
+        // (`mt_boot::LiveHeap::intern_symbol`): every lookup and insertion runs under the heap's
+        // symbol lock (`SharedHeap::symbols_lock`), which is never held across an allocation (a
+        // GC point that may need every worker to park). The Symbol is allocated first; the
+        // locked re-check below then sees the table as it is, and a Symbol another worker
+        // interned meanwhile wins.
+        let shared = Arc::clone(heap.shared());
         let mark = self.scratch.len();
         let symbol = self.new_byte_value(heap, process, well_known_classes::SYMBOL, name)?;
         self.scratch.push(symbol);
         loop {
             let full = {
-                let _symbols = world.symbols_lock();
+                let _symbols = shared.symbols_lock();
                 let table = special(heap, self, special_objects::SYMBOL_TABLE)?;
                 let symbols = rt_slot(heap, table, symbol_table::SYMBOLS)?;
                 let size = rt_int(heap, table, symbol_table::SIZE)? as usize;
-                if let Some(existing) = find_symbol(heap, self, text) {
-                    self.scratch.truncate(mark);
-                    return Ok(existing);
-                }
+                let at = match search_symbols(heap, symbols, size, name)? {
+                    Ok(found) => {
+                        let existing = rt_slot(heap, symbols, found)?;
+                        self.scratch.truncate(mark);
+                        return Ok(existing);
+                    }
+                    Err(at) => at,
+                };
                 if size < heap.len(symbols) {
                     let symbol = self.scratch[mark];
-                    // Insertion point in byte order; entries after it shift up by one.
-                    let mut at = size;
-                    for i in 0..size {
-                        let entry = rt_slot(heap, symbols, i)?;
-                        if rt_bytes(heap, entry)? > name {
-                            at = i;
-                            break;
-                        }
-                    }
+                    // Insert at `at` (byte order); the entries after it shift up by one.
                     for i in (at..size).rev() {
                         let entry = rt_slot(heap, symbols, i)?;
                         rt_set_slot(heap, symbols, i + 1, entry)?;
@@ -374,7 +401,7 @@ impl Interpreter {
             self.scratch.push(symbols);
             let grown = self.grow_array(heap, process, symbols, (size * 2).max(8))?;
             let old = self.scratch.pop().expect("pushed above");
-            let _symbols = world.symbols_lock();
+            let _symbols = shared.symbols_lock();
             let table = special(heap, self, special_objects::SYMBOL_TABLE)?;
             if rt_slot(heap, table, symbol_table::SYMBOLS)? == old
                 && rt_int(heap, table, symbol_table::SIZE)? as usize == size
@@ -384,11 +411,8 @@ impl Interpreter {
         }
     }
 
-    /// The interned Symbol spelled `name`, looked up under the world's symbol lock (hosts on
-    /// another thread than an interning worker; an unlocked scan may miss an entry being
-    /// shifted).
+    /// The interned Symbol spelled `name` (under the heap's symbol lock, as every lookup).
     pub fn symbol_named(&self, heap: &Heap, name: &str) -> Option<Oop> {
-        let _symbols = self.world.symbols_lock();
         find_symbol(heap, self, name)
     }
 

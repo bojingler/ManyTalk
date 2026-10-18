@@ -462,6 +462,38 @@ once 0.1.0 is cut at milestone M7.
   15 workers and 100 µs bodies 7.2×; 10 µs bodies stop scaling beyond 4 workers. With the
   ADR-012 to ADR-014 work merged: suite 533 tests, 526 passing, 7 skipped without the
   fault-injection feature, under either executor.
+- M2's exit (work stream A3; ADR-011, "Implementation notes (M2 exit)" and "M2 exit
+  measurements").
+  - *Short futures.* The parallel scheduler gains batch stealing (a thief takes the front half
+    of a victim's deque in one steal), spawning straight into the deque of a polling idle
+    worker (bulk spawn), per-pool injection queues taken in shares, and idle workers that poll
+    briefly and then sleep on their own thread until a push claims one (one wake per push, none
+    while a worker polls; lost-wake protocol through sequentially consistent announcements).
+    The slot table is sharded, child ledger records live in 16 shards with atomic admission,
+    unscripted checkpoint passes are logged per worker, and no shared lock remains on the
+    allocation fast path. Chase–Lev is not adopted: after these changes the queue locks take
+    about 1 % of the samples. Speed-ups on 15 workers: 1 ms bodies 12.0× (was 11.1×), 100 µs
+    10.3× (5.9×), 10 µs 2.0× (0.26×), and 10 µs bodies created by 20 producers 6.1× (1.6×).
+    The goal for short futures is not met: the slice-2 program's single producer creates,
+    awaits and sums every future, about 5 µs of its own time each on 15 workers, and 1 µs
+    bodies reach only 1.1× even when created in parallel, against about 3.9 µs of overhead per
+    future; the measurements and reasons are recorded.
+  - *`Task priority:`.* `Task >> priority` and `priority:` (primitives `taskPriority`,
+    `taskSetPriority`): the base band within the handle's range (0–2), changed in the ledger
+    record, the scheduler and the handle together, for a waiting, queued or running child
+    (`Scheduler::set_band`); `InvalidPriority`, `OwnershipError`, `TransactionEffectError` before
+    any effect; a terminal task keeps the band it ran with; children inherit their creator's
+    band (§6.2), and `Process >> priority` answers the band the scheduler holds.
+  - *Pools.* `Task execute:on:` and `execute:on:under:` with `#default` or `#secondary`;
+    `--secondary-pool N` starts N workers of their own for the secondary pool (the reference
+    executor's one worker serves both); a pool without workers is refused with
+    `InvalidArgument` (§27.4); `RuntimeDiagnostics processes` reports each process's pool.
+  - *Tests.* `TaskSchedulingTest` (9) and `RuntimeTablesTest` (3) join the soak selection; the
+    reference executor's band order is shown in `mt-interp`'s executor tests; scheduler unit
+    tests for band changes, batch steals, pools and the idle wake. `RuntimeDiagnostics
+    classTableIncludes:` (diagnostic primitive). Suite 545 tests, 538 passing, 7 skipped under
+    either executor; the stage-2 gate with the 1000-seed soak over both executors passes all
+    87 rows.
 
 ### Changed
 
@@ -478,6 +510,17 @@ once 0.1.0 is cut at milestone M7.
 - `SchedulerTest`'s two boundary tests import the owned object and the `Task` through a
   binding block (an immutable binding): an unnamed mutable cell is `InvalidCapture` before any
   boundary check (F-34.3-036).
+- A child process starts in its creator's band (§6.2; slice 1 put every child in band 1), and
+  `Process >> priority` answers the band the scheduler holds, which `Task >> priority:` may have
+  changed. `RuntimeDiagnostics processes` rows gain the process's pool as a seventh element.
+- Under the parallel executor with several workers, a collection forced by a full space also
+  doubles the threshold when the workers ran for less than eight pauses since the previous
+  collection, up to 8 MB per worker by default (a fixed threshold made the single-threaded
+  collection N times as frequent under N allocating workers); requested collections never grow
+  it by time, and one worker keeps the space-based rule, so reference mode collects where it
+  did.
+- The symbol table's lock moved from the interpreter's `World` to `SharedHeap::symbols_lock`,
+  shared by the interpreter and the live compiler (`mt-boot`).
 
 ### Fixed
 
@@ -492,6 +535,18 @@ once 0.1.0 is cut at milestone M7.
 - `CompiledMethod >> primitiveName` always answered `nil` (the lowering excludes `primitive:`
   from PRAGMAS); `CompiledMethod >> pragmas` answered arrays the corpus could not read
   (`OwnershipError`); `ExceptionEscapeSchema for:` always answered `nil`.
+- Parallel safety of the code paths that change runtime tables (found in the review of the
+  slice-2 merge): the live compiler's symbol interning took no lock while the interpreter's
+  took the world's — both now share `SharedHeap::symbols_lock`, never held across an
+  allocation, and every lookup takes it (the interpreter's lookup is a binary search, as the
+  live compiler's was, instead of a linear scan); a value class declared at run time appended
+  to `SUBCLASSES` and grew the class table with plain stores — it is now published as a code
+  modification inside a world stop, with the code-modification epoch advanced. Built with the
+  slice-2 binary, the new `RuntimeTablesTest` fails within the first seeds. `bindingsSeal`
+  retags inside a world stop too (ADR-015 §5.2).
+- Every allocation of slice 2 read the heap's worker-slot `RwLock` (the TLAB size), a shared
+  lock on the allocation fast path; the count is an atomic and the size is computed only when a
+  TLAB is refilled.
 
 ### Specification
 

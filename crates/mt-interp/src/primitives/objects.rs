@@ -3,7 +3,9 @@
 
 use mt_authority::{AccessFault, read_slot_resolving, write_slot_resolving};
 use mt_bytecode::layout::method;
-use mt_core::layout::{class_object, global_binding, method_dictionary, well_known_classes};
+use mt_core::layout::{
+    class_object, global_binding, method_dictionary, special_objects, well_known_classes,
+};
 use mt_core::{Branch, Format, Oop, Tag};
 use mt_heap::{AllocRequest, Heap};
 use mt_process::{FaultCompletion, Marker, NativeKind, Process};
@@ -1011,8 +1013,9 @@ pub fn value_from_fields(
 }
 
 /// `ValueClass class >> named:fields:equalityKey:constraints:` (§1.7): the host creates the
-/// class (it needs the image builder); the primitive validates the argument kinds and fails
-/// into `InvalidDeclaration` when the host declines.
+/// class (it needs the image builder), then the primitive publishes it as a code modification
+/// ([`publish_new_class`]); the argument kinds are validated first, and the primitive fails into
+/// `InvalidDeclaration` when the host declines.
 pub fn value_class_declare(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1037,8 +1040,168 @@ pub fn value_class_declare(
     let result = super::system::with_host(interp, heap, process, |host, heap, roots| {
         host.define_value_class(heap, roots, name, superclass, fields, key, constraints)
     });
-    Ok(match result {
-        Ok(class) => PrimResult::Return(class),
-        Err(_) => PrimResult::Fail,
+    match result {
+        Ok(class) => ret(publish_new_class(interp, heap, process, class)?),
+        Err(_) => Ok(PrimResult::Fail),
+    }
+}
+
+/// Publishes a class and its metaclass created at run time (`valueClassDeclare`) as a **code
+/// modification** (§28.3; ADR-015 H7), like `addSelector:withMethod:` and `Smalltalk at:put:`:
+/// the superclass's and the superclass's metaclass's `SUBCLASSES` gain the new class and
+/// metaclass, and the `CLASS_TABLE` special array records both at their class indices. Every
+/// worker reads these arrays (`Behavior >> subclasses`, `allSubclasses`, the test runner, the
+/// class browser), so they are never changed in place by one worker while another reads: the
+/// larger arrays are allocated first, then — with the world stopped — the current arrays are
+/// re-read, copied into the prepared ones with the new entries, published, and the
+/// code-modification epoch advances before the stop is released, which every worker acquires
+/// before its next step. Two definitions on two workers are serialised by their stops, so
+/// neither loses the other's entry; a preparation another definition made stale meanwhile (a
+/// longer `SUBCLASSES`, a table grown) is made again. Answers the class.
+pub(crate) fn publish_new_class(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    class: Oop,
+) -> Result<Oop, VmError> {
+    let mark = interp.scratch.len();
+    interp.scratch.push(class);
+    let array_class = interp.require_class(well_known_classes::ARRAY)?;
+    let runtime_array =
+        |len: usize| AllocRequest::pointers(array_class, len).with_tag(Tag::RUNTIME);
+    loop {
+        // 1. The preparation, outside the stop (allocation is a GC point: oops are re-read).
+        let lengths = new_class_lengths(interp, heap, interp.scratch[mark])?;
+        let subclasses = interp.alloc(heap, process, runtime_array(lengths.subclasses + 1))?;
+        interp.scratch.push(subclasses);
+        let meta_subclasses =
+            interp.alloc(heap, process, runtime_array(lengths.meta_subclasses + 1))?;
+        interp.scratch.push(meta_subclasses);
+        let table = if lengths.table < lengths.needed {
+            interp.alloc(
+                heap,
+                process,
+                runtime_array(lengths.needed.max(lengths.table * 2)),
+            )?
+        } else {
+            interp.nil
+        };
+        interp.scratch.push(table);
+        // 2. The change, with the world stopped and nothing allocated.
+        let stop = interp.stop_world(heap, process);
+        let class = interp.scratch[mark];
+        let now = new_class_lengths(interp, &stop, class)?;
+        let table = interp.scratch[mark + 3];
+        let fits = now.subclasses == lengths.subclasses
+            && now.meta_subclasses == lengths.meta_subclasses
+            && (now.table >= now.needed || (table != interp.nil && stop.len(table) >= now.needed));
+        if !fits {
+            // Another worker changed an array meanwhile: prepare again.
+            drop(stop);
+            interp.scratch.truncate(mark + 1);
+            continue;
+        }
+        let metaclass = interp.class_of(&stop, class)?;
+        for (owner, entry, prepared) in [
+            (now.superclass, class, interp.scratch[mark + 1]),
+            (now.super_meta, metaclass, interp.scratch[mark + 2]),
+        ] {
+            let current = stop.slot(owner, class_object::SUBCLASSES);
+            let len = if current.is_reference() && current != interp.nil {
+                stop.len(current)
+            } else {
+                0
+            };
+            for i in 0..len {
+                let value = stop.slot(current, i);
+                stop.set_slot(prepared, i, value);
+            }
+            stop.set_slot(prepared, len, entry);
+            stop.set_slot(owner, class_object::SUBCLASSES, prepared);
+        }
+        let root = stop.image_root();
+        let mut class_table = stop.slot(root, special_objects::CLASS_TABLE);
+        if now.table < now.needed {
+            for i in 0..now.table {
+                let value = stop.slot(class_table, i);
+                stop.set_slot(table, i, value);
+            }
+            stop.set_slot(root, special_objects::CLASS_TABLE, table);
+            class_table = table;
+        }
+        stop.set_slot(class_table, now.class_index, class);
+        stop.set_slot(class_table, now.meta_index, metaclass);
+        interp.bump_code_epoch();
+        drop(stop);
+        let class = interp.scratch[mark];
+        interp.scratch.truncate(mark);
+        return Ok(class);
+    }
+}
+
+/// What [`publish_new_class`] reads before and after its preparation.
+struct NewClassLengths {
+    superclass: Oop,
+    super_meta: Oop,
+    subclasses: usize,
+    meta_subclasses: usize,
+    table: usize,
+    needed: usize,
+    class_index: usize,
+    meta_index: usize,
+}
+
+fn new_class_lengths(
+    interp: &Interpreter,
+    heap: &Heap,
+    class: Oop,
+) -> Result<NewClassLengths, VmError> {
+    let metaclass = interp.class_of(heap, class)?;
+    let superclass = rt_slot(heap, class, class_object::SUPERCLASS)?;
+    let super_meta = rt_slot(heap, metaclass, class_object::SUPERCLASS)?;
+    let len_of = |array: Oop| {
+        if array.is_reference() && array != interp.nil {
+            heap.len(array)
+        } else {
+            0
+        }
+    };
+    let class_index = interp.class_index_of_class(heap, class)?.get() as usize;
+    let meta_index = interp.class_index_of_class(heap, metaclass)?.get() as usize;
+    Ok(NewClassLengths {
+        superclass,
+        super_meta,
+        subclasses: len_of(rt_slot(heap, superclass, class_object::SUBCLASSES)?),
+        meta_subclasses: len_of(rt_slot(heap, super_meta, class_object::SUBCLASSES)?),
+        table: len_of(heap.slot(heap.image_root(), special_objects::CLASS_TABLE)),
+        needed: class_index.max(meta_index) + 1,
+        class_index,
+        meta_index,
     })
+}
+
+/// `RuntimeDiagnostics class >> classTableIncludes: aClass` (§31 diagnostics; ADR-011 A.2, the
+/// M2 exit): whether the `CLASS_TABLE` special array — the table the test runner and the image
+/// tools enumerate — holds `aClass` at its class index and its metaclass at the metaclass's
+/// index. A run-time value class is entered there by its code modification
+/// ([`publish_new_class`]); the concurrency tests check that no definition lost another's
+/// entry. Fails for anything but a class.
+pub fn class_table_includes(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let class = call.arg(process, 0);
+    if !interp.is_class_object(heap, class) {
+        return Ok(PrimResult::Fail);
+    }
+    let metaclass = interp.class_of(heap, class)?;
+    let table = heap.slot(heap.image_root(), special_objects::CLASS_TABLE);
+    let holds = |object: Oop| -> Result<bool, VmError> {
+        let index = interp.class_index_of_class(heap, object)?.get() as usize;
+        Ok(table.is_reference() && index < heap.len(table) && heap.slot(table, index) == object)
+    };
+    let answer = holds(class)? && holds(metaclass)?;
+    ret(interp.boolean(answer))
 }

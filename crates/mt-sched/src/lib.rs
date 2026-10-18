@@ -23,17 +23,30 @@
 //!   checkpoint. Randomness is consumed only on real choices, so a fully constrained script is
 //!   seed-independent (ADR-011 A.1 rule 4) and `--seed N` replays a run.
 //! - **Parallel mode** (`Mode::Parallel { workers }`, ADR-011 A.2) keeps one deque per worker
-//!   (three band queues under a mutex; the owner pops the front and requeues at the back,
-//!   thieves take the back, pool-checked) beside the injection queue that takes the wakes and
-//!   spawns of threads that are not workers; [`Scheduler::enter_worker`] binds a thread to its
-//!   deque. The band is a deterministic weighted round-robin, the clock is real, nothing is
-//!   drawn from the seed, and [`Scheduler::deadlock_report`] answers `None` while any process
-//!   runs or waits in a queue (the executor confirms a suspected deadlock with the world
-//!   stopped).
+//!   (three band queues under a mutex with a lock-free length mirror; the owner pops the front
+//!   and requeues at the back) beside an injection queue per pool that takes the wakes and
+//!   spawns of threads that are not workers of the pool and the wakes made inside settlement;
+//!   [`Scheduler::enter_worker`] binds a thread to its deque. A worker with nothing to do takes
+//!   a share of its pool's injection queue or **steals half** of another worker's deque in one
+//!   batch (the oldest work, highest band first); a spawn goes straight into the deque of a
+//!   **spinning idle worker** of the child's pool, or into the injection queue; an idle worker
+//!   polls for a few tens of microseconds, then sleeps on its own thread until a push claims and
+//!   unparks it (one wake per push, none while a worker of the pool spins). A secondary pool
+//!   ([`Scheduler::with_secondary_pool`], `--secondary-pool N`) has workers and an injection
+//!   queue of its own, so pool eligibility (§6.6) is structural: no worker ever holds another
+//!   pool's process. The band is a deterministic weighted round-robin, the clock is real,
+//!   nothing is drawn from the seed, an unscripted checkpoint pass is logged per worker without
+//!   a shared lock, and [`Scheduler::deadlock_report`] answers `None` while any process runs or
+//!   waits in a queue (the executor confirms a suspected deadlock with the world stopped).
+//! - **Base priority** (§6.6, §8.11.6): [`Scheduler::set_band`] changes a live process's band
+//!   wherever it is — a queued process moves into the new band of its queue, a waiting one is
+//!   queued in it when woken, a running one when it next yields or parks; a push that read the
+//!   old band meanwhile relocates the process itself, so the change is never lost.
 //!
 //! # Invariants maintained
 //!
-//! - A slot is `Runnable` iff its pid is in exactly one run queue; `Running` iff a worker holds
+//! - A slot is `Runnable` iff its pid is in exactly one run queue (or, in parallel mode, in
+//!   transit from a victim's deque to a thief's during one batch steal); `Running` iff a worker holds
 //!   the `Box<Process>` (the slot's `process` is `None`); `Waiting` iff the process is in the
 //!   slot with `wait_edge` set; `Terminal` once settled (a host's process stays in the slot
 //!   for the host that created it, see [`Scheduler::take_terminal`]; a child's slot is
@@ -58,6 +71,6 @@ pub use schedule::{
     Arrival, Checkpoint, ScheduleError, ScheduleProgress, ScheduleScript, ValidatedScript,
 };
 pub use scheduler::{
-    DEFAULT_BAND, DEFAULT_QUANTUM, DEFAULT_WEIGHTS, FrameContext, Mode, Parked, ProcessInfo,
+    BANDS, DEFAULT_BAND, DEFAULT_QUANTUM, DEFAULT_WEIGHTS, FrameContext, Mode, Parked, ProcessInfo,
     ProcessSlot, Reach, Scheduler, ScriptStatus, SlotState,
 };

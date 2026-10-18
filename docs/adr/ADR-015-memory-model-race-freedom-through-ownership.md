@@ -139,6 +139,34 @@ broader Level 0 (stage 8) tracks private storage inside the speculative attempt 
   settlement wakes); their visibility tests come with slice 2.
 - H5 arrives with actors in M3; the attempt-mode switch of §4 with transactions in M5.
 
+## Implementation notes (M2 exit, WS-A3, 2026-10-18)
+
+ADR-011's notes "M2 exit" have the detail; what they change in the terms of this record:
+
+- **H1 gains three movements, all through the same locks.**
+  - A spawn may put the child straight into another worker's deque — a polling idle worker
+    claimed by clearing its idle bit — under that deque's lock.
+  - A batch steal moves up to half of a victim's deque into the thief's under the two locks in
+    turn. The processes in transit are in no queue, and their slots stay `Runnable`.
+  - A process whose quantum ended may run on without passing through a queue: it never left its
+    worker.
+
+  The idle protocol adds no hand-over. A worker that sleeps holds no process, and the push that
+  wakes it published the process under a queue lock before it claimed the worker.
+- **H7 covers two more changes.** A value class declared at run time is published with the world
+  stopped (its superclass's and metaclass's `SUBCLASSES`, the `CLASS_TABLE`), with the
+  code-modification epoch advanced. The sealing of bindings (`bindingsSeal`), which retags
+  headers (§5.2), also runs inside a world stop, although only the single-worker boot phase calls
+  it.
+- **Runtime-protected metadata (§1)** gains one more lock: the symbol table is read and changed
+  under `SharedHeap::symbols_lock`, which both interning paths (the interpreter's and the live
+  compiler's) share and which is never held across an allocation. The class table, method
+  dictionaries and globals were already covered by H7 and the class table's definition mutex.
+- **Checkpoint bookkeeping** (not storage the application can reach) moved, in parallel mode,
+  from one locked trace to per-worker logs: a pass is recorded under the passing worker's own
+  lock, and `Checkpoint await:` and a pass meet through a pair of sequentially consistent
+  operations (the arrival epoch and the awaiter count).
+
 ## Open questions
 
 - Whether the authority probe can be hoisted out of loops over one owned object before static

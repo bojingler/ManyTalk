@@ -511,3 +511,54 @@ fn fault_injection_answers_not_available_without_the_feature() {
     );
     let _ = Step::Yield;
 }
+
+/// `Task >> priority:` (ADR-011 C.4, §8.11.6) under the reference executor: two equal loops,
+/// one lowered to band 0 and one raised to band 2 while they wait, finish high band first under
+/// every seed — the weighted round-robin of `[1, 4, 16]` (ADR-003) draws the high band sixteen
+/// times as often while both run —, and swapping the priorities swaps the order, so it is the
+/// band and not the creation order. The low task still finishes (§27.2: no band starves).
+#[test]
+fn base_priority_orders_the_bands_in_reference_mode() {
+    for (first, second, expected_first) in [(0, 2, "secondDone"), (2, 0, "firstDone")] {
+        let source = format!(
+            "| first second | \
+             first := Task execute: [ Checkpoint await: #bandsGo. 1 to: 2000 do: [ :i | i * 2 ]. \
+                 Checkpoint reach: #firstDone. Processor activeProcess priority ]. \
+             second := Task execute: [ Checkpoint await: #bandsGo. 1 to: 2000 do: [ :i | i * 2 ]. \
+                 Checkpoint reach: #secondDone. Processor activeProcess priority ]. \
+             first priority: {first}. second priority: {second}. \
+             Checkpoint reach: #bandsGo. \
+             (first value * 10) + second value"
+        );
+        for seed in 1..=20 {
+            let mut s = Session::open(seed, None);
+            assert_eq!(s.int(&source), first * 10 + second, "seed {seed}");
+            let trace = s.trace();
+            let at = |name: &str| trace.iter().position(|n| n == name).expect(name);
+            let other = if expected_first == "firstDone" {
+                "secondDone"
+            } else {
+                "firstDone"
+            };
+            assert!(
+                at(expected_first) < at(other),
+                "seed {seed}: the high band ends first: {trace:?}"
+            );
+        }
+    }
+}
+
+/// A queued task changes band in the run queue itself (ADR-011 C.4: the record and the
+/// scheduler slot are updated together): created and raised before it ever runs, it is picked
+/// in the high band and reports it; the creator's priority is untouched.
+#[test]
+fn a_queued_task_moves_into_its_new_band() {
+    let mut s = Session::open(3, None);
+    assert_eq!(
+        s.int(
+            "| task | task := Task execute: [ Processor activeProcess priority ]. task priority: 2. \
+             (task value * 10) + Processor activeProcess priority"
+        ),
+        21
+    );
+}

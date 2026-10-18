@@ -1,7 +1,22 @@
 //! The cancellation capability (§8.11.4–8.11.5; ADR-011 C.2, C.4): `taskCancellation` issues a
 //! bearer `CancellationCapability` for a `Task`'s child, `cancellationCancel` records the
 //! request by possession, `cancellationIsActive` and `cancellationIsRequested` observe the
-//! capability's own status.
+//! capability's own status. And the task's one scheduling permission (§8.11.6): `taskPriority`
+//! and `taskSetPriority` read and change the child's base priority within the range the handle
+//! records.
+//!
+//! # Base priority (§6.6, §8.11.6, §27.2)
+//!
+//! A base priority is a scheduler band: `0` low, `1` normal, `2` high. A child inherits its
+//! creator's (§6.2). The principal of a `Task` changes its child's with `priority:` inside the
+//! handle's `PRIORITY_RANGE` (the scheduler's bands, fixed at creation); the ledger record, the
+//! scheduler slot (`Scheduler::set_band`: a queued child moves into the new band at once, a
+//! parked one is queued in it when woken, a running one when it next yields or parks) and the
+//! handle's `PRIORITY` are updated together. Base priority affects latency only: the weighted
+//! round-robin serves every band (§27.2), and settlement does not wait for a band. A terminal
+//! task's base priority can no longer change: `priority:` is then a no-op for the principal,
+//! as a cancellation of a terminal target is (§8.11.4), and `priority` keeps answering the base
+//! priority the task ran with.
 //!
 //! A capability (`mt_core::layout::cancellation_capability`) holds the child's packed record
 //! index, the identity hash of the target `Process` object and a status Symbol; it never holds
@@ -13,7 +28,9 @@
 //! a lifecycle-authority operation of the principal alone, forbidden in a transaction, and a
 //! failure leaves no partially initialised capability (§8.11.5).
 
-use mt_core::layout::{cancellation_capability as cc, task_object, well_known_classes as w};
+use mt_core::layout::{
+    cancellation_capability as cc, future_object, task_object, well_known_classes as w,
+};
 use mt_core::{AllocationClass, ChildIdx, Oop, Tag};
 use mt_heap::{AllocRequest, Heap};
 use mt_interp::{Interpreter, PrimCall};
@@ -21,7 +38,8 @@ use mt_ledger::CancelOutcome;
 use mt_process::Process;
 
 use crate::support::{
-    Out, Pins, fail, is_well_known, ret, rt_int, rt_set_slot, rt_slot, small, sym,
+    Out, Pins, fail, is_well_known, ret, rt_int, rt_set_slot, rt_slot, signal_named,
+    signal_well_known, small, sym,
 };
 
 fn is_task(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
@@ -90,6 +108,115 @@ pub fn task_cancellation(
     rt_set_slot(heap, capability, cc::TARGET_HASH, small(i64::from(hash)))?;
     rt_set_slot(heap, capability, cc::STATUS, status)?;
     ret(capability)
+}
+
+/// `Task >> priority` (ADR-011 C.4; §8.11.6): the child's base priority, a band. Principal only
+/// (the body signals `OwnershipError`).
+pub fn task_priority(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let task = call.receiver(process);
+    if !is_task(interp, heap, task) || !task_principal_ok(heap, task, process) {
+        return fail();
+    }
+    ret(rt_slot(heap, task, task_object::PRIORITY)?)
+}
+
+/// `Task >> priority: aBand` (ADR-011 C.4; §8.11.6): changes the child's base priority — the
+/// ledger record, the scheduler slot and the handle — when the handle permits it and the band
+/// lies in its `PRIORITY_RANGE`; answers the task. Refused before any effect: by another
+/// process (`OwnershipError`, §8.11.8), inside a transaction (`TransactionEffectError`:
+/// scheduling changes are forbidden there, §8.11.6), by a handle without the permission
+/// (`OwnershipError`) and for anything but an Integer in the range (`InvalidPriority`). A
+/// terminal task is left as it is (see the module documentation).
+pub fn task_set_priority(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let task = call.receiver(process);
+    if !is_task(interp, heap, task) {
+        return fail();
+    }
+    if !task_principal_ok(heap, task, process) {
+        return signal_well_known(
+            interp,
+            heap,
+            process,
+            call,
+            w::OWNERSHIP_ERROR,
+            "only the principal of a task may change its priority",
+        );
+    }
+    if process.txn.is_some() {
+        return signal_named(
+            interp,
+            heap,
+            process,
+            call,
+            "TransactionEffectError",
+            "a scheduling change inside a transaction (§8.11.6)",
+        );
+    }
+    let permitted = rt_int(heap, task, task_object::PERMISSIONS)
+        .is_ok_and(|bits| bits & task_object::PERMISSION_PRIORITY != 0);
+    if !permitted {
+        return signal_well_known(
+            interp,
+            heap,
+            process,
+            call,
+            w::OWNERSHIP_ERROR,
+            "this task handle does not authorize priority changes (§8.11.6)",
+        );
+    }
+    let range = rt_slot(heap, task, task_object::PRIORITY_RANGE)?;
+    let (low, high) = (rt_int(heap, range, 0)?, rt_int(heap, range, 1)?);
+    let band = call
+        .arg(process, 0)
+        .small_integer_value()
+        .filter(|b| (low..=high).contains(b));
+    let Some(band) = band else {
+        return signal_named(
+            interp,
+            heap,
+            process,
+            call,
+            "InvalidPriority",
+            &format!("a task's priority is an Integer from {low} to {high} (§8.11.6)"),
+        );
+    };
+    let band = u8::try_from(band).map_err(|_| mt_interp::VmError::Layout("band"))?;
+    // Terminal once its outcome is observable: settlement publishes the observation's STATE
+    // before it frees the record (behind a release fence, read here with acquire), so a task
+    // whose result the principal has seen is never re-banded on another worker meanwhile.
+    let observation = rt_slot(heap, task, task_object::OBSERVATION)?;
+    let state = rt_slot(heap, observation, future_object::STATE)?;
+    std::sync::atomic::fence(std::sync::atomic::Ordering::Acquire);
+    if state != interp.outcome_symbols().pending {
+        return ret(call.receiver(process));
+    }
+    let idx = rt_int(heap, task, task_object::CHILD)
+        .ok()
+        .and_then(ChildIdx::unpack);
+    let child = idx.and_then(|idx| {
+        interp.ledger.with_child_mut(idx, |record| {
+            record.base_priority = band;
+            record.pid
+        })
+    });
+    // A live child changes band in the scheduler (the linearization point of the change); one
+    // that settled meanwhile is left as it ran.
+    if let Some(pid) = child
+        && interp.sched.set_band(pid, band)
+    {
+        rt_set_slot(heap, task, task_object::PRIORITY, small(i64::from(band)))?;
+    }
+    ret(call.receiver(process))
 }
 
 /// Writes `#ended` into a capability whose target is gone (lazily, at observation).

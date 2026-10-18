@@ -226,6 +226,18 @@ pub struct Process {
     /// every scheduled process has one from acceptance to settlement, `None` for a process a
     /// host steps outside the scheduler.
     pub child: Option<ChildIdx>,
+    /// Whether a host admitted the process (`Executor::admit`/`readmit`): settled, it stays in
+    /// its scheduler slot with its raw outcome for the host to read and re-arm; any other
+    /// process — a child, whose handle carries its outcome — is forgotten at settlement
+    /// (ADR-011 A.2). Carried by the process so that settlement asks no shared table.
+    pub hosted: bool,
+    /// Whether the executor has recorded the current ledger record as running
+    /// (`Ledger::mark_running`, once per record rather than at every pick).
+    pub marked_running: bool,
+    /// The endpoint a transfer-mode child publishes its result to (ADR-011 C.6), fixed at
+    /// acceptance; `None` for a repeated result. A copy of the ledger record's result mode, so
+    /// that settlement does not look the record up for it.
+    pub transfer_endpoint: Option<mt_core::EndpointIdx>,
     generation: u64,
 }
 
@@ -251,6 +263,9 @@ impl Process {
             wait_edge: None,
             last_wait: None,
             child: None,
+            hosted: false,
+            marked_running: false,
+            transfer_endpoint: None,
             generation: 0,
         }
     }

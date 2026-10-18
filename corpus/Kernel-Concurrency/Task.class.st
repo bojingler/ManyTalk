@@ -11,9 +11,21 @@ observation answers the attenuated Future (§8.11.5: attenuation, never delegati
 records a cancellation request and wakes the target (§8.1, ADR-011 B.4); cancellation issues a
 bearer CancellationCapability (a lifecycle-authority operation of the principal, forbidden in a
 transaction, §8.11.5); join, value, exception and awaitOutcome forward to observation. Being
-owner-bound I never cross a boundary (rejected by the boundary engine, ADR-011 C.5). A pool
-designator (execute:on:) and the scheduling permission priority:/priority (§8.11.6) wait for a
-second pool and the band protocol of the scheduler; a Pool class waits for M4."
+owner-bound I never cross a boundary (rejected by the boundary engine, ADR-011 C.5).
+
+Scheduling (§6.6, §8.11.6, §27.2). priority answers my child's base priority, a scheduler band
+— 0 low, 1 normal, 2 high —, inherited from the creator (§6.2); priority: changes it within the
+range I record (the three bands), which is the one scheduling permission I carry: the ledger
+record and the scheduler change together, so a queued child moves into its new band at once, a
+waiting one is queued there when woken, a running one when it next yields or parks. Base
+priority affects latency only — every band keeps being served (§27.2) — and a terminal task
+keeps the priority it ran with. Outside the range priority: signals InvalidPriority; in a
+transaction TransactionEffectError; in any process but my principal OwnershipError.
+execute:on: and execute:on:under: name the pool the child is eligible for (§6.6): #default, or
+#secondary when the VM was started with a secondary pool (manytalk --secondary-pool N; ADR-011
+H.1); without on: the child keeps its creator's pool. A pool without workers is refused with
+InvalidArgument before anything is created (§27.4). A Pool class with a creation protocol waits
+for the task scopes of M4."
 Class {
 	#name : #Task,
 	#superclass : #IdentityObject,
@@ -46,6 +58,27 @@ Task class >> execute: aBlock under: aPlan [
 	InvalidCapture before acceptance (§4.21.2, §6.8.7)."
 	| task |
 	task := aBlock privateSpawnUnder: aPlan asCapturePlan asIndependentPlan transferTo: nil on: nil controlled: true.
+	Checkpoint reach: #childAccepted.
+	^ task
+]
+
+{ #category : #'instance creation' }
+Task class >> execute: aBlock on: aPoolDesignator [
+	"As execute:, with the child eligible for the pool aPoolDesignator only (§6.6): #default, or
+	#secondary when the VM configures that pool (ADR-011 H.1); anything else, or a pool without
+	workers, is InvalidArgument before acceptance (§27.4). Scheduling placement is a parameter of
+	the operation, not of the plan (ADR-013 §1)."
+	| task |
+	task := aBlock privateSpawnUnder: #() transferTo: nil on: aPoolDesignator controlled: true.
+	Checkpoint reach: #childAccepted.
+	^ task
+]
+
+{ #category : #'instance creation' }
+Task class >> execute: aBlock on: aPoolDesignator under: aPlan [
+	"As execute:on:, under aPlan (see execute:under:)."
+	| task |
+	task := aBlock privateSpawnUnder: aPlan asCapturePlan asIndependentPlan transferTo: nil on: aPoolDesignator controlled: true.
 	Checkpoint reach: #childAccepted.
 	^ task
 ]
@@ -85,6 +118,22 @@ Task >> cancel [
 	runs its cleanups and settles as cancelled; a terminal target is a no-op. Principal only."
 	<primitive: #taskCancel>
 	^ OwnershipError signal: 'only the principal of a task may cancel it'
+]
+
+{ #category : #scheduling }
+Task >> priority [
+	"My child's base priority (§8.11.6): a band, 0 low, 1 normal, 2 high. Principal only."
+	<primitive: #taskPriority>
+	^ OwnershipError signal: 'only the principal of a task may read its priority'
+]
+
+{ #category : #scheduling }
+Task >> priority: aBand [
+	"Change my child's base priority to aBand within my priority range (§8.11.6; the primitive
+	signals InvalidPriority, TransactionEffectError and OwnershipError itself, before any
+	effect). Base priority affects latency only (§27.2). A terminal task is left as it ran."
+	<primitive: #taskSetPriority>
+	^ OwnershipError signal: 'only the principal of a task may change its priority'
 ]
 
 { #category : #controlling }

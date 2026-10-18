@@ -475,7 +475,7 @@ ToolSession >> processesDiagnostics [
 
 { #category : #'operations - diagnostics' }
 ToolSession >> describeProcessRow: anArray [
-	"One record of RuntimeDiagnostics processes ({ pid. name. band. state. waitKind. steps }) as { pid, name, band, state, waitKind, steps }: the name a String or null, state runnable, running, waiting or terminal, waitKind the logical kind of the wait or null."
+	"One record of RuntimeDiagnostics processes ({ pid. name. band. state. waitKind. steps. pool }) as { pid, name, band, state, waitKind, steps }: the name a String or null, state runnable, running, waiting or terminal, waitKind the logical kind of the wait or null; the pool is not shown."
 	^ Dictionary new
 		at: 'pid' put: (anArray at: 1);
 		at: 'name' put: (anArray at: 2);

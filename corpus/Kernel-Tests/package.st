@@ -17,6 +17,9 @@ plan value of ADR-013 and the rule that the under: façades of independent opera
 snapshot entries only. The memory-model tests of ADR-015 §6 run in the parallel soak:
 HandOverTest checks owned words and bytes after each hand-over between workers (migration, a
 collection led elsewhere, a claimed transfer unit, a published value), and SharedCellLitmusTest
-runs the store-buffering, message-passing and IRIW shapes on shared cells. Kernel packages never
-require SUnit; this package does, so it loads after the kernel and the system."
+runs the store-buffering, message-passing and IRIW shapes on shared cells. M2's exit added
+TaskSchedulingTest (Task priority: and its band changes, the pool designators of Task
+execute:on:) and RuntimeTablesTest (the symbol table and run-time value-class definitions changed
+by several processes at once: symbol identity, subclasses and the class table). Kernel packages
+never require SUnit; this package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

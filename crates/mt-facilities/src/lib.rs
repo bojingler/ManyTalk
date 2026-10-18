@@ -106,8 +106,10 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::Suspension,
         futures::future_await_outcome,
     ),
-    // The cancellation capability (§8.11.4–8.11.5)
+    // The cancellation capability (§8.11.4–8.11.5) and the scheduling permission (§8.11.6)
     entry("taskCancellation", E::Authority, tasks::task_cancellation),
+    entry("taskPriority", E::ProcessState, tasks::task_priority),
+    entry("taskSetPriority", E::ProcessState, tasks::task_set_priority),
     entry(
         "cancellationCancel",
         E::ProcessState,
@@ -168,7 +170,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), PRIMITIVES.len(), "no duplicate names");
-        assert_eq!(PRIMITIVES.len(), 25);
+        assert_eq!(PRIMITIVES.len(), 27);
         let registry =
             mt_interp::PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, PRIMITIVES]);
         assert_eq!(registry.len(), kernel.len() + PRIMITIVES.len());

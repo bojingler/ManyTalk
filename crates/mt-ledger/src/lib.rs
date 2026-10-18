@@ -28,15 +28,23 @@
 //! - The fault hook of ADR-011 G: [`check`] with the explicit `(point, class, operation)` at
 //!   every allocation site; [`Ledger::check`] additionally logs the attempt
 //!   ([`Ledger::attempts`]) so a test can assert what was *not* attempted after an injected
-//!   failure (X-27.6.10-01/02). [`CountingGovernor`] fails the n-th matching attempt once.
+//!   failure (X-27.6.10-01/02). [`CountingGovernor`] fails the n-th matching attempt once. The
+//!   log is kept in the `fault-injection` build, or when a test switches it on
+//!   ([`Ledger::set_attempt_logging`]): a production build keeps no shared per-admission log
+//!   (ADR-011 G requirement 3).
+//! - Child records live in [`CHILD_SHARDS`] slabs, each behind its own lock, and admission is
+//!   counted in atomics: workers creating and settling children at once do not serialise on
+//!   one lock (ADR-011 A.2, the M2 exit measurements). A record's global slot is
+//!   `local · CHILD_SHARDS + shard`, so a [`ChildIdx`] names its shard.
 //!
 //! # Invariants maintained
 //!
 //! - Without the `fault-injection` feature [`check`] is a constant `Ok(())` and no governor can
 //!   be installed: a production image carries no injection state, and the corpus primitive
 //!   `faultInject` answers `#notAvailable`.
-//! - `live + reserved <= capacity` for each slab; `accept_*` is only called with a reservation
-//!   that still holds capacity (a panic otherwise: a programming error, never exhaustion).
+//! - `live + reserved <= capacity` for children and for endpoints (the `committed_*`
+//!   counters); `accept_*` is only called with a reservation that still holds capacity (a
+//!   panic otherwise: a programming error, never exhaustion).
 //! - An outcome slot is written once (§8.5); a second write is ignored and reported.
 //! - [`Ledger::settle_child`] and [`Ledger::abandon_endpoints_of`] allocate nothing: debug
 //!   builds prove it with the [`NoAllocZone`] guard (`mt_heap::guard`).
@@ -45,10 +53,11 @@
 //! - This crate depends on `mt-core` alone: scheduler and heap effects are closures the caller
 //!   (the executor) supplies, which keeps the layering of `docs/development.md`.
 
+use std::cell::Cell;
 use std::fmt;
 #[cfg(feature = "fault-injection")]
 use std::sync::PoisonError;
-use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use mt_core::{ActorId, ChildIdx, EndpointIdx, ErrorCategory, ObjectId, Oop, Pid, PoolId};
@@ -1143,6 +1152,8 @@ pub struct Reservation<'l> {
     ledger: &'l Ledger,
     children: u16,
     endpoints: u16,
+    /// The child shard the reserved children are accepted into.
+    shard: usize,
 }
 
 impl Reservation<'_> {
@@ -1159,12 +1170,87 @@ impl Reservation<'_> {
 
 impl Drop for Reservation<'_> {
     fn drop(&mut self) {
-        if self.children > 0 || self.endpoints > 0 {
-            let mut reserved = lock(&self.ledger.reserved);
-            reserved.0 = reserved.0.saturating_sub(u32::from(self.children));
-            reserved.1 = reserved.1.saturating_sub(u32::from(self.endpoints));
+        let ledger = self.ledger;
+        if self.children > 0 {
+            let mut shard = lock(&ledger.children[self.shard]);
+            shard.reserved = shard.reserved.saturating_sub(u32::from(self.children));
+            drop(shard);
+            ledger
+                .committed_children
+                .fetch_sub(u32::from(self.children), Ordering::AcqRel);
+        }
+        if self.endpoints > 0 {
+            let mut endpoints = lock(&ledger.endpoints);
+            endpoints.reserved = endpoints.reserved.saturating_sub(u32::from(self.endpoints));
+            drop(endpoints);
+            ledger
+                .committed_endpoints
+                .fetch_sub(u32::from(self.endpoints), Ordering::AcqRel);
         }
     }
+}
+
+/// Shards of the child records ([`Ledger`]): a power of two, so a slot's shard is its low bits.
+pub const CHILD_SHARDS: usize = 16;
+
+thread_local! {
+    /// This thread's next child shard: a round-robin of its own, started at a per-thread offset,
+    /// so that creators spread their records over the shards without sharing a counter.
+    static NEXT_SHARD: Cell<usize> = const { Cell::new(usize::MAX) };
+}
+
+/// The process-wide start of the per-thread rounds.
+static SHARD_SEED: AtomicUsize = AtomicUsize::new(0);
+
+/// The shard the current thread reserves its next child in.
+fn next_child_shard() -> usize {
+    NEXT_SHARD.with(|next| {
+        let mut shard = next.get();
+        if shard == usize::MAX {
+            shard = SHARD_SEED.fetch_add(7, Ordering::Relaxed);
+        }
+        next.set(shard.wrapping_add(1));
+        shard % CHILD_SHARDS
+    })
+}
+
+/// One shard of the child records: the slab and the children reserved in it but not yet
+/// accepted (so that acceptance finds a free slot without growing the slab).
+#[derive(Debug, Default)]
+struct ChildShard {
+    slab: Slab<ChildRecord>,
+    reserved: u32,
+}
+
+/// The endpoint records and the endpoints reserved but not yet accepted.
+#[derive(Debug, Default)]
+struct EndpointSlab {
+    slab: Slab<EndpointRecord>,
+    reserved: u32,
+}
+
+impl std::ops::Deref for EndpointSlab {
+    type Target = Slab<EndpointRecord>;
+
+    fn deref(&self) -> &Slab<EndpointRecord> {
+        &self.slab
+    }
+}
+
+impl std::ops::DerefMut for EndpointSlab {
+    fn deref_mut(&mut self) -> &mut Slab<EndpointRecord> {
+        &mut self.slab
+    }
+}
+
+/// The shard of a global child slot and the slot within the shard.
+fn split_slot(slot: u32) -> (usize, u32) {
+    (slot as usize % CHILD_SHARDS, slot / CHILD_SHARDS as u32)
+}
+
+/// The global slot of `local` in `shard`.
+fn join_slot(shard: usize, local: u32) -> u32 {
+    local * CHILD_SHARDS as u32 + shard as u32
 }
 
 /// The answer of [`Ledger::request_cancel`].
@@ -1226,12 +1312,18 @@ pub struct LedgerCounts {
 
 /// The admission ledger (ADR-011 C.3, G).
 pub struct Ledger {
-    children: Mutex<Slab<ChildRecord>>,
-    endpoints: Mutex<Slab<EndpointRecord>>,
+    /// The child records in [`CHILD_SHARDS`] slabs, each behind its own lock.
+    children: Box<[Mutex<ChildShard>]>,
+    endpoints: Mutex<EndpointSlab>,
     capacities: Capacities,
-    /// `(children, endpoints)` reserved but not yet accepted.
-    reserved: Mutex<(u32, u32)>,
+    /// Children live or reserved: a reservation succeeds only while this stays within the
+    /// capacity (§27.6.2–27.6.3), checked without a lock.
+    committed_children: AtomicU32,
+    /// Endpoints live or reserved.
+    committed_endpoints: AtomicU32,
     attempts: Mutex<AttemptLog>,
+    /// Whether [`Ledger::check`] logs attempts (the `fault-injection` build, or a test).
+    attempt_logging: AtomicBool,
     discarded_units: AtomicU32,
 }
 
@@ -1253,25 +1345,43 @@ impl Ledger {
     /// An empty ledger with the given capacities; the slabs grow as reservations need them.
     pub fn new(capacities: Capacities) -> Ledger {
         let ledger = Ledger {
-            children: Mutex::new(Slab::new()),
-            endpoints: Mutex::new(Slab::new()),
+            children: (0..CHILD_SHARDS)
+                .map(|_| Mutex::new(ChildShard::default()))
+                .collect(),
+            endpoints: Mutex::new(EndpointSlab::default()),
             capacities,
-            reserved: Mutex::new((0, 0)),
+            committed_children: AtomicU32::new(0),
+            committed_endpoints: AtomicU32::new(0),
             attempts: Mutex::new(AttemptLog {
                 entries: Vec::with_capacity(ATTEMPT_LOG_LIMIT),
                 next: 0,
                 total: 0,
             }),
+            attempt_logging: AtomicBool::new(cfg!(feature = "fault-injection")),
             discarded_units: AtomicU32::new(0),
         };
         // A std mutex initialises its lock lazily on first use (a boxed pthread mutex on
         // macOS): touch every lock here so that none is first taken inside a settlement, which
         // allocates nothing (§27.6.8; the debug guard of `mt_heap::guard` would catch it).
-        drop(lock(&ledger.children));
+        for shard in ledger.children.iter() {
+            drop(lock(shard));
+        }
         drop(lock(&ledger.endpoints));
-        drop(lock(&ledger.reserved));
         drop(lock(&ledger.attempts));
         ledger
+    }
+
+    /// Switches the attempt log of [`Ledger::check`] on or off (on by default in the
+    /// `fault-injection` build only: the log is a shared structure the production path does
+    /// not need, ADR-011 G requirement 3).
+    pub fn set_attempt_logging(&self, on: bool) {
+        self.attempt_logging.store(on, Ordering::Release);
+    }
+
+    /// The shard lock of child slot `slot` and the slot within the shard.
+    fn child_shard(&self, slot: u32) -> (MutexGuard<'_, ChildShard>, u32) {
+        let (shard, local) = split_slot(slot);
+        (lock(&self.children[shard]), local)
     }
 
     /// The published capacities.
@@ -1288,6 +1398,9 @@ impl Ledger {
         operation: FaultOperation,
     ) -> Result<(), InjectedFailure> {
         let result = check(point, class, operation);
+        if !self.attempt_logging.load(Ordering::Acquire) {
+            return result;
+        }
         let mut log = lock(&self.attempts);
         let attempt = Attempt {
             point,
@@ -1332,41 +1445,71 @@ impl Ledger {
         log.total = 0;
     }
 
-    /// Secures capacity for `plan` (§27.6.2–27.6.3); the slabs grow here, outside acceptance.
+    /// Commits `n` records against `capacity` in `committed` (lock-free); `Err(available)`
+    /// when they do not fit.
+    fn commit(committed: &AtomicU32, n: u32, capacity: u32) -> Result<(), u32> {
+        let mut current = committed.load(Ordering::Acquire);
+        loop {
+            let total = current.saturating_add(n);
+            if total > capacity {
+                return Err(capacity.saturating_sub(current));
+            }
+            match committed.compare_exchange_weak(
+                current,
+                total,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Ok(()),
+                Err(actual) => current = actual,
+            }
+        }
+    }
+
+    /// Secures capacity for `plan` (§27.6.2–27.6.3): the counts are committed against the
+    /// capacities without a lock, then the slab the records will be accepted into grows here,
+    /// outside acceptance, under its own shard's lock.
     pub fn reserve(&self, plan: Plan) -> Result<Reservation<'_>, AdmissionExhausted> {
-        let mut reserved = lock(&self.reserved);
-        let mut children = lock(&self.children);
-        let mut endpoints = lock(&self.endpoints);
-        let child_total = children.len() as u32 + reserved.0 + u32::from(plan.children);
-        if child_total > self.capacities.children {
-            return Err(AdmissionExhausted {
+        let children = u32::from(plan.children);
+        let endpoints = u32::from(plan.endpoints);
+        Self::commit(&self.committed_children, children, self.capacities.children).map_err(
+            |available| AdmissionExhausted {
                 kind: "children",
                 requested: plan.children,
-                available: self
-                    .capacities
-                    .children
-                    .saturating_sub(children.len() as u32 + reserved.0),
-            });
-        }
-        let endpoint_total = endpoints.len() as u32 + reserved.1 + u32::from(plan.endpoints);
-        if endpoint_total > self.capacities.endpoints {
+                available,
+            },
+        )?;
+        if let Err(available) = Self::commit(
+            &self.committed_endpoints,
+            endpoints,
+            self.capacities.endpoints,
+        ) {
+            self.committed_children
+                .fetch_sub(children, Ordering::AcqRel);
             return Err(AdmissionExhausted {
                 kind: "endpoints",
                 requested: plan.endpoints,
-                available: self
-                    .capacities
-                    .endpoints
-                    .saturating_sub(endpoints.len() as u32 + reserved.1),
+                available,
             });
         }
-        children.ensure_capacity(child_total as usize);
-        endpoints.ensure_capacity(endpoint_total as usize);
-        reserved.0 += u32::from(plan.children);
-        reserved.1 += u32::from(plan.endpoints);
+        let shard = next_child_shard();
+        if children > 0 {
+            let mut child_shard = lock(&self.children[shard]);
+            child_shard.reserved += children;
+            let total = child_shard.slab.len() + child_shard.reserved as usize;
+            child_shard.slab.ensure_capacity(total);
+        }
+        if endpoints > 0 {
+            let mut slab = lock(&self.endpoints);
+            slab.reserved += endpoints;
+            let total = slab.slab.len() + slab.reserved as usize;
+            slab.slab.ensure_capacity(total);
+        }
         Ok(Reservation {
             ledger: self,
             children: plan.children,
             endpoints: plan.endpoints,
+            shard,
         })
     }
 
@@ -1404,13 +1547,16 @@ impl Ledger {
             scope: None,
             settle_next: None,
         };
-        let mut reserved = lock(&self.reserved);
-        let (slot, generation) = lock(&self.children)
+        let shard = reservation.shard;
+        let mut child_shard = lock(&self.children[shard]);
+        let (local, generation) = child_shard
+            .slab
             .insert(record)
             .expect("reserved capacity is present");
+        child_shard.reserved = child_shard.reserved.saturating_sub(1);
+        drop(child_shard);
         reservation.children -= 1;
-        reserved.0 = reserved.0.saturating_sub(1);
-        ChildIdx::new(slot, generation)
+        ChildIdx::new(join_slot(shard, local), generation)
     }
 
     /// Flips one reserved endpoint into a `Pending` record.
@@ -1439,12 +1585,14 @@ impl Ledger {
             handle: init.handle,
             disposition_next: None,
         };
-        let mut reserved = lock(&self.reserved);
-        let (slot, generation) = lock(&self.endpoints)
+        let mut endpoints = lock(&self.endpoints);
+        let (slot, generation) = endpoints
+            .slab
             .insert(record)
             .expect("reserved capacity is present");
+        endpoints.reserved = endpoints.reserved.saturating_sub(1);
+        drop(endpoints);
         reservation.endpoints -= 1;
-        reserved.1 = reserved.1.saturating_sub(1);
         EndpointIdx::new(slot, generation)
     }
 
@@ -1464,20 +1612,20 @@ impl Ledger {
         })
     }
 
-    /// Runs `f` on child `idx` under the slab lock.
+    /// Runs `f` on child `idx` under its shard's lock.
     pub fn with_child<R>(&self, idx: ChildIdx, f: impl FnOnce(&ChildRecord) -> R) -> Option<R> {
-        lock(&self.children).get(idx.slot, idx.generation).map(f)
+        let (shard, local) = self.child_shard(idx.slot);
+        shard.slab.get(local, idx.generation).map(f)
     }
 
-    /// Runs `f` on child `idx`, mutably, under the slab lock.
+    /// Runs `f` on child `idx`, mutably, under its shard's lock.
     pub fn with_child_mut<R>(
         &self,
         idx: ChildIdx,
         f: impl FnOnce(&mut ChildRecord) -> R,
     ) -> Option<R> {
-        lock(&self.children)
-            .get_mut(idx.slot, idx.generation)
-            .map(f)
+        let (mut shard, local) = self.child_shard(idx.slot);
+        shard.slab.get_mut(local, idx.generation).map(f)
     }
 
     /// Records `pid` as waiting on child `idx` (at park); `false` for a stale index, in which
@@ -1529,8 +1677,8 @@ impl Ledger {
         wake: impl FnOnce(&mut WaitList),
     ) -> bool {
         let _zone = NoAllocZone::enter();
-        let mut children = lock(&self.children);
-        let Some(record) = children.get_mut(idx.slot, idx.generation) else {
+        let (mut children, local) = self.child_shard(idx.slot);
+        let Some(record) = children.slab.get_mut(local, idx.generation) else {
             return false;
         };
         record
@@ -1542,8 +1690,9 @@ impl Ledger {
         record
             .state
             .store(ChildState::Terminal as u8, Ordering::Release);
-        children.remove(idx.slot, idx.generation);
+        children.slab.remove(local, idx.generation);
         drop(children);
+        self.committed_children.fetch_sub(1, Ordering::AcqRel);
         wake(&mut waiters);
         true
     }
@@ -1563,6 +1712,11 @@ impl Ledger {
         mut on_abandoned: impl FnMut(&mut EndpointRecord, bool),
     ) -> usize {
         let _zone = NoAllocZone::enter();
+        // No endpoint record lives or is reserved: nothing to sweep, and every settlement of a
+        // process without endpoints skips the shared lock (ADR-011 A.2).
+        if self.committed_endpoints.load(Ordering::Acquire) == 0 {
+            return 0;
+        }
         let mut endpoints = lock(&self.endpoints);
         let mut abandoned = 0;
         endpoints.sweep(|_, _, record| {
@@ -1580,7 +1734,11 @@ impl Ledger {
                 }
                 _ => {}
             }
-            record.producer.is_none_or(&producer_settled)
+            let free = record.producer.is_none_or(&producer_settled);
+            if free {
+                self.committed_endpoints.fetch_sub(1, Ordering::AcqRel);
+            }
+            free
         });
         abandoned
     }
@@ -1621,12 +1779,15 @@ impl Ledger {
     }
 
     /// Waits for a settlement another worker is running and makes everything it published
-    /// visible to the caller: `settle_child` writes the handle's slots under the slab lock, so
-    /// taking the lock once orders the caller after any settlement that has begun (ADR-011
-    /// A.2). An observer that found a handle half published — its `CHILD` already cleared, its
-    /// `STATE` not yet terminal in the caller's view — re-reads the handle after this.
+    /// visible to the caller: `settle_child` writes the handle's slots under its shard's lock,
+    /// so taking every shard's lock once orders the caller after any settlement that has begun
+    /// (ADR-011 A.2). An observer that found a handle half published — its `CHILD` already
+    /// cleared, its `STATE` not yet terminal in the caller's view — re-reads the handle after
+    /// this.
     pub fn settlement_barrier(&self) {
-        drop(lock(&self.children));
+        for shard in self.children.iter() {
+            drop(lock(shard));
+        }
     }
 
     /// Runs `f` on endpoint `idx` under the slab lock.
@@ -1651,9 +1812,13 @@ impl Ledger {
 
     /// Frees an endpoint record (once terminal and its producer settled, §4.20.4).
     pub fn free_endpoint(&self, idx: EndpointIdx) -> bool {
-        lock(&self.endpoints)
+        let freed = lock(&self.endpoints)
             .remove(idx.slot, idx.generation)
-            .is_some()
+            .is_some();
+        if freed {
+            self.committed_endpoints.fetch_sub(1, Ordering::AcqRel);
+        }
+        freed
     }
 
     /// Counts a unit sent to managed discard (WS-F2).
@@ -1663,13 +1828,18 @@ impl Ledger {
 
     /// The footprint snapshot (`ledgerCounts`).
     pub fn counts(&self) -> LedgerCounts {
-        let reserved = *lock(&self.reserved);
-        let children = lock(&self.children);
+        let (children, reserved_children) =
+            self.children
+                .iter()
+                .fold((0u32, 0u32), |(live, reserved), shard| {
+                    let shard = lock(shard);
+                    (live + shard.slab.len() as u32, reserved + shard.reserved)
+                });
         let endpoints = lock(&self.endpoints);
         let count_state =
             |s: EndpointState| endpoints.iter().filter(|e| e.state() == s).count() as u32;
         LedgerCounts {
-            children: children.len() as u32,
+            children,
             children_capacity: self.capacities.children,
             endpoints: endpoints.len() as u32,
             endpoints_capacity: self.capacities.endpoints,
@@ -1677,15 +1847,17 @@ impl Ledger {
             ready_endpoints: count_state(EndpointState::Ready),
             abandoned_endpoints: count_state(EndpointState::Abandoned),
             discarded_units: self.discarded_units.load(Ordering::Relaxed),
-            reserved_children: reserved.0,
-            reserved_endpoints: reserved.1,
+            reserved_children,
+            reserved_endpoints: endpoints.reserved,
         }
     }
 
     /// Visits every oop the records hold (the ledger is a GC root, ADR-003).
     pub fn trace_roots(&self, visitor: &mut dyn FnMut(&mut Oop)) {
-        for record in lock(&self.children).iter_mut() {
-            record.trace(visitor);
+        for shard in self.children.iter() {
+            for record in lock(shard).slab.iter_mut() {
+                record.trace(visitor);
+            }
         }
         for record in lock(&self.endpoints).iter_mut() {
             record.trace(visitor);
@@ -2035,13 +2207,22 @@ mod tests {
         assert!(!ledger.settle_child(idx, Settled::Cancelled(Oop::NULL), |_, _| {}, |_| {}));
         assert_eq!(ledger.request_cancel(idx), CancelOutcome::NoOpTerminal);
         assert_eq!(ledger.counts().children, 0);
-        // The slot is reused under a new generation by the next acceptance.
-        let mut r = ledger.reserve(Plan::ONE_CHILD).unwrap();
-        let idx2 = ledger.accept_child(&mut r, init(4, 40));
-        assert_eq!(idx2.slot, idx.slot);
+        // The slot is reused under a new generation by the next acceptance in its shard (a
+        // thread's reservations go round the shards).
+        let later: Vec<ChildIdx> = (0..CHILD_SHARDS)
+            .map(|_| {
+                let mut r = ledger.reserve(Plan::ONE_CHILD).unwrap();
+                ledger.accept_child(&mut r, init(4, 40))
+            })
+            .collect();
+        let idx2 = *later
+            .iter()
+            .find(|i| i.slot == idx.slot)
+            .expect("one acceptance lands in the freed slot");
         assert_eq!(idx2.generation, idx.generation + 1);
         assert_eq!(ledger.child(idx), None);
         assert!(ledger.child(idx2).is_some());
+        assert_eq!(ledger.counts().children, CHILD_SHARDS as u32);
     }
 
     /// A push into a vector with spare capacity (the test preallocates) to show the closure
@@ -2206,6 +2387,20 @@ mod tests {
     #[test]
     fn the_attempt_log_records_every_check_in_order() {
         let ledger = Ledger::default();
+        ledger
+            .check(
+                InjectionPoint::BeforeCompoundAcceptance,
+                AllocationClass::Admission,
+                FaultOperation::ChildCreate,
+            )
+            .expect("no governor");
+        assert_eq!(
+            ledger.attempts().is_empty(),
+            !cfg!(feature = "fault-injection"),
+            "the production build keeps no log unless asked"
+        );
+        ledger.clear_attempts();
+        ledger.set_attempt_logging(true);
         assert!(ledger.attempts().is_empty());
         for _ in 0..3 {
             assert_eq!(

@@ -289,6 +289,16 @@ WS-B3: `Context >> tempAt:put:` had refused argument slots only and now reads th
   privileged sealing of the boot phase) and `codeModificationState` (diagnostics: the
   code-modification epoch and the sealed state) were added.
 
+## Implementation notes (M2 exit: `Task priority:`, 2026-10-18)
+
+- **`task_object.PRIORITY`** (slot 5, `SLOT_COUNT` 6) holds a task's base priority (ADR-011
+  C.4, "Implementation notes (M2 exit)"). It is appended, so no other index moves.
+  `RUNTIME_LAYOUT_VERSION` stays 2 because no image can contain a `Task`: the handle is
+  owner-bound, and the boundary rules keep it out of every global, class-side variable and shared
+  cell (ADR-011 C.5, E.3), so nothing reachable from an image root holds one.
+- **Primitives.** The kernel table has 128 + 12 + 12 entries — `classTableIncludes`, a §31
+  diagnostic, joins it — and the facilities' table 27, with `taskPriority` and `taskSetPriority`.
+
 ## Consequences
 
 - The verifier makes "no store into an argument" and "every store is a barrier" structural

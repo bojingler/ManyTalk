@@ -394,7 +394,8 @@ pub fn process_check_cancellation(
 // --- diagnostics (§31) ---
 
 /// `RuntimeDiagnostics class >> processes`: an Array of read-only Arrays
-/// `{ pid. name. band. state. waitKind. steps }`, one per process the scheduler knows.
+/// `{ pid. name. band. state. waitKind. steps. pool }`, one per process the scheduler knows
+/// (`pool` is `#default` or `#secondary`, the logical association of §6.6, never a worker).
 pub fn processes_snapshot(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -424,11 +425,19 @@ pub fn processes_snapshot(
     interp.scratch.push(outer);
     let outer_slot = mark + infos.len();
     for (i, info) in infos.iter().enumerate() {
-        let row = interp.new_array(heap, process, 6)?;
+        let row = interp.new_array(heap, process, 7)?;
         interp.scratch.push(row);
         let state = interp.intern(heap, process, info.state.name().as_bytes())?;
         let row = interp.scratch[outer_slot + 1];
         rt_set_slot(heap, row, 3, state)?;
+        let pool_name: &[u8] = if info.pool == PoolId::SECONDARY {
+            b"secondary"
+        } else {
+            b"default"
+        };
+        let pool = interp.intern(heap, process, pool_name)?;
+        let row = interp.scratch[outer_slot + 1];
+        rt_set_slot(heap, row, 6, pool)?;
         let wait = match info.wait_kind {
             Some(kind) => interp.intern(heap, process, kind.as_bytes())?,
             // Read afresh: the interning above is a GC point and `nil` moves with the heap.
@@ -658,9 +667,35 @@ pub fn child_create(
         }
         idx
     };
-    if pool != nil && !symbol_is(heap, pool, b"default") {
-        return Ok(PrimResult::Fail);
-    }
+    // The pool (§6.6, §6.2: the creator's association unless the creation names one; ADR-011
+    // H.1: `#default`, or `#secondary` when the VM flag configures that pool). A pool without
+    // workers would never serve the child, so naming one is rejected before any effect (§27.4).
+    let pool = if pool == nil {
+        interp.pool_of(process)
+    } else if symbol_is(heap, pool, b"default") {
+        PoolId::DEFAULT
+    } else if symbol_is(heap, pool, b"secondary") {
+        if !interp.sched.has_pool(PoolId::SECONDARY) {
+            return interp.signal_from_primitive(
+                heap,
+                process,
+                call,
+                global_names::INVALID_ARGUMENT,
+                "no secondary pool is configured (manytalk --secondary-pool N)",
+            );
+        }
+        PoolId::SECONDARY
+    } else {
+        return interp.signal_from_primitive(
+            heap,
+            process,
+            call,
+            global_names::INVALID_ARGUMENT,
+            "a pool designator is #default or #secondary",
+        );
+    };
+    // The base priority the child inherits (§6.2, §6.6): the creator's, not a boost.
+    let priority = interp.base_priority(process);
     let controlled = controlled == interp.true_object;
     // 1. The capture plan (D.1) and the boundary-validated one-shot template (D.2) through the
     //    engine safe callables use, with `Recipient::Child` and a lexical `^` admitted. Nothing
@@ -772,7 +807,7 @@ pub fn child_create(
     let principal = Pid(process.pid);
     if controlled {
         let mut roots: [&mut dyn Roots; 1] = [process];
-        let task = interp.new_task_handle(heap, &mut roots, handle, principal)?;
+        let task = interp.new_task_handle(heap, &mut roots, handle, principal, priority)?;
         interp.scratch.push(task);
     }
     // 4. Acceptance: the record exists from here; the handles point at it.
@@ -786,8 +821,8 @@ pub fn child_create(
             requested: Arc::clone(&requested),
             hash: 0,
             id: None,
-            pool: PoolId::DEFAULT,
-            base_priority: 1,
+            pool,
+            base_priority: priority,
             control_principal: Pid(process.pid),
             result_mode: endpoint.map_or(ResultMode::Repeated, ResultMode::Transfer),
             parent: process.child,
@@ -831,18 +866,15 @@ pub fn child_create(
         interp.scratch.truncate(mark);
         return ret(answer);
     }
-    let mut child = interp.new_child_process(heap, process, child_pid, requested)?;
+    let mut child = interp.new_child_process(heap, process, child_pid, requested, priority)?;
     child.child = Some(idx);
-    child.priority = 1;
+    child.transfer_endpoint = endpoint;
+    child.priority = priority;
     let callable = interp.scratch[mark];
     child.stack.push(callable);
     // The creator (the running process) stays rooted while the child's environment is built.
     activate_safe_callable_for(interp, heap, &mut child, 0, Some(process))?;
-    interp.sched.spawn(
-        Box::new(child),
-        crate::executor::CHILD_BAND,
-        PoolId::DEFAULT,
-    );
+    interp.sched.spawn(Box::new(child), priority, pool);
     let answer = interp.scratch[if controlled { mark + 2 } else { mark + 1 }];
     interp.scratch.truncate(mark);
     ret(answer)
@@ -857,6 +889,7 @@ impl Interpreter {
         creator: &mut Process,
         pid: Pid,
         requested: Arc<std::sync::atomic::AtomicBool>,
+        priority: u8,
     ) -> Result<Process, VmError> {
         let region = self
             .authority
@@ -872,10 +905,32 @@ impl Interpreter {
             let mut roots: [&mut dyn Roots; 2] = [creator, &mut child];
             let object = self.alloc_rooted(heap, &mut roots, request)?;
             rt_set_slot(heap, object, process_object::PID, small(i64::from(pid.0)))?;
-            rt_set_slot(heap, object, process_object::BAND, small(1))?;
+            rt_set_slot(
+                heap,
+                object,
+                process_object::BAND,
+                small(i64::from(priority)),
+            )?;
             child.object = object;
         }
         Ok(child)
+    }
+
+    /// The base priority of `process` (§6.6): the band the scheduler holds for it — which
+    /// `Task >> priority:` may have changed since the process last ran — or, for a process
+    /// outside the scheduler, its own.
+    pub fn base_priority(&self, process: &Process) -> u8 {
+        self.sched
+            .band_of(Pid(process.pid))
+            .unwrap_or(process.priority)
+    }
+
+    /// The pool `process` is associated with (§6.6): its scheduler slot's, or the default pool
+    /// for a process outside the scheduler.
+    pub fn pool_of(&self, process: &Process) -> PoolId {
+        self.sched
+            .slot(Pid(process.pid))
+            .map_or(PoolId::DEFAULT, |slot| slot.pool())
     }
 }
 

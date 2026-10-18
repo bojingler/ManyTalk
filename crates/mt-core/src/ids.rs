@@ -196,6 +196,9 @@ pub struct PoolId(pub u8);
 impl PoolId {
     /// The default pool every process is eligible for.
     pub const DEFAULT: PoolId = PoolId(0);
+    /// The secondary pool a VM flag configures (`--secondary-pool N`; ADR-011 H.1): `Task
+    /// execute:on: #secondary` admits a child that only the secondary pool's workers run (§6.6).
+    pub const SECONDARY: PoolId = PoolId(1);
 }
 
 /// A checkpoint of an installed schedule script (ADR-011 A.1), by declaration position; the

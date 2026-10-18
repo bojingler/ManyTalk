@@ -67,7 +67,7 @@ use mt_ledger::{
     ResultMode, Settled, WaitList, flags as failure_flags,
 };
 use mt_process::{Process, Termination, WaitReason};
-use mt_sched::{DEFAULT_BAND, Reach, Scheduler, SlotState};
+use mt_sched::{Reach, Scheduler, SlotState};
 
 use crate::runtime::{rt_int, rt_set_slot, rt_slot, small};
 use crate::{Interpreter, Step, VmError};
@@ -138,6 +138,10 @@ const IDLE_SLICE: Duration = Duration::from_millis(20);
 /// surplus work (`Scheduler::requeue`), so an idle worker finds the rest of the work by looking
 /// again, and because parallel mode runs timers on the real clock.
 const PARALLEL_IDLE_SLICE: Duration = Duration::from_millis(2);
+
+/// Parallel mode: most consecutive quanta a process runs on without returning to the loop
+/// (`Scheduler::may_run_on`).
+const RUN_ON_QUANTA: u32 = 64;
 
 /// How a run ended for the process a host waits on.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -227,7 +231,9 @@ impl<'vm> Executor<'vm> {
             }
             match self.run_one() {
                 Progress::Ran(_) | Progress::Idle => {}
-                Progress::Deadlock(_) | Progress::Quiescent => self.idle_wait(),
+                Progress::Deadlock(_) | Progress::Quiescent => {
+                    self.idle_wait();
+                }
             }
         }
     }
@@ -251,8 +257,9 @@ impl<'vm> Executor<'vm> {
         report
     }
 
-    /// Waits for work with the interpreter's roots lent (another worker may collect meanwhile).
-    fn idle_wait(&mut self) {
+    /// Waits for work with the interpreter's roots lent (another worker may collect meanwhile);
+    /// `true` when work is there.
+    fn idle_wait(&mut self) -> bool {
         let sched = Arc::clone(&self.sched);
         let interp: &mut Interpreter = self.interp;
         let mut roots: [&mut dyn Roots; 1] = [interp];
@@ -262,7 +269,7 @@ impl<'vm> Executor<'vm> {
             PARALLEL_IDLE_SLICE
         };
         self.heap
-            .idle(&mut roots, || sched.wait_for_runnable(slice));
+            .idle(&mut roots, || sched.wait_for_runnable(slice))
     }
 
     /// The scheduler.
@@ -314,10 +321,11 @@ impl<'vm> Executor<'vm> {
         );
         self.interp.bind_handle_child(self.heap, handle, idx)?;
         process.child = Some(idx);
+        process.marked_running = false;
+        process.hosted = true;
         process.wait_edge = None;
         process.last_wait = None;
         self.interp.world_outcomes().remove(&pid.0);
-        self.interp.world.note_hosted(pid.0);
         self.sched.spawn(process, band, PoolId::DEFAULT);
         Ok(pid)
     }
@@ -411,7 +419,6 @@ impl<'vm> Executor<'vm> {
             .is_some_and(|slot| slot.state() == SlotState::Terminal)
         {
             self.interp.world_outcomes().remove(&pid.0);
-            self.interp.world.forget_hosted(pid.0);
             self.sched.forget_settled(pid);
         }
     }
@@ -437,6 +444,18 @@ impl<'vm> Executor<'vm> {
             if self.sched.live_count() == 0 {
                 return Progress::Quiescent;
             }
+            if self.is_parallel() {
+                // The host's worker suspects a deadlock only after an idle slice brought no work:
+                // the report stops the world, and asking before every wait made the host contend
+                // with the workers for every queue (ADR-011 A.2, M2 exit measurements).
+                if self.idle_wait() {
+                    return Progress::Idle;
+                }
+                if let Some(report) = self.deadlock() {
+                    return Progress::Deadlock(report);
+                }
+                return Progress::Idle;
+            }
             if let Some(report) = self.deadlock() {
                 return Progress::Deadlock(report);
             }
@@ -452,34 +471,53 @@ impl<'vm> Executor<'vm> {
         let Some(mut process) = self.sched.take(pid) else {
             return Progress::Ran(0);
         };
-        let pending = self.interp.world_pending_settlements().remove(&pid.0);
-        if let Some(pending) = pending {
+        if let Some(pending) = self.interp.world.take_settlement(pid.0) {
             // A settlement released from a checkpoint hold (C.3): the process has no frames
             // to run, only its settlement to finish.
             self.settle_from(pid, process, pending.raw, pending.phase);
             return Progress::Ran(0);
         }
-        if let Some(idx) = process.child {
+        if let Some(idx) = process.child
+            && !process.marked_running
+        {
             self.interp.ledger.mark_running(idx);
+            process.marked_running = true;
         }
-        let quantum = self.sched.next_quantum();
         let before = process.steps;
-        let mut budget = quantum;
+        let mut quanta = 0u32;
         let step = loop {
-            let step = self.interp.run_for(self.heap, &mut process, budget);
-            // The attention word ended the quantum (ADR-011 A.2): park at the handshake with
-            // the process's caches flushed, then step the same process on with what is left of
-            // its quantum. The executor's stop request ends the run like a yield.
-            if step == Step::Yield && self.heap.attention() & mt_heap::ATTN_SAFEPOINT != 0 {
-                process.authority.flush();
-                let interp: &mut Interpreter = self.interp;
-                let mut roots: [&mut dyn Roots; 2] = [&mut *process, interp];
-                self.heap.safepoint(&mut roots);
-                let used = process.steps.saturating_sub(before) as u32;
-                if used < quantum && self.heap.attention() & mt_heap::ATTN_STOP == 0 {
-                    budget = quantum - used;
-                    continue;
+            let quantum = self.sched.next_quantum();
+            let start = process.steps;
+            let mut budget = quantum;
+            let step = loop {
+                let step = self.interp.run_for(self.heap, &mut process, budget);
+                // The attention word ended the quantum (ADR-011 A.2): park at the handshake with
+                // the process's caches flushed, then step the same process on with what is left
+                // of its quantum. The executor's stop request ends the run like a yield.
+                if step == Step::Yield && self.heap.attention() & mt_heap::ATTN_SAFEPOINT != 0 {
+                    process.authority.flush();
+                    let interp: &mut Interpreter = self.interp;
+                    let mut roots: [&mut dyn Roots; 2] = [&mut *process, interp];
+                    self.heap.safepoint(&mut roots);
+                    let used = process.steps.saturating_sub(start) as u32;
+                    if used < quantum && self.heap.attention() & mt_heap::ATTN_STOP == 0 {
+                        budget = quantum - used;
+                        continue;
+                    }
                 }
+                break step;
+            };
+            // Parallel mode: a process whose quantum ended runs on while nothing else waits for
+            // this worker (`Scheduler::may_run_on`): requeueing it would only expose it to a
+            // thief (ADR-011 A.2). Bounded, so the loop's own checks (a host's budget and
+            // deadline, a pool worker's stop bit) still come round.
+            quanta += 1;
+            if step == Step::Yield
+                && quanta < RUN_ON_QUANTA
+                && self.heap.attention() == 0
+                && self.sched.may_run_on(self.worker)
+            {
+                continue;
             }
             break step;
         };
@@ -543,8 +581,8 @@ impl<'vm> Executor<'vm> {
             Assembled::Settled(settled) => settled,
             Assembled::Hold { id, resume } => {
                 self.interp
-                    .world_pending_settlements()
-                    .insert(pid.0, PendingSettlement { raw, phase: resume });
+                    .world
+                    .stash_settlement(pid.0, PendingSettlement { raw, phase: resume });
                 // A wake that arrived meanwhile makes the process runnable again at once; the
                 // loop then resumes the settlement from the stash.
                 let _ = self.sched.park(pid, process, WaitReason::Checkpoint(id));
@@ -566,7 +604,7 @@ impl<'vm> Executor<'vm> {
         let raw = with_raw_oop(raw, self.interp.scratch[mark + 1]);
         self.interp.scratch.truncate(mark);
         if let Some(idx) = process.child {
-            if let Some(ResultMode::Transfer(ep)) = ledger.child(idx).map(|c| c.result_mode) {
+            if let Some(ep) = process.transfer_endpoint {
                 self.settle_endpoint(ep, &settled);
             }
             let interp: &Interpreter = self.interp;
@@ -586,7 +624,7 @@ impl<'vm> Executor<'vm> {
         }
         self.interp.settling = false;
         process.child = None;
-        if self.interp.world.is_hosted(pid.0) {
+        if process.hosted {
             // A host's process: kept with its raw outcome for the host to read and re-arm.
             self.interp.world_outcomes().insert(pid.0, raw);
             self.sched.terminal(pid, Some(process));
@@ -600,10 +638,10 @@ impl<'vm> Executor<'vm> {
     /// Result assembly (C.3, F): the outcome to settle, or a checkpoint hold.
     fn assemble(&mut self, pid: Pid, process: &mut Process, raw: &Step) -> Assembled {
         let origin = pid.0;
-        let result_mode = process
-            .child
-            .and_then(|idx| self.interp.ledger.child(idx))
-            .map_or(ResultMode::Repeated, |c| c.result_mode);
+        let result_mode = match (process.child, process.transfer_endpoint) {
+            (Some(_), Some(ep)) => ResultMode::Transfer(ep),
+            _ => ResultMode::Repeated,
+        };
         match *raw {
             Step::Done(v) => match result_mode {
                 ResultMode::Repeated => match validate(
@@ -1167,25 +1205,37 @@ impl Interpreter {
         Ok(handle)
     }
 
-    /// Allocates a `task_object` over `future` for `principal` (`Tag::RUNTIME`, Admission).
-    /// `PERMISSIONS` is 0 and `PRIORITY_RANGE` nil until WS-F2 fills them.
+    /// Allocates a `task_object` over `future` for `principal` (`Tag::RUNTIME`, Admission) whose
+    /// child starts at base priority `priority`. The handle records its one scheduling
+    /// permission (§8.11.6): `PERMISSIONS` has `PERMISSION_PRIORITY`, and `PRIORITY_RANGE` is
+    /// the accepted range, the scheduler's bands `0` to `2` (a runtime-protected Array of two
+    /// SmallIntegers, fixed before acceptance, §8.11.3).
     pub fn new_task_handle(
         &mut self,
         heap: &mut Heap,
         roots: &mut [&mut dyn Roots],
         future: Oop,
         principal: Pid,
+        priority: u8,
     ) -> Result<Oop, VmError> {
         let class = self.require_class(well_known_classes::TASK)?;
+        let array_class = self.require_class(well_known_classes::ARRAY)?;
         let mark = self.scratch.len();
         self.scratch.push(future);
+        let mut request = AllocRequest::pointers(array_class, 2).with_tag(Tag::RUNTIME);
+        request.alloc_class = AllocationClass::Admission;
+        let range = self.alloc_rooted(heap, roots, request)?;
+        self.scratch.push(range);
         let mut request =
             AllocRequest::pointers(class, task_object::SLOT_COUNT).with_tag(Tag::RUNTIME);
         request.alloc_class = AllocationClass::Admission;
         let task = self.alloc_rooted(heap, roots, request)?;
-        let future = self.scratch[mark];
+        let (future, range) = (self.scratch[mark], self.scratch[mark + 1]);
         self.scratch.truncate(mark);
         let nil = self.nil;
+        let (low, high) = (mt_sched::BANDS.start(), mt_sched::BANDS.end());
+        rt_set_slot(heap, range, 0, small(i64::from(*low)))?;
+        rt_set_slot(heap, range, 1, small(i64::from(*high)))?;
         rt_set_slot(heap, task, task_object::CHILD, nil)?;
         rt_set_slot(
             heap,
@@ -1194,8 +1244,19 @@ impl Interpreter {
             small(i64::from(principal.0)),
         )?;
         rt_set_slot(heap, task, task_object::OBSERVATION, future)?;
-        rt_set_slot(heap, task, task_object::PERMISSIONS, small(0))?;
-        rt_set_slot(heap, task, task_object::PRIORITY_RANGE, nil)?;
+        rt_set_slot(
+            heap,
+            task,
+            task_object::PERMISSIONS,
+            small(task_object::PERMISSION_PRIORITY),
+        )?;
+        rt_set_slot(heap, task, task_object::PRIORITY_RANGE, range)?;
+        rt_set_slot(
+            heap,
+            task,
+            task_object::PRIORITY,
+            small(i64::from(priority)),
+        )?;
         Ok(task)
     }
 
@@ -1248,9 +1309,6 @@ impl Interpreter {
     }
 }
 
-/// The band a child runs in unless the facility says otherwise.
-pub const CHILD_BAND: u8 = DEFAULT_BAND;
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1264,7 +1322,6 @@ mod tests {
             Run::Deadlock("deadlock: x".into())
         );
         assert_eq!(category_index(ErrorCategory::OwnershipError), 0);
-        assert_eq!(CHILD_BAND, 1);
         assert!(format!("{:?}", Progress::Idle).contains("Idle"));
     }
 }

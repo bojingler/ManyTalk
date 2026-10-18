@@ -33,7 +33,7 @@
 | `MANYTALK_UPDATE_GOLDEN=1 cargo test -p mt-compiler --test golden` | Rewrite the compiler's golden disassembly file after an intended change |
 | `manytalk build corpus -o build/kernel.mtimage [--no-sources] [--no-boot]` | Compile the corpus into an image: lower, run `Smalltalk bootstrap` in the shared boot process (ADR-009), save; `--no-boot` writes a pre-boot image |
 | `manytalk verify corpus build/kernel.mtimage` | Recompile and compare against the image |
-| `manytalk run --eval '3+4' [--image PATH] [--seed N] [--parallel] [--workers N]` | Evaluate an expression headlessly in the image (built from `corpus/` when missing) in a process under the reference executor, or with `--parallel`/`--workers N` under the parallel executor (ADR-011 A.2: N worker threads, default cores − 1, over the shared heap); a deadlock prints `deadlock: parked at #x waiting for #y` and exits 1 |
+| `manytalk run --eval '3+4' [--image PATH] [--seed N] [--parallel] [--workers N] [--secondary-pool N]` | Evaluate an expression headlessly in the image (built from `corpus/` when missing) in a process under the reference executor, or with `--parallel`/`--workers N` under the parallel executor (ADR-011 A.2: N worker threads, default cores − 1, over the shared heap); `--secondary-pool N` configures the secondary pool of `Task execute:on: #secondary` (§6.6; N worker threads of its own beside the default pool's under the parallel executor, the reference executor's one worker serves both); a deadlock prints `deadlock: parked at #x waiting for #y` and exits 1 |
 | `manytalk inspect build/kernel.mtimage` | Describe an image: header, segments, classes, primitives, well-known classes, and what the boot phase sealed (`sealed: N of M class sides, … class variables, … globals`, ADR-014) |
 | `manytalk inspect corpus` | Describe a corpus directory: the packages in load order with their temporaries policy (`#immutable` or `#classic`, ADR-012 §6) and class-variables policy (`#classVariables`, ADR-014 §6), classes, methods and requirements, and the class-side variables declared `var` |
 | `manytalk convert <dir> [--in-place \| --out DIR] [--to-classic] [--initialised] [--verbose]` | ADR-012 §7 and ADR-014 §6 converter over a corpus or one package: marks `var` on every plain temporary that breaks the assign-once rule or that a closure captures in a re-executed inlined block, and on every class variable or class-side instance variable that a method of its class, a subclass or an extension assigns outside a class-side `initialize`; nothing else; a dry run without `--in-place`/`--out`; `--to-classic` is the inverse (drops markers, expands `\| x := e \|`), `--initialised` folds a scope's first binding statement into `\| x := e \|`; idempotent, the output is re-read and re-analysed before it is written, manifests are never edited |
@@ -67,7 +67,7 @@ spikes/          throwaway experiments with their own Cargo workspaces; results 
 | `mt-ledger` | admission slabs and records, minimal failure representation, settlement walkers, fault injection | §27.6 |
 | `mt-authority` | ownership domains, regions, subdivisions, footprints, leases, grant table, transfer/escrow, shared storage, access barrier, boundary validation; consumes `Quiescer` | §4, §7 |
 | `mt-process` | `Process`, segmented stacks, frames with epochs, contexts, unwinding, cancellation state, dynamic bindings, checkpoints | §5–6, §8, §17.1 |
-| `mt-sched` | the scheduler: process slots and bands, park/wake, the seeded decisions of reference mode, checkpoints and schedule scripts (`mt_sched::schedule`), services and timers, deadlock detection; per-worker deques with stealing and the injection queue of parallel mode; implements `Quiescer` (M2 slices 1–2) | §27 |
+| `mt-sched` | the scheduler: process slots and bands, park/wake, the seeded decisions of reference mode, checkpoints and schedule scripts (`mt_sched::schedule`), services and timers, deadlock detection; per-worker deques with batch stealing, spawning into spinning idle workers and the per-pool injection queues of parallel mode, the band-change protocol of `Task priority:`, a secondary pool with workers of its own; implements `Quiescer` (M2 slices 1–2, M2 exit) | §27 |
 | `mt-bytecode` | opcode definitions and verifier | ADR-005 |
 | `mt-interp` | interpreter loop, send/method cache with code-modification epoch, closures and capture manifests, primitive registry with effect classification, the wait protocol (`Step::Parked`, `Resend`), the executor of both modes (`mt_interp::executor`: the reference loop and the parallel workers' loop with the attention-word safepoint), the session-wide `World`, the concurrency primitives of M2 | §5–6, §28, §30 |
 | `mt-facilities` | the facility primitives joined to the registry after the kernel table: shared storage as versioned cells, transfer units, boundary assessment, the trusted failure encoder (M2 slice 1); endpoints, cancellation capabilities, actors, task scopes, parallel collections, reductions follow | §4.14, §4.17, §7, §9–15, §19.11 |
@@ -143,12 +143,15 @@ Cross-stream interfaces are fixed by ADRs before parallel work starts on both si
   exhausts the step budget).
 - **Parallel mode (ADR-011 A.2, M2 slice 2).** `--parallel` (or `--workers N`) runs N worker
   threads — default cores − 1 — over one shared heap: per-worker TLABs, a stop-the-world
-  collector under the safepoint handshake, per-worker deques with stealing, the real clock.
-  Nothing is drawn from the seed (a seed labels a repetition), installed scripts are honoured,
-  a suspected deadlock is confirmed with the world stopped, and a test is limited to 10 s by
-  default. A parallel failure reproduces as a loop: `manytalk test --parallel --seeds 1..5000
-  --filter Class>>testSelector`. The 1000-seed soak of the stage-2 gate is in
-  `docs/conformance.md`.
+  collector under the safepoint handshake, per-worker deques with batch stealing, spawns handed
+  to spinning idle workers, idle workers that poll briefly and then sleep until a push wakes one
+  of them, the real clock. Nothing is drawn from the seed (a seed labels a repetition),
+  installed scripts are honoured, a suspected deadlock is confirmed with the world stopped, and a
+  test is limited to 10 s by default. `--secondary-pool N` adds a secondary pool with N workers
+  of its own (`Task execute:on: #secondary`). A parallel failure reproduces as a loop: `manytalk
+  test --parallel --seeds 1..5000 --filter Class>>testSelector`. The 1000-seed soak of the
+  stage-2 gate is in `docs/conformance.md`; the futures benchmark of ADR-011 Evidence ("M2 exit
+  measurements") measures scaling.
 - **GC stress.** `MANYTALK_GC_STRESS=N manytalk test ...` collects at every N-th allocation of
   each worker, in either mode, with a full world stop each time (`N=1`: at every allocation). In
   a debug build `SharedHeap::set_slot` asserts that a stored reference lies in the active space,

@@ -8,15 +8,19 @@ reference semantics. Diagnostic grant observations are distinct from ordinary au
 inspection (§4.16.7). I have no instances.
 
 Stage 2 (ADR-011 A.1, C.4): processes answers one read-only record { pid. name. band. state.
-waitKind. steps } per process the scheduler knows — pids, never worker identities or ledger
-record indices; state is #runnable, #running, #waiting or #terminal and waitKind the logical kind
-of a wait (#future, #checkpoint, #service, #sleep, ...) or nil. ledgerCounts answers the footprint
+waitKind. steps. pool } per process the scheduler knows — pids, never worker identities or ledger
+record indices; state is #runnable, #running, #waiting or #terminal, waitKind the logical kind
+of a wait (#future, #checkpoint, #service, #sleep, ...) or nil, and pool the pool the process is
+eligible for, #default or #secondary (the logical association of §6.6, not a worker; ADR-011
+H.1). ledgerCounts answers the footprint
 snapshot of the admission ledger as ten Integers { children. childrenCapacity. endpoints.
 endpointsCapacity. pendingEndpoints. readyEndpoints. abandonedEndpoints. discardedUnits. regions.
 sharedStorages }, comparable before and after an operation (X-27.6.10-01 is one equality).
 checkpointTrace answers the checkpoint names passed since the last script install (or clear), in
 pass order: the oracle a seed replays. collectGarbage runs a stop-the-world collection led by the
-calling worker and answers the collection count (M2 slice 2, ADR-011 A.2).
+calling worker and answers the collection count (M2 slice 2, ADR-011 A.2). classTableIncludes:
+answers whether the runtime's class table holds a class and its metaclass at their indices (the
+M2 exit: a class declared at run time enters it as a code modification).
 
 Code modification (ADR-014): codeModificationEpoch answers the code-modification epoch of §28.3,
 which advances with every method installation and removal and every Smalltalk at:put:; isSealed:
@@ -34,8 +38,8 @@ RuntimeDiagnostics class >> new [
 
 { #category : #scheduling }
 RuntimeDiagnostics class >> processes [
-	"An Array of read-only records { pid. name. band. state. waitKind. steps }, one per process
-	the scheduler knows (§31; ADR-011 C.4)."
+	"An Array of read-only records { pid. name. band. state. waitKind. steps. pool }, one per
+	process the scheduler knows (§31; ADR-011 C.4)."
 	<primitive: #processesSnapshot>
 	self primitiveFailed
 ]
@@ -46,6 +50,16 @@ RuntimeDiagnostics class >> ledgerCounts [
 	endpointsCapacity. pendingEndpoints. readyEndpoints. abandonedEndpoints. discardedUnits.
 	regions. sharedStorages } (harness requirement 10; X-27.6.10-01/02, C-6-004)."
 	<primitive: #ledgerCounts>
+	self primitiveFailed
+]
+
+{ #category : #classes }
+RuntimeDiagnostics class >> classTableIncludes: aClass [
+	"Whether the runtime's class table — the table the test runner and the image tools
+	enumerate — holds aClass and its metaclass at their class indices. A class declared at run
+	time enters it by a code modification with the world stopped (ADR-015 H7); RuntimeTablesTest
+	checks that concurrent definitions keep every entry."
+	<primitive: #classTableIncludes>
 	self primitiveFailed
 ]
 

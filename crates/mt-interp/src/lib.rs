@@ -299,16 +299,17 @@ pub struct World {
     /// The code-modification epoch (§28.3); bumped by method installation and removal, read at
     /// every method-cache probe.
     code_epoch: AtomicU64,
-    /// The raw outcome of every settled host process by pid (`Run`).
+    /// The raw outcome of every settled host process by pid (`Run`). A host process
+    /// (`Executor::admit`/`readmit`, `Process::hosted`) stays in its slot with its raw outcome
+    /// for the host to read and re-arm; every other process — a child, whose handle carries its
+    /// outcome — is forgotten at settlement, so a long run does not keep every finished process
+    /// alive (ADR-011 A.2).
     outcomes: Mutex<HashMap<u32, Step>>,
-    /// The pids of host processes (`Executor::admit`/`readmit`): settled, they stay in their
-    /// slots with their raw outcome for the host to read and re-arm. Every other process — a
-    /// child, whose handle carries its outcome — is forgotten at settlement, so a long run does
-    /// not keep every finished process alive (ADR-011 A.2).
-    hosted: Mutex<HashSet<u32>>,
     /// Settlements parked at a runtime-internal checkpoint (ADR-011 A.1, C.3), by pid; the
     /// executor that picks the process resumes them.
     pending_settlements: Mutex<HashMap<u32, executor::PendingSettlement>>,
+    /// How many settlements are parked: the executor's every pick asks without the lock.
+    pending_count: AtomicUsize,
     /// Exceptions reconstructed from failure descriptions (ADR-011 F.3): fresh identities
     /// without resumption authority, so `exceptionResume` on one signals
     /// `ProtectedSemanticsError` (F-34.3-185).
@@ -325,9 +326,6 @@ pub struct World {
     resized_count: AtomicUsize,
     /// The governor `faultInject` installed for the running block.
     fault_scope: Mutex<Option<Arc<CountingGovernor>>>,
-    /// Serialises insertions into the image's symbol table (`Interpreter::intern`); never held
-    /// across an allocation, so a worker waiting for it cannot block a world stop.
-    symbols: Mutex<()>,
 }
 
 impl Default for World {
@@ -342,43 +340,42 @@ impl World {
         let world = World {
             code_epoch: AtomicU64::new(0),
             outcomes: Mutex::new(HashMap::new()),
-            hosted: Mutex::new(HashSet::new()),
             pending_settlements: Mutex::new(HashMap::new()),
+            pending_count: AtomicUsize::new(0),
             non_resumable: Mutex::new(HashSet::new()),
             resized: RwLock::new(HashMap::new()),
             resized_count: AtomicUsize::new(0),
             fault_scope: Mutex::new(None),
-            symbols: Mutex::new(()),
         };
         // Lazily initialised std locks are touched once here, never first inside a settlement.
         drop(lock(&world.outcomes));
-        drop(lock(&world.hosted));
         drop(lock(&world.pending_settlements));
         drop(lock(&world.non_resumable));
         drop(world.resized.read().unwrap_or_else(PoisonError::into_inner));
         drop(lock(&world.fault_scope));
-        drop(lock(&world.symbols));
         world
     }
 
-    /// The symbol-table lock (see the field).
-    pub(crate) fn symbols_lock(&self) -> MutexGuard<'_, ()> {
-        lock(&self.symbols)
+    /// Stashes the settlement of `pid` held at a checkpoint (ADR-011 C.3).
+    pub(crate) fn stash_settlement(&self, pid: u32, pending: executor::PendingSettlement) {
+        if lock(&self.pending_settlements)
+            .insert(pid, pending)
+            .is_none()
+        {
+            self.pending_count.fetch_add(1, Ordering::AcqRel);
+        }
     }
 
-    /// Records `pid` as a host process (kept with its outcome once settled).
-    pub(crate) fn note_hosted(&self, pid: u32) {
-        lock(&self.hosted).insert(pid);
-    }
-
-    /// Whether `pid` is a host process.
-    pub(crate) fn is_hosted(&self, pid: u32) -> bool {
-        lock(&self.hosted).contains(&pid)
-    }
-
-    /// Drops the host mark of `pid` (the host forgot the process).
-    pub(crate) fn forget_hosted(&self, pid: u32) {
-        lock(&self.hosted).remove(&pid);
+    /// Takes the stashed settlement of `pid`, if any: one atomic load while none is parked.
+    pub(crate) fn take_settlement(&self, pid: u32) -> Option<executor::PendingSettlement> {
+        if self.pending_count.load(Ordering::Acquire) == 0 {
+            return None;
+        }
+        let taken = lock(&self.pending_settlements).remove(&pid);
+        if taken.is_some() {
+            self.pending_count.fetch_sub(1, Ordering::AcqRel);
+        }
+        taken
     }
 
     /// Visits every oop the world holds (run while the world is stopped).
@@ -999,13 +996,6 @@ impl Interpreter {
     /// The settled outcomes of the world (by pid), locked.
     pub(crate) fn world_outcomes(&self) -> MutexGuard<'_, HashMap<u32, Step>> {
         lock(&self.world.outcomes)
-    }
-
-    /// The parked settlements of the world (by pid), locked.
-    pub(crate) fn world_pending_settlements(
-        &self,
-    ) -> MutexGuard<'_, HashMap<u32, executor::PendingSettlement>> {
-        lock(&self.world.pending_settlements)
     }
 
     /// The code-modification epoch (§28.3), shared by every worker.

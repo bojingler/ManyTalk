@@ -336,10 +336,12 @@ pub fn process_local_set(
     ret(value)
 }
 
-/// `Process >> priority`: the base priority band (§6.6) of the active process; other
-/// processes need an inspection capability (stage 2) and fail into `OwnershipError`.
+/// `Process >> priority`: the base priority band (§6.6) of the active process — the band the
+/// scheduler holds for it, which its task's principal may have changed (`Task >> priority:`,
+/// §8.11.6); other processes need an inspection capability (stage 2) and fail into
+/// `OwnershipError`.
 pub fn process_priority(
-    _: &mut Interpreter,
+    interp: &mut Interpreter,
     _: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
@@ -347,5 +349,5 @@ pub fn process_priority(
     if call.receiver(process) != process.object || process.object.is_null() {
         return Ok(PrimResult::Fail);
     }
-    ret(small(i64::from(process.priority)))
+    ret(small(i64::from(interp.base_priority(process))))
 }
