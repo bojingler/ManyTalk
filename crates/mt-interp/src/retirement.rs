@@ -1,37 +1,41 @@
-//! Region retirement (ADR-018 G.3; WS-A7): the unsealed regions of a domain that nobody can ever
-//! hold authority over again leave the authority tables, so a long run — a soak, a server — keeps
-//! only its live regions instead of one region per process or actor it ever ran (WS-A5's
-//! finding).
+//! Region retirement (ADR-018 G.3; WS-A7): the regions of a domain that nobody can ever hold
+//! authority over again leave the authority tables, and so does every managed discard, so a long
+//! run — a soak, a server — keeps only its live regions instead of one region per process or
+//! actor it ever ran (WS-A5's finding) and per unit it left behind (WS-F3's).
 //!
-//! Two moments retire, both after settlement proper and never inside a `NoAllocZone`:
+//! Three kinds retire, all after settlement proper and never inside a `NoAllocZone`:
 //!
 //! - **A forgotten process** (`Scheduler::forget_settled`): a child once it has settled, a host's
 //!   process once its host forgets it. The scheduler records the pid when it forgets the slot;
-//!   every unsealed region of `Domain::Process(pid)` retires — its home region, the regions it
-//!   created, the units claimed into it and unsealed. A host's process that its host re-arms
-//!   under the same pid (`Executor::readmit`) is not forgotten and keeps its regions.
+//!   every region of `Domain::Process(pid)` outside escrow retires — its home region, the
+//!   regions it created, the units claimed into it, and the units it left sealed, which only it
+//!   could unseal (§4.17.3; slice A7.4). A host's process that its host re-arms under the same pid
+//!   (`Executor::readmit`) is not forgotten and keeps its regions.
 //! - **A reclaimed actor** (`Ledger::release_actor`, `Ledger::close_idle_actors_since`): every
-//!   unsealed region of `Domain::Actor(id)` whose actor record is gone — ids carry their slot's
-//!   generation and are never reused, so a gone record never comes back. The ledger counts its
-//!   reclaims; a batch scans the actor regions only when the count moved.
+//!   region of `Domain::Actor(id)` outside escrow whose actor record is gone — ids carry their
+//!   slot's generation and are never reused, so a gone record never comes back. The ledger counts
+//!   its reclaims; a batch scans the actor regions only when the count moved.
+//! - **A managed discard** (§4.20.1; slice A7.4): nobody can ever hold it again, so every batch
+//!   takes the discards there are.
 //!
 //! **Batched.** [`Interpreter::retire_settled`] runs a batch when enough is pending — the forgotten
 //! pids reach a threshold of at least [`PROCESS_BATCH`] and an eighth of the live regions, or the
 //! reclaims since the last scan of actor regions reach at least [`ACTOR_BATCH`] and a sixteenth —
 //! so a batch's one pass over the live regions costs at most eight region visits per forgotten
 //! process (sixteen per reclaimed actor), and the regions waiting for a batch stay a bounded share
-//! of the live ones. The live regions include those G.3 never retires — sealed units, units in
-//! escrow, managed discards, shared regions — so a long run that leaves many of them has larger
-//! batches. The executor asks at every
-//! scheduling decision (a few relaxed loads while nothing is due) and forces a batch whenever a
-//! host forgets a process, so `manytalk test` retires at every test's end.
+//! of the live ones. The live regions include those G.3 never retires — units in escrow, shared
+//! regions — so a long run that keeps many of them has larger batches. The executor asks at every
+//! scheduling decision (a few relaxed loads while nothing is due; the asking worker publishes its
+//! own forgotten pids first, `Scheduler::forgotten_count`) and forces a batch whenever a host
+//! forgets a process, so `manytalk test` retires at every test's end.
 //!
-//! **Unobservable.** A retired tag keeps one bit, the kind of its former owner, so the boundary
-//! engine and the barrier answer as they did; freed footprint ids keep their validity; a
-//! `RegionDescriptor` of a retired region answers `isSealed` false, as it did (only unsealed
-//! regions retire). `ledgerCounts`' `regions` counts the live regions.
+//! **Unobservable.** A retired tag keeps its region's kind — a process's, an actor's, a
+//! discard's — and whether it was sealed, and a retired region id whether it was sealed, so the
+//! boundary engine, the barrier, `is_sealed` and a `RegionDescriptor`'s `isSealed` answer as
+//! they did; freed footprint ids keep their validity. `ledgerCounts`' `regions` counts the live
+//! regions.
 
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use mt_core::ActorId;
 
@@ -57,6 +61,10 @@ pub struct RetirementState {
     retired: AtomicU64,
     /// Batches run in this session.
     batches: AtomicU64,
+    /// Whether a worker runs a batch now: one batch at a time (ADR-018 G.4, WS-A7 slice A7.3 —
+    /// with fifteen workers settling a million invocations a second, workers that all found a
+    /// batch due took the slot table's shard locks in turn, each batch finding little left).
+    running: AtomicBool,
 }
 
 impl Default for RetirementState {
@@ -67,6 +75,7 @@ impl Default for RetirementState {
             scanned_reclaims: AtomicU64::new(0),
             retired: AtomicU64::new(0),
             batches: AtomicU64::new(0),
+            running: AtomicBool::new(false),
         }
     }
 }
@@ -93,8 +102,10 @@ impl Interpreter {
         let pending = self.sched.forgotten_count();
         let reclaimed = self.ledger.reclaimed_actors();
         let reclaims = reclaimed.saturating_sub(state.scanned_reclaims.load(Ordering::Relaxed));
+        // A forced batch runs whatever the count says: workers publish their forgotten pids to
+        // it in steps (`Scheduler::forget_settled`), so it may lag behind the pids pending.
         let due = if force {
-            pending > 0 || reclaims > 0
+            true
         } else {
             pending >= state.process_threshold.load(Ordering::Relaxed)
                 || reclaims >= state.actor_threshold.load(Ordering::Relaxed)
@@ -102,6 +113,23 @@ impl Interpreter {
         if !due {
             return 0;
         }
+        // One batch at a time: a batch due meanwhile is another worker's — or this one's next
+        // look —, except a forced one (a host forgetting a process), which waits for the running
+        // batch and then runs its own.
+        while state.running.swap(true, Ordering::Acquire) {
+            if !force {
+                return 0;
+            }
+            std::thread::yield_now();
+        }
+        let retired = self.retirement_batch(pending, reclaimed, reclaims);
+        state.running.store(false, Ordering::Release);
+        retired
+    }
+
+    /// One retirement batch (the caller holds the batch flag).
+    fn retirement_batch(&self, pending: usize, reclaimed: u64, reclaims: u64) -> usize {
+        let state = &self.world.retirement;
         let mut pids = Vec::with_capacity(pending);
         self.sched.take_forgotten(&mut pids);
         pids.sort_unstable();

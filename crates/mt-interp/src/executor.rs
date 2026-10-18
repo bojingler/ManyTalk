@@ -58,13 +58,17 @@
 //! (`validate_result`), a reduction's intermediate for the invocation that consumes it
 //! (`validate_structured`, §12.6), a `parallelDo:` callback's discarded; a transfer collection's
 //! callback publishes into escrow like a transfer-mode child. Settlement proper follows D.3:
-//! the leases return (`Interpreter::return_all`), an unspent tag credit is handed back, the
+//! the leases return (`Interpreter::return_all_of`, by the settling process's own pid), an
+//! unspent tag credit is handed back (an invocation holds none: its operation does, G.4), the
 //! outcome is published (a fork's `ScopedResult` through its record, an invocation's result into
 //! the result Array), and the scope records the member — its failure in the aggregate, a failure
-//! or cancellation setting the word every member polls, the owner woken at the last settlement
-//! (`Interpreter::settle_structured_member`). A reduction position that settlement made ready gets
-//! a driver after settlement proper (`Interpreter::materialise_ready` requests one when none is
-//! live, G.1; the drivers run in `Executor::run_driver`, WS-A7). **D.6**: a process that
+//! or cancellation setting the word every member polls, the owner woken at the last settlement;
+//! a collection's success without the scope slab's lock (`Interpreter::settle_structured_member`,
+//! G.4). A settled invocation's native process stays with the worker for the next one
+//! (`Interpreter::recycle_process`). A reduction position that settlement made ready gets a
+//! driver after settlement proper (`Interpreter::materialise_ready` requests one when none is
+//! live, G.1; the drivers run in `Executor::run_driver`, WS-A7, and under the parallel executor
+//! run what they claim on their own worker, `Executor::run_claimed`, G.4). **D.6**: a process that
 //! ends in `Step::Error` while it owns structured operations is not settled at once — their words
 //! are set, the settlement parks on `WaitReason::Scope` until every member has settled
 //! (`Interpreter::settle_owned_operations`), the records are freed, and only then does it settle
@@ -97,7 +101,7 @@ use mt_core::{
 };
 use mt_heap::{AllocRequest, Heap, Roots};
 use mt_ledger::{
-    ChildInit, EndpointState, Holder, MessageKind, MinimalFailure, Plan, Reason,
+    ChildInit, EndpointState, MessageKind, MinimalFailure, Plan, Reason,
     Recipient as EndpointRecipient, ResultMode, Settled, WaitList, flags as failure_flags,
 };
 use mt_process::{Process, Termination, WaitReason};
@@ -593,20 +597,31 @@ impl<'vm> Executor<'vm> {
             process.marked_running = true;
         }
         let before = process.steps;
-        let mut quanta = 0u32;
-        let step = loop {
+        let step = self.run_quanta(&mut process, RUN_ON_QUANTA);
+        let ran = process.steps.saturating_sub(before);
+        self.end_run(pid, process, step);
+        Progress::Ran(ran)
+    }
+
+    /// Runs `process` for a quantum and — in parallel mode, while nothing else waits for this
+    /// worker (`Scheduler::may_run_on`) — for up to `quanta` quanta in all: requeueing it would
+    /// only expose it to a thief (ADR-011 A.2). Bounded, so the loop's own checks (a host's
+    /// budget and deadline, a pool worker's stop bit) still come round. The attention word ends
+    /// a quantum (ADR-011 A.2): the worker parks at the handshake with the process's caches
+    /// flushed, then steps the same process on with what is left of its quantum; the executor's
+    /// stop request ends the run like a yield.
+    fn run_quanta(&mut self, process: &mut Box<Process>, quanta: u32) -> Step {
+        let mut ran = 0u32;
+        loop {
             let quantum = self.sched.next_quantum();
             let start = process.steps;
             let mut budget = quantum;
             let step = loop {
-                let step = self.interp.run_for(self.heap, &mut process, budget);
-                // The attention word ended the quantum (ADR-011 A.2): park at the handshake with
-                // the process's caches flushed, then step the same process on with what is left
-                // of its quantum. The executor's stop request ends the run like a yield.
+                let step = self.interp.run_for(self.heap, process, budget);
                 if step == Step::Yield && self.heap.attention() & mt_heap::ATTN_SAFEPOINT != 0 {
                     process.authority.flush();
                     let interp: &mut Interpreter = self.interp;
-                    let mut roots: [&mut dyn Roots; 2] = [&mut *process, interp];
+                    let mut roots: [&mut dyn Roots; 2] = [&mut **process, interp];
                     self.heap.safepoint(&mut roots);
                     let used = process.steps.saturating_sub(start) as u32;
                     if used < quantum && self.heap.attention() & mt_heap::ATTN_STOP == 0 {
@@ -616,21 +631,21 @@ impl<'vm> Executor<'vm> {
                 }
                 break step;
             };
-            // Parallel mode: a process whose quantum ended runs on while nothing else waits for
-            // this worker (`Scheduler::may_run_on`): requeueing it would only expose it to a
-            // thief (ADR-011 A.2). Bounded, so the loop's own checks (a host's budget and
-            // deadline, a pool worker's stop bit) still come round.
-            quanta += 1;
+            ran += 1;
             if step == Step::Yield
-                && quanta < RUN_ON_QUANTA
+                && ran < quanta
                 && self.heap.attention() == 0
                 && self.sched.may_run_on(self.worker)
             {
                 continue;
             }
-            break step;
-        };
-        let ran = process.steps.saturating_sub(before);
+            return step;
+        }
+    }
+
+    /// Ends a run of the process `pid` by `step`: requeued after a yield, parked — its awaited
+    /// producer preferred (helping, B.5) —, or settled.
+    fn end_run(&mut self, pid: Pid, process: Box<Process>, step: Step) {
         match step {
             Step::Continue | Step::Yield => self.sched.requeue(pid, process),
             Step::Parked(reason) => {
@@ -648,27 +663,32 @@ impl<'vm> Executor<'vm> {
                 self.settle(pid, process, raw);
             }
         }
-        Progress::Ran(ran)
     }
 
-    /// One step of the driver `id` (ADR-018 G.1): it claims the next ready positions of its
+    /// One step of the driver `id` (ADR-018 G.1, G.4): it claims the next ready positions of its
     /// operation — one in reference mode, so the seed decides every interleaving, up to
-    /// [`DRIVER_CHUNK`] in parallel mode (§11.8) — and materialises every one of them at once as a
-    /// process runnable on this worker, where thieves may take it, then goes back into its band
-    /// behind them, so it never keeps a claimed position unstarted while an invocation of its
-    /// runs (§27.4). Once the operation's word is set the materialisation settles a claimed
-    /// position cancelled instead. A driver that finds nothing ready retires, unless a position
-    /// became ready meanwhile (`Scheduler::retire_driver`). A driver has no process: an empty one
-    /// stands in as the materialisation's rooted creator.
+    /// [`DRIVER_CHUNK`] in parallel mode (§11.8) — and starts them, then goes back into its band.
+    /// In reference mode it materialises the position as a process runnable in the band, as every
+    /// spawn is. In parallel mode it runs the positions on this worker one after another
+    /// ([`run_claimed`](Self::run_claimed)), each materialised just before it runs. Either way
+    /// it never keeps a claimed position unstarted while an invocation of its waits or spins
+    /// (§27.4). Once the operation's word is set the materialisation settles a claimed position
+    /// cancelled instead. A driver that finds nothing ready retires, unless a position became
+    /// ready meanwhile (`Scheduler::retire_driver`). A driver has no process: an empty one stands
+    /// in as the materialisation's rooted creator.
     fn run_driver(&mut self, id: Pid) -> Progress {
         let Some(scope) = self.sched.driver_scope(id) else {
             return Progress::Ran(0);
         };
-        let chunk = if self.is_parallel() { DRIVER_CHUNK } else { 1 };
-        let ledger = Arc::clone(&self.interp.ledger);
+        let parallel = self.is_parallel();
+        let chunk = if parallel { DRIVER_CHUNK } else { 1 };
         let mut claimed = [0u32; DRIVER_CHUNK];
-        let mut n = ledger.claim_positions(scope, &mut claimed[..chunk]);
+        let mut n = self
+            .interp
+            .ledger
+            .claim_positions(scope, &mut claimed[..chunk]);
         if n == 0 {
+            let ledger = &self.interp.ledger;
             let retired = self.sched.retire_driver(id, scope, || {
                 ledger.claim_positions(scope, &mut claimed[..1]) == 1
             });
@@ -679,19 +699,89 @@ impl<'vm> Executor<'vm> {
         }
         let takes_authority = self.interp.takes_authority(self.heap, scope);
         let mut anchor = Process::new(0, Oop::NULL, mt_authority::AuthorityContext::unbound(0));
-        if let Err(error) = self.interp.materialise_claimed(
-            self.heap,
-            &mut anchor,
-            scope,
-            &claimed[..n],
-            takes_authority,
-        ) {
-            self.interp.host_mut().report_unhandled(&format!(
-                "an invocation of a structured operation could not start: {error}"
-            ));
-        }
+        let started = if parallel {
+            self.run_claimed(&mut anchor, scope, &claimed[..n], takes_authority)
+        } else {
+            self.interp
+                .materialise_claimed(
+                    self.heap,
+                    &mut anchor,
+                    scope,
+                    &claimed[..n],
+                    takes_authority,
+                )
+                .map(|()| n as u64)
+        };
+        let ran = match started {
+            Ok(ran) => ran,
+            Err(error) => {
+                self.interp.host_mut().report_unhandled(&format!(
+                    "an invocation of a structured operation could not start: {error}"
+                ));
+                n as u64
+            }
+        };
         self.sched.requeue_driver(id);
-        Progress::Ran(n as u64)
+        Progress::Ran(ran.max(1))
+    }
+
+    /// Parallel mode's start of the positions a driver claimed (ADR-018 G.4, the re-armed native
+    /// process): each in turn is materialised — in a native process this worker kept from a
+    /// settled invocation, re-armed — and runs at once on this worker for one quantum, its slot
+    /// `Running` from the start (`Scheduler::install_running`), so a wake is remembered and
+    /// diagnostics list it as any running process. An invocation that settles within its quantum
+    /// is done and the next position's starts; one that yields or parks becomes an ordinary
+    /// scheduled process — requeued, or parked in its slot — and the positions still claimed
+    /// are materialised at once as processes runnable on this worker, where thieves may take
+    /// them (G.1): no claimed position waits behind an invocation that waits or spins (§27.4).
+    /// Answers the steps run; a fault settles the rest of the claim cancelled
+    /// (`Interpreter::materialise_claimed`).
+    fn run_claimed(
+        &mut self,
+        anchor: &mut Process,
+        scope: mt_core::ScopeIdx,
+        claimed: &[u32],
+        takes_authority: bool,
+    ) -> Result<u64, VmError> {
+        let mut ran = 0u64;
+        for (k, &position) in claimed.iter().enumerate() {
+            let child = match self.interp.materialise_invocation(
+                self.heap,
+                anchor,
+                scope,
+                position,
+                takes_authority,
+            ) {
+                Ok(Some(child)) => child,
+                Ok(None) => continue,
+                Err(error) => {
+                    for &rest in &claimed[k + 1..] {
+                        self.interp.settle_unstarted(scope, rest);
+                    }
+                    return Err(error);
+                }
+            };
+            let pid = Pid(child.pid);
+            let pool = self.interp.operation_pool(self.heap, scope);
+            self.sched.install_running(pid, child.priority, pool);
+            let mut process = child;
+            let before = process.steps;
+            let step = self.run_quanta(&mut process, 1);
+            ran += process.steps.saturating_sub(before);
+            let settled = matches!(step, Step::Done(_) | Step::Terminated(_) | Step::Error(_));
+            self.end_run(pid, process, step);
+            if !settled {
+                self.interp.materialise_claimed(
+                    self.heap,
+                    anchor,
+                    scope,
+                    &claimed[k + 1..],
+                    takes_authority,
+                )?;
+                break;
+            }
+        }
+        Ok(ran)
     }
 
     /// Settlement of ADR-011 C.3 (see the module documentation): result assembly, which may
@@ -801,7 +891,6 @@ impl<'vm> Executor<'vm> {
             )
         });
         // Settlement proper (§27.6.8): nothing below allocates.
-        let ledger = Arc::clone(&self.interp.ledger);
         self.interp.settling = true;
         // Recipient termination first (§4.20.4, Companion §1.5): the endpoints this process
         // receives are abandoned before its outcome becomes observable, so an observer woken on
@@ -819,13 +908,14 @@ impl<'vm> Executor<'vm> {
         if let Some(idx) = process.child {
             // Authority returns before the outcome becomes visible (ADR-018 D.3, B.6; §4.22.7):
             // every lease the child still holds, allocation-free. WS-A6 fills the entry point.
-            self.interp.return_all(Holder::Child(idx));
+            self.interp.return_all_of(pid);
             self.pass_lease_returned(pid, &lease_pass);
             self.return_unspent_credit(&mut process);
             if let Some(ep) = process.transfer_endpoint {
                 self.settle_endpoint(ep, &settled, pid);
             }
             // A fork's scope and position, read before its record is freed (D.3).
+            let ledger = Arc::clone(&self.interp.ledger);
             let fork = ledger.fork_of(idx);
             let interp: &Interpreter = self.interp;
             let heap: &mut Heap = self.heap;
@@ -843,7 +933,7 @@ impl<'vm> Executor<'vm> {
         } else if let Some((scope, position)) = process.invocation {
             // A callback invocation (F.3): its leases, its credit, its endpoint, then its
             // position (D.3).
-            self.interp.return_all(Holder::Invocation(scope, position));
+            self.interp.return_all_of(pid);
             self.pass_lease_returned(pid, &lease_pass);
             self.return_unspent_credit(&mut process);
             if let Some(ep) = process.transfer_endpoint {
@@ -904,7 +994,12 @@ impl<'vm> Executor<'vm> {
                         .report_unhandled(&format!("actor turn end failed: {error}"));
                 }
             }
-            drop(process);
+            if process.invocation.is_some() {
+                // ADR-018 G.4: the worker keeps the native process for its next invocation.
+                self.interp.recycle_process(process);
+            } else {
+                drop(process);
+            }
             self.sched.forget_settled(pid);
             // The turn is done with (ADR-017 amendment "M4 slice 0"): its record has settled and
             // its process is gone, so nothing of it refers to the actor any more. Its hold goes
@@ -959,7 +1054,7 @@ impl<'vm> Executor<'vm> {
         };
         match *raw {
             Step::Done(v) => match result_mode {
-                ResultMode::Repeated => match self.interp.result_rule(process) {
+                ResultMode::Repeated => match self.interp.result_rule(self.heap, process) {
                     // A `parallelDo:` callback's result is discarded (§11.4).
                     ResultRule::Discard => Assembled::Settled(Settled::Succeeded(self.interp.nil)),
                     rule => match self.interp.judge_result(self.heap, v, rule) {

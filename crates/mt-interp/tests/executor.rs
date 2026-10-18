@@ -1665,10 +1665,16 @@ fn plans_are_resolved_by_assignment_and_sequential_lending_reuses_one_record() {
         ),
         other => panic!("{other:?}"),
     }
-    // readOnly: to every position, sequential: for a collection only.
+    // readOnly: to every position — one grant the collection's pid block holds (B.7), resolved
+    // and validated once however many positions there are (ADR-018 G.5, WS-A7) —, sequential:
+    // for a collection only.
     let lending = resolve(&s, 2, BorrowAssignment::Collection(2)).unwrap();
-    assert_eq!(lending.grants.len(), 2, "one read-only grant per position");
-    assert_eq!(lending.leases(), 3);
+    assert_eq!(
+        lending.grants.len(),
+        1,
+        "one read-only grant for the whole collection"
+    );
+    assert_eq!(lending.leases(), 2);
     assert!(matches!(
         resolve(&s, 2, BorrowAssignment::ForkAll(2)),
         Err(BorrowRefusal::InvalidArgument(_))
@@ -2242,4 +2248,79 @@ impl Session {
             other => panic!("{source}: {other:?}"),
         }
     }
+}
+
+/// The invocation path of ADR-018 G.4–G.5 (WS-A7, slice A7.3) under the parallel executor: a
+/// driver runs the invocations it claims on its own worker, each in a native process re-armed
+/// from a settled one; a collection's invocation that succeeds settles without the scope slab's
+/// lock; an Interval receiver is enumerated by the admission itself. Whatever ran, nothing is
+/// left behind: no record, driver, live process or tag credit — the inline runs never joined
+/// the live count, the escaped ones left it again.
+fn run_invocations_in_parallel(workers: u32, stress: Option<u32>, k: i64) {
+    let (mut s, pool) = open_parallel(workers);
+    if let Some(every) = stress {
+        s.heap.set_gc_stress_every(every);
+    }
+    let deadline = || Some(std::time::Instant::now() + Duration::from_secs(120));
+    let sum = |k: i64| k * (k + 1);
+    assert_eq!(
+        s.int_until(
+            &format!(
+                "((1 to: {k}) parallelCollect: [ :i | i * 2 ]) inject: 0 into: [ :a :b | a + b ]"
+            ),
+            deadline()
+        ),
+        sum(k)
+    );
+    assert_eq!(
+        s.int_until(
+            &format!("| r | r := 1 to: {k}. (r parallelDo: [ :i | i * 2 ]) == r ifTrue: [ 1 ] ifFalse: [ 0 ]"),
+            deadline()
+        ),
+        1,
+        "parallelDo: answers the Interval itself"
+    );
+    assert_eq!(
+        s.int_until(
+            &format!("(1 to: {k}) parallelFold: [ :acc :i | acc + (i * 2) ] initial: 0"),
+            deadline()
+        ),
+        sum(k)
+    );
+    // One that waits — it sleeps, then looks — until a later one sets a flag: the positions its
+    // driver still held start at once (§27.4).
+    assert_eq!(
+        s.int_until(
+            "| flag results | flag := SharedStorage size: 1 initial: false. \
+             results := (1 to: 40) parallelCollect: [ :i | \
+                i = 1 ifTrue: [ [ flag at: 1 ] whileFalse: [ SystemClock sleepMillis: 1 ] ]. \
+                i = 2 ifTrue: [ flag at: 1 put: true ]. \
+                i = 3 ifTrue: [ 5 timesRepeat: [ Processor yield ] ]. i ]. \
+             results = (1 to: 40) asArray ifTrue: [ 1 ] ifFalse: [ 0 ]",
+            deadline()
+        ),
+        1
+    );
+    s.heap.set_gc_stress_every(0);
+    let counts = s.interp.ledger.counts();
+    assert_eq!((counts.children, counts.scopes), (0, 0));
+    assert_eq!(s.sched.driver_count(), 0, "every driver retired");
+    assert_eq!(s.sched.live_count(), 0, "the live count did not drift");
+    assert_eq!(s.interp.authority.read().tag_budget().credits, 0);
+    drop(pool);
+}
+
+#[test]
+fn invocations_run_on_their_drivers_worker_and_leave_nothing_behind() {
+    run_invocations_in_parallel(4, None, 3_000);
+}
+
+#[test]
+fn invocations_on_one_parallel_worker_never_wait_behind_a_waiting_one() {
+    run_invocations_in_parallel(1, None, 300);
+}
+
+#[test]
+fn invocations_run_on_their_drivers_worker_under_collector_stress() {
+    run_invocations_in_parallel(3, Some(3), 200);
 }

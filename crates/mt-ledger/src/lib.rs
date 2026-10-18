@@ -104,8 +104,8 @@ pub use leases::{
 };
 pub use scopes::{
     AGGREGATE_ENTRIES, Aggregate, CancelInfo, CancelSource, FailureEntry, LEAF, MemberSettled,
-    NO_POSITION, OPERATION_ENTRIES, PlanLease, PositionState, RecordedOutcome, ScopeInfo,
-    ScopeInit, ScopeKind, ScopeRecord, ScopeState, Topology,
+    MemberStates, NO_POSITION, OPERATION_ENTRIES, OperationView, PlanLease, PositionState,
+    RecordedOutcome, ScopeInfo, ScopeInit, ScopeKind, ScopeRecord, ScopeState, Topology,
 };
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -1541,6 +1541,8 @@ pub struct Ledger {
     /// The lease records (ADR-018 B.2, D.1) with each holder's chain head; after the child
     /// shards and before the endpoints in the lock order (D.1).
     pub(crate) leases: Mutex<leases::LeaseTable>,
+    /// The lease table's holders by bucket of pids, read without the lease lock (ADR-018 G.4).
+    lease_holders: Arc<leases::HolderFilter>,
     capacities: Capacities,
     /// Children live or reserved: a reservation succeeds only while this stays within the
     /// capacity (§27.6.2–27.6.3), checked without a lock.
@@ -1578,12 +1580,14 @@ impl Default for Ledger {
 impl Ledger {
     /// An empty ledger with the given capacities; the slabs grow as reservations need them.
     pub fn new(capacities: Capacities) -> Ledger {
+        let lease_holders = Arc::new(leases::HolderFilter::default());
         let ledger = Ledger {
             children: (0..CHILD_SHARDS)
                 .map(|_| Mutex::new(ChildShard::default()))
                 .collect(),
             endpoints: Mutex::new(EndpointSlab::default()),
-            leases: Mutex::new(leases::LeaseTable::default()),
+            leases: Mutex::new(leases::LeaseTable::with_holders(Arc::clone(&lease_holders))),
+            lease_holders,
             capacities,
             committed_children: AtomicU32::new(0),
             committed_endpoints: AtomicU32::new(0),

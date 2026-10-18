@@ -221,13 +221,10 @@ pub fn region_is_sealed(
     let Some(id) = u32::try_from(id).ok().map(RegionId) else {
         return Ok(PrimResult::Fail);
     };
-    match interp.authority.region(id) {
-        Some(region) => Ok(PrimResult::Return(interp.boolean(region.sealed.is_some()))),
-        // A retired region (ADR-018 G.3): only unsealed regions retire, so its descriptor answers
-        // `false` as it did before, whenever the batch ran.
-        None if id.0 < interp.authority.next_region_id() => {
-            Ok(PrimResult::Return(interp.false_object))
-        }
+    // A retired region (ADR-018 G.3) answers what it answered when it retired — sealed or not
+    // (WS-A7, slice A7.4) —, whenever the batch ran.
+    match interp.authority.region_is_sealed(id) {
+        Some(sealed) => Ok(PrimResult::Return(interp.boolean(sealed))),
         None => Ok(PrimResult::Fail),
     }
 }
@@ -1522,10 +1519,21 @@ impl Interpreter {
         if !self.ledger.has_leases() {
             return 0;
         }
-        let _zone = NoAllocZone::enter();
         let Some(pid) = self.holder_pid(holder) else {
             return 0;
         };
+        self.return_all_leases_of(pid)
+    }
+
+    /// [`return_all_leases`](Self::return_all_leases) of the holder whose pid the caller knows
+    /// — the settling process itself (ADR-018 G.4: an invocation's settlement need not look its
+    /// pid up in its operation's record). One atomic load while no lease lives anywhere, a
+    /// lock-free look at the lease table's holders while `pid` holds none.
+    pub(crate) fn return_all_leases_of(&self, pid: Pid) -> usize {
+        if !self.ledger.has_leases() {
+            return 0;
+        }
+        let _zone = NoAllocZone::enter();
         let mut returned = 0;
         while let Some(lease) = self.ledger.first_lease_of(pid) {
             let n = self.return_lease_tree(lease);
@@ -1723,7 +1731,18 @@ impl Interpreter {
                         "an exclusive footprint cannot be lent to every one of several children: lend one to each with exclusiveEach:",
                     ));
                 }
-                for position in 0..positions {
+                // A collection's read-only footprint is one grant its pid block holds (B.7): one
+                // request, validated once, stands for every position (ADR-018 G.5, WS-A7: the
+                // per-position copies made admission quadratic in the positions, each validated
+                // against every earlier one, for the same verdict).
+                let lent = if matches!(assignment, BorrowAssignment::Collection(_))
+                    && kind == mt_ledger::LeaseKind::ReadOnly
+                {
+                    positions.min(1)
+                } else {
+                    positions
+                };
+                for position in 0..lent {
                     plan.grants
                         .push((grant(footprint, holder(position))?, position, index));
                 }

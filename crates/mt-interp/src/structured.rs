@@ -38,8 +38,9 @@
 //! # Collections and reductions (F.1–F.6)
 //!
 //! `collectionRun` and `reductionRun` admit every position at once (Companion §4.4): the input
-//! snapshot (an Array receiver read through the barrier; the corpus converts other receivers with
-//! `asArray`), the common template built once (each invocation gets fresh private cells from it,
+//! snapshot (an Array receiver read through the barrier, or an `Interval` of small integers
+//! enumerated in its do: order, G.5; the corpus converts other receivers with `asArray`), the
+//! common template built once (each invocation gets fresh private cells from it,
 //! F-34.3-039), each input judged for its invocation, the bindings snapshot, the result Array — in
 //! the invoker's allocation domain for `parallelCollect:`, runtime-protected for a reduction's
 //! node results —, the pid block (`Scheduler::next_pids`), the tag credits, the minimal failure,
@@ -48,8 +49,10 @@
 //! claimed ([`Interpreter::materialise_invocation`], the interface WS-A7's drivers use with
 //! [`mt_ledger::Ledger::claim_positions`]): the admission requests the operation's drivers, and a
 //! settlement that makes a reduction position ready requests one when none is live
-//! (`Interpreter::materialise_ready`; the drivers run in `Executor::run_driver`, G.1). An
-//! invocation enters at `SafeCallable >>
+//! (`Interpreter::materialise_ready`; the drivers run in `Executor::run_driver`, G.1). What an
+//! invocation reads of its operation comes from the worker's operation cache
+//! (`crate::invocations`, G.4), and the native process is one the worker kept from a settled
+//! invocation when it has one. An invocation enters at `SafeCallable >>
 //! privateCallback:`… , which arrives at `#callbackStarted` before the callback runs. The join is
 //! the `StructuredJoin` frame; it arrives at `#collectionAdmitted` on its first step (a hold there
 //! cannot re-execute the admission).
@@ -74,7 +77,7 @@
 //! settled; then the records are freed.
 
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use mt_authority::boundary::{validate_result, validate_structured};
 use mt_authority::shared as cells;
@@ -105,7 +108,7 @@ use crate::plans;
 use crate::primitives::{
     BorrowAssignment, PrimCall, PrimResult, activate_safe_callable_for, read_arguments,
 };
-use crate::runtime::{rt_int, rt_set_slot, rt_slot, small, symbol_is};
+use crate::runtime::{rt_set_slot, rt_slot, small, symbol_is};
 use crate::{Interpreter, Step, VmError};
 
 /// What a primitive answers.
@@ -147,16 +150,6 @@ fn failure_class(kind: ScopeKind) -> usize {
         ScopeKind::Forks => w::SCOPE_FAILURE,
         ScopeKind::Collect | ScopeKind::Do | ScopeKind::CollectTransfer => w::COLLECTION_FAILURE,
         ScopeKind::Fold | ScopeKind::FixedTree | ScopeKind::Associative => w::REDUCTION_FAILURE,
-    }
-}
-
-/// The entry selector of an invocation taking `n` arguments (ADR-018 I: `#callbackStarted`).
-fn callback_selector(n: usize) -> Option<&'static str> {
-    match n {
-        1 => Some("privateCallback:"),
-        2 => Some("privateCallback:with:"),
-        3 => Some("privateCallback:with:with:"),
-        _ => None,
     }
 }
 
@@ -1806,13 +1799,13 @@ impl Interpreter {
             // learn it (ADR-015 H4); the claimed endpoints' records go, their producers settled.
             process.authority.flush();
             mt_authority::Quiescer::quiesce(&*self.sched, &[recipient]);
-            for ep in endpoints {
+            for &ep in endpoints.iter() {
                 ledger.free_endpoint(ep);
             }
             ledger.with_scope_mut(scope, |r| {
                 r.results = collection;
                 r.handed_off = true;
-                r.endpoints.clear();
+                r.endpoints = Arc::default();
             });
         }
         if let Some(step) = self.frame_checkpoint(heap, process, "collectionHandoffAccepted") {
@@ -1830,7 +1823,7 @@ impl Interpreter {
             .with_scope_mut(scope, |r| std::mem::take(&mut r.endpoints))
             .unwrap_or_default();
         let mut discarded = false;
-        for ep in endpoints {
+        for &ep in endpoints.iter() {
             let ready = ledger
                 .with_endpoint_mut(ep, |r| {
                     let state = r.state();
@@ -1920,12 +1913,12 @@ impl Interpreter {
         let Some((operation, stride, count)) = self.ledger.with_scope_mut(scope, |r| {
             let stride = r.lease_stride;
             r.lease_stride = 0;
-            r.position_leases = Vec::new();
+            r.position_leases = Arc::default();
             (std::mem::take(&mut r.operation_leases), stride, r.count)
         }) else {
             return;
         };
-        for lease in operation {
+        for &lease in operation.iter() {
             self.return_lease(lease);
         }
         if let Some(lending) = self.world.take_sequential(scope) {
@@ -2224,7 +2217,9 @@ pub fn prim_collection_run(
     call: &PrimCall,
 ) -> Out {
     let receiver = call.receiver(process);
-    if !interp.is_instance_of_well_known(heap, receiver, w::ARRAY) {
+    if !interp.is_instance_of_well_known(heap, receiver, w::ARRAY)
+        && !is_interval(interp, heap, receiver)
+    {
         return Ok(PrimResult::Fail);
     }
     let selector = call.arg(process, 1);
@@ -2256,7 +2251,9 @@ pub fn prim_reduction_run(
     call: &PrimCall,
 ) -> Out {
     let receiver = call.receiver(process);
-    if !interp.is_instance_of_well_known(heap, receiver, w::ARRAY) {
+    if !interp.is_instance_of_well_known(heap, receiver, w::ARRAY)
+        && !is_interval(interp, heap, receiver)
+    {
         return Ok(PrimResult::Fail);
     }
     let structure = call.arg(process, 2);
@@ -2276,6 +2273,61 @@ pub fn prim_reduction_run(
         );
     };
     admit_operation(interp, heap, process, call, kind, Some(1), 3)
+}
+
+/// The most positions an Interval receiver is enumerated into by the admission itself; a longer
+/// one is converted by the method body (`asArray`), whose `Array new:` answers for its size.
+const INTERVAL_POSITIONS: i128 = 1 << 26;
+
+/// Whether `receiver` is an instance of `Interval` itself — not of a subclass, which may
+/// enumerate otherwise — with its three fields (start, stop, step).
+fn is_interval(interp: &Interpreter, heap: &Heap, receiver: Oop) -> bool {
+    receiver.is_reference()
+        && heap.format(receiver) == mt_core::Format::Pointers
+        && heap.len(receiver) == 3
+        && interp
+            .global_class(heap, "Interval")
+            .is_some_and(|class| heap.class_index_of(receiver) == Some(class))
+}
+
+/// The elements of the Interval `receiver` (`is_interval`) in its do: order — `start`, then
+/// `start + step` while within `stop` — when its fields, read through the barrier, are small
+/// integers and it has at most [`INTERVAL_POSITIONS`] (ADR-018 G.5, WS-A7: `(1 to: k)
+/// parallelCollect:` converted its receiver at Smalltalk speed, about half a microsecond per
+/// position on the invoker, which no worker shares); `None` otherwise, for the method body.
+fn interval_elements(
+    interp: &Interpreter,
+    heap: &Heap,
+    process: &mut Process,
+    receiver: Oop,
+) -> Option<Result<Vec<Oop>, mt_authority::AccessFault>> {
+    if !is_interval(interp, heap, receiver) {
+        return None;
+    }
+    let fields = match read_arguments(interp, heap, process, receiver, 3) {
+        Ok(fields) => fields,
+        Err(fault) => return Some(Err(fault)),
+    };
+    let [start, stop, step] =
+        [fields[0], fields[1], fields[2]].map(|field| field.small_integer_value().map(i128::from));
+    let (start, stop, step) = (start?, stop?, step?);
+    let count = match step.signum() {
+        1 if start <= stop => (stop - start) / step + 1,
+        -1 if start >= stop => (start - stop) / -step + 1,
+        1 | -1 => 0,
+        _ => return None,
+    };
+    if count > INTERVAL_POSITIONS {
+        return None;
+    }
+    (0..count)
+        .map(|i| {
+            i64::try_from(start + i * step)
+                .ok()
+                .and_then(Oop::small_integer)
+        })
+        .collect::<Option<Vec<Oop>>>()
+        .map(Ok)
 }
 
 /// The one admission of a collection or reduction (F.2; Companion §4.4), the drivers of its
@@ -2319,13 +2371,24 @@ fn admit_operation(
             );
         }
     };
-    // The positions: the receiver's elements in order, read through the barrier (§11.2).
+    // The positions: the receiver's elements in order, read through the barrier (§11.2) — an
+    // Array's, or an Interval's of small integers, which this snapshot enumerates as its do:
+    // does (G.5) —; any other Interval fails into the method body, which converts it.
     let receiver = call.receiver(process);
-    let n = interp.logical_len(heap, receiver);
-    let elements = match read_arguments(interp, heap, process, receiver, n) {
+    let elements = if interp.is_instance_of_well_known(heap, receiver, w::ARRAY) {
+        let n = interp.logical_len(heap, receiver);
+        read_arguments(interp, heap, process, receiver, n)
+    } else {
+        match interval_elements(interp, heap, process, receiver) {
+            Some(elements) => elements,
+            None => return Ok(PrimResult::Fail),
+        }
+    };
+    let elements = match elements {
         Ok(elements) => elements,
         Err(f) => return Ok(crate::primitives::fault(interp, heap, process, call, f)),
     };
+    let n = elements.len();
     if n == 0 {
         // Empty input invokes nothing — after the operation's own cancellation point (F.2,
         // F-34.3-079): a deliverable request is delivered, a masked one stays pending.
@@ -2741,9 +2804,9 @@ fn admit_positions(
         ledger.with_scope_mut(scope, |r| {
             r.plan = plan;
             r.lease_stride = stride;
-            r.stride_kinds = stride_kinds;
-            r.position_leases = position_leases;
-            r.operation_leases = operation;
+            r.stride_kinds = stride_kinds.into();
+            r.position_leases = position_leases.into();
+            r.operation_leases = operation.into();
         });
     }
     drop(reservation);
@@ -2847,10 +2910,11 @@ impl Interpreter {
     }
 
     /// Materialises the positions of `scope` a driver claimed (ADR-018 G.1, F.3): each in turn
-    /// through [`materialise_invocation`](Self::materialise_invocation), so a driver keeps no
-    /// claimed position unstarted; when one fails with a fault, the rest of the claim settles
-    /// cancelled without running (every claimed position settles, §27.6.7) and the fault is
-    /// answered. `anchor` is rooted across the allocations (a driver has no process of its own).
+    /// through [`materialise_invocation`](Self::materialise_invocation), as a process runnable on
+    /// this worker ([`spawn_invocation`](Self::spawn_invocation)), so a driver keeps no claimed
+    /// position unstarted; when one fails with a fault, the rest of the claim settles cancelled
+    /// without running (every claimed position settles, §27.6.7) and the fault is answered.
+    /// `anchor` is rooted across the allocations (a driver has no process of its own).
     pub(crate) fn materialise_claimed(
         &mut self,
         heap: &mut Heap,
@@ -2860,16 +2924,28 @@ impl Interpreter {
         takes_authority: bool,
     ) -> Result<(), VmError> {
         for (k, &position) in claimed.iter().enumerate() {
-            if let Err(error) =
-                self.materialise_invocation(heap, anchor, scope, position, takes_authority)
-            {
-                for &rest in &claimed[k + 1..] {
-                    self.settle_unstarted(scope, rest);
+            match self.materialise_invocation(heap, anchor, scope, position, takes_authority) {
+                Ok(Some(child)) => self.spawn_invocation(heap, scope, child),
+                Ok(None) => {}
+                Err(error) => {
+                    for &rest in &claimed[k + 1..] {
+                        self.settle_unstarted(scope, rest);
+                    }
+                    return Err(error);
                 }
-                return Err(error);
             }
         }
         Ok(())
+    }
+
+    /// Makes a materialised invocation of `scope` runnable on this worker (G.1; `spawn_local`):
+    /// in the band it was materialised in, in the operation's pool.
+    pub(crate) fn spawn_invocation(&mut self, heap: &Heap, scope: ScopeIdx, child: Box<Process>) {
+        let band = child.priority;
+        let pool = self
+            .operation(heap, scope)
+            .map_or(mt_core::PoolId::DEFAULT, |op| op.view.pool);
+        self.sched.spawn_local(child, band, pool);
     }
 
     /// Materialises the claimed position `position` of `scope` (ADR-018 F.3; the interface of
@@ -2885,6 +2961,8 @@ impl Interpreter {
     /// cannot allocate the process — is an operation-level failure: the word is set, the
     /// positions that never started settle cancelled, this one included (Companion §4.5).
     /// `creator` — the owner at admission, the settled member at readiness — stays rooted.
+    /// Answers the new process, which the caller makes runnable or runs; `None` when the position
+    /// settled instead.
     pub fn materialise_invocation(
         &mut self,
         heap: &mut Heap,
@@ -2892,9 +2970,9 @@ impl Interpreter {
         scope: ScopeIdx,
         position: u32,
         takes_authority: bool,
-    ) -> Result<(), VmError> {
+    ) -> Result<Option<Box<Process>>, VmError> {
         match self.try_materialise(heap, creator, scope, position, takes_authority) {
-            Ok(()) => Ok(()),
+            Ok(child) => Ok(child),
             Err(error) => {
                 // A claimed position always settles (§27.6.7): a materialisation that failed is
                 // an operation-level failure — an application exhaustion for a heap that refused
@@ -2913,7 +2991,7 @@ impl Interpreter {
                 };
                 self.cancel_structured(scope, CancelSource::Operation(entry));
                 self.settle_unstarted(scope, position);
-                if exhausted { Ok(()) } else { Err(error) }
+                if exhausted { Ok(None) } else { Err(error) }
             }
         }
     }
@@ -2925,32 +3003,40 @@ impl Interpreter {
         scope: ScopeIdx,
         position: u32,
         takes_authority: bool,
-    ) -> Result<(), VmError> {
-        let ledger = Arc::clone(&self.ledger);
-        let Some((word, cancelled, base, band, pool, operands, owner, transfer)) = ledger
-            .with_scope(scope, |r| {
-                (
-                    Arc::clone(&r.cancel),
-                    r.is_cancelled(),
-                    r.base_pid,
-                    r.band,
-                    r.pool,
-                    r.operands.get(position as usize).copied(),
-                    r.owner,
-                    r.endpoints.get(position as usize).copied(),
-                )
-            })
-        else {
-            return Ok(());
+    ) -> Result<Option<Box<Process>>, VmError> {
+        // What the position reads of its operation comes from the worker's operation cache
+        // (G.4, `invocations`): no lock. The oops are read again after the last allocation.
+        let Some(op) = self.operation(heap, scope) else {
+            return Ok(None);
         };
-        let Some(operands) = operands else {
+        let view = &op.view;
+        let Some(operands) = view.operands.get(position as usize).copied() else {
             return Err(VmError::Layout("a claimed position outside its operation"));
         };
+        // The word is read through the cache, never cloned: its reference count is shared by
+        // every worker running the operation (G.4).
+        let cancelled = view.cancel.load(Ordering::Acquire);
+        let (base, band, owner) = (view.base_pid, view.band, view.owner);
+        let transfer = view.endpoints.get(position as usize).copied();
+        // The position's leases (B.2, B.7, C.1): its own by the plan's stride, the operation's,
+        // and a sequential lending's grant, made below — as the invocation is about to start, its
+        // predecessor settled and returned (§4.16.4) —, which it arrives at `#leaseGranted` for.
+        let stride = view.lease_stride as usize;
+        let at = position as usize * stride;
+        let mut leases: Vec<(LeaseIdx, PlanLease)> = view
+            .position_leases
+            .get(at..at + stride)
+            .unwrap_or(&[])
+            .iter()
+            .copied()
+            .zip(view.stride_kinds.iter().copied())
+            .collect();
         if cancelled {
             self.settle_unstarted(scope, position);
-            return Ok(());
+            return Ok(None);
         }
-        let failed_to_start = ledger
+        let failed_to_start = self
+            .ledger
             .check(
                 InjectionPoint::AfterChildAcceptance,
                 AllocationClass::Application,
@@ -2961,7 +3047,7 @@ impl Interpreter {
         let child = if failed_to_start {
             None
         } else {
-            match self.new_child_process(heap, creator, pid, Arc::clone(&word), band) {
+            match self.new_invocation_process(heap, creator, pid, band) {
                 Ok(child) => Some(child),
                 Err(VmError::Allocation(_)) => None,
                 Err(e) => return Err(e),
@@ -2977,33 +3063,20 @@ impl Interpreter {
             };
             self.cancel_structured(scope, CancelSource::Operation(entry));
             self.settle_unstarted(scope, position);
-            return Ok(());
+            return Ok(None);
         };
-        if ledger.spend_scope_credit(scope) {
-            self.credit_materialised(&mut child);
+        // An invocation holds no tag credit of its own: its home region, should it allocate in
+        // its default domain, spends one of the operation's (`Interpreter::home_tag`; D.2, G.3).
+        match self.operation(heap, scope) {
+            Some(op) => child.cancel.rearm_sticky(&op.view.cancel),
+            None => {
+                self.recycle_process(child);
+                return Ok(None);
+            }
         }
-        child.cancel = Cancellation::sticky(word);
         child.invocation = Some((scope, position));
         child.priority = band;
         child.transfer_endpoint = transfer;
-        // The position's leases (B.2, B.7, C.1): its own by the plan's stride, the operation's,
-        // and a sequential lending's grant, made now — as the invocation is about to start, its
-        // predecessor settled and returned (§4.16.4) —, which it arrives at `#leaseGranted` for.
-        let (mut leases, operation, plan) = ledger
-            .with_scope(scope, |r| {
-                let stride = r.lease_stride as usize;
-                let at = position as usize * stride;
-                let own: Vec<(LeaseIdx, PlanLease)> = r
-                    .position_leases
-                    .get(at..at + stride)
-                    .unwrap_or(&[])
-                    .iter()
-                    .copied()
-                    .zip(r.stride_kinds.iter().copied())
-                    .collect();
-                (own, r.operation_leases.clone(), r.plan)
-            })
-            .unwrap_or_default();
         if self.world.lends_sequentially(scope) {
             // A lending of shared storage marks the storage inside a world stop, as the
             // acceptance does (B.5; `plans::install_requests`): no `shared*` primitive is in
@@ -3016,7 +3089,7 @@ impl Interpreter {
                 })
                 .unwrap_or(false);
             let stop = if shared {
-                let mut roots: [&mut dyn Roots; 3] = [&mut *creator, &mut child, &mut *self];
+                let mut roots: [&mut dyn Roots; 3] = [&mut *creator, &mut *child, &mut *self];
                 Some(heap.stop_world(&mut roots))
             } else {
                 None
@@ -3038,9 +3111,11 @@ impl Interpreter {
                 granted.map(|lease| (lease, kind))
             });
             drop(stop);
-            let plan = ledger.with_scope(scope, |r| r.plan).unwrap_or(plan);
             match granted {
                 Some(Ok((lease, kind))) => {
+                    let plan = self
+                        .operation(heap, scope)
+                        .map_or(Oop::NULL, |op| op.view.plan);
                     let request = plans::sequential_request(self, heap, plan).unwrap_or(0);
                     leases.push((
                         lease,
@@ -3054,17 +3129,15 @@ impl Interpreter {
                 Some(Err(_)) => {
                     // B.7: a grant that still fails — only row 1's injection can — is an
                     // operation-level failure that cancels the unstarted invocations.
-                    if child.tag_credit {
-                        self.authority.return_tag_credits(1);
-                    }
                     let entry = FailureEntry {
                         minimal: MinimalFailure::new(Reason::ApplicationExhaustion, owner.0)
                             .with_flag(flags::DETAIL_OMITTED),
                         description: Oop::NULL,
                     };
+                    self.recycle_process(child);
                     self.cancel_structured(scope, CancelSource::Operation(entry));
                     self.settle_unstarted(scope, position);
-                    return Ok(());
+                    return Ok(None);
                 }
                 None => {}
             }
@@ -3072,29 +3145,39 @@ impl Interpreter {
         child
             .authority
             .leases
-            .extend(leases.iter().map(|&(lease, _)| lease).chain(operation));
+            .extend(leases.iter().map(|&(lease, _)| lease));
+        if let Some(op) = self.operation(heap, scope) {
+            child
+                .authority
+                .leases
+                .extend(op.view.operation_leases.iter().copied());
+        }
         let mark = self.scratch.len();
         if takes_authority {
+            let plan = self
+                .operation(heap, scope)
+                .map_or(Oop::NULL, |op| op.view.plan);
             self.scratch.push(plan);
-            let mut roots: [&mut dyn Roots; 2] = [&mut *creator, &mut child];
+            let mut roots: [&mut dyn Roots; 2] = [&mut *creator, &mut *child];
             match self.plan_child_authority(heap, &mut roots, pid, position, &leases, mark) {
                 Ok(authority) => self.scratch.push(authority),
                 Err(error) => {
                     self.scratch.truncate(mark);
-                    if child.tag_credit {
-                        self.authority.return_tag_credits(1);
-                    }
                     return Err(error);
                 }
             }
         }
-        // Nothing allocates from here to the spawn: the record's oops stay current.
-        let Some((callable, inputs, results, bindings)) =
-            ledger.with_scope(scope, |r| (r.callable, r.inputs, r.results, r.bindings))
-        else {
+        // Nothing allocates from here to the spawn: the oops read now stay current.
+        let Some(op) = self.operation(heap, scope) else {
             self.scratch.truncate(mark);
-            return Ok(());
+            return Ok(None);
         };
+        let (callable, inputs, results, bindings) = (
+            op.view.callable,
+            op.view.inputs,
+            op.view.results,
+            op.view.bindings,
+        );
         self.inherit_bindings(heap, &mut child, bindings)?;
         child.stack.push(callable);
         let mut nargs = 0;
@@ -3115,30 +3198,29 @@ impl Interpreter {
             nargs += 1;
         }
         self.scratch.truncate(mark);
-        // The corpus entry method (I: `#callbackStarted` first); a hand-built image without it
-        // enters the callable directly.
-        let entry = callback_selector(nargs)
-            .and_then(|name| self.symbol_named(heap, name))
-            .map(|selector| {
-                self.class_of(heap, callable)
-                    .and_then(|class| self.lookup_method(heap, class, selector))
-            })
-            .transpose()?
-            .flatten();
+        // The corpus entry method (I: `#callbackStarted` first), through the method cache; a
+        // hand-built image without it enters the callable directly.
+        let entry = match self.callback_entry_selector(heap, nargs) {
+            Some(selector) => {
+                let class = self.class_of(heap, callable)?;
+                self.lookup_cached(heap, class, selector)?
+                    .map(|(method, _)| method)
+            }
+            None => None,
+        };
         match entry {
             Some(method) => {
                 crate::send::activate_method(self, heap, &mut child, method, nargs, Marker::None)?
             }
             None => activate_safe_callable_for(self, heap, &mut child, nargs, Some(creator))?,
         }
-        self.sched.spawn(Box::new(child), band, pool);
-        Ok(())
+        Ok(Some(child))
     }
 
     /// Settles a claimed position that never started cancelled (Companion §4.5): its leases
     /// return, its tag credit stays with the operation, which hands it back when its record is
     /// freed.
-    fn settle_unstarted(&self, scope: ScopeIdx, position: u32) {
+    pub(crate) fn settle_unstarted(&self, scope: ScopeIdx, position: u32) {
         self.return_all(Holder::Invocation(scope, position));
         let sched = Arc::clone(&self.sched);
         self.ledger.settle_member(
@@ -3177,50 +3259,44 @@ pub enum ResultRule {
 }
 
 impl Interpreter {
-    /// The rule `process`'s result is judged by (see [`ResultRule`]).
-    pub fn result_rule(&self, process: &Process) -> ResultRule {
-        let ledger = &self.ledger;
+    /// The rule `process`'s result is judged by (see [`ResultRule`]), from the worker's
+    /// operation cache (G.4).
+    pub fn result_rule(&mut self, heap: &Heap, process: &Process) -> ResultRule {
         let scope = match (process.invocation, process.child) {
             (Some((scope, position)), _) => Some((scope, Some(position))),
-            (None, Some(idx)) => ledger.fork_of(idx).map(|(scope, _)| (scope, None)),
+            (None, Some(idx)) => self.ledger.fork_of(idx).map(|(scope, _)| (scope, None)),
             (None, None) => None,
         };
         let Some((scope, position)) = scope else {
             return ResultRule::Repeated;
         };
-        ledger
-            .with_scope(scope, |r| {
-                let invoker = ResultRule::Invoker(Principal {
-                    pid: r.owner.0,
-                    actor: r.owner_actor,
-                });
-                match (r.kind, position) {
-                    (ScopeKind::Do, _) => ResultRule::Discard,
-                    (ScopeKind::Collect, Some(_)) => ResultRule::Collection(
-                        Principal {
-                            pid: r.owner.0,
-                            actor: r.owner_actor,
-                        },
-                        scope,
-                    ),
-                    (kind, Some(position)) if kind.is_reduction() => {
-                        match r.consumer.get(position as usize).copied() {
-                            Some(consumer) if consumer != NO_POSITION => {
-                                ResultRule::Consumer(Pid(r.base_pid.0 + u64::from(consumer)))
-                            }
-                            _ => invoker,
-                        }
+        let Some(op) = self.operation(heap, scope) else {
+            return ResultRule::Repeated;
+        };
+        let r = &op.view;
+        let invoker = Principal {
+            pid: r.owner.0,
+            actor: r.owner_actor,
+        };
+        match (r.kind, position) {
+            (ScopeKind::Do, _) => ResultRule::Discard,
+            (ScopeKind::Collect, Some(_)) => ResultRule::Collection(invoker, scope),
+            (kind, Some(position)) if kind.is_reduction() => {
+                match r.consumer.get(position as usize).copied() {
+                    Some(consumer) if consumer != NO_POSITION => {
+                        ResultRule::Consumer(Pid(r.base_pid.0 + u64::from(consumer)))
                     }
-                    _ => invoker,
+                    _ => ResultRule::Invoker(invoker),
                 }
-            })
-            .unwrap_or(ResultRule::Repeated)
+            }
+            _ => ResultRule::Invoker(invoker),
+        }
     }
 
     /// Judges a structured child's `result` by `rule` (B.4): `Ok` when it may reach its
     /// recipient.
     pub fn judge_result(
-        &self,
+        &mut self,
         heap: &Heap,
         result: Oop,
         rule: ResultRule,
@@ -3236,13 +3312,13 @@ impl Interpreter {
             ResultRule::Invoker(invoker) => validate_result(heap, &self.authority, result, invoker),
             ResultRule::Collection(invoker, scope) => {
                 validate_result(heap, &self.authority, result, invoker)?;
-                let results = self
-                    .ledger
-                    .with_scope(scope, |r| r.results)
-                    .unwrap_or(Oop::NULL);
-                if !results.is_reference() {
-                    return Ok(());
-                }
+                // Only a result Array that was fresh storage when the worker read the operation
+                // can be (storage allocated before never becomes fresh storage later); which
+                // lease holds it, if any still does, is asked now.
+                let results = match self.operation(heap, scope) {
+                    Some(op) if op.results_fresh => op.view.results,
+                    _ => return Ok(()),
+                };
                 let fresh = self.authority.read().fresh_storage_of(heap.tag(results));
                 match fresh {
                     Some((_, destination)) => mt_authority::boundary::validate(
@@ -3267,30 +3343,45 @@ impl Interpreter {
     /// nothing): a collection's or reduction's result is written into its slot of the result
     /// Array by the runtime (F.4: the invoker cannot read the Array before the operation
     /// returns), then the scope records it (aggregate, word, readiness, count, owner's wake).
-    /// Answers a reduction position this made ready.
+    /// Answers a reduction position this made ready. The result Array comes from the worker's
+    /// operation cache (G.4); a collection's invocation that succeeded settles without the
+    /// slab's lock unless it is the last ([`mt_ledger::Ledger::settle_succeeded`]), any other
+    /// settlement under it.
     pub fn settle_structured_member(
-        &self,
+        &mut self,
         heap: &mut Heap,
         scope: ScopeIdx,
         position: u32,
         outcome: &Settled,
     ) -> Option<u32> {
         if let Settled::Succeeded(value) = outcome
-            && let Some(results) = self
-                .ledger
-                .with_scope(scope, |r| match r.kind {
-                    ScopeKind::Collect
-                    | ScopeKind::Fold
-                    | ScopeKind::FixedTree
-                    | ScopeKind::Associative => Some(r.results),
-                    _ => None,
-                })
-                .flatten()
-            && results.is_reference()
+            && self.operation(heap, scope).is_some()
+            && let Some(op) = self.operations.cached(scope)
         {
-            let _ = rt_set_slot(heap, results, position as usize, *value);
+            let view = &op.view;
+            let results = match view.kind {
+                ScopeKind::Collect
+                | ScopeKind::Fold
+                | ScopeKind::FixedTree
+                | ScopeKind::Associative => view.results,
+                _ => Oop::NULL,
+            };
+            if results.is_reference() {
+                let _ = rt_set_slot(heap, results, position as usize, *value);
+            }
+            if matches!(view.kind, ScopeKind::Collect | ScopeKind::Do)
+                && !view.chained
+                && view.consumer.get(position as usize) == Some(&NO_POSITION)
+            {
+                let sched = &self.sched;
+                self.ledger
+                    .settle_succeeded(scope, &view.states, position, |waiters| {
+                        sched.wake_all(waiters)
+                    });
+                return None;
+            }
         }
-        let sched = Arc::clone(&self.sched);
+        let sched = &self.sched;
         self.ledger
             .settle_member(
                 scope,
@@ -3304,16 +3395,11 @@ impl Interpreter {
             .and_then(|done| done.ready)
     }
 
-    /// Whether `scope`'s block takes a `ChildAuthority` beyond its operands.
-    pub(crate) fn takes_authority(&self, heap: &Heap, scope: ScopeIdx) -> bool {
-        self.ledger
-            .with_scope(scope, |r| (r.kind, r.callable))
-            .and_then(|(kind, callable)| {
-                let arity = rt_int(heap, callable, mt_core::layout::safe_callable::ARITY).ok()?;
-                let operands = if kind.is_reduction() { 2 } else { 1 };
-                Some(arity > operands)
-            })
-            .unwrap_or(false)
+    /// Whether `scope`'s block takes a `ChildAuthority` beyond its operands (from the worker's
+    /// operation cache).
+    pub(crate) fn takes_authority(&mut self, heap: &Heap, scope: ScopeIdx) -> bool {
+        self.operation(heap, scope)
+            .is_some_and(|op| op.takes_authority)
     }
 
     /// D.6: the structured operations `pid` owns when it ended fatally (`Step::Error`) are

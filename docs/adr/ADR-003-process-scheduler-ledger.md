@@ -301,6 +301,21 @@ one more when a settlement makes a position ready and none is live. A driver ste
 them at once and requeues itself behind them; one that finds nothing ready retires. An owner that
 joins its operation helps a runnable driver of it (`helper_hint` for `WaitReason::Scope`).
 
+*Built by WS-A7, slice A7.3 (2026-10-18; ADR-018 G.4–G.5, "Implementation notes (WS-A7, slice
+A7.3)"):* the per-invocation path. A scope record shares what never changes while its positions
+run — operands, consumers, endpoints, plan leases as `Arc` slices — and its member states
+(`MemberStates`: a collection's or reduction's per-position states and every scope's unsettled
+count) with the `OperationView` each worker caches, so a collection's successful invocation
+settles by a compare-and-swap and a decrement (`Ledger::settle_succeeded`) and only the last one
+takes the slab's lock. An invocation's native `Process` is re-armed from a settled one
+(`Process::rearm`, `Cancellation::rearm_sticky`). Under the parallel executor a driver runs the
+positions it claims on its own worker (`Executor::run_claimed`): each process gets a slot that is
+`Running` from the start (`Scheduler::install_running`) and is not one of the live count until it
+yields or parks (`ProcessSlot::counted`, set by `requeue` and `park`), when the rest of the claim is
+spawned on the driver's worker (`Scheduler::spawn_local`). A forgotten slot is re-used by its
+thread; the forgotten count is published per worker in steps of 32; the lease table counts its
+holders per bucket of pids (`HolderFilter`) for lock-free negative answers.
+
 ## Evidence
 
 `spikes/flat-loop` (2026-10-17; `RESULTS.md` there has the details). A throwaway flat interpreter

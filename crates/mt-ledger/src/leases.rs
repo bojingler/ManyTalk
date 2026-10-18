@@ -24,7 +24,8 @@
 //! (ADR-018 "Implementation notes (WS-A6)").
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU8, AtomicU32, AtomicU64, Ordering};
 
 use mt_core::{ActorId, AttemptId, ChildIdx, LeaseIdx, NoAllocZone, Oop, Pid, ScopeIdx};
 
@@ -260,6 +261,52 @@ pub enum ReturnStep {
     Ready,
 }
 
+/// The buckets of the [`HolderFilter`].
+const HOLDER_BUCKETS: usize = 4096;
+
+/// Which pids may hold a lease, readable without the lease lock (ADR-018 G.4; WS-A7, slice
+/// A7.3): per bucket of pids, how many of them head a holder chain — counted where the chains'
+/// heads come and go, under the lock. A pid whose bucket counts none holds no lease, so the
+/// settlement of an invocation under a plan that lends it nothing of its own — a read-only
+/// footprint is the operation's one grant, held under the invoker's pid (B.7) — asks the lease
+/// table nothing, where every settling holder took the lease lock three times. A pid in a
+/// counted bucket asks the table, as before.
+#[derive(Debug)]
+pub(crate) struct HolderFilter {
+    buckets: Box<[AtomicU32]>,
+}
+
+impl Default for HolderFilter {
+    fn default() -> HolderFilter {
+        HolderFilter {
+            buckets: (0..HOLDER_BUCKETS).map(|_| AtomicU32::new(0)).collect(),
+        }
+    }
+}
+
+impl HolderFilter {
+    fn bucket(&self, pid: Pid) -> &AtomicU32 {
+        let hash = pid.0.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 52;
+        &self.buckets[hash as usize % HOLDER_BUCKETS]
+    }
+
+    /// `pid` became the head of a holder chain (under the lease lock).
+    fn add(&self, pid: Pid) {
+        self.bucket(pid).fetch_add(1, Ordering::Release);
+    }
+
+    /// `pid`'s chain lost its last lease (under the lease lock).
+    fn remove(&self, pid: Pid) {
+        self.bucket(pid).fetch_sub(1, Ordering::Release);
+    }
+
+    /// Whether `pid` may hold a lease: `false` only when it heads no chain. A lease granted to
+    /// `pid` — by its creator before it ran, or by itself — is counted before `pid` asks.
+    pub(crate) fn may_hold(&self, pid: Pid) -> bool {
+        self.bucket(pid).load(Ordering::Acquire) > 0
+    }
+}
+
 /// The lease records (ADR-018 B.2, D.1): the slab, the slots reservations took and have not
 /// filled, and the head of each holder's chain by pid. Behind the ledger's lease lock.
 #[derive(Debug, Default)]
@@ -270,9 +317,19 @@ pub(crate) struct LeaseTable {
     /// The first lease of each holder (by pid), the head of its `holder_next` chain. Its
     /// capacity covers every live and reserved lease, so acceptance never grows it.
     heads: HashMap<u64, LeaseIdx>,
+    /// The holders' pids by bucket, shared with the ledger for lock-free negative answers.
+    holders: Arc<HolderFilter>,
 }
 
 impl LeaseTable {
+    /// An empty table counting its holders in `holders`.
+    pub(crate) fn with_holders(holders: Arc<HolderFilter>) -> LeaseTable {
+        LeaseTable {
+            holders,
+            ..LeaseTable::default()
+        }
+    }
+
     fn get(&self, idx: LeaseIdx) -> Option<&LeaseRecord> {
         self.slab.get(idx.slot, idx.generation)
     }
@@ -288,6 +345,7 @@ impl LeaseTable {
             Some(head) => *head = idx,
             None => {
                 self.heads.insert(pid.0, idx);
+                self.holders.add(pid);
             }
         }
     }
@@ -302,7 +360,9 @@ impl LeaseTable {
             match next {
                 Some(next) => self.set_head(pid, next),
                 None => {
-                    self.heads.remove(&pid.0);
+                    if self.heads.remove(&pid.0).is_some() {
+                        self.holders.remove(pid);
+                    }
                 }
             }
             return;
@@ -504,7 +564,7 @@ impl Ledger {
 
     /// The newest live lease holder `pid` holds (the head of its chain), if any.
     pub fn first_lease_of(&self, pid: Pid) -> Option<LeaseIdx> {
-        if !self.has_leases() {
+        if !self.has_leases() || !self.lease_holders.may_hold(pid) {
             return None;
         }
         lock(&self.leases).heads.get(&pid.0).copied()

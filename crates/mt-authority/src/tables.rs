@@ -14,15 +14,17 @@
 //! Regions, subdivisions and footprints are held **by id in maps** rather than vectors, each
 //! with a high-water mark: ids and tags are issued in ascending order and never reissued. A tag
 //! below the mark without a subdivision record is **retired** and belongs to no region — the
-//! `NO_REGION` semantics of ADR-017 H, now without a record per tag — and one bit per retired
-//! tag records the kind of its former owner, process or actor ([`RetiredKind`]), so the boundary
-//! engine classifies an object of a retired region exactly as before. A freed footprint record
-//! leaves one bit, its validity at that moment, so `FootprintDescriptor isValid` answers as it
-//! did. [`AuthorityTables::retire_region`] and [`AuthorityTables::free_footprint`] are the
-//! storage operations; when they run — a forgotten process, a reclaimed actor, a returned lease —
-//! is WS-A7's and WS-A8's (G.3, C.7). The **tag budget** ([`TagBudget`]) counts the tags issued
-//! and the tag credits admissions hold (D.2): an image lineage issues at most
-//! [`TagBudget::limit`] tags.
+//! `NO_REGION` semantics of ADR-017 H, now without a record per tag — and two bits per retired
+//! tag record the kind of its former region, a process's, an actor's or a managed discard
+//! ([`RetiredKind`]), and one more whether it was sealed, so the boundary engine classifies an
+//! object of a retired region and `is_sealed` answers exactly as before; one bit per retired
+//! region id keeps its descriptor's `isSealed` ([`AuthorityTables::region_is_sealed`]). A freed
+//! footprint record leaves one bit, its validity at that moment, so `FootprintDescriptor
+//! isValid` answers as it did. [`AuthorityTables::retire_region`] and
+//! [`AuthorityTables::free_footprint`] are the storage operations; when they run — a forgotten
+//! process, a reclaimed actor, a discard, a returned lease — is WS-A7's and WS-A8's (G.3, C.7).
+//! The **tag budget** ([`TagBudget`]) counts the tags issued and the tag credits admissions
+//! hold (D.2): an image lineage issues at most [`TagBudget::limit`] tags.
 //!
 //! # Creation and retirement (ADR-018 G.3; WS-A7)
 //!
@@ -34,7 +36,9 @@
 //! the boot, a restore and the tests. Retirement is batched: the owners that can never hold
 //! authority again — forgotten processes, reclaimed actors — are matched against the live regions
 //! once ([`AuthorityTables::retirement_candidates`]) and their regions retire together
-//! ([`AuthorityTables::retire`]), the footprint records of every one of them freed in one pass.
+//! ([`AuthorityTables::retire`]), the footprint records of every one of them freed in one pass —
+//! sealed ones too, since only their owner could unseal them, and with them every managed discard,
+//! which nobody can ever hold again (WS-A7, slice A7.4).
 
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
@@ -192,10 +196,10 @@ pub struct Subdivision {
 /// constant names the meaning, and no region ever takes its id.
 pub const NO_REGION: RegionId = RegionId(u32::MAX);
 
-/// The kind of owner the region of a retired tag had (ADR-018 G.3): one bit per retired tag,
-/// so that retirement changes no verdict — the boundary engine classifies an object carrying a
-/// retired tag `ProcessOwned` or `ActorOwned` exactly as before, and the barrier answers
-/// `OwnershipError`. A tag of a saved image that no restored region carries reads as
+/// The kind of the region a retired tag belonged to (ADR-018 G.3): two bits per retired tag, so
+/// that retirement changes no verdict — the boundary engine classifies an object carrying a
+/// retired tag `ProcessOwned`, `ActorOwned` or `Discarded` exactly as before, and the barrier
+/// answers `OwnershipError`. A tag of a saved image that no restored region carries reads as
 /// [`RetiredKind::Process`], as an unknown tag always has.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum RetiredKind {
@@ -203,6 +207,8 @@ pub enum RetiredKind {
     Process,
     /// The region belonged to an actor.
     Actor,
+    /// The region was a managed discard (§4.20.1; WS-A7, slice A7.4).
+    Discarded,
 }
 
 /// The exclusive upper bound of subdivision tags: `u32::MAX` is the empty marker of the
@@ -464,6 +470,13 @@ pub struct AuthorityTables {
     /// The retired tags whose region belonged to an actor (G.3); every other retired tag's
     /// belonged to a process, or to no known owner.
     actor_tags: Bits,
+    /// The retired tags of managed discards (WS-A7, slice A7.4): they classify `Discarded`.
+    discarded_tags: Bits,
+    /// The retired tags of regions that were sealed when they retired (A7.4): `is_sealed`.
+    sealed_tags: Bits,
+    /// The retired region ids of regions that were sealed when they retired (A7.4): a
+    /// `RegionDescriptor`'s `isSealed`.
+    sealed_regions: Bits,
     /// The live footprint records by id.
     footprints: IdMap<FootprintRecord>,
     /// One past the highest footprint id issued; ids are never reissued.
@@ -498,6 +511,9 @@ impl AuthorityTables {
             subdivisions: IdMap::default(),
             next_tag: Tag::FIRST_SUBDIVISION,
             actor_tags: Bits::default(),
+            discarded_tags: Bits::default(),
+            sealed_tags: Bits::default(),
+            sealed_regions: Bits::default(),
             footprints: IdMap::default(),
             next_footprint: 0,
             valid_freed: Bits::default(),
@@ -699,58 +715,78 @@ impl AuthorityTables {
         if index >= self.next_tag || self.subdivisions.contains_key(&index) {
             return None;
         }
-        Some(if self.actor_tags.get(index) {
+        Some(if self.discarded_tags.get(index) {
+            RetiredKind::Discarded
+        } else if self.actor_tags.get(index) {
             RetiredKind::Actor
         } else {
             RetiredKind::Process
         })
     }
 
+    /// Whether the region `id` is sealed (§4.17.1), answered for a retired region too (ADR-018
+    /// G.3; WS-A7, slice A7.4): `Some(true)` while a live one is sealed or for one that was
+    /// sealed when it retired, `Some(false)` otherwise, `None` for an id never issued. A
+    /// `RegionDescriptor` asks it (`isSealed`), whenever its region retired.
+    pub fn region_is_sealed(&self, id: RegionId) -> Option<bool> {
+        match self.regions.get(&id.0) {
+            Some(entry) => Some(entry.region.sealed.is_some()),
+            None if id.0 < self.next_region => Some(self.sealed_regions.get(id.0)),
+            None => None,
+        }
+    }
+
     /// Retires `region` (ADR-018 G.3): its record, its subdivisions and its footprint records
-    /// leave the tables; each tag keeps one bit, the kind of the region's owner, and each
-    /// footprint id one bit, its validity now, so no verdict, classification or descriptor answer
-    /// changes, and none of the ids or tags is ever issued again. Only an unsealed region of a
-    /// process or actor domain outside escrow retires (shared, escrowed, discarded, transferred
-    /// and sealed regions are untouched, so a unit's descriptor keeps answering as before);
-    /// `false` and nothing changes otherwise. Which regions retire and when — a forgotten
-    /// process, a reclaimed actor — is WS-A7's ([`retire`](Self::retire), batched); a region a
-    /// live grant names never retires (WS-A6: `false` while one lives). Runs outside every
-    /// settlement: it allocates (the footprint ids it frees).
+    /// leave the tables; each tag keeps its bits — the kind of the region, process, actor or
+    /// discard, and whether it was sealed —, the region id one bit (sealed), and each footprint
+    /// id one bit, its validity now, so no verdict, classification or descriptor answer changes,
+    /// and none of the ids or tags is ever issued again. A region of a process or actor domain
+    /// outside escrow retires — the caller vouches that its owner is gone, since only the owner
+    /// could unseal a sealed one (WS-A7, slice A7.4) —, and so does a managed discard; shared,
+    /// escrowed and runtime regions are untouched (`false`, and nothing changes). Which regions
+    /// retire and when — a forgotten process, a reclaimed actor, a discard — is WS-A7's
+    /// ([`retire`](Self::retire), batched); a region a live grant names never retires (WS-A6:
+    /// `false` while one lives). Runs outside every settlement: it allocates (the footprint ids
+    /// it frees).
     pub fn retire_region(&mut self, region: RegionId) -> bool {
         self.retire(&[region]) == 1
     }
 
-    /// Whether `region` may retire (G.3): an unsealed region of a process or actor domain outside
-    /// escrow that no live grant names (WS-A6). Answers whether its former owner was an actor.
-    fn retirable(&self, region: RegionId) -> Option<bool> {
+    /// Whether `region` may retire (G.3): a region of a process or actor domain outside escrow,
+    /// sealed or not, or a managed discard, that no live grant names (WS-A6). Answers the bits
+    /// its tags keep: its kind and whether it is sealed.
+    fn retirable(&self, region: RegionId) -> Option<(RetiredKind, bool)> {
         let r = &self.regions.get(&region.0)?.region;
-        if self.region_has_grants(region) {
+        if self.region_has_grants(region) || r.escrow.is_some() {
             return None;
         }
-        let actor = match r.domain {
-            Domain::Process(_) => false,
-            Domain::Actor(_) => true,
+        let kind = match r.domain {
+            Domain::Process(_) => RetiredKind::Process,
+            Domain::Actor(_) => RetiredKind::Actor,
+            Domain::Discarded => RetiredKind::Discarded,
             _ => return None,
         };
-        (r.sealed.is_none() && r.escrow.is_none()).then_some(actor)
+        Some((kind, r.sealed.is_some()))
     }
 
     /// The live regions whose owners may have gone (ADR-018 G.3), for a retirement batch: every
-    /// retirable region of `Domain::Process(pid)` for a pid in `pids` (sorted ascending — the
-    /// forgotten processes) and, with `actors`, every retirable actor region with its domain, for
-    /// the caller to keep those whose actor was reclaimed. One pass over the live regions; the
-    /// caller decides outside the tables' lock and retires with [`retire`](Self::retire).
+    /// region of `Domain::Process(pid)` outside escrow for a pid in `pids` (sorted ascending —
+    /// the forgotten processes), sealed ones included, since only their owner could unseal them;
+    /// with `actors`, every actor region outside escrow with its domain, for the caller to keep
+    /// those whose actor was reclaimed; and every managed discard, which nobody can ever hold
+    /// again (WS-A7, slice A7.4). One pass over the live regions; the caller decides outside the
+    /// tables' lock and retires with [`retire`](Self::retire).
     pub fn retirement_candidates(&self, pids: &[u64], actors: bool) -> Vec<(RegionId, Domain)> {
         debug_assert!(pids.is_sorted(), "the pids are sorted");
         self.regions
             .iter()
             .filter(|(_, entry)| {
                 let r = &entry.region;
-                r.sealed.is_none()
-                    && r.escrow.is_none()
+                r.escrow.is_none()
                     && match r.domain {
                         Domain::Process(pid) => pids.binary_search(&pid).is_ok(),
                         Domain::Actor(_) => actors,
+                        Domain::Discarded => true,
                         _ => false,
                     }
             })
@@ -761,13 +797,15 @@ impl AuthorityTables {
     /// Retires every region of `regions` that may retire (see
     /// [`retire_region`](Self::retire_region)) and answers how many did: the footprint records of
     /// all of them are freed in one pass over the footprints, each keeping its validity bit,
-    /// then each region's subdivision tree goes, each tag keeping its kind bit, then the region
-    /// records (ADR-018 G.3, a retirement batch). Ids that are not live, or not retirable, are
-    /// skipped.
+    /// then each region's subdivision tree goes, each tag keeping its kind and sealed bits, then
+    /// the region records, each id keeping its sealed bit (ADR-018 G.3, a retirement batch). Ids
+    /// that are not live, or not retirable, are skipped. A region retired by a restore
+    /// ([`retire_regions`](Self::retire_regions)) owns no subdivision; only subdivisions of the
+    /// region itself go.
     pub fn retire(&mut self, regions: &[RegionId]) -> usize {
-        let retiring: IdMap<bool> = regions
+        let retiring: IdMap<(RetiredKind, bool)> = regions
             .iter()
-            .filter_map(|&r| self.retirable(r).map(|actor| (r.0, actor)))
+            .filter_map(|&r| self.retirable(r).map(|bits| (r.0, bits)))
             .collect();
         if retiring.is_empty() {
             return 0;
@@ -785,16 +823,27 @@ impl AuthorityTables {
             self.valid_freed.set(id, valid);
         }
         let mut stack = Vec::new();
-        for (&region, &actor) in &retiring {
+        for (&region, &(kind, sealed)) in &retiring {
             let entry = self
                 .regions
                 .remove(&region)
                 .expect("a retirable region is live");
+            self.sealed_regions.set(region, sealed);
             stack.push(entry.region.root_sub);
             while let Some(sub) = stack.pop() {
+                if self
+                    .subdivisions
+                    .get(&sub.0)
+                    .is_none_or(|s| s.region.0 != region)
+                {
+                    continue;
+                }
                 if let Some(s) = self.subdivisions.remove(&sub.0) {
                     stack.extend(s.children);
-                    self.actor_tags.set(sub.0, actor);
+                    self.actor_tags.set(sub.0, kind == RetiredKind::Actor);
+                    self.discarded_tags
+                        .set(sub.0, kind == RetiredKind::Discarded);
+                    self.sealed_tags.set(sub.0, sealed);
                 }
             }
         }
@@ -894,7 +943,9 @@ impl AuthorityTables {
     /// `regions` with regions in [`Domain::Discarded`] that grant nothing, so an id a saved
     /// object names (a descriptor, a control, a transfer unit) is never issued again. Called
     /// before [`restore_region`](Self::restore_region); a retired region has no subdivision of
-    /// its own (its root is the runtime tag, which no allocation selects).
+    /// its own (its root is the runtime tag, which no allocation selects). The first retirement
+    /// batch takes them out of the table (ADR-018 G.3; WS-A7, slice A7.4): their ids stay
+    /// issued, and a descriptor naming one answers `isSealed` false, as before.
     pub fn retire_regions(&mut self, regions: u32) {
         while self.next_region < regions {
             self.regions.insert(
@@ -941,11 +992,18 @@ impl AuthorityTables {
     }
 
     /// Whether `tag` denotes a sealed region (allocation and structural change are rejected,
-    /// §4.17.1).
+    /// §4.17.1) — or, for a retired tag, a region that was sealed when it retired (ADR-018 G.3;
+    /// WS-A7, slice A7.4).
     pub fn is_sealed(&self, tag: Tag) -> bool {
-        self.region_of_tag(tag)
-            .and_then(|r| self.region(r))
-            .is_some_and(|r| r.sealed.is_some())
+        match self.region_of_tag(tag) {
+            Some(region) => self.region(region).is_some_and(|r| r.sealed.is_some()),
+            None => {
+                self.retired_tag_kind(tag).is_some()
+                    && tag
+                        .subdivision_index()
+                        .is_some_and(|index| self.sealed_tags.get(index))
+            }
+        }
     }
 
     /// Whether `principal` owns `region` (§4.2: a process-owned region's baseline authority is
@@ -1321,6 +1379,12 @@ impl AuthorityTables {
     /// region is already discarded.
     pub fn discard(&mut self, region: RegionId, unit: UnitId) -> Result<(), ErrorCategory> {
         let Some(r) = self.regions.get_mut(&region.0).map(|e| &mut e.region) else {
+            // A retired region that was sealed — a discard, or a unit whose owner is gone
+            // (ADR-018 G.3; WS-A7, slice A7.4) — is out of every application's reach for good,
+            // as a discard leaves it.
+            if region.0 < self.next_region && self.sealed_regions.get(region.0) {
+                return Ok(());
+            }
             return Err(ErrorCategory::TransferStateError);
         };
         if r.domain == Domain::Discarded {
@@ -1911,7 +1975,8 @@ mod tests {
     fn a_retirement_batch_retires_the_owners_regions_together() {
         // ADR-018 G.3: the candidates of forgotten processes and of actors, then one batch; the
         // footprints of every retired region are freed in one pass with their validity, and
-        // regions that may not retire stay.
+        // regions that may not retire stay. A forgotten owner's sealed region retires with the
+        // others (WS-A7, slice A7.4: only its owner could have unsealed it).
         let mut t = AuthorityTables::new();
         let home = t.create_region(Domain::Process(5));
         let made = t.create_region(Domain::Process(5));
@@ -1929,8 +1994,12 @@ mod tests {
         candidates.sort_by_key(|(r, _)| *r);
         assert_eq!(
             candidates,
-            vec![(home, Domain::Process(5)), (made, Domain::Process(5))],
-            "the sealed region and the other process's stay"
+            vec![
+                (home, Domain::Process(5)),
+                (made, Domain::Process(5)),
+                (sealed, Domain::Process(5))
+            ],
+            "the other process's region stays"
         );
         let mut with_actors = t.retirement_candidates(&[], true);
         with_actors.sort_by_key(|(r, _)| *r);
@@ -1956,8 +2025,8 @@ mod tests {
                 RegionId(999),
                 t.shared_region()
             ]),
-            3,
-            "the sealed, unknown and shared regions are skipped"
+            4,
+            "the unknown and shared regions are skipped"
         );
         assert_eq!(t.retire(&[home]), 0, "once");
         assert_eq!(
@@ -1977,13 +2046,14 @@ mod tests {
             t.footprint(kept).is_some(),
             "another region's footprint stays"
         );
-        assert!(t.region(sealed).is_some() && t.region(other).is_some());
-        assert!(t.region(live_actor).is_some());
+        assert!(t.region(sealed).is_none() && t.region(other).is_some());
         assert_eq!(
-            t.region_count(),
-            4,
-            "shared, other, sealed, the live actor's"
+            t.region_is_sealed(sealed),
+            Some(true),
+            "its descriptor answers as before"
         );
+        assert!(t.region(live_actor).is_some());
+        assert_eq!(t.region_count(), 3, "shared, other, the live actor's");
     }
 
     #[test]
@@ -2018,5 +2088,114 @@ mod tests {
         };
         assert_eq!(endpoint.state, EndpointState::Pending);
         assert_eq!(TransferUnit { region: a }.region, a);
+    }
+
+    #[test]
+    fn sealed_units_and_discards_retire_keeping_every_answer() {
+        // ADR-018 G.3 (WS-A7, slice A7.4): a region its owner left sealed and a managed discard
+        // retire too — the caller vouches that the owner is gone —, each tag keeping its kind
+        // (process, actor, discard) and its sealed bit and each region id its sealed bit, so the
+        // barrier, `is_sealed`, `retired_tag_kind` (the boundary engine's classification) and a
+        // descriptor's `isSealed` answer as before. An escrowed unit and the shared region do not
+        // retire; a region a restore retired owns no subdivision.
+        let mut t = AuthorityTables::new();
+        let sealed = t.create_region(Domain::Process(7));
+        let sealed_actor = t.create_region(Domain::Actor(actor(3)));
+        let discarded = t.create_region(Domain::Process(8));
+        let escrowed = t.create_region(Domain::Process(9));
+        let plain = t.create_region(Domain::Process(7));
+        let tags = [sealed, sealed_actor, discarded, escrowed, plain].map(|r| t.root_tag(r));
+        let (child, _) = t.register_subregion(7, SubdivisionId(tags[0].0)).unwrap();
+        t.seal(7, sealed).unwrap();
+        let turn = Principal {
+            pid: 5,
+            actor: Some(actor(3)),
+        };
+        t.seal(turn, sealed_actor).unwrap();
+        let unit = t.seal(8, discarded).unwrap();
+        t.discard(discarded, unit).unwrap();
+        let escrow_unit = t.seal(9, escrowed).unwrap();
+        t.publish_escrow(escrowed, escrow_unit, 9, EndpointId(1))
+            .unwrap();
+        let stranger = ctx(42, Tag(FIRST_DYNAMIC_TAG));
+        let answers = |t: &AuthorityTables| {
+            [tags[0], child.tag(), tags[1], tags[2], tags[3], tags[4]]
+                .map(|tag| (t.check(&stranger, tag, Access::Read), t.is_sealed(tag)))
+        };
+        let before = answers(&t);
+        let descriptors = |t: &AuthorityTables| {
+            [sealed, sealed_actor, discarded, escrowed, plain].map(|r| t.region_is_sealed(r))
+        };
+        assert_eq!(
+            descriptors(&t),
+            [Some(true), Some(true), Some(true), Some(true), Some(false)]
+        );
+        // The batch: the owners of `sealed`, `discarded`, `escrowed` and `plain` are gone, and
+        // so is the actor; every managed discard is a candidate whoever owned it.
+        let mut ids: Vec<RegionId> = t
+            .retirement_candidates(&[7, 8, 9], true)
+            .iter()
+            .map(|&(r, _)| r)
+            .collect();
+        ids.sort();
+        assert_eq!(
+            ids,
+            vec![sealed, sealed_actor, discarded, plain],
+            "every one but the escrowed unit"
+        );
+        assert_eq!(t.retire(&ids), 4);
+        assert_eq!(
+            answers(&t),
+            before,
+            "the barrier and is_sealed answer as before"
+        );
+        assert_eq!(
+            descriptors(&t),
+            [Some(true), Some(true), Some(true), Some(true), Some(false)],
+            "a descriptor answers as before"
+        );
+        assert_eq!(
+            t.region_is_sealed(RegionId(t.next_region_id())),
+            None,
+            "never issued"
+        );
+        assert_eq!(
+            [tags[0], child.tag(), tags[1], tags[2], tags[4]].map(|tag| t.retired_tag_kind(tag)),
+            [
+                Some(RetiredKind::Process),
+                Some(RetiredKind::Process),
+                Some(RetiredKind::Actor),
+                Some(RetiredKind::Discarded),
+                Some(RetiredKind::Process),
+            ]
+        );
+        assert!(t.region(escrowed).is_some(), "an escrowed unit stays");
+        assert_eq!(
+            t.region_count(),
+            2,
+            "the shared region and the escrowed unit"
+        );
+        assert_eq!(
+            t.discard(discarded, unit),
+            Ok(()),
+            "a discard of a retired discard is a no-op, as it was"
+        );
+        // A restore's retired ids are discards owning no subdivision: retiring them leaves every
+        // other subdivision alone.
+        let mut u = AuthorityTables::new();
+        u.retire_regions(4);
+        let live = u.create_region(Domain::Process(1));
+        let live_tag = u.root_tag(live);
+        let placeholders: Vec<RegionId> = (0..4)
+            .map(RegionId)
+            .filter(|&r| r != u.shared_region())
+            .collect();
+        assert_eq!(u.retire(&placeholders), placeholders.len());
+        assert_eq!(u.region_of_tag(live_tag), Some(live));
+        assert_eq!(
+            u.region_of_tag(Tag(IMAGE_SHARED_TAG)),
+            Some(u.shared_region())
+        );
+        assert_eq!(u.region_is_sealed(placeholders[0]), Some(false));
     }
 }

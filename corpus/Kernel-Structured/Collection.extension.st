@@ -92,13 +92,18 @@ Collection >> privateParallel: aBlock kind: aSymbol plan: aPlanOrNil [
 	"The collectionRun primitive (ADR-018 F.2–F.5): one admission of every position — the
 	common snapshots, the arguments validated per position, the plan's grants, the result
 	Array, the pid block — then the invocations and the structured join. aSymbol is #collect,
-	#do or #collectTransfer. Forbidden in a transaction. The primitive takes an Array: any
-	other receiver is snapshot into one first, in its do: order (§11.2)."
+	#do or #collectTransfer. Forbidden in a transaction. The primitive takes an Array, or an
+	Interval of small integers, which it enumerates itself (ADR-018 G.5): any other receiver is
+	snapshot into one first, in its do: order (§11.2) — and #do answers the receiver itself, not
+	the snapshot."
 	<primitive: #collectionRun>
-	| array |
+	| array answer |
 	array := self asArray.
 	array == self ifTrue: [ ^ self primitiveFailed ].
-	^ array privateParallel: aBlock kind: aSymbol plan: aPlanOrNil
+	answer := array privateParallel: aBlock kind: aSymbol plan: aPlanOrNil.
+	^ aSymbol == #do
+		ifTrue: [ self ]
+		ifFalse: [ answer ]
 ]
 
 { #category : #'*Kernel-Structured' }

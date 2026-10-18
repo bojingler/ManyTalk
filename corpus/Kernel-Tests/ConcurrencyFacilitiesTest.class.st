@@ -6,9 +6,10 @@ authority check before inspection (§4.18–4.20, §8.11.8) —, the managed dis
 whose recipient terminated (§4.20.4), a late publication to an abandoned endpoint under a
 ScheduleScript (§4.20.2), the runtime-internal checkpoints of the facilities in the pass
 trace, and the regions of cheaper children (ADR-018 G.2-G.3, M4): a child's region is created at
-its first allocation and retired once the child is forgotten, so the live regions stay bounded
-however many children run. The conformance rows these shapes serve are cited in the comments;
-the rows themselves live in the Conformance-* packages."
+its first allocation and retired once the child is forgotten — with the units it left sealed and
+every managed discard (WS-A7, slice A7.4) —, so the live regions stay bounded however many
+children run and whatever transfers they leave behind. The conformance rows these shapes serve
+are cited in the comments; the rows themselves live in the Conformance-* packages."
 Class {
 	#name : #ConcurrencyFacilitiesTest,
 	#superclass : #TestCase,
@@ -347,8 +348,7 @@ ConcurrencyFacilitiesTest >> testRegionsOfForgottenChildrenRetire [
 	or an eighth of the live regions, whichever is more. So 1000 children in rounds of 50 keep the
 	live regions within a batch and a round of where they were — not 1000 above them while a batch
 	is 256, as in a plain run of the suite. A long soak keeps the regions G.3 leaves alone — units
-	sealed and never unsealed, managed discards — so its batches grow with them, and the bound with
-	the batch."
+	in escrow, shared storage — so its batches grow with them, and the bound with the batch."
 	| before highest batch |
 	before := self liveRegions.
 	highest := (1 to: 20) inject: before into: [ :peak :round |
@@ -365,12 +365,54 @@ ConcurrencyFacilitiesTest >> testRegionsOfForgottenChildrenRetire [
 { #category : #tests }
 ConcurrencyFacilitiesTest >> testARegionDescriptorAnswersAsBeforeItsRegionRetires [
 	"ADR-018 G.3: a RegionDescriptor of a child's OwnedRegion answers isSealed false while the
-	child lives and after its regions retired with it (only unsealed regions retire); the 300
-	allocating children after it make a retirement batch run."
+	child lives and after its regions retired with it (a sealed one answers true, as
+	testUnitsLeftSealedAndDiscardsRetireWithTheirOwners shows); the 300 allocating children after
+	it make a retirement batch run."
 	| descriptor futures |
 	descriptor := [ OwnedRegion create descriptor ] future value.
 	self deny: descriptor isSealed.
 	futures := (1 to: 300) collect: [ :i | [ (Array new: 1) size + i ] future ].
 	futures do: [ :f | f value ].
 	self deny: descriptor isSealed
+]
+
+{ #category : #tests }
+ConcurrencyFacilitiesTest >> testUnitsLeftSealedAndDiscardsRetireWithTheirOwners [
+	"ADR-018 G.3 (WS-A7, slice A7.4): a unit a child leaves sealed — defined over its own region
+	and never dissolved, or claimed from its producer and never unsealed — retires once the child
+	is forgotten, since only its owner could unseal it, and every managed discard (a result its
+	receiver abandoned once it was ready) retires too. So 30 rounds of 20 of each keep the live
+	regions within a batch and a round of where they were — each child here leaves up to two
+	regions, its home and its unit, so a batch of forgotten pids holds up to twice as many regions
+	— where every round left about 60 regions behind before. A unit's descriptor answers isSealed as
+	it did before its region retired."
+	| before highest batch var kept |
+	before := self liveRegions.
+	highest := (1 to: 30) inject: before into: [ :peak :round |
+		| futures units |
+		futures := (1 to: 20) collect: [ :i |
+			[ | region |
+				region := OwnedRegion create.
+				region allocateDuring: [ Array new: 2 ].
+				TransferUnit define: region ] future ].
+		units := futures collect: [ :f | f value ].
+		kept isNil ifTrue: [ kept := units first ].
+		(1 to: 20) do: [ :i |
+			| receiver |
+			receiver := TransferReceiver new.
+			[ TransferResult build: [ Array with: i ] ] futureTransferTo: receiver.
+			[ receiver isReady ] whileFalse: [ Processor yield ].
+			receiver abandon ].
+		((1 to: 20) collect: [ :i |
+			[ | receiver |
+				receiver := TransferReceiver new.
+				[ TransferResult build: [ Array with: i ] ] futureTransferTo: receiver.
+				receiver claim size ] future ]) do: [ :f | f value ].
+		peak max: self liveRegions ].
+	batch := 256 max: highest // 8.
+	self
+		assert: highest - before < (batch * 2 + 200)
+		description: 'live regions before ', before printString, ', highest ', highest printString.
+	self assert: kept isSealed.
+	self assert: kept region isSealed
 ]

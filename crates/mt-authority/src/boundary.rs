@@ -504,9 +504,11 @@ fn classify(
             None => Violation::Indeterminate,
         }),
         // An unknown or retired tag (ADR-018 G.3): a retired actor tag classifies as its region
-        // did, actor-owned; anything else as an unknown tag always has.
+        // did, actor-owned, a retired discard's as discarded (WS-A7, slice A7.4); anything else as
+        // an unknown tag always has.
         None => match tables.retired_tag_kind(tag) {
             Some(RetiredKind::Actor) => Err(Violation::ActorOwned),
+            Some(RetiredKind::Discarded) => Err(Violation::Discarded),
             Some(RetiredKind::Process) | None => match recipient {
                 Recipient::Assessment { .. } => Err(Violation::Indeterminate),
                 _ => Err(Violation::ProcessOwned { tag }),
@@ -1314,12 +1316,20 @@ mod tests {
 
     #[test]
     fn retired_tags_classify_as_their_regions_did() {
-        // ADR-018 G.3: retirement keeps one kind bit per tag, so every recipient but the gone
-        // owner itself gets the verdict it got before.
+        // ADR-018 G.3: retirement keeps the kind of each tag's region, so every recipient but the
+        // gone owner itself gets the verdict it got before — a managed discard's too, and a
+        // sealed region's (WS-A7, slice A7.4).
         let mut w = World::new();
         let actor = w.tables.create_region(Domain::Actor(ActorId::new(5, 0)));
         let in_actor = w.object(THING, w.tables.root_tag(actor), &[]);
         let in_b = w.object(THING, w.tag_b(), &[]);
+        let discard = w.tables.create_region(Domain::Process(3));
+        let unit = w.tables.seal(3, discard).unwrap();
+        w.tables.discard(discard, unit).unwrap();
+        let in_discard = w.object(THING, w.tables.root_tag(discard), &[]);
+        let sealed = w.tables.create_region(Domain::Process(4));
+        w.tables.seal(4, sealed).unwrap();
+        let in_sealed = w.object(THING, w.tables.root_tag(sealed), &[]);
         let recipients = [
             (Recipient::Shared, Mode::RepeatedSharing),
             (Recipient::Repeated, Mode::RepeatedSharing),
@@ -1334,11 +1344,15 @@ mod tests {
                 (
                     w.check(in_actor, recipient, mode),
                     w.check(in_b, recipient, mode),
+                    w.check(in_discard, recipient, mode),
+                    w.check(in_sealed, recipient, mode),
                 )
             })
         };
         let before = verdicts(&w);
+        assert_eq!(before[0].2, Err(Violation::Discarded));
         assert!(w.tables.retire_region(actor) && w.tables.retire_region(w.b));
+        assert!(w.tables.retire_region(discard) && w.tables.retire_region(sealed));
         assert_eq!(verdicts(&w), before);
     }
 
