@@ -63,8 +63,7 @@ use std::time::{Duration, Instant};
 use mt_authority::boundary::{Mode, Recipient, validate};
 use mt_authority::{Domain, EndpointId, RegionId, UnitId};
 use mt_core::layout::{
-    cancellation_description, future_object, region_descriptor_object, task_object,
-    transfer_receiver, transfer_result, transfer_unit, well_known_classes,
+    cancellation_description, future_object, task_object, transfer_receiver, well_known_classes,
 };
 use mt_core::{
     AllocationClass, CheckpointId, ChildIdx, EndpointIdx, ErrorCategory, FaultOperation,
@@ -78,7 +77,7 @@ use mt_ledger::{
 use mt_process::{Process, Termination, WaitReason};
 use mt_sched::{Reach, Scheduler, SlotState};
 
-use crate::runtime::{rt_int, rt_set_slot, rt_slot, small};
+use crate::runtime::{rt_set_slot, small};
 use crate::{Interpreter, Step, VmError};
 
 /// The trusted failure encoder settlement runs at result assembly (ADR-011 F.2), installed by
@@ -869,33 +868,7 @@ impl<'vm> Executor<'vm> {
 
     /// The region, unit and root a `TransferResult` names, or `None` for anything else.
     fn transfer_result_parts(&self, result: Oop) -> Option<(RegionId, UnitId, Oop)> {
-        let (interp, heap) = (&*self.interp, &*self.heap);
-        if !interp.is_instance_of_well_known(heap, result, well_known_classes::TRANSFER_RESULT)
-            || heap.len(result) < transfer_result::SLOT_COUNT
-        {
-            return None;
-        }
-        let unit = rt_slot(heap, result, transfer_result::UNIT).ok()?;
-        let root = rt_slot(heap, result, transfer_result::ROOT).ok()?;
-        if !interp.is_instance_of_well_known(heap, unit, well_known_classes::TRANSFER_UNIT)
-            || heap.len(unit) < transfer_unit::SLOT_COUNT
-        {
-            return None;
-        }
-        let descriptor = rt_slot(heap, unit, transfer_unit::REGION).ok()?;
-        if !descriptor.is_reference()
-            || !heap.format(descriptor).holds_oops()
-            || heap.len(descriptor) < region_descriptor_object::REGION_ID + 1
-        {
-            return None;
-        }
-        let region = rt_int(heap, descriptor, region_descriptor_object::REGION_ID).ok()?;
-        let unit_id = rt_int(heap, unit, transfer_unit::UNIT).ok()?;
-        Some((
-            RegionId(u32::try_from(region).ok()?),
-            UnitId(u32::try_from(unit_id).ok()?),
-            root,
-        ))
+        self.interp.transfer_result_parts(self.heap, result)
     }
 
     /// Arrives at a runtime-internal settlement checkpoint (A.1); `Some(id)` when it holds.
@@ -938,8 +911,11 @@ impl<'vm> Executor<'vm> {
                 "the result of a transfer-mode child must be a TransferResult (§4.18.2)",
             ));
         };
+        // The producer's principal: the child itself, or for a request in transfer mode the
+        // turn, whose regions are its actor's (ADR-017 D.1, A.3).
+        let principal = mt_authority::Principal::of(&process.authority);
         let owned = self.interp.authority.region(region).is_some_and(|r| {
-            r.domain == Domain::Process(pid.0) && r.sealed == Some(unit) && r.escrow.is_none()
+            principal.holds(r.domain) && r.sealed == Some(unit) && r.escrow.is_none()
         });
         if !owned {
             return Assembled::Settled(self.boundary_failure(
@@ -955,7 +931,7 @@ impl<'vm> Executor<'vm> {
                     ledger.note_discarded_unit();
                 }
                 self.interp
-                    .quiesce(self.heap, process, &[Domain::Process(pid.0)]);
+                    .quiesce(self.heap, process, &[principal.domain()]);
                 // The handshake is a GC point: `nil` is read afresh.
                 return Assembled::Settled(Settled::Succeeded(self.interp.nil));
             }
@@ -1016,7 +992,7 @@ impl<'vm> Executor<'vm> {
         if self
             .interp
             .authority
-            .publish_escrow(region, unit, pid.0, EndpointId(ep.slot))
+            .publish_escrow(region, unit, principal, EndpointId(ep.slot))
             .is_err()
         {
             return Assembled::Settled(
@@ -1027,7 +1003,7 @@ impl<'vm> Executor<'vm> {
         let mark = self.interp.scratch.len();
         self.interp.scratch.push(root);
         self.interp
-            .quiesce(self.heap, process, &[Domain::Process(pid.0)]);
+            .quiesce(self.heap, process, &[principal.domain()]);
         let root = self.interp.scratch[mark];
         self.interp.scratch.truncate(mark);
         let nil = self.interp.nil;
@@ -1072,7 +1048,7 @@ impl<'vm> Executor<'vm> {
                 ledger.note_discarded_unit();
             }
             self.interp
-                .quiesce(self.heap, process, &[Domain::Process(pid.0)]);
+                .quiesce(self.heap, process, &[principal.domain()]);
             return Assembled::Settled(Settled::Succeeded(self.interp.nil));
         };
         let reach = match reach {

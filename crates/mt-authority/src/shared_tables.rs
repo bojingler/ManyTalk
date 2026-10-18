@@ -217,6 +217,17 @@ impl SharedTables {
         self.write().claim_escrow(region, unit, recipient)
     }
 
+    /// [`AuthorityTables::transfer_to`].
+    pub fn transfer_to(
+        &self,
+        region: RegionId,
+        unit: UnitId,
+        principal: impl Into<Principal>,
+        recipient: Domain,
+    ) -> Result<(), ErrorCategory> {
+        self.write().transfer_to(region, unit, principal, recipient)
+    }
+
     /// [`AuthorityTables::discard`].
     pub fn discard(&self, region: RegionId, unit: UnitId) -> Result<(), ErrorCategory> {
         self.write().discard(region, unit)

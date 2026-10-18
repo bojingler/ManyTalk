@@ -343,7 +343,17 @@ fn classify(
                 _ => Err(Violation::ProcessOwned { tag }),
             }
         }
-        Some(Domain::Actor(_)) => Err(Violation::ActorOwned),
+        Some(Domain::Actor(_)) => {
+            // A unit an actor's turn publishes (a request in transfer mode, ADR-017 D.1): its
+            // internal references move with it, as for a process's unit.
+            if let Recipient::Transfer { unit, .. } = recipient
+                && mode == Mode::Transfer
+                && region == Some(unit)
+            {
+                return Ok(Next::Descend);
+            }
+            Err(Violation::ActorOwned)
+        }
         Some(Domain::Escrow) => Err(Violation::Escrowed),
         Some(Domain::Discarded) => Err(Violation::Discarded),
         Some(Domain::Runtime) => Err(match class {

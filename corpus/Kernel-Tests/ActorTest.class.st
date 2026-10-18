@@ -523,3 +523,153 @@ ActorTest >> testClosingAnIdleActorTerminatesAtOnce [
 	self assert: actor == control reference.
 	self should: [ actor send: #yourself ] raise: ActorUnavailable
 ]
+
+{ #category : #support }
+ActorTest >> newEnvelope: aSymbol [
+	"A transfer envelope: a sealed unit owned by the current process whose root holds aSymbol
+	(TransferResult build:, §33.5)."
+	^ TransferResult build: [ Array with: aSymbol ]
+]
+
+{ #category : #tests }
+ActorTest >> testEnvelopeMovesItsUnitIntoTheActor [
+	"ADR-017 B.4, §15.2 items 2–3: an accepted envelope's region becomes the actor's — the turn
+	reads and changes it and may unseal it — and the sender loses its authority: a retained
+	alias faults with OwnershipError."
+	| log actor envelope root |
+	log := self newLog.
+	actor := self recorderOn: log named: 'receiving'.
+	envelope := self newEnvelope: #payload.
+	root := envelope root.
+	self assert: #payload equals: (root at: 1).
+	actor send: #receive: with: envelope.
+	self settle: actor.
+	self assert: #(#payload #changedByTheActor) equals: (self entriesOf: log) asArray.
+	self should: [ root at: 1 ] raise: OwnershipError.
+	self should: [ envelope unit unseal ] raise: TransferStateError
+]
+
+{ #category : #tests }
+ActorTest >> testEnvelopesAreAllOrNone [
+	"§15.2: multiple transfers are all-or-none — a message whose second envelope no longer
+	seals its region is refused before acceptance, and the first stays the sender's."
+	| log actor good dissolved |
+	log := self newLog.
+	actor := self recorderOn: log named: 'allOrNone'.
+	good := self newEnvelope: #kept.
+	dissolved := self newEnvelope: #dissolved.
+	dissolved unit unseal.
+	self should: [ actor send: #receive:and: withArguments: (Array with: good with: dissolved) ] raise: TransferStateError.
+	self should: [ actor send: #receive: with: good root ] raise: BoundaryViolation.
+	self assert: #kept equals: (good root at: 1).
+	good unit unseal.
+	self settle: actor.
+	self assert: (self entriesOf: log) isEmpty
+]
+
+{ #category : #tests }
+ActorTest >> testFullMailboxRefusesAnEnvelopeWithoutTransfer [
+	"C-6-007: a full rejecting mailbox refuses a send carrying a TransferResult with
+	MailboxFull; nothing transfers — the sender still owns the region and can unseal the unit —
+	and the ledger is as it was (Companion §3.2, §3.5)."
+	| log flag actor envelope before |
+	log := self newLog.
+	flag := SharedStorage size: 1 initial: 0.
+	actor := (self recorderOn: log named: 'fullForEnvelopes' capacity: 1 admission: #reject reporter: nil) reference.
+	actor send: #holdUntil: with: flag.
+	self waitUntil: [ (self entriesOf: log) includes: #holdStarted ].
+	actor send: #note: with: #queued.
+	envelope := self newEnvelope: #stays.
+	before := RuntimeDiagnostics ledgerCounts.
+	self should: [ actor send: #receive: with: envelope ] raise: MailboxFull.
+	self assert: before equals: RuntimeDiagnostics ledgerCounts.
+	self assert: #stays equals: (envelope root at: 1).
+	envelope unit unseal.
+	flag at: 1 put: 1.
+	self waitUntil: [ (self entriesOf: log) includes: #queued ].
+	self settle: actor.
+	self assert: #(#holdStarted #holdEnded #queued) equals: (self entriesOf: log) asArray
+]
+
+{ #category : #tests }
+ActorTest >> testCancelledWaitingSenderTransfersNothing [
+	"C-6-008 (transfer leg, cancellation first): a sender waiting with an envelope and cancelled
+	before acceptance transfers nothing; the actor never receives the envelope."
+	| log flag actor sender |
+	log := self newLog.
+	flag := SharedStorage size: 1 initial: 0.
+	actor := (self recorderOn: log named: 'cancelledEnvelope' capacity: 1 admission: #wait reporter: nil) reference.
+	actor send: #holdUntil: with: flag.
+	self waitUntil: [ (self entriesOf: log) includes: #holdStarted ].
+	actor send: #note: with: #queued.
+	sender := Task execute: [
+		Processor activeProcess name: 'envelopeSender'.
+		actor send: #receive: with: (TransferResult build: [ Array with: #never ]).
+		#sent ].
+	self waitUntil: [ self isProcessNamed: 'envelopeSender' waitingOn: #mailbox ].
+	sender cancel.
+	self assert: sender awaitOutcome isCancelled.
+	flag at: 1 put: 1.
+	self waitUntil: [ (self entriesOf: log) includes: #queued ].
+	self settle: actor.
+	self assert: #(#holdStarted #holdEnded #queued) equals: (self entriesOf: log) asArray
+]
+
+{ #category : #tests }
+ActorTest >> testClosingLeavesWaitingEnvelopesWithTheirSenders [
+	"C-6-009 (transfer leg): senders waiting with envelopes when the actor closes learn
+	ActorUnavailable and keep their units — nothing transfers (Companion §3.7)."
+	| log flag control actor waiter |
+	log := self newLog.
+	flag := SharedStorage size: 1 initial: 0.
+	control := self recorderOn: log named: 'closingEnvelopes' capacity: 1 admission: #wait reporter: nil.
+	actor := control reference.
+	actor send: #holdUntil: with: flag.
+	self waitUntil: [ (self entriesOf: log) includes: #holdStarted ].
+	actor send: #note: with: #queued.
+	waiter := Task execute: [ | envelope |
+		Processor activeProcess name: 'closedEnvelopeSender'.
+		envelope := TransferResult build: [ Array with: #keptBySender ].
+		[ actor send: #receive: with: envelope. #transferred ]
+			on: ActorUnavailable
+			do: [ :e | envelope unit unseal. e return: (envelope root at: 1) ] ].
+	self waitUntil: [ self isProcessNamed: 'closedEnvelopeSender' waitingOn: #mailbox ].
+	control close.
+	self assert: #keptBySender equals: waiter value.
+	self waitUntil: [ actor isTerminated ]
+]
+
+{ #category : #tests }
+ActorTest >> testTransferReplyMovesThroughTheReceiver [
+	"§15.5, ADR-017 D.1: a request in transfer mode publishes the turn's TransferResult into
+	escrow for the requester's receiver; the requester claims it and owns it; the reply future
+	completes with nil."
+	| actor receiver task root |
+	actor := self recorderOn: nil named: 'replyingByTransfer'.
+	receiver := TransferReceiver new.
+	task := actor request: #buildReply withArguments: #() transferTo: receiver.
+	root := receiver claim.
+	self assert: #builtByTheActor equals: (root at: 1).
+	root at: 1 put: #ownedByTheRequester.
+	self assert: #ownedByTheRequester equals: (root at: 1).
+	self assert: task value isNil.
+	self assert: receiver isClaimed.
+	self should: [ actor request: #buildReply withArguments: #() transferTo: receiver ] raise: TransferStateError
+]
+
+{ #category : #tests }
+ActorTest >> testCoordinatorKeepsNoAuthorityOverWhatItTransferred [
+	"F-34.3-116 (retained alias): a coordinator created in a turn that sends a unit to an actor
+	keeps no authority over it — its retained alias faults with OwnershipError — and the
+	receiving actor owns the unit."
+	| log reports coordinatorHome receiving |
+	log := self newLog.
+	reports := self newLog.
+	coordinatorHome := self recorderOn: reports named: 'coordinatorHome'.
+	receiving := self recorderOn: log named: 'receivingFromCoordinator'.
+	coordinatorHome send: #coordinateTransferTo: with: receiving.
+	self waitUntil: [ (self entriesOf: reports) includes: #ownershipError ].
+	self settle: receiving.
+	self assert: #(#fromCoordinator #changedByTheActor) equals: (self entriesOf: log) asArray.
+	self assert: #(#coordinated #ownershipError) equals: (self entriesOf: reports) asArray
+]

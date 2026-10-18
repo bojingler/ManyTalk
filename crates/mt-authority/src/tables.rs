@@ -713,6 +713,31 @@ impl AuthorityTables {
         Ok(())
     }
 
+    /// A transfer envelope's acceptance (§15.2 items 2–3; ADR-017 B.4): the region `unit` seals
+    /// moves from `principal` straight to `recipient` (an actor's domain), without escrow. The
+    /// region stays sealed until the new owner unseals it, as after a claim (§4.17.3).
+    /// `OwnershipError` unless `principal` owns the region, `TransferStateError` unless `unit`
+    /// seals it outside escrow. The caller runs it inside a world stop, after every envelope of
+    /// the message was checked (all or none), and flushes the sender's caches afterwards
+    /// (ADR-015 H4), so a retained alias faults.
+    pub fn transfer_to(
+        &mut self,
+        region: RegionId,
+        unit: UnitId,
+        principal: impl Into<Principal>,
+        recipient: Domain,
+    ) -> Result<(), ErrorCategory> {
+        if !self.owns(principal, region) {
+            return Err(ErrorCategory::OwnershipError);
+        }
+        let r = &mut self.regions[region.0 as usize];
+        if r.sealed != Some(unit) || r.escrow.is_some() {
+            return Err(ErrorCategory::TransferStateError);
+        }
+        r.domain = recipient;
+        Ok(())
+    }
+
     /// Managed discard (§4.20.1): application authority over `region` is revoked forever; the
     /// region becomes [`Domain::Discarded`] whether it was in escrow (abandonment of a `Ready`
     /// endpoint, recipient termination) or still the producer's (a result offered to an
@@ -789,6 +814,39 @@ mod tests {
         assert!(t.seal(&turn, home).is_ok());
         assert_eq!(Principal::of(&turn).domain(), Domain::Actor(4));
         assert_eq!(Principal::process(9).domain(), Domain::Process(9));
+    }
+
+    #[test]
+    fn a_transfer_envelope_moves_a_sealed_region_into_the_actor() {
+        // ADR-017 B.4: the sender's sealed region becomes the actor's, still sealed; the sender
+        // loses authority, the actor's turn gains it and may unseal.
+        let mut t = AuthorityTables::new();
+        let unit_region = t.create_region(Domain::Process(3));
+        let tag = t.root_tag(unit_region);
+        assert_eq!(
+            t.transfer_to(unit_region, UnitId(1), 3, Domain::Actor(7)),
+            Err(ErrorCategory::TransferStateError),
+            "not sealed"
+        );
+        let unit = t.seal(3, unit_region).unwrap();
+        assert_eq!(
+            t.transfer_to(unit_region, unit, 4, Domain::Actor(7)),
+            Err(ErrorCategory::OwnershipError),
+            "not the owner"
+        );
+        assert_eq!(
+            t.transfer_to(unit_region, unit, 3, Domain::Actor(7)),
+            Ok(())
+        );
+        let sender = AuthorityContext::new(3, unit_region, SubdivisionId(tag.0));
+        assert_eq!(
+            t.check(&sender, tag, Access::Read),
+            Err(AccessFault::Ownership)
+        );
+        let turn = AuthorityContext::for_turn(8, unit_region, SubdivisionId(tag.0), 7);
+        assert_eq!(t.check(&turn, tag, Access::Write), Ok(()));
+        assert!(t.is_sealed(tag));
+        assert_eq!(t.unseal(unit_region, unit), Ok(()));
     }
 
     #[test]

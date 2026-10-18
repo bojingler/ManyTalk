@@ -192,6 +192,47 @@ ActorTestRecorder >> coordinateWith: anActorReference [
 	self note: #coordinationTurnEnded
 ]
 
+{ #category : #transfer }
+ActorTestRecorder >> receive: anEnvelope [
+	"A turn that takes a transfer envelope (ADR-017 B.4): the unit's region is the actor's now,
+	so the turn reads and changes the root and may unseal the unit (§4.17.3)."
+	| root |
+	root := anEnvelope root.
+	self note: (root at: 1).
+	anEnvelope unit unseal.
+	root at: 1 put: #changedByTheActor.
+	self note: (root at: 1)
+]
+
+{ #category : #transfer }
+ActorTestRecorder >> receive: firstEnvelope and: secondEnvelope [
+	"A message with two envelopes: both move into the actor at acceptance, or neither (§15.2)."
+	self receive: firstEnvelope.
+	self receive: secondEnvelope
+]
+
+{ #category : #transfer }
+ActorTestRecorder >> buildReply [
+	"A request in transfer mode (ADR-017 D.1): the turn builds a unit in a region of its actor
+	and answers its TransferResult, which escrow carries to the requester's receiver."
+	^ TransferResult build: [ Array with: #builtByTheActor ]
+]
+
+{ #category : #transfer }
+ActorTestRecorder >> coordinateTransferTo: anActorReference [
+	"F-34.3-116's retained alias: an independent coordinator created in this turn builds a unit
+	of its own and sends it to anActorReference in an envelope; afterwards the coordinator's
+	alias into the transferred unit faults — the coordinator gains no actor authority — and it
+	reports the outcome as a later message."
+	| me |
+	me := Actor current.
+	Task execute: [ | envelope outcome |
+		envelope := TransferResult build: [ Array with: #fromCoordinator ].
+		anActorReference send: #receive: with: envelope.
+		outcome := [ envelope root at: 1. #readable ] on: OwnershipError do: [ :e | e return: #ownershipError ].
+		me send: #coordinated: with: outcome ]
+]
+
 { #category : #lifecycle }
 ActorTestRecorder >> closeSelf [
 	"A turn that closes its own actor (§15.7; ADR-017 E.2): its own cancellation is requested

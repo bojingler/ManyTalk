@@ -281,7 +281,11 @@ M3 slice A4.0 implements ADR-017 A.3 in this record's terms:
   table records; a claim inside a turn moves the unit into the actor's domain.
 - The boundary engine's `Recipient::Actor(ActorId)` has the verdicts of `Recipient::Child`;
   `ActorReference` is a protocol object (passes, stops the walk), `ActorControl` owner-bound and
-  `ActorMessage` never crosses.
+  `ActorMessage` never crosses. In transfer mode the engine descends into the published unit
+  whether a process or an actor owns it (a turn's transfer reply, slice A4.4).
+- **`AuthorityTables::transfer_to(region, unit, principal, recipient)`** (slice A4.4) moves a
+  sealed region straight from its owner to an actor at a transfer envelope's acceptance, inside a
+  world stop, after which the sender's caches are flushed (ADR-015 H4).
 
 ## Open questions
 

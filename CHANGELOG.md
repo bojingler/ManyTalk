@@ -578,6 +578,11 @@ once 0.1.0 is cut at milestone M7.
     `ActorTerminated`, queued one-way messages are reported `#discarded`, the active turn is
     cancelled and the actor terminates. `ActorTest` covers C-6-007 to C-6-009 without transfers
     (26 tests).
+  - *A4.4 transfer envelopes and replies.* A `TransferResult` argument moves its sealed unit into
+    the actor at acceptance, inside a world stop, all envelopes of a message or none; the
+    sender's retained aliases fault afterwards. `request:withArguments:transferTo:` publishes
+    the turn's `TransferResult` into escrow for the requester's receiver. `ActorTest` covers
+    the transfer legs of C-6-007 to C-6-009 and F-34.3-116's retained alias (33 tests).
 
 ### Changed
 

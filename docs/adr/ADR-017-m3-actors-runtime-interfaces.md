@@ -868,6 +868,46 @@ Departures and findings:
   `Actor currentControl close` in the same method does not run past its next cancellation
   point. A service that stops itself closes last (J).
 
+### A4.4 transfer envelopes and transfer replies
+
+- **Envelopes** (B.2 step 2, B.4): an argument that is a `TransferResult` is checked at step 2
+  (`check_envelope`: the sender's principal owns the region, the unit seals it outside escrow)
+  and exempt from the argument validation; at step 7 `accept_with_envelopes` stops the world,
+  revalidates every envelope from the accepted message's own argument copies, validates each
+  unit's root graph with `Recipient::Transfer { unit, recipient: Domain::Actor(aid) }`, accepts
+  the message and moves every region with the new `AuthorityTables::transfer_to` (still sealed,
+  recorded in the actor's regions) — all or none, nothing allocated in the stop. After the stop
+  the sender's caches and the parked processes' are flushed, so a retained alias faults.
+- **Transfer replies** (D.1): `privateRequest:arguments:transferTo:` binds the requester's own
+  pending receiver to the request's record (`ResultMode::Transfer`, `bind_producer` after
+  acceptance); the turn's process carries the endpoint, and `Executor::assemble_transfer`
+  publishes its `TransferResult` into escrow exactly as for a transfer-mode child, with the
+  ownership and escrow checks taken by the turn's principal. A request settled without a turn
+  (withdrawn, drained by closing, denied at turn start) fails or cancels its endpoint
+  (`Interpreter::end_endpoint`), so the claimer learns it.
+- **Tests**: `ActorTest` gains seven — an envelope moving into the actor (the turn reads,
+  changes and unseals it; the sender's alias faults), all-or-none with a dissolved second
+  envelope, C-6-007's transfer leg (MailboxFull, the sender keeps and unseals its unit, the
+  ledger unchanged), C-6-008's (a cancelled waiting sender transfers nothing), C-6-009's (senders
+  waiting with envelopes keep their units when the actor closes), the transfer reply claimed by
+  the requester, and F-34.3-116's retained alias (a coordinator created in a turn keeps no
+  authority over the unit it sent). 33 tests, green over 300 reference and 400 parallel seeds
+  and under `MANYTALK_GC_STRESS` in both executors; `mt-authority` tests for `transfer_to`.
+
+Departures:
+
+- **The boundary engine descends into an actor-owned unit in transfer mode**, as it does for a
+  process-owned one (D.2 of ADR-011): a turn publishing a transfer reply validates its unit's
+  internal references with `Recipient::Transfer`, which rejected every reference into the
+  actor's region as `ActorOwned` before.
+- **`transfer_to` takes the principal** and checks ownership itself, beside the seal, so the
+  acceptance's last check and the move are one table operation.
+- **One envelope per unit and message**: a message naming the same unit twice is refused with
+  `TransferStateError`.
+- **A transfer reply answers the `Task`**, whose observation completes with `nil` — the
+  convention of `Task execute:transferTo:` (ADR-011 notes, WS-D) — and the result moves through
+  the receiver's one-shot claim.
+
 ## Open questions (defaults apply until the owner decides)
 
 1. **Admission behaviour per send?** Default: declared per mailbox (`ActorSpec admission:`,
