@@ -264,6 +264,24 @@ round 2: WS-D3 (stage-3 conformance, example 6) and WS-E4 (`Transcript`,
 round 3: the soak and the stage-3 gate (`--stage 3 --require-mode reference,parallel
 --require-soak 1000`).
 
+WS-A4 progress (ADR-017, "Implementation notes (WS-A4)"): A4.0 vocabulary — layout version 3,
+the actor table, turn authority, the `Kernel-Actors` skeleton with its primitives registered;
+A4.1 spawn, one-way sends, requests and turns with exclusion and reporting (F-34.3-007,
+F-34.3-115 and the exclusion leg of F-34.3-113 green in `ActorTest`); A4.2 request withdrawal
+and cooperative cancellation (F-34.3-114, F-34.3-116 without its transfer leg); A4.3 bounded
+mailboxes, waiting admission with its hand-off, closing and termination (C-6-007 to C-6-009
+without transfers). Round 2 may branch from A4.3. A4.4 transfer envelopes accepted inside a
+world stop and transfer replies (the transfer legs of C-6-007 to C-6-009, F-34.3-116's retained
+alias). A4.5 `RuntimeDiagnostics actors` and `waitChains` with cycles, and actor terms in the
+deadlock report (F-34.3-117's first version). A4.6 idle actors in the image: the build's drain
+to quiescence, persisted roots 1 and 2, the restore by region tag, the save refusals, `manytalk
+inspect`. A4.7 ADR-015's H5 hand-over with its visibility test, the actor tests under both
+executors and `MANYTALK_GC_STRESS`, a 200-seed soak of the stage-2 selection with `ActorTest`
+(the stage-2 gate 87 of 87), and the fixes of an independent review (ADR-017 notes: a stale
+handle across the envelope stop, a stale Symbol in closing, a denied init turn, argument Arrays
+read without the barrier in five primitives, bindings inside the acceptance, the senders' index
+under the actor's lock, the reference's state cache dropped).
+
 Exit: "actor waits with active-turn exclusion" and the six "Actors" bullets; §34.1 isolation;
 Companion §6 mailbox bullets.
 

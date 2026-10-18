@@ -36,6 +36,11 @@
 //!   counted in atomics: workers creating and settling children at once do not serialise on
 //!   one lock (ADR-011 A.2, the M2 exit measurements). A record's global slot is
 //!   `local · CHILD_SHARDS + shard`, so a [`ChildIdx`] names its shard.
+//! - The actor table (ADR-017 A.2, M3; module `actors`): one [`ActorRecord`] per actor with its
+//!   lifecycle, its FIFO mailbox of [`Queued`] messages, the one active turn and the senders
+//!   waiting for capacity. Every accepted message is a [`ChildRecord`] whose `actor` names the
+//!   actor, so its outcome, cancellation, waiters, admission and fault injection are the
+//!   machinery above.
 //!
 //! # Invariants maintained
 //!
@@ -53,6 +58,8 @@
 //! - This crate depends on `mt-core` alone: scheduler and heap effects are closures the caller
 //!   (the executor) supplies, which keeps the layering of `docs/development.md`.
 
+mod actors;
+
 use std::cell::Cell;
 use std::fmt;
 #[cfg(feature = "fault-injection")]
@@ -62,6 +69,12 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use mt_core::{ActorId, ChildIdx, EndpointIdx, ErrorCategory, ObjectId, Oop, Pid, PoolId};
 pub use mt_core::{AllocationClass, FaultOperation, InjectionPoint, NoAllocZone};
+
+use actors::ActorTable;
+pub use actors::{
+    Accepted, ActorInit, ActorRecord, ActorReservation, ActorState, Admission, Close, MessageKind,
+    PendingAdmission, Queued, Refused, TurnEnd,
+};
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex
@@ -382,6 +395,18 @@ impl WaitList {
     /// mode shuffles here without allocating).
     pub fn as_mut_slice(&mut self) -> &mut [Pid] {
         &mut self.0
+    }
+
+    /// Removes and answers the oldest waiter (a mailbox's FIFO hand-off, ADR-017 B.5).
+    pub fn remove_first(&mut self) -> Option<Pid> {
+        (!self.0.is_empty()).then(|| self.0.remove(0))
+    }
+
+    /// Removes every entry of `pid`; answers whether one was there.
+    pub fn remove(&mut self, pid: Pid) -> bool {
+        let before = self.0.len();
+        self.0.retain(|p| *p != pid);
+        self.0.len() != before
     }
 }
 
@@ -778,6 +803,9 @@ pub struct ChildRecord {
     pub scope: Option<ScopeIdx>,
     /// The next record of a settlement chain (M4).
     pub settle_next: Option<ChildIdx>,
+    /// The actor this record is a message of (ADR-017 A.2): the init message, a one-way send
+    /// or a request; `None` for an independent child.
+    pub actor: Option<ActorId>,
 }
 
 impl ChildRecord {
@@ -816,6 +844,9 @@ pub struct ChildInit {
     pub result_mode: ResultMode,
     /// The parent child, if any.
     pub parent: Option<ChildIdx>,
+    /// The actor whose message the record is (set by [`Ledger::accept_message`]); `None` for an
+    /// independent child.
+    pub actor: Option<ActorId>,
 }
 
 /// A plain copy of a record's observable fields (what [`Ledger::child`] answers; the record
@@ -838,6 +869,8 @@ pub struct ChildInfo {
     pub cancel_requested: bool,
     /// Number of waiters.
     pub waiters: usize,
+    /// The actor whose message the record is, if any.
+    pub actor: Option<ActorId>,
 }
 
 /// Endpoint states (§4.18).
@@ -1082,13 +1115,16 @@ impl<T> Slab<T> {
 // Ledger
 // ---------------------------------------------------------------------------------------------
 
-/// Published capacities (ADR-003 defaults; VM flags `--ledger-children`, `--ledger-endpoints`).
+/// Published capacities (ADR-003 defaults; VM flags `--ledger-children`, `--ledger-endpoints`,
+/// `--ledger-actors`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Capacities {
     /// Child records.
     pub children: u32,
     /// Endpoint records.
     pub endpoints: u32,
+    /// Actor records (ADR-017 A.2; never freed in M3, so this bounds the actors of a session).
+    pub actors: u32,
 }
 
 impl Default for Capacities {
@@ -1096,6 +1132,7 @@ impl Default for Capacities {
         Capacities {
             children: 65_536,
             endpoints: 16_384,
+            actors: 4_096,
         }
     }
 }
@@ -1325,6 +1362,8 @@ pub struct Ledger {
     /// Whether [`Ledger::check`] logs attempts (the `fault-injection` build, or a test).
     attempt_logging: AtomicBool,
     discarded_units: AtomicU32,
+    /// The actor table (ADR-017 A.2).
+    actors: ActorTable,
 }
 
 impl fmt::Debug for Ledger {
@@ -1359,6 +1398,7 @@ impl Ledger {
             }),
             attempt_logging: AtomicBool::new(cfg!(feature = "fault-injection")),
             discarded_units: AtomicU32::new(0),
+            actors: ActorTable::new(capacities.actors),
         };
         // A std mutex initialises its lock lazily on first use (a boxed pthread mutex on
         // macOS): touch every lock here so that none is first taken inside a settlement, which
@@ -1546,6 +1586,7 @@ impl Ledger {
             parent: init.parent,
             scope: None,
             settle_next: None,
+            actor: init.actor,
         };
         let shard = reservation.shard;
         let mut child_shard = lock(&self.children[shard]);
@@ -1609,6 +1650,7 @@ impl Ledger {
             cancel_requested: r.requested.load(Ordering::Acquire)
                 || r.cancel_recorded.load(Ordering::Acquire),
             waiters: r.waiters.len(),
+            actor: r.actor,
         })
     }
 
@@ -1862,6 +1904,7 @@ impl Ledger {
         for record in lock(&self.endpoints).iter_mut() {
             record.trace(visitor);
         }
+        self.trace_actors(visitor);
     }
 }
 
@@ -1881,6 +1924,7 @@ mod tests {
             control_principal: Pid(1),
             result_mode: ResultMode::Repeated,
             parent: None,
+            actor: None,
         }
     }
 
@@ -2089,6 +2133,7 @@ mod tests {
         let ledger = Ledger::new(Capacities {
             children: 2,
             endpoints: 1,
+            ..Capacities::default()
         });
         let before = ledger.counts();
         let err = ledger

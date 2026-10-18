@@ -26,8 +26,8 @@
 //!
 //! The scheduler runs in `Mode::Reference { seed }` (`--seed N`, default 1): the quantum, the
 //! band, the wake order and the yield at an unscripted checkpoint are drawn from the seed, so
-//! a run replays from it; `--band-weights`, `--ledger-children` and `--ledger-endpoints`
-//! configure the scheduler and the ledger ([`RuntimeOptions`]).
+//! a run replays from it; `--band-weights`, `--ledger-children`, `--ledger-endpoints` and
+//! `--ledger-actors` configure the scheduler and the ledger ([`RuntimeOptions`]).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -103,7 +103,7 @@ pub struct RuntimeOptions {
     pub timeout: Option<Duration>,
     /// `--band-weights a,b,c`: weighted round-robin weights of the three bands.
     pub band_weights: [u32; 3],
-    /// `--ledger-children N`, `--ledger-endpoints N`.
+    /// `--ledger-children N`, `--ledger-endpoints N`, `--ledger-actors N`.
     pub capacities: Capacities,
     /// The largest quantum reference mode draws.
     pub quantum: u32,
@@ -420,15 +420,21 @@ impl Session {
     ) -> Result<Session, String> {
         let opened = open_image(image).map_err(|e| format!("{}: {e}", image.display()))?;
         let OpenedImage {
-            heap, values, meta, ..
-        } = opened;
-        Ok(Session::over_with(
             heap,
             values,
-            echo,
-            image_flags::booted(meta.flags),
-            options,
-        ))
+            meta,
+            roots,
+            ..
+        } = opened;
+        let mut session =
+            Session::over_with(heap, values, echo, image_flags::booted(meta.flags), options);
+        // The image's idle actors (ADR-017 H), before anything allocates: nothing has run yet,
+        // so the persisted roots are where the load put them.
+        session
+            .interp
+            .restore_actors(&session.heap, &roots)
+            .map_err(|e| format!("{}: {e}", image.display()))?;
+        Ok(session)
     }
 
     /// Warns on standard error when the heap is pre-boot: global services are then
@@ -535,6 +541,11 @@ impl Session {
             .interp
             .new_shared_process(&mut self.heap)
             .map_err(|e| format!("cannot create the boot process: {e}"))?;
+        // Read afresh: creating the process allocates, a GC point (`MANYTALK_GC_STRESS`).
+        let smalltalk = self
+            .heap
+            .slot(self.heap.image_root(), special_objects::SMALLTALK);
+        let selector = self.symbol("bootstrap").unwrap_or(selector);
         self.interp
             .start_send(&mut self.heap, &mut process, smalltalk, selector, &[])
             .map_err(|e| format!("cannot start Smalltalk bootstrap: {e}"))?;
@@ -567,6 +578,20 @@ impl Session {
             Outcome::Step(Step::Continue | Step::Yield | Step::Parked(_)) => {
                 unreachable!("the executor runs through these")
             }
+        }
+    }
+
+    /// Runs every process the boot phase left to quiescence (ADR-017 H): the init turns and
+    /// messages of the actors the boot spawned run before the image is saved. Work that can never
+    /// finish fails the build with the deadlock report.
+    pub fn drain(&mut self) -> Result<(), String> {
+        match self.executor().run_all(Some(STEP_BUDGET)) {
+            Run::Done(_) => Ok(()),
+            Run::Deadlock(report) => Err(format!(
+                "the boot phase left work that cannot finish: {report}"
+            )),
+            Run::Looped => Err("draining the boot phase exhausted the step budget".to_string()),
+            other => Err(format!("draining the boot phase failed: {other:?}")),
         }
     }
 

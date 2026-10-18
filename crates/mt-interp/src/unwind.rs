@@ -219,6 +219,12 @@ impl Interpreter {
                 // is reissued, so the primitive re-validates its condition.
                 if let Some(step) = crate::exec::safepoint(self, heap, process) {
                     process.last_wait = None;
+                    // A sender cancelled while it waited for mailbox capacity gives its place
+                    // up, and a slot handed to it passes to the next waiting sender (Companion
+                    // §3.4; ADR-017 B.5). One atomic load while no sender waits anywhere.
+                    if let Some(next) = self.ledger.release_sender(mt_core::Pid(process.pid)) {
+                        self.sched.wake(next);
+                    }
                     return step;
                 }
                 if process.pop_frame().is_none() {

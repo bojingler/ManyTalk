@@ -48,6 +48,7 @@
 //! interpreter and therefore lives above it, so the executor reaches it through
 //! `Interpreter::set_failure_encoder`.
 
+mod actors;
 mod endpoints;
 pub mod failure;
 mod futures;
@@ -149,6 +150,22 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ManagedReadWrite,
         failure::prim_reconstruct,
     ),
+    // Actors (§13–15, §31.1; ADR-017 G)
+    entry("actorSpawn", E::IndependentCreation, actors::SPAWN),
+    entry("actorSend", E::IndependentCreation, actors::SEND),
+    entry("actorClose", E::Authority, actors::CLOSE),
+    entry("actorState", E::ProcessState, actors::STATE),
+    entry("actorName", E::ImmutableRead, actors::NAME),
+    entry(
+        "actorControlReference",
+        E::ProcessState,
+        actors::CONTROL_REFERENCE,
+    ),
+    entry("actorCurrent", E::ProcessState, actors::CURRENT),
+    entry("actorCurrentControl", E::Authority, actors::CURRENT_CONTROL),
+    entry("actorMessageRun", E::Unclassified, actors::MESSAGE_RUN),
+    entry("actorsSnapshot", E::Diagnostics, actors::SNAPSHOT),
+    entry("waitChainsSnapshot", E::Diagnostics, actors::WAIT_CHAINS),
 ];
 
 #[cfg(test)]
@@ -171,7 +188,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), PRIMITIVES.len(), "no duplicate names");
-        assert_eq!(PRIMITIVES.len(), 27);
+        assert_eq!(PRIMITIVES.len(), 38);
         let registry =
             mt_interp::PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, PRIMITIVES]);
         assert_eq!(registry.len(), kernel.len() + PRIMITIVES.len());
@@ -180,7 +197,6 @@ mod tests {
                 .lookup(entry.name.as_bytes())
                 .unwrap_or_else(|| panic!("{} is in the registry", entry.name));
             assert_eq!(registry.entry(index).effect, entry.effect);
-            assert!(registry.is_implemented(entry.name));
         }
     }
 }

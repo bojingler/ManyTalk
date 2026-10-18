@@ -52,7 +52,7 @@
 use std::collections::HashSet;
 
 use mt_core::layout::{IMAGE_SHARED_TAG, well_known_classes as w};
-use mt_core::{ClassIndex, Oop, Pid, Tag};
+use mt_core::{ActorId, ClassIndex, Oop, Pid, Tag};
 use mt_heap::Heap;
 
 use crate::tables::{AuthorityTables, Domain, RegionId};
@@ -69,6 +69,12 @@ pub const MAX_NODES: usize = 1 << 16;
 pub enum Recipient {
     /// An independent child being created (`childCreate`): the captured bindings.
     Child(Pid),
+    /// The arguments of a message to an actor (`actorSend`, `actorSpawn`; ADR-017 B.2 step 2):
+    /// the verdicts of [`Recipient::Child`] — deeply shareable values, actor references and the
+    /// protocol objects pass; process-owned and actor-owned identity objects (even the
+    /// receiving actor's own, ADR-017 open question 2), ordinary blocks, contexts and
+    /// owner-bound handles fail (§15.1, §34.1).
+    Actor(ActorId),
     /// A shared-storage cell or a globally accessible slot (region 0).
     Shared,
     /// A future result: every observer may read it (§9.4).
@@ -203,9 +209,17 @@ impl BoundaryKinds {
                 w::FAILURE_DESCRIPTION,
                 w::CANCELLATION_DESCRIPTION,
                 w::TRANSFER_UNIT,
+                // ADR-017 A.1: an actor reference crosses every boundary and stops the walk.
+                w::ACTOR_REFERENCE,
             ]),
-            owner_bound: collect(&[w::TASK, w::SHARED_STORAGE_CONTROL, w::OWNED_REGION]),
-            reject: collect(&[w::SHARED_STORAGE]),
+            owner_bound: collect(&[
+                w::TASK,
+                w::SHARED_STORAGE_CONTROL,
+                w::OWNED_REGION,
+                w::ACTOR_CONTROL,
+            ]),
+            // An accepted message never leaves the runtime (ADR-017 A.1).
+            reject: collect(&[w::SHARED_STORAGE, w::ACTOR_MESSAGE]),
             closure: lookup(w::BLOCK_CLOSURE),
             context: lookup(w::CONTEXT),
             transfer_result: lookup(w::TRANSFER_RESULT),
@@ -329,7 +343,17 @@ fn classify(
                 _ => Err(Violation::ProcessOwned { tag }),
             }
         }
-        Some(Domain::Actor(_)) => Err(Violation::ActorOwned),
+        Some(Domain::Actor(_)) => {
+            // A unit an actor's turn publishes (a request in transfer mode, ADR-017 D.1): its
+            // internal references move with it, as for a process's unit.
+            if let Recipient::Transfer { unit, .. } = recipient
+                && mode == Mode::Transfer
+                && region == Some(unit)
+            {
+                return Ok(Next::Descend);
+            }
+            Err(Violation::ActorOwned)
+        }
         Some(Domain::Escrow) => Err(Violation::Escrowed),
         Some(Domain::Discarded) => Err(Violation::Discarded),
         Some(Domain::Runtime) => Err(match class {

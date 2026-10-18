@@ -80,12 +80,19 @@ fn build_inspect_verify_the_corpus() {
     assert!(out.contains("with sources"), "{out}");
     assert!(out.contains("boot:             done"), "{out}");
     assert!(
-        out.contains("well-known classes: 52 of 52 present"),
+        out.contains("well-known classes: 60 of 60 present"),
         "{out}"
     );
     assert!(out.contains("segment 2 (heap)"), "{out}");
     assert!(out.contains("descriptors:      "), "{out}");
     assert!(out.contains("value domains:    next nominal id"), "{out}");
+    // ADR-017 H: the actor Kernel-Tests spawns at boot travels in the image (roots 1 and 2).
+    assert!(out.contains("persisted roots:  3"), "{out}");
+    assert!(out.contains("actors:           1"), "{out}");
+    assert!(
+        out.contains("'persisted' accepting, mailbox unbounded, 1 region"),
+        "{out}"
+    );
 
     let verified = manytalk(&["verify", corpus_text, image_text]);
     assert!(verified.status.success(), "{}", stdout(&verified));

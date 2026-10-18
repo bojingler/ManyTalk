@@ -682,6 +682,395 @@ over both executors, the browser checks, and M3's close in README, roadmap and C
 - Images may now carry idle actors; the save path checks quiescence and the loader recreates the
   actor regions under their original tags.
 
+## Implementation notes (WS-A4, round 1, 2026-10-18)
+
+The actor core lands slice by slice on the WS-A4 branch. Each slice records what it built and
+every departure from the sections above, with its reason.
+
+### A4.0 vocabulary
+
+- **`mt-core`**: `RUNTIME_LAYOUT_VERSION` 3; the well-known classes 52–59 (50–57 until the merge
+  of main before A4.3 brought ADR-016's 50–51; the integrator note in A.1); the layouts
+  `actor_reference`, `actor_control`, `actor_message`, `actor_failure_report`, `actor_spec` and
+  `actor_table_entry` (persisted root 1, H); the `FaultOperation`s `ActorSpawn`, `ActorSend`,
+  `ActorTurn` (the corpus symbols `#actorSpawn`, `#actorSend`, `#actorTurn`).
+- **`mt-ledger`** (`actors` module): the actor table of A.2 with its unit tests — acceptance
+  order behind one active turn, rejecting capacity, the FIFO hand-off, withdrawal, closing, the
+  allocation-free settlement of drained records, tracing. `ChildRecord.actor`,
+  `Capacities::actors` (default 4096, `--ledger-actors`).
+- **`mt-authority`**: `AuthorityContext.actor` and `for_turn`, the `check` arm, `Principal` for
+  the structural checks (ADR-002 amendment), `Recipient::Actor`, the boundary kinds of the actor
+  classes. The interpreter's region primitives, `transferUnitDefine`, `transferResultCreate` and
+  the claim use the principal, so a turn's regions and claims are its actor's.
+- **`mt-process`**: `Process.turn`.
+- **Corpus**: the package `Kernel-Actors` with the classes of I (`ActorReference`,
+  `ActorControl`, `Actor`, `ActorSpec` with `ActorSpecBuilder`, `ActorMessage`,
+  `ActorFailureReport`, `MailboxFull`, `ActorUnavailable`, `ActorTerminated`, `Object class >>
+  newActorBehaviour:`) and `RuntimeDiagnostics class >> actors`, `waitChains`; every primitive of
+  G registered in `mt_facilities::PRIMITIVES` (38 entries) as a primitive that fails into its
+  method body, documented in `corpus/PRIMITIVES.md`.
+
+Departures:
+
+- **`ActorInit` has no `region`.** The home region's domain names the actor id, which exists only
+  once the actor is accepted; `accept_actor` answers the id and the spawner creates the region and
+  records it (`Ledger::add_actor_region`) before the reference leaves the primitive, so nobody can
+  observe the actor without its region.
+- **`accept_message` takes the message kind and the sender** instead of `waited: bool`: a sender
+  holds a hand-off when the record lists its pid (`ActorRecord.handed`), which also covers a woken
+  sender that holds at `#actorSendBeforeAcceptance` before it re-executes; `Queued` carries the
+  kind so that closing tells drained requests from one-way messages without a record lookup.
+  `register_pending` and `release_sender` complete B.5: a sender that gives up — refused,
+  cancelled while it waited, or settled — returns its hand-off, which passes to the next pending
+  sender (a small pid → actor index makes the check one atomic load when nobody waits).
+- **`ActorRecord.active` holds the whole `Queued` message**, not `(ChildIdx, Pid)`: the message
+  object stays a ledger root from acceptance until the turn ends, so turn start needs no extra
+  rooting.
+- **One more primitive, `actorMessageRun`** (`ActorMessage >> privateRunOn:`): the entry method
+  `runOn:` of C.5 performs the message, whose selector and arguments are runtime-protected; the
+  primitive is the flat re-dispatch of `performWithArguments` over them.
+- **`#actorTurnStarted` and `#actorTurnEnded` are arrived at by the turn process itself**, in
+  `ActorMessage >> runOn:` (the latter in an `ensure:` block after the method and its cleanups),
+  rather than inside `start_turn` and after the turn end: a hold there must park the turn's
+  process, which `start_turn` is still creating and which no longer exists after its settlement
+  — the same reason `#childAccepted` is reached from the façade (ADR-011 A.1 rule 5). The pass
+  order shows exclusion all the same: a later turn's `#actorTurnStarted` follows the earlier
+  turn's `#actorTurnEnded`.
+
+### A4.1 spawn, one-way sends and turns
+
+- **`mt_interp::actors`** holds the machinery the executor and the primitives share: the
+  `ActorSymbols` (resolved from the image, interned before an acceptance when missing), the
+  message objects, `start_turn` (C.1), `finish_turn` (C.4), `close_actor` (E.2, completed in
+  A4.3), `report` (C.6) and `deliver_actor_message`, the runtime-side one-way send that reports
+  and host-side sends use. `Executor::settle` applies the turn rules at result assembly (the init
+  turn's result becomes the behaviour, a one-way turn's result is not validated) and calls
+  `finish_turn` after settlement proper.
+- **Primitives**: `actorSpawn`, `actorSend` (one-way and request), `actorState`, `actorName`,
+  `actorControlReference`, `actorCurrent`, `actorCurrentControl`, `actorMessageRun`.
+- **`Executor::send_to_actor`** (J's host-side send) is in: cheap on top of
+  `deliver_actor_message`, so WS-E4's clean stop of `manytalk serve` has its entry point.
+- **Tests**: `Kernel-Tests.ActorTest` (11 tests: spawn and reference identity, acceptance order,
+  F-34.3-007's waiting turn, F-34.3-113's turn parked on another actor (without the diagnostics
+  leg, A4.5), F-34.3-115's later-message continuation, `Actor current`, argument admissibility,
+  spec validation, reporting, request replies, init failure), green over 200 reference seeds and
+  100 parallel seeds and under `MANYTALK_GC_STRESS` in both executors; `mt-interp`'s executor
+  tests for turn order and `send_to_actor`; `mt-authority`'s turn-authority test.
+
+Departures:
+
+- **The primitives are implemented in `mt_interp::actors`** and only registered by
+  `mt-facilities::actors` (G placed them there): turn start and turn end are the executor's,
+  which is below the facilities crate, and the primitives share the message construction and the
+  interpreter's rooting helpers with them.
+- **Requests already work in A4.1** (the reply `Future` and its `Task`, whose `PERMISSIONS` is 0
+  so `priority:` is refused): the request path differs from a one-way send only in its handles.
+  Cancellation and withdrawal are A4.2's.
+- **A turn's process is named after its actor**, and its `Process` object is allocated in the
+  actor's home region: `RuntimeDiagnostics processes` shows the turns of an actor under its name,
+  and a script may bind a checkpoint to an actor's turns as a role (ADR-011 A.1).
+- **The default reporter is the transcript device.** The `Transcript` service actor is WS-E4's;
+  until it exists, a report of an actor without a reporter is one line written to the host's
+  transcript device (`actor 'name': #selector failed: Tag: text`), which is where that service
+  writes. A reporter that is the failing actor itself drops the report and counts it.
+- **The turn end runs before the settled turn's slot is forgotten.** Materialising the next turn
+  allocates, which may park the worker at a world stop; a deadlock check confirmed in that stop
+  (parallel mode) found only the waiting requester — the finished turn's slot already forgotten,
+  the next one not yet spawned — and reported a false deadlock, which `MANYTALK_GC_STRESS=3`
+  under `--parallel` reproduced within forty seeds. With the slot still `Running` the check sees
+  progress.
+- **A turn that cannot be materialised because of a broken layout** settles its message with a
+  minimal `VmFault` failure and the actor goes on with the next message, as for a denied
+  allocation (X-27.6.10-02); an actor never keeps an active turn that exists nowhere.
+- **`actorSpawn` validates the name and the arguments** with `Recipient::Actor` of a placeholder
+  id: the id exists only at acceptance, and the verdicts do not depend on it.
+
+### A4.2 requests and cancellation
+
+- **Requests** (built in A4.1) answer a `Task` whose principal is the requester and whose
+  `PERMISSIONS` is 0, so `priority:` signals `OwnershipError` (§13.3); the reply is validated for
+  repeated sharing like a future's result, so an actor-owned reply fails the request with a typed
+  `BoundaryViolation` and the actor stays available.
+- **Cancellation** (D.2) is `Interpreter::cancel_record`, which `taskCancel` and
+  `cancellationCancel` share: a request whose turn has not started is withdrawn — the
+  `CancellationDescription` is allocated first, outside every zone, then `Ledger::withdraw`
+  removes the message under the actor's lock and hands its slot to a waiting sender, and the
+  record settles `Cancelled` — so it never starts and the others keep acceptance order; a request
+  whose turn is active is cancelled cooperatively as a child is (the record's word, a wake); a
+  terminal one is a no-op. A message whose turn starts between the check and the withdrawal falls
+  through to the cooperative path.
+- **Tests**: `ActorTest` gains eight: no scheduling permission, inadmissible replies, withdrawal
+  of a queued request, cooperative cancellation of an active one, F-34.3-114's requester never
+  helped into a queued request and its A→B→A cycle broken only by cancelling the request that
+  keeps A's turn waiting, F-34.3-116's captures refused in a turn (`BoundaryViolation` for the
+  behaviour and an actor-owned binding, `InvalidCapture` for an unnamed cell) and the independent
+  coordinator of §15.9.3 completing through a later message. F-34.3-116's retained-alias leg
+  needs a transfer into the actor and lands with A4.4. 19 tests, green over 300 reference and
+  200 parallel seeds and under `MANYTALK_GC_STRESS` in both executors.
+
+Departures and findings:
+
+- **The origin of a withdrawn request's `CancellationDescription`** is the message's pid (the
+  logical process identity fixed at acceptance), not the canceller's: the description describes
+  the cancelled obligation. A `CancellationCapability` issued for a queued request records the
+  target hash 0 — no `Process` exists before the turn starts (Companion §2.2 makes the pid the
+  identity until then).
+- **Actor records and long runs (open question 4).** Records are never freed, so the table's
+  default capacity of 4096 is the number of actors a session can ever spawn: `ActorTest` over
+  300 seeds spawns about 23 actors per seed, 6 900 in all, and exhausts it (`ResourceExhausted`
+  from `Actor spawn:`).
+  The default is kept; a soak passes `--ledger-actors` (100 000 for the runs above, about 300
+  bytes of record each plus the behaviours they keep reachable). Owner question: reclaim idle
+  actors whose reference is unreachable — the weak reference of open question 4 — before the
+  services of WS-E4 make `manytalk serve` spawn actors per connection.
+
+### A4.3 mailboxes and lifecycle
+
+- **Capacity** (B.2 step 3) before the reservation: a full rejecting mailbox signals
+  `MailboxFull` (`Ledger::has_room`); a full waiting mailbox registers the sender under the
+  actor's lock (`register_pending`) and parks it on `WaitReason::Mailbox` with no record,
+  reservation or transfer. Acceptance (step 7) revalidates and, refused for capacity, refuses or
+  parks the same way, or retries at once when a slot freed meanwhile.
+- **The hand-off** (B.5): a queued message leaving the queue (turn start, withdrawal) hands its
+  slot to the oldest waiting sender, who is woken and admitted past senders that did not wait. A
+  sender gives a slot back when it is refused (`refuse_send`, every pre-acceptance refusal of
+  `actorSend`), when a cancellation is delivered at the `Resend` of its wait (`unwind.rs`), and
+  when its process settles (`Executor::settle`) — each `Ledger::release_sender`, one atomic load
+  while no sender waits anywhere.
+- **Closing** (E.2): `actorClose` checks the principal or the actor's own turn, refuses a
+  transaction, arrives at `#actorClosing`, then `Interpreter::close_actor` linearizes `Closing`,
+  wakes the waiting senders (their reissued sends fail `ActorUnavailable`), settles drained
+  requests `Failed` with one `ActorTerminated` description (a fresh exception encoded by the
+  trusted encoder in the closer's context, before the zone), settles drained one-way messages
+  and reports them `#discarded`, and requests the active turn's cancellation; the turn's end
+  establishes `Terminated`. A failed init turn closes through the same path with the settled
+  turn's process as the allocation context.
+- **Tests**: `ActorTest` gains seven — C-6-007 (rejecting mailbox, ledger unchanged), FIFO
+  admission of waiting senders, C-6-008's two orders (cancellation first: nothing accepted and
+  no record left; acceptance first, forced with a script holding the sender at `#actorAccepted`:
+  the message runs), C-6-009 (two waiting senders, a queued request and a queued one-way
+  message, the active turn), a turn closing its own actor, an idle actor terminating at once —
+  26 tests, green over 300 reference and 400 parallel seeds and under `MANYTALK_GC_STRESS` in
+  both executors; a ledger test for the hand-off below.
+
+Departures and findings:
+
+- **A started message hands its slot on.** B.5 hands a slot off when a queued message leaves
+  the queue. A woken sender whose message finds the actor idle starts it at once and takes no
+  queue slot, so the slot handed to it is free again; without passing it on, the next waiting
+  sender waited beside an empty mailbox forever (`--parallel`, seed 22 of 200). `accept_message`
+  now hands such a slot to the next waiting sender (`Accepted::Start(queued, wake)`), and a
+  sender still registered as pending that is accepted leaves the pending list.
+- **One-way messages drained by closing settle `Cancelled`**: their records have no handle, so
+  the outcome is unobservable; the report to the reporter is what §15.7 step 5 asks for.
+- **A self-close cancels the closing turn** (E.2 step 3 as written): the transition requests the
+  active turn's cancellation, the closing turn's own, which its next send delivers — code after
+  `Actor currentControl close` in the same method does not run past its next cancellation
+  point. A service that stops itself closes last (J).
+
+### A4.4 transfer envelopes and transfer replies
+
+- **Envelopes** (B.2 step 2, B.4): an argument that is a `TransferResult` is checked at step 2
+  (`check_envelope`: the sender's principal owns the region, the unit seals it outside escrow)
+  and exempt from the argument validation; at step 7 `accept_with_envelopes` stops the world,
+  revalidates every envelope from the accepted message's own argument copies, validates each
+  unit's root graph with `Recipient::Transfer { unit, recipient: Domain::Actor(aid) }`, accepts
+  the message and moves every region with the new `AuthorityTables::transfer_to` (still sealed,
+  recorded in the actor's regions) — all or none, nothing allocated in the stop. After the stop
+  the sender's caches and the parked processes' are flushed, so a retained alias faults.
+- **Transfer replies** (D.1): `privateRequest:arguments:transferTo:` binds the requester's own
+  pending receiver to the request's record (`ResultMode::Transfer`, `bind_producer` after
+  acceptance); the turn's process carries the endpoint, and `Executor::assemble_transfer`
+  publishes its `TransferResult` into escrow exactly as for a transfer-mode child, with the
+  ownership and escrow checks taken by the turn's principal. A request settled without a turn
+  (withdrawn, drained by closing, denied at turn start) fails or cancels its endpoint
+  (`Interpreter::end_endpoint`), so the claimer learns it.
+- **Tests**: `ActorTest` gains seven — an envelope moving into the actor (the turn reads,
+  changes and unseals it; the sender's alias faults), all-or-none with a dissolved second
+  envelope, C-6-007's transfer leg (MailboxFull, the sender keeps and unseals its unit, the
+  ledger unchanged), C-6-008's (a cancelled waiting sender transfers nothing), C-6-009's (senders
+  waiting with envelopes keep their units when the actor closes), the transfer reply claimed by
+  the requester, and F-34.3-116's retained alias (a coordinator created in a turn keeps no
+  authority over the unit it sent). 33 tests, green over 300 reference and 400 parallel seeds
+  and under `MANYTALK_GC_STRESS` in both executors; `mt-authority` tests for `transfer_to`.
+
+Departures:
+
+- **The boundary engine descends into an actor-owned unit in transfer mode**, as it does for a
+  process-owned one (D.2 of ADR-011): a turn publishing a transfer reply validates its unit's
+  internal references with `Recipient::Transfer`, which rejected every reference into the
+  actor's region as `ActorOwned` before.
+- **`transfer_to` takes the principal** and checks ownership itself, beside the seal, so the
+  acceptance's last check and the move are one table operation.
+- **One envelope per unit and message**: a message naming the same unit twice is refused with
+  `TransferStateError`.
+- **A transfer reply answers the `Task`**, whose observation completes with `nil` — the
+  convention of `Task execute:transferTo:` (ADR-011 notes, WS-D) — and the result moves through
+  the receiver's one-shot claim.
+
+### A4.5 diagnostics
+
+- **`mt_interp::actor_diagnostics`** holds the diagnostics of F: `Scheduler::wait_edges` answers
+  every parked process's `WaitReason` and turn actor (pid order); `wait_chains(ledger, sched,
+  heap)` turns each into a `WaitEdge` — a `Future` or a `Claim` whose producer is an actor's
+  message (`Ledger::actor_of`) is a request edge (`#active` when it is the actor's active turn,
+  `#queued` when it waits in the queue, `targetPid` the active turn either way), a `Future` or a
+  `Claim` of an ordinary child points at its producer, `Mailbox(b)` is `#pending` on b's active
+  turn, every other wait is unknown — and walks the chains from every process nobody waits on,
+  then through every remaining cycle, each process on one chain. Allocation-free, so it runs
+  inside a world stop (`waitChainsSnapshot`) or the executor's quiescence.
+- **`actorsSnapshot`** reads each record under its own lock after its row is allocated;
+  `waitChainsSnapshot` interns the kind and request Symbols first and builds afterwards, the
+  names re-read from the records after every allocation.
+- **The deadlock report** (both executors) appends `; wait chains: ` and the F.2 phrases of every
+  chain that involves an actor to the scheduler's report, e.g. "process 1 waits for #relayTo: to
+  'A' (active, turn 4); actor 'A' (turn 4) waits for #ask: to 'B' (active, turn 5); actor 'B'
+  (turn 5) waits for #yourself to 'A' (queued behind turn 4) (cycle)".
+- **Tests**: `ActorTest` gains three — the actors snapshot (counts, capacity, the reference's
+  identity hash, read-only rows), F-34.3-117's request cycle (one chain, a cycle, `#active` and
+  `#queued` edges, the waiting actor keeping its active turn; cancelling the request breaks it),
+  and an unknown edge (a turn waiting on a task held at a checkpoint) — and the exclusion and
+  waiting-senders tests check the snapshot and their `#queued` and `#pending` edges; an executor
+  test checks the deadlock text. 36 tests, green over 100 reference and 100 parallel seeds and
+  under `MANYTALK_GC_STRESS` in both executors.
+
+Departures:
+
+- **A claim is a known edge**: F.2 lists futures and mailboxes; a `TransferReceiver` claim waits
+  for its endpoint's producer — a child, or an actor's request turn for a transfer reply — and is
+  followed the same way.
+- **`targetPid` of a queued request or a waiting sender is the target's active turn** (the turn
+  the wait is behind), nil when the actor has none.
+- **The deadlock report keeps the scheduler's part** and appends the actor terms after `wait
+  chains:`, so a report without actors is unchanged (the stage-2 traces and their checks).
+- **Unnamed actors**: `actor` and `target` are nil for an actor spawned without a name (F names
+  only names, and no table index is exposed); the deadlock text says "an unnamed actor (identity
+  hash N)".
+- **Terminated actors stay in `actors`**: the records live for the session (open question 4), so
+  the snapshot lists them with state `#terminated`.
+
+### A4.6 persistence
+
+- **The build drains** (`Session::drain`): after `Smalltalk bootstrap`, `Executor::run_all` runs
+  every remaining process — the init turns and messages of boot-spawned actors — to quiescence;
+  work that cannot finish fails the build with the deadlock report.
+- **`Interpreter::persist_actors`** (`mt_interp::actor_persistence`) refuses, before allocating, an
+  actor that is not idle ("actor 'X' is not idle") or holds a region the image cannot carry, and
+  builds root 1 — one `actor_table_entry` per actor in id order — and root 2, the authority marks
+  `{ regionCount. nextTag }`; `mt_boot::save_heap` persists them after root 0. An image without
+  actors is byte-for-byte what it was.
+- **`Interpreter::restore_actors`**, called by `Session::open_with` before anything allocates,
+  retires the saved region ids (`AuthorityTables::retire_regions`: `Domain::Discarded` regions),
+  restores every actor region with its root tag in ascending order (`restore_region`, gaps filled
+  with retired tags), retires the remaining saved tags (`retire_tags`) and rebuilds the records
+  (`Ledger::restore_actor`). A retired tag belongs to no region (`NO_REGION`); `check` denies it.
+- **`manytalk inspect`** prints `actors: N` and one line per actor ("'persisted' accepting, mailbox
+  unbounded, 1 region").
+- **Tests**: `Kernel-Tests` spawns one actor at boot (`ActorTestRecorder persisted`), so the
+  kernel image carries an actor and every build and session drains, persists and restores it;
+  `ActorTest >> testBootSpawnedActorTravelsInTheImage` uses it (37 tests); executor tests round-trip
+  an idle and a terminated actor through `save_heap` and check both refusals; `mt-authority` and
+  `mt-ledger` tests for the restore; the CLI test checks `inspect`. `Session::boot` re-reads its
+  oops after creating the boot process (a GC point that `MANYTALK_GC_STRESS` builds exposed).
+
+Departures:
+
+- **Persisted root 2** (the authority marks) is new: every region id and tag the saving session
+  issued is retired at the restore, so an id or tag a saved object carries (a stale descriptor,
+  a retained alias into a region moved out) is never issued again. Restored regions therefore
+  take fresh ids; only their tags are kept, as H says.
+- **More regions are refused** than H names: besides registered subregions or ranges, a sealed or
+  escrowed region and one made by `OwnedRegion create` (its descriptor and control name it by an
+  id the restore does not keep) — so a turn's `TransferResult build:` region or a received
+  envelope still sealed refuses the save. Owner question: persist region ids and units instead?
+- **A terminated actor travels without behaviour, reporter or regions**: its reference keeps it
+  identifiable and every send fails `ActorUnavailable` as before the save.
+- **A restored actor has no spawner** (`Pid(0)`): `actorClose` and `actorControlReference` now
+  also require the control's principal to be the record's spawner, so a control saved in the
+  image (it names its spawner's pid, which a later process may reuse) authorizes nothing; the
+  actor's own turns may still close it.
+
+### A4.7 parallel and the round's verification
+
+- **Every new test runs under both executors**: `ActorTest` (45 tests, eight of them the
+  review's regressions below) and `HandOverTest >> testActorTurnsHandOverTheBehaviour` under
+  `manytalk test` and `manytalk test --parallel` (15 workers); the fault-injection build runs
+  all 45 (`testDeniedInitTurnClosesTheActor` skips elsewhere).
+- **H5** is described in ADR-015's notes; its visibility test is the one above: forty turns of an
+  actor, each a fresh process on any worker, each checking every word and byte its predecessor
+  wrote into the behaviour's Array before refilling it.
+- **`MANYTALK_GC_STRESS`** in a debug build: `ActorTest` and the H5 test at every allocation
+  (reference executor) and at every third (parallel executor, seeds 1–3); in the release build
+  the envelope tests (`testRequestsWithEnvelopesWhileOthersAllocate`,
+  `testTransferReplyMovesThroughTheReceiver`, `testEnvelopeMovesItsUnitIntoTheActor`) at every
+  third and every seventh allocation over 36 parallel seeds each; the image builds under stress
+  too.
+- **Soaks**: the stage-2 selection plus `ActorTest` — 247 tests — over 200 seeds under the
+  parallel executor (238 passed, the 9 fault-injection tests skipped; 107 s), the
+  fault-injection build's 20 tests and the Rust rows over 200 seeds, and the stage-2 gate with
+  `--require-mode reference,parallel --require-soak 200`: 87 of 87 rows. `ActorTest` and
+  `HandOverTest` also ran over 300 seeds of the reference executor (49 passed, 1 skipped).
+
+Finding: **a long session needs `--ledger-actors`** (open question 4). Actor records are never
+freed and one `ActorTest` run spawns about forty actors, so a session running many seeds
+exhausts the default 4096 records; the soaks pass `--ledger-actors 100000`, and the stage-3 soak
+will need the same until terminated actors are reclaimed.
+
+### Review fixes (A4.7; an independent review of A4.0–A4.5 at 981d9ec)
+
+Four defects the reviewer confirmed with throwaway tests, three plausible ones, and three more
+primitives with the pattern of finding 4 (the integrator's audit). Each fix carries a regression
+test; the confirmed ones fail on the binary before the fix.
+
+1. **A request's handle went stale across the envelope stop** (parallel only): `ChildInit` was
+   built with the reply handle before `accept_with_envelopes` stopped the world, and leading the
+   stop may park through another worker's collection. The handle is now read where the
+   acceptance holds (`accept_bound`, inside the stop). Regression: `ActorTest >>
+   testRequestsWithEnvelopesWhileOthersAllocate` under `--workers 6` and `MANYTALK_GC_STRESS=1`
+   (it panicked in `mt-heap` and hung before the fix), and under `--parallel` with
+   `MANYTALK_GC_STRESS` 3 and 7 over 36 seeds each (WS-D3 met the same panic independently).
+2. **`close_actor` held the `#discarded` Symbol across allocations**: every report to a reporter
+   actor allocates. The Symbol is looked up for each drained message. Regression: `ActorTest >>
+   testClosingReportsEveryDiscardedMessage` under `MANYTALK_GC_STRESS=1` (a deterministic panic
+   before).
+3. **A denied init turn left the actor `#accepting` with its class as the behaviour**: the
+   denial branch of `start_turn` settled the init message and went on. `prim_spawn` now starts
+   the init turn through `start_init_turn`, which treats a denied start as an init failure
+   (E.1): the message settles with a minimal failure, the failure is reported `#failed` and the
+   actor closes and terminates. `materialise_turn` also refuses any non-init turn of an actor
+   whose behaviour does not exist yet. Regression: `ActorTest >>
+   testDeniedInitTurnClosesTheActor` (fault-injection build).
+4. **Arguments Arrays were read without the barrier**: `actorSend` (step 2 and the copy at step
+   5), `perform:withArguments:`, `BlockClosure >> valueWithArguments:`, `SafeCallable >>
+   valueWithArguments:` and `ValueObject class >> fromFields:` read a caller-supplied Array with
+   trusted reads, so a retained alias into a unit an envelope had moved into an actor still
+   delivered the actor-owned contents (§4.2, §14.1). One helper, `primitives::read_arguments`,
+   reads the elements through the barrier with the process's authority and the primitive
+   signals `OwnershipError` before any effect. Regressions, one per selector: `ActorTest >>
+   testSendArgumentsAreReadWithTheSendersAuthority`, `testPerformArgumentsAreReadWithTheCallersAuthority`,
+   `testBlockArgumentsAreReadWithTheCallersAuthority`,
+   `testSafeCallableArgumentsAreReadWithTheCallersAuthority`,
+   `testValueFieldsAreReadWithTheCallersAuthority`.
+5. **A transfer reply's producer was bound after the actor's lock was released** (plausible):
+   a request queued behind a busy turn could start, fail and settle its endpoint on another
+   worker first. `Ledger::accept_message_with` runs a `bind` closure inside the acceptance's
+   critical section; the reply handles and the endpoint's producer are bound there.
+   Regression: `mt-ledger`'s `bind_runs_inside_the_acceptance`.
+6. **The reference's state cache could end wrong** (plausible): written after the actor's lock
+   was released, `#closing` could overwrite `#terminated`. Nothing read it (`actorState` reads
+   the record), so the cache is dropped: `actor_reference::STATE` stays `nil` (a departure from
+   A.1's layout description). Regression: the executor's `idle_actors_travel_in_the_image`
+   checks the slot after closing and restoring.
+7. **The senders' index changed outside the actor's lock** (plausible): a late `note_sender`
+   could overwrite a newer entry, and a cancelled sender then stayed in another actor's pending
+   list for good. The index now changes only under the lock of the actor it names
+   (`release_sender` peeks, locks that actor and confirms). Regression: `mt-ledger`'s
+   `the_senders_index_follows_the_actor_a_sender_waits_at` (the property, made sequential).
+
+The reviewer found sound: exclusion, FIFO acceptance and hand-off, wake-ups, envelope
+all-or-none in one stop, exactly-once settlement, lifecycle linearization, turn authority, the
+H5 hand-overs, the diagnostics' allocation-free stop and the tracing of the records.
+
 ## Open questions (defaults apply until the owner decides)
 
 1. **Admission behaviour per send?** Default: declared per mailbox (`ActorSpec admission:`,

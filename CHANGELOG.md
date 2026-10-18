@@ -547,6 +547,60 @@ once 0.1.0 is cut at milestone M7.
   waiting admission, requests answering a `Task`, the lifecycle of §15.7, wait-chain diagnostics
   (§31.1), idle actors in the image (layout version 3), the services as actors, the clean stop of
   the web server, the stage-3 gate and the work streams of M3.
+- M3 WS-A4, the actor core (ADR-017 M), slice by slice:
+  - *A4.0 vocabulary.* Runtime layout version 3: the well-known classes 52–59 and the actor
+    layouts (`mt_core::layout::actor_reference` … `actor_table_entry`); the ledger's actor table
+    (FIFO mailbox, one active turn, waiting senders with a FIFO hand-off, closing) with unit tests,
+    `ChildRecord.actor`, `--ledger-actors`; turn authority (`AuthorityContext.actor`,
+    `for_turn`, the slow path's actor arm, `Principal` for the structural checks) and
+    `Recipient::Actor`; the `FaultOperation`s `actorSpawn`, `actorSend`, `actorTurn`; the corpus
+    package `Kernel-Actors` and `RuntimeDiagnostics actors`/`waitChains`, with the eleven actor
+    primitives registered and failing until their slices.
+  - *A4.1 spawn, one-way sends and turns.* `Actor spawn:`/`spawn:with:` (home region, init turn
+    creating the behaviour), `send:` and `request:` with their variants (arguments validated for
+    the actor, accepted under the actor's lock, FIFO), a fresh turn process per message with turn
+    authority over the actor's regions and the actor's name, exclusion that survives every wait,
+    `Actor current`/`currentControl`, failure reports to the actor's reporter
+    (`ActorFailureReport`), `Executor::send_to_actor`; `ActorTest` (11) and Rust tests for turn
+    order, host-side sends and turn authority.
+  - *A4.2 requests and cancellation.* A request's `Task` carries no scheduling permission;
+    `Task >> cancel` and a `CancellationCapability` withdraw a request whose turn has not started
+    (settled `Cancelled`, never started, its slot handed on) and cancel an active one
+    cooperatively; `ActorTest` covers F-34.3-114 (no helping into a queued request, an A→B→A
+    cycle broken by cancellation) and F-34.3-116 (captures refused in a turn, the independent
+    coordinator of §15.9.3). Long runs of the actor tests pass `--ledger-actors` (records are
+    never freed in M3).
+  - *A4.3 mailboxes and lifecycle.* `ActorSpec capacity:`/`admission:` take effect: a full
+    rejecting mailbox signals `MailboxFull` before acceptance, a full waiting mailbox parks the
+    sender (no record, no reservation) until a slot is handed to it in FIFO order; a refused,
+    cancelled or ending sender hands its slot on. `ActorControl >> close` (principal or the
+    actor's own turn): pending senders learn `ActorUnavailable`, queued requests fail with
+    `ActorTerminated`, queued one-way messages are reported `#discarded`, the active turn is
+    cancelled and the actor terminates. `ActorTest` covers C-6-007 to C-6-009 without transfers
+    (26 tests).
+  - *A4.4 transfer envelopes and replies.* A `TransferResult` argument moves its sealed unit into
+    the actor at acceptance, inside a world stop, all envelopes of a message or none; the
+    sender's retained aliases fault afterwards. `request:withArguments:transferTo:` publishes
+    the turn's `TransferResult` into escrow for the requester's receiver. `ActorTest` covers
+    the transfer legs of C-6-007 to C-6-009 and F-34.3-116's retained alias (33 tests).
+  - *A4.5 diagnostics.* `RuntimeDiagnostics actors` answers one read-only record per actor
+    (counts, pids, the reference's identity hash) and `RuntimeDiagnostics waitChains` the wait
+    chains of the parked processes — request edges `#active` or `#queued`, waiting senders
+    `#pending`, unknown edges marked — with cycles identified (§31.1, F-34.3-117's first version);
+    the deadlock report names actor cycles ("actor 'A' (turn 4) waits for #ask: to 'B' (active,
+    turn 5); …"). 36 `ActorTest` tests.
+  - *A4.6 persistence.* `manytalk build` runs the boot phase's remaining work to quiescence and
+    saves idle actors in the image (the actor table as persisted root 1, the authority marks as
+    root 2), refusing an actor that is not idle or holds a sealed or `OwnedRegion create` region;
+    opening the image restores them with their region tags, retiring every other saved id and
+    tag; `manytalk inspect` lists them. `Kernel-Tests` spawns one actor at boot, which every
+    session finds idle with its behaviour (37 `ActorTest` tests). A restored actor has no
+    spawner, so a saved `ActorControl` authorizes nothing.
+  - *A4.7 parallel.* ADR-015's H5 hand-over (the actor's lock at enqueue, dequeue and turn end)
+    is documented and tested: `HandOverTest >> testActorTurnsHandOverTheBehaviour` checks every
+    word forty turns hand over. The actor tests ran under both executors, under
+    `MANYTALK_GC_STRESS`, and with the stage-2 selection over 200 seeds of the parallel executor
+    (247 tests; the stage-2 gate 87 of 87). The review's fixes are listed under Fixed.
 
 ### Changed
 
@@ -610,6 +664,15 @@ once 0.1.0 is cut at milestone M7.
 - Every allocation of slice 2 read the heap's worker-slot `RwLock` (the TLAB size), a shared
   lock on the allocation fast path; the count is an atomic and the size is computed only when a
   TLAB is refilled.
+- The review of the actor core (WS-A4, A4.7; ADR-017 notes "Review fixes"): a request's reply
+  handle read before the envelope stop could go stale (parallel); closing kept the `#discarded`
+  Symbol across the reports' allocations; a denied init turn left the actor accepting with its
+  class as the behaviour (it now closes and reports, E.1); the reply handles and a transfer
+  reply's producer are bound inside the acceptance's critical section; the senders' index
+  changes only under the actor's lock; the reference's state cache is dropped. Five primitives
+  read a caller-supplied argument Array without the barrier — `actorSend`,
+  `perform:withArguments:`, both `valueWithArguments:` and `fromFields:` — so a retained alias
+  into an actor-owned unit delivered its contents; they now signal `OwnershipError` first.
 
 ### Specification
 

@@ -2,9 +2,13 @@
 //!
 //! Lowering (`mt_boot::lower_plan`) produces the pre-boot heap. The boot phase starts the
 //! interpreter on that heap, in this process, and runs `Smalltalk bootstrap` from a
-//! shared-region process ([`crate::session::Session::boot`]); the boot process and the
-//! interpreter are dropped afterwards, so the save's collection keeps only what the boot made
-//! reachable from the image. The image is then saved with `mt_boot::save_heap`, its flags
+//! shared-region process ([`crate::session::Session::boot`]), then runs every remaining process
+//! to quiescence ([`crate::session::Session::drain`]: the init turns and messages of the actors
+//! the boot spawned, ADR-017 H). Every actor must then be idle: the actor table and the
+//! authority marks become persisted roots 1 and 2 (`Interpreter::persist_actors`; a non-idle
+//! actor refuses the save, "actor 'X' is not idle"). The boot process and the interpreter are
+//! dropped afterwards, so the save's collection keeps only what the boot made reachable from
+//! the image and the actor table. The image is then saved with `mt_boot::save_heap`, its flags
 //! carrying `image_flags::IMAGE_FLAG_BOOTED`. The boot is deterministic, so two builds stay
 //! byte-identical. `--no-boot` skips the phase and produces a pre-boot image.
 
@@ -59,8 +63,13 @@ pub fn build(
     let boot_started = Instant::now();
     if boot {
         session.boot()?;
+        session.drain()?;
     }
     let boot_elapsed = boot_started.elapsed();
+    let actors = session
+        .interp
+        .persist_actors(&mut session.heap)
+        .map_err(|e| format!("cannot save the image: {e}"))?;
     let Session {
         mut heap,
         values,
@@ -84,6 +93,7 @@ pub fn build(
                     .map_err(mt_boot::CompleterError::Values)
             },
             &meta,
+            actors.as_ref().map_or(&[], |roots| roots.as_slice()),
         )
         .map_err(|e| e.to_string())?
     };

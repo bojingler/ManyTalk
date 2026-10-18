@@ -138,7 +138,8 @@ broader Level 0 (stage 8) tracks private storage inside the speculative attempt 
   shared-cell litmus tests run in its soak.
 - H3 and H4 exist since round 2 of the facilities (the ledger locks, the quiescence round,
   settlement wakes); their visibility tests come with slice 2.
-- H5 arrives with actors in M3; the attempt-mode switch of §4 with transactions in M5.
+- H5 arrives with actors in M3 (built by WS-A4, see the notes below); the attempt-mode switch of
+  §4 with transactions in M5.
 
 ## Implementation notes (M2 exit, WS-A3, 2026-10-18)
 
@@ -167,6 +168,40 @@ ADR-011's notes "M2 exit" have the detail; what they change in the terms of this
   from one locked trace to per-worker logs: a pass is recorded under the passing worker's own
   lock, and `Checkpoint await:` and a pass meet through a pair of sequentially consistent
   operations (the arrival epoch and the awaiter count).
+
+## Implementation notes (M3 WS-A4: H5, 2026-10-18)
+
+H5 is built (ADR-017 B–E; the slices A4.1–A4.6). In the terms of this record:
+
+- **The actor's mutex is H5's synchronization.** Every actor record (`mt_ledger::ActorRecord`)
+  sits behind its own lock, and the three movements of the table all take it:
+  - *enqueue* — `Ledger::accept_message` appends the message (its record, the pid fixed at
+    acceptance, the runtime-protected message object the sender wrote before) under the lock;
+  - *dequeue* — the message whose turn starts is taken under the same lock, either by the
+    accepting sender when the actor was idle (`Accepted::Start`) or by the ending turn
+    (`turn_ended` answering `TurnEnd::Next`);
+  - *turn end* — `finish_turn` runs `turn_ended` after the turn's settlement and before its slot
+    is forgotten; the init turn's result becomes the behaviour there.
+
+  Everything a turn wrote to actor-owned storage — the behaviour and what it reaches, plainly
+  — precedes the release at its turn end, and the next turn's process is materialised only after
+  the acquire at its dequeue, then admitted to the scheduler (H1). `ActorRecord.active` is set
+  and cleared only under the lock, so no two turns of one actor ever run at once: no two threads
+  touch actor-owned words concurrently, whichever workers run the turns.
+- **Arguments and replies** cross by the boundary rules (values, shareable and protocol objects;
+  ADR-011 D), so a message carries no plainly accessed mutable data of the sender. A transfer
+  envelope moves its region inside a world stop (H2's round) with the sender's and the parked
+  processes' caches flushed afterwards, as H4 does at escrow; a transfer reply is H4 itself
+  (escrow publication by the turn's principal, then the requester's claim).
+- **Waiting admission and closing** add no hand-over: the slot handed to a waiting sender and the
+  `Closing` transition are made under the actor's lock, the woken senders resume through H1, and
+  the drained messages settle in the ledger's `NoAllocZone`.
+- **Diagnostics** (`RuntimeDiagnostics waitChains`, the deadlock report) read the scheduler and
+  the actor table inside a world stop, so a chain is one consistent snapshot.
+- **Verification**: `HandOverTest >> testActorTurnsHandOverTheBehaviour` — forty turns, each
+  checking every word and byte its predecessor wrote into the behaviour's Array and refilling it
+  — joins the H1–H4 tests in the parallel soak, beside `ActorTest` under both executors and
+  `MANYTALK_GC_STRESS`.
 
 ## Open questions
 

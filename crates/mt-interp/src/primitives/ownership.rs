@@ -7,10 +7,10 @@
 //! which is how `basicResize:` finds the ranges a shrink cannot preserve.
 
 use mt_authority::{
-    AccessFault, Domain, FootprintId, FootprintKind, RegionId, Selection, SubdivisionId, resolve,
+    AccessFault, FootprintId, FootprintKind, Principal, RegionId, Selection, SubdivisionId, resolve,
 };
 use mt_core::layout::{IMAGE_SHARED_TAG, well_known_classes};
-use mt_core::{AllocationClass, Branch, FaultOperation, InjectionPoint, Oop, Tag};
+use mt_core::{ActorId, AllocationClass, Branch, FaultOperation, InjectionPoint, Oop, Tag};
 use mt_heap::{AllocRequest, Heap};
 use mt_process::{FaultCompletion, Process};
 
@@ -73,7 +73,13 @@ pub fn region_create(
     {
         return out;
     }
-    let region = interp.authority.create_region(Domain::Process(process.pid));
+    // A turn's regions belong to its actor (ADR-017 A.3; §14.1), every other process's to
+    // itself (§4.3).
+    let principal = Principal::of(&process.authority);
+    let region = interp.authority.create_region(principal.domain());
+    if let Some(actor) = principal.actor {
+        interp.ledger.add_actor_region(ActorId(actor), region.0);
+    }
     let tag = interp.alloc_tag(process);
     let mark = interp.scratch.len();
     let descriptor = interp.alloc_instance(heap, process, descriptor_class, 0, tag)?;
@@ -241,7 +247,7 @@ pub fn allocation_domain_select(
     let Some(record) = interp.authority.region(region) else {
         return Ok(PrimResult::Fail);
     };
-    if record.domain != Domain::Process(process.pid) || record.sealed.is_some() {
+    if !Principal::of(&process.authority).holds(record.domain) || record.sealed.is_some() {
         return Ok(PrimResult::Fail);
     }
     let selection = Selection {
@@ -269,7 +275,7 @@ fn owner_or_signal(
     call: &PrimCall,
     region: RegionId,
 ) -> Option<PrimResult> {
-    if interp.authority.owns(process.pid, region) {
+    if interp.authority.owns(&process.authority, region) {
         return None;
     }
     process.stack.truncate(call.base - 1);
@@ -530,7 +536,7 @@ pub fn region_register_range(
     }
     let size = indexed_size(interp, heap, target) as u32;
     let Ok(id) = interp.authority.register_range(
-        process.pid,
+        &process.authority,
         region,
         heap.ident_hash(target),
         size,
@@ -621,7 +627,7 @@ pub fn region_register_disjoint_ranges(
         let id = interp
             .authority
             .register_range(
-                process.pid,
+                &process.authority,
                 region,
                 heap.ident_hash(target),
                 size,
@@ -689,7 +695,7 @@ pub fn region_register_subregion(
     }
     let Ok((subdivision, id)) = interp
         .authority
-        .register_subregion(process.pid, SubdivisionId(root.0))
+        .register_subregion(&process.authority, SubdivisionId(root.0))
     else {
         return Ok(PrimResult::Fail);
     };
@@ -744,7 +750,7 @@ pub fn region_unregister(
     {
         return Ok(PrimResult::Fail);
     }
-    match interp.authority.unregister(process.pid, id) {
+    match interp.authority.unregister(&process.authority, id) {
         Ok(()) => Ok(PrimResult::Return(control)),
         Err(_) => Ok(PrimResult::Fail),
     }
@@ -762,7 +768,7 @@ pub fn region_registered_footprints(
     let Some(region) = control_region(interp, heap, control)? else {
         return Ok(PrimResult::Fail);
     };
-    if !interp.authority.owns(process.pid, region) {
+    if !interp.authority.owns(&process.authority, region) {
         return Ok(PrimResult::Fail);
     }
     let valid: Vec<usize> = registrations(heap, control)?

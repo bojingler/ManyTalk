@@ -263,6 +263,42 @@ ownership domain, never a root set.
 - **Managed discard needs no enumeration** (§4.20): the region entry becomes `Discarded`, the
   endpoint record releases the root, and the collector reclaims what nothing reaches.
 
+## Amendment (ADR-017: turn authority, 2026-10-18)
+
+M3 slice A4.0 implements ADR-017 A.3 in this record's terms:
+
+- **`AuthorityContext.actor`** (`Option<u32>`, an `ActorId`) is set only by
+  `AuthorityContext::for_turn`; every other constructor leaves it `None`. The slow path
+  (`AuthorityTables::check`) gains one arm, `Domain::Actor(a) if ctx.actor == Some(a)`, before the
+  denials; the fast path and the dispatch order are unchanged, and a turn's caches start empty
+  because each turn is a fresh process (§13.2), so no verdict outlives a turn.
+- **`Principal`** (`mt_authority::tables`) is who exercises authority in a structural operation:
+  a pid and, during a turn, the actor. `owns`, `seal`, `register_subregion`, `register_range`,
+  `unregister` and `publish_escrow` take `impl Into<Principal>` (a bare pid is the process
+  principal, an `&AuthorityContext` carries its actor), so a turn seals and registers in its
+  actor's regions (§14.3, a transfer out). `Principal::domain` is the domain of a principal's new
+  regions: `OwnedRegion create` inside a turn creates a `Domain::Actor` region, which the actor
+  table records; a claim inside a turn moves the unit into the actor's domain.
+- The boundary engine's `Recipient::Actor(ActorId)` has the verdicts of `Recipient::Child`;
+  `ActorReference` is a protocol object (passes, stops the walk), `ActorControl` owner-bound and
+  `ActorMessage` never crosses. In transfer mode the engine descends into the published unit
+  whether a process or an actor owns it (a turn's transfer reply, slice A4.4).
+- **`AuthorityTables::transfer_to(region, unit, principal, recipient)`** (slice A4.4) moves a
+  sealed region straight from its owner to an actor at a transfer envelope's acceptance, inside a
+  world stop, after which the sender's caches are flushed (ADR-015 H4).
+- **Restoring an image's regions** (slice A4.6, ADR-017 H): `retire_regions(n)` fills the region
+  table to a saved image's region count with `Domain::Discarded` regions, `restore_region(domain,
+  tag)` recreates an actor region whose root subdivision carries its saved tag again, and
+  `retire_tags(next)` fills every other saved tag with a subdivision of no region (`NO_REGION`):
+  `check` denies such a tag, `region_of_tag` answers `None`. `persistable_region` says whether a
+  region can travel (plain: unsealed, outside escrow, no `RegionControl`, no subregion or range).
+- **A caller-supplied argument Array is read through the barrier** (A4.7 review): the primitives
+  that spread one into a send, an activation, an actor message or a new value
+  (`performWithArguments`, `blockValueWithArguments`, `safeCallableValueWithArguments`,
+  `valueFromFields`, `actorSend`) read its elements with the process's authority
+  (`primitives::read_arguments`) and signal `OwnershipError` before any effect; trusted reads
+  had let a retained alias into an actor-owned unit deliver its contents.
+
 ## Open questions
 
 At the acceptance review (2026-10-18):

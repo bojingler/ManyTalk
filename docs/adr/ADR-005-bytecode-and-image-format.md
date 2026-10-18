@@ -304,8 +304,9 @@ WS-B3: `Context >> tempAt:put:` had refused argument slots only and now reads th
 `mt_core::layout::RUNTIME_LAYOUT_VERSION` is **3**; the bytecode version stays 2 and the image
 format version 1 (the segments are unchanged). `manytalk verify` refuses an image of layout 2
 ("mismatch: runtime layout version") and `manytalk build` rebuilds it; `inspect` prints `layout
-version:   3` and `well-known classes: 52 of 52 present` (`crates/manytalk/tests/cli.rs`,
-`crates/mt-boot/tests/image_round_trip.rs`). What changed:
+version:   3` and `well-known classes: 52 of 52 present` — 60 of 60 once the actor classes of
+ADR-017 joined, below (`crates/manytalk/tests/cli.rs`, `crates/mt-boot/tests/image_round_trip.rs`).
+What changed:
 
 - **H0 bit 14** is the reference-free mark (ADR-001 amendment): set by completion, copied by the
   collector, saved and restored with the header words, and validated by the loader — a mark on an
@@ -326,6 +327,33 @@ version:   3` and `well-known classes: 52 of 52 present` (`crates/manytalk/tests
 - **Primitives.** The kernel table has 130 + 12 + 12 entries: `exportProjectionFor` (immutable
   read) and the §31 diagnostic `valueIsReferenceFree`; `valueClassDeclare` takes an optional
   fifth argument, the projection.
+
+## Implementation notes (runtime layout version 3, continued: M3 slice A4.0, 2026-10-18; ADR-017 amendment)
+
+The actor layouts of ADR-017 A.1 and H share version **3** with ADR-016 §2–3 above (ADR-017 H:
+two layout changes of one integration share the bump); WS-A4 built them beside WS-V and merged
+main before slice A4.3. The bytecode version stays 2. What changed:
+
+- **Well-known classes 52–59**, appended after ADR-016's 50–51 so that no position moves:
+  `ActorReference`, `ActorControl`, `ActorMessage`, `ActorFailureReport`, `MailboxFull`,
+  `ActorUnavailable`, `ActorTerminated`, `ActorSpec` (the corpus package `Kernel-Actors`);
+  `inspect` reports `well-known classes: 60 of 60 present`. (A4.0 had placed them at 50–57;
+  the merge with ADR-016 renumbered them, positions are build-time constants and no image of
+  the earlier numbering was ever published.)
+- **Runtime layouts** in `mt_core::layout`: `actor_reference` (`ACTOR`, `NAME`, `STATE`),
+  `actor_control` (`ACTOR`, `PRINCIPAL`, `REFERENCE`), `actor_message` (`SELECTOR`, `ARGUMENTS`,
+  `KIND`, `SENDER`) — all runtime-protected without corpus instance variables —,
+  `actor_failure_report` (a read-only identity object declared with `#instVars` in layout order,
+  like `Outcome`), `actor_spec` (the fields of the `ActorSpec` value in declaration order) and
+  `actor_table_entry`, the per-actor entry of persisted root 1 (filled from slice A4.6).
+- **Persisted roots 1 and 2** (slice A4.6, ADR-017 H): an image that carries actors has, after
+  the value-domain state, the actor table (a runtime-protected Array of `actor_table_entry`, in
+  actor-id order) and the authority marks `{ regionCount. nextTag }` (a runtime-protected Array of
+  two SmallIntegers) that the restore retires; `manytalk inspect` reports `persisted roots: 3`
+  and the actors. An image without actors keeps exactly one persisted root and is unchanged
+  byte for byte.
+- Images of version 2 are refused by `verify` (layout version mismatch) and rebuilt by `manytalk
+  build`.
 
 ## Consequences
 

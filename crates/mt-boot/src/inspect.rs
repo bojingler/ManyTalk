@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 
 use mt_bytecode::layout::method;
 use mt_core::layout::{
-    class_object, global_binding, globals_table, method_dictionary, special_objects, symbol_table,
-    well_known_classes,
+    actor_table_entry, class_object, global_binding, globals_table, method_dictionary,
+    special_objects, symbol_table, well_known_classes,
 };
 use mt_core::{ClassIndex, Format, Oop, Tag};
 use mt_heap::{Heap, HeapConfig, ImageError, ImageMeta, LoadedImage, MAGIC};
@@ -603,6 +603,73 @@ pub fn open_image(path: &Path) -> Result<OpenedImage, InspectError> {
     open_image_bytes(&bytes, HeapConfig::default().base)
 }
 
+/// One actor of an image's persisted actor table (ADR-017 H; persisted root 1), as `manytalk
+/// inspect` prints it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ActorSummary {
+    /// The actor's name, if it has one.
+    pub name: Option<String>,
+    /// `accepting` or `terminated`.
+    pub state: &'static str,
+    /// The mailbox capacity; `None` for an unbounded mailbox.
+    pub capacity: Option<i64>,
+    /// `reject` or `wait`.
+    pub admission: &'static str,
+    /// The actor's regions the image carries.
+    pub regions: usize,
+}
+
+impl fmt::Display for ActorSummary {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match &self.name {
+            Some(name) => write!(f, "'{name}'")?,
+            None => write!(f, "(unnamed)")?,
+        }
+        write!(f, " {}, mailbox ", self.state)?;
+        match self.capacity {
+            Some(capacity) => write!(f, "{capacity} ({})", self.admission)?,
+            None => write!(f, "unbounded")?,
+        }
+        let plural = if self.regions == 1 { "" } else { "s" };
+        write!(f, ", {} region{plural}", self.regions)
+    }
+}
+
+/// The actors of persisted root 1 (empty for an image without one).
+pub fn persisted_actors(view: &ImageView<'_>, roots: &[Oop]) -> Vec<ActorSummary> {
+    let Some(table) = roots.get(1) else {
+        return Vec::new();
+    };
+    view.slots(*table)
+        .into_iter()
+        .map(|entry| {
+            let int = |index| {
+                view.slot(entry, index)
+                    .and_then(|v| v.small_integer_value())
+            };
+            ActorSummary {
+                name: view
+                    .slot(entry, actor_table_entry::NAME)
+                    .and_then(|n| view.text(n)),
+                state: match int(actor_table_entry::STATE) {
+                    Some(0) => "accepting",
+                    Some(2) => "terminated",
+                    _ => "unknown",
+                },
+                capacity: int(actor_table_entry::CAPACITY),
+                admission: if int(actor_table_entry::ADMISSION) == Some(1) {
+                    "wait"
+                } else {
+                    "reject"
+                },
+                regions: view
+                    .slot(entry, actor_table_entry::REGION_TAGS)
+                    .map_or(0, |tags| view.slots(tags).len()),
+            }
+        })
+        .collect()
+}
+
 /// What `manytalk inspect` prints.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ImageReport {
@@ -624,8 +691,11 @@ pub struct ImageReport {
     pub objects: usize,
     /// Words of the heap segment's objects.
     pub heap_words: usize,
-    /// Persisted roots (the value-domain state is the first).
+    /// Persisted roots (the value-domain state is the first; the actor table and the authority
+    /// marks follow when the image carries actors, ADR-017 H).
     pub persisted_roots: usize,
+    /// The idle actors the image carries (persisted root 1).
+    pub actors: Vec<ActorSummary>,
     /// Size of the value-domain state root.
     pub value_state_bytes: usize,
     /// The restored value-domain state (`None` when the image carries none or the known
@@ -700,6 +770,10 @@ impl fmt::Display for ImageReport {
         match &self.value_state {
             Some(state) => writeln!(f, "value domains:    next nominal id {}", state.next_domain)?,
             None => writeln!(f, "value domains:    state absent or not restorable")?,
+        }
+        writeln!(f, "actors:           {}", self.actors.len())?;
+        for actor in &self.actors {
+            writeln!(f, "  {actor}")?;
         }
         writeln!(f, "descriptors:      {}", self.descriptors)?;
         writeln!(
@@ -802,6 +876,7 @@ pub fn inspect_image(bytes: &[u8]) -> Result<ImageReport, InspectError> {
         objects: view.object_count(),
         heap_words: heap.used_words(),
         persisted_roots: roots.len(),
+        actors: persisted_actors(&view, &roots),
         value_state_bytes,
         value_state,
         descriptors,

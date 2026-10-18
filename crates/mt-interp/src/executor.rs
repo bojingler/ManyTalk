@@ -46,6 +46,15 @@
 //! `RESULT`, the child record settles into the handle, and the terminated process's own
 //! endpoints are abandoned (§4.20.4) — a `Ready` unit goes to managed discard through
 //! `AuthorityTables::discard` — with their records freed once their producers have settled.
+//!
+//! # Turns (ADR-017 C.4)
+//!
+//! A turn of an actor settles exactly as a child, with two rules at result assembly: the init
+//! turn's result becomes the actor's behaviour, and a one-way turn's result is dropped without
+//! validation (nobody observes it); a request's reply is validated like a future's. After
+//! settlement proper and the slot's release, `Interpreter::finish_turn` reports a failed one-way
+//! turn, closes the actor after a failed init turn, and starts the next queued message on this
+//! worker (`mt_interp::actors`).
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -54,8 +63,7 @@ use std::time::{Duration, Instant};
 use mt_authority::boundary::{Mode, Recipient, validate};
 use mt_authority::{Domain, EndpointId, RegionId, UnitId};
 use mt_core::layout::{
-    cancellation_description, future_object, region_descriptor_object, task_object,
-    transfer_receiver, transfer_result, transfer_unit, well_known_classes,
+    cancellation_description, future_object, task_object, transfer_receiver, well_known_classes,
 };
 use mt_core::{
     AllocationClass, CheckpointId, ChildIdx, EndpointIdx, ErrorCategory, FaultOperation,
@@ -63,13 +71,13 @@ use mt_core::{
 };
 use mt_heap::{AllocRequest, Heap, Roots};
 use mt_ledger::{
-    ChildInit, EndpointState, MinimalFailure, Plan, Reason, Recipient as EndpointRecipient,
-    ResultMode, Settled, WaitList, flags as failure_flags,
+    ChildInit, EndpointState, MessageKind, MinimalFailure, Plan, Reason,
+    Recipient as EndpointRecipient, ResultMode, Settled, WaitList, flags as failure_flags,
 };
 use mt_process::{Process, Termination, WaitReason};
 use mt_sched::{Reach, Scheduler, SlotState};
 
-use crate::runtime::{rt_int, rt_set_slot, rt_slot, small};
+use crate::runtime::{rt_set_slot, small};
 use crate::{Interpreter, Step, VmError};
 
 /// The trusted failure encoder settlement runs at result assembly (ADR-011 F.2), installed by
@@ -242,18 +250,30 @@ impl<'vm> Executor<'vm> {
     /// state cannot change under the check; with several, a suspected deadlock is confirmed with
     /// the world stopped (every other worker parked or idle, so no wake or park is half done:
     /// a process between publishing `Waiting` and taking a wake that arrived meanwhile would
-    /// otherwise look parked for good).
+    /// otherwise look parked for good). When a wait chain involves an actor, the report goes on
+    /// in the terms of ADR-017 F.2 ("actor 'A' (turn 12) waits for #ping to 'B' (active, turn
+    /// 15); …").
     fn deadlock(&mut self) -> Option<String> {
         self.sched.deadlock_report()?;
-        if matches!(self.sched.mode(), mt_sched::Mode::Reference { .. }) {
-            return self.sched.deadlock_report();
-        }
         let sched = Arc::clone(&self.sched);
+        let ledger = Arc::clone(&self.interp.ledger);
+        let full = |heap: &Heap| {
+            let mut report = sched.deadlock_report()?;
+            if let Some(actors) =
+                crate::actor_diagnostics::describe_actor_waits(&ledger, &sched, heap)
+            {
+                report.push_str("; wait chains: ");
+                report.push_str(&actors);
+            }
+            Some(report)
+        };
+        if matches!(self.sched.mode(), mt_sched::Mode::Reference { .. }) {
+            return full(self.heap);
+        }
         let mut report = None;
         let interp: &mut Interpreter = self.interp;
         let mut roots: [&mut dyn Roots; 1] = [interp];
-        self.heap
-            .quiesce(&mut roots, |_, _| report = sched.deadlock_report());
+        self.heap.quiesce(&mut roots, |heap, _| report = full(heap));
         report
     }
 
@@ -317,6 +337,7 @@ impl<'vm> Executor<'vm> {
                 control_principal: pid,
                 result_mode: ResultMode::Repeated,
                 parent: None,
+                actor: None,
             },
         );
         self.interp.bind_handle_child(self.heap, handle, idx)?;
@@ -328,6 +349,30 @@ impl<'vm> Executor<'vm> {
         self.interp.world_outcomes().remove(&pid.0);
         self.sched.spawn(process, band, PoolId::DEFAULT);
         Ok(pid)
+    }
+
+    /// A one-way send from the host to the actor `reference` names (ADR-017 J: `manytalk serve`
+    /// stops the web listener with `#stop`): the admission sequence of B.2 with the host as the
+    /// sender, `args` admissible for the actor and as many as `selector` takes. A full mailbox
+    /// refuses (the host never waits); an idle actor's turn starts at once and runs under this
+    /// executor's loop. Answers why nothing was accepted, if nothing was.
+    pub fn send_to_actor(
+        &mut self,
+        reference: Oop,
+        selector: &str,
+        args: &[Oop],
+    ) -> Result<Result<(), crate::actors::Undelivered>, VmError> {
+        let Some(aid) = self.interp.actor_of_reference(self.heap, reference) else {
+            return Ok(Err(crate::actors::Undelivered::Unavailable));
+        };
+        let Some(selector) = self.interp.symbol_named(self.heap, selector) else {
+            return Err(VmError::MissingSelector("the selector of a host-side send"));
+        };
+        if self.interp.selector_arity(self.heap, selector)? != args.len() {
+            return Ok(Err(crate::actors::Undelivered::Inadmissible));
+        }
+        self.interp
+            .deliver_actor_message(self.heap, &mut [], aid, selector, args, Pid(0))
     }
 
     /// Takes a settled process out of its slot so the host can re-arm it
@@ -547,6 +592,12 @@ impl<'vm> Executor<'vm> {
     /// proper. Cancellation is masked from here on (§8.4: mandatory settlement).
     pub fn settle(&mut self, pid: Pid, mut process: Box<Process>, raw: Step) {
         process.cancel.mask_depth += 1;
+        // A process that ends while it waits for mailbox capacity, or holds a slot handed to
+        // it, gives both up (ADR-017 B.5): the slot passes to the next waiting sender. One
+        // atomic load while no sender waits anywhere.
+        if let Some(next) = self.interp.ledger.release_sender(pid) {
+            self.sched.wake(next);
+        }
         self.settle_from(pid, process, raw, SettlePhase::Assemble);
     }
 
@@ -603,6 +654,7 @@ impl<'vm> Executor<'vm> {
         let settled = with_payload(settled, self.interp.scratch[mark]);
         let raw = with_raw_oop(raw, self.interp.scratch[mark + 1]);
         self.interp.scratch.truncate(mark);
+        let turn = process.turn.zip(process.child);
         if let Some(idx) = process.child {
             if let Some(ep) = process.transfer_endpoint {
                 self.settle_endpoint(ep, &settled);
@@ -630,6 +682,28 @@ impl<'vm> Executor<'vm> {
             self.sched.terminal(pid, Some(process));
         } else {
             // A child: its handle carries the outcome; the process and its slot go.
+            // The turn end (ADR-017 C.4) comes first, outside every zone: a failure is
+            // reported, the next queued message starts on this worker. Nothing allocated since
+            // the outcome was assembled, so its description is still valid here; the settled
+            // process is the allocation context (and a root) of the reports. It runs before the
+            // slot is forgotten: the slot still reads `Running` while the next turn is
+            // materialised, so a deadlock check that stops the world at one of these
+            // allocations sees progress instead of an actor whose next turn exists nowhere yet
+            // (ADR-011 A.2).
+            if let Some((turn, idx)) = turn {
+                let failure = match settled {
+                    Settled::Failed(description, _) => Some(description),
+                    Settled::Succeeded(_) | Settled::Cancelled(_) => None,
+                };
+                if let Err(error) =
+                    self.interp
+                        .finish_turn(self.heap, &mut process, turn, idx, failure)
+                {
+                    self.interp
+                        .host_mut()
+                        .report_unhandled(&format!("actor turn end failed: {error}"));
+                }
+            }
             drop(process);
             self.sched.forget_settled(pid);
         }
@@ -638,6 +712,24 @@ impl<'vm> Executor<'vm> {
     /// Result assembly (C.3, F): the outcome to settle, or a checkpoint hold.
     fn assemble(&mut self, pid: Pid, process: &mut Process, raw: &Step) -> Assembled {
         let origin = pid.0;
+        // ADR-017 C.4: the init turn's result is the behaviour, a one-way turn's result is
+        // observed by nobody; a request's reply is validated below like a future's result.
+        if let (Some(turn), Step::Done(v)) = (process.turn, raw) {
+            match turn.kind {
+                MessageKind::Init => {
+                    let behaviour = *v;
+                    self.interp.ledger.with_actor(turn.actor, |r| {
+                        r.behaviour = behaviour;
+                        r.initialized = true;
+                    });
+                    return Assembled::Settled(Settled::Succeeded(self.interp.nil));
+                }
+                MessageKind::Send => {
+                    return Assembled::Settled(Settled::Succeeded(self.interp.nil));
+                }
+                MessageKind::Request => {}
+            }
+        }
         let result_mode = match (process.child, process.transfer_endpoint) {
             (Some(_), Some(ep)) => ResultMode::Transfer(ep),
             _ => ResultMode::Repeated,
@@ -788,33 +880,7 @@ impl<'vm> Executor<'vm> {
 
     /// The region, unit and root a `TransferResult` names, or `None` for anything else.
     fn transfer_result_parts(&self, result: Oop) -> Option<(RegionId, UnitId, Oop)> {
-        let (interp, heap) = (&*self.interp, &*self.heap);
-        if !interp.is_instance_of_well_known(heap, result, well_known_classes::TRANSFER_RESULT)
-            || heap.len(result) < transfer_result::SLOT_COUNT
-        {
-            return None;
-        }
-        let unit = rt_slot(heap, result, transfer_result::UNIT).ok()?;
-        let root = rt_slot(heap, result, transfer_result::ROOT).ok()?;
-        if !interp.is_instance_of_well_known(heap, unit, well_known_classes::TRANSFER_UNIT)
-            || heap.len(unit) < transfer_unit::SLOT_COUNT
-        {
-            return None;
-        }
-        let descriptor = rt_slot(heap, unit, transfer_unit::REGION).ok()?;
-        if !descriptor.is_reference()
-            || !heap.format(descriptor).holds_oops()
-            || heap.len(descriptor) < region_descriptor_object::REGION_ID + 1
-        {
-            return None;
-        }
-        let region = rt_int(heap, descriptor, region_descriptor_object::REGION_ID).ok()?;
-        let unit_id = rt_int(heap, unit, transfer_unit::UNIT).ok()?;
-        Some((
-            RegionId(u32::try_from(region).ok()?),
-            UnitId(u32::try_from(unit_id).ok()?),
-            root,
-        ))
+        self.interp.transfer_result_parts(self.heap, result)
     }
 
     /// Arrives at a runtime-internal settlement checkpoint (A.1); `Some(id)` when it holds.
@@ -857,8 +923,11 @@ impl<'vm> Executor<'vm> {
                 "the result of a transfer-mode child must be a TransferResult (§4.18.2)",
             ));
         };
+        // The producer's principal: the child itself, or for a request in transfer mode the
+        // turn, whose regions are its actor's (ADR-017 D.1, A.3).
+        let principal = mt_authority::Principal::of(&process.authority);
         let owned = self.interp.authority.region(region).is_some_and(|r| {
-            r.domain == Domain::Process(pid.0) && r.sealed == Some(unit) && r.escrow.is_none()
+            principal.holds(r.domain) && r.sealed == Some(unit) && r.escrow.is_none()
         });
         if !owned {
             return Assembled::Settled(self.boundary_failure(
@@ -874,7 +943,7 @@ impl<'vm> Executor<'vm> {
                     ledger.note_discarded_unit();
                 }
                 self.interp
-                    .quiesce(self.heap, process, &[Domain::Process(pid.0)]);
+                    .quiesce(self.heap, process, &[principal.domain()]);
                 // The handshake is a GC point: `nil` is read afresh.
                 return Assembled::Settled(Settled::Succeeded(self.interp.nil));
             }
@@ -935,7 +1004,7 @@ impl<'vm> Executor<'vm> {
         if self
             .interp
             .authority
-            .publish_escrow(region, unit, pid.0, EndpointId(ep.slot))
+            .publish_escrow(region, unit, principal, EndpointId(ep.slot))
             .is_err()
         {
             return Assembled::Settled(
@@ -946,7 +1015,7 @@ impl<'vm> Executor<'vm> {
         let mark = self.interp.scratch.len();
         self.interp.scratch.push(root);
         self.interp
-            .quiesce(self.heap, process, &[Domain::Process(pid.0)]);
+            .quiesce(self.heap, process, &[principal.domain()]);
         let root = self.interp.scratch[mark];
         self.interp.scratch.truncate(mark);
         let nil = self.interp.nil;
@@ -991,7 +1060,7 @@ impl<'vm> Executor<'vm> {
                 ledger.note_discarded_unit();
             }
             self.interp
-                .quiesce(self.heap, process, &[Domain::Process(pid.0)]);
+                .quiesce(self.heap, process, &[principal.domain()]);
             return Assembled::Settled(Settled::Succeeded(self.interp.nil));
         };
         let reach = match reach {

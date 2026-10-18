@@ -74,6 +74,9 @@
 //! drives processes through [`executor::Executor`]; a process a host steps itself outside the
 //! scheduler is rooted with [`Interpreter::park`]; host handles live in [`Interpreter::pinned`].
 
+pub mod actor_diagnostics;
+pub mod actor_persistence;
+pub mod actors;
 pub mod blocks;
 pub mod capture;
 pub mod exec;
@@ -429,6 +432,8 @@ pub struct Interpreter {
     pub world: Arc<World>,
     /// The Symbols settlement writes.
     pub(crate) outcome_symbols: OutcomeSymbols,
+    /// The Symbols and selectors of the actor machinery (ADR-017; `actors`).
+    pub(crate) actor_symbols: actors::ActorSymbols,
     /// The trusted failure encoder settlement runs at result assembly (ADR-011 F.2), installed
     /// by `mt_facilities::install`; without one a failed child's `OUTCOME` carries the
     /// exception's class object (the slice-1 stand-in).
@@ -560,6 +565,7 @@ impl Interpreter {
             ledger,
             world,
             outcome_symbols: OutcomeSymbols::default(),
+            actor_symbols: actors::ActorSymbols::default(),
             failure_encoder,
             settling: false,
             registry,
@@ -585,6 +591,9 @@ impl Interpreter {
         interp.well_known = runtime::resolve_well_known(heap, &interp);
         interp.known = runtime::known_classes(&interp);
         interp.resolve_outcome_symbols(heap);
+        let mut actor_symbols = interp.actor_symbols;
+        actor_symbols.resolve(heap, &interp);
+        interp.actor_symbols = actor_symbols;
         interp
     }
 
@@ -1138,6 +1147,7 @@ impl Roots for Interpreter {
             visitor(slot);
         }
         self.outcome_symbols = symbols;
+        self.actor_symbols.trace(visitor);
         // The shared state, the scheduler's processes and the ledger's records: once per
         // collection, by the host's interpreter (see `traces_shared`).
         if self.traces_shared {

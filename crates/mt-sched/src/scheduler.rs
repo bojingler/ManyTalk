@@ -2271,6 +2271,27 @@ impl Scheduler {
 
     // --- diagnostics ---
 
+    /// The wait edge of every parked process (§31.1; ADR-017 F.2): its pid, what it waits on
+    /// and the actor whose turn it runs, if any, in pid order. A process a worker runs has no
+    /// edge; the caller runs inside a world stop under the parallel executor, so the edges form
+    /// one consistent snapshot.
+    pub fn wait_edges(&self) -> Vec<(Pid, WaitReason, Option<mt_core::ActorId>)> {
+        let mut pids = self.pids();
+        pids.sort_unstable_by_key(|p| p.0);
+        pids.into_iter()
+            .filter_map(|pid| {
+                let slot = self.slot(pid)?;
+                if slot.state() != SlotState::Waiting {
+                    return None;
+                }
+                let process = lock(&slot.process);
+                let process = process.as_deref()?;
+                let reason = process.wait_edge?;
+                Some((pid, reason, process.turn.map(|t| t.actor)))
+            })
+            .collect()
+    }
+
     /// One row per process that has a slot (`processesSnapshot`).
     pub fn snapshot(&self) -> Vec<ProcessInfo> {
         self.pids()

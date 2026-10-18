@@ -96,7 +96,11 @@ versioned-cell protocol of §5 below; private region → tag-set probe (two load
 then direct access. A miss refills the sets in one cold call and re-executes the bytecode; the
 slow path walks subdivision → region → grant tree → the process's leases and fails with
 `OwnershipError` before touching contents. Measured cost of the barrier: 2.2–2.4 % in
-dispatch-bound interpreter code (ADR-002 Evidence).
+dispatch-bound interpreter code (ADR-002 Evidence). A primitive reads a caller-supplied object
+through the barrier too: the argument Arrays that `perform:withArguments:`, both
+`valueWithArguments:`, `fromFields:` and an actor send spread are read with the process's
+authority (`primitives::read_arguments`), so a retained alias cannot launder contents through a
+trusted read (ADR-002 notes, ADR-017 review fixes).
 
 Suspending authority through retained aliases (§4.15.6) uses a **quiescence handshake**: the
 grant is marked pending, every worker executing an affected principal flushes its authority
@@ -227,6 +231,20 @@ the actor; mailboxes reject (`MailboxFull`) or let senders wait with a FIFO hand
 and `waitChains` present known wait edges and cycles (§31.1); idle actors travel in the image as a
 persisted root under their original region tags. `Transcript`, `SystemChangeNotifier` and the web
 listener become actors (ADR-014 §5), the listener with a clean stop.
+WS-A4 builds the actor core slice by slice: the vocabulary (A4.0) is `mt_ledger::actors` (the
+actor table beside the child records), `AuthorityContext.actor` with `Principal` in
+`mt-authority`, `Process.turn`, the actor layouts of runtime layout version 3 and the corpus
+package `Kernel-Actors`. Turns (A4.1) live in `mt_interp::actors`: a message accepted while its
+actor is idle starts at once in its sender's primitive (`start_turn`), a turn's settlement ends
+with `finish_turn` on the settling worker, which reports a failed one-way turn and starts the next
+queued message there; the actor primitives are implemented beside that machinery and registered
+by `mt-facilities`. The diagnostics of §31.1 (A4.5) are `mt_interp::actor_diagnostics`: the wait
+chains are computed from `Scheduler::wait_edges` and the ledger without allocating — inside a world
+stop for `RuntimeDiagnostics waitChains`, inside the executor's quiescence for the deadlock
+report, which names actor cycles. Idle actors travel in the image (A4.6,
+`mt_interp::actor_persistence`): the build drains the boot phase, saves the actor table and the
+authority marks as persisted roots 1 and 2, and opening the image retires every saved region id
+and tag except the actor regions' tags, which are restored.
 
 ## 5. Transactions (ADR-006)
 

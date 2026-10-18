@@ -54,7 +54,20 @@ pub use frame::{
     FaultCompletion, Frame, FrameKind, FrameRef, Marker, NativeKind, Pending, TempLocation,
     Termination,
 };
-pub use mt_ledger::WaitList;
+pub use mt_ledger::{MessageKind, WaitList};
+
+/// What makes a process a turn of an actor (§13.2; ADR-017 C.1): the actor and the kind of the
+/// message the turn runs. Set when the turn's process is materialised (`Interpreter::start_turn`)
+/// and read by settlement, which ends the turn (C.4): an init turn's result becomes the
+/// behaviour, a one-way turn's failure is reported, a request's outcome is published. The turn's
+/// authority is its [`AuthorityContext`]'s `actor` (A.3), not this record.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Turn {
+    /// The actor.
+    pub actor: ActorId,
+    /// The kind of message the turn runs.
+    pub kind: MessageKind,
+}
 
 /// Why a process is parked (ADR-011 B.1): the §31.1 wait edge, carried by
 /// [`Process::wait_edge`] while the process waits and by [`Process::last_wait`] once woken.
@@ -238,6 +251,9 @@ pub struct Process {
     /// acceptance; `None` for a repeated result. A copy of the ledger record's result mode, so
     /// that settlement does not look the record up for it.
     pub transfer_endpoint: Option<mt_core::EndpointIdx>,
+    /// The actor turn this process runs (ADR-017 C), fixed when the turn starts; `None` for
+    /// every other process.
+    pub turn: Option<Turn>,
     generation: u64,
 }
 
@@ -266,6 +282,7 @@ impl Process {
             hosted: false,
             marked_running: false,
             transfer_endpoint: None,
+            turn: None,
             generation: 0,
         }
     }

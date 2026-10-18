@@ -35,7 +35,7 @@
 
 use std::sync::Arc;
 
-use mt_authority::{Domain, RegionId, UnitId};
+use mt_authority::{Domain, Principal, RegionId, UnitId};
 use mt_core::layout::{
     region_descriptor_object, transfer_receiver as tr, transfer_result, transfer_unit as tu,
     well_known_classes as w,
@@ -298,7 +298,7 @@ fn claim_ready(
     }
     if interp
         .authority
-        .claim_escrow(region, unit, Domain::Process(process.pid))
+        .claim_escrow(region, unit, Principal::of(&process.authority).domain())
         .is_err()
     {
         return signal_well_known(
@@ -457,8 +457,9 @@ pub fn result_create(
     if record.sealed != Some(unit) {
         return fail();
     }
-    if record.domain != Domain::Process(process.pid) {
-        // The body signals `OwnershipError` (§4.18.2: the producer must own the whole unit).
+    if !Principal::of(&process.authority).holds(record.domain) {
+        // The body signals `OwnershipError` (§4.18.2: the producer must own the whole unit;
+        // a turn produces from a region of its actor, ADR-017 A.3).
         return fail();
     }
     let root_ok = !root.is_reference() || {

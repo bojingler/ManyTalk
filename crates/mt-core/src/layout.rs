@@ -20,11 +20,16 @@ use crate::Format;
 /// 32–49, the facility layouts ([`future_object`] to [`transfer_receiver`]),
 /// [`process_object::BAND`] and [`exception_object::CAUSE`].
 ///
-/// 3 since ADR-016 §2–3 (ADR-005 note "runtime layout version 3"): FORMAT bit 14 of H0 is the
-/// reference-free mark (`crate::Header0::REFERENCE_FREE`), the class object gained
-/// [`class_object::EXPORT_PROJECTION`] (16 runtime slots), the descriptor
-/// [`export_projection`] and the value [`projected_description`] are new layouts, and the
-/// well-known classes 50–51 are `ExportProjection` and `ProjectedDescription`.
+/// 3 since ADR-016 §2–3 and milestone M3, one shared bump (ADR-005 notes "runtime layout
+/// version 3"; ADR-017 H): FORMAT bit 14 of H0 is the reference-free mark
+/// (`crate::Header0::REFERENCE_FREE`), the class object gained
+/// [`class_object::EXPORT_PROJECTION`] (16 runtime slots), the descriptor [`export_projection`]
+/// and the value [`projected_description`] are new layouts, the well-known classes 50–51 are
+/// `ExportProjection` and `ProjectedDescription` (ADR-016) and 52–59 the actor classes
+/// (ADR-017 A.1), with the actor layouts ([`actor_reference`] to [`actor_spec`]), the
+/// persisted actor table ([`actor_table_entry`], persisted root 1) and the authority marks
+/// `{ regionCount. nextTag }` (persisted root 2), both present only in an image that carries
+/// actors (ADR-017 H).
 pub const RUNTIME_LAYOUT_VERSION: u16 = 3;
 
 /// Ownership tags (H1 LEAF_SUBDIVISION, ADR-002) of the objects an image contains. `0` is
@@ -177,8 +182,25 @@ pub mod well_known_classes {
     /// `ProjectedDescription`: the value the trusted encoder produces through a projection
     /// (ADR-016 §3; layout version 3).
     pub const PROJECTED_DESCRIPTION: usize = 51;
+    /// `ActorReference` (ADR-017 A.1; positions 52–59 are M3's, layout version 3, after
+    /// ADR-016's two): the shareable identity of an actor, a protocol object.
+    pub const ACTOR_REFERENCE: usize = 52;
+    /// `ActorControl`: the owner-bound control handle of an actor.
+    pub const ACTOR_CONTROL: usize = 53;
+    /// `ActorMessage`: an accepted message between acceptance and turn start (runtime only).
+    pub const ACTOR_MESSAGE: usize = 54;
+    /// `ActorFailureReport`: what an actor's reporter receives (§15.4).
+    pub const ACTOR_FAILURE_REPORT: usize = 55;
+    /// `MailboxFull` (Companion §3.2).
+    pub const MAILBOX_FULL: usize = 56;
+    /// `ActorUnavailable` (Companion §3.7, §15.8).
+    pub const ACTOR_UNAVAILABLE: usize = 57;
+    /// `ActorTerminated` (§15.5: a request whose turn termination prevented).
+    pub const ACTOR_TERMINATED: usize = 58;
+    /// `ActorSpec`: the value describing an actor to spawn.
+    pub const ACTOR_SPEC: usize = 59;
     /// Number of well-known classes.
-    pub const COUNT: usize = 52;
+    pub const COUNT: usize = 60;
 
     /// Corpus class name at each position.
     pub const NAMES: [&str; COUNT] = [
@@ -234,6 +256,14 @@ pub mod well_known_classes {
         "InvalidCapture",
         "ExportProjection",
         "ProjectedDescription",
+        "ActorReference",
+        "ActorControl",
+        "ActorMessage",
+        "ActorFailureReport",
+        "MailboxFull",
+        "ActorUnavailable",
+        "ActorTerminated",
+        "ActorSpec",
     ];
 }
 
@@ -990,6 +1020,127 @@ pub mod transfer_receiver {
     pub const SLOT_COUNT: usize = 4;
 }
 
+/// An `ActorReference` (ADR-017 A.1; §13, §15.8): the shareable identity of one actor. Every
+/// holder holds the same object, so `==` is actor identity, and it stays valid after
+/// termination. Runtime-protected (tag 0); the corpus reaches the slots through the `actor*`
+/// primitives. A boundary passes it as a protocol object and stops the walk (ADR-011 C.5): a
+/// reference reaches the actor only through `actorSend` and grants no turn authority (§14.1).
+pub mod actor_reference {
+    /// SmallInteger: the `ActorId` (the index of the ledger's actor table).
+    pub const ACTOR: usize = 0;
+    /// The spawn name (a String value), or `nil`.
+    pub const NAME: usize = 1;
+    /// Reserved, always `nil`. ADR-017 A.1 had it cache the lifecycle Symbol at the
+    /// transitions; written outside the actor's lock, the cache could end wrong under the
+    /// parallel executor, and nothing read it — `actorState` reads the ledger's record, the only
+    /// state (A4.7 review).
+    pub const STATE: usize = 2;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 3;
+}
+
+/// An `ActorControl` (ADR-017 A.1, E.2): the owner-bound control handle of an actor, answered
+/// by `Actor spawn:` to the spawner and by `Actor currentControl` to a turn of the actor.
+/// Runtime-protected; every use checks [`actor_control::PRINCIPAL`] against the active process
+/// (`OwnershipError` otherwise) and a boundary rejects it (ADR-011 C.5, like a `Task`).
+pub mod actor_control {
+    /// SmallInteger: the `ActorId`.
+    pub const ACTOR: usize = 0;
+    /// SmallInteger: the pid of the principal (the spawner, or the turn that asked).
+    pub const PRINCIPAL: usize = 1;
+    /// The [`super::actor_reference`].
+    pub const REFERENCE: usize = 2;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 3;
+}
+
+/// An `ActorMessage` (ADR-017 A.1, B.2, C.5): one accepted message between acceptance and turn
+/// start, and the receiver of the turn's entry send `runOn:`. Runtime-protected and never
+/// answered to the sender: its arguments are copied into a runtime-protected Array at
+/// acceptance, so the sender can neither read nor change the message afterwards (§15.2).
+pub mod actor_message {
+    /// Symbol: the selector the turn performs.
+    pub const SELECTOR: usize = 0;
+    /// A runtime-protected Array of the validated arguments.
+    pub const ARGUMENTS: usize = 1;
+    /// Symbol `#init`, `#send` or `#request`.
+    pub const KIND: usize = 2;
+    /// SmallInteger: the sender's pid, the trace link of §13.3 (identity only).
+    pub const SENDER: usize = 3;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 4;
+}
+
+/// `ActorFailureReport` instances (ADR-017 C.6, E.2; §15.4): the corpus `#instVars : [ 'actor',
+/// 'selector', 'kind', 'description' ]`. A read-only identity object (tag
+/// [`crate::Tag::VALUE`]) that the runtime builds after a one-way turn failed (`#failed`, with
+/// the safe `FailureDescription`) or after closing discarded an unstarted one-way message
+/// (`#discarded`, selector only), and sends to the actor's reporter.
+pub mod actor_failure_report {
+    /// The [`super::actor_reference`] of the reporting actor.
+    pub const ACTOR: usize = 0;
+    /// Symbol: the selector of the failed or discarded message.
+    pub const SELECTOR: usize = 1;
+    /// Symbol `#failed` or `#discarded`.
+    pub const KIND: usize = 2;
+    /// The `FailureDescription` of a failed turn, or `nil`.
+    pub const DESCRIPTION: usize = 3;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 4;
+}
+
+/// `ActorSpec` values (ADR-017 E.1): the corpus `#fields : [ #name, #capacity, #admission,
+/// #pool, #priority, #reporter, #arguments ]`, read by position by `actorSpawn`.
+pub mod actor_spec {
+    /// A String value naming the actor, or `nil`.
+    pub const NAME: usize = 0;
+    /// A positive SmallInteger mailbox capacity, or `nil` for an unbounded mailbox (Companion
+    /// §3.1).
+    pub const CAPACITY: usize = 1;
+    /// Symbol `#reject` or `#wait` (Companion §3.2), or `nil` for `#reject`.
+    pub const ADMISSION: usize = 2;
+    /// Symbol `#default` or `#secondary`, or `nil` for the spawner's pool (§13.3, §6.6).
+    pub const POOL: usize = 3;
+    /// SmallInteger band 0–2, or `nil` for the spawner's band.
+    pub const PRIORITY: usize = 4;
+    /// The reporter of one-way failures: an `ActorReference`, or `nil` (§15.4).
+    pub const REPORTER: usize = 5;
+    /// The argument of `newActorBehaviour:` (deeply shareable), or `nil`.
+    pub const ARGUMENTS: usize = 6;
+    /// Number of fields.
+    pub const SLOT_COUNT: usize = 7;
+}
+
+/// One entry of the persisted actor table (ADR-017 H; persisted root 1 of an image): a
+/// runtime-protected Array per actor, in actor-id order, so an image carries its idle actors.
+pub mod actor_table_entry {
+    /// The [`super::actor_reference`].
+    pub const REFERENCE: usize = 0;
+    /// The behaviour object (actor-owned).
+    pub const BEHAVIOUR: usize = 1;
+    /// A runtime-protected Array of SmallIntegers: the root tags of the actor's regions, home
+    /// first.
+    pub const REGION_TAGS: usize = 2;
+    /// SmallInteger: the lifecycle state (0 accepting, 1 closing, 2 terminated).
+    pub const STATE: usize = 3;
+    /// SmallInteger capacity, or `nil` for an unbounded mailbox.
+    pub const CAPACITY: usize = 4;
+    /// SmallInteger: 0 reject, 1 wait.
+    pub const ADMISSION: usize = 5;
+    /// SmallInteger: the pool (0 default, 1 secondary).
+    pub const POOL: usize = 6;
+    /// SmallInteger: the band.
+    pub const BAND: usize = 7;
+    /// The name, or `nil`.
+    pub const NAME: usize = 8;
+    /// The reporter, or `nil`.
+    pub const REPORTER: usize = 9;
+    /// The declared initialization environment, or `nil` (empty in M3, ADR-017 open question 5).
+    pub const ENVIRONMENT: usize = 10;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 11;
+}
+
 /// The format of the special-objects array and the other plain pointer objects of this module.
 pub const POINTER_FORMAT: Format = Format::Pointers;
 
@@ -1038,10 +1189,14 @@ mod tests {
         assert_eq!(FUTURE, 32);
         assert_eq!(NAMES[FUTURE], "Future");
         assert_eq!(NAMES[INVALID_CAPTURE], "InvalidCapture");
-        // Layout version 3 appended ADR-016's two after them.
+        // Layout version 3 appended ADR-016's two after them, then ADR-017's actor classes.
         assert_eq!(NAMES[EXPORT_PROJECTION], "ExportProjection");
         assert_eq!(NAMES[PROJECTED_DESCRIPTION], "ProjectedDescription");
-        assert_eq!(COUNT, 52);
+        assert_eq!(ACTOR_REFERENCE, 52);
+        assert_eq!(NAMES[ACTOR_REFERENCE], "ActorReference");
+        assert_eq!(NAMES[ACTOR_SPEC], "ActorSpec");
+        assert_eq!(NAMES[MAILBOX_FULL], "MailboxFull");
+        assert_eq!(COUNT, 60);
         let mut sorted = NAMES.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
@@ -1247,6 +1402,79 @@ mod tests {
         states.sort_unstable();
         states.dedup();
         assert_eq!(states.len(), 3, "orec states are distinct");
+    }
+
+    #[test]
+    fn actor_layouts_are_dense() {
+        distinct(
+            &[
+                actor_reference::ACTOR,
+                actor_reference::NAME,
+                actor_reference::STATE,
+            ],
+            actor_reference::SLOT_COUNT,
+        );
+        distinct(
+            &[
+                actor_control::ACTOR,
+                actor_control::PRINCIPAL,
+                actor_control::REFERENCE,
+            ],
+            actor_control::SLOT_COUNT,
+        );
+        distinct(
+            &[
+                actor_message::SELECTOR,
+                actor_message::ARGUMENTS,
+                actor_message::KIND,
+                actor_message::SENDER,
+            ],
+            actor_message::SLOT_COUNT,
+        );
+        distinct(
+            &[
+                actor_failure_report::ACTOR,
+                actor_failure_report::SELECTOR,
+                actor_failure_report::KIND,
+                actor_failure_report::DESCRIPTION,
+            ],
+            actor_failure_report::SLOT_COUNT,
+        );
+        distinct(
+            &[
+                actor_spec::NAME,
+                actor_spec::CAPACITY,
+                actor_spec::ADMISSION,
+                actor_spec::POOL,
+                actor_spec::PRIORITY,
+                actor_spec::REPORTER,
+                actor_spec::ARGUMENTS,
+            ],
+            actor_spec::SLOT_COUNT,
+        );
+        use actor_table_entry::*;
+        distinct(
+            &[
+                REFERENCE,
+                BEHAVIOUR,
+                REGION_TAGS,
+                STATE,
+                CAPACITY,
+                ADMISSION,
+                POOL,
+                BAND,
+                NAME,
+                REPORTER,
+                ENVIRONMENT,
+            ],
+            SLOT_COUNT,
+        );
+    }
+
+    #[test]
+    fn layout_version_3_adds_the_actors() {
+        assert_eq!(RUNTIME_LAYOUT_VERSION, 3);
+        assert_eq!(well_known_classes::COUNT, 60);
     }
 
     #[test]

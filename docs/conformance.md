@@ -729,7 +729,12 @@ resident size of 333 MB (load average 3.9–5.5; 170 tests and 519 s before M2's
 and 524 s before the merge with ADR-012 to ADR-014). ADR-016's two classes bring the selection
 to 201 tests: 200 seeds took 86 s under 15 workers (193 passing, the 8 fault-injection tests
 skipped), and the fault-injection build's 20 tests (`ConformanceExhaustionTest` and
-`ExportProjectionTest`) 5 s (WS-V, 2026-10-18). The whole suite takes 82 s per seed in
+`ExportProjectionTest`) 5 s (WS-V, 2026-10-18). WS-A4's H5 test
+(`HandOverTest >> testActorTurnsHandOverTheBehaviour`, ADR-015 notes) brings the selection to
+202 tests; with `ActorTest` beside it (45 tests, which ADR-017 L adds to the stage-3 soak), 247
+tests took 107 s over 200 seeds under 15 workers (238 passing, 9 skipped), with
+`--ledger-actors 100000` because actor records are never freed (ADR-017 open question 4; WS-A4,
+2026-10-18). The whole suite takes 82 s per seed in
 parallel mode, because a few Kernel and Web-Server tests run for seconds, so 1000 seeds of it
 would take a day.
 The full suite runs once under each executor instead: `manytalk test --parallel --timeout 120`

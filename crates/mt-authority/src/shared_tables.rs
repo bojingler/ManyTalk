@@ -17,8 +17,8 @@ use crate::barrier::AccessFault;
 use crate::boundary::BoundaryKinds;
 use crate::context::{Access, AuthorityContext};
 use crate::tables::{
-    AuthorityTables, Domain, EndpointId, FootprintId, FootprintRecord, Region, RegionId,
-    Subdivision, SubdivisionId, UnitId,
+    AuthorityTables, Domain, EndpointId, FootprintId, FootprintRecord, Principal, Region, RegionId,
+    RestoreError, Subdivision, SubdivisionId, UnitId,
 };
 
 /// The authority tables behind a reader-writer lock; see the module documentation.
@@ -106,8 +106,8 @@ impl SharedTables {
     }
 
     /// [`AuthorityTables::owns`].
-    pub fn owns(&self, pid: u32, region: RegionId) -> bool {
-        self.read().owns(pid, region)
+    pub fn owns(&self, principal: impl Into<Principal>, region: RegionId) -> bool {
+        self.read().owns(principal, region)
     }
 
     /// [`AuthorityTables::set_region_control`].
@@ -128,7 +128,7 @@ impl SharedTables {
     /// [`AuthorityTables::register_subregion`].
     pub fn register_subregion(
         &self,
-        principal: u32,
+        principal: impl Into<Principal>,
         parent: SubdivisionId,
     ) -> Result<(SubdivisionId, FootprintId), ErrorCategory> {
         self.write().register_subregion(principal, parent)
@@ -137,7 +137,7 @@ impl SharedTables {
     /// [`AuthorityTables::register_range`].
     pub fn register_range(
         &self,
-        principal: u32,
+        principal: impl Into<Principal>,
         region: RegionId,
         object_hash: u32,
         object_len: u32,
@@ -173,12 +173,20 @@ impl SharedTables {
     }
 
     /// [`AuthorityTables::unregister`].
-    pub fn unregister(&self, principal: u32, id: FootprintId) -> Result<(), ErrorCategory> {
+    pub fn unregister(
+        &self,
+        principal: impl Into<Principal>,
+        id: FootprintId,
+    ) -> Result<(), ErrorCategory> {
         self.write().unregister(principal, id)
     }
 
     /// [`AuthorityTables::seal`].
-    pub fn seal(&self, principal: u32, region: RegionId) -> Result<UnitId, ErrorCategory> {
+    pub fn seal(
+        &self,
+        principal: impl Into<Principal>,
+        region: RegionId,
+    ) -> Result<UnitId, ErrorCategory> {
         self.write().seal(principal, region)
     }
 
@@ -192,7 +200,7 @@ impl SharedTables {
         &self,
         region: RegionId,
         unit: UnitId,
-        principal: u32,
+        principal: impl Into<Principal>,
         endpoint: EndpointId,
     ) -> Result<(), ErrorCategory> {
         self.write()
@@ -209,9 +217,45 @@ impl SharedTables {
         self.write().claim_escrow(region, unit, recipient)
     }
 
+    /// [`AuthorityTables::transfer_to`].
+    pub fn transfer_to(
+        &self,
+        region: RegionId,
+        unit: UnitId,
+        principal: impl Into<Principal>,
+        recipient: Domain,
+    ) -> Result<(), ErrorCategory> {
+        self.write().transfer_to(region, unit, principal, recipient)
+    }
+
     /// [`AuthorityTables::discard`].
     pub fn discard(&self, region: RegionId, unit: UnitId) -> Result<(), ErrorCategory> {
         self.write().discard(region, unit)
+    }
+
+    /// [`AuthorityTables::next_tag`].
+    pub fn next_tag(&self) -> u32 {
+        self.read().next_tag()
+    }
+
+    /// [`AuthorityTables::persistable_region`].
+    pub fn persistable_region(&self, region: RegionId) -> Result<Tag, &'static str> {
+        self.read().persistable_region(region)
+    }
+
+    /// [`AuthorityTables::retire_regions`].
+    pub fn retire_regions(&self, regions: u32) {
+        self.write().retire_regions(regions);
+    }
+
+    /// [`AuthorityTables::retire_tags`].
+    pub fn retire_tags(&self, next: u32) {
+        self.write().retire_tags(next);
+    }
+
+    /// [`AuthorityTables::restore_region`].
+    pub fn restore_region(&self, domain: Domain, root_tag: Tag) -> Result<RegionId, RestoreError> {
+        self.write().restore_region(domain, root_tag)
     }
 
     /// Visits every oop the tables hold (the region controls); the collector's root

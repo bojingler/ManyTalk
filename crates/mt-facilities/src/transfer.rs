@@ -59,7 +59,8 @@ pub fn unit_define(
     };
     // Authority first: the seal is the acceptance; the descriptor allocation follows and is
     // undone by unsealing if it fails.
-    let Ok(unit) = interp.authority.seal(process.pid, region) else {
+    // A turn seals a region of its actor for a transfer out (ADR-017 A.3; §14.3).
+    let Ok(unit) = interp.authority.seal(&process.authority, region) else {
         return fail();
     };
     let pins = Pins::open(interp);
@@ -108,7 +109,7 @@ pub fn unit_unseal(
     let Ok(unit) = u32::try_from(rt_int(heap, unit_object, tu::UNIT)?) else {
         return fail();
     };
-    if !interp.authority.owns(process.pid, region) {
+    if !interp.authority.owns(&process.authority, region) {
         return fail();
     }
     if interp

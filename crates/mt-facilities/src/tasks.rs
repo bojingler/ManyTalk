@@ -34,7 +34,6 @@ use mt_core::layout::{
 use mt_core::{AllocationClass, ChildIdx, Oop, Tag};
 use mt_heap::{AllocRequest, Heap};
 use mt_interp::{Interpreter, PrimCall};
-use mt_ledger::CancelOutcome;
 use mt_process::Process;
 
 use crate::support::{
@@ -237,7 +236,8 @@ fn note_ended(
 }
 
 /// `CancellationCapability >> cancel` (`request`): records the request against the target and
-/// wakes it (ADR-011 B.4) by possession alone; a terminal target is a no-op. Fails in a
+/// wakes it (ADR-011 B.4) by possession alone; a terminal target is a no-op. A request to an
+/// actor whose turn has not started is withdrawn instead (§15.6; ADR-017 D.2). Fails in a
 /// transaction (the body signals `TransactionEffectError`, §8.11.4).
 pub fn cancellation_cancel(
     interp: &mut Interpreter,
@@ -249,12 +249,11 @@ pub fn cancellation_cancel(
     if !is_capability(interp, heap, capability) || process.txn.is_some() {
         return fail();
     }
-    match target(heap, capability).map(|idx| interp.ledger.request_cancel(idx)) {
-        Some(CancelOutcome::Requested(pid)) => {
-            interp.sched.wake(pid);
-        }
-        Some(CancelOutcome::NoOpTerminal) => note_ended(interp, heap, process, capability)?,
-        None => {}
+    if let Some(idx) = target(heap, capability)
+        && !interp.cancel_record(heap, process, idx)?
+    {
+        let capability = call.receiver(process);
+        note_ended(interp, heap, process, capability)?;
     }
     ret(call.receiver(process))
 }

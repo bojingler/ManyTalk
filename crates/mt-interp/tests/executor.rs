@@ -167,8 +167,13 @@ struct Session {
 
 impl Session {
     fn open(seed: u64, delay: Option<Duration>) -> Session {
-        let opened =
-            open_image_bytes(image_bytes(), HeapConfig::default().base).expect("the image opens");
+        Session::open_bytes(image_bytes(), seed, delay)
+    }
+
+    /// A session over `bytes`, with the image's actors restored (ADR-017 H).
+    fn open_bytes(bytes: &[u8], seed: u64, delay: Option<Duration>) -> Session {
+        let opened = open_image_bytes(bytes, HeapConfig::default().base).expect("the image opens");
+        let persisted = opened.roots.clone();
         let heap = opened.heap;
         let values = Arc::new(opened.values);
         let sched = Arc::new(Scheduler::new(Mode::Reference { seed }).with_quantum(64));
@@ -189,6 +194,9 @@ impl Session {
             submitted: Arc::clone(&submitted),
             polls: Arc::clone(&polls),
         }));
+        interp
+            .restore_actors(&heap, &persisted)
+            .expect("the image's actors restore");
         Session {
             heap,
             interp,
@@ -198,6 +206,53 @@ impl Session {
             submitted,
             polls,
         }
+    }
+
+    /// Runs every live process to quiescence.
+    fn drain(&mut self) {
+        let nil = self.interp.nil();
+        let mut executor = Executor::new(&mut self.interp, &mut self.heap);
+        assert_eq!(executor.run_all(Some(50_000_000)), Run::Done(nil));
+    }
+
+    /// Saves the heap as `manytalk build` does (ADR-017 H: the actor table and the authority
+    /// marks as roots 1 and 2) and answers the image bytes.
+    fn save(&mut self) -> Vec<u8> {
+        let roots = self
+            .interp
+            .persist_actors(&mut self.heap)
+            .expect("every actor is idle")
+            .expect("the session has actors");
+        let meta = mt_boot::read_header(image_bytes()).unwrap().meta;
+        let byte_array = self
+            .interp
+            .well_known_class(mt_core::layout::well_known_classes::BYTE_ARRAY)
+            .expect("ByteArray");
+        let state = self.values.state().to_bytes();
+        let values = Arc::clone(&self.values);
+        mt_boot::save_heap(
+            &mut self.heap,
+            byte_array,
+            &state,
+            &mut |heap, oop| {
+                values
+                    .complete_bytes(heap, oop)
+                    .map_err(mt_boot::CompleterError::Values)
+            },
+            &meta,
+            &roots,
+        )
+        .expect("the heap saves")
+    }
+
+    /// The `(state, regions, turns)` of actor `aid`.
+    fn actor(&self, aid: u32) -> (mt_ledger::ActorState, Vec<u32>, u64) {
+        self.interp
+            .ledger
+            .with_actor(mt_core::ActorId(aid), |r| {
+                (r.state, r.regions.clone(), r.turns)
+            })
+            .expect("an actor")
     }
 
     fn compile(&mut self, source: &str) -> Oop {
@@ -560,5 +615,234 @@ fn a_queued_task_moves_into_its_new_band() {
              (task value * 10) + Processor activeProcess priority"
         ),
         21
+    );
+}
+
+/// ADR-017 C (slice A4.1): messages to an actor run as turns in acceptance order, one at a time,
+/// each settling like a child — the debug guards of settlement are armed here too — and a
+/// request's reply is published into its future. Every message record is freed once its turn
+/// settled; the actor stays, idle. The trace shows the turns' entry and exit checkpoints in
+/// order.
+#[test]
+fn actor_turns_run_in_acceptance_order_and_free_their_records() {
+    let mut s = Session::open(1, None);
+    assert_eq!(
+        s.int(
+            "| a | a := (Actor spawn: OrderedCollection) reference. a send: #add: with: 3. \
+             a send: #add: with: 4. ((a request: #size) value * 10) + (a request: #first) value"
+        ),
+        23
+    );
+    assert_eq!(s.interp.ledger.counts().children, 0);
+    assert_eq!(s.interp.ledger.actor_count(), 1);
+    let trace = s.trace();
+    let started = trace.iter().filter(|n| *n == "actorTurnStarted").count();
+    let ended = trace.iter().filter(|n| *n == "actorTurnEnded").count();
+    assert_eq!((started, ended), (5, 5), "{trace:?}");
+    let first_end = trace.iter().position(|n| n == "actorTurnEnded").unwrap();
+    let second_start = trace
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| *n == "actorTurnStarted")
+        .nth(1)
+        .unwrap()
+        .0;
+    assert!(first_end < second_start, "one turn at a time: {trace:?}");
+}
+
+/// The host-side send of ADR-017 J (`Executor::send_to_actor`): accepted like a one-way send,
+/// the turn runs under the executor's loop; a wrong arity accepts nothing.
+#[test]
+fn the_host_sends_one_way_messages_to_an_actor() {
+    let mut s = Session::open(1, None);
+    let (run, _) = s.eval("(Actor spawn: OrderedCollection) reference");
+    let Run::Done(reference) = run else {
+        panic!("{run:?}");
+    };
+    s.interp.pinned().push(reference);
+    let five = Oop::small_integer(5).unwrap();
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    assert_eq!(
+        executor.send_to_actor(reference, "add:", &[five]),
+        Ok(Ok(()))
+    );
+    assert_eq!(
+        executor.send_to_actor(reference, "add:", &[]),
+        Ok(Err(mt_interp::actors::Undelivered::Inadmissible))
+    );
+    let nil = executor.interp.nil();
+    assert_eq!(executor.run_all(Some(10_000_000)), Run::Done(nil));
+    let reference = executor.interp.pinned_roots()[0];
+    let aid = executor
+        .interp
+        .actor_of_reference(executor.heap, reference)
+        .expect("an actor");
+    assert_eq!(
+        executor
+            .interp
+            .ledger
+            .with_actor(aid, |r| (r.turns, r.is_idle())),
+        Some((2, true)),
+        "the init turn and the host's message ran"
+    );
+    assert_eq!(executor.interp.ledger.counts().children, 0);
+}
+
+/// ADR-017 F.2 (slice A4.5, F-34.3-117): a deadlock whose wait chain involves actors is reported
+/// in actor terms — the request cycle of §15.9.1, A's turn waiting for a request to B whose turn
+/// waits for a request queued behind A's turn, reached from the evaluating process — and marked
+/// as a cycle; the scheduler's own report comes first, unchanged.
+#[test]
+fn an_actor_request_cycle_is_reported_in_actor_terms() {
+    let mut s = Session::open(1, None);
+    let (run, pid) = s.eval(
+        "| a b | a := (Actor spawn: ActorTestRecorder with: (ActorSpec named: 'A')) reference. \
+         b := (Actor spawn: ActorTestRecorder with: (ActorSpec named: 'B')) reference. \
+         (a request: #relayTo: with: b) value",
+    );
+    let Run::Deadlock(report) = run else {
+        panic!("{run:?}");
+    };
+    assert!(report.starts_with("deadlock: process "), "{report}");
+    let chains = format!(
+        "; wait chains: process {} waits for #relayTo: to 'A' (active, turn ",
+        pid.0
+    );
+    assert!(report.contains(&chains), "{report}");
+    assert!(
+        report.contains("waits for #ask: to 'B' (active, turn "),
+        "{report}"
+    );
+    assert!(
+        report.contains("waits for #yourself to 'A' (queued behind turn "),
+        "{report}"
+    );
+    assert!(report.ends_with(" (cycle)"), "{report}");
+    let chains = mt_interp::actor_diagnostics::wait_chains(&s.interp.ledger, &s.sched, &s.heap);
+    let cycle = chains
+        .iter()
+        .find(|c| c.edges.first().is_some_and(|e| e.pid == pid))
+        .expect("the evaluating process heads a chain");
+    assert!(cycle.cycle);
+    assert_eq!(cycle.edges.len(), 3);
+    assert!(cycle.edges.iter().all(|e| e.known));
+}
+
+/// ADR-017 H (slice A4.6): idle actors travel in the image. A session's idle actor and a
+/// terminated one become persisted roots 1 and 2; the heap is saved and opened again, the restore
+/// recreates the actor region under its saved tag with a fresh id beyond the retired ones, and the
+/// restored actor runs later messages on its behaviour while the terminated one refuses them.
+#[test]
+fn idle_actors_travel_in_the_image() {
+    let mut s = Session::open(1, None);
+    assert_eq!(
+        s.int(
+            "| kept gone | kept := (Actor spawn: OrderedCollection with: (ActorSpec named: 'kept')) \
+             reference. kept send: #add: with: 3. \
+             gone := Actor spawn: OrderedCollection with: (ActorSpec named: 'gone'). gone close. \
+             (kept request: #size) value"
+        ),
+        1
+    );
+    s.drain();
+    let (_, kept_regions, _) = s.actor(0);
+    let home = mt_authority::RegionId(kept_regions[0]);
+    let saved_tag = s.interp.authority.root_tag(home);
+    let saved_regions = s.interp.authority.region_count() as u32;
+    let saved_next_tag = s.interp.authority.next_tag();
+    assert_eq!(s.actor(1).0, mt_ledger::ActorState::Terminated);
+    // No state cache on the references (the A4.7 review): the record is the only state.
+    let nil = s.interp.nil();
+    for aid in [0, 1] {
+        let reference = s
+            .interp
+            .ledger
+            .with_actor(mt_core::ActorId(aid), |r| r.reference)
+            .unwrap();
+        assert_eq!(
+            s.heap
+                .slot(reference, mt_core::layout::actor_reference::STATE),
+            nil
+        );
+    }
+    let bytes = s.save();
+
+    let mut s = Session::open_bytes(&bytes, 1, None);
+    assert_eq!(s.interp.ledger.actor_count(), 2);
+    let (state, regions, turns) = s.actor(0);
+    assert_eq!(
+        (state, regions.len(), turns),
+        (mt_ledger::ActorState::Accepting, 1, 0)
+    );
+    let home = mt_authority::RegionId(regions[0]);
+    assert!(
+        home.0 >= saved_regions,
+        "a fresh id beyond the retired ones"
+    );
+    assert_eq!(s.interp.authority.root_tag(home), saved_tag);
+    assert_eq!(
+        s.interp.authority.region(home).map(|r| r.domain),
+        Some(mt_authority::Domain::Actor(0))
+    );
+    assert!(s.interp.authority.next_tag() >= saved_next_tag);
+    let (gone_state, gone_regions, _) = s.actor(1);
+    assert_eq!(gone_state, mt_ledger::ActorState::Terminated);
+    assert!(gone_regions.is_empty());
+    let kept = s
+        .interp
+        .ledger
+        .with_actor(mt_core::ActorId(0), |r| r.reference)
+        .unwrap();
+    let gone = s
+        .interp
+        .ledger
+        .with_actor(mt_core::ActorId(1), |r| r.reference)
+        .unwrap();
+    s.interp.pinned().extend([kept, gone]);
+    let four = Oop::small_integer(4).unwrap();
+    {
+        let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+        assert_eq!(executor.send_to_actor(kept, "add:", &[four]), Ok(Ok(())));
+        assert_eq!(
+            executor.send_to_actor(gone, "add:", &[four]),
+            Ok(Err(mt_interp::actors::Undelivered::Unavailable))
+        );
+    }
+    s.drain();
+    // The behaviour, an OrderedCollection { array. firstIndex. lastIndex }, holds 3 and 4.
+    let behaviour = s
+        .interp
+        .ledger
+        .with_actor(mt_core::ActorId(0), |r| r.behaviour)
+        .unwrap();
+    let index = |i| s.heap.slot(behaviour, i).small_integer_value().unwrap();
+    assert_eq!(index(2) - index(1) + 1, 2);
+    assert_eq!(s.actor(0).2, 1, "one turn since the open");
+}
+
+/// ADR-017 H (slice A4.6): a save refuses an actor that is not idle and one holding a region the
+/// image cannot carry (here the sealed unit a turn built and kept), naming the actor.
+#[test]
+fn a_busy_actor_or_an_unplain_region_refuses_the_save() {
+    let mut s = Session::open(1, None);
+    let (run, _) = s.eval(
+        "(Actor spawn: ActorTestRecorder with: (ActorSpec named: 'busy')) reference \
+         send: #waitOn: with: [ Checkpoint await: #neverForPersistence ] future. 1",
+    );
+    assert_eq!(run, Run::Done(Oop::small_integer(1).unwrap()));
+    let refused = s.interp.persist_actors(&mut s.heap).unwrap_err();
+    assert_eq!(refused, "actor 'busy' is not idle");
+
+    let mut s = Session::open(1, None);
+    let (run, _) = s.eval(
+        "(Actor spawn: ActorTestRecorder with: (ActorSpec named: 'holder')) reference \
+         send: #buildReply. 1",
+    );
+    assert_eq!(run, Run::Done(Oop::small_integer(1).unwrap()));
+    s.drain();
+    let refused = s.interp.persist_actors(&mut s.heap).unwrap_err();
+    assert!(
+        refused.starts_with("actor 'holder' holds a sealed transfer unit"),
+        "{refused}"
     );
 }
