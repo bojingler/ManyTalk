@@ -281,11 +281,13 @@ acceptance: a hold accepts nothing and the reissued send revalidates), `#actorAc
 façades, one send after the primitive), `#actorTurnStarted` and `#actorTurnEnded` (the entry
 method `ActorMessage >> runOn:` of every turn) and `#actorClosing` (inside `actorClose`, before the
 transition). Slice A4.0 registered every row as a primitive that fails into its method body.
-Since A4.1 `actorSpawn`, `actorSend` (one-way sends and requests; a mailbox full at acceptance
-signals `MailboxFull`), `actorState`, `actorName`, `actorControlReference`, `actorCurrent`,
-`actorCurrentControl` and `actorMessageRun` are implemented (in `mt_interp::actors`, registered
-by `mt-facilities`); `actorClose` arrives with A4.3, the transfer form of `actorSend` with A4.4,
-`actorsSnapshot` and `waitChainsSnapshot` with A4.5, and until then they fail into their bodies.
+Since A4.1 `actorSpawn`, `actorSend` (one-way sends and requests), `actorState`, `actorName`,
+`actorControlReference`, `actorCurrent`, `actorCurrentControl` and `actorMessageRun` are
+implemented (in `mt_interp::actors`, registered by `mt-facilities`), since A4.3 bounded mailboxes
+(rejecting and waiting admission) and `actorClose`; the transfer form of `actorSend` arrives with
+A4.4, `actorsSnapshot` and `waitChainsSnapshot` with A4.5, and until then they fail into their
+bodies. A sender that is refused, cancelled while it waits, or ends returns a slot handed to it
+to the next waiting sender (ADR-017 B.5).
 A one-way turn's failure goes to the actor's reporter as `actorFailure:` with an
 `ActorFailureReport`; an actor without a reporter writes one line to the host's transcript device,
 the stand-in for the `Transcript` service until WS-E4.

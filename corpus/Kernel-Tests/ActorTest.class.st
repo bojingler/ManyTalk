@@ -350,3 +350,176 @@ ActorTest >> testIndependentCoordinatorCompletesThroughALaterMessage [
 	self waitUntil: [ (self entriesOf: log) includes: #succeeded ].
 	self assert: #(#coordinationStarted #coordinationTurnEnded #coordinated #succeeded) equals: (self entriesOf: log) asArray
 ]
+
+{ #category : #support }
+ActorTest >> recorderOn: aLog named: aString capacity: anInteger admission: aSymbol reporter: aReporterOrNil [
+	"A recorder with a bounded mailbox (Companion §3.1–3.2); answers its control."
+	^ Actor spawn: ActorTestRecorder with: (ActorSpec build: [ :spec |
+		spec name: aString; arguments: aLog; capacity: anInteger; admission: aSymbol; reporter: aReporterOrNil ])
+]
+
+{ #category : #support }
+ActorTest >> childCount [
+	"Live child records of the admission ledger (RuntimeDiagnostics ledgerCounts)."
+	^ RuntimeDiagnostics ledgerCounts at: 1
+]
+
+{ #category : #tests }
+ActorTest >> testRejectingMailboxRefusesWhenFull [
+	"C-6-007 (without a transfer, A4.4 adds it): a full rejecting mailbox signals MailboxFull
+	before acceptance — nothing is accepted, the ledger is as it was — and admits again once a
+	queued message's turn started (Companion §3.1–3.2)."
+	| log flag recorder before |
+	log := self newLog.
+	flag := SharedStorage size: 1 initial: 0.
+	recorder := (self recorderOn: log named: 'rejecting' capacity: 1 admission: #reject reporter: nil) reference.
+	recorder send: #holdUntil: with: flag.
+	self waitUntil: [ (self entriesOf: log) includes: #holdStarted ].
+	recorder send: #note: with: #queued.
+	before := self childCount.
+	self should: [ recorder send: #note: with: #refused ] raise: MailboxFull.
+	self should: [ recorder request: #note: with: #refused ] raise: MailboxFull.
+	self assert: before equals: self childCount.
+	flag at: 1 put: 1.
+	self waitUntil: [ (self entriesOf: log) includes: #queued ].
+	self settle: recorder.
+	recorder send: #note: with: #admitted.
+	self settle: recorder.
+	self assert: #(#holdStarted #holdEnded #queued #admitted) equals: (self entriesOf: log) asArray
+]
+
+{ #category : #tests }
+ActorTest >> testWaitingSendersAreAdmittedInOrder [
+	"Companion §3.3–3.6, ADR-017 B.5: senders to a full waiting mailbox wait without holding a
+	worker or a record and are admitted in the order they began to wait, each through a slot
+	handed to it."
+	| log flag recorder first second |
+	log := self newLog.
+	flag := SharedStorage size: 1 initial: 0.
+	recorder := (self recorderOn: log named: 'waiting' capacity: 1 admission: #wait reporter: nil) reference.
+	recorder send: #holdUntil: with: flag.
+	self waitUntil: [ (self entriesOf: log) includes: #holdStarted ].
+	recorder send: #note: with: #queued.
+	first := Task execute: [ Processor activeProcess name: 'firstSender'. recorder send: #note: with: #first. #sent ].
+	self waitUntil: [ self isProcessNamed: 'firstSender' waitingOn: #mailbox ].
+	second := Task execute: [ Processor activeProcess name: 'secondSender'. recorder send: #note: with: #second. #sent ].
+	self waitUntil: [ self isProcessNamed: 'secondSender' waitingOn: #mailbox ].
+	flag at: 1 put: 1.
+	self assert: #sent equals: first value.
+	self assert: #sent equals: second value.
+	self settle: recorder.
+	self assert: #(#holdStarted #holdEnded #queued #first #second) equals: (self entriesOf: log) asArray
+]
+
+{ #category : #tests }
+ActorTest >> testCancellingAWaitingSenderAcceptsNothing [
+	"C-6-008, cancellation first (Companion §3.4): waiting admission is a cancellation point —
+	the send stays unaccepted, no record is left behind, and the actor never sees the message."
+	| log flag recorder sender before |
+	log := self newLog.
+	flag := SharedStorage size: 1 initial: 0.
+	recorder := (self recorderOn: log named: 'cancelled' capacity: 1 admission: #wait reporter: nil) reference.
+	recorder send: #holdUntil: with: flag.
+	self waitUntil: [ (self entriesOf: log) includes: #holdStarted ].
+	recorder send: #note: with: #queued.
+	before := self childCount.
+	sender := Task execute: [ Processor activeProcess name: 'waitingSender'. recorder request: #note: with: #never. #sent ].
+	self waitUntil: [ self isProcessNamed: 'waitingSender' waitingOn: #mailbox ].
+	sender cancel.
+	self assert: sender awaitOutcome isCancelled.
+	self assert: before equals: self childCount.
+	flag at: 1 put: 1.
+	self settle: recorder.
+	self assert: #(#holdStarted #holdEnded #queued) equals: (self entriesOf: log) asArray
+]
+
+{ #category : #tests }
+ActorTest >> testAcceptanceBeforeCancellationKeepsTheMessage [
+	"C-6-008, acceptance first (Companion §3.4): the woken sender's request is accepted and its
+	reply handle established before the pending cancellation is delivered to the sender, which
+	then unwinds; the accepted message still runs."
+	| script log flag recorder var sender |
+	script := ScheduleScript named: #acceptedFirst.
+	script checkpoint: #cancelSent.
+	script checkpoint: #actorAccepted for: 'acceptedSender'.
+	script order: #cancelSent before: #actorAccepted.
+	log := self newLog.
+	flag := SharedStorage size: 1 initial: 0.
+	recorder := (self recorderOn: log named: 'accepting' capacity: 1 admission: #wait reporter: nil) reference.
+	self runSchedule: script during: [
+		recorder send: #holdUntil: with: flag.
+		self waitUntil: [ (self entriesOf: log) includes: #holdStarted ].
+		recorder send: #note: with: #queued.
+		sender := Task execute: [ Processor activeProcess name: 'acceptedSender'. recorder request: #note: with: #accepted. #sent ].
+		self waitUntil: [ self isProcessNamed: 'acceptedSender' waitingOn: #mailbox ].
+		flag at: 1 put: 1.
+		self waitUntil: [ self isProcessNamed: 'acceptedSender' waitingOn: #checkpoint ].
+		sender cancel.
+		Checkpoint reach: #cancelSent.
+		self assert: sender awaitOutcome isCancelled ].
+	self settle: recorder.
+	self assert: #(#holdStarted #holdEnded #queued #accepted) equals: (self entriesOf: log) asArray
+]
+
+{ #category : #tests }
+ActorTest >> testClosingWakesWaitingSendersAndDrainsTheMailbox [
+	"C-6-009 (without a transfer), §15.7: closing an actor whose turn runs, with a queued
+	request, a queued one-way message and two senders waiting for capacity: both senders learn
+	ActorUnavailable, the request fails with ActorTerminated, the one-way message is reported
+	#discarded, the active turn is cancelled, and the actor terminates."
+	| log reports flag collector control actor request firstWaiter secondWaiter |
+	log := self newLog.
+	reports := self newLog.
+	flag := SharedStorage size: 1 initial: 0.
+	collector := self recorderOn: reports named: 'reports'.
+	control := self recorderOn: log named: 'closing' capacity: 2 admission: #wait reporter: collector.
+	actor := control reference.
+	actor send: #holdUntil: with: flag.
+	self waitUntil: [ (self entriesOf: log) includes: #holdStarted ].
+	request := actor request: #note: with: #queuedRequest.
+	actor send: #note: with: #queuedSend.
+	firstWaiter := Task execute: [ Processor activeProcess name: 'firstWaiter'. actor send: #note: with: #firstWaiter ].
+	secondWaiter := Task execute: [ Processor activeProcess name: 'secondWaiter'. actor request: #note: with: #secondWaiter ].
+	self waitUntil: [ (self isProcessNamed: 'firstWaiter' waitingOn: #mailbox) and: [ self isProcessNamed: 'secondWaiter' waitingOn: #mailbox ] ].
+	control close.
+	self deny: actor isAccepting.
+	self should: [ firstWaiter value ] raise: ActorUnavailable.
+	self should: [ secondWaiter value ] raise: ActorUnavailable.
+	self should: [ request value ] raise: ActorTerminated.
+	self assert: request awaitOutcome failureDescription tag == #ActorTerminated.
+	self waitUntil: [ actor isTerminated ].
+	self assert: #(#holdStarted) equals: (self entriesOf: log) asArray.
+	(collector request: #yourself) value.
+	self assert: #(#discarded #note:) equals: (self entriesOf: reports) asArray.
+	self should: [ actor send: #note: with: #late ] raise: ActorUnavailable.
+	control close.
+	self assert: #terminated equals: control state
+]
+
+{ #category : #tests }
+ActorTest >> testATurnClosesItsOwnActor [
+	"§15.7, ADR-017 E.2: a turn closes its own actor through Actor currentControl; the closing
+	turn's own cancellation is requested with the transition, so it ends at its next
+	cancellation point, and the actor terminates."
+	| log actor |
+	log := self newLog.
+	actor := self recorderOn: log named: 'selfClosing'.
+	actor send: #closeSelf.
+	self waitUntil: [ actor isTerminated ].
+	self assert: #(#closing) equals: (self entriesOf: log) asArray.
+	self should: [ actor request: #yourself ] raise: ActorUnavailable
+]
+
+{ #category : #tests }
+ActorTest >> testClosingAnIdleActorTerminatesAtOnce [
+	"§15.7 step 7: with no active turn, termination is established at the transition; the
+	identity stays valid (§15.8)."
+	| control actor |
+	control := Actor spawn: ActorTestRecorder with: (ActorSpec named: 'idle').
+	actor := control reference.
+	(actor request: #yourself) value.
+	control close.
+	self assert: #terminated equals: actor state.
+	self assert: actor == control reference.
+	self should: [ actor send: #yourself ] raise: ActorUnavailable
+]

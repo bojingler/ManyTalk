@@ -192,6 +192,15 @@ ActorTestRecorder >> coordinateWith: anActorReference [
 	self note: #coordinationTurnEnded
 ]
 
+{ #category : #lifecycle }
+ActorTestRecorder >> closeSelf [
+	"A turn that closes its own actor (§15.7; ADR-017 E.2): its own cancellation is requested
+	with the transition, so the turn ends at its next cancellation point."
+	self note: #closing.
+	Actor currentControl close.
+	self note: #afterClose
+]
+
 { #category : #coordination }
 ActorTestRecorder >> coordinated: aSymbol [
 	"The later message carrying the coordinator's result (§15.9.3 step 4)."

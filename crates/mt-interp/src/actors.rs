@@ -44,10 +44,11 @@ use mt_core::{
 };
 use mt_heap::{AllocRequest, Heap, Roots};
 use mt_ledger::{
-    Accepted, ActorInit, ActorState, Admission, ChildInit, MessageKind, MinimalFailure, Plan,
-    Queued, Reason, Refused, ResultMode, Settled, TurnEnd, flags as failure_flags,
+    Accepted, ActorInit, ActorState, Admission, ChildInit, MessageKind, MinimalFailure,
+    PendingAdmission, Plan, Queued, Reason, Refused, ResultMode, Settled, TurnEnd,
+    flags as failure_flags,
 };
-use mt_process::{Cancellation, Process, Turn};
+use mt_process::{Cancellation, Process, Turn, WaitReason};
 
 use crate::placeholders::global_names;
 use crate::primitives::{PrimCall, PrimResult};
@@ -541,16 +542,19 @@ impl Interpreter {
     /// the safe `FailureDescription` of a turn that settled `Failed` (`Oop::NULL` for a minimal
     /// one), `None` when the turn did not fail. A failed one-way turn is reported (C.6), a
     /// failed init turn closes the actor and is reported (E.1); then the next queued message
-    /// becomes the active turn and starts on this worker.
+    /// becomes the active turn and starts on this worker. `process` is the settled turn's
+    /// process, the allocation context of the reports and of a closing; it stays rooted across
+    /// every allocation here.
     pub(crate) fn finish_turn(
         &mut self,
         heap: &mut Heap,
-        pid: Pid,
+        process: &mut Process,
         turn: Turn,
         idx: ChildIdx,
         failure: Option<Oop>,
     ) -> Result<(), VmError> {
         let aid = turn.actor;
+        let pid = Pid(process.pid);
         // The turn ends whatever reporting meets: an error is answered after the next turn
         // started, never instead of it.
         let mut fault = Ok(());
@@ -564,10 +568,11 @@ impl Interpreter {
                     .and_then(|m| rt_slot(heap, m, actor_message::SELECTOR).ok())
                     .unwrap_or(self.nil);
                 let failed = self.actor_symbol(heap, |s| s.failed);
-                fault = self.report(heap, aid, pid, selector, failed, description);
+                let mut roots: [&mut dyn Roots; 1] = [&mut *process];
+                fault = self.report(heap, &mut roots, aid, pid, selector, failed, description);
             }
             if turn.kind == MessageKind::Init {
-                let closed = self.close_actor(heap, aid);
+                let closed = self.close_actor(heap, process, aid);
                 fault = fault.and(closed);
             }
         }
@@ -576,7 +581,8 @@ impl Interpreter {
                 if let Some(sender) = wake {
                     self.sched.wake(sender);
                 }
-                let started = self.start_turn(heap, &mut [], aid, next);
+                let mut roots: [&mut dyn Roots; 1] = [process];
+                let started = self.start_turn(heap, &mut roots, aid, next);
                 fault.and(started)
             }
             TurnEnd::Terminated => {
@@ -587,39 +593,107 @@ impl Interpreter {
         }
     }
 
-    /// Linearizes `Closing` (§15.7; ADR-017 E.2) on the runtime's behalf: the pending senders
-    /// are woken to learn `ActorUnavailable`, the drained queued messages settle (requests with
-    /// `ActorTerminated`, one-way messages reported `#discarded`) and the active turn's
-    /// cancellation is requested. Slice A4.3 completes the drained settlements.
-    pub fn close_actor(&mut self, heap: &mut Heap, aid: ActorId) -> Result<(), VmError> {
+    /// The `ActorTerminated` failure that drained requests settle with (§15.5, §15.7 step 4;
+    /// ADR-017 E.2): a fresh `ActorTerminated` exception encoded by the trusted encoder in
+    /// `process`'s context, outside every zone; the minimal record when nothing can be
+    /// allocated (§27.6.4).
+    fn actor_terminated_failure(&mut self, heap: &mut Heap, process: &mut Process) -> Settled {
+        let minimal = MinimalFailure::new(Reason::EncodingExhaustion, process.pid)
+            .with_flag(failure_flags::DETAIL_OMITTED);
+        let Some(class) = self.well_known_class(well_known_classes::ACTOR_TERMINATED) else {
+            return Settled::Failed(Oop::NULL, minimal);
+        };
+        let Ok(exception) = self.new_exception(
+            heap,
+            process,
+            class,
+            "the actor terminated before the request's turn started",
+        ) else {
+            return Settled::Failed(Oop::NULL, minimal);
+        };
+        match self.failure_encoder {
+            Some(encode) => match encode(self, heap, process, exception) {
+                Ok(Some(description)) => Settled::Failed(description, minimal),
+                Ok(None) | Err(_) => Settled::Failed(Oop::NULL, minimal),
+            },
+            None => Settled::Failed(Oop::NULL, minimal),
+        }
+    }
+
+    /// Linearizes `Closing` (§15.7; ADR-017 E.2) and performs its steps: the pending senders
+    /// are woken to learn `ActorUnavailable` (step 1); the queued messages never start (step
+    /// 2): drained requests settle `Failed` with one shared `ActorTerminated` description (step
+    /// 4, allocated in `process`'s context before the zone), drained one-way messages settle and
+    /// are reported `#discarded` (step 5); the active turn's cancellation is requested (step 3)
+    /// and its end establishes `Terminated` (step 7, at once without one). An actor that is
+    /// already closing or terminated is left as it is.
+    pub fn close_actor(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        aid: ActorId,
+    ) -> Result<(), VmError> {
         let mut drained = Vec::new();
         let close = self.ledger.close_actor(aid, &mut drained);
         if !close.transitioned {
             return Ok(());
         }
+        // The drained messages left the ledger's roots: they are rooted here before anything
+        // is allocated.
+        let mark = self.scratch.len();
+        self.scratch.extend(drained.iter().map(|q| q.message));
         let state = if close.terminated {
             ActorState::Terminated
         } else {
             ActorState::Closing
         };
         self.write_actor_state(heap, aid, state);
-        for sender in close.wake {
-            self.sched.wake(sender);
+        for sender in &close.wake {
+            self.sched.wake(*sender);
         }
-        for queued in drained {
-            let outcome = Settled::Failed(
+        let mut fault = Ok(());
+        if drained.iter().any(|q| q.kind == MessageKind::Request) {
+            let failed = self.actor_terminated_failure(heap, process);
+            self.scratch.push(failed.payload());
+            for queued in drained.iter().filter(|q| q.kind == MessageKind::Request) {
+                let description = self.scratch[mark + drained.len()];
+                let outcome = match failed {
+                    Settled::Failed(_, minimal) => Settled::Failed(description, minimal),
+                    other => other,
+                };
+                self.settle_record(heap, queued.idx, outcome);
+            }
+        }
+        let discarded = self.actor_symbol(heap, |s| s.discarded);
+        for (i, queued) in drained.iter().enumerate() {
+            if queued.kind == MessageKind::Request {
+                continue;
+            }
+            // A one-way message settled without execution (§15.3): nobody observes its
+            // record, whose outcome is a cancellation.
+            self.settle_record(heap, queued.idx, Settled::Cancelled(Oop::NULL));
+            self.ledger.with_actor(aid, |r| r.discarded += 1);
+            let selector =
+                rt_slot(heap, self.scratch[mark + i], actor_message::SELECTOR).unwrap_or(self.nil);
+            let mut roots: [&mut dyn Roots; 1] = [&mut *process];
+            let reported = self.report(
+                heap,
+                &mut roots,
+                aid,
+                queued.pid,
+                selector,
+                discarded,
                 Oop::NULL,
-                MinimalFailure::new(Reason::CleanupFailureNoDetail, queued.pid.0)
-                    .with_flag(failure_flags::DETAIL_OMITTED),
             );
-            self.settle_record(heap, queued.idx, outcome);
+            fault = fault.and(reported);
         }
+        self.scratch.truncate(mark);
         if let Some((idx, _)) = close.active
             && let mt_ledger::CancelOutcome::Requested(pid) = self.ledger.request_cancel(idx)
         {
             self.sched.wake(pid);
         }
-        Ok(())
+        fault
     }
 
     /// Writes the `STATE` cache of the actor's reference (the record is authoritative).
@@ -638,9 +712,11 @@ impl Interpreter {
     /// transcript device (the stand-in for the `Transcript` service until WS-E4). A report that
     /// cannot be delivered — the reporter is the failing actor itself, closed, full, or the
     /// ledger is exhausted — is dropped and counted.
+    #[allow(clippy::too_many_arguments)]
     pub fn report(
         &mut self,
         heap: &mut Heap,
+        roots: &mut [&mut dyn Roots],
         aid: ActorId,
         sender: Pid,
         selector: Oop,
@@ -676,7 +752,7 @@ impl Interpreter {
         let request = AllocRequest::pointers(class, actor_failure_report::SLOT_COUNT)
             .with_tag(Tag::RUNTIME)
             .in_class(AllocationClass::Reporting);
-        let report = match self.alloc_rooted(heap, &mut [], request) {
+        let report = match self.alloc_rooted(heap, roots, request) {
             Ok(report) => report,
             Err(VmError::Allocation(_)) => {
                 self.scratch.truncate(mark);
@@ -713,14 +789,7 @@ impl Interpreter {
         heap.set_tag(report, Tag::VALUE);
         self.scratch.truncate(mark);
         let selector = self.actor_symbol(heap, |s| s.actor_failure);
-        match self.deliver_actor_message(
-            heap,
-            &mut [],
-            reporter_aid,
-            selector,
-            &[report],
-            sender,
-        )? {
+        match self.deliver_actor_message(heap, roots, reporter_aid, selector, &[report], sender)? {
             Ok(()) => {}
             Err(_) => {
                 self.ledger.with_actor(aid, |r| r.reports_dropped += 1);
@@ -868,8 +937,11 @@ impl Interpreter {
             MessageKind::Send,
             sender,
         ) {
-            Ok((_, Accepted::Start(queued))) => {
+            Ok((_, Accepted::Start(queued, woken))) => {
                 drop(reservation);
+                if let Some(sender) = woken {
+                    self.sched.wake(sender);
+                }
                 self.start_turn(heap, roots, aid, queued)?;
                 Ok(Ok(()))
             }
@@ -1203,7 +1275,7 @@ pub fn prim_spawn(
         MessageKind::Init,
         spawner,
     ) {
-        Ok((_, Accepted::Start(queued))) => queued,
+        Ok((_, Accepted::Start(queued, _))) => queued,
         // A fresh actor is idle and accepting: nothing else can happen.
         Ok((_, Accepted::Queued)) | Err(_) => {
             return Err(VmError::Layout("a fresh actor refused its init message"));
@@ -1254,25 +1326,27 @@ pub fn prim_send(
     if interp.selector_arity(heap, selector)? != count {
         return Ok(PrimResult::Fail);
     }
+    let sender = Pid(process.pid);
+    let mark = interp.scratch.len();
     // 0. A send is an effect (§16.6, §30).
     if process.txn.is_some() {
-        return interp.signal_from_primitive(
+        return interp.refuse_send(
             heap,
             process,
             call,
-            global_names::TRANSACTION_EFFECT_ERROR,
-            "sending to an actor is an effect, refused inside a transaction",
+            mark,
+            Refusal::Named(
+                global_names::TRANSACTION_EFFECT_ERROR,
+                "sending to an actor is an effect, refused inside a transaction",
+            ),
         );
     }
     // 1. Eligibility (Companion §3.7, §15.8).
-    if interp.ledger.with_actor(aid, |r| r.state) != Some(ActorState::Accepting) {
-        return interp.signal_well_known_from_primitive(
-            heap,
-            process,
-            call,
-            well_known_classes::ACTOR_UNAVAILABLE,
-            "the actor is not accepting messages",
-        );
+    let Some((state, admission)) = interp.ledger.with_actor(aid, |r| (r.state, r.admission)) else {
+        return Ok(PrimResult::Fail);
+    };
+    if state != ActorState::Accepting {
+        return interp.refuse_send(heap, process, call, mark, Refusal::Unavailable);
     }
     // 2. The arguments (§15.1, §34.1): admissible for the actor.
     for i in 0..count {
@@ -1284,18 +1358,22 @@ pub fn prim_send(
             Recipient::Actor(aid),
             Mode::RepeatedSharing,
         ) {
-            return interp.signal_well_known_from_primitive(
+            return interp.refuse_send(
                 heap,
                 process,
                 call,
-                well_known_classes::BOUNDARY_VIOLATION,
-                violation.describe(),
+                mark,
+                Refusal::WellKnown(well_known_classes::BOUNDARY_VIOLATION, violation.describe()),
             );
         }
     }
+    // 3. Capacity (Companion §3.1–3.3): a rejecting mailbox refuses, a waiting one parks the
+    //    sender — no record, no reservation, no transfer while it waits.
+    if let Some(out) = interp.admit_or_wait(heap, process, call, mark, aid, admission) {
+        return out;
+    }
     // 4. The fault hook and the reservation (Companion §3.7: exhaustion before acceptance).
     let ledger = Arc::clone(&interp.ledger);
-    let mark = interp.scratch.len();
     if ledger
         .check(
             InjectionPoint::BeforeCompoundAcceptance,
@@ -1304,27 +1382,26 @@ pub fn prim_send(
         )
         .is_err()
     {
-        return interp.actor_exhausted(
+        return interp.refuse_send(
             heap,
             process,
             call,
             mark,
-            "message bookkeeping could not be allocated",
+            Refusal::Exhausted("message bookkeeping could not be allocated"),
         );
     }
     let Ok(mut reservation) = ledger.reserve(Plan::ONE_CHILD) else {
-        return interp.actor_exhausted(
+        return interp.refuse_send(
             heap,
             process,
             call,
             mark,
-            "the admission ledger has no child record left",
+            Refusal::Exhausted("the admission ledger has no child record left"),
         );
     };
     interp.ensure_outcome_symbols(heap, process)?;
     interp.ensure_actor_symbols(heap, process)?;
     // 5. The message and, for a request, its handles (Admission allocations).
-    let sender = Pid(process.pid);
     interp.scratch.push(call.arg(process, 0));
     let arguments = call.arg(process, 1);
     for i in 0..count {
@@ -1357,57 +1434,50 @@ pub fn prim_send(
         (None, None)
     };
     // 6. The runtime-internal checkpoint before acceptance (ADR-011 A.1): a hold accepts
-    //    nothing, and the reissued send revalidates from step 0.
+    //    nothing — a slot handed to this sender stays held for it — and the reissued send
+    //    revalidates from step 0.
     if let Some(out) =
         interp.runtime_checkpoint(heap, process, call, "actorSendBeforeAcceptance", true)
     {
         interp.scratch.truncate(mark);
         return out;
     }
-    // 7. Acceptance (§15.2), revalidating eligibility under the actor's lock.
-    let Some((pool, band)) = ledger.with_actor(aid, |r| (r.pool, r.band)) else {
-        interp.scratch.truncate(mark);
-        return Ok(PrimResult::Fail);
-    };
-    let pid = Pid(interp.sched.next_pid());
-    let init = ChildInit {
-        pid,
-        handle: handle.map_or(Oop::NULL, |slot| interp.scratch[slot]),
-        requested: Arc::new(std::sync::atomic::AtomicBool::new(false)),
-        hash: 0,
-        id: None,
-        pool,
-        base_priority: band,
-        control_principal: sender,
-        result_mode: ResultMode::Repeated,
-        parent: None,
-        actor: None,
-    };
-    let message = interp.scratch[mark];
-    let (idx, accepted) =
-        match ledger.accept_message(aid, &mut reservation, init, message, kind, sender) {
-            Ok(accepted) => accepted,
-            Err(Refused::Unavailable) => {
-                interp.scratch.truncate(mark);
-                return interp.signal_well_known_from_primitive(
-                    heap,
-                    process,
-                    call,
-                    well_known_classes::ACTOR_UNAVAILABLE,
-                    "the actor is not accepting messages",
-                );
-            }
-            Err(Refused::Full) => {
-                interp.scratch.truncate(mark);
-                return interp.signal_well_known_from_primitive(
-                    heap,
-                    process,
-                    call,
-                    well_known_classes::MAILBOX_FULL,
-                    "the actor's mailbox is full",
-                );
-            }
+    // 7. Acceptance (§15.2), revalidating eligibility and capacity under the actor's lock; a
+    //    slot handed to this sender is consumed.
+    let (idx, accepted) = loop {
+        let Some((pool, band)) = ledger.with_actor(aid, |r| (r.pool, r.band)) else {
+            interp.scratch.truncate(mark);
+            return Ok(PrimResult::Fail);
         };
+        let init = ChildInit {
+            pid: Pid(interp.sched.next_pid()),
+            handle: handle.map_or(Oop::NULL, |slot| interp.scratch[slot]),
+            requested: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            hash: 0,
+            id: None,
+            pool,
+            base_priority: band,
+            control_principal: sender,
+            result_mode: ResultMode::Repeated,
+            parent: None,
+            actor: None,
+        };
+        let message = interp.scratch[mark];
+        match ledger.accept_message(aid, &mut reservation, init, message, kind, sender) {
+            Ok(accepted) => break accepted,
+            Err(Refused::Unavailable) => {
+                return interp.refuse_send(heap, process, call, mark, Refusal::Unavailable);
+            }
+            // The capacity was taken since step 3: refused or parked as there, nothing
+            // accepted; with room again (a waiting mailbox freed a slot meanwhile) the
+            // acceptance is retried at once.
+            Err(Refused::Full) => {
+                if let Some(out) = interp.admit_or_wait(heap, process, call, mark, aid, admission) {
+                    return out;
+                }
+            }
+        }
+    };
     drop(reservation);
     // 8. After acceptance: the handles point at the record, an idle actor's turn starts.
     if let (Some(handle), Some(task)) = (handle, task) {
@@ -1415,7 +1485,10 @@ pub fn prim_send(
         interp.bind_handle_child(heap, handle, idx)?;
         interp.bind_handle_child(heap, task, idx)?;
     }
-    if let Accepted::Start(queued) = accepted {
+    if let Accepted::Start(queued, woken) = accepted {
+        if let Some(next) = woken {
+            interp.sched.wake(next);
+        }
         let mut roots: [&mut dyn Roots; 1] = [process];
         interp.start_turn(heap, &mut roots, aid, queued)?;
     }
@@ -1425,6 +1498,145 @@ pub fn prim_send(
     };
     interp.scratch.truncate(mark);
     Ok(PrimResult::Return(answer))
+}
+
+/// Why `actorSend` refuses a message before acceptance (ADR-017 B.2).
+enum Refusal {
+    /// `ActorUnavailable` (step 1, or at acceptance).
+    Unavailable,
+    /// `MailboxFull` (step 3, or at acceptance).
+    Full,
+    /// `ResourceExhausted` (step 4).
+    Exhausted(&'static str),
+    /// A well-known exception class with a message.
+    WellKnown(usize, &'static str),
+    /// A global exception class by name with a message.
+    Named(&'static str, &'static str),
+}
+
+impl Interpreter {
+    /// Refuses a send before acceptance: the scratch holder goes back to `mark`, a slot handed
+    /// to the sender passes to the next waiting sender (ADR-017 B.5: a refused sender returns
+    /// its hand-off), and the exception is signalled before any effect.
+    fn refuse_send(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        call: &PrimCall,
+        mark: usize,
+        refusal: Refusal,
+    ) -> Out {
+        self.scratch.truncate(mark);
+        if let Some(next) = self.ledger.release_sender(Pid(process.pid)) {
+            self.sched.wake(next);
+        }
+        match refusal {
+            Refusal::Unavailable => self.signal_well_known_from_primitive(
+                heap,
+                process,
+                call,
+                well_known_classes::ACTOR_UNAVAILABLE,
+                "the actor is not accepting messages",
+            ),
+            Refusal::Full => self.signal_well_known_from_primitive(
+                heap,
+                process,
+                call,
+                well_known_classes::MAILBOX_FULL,
+                "the actor's mailbox is full",
+            ),
+            Refusal::Exhausted(message) => self.signal_well_known_from_primitive(
+                heap,
+                process,
+                call,
+                well_known_classes::RESOURCE_EXHAUSTED,
+                message,
+            ),
+            Refusal::WellKnown(position, message) => {
+                self.signal_well_known_from_primitive(heap, process, call, position, message)
+            }
+            Refusal::Named(name, message) => {
+                self.signal_from_primitive(heap, process, call, name, message)
+            }
+        }
+    }
+
+    /// Step 3 of ADR-017 B.2 (Companion §3.1–3.3): `None` when the mailbox has room for the
+    /// sender (a slot handed to it counts); otherwise a rejecting mailbox refuses with
+    /// `MailboxFull` and a waiting one registers the sender under the actor's lock and parks it
+    /// on `WaitReason::Mailbox` — the wait releases the worker, holds no record, reservation or
+    /// transfer, and the reissued send revalidates from step 0 when a hand-off or closing wakes
+    /// it. A process outside the scheduler cannot wait and is refused.
+    fn admit_or_wait(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        call: &PrimCall,
+        mark: usize,
+        aid: ActorId,
+        admission: Admission,
+    ) -> Option<Out> {
+        let sender = Pid(process.pid);
+        match admission {
+            Admission::Reject => {
+                if self.ledger.has_room(aid, sender) {
+                    return None;
+                }
+                Some(self.refuse_send(heap, process, call, mark, Refusal::Full))
+            }
+            Admission::Wait => match self.ledger.register_pending(aid, sender) {
+                PendingAdmission::Room => None,
+                PendingAdmission::Unavailable => {
+                    Some(self.refuse_send(heap, process, call, mark, Refusal::Unavailable))
+                }
+                PendingAdmission::Registered if self.sched.slot(sender).is_none() => {
+                    Some(self.refuse_send(heap, process, call, mark, Refusal::Full))
+                }
+                PendingAdmission::Registered => {
+                    self.scratch.truncate(mark);
+                    Some(Ok(PrimResult::Park(WaitReason::Mailbox(aid))))
+                }
+            },
+        }
+    }
+}
+
+/// `ActorControl >> close` (§15.7; ADR-017 E.2): the authorized termination request — by the
+/// control's principal or by a turn of the actor itself (ADR-017 open question 7), otherwise
+/// the body signals `OwnershipError`. The runtime-internal checkpoint `#actorClosing` precedes
+/// the transition (a hold closes nothing; the reissued send repeats the checks), then
+/// [`Interpreter::close_actor`] linearizes `Closing` and performs its steps. A closing or
+/// terminated actor is left as it is. Answers the control.
+pub fn prim_close(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let control = call.receiver(process);
+    let Some((aid, principal)) = interp.actor_of_control(heap, control) else {
+        return Ok(PrimResult::Fail);
+    };
+    if principal.0 != process.pid && interp.turn_actor(process) != Some(aid) {
+        return Ok(PrimResult::Fail);
+    }
+    if process.txn.is_some() {
+        return interp.signal_from_primitive(
+            heap,
+            process,
+            call,
+            global_names::TRANSACTION_EFFECT_ERROR,
+            "closing an actor is an authority effect, refused inside a transaction",
+        );
+    }
+    if interp.ledger.with_actor(aid, |r| r.state) != Some(ActorState::Accepting) {
+        return Ok(PrimResult::Return(call.receiver(process)));
+    }
+    if let Some(out) = interp.runtime_checkpoint(heap, process, call, "actorClosing", true) {
+        return out;
+    }
+    interp.close_actor(heap, process, aid)?;
+    Ok(PrimResult::Return(call.receiver(process)))
 }
 
 /// `ActorReference >> state`, `ActorControl >> state`: the lifecycle Symbol.

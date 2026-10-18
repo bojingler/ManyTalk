@@ -16,8 +16,8 @@ pub(crate) const SPAWN: PrimFn = actors::prim_spawn;
 /// `ActorReference >> privateSend:arguments:kind:` and `privateRequest:arguments:transferTo:`
 /// (ADR-017 B.2–B.5).
 pub(crate) const SEND: PrimFn = actors::prim_send;
-/// `ActorControl >> close` (ADR-017 E.2; slice A4.3).
-pub(crate) const CLOSE: PrimFn = not_implemented;
+/// `ActorControl >> close` (ADR-017 E.2).
+pub(crate) const CLOSE: PrimFn = actors::prim_close;
 /// `ActorReference >> state`, `ActorControl >> state`.
 pub(crate) const STATE: PrimFn = actors::prim_state;
 /// `ActorReference >> name`.

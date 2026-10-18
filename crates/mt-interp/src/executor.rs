@@ -581,6 +581,12 @@ impl<'vm> Executor<'vm> {
     /// proper. Cancellation is masked from here on (§8.4: mandatory settlement).
     pub fn settle(&mut self, pid: Pid, mut process: Box<Process>, raw: Step) {
         process.cancel.mask_depth += 1;
+        // A process that ends while it waits for mailbox capacity, or holds a slot handed to
+        // it, gives both up (ADR-017 B.5): the slot passes to the next waiting sender. One
+        // atomic load while no sender waits anywhere.
+        if let Some(next) = self.interp.ledger.release_sender(pid) {
+            self.sched.wake(next);
+        }
         self.settle_from(pid, process, raw, SettlePhase::Assemble);
     }
 
@@ -665,24 +671,29 @@ impl<'vm> Executor<'vm> {
             self.sched.terminal(pid, Some(process));
         } else {
             // A child: its handle carries the outcome; the process and its slot go.
-            drop(process);
-            // The turn end (ADR-017 C.4), outside every zone: a failure is reported, the next
-            // queued message starts on this worker. Nothing allocated since the outcome was
-            // assembled, so its description is still valid here. It runs before the slot is
-            // forgotten: the slot still reads `Running` while the next turn is materialised, so
-            // a deadlock check that stops the world at one of these allocations sees progress
-            // instead of an actor whose next turn exists nowhere yet (ADR-011 A.2).
+            // The turn end (ADR-017 C.4) comes first, outside every zone: a failure is
+            // reported, the next queued message starts on this worker. Nothing allocated since
+            // the outcome was assembled, so its description is still valid here; the settled
+            // process is the allocation context (and a root) of the reports. It runs before the
+            // slot is forgotten: the slot still reads `Running` while the next turn is
+            // materialised, so a deadlock check that stops the world at one of these
+            // allocations sees progress instead of an actor whose next turn exists nowhere yet
+            // (ADR-011 A.2).
             if let Some((turn, idx)) = turn {
                 let failure = match settled {
                     Settled::Failed(description, _) => Some(description),
                     Settled::Succeeded(_) | Settled::Cancelled(_) => None,
                 };
-                if let Err(error) = self.interp.finish_turn(self.heap, pid, turn, idx, failure) {
+                if let Err(error) =
+                    self.interp
+                        .finish_turn(self.heap, &mut process, turn, idx, failure)
+                {
                     self.interp
                         .host_mut()
                         .report_unhandled(&format!("actor turn end failed: {error}"));
                 }
             }
+            drop(process);
             self.sched.forget_settled(pid);
         }
     }

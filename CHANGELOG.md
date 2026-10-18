@@ -570,6 +570,14 @@ once 0.1.0 is cut at milestone M7.
     cycle broken by cancellation) and F-34.3-116 (captures refused in a turn, the independent
     coordinator of §15.9.3). Long runs of the actor tests pass `--ledger-actors` (records are
     never freed in M3).
+  - *A4.3 mailboxes and lifecycle.* `ActorSpec capacity:`/`admission:` take effect: a full
+    rejecting mailbox signals `MailboxFull` before acceptance, a full waiting mailbox parks the
+    sender (no record, no reservation) until a slot is handed to it in FIFO order; a refused,
+    cancelled or ending sender hands its slot on. `ActorControl >> close` (principal or the
+    actor's own turn): pending senders learn `ActorUnavailable`, queued requests fail with
+    `ActorTerminated`, queued one-way messages are reported `#discarded`, the active turn is
+    cancelled and the actor terminates. `ActorTest` covers C-6-007 to C-6-009 without transfers
+    (26 tests).
 
 ### Changed
 

@@ -824,6 +824,50 @@ Departures and findings:
   actors whose reference is unreachable — the weak reference of open question 4 — before the
   services of WS-E4 make `manytalk serve` spawn actors per connection.
 
+### A4.3 mailboxes and lifecycle
+
+- **Capacity** (B.2 step 3) before the reservation: a full rejecting mailbox signals
+  `MailboxFull` (`Ledger::has_room`); a full waiting mailbox registers the sender under the
+  actor's lock (`register_pending`) and parks it on `WaitReason::Mailbox` with no record,
+  reservation or transfer. Acceptance (step 7) revalidates and, refused for capacity, refuses or
+  parks the same way, or retries at once when a slot freed meanwhile.
+- **The hand-off** (B.5): a queued message leaving the queue (turn start, withdrawal) hands its
+  slot to the oldest waiting sender, who is woken and admitted past senders that did not wait. A
+  sender gives a slot back when it is refused (`refuse_send`, every pre-acceptance refusal of
+  `actorSend`), when a cancellation is delivered at the `Resend` of its wait (`unwind.rs`), and
+  when its process settles (`Executor::settle`) — each `Ledger::release_sender`, one atomic load
+  while no sender waits anywhere.
+- **Closing** (E.2): `actorClose` checks the principal or the actor's own turn, refuses a
+  transaction, arrives at `#actorClosing`, then `Interpreter::close_actor` linearizes `Closing`,
+  wakes the waiting senders (their reissued sends fail `ActorUnavailable`), settles drained
+  requests `Failed` with one `ActorTerminated` description (a fresh exception encoded by the
+  trusted encoder in the closer's context, before the zone), settles drained one-way messages
+  and reports them `#discarded`, and requests the active turn's cancellation; the turn's end
+  establishes `Terminated`. A failed init turn closes through the same path with the settled
+  turn's process as the allocation context.
+- **Tests**: `ActorTest` gains seven — C-6-007 (rejecting mailbox, ledger unchanged), FIFO
+  admission of waiting senders, C-6-008's two orders (cancellation first: nothing accepted and
+  no record left; acceptance first, forced with a script holding the sender at `#actorAccepted`:
+  the message runs), C-6-009 (two waiting senders, a queued request and a queued one-way
+  message, the active turn), a turn closing its own actor, an idle actor terminating at once —
+  26 tests, green over 300 reference and 400 parallel seeds and under `MANYTALK_GC_STRESS` in
+  both executors; a ledger test for the hand-off below.
+
+Departures and findings:
+
+- **A started message hands its slot on.** B.5 hands a slot off when a queued message leaves
+  the queue. A woken sender whose message finds the actor idle starts it at once and takes no
+  queue slot, so the slot handed to it is free again; without passing it on, the next waiting
+  sender waited beside an empty mailbox forever (`--parallel`, seed 22 of 200). `accept_message`
+  now hands such a slot to the next waiting sender (`Accepted::Start(queued, wake)`), and a
+  sender still registered as pending that is accepted leaves the pending list.
+- **One-way messages drained by closing settle `Cancelled`**: their records have no handle, so
+  the outcome is unobservable; the report to the reporter is what §15.7 step 5 asks for.
+- **A self-close cancels the closing turn** (E.2 step 3 as written): the transition requests the
+  active turn's cancellation, the closing turn's own, which its next send delivers — code after
+  `Actor currentControl close` in the same method does not run past its next cancellation
+  point. A service that stops itself closes last (J).
+
 ## Open questions (defaults apply until the owner decides)
 
 1. **Admission behaviour per send?** Default: declared per mailbox (`ActorSpec admission:`,

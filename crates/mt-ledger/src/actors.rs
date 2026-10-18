@@ -233,6 +233,16 @@ impl ActorRecord {
         self.queue.len() + self.handed.len() - own < capacity as usize
     }
 
+    /// Hands slots to the oldest pending sender while the mailbox has room that nobody holds
+    /// (B.5): after an acceptance that took no queue slot. Answers the pid to wake.
+    fn hand_off_if_room(&mut self) -> Option<Pid> {
+        let capacity = self.capacity? as usize;
+        if self.queue.len() + self.handed.len() >= capacity {
+            return None;
+        }
+        self.hand_off()
+    }
+
     /// Hands the slot a message just freed to the oldest pending sender, if any: answers the
     /// pid to wake.
     fn hand_off(&mut self) -> Option<Pid> {
@@ -264,8 +274,10 @@ impl ActorRecord {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Accepted {
     /// The actor was idle: the message is now its active turn, which the caller starts
-    /// (ADR-017 C.1).
-    Start(Queued),
+    /// (ADR-017 C.1). A message that started at once took no queue slot, so a slot handed to
+    /// its sender is free again: it is handed on to the next waiting sender, whose pid the
+    /// caller wakes.
+    Start(Queued, Option<Pid>),
     /// The message is queued behind the active turn or earlier messages.
     Queued,
 }
@@ -520,6 +532,9 @@ impl Ledger {
         if let Some(i) = held {
             actor.handed.swap_remove(i);
         }
+        // A sender still registered as pending that found room is accepted all the same; it
+        // leaves the pending list, so no slot is ever handed to a sender that no longer waits.
+        let was_pending = actor.pending.remove(sender);
         let pid = init.pid;
         init.actor = Some(aid);
         let idx = self.accept_child(reservation, init);
@@ -531,16 +546,27 @@ impl Ledger {
         };
         let accepted = if actor.active.is_none() && actor.queue.is_empty() {
             actor.active = Some(queued);
-            Accepted::Start(queued)
+            Accepted::Start(queued, actor.hand_off_if_room())
         } else {
             actor.queue.push_back(queued);
             Accepted::Queued
         };
         drop(actor);
-        if held.is_some() {
+        if held.is_some() || was_pending {
             self.actors.forget_sender(sender);
         }
+        if let Accepted::Start(_, Some(woken)) = accepted {
+            self.actors.note_sender(woken, aid);
+        }
         Ok((idx, accepted))
+    }
+
+    /// Whether the mailbox of `aid` has room for `sender` now (Companion §3.1; a slot handed to
+    /// the sender counts as room): the capacity step of `actorSend` for a rejecting mailbox.
+    /// `false` for an id the table does not hold.
+    pub fn has_room(&self, aid: ActorId, sender: Pid) -> bool {
+        self.with_actor(aid, |r| r.has_room_for(sender))
+            .unwrap_or(false)
     }
 
     /// Registers `sender` as waiting for capacity of a `Wait` mailbox (Companion §3.3; ADR-017
@@ -794,7 +820,7 @@ mod tests {
         let ledger = ledger();
         let aid = spawn(&ledger, None, Admission::Reject);
         let (first, accepted) = send(&ledger, aid, 10, 2).unwrap();
-        let Accepted::Start(start) = accepted else {
+        let Accepted::Start(start, None) = accepted else {
             panic!("an idle actor starts the first message at once");
         };
         assert_eq!((start.idx, start.pid), (first, Pid(10)));
@@ -898,6 +924,41 @@ mod tests {
             Some(vec![Pid(6)])
         );
         assert_eq!(ledger.release_sender(Pid(99)), None);
+    }
+
+    #[test]
+    fn a_handed_sender_that_starts_at_once_hands_its_slot_on() {
+        // Capacity 1: the slot freed when the queued message started goes to the first waiting
+        // sender; when that sender's message finds the actor idle it takes no queue slot, so
+        // the slot is handed on to the second (no sender waits beside an empty mailbox).
+        let ledger = ledger();
+        let aid = spawn(&ledger, Some(1), Admission::Wait);
+        let (active, _) = send(&ledger, aid, 10, 2).unwrap();
+        let (queued, _) = send(&ledger, aid, 11, 2).unwrap();
+        assert_eq!(
+            ledger.register_pending(aid, Pid(3)),
+            PendingAdmission::Registered
+        );
+        assert_eq!(
+            ledger.register_pending(aid, Pid(4)),
+            PendingAdmission::Registered
+        );
+        settle(&ledger, active);
+        let TurnEnd::Next { wake, .. } = ledger.turn_ended(aid, active) else {
+            panic!("next");
+        };
+        assert_eq!(wake, Some(Pid(3)));
+        settle(&ledger, queued);
+        assert_eq!(ledger.turn_ended(aid, queued), TurnEnd::Idle);
+        let (_, accepted) = send(&ledger, aid, 12, 3).unwrap();
+        let Accepted::Start(_, woken) = accepted else {
+            panic!("the idle actor starts the handed sender's message");
+        };
+        assert_eq!(woken, Some(Pid(4)));
+        assert_eq!(
+            ledger.with_actor(aid, |r| r.handed.clone()),
+            Some(vec![Pid(4)])
+        );
     }
 
     #[test]
