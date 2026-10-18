@@ -1730,3 +1730,10 @@ becomes 5.
 - **F. The allocation path.** M4.0 makes `alloc_tag` a fallible dispatch; WS-A8 owns the path,
   WS-A7 fills its `home_tag` hook (A.7, N).
 - **G.** The reused sequential-lending record advances its generation at each grant (B.7).
+
+*Integrator (merge, 2026-10-18):* the reviewer's final check of ac301ae found every item resolved
+and no new must-fix issue. One spot for M4.0 to name: the ledger's `OutcomeSlot`
+(`crates/mt-ledger/src/lib.rs`, where it stores `pack()`) keeps the packed failure value and so
+loses the origin once it moves to the handles' `ORIGIN` slot. That is harmless, because
+`settle_child` publishes the outcome it was given and never reads the slot back, but the ledger's
+unit test of the packed value will flag the change.
