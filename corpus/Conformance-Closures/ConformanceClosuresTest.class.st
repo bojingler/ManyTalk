@@ -8,7 +8,16 @@ ADR-013; the specification writes futureSnapshotting:, §6.8.6) and Future >> aw
 (ADR-011 H.1). My receiver is process-owned mutable storage, which every boundary rejects
 (F-34.3-034). Since ADR-012 a plain temporary is an assign-once binding, imported by copy without
 a plan; the snapshot rows (036, 037, 038) declare their cells `| var counter |` so that they keep
-exercising the snapshot policy."
+exercising the snapshot policy.
+
+Stage 4 (ADR-018 F.2, B.9; WS-D4's skeletons of round 1, each skipping with the slices it needs,
+ADR-018 N): the common snapshot of a parallel collection — taken once at admission, a private
+cell per callback initialised from it, the source cell unchanged (F-34.3-039, §6.8.6) — and the
+difference between borrowing the object a cell refers to and borrowing the cell itself
+(F-34.3-040, §6.8.5): a borrow of the referent's storage authorizes its contents while the child's
+binding stays a snapshot, and a borrowed-binding request for a lexical cell is InvalidCapture
+before acceptance, which §6.8.5 permits ('A facility need not support every live-cell
+representation')."
 Class {
 	#name : #ConformanceClosuresTest,
 	#superclass : #TestCase,
@@ -184,4 +193,67 @@ ConformanceClosuresTest >> testNonLocalReturnInTheChildFailsAfterImport [
 	outcome := [ ^ 1 ] future awaitOutcome.
 	self assert: outcome isFailed.
 	self assert: outcome failureDescription tag == #CannotReturn
+]
+
+{ #category : #tests }
+ConformanceClosuresTest >> testCollectionCallbacksGetPrivateCellsFromOneSnapshot [
+	<conforms: 'F-34.3-039'>
+	| var base results |
+	"§34.3 'common collection snapshots with distinct callback-private cells' (§6.8.6: for a
+	parallel collection operation, common captured snapshots are established once during operation
+	setup and each callback receives a distinct private binding initialised from those captured
+	contents; callback arguments are established separately; ADR-018 F.2): base is snapshotted once,
+	at admission. Every callback assigns its own cell twice and answers it, starting from the
+	snapshot 100 whatever its siblings did — 102, 104, 106 rather than a running sum —, and the
+	source cell is unchanged. A later operation snapshots the cell's later contents."
+	self skip: 'needs WS-F3.3 (ADR-018 N)'.
+	base := 100.
+	results := #(1 2 3)
+		parallelCollect: [ :each |
+			base := base + each.
+			base := base + each.
+			base ]
+		under: #(base).
+	self assert: #(102 104 106) equals: results asArray.
+	self assert: 100 equals: base.
+	base := 7.
+	self assert: #(9) equals: (#(1) parallelCollect: [ :each | base := base + (2 * each). base ] under: #(base)) asArray.
+	self assert: 7 equals: base
+]
+
+{ #category : #tests }
+ConformanceClosuresTest >> testBorrowingACellsReferentIsNotBorrowingTheCell [
+	<conforms: 'F-34.3-040'>
+	| seen region var box footprint |
+	"§34.3 'borrowed lexical cells distinguished from borrowed referents' (§6.8.5: borrowing an
+	object referenced by a cell does not also borrow the cell, and borrowing the cell does not also
+	borrow the referenced object; §6.8.7: an accepted authority plan may authorize captures of
+	storage within its borrowed footprints; ADR-018 B.9): the cell box refers to an Array in a
+	region of the test, and a fork borrows the Array's subregion exclusively and snapshots the
+	cell. The borrow authorizes the referent's contents — the child writes slot 1 —, while the
+	child's binding is a private snapshot: its assignment box := nil leaves the test's cell
+	referring to the Array. A request to borrow the lexical cell itself — the cell's name in the
+	plan's borrowing facet — is InvalidCapture before acceptance: that fork runs nothing."
+	self skip: 'needs WS-A6.1 and WS-F3.6 (ADR-018 N)'.
+	seen := SharedStorage size: 1 initial: nil.
+	region := OwnedRegion create.
+	box := region allocateDuring: [ Array new: 1 ].
+	footprint := region registerSubregionContaining: (Array with: box).
+	TaskScope run: [ :scope |
+		scope
+			fork: [
+				box at: 1 put: #writtenThroughTheBorrow.
+				box := nil.
+				seen at: 1 put: box isNil ]
+			under: (#(box) asCapturePlan , (BorrowRequest exclusive: footprint)).
+		self
+			should: [
+				scope
+					fork: [ box at: 1 put: #writtenThroughABorrowedCell ]
+					under: (CapturePlan snapshotting: nil borrowing: #(box) allocating: nil) ]
+			raise: InvalidCapture.
+		scope join ].
+	self assert: box notNil.
+	self assert: #writtenThroughTheBorrow equals: (box at: 1).
+	self assert: true equals: (seen at: 1)
 ]

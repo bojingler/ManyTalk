@@ -17,7 +17,8 @@ ConformanceActorCase is the shared harness (logs, spawning, diagnostics lookups)
 are ConformanceActorProbe and, for §15.9.2, ConformanceCorrelatingActor and
 ConformanceCorrelationWorker. The interleavings use ScheduleScripts over the runtime-internal
 checkpoints #actorSendBeforeAcceptance, #actorAccepted, #actorTurnStarted, #actorTurnEnded and
-#actorClosing (ADR-017 G), one method per order, a turn relabelling its process so that a script
+#actorClosing (ADR-017 G) — and, since M4, #actorClosed after the closing transition, C-6-009's
+release point (ADR-018 I) —, one method per order, a turn relabelling its process so that a script
 binds one turn's checkpoints. Every test runs under both executors and in the stage-3 soak; the
 actors a test leaves idle are closed by manytalk test when the test ends, and a terminated actor's
 record is reclaimed (ADR-017, M4 slice 0), so the soak runs at the actor table's default

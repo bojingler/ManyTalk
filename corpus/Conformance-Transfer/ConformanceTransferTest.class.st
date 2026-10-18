@@ -9,7 +9,9 @@ recipient termination and claim (F-34.3-011), re-validation after a mutation of 
 (F-34.3-026), cancellation before and after claim acceptance (F-34.3-028), repeated claims
 (F-34.3-029), the sequential orders of claim and abandonment (F-34.3-030), recipient termination
 while the producer is pending (F-34.3-031), late completion after abandonment (F-34.3-032),
-managed discard leaving nothing claimable (F-34.3-033), no implicit claim through value or
+managed discard leaving nothing claimable (F-34.3-033; since M4 also with a structured borrower
+whose alias, kept after its lease returned, revives nothing, a skeleton of WS-D4 that skips until
+WS-A6 and WS-F3.6 land), no implicit claim through value or
 awaitOutcome (F-34.3-112), the receiver as a non-authorizing capture (F-34.3-146), and the
 stale shareability assessment (C-6-010, C-6-015, C-6-016). Every method cites its §34.3 or
 Companion §6 bullet.
@@ -757,6 +759,70 @@ ConformanceTransferTest >> testManagedDiscardLeavesNothingClaimable [
 	self assert: (log at: 4) == #completed.
 	self assert: (self discardedUnitsOf: before) + 1 equals: (self discardedUnitsOf: self footprint).
 	self assert: (self readyEndpointsOf: before) equals: (self readyEndpointsOf: self footprint)
+]
+
+{ #category : #'tests - endpoints' }
+ConformanceTransferTest >> testBorrowersRetainedAliasRevivesNothingAfterDiscard [
+	<conforms: 'F-34.3-033'>
+	| log before recipient descriptor process |
+	"§34.3 'managed discard without authority revival through retained aliases' (§4.16.1,
+	§4.20.1, §8.11; ADR-018 M.2), the in-image leg with a structured borrower: a producer lends
+	its whole region to a fork of its TaskScope, which writes, returns its lease explicitly and
+	keeps its alias — the alias faults with OwnershipError at once, the returned grant leaving no
+	authority behind, while the producer reaches the region again. The producer then defines
+	the region as a unit and publishes it; the recipient abandons the endpoint, so the unit is
+	discarded; and neither the region's descriptor nor the borrower's Process reference, both
+	kept by the test, revives any authority: the descriptor names the region but selecting it as
+	an allocation domain fails with OwnershipError, and the Process reference answers its name
+	and no lifecycle query."
+	self skip: 'needs WS-A6.1 and WS-F3.6 (ADR-018 N)'.
+	log := SharedStorage size: 7 initial: nil.
+	before := self footprint.
+	recipient := Task
+		execute: [
+			| endpoint producer |
+			endpoint := TransferReceiver new.
+			producer := (Task
+				execute: [
+					| region buffer |
+					region := OwnedRegion create.
+					buffer := region allocateDuring: [ Array new: 2 ].
+					log at: 1 put: region descriptor.
+					TaskScope run: [ :scope |
+						scope
+							fork: [ :authority |
+								Processor activeProcess name: 'borrower033'.
+								buffer at: 1 put: #lent.
+								authority leases first return.
+								log at: 2 put: Processor activeProcess.
+								log at: 3 put: ([ buffer at: 1. #reached ] on: OwnershipError do: [ :e | e return: #OwnershipError ]).
+								#returned ]
+							under: (BorrowRequest exclusive: region control wholeRegionFootprint).
+						scope join ].
+					log at: 4 put: (buffer at: 1).
+					TransferResult root: buffer unit: (TransferUnit define: region) ]
+				transferTo: endpoint) observation.
+			[ endpoint state == #ready ] whileFalse: [ Processor yield ].
+			endpoint abandon.
+			log at: 5 put: endpoint state.
+			log at: 6 put: ([ endpoint claim. #claimed ] on: TransferAbandoned do: [ :e | e return: #abandonedCondition ]).
+			log at: 7 put: producer state.
+			#done ].
+	self assert: recipient observation value == #done.
+	self assert: #OwnershipError equals: (log at: 3).
+	self assert: #lent equals: (log at: 4).
+	self assert: #abandoned equals: (log at: 5).
+	self assert: #abandonedCondition equals: (log at: 6).
+	self assert: #completed equals: (log at: 7).
+	self assert: (self discardedUnitsOf: before) + 1 equals: (self discardedUnitsOf: self footprint).
+	descriptor := log at: 1.
+	self assert: descriptor class == RegionDescriptor.
+	self assert: descriptor regionId isInteger.
+	self should: [ AllocationDomain select: descriptor during: [ Array new: 1 ] ] raise: OwnershipError.
+	process := log at: 2.
+	self assert: process class == Process.
+	self assert: 'borrower033' equals: process name.
+	self should: [ process isTerminated ] raise: OwnershipError
 ]
 
 { #category : #'tests - endpoints' }

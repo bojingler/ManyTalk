@@ -1,0 +1,411 @@
+"Task scopes (spec §8.6, §8.9–8.10, §10; Companion §4.2; ADR-018 E): the structured-outcome rows
+of §34.3 that a TaskScope carries.
+
+- F-34.3-012 ('mandatory settlement under cancellation'), one method per order: the owner — a
+  Task the test cancels — forks two children, the second under an exclusive borrow of a
+  subregion the owner created, and is cancelled while both run in its body
+  (cancelOwnerWhileChildrenRun) or while it waits in join (cancelOwnerWhileJoining, held first at
+  #scopeJoinParked). Either way the children are cancelled, their ensure: blocks run and the
+  borrow returns before the owner's own outcome, a cancellation, is delivered.
+- F-34.3-071 ('established child failure taking precedence over enclosing cancellation', order
+  failureThenOwnerCancelled): a child's failure is established — the scope has cancelled the
+  other child, which the script holds in its cleanup — and then the owner, parked in join, is
+  cancelled: the join delivers a ScopeFailure that incorporates the cancellation, and once the
+  owner handles it the cancellation is not delivered again (§8.9).
+- F-34.3-072 ('failure arising during cancellation settlement taking precedence over
+  cancellation-only completion', order cleanupFailsAfterCancellation): the owner is cancelled in
+  join; the child it cancels fails in its ensure: block; the join delivers that failure, not a
+  cancellation.
+- F-34.3-073 to F-34.3-075: a caught join failure is not signalled again at exit, repeated joins
+  re-observe one recorded outcome — a fresh ScopeFailure each time over the identical failures
+  Array, the children run once —, and a new body failure after a caught join failure is a
+  ScopeFailure whose cause is that error and which repeats no child failure (§10.7, §10.8).
+- F-34.3-076 ('unauthorized scope operations by a child failing before observation or effect'):
+  the scope and its results cross no boundary; a child that reads the scope out of storage the
+  owner lent it gets OwnershipError from fork:, join and state (§10.9).
+
+Skeletons of WS-D4 (round 1): every test skips with the slices it needs (ADR-018 N)."
+Class {
+	#name : #ConformanceScopeTest,
+	#superclass : #ConformanceStructuredCase,
+	#category : 'Conformance-Structured'
+}
+
+{ #category : #support }
+ConformanceScopeTest >> ownerOfTwoChildrenLoggingInto: aLog joining: aBoolean [
+	"A Task named owner012 that runs a scope with two children: child012a, and child012b under
+	an exclusive borrow of a subregion the owner creates, holding an Array whose slot 1 the child
+	writes. Both log when they start (and reach a checkpoint of that name), then yield until they
+	are cancelled, logging their cleanup. The owner reaches #ownerForked, then joins when aBoolean
+	is true and yields until it is cancelled otherwise. Its cleanup, which runs once TaskScope
+	run: has exited, logs #ownerExit, whether each child ended cancelled, the live leases the
+	ledger counts, the fault of a write into the borrowed slot and that slot's contents."
+	^ Task execute: [
+		| region buffer footprint var first var second |
+		Processor activeProcess name: 'owner012'.
+		region := OwnedRegion create.
+		buffer := region allocateDuring: [ Array new: 1 ].
+		footprint := region registerSubregionContaining: (Array with: buffer).
+		[ TaskScope run: [ :scope |
+			first := scope fork: [
+				Processor activeProcess name: 'child012a'.
+				[ ConformanceStructuredCase logEntry: #childAStarted in: aLog.
+				  Checkpoint reach: #childAStarted.
+				  ConformanceStructuredCase spinUntilCancelled ]
+					ensure: [ ConformanceStructuredCase logEntry: #childACleanup in: aLog ] ].
+			second := scope
+				fork: [
+					Processor activeProcess name: 'child012b'.
+					[ buffer at: 1 put: #writtenUnderTheBorrow.
+					  ConformanceStructuredCase logEntry: #childBStarted in: aLog.
+					  Checkpoint reach: #childBStarted.
+					  ConformanceStructuredCase spinUntilCancelled ]
+						ensure: [ ConformanceStructuredCase logEntry: #childBCleanup in: aLog ] ]
+				under: (BorrowRequest exclusive: footprint).
+			Checkpoint reach: #ownerForked.
+			aBoolean
+				ifTrue: [ scope join ]
+				ifFalse: [ ConformanceStructuredCase spinUntilCancelled ] ] ]
+			ensure: [
+				ConformanceStructuredCase logEntry: #ownerExit in: aLog.
+				ConformanceStructuredCase logEntry: first outcome isCancelled in: aLog.
+				ConformanceStructuredCase logEntry: second outcome isCancelled in: aLog.
+				ConformanceStructuredCase logEntry: (RuntimeDiagnostics ledgerCounts at: 11) in: aLog.
+				ConformanceStructuredCase logEntry: (ConformanceStructuredCase faultOf: [ buffer at: 1 put: #ownerWritesAgain ]) in: aLog.
+				ConformanceStructuredCase logEntry: (buffer at: 1) in: aLog ] ]
+]
+
+{ #category : #support }
+ConformanceScopeTest >> assertSettledBeforeTheOwner: aLog leases: aCount [
+	"Both children's cleanups ran before the owner's cleanup, which found both children
+	cancelled, the leases back at aCount, the borrowed slot writable by the owner again."
+	| entries exit |
+	entries := self entriesOf: aLog.
+	exit := entries indexOf: #ownerExit.
+	self assert: exit > 0.
+	self assert: (entries indexOf: #childACleanup) between: 1 and: exit - 1.
+	self assert: (entries indexOf: #childBCleanup) between: 1 and: exit - 1.
+	self assert: { true. true. aCount. #ok. #ownerWritesAgain } equals: (entries copyFrom: exit + 1 to: entries size)
+]
+
+{ #category : #support }
+ConformanceScopeTest >> assert: anInteger between: low and: high [
+	self assert: (anInteger >= low and: [ anInteger <= high ])
+]
+
+{ #category : #tests }
+ConformanceScopeTest >> testOwnerCancelledWhileChildrenRunSettlesThemFirst [
+	<conforms: 'F-34.3-012'>
+	| log before script var owner |
+	"§34.3 'mandatory settlement under cancellation' (§8.6: structured scopes propagate enclosing
+	cancellation to unfinished children; §10.2: the scope cannot return or release borrowed
+	authority while owned children can still execute or access it; §10.8, accepted body
+	cancellation; §4.16.2; ADR-018 E.4, E.6, D.3), order cancelOwnerWhileChildrenRun: the script
+	lets the test cancel the owner only once both children run — the borrower has written its
+	slot — and the owner has forked them. The owner accepts the cancellation in its body; its scope
+	exit closes the scope, cancels both children, waits until they have settled — their ensure:
+	blocks ran, the borrow returned — and only then delivers the cancellation: the owner's cleanup,
+	which runs after TaskScope run: has exited, finds both cleanups logged before it, both
+	children cancelled, no lease beyond the test's baseline and the borrowed slot the owner's
+	again. The owner's outcome is a cancellation."
+	self skip: 'needs WS-F3.1, WS-A6.1 and WS-F3.6 (ADR-018 N)'.
+	log := self newLog.
+	before := self liveLeasesOf: self ledgerFootprint.
+	script := ScheduleScript named: #cancelOwnerWhileChildrenRun.
+	script checkpoint: #childAStarted for: 'child012a'.
+	script checkpoint: #childBStarted for: 'child012b'.
+	script checkpoint: #ownerForked for: 'owner012'.
+	script checkpoint: #childrenRunning.
+	script order: #childAStarted before: #childrenRunning.
+	script order: #childBStarted before: #childrenRunning.
+	script order: #ownerForked before: #childrenRunning.
+	self runSchedule: script during: [
+		owner := self ownerOfTwoChildrenLoggingInto: log joining: false.
+		Checkpoint reach: #childrenRunning.
+		owner cancel.
+		self settle: owner observation ].
+	self assert: owner observation isCancelled.
+	self assert: ((self entriesOf: log) includes: #childAStarted).
+	self assert: ((self entriesOf: log) includes: #childBStarted).
+	self assertSettledBeforeTheOwner: log leases: before
+]
+
+{ #category : #tests }
+ConformanceScopeTest >> testOwnerCancelledWhileJoiningSettlesTheChildrenFirst [
+	<conforms: 'F-34.3-012'>
+	| log before script var owner |
+	"§34.3 'mandatory settlement under cancellation' (§10.7: waiting during join is a cancellation
+	point, and cancellation accepted while joining does not abandon the join — the scope first
+	completes mandatory settlement, then applies §8.9; ADR-018 E.5, I), order
+	cancelOwnerWhileJoining: both children run and the owner has arrived at #scopeJoinParked and
+	parked in join (a #scope wait) when the test cancels it. The join accepts the cancellation,
+	propagates it to both children and keeps waiting until they have settled — cleanups run, the
+	borrow returned — then delivers the cancellation, outcome-mediated (§8.8): the owner's
+	cleanup finds the children settled before it, and the owner's outcome is a cancellation."
+	self skip: 'needs WS-F3.1, WS-A6.1 and WS-F3.6 (ADR-018 N)'.
+	log := self newLog.
+	before := self liveLeasesOf: self ledgerFootprint.
+	script := ScheduleScript named: #cancelOwnerWhileJoining.
+	script checkpoint: #childAStarted for: 'child012a'.
+	script checkpoint: #childBStarted for: 'child012b'.
+	script checkpoint: #scopeJoinParked for: 'owner012' occurrence: 1.
+	script checkpoint: #ownerJoining.
+	script order: #childAStarted before: #ownerJoining.
+	script order: #childBStarted before: #ownerJoining.
+	script order: #scopeJoinParked before: #ownerJoining.
+	self runSchedule: script during: [
+		owner := self ownerOfTwoChildrenLoggingInto: log joining: true.
+		Checkpoint reach: #ownerJoining.
+		self waitUntil: [ self isProcessNamed: 'owner012' waitingOn: #scope ].
+		owner cancel.
+		self settle: owner observation ].
+	self assert: owner observation isCancelled.
+	self assertSettledBeforeTheOwner: log leases: before
+]
+
+{ #category : #tests }
+ConformanceScopeTest >> testFailureEstablishedBeforeTheOwnersCancellationIsDelivered [
+	<conforms: 'F-34.3-071'>
+	| log script var owner |
+	"§34.3 'established child failure taking precedence over enclosing cancellation' (§8.9 F with
+	or without C: failure, the failure representation retaining the cancellation information,
+	and a cancellation incorporated into the arbitration not delivered a second time when the
+	failure is handled; §10.5, §10.7; ADR-018 E.4–E.5), order failureThenOwnerCancelled: the
+	failer's failure is established, so the scope cancels the sleeper, which the script holds in
+	its cleanup at #sleeperCleanup; with the owner parked in join, the test cancels it and only
+	then releases the sleeper. The join accepted the cancellation and kept waiting; after the
+	sleeper settled it delivers a ScopeFailure — kind #scope, the failer's one failure, the
+	cancellation incorporated — which the owner handles; the owner continues, its cancellation
+	not delivered again, and its task completes with the body's value."
+	self skip: 'needs WS-F3.1 and WS-F3.2 (ADR-018 N)'.
+	log := self newLog.
+	script := ScheduleScript named: #failureThenOwnerCancelled.
+	script checkpoint: #sleeperCleanup for: 'sleeper071'.
+	script checkpoint: #ownerCancelled.
+	script order: #ownerCancelled before: #sleeperCleanup.
+	self runSchedule: script during: [
+		owner := Task execute: [
+			Processor activeProcess name: 'owner071'.
+			TaskScope run: [ :scope |
+				scope fork: [ Processor activeProcess name: 'failer071'. Error signal: 'the established failure' ].
+				scope fork: [
+					Processor activeProcess name: 'sleeper071'.
+					[ ConformanceStructuredCase spinUntilCancelled ]
+						ensure: [
+							ConformanceStructuredCase logEntry: #sleeperCancelled in: log.
+							Checkpoint reach: #sleeperCleanup ] ].
+				[ scope join. ConformanceStructuredCase logEntry: #joinSucceeded in: log ]
+					on: ScopeFailure
+					do: [ :failure |
+						ConformanceStructuredCase logEntry: #scopeFailure in: log.
+						ConformanceStructuredCase logEntry: failure kind in: log.
+						ConformanceStructuredCase logEntry: failure failures size in: log.
+						ConformanceStructuredCase logEntry: failure cancellation notNil in: log.
+						ConformanceStructuredCase logEntry: (failure failures first messageText = 'the established failure') in: log.
+						failure return: nil ].
+				ConformanceStructuredCase logEntry: #ownerContinued in: log.
+				#scopeDone ] ].
+		Checkpoint await: #sleeperCleanup.
+		self waitUntil: [ self isProcessNamed: 'owner071' waitingOn: #scope ].
+		owner cancel.
+		Checkpoint reach: #ownerCancelled.
+		self settle: owner observation ].
+	self assert: #(#sleeperCancelled #scopeFailure #scope 1 true true #ownerContinued) equals: (self entriesOf: log).
+	self assert: owner observation isCompleted.
+	self assert: #scopeDone equals: owner observation value
+]
+
+{ #category : #tests }
+ConformanceScopeTest >> testCleanupFailingDuringCancellationSettlementIsDelivered [
+	<conforms: 'F-34.3-072'>
+	| log script var owner |
+	"§34.3 'failure arising during cancellation settlement taking precedence over cancellation-only
+	completion' (§8.9: an established failure discovered during required settlement replaces the
+	outgoing cancellation outcome, and an exception escaping cleanup is a reportable failure;
+	§10.5, §10.7; ADR-018 E.4–E.5), order cleanupFailsAfterCancellation: the child runs and the
+	owner has parked in join when the test cancels the owner. The join accepts the cancellation
+	and propagates it; the child's ensure: block signals an Error while the cancellation unwinds
+	it, so the child fails. The join delivers a ScopeFailure — the child's one failure, the
+	cancellation incorporated — rather than cancellation; the owner handles it and continues, and
+	its task completes."
+	self skip: 'needs WS-F3.1 and WS-F3.2 (ADR-018 N)'.
+	log := self newLog.
+	script := ScheduleScript named: #cleanupFailsAfterCancellation.
+	script checkpoint: #childStarted for: 'child072'.
+	script checkpoint: #scopeJoinParked for: 'owner072' occurrence: 1.
+	script checkpoint: #ownerJoining.
+	script order: #childStarted before: #ownerJoining.
+	script order: #scopeJoinParked before: #ownerJoining.
+	self runSchedule: script during: [
+		owner := Task execute: [
+			Processor activeProcess name: 'owner072'.
+			TaskScope run: [ :scope |
+				scope fork: [
+					Processor activeProcess name: 'child072'.
+					[ Checkpoint reach: #childStarted.
+					  ConformanceStructuredCase spinUntilCancelled ]
+						ensure: [
+							ConformanceStructuredCase logEntry: #cleanupStarted in: log.
+							Error signal: 'the cleanup fails' ] ].
+				[ scope join. ConformanceStructuredCase logEntry: #joinSucceeded in: log ]
+					on: ScopeFailure
+					do: [ :failure |
+						ConformanceStructuredCase logEntry: #scopeFailure in: log.
+						ConformanceStructuredCase logEntry: failure failures size in: log.
+						ConformanceStructuredCase logEntry: failure cancellation notNil in: log.
+						ConformanceStructuredCase logEntry: (failure failures first messageText = 'the cleanup fails') in: log.
+						failure return: nil ].
+				ConformanceStructuredCase logEntry: #ownerContinued in: log.
+				#scopeDone ] ].
+		Checkpoint reach: #ownerJoining.
+		self waitUntil: [ self isProcessNamed: 'owner072' waitingOn: #scope ].
+		owner cancel.
+		self settle: owner observation ].
+	self assert: #(#cleanupStarted #scopeFailure 1 true true #ownerContinued) equals: (self entriesOf: log).
+	self assert: owner observation isCompleted.
+	self assert: #scopeDone equals: owner observation value
+]
+
+{ #category : #tests }
+ConformanceScopeTest >> testCaughtJoinFailureIsNotSignalledAgainAtExit [
+	<conforms: 'F-34.3-073'>
+	| var theScope answer |
+	"§34.3 'caught explicit scope-join failure not being reported again at implicit exit' (§10.7: a
+	join marks its recorded outcome delivered when it signals failure; §10.8: implicit exit
+	observes the outcome only if no join delivered it, so catching a failure from an explicit join
+	does not cause the same child failures to be signalled again; ADR-018 E.5–E.6): the body
+	catches the join's ScopeFailure and answers #caught; TaskScope run: answers #caught and
+	signals nothing, the scope has exited, and a join after exit is a ScopeStateError."
+	self skip: 'needs WS-F3.1 and WS-F3.2 (ADR-018 N)'.
+	answer := [ TaskScope run: [ :scope |
+			theScope := scope.
+			scope fork: [ Error signal: 'the child fails' ].
+			[ scope join. #joined ] on: ScopeFailure do: [ :failure | failure return: #caught ] ] ]
+		on: ScopeFailure
+		do: [ :failure | failure return: #signalledAgainAtExit ].
+	self assert: #caught equals: answer.
+	self assert: #exited equals: theScope state.
+	self should: [ theScope join ] raise: ScopeStateError.
+	self should: [ theScope fork: [ 1 ] ] raise: ScopeStateError
+]
+
+{ #category : #tests }
+ConformanceScopeTest >> testRepeatedJoinsReobserveTheRecordedOutcome [
+	<conforms: 'F-34.3-074'>
+	| log |
+	"§34.3 'repeated explicit joins re-observing the cached settlement outcome' (§10.7: repeated
+	joins do not restart children, repeat cleanup or authority return or recompute aggregation;
+	they observe the same recorded child outcomes and failure ordering; the corpus chooses fresh
+	delivery wrappers; ADR-018 E.5, D.5): two children fail — which of them failed may vary with
+	the schedule, the second being cancelled when the first failure is established first. Three
+	joins deliver three distinct ScopeFailures over the identical failures Array and equal
+	positions, ascending; each child ran at most once, and nothing ran again."
+	self skip: 'needs WS-F3.1 and WS-F3.2 (ADR-018 N)'.
+	log := self newLog.
+	TaskScope run: [ :scope | | first second third entries |
+		scope fork: [ ConformanceStructuredCase logEntry: #childOneRan in: log. Error signal: 'child one fails' ].
+		scope fork: [ ConformanceStructuredCase logEntry: #childTwoRan in: log. Error signal: 'child two fails' ].
+		first := [ scope join. nil ] on: ScopeFailure do: [ :failure | failure return: failure ].
+		entries := self entriesOf: log.
+		second := [ scope join. nil ] on: ScopeFailure do: [ :failure | failure return: failure ].
+		third := [ scope join. nil ] on: ScopeFailure do: [ :failure | failure return: failure ].
+		self assert: (first isKindOf: ScopeFailure).
+		self assert: (third isKindOf: ScopeFailure).
+		self deny: first == second.
+		self deny: second == third.
+		self assert: first failures notEmpty.
+		self assert: first failures == second failures.
+		self assert: second failures == third failures.
+		self assert: first positions asArray equals: third positions asArray.
+		self assert: first positions asArray equals: first positions asArray sorted.
+		self assert: first failures size equals: first positions size.
+		self assert: entries equals: (self entriesOf: log).
+		self assert: entries size equals: entries asSet size ]
+]
+
+{ #category : #tests }
+ConformanceScopeTest >> testNewBodyFailureAfterACaughtJoinFailureRepeatsNoChildFailure [
+	<conforms: 'F-34.3-075'>
+	| failure |
+	"§34.3 'a new body failure after a caught join failure without duplicate child-failure entries'
+	(§10.8: if the body catches a join failure and subsequently raises a different failure, that
+	new failure is reportable, and previously delivered child failures are not added again; ADR-018
+	E.6): after the body caught the join's ScopeFailure, it divides by zero. The ZeroDivide does
+	not cross the scope boundary — the handler outside TaskScope run: never sees it —; what
+	arrives is a ScopeFailure whose cause is that ZeroDivide and which carries no child failure
+	and no operation failure."
+	self skip: 'needs WS-F3.1 and WS-F3.2 (ADR-018 N)'.
+	failure := [ [ TaskScope run: [ :scope |
+				scope fork: [ Error signal: 'the child fails' ].
+				[ scope join ] on: ScopeFailure do: [ :caught | caught return: nil ].
+				1 / 0.
+				#unreachable ] ]
+			on: ZeroDivide
+			do: [ :escaped | escaped return: #zeroDivideCrossedTheBoundary ] ]
+		on: ScopeFailure
+		do: [ :signalled | signalled return: signalled ].
+	self assert: (failure isKindOf: ScopeFailure).
+	self assert: #scope equals: failure kind.
+	self assert: (failure cause isKindOf: ZeroDivide).
+	self assert: failure failures isEmpty.
+	self assert: failure operationFailures isEmpty
+]
+
+{ #category : #tests }
+ConformanceScopeTest >> testTheScopeAndItsResultsNeverCrossABoundary [
+	<conforms: 'F-34.3-076'>
+	| shared |
+	"§34.3 'unauthorized scope operations by a child failing before observation or effect'
+	(§10.9; §8.11.2: a task-scope handle is owner-bound; §7.5; ADR-018 A.2, E.8): a scope and its
+	scoped results are owner-bound, so no boundary passes them: an independent future capturing
+	either, a fork capturing either and a shared cell storing either are BoundaryViolation before
+	any effect. The refused forks are no children (Companion §4.2): the scope stays open, its one
+	child's result is answered after join, and the shared cell is unchanged."
+	self skip: 'needs WS-F3.1 (ADR-018 N)'.
+	shared := SharedStorage size: 1 initial: nil.
+	TaskScope run: [ :scope | | result |
+		result := scope fork: [ 42 ].
+		self should: [ [ scope state ] future ] raise: BoundaryViolation.
+		self should: [ [ result outcome ] future ] raise: BoundaryViolation.
+		self should: [ scope fork: [ scope state ] ] raise: BoundaryViolation.
+		self should: [ scope fork: [ result value ] ] raise: BoundaryViolation.
+		self should: [ shared at: 1 put: scope ] raise: BoundaryViolation.
+		self should: [ shared at: 1 put: result ] raise: BoundaryViolation.
+		self assert: #open equals: scope state.
+		self assert: scope == scope join.
+		self assert: 42 equals: result value ].
+	self assert: (shared at: 1) isNil
+]
+
+{ #category : #tests }
+ConformanceScopeTest >> testAChildReachingTheScopeThroughLentStorageIsRefused [
+	<conforms: 'F-34.3-076'>
+	| log region buffer footprint |
+	"§34.3 'unauthorized scope operations by a child failing before observation or effect' (§10.9:
+	a descendant does not acquire scope permissions by being a member or by retaining the scope
+	reference, and an unauthorized operation signals OwnershipError before inspecting protected
+	scope state or performing effects; ADR-018 E.8): the owner stores its scope in an Array of a
+	region it created and lends the Array's subregion to its child exclusively. The child reads
+	the scope out of the borrowed slot — reading it is what the borrow authorizes — and every
+	control operation it tries, fork:, join and state, is OwnershipError. Runtime propagation and
+	settlement are not application calls: the owner's join answers the scope, settled with the
+	one child it forked."
+	self skip: 'needs WS-F3.1, WS-A6.1 and WS-F3.6 (ADR-018 N)'.
+	log := self newLog.
+	region := OwnedRegion create.
+	buffer := region allocateDuring: [ Array new: 1 ].
+	footprint := region registerSubregionContaining: (Array with: buffer).
+	TaskScope run: [ :scope |
+		buffer at: 1 put: scope.
+		scope
+			fork: [ | reached |
+				reached := buffer at: 1.
+				ConformanceStructuredCase logEntry: (ConformanceStructuredCase faultOf: [ reached fork: [ #intruder ] ]) in: log.
+				ConformanceStructuredCase logEntry: (ConformanceStructuredCase faultOf: [ reached join ]) in: log.
+				ConformanceStructuredCase logEntry: (ConformanceStructuredCase faultOf: [ reached state ]) in: log.
+				#done ]
+			under: (BorrowRequest exclusive: footprint).
+		self assert: scope == scope join.
+		self assert: #settled equals: scope state ].
+	self assert: #(#OwnershipError #OwnershipError #OwnershipError) equals: (self entriesOf: log)
+]
