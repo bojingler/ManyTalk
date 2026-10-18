@@ -54,6 +54,18 @@
 //! the `StructuredJoin` frame; it arrives at `#collectionAdmitted` on its first step (a hold there
 //! cannot re-execute the admission).
 //!
+//! # Plans (B.3, B.7, C.1, E.1, F.4; WS-F3.6)
+//!
+//! A fork's, a `forkAll:`'s or an operation's plan is resolved by `crate::plans` before any
+//! effect and installed with the children or the admission, all or none
+//! (`plans::install_requests`): the children's leases are held by `Holder::Child`, the
+//! positions' by `Holder::Invocation`, a collection's read-only footprint by the operation's pid
+//! block (one grant whatever the width, returned when the operation ends, `end_operation_plan`),
+//! and a sequential lending's record is granted to each invocation as it materialises — the
+//! positions chained, each after its predecessor settled. A child's `ChildAuthority` holds the
+//! handles of its leases. Under a selected allocation lease a collection's results are judged for
+//! the lease's destination too ([`ResultRule::Collection`], F.4).
+//!
 //! # Fatal exits (D.6)
 //!
 //! [`Interpreter::settle_owned_operations`] is what the executor runs before settling a process
@@ -65,17 +77,21 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
 use mt_authority::boundary::{validate_result, validate_structured};
-use mt_authority::{Principal, RegionId, UnitId};
+use mt_authority::shared as cells;
+use mt_authority::{Coverage, Principal, RegionId, UnitId};
 use mt_core::layout::{
     cancellation_description, child_authority, failure_description, scoped_result,
     structured_failure, task_scope, well_known_classes as w,
 };
-use mt_core::{AllocationClass, ChildIdx, FaultOperation, InjectionPoint, Oop, Pid, ScopeIdx, Tag};
+use mt_core::{
+    AllocationClass, ChildIdx, FaultOperation, InjectionPoint, LeaseIdx, Oop, Pid, ScopeIdx, Tag,
+};
 use mt_heap::{AllocRequest, Heap, Roots};
 use mt_ledger::{
-    CancelSource, ChildInit, EndpointInit, EndpointState, FailureEntry, Holder, LEAF,
-    MinimalFailure, NO_POSITION, Plan, Reason, Recipient as EndpointRecipient, RecordedOutcome,
-    ResultMode, ScopeInit, ScopeKind, ScopeState, Settled, Topology, flags,
+    CancelSource, ChildInit, EndpointInit, EndpointState, FailureEntry, Holder, Issuer, LEAF,
+    LeaseInit, LeaseKind, MinimalFailure, NO_POSITION, Plan, PlanLease, PositionState, Reason,
+    Recipient as EndpointRecipient, RecordedOutcome, ResultMode, ScopeInit, ScopeKind, ScopeState,
+    Settled, Topology, flags,
 };
 use mt_process::{
     Cancellation, ExitTransfer, FrameKind, Marker, NativeKind, Pending, Process, ScopePhase,
@@ -83,9 +99,12 @@ use mt_process::{
 };
 use mt_sched::Reach;
 
-use crate::capture::{self, PlanError, TemplateError};
+use crate::capture::{self, TemplateError};
 use crate::placeholders::global_names;
-use crate::primitives::{PrimCall, PrimResult, activate_safe_callable_for, read_arguments};
+use crate::plans;
+use crate::primitives::{
+    BorrowAssignment, PrimCall, PrimResult, activate_safe_callable_for, read_arguments,
+};
 use crate::runtime::{rt_int, rt_set_slot, rt_slot, small, symbol_is};
 use crate::{Interpreter, Step, VmError};
 
@@ -243,37 +262,6 @@ impl Interpreter {
         Ok(callable)
     }
 
-    /// A fresh, empty `ChildAuthority` for `holder` (ADR-018 E.1): round 1 accepts no plan with
-    /// requests, so a structured child holds no lease yet. Runtime-protected and holder-bound.
-    fn new_child_authority(
-        &mut self,
-        heap: &mut Heap,
-        roots: &mut [&mut dyn Roots],
-        holder: Pid,
-    ) -> Result<Oop, VmError> {
-        let class = self.require_class(w::CHILD_AUTHORITY)?;
-        let authority = self.alloc_rooted(
-            heap,
-            roots,
-            AllocRequest::pointers(class, child_authority::SLOT_COUNT).with_tag(Tag::RUNTIME),
-        )?;
-        let nil = self.nil;
-        rt_set_slot(
-            heap,
-            authority,
-            child_authority::HOLDER,
-            small(holder.as_small()),
-        )?;
-        for slot in [
-            child_authority::BORROWS,
-            child_authority::ALLOCATIONS,
-            child_authority::NAMES,
-        ] {
-            rt_set_slot(heap, authority, slot, nil)?;
-        }
-        Ok(authority)
-    }
-
     /// Preallocates the minimal failure of a structured operation (ADR-018 D.5, row 7 of
     /// §27.6.10): an instance of the failure class of `kind` without arrays, its `kind` set, its
     /// aggregate explicitly truncated, and the `CancellationDescription` (origin the owner) it
@@ -338,7 +326,9 @@ impl Interpreter {
         class: AllocationClass,
     ) -> Result<Oop, VmError> {
         let description_class = self.require_class(w::CANCELLATION_DESCRIPTION)?;
-        let tag = self.alloc_tag(process)?;
+        // An object the runtime makes for the execution (ADR-018 C.2): the home region, never
+        // fresh storage of a selected lease, and never charged to its quota.
+        let tag = self.runtime_tag(process)?;
         let description = self.alloc(
             heap,
             process,
@@ -376,7 +366,7 @@ impl Interpreter {
             self.scratch.push(reason_symbol);
             let delivery = self.intern(heap, process, b"minimal")?;
             self.scratch.push(delivery);
-            let tag = self.alloc_tag(process)?;
+            let tag = self.runtime_tag(process)?;
             self.alloc(
                 heap,
                 process,
@@ -743,8 +733,11 @@ pub fn prim_scope_fork(
     out
 }
 
-/// The admission of `n` fork blocks rooted at `interp.scratch[mark..mark + n]` (E.3, B.3); the
-/// caller truncates the scratch holder to `mark` afterwards.
+/// The admission of `n` fork blocks rooted at `interp.scratch[mark..mark + n]` (E.3, B.3, B.7,
+/// C.1); the caller truncates the scratch holder to `mark` afterwards. The plan (argument 1) is
+/// one for the whole operation: its snapshots resolve against each block's manifest, its borrow
+/// and allocation requests are resolved for the children (`crate::plans`) and accepted with them,
+/// all or none (§4.15.3, §4.21.3; C-6-012).
 #[allow(clippy::too_many_arguments)]
 fn fork_blocks(
     interp: &mut Interpreter,
@@ -758,10 +751,11 @@ fn fork_blocks(
     all: bool,
 ) -> Out {
     let ledger = Arc::clone(&interp.ledger);
-    // 1. Validate, without effect: a pid per child, its plan and its captures judged for it;
-    //    the callables are built only once everything passed for that block.
+    // 1. Validate, without effect (B.3 step 1): a pid per child; the plan's requests resolved for
+    //    the children (B.7, C.1); each block's captures judged for its child with the coverage
+    //    of the footprints it is granted; the callables built once everything passed for a block.
     let mut pids = Vec::with_capacity(n);
-    for i in 0..n {
+    for _ in 0..n {
         let Some(pid) = interp.sched.next_pid().map(Pid) else {
             return interp.signal_well_known_from_primitive(
                 heap,
@@ -772,55 +766,82 @@ fn fork_blocks(
             );
         };
         pids.push(pid);
+    }
+    if plans::has_requests(interp, heap, call.arg(process, 1)) {
+        interp.intern_handle_symbols(heap, process)?;
+    }
+    let assignment = if all {
+        BorrowAssignment::ForkAll(n as u32)
+    } else {
+        BorrowAssignment::Fork
+    };
+    let mut requests = match plans::resolve_requests(
+        interp,
+        heap,
+        &process.authority,
+        call.arg(process, 1),
+        assignment,
+        |i| pids[i as usize],
+    ) {
+        Ok(requests) => requests,
+        Err(refusal) => return plans::signal_refusal(interp, heap, process, call, refusal),
+    };
+    let roots = requests.root(interp);
+    let callables = interp.scratch.len();
+    for (i, &pid) in pids.iter().enumerate().take(n) {
+        requests.refresh(interp, roots);
         let closure = interp.scratch[mark + i];
-        let plan = match capture::resolve_plan(interp, heap, closure, call.arg(process, 1))? {
-            Ok(plan) => plan,
-            Err(PlanError::Borrowing | PlanError::Allocating) => {
-                return interp.signal_well_known_from_primitive(
-                    heap,
-                    process,
-                    call,
-                    w::INVALID_CAPTURE,
-                    "plans with borrow or allocation requests arrive with ADR-018's round 2 (WS-F3.6)",
-                );
-            }
+        let snapshot = match capture::resolve_structured_plan(
+            interp,
+            heap,
+            closure,
+            call.arg(process, 1),
+        )? {
+            Ok(snapshot) => snapshot,
             Err(_) => {
                 return interp.signal_well_known_from_primitive(
-                    heap,
-                    process,
-                    call,
-                    w::INVALID_CAPTURE,
-                    "the block cannot be forked: every mutable capture needs a snapshot and every plan name must resolve to one binding",
-                );
-            }
-        };
-        let built =
-            match capture::build_template_structured(interp, heap, process, closure, &plan, pid)? {
-                Ok(built) => built,
-                Err(TemplateError::Boundary(violation)) => {
-                    return interp.signal_well_known_from_primitive(
                         heap,
                         process,
                         call,
-                        w::BOUNDARY_VIOLATION,
-                        violation.describe(),
+                        w::INVALID_CAPTURE,
+                        "the block cannot be forked: every mutable capture needs a snapshot and every plan name must resolve to one binding",
                     );
-                }
-                Err(TemplateError::NonLocalReturn) => {
-                    return Err(VmError::Layout("a structured template rejected a return"));
-                }
-            };
+            }
+        };
+        let coverage = requests.coverage_of(Some(i as u32));
+        let verdict = |interp: &Interpreter, heap: &Heap, value: Oop| {
+            validate_structured(heap, &interp.authority, value, pid, &coverage)
+        };
+        let built = match capture::build_template_structured(
+            interp, heap, process, closure, &snapshot, &verdict,
+        )? {
+            Ok(built) => built,
+            Err(TemplateError::Boundary(violation)) => {
+                return interp.signal_well_known_from_primitive(
+                    heap,
+                    process,
+                    call,
+                    w::BOUNDARY_VIOLATION,
+                    violation.describe(),
+                );
+            }
+            Err(TemplateError::NonLocalReturn) => {
+                return Err(VmError::Layout("a structured template rejected a return"));
+            }
+        };
         let callable = interp.structured_callable(heap, process, mark + i, built)?;
         interp.scratch.push(callable);
     }
-    // scratch[mark + n + i] is the callable of block i.
+    // scratch[callables + i] is the callable of block i.
     // 2. The runtime-internal checkpoint before acceptance (I): a hold establishes nothing.
     if let Some(out) =
         interp.runtime_checkpoint(heap, process, call, "scopeForkBeforeAcceptance", true)
     {
         return out;
     }
-    // 3. Reserve (row 1 around it): the child records and their tag credits (D.2).
+    // 3. Reserve (row 1 around it): the child records and their tag credits (D.2), the plan's
+    //    lease records, the tables' capacity for its grants and the tag credits of its
+    //    allocation leases' fresh subdivisions (D.2, C.1).
     let exhausted = |interp: &mut Interpreter, heap: &mut Heap, process: &mut Process, what| {
         interp.signal_well_known_from_primitive(heap, process, call, w::RESOURCE_EXHAUSTED, what)
     };
@@ -841,13 +862,14 @@ fn fork_blocks(
     }
     let Ok(mut reservation) = ledger.reserve(Plan {
         children: n as u32,
+        leases: requests.leases(),
         ..Plan::default()
     }) else {
         return exhausted(
             interp,
             heap,
             process,
-            "the admission ledger has no child record left",
+            "the admission ledger has no child or lease record left (--ledger-children, --ledger-leases)",
         );
     };
     if interp.authority.reserve_tag_credits(n as u32).is_err() {
@@ -860,6 +882,20 @@ fn fork_blocks(
         );
     }
     let release = |interp: &Interpreter, credits: u32| interp.authority.return_tag_credits(credits);
+    requests.refresh(interp, roots);
+    if !requests.borrows.is_empty() {
+        interp.reserve_borrows(&requests.borrows);
+    }
+    if interp.reserve_allocations(&requests.allocations).is_err() {
+        drop(reservation);
+        release(interp, n as u32);
+        return exhausted(
+            interp,
+            heap,
+            process,
+            "the tag space is exhausted for the plan's allocation leases (ADR-018 G.3)",
+        );
+    }
     if ledger
         .check(
             InjectionPoint::BeforeCompoundAcceptance,
@@ -870,6 +906,7 @@ fn fork_blocks(
     {
         drop(reservation);
         release(interp, n as u32);
+        interp.release_allocations(&requests.allocations);
         return exhausted(
             interp,
             heap,
@@ -877,7 +914,10 @@ fn fork_blocks(
             "the fork's handle could not be allocated",
         );
     }
-    // 4. The handles (Admission class): a ScopedResult per fork, and forkAll:'s answer Array.
+    // 4. The handles (Admission class): a ScopedResult per fork, and forkAll:'s answer Array in
+    //    the home region (C.2: an object the runtime makes for the execution, never fresh
+    //    storage under a selected lease).
+    let handles = interp.scratch.len();
     let allocated = (|| -> Result<(), VmError> {
         interp.ensure_outcome_symbols(heap, process)?;
         let class = interp.require_class(w::SCOPED_RESULT)?;
@@ -892,7 +932,7 @@ fn fork_blocks(
             interp.scratch.push(handle);
         }
         if all {
-            let answer = interp.new_array(heap, process, n)?;
+            let answer = interp.new_runtime_array(heap, process, n)?;
             interp.scratch.push(answer);
         }
         Ok(())
@@ -900,13 +940,25 @@ fn fork_blocks(
     if let Err(e) = allocated {
         drop(reservation);
         release(interp, n as u32);
+        interp.release_allocations(&requests.allocations);
         return Err(e);
     }
-    // scratch[mark + 2n + i] is the ScopedResult of fork i; scratch[mark + 3n] forkAll:'s Array.
-    // 5. Acceptance: every fork joins the scope, its record holding its ScopedResult.
-    let Some(word) = ledger.scope_word(scope) else {
+    // scratch[handles + i] is the ScopedResult of fork i; scratch[handles + n] forkAll:'s Array.
+    // 5. Acceptance (B.3 step 4): the plan's grants and leases installed under one write lock —
+    //    the acceptance point, the owner's caches flushed —, then every fork joins the scope, its
+    //    record holding its ScopedResult, and the lease records name the forks.
+    requests.refresh(interp, roots);
+    if !requests.is_empty()
+        && let Err(refusal) =
+            plans::install_requests(interp, heap, process, &mut requests, &reservation)
+    {
+        // Nothing was installed; the allocation leases' credits went back with the refusal.
         drop(reservation);
         release(interp, n as u32);
+        return plans::signal_refusal(interp, heap, process, call, refusal.into());
+    }
+    let lease_indices = reservation.lease_indices().to_vec();
+    let Some(word) = ledger.scope_word(scope) else {
         return Err(VmError::Layout("a scope without its record"));
     };
     let (band, pool) = ledger
@@ -915,7 +967,7 @@ fn fork_blocks(
     let owner = Pid(process.pid);
     let mut accepted = Vec::with_capacity(n);
     for (i, &pid) in pids.iter().enumerate() {
-        let handle = interp.scratch[mark + 2 * n + i];
+        let handle = interp.scratch[handles + i];
         let Some((idx, position)) = ledger.accept_fork(
             &mut reservation,
             scope,
@@ -938,6 +990,22 @@ fn fork_blocks(
         };
         accepted.push((idx, position));
     }
+    if !requests.is_empty() {
+        let holders = &requests.borrow_holders;
+        interp.accept_borrows(
+            &process.authority,
+            &requests.borrows,
+            &mut reservation,
+            |j| Holder::Child(accepted[holders[j].0 as usize].0),
+        );
+        let holders = &requests.allocation_holders;
+        interp.accept_allocations(
+            &process.authority,
+            &requests.allocations,
+            &mut reservation,
+            |k| Holder::Child(accepted[holders[k].0 as usize].0),
+        );
+    }
     drop(reservation);
     let symbols = interp.outcome_symbols();
     let (nil, pending) = (
@@ -950,7 +1018,7 @@ fn fork_blocks(
     );
     let scope_handle = call.receiver(process);
     for (i, &(idx, position)) in accepted.iter().enumerate() {
-        let handle = interp.scratch[mark + 2 * n + i];
+        let handle = interp.scratch[handles + i];
         interp.bind_handle_child(heap, handle, idx)?;
         rt_set_slot(heap, handle, scoped_result::STATE, pending)?;
         rt_set_slot(heap, handle, scoped_result::OUTCOME, nil)?;
@@ -964,14 +1032,17 @@ fn fork_blocks(
         )?;
         rt_set_slot(heap, handle, scoped_result::OWNER, small(owner.as_small()))?;
         if all {
-            let answer = interp.scratch[mark + 3 * n];
+            let answer = interp.scratch[handles + n];
             rt_set_slot(heap, answer, i, handle)?;
         }
     }
-    // 6. Row 2 of §27.6.10 for each accepted fork, else its materialisation. An accepted child
-    //    that cannot begin still settles (§27.6.7), with a minimal failure: an application
-    //    exhaustion for a heap that refused it; after a fatal error, every fork not started yet
-    //    settles so before the error is reported, so no accepted member is left unsettled.
+    // 6. Row 2 of §27.6.10 for each accepted fork, else its materialisation with its leases. An
+    //    accepted child that cannot begin still settles (§27.6.7), with a minimal failure — an
+    //    application exhaustion for a heap that refused it — and its leases return; after a fatal
+    //    error, every fork not started yet settles so before the error is reported, so no
+    //    accepted member is left unsettled.
+    interp.scratch.push(call.arg(process, 1));
+    let plan_slot = interp.scratch.len() - 1;
     let mut fatal = None;
     for (i, &(idx, position)) in accepted.iter().enumerate() {
         let reason = if fatal.is_some() {
@@ -989,14 +1060,16 @@ fn fork_blocks(
             Reason::ApplicationExhaustion
         } else {
             // The materialisation spends its credit, or hands it back when it fails.
+            let leases = requests.leases_of(i as u32, &lease_indices);
             match interp.materialise_fork(
                 heap,
                 process,
                 scope,
                 idx,
                 pids[i],
-                mark + n + i,
+                callables + i,
                 takes_authority[i],
+                (i as u32, &leases, plan_slot),
             ) {
                 Ok(()) => continue,
                 Err(VmError::Allocation(_)) => Reason::ApplicationExhaustion,
@@ -1016,9 +1089,9 @@ fn fork_blocks(
         return Err(error);
     }
     let answer = if all {
-        interp.scratch[mark + 3 * n]
+        interp.scratch[handles + n]
     } else {
-        interp.scratch[mark + 2 * n]
+        interp.scratch[handles]
     };
     ret(answer)
 }
@@ -1056,9 +1129,12 @@ impl Interpreter {
     }
 
     /// Materialises an accepted fork (E.3, E.9): its process polls the scope's word as its own,
-    /// sticky (E.4), runs in the owner's band and pool, starts from the inheritable bindings of
-    /// the scope's snapshot, and enters its one-shot callable (`self.scratch[callable_slot]`),
-    /// with a fresh `ChildAuthority` when the block takes one. `owner` stays rooted.
+    /// sticky (E.4), runs in the owner's band and pool, holds the leases its plan granted it
+    /// (`plan`: its position, its leases and the scratch slot of the plan; B.2: its
+    /// `AuthorityContext.leases`), starts from the inheritable bindings of the scope's snapshot,
+    /// and enters its one-shot callable (`self.scratch[callable_slot]`), with its
+    /// `ChildAuthority` — its leases' handles — when the block takes one. `owner` stays rooted. A
+    /// failure after the credit was marked held hands it back (the child never existed).
     #[allow(clippy::too_many_arguments)]
     fn materialise_fork(
         &mut self,
@@ -1069,7 +1145,9 @@ impl Interpreter {
         pid: Pid,
         callable_slot: usize,
         with_authority: bool,
+        plan: (u32, &[(LeaseIdx, PlanLease)], usize),
     ) -> Result<(), VmError> {
+        let (position, leases, plan_slot) = plan;
         let ledger = Arc::clone(&self.ledger);
         let Some((word, band, pool)) =
             ledger.with_scope(scope, |r| (Arc::clone(&r.cancel), r.band, r.pool))
@@ -1086,26 +1164,40 @@ impl Interpreter {
         child.cancel = Cancellation::sticky(word);
         child.child = Some(idx);
         child.priority = band;
+        child
+            .authority
+            .leases
+            .extend(leases.iter().map(|&(lease, _)| lease));
         self.credit_materialised(&mut child);
         let mark = self.scratch.len();
-        if with_authority {
-            let mut roots: [&mut dyn Roots; 2] = [owner, &mut child];
-            let authority = self.new_child_authority(heap, &mut roots, pid)?;
-            self.scratch.push(authority);
-        }
-        let bindings = ledger
-            .with_scope(scope, |r| r.bindings)
-            .unwrap_or(Oop::NULL);
-        self.inherit_bindings(heap, &mut child, bindings)?;
-        child.stack.push(self.scratch[callable_slot]);
-        let nargs = if with_authority {
-            child.stack.push(self.scratch[mark]);
-            1
-        } else {
-            0
-        };
+        let started = (|| -> Result<(), VmError> {
+            if with_authority {
+                let mut roots: [&mut dyn Roots; 2] = [&mut *owner, &mut child];
+                let authority =
+                    self.plan_child_authority(heap, &mut roots, pid, position, leases, plan_slot)?;
+                self.scratch.push(authority);
+            }
+            let bindings = ledger
+                .with_scope(scope, |r| r.bindings)
+                .unwrap_or(Oop::NULL);
+            self.inherit_bindings(heap, &mut child, bindings)?;
+            child.stack.push(self.scratch[callable_slot]);
+            let nargs = if with_authority {
+                child.stack.push(self.scratch[mark]);
+                1
+            } else {
+                0
+            };
+            self.scratch.truncate(mark);
+            activate_safe_callable_for(self, heap, &mut child, nargs, Some(&mut *owner))
+        })();
         self.scratch.truncate(mark);
-        activate_safe_callable_for(self, heap, &mut child, nargs, Some(owner))?;
+        if let Err(error) = started {
+            if child.tag_credit {
+                self.authority.return_tag_credits(1);
+            }
+            return Err(error);
+        }
         self.sched.spawn(Box::new(child), band, pool);
         Ok(())
     }
@@ -1542,18 +1634,10 @@ impl Interpreter {
                 self.dispose_endpoints(heap, process, scope);
             }
         }
-        // Authority returns before the outcome becomes visible (D.3): the leases of positions
-        // that never started (§4.16.2; none before WS-F3.6's plans).
-        let unstarted: Vec<u32> = ledger
-            .with_scope(scope, |r| {
-                (0..r.position_leases.len() as u32)
-                    .filter(|&p| r.position_leases[p as usize].is_some())
-                    .collect()
-            })
-            .unwrap_or_default();
-        for position in unstarted {
-            self.return_all(Holder::Invocation(scope, position));
-        }
+        // Authority returns before the outcome becomes visible (D.3): the operation's own grants,
+        // a sequential lending's record, and the leases of positions that never started
+        // (§4.16.2).
+        self.end_operation_plan(scope);
         match (recorded, c_now) {
             (RecordedOutcome::Failed, _) => {
                 let failure = match self.structured_failure(
@@ -1819,10 +1903,44 @@ impl Interpreter {
     /// A collection's or reduction's record is freed once its outcome is delivered (one-shot,
     /// §11.6); a task scope's stays until its exit.
     fn release_operation(&self, scope: ScopeIdx, kind: ScopeKind) {
-        if kind != ScopeKind::Forks
-            && let Some(credits) = self.ledger.free_scope(scope)
-        {
-            self.authority.return_tag_credits(credits);
+        if kind != ScopeKind::Forks {
+            self.end_operation_plan(scope);
+            if let Some(credits) = self.ledger.free_scope(scope) {
+                self.authority.return_tag_credits(credits);
+            }
+        }
+    }
+
+    /// The end of a collection's or reduction's plan (ADR-018 B.6, B.7; §4.16.2), once every
+    /// position has settled and before its outcome becomes visible, or before a fatal owner's
+    /// record is freed (D.6): the grants the operation holds itself return, a sequential
+    /// lending's active grant returns and its record is freed, and the positions that never
+    /// started return their leases. Idempotent; allocation-free.
+    pub(crate) fn end_operation_plan(&self, scope: ScopeIdx) {
+        let Some((operation, stride, count)) = self.ledger.with_scope_mut(scope, |r| {
+            let stride = r.lease_stride;
+            r.lease_stride = 0;
+            r.position_leases = Vec::new();
+            (std::mem::take(&mut r.operation_leases), stride, r.count)
+        }) else {
+            return;
+        };
+        for lease in operation {
+            self.return_lease(lease);
+        }
+        if let Some(lending) = self.world.take_sequential(scope) {
+            self.end_sequential(lending);
+        }
+        if stride > 0 {
+            for position in 0..count {
+                let started = self.ledger.with_scope(scope, |r| {
+                    r.position_state(position)
+                        .is_some_and(|s| !matches!(s, PositionState::Cancelled))
+                });
+                if started != Some(true) {
+                    self.return_all(Holder::Invocation(scope, position));
+                }
+            }
         }
     }
 
@@ -1958,14 +2076,16 @@ impl Interpreter {
         } else {
             None
         };
+        // The delivered failure's Arrays are the runtime's (C.2): in the home region whatever
+        // allocation domain is selected, so a lease's quota never pays for them.
         let failures_array = match cached {
             Some(array) => array,
-            None => self.new_array(heap, process, failures)?,
+            None => self.new_runtime_array(heap, process, failures)?,
         };
         self.scratch.push(failures_array);
-        let positions = self.new_array(heap, process, failures)?;
+        let positions = self.new_runtime_array(heap, process, failures)?;
         self.scratch.push(positions);
-        let operation_array = self.new_array(heap, process, operations)?;
+        let operation_array = self.new_runtime_array(heap, process, operations)?;
         self.scratch.push(operation_array);
         // A minimal record (§27.6.4) is delivered as a `#minimal` `FailureDescription`, as a
         // `Future`'s observation materialises one (§9.8.4): one per entry without a
@@ -2279,25 +2399,40 @@ fn admit_positions(
             "the pid space is exhausted",
         );
     };
-    // The common template, built once and judged for the structured recipient (F.2, B.4).
+    // The plan's requests, resolved for the positions without effect (B.3 step 1, B.7, C.1): a
+    // read-only footprint lent to every invocation one grant the operation holds, a lease per
+    // invocation for an allocation request, a sequential lending validated whole.
+    if plans::has_requests(interp, heap, call.arg(process, plan_arg)) {
+        interp.intern_handle_symbols(heap, process)?;
+    }
+    let mut requests = match plans::resolve_requests(
+        interp,
+        heap,
+        &process.authority,
+        call.arg(process, plan_arg),
+        BorrowAssignment::Collection(count),
+        |i| Pid(base.0 + u64::from(i)),
+    ) {
+        Ok(requests) => requests,
+        Err(refusal) => return plans::signal_refusal(interp, heap, process, call, refusal),
+    };
+    let roots = requests.root(interp);
+    // A sequential lending runs the invocations one at a time in position order (B.7).
+    let topology = if requests.sequential.is_some() {
+        topology.chained()
+    } else {
+        topology
+    };
+    // The common template, built once for every invocation and judged for each (F.2, B.4).
     let closure_slot = interp.scratch.len();
     interp.scratch.push(call.arg(process, 0));
-    let plan = match capture::resolve_plan(
+    let plan = match capture::resolve_structured_plan(
         interp,
         heap,
         call.arg(process, 0),
         call.arg(process, plan_arg),
     )? {
         Ok(plan) => plan,
-        Err(PlanError::Borrowing | PlanError::Allocating) => {
-            return interp.signal_well_known_from_primitive(
-                heap,
-                process,
-                call,
-                w::INVALID_CAPTURE,
-                "plans with borrow or allocation requests arrive with ADR-018's round 2 (WS-F3.6)",
-            );
-        }
         Err(_) => {
             return interp.signal_well_known_from_primitive(
                 heap,
@@ -2309,22 +2444,41 @@ fn admit_positions(
         }
     };
     let closure = call.arg(process, 0);
-    let built =
-        match capture::build_template_structured(interp, heap, process, closure, &plan, base)? {
-            Ok(built) => built,
-            Err(TemplateError::Boundary(violation)) => {
-                return interp.signal_well_known_from_primitive(
-                    heap,
-                    process,
-                    call,
-                    w::BOUNDARY_VIOLATION,
-                    violation.describe(),
-                );
-            }
-            Err(TemplateError::NonLocalReturn) => {
-                return Err(VmError::Layout("a structured template rejected a return"));
-            }
-        };
+    requests.refresh(interp, roots);
+    // A capture covered by what every invocation is granted — the operation's footprints and a
+    // sequential lending's — passes for all of them; one that is not must lie in each
+    // invocation's own footprints (`exclusiveEach:` ranges of one Array, say), checked position
+    // by position.
+    let common = requests.coverage_of(None);
+    let per_position = !requests.borrow_holders.is_empty();
+    let verdict = |interp: &Interpreter, heap: &Heap, value: Oop| {
+        let shared = validate_structured(heap, &interp.authority, value, base, &common);
+        if shared.is_ok() || !per_position {
+            return shared;
+        }
+        (0..count).try_for_each(|p| {
+            let coverage = requests.coverage_of(Some(p));
+            let pid = Pid(base.0 + u64::from(p));
+            validate_structured(heap, &interp.authority, value, pid, &coverage)
+        })
+    };
+    let built = match capture::build_template_structured(
+        interp, heap, process, closure, &plan, &verdict,
+    )? {
+        Ok(built) => built,
+        Err(TemplateError::Boundary(violation)) => {
+            return interp.signal_well_known_from_primitive(
+                heap,
+                process,
+                call,
+                w::BOUNDARY_VIOLATION,
+                violation.describe(),
+            );
+        }
+        Err(TemplateError::NonLocalReturn) => {
+            return Err(VmError::Layout("a structured template rejected a return"));
+        }
+    };
     let callable = interp.structured_callable(heap, process, closure_slot, built)?;
     interp.scratch.push(callable);
     let callable_slot = interp.scratch.len() - 1;
@@ -2337,14 +2491,16 @@ fn admit_positions(
             }
         }
     }
+    requests.refresh(interp, roots);
     for (leaf, &consumer) in consumers.iter().enumerate() {
         let value = interp.scratch[mark + leaf];
+        let coverage = requests.coverage_of(Some(consumer));
         if let Err(violation) = validate_structured(
             heap,
             &interp.authority,
             value,
             Pid(base.0 + u64::from(consumer)),
-            &[],
+            &coverage,
         ) {
             return interp.signal_well_known_from_primitive(
                 heap,
@@ -2392,13 +2548,14 @@ fn admit_positions(
     let Ok(mut reservation) = ledger.reserve(Plan {
         scopes: 1,
         endpoints,
+        leases: requests.leases(),
         ..Plan::default()
     }) else {
         return exhausted(
             interp,
             heap,
             process,
-            "the admission ledger has no scope or endpoint record left (--ledger-aggregates, --ledger-endpoints)",
+            "the admission ledger has no scope, endpoint or lease record left (--ledger-aggregates, --ledger-endpoints, --ledger-leases)",
         );
     };
     if interp.authority.reserve_tag_credits(count).is_err() {
@@ -2408,6 +2565,23 @@ fn admit_positions(
             heap,
             process,
             "the tag space is exhausted (ADR-018 G.3)",
+        );
+    }
+    requests.refresh(interp, roots);
+    if !requests.borrows.is_empty() {
+        interp.reserve_borrows(&requests.borrows);
+    }
+    if let Some(request) = &requests.sequential {
+        interp.reserve_borrows(std::slice::from_ref(request));
+    }
+    if interp.reserve_allocations(&requests.allocations).is_err() {
+        drop(reservation);
+        interp.authority.return_tag_credits(count);
+        return exhausted(
+            interp,
+            heap,
+            process,
+            "the tag space is exhausted for the plan's allocation leases (ADR-018 G.3)",
         );
     }
     if ledger
@@ -2420,6 +2594,7 @@ fn admit_positions(
     {
         drop(reservation);
         interp.authority.return_tag_credits(count);
+        interp.release_allocations(&requests.allocations);
         return exhausted(
             interp,
             heap,
@@ -2466,8 +2641,29 @@ fn admit_positions(
     if let Err(e) = allocated {
         drop(reservation);
         interp.authority.return_tag_credits(count);
+        interp.release_allocations(&requests.allocations);
         return Err(e);
     }
+    // The acceptance point of the plan (B.3 step 4): its grants and allocation leases installed
+    // under one write lock, the invoker's caches flushed; a refusal — another acceptance took a
+    // footprint since step 1 — establishes nothing. The operation's own grants are then held by
+    // its pid block.
+    requests.refresh(interp, roots);
+    if !requests.is_empty() {
+        if let Err(refusal) =
+            plans::install_requests(interp, heap, process, &mut requests, &reservation)
+        {
+            drop(reservation);
+            interp.authority.return_tag_credits(count);
+            return plans::signal_refusal(interp, heap, process, call, refusal.into());
+        }
+        let indices = reservation.lease_indices();
+        let mut tables = interp.authority.write();
+        for &lease in &indices[..requests.operation] {
+            tables.set_holder_span(lease, count);
+        }
+    }
+    let lease_indices = reservation.lease_indices().to_vec();
     let top = interp.scratch.len();
     let (inputs, results, minimal, minimal_cancellation) = (
         interp.scratch[top - 4],
@@ -2521,11 +2717,103 @@ fn admit_positions(
             receiver: call.receiver(process),
         },
     );
+    if !requests.is_empty() {
+        accept_operation_leases(
+            interp,
+            process,
+            scope,
+            &requests,
+            &lease_indices,
+            &mut reservation,
+        );
+        let plan = call.arg(process, plan_arg);
+        let stride = requests.leases_of(0, &lease_indices).len() as u32;
+        let mut position_leases = Vec::with_capacity((stride * count) as usize);
+        let mut stride_kinds = Vec::new();
+        for position in 0..count {
+            let leases = requests.leases_of(position, &lease_indices);
+            if position == 0 {
+                stride_kinds = leases.iter().map(|&(_, kind)| kind).collect();
+            }
+            position_leases.extend(leases.iter().map(|&(lease, _)| lease));
+        }
+        let operation = lease_indices[..requests.operation].to_vec();
+        ledger.with_scope_mut(scope, |r| {
+            r.plan = plan;
+            r.lease_stride = stride;
+            r.stride_kinds = stride_kinds;
+            r.position_leases = position_leases;
+            r.operation_leases = operation;
+        });
+    }
     drop(reservation);
     // The join frame over the receiver and arguments; the invocations start beneath it.
     push_join(interp, process, call, scope);
     interp.materialise_ready(heap, process, scope, takes_authority)?;
     Ok(PrimResult::Pushed)
+}
+
+/// The ledger's half of a collection's plan acceptance (B.3 step 4), in the reservation's order:
+/// the operation's own grants — a read-only footprint lent to every invocation, held by the
+/// operation (its holder `Holder::Invocation(scope, NO_POSITION)`, chained under the invoker's
+/// pid, so no invocation's settlement returns it; it returns when the operation ends) —, the
+/// per-position borrows, the allocation leases (a lease per invocation), and a sequential
+/// lending's one record, admitted returned and kept with the operation (B.7).
+fn accept_operation_leases(
+    interp: &mut Interpreter,
+    process: &mut Process,
+    scope: ScopeIdx,
+    requests: &plans::Requests,
+    lease_indices: &[LeaseIdx],
+    reservation: &mut mt_ledger::Reservation<'_>,
+) {
+    let ledger = Arc::clone(&interp.ledger);
+    let owner = Pid(process.pid);
+    for request in &requests.borrows[..requests.operation] {
+        ledger.accept_lease(
+            reservation,
+            LeaseInit {
+                kind: request.kind,
+                class: request.class,
+                holder: Holder::Invocation(scope, NO_POSITION),
+                holder_pid: owner,
+                issuer: match request.parent {
+                    Some(parent) => Issuer::Lease(parent),
+                    None => Issuer::Owner {
+                        pid: owner,
+                        actor: process.authority.actor,
+                    },
+                },
+                footprint: request.footprint.0,
+                destination: request.region.map_or(u32::MAX, |r| r.0),
+                depth: 0,
+                parent: request.parent,
+                sequential: false,
+            },
+        );
+    }
+    let holders = &requests.borrow_holders;
+    interp.accept_borrows(
+        &process.authority,
+        &requests.borrows[requests.operation..],
+        reservation,
+        |j| Holder::Invocation(scope, holders[j].0),
+    );
+    let holders = &requests.allocation_holders;
+    interp.accept_allocations(
+        &process.authority,
+        &requests.allocations,
+        reservation,
+        |k| Holder::Invocation(scope, holders[k].0),
+    );
+    if let Some(request) = &requests.sequential {
+        debug_assert_eq!(
+            reservation.lease_indices().get(requests.sequential_index()),
+            lease_indices.get(requests.sequential_index())
+        );
+        let lending = interp.admit_sequential(&mut process.authority, request.clone(), reservation);
+        interp.world.lend_sequentially(scope, lending);
+    }
 }
 
 impl Interpreter {
@@ -2698,11 +2986,107 @@ impl Interpreter {
         child.invocation = Some((scope, position));
         child.priority = band;
         child.transfer_endpoint = transfer;
+        // The position's leases (B.2, B.7, C.1): its own by the plan's stride, the operation's,
+        // and a sequential lending's grant, made now — as the invocation is about to start, its
+        // predecessor settled and returned (§4.16.4) —, which it arrives at `#leaseGranted` for.
+        let (mut leases, operation, plan) = ledger
+            .with_scope(scope, |r| {
+                let stride = r.lease_stride as usize;
+                let at = position as usize * stride;
+                let own: Vec<(LeaseIdx, PlanLease)> = r
+                    .position_leases
+                    .get(at..at + stride)
+                    .unwrap_or(&[])
+                    .iter()
+                    .copied()
+                    .zip(r.stride_kinds.iter().copied())
+                    .collect();
+                (own, r.operation_leases.clone(), r.plan)
+            })
+            .unwrap_or_default();
+        if self.world.lends_sequentially(scope) {
+            // A lending of shared storage marks the storage inside a world stop, as the
+            // acceptance does (B.5; `plans::install_requests`): no `shared*` primitive is in
+            // flight while the marks change. The stop is a GC point — the creator and the new
+            // process are rooted, the plan read again after it — and no lock is held across it.
+            let shared = self
+                .world
+                .with_sequential(scope, |lending| {
+                    matches!(lending.request.coverage, Coverage::SharedCells { .. })
+                })
+                .unwrap_or(false);
+            let stop = if shared {
+                let mut roots: [&mut dyn Roots; 3] = [&mut *creator, &mut child, &mut *self];
+                Some(heap.stop_world(&mut roots))
+            } else {
+                None
+            };
+            let granted = self.world.with_sequential(scope, |lending| {
+                let kind = lending.request.kind;
+                let granted =
+                    self.grant_sequential(lending, Holder::Invocation(scope, position), pid);
+                if let (Ok(lease), Some(stop), Coverage::SharedCells { storage }) =
+                    (&granted, &stop, &lending.request.coverage)
+                {
+                    if kind == LeaseKind::Exclusive {
+                        let saved = cells::grant_exclusive(stop, *storage, lease.slot);
+                        self.authority.write().set_saved_version(*lease, saved);
+                    } else {
+                        cells::grant_read_only(stop, *storage);
+                    }
+                }
+                granted.map(|lease| (lease, kind))
+            });
+            drop(stop);
+            let plan = ledger.with_scope(scope, |r| r.plan).unwrap_or(plan);
+            match granted {
+                Some(Ok((lease, kind))) => {
+                    let request = plans::sequential_request(self, heap, plan).unwrap_or(0);
+                    leases.push((
+                        lease,
+                        PlanLease::Borrow {
+                            request,
+                            each: false,
+                            kind,
+                        },
+                    ));
+                }
+                Some(Err(_)) => {
+                    // B.7: a grant that still fails — only row 1's injection can — is an
+                    // operation-level failure that cancels the unstarted invocations.
+                    if child.tag_credit {
+                        self.authority.return_tag_credits(1);
+                    }
+                    let entry = FailureEntry {
+                        minimal: MinimalFailure::new(Reason::ApplicationExhaustion, owner.0)
+                            .with_flag(flags::DETAIL_OMITTED),
+                        description: Oop::NULL,
+                    };
+                    self.cancel_structured(scope, CancelSource::Operation(entry));
+                    self.settle_unstarted(scope, position);
+                    return Ok(());
+                }
+                None => {}
+            }
+        }
+        child
+            .authority
+            .leases
+            .extend(leases.iter().map(|&(lease, _)| lease).chain(operation));
         let mark = self.scratch.len();
         if takes_authority {
-            let mut roots: [&mut dyn Roots; 2] = [creator, &mut child];
-            let authority = self.new_child_authority(heap, &mut roots, pid)?;
-            self.scratch.push(authority);
+            self.scratch.push(plan);
+            let mut roots: [&mut dyn Roots; 2] = [&mut *creator, &mut child];
+            match self.plan_child_authority(heap, &mut roots, pid, position, &leases, mark) {
+                Ok(authority) => self.scratch.push(authority),
+                Err(error) => {
+                    self.scratch.truncate(mark);
+                    if child.tag_credit {
+                        self.authority.return_tag_credits(1);
+                    }
+                    return Err(error);
+                }
+            }
         }
         // Nothing allocates from here to the spawn: the record's oops stay current.
         let Some((callable, inputs, results, bindings)) =
@@ -2727,7 +3111,7 @@ impl Interpreter {
             nargs += 1;
         }
         if takes_authority {
-            child.stack.push(self.scratch[mark]);
+            child.stack.push(self.scratch[mark + 1]);
             nargs += 1;
         }
         self.scratch.truncate(mark);
@@ -2778,9 +3162,13 @@ impl Interpreter {
 pub enum ResultRule {
     /// Not a structured child: a future's result, for repeated sharing (§9.4).
     Repeated,
-    /// A fork's result, a collection's, a reduction's root: for the invoker
-    /// (`validate_result`).
+    /// A fork's result, a reduction's root: for the invoker (`validate_result`).
     Invoker(Principal),
+    /// A collection's invocation (F.4): for the invoker, and — when the operation's result
+    /// Array is fresh storage of a live allocation lease, allocated under the invoker's
+    /// selected lease (§11.4) — for that lease's destination domain too (`Recipient::Owner`,
+    /// B.4 step 5's premise for the runtime's write of the result into the Array).
+    Collection(Principal, ScopeIdx),
     /// A reduction's intermediate: for the invocation that consumes it (`validate_structured`,
     /// §12.6).
     Consumer(Pid),
@@ -2808,6 +3196,13 @@ impl Interpreter {
                 });
                 match (r.kind, position) {
                     (ScopeKind::Do, _) => ResultRule::Discard,
+                    (ScopeKind::Collect, Some(_)) => ResultRule::Collection(
+                        Principal {
+                            pid: r.owner.0,
+                            actor: r.owner_actor,
+                        },
+                        scope,
+                    ),
                     (kind, Some(position)) if kind.is_reduction() => {
                         match r.consumer.get(position as usize).copied() {
                             Some(consumer) if consumer != NO_POSITION => {
@@ -2839,6 +3234,27 @@ impl Interpreter {
                 mt_authority::boundary::Mode::RepeatedSharing,
             ),
             ResultRule::Invoker(invoker) => validate_result(heap, &self.authority, result, invoker),
+            ResultRule::Collection(invoker, scope) => {
+                validate_result(heap, &self.authority, result, invoker)?;
+                let results = self
+                    .ledger
+                    .with_scope(scope, |r| r.results)
+                    .unwrap_or(Oop::NULL);
+                if !results.is_reference() {
+                    return Ok(());
+                }
+                let fresh = self.authority.read().fresh_storage_of(heap.tag(results));
+                match fresh {
+                    Some((_, destination)) => mt_authority::boundary::validate(
+                        heap,
+                        &self.authority,
+                        result,
+                        mt_authority::Recipient::Owner(destination),
+                        mt_authority::boundary::Mode::RepeatedSharing,
+                    ),
+                    None => Ok(()),
+                }
+            }
             ResultRule::Consumer(pid) => {
                 validate_structured(heap, &self.authority, result, pid, &[])
             }
@@ -2928,8 +3344,9 @@ impl Interpreter {
         }
         for scope in owned {
             // A transfer collection's endpoints are abandoned and its escrowed units discarded
-            // (§11.9.4) before its record goes.
+            // (§11.9.4) before its record goes; its plan's leases return (B.6).
             self.dispose_endpoints(heap, process, scope);
+            self.end_operation_plan(scope);
             if let Some(credits) = self.ledger.free_scope(scope) {
                 self.authority.return_tag_credits(credits);
             }
@@ -2943,9 +3360,11 @@ impl Interpreter {
 // ---------------------------------------------------------------------------------------------
 
 /// `ChildAuthority >> allocationNamed:`, `allocations`, `leases` (`childAuthorityAt`, ADR-018
-/// E.1): the holder only (`OwnershipError`); round 1's authorities hold no lease, so
-/// `allocations` and `leases` answer empty Arrays and `allocationNamed:` signals `KeyNotFound`.
-/// WS-F3.6 fills them with the plan's leases.
+/// E.1): the holder only (`OwnershipError`). `allocationNamed: aSymbol` answers the
+/// `AllocationLease` the plan named so (`KeyNotFound` otherwise), `allocations` the allocation
+/// leases in plan order, `leases` every lease the child holds — its `BorrowLease`s, then its
+/// `AllocationLease`s. The Arrays answered are fresh, in the holder's home region (C.2: never
+/// fresh storage of a selected lease, which could not hold the runtime-protected handles).
 pub fn prim_child_authority_at(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -2965,20 +3384,83 @@ pub fn prim_child_authority_at(
             "a ChildAuthority is usable by its holder only (§7.5)",
         );
     }
+    let nil = interp.nil;
+    let array_len = |heap: &Heap, slot| {
+        rt_slot(heap, authority, slot)
+            .ok()
+            .filter(|a| a.is_reference() && *a != nil)
+            .map_or(0, |a| heap.len(a))
+    };
     if call.arity == 1 {
-        return interp.signal_from_primitive(
-            heap,
-            process,
-            call,
-            "KeyNotFound",
-            "the plan named no allocation lease so",
-        );
+        let wanted = call.arg(process, 0);
+        let names = rt_slot(heap, authority, child_authority::NAMES)?;
+        let found = (0..array_len(heap, child_authority::NAMES))
+            .find(|&i| rt_slot(heap, names, i).ok() == Some(wanted));
+        return match found {
+            Some(i) => {
+                let allocations = rt_slot(heap, authority, child_authority::ALLOCATIONS)?;
+                ret(rt_slot(heap, allocations, i)?)
+            }
+            None => interp.signal_from_primitive(
+                heap,
+                process,
+                call,
+                "KeyNotFound",
+                "the plan named no allocation lease so",
+            ),
+        };
     }
-    ret(interp.new_array(heap, process, 0)?)
+    let all = symbol_is(heap, call.selector(interp), b"leases");
+    let borrows = if all {
+        array_len(heap, child_authority::BORROWS)
+    } else {
+        0
+    };
+    let allocations = array_len(heap, child_authority::ALLOCATIONS);
+    let answer = interp.new_runtime_array(heap, process, borrows + allocations)?;
+    // The receiver is on the process's stack: current after the allocation.
+    let authority = call.receiver(process);
+    let mut at = 0;
+    for (slot, len) in [
+        (child_authority::BORROWS, borrows),
+        (child_authority::ALLOCATIONS, allocations),
+    ] {
+        if len == 0 {
+            continue;
+        }
+        let from = rt_slot(heap, authority, slot)?;
+        for i in 0..len {
+            let handle = rt_slot(heap, from, i)?;
+            rt_set_slot(heap, answer, at, handle)?;
+            at += 1;
+        }
+    }
+    ret(answer)
 }
 
-/// `RuntimeDiagnostics class >> scopes` (`scopesSnapshot`, ADR-018 K): a read-only Array of
-/// read-only rows `{ kind. state. ownerPid. positions. unsettled. cancelled }`, one per live task
+/// `SafeCallable >> privateLeaseGranted` (`callbackLeaseGranted`, ADR-018 B.7, I): an invocation
+/// of an operation that lends sequentially arrives at `#leaseGranted` as it starts, after
+/// `#callbackStarted` — its grant was made as it was materialised, once its predecessor had
+/// settled and returned —; a hold re-executes the primitive. Any other process passes at once.
+/// Answers the receiver.
+pub fn prim_callback_lease_granted(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    if !interp.is_instance_of_well_known(heap, call.receiver(process), w::SAFE_CALLABLE) {
+        return Ok(PrimResult::Fail);
+    }
+    if let Some((scope, _)) = process.invocation
+        && interp.world.lends_sequentially(scope)
+        && let Some(out) = interp.runtime_checkpoint(heap, process, call, "leaseGranted", true)
+    {
+        return out;
+    }
+    ret(call.receiver(process))
+}
+
 /// scope, collection or reduction — counts and pids, never contents.
 pub fn prim_scopes_snapshot(
     interp: &mut Interpreter,

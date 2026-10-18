@@ -1104,7 +1104,11 @@ it waits for (`WS-A6.1` to `WS-A6.4`, `WS-A8.1` to `WS-A8.4`, `WS-F3.1` to `WS-F
 `manytalk test` reports such a test `skipped` with that reason; `conformance_sync.py --sync` links
 it, so its row is `planned`, and `tools/conformance_results.py` never counts a skip as passing,
 so no stage-4 row turns `passing` before its tests run. Round 2 removes each skip as the slices it
-names merge, fixes what the implementation reveals and brings every row green.
+names merge, fixes what the implementation reveals and brings every row green. WS-F3.6 removed the
+skips of the 56 skeletons that waited for it: 55 run under both executors and in the fault-injection
+build, five after a change of the test (ADR-018 "Implementation notes (WS-F3, round 2)"), and
+F-34.3-137's skips again, waiting for an owner decision on the category of a dead temporary
+descriptor.
 
 ### Vocabulary
 

@@ -985,6 +985,26 @@ once 0.1.0 is cut at milestone M7.
   now waits for the tool elements to be defined after connecting. `ToolSessionTest` (5 tests),
   `HttpServerTest` (the ninth asset path) and `crates/manytalk/tests/serve.rs` (one test). The
   suite: 844 tests, 766 passing and 78 skipped under each executor.
+- M4 WS-F3.6, plans of structured operations (ADR-018 B.3, B.5, B.7, C.1, D.4, E.1, F.4, F.5, H, J;
+  "Implementation notes (WS-F3, round 2)"): `fork:under:`, `forkAll:under:` and the parallel
+  collections and reductions accept borrow and allocation requests — resolved before any effect,
+  installed with the children or the admission all or none (row 1), handed to each structured child
+  as the `BorrowLease`s and named `AllocationLease`s of its `ChildAuthority`, returned at its
+  settlement. `exclusiveEach:` lends footprint i to block or position i; a read-only footprint lent
+  to a whole collection is one grant held by the operation's pid block, so a collection wider than
+  the ledger's lease capacity borrows; `sequential:` grants each invocation in input order once its
+  predecessor settled (`#leaseGranted`, the new `callbackLeaseGranted` primitive). A borrow of
+  shared storage marks the storage, so every other writer is suspended; a sealed destination is
+  `RegionSealed`. Under a selected allocation lease a collection's results are also judged for the
+  lease's destination (F.4), and the requests and the operations' plans are made in the home region,
+  so a builder redelegates while it allocates (§4.22.11). Turns run structured work (H). The
+  mandatory return arrives at `#leaseReturnBeforeAcceptance` and passes `#leaseReturned`
+  (`Scheduler::pass`, a checkpoint that never holds) before the holder's outcome is visible.
+  `StructuredPlanTest` (9 tests, two of them row 2 for plans under the fault-injection build),
+  `StructuredTurnTest` (5), unit tests of the pass, block grants, chained positions and a 64-wide
+  collection under `--ledger-leases 8`; 55 of WS-D4's skeletons now run (one stays skipped for an
+  owner decision), five with a test change. The suite: 866 tests, 838 passing and 28 skipped under
+  each executor (865 and 1 in the fault-injection build).
 
 ### Changed
 
@@ -1185,6 +1205,15 @@ once 0.1.0 is cut at milestone M7.
   forked 200 ms sleep in a served image ending in real time while the listener waits
   (`crates/manytalk/tests/serve.rs`; it fails after 20 s on the old rule), `run` sleeps under both
   executors, and the scheduler's monotonic clock.
+- Exceptions reconstructed from failure descriptions stayed alive for the whole session
+  (WS-F3.6, M4; ADR-011 amended, ADR-018 "Implementation notes (WS-F3, round 2)"): the record that
+  makes them non-resumable (F-34.3-185) was a root, so every reconstruction kept its signal context
+  and what that reached — about 340 objects per seed of the soak, more with the structured
+  operations' failures. It is now a weak table: a record lasts as long as its exception.
+- The parallel executor could report a deadlock while a structured operation's driver was
+  materialising an invocation across a collection or a world stop (WS-F3.6, M4): the confirmed
+  check counted processes only, and the invocation's process had no slot yet. No deadlock is
+  reported while a driver lives.
 
 ### Specification
 

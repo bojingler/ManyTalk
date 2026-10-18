@@ -565,6 +565,7 @@ impl AuthorityTables {
                 kind: LeaseKind::Allocation,
                 class: GrantClass::Ordinary,
                 holder: request.holder,
+                span: 1,
                 delegation: Delegation::None,
                 coverage: Coverage::Fresh(fresh),
                 parent: request.source,

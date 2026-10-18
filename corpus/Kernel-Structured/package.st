@@ -13,7 +13,9 @@ parallelReduceFixed:initial:, parallelReduce:initial:, each with an under: form 
 Slice M4.0 (ADR-018 A.6) laid the classes down with every primitive failing into its method
 body; WS-F3's round 1 runs task scopes — forks, joins, the exit protocol and its boundary, outcome
 delivery (F3.1–F3.2) —, parallelCollect: and parallelDo: (F3.3), the reductions (F3.4) and
-parallelCollectTransfer: (F3.5). The plans' grants and leases arrive with WS-A6 and WS-A8 (Kernel-Ownership) and reach
-structured operations in WS-F3.6: until then a plan with a borrow or allocation request is
-refused (InvalidCapture) and a ChildAuthority is empty."
+parallelCollectTransfer: (F3.5). The plans' grants and leases (WS-A6 and WS-A8, Kernel-Ownership) reach
+the structured operations in WS-F3.6: a plan's borrow and allocation requests are accepted with the
+children or the admission, all or none, and each child holds its leases in its ChildAuthority
+(TaskScope class >> plan:for: converts an under: argument, in the home region under a selected
+lease)."
 Package { #name : #'Kernel-Structured', #requires : [ #'Kernel-Concurrency', #'Kernel-Ownership', #'Kernel-Collections' ] }

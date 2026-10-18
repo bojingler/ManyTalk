@@ -280,7 +280,6 @@ SafeCallableTest >> testBorrowedCapturesAreRejected [
 	shareable, and borrowed authority is the borrower's alone, for the borrow's lifetime. A
 	callable over a value the child read from the storage is admitted; the refused
 	constructions leave the storage as it was."
-	self skip: 'needs WS-A6.2 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	data := region allocateDuring: [ Array with: 7 with: 8 ].
 	log := SharedStorage size: 4 initial: nil.

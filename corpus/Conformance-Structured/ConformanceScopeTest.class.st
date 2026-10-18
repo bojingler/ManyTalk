@@ -24,7 +24,7 @@ of §34.3 that a TaskScope carries.
   the scope and its results cross no boundary; a child that reads the scope out of storage the
   owner lent it gets OwnershipError from fork:, join and state (§10.9).
 
-Skeletons of WS-D4 (round 1): every test skips with the slices it needs (ADR-018 N)."
+Written by WS-D4 (round 1) as skeletons; every test runs since WS-F3.6 (ADR-018 N)."
 Class {
 	#name : #ConformanceScopeTest,
 	#superclass : #ConformanceStructuredCase,
@@ -36,10 +36,16 @@ ConformanceScopeTest >> ownerOfTwoChildrenLoggingInto: aLog joining: aBoolean [
 	"A Task named owner012 that runs a scope with two children: child012a, and child012b under
 	an exclusive borrow of a subregion the owner creates, holding an Array whose slot 1 the child
 	writes. Both log when they start (and reach a checkpoint of that name), then yield until they
-	are cancelled, logging their cleanup. The owner reaches #ownerForked, then joins when aBoolean
-	is true and yields until it is cancelled otherwise. Its cleanup, which runs once TaskScope
-	run: has exited, logs #ownerExit, whether each child ended cancelled, the live leases the
-	ledger counts, the fault of a write into the borrowed slot and that slot's contents."
+	are cancelled, logging their cleanup — each into a log of its own, since the two run at once
+	and an append is not atomic (see the class comment). The owner reaches #ownerForked, then
+	joins when aBoolean is true and yields until it is cancelled otherwise. Its cleanup, which
+	runs once TaskScope run: has exited, appends to aLog the entries the children had logged by
+	then (child012a's, then child012b's), then #ownerExit, whether each child ended cancelled,
+	the live leases the ledger counts, the fault of a write into the borrowed slot and that
+	slot's contents."
+	| logA logB |
+	logA := self newLog.
+	logB := self newLog.
 	^ Task execute: [
 		| region buffer footprint var first var second |
 		Processor activeProcess name: 'owner012'.
@@ -49,24 +55,27 @@ ConformanceScopeTest >> ownerOfTwoChildrenLoggingInto: aLog joining: aBoolean [
 		[ TaskScope run: [ :scope |
 			first := scope fork: [
 				Processor activeProcess name: 'child012a'.
-				[ ConformanceStructuredCase logEntry: #childAStarted in: aLog.
+				[ ConformanceStructuredCase logEntry: #childAStarted in: logA.
 				  Checkpoint reach: #childAStarted.
 				  ConformanceStructuredCase spinUntilCancelled ]
-					ensure: [ ConformanceStructuredCase logEntry: #childACleanup in: aLog ] ].
+					ensure: [ ConformanceStructuredCase logEntry: #childACleanup in: logA ] ].
 			second := scope
 				fork: [
 					Processor activeProcess name: 'child012b'.
 					[ buffer at: 1 put: #writtenUnderTheBorrow.
-					  ConformanceStructuredCase logEntry: #childBStarted in: aLog.
+					  ConformanceStructuredCase logEntry: #childBStarted in: logB.
 					  Checkpoint reach: #childBStarted.
 					  ConformanceStructuredCase spinUntilCancelled ]
-						ensure: [ ConformanceStructuredCase logEntry: #childBCleanup in: aLog ] ]
+						ensure: [ ConformanceStructuredCase logEntry: #childBCleanup in: logB ] ]
 				under: (BorrowRequest exclusive: footprint).
 			Checkpoint reach: #ownerForked.
 			aBoolean
 				ifTrue: [ scope join ]
 				ifFalse: [ ConformanceStructuredCase spinUntilCancelled ] ] ]
 			ensure: [
+				{ logA. logB } do: [ :childLog |
+					1 to: (childLog at: 1) do: [ :i |
+						ConformanceStructuredCase logEntry: (childLog at: i + 1) in: aLog ] ].
 				ConformanceStructuredCase logEntry: #ownerExit in: aLog.
 				ConformanceStructuredCase logEntry: first outcome isCancelled in: aLog.
 				ConformanceStructuredCase logEntry: second outcome isCancelled in: aLog.
@@ -108,7 +117,6 @@ ConformanceScopeTest >> testOwnerCancelledWhileChildrenRunSettlesThemFirst [
 	which runs after TaskScope run: has exited, finds both cleanups logged before it, both
 	children cancelled, no lease beyond the test's baseline and the borrowed slot the owner's
 	again. The owner's outcome is a cancellation."
-	self skip: 'needs WS-F3.1, WS-A6.1 and WS-F3.6 (ADR-018 N)'.
 	log := self newLog.
 	before := self liveLeasesOf: self ledgerFootprint.
 	script := ScheduleScript named: #cancelOwnerWhileChildrenRun.
@@ -142,7 +150,6 @@ ConformanceScopeTest >> testOwnerCancelledWhileJoiningSettlesTheChildrenFirst [
 	propagates it to both children and keeps waiting until they have settled — cleanups run, the
 	borrow returned — then delivers the cancellation, outcome-mediated (§8.8): the owner's
 	cleanup finds the children settled before it, and the owner's outcome is a cancellation."
-	self skip: 'needs WS-F3.1, WS-A6.1 and WS-F3.6 (ADR-018 N)'.
 	log := self newLog.
 	before := self liveLeasesOf: self ledgerFootprint.
 	script := ScheduleScript named: #cancelOwnerWhileJoining.
@@ -391,7 +398,6 @@ ConformanceScopeTest >> testAChildReachingTheScopeThroughLentStorageIsRefused [
 	control operation it tries, fork:, join and state, is OwnershipError. Runtime propagation and
 	settlement are not application calls: the owner's join answers the scope, settled with the
 	one child it forked."
-	self skip: 'needs WS-F3.1, WS-A6.1 and WS-F3.6 (ADR-018 N)'.
 	log := self newLog.
 	region := OwnedRegion create.
 	buffer := region allocateDuring: [ Array new: 1 ].

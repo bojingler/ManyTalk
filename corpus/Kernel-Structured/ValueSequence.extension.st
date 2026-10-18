@@ -10,7 +10,7 @@ ValueSequence >> parallelCollect: aBlock [
 { #category : #'*Kernel-Structured' }
 ValueSequence >> parallelCollect: aBlock under: aPlan [
 	"As Collection >> parallelCollect:under:."
-	^ self privateParallel: aBlock kind: #collect plan: aPlan
+	^ self privateParallel: aBlock kind: #collect plan: (TaskScope plan: aPlan for: #collection)
 ]
 
 { #category : #'*Kernel-Structured' }
@@ -22,7 +22,7 @@ ValueSequence >> parallelDo: aBlock [
 { #category : #'*Kernel-Structured' }
 ValueSequence >> parallelDo: aBlock under: aPlan [
 	"As Collection >> parallelDo:under:."
-	^ self privateParallel: aBlock kind: #do plan: aPlan
+	^ self privateParallel: aBlock kind: #do plan: (TaskScope plan: aPlan for: #collection)
 ]
 
 { #category : #'*Kernel-Structured' }
@@ -34,7 +34,7 @@ ValueSequence >> parallelCollectTransfer: aBlock [
 { #category : #'*Kernel-Structured' }
 ValueSequence >> parallelCollectTransfer: aBlock under: aPlan [
 	"As Collection >> parallelCollectTransfer:under:."
-	^ self privateParallel: aBlock kind: #collectTransfer plan: aPlan
+	^ self privateParallel: aBlock kind: #collectTransfer plan: (TaskScope plan: aPlan for: #collection)
 ]
 
 { #category : #'*Kernel-Structured' }
@@ -46,7 +46,7 @@ ValueSequence >> parallelFold: aBlock initial: anObject [
 { #category : #'*Kernel-Structured' }
 ValueSequence >> parallelFold: aBlock initial: anObject under: aPlan [
 	"As Collection >> parallelFold:initial:under:."
-	^ self privateReduce: aBlock initial: anObject structure: #fold plan: aPlan
+	^ self privateReduce: aBlock initial: anObject structure: #fold plan: (TaskScope plan: aPlan for: #collection)
 ]
 
 { #category : #'*Kernel-Structured' }
@@ -58,7 +58,7 @@ ValueSequence >> parallelReduceFixed: aBlock initial: anObject [
 { #category : #'*Kernel-Structured' }
 ValueSequence >> parallelReduceFixed: aBlock initial: anObject under: aPlan [
 	"As Collection >> parallelReduceFixed:initial:under:."
-	^ self privateReduce: aBlock initial: anObject structure: #fixedTree plan: aPlan
+	^ self privateReduce: aBlock initial: anObject structure: #fixedTree plan: (TaskScope plan: aPlan for: #collection)
 ]
 
 { #category : #'*Kernel-Structured' }
@@ -70,7 +70,7 @@ ValueSequence >> parallelReduce: aBlock initial: anObject [
 { #category : #'*Kernel-Structured' }
 ValueSequence >> parallelReduce: aBlock initial: anObject under: aPlan [
 	"As Collection >> parallelReduce:initial:under:."
-	^ self privateReduce: aBlock initial: anObject structure: #associative plan: aPlan
+	^ self privateReduce: aBlock initial: anObject structure: #associative plan: (TaskScope plan: aPlan for: #collection)
 ]
 
 { #category : #'*Kernel-Structured' }

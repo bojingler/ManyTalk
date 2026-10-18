@@ -179,6 +179,39 @@ impl Session {
 const TRANSFER_BLOCK: &str = "[ | region unit | region := OwnedRegion create. unit := TransferUnit define: region. TransferResult root: 1 unit: unit ]";
 
 #[test]
+fn a_reconstruction_is_recorded_while_it_lives() {
+    // ADR-011 F.3, the record held weakly since WS-F3.6: what makes a reconstructed exception
+    // non-resumable (F-34.3-185) lasts as long as the exception — across a collection while it is
+    // referenced, dropped at the first collection after it became garbage —, so a long run keeps
+    // no reconstruction nobody references (a root holding every one was the M4 soak's growth).
+    let mut s = Session::open(1);
+    let before = s.interp.non_resumable_count();
+    assert_eq!(
+        s.int(
+            "| d r | d := FailureDescription of: (ConformanceResumableFailure new messageText: 'r'; yourself). \
+             1 to: 40 do: [ :i | d reconstruct ]. \
+             r := d reconstruct. \
+             RuntimeDiagnostics collectGarbage. \
+             [ [ r signal ] on: ConformanceResumableFailure do: [ :e | e resume: 7 ]. 0 ] \
+                on: ProtectedSemanticsError do: [ :e | e return: 1 ]"
+        ),
+        1,
+        "a referenced reconstruction stays non-resumable across a collection"
+    );
+    let recorded = s.interp.non_resumable_count();
+    assert!(
+        recorded >= 1,
+        "the last reconstruction is recorded until a collection"
+    );
+    assert!(
+        recorded <= before + 1,
+        "the forty unreferenced reconstructions left at the collection"
+    );
+    assert_eq!(s.int("RuntimeDiagnostics collectGarbage. 0"), 0);
+    assert!(s.interp.non_resumable_count() <= before);
+}
+
+#[test]
 fn a_published_failure_is_a_description_delivered_typed_or_wrapped() {
     // F.2 at settlement (allocation-free settlement proper under the debug guards), F.3 at
     // observation: a typed schema reconstructs, a descriptive one wraps (F-34.3-182).

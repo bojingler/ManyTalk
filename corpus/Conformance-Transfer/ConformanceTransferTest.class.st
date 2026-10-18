@@ -10,8 +10,8 @@ recipient termination and claim (F-34.3-011), re-validation after a mutation of 
 (F-34.3-029), the sequential orders of claim and abandonment (F-34.3-030), recipient termination
 while the producer is pending (F-34.3-031), late completion after abandonment (F-34.3-032),
 managed discard leaving nothing claimable (F-34.3-033; since M4 also with a structured borrower
-whose alias, kept after its lease returned, revives nothing, a skeleton of WS-D4 that skips until
-WS-A6 and WS-F3.6 land), no implicit claim through value or
+whose alias, kept after its lease returned, revives nothing, a skeleton of WS-D4 that runs since
+WS-F3.6), no implicit claim through value or
 awaitOutcome (F-34.3-112), the receiver as a non-authorizing capture (F-34.3-146), and the
 stale shareability assessment (C-6-010, C-6-015, C-6-016). Every method cites its §34.3 or
 Companion §6 bullet.
@@ -775,7 +775,6 @@ ConformanceTransferTest >> testBorrowersRetainedAliasRevivesNothingAfterDiscard 
 	kept by the test, revives any authority: the descriptor names the region but selecting it as
 	an allocation domain fails with OwnershipError, and the Process reference answers its name
 	and no lifecycle query."
-	self skip: 'needs WS-A6.1 and WS-F3.6 (ADR-018 N)'.
 	log := SharedStorage size: 7 initial: nil.
 	before := self footprint.
 	recipient := Task

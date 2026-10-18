@@ -39,7 +39,9 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, Ordering};
 
 use mt_core::{ActorId, ChildIdx, EndpointIdx, LeaseIdx, NoAllocZone, Oop, Pid, PoolId, ScopeIdx};
 
-use crate::{ChildInit, Ledger, MinimalFailure, Reservation, Settled, Slab, WaitList, lock};
+use crate::{
+    ChildInit, LeaseKind, Ledger, MinimalFailure, Reservation, Settled, Slab, WaitList, lock,
+};
 
 /// The failure entries an aggregate retains: K = 16 (ADR-003; §27.6.6).
 pub const AGGREGATE_ENTRIES: usize = 16;
@@ -384,6 +386,32 @@ pub struct Topology {
     pub operands: Vec<[u32; 2]>,
     /// Per position, the position consuming its result, or [`NO_POSITION`].
     pub consumer: Vec<u32>,
+    /// Whether position `i + 1` also waits for position `i` to succeed, whatever it combines:
+    /// a plan's sequential lending (ADR-018 B.7, §4.16.4) runs the invocations one at a time in
+    /// position order, each grant after its predecessor settled and returned.
+    pub chained: bool,
+}
+
+/// One lease a structured child holds by its operation's plan (ADR-018 B.7, C.1; WS-F3.6), as
+/// its `ChildAuthority` lists it: a borrow of the plan's borrowing request `request` — its
+/// footprint, or for an `exclusiveEach:` (`each`) the footprint of the child's position — or an
+/// allocation lease of the plan's allocating request `request`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlanLease {
+    /// A borrow (`exclusive:`, `readOnly:`, `exclusiveEach:`).
+    Borrow {
+        /// The request's index in the plan's borrowing facet.
+        request: u32,
+        /// Whether the request lends footprint `i` to child or position `i`.
+        each: bool,
+        /// Exclusive or read-only.
+        kind: LeaseKind,
+    },
+    /// An allocation lease (`AllocationRequest`).
+    Allocation {
+        /// The request's index in the plan's allocating facet.
+        request: u32,
+    },
 }
 
 impl Topology {
@@ -392,6 +420,17 @@ impl Topology {
         Topology {
             operands: (0..count).map(|i| [LEAF | i, NO_POSITION]).collect(),
             consumer: vec![NO_POSITION; count as usize],
+            chained: false,
+        }
+    }
+
+    /// The same positions run one at a time in position order (a plan's sequential lending,
+    /// ADR-018 B.7): position `i + 1` is ready once position `i` succeeded and its other
+    /// operands are there.
+    pub fn chained(self) -> Topology {
+        Topology {
+            chained: true,
+            ..self
         }
     }
 
@@ -409,7 +448,11 @@ impl Topology {
         let consumer = (0..count)
             .map(|i| if i + 1 < count { i + 1 } else { NO_POSITION })
             .collect();
-        Topology { operands, consumer }
+        Topology {
+            operands,
+            consumer,
+            chained: false,
+        }
     }
 
     /// The fixed tree over `count` inputs (§12.3): the leaves are `initial` and the elements (the
@@ -473,7 +516,11 @@ impl Topology {
                 }
             }
         }
-        Topology { operands, consumer }
+        Topology {
+            operands,
+            consumer,
+            chained: false,
+        }
     }
 
     /// The number of positions.
@@ -486,12 +533,17 @@ impl Topology {
         self.operands.is_empty()
     }
 
-    /// How many operands of `position` are results of other positions.
+    /// How many operands of `position` are results of other positions — and, in a chained
+    /// topology, its predecessor, unless that is one of them.
     fn pending_of(&self, position: usize) -> u8 {
-        self.operands[position]
+        let results = self.operands[position]
             .iter()
             .filter(|&&o| o != NO_POSITION && o & LEAF == 0)
-            .count() as u8
+            .count() as u8;
+        let after = self.chained
+            && position > 0
+            && !self.operands[position].contains(&(position as u32 - 1));
+        results + u8::from(after)
     }
 }
 
@@ -569,8 +621,22 @@ pub struct ScopeRecord {
     pub count: u32,
     /// The per-position states ([`PositionState`]), secured at admission (grown by each fork).
     pub positions: Vec<AtomicU8>,
-    /// The per-position leases, secured at admission (`None` without a plan).
-    pub position_leases: Vec<Option<LeaseIdx>>,
+    /// A collection's or reduction's per-position leases (ADR-018 B.7, C.1; WS-F3.6): position
+    /// `i`'s are `position_leases[i * lease_stride .. (i + 1) * lease_stride]`, what
+    /// `stride_kinds` says each is; empty without a plan with requests.
+    pub position_leases: Vec<LeaseIdx>,
+    /// How many leases each position holds by the plan.
+    pub lease_stride: u32,
+    /// What each of a position's leases is, in its `ChildAuthority`'s order.
+    pub stride_kinds: Vec<PlanLease>,
+    /// The leases the operation itself holds (B.7: a read-only footprint lent to every
+    /// invocation is one grant held by the operation's pid block), returned when it ends.
+    pub operation_leases: Vec<LeaseIdx>,
+    /// The plan the operation was admitted under (a ledger root), from which a position's lease
+    /// handles take their footprint, name and destination; `Oop::NULL` without one.
+    pub plan: Oop,
+    /// Whether positions run one at a time in position order (sequential lending, B.7).
+    pub chained: bool,
     /// Per position, its operands ([`Topology::operands`]).
     pub operands: Vec<[u32; 2]>,
     /// Per position, the position consuming its result ([`Topology::consumer`]).
@@ -722,6 +788,7 @@ impl ScopeRecord {
         visitor(&mut self.inputs);
         visitor(&mut self.minimal_failure);
         visitor(&mut self.minimal_cancellation);
+        visitor(&mut self.plan);
         visitor(&mut self.callable);
         visitor(&mut self.bindings);
         visitor(&mut self.receiver);
@@ -810,7 +877,12 @@ impl Ledger {
             positions: (0..count)
                 .map(|_| AtomicU8::new(PositionState::Unstarted as u8))
                 .collect(),
-            position_leases: vec![None; count],
+            position_leases: Vec::new(),
+            lease_stride: 0,
+            stride_kinds: Vec::new(),
+            operation_leases: Vec::new(),
+            plan: Oop::NULL,
+            chained: init.topology.chained,
             operands: init.topology.operands,
             consumer: init.topology.consumer,
             pending,
@@ -886,7 +958,6 @@ impl Ledger {
         record
             .positions
             .push(AtomicU8::new(PositionState::Running as u8));
-        record.position_leases.push(None);
         record.count = position + 1;
         record.unsettled.fetch_add(1, Ordering::AcqRel);
         Some((idx, position))
@@ -1054,17 +1125,32 @@ impl Ledger {
             match *outcome {
                 Settled::Succeeded(_) => {
                     r.set_position(position, PositionState::Succeeded);
-                    if let Some(&consumer) = r.consumer.get(position as usize)
-                        && consumer != NO_POSITION
-                        && let Some(pending) = r.pending.get_mut(consumer as usize)
-                    {
+                    let consumer = r
+                        .consumer
+                        .get(position as usize)
+                        .copied()
+                        .unwrap_or(NO_POSITION);
+                    // A chained topology's successor waits for this position too (B.7), unless
+                    // it consumes its result anyway.
+                    let next = if r.chained && position + 1 < r.count && consumer != position + 1 {
+                        position + 1
+                    } else {
+                        NO_POSITION
+                    };
+                    for waiting in [consumer, next] {
+                        if waiting == NO_POSITION {
+                            continue;
+                        }
+                        let Some(pending) = r.pending.get_mut(waiting as usize) else {
+                            continue;
+                        };
                         *pending = pending.saturating_sub(1);
                         if *pending == 0
                             && !r.is_cancelled()
-                            && r.position_state(consumer) == Some(PositionState::Unstarted)
+                            && r.position_state(waiting) == Some(PositionState::Unstarted)
                         {
-                            r.push_ready(consumer);
-                            done.ready = Some(consumer);
+                            r.push_ready(waiting);
+                            done.ready = Some(waiting);
                         }
                     }
                 }
@@ -1404,6 +1490,48 @@ mod tests {
         assert_eq!(ledger.scope_count(), 0);
         assert_eq!(ledger.scope_state(idx), None);
         assert!(ledger.reserve(ONE_SCOPE).is_ok(), "capacity returned");
+    }
+
+    #[test]
+    fn a_chained_collection_runs_its_positions_one_at_a_time() {
+        // ADR-018 B.7 (WS-F3.6): a sequential lending chains a collection's positions — each is
+        // ready once its predecessor succeeded — and leaves a fold, already chained by its
+        // accumulator, as it was.
+        let chained = Topology::collection(3).chained();
+        assert_eq!(
+            (0..3).map(|p| chained.pending_of(p)).collect::<Vec<_>>(),
+            vec![0, 1, 1]
+        );
+        let fold = Topology::fold(3).chained();
+        assert_eq!(
+            (0..3).map(|p| fold.pending_of(p)).collect::<Vec<_>>(),
+            vec![0, 1, 1],
+            "the accumulator is the predecessor already"
+        );
+        let ledger = Ledger::new(Capacities::default());
+        let mut reservation = ledger.reserve(ONE_SCOPE).unwrap();
+        let idx = ledger.accept_scope(&mut reservation, init(ScopeKind::Do, chained));
+        drop(reservation);
+        let mut out = [0u32; 8];
+        for p in 0..3u32 {
+            assert_eq!(
+                ledger.claim_positions(idx, &mut out),
+                1,
+                "position {p} alone"
+            );
+            assert_eq!(out[0], p);
+            assert_eq!(
+                ledger.claim_positions(idx, &mut out),
+                0,
+                "its successor waits"
+            );
+            let done = ledger
+                .settle_member(idx, p, &Settled::Succeeded(Oop::NULL), |_| {}, |_| {})
+                .unwrap();
+            assert_eq!(done.ready, (p < 2).then_some(p + 1));
+            assert_eq!(done.settled, p == 2);
+        }
+        assert_eq!(ledger.free_scope(idx), Some(0));
     }
 
     #[test]

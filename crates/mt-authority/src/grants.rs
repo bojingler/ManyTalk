@@ -116,8 +116,13 @@ pub struct Grant {
     pub kind: LeaseKind,
     /// Ordinary, or transaction-local (M5).
     pub class: GrantClass,
-    /// The holder's pid.
+    /// The holder's pid — for a grant held by an operation's pid block, the block's first pid.
     pub holder: Pid,
+    /// How many consecutive pids from `holder` hold the grant: 1 for one holder; the width of a
+    /// parallel collection or reduction for a read-only footprint lent to every one of its
+    /// invocations, which the operation holds as one grant (ADR-018 B.7; WS-F3.6), so that a
+    /// collection of any width takes one lease record.
+    pub span: u32,
     /// What the holder may lend on.
     pub delegation: Delegation,
     /// What it covers.
@@ -131,6 +136,14 @@ pub struct Grant {
     /// The highest version an exclusive shared-storage grant replaced in its cells' orecs, which
     /// its return resumes from (B.5); 0 otherwise.
     pub saved_version: u64,
+}
+
+impl Grant {
+    /// Whether the process `pid` holds this grant: its holder, or a pid of the block a grant held
+    /// by an operation spans (ADR-018 B.7).
+    pub fn holds(&self, pid: u64) -> bool {
+        pid.wrapping_sub(self.holder.0) < u64::from(self.span.max(1))
+    }
 }
 
 /// One request of a plan, resolved for acceptance (ADR-018 B.3 step 1): the borrow request's
@@ -255,6 +268,9 @@ pub(crate) struct GrantTable {
     by_holder: GrantMap<u64, Vec<LeaseIdx>>,
     /// The live grants over shared storages (B.5): they have no region.
     shared: Vec<LeaseIdx>,
+    /// The live grants held by an operation's pid block (`span > 1`, B.7): found for any pid of
+    /// the block by [`AuthorityTables::grants_held_by`].
+    blocks: Vec<LeaseIdx>,
 }
 
 impl GrantTable {
@@ -384,7 +400,7 @@ fn mode_permits(kind: LeaseKind, op: Access) -> bool {
 /// exclusive grant to another holder suspends everything, a read-only grant every write.
 fn suspends(g: &Grant, pid: u64, op: Access) -> bool {
     match g.kind {
-        LeaseKind::Exclusive | LeaseKind::Allocation => g.holder.0 != pid,
+        LeaseKind::Exclusive | LeaseKind::Allocation => !g.holds(pid),
         LeaseKind::ReadOnly => op == Access::Write,
     }
 }
@@ -638,7 +654,7 @@ impl AuthorityTables {
             let Some(g) = self.grants.get(lease) else {
                 continue;
             };
-            if g.holder.0 != issuer.pid || g.region != request.region {
+            if !g.holds(issuer.pid) || g.region != request.region {
                 continue;
             }
             let permitted = match (g.delegation, g.kind, request.kind) {
@@ -770,6 +786,7 @@ impl AuthorityTables {
                 kind: request.kind,
                 class: request.class,
                 holder: request.holder,
+                span: 1,
                 delegation: request.delegation,
                 coverage: request.coverage.clone(),
                 parent: request.parent,
@@ -828,6 +845,11 @@ impl AuthorityTables {
         {
             list.swap_remove(at);
         }
+        if grant.span > 1
+            && let Some(at) = self.grants.blocks.iter().position(|&l| l == lease)
+        {
+            self.grants.blocks.swap_remove(at);
+        }
         for_each_range(&grant.coverage, &mut |part| {
             if let Coverage::Range { hash, sub, .. } = part {
                 if let Some(list) = self.grants.ranges.get_mut(hash)
@@ -866,7 +888,7 @@ impl AuthorityTables {
         };
         ctx.leases.iter().any(|&l| {
             self.grants.get(l).is_some_and(|g| {
-                g.holder.0 == ctx.pid
+                g.holds(ctx.pid)
                     && (self.covers_sub(&g.coverage, sub) || range_overlaps(&g.coverage, &probe))
             })
         })
@@ -902,7 +924,7 @@ impl AuthorityTables {
             .filter_map(|&l| self.grants.get(l))
             .filter(over)
             .collect();
-        let held = |g: &Grant| g.holder.0 == ctx.pid && ctx.leases.contains(&g.lease);
+        let held = |g: &Grant| g.holds(ctx.pid) && ctx.leases.contains(&g.lease);
         match live.iter().find(|g| g.kind == LeaseKind::Exclusive) {
             Some(exclusive) => {
                 let lent_on = live
@@ -925,12 +947,40 @@ impl AuthorityTables {
         }
     }
 
-    /// The live grants `pid` holds (ADR-018 B.4: the borrow coverage of `validate_result`).
+    /// The live grants `pid` holds (ADR-018 B.4: the borrow coverage of `validate_result`),
+    /// those of an operation's pid block that spans it included (B.7).
     pub fn grants_held_by(&self, pid: u64) -> impl Iterator<Item = &Grant> {
+        let blocks = self
+            .grants
+            .blocks
+            .iter()
+            .filter_map(|&l| self.grants.get(l))
+            .filter(move |g| g.holder.0 != pid && g.holds(pid));
         self.grants
             .held_by(pid)
             .iter()
             .filter_map(|&l| self.grants.get(l))
+            .chain(blocks)
+    }
+
+    /// Makes the installed grant of `lease` one held by an operation's pid block: the `span`
+    /// pids from its holder's (ADR-018 B.7; WS-F3.6) — a read-only footprint lent to every
+    /// invocation of a parallel collection or reduction, which the operation holds as one grant
+    /// whatever its width. Called right after the acceptance installed it, before any invocation
+    /// starts; `false` for an unknown lease or an exclusive grant (only a read-only footprint is
+    /// lent to many at once).
+    pub fn set_holder_span(&mut self, lease: LeaseIdx, span: u32) -> bool {
+        let Some(grant) = self.grants.by_lease.get_mut(&lease) else {
+            return false;
+        };
+        if grant.kind != LeaseKind::ReadOnly {
+            return false;
+        }
+        grant.span = span.max(1);
+        if grant.span > 1 && !self.grants.blocks.contains(&lease) {
+            self.grants.blocks.push(lease);
+        }
+        true
     }
 
     /// Whether a live grant covers the storage of `target`, an object tagged `tag` whose identity
@@ -1013,7 +1063,7 @@ impl AuthorityTables {
             let Some(g) = self.grants.get(lease) else {
                 continue;
             };
-            if g.holder.0 != ctx.pid
+            if !g.holds(ctx.pid)
                 || g.region != Some(sub.region)
                 || !mode_permits(g.kind, op)
                 || !range_contains(&g.coverage, &probe)
@@ -1096,7 +1146,7 @@ impl AuthorityTables {
                 continue;
             };
             if g.region != Some(region_id)
-                || g.holder.0 != ctx.pid
+                || !g.holds(ctx.pid)
                 || !mode_permits(g.kind, op)
                 || !self.covers_sub(&g.coverage, sub_id)
             {
@@ -1316,6 +1366,56 @@ mod tests {
             w.install(&owner, vec![request(&w, LeaseKind::ReadOnly, w.b, 9)], 5)
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn a_block_grant_is_held_by_every_pid_of_its_span() {
+        // ADR-018 B.7 (WS-F3.6): a read-only footprint lent to every invocation of a collection is
+        // one grant held by the operation's pid block — `span` pids from its holder's — whatever
+        // the width; an exclusive grant is never a block; the block leaves with the grant.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let leases = w
+            .install(
+                &owner,
+                vec![
+                    request(&w, LeaseKind::ReadOnly, w.a, 100),
+                    request(&w, LeaseKind::Exclusive, w.b, 7),
+                ],
+                0,
+            )
+            .unwrap();
+        assert!(w.t.set_holder_span(leases[0], 50));
+        assert!(!w.t.set_holder_span(leases[1], 50), "exclusive");
+        assert!(!w.t.set_holder_span(lease(9), 50), "unknown");
+        for (pid, held) in [
+            (99, false),
+            (100, true),
+            (120, true),
+            (149, true),
+            (150, false),
+        ] {
+            let invocation = holder(pid, &w, &leases[..1]);
+            let verdict = w.t.verdict(&invocation, w.a.0.tag(), Access::Read);
+            assert_eq!(verdict.is_ok(), held, "pid {pid}");
+            assert_eq!(
+                w.t.grants_held_by(pid).any(|g| g.footprint == w.a.1),
+                held,
+                "pid {pid}"
+            );
+            assert_eq!(
+                w.t.verdict(&invocation, w.a.0.tag(), Access::Write),
+                Err(crate::AccessFault::Ownership),
+                "read-only"
+            );
+        }
+        assert_eq!(w.t.grants_held_by(100).count(), 1, "the holder's own, once");
+        {
+            let _zone = mt_core::NoAllocZone::enter();
+            w.t.remove_grant(leases[0]).unwrap();
+        }
+        assert_eq!(w.t.grants_held_by(120).count(), 0);
+        assert!(!w.t.set_holder_span(leases[0], 50), "returned");
     }
 
     #[test]
@@ -1560,6 +1660,7 @@ mod tests {
                 kind: LeaseKind::Exclusive,
                 class: GrantClass::Ordinary,
                 holder: Pid(2),
+                span: 1,
                 delegation: Delegation::None,
                 coverage: Coverage::Union(vec![
                     Coverage::Range {

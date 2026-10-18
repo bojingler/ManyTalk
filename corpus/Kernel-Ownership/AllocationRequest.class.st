@@ -24,8 +24,10 @@ Creating me reads no protected contents and grants nothing (§4.21.2): the desti
 eligibility, the depth and the names are checked at the operation's compound acceptance, where an
 accepted request becomes the child's AllocationLease with a fresh subdivision of the destination
 (ADR-018 C.1). My fields are my equality key. The runtime's acceptance of requests exists since
-WS-A8; the structured operations that carry them (fork:under:, the parallel collections) arrive
-with WS-F3's round 2."
+WS-A8, the structured operations that carry them (fork:under:, forkAll:under:, the parallel
+collections and reductions) since WS-F3.6. I am made in the creating process's own region whatever
+allocation domain is selected, so a builder describes descendant leases while it allocates under
+its own (§4.22.11)."
 Class {
 	#name : #AllocationRequest,
 	#superclass : #ValueObject,
@@ -36,7 +38,13 @@ Class {
 
 { #category : #'instance creation' }
 AllocationRequest class >> destination: aDescriptorOrNil name: aSymbol depth: aDepthOrNil quota: aQuotaOrNil source: aLeaseOrNil [
-	"The request with every field given."
+	"The request with every field given, made in the current process's own region whatever
+	allocation domain is selected (ADR-018 C.2; WS-F3.6): a request from a lease names a
+	holder-bound handle, which fresh storage may not hold, and a builder redelegates its lease
+	while it allocates under it (spec §4.22.11, §4.22.12.5)."
+	AllocationDomain current isNil ifFalse: [
+		^ AllocationDomain select: nil during: [
+			self destination: aDescriptorOrNil name: aSymbol depth: aDepthOrNil quota: aQuotaOrNil source: aLeaseOrNil ] ].
 	^ self basicNew
 		setDestination: aDescriptorOrNil name: aSymbol depth: aDepthOrNil quota: aQuotaOrNil source: aLeaseOrNil;
 		complete

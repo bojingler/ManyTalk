@@ -2447,6 +2447,81 @@ impl Scheduler {
         }
     }
 
+    /// A runtime-internal checkpoint that never holds (ADR-018 I): `pid`, a process named
+    /// `process_name` in frame `context`, arrives at `name` and passes at once — a mandatory
+    /// return's `#leaseReturned`, recorded by the settlement once the holder's leases returned
+    /// and before its outcome becomes visible, when the settled process can no longer park. The
+    /// arrival is recorded and released as [`reach`](Self::reach) records a pass; a script may
+    /// order other processes after it, but whatever it orders before it does not hold it. Never
+    /// a seeded decision point (a settlement does not yield). It allocates no heap object; the
+    /// checkpoint bookkeeping's own tables grow only with new names. `Err` with the message of a
+    /// script error — another process at a consumed name, a frame-context mismatch — for the
+    /// caller to report; nothing holds either way.
+    pub fn pass(
+        &self,
+        pid: Pid,
+        name: &str,
+        process_name: Option<&str>,
+        context: &FrameContext,
+    ) -> Result<(), String> {
+        if !self.is_reference()
+            && !self.script_installed.load(Ordering::SeqCst)
+            && self.pass_unscripted(name)
+        {
+            return Ok(());
+        }
+        let mut state = lock(&self.checkpoints);
+        let declared = state.script.as_ref().and_then(|installed| {
+            let checkpoint = installed.progress.validated().checkpoint(name)?;
+            let role_matches = checkpoint
+                .role()
+                .is_none_or(|role| process_name == Some(role));
+            role_matches.then(|| {
+                (
+                    checkpoint.context().map(str::to_owned),
+                    checkpoint.occurrence().is_some(),
+                )
+            })
+        });
+        let state_ref = &mut *state;
+        let declared = declared.filter(|&(_, counted)| {
+            !counted
+                || state_ref
+                    .script
+                    .as_mut()
+                    .is_some_and(|installed| installed.progress.count_arrival(name))
+        });
+        let Some((pin, counted)) = declared else {
+            self.record_pass(&mut state, name);
+            self.release(&mut state, name);
+            return Ok(());
+        };
+        if let Some(pin) = pin
+            && !context.matches(&pin)
+        {
+            return Err(format!(
+                "checkpoint #{name} reached in {} {} instead of {pin}",
+                context.kind, context.selector
+            ));
+        }
+        if state.holders.get(name).is_some_and(|&holder| holder != pid) {
+            return Err(format!(
+                "checkpoint #{name} was already reached by another process"
+            ));
+        }
+        if let Some(installed) = state.script.as_mut()
+            && let Err(error) = installed.progress.arrive(name)
+        {
+            return Err(error.to_string());
+        }
+        if !counted {
+            state.holders.insert(name.to_owned(), pid);
+        }
+        self.record_pass(&mut state, name);
+        self.release(&mut state, name);
+        Ok(())
+    }
+
     /// `Checkpoint await:`: proceeds once `name` has been arrived at by anyone since the last
     /// clear, holds otherwise; records nothing.
     pub fn await_checkpoint(&self, pid: Pid, name: &str) -> Reach {
@@ -2631,6 +2706,14 @@ impl Scheduler {
     /// otherwise.
     pub fn deadlock_report(&self) -> Option<String> {
         if self.runnable_count() > 0 || self.pending_services() > 0 || self.pending_timers() > 0 {
+            return None;
+        }
+        // A live driver of a structured operation (ADR-018 G.1) is queued or stepping: it may be
+        // materialising an invocation — whose process has no slot yet — across a GC point or a
+        // world stop (a sequential lending of shared storage, B.5), where a confirming check
+        // would see every process parked. It retires once nothing is ready, so while one lives
+        // progress is possible (WS-F3.6).
+        if !lock(&self.drivers).is_empty() {
             return None;
         }
         // Parallel mode: a worker on its way into or out of a queue is not visible in the
@@ -3086,6 +3169,66 @@ mod tests {
         assert!(sched.take_completed_scripts().is_empty());
         assert!(!sched.has_script());
         assert!(sched.script_status().complete);
+    }
+
+    #[test]
+    fn a_pass_never_holds_and_releases_what_follows_it() {
+        // ADR-018 I (WS-F3.6): `#leaseReturned` is passed by a settling holder, which can no
+        // longer park. The pass is an arrival — recorded in the trace, consuming the declared
+        // name, releasing what the script orders after it — that never holds, not even when the
+        // script orders it after a name nobody has reached.
+        let sched = reference(3);
+        let pids = spawn_n(&sched, 3, 1);
+        let (holder, owner, late) = (pids[0], pids[1], pids[2]);
+        let script = ScheduleScript::new()
+            .checkpoint("leaseReturned")
+            .checkpoint("ownerJoined")
+            .checkpoint("neverReached")
+            .checkpoint("lateReturn")
+            .order("leaseReturned", "ownerJoined")
+            .order("neverReached", "lateReturn")
+            .validate()
+            .unwrap();
+        sched.install_script("passes", script).unwrap();
+        let ctx = FrameContext::none();
+        sched.pick(WorkerId(0));
+        sched.pick(WorkerId(0));
+        sched.pick(WorkerId(0));
+        // The owner arrives first and holds, parked as the executor would park it.
+        assert_eq!(
+            sched.reach(owner, "ownerJoined", None, &ctx),
+            Reach::Hold(CheckpointId(1))
+        );
+        let p = sched.take(owner).unwrap();
+        assert_eq!(
+            sched.park(owner, p, WaitReason::Checkpoint(CheckpointId(1))),
+            Parked::Waiting
+        );
+        // The holder's pass releases it and never holds itself.
+        assert_eq!(sched.pass(holder, "leaseReturned", None, &ctx), Ok(()));
+        assert_eq!(sched.slot(owner).unwrap().state(), SlotState::Runnable);
+        assert_eq!(
+            sched.reach(owner, "ownerJoined", None, &ctx),
+            Reach::Proceed
+        );
+        // A pass ordered after a name nobody reached is recorded without holding.
+        assert_eq!(sched.pass(late, "lateReturn", None, &ctx), Ok(()));
+        // A second process at a consumed name is the script's error, for the caller to report.
+        assert!(
+            sched
+                .pass(late, "leaseReturned", None, &ctx)
+                .is_err_and(|e| e.contains("already reached"))
+        );
+        let status = sched.script_status();
+        assert_eq!(status.remaining, vec!["neverReached"]);
+        assert_eq!(
+            status.trace,
+            vec!["leaseReturned", "ownerJoined", "lateReturn"],
+            "every pass is traced in pass order"
+        );
+        assert_eq!(sched.uninstall_script(), Some(false));
+        // Without a script a pass is an unconstrained arrival.
+        assert_eq!(sched.pass(holder, "leaseReturned", None, &ctx), Ok(()));
     }
 
     #[test]

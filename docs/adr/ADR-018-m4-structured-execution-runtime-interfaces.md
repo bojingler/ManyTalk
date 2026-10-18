@@ -1152,9 +1152,10 @@ corpus entry method, as `#actorTurnStarted`), `#leaseGranted` (a sequential-lend
 arrived at by the invocation), `#leaseReturnBeforeAcceptance` and `#leaseReturned` (an explicit
 return arrives at both and may hold at either; a mandatory return arrives at the first during its
 child's result assembly, where a hold parks the settlement with the mask kept as the escrow
-checkpoints do, and records the second after settlement proper without holding, since the
-settled process can no longer park — a script orders other processes after it, never it after
-them), `#collectionHandoffBeforeAcceptance` and `#collectionHandoffAccepted`.
+checkpoints do, and records the second without holding once the holder's leases returned and
+before its outcome becomes visible, since the settled process can no longer park — a script
+orders other processes after it, never it after them, and a process the outcome wakes arrives
+after it; WS-F3.6), `#collectionHandoffBeforeAcceptance` and `#collectionHandoffAccepted`.
 
 **`#actorClosed`** is arrived at inside `actorClose` right after `Closing` is linearized, the
 queue drained and the waiting senders woken, before the primitive answers. A hold there
@@ -1181,13 +1182,14 @@ an operation that parks its invoker `suspension`; both are Level 0 barriers.
 | Name | Corpus | Semantics | Signals | Effect |
 |---|---|---|---|---|
 | `scopeRun` | `TaskScope class >> privateRun: aBlock` | E.2, E.6 | `TransactionEffectError`, `ResourceExhausted` | authority |
-| `scopeFork` | `TaskScope >> privateFork: aBlock plan: aPlanOrNil` (and `privateForkAll:plan:`) | E.3, B.3 | `OwnershipError`, `ScopeStateError`, `InvalidCapture`, `BoundaryViolation`, `InvalidFootprint`, `BorrowConflict`, `AllocationDelegationDepthExceeded`, `InvalidArgument`, `ResourceExhausted`, `TransactionEffectError` | authority |
+| `scopeFork` | `TaskScope >> privateFork: aBlock plan: aPlanOrNil` (and `privateForkAll:plan:`) | E.3, B.3 | `OwnershipError`, `ScopeStateError`, `InvalidCapture`, `BoundaryViolation`, `InvalidFootprint`, `BorrowConflict`, `RegionSealed` (an allocation request into a sealed destination, C.1; WS-F3.6), `AllocationDelegationDepthExceeded`, `InvalidArgument`, `ResourceExhausted`, `TransactionEffectError` | authority |
 | `scopeJoin` | `TaskScope >> join` | E.5 | `OwnershipError`, `ScopeStateError` | suspension |
 | `scopeState` | `TaskScope >> state` | E.2 | `OwnershipError` | process state |
 | `scopedResultValue`, `scopedResultOutcome` | `ScopedResult >> value`, `outcome` | E.7 | `OwnershipError`, `ScopeStateError`, `NoResult` | process state |
 | `collectionRun` | `Collection >> privateParallel: aBlock kind: aSymbol plan: aPlanOrNil` (and `ValueSequence`) | F.2–F.5 | as `scopeFork`, plus `TransferStateError` | suspension |
 | `reductionRun` | `privateReduce: aBlock initial: v structure: aSymbol plan: aPlanOrNil` | F.6 | as `collectionRun` | suspension |
 | `childAuthorityAt` | `ChildAuthority >> allocationNamed:`, `allocations`, `leases` | E.1 | `OwnershipError`, `KeyNotFound` | process state |
+| `callbackLeaseGranted` | `SafeCallable >> privateLeaseGranted` (sent by the callback entry methods after `#callbackStarted`) | B.7, I: an invocation of an operation that lends sequentially arrives at `#leaseGranted`; every other process passes on (WS-F3.6) | never | suspension |
 | `leaseReturn` | `BorrowLease >> return`, `AllocationLease >> return` | B.6 | `OwnershipError`, `BorrowConflict` | authority |
 | `leaseState` | `isReturned`, `footprint`, `destination`, `remainingRedelegationDepth` | B.2, C.5 | `OwnershipError` | process state |
 | `leaseTemporaryFootprints` | `AllocationLease >> temporaryDisjointRangesOf:specifications:`, `temporarySlotsOf:indices:` | C.7 | `OwnershipError`, `InvalidFootprint`, `ResourceExhausted` | authority |
@@ -3123,3 +3125,111 @@ Verification: `ToolSessionTest` (27 tests, 5 new) under both executors; `cargo t
 --test serve` (8 tests, 1 new); `tools/browser_check.py` single, `--two-tabs`, `--actor-cycle` and
 `--regions` against a throw-away server; the whole suite under each executor (counts in the
 CHANGELOG entry).
+
+## Implementation notes (WS-F3, round 2: slice F3.6, 2026-10-18)
+
+F3.6 adds the plans of structured operations (N) on WS-A6's acceptance API and WS-A8's. It is
+merged with main's 2120a15 (WS-E5's inspector, WS-K3's sleep fix). Where the record left a choice,
+the smallest the specification allows was taken:
+
+**Plans (`mt_interp::plans`, B.3, B.7, C.1, E.1).** A fork, a `forkAll:` and a collection or
+reduction resolve their plan before any effect: the borrows through `resolve_borrows` with the
+operation's assignment, each allocation request through `resolve_allocation_request` once per child
+or position (a lease per invocation, distinct fresh footprints, §4.21.6), the allocation requests
+validated against the plan's borrows. The reservation's leases are ordered — the operation's own
+grants, the per-holder borrows request by request, the allocation leases, a sequential lending's
+one record —, so a position's leases are found by stride, without a search, and its
+`ChildAuthority` lists them in plan order (borrows first). The acceptance is one `install_plan`, all
+or none, the ledger records following once the holders' records exist (`Holder::Child` for a fork,
+`Holder::Invocation(scope, i)` for a position). *Departure*: `install_plan` installs grants over
+shared storage without marking the storage, so a plan's shared-storage borrow suspended no writer;
+`plans::install_requests` runs it inside a world stop and sets the marks as `install_borrows` does
+(B.5), and a sequential lending of shared storage marks the storage at each grant the same way.
+Captures and inputs are judged by `validate_structured` with the coverage the plan grants: a
+fork's by its own footprints, a collection's common template by the operation's footprints first
+and, failing that, position by position (an `exclusiveEach:` of ranges of one Array lends each
+invocation the Array object through its own range).
+
+**The integrator's decisions.** (1) A read-only `#single` footprint lent to a collection is one grant
+held by the operation's pid block — `Grant::span` pids from its first (`set_holder_span` right after
+the acceptance; `grants_held_by` includes such blocks) — and one ledger record held by
+`Holder::Invocation(scope, NO_POSITION)` with the invoker's pid, returned when the operation ends
+(`end_operation_plan`, before the outcome is delivered): a collection of any width borrows
+(`--ledger-leases 8` and 64 positions: `crates/manytalk/tests/run.rs`). Exclusive and `#each`
+borrows stay per position. (2) `Scheduler::pass` records a checkpoint that never holds;
+`#leaseReturned` passes once per settling holder, under its name. *Departure from I's first text*:
+the pass is recorded once the holder's leases returned and **before its outcome becomes visible**,
+not after settlement proper — under the parallel executor a process the outcome wakes (an owner's
+join, a parent's cleanup) otherwise arrived first (F-34.3-170's order failed on 1 seed in 10). It
+allocates no heap object. (3) Scope failure Arrays and cancellation descriptions take the runtime
+allocation in the home region (C.2). (4) A sealed destination refuses `scopeFork` and `collectionRun`
+with `RegionSealed` (J). (5) See *the soak* below.
+
+**Plans built under a selected lease.** §4.22.11's builder describes its descendant requests while
+it allocates under its lease. A request holds a lease handle or descriptors of the issuer's storage,
+which fresh storage of the destination may not hold, so `AllocationRequest`'s and `BorrowRequest`'s
+constructors (WS-A8's and WS-A6's classes) and the operations' conversion of their `under:`
+argument (`TaskScope class >> plan:for:`) make them in the process's own region whatever is
+selected (`AllocationDomain select: nil during:`); a brace Array or a `CapturePlan` the program
+builds itself under a lease is still fresh storage and refuses them. The operation's result Array
+still takes the selected lease (F.4), its transfer collection's handoff the home region (F.5).
+
+**F.4 and F.5.** A collection's invocation is judged for the invoker and, when the result Array is
+fresh storage of a live lease (`fresh_storage_of`), for its destination (`ResultRule::Collection`),
+so an invoker-owned object a callback hands back fails it with `BoundaryViolation`
+(`StructuredPlanTest`). The handoff collection was home-region since F3.5; a test now shows it is
+the invoker's under a selected lease.
+
+**H.** `StructuredTurnTest` runs scopes, collections and transfer collections in turns, lends an
+actor-owned range to a child (stores validated against `Domain::Actor`; a fork without a plan cannot
+capture it), grants an allocation lease into an actor region, and closes an actor whose turn waits
+in a join: the child settles — its cleanup logged — before the actor terminates.
+
+**Deadlock detection.** The parallel executor's confirmed deadlock check counted processes only, so
+a driver materialising an invocation across a GC point or a world stop — the process not spawned
+yet — looked like a deadlock (seen under `MANYTALK_GC_STRESS` and with sequential shared lending).
+`Scheduler::deadlock_report` answers none while a driver lives (WS-A7's G.1: a driver retires once
+nothing is ready).
+
+**The soak (decision 5).** Element 13 and the aggregates stay bounded: after 20 seeds of the soak's
+filters no scope record is live and `aggregatesCapacity` is unchanged. What grew was elsewhere:
+(a) `World::non_resumable` (ADR-011 F.3) held every reconstructed exception as a root — with its
+signal context and everything that reached — for the session, about 340 objects per seed of the
+soak, more with the structured operations' failures; it is now a weak table (a runtime object of
+format `Weak`, compacted before it grows), so a reconstruction lasts as long as the exception
+(`a_reconstruction_is_recorded_while_it_lives`); (b) sealed, escrowed and discarded regions, which
+G.3 never retires, about 47 per seed with their `RegionControl`s (3 objects each) — WS-A7's to
+decide (an owner question below); (c) classes the schema tests define at run time, by design. The
+soak's filters over 1000 parallel seeds — now with the 55 skeletons F3.6 runs — peaked at 324 MB
+resident before the weak record and at 222 MB after it (400 s).
+
+**Skeletons.** F3.6 un-skips WS-D4's 56 skeletons of Conformance-Allocation, -Borrowing, -Structured,
+-Exhaustion, -Closures, -SafeCallables and -Transfer; 55 pass under both executors and in the
+fault-injection build. Minimal test changes, reported for WS-D4's round 2: the owner-cancellation
+helper of `ConformanceScopeTest` and `ConformanceTreeBuilder` log per child or callback, merged by
+the owner (two writers of one `SharedStorage` log lose an entry, which the parallel executor showed);
+`testFailedEstablishmentLeavesNoChildAndNoLease` takes a foreign whole-region footprint (a
+subregion's descriptor does not cross a future's result boundary); the overlapping footprint of
+`testOverlappingDisjointPlanIsRefusedBeforeAnyCallback` is the whole region (registration refuses
+overlapping ranges); `testAtomicForkPlanFailureAcceptsNothingOfThePlan` skips before its scope opens
+without the fault hook. `testDescendantTemporaryDescriptorsDieWithTheirLease` stays skipped: a borrow
+of a dead temporary descriptor is `OwnershipError` (the issuer is checked first against a footprint
+whose record is gone), the test expects `InvalidFootprint` (§4.23.6).
+
+**Verification.** `scripts/check.sh`; the whole suite 866 tests (838 passing, 28 skipped) under each
+executor, 865 and 1 in the fault-injection build; the seed-7 `Scheduler` trace unchanged; F3.6's
+tests and the skeletons it runs (133) over 100 reference and 100 parallel seeds and in the
+fault-injection build over 100 of each, their packages over 500 parallel seeds; under
+`MANYTALK_GC_STRESS` in debug builds (every allocation under the reference executor, every third
+under the parallel executor over seeds 1–3, the fault-injection build at every allocation): the new
+tests 54, 116 and 48 s, Conformance-Allocation 223, 260 and 221 s, Conformance-Borrowing (with
+the first new tests) 94, 111 and 95 s, the scope, closure, safe-callable, transfer and exhaustion
+classes 223, 320 and 252 s.
+GC stress found a stale `nil` in the weak table's growth (read before its allocation), fixed.
+
+**Owner questions.** (1) The dead temporary descriptor's category, above. (2) Should G.3 retire a
+discarded region (its control dropped) and a sealed one whose domain can no longer unseal it,
+keeping one bit for `isSealed`? (3) A plan the program assembles itself under a selected lease — a
+brace Array or a `CapturePlan` of requests — is fresh storage, which refuses the requests: is
+"assemble plans outside the selection, or inside `AllocationDomain select: nil during:`" the rule,
+or should the requests' home-region construction extend to plans?

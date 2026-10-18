@@ -23,9 +23,9 @@ surviving graph back, without changing an object's identity or ownership.
   excluding growth at every depth.
 
 The builders run in class-side methods, so a child captures only the logs and the storage its plan
-lends it. Skeletons of WS-D4 (round 1, ADR-018 N): every test skips until redelegation and
-consolidation (WS-A8.2), quotas (WS-A8.3), temporary footprints (WS-A8.4), the grants they borrow
-through (WS-A6) and plans in structured operations (WS-F3.6) land."
+lends it. Written by WS-D4 (round 1, ADR-018 N) as skeletons; every test runs since WS-F3.6's
+plans in structured operations, over WS-A8's redelegation, quotas and temporary footprints and
+WS-A6's grants."
 Class {
 	#name : #ConformanceRedelegationTest,
 	#superclass : #ConformanceAllocationCase,
@@ -624,7 +624,6 @@ ConformanceRedelegationTest >> testDepthZeroLeaseStillAllocatesRecursesAndForks 
 	thousand nodes, links a chain of 300 by 300 recursive calls, describes two ranges of its node
 	Array and forks twenty plain children, whose results add up; only a descendant lease is
 	refused (AllocationDelegationDepthExceeded), and its depth is still 0."
-	self skip: 'needs WS-A8.2, WS-A8.4 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	log := self newLog.
 	TaskScope run: [ :scope |
@@ -645,7 +644,6 @@ ConformanceRedelegationTest >> testSiblingDescendantsLeaveTheRemainingDepthUncha
 	one descendant lease per invocation; C.5). A child holding a lease of depth 1 runs twenty
 	callbacks under fromLease:, each seeing depth 0, then twenty more that each allocate a node it
 	receives back; its own depth is still 1, and a sibling asking for depth 1 is refused."
-	self skip: 'needs WS-A8.2, WS-F3.3 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	log := self newLog.
 	TaskScope run: [ :scope |
@@ -669,7 +667,6 @@ ConformanceRedelegationTest >> testParallelBranchRunsInDistinctCallbackProcesses
 	built in parallel callbacks with descendant leases of depth 0, so their leaves are built
 	locally. The root's builder, the two callbacks and the owner are four distinct processes; each
 	leaf is built in its parent's callback process; the owner receives the whole tree."
-	self skip: 'needs WS-A8.2, WS-F3.3 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	log := self newLog.
 	root := TaskScope run: [ :scope |
@@ -706,7 +703,6 @@ ConformanceRedelegationTest >> testLocalBranchRunsInTheInvokingProcess [
 	domain; §4.22.12.6: it runs in the invoking logical process. Under a lease of depth 0 every
 	node of the same tree is built by the root builder's own process, not the owner's, and the
 	owner receives the tree once the lease has returned."
-	self skip: 'needs WS-A8.2 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	log := self newLog.
 	root := TaskScope run: [ :scope |
@@ -742,7 +738,6 @@ ConformanceRedelegationTest >> testDepthZeroLeaseRejectsRedelegation [
 	explicitly with depth 0: each request is refused, no block or callback runs and the live
 	leases are as before; a plain child forked earlier runs to its end, and the lease, unreturned
 	and still of depth 0, keeps allocating."
-	self skip: 'needs WS-A8.2 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	log := self newLog.
 	TaskScope run: [ :scope |
@@ -766,7 +761,6 @@ ConformanceRedelegationTest >> testEachDescendantLeaseDecreasesTheRemainingDepth
 	fromLease:named: until the depth is spent: the holders see 3, 2, 1 and 0. Under a second root
 	lease of depth 3 an explicit request of depth 1 is accepted with depth 1, one of depth 3 is
 	refused with AllocationDelegationDepthExceeded, and the root still sees 3."
-	self skip: 'needs WS-A8.2 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	log := self newLog.
 	TaskScope run: [ :scope |
@@ -796,7 +790,6 @@ ConformanceRedelegationTest >> testCopiedSourceLeasesStayUnusableByDescendants [
 	refused with BoundaryViolation before acceptance or before the store, no block runs and the
 	live leases are as before; the request used by its creator is accepted, and the descendant
 	allocates under a lease of its own, of depth 0."
-	self skip: 'needs WS-A8.1, WS-A8.2 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	log := self newLog.
 	TaskScope run: [ :scope |
@@ -822,7 +815,6 @@ ConformanceRedelegationTest >> testFailedCompoundAcceptanceEstablishesNoDescenda
 	child still writes the slot it offered; with two requests of one name the plan is
 	InvalidArgument, with the same absence of effect; without the faulty request the plan is
 	accepted whole and the descendant holds two leases, its borrow and its allocation lease."
-	self skip: 'needs WS-A8.2, WS-A8.4, WS-A6.1 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	log := self newLog.
 	TaskScope run: [ :scope |
@@ -851,7 +843,6 @@ ConformanceRedelegationTest >> testDescendantsReachNoAncestorStorageWithoutAGran
 	Array's slot 1 (the child's borrow) and slot 2 (a pre-existing member) and on the holder's
 	payload, and reaches its own fresh node. A second descendant, lent the child node's payload
 	slot, writes it and still faults on the node's other slots; the child then reads what it wrote."
-	self skip: 'needs WS-A8.2, WS-A8.4, WS-A6.2 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	existing := region allocateDuring: [ Array new: 2 ].
 	range := region registerRangeOf: existing from: 1 length: 1.
@@ -882,7 +873,6 @@ ConformanceRedelegationTest >> testSiblingReadsDescendantFreshNode [
 	builder lend the slot read-only to a second descendant: it reads the installed reference, faults
 	on the node (read and write) and allocates under its own lease. Released, the first descendant
 	reaches its node; after both returned, the builder reaches the consolidated node."
-	self skip: 'needs WS-A8.2, WS-A8.4, WS-A6.2 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	log := self newLog.
 	script := ScheduleScript named: #siblingReadsDescendantFreshNode.
@@ -914,7 +904,6 @@ ConformanceRedelegationTest >> testDescendantReturnConsolidatesWithoutChangingId
 	— the answered result is the installed reference, its identity hash unchanged, the destination
 	region the same — and reads and writes it; after the builder's own return the owner reaches it
 	with the same identity hash and the contents both wrote."
-	self skip: 'needs WS-A8.2, WS-A8.4 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	log := self newLog.
 	result := TaskScope run: [ :scope |
@@ -950,7 +939,6 @@ ConformanceRedelegationTest >> testOwnerExcludedUntilOutermostReturn [
 	#leaseReturned). The owner then reads the slot — its own again — but faults on the node, read
 	and write, while the root still holds; released, the root returns its lease with its
 	settlement, and the owner reaches the node."
-	self skip: 'needs WS-A8.2, WS-A6.2 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	existing := region allocateDuring: [ Array new: 1 ].
 	range := region registerRangeOf: existing from: 1 length: 1.
@@ -994,7 +982,6 @@ ConformanceRedelegationTest >> testParentConsumesResultsOnlyAfterSettlement [
 	before the builder's #parentConsumes) and the builder writes the answered node at once, the
 	outcome succeeded; the nodes of a parallelCollect: under fromLease: are reachable as soon as
 	it answers."
-	self skip: 'needs WS-A8.2, WS-F3.3 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	log := self newLog.
 	flag := self newFlag.
@@ -1022,7 +1009,6 @@ ConformanceRedelegationTest >> testDescendantFailurePreservesItsInstalledNode [
 	descendant's ScopedResult signals NoResult (failed); the installed node is still in the slot,
 	readable and writable by the builder once consolidated, and reaches the owner with its
 	contents."
-	self skip: 'needs WS-A8.2, WS-A8.4 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	log := self newLog.
 	result := TaskScope run: [ :scope |
@@ -1054,7 +1040,6 @@ ConformanceRedelegationTest >> testCancelTreeWhileDescendantsHold [
 	#leaseReturned), then the child, then the root — their cleanups and #leaseReturned passes
 	interleave in that order in the trace —; the owner's ScopeFailure carries its own error and no
 	child failure, and only then does it reach the root, child and grandchild nodes."
-	self skip: 'needs WS-A8.2, WS-A8.4, WS-A6.2 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	existing := region allocateDuring: [ Array new: 1 ].
 	range := region registerRangeOf: existing from: 1 length: 1.
@@ -1116,7 +1101,6 @@ ConformanceRedelegationTest >> testQuotaIsSharedByTheWholeLeaseTree [
 	allocates an Array of 600 slots; a second one, asking for as much, is refused with
 	ResourceExhausted and survives it, as does the holder's own request of 600; a request of 100
 	still fits, so a refused allocation charged nothing."
-	self skip: 'needs WS-A8.3, WS-A8.2 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	log := self newLog.
 	TaskScope run: [ :scope |
@@ -1139,7 +1123,6 @@ ConformanceRedelegationTest >> testWholeRegionGrantsExcludeLeasesAtEveryDepth [
 	returned the lease is accepted and its holder's descendant allocates under a descendant lease;
 	while that tree holds, read-only and exclusive borrows of the whole region are refused with
 	BorrowConflict; after the tree has returned a read-only borrow is accepted."
-	self skip: 'needs WS-A8.2, WS-A6.1 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	whole := region control wholeRegionFootprint.
 	log := self newLog.
@@ -1179,7 +1162,6 @@ ConformanceRedelegationTest >> testSealingAndLeasesExcludeEachOther [
 	the owner's own allocation into it is refused at selection. While a lease tree of depth 1 holds
 	the other region, sealing it is refused with BorrowConflict; once the tree has returned the
 	region seals."
-	self skip: 'needs WS-A8.1, WS-A8.2 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	sealed := OwnedRegion create.
 	unit := TransferUnit define: sealed.

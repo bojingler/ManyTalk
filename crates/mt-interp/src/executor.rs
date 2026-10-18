@@ -708,6 +708,21 @@ impl<'vm> Executor<'vm> {
         self.settle_from(pid, process, raw, SettlePhase::Assemble);
     }
 
+    /// Records the `#leaseReturned` pass of a settling holder (ADR-018 I) when `lease_pass`
+    /// holds its name and frame. A script error has nowhere to go from a settlement and is
+    /// dropped, as `settlement_checkpoint` drops one.
+    fn pass_lease_returned(
+        &self,
+        pid: Pid,
+        lease_pass: &Option<(Option<String>, mt_sched::FrameContext)>,
+    ) {
+        if let Some((role, context)) = lease_pass {
+            let _ = self
+                .sched
+                .pass(pid, "leaseReturned", role.as_deref(), context);
+        }
+    }
+
     fn settle_from(&mut self, pid: Pid, mut process: Box<Process>, raw: Step, phase: SettlePhase) {
         // ADR-018 D.6: a process that ends fatally with structured obligations settles them
         // first — its operations cancelled, its settlement parked until their members settled.
@@ -772,6 +787,19 @@ impl<'vm> Executor<'vm> {
                 return;
             }
         };
+        // ADR-018 I (WS-A6's proposal, adopted by WS-F3): when the mandatory return below
+        // returns leases of this holder, `#leaseReturned` is recorded once, under its name, right
+        // after they returned and before its outcome becomes visible — so a process the outcome
+        // wakes (an owner's join, a parent's cleanup) arrives after it on every executor. The
+        // settled process can no longer park, so the arrival never holds (`Scheduler::pass`): a
+        // script orders other processes after it, never it after them. Its name and frame are
+        // read here, before settlement proper.
+        let lease_pass = self.interp.holds_leases(pid).then(|| {
+            (
+                self.interp.process_name(self.heap, &process),
+                self.interp.frame_context(self.heap, &process),
+            )
+        });
         // Settlement proper (§27.6.8): nothing below allocates.
         let ledger = Arc::clone(&self.interp.ledger);
         self.interp.settling = true;
@@ -792,6 +820,7 @@ impl<'vm> Executor<'vm> {
             // Authority returns before the outcome becomes visible (ADR-018 D.3, B.6; §4.22.7):
             // every lease the child still holds, allocation-free. WS-A6 fills the entry point.
             self.interp.return_all(Holder::Child(idx));
+            self.pass_lease_returned(pid, &lease_pass);
             self.return_unspent_credit(&mut process);
             if let Some(ep) = process.transfer_endpoint {
                 self.settle_endpoint(ep, &settled, pid);
@@ -815,6 +844,7 @@ impl<'vm> Executor<'vm> {
             // A callback invocation (F.3): its leases, its credit, its endpoint, then its
             // position (D.3).
             self.interp.return_all(Holder::Invocation(scope, position));
+            self.pass_lease_returned(pid, &lease_pass);
             self.return_unspent_credit(&mut process);
             if let Some(ep) = process.transfer_endpoint {
                 self.settle_endpoint(ep, &settled, pid);
@@ -889,6 +919,20 @@ impl<'vm> Executor<'vm> {
     /// Result assembly (C.3, F): the outcome to settle, or a checkpoint hold.
     fn assemble(&mut self, pid: Pid, process: &mut Process, raw: &Step) -> Assembled {
         let origin = pid.0;
+        // ADR-018 I: a settling holder of leases arrives once at `#leaseReturnBeforeAcceptance`
+        // during its result assembly, under its own name, before the allocation-free return; a
+        // hold parks the settlement with the mask kept, as the escrow checkpoints do, and the
+        // assembly run again on release is the holder's re-arrival. One atomic load while no
+        // lease lives anywhere.
+        if self.interp.holds_leases(pid)
+            && let Some(id) =
+                self.settlement_checkpoint(pid, process, "leaseReturnBeforeAcceptance")
+        {
+            return Assembled::Hold {
+                id,
+                resume: SettlePhase::Assemble,
+            };
+        }
         // ADR-017 C.4: the init turn's result is the behaviour, a one-way turn's result is
         // observed by nobody; a request's reply is validated below like a future's result.
         if let (Some(turn), Step::Done(v)) = (process.turn, raw) {

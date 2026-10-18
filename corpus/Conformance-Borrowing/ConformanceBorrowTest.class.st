@@ -7,7 +7,7 @@ fails (F-34.3-022, two scripted orders). Every child is a fork of a TaskScope th
 for the cleanup order, a task owns) under one plan; whatever a child observes it logs through
 ConformanceBorrowCase. The scripted orders bind the roles the children give themselves and the
 runtime-internal checkpoints #leaseReturnBeforeAcceptance and #leaseReturned of the mandatory
-return (ADR-018 I). Skeletons of WS-D4's round 1: each test skips until WS-A6 and WS-F3.6 land."
+return (ADR-018 I). Written by WS-D4 (round 1) as skeletons; every test runs since WS-F3.6."
 Class {
 	#name : #ConformanceBorrowTest,
 	#superclass : #ConformanceBorrowCase,
@@ -25,7 +25,6 @@ ConformanceBorrowTest >> testReadOnlyCapabilityIsNotAReadOnlyBorrow [
 	writer: the borrower, the manager's own read-write reference and another process's, all
 	with OwnershipError, while reads proceed. Once the borrowing child has settled, writes work
 	again, and the read-only capability still refuses its holder."
-	self skip: 'needs WS-A6.3 and WS-F3.6 (ADR-018 N)'.
 	control := SharedStorage managedSize: 2 initial: 0.
 	writer := control readWrite.
 	reader := writer readOnly.
@@ -73,7 +72,6 @@ ConformanceBorrowTest >> testOwnerAliasFaultsDuringExclusiveBorrow [
 	object that refers to it, while the owner's storage outside the subregion stays usable. The
 	owner reaches the subregion again once the child has settled and its lease is returned
 	(#leaseReturned precedes the owner's next step), and finds the child's writes there."
-	self skip: 'needs WS-A6.1 and WS-F3.6 (ADR-018 N)'.
 	region := self newRegion.
 	data := self arrayOf: 3 in: region.
 	spare := self arrayOf: 1 in: region.
@@ -130,7 +128,6 @@ ConformanceBorrowTest >> testNoAliasWritesDuringReadOnlyBorrow [
 	retained alias, the manager's read-write SharedReference and another process's all fail with
 	OwnershipError, the borrower checking its own before the owner checks the others; everybody
 	reads. After the join the owner writes both again."
-	self skip: 'needs WS-A6.3 and WS-F3.6 (ADR-018 N)'.
 	region := self newRegion.
 	data := region allocateDuring: [ Array with: 1 with: 2 ].
 	cells := region registerRangeOf: data from: 1 length: 2.
@@ -194,16 +191,14 @@ ConformanceBorrowTest >> testFailedEstablishmentLeavesNoChildAndNoLease [
 	(BoundaryViolation) each refuse the fork before acceptance: no child runs, no child or lease
 	record is added (the ledger counts are those before the attempt), and the owner keeps its
 	authority over the storage it offered; the scope stays open and accepts a valid fork."
-	self skip: 'needs WS-A6.2 and WS-F3.6 (ADR-018 N)'.
 	region := self newRegion.
 	data := self arrayOf: 4 in: region.
 	first := region registerRangeOf: data from: 1 length: 2.
 	stale := region registerRangeOf: data from: 3 length: 2.
 	region unregister: stale.
-	foreign := [
-		| other |
-		other := OwnedRegion create.
-		other registerSubregionContaining: (Array with: (other allocateDuring: [ Array new: 1 ])) ] future value.
+	"A subregion's or range's descriptor holds objects of its region and does not cross a future's
+	result boundary; the whole-region footprint of a region the future created does."
+	foreign := [ OwnedRegion create control wholeRegionFootprint ] future value.
 	owned := OrderedCollection with: #owned.
 	log := self newLog.
 	TaskScope run: [ :scope |
@@ -255,7 +250,6 @@ ConformanceBorrowTest >> testLiveConflictingGrantRefusesTheForkWithoutWaiting [
 	is refused at once with BorrowConflict, before acceptance: its block never runs, no child or
 	lease record is added and the holder keeps its lease. Once the holder has settled the
 	read-only request is accepted and reads what the holder wrote."
-	self skip: 'needs WS-A6.1 and WS-F3.6 (ADR-018 N)'.
 	region := self newRegion.
 	data := self arrayOf: 2 in: region.
 	cells := region registerRangeOf: data from: 1 length: 2.
@@ -303,7 +297,6 @@ ConformanceBorrowTest >> testCancelledBorrowersLeaseReturnsBeforeTheJoinAnswers 
 	when the owner's join answers, with the sibling's failure and the cancellation incorporated,
 	no lease is left; the cancelled child has no result, and the owner reaches its storage
 	again, the child's write kept."
-	self skip: 'needs WS-A6.1 and WS-F3.6 (ADR-018 N)'.
 	region := self newRegion.
 	data := self arrayOf: 2 in: region.
 	log := self newLog.
@@ -362,7 +355,6 @@ ConformanceBorrowTest >> testCleanupFailureDuringReturnIsReportedOnceAndKeepsNoL
 	answers —, and the join delivers one ScopeFailure carrying the cleanup failure exactly once,
 	the cancellation incorporated; the owner then holds no lease, reaches its storage, is not
 	signalled again at scope exit and ends normally."
-	self skip: 'needs WS-A6.1 and WS-F3.6 (ADR-018 N)'.
 	log := self newLog.
 	script := ScheduleScript named: #cleanupFailsDuringReturn.
 	script checkpoint: #borrowerHolds for: 'borrower022b'.

@@ -23,7 +23,7 @@ allocation', 'Required illustrative outcome' and 'Recursive allocation delegatio
 
 ConformanceAllocationCase is the shared harness (logs, faults as data, the owner's graph in an
 OwnedRegion, ledger counts), ConformanceGraphNode the node a test grows and ConformanceTreeBuilder
-the builder of F-34.3-141's local fallback (§4.22.12.5; not WS-C5's TreeBuilder). These are the
-skeletons of WS-D4's round 1: every test skips first, naming the slices of ADR-018 N it waits for,
-until round 2."
+the builder of F-34.3-141's local fallback (§4.22.12.5; not WS-C5's TreeBuilder). WS-D4 wrote
+them as skeletons in its round 1; they run since WS-F3.6 (ADR-018 N), one waiting for an owner
+decision."
 Package { #name : #'Conformance-Allocation', #requires : [ #SUnit, #'Kernel-Structured', #'Kernel-Ownership', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Transfer' ] }

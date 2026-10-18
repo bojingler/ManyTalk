@@ -231,6 +231,12 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ManagedReadWrite,
         structured::ARRAY_AS_READ_ONLY_COPY,
     ),
+    // WS-F3.6: a sequential lending's invocations arrive at `#leaseGranted` (ADR-018 B.7, I).
+    entry(
+        "callbackLeaseGranted",
+        E::Suspension,
+        structured::CALLBACK_LEASE_GRANTED,
+    ),
 ];
 
 #[cfg(test)]
@@ -253,8 +259,9 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), PRIMITIVES.len(), "no duplicate names");
-        // 39 since M3, and the 19 rows of structured execution (ADR-018 J) since M4.0.
-        assert_eq!(PRIMITIVES.len(), 58);
+        // 39 since M3, the 19 rows of structured execution (ADR-018 J) since M4.0, and
+        // `callbackLeaseGranted` since WS-F3.6.
+        assert_eq!(PRIMITIVES.len(), 59);
         let registry =
             mt_interp::PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, PRIMITIVES]);
         assert_eq!(registry.len(), kernel.len() + PRIMITIVES.len());
@@ -276,7 +283,7 @@ mod tests {
         assert_eq!(structured.first().map(|e| e.name), Some("scopeRun"));
         assert_eq!(
             structured.last().map(|e| e.name),
-            Some("arrayAsReadOnlyCopy")
+            Some("callbackLeaseGranted")
         );
         let mut heap = mt_heap::Heap::new(mt_heap::HeapConfig::default());
         let mut interp = Interpreter::new(&heap);

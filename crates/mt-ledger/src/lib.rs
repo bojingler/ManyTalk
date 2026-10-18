@@ -104,8 +104,8 @@ pub use leases::{
 };
 pub use scopes::{
     AGGREGATE_ENTRIES, Aggregate, CancelInfo, CancelSource, FailureEntry, LEAF, MemberSettled,
-    NO_POSITION, OPERATION_ENTRIES, PositionState, RecordedOutcome, ScopeInfo, ScopeInit,
-    ScopeKind, ScopeRecord, ScopeState, Topology,
+    NO_POSITION, OPERATION_ENTRIES, PlanLease, PositionState, RecordedOutcome, ScopeInfo,
+    ScopeInit, ScopeKind, ScopeRecord, ScopeState, Topology,
 };
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {

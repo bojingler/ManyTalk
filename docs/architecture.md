@@ -453,6 +453,18 @@ A transfer collection gives each position a private endpoint received by the inv
 its callbacks publish into escrow at their settlement, and the join hands every unit to the
 invoker in one world stop, all or none, or discards every escrowed unit before it delivers a
 failure or a cancellation (§11.9).
+**Plans (WS-F3.6, round 2).** An operation's `under:` argument is resolved before any effect
+(`mt_interp::plans`): its borrows by WS-A6's resolver with the operation's assignment, its
+allocation requests one lease per child or position by WS-A8's; captures and inputs are judged with
+the footprints the plan grants. The children's or positions' leases are reserved with the
+operation and installed with it under one write lock (`install_plan`; inside a world stop when a
+grant covers shared storage, whose marks it sets), and the ledger records name the children
+(`Holder::Child`) or positions (`Holder::Invocation`). A read-only footprint lent to a whole
+collection is one grant held by the operation's pid block (`Grant::span`), returned when the
+operation ends; a sequential lending reuses one record, granted to each invocation as it starts
+(the record's `Topology` is chained). A child's `ChildAuthority` holds its `BorrowLease` and named
+`AllocationLease` handles. The mandatory return passes `#leaseReturned` (`Scheduler::pass`, which
+never holds) before the holder's outcome is visible.
 
 **The region and lease inspector (WS-E5; ADR-018 K, ADR-008).** The web tools' Regions view
 (`<mt-regions>`) has a logical part and a diagnostic one, as the namespaces of ADR-008 separate

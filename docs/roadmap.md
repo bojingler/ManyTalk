@@ -556,6 +556,20 @@ lifecycle part, the generic rendering and, from a second tab, the scope a tab's 
 open; its lease leg (a lent subregion seen with its holder, then returned) runs once WS-F3.6 is
 merged. 844 tests (766 passing, 78 skipped) under each executor.
 
+WS-F3 progress (round 2, 2026-10-18; ADR-018 "Implementation notes (WS-F3, round 2)"). F3.6,
+plans of structured operations: done. `fork:under:`, `forkAll:under:` and the parallel collections
+and reductions take borrow and allocation requests, accepted with the children or the admission
+all or none and handed to each child's `ChildAuthority` as lease handles; a read-only footprint
+lent to a whole collection is one grant of the operation, so wide collections borrow; sequential
+lending grants each invocation in input order; shared storage borrowed through a plan suspends
+every other writer; a sealed destination is `RegionSealed`; under a selected lease a collection's
+results are judged for the destination (F.4) and the plans are made in the home region, so a
+builder redelegates as §4.22.11 shows; turns run structured work (H). 55 of WS-D4's skeletons run
+(one waits for an owner decision), with `StructuredPlanTest` and `StructuredTurnTest` (14 tests).
+The soak's growth came from reconstructed exceptions held for the session (now a weak record) and
+from regions G.3 never retires (an owner question); scope records stay bounded. 866 tests (838
+passing, 28 skipped) under each executor.
+
 WS-K3 (fix stream, 2026-10-18; ADR-011 "Fix notes (WS-K3, M4)"): `SystemClock sleepMillis:` under
 `manytalk serve` lasted until the server stopped — found by WS-E5. The reference executor ended a
 sleep on its virtual clock, which advances only while no service operation is pending, and a
