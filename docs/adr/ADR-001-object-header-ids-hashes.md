@@ -182,3 +182,11 @@ Approved by the owner on 2026-10-18 ("ADR-016 and the amendment to ADR-001 appro
 - **Compatibility.** Every image written before the change carries the bit clear, which is
   correct. The implementing change bumps the runtime layout version as every header change does
   (ADR-005) and changes `Header0::FORMAT_MASK` from `0x7F` to `0x3F`.
+
+*Implemented 2026-10-18 (WS-V; ADR-016 implementation notes):* `Header0::REFERENCE_FREE`,
+`reference_free()`, `with_reference_free()` and the narrowed `FORMAT_MASK` in `mt-core`;
+`SharedHeap::complete_value` computes and writes the mark for every completion path, so the heap
+alone guarantees it (`nil` counts by definition, compiled-code and weak shapes never qualify);
+the image loader rejects a mark that the object's slots do not support, so a hand-made image
+cannot claim one. Runtime layout version 3 (ADR-005 note). No measurable cost at completion
+(ADR-016's table).

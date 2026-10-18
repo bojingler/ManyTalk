@@ -10,13 +10,14 @@ pub enum Branch {
     Value,
 }
 
-/// Object format: how the body words are interpreted (H0 bits 8–14).
+/// Object format: how the body words are interpreted (H0 bits 8–13).
 ///
 /// The element count in H0's SIZE field is in the unit of the format: oops for the three
-/// reference formats, 64-bit words for `Words`, bytes for `Bytes`. Bit 15 of the format byte
-/// (`Header0::OVERFLOW_LENGTH`) marks an object whose element count did not fit the 24-bit SIZE
-/// field and is stored in a length word that follows the header; the format value itself stays
-/// one of these.
+/// reference formats, 64-bit words for `Words`, bytes for `Bytes`. The two high bits of the
+/// format byte are modifiers, never part of the format value: bit 14
+/// (`Header0::REFERENCE_FREE`, ADR-016 §2) marks a completed value without identity references,
+/// and bit 15 (`Header0::OVERFLOW_LENGTH`) an object whose element count did not fit the 24-bit
+/// SIZE field and is stored in a length word that follows the header.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[repr(u8)]
 pub enum Format {
@@ -152,9 +153,17 @@ impl Tag {
 /// | 4 | COMPLETED |
 /// | 5 | HAS_ID |
 /// | 6–7 | reserved for transaction and Level 0 barriers (ADR-006 hook 2) |
-/// | 8–15 | FORMAT (bits 8–14 the [`Format`], bit 15 OVERFLOW_LENGTH) |
+/// | 8–15 | FORMAT (bits 8–13 the [`Format`], bit 14 REFERENCE_FREE, bit 15 OVERFLOW_LENGTH) |
 /// | 16–39 | CLASS_INDEX |
 /// | 40–63 | SIZE (element count; zero with OVERFLOW_LENGTH) |
+///
+/// **REFERENCE_FREE** (ADR-016 §2, the ADR-001 amendment) is set only on a completed value
+/// whose representation holds no identity reference at any depth: every slot an immediate,
+/// `nil`, `true`, `false` or itself a reference-free completed value; completed byte and word
+/// values qualify. Completion writes it together with COMPLETED
+/// (`mt_heap::SharedHeap::complete_value`); nothing clears it; the collector and the image copy
+/// it with the header. A clear bit means "not known to be reference-free", so the bit is a
+/// conservative cache read by the boundary engine and the failure encoder only.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
 #[repr(transparent)]
 pub struct Header0(u64);
@@ -174,6 +183,8 @@ impl Header0 {
     pub const HAS_ID: u64 = 1 << 5;
     /// Bits 6–7 (two reserved barrier bits).
     pub const RESERVED_MASK: u64 = 0b11 << 6;
+    /// Bit 14: a completed value without identity references at any depth (ADR-016 §2).
+    pub const REFERENCE_FREE: u64 = 1 << 14;
     /// Bit 15: the element count lives in a length word after the header.
     pub const OVERFLOW_LENGTH: u64 = 1 << 15;
     /// The bits the collector owns and clears in every copy.
@@ -181,7 +192,8 @@ impl Header0 {
     /// Largest element count the SIZE field holds.
     pub const MAX_SIZE: u32 = 0xFF_FFFF;
     const FORMAT_SHIFT: u32 = 8;
-    const FORMAT_MASK: u64 = 0x7F << Self::FORMAT_SHIFT;
+    /// The format kind: bits 8–13 (64 kinds, five used; ADR-001 amendment of ADR-016).
+    const FORMAT_MASK: u64 = 0x3F << Self::FORMAT_SHIFT;
     const CLASS_SHIFT: u32 = 16;
     const CLASS_MASK: u64 = 0xFF_FFFF << Self::CLASS_SHIFT;
     const SIZE_SHIFT: u32 = 40;
@@ -278,6 +290,11 @@ impl Header0 {
         ((self.0 & Self::RESERVED_MASK) >> 6) as u8
     }
 
+    /// REFERENCE_FREE bit (ADR-016 §2): a completed value without identity references.
+    pub const fn reference_free(self) -> bool {
+        self.0 & Self::REFERENCE_FREE != 0
+    }
+
     /// OVERFLOW_LENGTH bit.
     pub const fn overflow_length(self) -> bool {
         self.0 & Self::OVERFLOW_LENGTH != 0
@@ -327,6 +344,11 @@ impl Header0 {
         self.with_flag(Self::HAS_ID, on)
     }
 
+    /// Copy with REFERENCE_FREE set or cleared (only completion sets it, ADR-016 §2).
+    pub const fn with_reference_free(self, on: bool) -> Header0 {
+        self.with_flag(Self::REFERENCE_FREE, on)
+    }
+
     /// Copy with the reserved barrier bits set to `bits` (`0..4`).
     ///
     /// # Panics
@@ -370,7 +392,7 @@ impl std::fmt::Debug for Header0 {
         }
         write!(
             f,
-            "Header0(class {}, {:?}, {:?}, size {}{}{}{}{}{}, reserved {})",
+            "Header0(class {}, {:?}, {:?}, size {}{}{}{}{}{}{}, reserved {})",
             self.class_index().get(),
             self.format(),
             self.branch(),
@@ -381,6 +403,11 @@ impl std::fmt::Debug for Header0 {
                 ""
             },
             if self.completed() { ", completed" } else { "" },
+            if self.reference_free() {
+                ", reference-free"
+            } else {
+                ""
+            },
             if self.has_id() { ", has-id" } else { "" },
             if self.pinned() { ", pinned" } else { "" },
             if self.gc_mark() { ", marked" } else { "" },
@@ -528,6 +555,47 @@ mod tests {
                 && Format::Weak.holds_oops()
         );
         assert!(!Format::Bytes.holds_oops() && !Format::Words.holds_oops());
+    }
+
+    #[test]
+    fn the_reference_free_bit_is_a_format_modifier_not_a_format() {
+        // ADR-016 §2, ADR-001 amendment: bit 14 is REFERENCE_FREE, the kind narrows to 8–13.
+        assert_eq!(Header0::REFERENCE_FREE, 1 << 14);
+        let class = ClassIndex::new(0x1234).unwrap();
+        for format in Format::ALL {
+            let plain = Header0::new(class, format, Branch::Value, 3);
+            assert!(!plain.reference_free(), "a fresh header is never marked");
+            let marked = plain.with_completed(true).with_reference_free(true);
+            assert!(marked.reference_free() && marked.completed());
+            assert_eq!(
+                marked.format(),
+                Some(format),
+                "the mark is not part of the kind"
+            );
+            assert_eq!(
+                (marked.class_index(), marked.size(), marked.branch()),
+                (class, 3, Branch::Value)
+            );
+            assert_eq!(
+                marked.with_reference_free(false),
+                plain.with_completed(true)
+            );
+            let both = marked.with_overflow_length();
+            assert!(both.reference_free() && both.overflow_length());
+            assert_eq!(both.format(), Some(format));
+            assert_eq!(marked.with_gc_mark(true).without_gc_bits(), marked);
+            assert!(format!("{marked:?}").contains("reference-free"));
+        }
+        // Kind values 5..=63 are unassigned: corrupt, whatever the modifiers say.
+        assert_eq!(Header0::from_raw(0x3F << 8).format(), None);
+        assert_eq!(
+            Header0::from_raw((0x20 << 8) | Header0::REFERENCE_FREE).format(),
+            None
+        );
+        assert_eq!(
+            Header0::from_raw((1 << 8) | Header0::REFERENCE_FREE).format(),
+            Some(Format::Bytes)
+        );
     }
 
     #[test]

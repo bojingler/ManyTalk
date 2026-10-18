@@ -866,6 +866,50 @@ pub fn escape_schema_for(
     ret(descriptor)
 }
 
+/// `ExportProjection class >> for: aClass` (ADR-016 §3): the `ExportProjection` the argument
+/// class established — the one the image builder lowered from its header's `#exportProjection`,
+/// or the built-in one of a kernel collection or stream — held in its class object's
+/// `EXPORT_PROJECTION` slot; `nil` when the class established none (a projection is not
+/// inherited in the slot: `ExportProjection class >> describing:` walks the superclasses) or its
+/// class object predates the slot. Fails for anything but a class.
+pub fn export_projection_for(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let class = call.arg(process, 0);
+    if !interp.is_class_object(heap, class) {
+        return Ok(PrimResult::Fail);
+    }
+    if heap.len(class) <= class_object::EXPORT_PROJECTION {
+        return ret(interp.nil);
+    }
+    let projection = rt_slot(heap, class, class_object::EXPORT_PROJECTION)?;
+    if projection.is_reference()
+        && heap.class_index_of(projection)
+            == interp.well_known_class(well_known_classes::EXPORT_PROJECTION)
+    {
+        return ret(projection);
+    }
+    ret(interp.nil)
+}
+
+/// `RuntimeDiagnostics class >> isReferenceFree: anObject` (§31 diagnostics; ADR-016 §2):
+/// whether anObject is reference-free — an immediate, `nil`, or a completed value whose
+/// reference-free mark (FORMAT bit 14) completion set. An implementation observation for tests;
+/// no application primitive answers the mark, and equality, hashing and reflection never read
+/// it.
+pub fn value_is_reference_free(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let value = call.arg(process, 0);
+    ret(interp.boolean(heap.keeps_reference_free(value)))
+}
+
 /// `ClassDescription >> comment` (`''` when none).
 pub fn behavior_comment(
     interp: &mut Interpreter,
@@ -1012,10 +1056,12 @@ pub fn value_from_fields(
     }
 }
 
-/// `ValueClass class >> named:fields:equalityKey:constraints:` (§1.7): the host creates the
-/// class (it needs the image builder), then the primitive publishes it as a code modification
-/// ([`publish_new_class`]); the argument kinds are validated first, and the primitive fails into
-/// `InvalidDeclaration` when the host declines.
+/// `ValueClass class >> named:fields:equalityKey:constraints:` and
+/// `named:fields:equalityKey:constraints:exportProjection:` (§1.7; ADR-016 §3, by arity): the
+/// host creates the class and establishes its projection, if any (it needs the image builder),
+/// then the primitive publishes it as a code modification ([`publish_new_class`]); the argument
+/// kinds are validated first, and the primitive fails into `InvalidDeclaration` when the host
+/// declines — a projection that is not complete and sound creates nothing.
 pub fn value_class_declare(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1028,6 +1074,11 @@ pub fn value_class_declare(
         call.arg(process, 2),
         call.arg(process, 3),
     );
+    let projection = if call.arity > 4 {
+        call.arg(process, 4)
+    } else {
+        interp.nil
+    };
     if !interp.is_instance_of_well_known(heap, name, well_known_classes::SYMBOL)
         || !interp.is_instance_of_well_known(heap, fields, well_known_classes::ARRAY)
         || process.txn.is_some()
@@ -1038,7 +1089,16 @@ pub fn value_class_declare(
         .global(heap, global_names::VALUE_OBJECT)
         .unwrap_or(interp.nil);
     let result = super::system::with_host(interp, heap, process, |host, heap, roots| {
-        host.define_value_class(heap, roots, name, superclass, fields, key, constraints)
+        host.define_value_class(
+            heap,
+            roots,
+            name,
+            superclass,
+            fields,
+            key,
+            constraints,
+            projection,
+        )
     });
     match result {
         Ok(class) => ret(publish_new_class(interp, heap, process, class)?),

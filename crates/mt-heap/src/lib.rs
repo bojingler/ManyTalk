@@ -36,6 +36,11 @@
 //!   xorshift64* stream at allocation and is copied verbatim by the collector and the image; for
 //!   a value, [`SharedHeap::complete_value`] overwrites it once with the semantic hash and sets
 //!   the tag to [`Tag::VALUE`] (ADR-001, §1.1).
+//! - **The reference-free mark is sound** (ADR-016 §2, the ADR-001 amendment): only
+//!   [`SharedHeap::complete_value`] sets FORMAT bit 14, on a value whose slots are immediates,
+//!   `nil` or marked values (byte and word values always), in one pass over the slots; nothing
+//!   clears it, the collector copies it with H0, and the image loader rejects a mark the slots
+//!   do not support. The boundary engine and the failure encoder rely on it to skip the walk.
 //! - **IDs are issued once.** The 48-bit counter only moves forward, block remainders are
 //!   abandoned, and [`IdTable`] keys are weak: the collector rewrites the key of a moved object
 //!   and drops the entry of a dead one, so an ID is never re-issued and never resurrected.
@@ -654,18 +659,64 @@ impl SharedHeap {
     /// Completes a value (§1.3): sets COMPLETED, stores the semantic hash computed by
     /// `mt-values` as IDENT_HASH and tags the object [`Tag::VALUE`] (ADR-001, ADR-002). The
     /// object is construction storage of the caller: no other worker reaches it yet.
+    ///
+    /// Completion also records whether the value is **reference-free** (ADR-016 §2, the
+    /// ADR-001 amendment): FORMAT bit 14 is written with COMPLETED when the representation holds
+    /// no identity reference at any depth. A byte or word value always is; a pointer value is
+    /// when every slot is an immediate, `nil` or a value marked reference-free — the parts of a
+    /// value are completed before it, so one pass over the slots and their headers decides, in
+    /// O(slots). Nothing clears the mark afterwards; the collector and the image copy it.
     pub fn complete_value(&self, oop: Oop, semantic_hash: u32) -> Result<(), CompletionError> {
-        let (space, i) = self.locate(oop);
-        let h0 = Header0::from_raw(space.load(i));
+        let (space, i, shape) = self.object(oop);
+        let h0 = shape.header;
         if h0.branch() != Branch::Value {
             return Err(CompletionError::NotValueBranch);
         }
         if h0.completed() {
             return Err(CompletionError::AlreadyCompleted);
         }
-        space.store(i, h0.with_completed(true).raw());
+        let reference_free = match shape.format {
+            Format::Bytes | Format::Words => true,
+            Format::Pointers => {
+                let body = i + shape.body_offset;
+                (0..shape.len).all(|k| {
+                    let slot = Oop::from_raw(space.load(body + k));
+                    slot != oop && self.keeps_reference_free(slot)
+                })
+            }
+            Format::CompiledCode | Format::Weak => false,
+        };
+        space.store(
+            i,
+            h0.with_completed(true)
+                .with_reference_free(reference_free)
+                .raw(),
+        );
         space.store(i + 1, Header1::new(semantic_hash, Tag::VALUE).raw());
         Ok(())
+    }
+
+    /// Whether `value` is a **reference-free** completed value (ADR-016 §2): a heap object
+    /// whose FORMAT bit 14 completion set. `false` for immediates (they are not objects; see
+    /// [`SharedHeap::keeps_reference_free`]) and for every object the mark is clear on — "not
+    /// known to be reference-free", which is always correct.
+    #[inline]
+    pub fn is_reference_free(&self, value: Oop) -> bool {
+        value.is_reference() && self.header0(value).reference_free()
+    }
+
+    /// Whether `slot`, stored in a value, keeps the value reference-free (ADR-016 §2): an
+    /// immediate (SmallInteger, Character, SmallFloat), `nil` (the heap's, whatever its own
+    /// representation) or a value marked reference-free. `true` and `false` are completed
+    /// zero-field values, marked when the boot completes them. The null word and a deferred
+    /// reference never qualify.
+    #[inline]
+    pub fn keeps_reference_free(&self, slot: Oop) -> bool {
+        match slot.kind() {
+            OopKind::SmallInteger | OopKind::Character | OopKind::SmallFloat => true,
+            OopKind::Reference => slot == self.nil() || self.header0(slot).reference_free(),
+            OopKind::Null | OopKind::Deferred => false,
+        }
     }
 
     #[inline]

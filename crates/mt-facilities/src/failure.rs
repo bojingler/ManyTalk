@@ -16,10 +16,11 @@
 //! | `#scalar` | an immediate, `nil`/`true`/`false`, a `Float`, `LargeInteger` or `Fraction` | itself |
 //! | `#immutableText` | a completed `String` or `Symbol` | itself, or a copy cut to `text_bytes` with `TRUNCATED` |
 //! | `#immutableBytes` | a completed `ByteArray` | itself |
-//! | `#completedValue` | a completed value whose embedded identity references pass the boundary engine for the recipient | itself (F-34.3-179) |
+//! | `#completedValue` | a completed value whose embedded identity references pass the boundary engine for the recipient; a reference-free one (ADR-016 §2, FORMAT bit 14) at once, in O(1) | itself (F-34.3-179) |
 //! | `#survivingReference` | any reference passing the boundary engine for the recipient | itself |
 //! | `#optional` | `nil` or any of the above | as such |
 //! | `#boundedSequence` | a read-only Array or value sequence whose elements are each admissible under one of the above | a fresh read-only Array, cut to `sequence_len` with `TRUNCATED` |
+//! | `#projection`, `#described` | anything (ADR-016 §3; `#described` encodes as `#projection` while the describers of §4 do not exist) | itself when admissible as a value, else a fresh `ProjectedDescription` through the object's class's export projection, with explicit marks (the projection module of this crate) — never a violation |
 //!
 //! `nil` — an unset field — is a completed value and admissible under every kind.
 //!
@@ -74,17 +75,28 @@ use crate::support::{
     rt_slot, slot_index_of, small, sym, symbol_is,
 };
 
-/// The bounds of one export (ADR-011 F.2).
+/// The bounds of one export (ADR-011 F.2; ADR-016 §3 for the projection caps).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Limits {
     /// Causes encoded into `CAUSES` when the schema declares no `causalLimit`.
     pub causal_depth: u8,
     /// Bytes of `#immutableText` kept before the text is cut and `TRUNCATED` set.
     pub text_bytes: usize,
-    /// Elements of a `#boundedSequence` kept before the sequence is cut.
+    /// Elements of a `#boundedSequence` kept before the sequence is cut; also the cap on the
+    /// `#sequenceLength` of every projection.
     pub sequence_len: usize,
     /// Field and element values one description may carry before the rest is omitted.
     pub payload_nodes: usize,
+    /// The cap on the `#depth` of a projected description: levels of nested descriptions below
+    /// one `#projection` field (ADR-016 §3: a projection's declared limits are capped by the
+    /// export's, §19.8).
+    pub projection_depth: usize,
+    /// The cap on the `#nodes` of the projections of one exception: descriptions plus encoded
+    /// field and element values, over all its `#projection` fields.
+    pub projection_nodes: usize,
+    /// The cap on the `#bytes` of text and bytes the projections of one exception carry
+    /// (`#immutableText` and `#immutableBytes` fields, a builder's contents).
+    pub projection_bytes: usize,
 }
 
 impl Default for Limits {
@@ -94,6 +106,9 @@ impl Default for Limits {
             text_bytes: 4096,
             sequence_len: 1024,
             payload_nodes: 4096,
+            projection_depth: 32,
+            projection_nodes: 1 << 16,
+            projection_bytes: 1 << 20,
         }
     }
 }
@@ -126,9 +141,12 @@ pub enum Reconstructed {
     Descriptive(Oop),
 }
 
-/// The representation kinds of §19.11.4.
+/// The representation kinds of §19.11.4, and ADR-016 §3's `#projection` (`#described`, the
+/// describer kind of ADR-016 §4, parses as `#projection` while describers do not exist).
+/// `mt_core::layout::exception_escape_schema::REPRESENTATION_KINDS` is the vocabulary the image
+/// builder validates against.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Kind {
+pub(crate) enum Kind {
     Scalar,
     ImmutableText,
     ImmutableBytes,
@@ -136,10 +154,11 @@ enum Kind {
     SurvivingReference,
     Optional,
     BoundedSequence,
+    Projection,
 }
 
 impl Kind {
-    fn parse(heap: &Heap, symbol: Oop) -> Option<Kind> {
+    pub(crate) fn parse(heap: &Heap, symbol: Oop) -> Option<Kind> {
         let name = (symbol.is_reference() && heap.format(symbol) == mt_core::Format::Bytes)
             .then(|| heap.bytes(symbol))?;
         Some(match name {
@@ -150,27 +169,37 @@ impl Kind {
             b"survivingReference" => Kind::SurvivingReference,
             b"optional" => Kind::Optional,
             b"boundedSequence" => Kind::BoundedSequence,
+            b"projection" | b"described" => Kind::Projection,
             _ => return None,
         })
     }
 }
 
 /// Allocation failure of a Reporting-class object.
-struct Exhausted;
+pub(crate) struct Exhausted;
 
 /// `Ok(Ok(v))` success, `Ok(Err(Exhausted))` a Reporting allocation failed, `Err` a broken
 /// layout.
-type Attempt<T> = Result<Result<T, Exhausted>, VmError>;
+pub(crate) type Attempt<T> = Result<Result<T, Exhausted>, VmError>;
 
 /// The bounds and the recipient of one export.
-struct Encoder<'a> {
-    recipient: Recipient,
-    limits: &'a Limits,
-    nodes: usize,
+pub(crate) struct Encoder<'a> {
+    pub(crate) recipient: Recipient,
+    pub(crate) limits: &'a Limits,
+    pub(crate) nodes: usize,
+    /// Descriptions and encoded values the projections of this exception produced so far
+    /// (ADR-016 §3; bounded by `#nodes` and [`Limits::projection_nodes`]).
+    pub(crate) projection_nodes: usize,
+    /// Bytes of text and bytes those projections carry (`#bytes`, [`Limits::projection_bytes`]).
+    pub(crate) projection_bytes: usize,
 }
 
 impl Encoder<'_> {
-    fn admissible(&self, interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
+    pub(crate) fn admissible(&self, interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
+        // A reference-free value (ADR-016 §2) is admissible for every recipient: O(1).
+        if heap.is_reference_free(value) {
+            return true;
+        }
         boundary::validate(
             heap,
             &interp.authority,
@@ -181,7 +210,7 @@ impl Encoder<'_> {
         .is_ok()
     }
 
-    fn is_scalar(&self, interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
+    pub(crate) fn is_scalar(&self, interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
         if !value.is_reference() {
             return true;
         }
@@ -195,21 +224,24 @@ impl Encoder<'_> {
                 .any(|&p| is_well_known(interp, heap, value, p))
     }
 
-    fn is_text(&self, interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
+    pub(crate) fn is_text(&self, interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
         value.is_reference()
             && heap.is_completed(value)
             && (is_well_known(interp, heap, value, w::STRING)
                 || is_well_known(interp, heap, value, w::SYMBOL))
     }
 
-    fn is_bytes(&self, interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
+    pub(crate) fn is_bytes(&self, interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
         value.is_reference()
             && heap.is_completed(value)
             && is_well_known(interp, heap, value, w::BYTE_ARRAY)
     }
 
-    fn is_completed_value(&self, interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
-        if !value.is_reference() {
+    /// `#completedValue` (§19.3, F-34.3-179): a completed value whose embedded identity
+    /// references pass the boundary engine for the recipient. A reference-free value (ADR-016
+    /// §2, FORMAT bit 14) has none and is admitted in O(1), whatever its size and depth.
+    pub(crate) fn is_completed_value(&self, interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
+        if !value.is_reference() || heap.is_reference_free(value) {
             return true;
         }
         heap.branch(value) == Branch::Value
@@ -219,7 +251,7 @@ impl Encoder<'_> {
 
     /// Whether `value` is admissible under one of the element kinds (the `#optional` and
     /// `#boundedSequence` element rule).
-    fn is_any(&self, interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
+    pub(crate) fn is_any(&self, interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
         self.is_scalar(interp, heap, value)
             || self.is_text(interp, heap, value)
             || self.is_bytes(interp, heap, value)
@@ -262,6 +294,15 @@ impl Encoder<'_> {
             Kind::Optional => is_nil(interp, value) || self.is_any(interp, heap, value),
             Kind::BoundedSequence => {
                 return self.encode_sequence(interp, heap, process, value, truncated);
+            }
+            // ADR-016 §3: a value as itself where admissible, otherwise a fresh
+            // `ProjectedDescription` through the object's class's projection. Never a violation:
+            // a description is always explicit (its marks), so delivery stays typed.
+            Kind::Projection => {
+                return match self.encode_projection_field(interp, heap, process, value)? {
+                    Ok(encoded) => Ok(Ok(Some(encoded))),
+                    Err(e) => Ok(Err(e)),
+                };
             }
         };
         Ok(Ok(ok.then_some(value)))
@@ -344,7 +385,7 @@ impl Encoder<'_> {
 
 /// A fresh Array of `len` nils allocated with `AllocationClass::Reporting` in the process's
 /// region.
-fn reporting_array(
+pub(crate) fn reporting_array(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
@@ -383,7 +424,7 @@ fn schema_of(interp: &Interpreter, heap: &Heap, class: Oop) -> Result<Option<Oop
 }
 
 /// The number of named slots of instances of `class` (a class object), from its format.
-fn named_slot_count(heap: &Heap, class: Oop) -> Result<usize, VmError> {
+pub(crate) fn named_slot_count(heap: &Heap, class: Oop) -> Result<usize, VmError> {
     let format = rt_int(heap, class, class_object::FORMAT)?;
     Ok(class_object::decode(format).map_or(0, |(_, named)| named as usize))
 }
@@ -429,6 +470,8 @@ pub fn encode(
             recipient,
             limits,
             nodes: 0,
+            projection_nodes: 0,
+            projection_bytes: 0,
         };
         match encode_one(interp, heap, process, &mut encoder, current_oop) {
             Ok(Ok((description, causal_limit))) => {

@@ -1,0 +1,963 @@
+//! Export projections in the trusted encoder (ADR-016 §3; ADR-011 F.2 amendment): a failure
+//! field declared `#projection` — or `#described`, which encodes exactly as `#projection` while
+//! the describers of ADR-016 §4 do not exist — crosses as a fresh `ProjectedDescription` value
+//! (`mt_core::layout::projected_description`) produced here with raw slot reads.
+//!
+//! # Encoding a value in a projected position
+//!
+//! 1. **As itself** when it is admissible as a value for the recipient: an immediate, `nil`,
+//!    `true`, `false`, a reference-free value (ADR-016 §2: O(1)), or a completed value whose
+//!    identity references pass the boundary engine. Values have no identity, so nothing aliases.
+//! 2. **Described** otherwise, through the projection of its class — its own
+//!    (`class_object::EXPORT_PROJECTION`), the nearest superclass's (marked `#inherited`, the
+//!    subclass's own fields not read), or a kernel one (the `kernel` slot names the built-in
+//!    extraction of a collection or stream) — into a fresh `ProjectedDescription`: the
+//!    projection (its identity is the tag), the safe class name (the class record's name
+//!    Symbol, never the class), the described field names and their encoded values, the marks.
+//! 3. **Marks only**, with the safe class name and no fields, when the object is on the current
+//!    path (`#cycle`), its class chain declares no projection (`#noProjection`), the depth or
+//!    node bound is reached (`#truncated` with `#depth` or `#nodes`), or the failing execution
+//!    may not read it (`#unreadable`, §19.11.5: the encoder reads with the producer's authority).
+//!
+//! A declared field of kind `#projection`/`#described` is encoded by this rule; a field of
+//! another kind keeps its schema meaning (`#immutableText` cut to the byte budget and marked
+//! `#truncated` `#bytes`, `#completedValue` and `#survivingReference` admitted as such,
+//! `#boundedSequence` elements encoded by this rule and cut to the sequence bound), and a value
+//! that is not of its declared kind is described by this rule instead — explicitly, never
+//! presented as faithful (§19.11.7). No aliasing: a shared subobject is described again at each
+//! occurrence and counts against the budget each time.
+//!
+//! # Bounds
+//!
+//! The export's caps (`Limits::projection_depth`, `projection_nodes`, `projection_bytes`,
+//! `sequence_len`) bound everything; a projection's declared `#limits` narrow them for the
+//! subtree it describes (`#depth` levels from its object, `#nodes` and `#bytes` from the counts
+//! at its object, `#sequenceLength` per sequence). Nodes are descriptions plus encoded field and
+//! element values; bytes are the text and bytes copied or carried by `#immutableText`,
+//! `#immutableBytes` and a builder's contents. The recursion is native and bounded by the depth
+//! cap (at most 64, the plan's limit range).
+//!
+//! # Allocation and rooting
+//!
+//! Every allocation is `AllocationClass::Reporting` and is preceded by the fault hook
+//! (`DuringFailureEncoding`, `FailureEncode`); a failure is `Exhausted`, which makes the whole
+//! export the minimal failure (§27.6.4). Every oop held across an allocation lives in a
+//! [`Pins`] frame of the interpreter and is re-read after it; the current path is a list of
+//! pin handles of the enclosing frames.
+//!
+//! # Transactions
+//!
+//! Projection reads are payload extraction: from M5 they belong to the failing attempt's
+//! witness (§19.11.5, §16.7, §20; ADR-006 amendment). The description is a fresh value, so no
+//! discarded identity survives (§19.5).
+
+use mt_authority::{Access, resolve};
+use mt_core::layout::{
+    association_object, class_object, export_projection as ep, projected_description as pd,
+    well_known_classes as w,
+};
+use mt_core::{AllocationClass, Branch, FaultOperation, Format, InjectionPoint, Oop, Tag};
+use mt_heap::{AllocRequest, Heap};
+use mt_interp::{Interpreter, VmError};
+use mt_process::Process;
+
+use crate::failure::{Attempt, Encoder, Exhausted, Kind, named_slot_count, reporting_array};
+use crate::support::{Pins, is_nil, rt_set_slot, rt_slot, slot_index_of, small, sym};
+
+/// The bounds of one description subtree: absolute caps on the export's counters, and the
+/// deepest level it may describe.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Caps {
+    depth: usize,
+    nodes: usize,
+    bytes: usize,
+    sequence: usize,
+}
+
+/// The built-in extraction of a kernel projection (`ExportProjection >> kernel`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KernelKind {
+    Indexed,
+    Ordered,
+    Set,
+    Dictionary,
+    Text,
+    Bytes,
+    Stream,
+}
+
+impl KernelKind {
+    fn of(heap: &Heap, symbol: Oop) -> Option<KernelKind> {
+        let name = (symbol.is_reference() && heap.format(symbol) == Format::Bytes)
+            .then(|| heap.bytes(symbol))?;
+        Some(match name {
+            b"indexed" => KernelKind::Indexed,
+            b"ordered" => KernelKind::Ordered,
+            b"set" => KernelKind::Set,
+            b"dictionary" => KernelKind::Dictionary,
+            b"text" => KernelKind::Text,
+            b"bytes" => KernelKind::Bytes,
+            b"stream" => KernelKind::Stream,
+            _ => return None,
+        })
+    }
+}
+
+/// A description under construction: every oop a pin handle of the frame that builds it.
+struct Draft {
+    projection: Option<usize>,
+    class_name: usize,
+    /// `(name Symbol, encoded value)` handle pairs.
+    fields: Vec<(usize, usize)>,
+    marks: i64,
+    truncation: Option<&'static str>,
+}
+
+impl Draft {
+    /// Marks the description `#truncated`; the first reason stays.
+    fn truncate(&mut self, reason: &'static str) {
+        self.marks |= pd::MARK_TRUNCATED;
+        self.truncation.get_or_insert(reason);
+    }
+}
+
+/// Pins the interned Symbol `name` (the kernel field names and the truncation reasons are
+/// literals of the corpus, so interning finds them without allocating).
+fn hold_symbol(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    pins: &Pins,
+    name: &str,
+) -> Result<usize, VmError> {
+    let symbol = sym(interp, heap, process, name)?;
+    Ok(pins.hold(interp, symbol))
+}
+
+/// The fault hook before a Reporting allocation of the encoder (ADR-011 G).
+fn reporting_check() -> Result<(), Exhausted> {
+    mt_ledger::check(
+        InjectionPoint::DuringFailureEncoding,
+        AllocationClass::Reporting,
+        FaultOperation::FailureEncode,
+    )
+    .map_err(|_| Exhausted)
+}
+
+/// Turns an allocation failure into `Exhausted`.
+fn reporting<T>(result: Result<T, VmError>) -> Attempt<T> {
+    match result {
+        Ok(v) => Ok(Ok(v)),
+        Err(VmError::Allocation(_)) => Ok(Err(Exhausted)),
+        Err(e) => Err(e),
+    }
+}
+
+/// `?` for an [`Attempt`]: returns `Ok(Err(Exhausted))` or `Err` from the enclosing function.
+macro_rules! attempt {
+    ($e:expr) => {
+        match $e {
+            Ok(Ok(v)) => v,
+            Ok(Err(exhausted)) => return Ok(Err(exhausted)),
+            Err(e) => return Err(e),
+        }
+    };
+}
+
+/// Whether the failing execution may read `object` (§19.11.5): the producer's authority.
+fn readable(interp: &Interpreter, heap: &Heap, process: &mut Process, object: Oop) -> bool {
+    resolve(
+        &interp.authority,
+        &mut process.authority,
+        heap.tag(object),
+        Access::Read,
+    )
+    .is_ok()
+}
+
+/// The safe class name of `object`: its class record's name Symbol (`#'Foo class'` for a
+/// class object), or `nil`.
+fn safe_class_name(interp: &Interpreter, heap: &Heap, object: Oop) -> Oop {
+    heap.class_index_of(object)
+        .and_then(|index| heap.classes().get(index))
+        .map(|record| record.name_symbol)
+        .filter(|name| name.is_reference())
+        .unwrap_or_else(|| interp.nil())
+}
+
+/// The projection that describes instances of `class`: its own, or the nearest superclass's
+/// (`true`: inherited); `None` when no class of the chain has one or the class objects predate
+/// the slot (runtime layout version 3).
+fn find_projection(
+    interp: &Interpreter,
+    heap: &Heap,
+    class: Oop,
+) -> Result<Option<(Oop, bool)>, VmError> {
+    let Some(wanted) = interp.well_known_class(w::EXPORT_PROJECTION) else {
+        return Ok(None);
+    };
+    let mut current = class;
+    let mut inherited = false;
+    while current.is_reference() && !is_nil(interp, current) {
+        if heap.len(current) <= class_object::EXPORT_PROJECTION {
+            return Ok(None);
+        }
+        let projection = rt_slot(heap, current, class_object::EXPORT_PROJECTION)?;
+        if projection.is_reference() && heap.class_index_of(projection) == Some(wanted) {
+            return Ok(Some((projection, inherited)));
+        }
+        current = rt_slot(heap, current, class_object::SUPERCLASS)?;
+        inherited = true;
+    }
+    Ok(None)
+}
+
+/// A declared limit of `projection` (a positive SmallInteger), or `None`.
+fn declared_limit(heap: &Heap, projection: Oop, slot: usize) -> Result<Option<usize>, VmError> {
+    Ok(rt_slot(heap, projection, slot)?
+        .small_integer_value()
+        .and_then(|v| usize::try_from(v).ok())
+        .filter(|&v| v > 0))
+}
+
+impl Caps {
+    /// The caps of the subtree `projection` describes from its object at `depth`, with
+    /// `nodes` and `bytes` already used: the projection's declared limits, capped by `self`.
+    fn narrowed(
+        self,
+        heap: &Heap,
+        projection: Oop,
+        depth: usize,
+        nodes: usize,
+        bytes: usize,
+    ) -> Result<Caps, VmError> {
+        Ok(Caps {
+            depth: declared_limit(heap, projection, ep::DEPTH_LIMIT)?
+                .map_or(self.depth, |limit| self.depth.min(depth - 1 + limit)),
+            nodes: declared_limit(heap, projection, ep::NODE_LIMIT)?
+                .map_or(self.nodes, |limit| self.nodes.min(nodes - 1 + limit)),
+            bytes: declared_limit(heap, projection, ep::BYTE_LIMIT)?
+                .map_or(self.bytes, |limit| self.bytes.min(bytes + limit)),
+            sequence: declared_limit(heap, projection, ep::SEQUENCE_LIMIT)?
+                .map_or(self.sequence, |limit| self.sequence.min(limit)),
+        })
+    }
+}
+
+/// The 0-based slot of the instance variable `name` of `object`'s class, among its named
+/// slots, or `None`.
+fn named_slot(
+    interp: &Interpreter,
+    heap: &Heap,
+    object: Oop,
+    name: &str,
+) -> Result<Option<usize>, VmError> {
+    let class = interp.class_of(heap, object)?;
+    let Some(symbol) = interp.symbol_named(heap, name) else {
+        return Ok(None);
+    };
+    let named = named_slot_count(heap, class)?;
+    Ok(slot_index_of(interp, heap, class, symbol)?.filter(|&slot| slot < named))
+}
+
+impl Encoder<'_> {
+    /// Encodes the value of a field declared `#projection` or `#described` in an escape schema
+    /// (ADR-016 §3): as itself where admissible, else a fresh `ProjectedDescription`, within the
+    /// export's caps.
+    pub(crate) fn encode_projection_field(
+        &mut self,
+        interp: &mut Interpreter,
+        heap: &mut Heap,
+        process: &mut Process,
+        value: Oop,
+    ) -> Attempt<Oop> {
+        let caps = Caps {
+            depth: self.limits.projection_depth,
+            nodes: self.limits.projection_nodes,
+            bytes: self.limits.projection_bytes,
+            sequence: self.limits.sequence_len,
+        };
+        let mut path = Vec::new();
+        self.project(interp, heap, process, value, caps, 1, &mut path)
+    }
+
+    /// Whether `value` crosses as itself: an immediate, `nil`, a boolean, or a completed value
+    /// admissible for the recipient (O(1) when reference-free).
+    fn crosses_as_value(&self, interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
+        !value.is_reference()
+            || is_nil(interp, value)
+            || value == interp.true_object()
+            || value == interp.false_object()
+            || heap.is_reference_free(value)
+            || (heap.branch(value) == Branch::Value
+                && heap.is_completed(value)
+                && self.admissible(interp, heap, value))
+    }
+
+    /// Encodes `value` at `depth` in a projected position (module doc, rules 1–3).
+    #[allow(clippy::too_many_arguments)]
+    fn project(
+        &mut self,
+        interp: &mut Interpreter,
+        heap: &mut Heap,
+        process: &mut Process,
+        value: Oop,
+        caps: Caps,
+        depth: usize,
+        path: &mut Vec<usize>,
+    ) -> Attempt<Oop> {
+        if self.crosses_as_value(interp, heap, value) {
+            return Ok(Ok(value));
+        }
+        self.projection_nodes += 1;
+        let pins = Pins::open(interp);
+        let result = self.describe(interp, heap, process, &pins, value, caps, depth, path);
+        pins.release(interp);
+        result
+    }
+
+    /// Describes `object`, an identity object or a value that does not cross as itself.
+    #[allow(clippy::too_many_arguments)]
+    fn describe(
+        &mut self,
+        interp: &mut Interpreter,
+        heap: &mut Heap,
+        process: &mut Process,
+        pins: &Pins,
+        object: Oop,
+        caps: Caps,
+        depth: usize,
+        path: &mut Vec<usize>,
+    ) -> Attempt<Oop> {
+        let class_name = safe_class_name(interp, heap, object);
+        let mut draft = Draft {
+            projection: None,
+            class_name: pins.hold(interp, class_name),
+            fields: Vec::new(),
+            marks: 0,
+            truncation: None,
+        };
+        // A reference back to an object on the current path: cut, never described again.
+        if path.iter().any(|&h| pins.get(interp, h) == object) {
+            draft.marks |= pd::MARK_CYCLE;
+            return self.build(interp, heap, process, pins, &draft);
+        }
+        let class = interp.class_of(heap, object)?;
+        let Some((projection, inherited)) = find_projection(interp, heap, class)? else {
+            draft.marks |= pd::MARK_NO_PROJECTION;
+            return self.build(interp, heap, process, pins, &draft);
+        };
+        if depth > caps.depth {
+            draft.truncate("depth");
+            return self.build(interp, heap, process, pins, &draft);
+        }
+        if self.projection_nodes > caps.nodes {
+            draft.truncate("nodes");
+            return self.build(interp, heap, process, pins, &draft);
+        }
+        if !readable(interp, heap, process, object) {
+            draft.marks |= pd::MARK_UNREADABLE;
+            return self.build(interp, heap, process, pins, &draft);
+        }
+        if inherited {
+            draft.marks |= pd::MARK_INHERITED;
+        }
+        let caps = caps.narrowed(
+            heap,
+            projection,
+            depth,
+            self.projection_nodes,
+            self.projection_bytes,
+        )?;
+        let kernel = KernelKind::of(heap, rt_slot(heap, projection, ep::KERNEL)?);
+        draft.projection = Some(pins.hold(interp, projection));
+        let object_h = pins.hold(interp, object);
+        path.push(object_h);
+        let filled = match kernel {
+            Some(kind) => self.kernel_fields(
+                interp, heap, process, pins, &mut draft, object_h, kind, caps, depth, path,
+            ),
+            None => self.declared_fields(
+                interp, heap, process, pins, &mut draft, object_h, caps, depth, path,
+            ),
+        };
+        path.pop();
+        attempt!(filled);
+        self.build(interp, heap, process, pins, &draft)
+    }
+
+    /// The fields a declared projection names, in header order (raw slot reads; no message is
+    /// sent to the object, §19.11.5).
+    #[allow(clippy::too_many_arguments)]
+    fn declared_fields(
+        &mut self,
+        interp: &mut Interpreter,
+        heap: &mut Heap,
+        process: &mut Process,
+        pins: &Pins,
+        draft: &mut Draft,
+        object_h: usize,
+        caps: Caps,
+        depth: usize,
+        path: &mut Vec<usize>,
+    ) -> Attempt<()> {
+        let projection_h = draft
+            .projection
+            .expect("a described object has a projection");
+        let count = heap.len(rt_slot(heap, pins.get(interp, projection_h), ep::FIELDS)?);
+        for i in 0..count {
+            let fields = rt_slot(heap, pins.get(interp, projection_h), ep::FIELDS)?;
+            let pair = rt_slot(heap, fields, i)?;
+            let name = rt_slot(heap, pair, 0)?;
+            let Some(kind) = Kind::parse(heap, rt_slot(heap, pair, 1)?) else {
+                continue;
+            };
+            if self.projection_nodes >= caps.nodes {
+                draft.truncate("nodes");
+                break;
+            }
+            self.projection_nodes += 1;
+            let object = pins.get(interp, object_h);
+            let class = interp.class_of(heap, object)?;
+            let named = named_slot_count(heap, class)?;
+            let Some(slot) = slot_index_of(interp, heap, class, name)?.filter(|&s| s < named)
+            else {
+                continue;
+            };
+            let value = rt_slot(heap, object, slot)?;
+            let name_h = pins.hold(interp, name);
+            let encoded = attempt!(self.project_field(
+                interp, heap, process, pins, draft, value, kind, caps, depth, path
+            ));
+            let value_h = pins.hold(interp, encoded);
+            draft.fields.push((name_h, value_h));
+        }
+        Ok(Ok(()))
+    }
+
+    /// One declared field's value under its kind (module doc).
+    #[allow(clippy::too_many_arguments)]
+    fn project_field(
+        &mut self,
+        interp: &mut Interpreter,
+        heap: &mut Heap,
+        process: &mut Process,
+        pins: &Pins,
+        draft: &mut Draft,
+        value: Oop,
+        kind: Kind,
+        caps: Caps,
+        depth: usize,
+        path: &mut Vec<usize>,
+    ) -> Attempt<Oop> {
+        if is_nil(interp, value) {
+            return Ok(Ok(value));
+        }
+        match kind {
+            Kind::Scalar if self.is_scalar(interp, heap, value) => Ok(Ok(value)),
+            Kind::ImmutableText if self.is_text(interp, heap, value) => {
+                self.carried_bytes(interp, heap, process, draft, value, caps, w::STRING)
+            }
+            Kind::ImmutableBytes if self.is_bytes(interp, heap, value) => {
+                self.carried_bytes(interp, heap, process, draft, value, caps, w::BYTE_ARRAY)
+            }
+            Kind::CompletedValue if self.is_completed_value(interp, heap, value) => Ok(Ok(value)),
+            Kind::SurvivingReference
+                if value.is_reference() && self.admissible(interp, heap, value) =>
+            {
+                Ok(Ok(value))
+            }
+            Kind::Optional if self.is_any(interp, heap, value) => Ok(Ok(value)),
+            Kind::BoundedSequence
+                if value.is_reference()
+                    && heap.format(value).holds_oops()
+                    && heap.tag(value) == Tag::VALUE =>
+            {
+                let holder = pins.hold(interp, value);
+                let len = interp.logical_len(heap, value);
+                let indices: Vec<usize> = (0..len).collect();
+                self.encoded_elements(
+                    interp, heap, process, pins, draft, holder, &indices, caps, depth, path,
+                )
+            }
+            // `#projection`, `#described`, and a value that is not of its declared kind.
+            _ => self.project(interp, heap, process, value, caps, depth + 1, path),
+        }
+    }
+
+    /// A completed text or byte value carried by a description, within the byte budget: itself
+    /// when it fits, else a fresh prefix (cut on a character boundary for text) and `#truncated`
+    /// `#bytes`.
+    #[allow(clippy::too_many_arguments)]
+    fn carried_bytes(
+        &mut self,
+        interp: &mut Interpreter,
+        heap: &mut Heap,
+        process: &mut Process,
+        draft: &mut Draft,
+        value: Oop,
+        caps: Caps,
+        position: usize,
+    ) -> Attempt<Oop> {
+        let bytes = heap.bytes(value);
+        let remaining = caps.bytes.saturating_sub(self.projection_bytes);
+        if bytes.len() <= remaining {
+            self.projection_bytes += bytes.len();
+            return Ok(Ok(value));
+        }
+        let mut end = remaining;
+        if position == w::STRING {
+            while end > 0 && bytes[end] & 0xC0 == 0x80 {
+                end -= 1;
+            }
+        }
+        let prefix = bytes[..end].to_vec();
+        draft.truncate("bytes");
+        self.projection_bytes += end;
+        self.fresh_bytes(interp, heap, process, position, &prefix)
+    }
+
+    /// A fresh completed byte value (Reporting).
+    fn fresh_bytes(
+        &mut self,
+        interp: &mut Interpreter,
+        heap: &mut Heap,
+        process: &mut Process,
+        position: usize,
+        bytes: &[u8],
+    ) -> Attempt<Oop> {
+        if let Err(e) = reporting_check() {
+            return Ok(Err(e));
+        }
+        reporting(interp.new_byte_value_in(
+            heap,
+            process,
+            position,
+            bytes,
+            AllocationClass::Reporting,
+        ))
+    }
+
+    /// The elements `indices` of the pinned `holder`, each encoded at `depth + 1`, as a fresh
+    /// read-only Array: at most the sequence bound (`#truncated` `#sequenceLength` beyond it),
+    /// each counting a node (`#truncated` `#nodes` when the budget ends first).
+    #[allow(clippy::too_many_arguments)]
+    fn encoded_elements(
+        &mut self,
+        interp: &mut Interpreter,
+        heap: &mut Heap,
+        process: &mut Process,
+        pins: &Pins,
+        draft: &mut Draft,
+        holder: usize,
+        indices: &[usize],
+        caps: Caps,
+        depth: usize,
+        path: &mut Vec<usize>,
+    ) -> Attempt<Oop> {
+        let mut encoded: Vec<usize> = Vec::new();
+        for (count, &index) in indices.iter().enumerate() {
+            if count >= caps.sequence {
+                draft.truncate("sequenceLength");
+                break;
+            }
+            if self.projection_nodes >= caps.nodes {
+                draft.truncate("nodes");
+                break;
+            }
+            self.projection_nodes += 1;
+            let element = rt_slot(heap, pins.get(interp, holder), index)?;
+            let value =
+                attempt!(self.project(interp, heap, process, element, caps, depth + 1, path));
+            encoded.push(pins.hold(interp, value));
+        }
+        self.frozen_array(interp, heap, process, pins, &encoded)
+    }
+
+    /// A fresh read-only Array (Reporting) of the pinned values `items`.
+    fn frozen_array(
+        &mut self,
+        interp: &mut Interpreter,
+        heap: &mut Heap,
+        process: &mut Process,
+        pins: &Pins,
+        items: &[usize],
+    ) -> Attempt<Oop> {
+        if let Err(e) = reporting_check() {
+            return Ok(Err(e));
+        }
+        let array = attempt!(reporting_array(interp, heap, process, items.len()));
+        for (k, &h) in items.iter().enumerate() {
+            rt_set_slot(heap, array, k, pins.get(interp, h))?;
+        }
+        heap.set_tag(array, Tag::VALUE);
+        Ok(Ok(array))
+    }
+
+    /// The built-in extraction of a kernel projection (`mt_boot::KERNEL_PROJECTIONS`): the
+    /// logical elements of a collection with `#size`, a dictionary's associations, a builder's
+    /// `#contents`, a stream's `#collection`, `#position` and `#readLimit`. Layouts are found by
+    /// instance-variable name; a layout the encoder does not recognise lists no fields.
+    #[allow(clippy::too_many_arguments)]
+    fn kernel_fields(
+        &mut self,
+        interp: &mut Interpreter,
+        heap: &mut Heap,
+        process: &mut Process,
+        pins: &Pins,
+        draft: &mut Draft,
+        object_h: usize,
+        kind: KernelKind,
+        caps: Caps,
+        depth: usize,
+        path: &mut Vec<usize>,
+    ) -> Attempt<()> {
+        let object = pins.get(interp, object_h);
+        let slot_of =
+            |interp: &Interpreter, heap: &Heap, name: &str| -> Result<Option<Oop>, VmError> {
+                match named_slot(interp, heap, object, name)? {
+                    Some(slot) => Ok(Some(rt_slot(heap, object, slot)?)),
+                    None => Ok(None),
+                }
+            };
+        match kind {
+            KernelKind::Indexed | KernelKind::Ordered | KernelKind::Set => {
+                // The element source: the holder whose slots hold the elements, and which.
+                let (holder, indices, size) = match kind {
+                    KernelKind::Indexed => {
+                        let class = interp.class_of(heap, object)?;
+                        let named = named_slot_count(heap, class)?;
+                        let len = interp.logical_len(heap, object);
+                        let indices: Vec<usize> = (named..len.max(named)).collect();
+                        let size = indices.len();
+                        (object, indices, size)
+                    }
+                    KernelKind::Ordered => {
+                        let array = slot_of(interp, heap, "array")?;
+                        let first =
+                            slot_of(interp, heap, "firstIndex")?.and_then(Oop::small_integer_value);
+                        let last =
+                            slot_of(interp, heap, "lastIndex")?.and_then(Oop::small_integer_value);
+                        let (Some(array), Some(first), Some(last)) = (array, first, last) else {
+                            return Ok(Ok(()));
+                        };
+                        if !array.is_reference() || !heap.format(array).holds_oops() {
+                            return Ok(Ok(()));
+                        }
+                        if !readable(interp, heap, process, array) {
+                            draft.marks |= pd::MARK_UNREADABLE;
+                            return Ok(Ok(()));
+                        }
+                        let len = interp.logical_len(heap, array) as i64;
+                        let from = (first - 1).clamp(0, len) as usize;
+                        let to = last.clamp(0, len) as usize;
+                        let indices: Vec<usize> = (from..to.max(from)).collect();
+                        let size = indices.len();
+                        (array, indices, size)
+                    }
+                    _ => {
+                        let array = slot_of(interp, heap, "array")?;
+                        let Some(array) =
+                            array.filter(|a| a.is_reference() && heap.format(*a).holds_oops())
+                        else {
+                            return Ok(Ok(()));
+                        };
+                        if !readable(interp, heap, process, array) {
+                            draft.marks |= pd::MARK_UNREADABLE;
+                            return Ok(Ok(()));
+                        }
+                        let indices: Vec<usize> = (0..interp.logical_len(heap, array))
+                            .filter(|&i| !is_nil(interp, heap.slot(array, i)))
+                            .collect();
+                        let size = indices.len();
+                        (array, indices, size)
+                    }
+                };
+                let holder_h = pins.hold(interp, holder);
+                let size_name = hold_symbol(interp, heap, process, pins, "size")?;
+                let size_value = pins.hold(interp, small(size as i64));
+                draft.fields.push((size_name, size_value));
+                let elements = attempt!(self.encoded_elements(
+                    interp, heap, process, pins, draft, holder_h, &indices, caps, depth, path
+                ));
+                let elements_h = pins.hold(interp, elements);
+                let name = hold_symbol(interp, heap, process, pins, "elements")?;
+                draft.fields.push((name, elements_h));
+                Ok(Ok(()))
+            }
+            KernelKind::Dictionary => {
+                let array = slot_of(interp, heap, "array")?;
+                let Some(array) =
+                    array.filter(|a| a.is_reference() && heap.format(*a).holds_oops())
+                else {
+                    return Ok(Ok(()));
+                };
+                if !readable(interp, heap, process, array) {
+                    draft.marks |= pd::MARK_UNREADABLE;
+                    return Ok(Ok(()));
+                }
+                let indices: Vec<usize> = (0..interp.logical_len(heap, array))
+                    .filter(|&i| !is_nil(interp, heap.slot(array, i)))
+                    .collect();
+                let array_h = pins.hold(interp, array);
+                let size_name = hold_symbol(interp, heap, process, pins, "size")?;
+                let size_value = pins.hold(interp, small(indices.len() as i64));
+                draft.fields.push((size_name, size_value));
+                let mut encoded: Vec<usize> = Vec::new();
+                for (count, &index) in indices.iter().enumerate() {
+                    if count >= caps.sequence {
+                        draft.truncate("sequenceLength");
+                        break;
+                    }
+                    if self.projection_nodes >= caps.nodes {
+                        draft.truncate("nodes");
+                        break;
+                    }
+                    self.projection_nodes += 1;
+                    let association = rt_slot(heap, pins.get(interp, array_h), index)?;
+                    let value = attempt!(self.encoded_association(
+                        interp,
+                        heap,
+                        process,
+                        association,
+                        caps,
+                        depth,
+                        path
+                    ));
+                    encoded.push(pins.hold(interp, value));
+                }
+                let associations =
+                    attempt!(self.frozen_array(interp, heap, process, pins, &encoded));
+                let associations_h = pins.hold(interp, associations);
+                let name = hold_symbol(interp, heap, process, pins, "associations")?;
+                draft.fields.push((name, associations_h));
+                Ok(Ok(()))
+            }
+            KernelKind::Text | KernelKind::Bytes => {
+                // The bytes and the logical size: a StringBuilder's UTF-8 buffer up to
+                // `byteCount` (size: `characterCount`), a ByteBuffer's bytes.
+                let (bytes, size, position) = if kind == KernelKind::Text {
+                    let buffer = slot_of(interp, heap, "buffer")?;
+                    let count =
+                        slot_of(interp, heap, "byteCount")?.and_then(Oop::small_integer_value);
+                    let characters =
+                        slot_of(interp, heap, "characterCount")?.and_then(Oop::small_integer_value);
+                    let (Some(buffer), Some(count), Some(characters)) = (buffer, count, characters)
+                    else {
+                        return Ok(Ok(()));
+                    };
+                    if !buffer.is_reference() || heap.format(buffer) != Format::Bytes {
+                        return Ok(Ok(()));
+                    }
+                    if !readable(interp, heap, process, buffer) {
+                        draft.marks |= pd::MARK_UNREADABLE;
+                        return Ok(Ok(()));
+                    }
+                    let all = heap.bytes(buffer);
+                    let count = (count.max(0) as usize).min(all.len());
+                    (all[..count].to_vec(), characters, w::STRING)
+                } else {
+                    if heap.format(object) != Format::Bytes {
+                        return Ok(Ok(()));
+                    }
+                    let len = interp
+                        .logical_len(heap, object)
+                        .min(heap.bytes(object).len());
+                    (
+                        heap.bytes(object)[..len].to_vec(),
+                        len as i64,
+                        w::BYTE_ARRAY,
+                    )
+                };
+                let remaining = caps.bytes.saturating_sub(self.projection_bytes);
+                let mut end = bytes.len().min(remaining);
+                if end < bytes.len() {
+                    if position == w::STRING {
+                        while end > 0 && bytes[end] & 0xC0 == 0x80 {
+                            end -= 1;
+                        }
+                    }
+                    draft.truncate("bytes");
+                }
+                self.projection_bytes += end;
+                let size_name = hold_symbol(interp, heap, process, pins, "size")?;
+                let size_value = pins.hold(interp, small(size));
+                draft.fields.push((size_name, size_value));
+                let contents =
+                    attempt!(self.fresh_bytes(interp, heap, process, position, &bytes[..end]));
+                let contents_h = pins.hold(interp, contents);
+                let name = hold_symbol(interp, heap, process, pins, "contents")?;
+                draft.fields.push((name, contents_h));
+                Ok(Ok(()))
+            }
+            KernelKind::Stream => {
+                let collection = slot_of(interp, heap, "collection")?;
+                let position = slot_of(interp, heap, "position")?;
+                let read_limit = slot_of(interp, heap, "readLimit")?;
+                let (Some(collection), Some(position), Some(read_limit)) =
+                    (collection, position, read_limit)
+                else {
+                    return Ok(Ok(()));
+                };
+                let position_h = pins.hold(interp, position);
+                let read_limit_h = pins.hold(interp, read_limit);
+                // The position and the read limit are SmallIntegers (or nil): values.
+                for (name, value_h) in [("position", position_h), ("readLimit", read_limit_h)] {
+                    if !self.crosses_as_value(interp, heap, pins.get(interp, value_h)) {
+                        continue;
+                    }
+                    let name = hold_symbol(interp, heap, process, pins, name)?;
+                    draft.fields.push((name, value_h));
+                }
+                if self.projection_nodes >= caps.nodes {
+                    draft.truncate("nodes");
+                    return Ok(Ok(()));
+                }
+                self.projection_nodes += 1;
+                let encoded = attempt!(self.project(
+                    interp,
+                    heap,
+                    process,
+                    collection,
+                    caps,
+                    depth + 1,
+                    path
+                ));
+                let encoded_h = pins.hold(interp, encoded);
+                let name = hold_symbol(interp, heap, process, pins, "collection")?;
+                draft.fields.push((name, encoded_h));
+                Ok(Ok(()))
+            }
+        }
+    }
+
+    /// One association of a dictionary: itself when it crosses as a value, else a fresh
+    /// `Association` (a value, Reporting) of the encoded key and value.
+    #[allow(clippy::too_many_arguments)]
+    fn encoded_association(
+        &mut self,
+        interp: &mut Interpreter,
+        heap: &mut Heap,
+        process: &mut Process,
+        association: Oop,
+        caps: Caps,
+        depth: usize,
+        path: &mut Vec<usize>,
+    ) -> Attempt<Oop> {
+        let Some(class) = interp.global_class(heap, "Association") else {
+            return self.project(interp, heap, process, association, caps, depth + 1, path);
+        };
+        if self.crosses_as_value(interp, heap, association)
+            || heap.class_index_of(association) != Some(class)
+            || heap.len(association) < association_object::SLOT_COUNT
+        {
+            return self.project(interp, heap, process, association, caps, depth + 1, path);
+        }
+        let pins = Pins::open(interp);
+        let result = (|| -> Attempt<Oop> {
+            let association_h = pins.hold(interp, association);
+            let key = rt_slot(heap, association, association_object::KEY)?;
+            let key = attempt!(self.project(interp, heap, process, key, caps, depth + 1, path));
+            let key_h = pins.hold(interp, key);
+            let value = rt_slot(
+                heap,
+                pins.get(interp, association_h),
+                association_object::VALUE,
+            )?;
+            let value = attempt!(self.project(interp, heap, process, value, caps, depth + 1, path));
+            let value_h = pins.hold(interp, value);
+            if let Err(e) = reporting_check() {
+                return Ok(Err(e));
+            }
+            let tag = interp.alloc_tag(process);
+            let fresh = attempt!(reporting(
+                interp.alloc(
+                    heap,
+                    process,
+                    AllocRequest::pointers(class, association_object::SLOT_COUNT)
+                        .in_branch(Branch::Value)
+                        .with_tag(tag)
+                        .in_class(AllocationClass::Reporting),
+                )
+            ));
+            rt_set_slot(
+                heap,
+                fresh,
+                association_object::KEY,
+                pins.get(interp, key_h),
+            )?;
+            rt_set_slot(
+                heap,
+                fresh,
+                association_object::VALUE,
+                pins.get(interp, value_h),
+            )?;
+            interp
+                .complete_value(heap, fresh)
+                .map_err(|_| VmError::Layout("completion of an encoded Association"))?;
+            Ok(Ok(fresh))
+        })();
+        pins.release(interp);
+        result
+    }
+
+    /// Allocates, fills and completes the `ProjectedDescription` of `draft` (Reporting): the
+    /// two field Arrays read-only, `nil` for a description that lists no fields.
+    fn build(
+        &mut self,
+        interp: &mut Interpreter,
+        heap: &mut Heap,
+        process: &mut Process,
+        pins: &Pins,
+        draft: &Draft,
+    ) -> Attempt<Oop> {
+        let Some(class) = interp.well_known_class(w::PROJECTED_DESCRIPTION) else {
+            return Err(VmError::MissingClass("ProjectedDescription"));
+        };
+        let (names_h, values_h) = if draft.projection.is_some() {
+            let names: Vec<usize> = draft.fields.iter().map(|&(n, _)| n).collect();
+            let values: Vec<usize> = draft.fields.iter().map(|&(_, v)| v).collect();
+            let names = attempt!(self.frozen_array(interp, heap, process, pins, &names));
+            let names_h = pins.hold(interp, names);
+            let values = attempt!(self.frozen_array(interp, heap, process, pins, &values));
+            (Some(names_h), Some(pins.hold(interp, values)))
+        } else {
+            (None, None)
+        };
+        let truncation_h = match draft.truncation {
+            Some(reason) => Some(hold_symbol(interp, heap, process, pins, reason)?),
+            None => None,
+        };
+        if let Err(e) = reporting_check() {
+            return Ok(Err(e));
+        }
+        let tag = interp.alloc_tag(process);
+        let description = attempt!(reporting(
+            interp.alloc(
+                heap,
+                process,
+                AllocRequest::pointers(class, pd::SLOT_COUNT)
+                    .in_branch(Branch::Value)
+                    .with_tag(tag)
+                    .in_class(AllocationClass::Reporting),
+            )
+        ));
+        let nil = interp.nil();
+        let get = |h: Option<usize>| h.map_or(nil, |h| pins.get(interp, h));
+        rt_set_slot(heap, description, pd::PROJECTION, get(draft.projection))?;
+        rt_set_slot(
+            heap,
+            description,
+            pd::CLASS_NAME,
+            pins.get(interp, draft.class_name),
+        )?;
+        rt_set_slot(heap, description, pd::FIELD_NAMES, get(names_h))?;
+        rt_set_slot(heap, description, pd::FIELD_VALUES, get(values_h))?;
+        rt_set_slot(heap, description, pd::MARKS, small(draft.marks))?;
+        rt_set_slot(heap, description, pd::TRUNCATION, get(truncation_h))?;
+        interp
+            .complete_value(heap, description)
+            .map_err(|_| VmError::Layout("completion of a ProjectedDescription"))?;
+        Ok(Ok(description))
+    }
+}

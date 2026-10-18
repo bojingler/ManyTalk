@@ -299,6 +299,34 @@ WS-B3: `Context >> tempAt:put:` had refused argument slots only and now reads th
 - **Primitives.** The kernel table has 128 + 12 + 12 entries — `classTableIncludes`, a §31
   diagnostic, joins it — and the facilities' table 27, with `taskPriority` and `taskSetPriority`.
 
+## Implementation notes (runtime layout version 3: ADR-016 §2–3, 2026-10-18)
+
+`mt_core::layout::RUNTIME_LAYOUT_VERSION` is **3**; the bytecode version stays 2 and the image
+format version 1 (the segments are unchanged). `manytalk verify` refuses an image of layout 2
+("mismatch: runtime layout version") and `manytalk build` rebuilds it; `inspect` prints `layout
+version:   3` and `well-known classes: 52 of 52 present` (`crates/manytalk/tests/cli.rs`,
+`crates/mt-boot/tests/image_round_trip.rs`). What changed:
+
+- **H0 bit 14** is the reference-free mark (ADR-001 amendment): set by completion, copied by the
+  collector, saved and restored with the header words, and validated by the loader — a mark on an
+  object that is not a completed value whose slots keep it reference-free makes the image
+  corrupt.
+- **`class_object::EXPORT_PROJECTION`** (slot 15; `SLOT_COUNT` 16): a class's own established
+  `ExportProjection`, or `nil` (every metaclass). The runtime slot names of the plan gained
+  `<exportProjection>`, so class-instance variables start at slot 16 and every class side is one
+  slot longer; run-time value classes get the slot from their superclass's class-object size.
+- **New layouts** `export_projection` (the descriptor, 8 slots, read-only; the corpus class's
+  instance variables must be exactly these, `mt_boot::EXPORT_PROJECTION_SLOTS`, or the lowering
+  fails) and `projected_description` (the value the encoder fills, 6 fields, with the mark
+  bits).
+- **Well-known classes 50–51**: `ExportProjection` and `ProjectedDescription`, appended.
+- **The lowering** establishes a projection for every class that declares one and for every
+  kernel collection and stream of the plan (`mt_boot::KERNEL_PROJECTIONS`); the build summary
+  counts them (`… 44 escape schemas, 16 export projections`, eleven of them kernel ones).
+- **Primitives.** The kernel table has 130 + 12 + 12 entries: `exportProjectionFor` (immutable
+  read) and the §31 diagnostic `valueIsReferenceFree`; `valueClassDeclare` takes an optional
+  fifth argument, the projection.
+
 ## Consequences
 
 - The verifier makes "no store into an argument" and "every store is a barrier" structural

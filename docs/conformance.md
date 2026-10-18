@@ -678,9 +678,10 @@ python3 tools/conformance_results.py build/results.json build/results-fi.json bu
 ./target/release/manytalk test --parallel --seeds 1..1000 --filter Conformance- \
     --filter Examples-ProgrammingModel --filter SchedulerTest --filter ConcurrencyFacilitiesTest \
     --filter HandOverTest --filter SharedCellLitmusTest --filter TaskSchedulingTest \
-    --filter RuntimeTablesTest --coverage -o build/results-soak.json
+    --filter RuntimeTablesTest --filter ReferenceFreeValueTest --filter ExportProjectionTest \
+    --coverage -o build/results-soak.json
 ./target/fi/release/manytalk test --parallel --seeds 1..1000 --filter ConformanceExhaustionTest \
-    --coverage -o build/results-fi-soak.json
+    --filter ExportProjectionTest --coverage -o build/results-fi-soak.json
 MT_RESULTS=build/results-soak.json MT_SOAK_SEEDS=1000 cargo test -p mt-conformance --test ledger_rows
 # 4. The gate: both executors, every row of stages 1 and 2, every test over 1000 seeds
 python3 tools/conformance_results.py build/results.json build/results-fi.json build/rust.json \
@@ -704,7 +705,7 @@ reference failure.
 
 **Why a selection.** The soak runs the packages that hold every test a stage-1 or stage-2 row
 lists — `Conformance-*` (the fault-injection tests skip in the plain build and run in the
-fault-injection build's soak) and `Examples-ProgrammingModel`. It adds six classes of
+fault-injection build's soak) and `Examples-ProgrammingModel`. It adds eight classes of
 `Kernel-Tests`:
 
 - `SchedulerTest` and `ConcurrencyFacilitiesTest`, the executor's and the facilities' own suites;
@@ -716,11 +717,19 @@ fault-injection build's soak) and `Examples-ProgrammingModel`. It adds six class
 - `RuntimeTablesTest`, the paths that change runtime-shared tables run from several processes at
   once — symbols interned through `asSymbol` and the live compiler, value classes defined and
   published as code modifications — checking symbol identity, `subclasses` and the class table
-  (ADR-015 H7; M2's exit).
+  (ADR-015 H7; M2's exit);
+- `ReferenceFreeValueTest` and `ExportProjectionTest`, ADR-016 §2–3: reference-free values
+  admitted without the walk across futures and shared cells, and failures carrying identity
+  graphs through `#projection` as `ProjectedDescription`s, typed and descriptive, with their
+  marks and bounds. `ExportProjectionTest >> testExhaustionEndsInTheMinimalFailure` skips in the
+  plain build and runs in the fault-injection build's soak.
 
 The 182 tests take 533 s over 1000 seeds under 15 workers, about 0.5 s per seed, with a peak
 resident size of 333 MB (load average 3.9–5.5; 170 tests and 519 s before M2's exit, 168 tests
-and 524 s before the merge with ADR-012 to ADR-014). The whole suite takes 82 s per seed in
+and 524 s before the merge with ADR-012 to ADR-014). ADR-016's two classes bring the selection
+to 201 tests: 200 seeds took 86 s under 15 workers (193 passing, the 8 fault-injection tests
+skipped), and the fault-injection build's 20 tests (`ConformanceExhaustionTest` and
+`ExportProjectionTest`) 5 s (WS-V, 2026-10-18). The whole suite takes 82 s per seed in
 parallel mode, because a few Kernel and Web-Server tests run for seconds, so 1000 seeds of it
 would take a day.
 The full suite runs once under each executor instead: `manytalk test --parallel --timeout 120`

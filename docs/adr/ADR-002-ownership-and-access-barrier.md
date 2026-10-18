@@ -165,7 +165,8 @@ variants behind a `Trusted` token that only primitives can construct (no ownersh
 to tag 1 still fail), byte and word accessors, and a `Quiescer` trait with a single-worker no-op.
 Every accessor is total: a bad index or format answers `NoSuchSlot`, never a panic. One deliberate
 override: class-side methods reach class-instance variables (slots ≥ 15 of a `RUNTIME`-tagged
-class object) through `pushReceiverVariable`/`storeReceiverVariable`; the 15 runtime slots stay
+class object; ≥ 16 since runtime layout version 3, ADR-016) through
+`pushReceiverVariable`/`storeReceiverVariable`; the runtime slots stay
 protected (`instVarAt:` on a class → `OwnershipError`). Registration and sealing exist in the
 tables; their primitives arrive with the next slice.
 

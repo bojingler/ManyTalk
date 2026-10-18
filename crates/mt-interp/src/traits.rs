@@ -255,9 +255,11 @@ pub trait Host {
     /// `valueClassDeclare`: creates a concrete value class `name` (a Symbol) under `superclass`
     /// (`nil` for `ValueObject`) with `fields` (Array of Symbols), `equality_key` (Array of
     /// Symbols, or `nil` for all fields) and `constraints` (a Dictionary or `nil`), establishes
-    /// its descriptor and answers the class object without binding its name (§1.7, §1.10).
-    /// Creating a class needs the image builder, so the host provides it; the default declines
-    /// and the primitive fails into `InvalidDeclaration`.
+    /// its descriptor — and its export projection when `export_projection` is not `nil`
+    /// (ADR-016 §3: a sequence or Dictionary of `#fields` and `#limits` Associations, each a
+    /// sequence or Dictionary of Associations) — and answers the class object without binding
+    /// its name (§1.7, §1.10). Creating a class needs the image builder, so the host provides
+    /// it; the default declines and the primitive fails into `InvalidDeclaration`.
     #[allow(clippy::too_many_arguments)]
     fn define_value_class(
         &mut self,
@@ -268,6 +270,7 @@ pub trait Host {
         fields: Oop,
         equality_key: Oop,
         constraints: Oop,
+        export_projection: Oop,
     ) -> Result<Oop, HostError> {
         let _ = (
             heap,
@@ -277,6 +280,7 @@ pub trait Host {
             fields,
             equality_key,
             constraints,
+            export_projection,
         );
         Err(HostError::Unsupported)
     }

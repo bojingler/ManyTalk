@@ -238,6 +238,15 @@ by the boundary engine and exported as `#completedValue` without a walk) and dec
 projections (`#exportProjection`, the field kind `#projection`, the kernel collections' built-in
 projections, `ProjectedDescription`), tested under both executors. ADR-016's describers wait for
 M5a's enforced effect classes and are built only on request.
+*Done 2026-10-18 (WS-V, runtime layout version 3; ADR-016 implementation notes):* completion
+writes the mark in O(slots) at no measurable cost, and the boundary engine, the shared-cell write
+and the encoder admit a marked value in O(1) — a 61-level value's shared-cell write is 7× faster
+and a 1000-level value now crosses at all; `#exportProjection` is validated completely when a
+class is established (boot or `ValueClass … exportProjection:`), eleven kernel collections and
+streams have built-in projections, and `#projection`/`#described` fields cross as
+`ProjectedDescription` values with `#truncated`, `#cycle`, `#unreadable`, `#noProjection` and
+`#inherited` marks. `ReferenceFreeValueTest` and `ExportProjectionTest` (19 tests) joined the
+soak selection.
 
 Exit: "actor waits with active-turn exclusion" and the six "Actors" bullets; §34.1 isolation;
 Companion §6 mailbox bullets.
