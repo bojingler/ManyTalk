@@ -452,6 +452,13 @@ F3.4, reductions: done. `parallelFold:initial:`, `parallelReduceFixed:initial:` 
 `parallelReduce:initial:` (over the fixed tree) start each combining node when its operands are
 there, judge intermediates for the node that consumes them, and leave the dependents of a failed or
 cancelled node unrun (`ReductionTest`, 9 tests).
+F3.5, transfer collections: done. `parallelCollectTransfer:` hands every unit to the invoker
+in one world stop once every callback succeeded, and otherwise — row 4 of §27.6.10 included —
+discards every escrowed unit before the outcome is delivered (five more `ParallelCollectionTest`
+tests). WS-F3's round 1 is complete: 60 new SUnit tests (54 passing, 6 needing the
+fault-injection build, where all 60 pass); 736 tests (721 passing, 15 skipped) under each
+executor. Round 2 (WS-F3.6) brings plans with requests, `ChildAuthority`'s leases, sequential
+lending and structured work in turns.
 
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;

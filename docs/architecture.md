@@ -366,6 +366,10 @@ A reduction is the same operation with readiness: a fold's position takes the pr
 result, a fixed tree's node its two operands' (leaves from the input snapshot, `initial` first),
 and the settlement that brings a node its last operand pushes it onto the record's ready stack;
 the settling worker materialises it after settlement proper.
+A transfer collection gives each position a private endpoint received by the invoking domain;
+its callbacks publish into escrow at their settlement, and the join hands every unit to the
+invoker in one world stop, all or none, or discards every escrowed unit before it delivers a
+failure or a cancellation (§11.9).
 
 ## 5. Transactions (ADR-006)
 

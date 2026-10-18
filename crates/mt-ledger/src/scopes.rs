@@ -1512,6 +1512,39 @@ mod tests {
     }
 
     #[test]
+    fn a_handoff_failure_turns_an_undelivered_success_into_a_failure() {
+        // F.5, row 4 of §27.6.10: a transfer collection whose handoff cannot be prepared records
+        // an operation-level failure after its members settled, before anyone observed it.
+        let ledger = Ledger::new(Capacities::default());
+        let mut reservation = ledger.reserve(ONE_SCOPE).unwrap();
+        let idx = ledger.accept_scope(
+            &mut reservation,
+            init(ScopeKind::CollectTransfer, Topology::collection(1)),
+        );
+        drop(reservation);
+        let mut out = [0u32; 1];
+        assert_eq!(ledger.claim_positions(idx, &mut out), 1);
+        ledger.settle_member(idx, 0, &Settled::Succeeded(Oop::NULL), |_| {}, |_| {});
+        let recorded = |ledger: &Ledger| ledger.with_scope(idx, |r| r.recorded).flatten();
+        assert_eq!(recorded(&ledger), Some(RecordedOutcome::Successful));
+        assert!(ledger.fail_operation(idx, entry(0)));
+        assert_eq!(recorded(&ledger), Some(RecordedOutcome::Failed));
+        ledger.with_scope(idx, |r| {
+            assert!(r.aggregate.failures().is_empty(), "not a child failure");
+            assert_eq!(r.aggregate.operation_failures().len(), 1);
+        });
+        ledger.with_scope_mut(idx, |r| r.delivered = true);
+        assert!(
+            !ledger.fail_operation(idx, entry(1)),
+            "a delivered outcome never changes"
+        );
+        assert_eq!(
+            ledger.with_scope(idx, |r| r.aggregate.operation_failures().len()),
+            Some(1)
+        );
+    }
+
+    #[test]
     fn settlement_and_cancellation_allocate_nothing() {
         // §27.6.8: the guard of mt-heap panics on an allocation inside the zone in debug builds;
         // here the zone is entered by the calls themselves and the test drives every branch.

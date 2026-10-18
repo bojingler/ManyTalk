@@ -776,6 +776,16 @@ once 0.1.0 is cut at milestone M7.
   invoker, make the dependents of a failed or cancelled node unrunnable with nothing substituted,
   and deliver the final accumulator or root, a `ReductionFailure` in fold position or postorder,
   or cancellation; empty input answers `initial`. `ReductionTest` (9 tests).
+- M4 WS-F3.5, transfer collections (ADR-018 F.5; §11.9): `parallelCollectTransfer:` gives each
+  position a private endpoint received by the invoking domain; each callback publishes its
+  `TransferResult` into escrow at its settlement, and once every callback succeeded the join
+  performs the handoff — the result collection allocated in the invoker's home region, then in one
+  world stop every unit claimed into the invoking domain and every root installed in input order,
+  all or none (`#collectionHandoffBeforeAcceptance`, `#collectionHandoffAccepted`). A failure, a
+  cancellation or a handoff that cannot be prepared (row 4 of §27.6.10: the operation-level failure
+  `#resultAssemblyExhaustion`) abandons every endpoint and discards every escrowed unit before the
+  outcome is delivered; a fatal owner's transfer collection is disposed of the same way. Five
+  more `ParallelCollectionTest` tests (one under the fault-injection build).
 
 ### Changed
 

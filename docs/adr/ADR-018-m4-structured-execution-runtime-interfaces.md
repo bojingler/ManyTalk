@@ -2058,3 +2058,31 @@ answers the root's result. A settlement that brings a consumer its last operand 
 the settling worker materialises it after settlement proper; a failed or cancelled node sets the
 word, so its dependents settle cancelled without running and nothing substitutes an operand
 (F-34.3-070). Empty input answers `initial` after the operation's cancellation point.
+
+**Transfer collections (F.5, row 4; F3.5).** One endpoint record per position (`Plan.endpoints`), the
+recipient the invoking domain, no `TransferReceiver` handle. A callback publishes into escrow
+through the existing `assemble_transfer` (its result mode is now taken from
+`Process.transfer_endpoint` alone, which only invocations hold without a child record). The handoff
+runs in the join: row 4's hook, the result Array allocated with `home_tag` (the home region,
+whatever is selected), `#collectionHandoffBeforeAcceptance`, then one world stop in which every
+endpoint is checked `Ready` before any unit moves, every unit is claimed into the invoking domain
+and every root installed; then the caches are flushed, the records freed, and the collection kept in
+the record (`handed_off`) so that a hold at `#collectionHandoffAccepted` re-steps into the accepted
+handoff. Any other outcome — and a handoff that cannot be prepared, recorded as an operation-level
+`#resultAssemblyExhaustion` that turns the recorded outcome into a failure before anyone observed it
+— abandons every endpoint and discards every escrowed unit first. A fatal owner's transfer
+collection is disposed of the same way in D.6.
+
+**Tests and verification (round 1).** `Kernel-Tests` gains `TaskScopeTest` (28),
+`ParallelCollectionTest` (23) and `ReductionTest` (9) with the fixture `StructuredTestFixture` —
+54 passing in the plain build, the 6 injection tests too in the fault-injection build; `mt-ledger`
+tests the aggregate's retention under any arrival order, arbitration, the topologies, the slab and
+`fail_operation`'s absence of effect after delivery; `mt-process` the join's acceptance under its
+own mask and the frames' drop hooks; `mt-sched` the pid block; `mt-interp/tests/structured.rs`
+runs structured settlement under the debug allocation guards, D.6 with an injected fatal error,
+and the operations under collector stress. The whole suite counts 736 tests (721 passing, 15
+skipped) under each executor; the seed-7 `Scheduler` trace is unchanged; every new test passes
+over 300 reference and 300 parallel seeds (and 1000 parallel seeds before the slices were
+carved), in the fault-injection build over 100 parallel seeds, and under `MANYTALK_GC_STRESS` in
+debug builds (each slice's tests at every allocation under the reference executor, every third
+under the parallel executor over seeds 1–3, and in the fault-injection build).
