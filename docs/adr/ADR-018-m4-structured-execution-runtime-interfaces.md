@@ -364,7 +364,9 @@ admission — accepts in these steps (§4.15.3, §4.21.3, §4.22.4); a later seq
 repeats step 4 alone on what admission secured (B.7):
 
 1. **Validate, no effect** (`AuthorityTables::validate_grants`, read lock), in §4.15.3 step 1's
-   order: first the issuer's authority over each footprint's region, which the descriptor object
+   order — except that a temporary descriptor whose issuing lease has returned answers
+   `InvalidFootprint` before anything else (§4.23.6–4.23.7; its death is fixed at the return, not by
+   retirement; slice A8.5) — first the issuer's authority over each footprint's region, which the descriptor object
    names (`REGION`), so that no footprint record is needed — the issuer must be the owner, the
    active turn of its actor, the holder of a live lease whose delegation permits the request
    (§4.15.2) or the manager of the shared storage (`OwnershipError`); then that every footprint
