@@ -821,6 +821,34 @@ once 0.1.0 is cut at milestone M7.
   is stated on `mt_authority::Trusted`. `Kernel-Tests` `PrimitiveBarrierTest` (9 tests, in the
   stage-3 soak selection) holds one regression test per primitive and one for the byte count;
   each fails on the previous build.
+- The stage-3 soak grew quadratically with its seeds (WS-K2, M4; ADR-017, "Fix notes (WS-K2,
+  M4)"): 7.3 s for 10 parallel seeds, 76 s for 40 and 540 s for 200, of which
+  `TranscriptServiceTest >> testContentsKeepsTheRecentOutput` took 421 s. The test searched
+  `Transcript contents`, the service's buffer of everything the session wrote (up to 16384
+  characters), so each seed's search was longer than the one before until the buffer was full,
+  and each position of it cost about 100 µs: `String >> at:` and `size` (`stringAt`,
+  `stringSize`) copied and decoded the whole string at every call, and `indexOfSubstring:` copied
+  the candidate at every position. Both primitives now read the bytes in place — the byte itself
+  when the bytes before it are ASCII, a lazy decode otherwise, the byte count of an ASCII string —
+  with unchanged answers; `indexOfSubstring:` compares in place (a Symbol argument now finds its
+  characters); the test writes a fresh marker at every run. The soak takes 5.1 s, 20.6 s and
+  112.7 s for 10, 40 and 200 seeds. Every character loop over a long string was quadratic, so
+  `manytalk serve` gains as well: rendering and parsing a 50 KB JSON string took 0.79 s and 1.50 s,
+  now 0.15 s and 0.18 s, and the whole suite takes 12.5 s instead of 88 s (`WebSocketFrameTest >>
+  testSixtyFourBitLength` 62 s → 5 s), passing under `--parallel` at the default timeout.
+- `OrderedCollection` doubled its Array whenever it reached an end, even when most of the Array
+  was free, so a collection used as a queue grew with every element that ever passed through it —
+  the `Transcript` service's buffer of recent output had 131 072 slots for 16 384 pieces after
+  100 000 writes, without bound in a long-running `manytalk serve`. It now makes room in an Array
+  of the same size while its elements fill at most half of it (`roomFor:`), within four times the
+  largest size; `OrderedCollection >> capacity` answers the Array's size.
+- `ActorMailboxTest >> testClosingWhileSendersAwaitCapacity` (C-6-009) failed about once in 1600
+  parallel seeds: closing could cancel the second holding turn before its process reached its
+  first send. The test waits until that turn runs.
+- Regression checks for the above: `crates/manytalk/tests/test_cmd.rs` (a seed of
+  `TranscriptServiceTest` over 64 seeds costs at most four times a seed over 4: 1.4 times now,
+  9.3 times with the previous corpus), `Kernel-Tests` `StringTest` and `OrderedCollectionTest` (3
+  tests each), and unit tests of the `stringAt` helpers against `String::from_utf8_lossy`.
 
 ### Specification
 

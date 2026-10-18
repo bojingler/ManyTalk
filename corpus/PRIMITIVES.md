@@ -106,8 +106,8 @@ values from their kind.
 |---|---|---|---|---|
 | `characterFromCodePoint` | `Character class >> value: anInteger` | The immediate Character for a code point 0..16r10FFFF. | not an Integer in range | pure |
 | `characterCodePoint` | `Character >> codePoint` | The code point Integer. | never | pure |
-| `stringAt` | `String >> at: index` (also Symbols) | The Character at `index`. | index out of 1..size | immutable read |
-| `stringSize` | `String >> size` (also Symbols) | Number of Characters. | never | immutable read |
+| `stringAt` | `String >> at: index` (also Symbols) | The Character at `index` (the UTF-8 bytes read in place, never copied: the byte at `index` when the bytes before it are ASCII, checked a word at a time; otherwise the characters before it are decoded, invalid sequences as U+FFFD; WS-K2). | index out of 1..size | immutable read |
+| `stringSize` | `String >> size` (also Symbols) | Number of Characters (the byte count when the bytes are ASCII; read in place, never copied). | never | immutable read |
 | `stringAsSymbol` | `String >> asSymbol` | The Symbol with the same characters (interning is an unobservable optimisation): looked up and, when absent, inserted under the heap's symbol lock, which the live compiler's interning shares (`compilerEvaluate`), so a name has one Symbol whichever path and worker interned it first; the lock is never held across an allocation. | never | pure |
 | `symbolAsString` | `Symbol >> asString` | The String with the same characters. | never | pure |
 | `stringEncodeUtf8` | `String >> asByteArray` (also Symbols) | The UTF-8 encoding as a completed ByteArray. | never | pure |

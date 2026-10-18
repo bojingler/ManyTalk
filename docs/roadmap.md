@@ -369,6 +369,19 @@ for 300 (22.9 s and 136.1 s before), and the 200-seed soak peaked at 183 MB inst
 stage-3 gate passes at `--require-soak 200` (98 rows). 670 SUnit tests (661 passing, 9 skipped)
 under each executor.
 
+WS-K2 (fix stream, 2026-10-18; ADR-017 "Fix notes (WS-K2, M4)"): the stage-3 soak still grew
+quadratically with its seeds (76 s for 40, 540 s for 200), because
+`TranscriptServiceTest >> testContentsKeepsTheRecentOutput` searched the `Transcript` service's
+buffer — the session's output, up to 16384 characters — with a `String >> at:` and `size` that
+copied and decoded the whole string at every call and an `indexOfSubstring:` that copied at every
+position. Both primitives read in place now (the byte itself before any non-ASCII character),
+the search compares in place and the test's marker is fresh at every run: 5.1 s, 20.6 s and
+112.7 s for 10, 40 and 200 seeds. `OrderedCollection` no longer doubles a queue's Array without
+bound, which made the service's buffer grow with every piece a long-running `manytalk serve`
+wrote; JSON of long strings in the web tools is no longer quadratic; a pre-existing race in
+`ActorMailboxTest` (C-6-009, one parallel seed in 1600) is closed. 676 SUnit tests (667 passing,
+9 skipped) under each executor, in 12.5 s instead of 88 s.
+
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;
 Companion §6 structured-admission bullets; §33.6 examples 1–3, 8, 12–14, 23, 27–29;

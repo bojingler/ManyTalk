@@ -120,12 +120,29 @@ String >> includesSubstring: aString [
 
 { #category : #accessing }
 String >> indexOfSubstring: aString [
-	| limit |
-	aString isEmpty ifTrue: [ ^ 1 ].
-	limit := self size - aString size + 1.
+	"The index of the first occurrence of aString's characters in the receiver, 0 when there is
+	none, 1 for an empty aString. The characters are compared in place, the first one first: a
+	search allocates nothing and costs at most one comparison per position and character of
+	aString. (Copying the candidate at every position, an OrderedCollection and a StringBuilder
+	each time, made a search through the Transcript service's 16384 characters of recent output
+	take over a second; WS-K2.)"
+	| length limit first |
+	length := aString size.
+	length = 0 ifTrue: [ ^ 1 ].
+	limit := self size - length + 1.
+	first := aString at: 1.
 	1 to: limit do: [ :start |
-		((self copyFrom: start to: start + aString size - 1) = aString) ifTrue: [ ^ start ] ].
+		((self at: start) = first and: [ self holds: aString at: start ]) ifTrue: [ ^ start ] ].
 	^ 0
+]
+
+{ #category : #private }
+String >> holds: aString at: start [
+	"Whether the characters of aString after its first follow the receiver's character at start;
+	the caller keeps start + aString size - 1 within the receiver."
+	2 to: aString size do: [ :offset |
+		(self at: start + offset - 1) = (aString at: offset) ifFalse: [ ^ false ] ].
+	^ true
 ]
 
 { #category : #enumerating }

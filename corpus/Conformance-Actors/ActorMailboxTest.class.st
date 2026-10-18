@@ -209,6 +209,11 @@ ActorMailboxTest >> testClosingWhileSendersAwaitCapacity [
 	self runSchedule: script during: [ | row |
 		first at: 1 put: 1.
 		self waitUntil: [ self isProcessNamed: 'waiter009a' waitingOn: #checkpoint ].
+		"The holding turn has started (its slot went to the first sender), but under the parallel
+		executor its process may not have reached its first send yet: closing would then cancel it
+		there, before it logs #holdStarted (about one seed in 1600 on fd163e2). Wait until it runs
+		its loop, so that closing cancels a running turn, as the scenario says."
+		self waitUntil: [ (self entriesOf: log) size = 3 ].
 		row := self rowOf: actor.
 		self assert: #(#accepting) equals: (row copyFrom: 2 to: 2).
 		self assert: #(2 3 2) equals: (row copyFrom: 4 to: 6).

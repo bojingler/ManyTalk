@@ -57,8 +57,11 @@ TranscriptServiceTest >> testWritesInOrderAndFlushWaitsForThem [
 
 { #category : #tests }
 TranscriptServiceTest >> testContentsKeepsTheRecentOutput [
-	Transcript show: 'a marker for contents'.
-	self assert: (Transcript contents includesSubstring: 'a marker for contents').
+	"contents answers the recent output, which includes what this process wrote before it asked (the request is handled after the write, §15.3). The buffer keeps up to bufferLimit characters of the whole session's output, so the marker is fresh at every run (an identity hash): an earlier run's marker cannot satisfy the assertion. The search runs through the whole buffer, a few milliseconds since String >> at: no longer copies the string and indexOfSubstring: no longer copies at every position (WS-K2: it took over a second once earlier tests had filled the buffer, and a soak grew quadratically with its seeds)."
+	| marker |
+	marker := 'a marker for contents ' , (Array new: 1) identityHash printString.
+	Transcript show: marker.
+	self assert: (Transcript contents includesSubstring: marker).
 	self assert: (TranscriptService bufferLimit > 0)
 ]
 

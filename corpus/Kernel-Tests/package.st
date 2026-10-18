@@ -8,10 +8,11 @@ ReadWriteStream, CollectStream, SelectStream, Generator) overrides the hooks; th
 TestCase subclass runnable, because manytalk test enumerates all of them whether or not
 isAbstract says so. StreamTest covers what the contract leaves to streams: lazy collect:/select:,
 the read protocol of Stream on the transformation streams, consuming detect:, and the WriteStream
-decision. SchedulerTest covers the reference executor and the slice-1 concurrency facades of
-ADR-011 (futures, scripted interleavings, cancellation at a park, the diagnostics). The M2
-corpus protocol of ADR-011 H has its tests here too: SharedQueueTest and SharedDictionaryTest
-(H.2), GeneratorTest (H.7), TestRunnerTest with its TestRunnerFixture (H.4; the isolated leg
+decision; StringTest the substring search, and OrderedCollectionTest the order and the capacity
+of a collection used as a queue (WS-K2). SchedulerTest covers the reference executor and the
+slice-1 concurrency facades of ADR-011 (futures, scripted interleavings, cancellation at a park,
+the diagnostics). The M2 corpus protocol of ADR-011 H has its tests here too: SharedQueueTest
+and SharedDictionaryTest (H.2), GeneratorTest (H.7), TestRunnerTest with its TestRunnerFixture (H.4; the isolated leg
 waits for awaitOutcome) and ContextReflectionTest (tempNames, §28.1); CapturePlanTest covers the
 plan value of ADR-013 and the rule that the under: façades of independent operations take
 snapshot entries only. The memory-model tests of ADR-015 §6 run in the parallel soak:

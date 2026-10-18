@@ -4,7 +4,8 @@ Status: Accepted (owner approval 2026-10-18 after the acceptance review: "ADR-01
 Written as the design round of milestone M3 (2026-10-18), implemented by its streams (see the
 implementation notes, whose departures are part of the accepted record) and closed with M3 on
 2026-10-18 (see "Verification at M3's close"); amended by M4's first slice, freeing actor records
-(D17; see "Amendment (M4 slice 0, D17)")
+(D17; see "Amendment (M4 slice 0, D17)"); "Fix notes (WS-K2, M4)" record why the stage-3 soak grew
+quadratically with its seeds (a search through the `Transcript` service's buffer) and the fix
 Date: 2026-10-18
 Spec: §13 (actor identity and turns), §14 (actor authority and structured work), §15 (mailboxes,
 requests and termination), §15.9 (request composition and turn boundaries), §31.1 (actor
@@ -1533,6 +1534,150 @@ actors spawned.
 4. **`actorCounts` beside `ledgerCounts`.** The reclaimed count is a separate diagnostic rather than
    two more elements of `ledgerCounts`, whose equality before and after an operation is a footprint
    check that a reclamation on another worker would disturb. Acceptable?
+
+## Fix notes (WS-K2, M4): the soak's quadratic growth (2026-10-18)
+
+The integrator measured on fd163e2 (release build, 16-core Apple Silicon) that the stage-3 soak
+selection grew faster than its seeds — 8.2 s for 10 parallel seeds, 80 s for 40, 556 s for 200 —
+and that `manytalk test --seeds 1..N --filter TranscriptServiceTest` took 0.16 s for 10 seeds and
+2.2 s for 40 under either executor, while each of its nine methods alone stayed linear. J's
+protocol is unchanged; the cause was a test's search through the service's buffer, made
+quadratic by two O(n) costs in the kernel's strings, and the fix is in the runtime's string
+primitives, the kernel and the test.
+
+### Evidence
+
+- **Bisection** (40 seeds, the class's alphabetical order). Every prefix up to
+  `testAnExplicitReporterIsKept` took at most 0.04 s; adding `testContentsKeepsTheRecentOutput`
+  made it 2.2 s. Of the 36 ordered pairs two were slow, both ending in that test: after
+  `testAFullQueueMissesPiecesInsteadOfBlockingTheService` (1.0 s) and after
+  `testActorSubscribersReceiveTranscriptOutput` (1.1 s), the two earlier tests that write to the
+  `Transcript`. The first pair took 0.06, 0.24, 1.0 and 4.3 s for 10, 20, 40 and 80 seeds; the
+  contents test alone 0.012 s for 80.
+- **The soak** (per-test times taken from the runner's lines as they appear): the contents test
+  took 2.0 s of 7.3 s for 10 seeds, 54.7 s of 76.2 s for 40 and 421 s of 540 s for 200 — 1.4 s
+  and then 2.1 s per run. Every other test scaled with the seeds, but for the three under "Not
+  changed".
+- **Counted and found bounded**: the service's subscribers (none left after rounds of subscribe,
+  write and unsubscribe), the actor table (the runner closes a test's idle actors), the ledger's
+  children, the buffer of recent output (`TranscriptService bufferLimit`, 16384 characters).
+- **Profiled**: an `includesSubstring:` through 861 characters cost 51 ms, `copyFrom: 1 to: 21`
+  60 µs whatever the string, and `String >> at:` 0.2 µs on a 21-character string but 4.6 µs on a
+  16384-character one, at any index.
+
+### Cause
+
+The test asserted `Transcript contents includesSubstring: 'a marker for contents'`. `contents`
+answers everything the session wrote, up to 16384 characters, so the search passed whatever the
+earlier tests had written before it reached the first marker — a prefix that grew with every seed
+until the buffer was full. Each position cost about 100 µs:
+
+- `String >> indexOfSubstring:` copied the candidate at every position (`copyFrom:to:`: an
+  `OrderedCollection` of its characters, then a `StringBuilder`);
+- `String >> at:` and `size` (`stringAt`, `stringSize`) copied the whole string out of the heap and
+  decoded it as UTF-8 at every call, so every character loop over a string was quadratic in its
+  length.
+
+### Fix
+
+- **`stringAt`, `stringSize`** (`mt-interp`, `primitives/text.rs`): the bytes are read in place —
+  `read_bytes` lends them, nothing is copied. `at:` answers the byte itself when the bytes up to
+  the index are ASCII, which is checked a word at a time; otherwise it decodes the characters up to
+  the index (`lossy_chars`: lazily, the characters `String::from_utf8_lossy` produces, an invalid
+  sequence one U+FFFD). `size` is the byte count of an ASCII string. What both answer is
+  unchanged; `at:` on a 16 KB string costs 0.2 µs.
+- **`String >> indexOfSubstring:`** compares in place, the first character first, and allocates
+  nothing. It compares characters, so a Symbol argument now finds its characters; with the copy, a
+  String never equalled a Symbol and the answer was 0.
+- **The test** writes a fresh marker at every run (an identity hash), so an earlier run's output
+  cannot satisfy it. Its search through a full buffer takes about 6 ms.
+- **`OrderedCollection`** (found while counting what grows). `makeRoomAtLast` and
+  `makeRoomAtFirst` doubled the Array whenever an end was reached, even when most of it was free,
+  so a collection used as a queue grew with every element that ever passed through it. The
+  service's buffer of recent output is such a queue (`addLast:`, `removeFirst`): after 100 000
+  one-character writes its Array had 131 072 slots for 16 384 live pieces, and it kept doubling —
+  without bound in a long-running `manytalk serve`. Room is now made in an Array of the same size
+  while the elements fill at most half of it, and of twice the size otherwise (`roomFor:`), so a
+  queue's Array stays within four times its largest size (32 slots for a queue of 10 over 100 000
+  elements). `OrderedCollection >> capacity` answers the Array's size.
+- **`ActorMailboxTest >> testClosingWhileSendersAwaitCapacity`** (C-6-009) failed at seed 170 of the
+  first 200-seed run: closing cancelled the second holding turn at its first send, before it logged
+  `#holdStarted`, because under the parallel executor that turn's process had not run yet. The race
+  predates this fix (5 of 8000 parallel seeds on fd163e2). The test now waits until the turn runs
+  before it closes the actor, as its scenario says; 8000 parallel and 300 reference seeds pass.
+
+### `manytalk serve`
+
+Two consequences reached beyond the tests. The `Transcript` service's buffer grew without bound
+(above). And every character loop over a long string was quadratic: the web tools render and parse
+every message with `Json`, which indexes a string per character (and its parser asks `text size`
+per character). Rendering and parsing a 50 KB string took 0.79 s and 1.50 s; now 0.15 s and 0.18 s.
+The same cost made `WebSocketFrameTest >> testSixtyFourBitLength` (62 s, now 5.0 s) and
+`HttpServerTest >> testServesScriptsAndStylesWithoutAToken` (21 s, now 4.4 s) the tests that the
+WS-E4 notes found timing out under `--parallel`: the whole suite takes 12.5 s instead of 88 s and
+passes under `--parallel` at the default 10 s per test.
+
+### Not changed
+
+- **Run-time value classes accumulate.** The selection declares about 17 value classes per seed
+  (`Conformance-Values`, `-ValueEvolution`, `ExportProjectionTest`, `RuntimeTablesTest`,
+  `SystemChangeNotifierTest`, …), and no class is ever removed. `RuntimeTablesTest`'s two
+  definition tests look their classes up in `ValueObject subclasses` (0.20 s and 0.33 s for 40
+  seeds, 3.7 s and 3.4 s for 200), and `HandOverTest >> testOwnedWordsSurviveCollectionsLedElsewhere`
+  copies them in each of its five collections (0.43 s, 5.6 s; alone it takes 0.28 s and 1.34 s, and
+  its live heap stays at 3.5 MB, against 12 MB at the 200th seed of the soak). With the contents
+  test filling its buffer up to the bound (0.21 s, 1.7 s), these four tests are 14.4 s of the
+  200-seed soak's 112.7 s; the other 293 scale by 5.0 from 40 to 200 seeds. `RuntimeTablesTest`
+  inserts fresh names on purpose.
+- **Region records** grow by about 1440 per seed of the soak (owner question 2 of the M4 slice 0
+  amendment), without a measurable cost here.
+- **`stringAt` is O(index)**: the ASCII check up to the index, a decode for a non-ASCII prefix.
+  Under 0.3 µs for 16 KB, 8 µs at the end of 1 MB.
+- **`ConformanceExhaustionTest >> testResourceFailureBeforeEscrowPublicationFailsSafely`** timed
+  out once (10 s, a running process; seed 16 of the first 200-seed run of the fault-injection
+  build's selection); it did not recur in 6800 further parallel runs of the test (nor in 1000 on
+  fd163e2).
+
+### Regression checks
+
+- `crates/manytalk/tests/test_cmd.rs`,
+  `a_seed_of_the_transcript_service_tests_costs_the_same_however_many_ran_before`: the cost per seed
+  of `TranscriptServiceTest` over 64 seeds stays within four times its cost over 4 seeds — 1.4 times
+  in the debug build `cargo test` uses, 9.3 times with fd163e2's corpus (10.5 times in release with
+  fd163e2's binary as well).
+- `Kernel-Tests` `StringTest` (3: first occurrences, characters rather than bytes, a marker after
+  16 384 characters) and `OrderedCollectionTest` (3: a queue and a reversed queue keep their
+  capacity within 40 over 10 000 elements; growing at both ends keeps the order, and filling and
+  draining again does not ratchet the capacity up).
+- `mt-interp` `primitives::text::tests`: `char_at`, `char_count` and `lossy_chars` agree with
+  `String::from_utf8_lossy` on ASCII, multi-byte and invalid input, and an ASCII index ignores
+  invalid bytes after it.
+
+### Verification
+
+On the final code (2026-10-18, release build): `scripts/check.sh` green; the whole suite 676
+tests — 667 passing, the 9 fault-injection tests skipped — under `manytalk test` (12.5 s) and
+under `manytalk test --parallel` at the default timeout (12.4 s); the stage-3 soak selection (297
+tests) over 10, 40 and 200 parallel seeds in 5.1 s, 20.6 s and 112.7 s (183 MB peak), against 7.3
+s, 76.2 s and 540.0 s on fd163e2 — 0.51, 0.52 and 0.56 s per seed; the fault-injection build's 65
+tests over 200 seeds (16.4 s) and 1000 (84.4 s); the Rust rows with `MT_SOAK_SEEDS=200`; the gate
+`--stage 3 --require-mode reference,parallel --require-soak 200` on those files: 98 of 98 rows
+(stage 2: 87 of 87); `manytalk test --filter Scheduler --seed 7` prints fd163e2's output, its
+checkpoint trace included; `manytalk verify`, `lint corpus` (no finding) and `convert corpus`
+(nothing to change).
+
+### Owner questions
+
+1. **Constant-time string indexing.** `at:` is O(index) with a small constant. A constant-time
+   `at:` and `size` for ASCII strings of any length needs the fact recorded once: an ASCII mark set
+   at completion, like ADR-016's `REFERENCE_FREE` (a header bit, ADR-001), or a small per-worker
+   cache keyed by address and collection count (completed values do not change, and objects move
+   only when the heap collects). Now, or when the tools meet strings of megabytes?
+2. **Eager failure texts.** `TestCase >> assert:equals:` builds `'Expected ', expected printString,
+   ' but was ', actual printString` whether the assertion holds or not; with a 64 KB ByteArray that
+   is most of `testSixtyFourBitLength`'s remaining 5 s. Build it only on failure?
+3. **Class growth in the soak** (above): accept the remainder — about 200 s of a 1000-seed soak,
+   extrapolated — or let the run-time value-class tests share their classes across seeds?
 
 ## Open questions (answered at the acceptance review, 2026-10-18)
 
