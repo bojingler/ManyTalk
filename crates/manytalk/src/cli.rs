@@ -77,9 +77,11 @@ Usage: manytalk build <corpus-dir> -o <image> [options]
 
 Reads the Tonel packages under <corpus-dir>, compiles every method, lowers the result into a
 heap, runs the in-image boot phase (`Smalltalk bootstrap` in the privileged shared-region
-process, ADR-009) and writes the image. Compile errors are reported as file:line:column:
-message and no image is written; a failing boot fails the build with its report. Primitive
-effect categories come from this binary's primitive table.
+process, ADR-009) and the work it left to quiescence, and writes the image with its idle actors
+(ADR-017 H). Compile errors are reported as file:line:column: message and no image is written;
+a failing boot fails the build with its report, and so does an actor that is not idle or holds
+a region an image cannot carry. Primitive effect categories come from this binary's primitive
+table.
 
 Options:
   -o, --output <image>       the image file to write (required)

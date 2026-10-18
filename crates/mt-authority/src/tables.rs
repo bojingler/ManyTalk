@@ -152,6 +152,29 @@ pub struct Subdivision {
     pub valid: bool,
 }
 
+/// The region a retired subdivision belongs to: none (ADR-017 H). A tag of a saved image that no
+/// restored region carries again maps to it, and every access to an object carrying such a tag
+/// fails with `OwnershipError`.
+pub const NO_REGION: RegionId = RegionId(u32::MAX);
+
+/// Why a region of a saved image could not be restored (ADR-017 H).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RestoreError {
+    /// The root tag is reserved, or the tables already issued it (regions restored out of
+    /// ascending tag order, twice, or after run-time regions).
+    TagTaken(Tag),
+}
+
+impl std::fmt::Display for RestoreError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            RestoreError::TagTaken(tag) => {
+                write!(f, "tag {} cannot be restored: it is taken", tag.0)
+            }
+        }
+    }
+}
+
 /// A region: a domain plus its subdivision tree, seal and escrow state.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Region {
@@ -395,9 +418,96 @@ impl AuthorityTables {
         self.regions[region.0 as usize].root_sub.tag()
     }
 
-    /// The region owning the objects tagged `tag`.
+    /// The region owning the objects tagged `tag` (`None` for a retired tag, ADR-017 H).
     pub fn region_of_tag(&self, tag: Tag) -> Option<RegionId> {
-        self.subdivision(tag).map(|s| s.region)
+        self.subdivision(tag)
+            .map(|s| s.region)
+            .filter(|r| (r.0 as usize) < self.regions.len())
+    }
+
+    /// The next tag a subdivision would receive: one past the highest tag issued (the
+    /// high-water mark an image save records, ADR-017 H).
+    pub fn next_tag(&self) -> u32 {
+        self.subdivisions.len() as u32 + Tag::FIRST_SUBDIVISION
+    }
+
+    /// Whether `region` can travel in an image and be restored by its root tag (ADR-017 H): a
+    /// plain region — neither sealed nor in escrow, without a `RegionControl` (`OwnedRegion
+    /// create` made it, and its descriptor and control name the region by an id a restore does
+    /// not keep), without registered subregions or ranges (M3 persists root subdivisions only).
+    /// Answers its root tag, or what it holds.
+    pub fn persistable_region(&self, region: RegionId) -> Result<Tag, &'static str> {
+        let r = self.region(region).ok_or("an unknown region")?;
+        if r.sealed.is_some() || r.escrow.is_some() {
+            return Err("a sealed transfer unit");
+        }
+        if self.region_control(region) != Oop::NULL {
+            return Err("a region made by OwnedRegion create");
+        }
+        let root = self
+            .subdivision(r.root_sub.tag())
+            .ok_or("an unknown subdivision")?;
+        if !root.children.is_empty()
+            || root.range_grants > 0
+            || self
+                .footprints
+                .iter()
+                .any(|f| f.region == region && f.valid)
+        {
+            return Err("registered subregions or ranges");
+        }
+        Ok(r.root_sub.tag())
+    }
+
+    /// Retires the region ids of a saved image (ADR-017 H): the region table grows to
+    /// `regions` with regions in [`Domain::Discarded`] that grant nothing, so an id a saved
+    /// object names (a descriptor, a control, a transfer unit) is never issued again. Called
+    /// before [`restore_region`](Self::restore_region); a retired region has no subdivision of
+    /// its own (its root is the runtime tag, which no allocation selects).
+    pub fn retire_regions(&mut self, regions: u32) {
+        while (self.regions.len() as u32) < regions {
+            self.regions.push(Region {
+                domain: Domain::Discarded,
+                root_sub: SubdivisionId(0),
+                sealed: None,
+                escrow: None,
+            });
+            self.controls.push(Oop::NULL);
+        }
+    }
+
+    /// Retires every tag below `next` the tables have not issued (ADR-017 H): a subdivision of
+    /// no region ([`NO_REGION`]), so an object of a saved image carrying such a tag stays
+    /// inaccessible and a tag is never issued twice.
+    pub fn retire_tags(&mut self, next: u32) {
+        while self.next_tag() < next {
+            self.subdivisions.push(Subdivision {
+                region: NO_REGION,
+                parent: None,
+                children: Vec::new(),
+                kind: SubdivisionKind::Registered,
+                range_grants: 0,
+                valid: false,
+            });
+        }
+    }
+
+    /// Restores a region of a saved image (ADR-017 H): a fresh region owned by `domain` whose
+    /// root subdivision carries `root_tag` again, so the objects saved with that tag in H1 are
+    /// its members. The subdivision table grows to the tag, the gap filled with retired tags
+    /// ([`retire_tags`](Self::retire_tags)); regions are restored in ascending tag order.
+    pub fn restore_region(
+        &mut self,
+        domain: Domain,
+        root_tag: Tag,
+    ) -> Result<RegionId, RestoreError> {
+        match root_tag.subdivision_index() {
+            Some(index) if index >= self.next_tag() => self.retire_tags(index),
+            _ => return Err(RestoreError::TagTaken(root_tag)),
+        }
+        let region = self.create_region(domain);
+        debug_assert_eq!(self.root_tag(region), root_tag);
+        Ok(region)
     }
 
     /// Whether `tag` denotes a sealed region (allocation and structural change are rejected,
@@ -445,7 +555,10 @@ impl AuthorityTables {
         if sub.range_grants > 0 {
             return Err(AccessFault::Ownership);
         }
-        let region = &self.regions[sub.region.0 as usize];
+        // A retired tag of a saved image belongs to no region (ADR-017 H).
+        let Some(region) = self.regions.get(sub.region.0 as usize) else {
+            return Err(AccessFault::Ownership);
+        };
         match region.domain {
             Domain::Process(pid) if pid == ctx.pid => Ok(()),
             // Turn authority (§14.1; ADR-017 A.3): only a context built by `for_turn` carries an
@@ -784,6 +897,54 @@ mod tests {
         assert_eq!(t.subdivision(Tag(99)), None);
         assert_eq!(t.region_count(), 1);
         assert_eq!(t.region_control(RegionId(0)), Oop::NULL);
+    }
+
+    #[test]
+    fn restored_regions_keep_their_tags_and_retired_ones_grant_nothing() {
+        // ADR-017 H: the ids and tags of a saved image are retired, the actor regions restored
+        // with their root tags; nothing issued later collides with either.
+        let mut saved = AuthorityTables::new();
+        let process = saved.create_region(Domain::Process(3));
+        let home = saved.create_region(Domain::Actor(0));
+        let (process_tag, home_tag) = (saved.root_tag(process), saved.root_tag(home));
+        let (regions, next) = (saved.region_count() as u32, saved.next_tag());
+        assert_eq!(saved.persistable_region(home), Ok(home_tag));
+        let mut t = AuthorityTables::new();
+        t.retire_regions(regions);
+        let restored = t.restore_region(Domain::Actor(0), home_tag).unwrap();
+        t.retire_tags(next);
+        assert_eq!(t.root_tag(restored), home_tag);
+        assert!(restored.0 >= regions, "restored regions take fresh ids");
+        assert_eq!(t.region(process).unwrap().domain, Domain::Discarded);
+        assert_eq!(t.region_of_tag(process_tag), None);
+        let turn = AuthorityContext::for_turn(9, restored, SubdivisionId(home_tag.0), 0);
+        assert_eq!(t.check(&turn, home_tag, Access::Write), Ok(()));
+        let old_owner = ctx(3, process_tag);
+        assert_eq!(
+            t.check(&old_owner, process_tag, Access::Read),
+            Err(AccessFault::Ownership)
+        );
+        assert_eq!(
+            t.restore_region(Domain::Actor(1), home_tag),
+            Err(RestoreError::TagTaken(home_tag))
+        );
+        let fresh = t.create_region(Domain::Process(1));
+        assert!(t.root_tag(fresh).0 >= next && fresh.0 > restored.0);
+        // A region `OwnedRegion create` made, or a sealed one, does not travel.
+        let mut s = AuthorityTables::new();
+        let made = s.create_region(Domain::Actor(0));
+        s.set_region_control(made, Oop::small_integer(1).unwrap());
+        assert!(s.persistable_region(made).is_err());
+        let sealed = s.create_region(Domain::Actor(0));
+        s.seal(
+            Principal {
+                pid: 0,
+                actor: Some(0),
+            },
+            sealed,
+        )
+        .unwrap();
+        assert!(s.persistable_region(sealed).is_err());
     }
 
     #[test]

@@ -273,7 +273,9 @@ mailboxes, waiting admission with its hand-off, closing and termination (C-6-007
 without transfers). Round 2 may branch from A4.3. A4.4 transfer envelopes accepted inside a
 world stop and transfer replies (the transfer legs of C-6-007 to C-6-009, F-34.3-116's retained
 alias). A4.5 `RuntimeDiagnostics actors` and `waitChains` with cycles, and actor terms in the
-deadlock report (F-34.3-117's first version).
+deadlock report (F-34.3-117's first version). A4.6 idle actors in the image: the build's drain
+to quiescence, persisted roots 1 and 2, the restore by region tag, the save refusals, `manytalk
+inspect`.
 
 Exit: "actor waits with active-turn exclusion" and the six "Actors" bullets; §34.1 isolation;
 Companion §6 mailbox bullets.

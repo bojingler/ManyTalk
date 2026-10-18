@@ -463,6 +463,27 @@ ActorTest >> testWaitChainsStopAtAnUnknownEdge [
 ]
 
 { #category : #tests }
+ActorTest >> testBootSpawnedActorTravelsInTheImage [
+	"ADR-017 H, ADR-014 section 5: an actor the boot phase spawned ran its init turn and its first
+	message before the build saved the image (the drain to quiescence), and the image carries it
+	idle: its reference answers its name and #accepting, its behaviour keeps its state, and later
+	messages run as turns on it in its restored region. The log is reset afterwards, so the test
+	repeats within one session."
+	| actor log |
+	actor := ActorTestRecorder persisted.
+	log := ActorTestRecorder persistedLog.
+	self assert: 'persisted' equals: actor name.
+	self assert: #accepting equals: actor state.
+	self assert: #atBoot equals: (log at: 2).
+	self assert: #accepting equals: ((self actorRowNamed: 'persisted') at: 2).
+	[ self assert: actor == (actor request: #currentActor) value.
+	  actor send: #note: with: #afterOpen.
+	  self settle: actor.
+	  self assert: #(#atBoot #afterOpen) equals: (self entriesOf: log) asArray ]
+		ensure: [ log at: 1 put: 1 ]
+]
+
+{ #category : #tests }
 ActorTest >> testIndependentWorkGetsNoTurnAuthority [
 	"F-34.3-116, §14.3: a future created in a turn cannot capture the behaviour or an
 	actor-owned object (BoundaryViolation), nor an unnamed mutable cell (InvalidCapture)."

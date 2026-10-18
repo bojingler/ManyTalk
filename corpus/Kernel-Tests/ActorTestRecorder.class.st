@@ -5,20 +5,40 @@ entries — so a test observes the order of turns from outside the actor without
 running actor and the dynamic state a later turn sees (F-34.3-115), waits on futures and
 requests (F-34.3-007, F-34.3-113), fails on demand, and records the actorFailure: reports it
 receives as some other actor's reporter (§15.4). The DynamicBinding and the ProcessLocal it
-probes are created at boot (class-side constants, ADR-014), so every turn reaches them."
+probes are created at boot (class-side constants, ADR-014), so every turn reaches them. So is
+one recorder actor, 'persisted': the boot phase spawns it and sends it a first message, the
+build runs both turns before it saves the image, and every session opened from the image finds
+the actor idle with its behaviour (ADR-017 H; ActorTest >> testBootSpawnedActorTravelsInTheImage)."
 Class {
 	#name : #ActorTestRecorder,
 	#superclass : #IdentityObject,
 	#instVars : [ 'log' ],
-	#classVars : [ 'Binding', 'Local' ],
+	#classVars : [ 'Binding', 'Local', 'Persisted', 'PersistedLog' ],
 	#category : 'Kernel-Tests'
 }
 
 { #category : #'class initialization' }
 ActorTestRecorder class >> initialize [
-	"Boot phase: the probes of F-34.3-115, shared and sealed."
+	"Boot phase: the probes of F-34.3-115, shared and sealed, and the actor the image carries
+	(ADR-017 H): its init turn and its first message run when the build drains the boot."
 	Binding := DynamicBinding default: #unbound.
-	Local := ProcessLocal default: #default
+	Local := ProcessLocal default: #default.
+	PersistedLog := SharedStorage size: 8 initial: 0.
+	Persisted := (Actor spawn: self with: (ActorSpec build: [ :spec |
+		spec name: 'persisted'; arguments: PersistedLog ])) reference.
+	Persisted send: #note: with: #atBoot
+]
+
+{ #category : #accessing }
+ActorTestRecorder class >> persisted [
+	"The reference of the recorder actor spawned at boot."
+	^ Persisted
+]
+
+{ #category : #accessing }
+ActorTestRecorder class >> persistedLog [
+	"Its log: cell 1 the count, #atBoot the first entry."
+	^ PersistedLog
 ]
 
 { #category : #'instance creation' }

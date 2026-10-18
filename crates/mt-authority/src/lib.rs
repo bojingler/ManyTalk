@@ -68,6 +68,7 @@ pub use quiesce::{Quiescer, SingleWorker};
 pub use shared_tables::SharedTables;
 pub use tables::{
     AuthorityTables, Domain, Endpoint, EndpointId, EndpointState, FootprintId, FootprintKind,
-    FootprintRecord, Lease, LeaseId, LeaseKind, Principal, Region, RegionId, SharedMode, SharedRef,
-    Subdivision, SubdivisionId, SubdivisionKind, TransferUnit, UnitId,
+    FootprintRecord, Lease, LeaseId, LeaseKind, NO_REGION, Principal, Region, RegionId,
+    RestoreError, SharedMode, SharedRef, Subdivision, SubdivisionId, SubdivisionKind, TransferUnit,
+    UnitId,
 };

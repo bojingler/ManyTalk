@@ -27,8 +27,9 @@ target/release/manytalk build corpus -o build/kernel.mtimage
 The command reads the Tonel packages, compiles every method, lowers classes, methods and literals
 into a heap, runs the in-image boot phase (`Smalltalk bootstrap` in the privileged shared-region
 process, ADR-009: it initialises `Processor`, `Transcript` and the class-side state, then seals
-class-side state and global bindings, ADR-014) and writes
-`build/kernel.mtimage` (about 1.1 MB, in about 20 ms). Two builds of the same sources are
+class-side state and global bindings, ADR-014), runs the work the boot left — the first turns
+of the actors it spawned — to quiescence, and writes the image with its idle actors (ADR-017 H)
+to `build/kernel.mtimage` (about 1.1 MB, in about 20 ms). Two builds of the same sources are
 byte-identical.
 
 ```sh

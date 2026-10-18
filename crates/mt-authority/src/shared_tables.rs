@@ -18,7 +18,7 @@ use crate::boundary::BoundaryKinds;
 use crate::context::{Access, AuthorityContext};
 use crate::tables::{
     AuthorityTables, Domain, EndpointId, FootprintId, FootprintRecord, Principal, Region, RegionId,
-    Subdivision, SubdivisionId, UnitId,
+    RestoreError, Subdivision, SubdivisionId, UnitId,
 };
 
 /// The authority tables behind a reader-writer lock; see the module documentation.
@@ -231,6 +231,31 @@ impl SharedTables {
     /// [`AuthorityTables::discard`].
     pub fn discard(&self, region: RegionId, unit: UnitId) -> Result<(), ErrorCategory> {
         self.write().discard(region, unit)
+    }
+
+    /// [`AuthorityTables::next_tag`].
+    pub fn next_tag(&self) -> u32 {
+        self.read().next_tag()
+    }
+
+    /// [`AuthorityTables::persistable_region`].
+    pub fn persistable_region(&self, region: RegionId) -> Result<Tag, &'static str> {
+        self.read().persistable_region(region)
+    }
+
+    /// [`AuthorityTables::retire_regions`].
+    pub fn retire_regions(&self, regions: u32) {
+        self.write().retire_regions(regions);
+    }
+
+    /// [`AuthorityTables::retire_tags`].
+    pub fn retire_tags(&self, next: u32) {
+        self.write().retire_tags(next);
+    }
+
+    /// [`AuthorityTables::restore_region`].
+    pub fn restore_region(&self, domain: Domain, root_tag: Tag) -> Result<RegionId, RestoreError> {
+        self.write().restore_region(domain, root_tag)
     }
 
     /// Visits every oop the tables hold (the region controls); the collector's root

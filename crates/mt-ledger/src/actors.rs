@@ -473,6 +473,41 @@ impl Ledger {
         aid
     }
 
+    /// Restores an actor of a saved image (ADR-017 H; persisted root 1) under the next id: an
+    /// idle record in `state` — `Accepting` with its behaviour object, or `Terminated` — with
+    /// `regions` (the raw `RegionId`s the caller restored, home first). The spawning process no
+    /// longer exists: the record names `Pid(0)`, which no process ever has, so after a restore
+    /// only the actor's own turns may close it (an `ActorControl` saved in the image names its
+    /// spawner's old pid and authorizes nothing). Fails like a spawn when the actor capacity is
+    /// exhausted.
+    pub fn restore_actor(
+        &self,
+        init: ActorInit,
+        state: ActorState,
+        regions: Vec<u32>,
+    ) -> Result<ActorId, AdmissionExhausted> {
+        let reservation = self.reserve_actor()?;
+        let aid = self.accept_actor(
+            reservation,
+            ActorInit {
+                spawner: Pid(0),
+                ..init
+            },
+        );
+        self.with_actor(aid, |r| {
+            r.state = state;
+            r.initialized = state == ActorState::Accepting;
+            r.regions = regions;
+        });
+        Ok(aid)
+    }
+
+    /// The spawning process of actor `aid` (`Pid(0)` after a restore, ADR-017 H): the principal
+    /// an `ActorControl` must name to close the actor from outside its turns.
+    pub fn actor_spawner(&self, aid: ActorId) -> Option<Pid> {
+        self.with_actor(aid, |r| r.spawner)
+    }
+
     /// Records `region` (a raw `RegionId` of `Domain::Actor(aid)`) as one of the actor's
     /// regions (A.3; the home region first).
     pub fn add_actor_region(&self, aid: ActorId, region: u32) {
@@ -1050,6 +1085,64 @@ mod tests {
         }
         settle(&ledger, active);
         assert_eq!(ledger.turn_ended(aid, active), TurnEnd::Terminated);
+    }
+
+    #[test]
+    fn restored_actors_are_idle_and_have_no_spawner() {
+        // ADR-017 H: a restored record takes the next id, its state, behaviour and regions, and
+        // names no spawning process.
+        let ledger = ledger();
+        let init = ActorInit {
+            reference: Oop::small_integer(1).unwrap(),
+            name: Oop::NULL,
+            behaviour: Oop::small_integer(2).unwrap(),
+            capacity: Some(3),
+            admission: Admission::Wait,
+            pool: PoolId::DEFAULT,
+            band: 1,
+            reporter: Oop::NULL,
+            environment: Oop::NULL,
+            spawner: Pid(9),
+        };
+        let first = ledger
+            .restore_actor(init, ActorState::Accepting, vec![4, 5])
+            .unwrap();
+        let second = ledger
+            .restore_actor(init, ActorState::Terminated, Vec::new())
+            .unwrap();
+        assert_eq!((first, second), (ActorId(0), ActorId(1)));
+        assert_eq!(
+            ledger.with_actor(first, |r| (
+                r.state,
+                r.initialized,
+                r.regions.clone(),
+                r.capacity,
+                r.is_idle()
+            )),
+            Some((ActorState::Accepting, true, vec![4, 5], Some(3), true))
+        );
+        assert_eq!(ledger.actor_spawner(first), Some(Pid(0)));
+        assert_eq!(
+            ledger.with_actor(second, |r| (r.state, r.initialized)),
+            Some((ActorState::Terminated, false))
+        );
+        assert_eq!(ledger.idle_actors(), Ok(()));
+        // The restored actor accepts messages; the capacity counts restored records.
+        assert!(matches!(
+            send(&ledger, first, 10, 2),
+            Ok((_, Accepted::Start(..)))
+        ));
+        ledger
+            .restore_actor(init, ActorState::Accepting, Vec::new())
+            .unwrap();
+        ledger
+            .restore_actor(init, ActorState::Accepting, Vec::new())
+            .unwrap();
+        assert!(
+            ledger
+                .restore_actor(init, ActorState::Accepting, Vec::new())
+                .is_err()
+        );
     }
 
     #[test]

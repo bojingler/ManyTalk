@@ -69,9 +69,9 @@ pub use image::{
     image_meta, meta_is_compatible,
 };
 pub use inspect::{
-    ImageHeader, ImageReport, ImageView, InspectError, OpenedImage, class_index_of, inspect_image,
-    known_classes, open_image, open_image_bytes, persisted_values_state, read_header,
-    restore_values,
+    ActorSummary, ImageHeader, ImageReport, ImageView, InspectError, OpenedImage, class_index_of,
+    inspect_image, known_classes, open_image, open_image_bytes, persisted_actors,
+    persisted_values_state, read_header, restore_values,
 };
 pub use live::{
     LiveBindings, LiveError, LiveHeap, LiveProjection, compile_doit_into_image, define_value_class,

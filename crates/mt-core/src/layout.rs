@@ -26,8 +26,10 @@ use crate::Format;
 /// [`class_object::EXPORT_PROJECTION`] (16 runtime slots), the descriptor [`export_projection`]
 /// and the value [`projected_description`] are new layouts, the well-known classes 50–51 are
 /// `ExportProjection` and `ProjectedDescription` (ADR-016) and 52–59 the actor classes
-/// (ADR-017 A.1), with the actor layouts ([`actor_reference`] to [`actor_spec`]) and the
-/// persisted actor table ([`actor_table_entry`], persisted root 1).
+/// (ADR-017 A.1), with the actor layouts ([`actor_reference`] to [`actor_spec`]), the
+/// persisted actor table ([`actor_table_entry`], persisted root 1) and the authority marks
+/// `{ regionCount. nextTag }` (persisted root 2), both present only in an image that carries
+/// actors (ADR-017 H).
 pub const RUNTIME_LAYOUT_VERSION: u16 = 3;
 
 /// Ownership tags (H1 LEAF_SUBDIVISION, ADR-002) of the objects an image contains. `0` is

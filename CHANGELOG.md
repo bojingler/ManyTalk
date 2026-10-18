@@ -589,6 +589,13 @@ once 0.1.0 is cut at milestone M7.
     `#pending`, unknown edges marked — with cycles identified (§31.1, F-34.3-117's first version);
     the deadlock report names actor cycles ("actor 'A' (turn 4) waits for #ask: to 'B' (active,
     turn 5); …"). 36 `ActorTest` tests.
+  - *A4.6 persistence.* `manytalk build` runs the boot phase's remaining work to quiescence and
+    saves idle actors in the image (the actor table as persisted root 1, the authority marks as
+    root 2), refusing an actor that is not idle or holds a sealed or `OwnedRegion create` region;
+    opening the image restores them with their region tags, retiring every other saved id and
+    tag; `manytalk inspect` lists them. `Kernel-Tests` spawns one actor at boot, which every
+    session finds idle with its behaviour (37 `ActorTest` tests). A restored actor has no
+    spawner, so a saved `ActorControl` authorizes nothing.
 
 ### Changed
 

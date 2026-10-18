@@ -75,6 +75,7 @@
 //! scheduler is rooted with [`Interpreter::park`]; host handles live in [`Interpreter::pinned`].
 
 pub mod actor_diagnostics;
+pub mod actor_persistence;
 pub mod actors;
 pub mod blocks;
 pub mod capture;

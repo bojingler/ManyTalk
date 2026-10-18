@@ -237,7 +237,10 @@ queued message there; the actor primitives are implemented beside that machinery
 by `mt-facilities`. The diagnostics of §31.1 (A4.5) are `mt_interp::actor_diagnostics`: the wait
 chains are computed from `Scheduler::wait_edges` and the ledger without allocating — inside a world
 stop for `RuntimeDiagnostics waitChains`, inside the executor's quiescence for the deadlock
-report, which names actor cycles.
+report, which names actor cycles. Idle actors travel in the image (A4.6,
+`mt_interp::actor_persistence`): the build drains the boot phase, saves the actor table and the
+authority marks as persisted roots 1 and 2, and opening the image retires every saved region id
+and tag except the actor regions' tags, which are restored.
 
 ## 5. Transactions (ADR-006)
 

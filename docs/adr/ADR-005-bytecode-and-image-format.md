@@ -346,6 +346,12 @@ main before slice A4.3. The bytecode version stays 2. What changed:
   `actor_failure_report` (a read-only identity object declared with `#instVars` in layout order,
   like `Outcome`), `actor_spec` (the fields of the `ActorSpec` value in declaration order) and
   `actor_table_entry`, the per-actor entry of persisted root 1 (filled from slice A4.6).
+- **Persisted roots 1 and 2** (slice A4.6, ADR-017 H): an image that carries actors has, after
+  the value-domain state, the actor table (a runtime-protected Array of `actor_table_entry`, in
+  actor-id order) and the authority marks `{ regionCount. nextTag }` (a runtime-protected Array of
+  two SmallIntegers) that the restore retires; `manytalk inspect` reports `persisted roots: 3`
+  and the actors. An image without actors keeps exactly one persisted root and is unchanged
+  byte for byte.
 - Images of version 2 are refused by `verify` (layout version mismatch) and rebuilt by `manytalk
   build`.
 

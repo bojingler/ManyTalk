@@ -949,6 +949,47 @@ Departures:
 - **Terminated actors stay in `actors`**: the records live for the session (open question 4), so
   the snapshot lists them with state `#terminated`.
 
+### A4.6 persistence
+
+- **The build drains** (`Session::drain`): after `Smalltalk bootstrap`, `Executor::run_all` runs
+  every remaining process — the init turns and messages of boot-spawned actors — to quiescence;
+  work that cannot finish fails the build with the deadlock report.
+- **`Interpreter::persist_actors`** (`mt_interp::actor_persistence`) refuses, before allocating, an
+  actor that is not idle ("actor 'X' is not idle") or holds a region the image cannot carry, and
+  builds root 1 — one `actor_table_entry` per actor in id order — and root 2, the authority marks
+  `{ regionCount. nextTag }`; `mt_boot::save_heap` persists them after root 0. An image without
+  actors is byte-for-byte what it was.
+- **`Interpreter::restore_actors`**, called by `Session::open_with` before anything allocates,
+  retires the saved region ids (`AuthorityTables::retire_regions`: `Domain::Discarded` regions),
+  restores every actor region with its root tag in ascending order (`restore_region`, gaps filled
+  with retired tags), retires the remaining saved tags (`retire_tags`) and rebuilds the records
+  (`Ledger::restore_actor`). A retired tag belongs to no region (`NO_REGION`); `check` denies it.
+- **`manytalk inspect`** prints `actors: N` and one line per actor ("'persisted' accepting, mailbox
+  unbounded, 1 region").
+- **Tests**: `Kernel-Tests` spawns one actor at boot (`ActorTestRecorder persisted`), so the
+  kernel image carries an actor and every build and session drains, persists and restores it;
+  `ActorTest >> testBootSpawnedActorTravelsInTheImage` uses it (37 tests); executor tests round-trip
+  an idle and a terminated actor through `save_heap` and check both refusals; `mt-authority` and
+  `mt-ledger` tests for the restore; the CLI test checks `inspect`. `Session::boot` re-reads its
+  oops after creating the boot process (a GC point that `MANYTALK_GC_STRESS` builds exposed).
+
+Departures:
+
+- **Persisted root 2** (the authority marks) is new: every region id and tag the saving session
+  issued is retired at the restore, so an id or tag a saved object carries (a stale descriptor,
+  a retained alias into a region moved out) is never issued again. Restored regions therefore
+  take fresh ids; only their tags are kept, as H says.
+- **More regions are refused** than H names: besides registered subregions or ranges, a sealed or
+  escrowed region and one made by `OwnedRegion create` (its descriptor and control name it by an
+  id the restore does not keep) — so a turn's `TransferResult build:` region or a received
+  envelope still sealed refuses the save. Owner question: persist region ids and units instead?
+- **A terminated actor travels without behaviour, reporter or regions**: its reference keeps it
+  identifiable and every send fails `ActorUnavailable` as before the save.
+- **A restored actor has no spawner** (`Pid(0)`): `actorClose` and `actorControlReference` now
+  also require the control's principal to be the record's spawner, so a control saved in the
+  image (it names its spawner's pid, which a later process may reuse) authorizes nothing; the
+  actor's own turns may still close it.
+
 ## Open questions (defaults apply until the owner decides)
 
 1. **Admission behaviour per send?** Default: declared per mailbox (`ActorSpec admission:`,

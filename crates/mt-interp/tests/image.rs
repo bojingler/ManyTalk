@@ -184,7 +184,9 @@ impl Session {
             .unwrap();
         loop {
             match interp.step(&mut heap, &mut boot) {
-                Step::Continue => {}
+                // A yield offers the worker to other processes — the turns of the actor the
+                // boot spawns (ADR-017 H), which these tests never run: the boot goes on.
+                Step::Continue | Step::Yield => {}
                 Step::Done(_) => break,
                 other => panic!(
                     "Smalltalk bootstrap: {other:?}\n{}",

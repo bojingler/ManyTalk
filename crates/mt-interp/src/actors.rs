@@ -1984,7 +1984,7 @@ pub fn prim_close(
     let Some((aid, principal)) = interp.actor_of_control(heap, control) else {
         return Ok(PrimResult::Fail);
     };
-    if principal.0 != process.pid && interp.turn_actor(process) != Some(aid) {
+    if !interp.spawner_holds(process, aid, principal) && interp.turn_actor(process) != Some(aid) {
         return Ok(PrimResult::Fail);
     }
     if process.txn.is_some() {
@@ -2042,7 +2042,8 @@ pub fn prim_name(
     )?))
 }
 
-/// `ActorControl >> reference`: the control's principal only.
+/// `ActorControl >> reference`: the control's principal only — the spawning process, or a turn
+/// of the actor holding `Actor currentControl`.
 pub fn prim_control_reference(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -2051,11 +2052,17 @@ pub fn prim_control_reference(
 ) -> Out {
     let control = call.receiver(process);
     match interp.actor_of_control(heap, control) {
-        Some((_, principal)) if principal.0 == process.pid => Ok(PrimResult::Return(rt_slot(
-            heap,
-            control,
-            actor_control::REFERENCE,
-        )?)),
+        Some((aid, principal))
+            if principal.0 == process.pid
+                && (interp.spawner_holds(process, aid, principal)
+                    || interp.turn_actor(process) == Some(aid)) =>
+        {
+            Ok(PrimResult::Return(rt_slot(
+                heap,
+                control,
+                actor_control::REFERENCE,
+            )?))
+        }
         _ => Ok(PrimResult::Fail),
     }
 }
@@ -2150,5 +2157,13 @@ impl Interpreter {
         let principal = Pid(u32::try_from(rt_int(heap, oop, actor_control::PRINCIPAL).ok()?).ok()?);
         self.ledger.with_actor(aid, |_| ())?;
         Some((aid, principal))
+    }
+
+    /// Whether `process` is the spawner a control naming `principal` speaks for (ADR-017 E.2,
+    /// open question 7): the control's principal is the running process and the process that
+    /// spawned actor `aid`. A restored actor has no spawner (`Pid(0)`, ADR-017 H), so a control
+    /// saved in an image authorizes nothing, whichever process later receives its old pid.
+    pub fn spawner_holds(&self, process: &Process, aid: ActorId, principal: Pid) -> bool {
+        principal.0 == process.pid && self.ledger.actor_spawner(aid) == Some(principal)
     }
 }

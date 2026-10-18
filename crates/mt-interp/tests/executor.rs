@@ -167,8 +167,13 @@ struct Session {
 
 impl Session {
     fn open(seed: u64, delay: Option<Duration>) -> Session {
-        let opened =
-            open_image_bytes(image_bytes(), HeapConfig::default().base).expect("the image opens");
+        Session::open_bytes(image_bytes(), seed, delay)
+    }
+
+    /// A session over `bytes`, with the image's actors restored (ADR-017 H).
+    fn open_bytes(bytes: &[u8], seed: u64, delay: Option<Duration>) -> Session {
+        let opened = open_image_bytes(bytes, HeapConfig::default().base).expect("the image opens");
+        let persisted = opened.roots.clone();
         let heap = opened.heap;
         let values = Arc::new(opened.values);
         let sched = Arc::new(Scheduler::new(Mode::Reference { seed }).with_quantum(64));
@@ -189,6 +194,9 @@ impl Session {
             submitted: Arc::clone(&submitted),
             polls: Arc::clone(&polls),
         }));
+        interp
+            .restore_actors(&heap, &persisted)
+            .expect("the image's actors restore");
         Session {
             heap,
             interp,
@@ -198,6 +206,53 @@ impl Session {
             submitted,
             polls,
         }
+    }
+
+    /// Runs every live process to quiescence.
+    fn drain(&mut self) {
+        let nil = self.interp.nil();
+        let mut executor = Executor::new(&mut self.interp, &mut self.heap);
+        assert_eq!(executor.run_all(Some(50_000_000)), Run::Done(nil));
+    }
+
+    /// Saves the heap as `manytalk build` does (ADR-017 H: the actor table and the authority
+    /// marks as roots 1 and 2) and answers the image bytes.
+    fn save(&mut self) -> Vec<u8> {
+        let roots = self
+            .interp
+            .persist_actors(&mut self.heap)
+            .expect("every actor is idle")
+            .expect("the session has actors");
+        let meta = mt_boot::read_header(image_bytes()).unwrap().meta;
+        let byte_array = self
+            .interp
+            .well_known_class(mt_core::layout::well_known_classes::BYTE_ARRAY)
+            .expect("ByteArray");
+        let state = self.values.state().to_bytes();
+        let values = Arc::clone(&self.values);
+        mt_boot::save_heap(
+            &mut self.heap,
+            byte_array,
+            &state,
+            &mut |heap, oop| {
+                values
+                    .complete_bytes(heap, oop)
+                    .map_err(mt_boot::CompleterError::Values)
+            },
+            &meta,
+            &roots,
+        )
+        .expect("the heap saves")
+    }
+
+    /// The `(state, regions, turns)` of actor `aid`.
+    fn actor(&self, aid: u32) -> (mt_ledger::ActorState, Vec<u32>, u64) {
+        self.interp
+            .ledger
+            .with_actor(mt_core::ActorId(aid), |r| {
+                (r.state, r.regions.clone(), r.turns)
+            })
+            .expect("an actor")
     }
 
     fn compile(&mut self, source: &str) -> Oop {
@@ -671,4 +726,109 @@ fn an_actor_request_cycle_is_reported_in_actor_terms() {
     assert!(cycle.cycle);
     assert_eq!(cycle.edges.len(), 3);
     assert!(cycle.edges.iter().all(|e| e.known));
+}
+
+/// ADR-017 H (slice A4.6): idle actors travel in the image. A session's idle actor and a
+/// terminated one become persisted roots 1 and 2; the heap is saved and opened again, the restore
+/// recreates the actor region under its saved tag with a fresh id beyond the retired ones, and the
+/// restored actor runs later messages on its behaviour while the terminated one refuses them.
+#[test]
+fn idle_actors_travel_in_the_image() {
+    let mut s = Session::open(1, None);
+    assert_eq!(
+        s.int(
+            "| kept gone | kept := (Actor spawn: OrderedCollection with: (ActorSpec named: 'kept')) \
+             reference. kept send: #add: with: 3. \
+             gone := Actor spawn: OrderedCollection with: (ActorSpec named: 'gone'). gone close. \
+             (kept request: #size) value"
+        ),
+        1
+    );
+    s.drain();
+    let (_, kept_regions, _) = s.actor(0);
+    let home = mt_authority::RegionId(kept_regions[0]);
+    let saved_tag = s.interp.authority.root_tag(home);
+    let saved_regions = s.interp.authority.region_count() as u32;
+    let saved_next_tag = s.interp.authority.next_tag();
+    assert_eq!(s.actor(1).0, mt_ledger::ActorState::Terminated);
+    let bytes = s.save();
+
+    let mut s = Session::open_bytes(&bytes, 1, None);
+    assert_eq!(s.interp.ledger.actor_count(), 2);
+    let (state, regions, turns) = s.actor(0);
+    assert_eq!(
+        (state, regions.len(), turns),
+        (mt_ledger::ActorState::Accepting, 1, 0)
+    );
+    let home = mt_authority::RegionId(regions[0]);
+    assert!(
+        home.0 >= saved_regions,
+        "a fresh id beyond the retired ones"
+    );
+    assert_eq!(s.interp.authority.root_tag(home), saved_tag);
+    assert_eq!(
+        s.interp.authority.region(home).map(|r| r.domain),
+        Some(mt_authority::Domain::Actor(0))
+    );
+    assert!(s.interp.authority.next_tag() >= saved_next_tag);
+    let (gone_state, gone_regions, _) = s.actor(1);
+    assert_eq!(gone_state, mt_ledger::ActorState::Terminated);
+    assert!(gone_regions.is_empty());
+    let kept = s
+        .interp
+        .ledger
+        .with_actor(mt_core::ActorId(0), |r| r.reference)
+        .unwrap();
+    let gone = s
+        .interp
+        .ledger
+        .with_actor(mt_core::ActorId(1), |r| r.reference)
+        .unwrap();
+    s.interp.pinned().extend([kept, gone]);
+    let four = Oop::small_integer(4).unwrap();
+    {
+        let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+        assert_eq!(executor.send_to_actor(kept, "add:", &[four]), Ok(Ok(())));
+        assert_eq!(
+            executor.send_to_actor(gone, "add:", &[four]),
+            Ok(Err(mt_interp::actors::Undelivered::Unavailable))
+        );
+    }
+    s.drain();
+    // The behaviour, an OrderedCollection { array. firstIndex. lastIndex }, holds 3 and 4.
+    let behaviour = s
+        .interp
+        .ledger
+        .with_actor(mt_core::ActorId(0), |r| r.behaviour)
+        .unwrap();
+    let index = |i| s.heap.slot(behaviour, i).small_integer_value().unwrap();
+    assert_eq!(index(2) - index(1) + 1, 2);
+    assert_eq!(s.actor(0).2, 1, "one turn since the open");
+}
+
+/// ADR-017 H (slice A4.6): a save refuses an actor that is not idle and one holding a region the
+/// image cannot carry (here the sealed unit a turn built and kept), naming the actor.
+#[test]
+fn a_busy_actor_or_an_unplain_region_refuses_the_save() {
+    let mut s = Session::open(1, None);
+    let (run, _) = s.eval(
+        "(Actor spawn: ActorTestRecorder with: (ActorSpec named: 'busy')) reference \
+         send: #waitOn: with: [ Checkpoint await: #neverForPersistence ] future. 1",
+    );
+    assert_eq!(run, Run::Done(Oop::small_integer(1).unwrap()));
+    let refused = s.interp.persist_actors(&mut s.heap).unwrap_err();
+    assert_eq!(refused, "actor 'busy' is not idle");
+
+    let mut s = Session::open(1, None);
+    let (run, _) = s.eval(
+        "(Actor spawn: ActorTestRecorder with: (ActorSpec named: 'holder')) reference \
+         send: #buildReply. 1",
+    );
+    assert_eq!(run, Run::Done(Oop::small_integer(1).unwrap()));
+    s.drain();
+    let refused = s.interp.persist_actors(&mut s.heap).unwrap_err();
+    assert!(
+        refused.starts_with("actor 'holder' holds a sealed transfer unit"),
+        "{refused}"
+    );
 }

@@ -286,6 +286,12 @@ M3 slice A4.0 implements ADR-017 A.3 in this record's terms:
 - **`AuthorityTables::transfer_to(region, unit, principal, recipient)`** (slice A4.4) moves a
   sealed region straight from its owner to an actor at a transfer envelope's acceptance, inside a
   world stop, after which the sender's caches are flushed (ADR-015 H4).
+- **Restoring an image's regions** (slice A4.6, ADR-017 H): `retire_regions(n)` fills the region
+  table to a saved image's region count with `Domain::Discarded` regions, `restore_region(domain,
+  tag)` recreates an actor region whose root subdivision carries its saved tag again, and
+  `retire_tags(next)` fills every other saved tag with a subdivision of no region (`NO_REGION`):
+  `check` denies such a tag, `region_of_tag` answers `None`. `persistable_region` says whether a
+  region can travel (plain: unsealed, outside escrow, no `RegionControl`, no subregion or range).
 
 ## Open questions
 
