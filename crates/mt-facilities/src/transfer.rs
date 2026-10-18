@@ -77,7 +77,8 @@ pub fn unit_define(
     };
     let pins = Pins::open(interp);
     let descriptor = pins.hold(interp, descriptor);
-    let tag = interp.alloc_tag(process)?;
+    // A read-only descriptor the runtime creates (ADR-018 C.2): never fresh storage.
+    let tag = interp.runtime_tag(process)?;
     let allocated = interp.alloc_instance(heap, process, unit_class, 0, tag);
     let descriptor = pins.get(interp, descriptor);
     pins.release(interp);

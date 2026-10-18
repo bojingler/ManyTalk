@@ -20,8 +20,9 @@ resolver reads by position (mt_core::layout::allocation_request).
 Creating me reads no protected contents and grants nothing (§4.21.2): the destination's
 eligibility, the depth and the names are checked at the operation's compound acceptance, where an
 accepted request becomes the child's AllocationLease with a fresh subdivision of the destination
-(ADR-018 C.1). My fields are my equality key. Not accepted by any operation before ADR-018's
-round 1 (WS-A8)."
+(ADR-018 C.1). My fields are my equality key. The runtime's acceptance of requests exists since
+WS-A8; the structured operations that carry them (fork:under:, the parallel collections) arrive
+with WS-F3's round 2."
 Class {
 	#name : #AllocationRequest,
 	#superclass : #ValueObject,

@@ -756,6 +756,23 @@ once 0.1.0 is cut at milestone M7.
   `BorrowConflict` before any effect (§4.13.4); `validate_result` admits storage the invoker's
   borrow leases cover and `validate_structured` storage in the plan's footprints;
   `Interpreter::footprint_coverage` resolves a footprint descriptor for a plan.
+- M4 WS-A8 slice A8.1, allocation leases and fresh storage (ADR-018 C.1–C.3; "Implementation
+  notes (WS-A8)"): an accepted allocation lease is a fresh subdivision of its destination region
+  with a record and a grant in the authority tables (`mt_authority::fresh`:
+  `AllocationGrantRequest`, `validate_allocations`, `reserve_allocations` with a tag credit per
+  lease, `install_allocations`, allocation-free); the barrier's slow path admits the lease's holder
+  alone to its fresh storage — the destination's owner, siblings and every other alias excluded —
+  and validates its writes for the destination's domain; a returned lease consolidates by ending.
+  The interpreter's plan acceptance (`install_plan`, borrows and leases all or none;
+  `accept_allocations`; `allocation_lease_handle`) for WS-F3's round 2;
+  `AllocationDomain select: aLease during:` (`allocationDomainSelect`) for the lease's holder.
+  The objects the runtime creates for the execution — closures, runtime-raised exceptions and
+  every exception created under a lease, `doesNotUnderstand:` messages, capture templates,
+  regions' capability objects, registration results, transfer descriptors, values completed at
+  once — are allocated in the home region under any selection (`Interpreter::runtime_tag`);
+  primitives filling storage they allocate under a lease validate each stored reference
+  (`shallowCopy`, array copies, `methodPragmas`), a refusal signalled as `BoundaryViolation`; a
+  lease's holder completes a value it constructed in its fresh storage. `AllocationLeaseTest`.
 
 ### Changed
 

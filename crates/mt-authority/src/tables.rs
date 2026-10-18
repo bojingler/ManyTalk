@@ -454,6 +454,8 @@ pub struct AuthorityTables {
     tag_credits: AtomicU32,
     /// The grant table (ADR-018 B.2): what the barrier consults about borrows.
     pub(crate) grants: crate::grants::GrantTable,
+    /// The allocation leases (ADR-018 C; WS-A8): one record per live lease, beside its grant.
+    pub(crate) fresh: crate::fresh::FreshTable,
     next_unit: u32,
     /// The class table of the boundary engine (ADR-011 D.2), installed at start-up from the
     /// well-known classes; the barrier's shared branch (E.3) validates every region-0 store
@@ -481,6 +483,7 @@ impl AuthorityTables {
             valid_freed: Bits::default(),
             tag_credits: AtomicU32::new(0),
             grants: crate::grants::GrantTable::default(),
+            fresh: crate::fresh::FreshTable::default(),
             next_unit: 1,
             boundary_kinds: BoundaryKinds::default(),
         };
@@ -526,7 +529,11 @@ impl AuthorityTables {
         region
     }
 
-    fn new_subdivision(
+    /// Creates a subdivision of `region` under `parent` (a root when `None`), taking the next
+    /// tag. Allocates nothing once [`reserve_subdivisions`](Self::reserve_subdivisions) and
+    /// [`reserve_children`](Self::reserve_children) secured the room (an allocation lease's fresh
+    /// subdivision at acceptance, ADR-018 C.1).
+    pub(crate) fn new_subdivision(
         &mut self,
         region: RegionId,
         parent: Option<SubdivisionId>,
@@ -552,6 +559,19 @@ impl AuthorityTables {
             self.subdivision_mut(p).children.push(id);
         }
         id
+    }
+
+    /// Secures room for `n` more subdivision records (ADR-018 C.1: an acceptance that creates
+    /// fresh subdivisions allocates nothing).
+    pub(crate) fn reserve_subdivisions(&mut self, n: usize) {
+        self.subdivisions.reserve(n);
+    }
+
+    /// Secures room for `n` more children of subdivision `parent`.
+    pub(crate) fn reserve_children(&mut self, parent: SubdivisionId, n: usize) {
+        if let Some(s) = self.subdivisions.get_mut(&parent.0) {
+            s.children.reserve(n);
+        }
     }
 
     /// The region record.

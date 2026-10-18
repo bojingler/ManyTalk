@@ -252,11 +252,14 @@ pub fn method_pragmas(
     } else {
         heap.len(pragmas)
     };
+    // The answer is the program's (fresh storage under a selected allocation lease, filled by
+    // the rule of ADR-018 C.3); each pair is a value completed at once (C.2).
+    let rule = interp.fill_rule(process);
     let result = interp.new_array(heap, process, count)?;
     let mark = interp.scratch.len();
     interp.scratch.push(result);
     for i in 0..count {
-        let tag = interp.alloc_tag(process)?;
+        let tag = interp.runtime_tag(process)?;
         let pair = interp.alloc_instance(heap, process, association, 0, tag)?;
         let pragmas = rt_slot(heap, call.receiver(process), method::PRAGMAS)?;
         let pragma = rt_slot(heap, pragmas, i)?;
@@ -273,7 +276,10 @@ pub fn method_pragmas(
             return Ok(PrimResult::Fail);
         }
         let result = interp.scratch[mark];
-        rt_set_slot(heap, result, i, pair)?;
+        if let Err(e) = interp.fill_slot(heap, rule, result, i, pair) {
+            interp.scratch.truncate(mark);
+            return Err(e);
+        }
     }
     let result = interp.scratch[mark];
     interp.scratch.truncate(mark);

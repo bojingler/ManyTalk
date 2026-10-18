@@ -33,6 +33,8 @@ amendment 'M4 slice 0'), and the system
 services of ADR-017 J TranscriptServiceTest (the asynchronous Transcript, flush,
 contents, subscriptions, the default reporter) and SystemChangeNotifierTest (the change records
 of addSelector:withMethod:, removeSelector:, Smalltalk at:put: and ValueClass named:...) with the
-fixtures ServiceSubscriberFixture and SystemChangeFixture. Kernel packages never require SUnit;
+fixtures ServiceSubscriberFixture and SystemChangeFixture. M4's WS-A8 added AllocationLeaseTest
+(allocation requests as values, leases made by acceptance only; the runtime side of allocation
+leases runs over the kernel image in mt-interp's tests). Kernel packages never require SUnit;
 this package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

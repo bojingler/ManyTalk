@@ -377,6 +377,36 @@ impl Interpreter {
         self.new_object(heap, process, well_known_classes::ARRAY, len)
     }
 
+    /// As [`new_object`](Self::new_object) for an object the runtime creates for the execution
+    /// itself (ADR-018 C.2): in the process's home region whatever allocation domain is selected
+    /// ([`Interpreter::runtime_tag`]).
+    pub fn new_runtime_object(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        position: usize,
+        len: usize,
+    ) -> Result<Oop, VmError> {
+        let class = self.require_class(position)?;
+        let tag = self.runtime_tag(process)?;
+        self.alloc(
+            heap,
+            process,
+            AllocRequest::pointers(class, len).with_tag(tag),
+        )
+    }
+
+    /// A fresh `Array` of `len` nils the runtime creates for the execution itself (ADR-018 C.2):
+    /// in the home region whatever allocation domain is selected.
+    pub fn new_runtime_array(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        len: usize,
+    ) -> Result<Oop, VmError> {
+        self.new_runtime_object(heap, process, well_known_classes::ARRAY, len)
+    }
+
     /// A completed byte value (String, Symbol, ByteArray) of well-known class `position`.
     pub fn new_byte_value(
         &mut self,
@@ -395,7 +425,10 @@ impl Interpreter {
     }
 
     /// As [`Interpreter::new_byte_value`], allocated with the class of the obligation it serves
-    /// (ADR-011 G: the failure encoder's copies are `AllocationClass::Reporting`).
+    /// (ADR-011 G: the failure encoder's copies are `AllocationClass::Reporting`). The value is
+    /// completed at once, so it is never fresh storage: it takes the home region's tag
+    /// ([`Interpreter::runtime_tag`], ADR-018 C.2) whatever is selected and is charged to no
+    /// lease's quota.
     pub fn new_byte_value_in(
         &mut self,
         heap: &mut Heap,
@@ -405,7 +438,7 @@ impl Interpreter {
         alloc_class: mt_core::AllocationClass,
     ) -> Result<Oop, VmError> {
         let class = self.require_class(position)?;
-        let tag = self.alloc_tag(process)?;
+        let tag = self.runtime_tag(process)?;
         let oop = self.alloc(
             heap,
             process,
@@ -538,7 +571,9 @@ impl Interpreter {
         Ok(grown)
     }
 
-    /// Copies `array`'s first `len` slots into a fresh application `Array`.
+    /// Copies `array`'s first `len` slots into a fresh application `Array` in the process's
+    /// allocation domain; under a selected allocation lease each copied reference is validated for
+    /// the destination (ADR-018 C.3, [`Interpreter::fill_slot`]).
     pub fn copy_array(
         &mut self,
         heap: &mut Heap,
@@ -546,9 +581,33 @@ impl Interpreter {
         array: Oop,
         len: usize,
     ) -> Result<Oop, VmError> {
+        let rule = self.fill_rule(process);
         self.scratch.push(array);
-        let copy = self.new_array(heap, process, len)?;
+        let copy = self.new_array(heap, process, len);
         let array = self.scratch.pop().expect("pushed above");
+        let copy = copy?;
+        for i in 0..len {
+            let v = rt_slot(heap, array, i)?;
+            self.fill_slot(heap, rule, copy, i, v)?;
+        }
+        Ok(copy)
+    }
+
+    /// As [`copy_array`](Self::copy_array) for a copy the runtime makes for its own protocol —
+    /// the parts of a registration's descriptor (ADR-018 C.2) —: in the process's home region
+    /// whatever allocation domain is selected, so a registration made under a lease cannot fail
+    /// after its effect.
+    pub fn copy_runtime_array(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        array: Oop,
+        len: usize,
+    ) -> Result<Oop, VmError> {
+        self.scratch.push(array);
+        let copy = self.new_runtime_array(heap, process, len);
+        let array = self.scratch.pop().expect("pushed above");
+        let copy = copy?;
         for i in 0..len {
             let v = rt_slot(heap, array, i)?;
             rt_set_slot(heap, copy, i, v)?;

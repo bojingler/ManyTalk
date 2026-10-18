@@ -445,6 +445,15 @@ refusals of C.8 (`BorrowConflict` for resizes, completion, registration, unregis
 transfer-unit definition of lent storage), and the borrow and plan coverage of `validate_result`
 and `validate_structured`; WS-A8 starts from this slice.
 
+WS-A8 progress (allocation leases; ADR-018 "Implementation notes (WS-A8)"): slice A8.1 done
+(2026-10-18) — allocation leases as fresh subdivisions with their grants and records, accepted
+with a plan's borrows all or none (`install_plan`), the slow path's fresh arm (the holder alone,
+its writes validated for the destination), selection by `allocateDuring:`, the objects the
+runtime creates kept in the home region under any selection, and the fill audit of C.3
+(`shallowCopy` and the array copies validated, a refused fill signalled as `BoundaryViolation`).
+Rust tests and an executor test over the kernel image (also under collector stress) cover it;
+`AllocationLeaseTest` the request values.
+
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;
 Companion §6 structured-admission bullets; §33.6 examples 1–3, 8, 12–14, 23, 27–29;

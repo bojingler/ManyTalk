@@ -84,7 +84,10 @@ pub fn region_create(
     if let Some(actor) = principal.actor {
         interp.ledger.add_actor_region(actor, region.0);
     }
-    let tag = interp.alloc_tag(process)?;
+    // The descriptor and the owner-bound handle are the region's capability objects, which the
+    // runtime creates for the execution itself (ADR-018 C.2): in the home region whatever
+    // allocation domain is selected, never destination-owned under a lease.
+    let tag = interp.runtime_tag(process)?;
     let mark = interp.scratch.len();
     let descriptor = interp.alloc_instance(heap, process, descriptor_class, 0, tag)?;
     if heap.len(descriptor) < region_descriptor_object::PLACEHOLDER_REGION_ID + 1 {
@@ -232,7 +235,10 @@ pub fn allocation_domain_current(
 
 /// `AllocationDomain class >> privateSelect:` (§4.12.2): `nil` restores the process's own
 /// region; a `RegionControl` of a region the process owns (and that is not sealed) becomes the
-/// default allocation domain. Other authorities fail into `OwnershipError`.
+/// default allocation domain; so does a live `AllocationLease` for its designated holder (ADR-018
+/// C.2, §4.21.4; WS-A8): every allocation the program makes then carries the lease's fresh tag,
+/// `OwnershipError` for anyone else and for a returned lease, `RegionSealed` for a sealed
+/// destination. Other authorities fail into `OwnershipError`.
 pub fn allocation_domain_select(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -244,6 +250,9 @@ pub fn allocation_domain_select(
         process.authority.set_selection(None);
         process.alloc_authorities.clear();
         return Ok(PrimResult::Return(call.receiver(process)));
+    }
+    if let Some(handle) = interp.allocation_lease_of(heap, authority) {
+        return crate::allocation::select_lease(interp, heap, process, call, handle);
     }
     let Some(region) = control_region(interp, heap, authority)? else {
         return Ok(PrimResult::Fail);
@@ -692,7 +701,10 @@ pub fn region_register_disjoint_ranges(
             return Ok(out);
         }
     }
-    let results = interp.new_array(heap, process, count)?;
+    // The answer holds descriptors of the caller's own storage: a runtime-made result of the
+    // registration protocol, in the home region whatever is selected (ADR-018 C.2), so that a
+    // registration under an allocation lease never fails after its effect.
+    let results = interp.new_runtime_array(heap, process, count)?;
     let mark = interp.scratch.len();
     interp.scratch.push(results);
     for (i, &(_, first, len)) in parsed.iter().enumerate() {
@@ -785,7 +797,7 @@ pub fn region_register_subregion(
         let member = rt_slot(heap, members, i)?;
         heap.set_tag(member, subdivision.tag());
     }
-    let parts = interp.copy_array(heap, process, members, count)?;
+    let parts = interp.copy_runtime_array(heap, process, members, count)?;
     let descriptor = new_descriptor(
         interp,
         heap,
@@ -870,7 +882,8 @@ pub fn region_registered_footprints(
         })
         .map(|(i, _)| i)
         .collect();
-    let result = interp.new_array(heap, process, valid.len())?;
+    // Descriptors of the owner's own storage: in the home region (ADR-018 C.2).
+    let result = interp.new_runtime_array(heap, process, valid.len())?;
     let control = call.receiver(process);
     let list = rt_slot(heap, control, rc::PLACEHOLDER_FOOTPRINTS)?;
     for (k, &i) in valid.iter().enumerate() {
@@ -1001,7 +1014,7 @@ pub fn footprint_union(
     let Ok(id) = interp.authority.create_union(region, &ids) else {
         return Ok(PrimResult::Fail);
     };
-    let parts = interp.copy_array(heap, process, footprints, heap.len(footprints))?;
+    let parts = interp.copy_runtime_array(heap, process, footprints, heap.len(footprints))?;
     let control = interp.authority.region_control(region);
     let descriptor = new_descriptor(
         interp,

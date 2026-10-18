@@ -642,7 +642,10 @@ impl Interpreter {
         self.send(heap, process, signal, 0, None)
     }
 
-    /// A fresh instance of exception `class` whose `messageText` is `message`.
+    /// A fresh instance of exception `class` whose `messageText` is `message`, in the process's
+    /// home region whatever allocation domain is selected: an exception the runtime signals is an
+    /// object it creates for the execution itself (ADR-018 C.2), so a quota spent under a lease
+    /// never keeps the runtime from signalling `ResourceExhausted` (C.6).
     pub fn new_exception(
         &mut self,
         heap: &mut Heap,
@@ -653,7 +656,7 @@ impl Interpreter {
         let text = self.new_string(heap, process, message)?;
         let mark = self.scratch.len();
         self.scratch.push(text);
-        let tag = self.alloc_tag(process)?;
+        let tag = self.runtime_tag(process)?;
         let exception = self.alloc_instance(heap, process, class, 0, tag)?;
         let text = self.scratch[mark];
         self.scratch.truncate(mark);

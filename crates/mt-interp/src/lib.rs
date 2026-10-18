@@ -38,6 +38,13 @@
 //!   `behaviorRemoveSelector` bump the epoch, which invalidates every entry (§28.3).
 //! - **Primitive failure falls through** to the method body; a marker primitive
 //!   (`unwindMarker`, `handlerMarker`) always fails and stamps the activation with its marker.
+//! - **The allocation path follows the selection for the program only** (ADR-018 C.2–C.3;
+//!   [`allocation`]). What the program allocates takes [`Interpreter::alloc_tag`] — under a
+//!   selected allocation lease its fresh storage —, what the runtime creates for the execution
+//!   (closures, the exceptions it signals, reflective messages, templates, capability objects,
+//!   values it completes at once) takes [`Interpreter::runtime_tag`], the home region's. A
+//!   primitive filling storage it allocated under a lease validates each stored reference
+//!   ([`Interpreter::fill_slot`]); a refusal is signalled at the send as `BoundaryViolation`.
 //!
 //! - **Waits are re-executed sends** (ADR-011 B.2). A primitive whose condition is unsatisfied
 //!   registers the waiter and answers [`PrimResult::Park`]; `send` pushes a
@@ -77,6 +84,7 @@
 pub mod actor_diagnostics;
 pub mod actor_persistence;
 pub mod actors;
+pub mod allocation;
 pub mod blocks;
 pub mod capture;
 pub mod exec;
@@ -102,6 +110,7 @@ use mt_process::{Process, Termination, WaitReason};
 use mt_sched::{Mode, Scheduler};
 use mt_values::{KnownClasses, Values};
 
+pub use allocation::{LeaseHandle, PlanRefusal};
 pub use executor::{Executor, Run};
 pub use primitives::{
     FootprintCoverage, GrantSet, LeaseReturn, PrimCall, PrimResult, PrimitiveEntry,
@@ -168,6 +177,10 @@ pub enum VmError {
     /// The allocation path refused a tag (ADR-018 A.7): fatal until WS-A8 signals
     /// `ResourceExhausted` in the allocating process instead (C.6).
     AllocFault(AllocFault),
+    /// A primitive's fill of storage it allocated under a selected allocation lease refused a
+    /// reference the destination's graph may not hold (ADR-018 C.3): nothing was stored, and the
+    /// send signals `BoundaryViolation` in the allocating process.
+    FillRefused(mt_authority::Violation),
 }
 
 impl From<AllocError> for VmError {
@@ -203,6 +216,9 @@ impl std::fmt::Display for VmError {
             VmError::StackUnderflow => f.write_str("operand stack underflow"),
             VmError::AdmissionExhausted => f.write_str("the admission ledger is exhausted"),
             VmError::AllocFault(e) => write!(f, "allocation refused: {e}"),
+            VmError::FillRefused(v) => {
+                write!(f, "a fill of fresh storage refused: {}", v.describe())
+            }
         }
     }
 }

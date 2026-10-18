@@ -1,0 +1,948 @@
+//! Allocation leases and their fresh storage (ADR-018 C; §4.21–4.22; WS-A8): what the authority
+//! tables know of an accepted allocation lease — its fresh subdivision of the destination region,
+//! its holder, its accepted redelegation depth and the lease carrying its tree's quota — and the
+//! verdict of the barrier's slow path for fresh storage (B.4 step 2).
+//!
+//! **Acceptance** (C.1, B.3). [`AuthorityTables::validate_allocations`] checks a plan's allocation
+//! requests without effect under the read lock: an owner-issued request (`into:`) needs an
+//! existing, unsealed region of the issuer's process or actor domain (`OwnershipError`,
+//! `RegionSealed`); a redelegation (`fromLease:`) needs a live source lease held by the issuer and
+//! a remaining depth that fits ([`AllocationRefusalKind::DepthExceeded`], §4.22.12.4); a live
+//! whole-region grant over the destination — read-only to anyone, exclusive to another holder —
+//! forbids the growth (`BorrowConflict`, §4.21.6), and so does such a borrow in the same plan
+//! (`InvalidFootprint`). [`AuthorityTables::reserve_allocations`] secures one tag credit per lease
+//! (D.2, G.3) and the tables' capacity; [`AuthorityTables::install_allocations`] creates each
+//! lease's fresh subdivision `Fresh(lease)` — under the destination's root, or under the source
+//! lease's fresh subdivision for a redelegation — and installs its grant ([`Coverage::Fresh`])
+//! beside the borrows, allocation-free on the reserved capacity: the acceptance point, which the
+//! caller runs under the write lock together with the borrows' (`install_grants`), so a plan's
+//! grants are established all or none.
+//!
+//! **Fresh storage** (C.2, B.4 step 2). Every object allocated under a selected lease carries its
+//! fresh subdivision's tag and belongs to the destination region from allocation on (§4.21.5). The
+//! nearest ancestor-or-self subdivision of kind `Fresh(l)` whose lease `l` is live decides an
+//! access to it: `l`'s holder is admitted ([`Verdict::Lease`] of the destination's domain, so its
+//! writes are validated for the destination, B.4 step 5), everyone else — the destination owner,
+//! siblings, descendants and ancestors — is refused through every alias (§4.21.5, §4.22.5),
+//! subject to the range grants of temporary footprints (step 4).
+//!
+//! **Consolidation** (C.4, §4.22.6). A lease ends by removal: once its grant is gone its fresh
+//! subdivision names a dead lease, so the walk passes it and reaches the issuing lease's fresh
+//! subdivision — its holder now reaches the surviving objects — or, past the outermost lease, no
+//! live lease at all: the destination region and its owner. No object is relabelled and nothing is
+//! re-parented, so identity, membership and ownership are unchanged, and the return stays
+//! allocation-free (§27.6.8).
+
+use std::collections::HashMap;
+use std::hash::BuildHasherDefault;
+
+use mt_core::{ErrorCategory, LeaseIdx, Pid, Tag};
+use mt_ledger::{GrantClass, LeaseKind};
+
+use crate::barrier::AccessFault;
+use crate::context::AuthorityContext;
+use crate::grants::{Coverage, Delegation, Grant, GrantRequest, Verdict};
+use crate::tables::{
+    AuthorityTables, Domain, FootprintId, IdHasher, Principal, RegionId, SubdivisionId,
+    SubdivisionKind, TagSpaceExhausted,
+};
+
+/// The footprint an allocation lease's grant names: none. Footprint ids are issued from 0 and
+/// never reach it, so no registration is ever "lent" through an allocation lease.
+pub const NO_FOOTPRINT: FootprintId = FootprintId(u32::MAX);
+
+/// The deepest redelegation depth a request may ask for (the ledger keeps it in a byte, ADR-018
+/// B.2): far beyond any finite parallelism budget (§4.22.12.2).
+pub const MAX_REDELEGATION_DEPTH: u32 = u8::MAX as u32;
+
+/// What the tables know of one live allocation lease (ADR-018 C.1, C.5–C.7).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AllocationLeaseRecord {
+    /// The lease's fresh subdivision (`SubdivisionKind::Fresh(lease)`).
+    pub fresh: SubdivisionId,
+    /// The destination region.
+    pub region: RegionId,
+    /// The holder's pid.
+    pub holder: Pid,
+    /// The accepted remaining redelegation depth (§4.22.12.3).
+    pub depth: u8,
+    /// The lease carrying the tree's quota (C.6): this lease for an owner-issued request with a
+    /// quota, the source's for a redelegation, `None` for an unquoted tree.
+    pub quota: Option<LeaseIdx>,
+    /// The lease it was redelegated from, `None` for an owner-issued lease.
+    pub parent: Option<LeaseIdx>,
+}
+
+/// The allocation leases of the authority tables (ADR-018 C), beside the grant table: one record
+/// per live lease. Behind the tables' lock like everything else in them.
+#[derive(Debug, Default)]
+pub(crate) struct FreshTable {
+    leases: HashMap<LeaseIdx, AllocationLeaseRecord, BuildHasherDefault<IdHasher>>,
+}
+
+/// One allocation request of a plan, resolved for acceptance (ADR-018 C.1, B.3 step 1): its
+/// designated holder and either a destination (`AllocationRequest into:named:`, §4.21.2) or a
+/// source lease (`fromLease:named:`, §4.22.3), with the requested depth and quota. Validation
+/// fills the resolved fields, installation the fresh subdivision. Holds no oops: a destination is
+/// a region id (the request's `RegionDescriptor` names it), a source a lease index.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AllocationGrantRequest {
+    /// The designated holder's pid.
+    pub holder: Pid,
+    /// The destination region of an owner-issued request; `None` for a redelegation, which
+    /// inherits its source's (§4.22.3).
+    pub destination: Option<RegionId>,
+    /// The issuing lease of a redelegation; `None` for an owner-issued request.
+    pub source: Option<LeaseIdx>,
+    /// The requested redelegation depth; `None` takes the default — 0 for an owner-issued request
+    /// (§4.21.2), the source's remaining depth less one for a redelegation (§4.22.3).
+    pub depth: Option<u32>,
+    /// The quota in words of fresh storage for the whole lease tree (C.6), an owner-issued
+    /// request's only.
+    pub quota: Option<u64>,
+    /// Resolved by validation: the destination region (inherited for a redelegation).
+    pub region: Option<RegionId>,
+    /// Resolved by validation: the subdivision the fresh one hangs under — the destination's root,
+    /// or the source lease's fresh subdivision (C.1).
+    pub parent_sub: Option<SubdivisionId>,
+    /// Resolved by validation: the accepted remaining depth.
+    pub accepted_depth: u8,
+    /// Resolved by validation (the source's quota lease) and installation (the lease itself for
+    /// an owner-issued request with a quota): the lease carrying the tree's quota.
+    pub quota_root: Option<LeaseIdx>,
+    /// Filled by installation: the lease's fresh subdivision.
+    pub fresh: Option<SubdivisionId>,
+}
+
+impl AllocationGrantRequest {
+    /// An owner-issued request of a lease into `region` for `holder` (`into:named:`), depth 0,
+    /// unquoted.
+    pub fn into(holder: Pid, region: RegionId) -> AllocationGrantRequest {
+        AllocationGrantRequest {
+            holder,
+            destination: Some(region),
+            source: None,
+            depth: None,
+            quota: None,
+            region: None,
+            parent_sub: None,
+            accepted_depth: 0,
+            quota_root: None,
+            fresh: None,
+        }
+    }
+
+    /// A redelegation of `source` to `holder` (`fromLease:named:`), at the source's depth less
+    /// one.
+    pub fn from_lease(holder: Pid, source: LeaseIdx) -> AllocationGrantRequest {
+        AllocationGrantRequest {
+            destination: None,
+            source: Some(source),
+            ..AllocationGrantRequest::into(holder, RegionId(0))
+        }
+    }
+
+    /// The same request with the redelegation depth `depth` (`redelegationDepth:`, §4.22.2).
+    pub fn with_depth(self, depth: u32) -> AllocationGrantRequest {
+        AllocationGrantRequest {
+            depth: Some(depth),
+            ..self
+        }
+    }
+
+    /// The same request with a quota of `words` (`withQuota:`, C.6).
+    pub fn with_quota(self, words: u64) -> AllocationGrantRequest {
+        AllocationGrantRequest {
+            quota: Some(words),
+            ..self
+        }
+    }
+}
+
+/// Why an allocation request was refused (C.1; before any effect).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AllocationRefusalKind {
+    /// One of §4.11.4's categories: `OwnershipError` (no allocation authority over the
+    /// destination, an ineligible destination, a source lease the issuer does not hold or that
+    /// returned), `RegionSealed`, `BorrowConflict` (a live whole-region grant forbids the growth)
+    /// or `InvalidFootprint` (such a borrow in the same plan).
+    Category(ErrorCategory),
+    /// The source lease's remaining depth does not permit the redelegation (§4.22.12.4): the
+    /// corpus signals `AllocationDelegationDepthExceeded`, never memory exhaustion.
+    DepthExceeded,
+    /// A malformed request (a quota on a redelegation, a depth beyond
+    /// [`MAX_REDELEGATION_DEPTH`]): the corpus signals `InvalidArgument`.
+    InvalidArgument,
+}
+
+/// A refused allocation request (C.1): what, which request of the plan, and why.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct AllocationRefusal {
+    /// What kind of refusal.
+    pub kind: AllocationRefusalKind,
+    /// The position of the refused request among the plan's allocation requests.
+    pub request: usize,
+    /// Why, for the message text.
+    pub reason: &'static str,
+}
+
+impl AllocationRefusal {
+    const fn category(category: ErrorCategory, request: usize, reason: &'static str) -> Self {
+        AllocationRefusal {
+            kind: AllocationRefusalKind::Category(category),
+            request,
+            reason,
+        }
+    }
+}
+
+/// Whether a range part of `coverage` names `object` (confirmed by identity, B.2).
+fn coverage_names(coverage: &Coverage, object: mt_core::Oop) -> bool {
+    match coverage {
+        Coverage::Range { target, len, .. } => *target == object && *len > 0,
+        Coverage::Union(parts) => parts.iter().any(|p| coverage_names(p, object)),
+        _ => false,
+    }
+}
+
+impl AuthorityTables {
+    /// The live allocation lease `lease`, if any.
+    pub fn allocation_lease(&self, lease: LeaseIdx) -> Option<&AllocationLeaseRecord> {
+        self.fresh.leases.get(&lease)
+    }
+
+    /// How many allocation leases live (diagnostics).
+    pub fn allocation_lease_count(&self) -> usize {
+        self.fresh.leases.len()
+    }
+
+    /// The nearest live allocation lease whose fresh subdivision is `sub` or one of its
+    /// ancestors (ADR-018 B.4 step 2, C.4): the lease whose holder alone reaches objects of
+    /// `sub`. `None` when no such lease lives — the subdivision is ordinary storage of its region,
+    /// or fresh storage whose leases all returned and consolidated into the region. One map
+    /// lookup while no allocation lease lives anywhere.
+    pub fn live_fresh_lease(&self, sub: SubdivisionId) -> Option<LeaseIdx> {
+        if self.fresh.leases.is_empty() {
+            return None;
+        }
+        let mut at = Some(sub);
+        while let Some(s) = at {
+            let record = self.subdivision(s.tag())?;
+            if let SubdivisionKind::Fresh(lease) = record.kind
+                && self.fresh.leases.contains_key(&lease)
+            {
+                return Some(lease);
+            }
+            at = record.parent;
+        }
+        None
+    }
+
+    /// The live allocation lease that holds the fresh storage of objects tagged `tag`, with the
+    /// domain of its destination (ADR-018 C.3, F.4): what a primitive filling such an object, or
+    /// the runtime writing a result into it, validates every stored reference against.
+    pub fn fresh_storage_of(&self, tag: Tag) -> Option<(LeaseIdx, Domain)> {
+        let lease = self.live_fresh_lease(SubdivisionId(tag.0))?;
+        let record = self.fresh.leases.get(&lease)?;
+        Some((lease, self.region(record.region)?.domain))
+    }
+
+    /// B.4 step 2 for the barrier's slow path: `Some` when a live allocation lease holds the fresh
+    /// storage of subdivision `sub` (of a region of `domain`) — admitted for its holder as a lease
+    /// verdict of the destination's domain (its writes validated, B.4 step 5), refused for every
+    /// other principal, the destination's owner included —; `None` for storage no live lease
+    /// holds, which the ownership and borrow rules decide (step 3).
+    pub(crate) fn fresh_verdict(
+        &self,
+        ctx: &AuthorityContext,
+        sub: SubdivisionId,
+        domain: Domain,
+    ) -> Option<Result<Verdict, AccessFault>> {
+        let lease = self.live_fresh_lease(sub)?;
+        let holder = self.fresh.leases.get(&lease).map(|r| r.holder);
+        Some(
+            if holder == Some(Pid(ctx.pid)) && ctx.leases.contains(&lease) {
+                Ok(Verdict::Lease(domain))
+            } else {
+                Err(AccessFault::Ownership)
+            },
+        )
+    }
+
+    /// Whether `ctx` completes `object` (tagged `tag`, identity hash `hash`) in its own fresh
+    /// storage (ADR-018 C.8, §4.21.4: an allocation lease "does not change value-construction
+    /// semantics"): a live allocation lease of the context holds the object's storage and no range
+    /// of the object is lent (a temporary footprint's borrow, §4.23.7, keeps its layout stable).
+    /// Fresh storage counts as lent to every other principal — its owner may not relabel it —
+    /// but its holder completes a value it constructed there like any value.
+    pub fn completes_in_own_fresh_storage(
+        &self,
+        ctx: &AuthorityContext,
+        tag: Tag,
+        object: mt_core::Oop,
+        hash: u32,
+    ) -> bool {
+        let Some(lease) = self.live_fresh_lease(SubdivisionId(tag.0)) else {
+            return false;
+        };
+        let held = self
+            .fresh
+            .leases
+            .get(&lease)
+            .is_some_and(|r| r.holder.0 == ctx.pid)
+            && ctx.leases.contains(&lease);
+        held && !self.grants.ranges_of(hash).iter().any(|&l| {
+            self.grants
+                .get(l)
+                .is_some_and(|g| coverage_names(&g.coverage, object))
+        })
+    }
+
+    /// Whether `coverage` covers the whole of `region` (a whole-region footprint, or a union
+    /// part of one): the grants that constrain its growth (§4.21.6).
+    fn covers_whole_region(&self, coverage: &Coverage, region: RegionId) -> bool {
+        let Some(root) = self.region(region).map(|r| r.root_sub) else {
+            return false;
+        };
+        match coverage {
+            Coverage::Subtree(s) => *s == root,
+            Coverage::Union(parts) => parts.iter().any(|p| self.covers_whole_region(p, region)),
+            _ => false,
+        }
+    }
+
+    /// Step 1 of B.3 for a plan's allocation requests (ADR-018 C.1), without effect, in order:
+    /// for an owner-issued request the destination's eligibility and the issuer's authority over
+    /// it — an existing region of a process or actor domain whose principal is the issuer
+    /// (`OwnershipError`; shared, escrowed, discarded and runtime regions are never eligible,
+    /// §4.21.2), unsealed (`RegionSealed`); for a redelegation a live source lease held by the
+    /// issuer (`OwnershipError`, §4.22.3: retaining or copying a lease never lets another
+    /// execution use it) whose remaining depth permits it (`DepthExceeded`, §4.22.12.4) and no
+    /// quota of its own (`InvalidArgument`: the tree's quota is the owner's, §4.22.2); then the
+    /// growth against the live grants over the destination — a whole-region grant that is
+    /// read-only, or exclusive to another holder, forbids it (`BorrowConflict`, §4.21.6) — and
+    /// against `borrows`, the same plan's borrow requests (`InvalidFootprint`). Fills each
+    /// request's resolved fields; a refusal establishes nothing.
+    pub fn validate_allocations(
+        &self,
+        issuer: &AuthorityContext,
+        requests: &mut [AllocationGrantRequest],
+        borrows: &[GrantRequest],
+    ) -> Result<(), AllocationRefusal> {
+        let principal = Principal::of(issuer);
+        for (i, request) in requests.iter_mut().enumerate() {
+            if request.depth.is_some_and(|d| d > MAX_REDELEGATION_DEPTH) {
+                return Err(AllocationRefusal {
+                    kind: AllocationRefusalKind::InvalidArgument,
+                    request: i,
+                    reason: "a redelegation depth is an Integer from 0 to 255",
+                });
+            }
+            let (region, parent_sub, depth, quota_root) = match (
+                request.destination,
+                request.source,
+            ) {
+                (Some(region), None) => {
+                    let Some(record) = self.region(region) else {
+                        return Err(AllocationRefusal::category(
+                            ErrorCategory::OwnershipError,
+                            i,
+                            "the destination region does not exist",
+                        ));
+                    };
+                    if !matches!(record.domain, Domain::Process(_) | Domain::Actor(_)) {
+                        return Err(AllocationRefusal::category(
+                            ErrorCategory::OwnershipError,
+                            i,
+                            "shared, escrowed, discarded and runtime regions are not eligible destinations (§4.21.2)",
+                        ));
+                    }
+                    if !principal.holds(record.domain) {
+                        return Err(AllocationRefusal::category(
+                            ErrorCategory::OwnershipError,
+                            i,
+                            "only the owner of the destination region (or the active turn of its actor) may issue an allocation lease into it (§4.21.2)",
+                        ));
+                    }
+                    if record.sealed.is_some() {
+                        return Err(AllocationRefusal::category(
+                            ErrorCategory::RegionSealed,
+                            i,
+                            "a transfer unit seals the destination region (§4.21.2)",
+                        ));
+                    }
+                    let depth = request.depth.unwrap_or(0) as u8;
+                    (region, record.root_sub, depth, None)
+                }
+                (None, Some(source)) => {
+                    let Some(record) = self.fresh.leases.get(&source) else {
+                        return Err(AllocationRefusal::category(
+                            ErrorCategory::OwnershipError,
+                            i,
+                            "the source allocation lease has returned (§4.22.3)",
+                        ));
+                    };
+                    if record.holder.0 != issuer.pid || !issuer.leases.contains(&source) {
+                        return Err(AllocationRefusal::category(
+                            ErrorCategory::OwnershipError,
+                            i,
+                            "only the designated holder of the source lease may redelegate it (§4.22.3)",
+                        ));
+                    }
+                    if request.quota.is_some() {
+                        return Err(AllocationRefusal {
+                            kind: AllocationRefusalKind::InvalidArgument,
+                            request: i,
+                            reason: "a quota belongs to the owner's request: a redelegated lease charges its tree's (§4.22.2)",
+                        });
+                    }
+                    let Some(remaining) = record.depth.checked_sub(1) else {
+                        return Err(AllocationRefusal {
+                            kind: AllocationRefusalKind::DepthExceeded,
+                            request: i,
+                            reason: "the source lease's remaining redelegation depth is 0 (§4.22.12.4)",
+                        });
+                    };
+                    let depth = request.depth.unwrap_or(u32::from(remaining));
+                    if depth > u32::from(remaining) {
+                        return Err(AllocationRefusal {
+                            kind: AllocationRefusalKind::DepthExceeded,
+                            request: i,
+                            reason: "the requested depth exceeds the source lease's remaining depth less one (§4.22.2)",
+                        });
+                    }
+                    if self
+                        .region(record.region)
+                        .is_none_or(|r| r.sealed.is_some())
+                    {
+                        return Err(AllocationRefusal::category(
+                            ErrorCategory::RegionSealed,
+                            i,
+                            "the destination region is no longer eligible (§4.22.4)",
+                        ));
+                    }
+                    (record.region, record.fresh, depth as u8, record.quota)
+                }
+                _ => {
+                    return Err(AllocationRefusal {
+                        kind: AllocationRefusalKind::InvalidArgument,
+                        request: i,
+                        reason: "an allocation request names either a destination or a source lease",
+                    });
+                }
+            };
+            // §4.21.6: a read-only whole-region grant forbids membership growth; an exclusive one
+            // to another holder conflicts with it. A lease's fresh subdivision lies outside every
+            // registered subregion, so narrower grants are compatible.
+            let designated = request.holder;
+            let blocks = |kind: LeaseKind, holder: Pid| match kind {
+                LeaseKind::ReadOnly => true,
+                LeaseKind::Exclusive => holder != designated,
+                LeaseKind::Allocation => false,
+            };
+            for &lease in self.grants.of_region(region) {
+                if let Some(g) = self.grants.get(lease)
+                    && blocks(g.kind, g.holder)
+                    && self.covers_whole_region(&g.coverage, region)
+                {
+                    return Err(AllocationRefusal::category(
+                        ErrorCategory::BorrowConflict,
+                        i,
+                        "a live whole-region grant over the destination forbids its growth (§4.21.6)",
+                    ));
+                }
+            }
+            if borrows.iter().any(|b| {
+                b.region == Some(region)
+                    && blocks(b.kind, b.holder)
+                    && self.covers_whole_region(&b.coverage, region)
+            }) {
+                return Err(AllocationRefusal::category(
+                    ErrorCategory::InvalidFootprint,
+                    i,
+                    "a whole-region borrow of the same plan forbids the destination's growth (§4.21.6)",
+                ));
+            }
+            request.region = Some(region);
+            request.parent_sub = Some(parent_sub);
+            request.accepted_depth = depth;
+            request.quota_root = quota_root;
+        }
+        Ok(())
+    }
+
+    /// Step 2 of B.3 for validated allocation requests (ADR-018 D.2, G.3): one tag credit per
+    /// lease — its fresh subdivision's tag, so that the acceptance cannot fail for want of a tag
+    /// (`TagSpaceExhausted` before any effect otherwise) — and the tables' capacity for the
+    /// subdivisions, records and grants, so that [`install_allocations`](Self::install_allocations)
+    /// allocates nothing. A plan that is then refused hands the credits back
+    /// ([`release_allocations`](Self::release_allocations)).
+    pub fn reserve_allocations(
+        &mut self,
+        requests: &[AllocationGrantRequest],
+    ) -> Result<(), TagSpaceExhausted> {
+        let n = requests.len();
+        if n == 0 {
+            return Ok(());
+        }
+        self.reserve_tag_credits(n as u32)?;
+        self.fresh.leases.reserve(n);
+        self.reserve_subdivisions(n);
+        for request in requests {
+            if let Some(parent) = request.parent_sub {
+                self.reserve_children(parent, n);
+            }
+            if let Some(region) = request.region {
+                self.grants.reserve_entries(n, Some(region), request.holder);
+            }
+        }
+        Ok(())
+    }
+
+    /// Hands back the tag credits [`reserve_allocations`](Self::reserve_allocations) secured for
+    /// a plan that was not accepted (one atomic decrement, D.3).
+    pub fn release_allocations(&self, requests: &[AllocationGrantRequest]) {
+        self.return_tag_credits(requests.len() as u32);
+    }
+
+    /// The tables' half of B.3 step 4 for allocation requests [`validate_allocations`] resolved
+    /// under the same write lock: each request's fresh subdivision, from its tag credit, under its
+    /// parent — the destination's root or the source lease's fresh subdivision (C.1), so
+    /// siblings' footprints are distinct by construction (§4.21.6) and consolidation needs no
+    /// re-parenting (C.4) — its record and its grant, under `leases` (the indices the ledger's
+    /// reservation pre-assigned, in request order). Cannot fail and allocates nothing after
+    /// [`reserve_allocations`](Self::reserve_allocations).
+    ///
+    /// [`validate_allocations`]: Self::validate_allocations
+    pub fn install_allocations(
+        &mut self,
+        requests: &mut [AllocationGrantRequest],
+        leases: &[LeaseIdx],
+    ) {
+        assert_eq!(
+            requests.len(),
+            leases.len(),
+            "one pre-assigned lease index per allocation request"
+        );
+        for (request, &lease) in requests.iter_mut().zip(leases) {
+            let (Some(region), Some(parent)) = (request.region, request.parent_sub) else {
+                panic!("install_allocations without validate_allocations");
+            };
+            // The credit reserved at step 2 becomes this subdivision's tag.
+            self.return_tag_credits(1);
+            let fresh = self.new_subdivision(region, Some(parent), SubdivisionKind::Fresh(lease));
+            let quota = match request.quota {
+                Some(_) => Some(lease),
+                None => request.quota_root,
+            };
+            self.fresh.leases.insert(
+                lease,
+                AllocationLeaseRecord {
+                    fresh,
+                    region,
+                    holder: request.holder,
+                    depth: request.accepted_depth,
+                    quota,
+                    parent: request.source,
+                },
+            );
+            self.grants.insert(Grant {
+                lease,
+                kind: LeaseKind::Allocation,
+                class: GrantClass::Ordinary,
+                holder: request.holder,
+                delegation: Delegation::None,
+                coverage: Coverage::Fresh(fresh),
+                parent: request.source,
+                region: Some(region),
+                footprint: NO_FOOTPRINT,
+            });
+            request.fresh = Some(fresh);
+            request.quota_root = quota;
+        }
+    }
+
+    /// Ends the allocation lease `lease` in the tables (ADR-018 B.6, C.4), called by
+    /// [`remove_grant`](Self::remove_grant) once its grant is gone: the record leaves, so its fresh
+    /// subdivision names a dead lease and consolidates into the issuing lease's — or, for the
+    /// outermost lease, into the destination region. Allocates nothing.
+    pub(crate) fn end_allocation_lease(&mut self, lease: LeaseIdx) {
+        self.fresh.leases.remove(&lease);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::context::Access;
+    use crate::grants::GrantRefusal;
+    use mt_core::{ActorId, Oop};
+
+    struct World {
+        t: AuthorityTables,
+        region: RegionId,
+        root: SubdivisionId,
+        owner: AuthorityContext,
+    }
+
+    /// A region of process 1 with a registered subregion, as the owner sees it.
+    fn world() -> World {
+        let mut t = AuthorityTables::new();
+        let region = t.create_region(Domain::Process(1));
+        let root = SubdivisionId(t.root_tag(region).0);
+        let owner = AuthorityContext::new(1, region, root);
+        World {
+            t,
+            region,
+            root,
+            owner,
+        }
+    }
+
+    fn lease(slot: u32) -> LeaseIdx {
+        LeaseIdx::new(slot, 0)
+    }
+
+    /// The context of holder `pid` (its own home elsewhere) with `leases`.
+    fn holder(pid: u64, leases: &[LeaseIdx]) -> AuthorityContext {
+        let mut ctx = AuthorityContext::new(pid, RegionId(77), SubdivisionId(77));
+        ctx.leases = leases.to_vec();
+        ctx
+    }
+
+    impl World {
+        /// Validates, reserves and installs `requests` issued by `issuer` under leases
+        /// `first..`, the installation under the allocation guard (B.3: allocation-free on the
+        /// reserved capacity).
+        fn accept(
+            &mut self,
+            issuer: &AuthorityContext,
+            mut requests: Vec<AllocationGrantRequest>,
+            first: u32,
+        ) -> Result<Vec<(LeaseIdx, SubdivisionId)>, AllocationRefusal> {
+            self.t.validate_allocations(issuer, &mut requests, &[])?;
+            self.t.reserve_allocations(&requests).unwrap();
+            let leases: Vec<LeaseIdx> = (0..requests.len() as u32)
+                .map(|i| lease(first + i))
+                .collect();
+            {
+                let _zone = mt_core::NoAllocZone::enter();
+                self.t.install_allocations(&mut requests, &leases);
+            }
+            Ok(leases
+                .into_iter()
+                .zip(requests.iter().map(|r| r.fresh.unwrap()))
+                .collect())
+        }
+    }
+
+    #[test]
+    fn fresh_storage_admits_its_holder_only() {
+        // C.2, B.4 step 2 (§4.21.5): the holder reaches its fresh storage, writes validated for
+        // the destination's domain; the destination owner, another child and a process naming the
+        // lease without holding it are refused; the region's existing storage stays the owner's
+        // alone (§4.21.6, F-34.3-097).
+        let mut w = world();
+        let owner = w.owner.clone();
+        let accepted = w
+            .accept(
+                &owner,
+                vec![AllocationGrantRequest::into(Pid(7), w.region)],
+                0,
+            )
+            .unwrap();
+        let (l, fresh) = accepted[0];
+        assert_eq!(w.t.subdivision(fresh.tag()).unwrap().parent, Some(w.root));
+        assert_eq!(
+            w.t.subdivision(fresh.tag()).unwrap().kind,
+            SubdivisionKind::Fresh(l)
+        );
+        assert_eq!(w.t.region_of_tag(fresh.tag()), Some(w.region));
+        let child = holder(7, &[l]);
+        for op in [Access::Read, Access::Write] {
+            assert_eq!(
+                w.t.verdict(&child, fresh.tag(), op),
+                Ok(Verdict::Lease(Domain::Process(1)))
+            );
+            assert_eq!(
+                w.t.verdict(&owner, fresh.tag(), op),
+                Err(AccessFault::Ownership),
+                "the destination owner is excluded while the lease lives"
+            );
+            assert_eq!(
+                w.t.verdict(&holder(8, &[l]), fresh.tag(), op),
+                Err(AccessFault::Ownership),
+                "a lease index in another process's context grants nothing"
+            );
+            assert_eq!(
+                w.t.verdict(&holder(7, &[]), fresh.tag(), op),
+                Err(AccessFault::Ownership),
+                "the holder's pid without the lease in its context"
+            );
+            assert_eq!(
+                w.t.verdict(&child, w.root.tag(), op),
+                Err(AccessFault::Ownership),
+                "the lease grants nothing over the region's existing members"
+            );
+            assert_eq!(w.t.verdict(&owner, w.root.tag(), op), Ok(Verdict::Owner));
+        }
+        assert_eq!(
+            w.t.fresh_storage_of(fresh.tag()),
+            Some((l, Domain::Process(1)))
+        );
+        assert_eq!(w.t.fresh_storage_of(w.root.tag()), None);
+        assert!(
+            w.t.region_has_grants(w.region),
+            "the region does not retire"
+        );
+        let record = w.t.allocation_lease(l).unwrap().clone();
+        assert_eq!(
+            (record.region, record.holder, record.depth, record.parent),
+            (w.region, Pid(7), 0, None)
+        );
+        // The return (B.6): the grant goes, the lease consolidates into the region.
+        let removed = {
+            let _zone = mt_core::NoAllocZone::enter();
+            w.t.remove_grant(l).unwrap()
+        };
+        assert_eq!(removed.kind, LeaseKind::Allocation);
+        assert_eq!(w.t.allocation_lease(l), None);
+        assert_eq!(w.t.live_fresh_lease(fresh), None);
+        for op in [Access::Read, Access::Write] {
+            assert_eq!(w.t.verdict(&owner, fresh.tag(), op), Ok(Verdict::Owner));
+            assert_eq!(
+                w.t.verdict(&child, fresh.tag(), op),
+                Err(AccessFault::Ownership)
+            );
+        }
+        assert_eq!(
+            w.t.subdivision(fresh.tag()).unwrap().parent,
+            Some(w.root),
+            "nothing is re-parented: the subdivision stays where acceptance put it"
+        );
+        assert!(!w.t.region_has_grants(w.region));
+    }
+
+    #[test]
+    fn siblings_receive_distinct_fresh_footprints_that_exclude_each_other() {
+        // §4.21.6, F-34.3-099: one plan, two holders, two fresh subdivisions; neither reaches the
+        // other's storage.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let accepted = w
+            .accept(
+                &owner,
+                vec![
+                    AllocationGrantRequest::into(Pid(7), w.region),
+                    AllocationGrantRequest::into(Pid(8), w.region),
+                ],
+                0,
+            )
+            .unwrap();
+        let ((l1, f1), (l2, f2)) = (accepted[0], accepted[1]);
+        assert_ne!(f1, f2);
+        let (c1, c2) = (holder(7, &[l1]), holder(8, &[l2]));
+        assert_eq!(
+            w.t.verdict(&c1, f1.tag(), Access::Write),
+            Ok(Verdict::Lease(Domain::Process(1)))
+        );
+        assert_eq!(
+            w.t.verdict(&c2, f1.tag(), Access::Read),
+            Err(AccessFault::Ownership)
+        );
+        assert_eq!(
+            w.t.verdict(&c1, f2.tag(), Access::Read),
+            Err(AccessFault::Ownership)
+        );
+        assert_eq!(w.t.allocation_lease_count(), 2);
+    }
+
+    #[test]
+    fn acceptance_checks_the_destination_and_the_whole_region_grants() {
+        // C.1 (§4.21.2, §4.21.6; F-34.3-100): eligibility and the issuer's authority first, then
+        // the grants that forbid growth; a refusal installs nothing.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let mut stranger = vec![AllocationGrantRequest::into(Pid(7), w.region)];
+        let refusal =
+            w.t.validate_allocations(&holder(5, &[]), &mut stranger, &[])
+                .unwrap_err();
+        assert_eq!(
+            refusal.kind,
+            AllocationRefusalKind::Category(ErrorCategory::OwnershipError)
+        );
+        let shared = w.t.shared_region();
+        let mut into_shared = vec![AllocationGrantRequest::into(Pid(7), shared)];
+        assert_eq!(
+            w.t.validate_allocations(&owner, &mut into_shared, &[])
+                .unwrap_err()
+                .kind,
+            AllocationRefusalKind::Category(ErrorCategory::OwnershipError),
+            "the shared region is never a destination"
+        );
+        let mut nowhere = vec![AllocationGrantRequest::into(Pid(7), RegionId(999))];
+        assert_eq!(
+            w.t.validate_allocations(&owner, &mut nowhere, &[])
+                .unwrap_err()
+                .kind,
+            AllocationRefusalKind::Category(ErrorCategory::OwnershipError)
+        );
+        let mut too_deep = vec![AllocationGrantRequest::into(Pid(7), w.region).with_depth(256)];
+        assert_eq!(
+            w.t.validate_allocations(&owner, &mut too_deep, &[])
+                .unwrap_err()
+                .kind,
+            AllocationRefusalKind::InvalidArgument
+        );
+        // A sealed destination.
+        let sealed_region = w.t.create_region(Domain::Process(1));
+        w.t.seal(1, sealed_region).unwrap();
+        let mut into_sealed = vec![AllocationGrantRequest::into(Pid(7), sealed_region)];
+        assert_eq!(
+            w.t.validate_allocations(&owner, &mut into_sealed, &[])
+                .unwrap_err()
+                .kind,
+            AllocationRefusalKind::Category(ErrorCategory::RegionSealed)
+        );
+        // Whole-region grants: read-only to anyone, exclusive to another holder.
+        let whole = w.t.whole_region_footprint(1, w.region).unwrap();
+        let (region, root) = (w.region, w.root);
+        let borrow = |kind, holder| GrantRequest {
+            kind,
+            class: GrantClass::Ordinary,
+            delegation: Delegation::None,
+            footprint: whole,
+            region: Some(region),
+            coverage: Coverage::Subtree(root),
+            holder: Pid(holder),
+            parent: None,
+            manager: false,
+        };
+        for (kind, to) in [(LeaseKind::ReadOnly, 7), (LeaseKind::Exclusive, 8)] {
+            let mut plan = vec![AllocationGrantRequest::into(Pid(7), w.region)];
+            assert_eq!(
+                w.t.validate_allocations(&owner, &mut plan, &[borrow(kind, to)])
+                    .unwrap_err()
+                    .kind,
+                AllocationRefusalKind::Category(ErrorCategory::InvalidFootprint),
+                "the same plan's {kind:?} whole-region borrow to {to}"
+            );
+        }
+        let mut same_holder = vec![AllocationGrantRequest::into(Pid(7), w.region)];
+        assert_eq!(
+            w.t.validate_allocations(&owner, &mut same_holder, &[borrow(LeaseKind::Exclusive, 7)]),
+            Ok(()),
+            "an exclusive grant to the same child may cover existing storage (§4.21.6)"
+        );
+        let mut live = vec![borrow(LeaseKind::ReadOnly, 9)];
+        w.t.reserve_grants(&live);
+        w.t.install_grants(&owner, &mut live, &[lease(40)]).unwrap();
+        let mut later = vec![AllocationGrantRequest::into(Pid(7), w.region)];
+        assert_eq!(
+            w.t.validate_allocations(&owner, &mut later, &[])
+                .unwrap_err()
+                .kind,
+            AllocationRefusalKind::Category(ErrorCategory::BorrowConflict),
+            "a live read-only whole-region grant forbids growth"
+        );
+        w.t.remove_grant(lease(40)).unwrap();
+        assert_eq!(w.t.validate_allocations(&owner, &mut later, &[]), Ok(()));
+        assert_eq!(w.t.allocation_lease_count(), 0, "nothing was installed");
+        // A live allocation lease in turn refuses an overlapping whole-region borrow (B.3), but a
+        // subregion's is compatible: the fresh subdivision lies outside it.
+        let (_, _) = w
+            .accept(
+                &owner,
+                vec![AllocationGrantRequest::into(Pid(7), w.region)],
+                0,
+            )
+            .unwrap()[0];
+        let mut whole_borrow = vec![borrow(LeaseKind::ReadOnly, 9)];
+        let GrantRefusal { category, .. } =
+            w.t.validate_grants(&owner, &mut whole_borrow).unwrap_err();
+        assert_eq!(category, ErrorCategory::BorrowConflict);
+        let (sub, footprint) = w.t.register_subregion(1, w.root).unwrap();
+        let mut narrow = vec![GrantRequest {
+            footprint,
+            coverage: Coverage::Subtree(sub),
+            ..borrow(LeaseKind::Exclusive, 9)
+        }];
+        assert_eq!(w.t.validate_grants(&owner, &mut narrow), Ok(()));
+    }
+
+    #[test]
+    fn a_turn_issues_leases_into_its_actors_regions() {
+        // ADR-018 H, §4.21.2: the turn's principal owns the actor's regions; the same pid outside
+        // the turn does not.
+        let mut t = AuthorityTables::new();
+        let actor = ActorId::new(3, 0);
+        let home = t.create_region(Domain::Actor(actor));
+        let root = SubdivisionId(t.root_tag(home).0);
+        let turn = AuthorityContext::for_turn(4, home, root, actor);
+        let mut requests = vec![AllocationGrantRequest::into(Pid(9), home)];
+        assert_eq!(t.validate_allocations(&turn, &mut requests, &[]), Ok(()));
+        let plain = AuthorityContext::new(4, home, root);
+        assert_eq!(
+            t.validate_allocations(&plain, &mut requests, &[])
+                .unwrap_err()
+                .kind,
+            AllocationRefusalKind::Category(ErrorCategory::OwnershipError)
+        );
+        t.reserve_allocations(&requests).unwrap();
+        t.install_allocations(&mut requests, &[lease(0)]);
+        let fresh = requests[0].fresh.unwrap();
+        assert_eq!(
+            t.verdict(&holder(9, &[lease(0)]), fresh.tag(), Access::Write),
+            Ok(Verdict::Lease(Domain::Actor(actor))),
+            "stores under the lease are validated for the actor's domain"
+        );
+        assert_eq!(
+            t.verdict(&turn, fresh.tag(), Access::Read),
+            Err(AccessFault::Ownership)
+        );
+    }
+
+    #[test]
+    fn acceptance_spends_a_tag_credit_per_lease() {
+        // D.2, G.3: a credit per lease at reservation, turned into the fresh subdivision's tag
+        // at acceptance; a refused plan hands its credits back.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let before = w.t.tag_budget();
+        let mut requests = vec![
+            AllocationGrantRequest::into(Pid(7), w.region),
+            AllocationGrantRequest::into(Pid(8), w.region),
+        ];
+        w.t.validate_allocations(&owner, &mut requests, &[])
+            .unwrap();
+        w.t.reserve_allocations(&requests).unwrap();
+        assert_eq!(w.t.tag_budget().credits, before.credits + 2);
+        assert_eq!(w.t.tag_budget().available(), before.available() - 2);
+        w.t.release_allocations(&requests);
+        assert_eq!(w.t.tag_budget(), before);
+        w.t.reserve_allocations(&requests).unwrap();
+        w.t.install_allocations(&mut requests, &[lease(0), lease(1)]);
+        let after = w.t.tag_budget();
+        assert_eq!(
+            (after.issued, after.credits),
+            (before.issued + 2, before.credits)
+        );
+        assert_eq!(after.available(), before.available() - 2);
+    }
+
+    #[test]
+    fn allocation_grants_hold_no_oops() {
+        // B.2: a fresh coverage is ids only; tracing the tables visits nothing of it.
+        let mut w = world();
+        let owner = w.owner.clone();
+        w.accept(
+            &owner,
+            vec![AllocationGrantRequest::into(Pid(7), w.region)],
+            0,
+        )
+        .unwrap();
+        let mut seen = Vec::new();
+        mt_heap::Roots::trace(&mut w.t, &mut |oop: &mut Oop| seen.push(*oop));
+        assert!(seen.iter().all(|o| o.is_null()), "{seen:?}");
+    }
+}
