@@ -2019,3 +2019,32 @@ its record and handed back when the record is freed.
 **Diagnostics.** `RuntimeDiagnostics scopes` answers read-only rows `{ kind. state. ownerPid.
 positions. unsettled. cancelled }`. `ledgerCounts` keeps its ten elements in round 1 (WS-A6 appends
 the lease counts too; the five elements of J are appended once at the merge).
+
+**Collections (F.1–F.4, G.1's interim; F3.3).**
+
+- The primitives take an **Array receiver**: the corpus methods snapshot any other receiver with
+  `asArray` (its `do:` order) and send the private selector again, which is the structural
+  stability of §11.2 by snapshot; the elements are read through the barrier and copied into the
+  runtime-protected input Array. Each input is judged with `validate_structured` for the pid of the
+  invocation that takes it.
+- The pid block is drawn before the template is judged (`Scheduler::next_pids`, one `fetch_add`,
+  `None` past the 48-bit limit — an addition to `mt-sched`), since the template's judge takes a pid;
+  a refused admission leaves a gap in the pids, which are never reused anyway.
+- `Ledger::claim_positions(scope, &mut [u32]) -> usize` and
+  `Interpreter::materialise_invocation(heap, creator, scope, position, takes_authority)` are the
+  interface WS-A7's drivers use (with `Interpreter::materialise_ready`, which claims in chunks of 64
+  and materialises each). The materialisation takes a `creator` process to keep rooted — the owner
+  at admission, the settled member at readiness —, which a driver, having no process, will replace.
+  Until G.1, the owner materialises every ready position at admission and the worker whose
+  settlement made a reduction position ready materialises it after settlement proper. A
+  materialisation the runtime cannot complete is an operation-level failure (Companion §4.5): the
+  word is set and the claimed position settles cancelled with the others that never started.
+- **`#callbackStarted`** is arrived at by the corpus entry methods `SafeCallable >>
+  privateCallback:`, `privateCallback:with:` and `privateCallback:with:with:` (a `Kernel-Structured`
+  extension), which the runtime activates without a send, as a turn's `runOn:`; a cancellation the
+  operation received before the invocation began is delivered at their first send.
+  `#collectionAdmitted` is arrived at by the join frame's first step (`ScopeRecord::arrived`), since
+  the primitive includes the join and a hold at the façade would follow the whole operation.
+- Results: a `parallelCollect:` callback's result is judged with `validate_result` for the invoker
+  and written into the result Array at settlement proper; a `parallelDo:` callback's is discarded
+  unjudged. The empty operation's cancellation point is `Process::accept_cancellation`.

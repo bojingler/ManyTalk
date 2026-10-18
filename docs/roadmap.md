@@ -442,6 +442,12 @@ ends fatally settles its structured children first (D.6). Children inherit the a
 bindings (E.9, independent children too) and admissions secure tag credits (D.2). `TaskScopeTest`
 (28 tests) passes in both executors, over 1000 parallel seeds and under collector stress. Plans
 with requests wait for WS-F3.6.
+F3.3, parallel collections: done. `parallelCollect:` and `parallelDo:` admit every position at
+once and materialise each invocation as a process of its own when it is claimed — the interface
+WS-A7's drivers take over (`Ledger::claim_positions`, `Interpreter::materialise_invocation`) —,
+deliver the results in input order, a `CollectionFailure` by position or cancellation without a
+partial result, and treat an invocation that cannot start as an operation-level failure
+(`ParallelCollectionTest`, 18 tests).
 
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;

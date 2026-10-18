@@ -1,5 +1,6 @@
 //! Structured execution under the reference executor over the kernel image built from
-//! `corpus/` (ADR-018 D.3, D.6, E, F; WS-F3): settlement of forks without allocation (the debug guards of `mt_heap::guard` and `Interpreter::alloc` are armed in these
+//! `corpus/` (ADR-018 D.3, D.6, E, F; WS-F3): settlement of forks and invocations without
+//! allocation (the debug guards of `mt_heap::guard` and `Interpreter::alloc` are armed in these
 //! tests), a fatal owner settling its structured children before itself (D.6), the scope records
 //! freed, and the whole under collector stress. The image is built once per test binary.
 
@@ -211,6 +212,22 @@ fn scopes_settle_their_forks_into_scoped_results_without_allocating() {
 }
 
 #[test]
+fn collections_settle_their_invocations_into_the_result_array() {
+    let mut s = Session::open(2);
+    assert_eq!(
+        s.int("((1 to: 20) parallelCollect: [ :i | i * i ]) inject: 0 into: [ :a :b | a + b ]"),
+        2870
+    );
+    assert_eq!(
+        s.int("[ (1 to: 6) parallelCollect: [ :i | i = 4 ifTrue: [ 1 / 0 ]. i ] ] on: CollectionFailure do: [ :f | f return: f positions first ]"),
+        3
+    );
+    let counts = s.interp.ledger.counts();
+    assert_eq!((counts.children, counts.scopes), (0, 0));
+    assert_eq!(s.interp.authority.read().tag_budget().credits, 0);
+}
+
+#[test]
 fn a_fatal_owner_settles_its_structured_children_first() {
     // ADR-018 D.6: the owner ends in `Step::Error` while its fork waits; its settlement cancels
     // the fork, waits until it settled — its cleanup ran — frees the scope record, and only
@@ -250,6 +267,10 @@ fn structured_operations_survive_collector_stress() {
     assert_eq!(
         s.int("TaskScope run: [ :scope | | r | r := scope forkAll: { [ 1 ]. [ 2 ]. [ 3 ] }. scope join. (r collect: [ :each | each value ]) inject: 0 into: [ :a :b | a + b ] ]"),
         6
+    );
+    assert_eq!(
+        s.int("((1 to: 5) parallelCollect: [ :i | i + 1 ]) inject: 0 into: [ :a :b | a + b ]"),
+        20
     );
     assert_eq!(
         s.int("[ TaskScope run: [ :scope | scope fork: [ 1 / 0 ]. scope join ] ] on: ScopeFailure do: [ :f | f return: f failures size ]"),

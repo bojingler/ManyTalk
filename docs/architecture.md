@@ -354,6 +354,14 @@ its `ScopeBoundary` marker, and the frame's exit protocol settles the children a
 replaces or delivers the transfer by §10.8 (`mt_interp::structured`). A process that ends in
 `Step::Error` while it owns structured operations parks its settlement until their members have
 settled (D.6).
+A parallel collection is one scope record admitted at once (Companion §4.4): a runtime-protected
+input snapshot, a result Array, a pid block and per position a state byte and the operands its
+invocation takes (`mt_ledger::Topology`). An invocation has no child record: its process is
+materialised when its position is claimed (`Ledger::claim_positions`,
+`Interpreter::materialise_invocation`; until WS-A7's drivers, at admission), carries
+`Process.invocation`, enters at `SafeCallable >> privateCallback:` and settles into its position:
+its result judged for the invoker and written into the result Array, its failure into the
+aggregate. The invoker joins in the same `StructuredJoin` frame as a task scope's owner.
 
 ## 5. Transactions (ADR-006)
 

@@ -42,9 +42,8 @@ pub(crate) const SCOPE_STATE: PrimFn = structured::prim_scope_state;
 pub(crate) const SCOPED_RESULT_VALUE: PrimFn = scoped_result_value;
 /// `ScopedResult >> outcome` (E.7).
 pub(crate) const SCOPED_RESULT_OUTCOME: PrimFn = scoped_result_outcome;
-/// `privateParallel:kind:plan:` of `Collection` and `ValueSequence` (F.2–F.5): fails into its
-/// body until WS-F3.3 registers `structured::prim_collection_run`.
-pub(crate) const COLLECTION_RUN: PrimFn = primitives::not_implemented;
+/// `privateParallel:kind:plan:` of `Collection` and `ValueSequence` (F.2–F.5).
+pub(crate) const COLLECTION_RUN: PrimFn = structured::prim_collection_run;
 /// `privateReduce:initial:structure:plan:` of `Collection` and `ValueSequence` (F.6): fails into
 /// its body until WS-F3.4 registers `structured::prim_reduction_run`.
 pub(crate) const REDUCTION_RUN: PrimFn = primitives::not_implemented;

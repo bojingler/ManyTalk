@@ -1979,7 +1979,8 @@ pub fn prim_collection_run(
     } else if symbol_is(heap, selector, b"do") {
         ScopeKind::Do
     } else if symbol_is(heap, selector, b"collectTransfer") {
-        ScopeKind::CollectTransfer
+        // Transfer collections arrive with WS-F3.5: until then the method body refuses them.
+        return Ok(PrimResult::Fail);
     } else {
         return interp.signal_from_primitive(
             heap,

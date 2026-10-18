@@ -752,6 +752,21 @@ once 0.1.0 is cut at milestone M7.
   `settle_member`, `cancel_scope`, `claim_positions` over a `Topology` of operands and readiness)
   and `Scheduler::next_pids`. `TaskScopeTest` (28 tests, 3 of them under the fault-injection
   build).
+- M4 WS-F3.3, parallel collections (ADR-018 F.1–F.4, F.3, G.1's interim): `parallelCollect:` and
+  `parallelDo:` (and their `under:` forms with snapshot plans) over any collection — snapshot in
+  its `do:` order into a runtime-protected input Array — admit every position at once
+  (`FaultOperation::CollectionAdmit`, `#collectionBeforeAdmission`): the common capture template
+  judged once with a private environment per callback, each input judged for its invocation, the
+  binding snapshot, the result Array in the invoker's allocation domain, a pid block
+  (`Scheduler::next_pids`) and the tag credits; each invocation is a compact position whose
+  process materialises when it is claimed (`Ledger::claim_positions`,
+  `Interpreter::materialise_invocation`, the interface of WS-A7's drivers; until they land, every
+  ready position is materialised at admission) and enters at `SafeCallable >> privateCallback:`
+  (`#callbackStarted`); a result is judged for the invoker and written into its slot at
+  settlement. The join delivers the results in input order, the receiver, a `CollectionFailure`
+  by input position (operation-level failures apart: an invocation that cannot start, row 2), or
+  cancellation without a partial result; empty input answers after the operation's cancellation
+  point. `ParallelCollectionTest` (18 tests, 2 of them under the fault-injection build).
 
 ### Changed
 
