@@ -9,14 +9,33 @@ one linearizable write (and the count with another), so a reader never sees a ha
 bucket. Chains grow with collisions instead of probing across cells, which keeps every operation
 on one cell; choose the bucket count (new:) near the expected number of entries.
 
-Discipline, the ADR-011 default: I have ONE WRITER — the creating principal, by convention — and
-any number of readers. Nothing enforces it in M2: two writers of the same bucket would race on
-the read-rebuild-write of a chain and on the count, because compound updates over several cells
-are not atomic until atomic: (M5; roadmap M5–M6 row). Readers receive the read-only reference
-(readOnly reference, or the view readOnly) and build their own facade with on:; a write through a
-read-only view fails with OwnershipError before anything is inspected (§4.14.2, the primitive's
-own rule). Only the SharedReference crosses a boundary: I am a process-owned facade that each
-side builds over the same reference, like SharedQueue.
+Discipline, the ADR-011 default kept in M3 (ADR-017 open question 10): I have ONE WRITER — the
+creating principal, by convention — and any number of readers. Nothing enforces it: two writers
+of the same bucket would race on the read-rebuild-write of a chain and on the count, because
+compound updates over several cells are not atomic until atomic: (M5; roadmap M5–M6 row); a
+second writer through a read-write reference is a race, not an error. Readers receive the
+read-only reference (readOnly reference, or the view readOnly) and build their own facade with
+on:; a write through a read-only view fails with OwnershipError before anything is inspected
+(§4.14.2, the primitive's own rule). Only the SharedReference crosses a boundary: I am a
+process-owned facade that each side builds over the same reference, like SharedQueue.
+
+Several writers (M3): the multi-writer pattern is not a SharedDictionary but an actor that owns an
+ordinary Dictionary in its behaviour (Kernel-Actors). Writers send it one-way messages, readers
+request it; its turns run one at a time in acceptance order (§13.1, §15.3), so every update — a
+read-modify-write included — is atomic with respect to every other, and keys and values cross as
+the values a message carries (§15.1, §34.1):
+
+	Registry >> at: aKey put: aValue [ ^ entries at: aKey put: aValue ]
+	Registry >> at: aKey default: aValue [ ^ entries at: aKey ifAbsent: [ aValue ] ]
+	Registry >> increment: aKey [ ^ entries at: aKey put: (entries at: aKey ifAbsent: [ 0 ]) + 1 ]
+
+	registry := (Actor spawn: Registry) reference.
+	registry send: #at:put: with: #port with: 8765.                  ""any number of writers""
+	registry send: #increment: with: #hits.
+	(registry request: #at:default: with: #hits with: 0) value          ""a reader""
+
+A request answers a value — a reply cannot carry the actor's Dictionary or any other actor-owned
+object (§15.5) — so a reader that needs many entries asks for them as a value it can build.
 
 I am an Iterable (ADR-010) over my values: do:, keysDo:, keysAndValuesDo:, associationsDo:
 supply the entries bucket by bucket, each bucket read once; the enumeration is a compound read,

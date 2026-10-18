@@ -1,14 +1,14 @@
 "One browser tab's session over an authenticated WebSocketConnection (ADR-008), run by the connection's own Task (ADR-011 H.5; ConnectionTask). Requests have the form { id, op, args }; each is dispatched on op and answered with { id, result } or { id, error: { tag, text } }; server push takes the form { event, data }. run is the task's loop: deliver the transcript text the server queued (pump), handle one message when one is waiting within a short poll (a park of the task, ADR-011 B.3), repeat until the connection ends; step handles one message; close ends the session from the server side.
 
-Transcript. The server takes the text the host device accumulated (Transcript privateTake) once per turn and puts it on this session's SharedQueue when the session is subscribed; the session is the queue's only consumer and pushes each piece as a transcript.output event ({ text }). transcript.subscribe and transcript.unsubscribe switch the events on and off: the subscription is written to the second control cell the server reads (transcriptQueue:control:), so an unsubscribed session is offered nothing and whatever is still queued is dropped. Output written while no session is subscribed is dropped; a session that does not drain its queue (an evaluation in progress) loses the text beyond the queue's capacity (HttpServer class comment).
+Transcript (ADR-017 J). transcript.subscribe creates this session's SharedQueue (transcriptQueueCapacity pieces) once and subscribes its reference with the Transcript service (Transcript subscribe:), which puts every later piece of output on it while it has room — the service is the queue's one producer, the session its one consumer; run pushes each piece as a transcript.output event ({ text }) between two polls. transcript.unsubscribe, and the end of the session, withdraw the subscription (Transcript unsubscribe:, a one-way message, safe in the ensure: of run); whatever is still queued is dropped at the next pump. Output written while the session is not subscribed never reaches it; a session that does not drain its queue (an evaluation in progress) loses the pieces beyond its capacity.
 
-Operations. eval.evaluate with args source evaluates Smalltalk source in this session's task — with the task's authority and allocation domain, blocking this connection only — and answers { printString, className }; session.ping answers pong. The read-only browsing operations of the system browser (namespace code.*, logical reflection through Behavior, ClassDescription, CompiledMethod and the descriptors; nothing is compiled or installed): code.packages answers [{ name, classes }] sorted by name, classes declared at run time counted under (unpackaged); code.classes { package } answers [{ name, superclass, kind, category }] sorted by name, kind being identity, value (a concrete value class) or abstract (a value class without a descriptor); code.class { name } answers { name, superclass, package, category, comment, kind, instanceVariableNames, classVariableNames, classInstanceVariableNames, definition } plus fields, equalityKey, constraints and domain for a value class with a descriptor and escapeSchema ({ tag, delivery, version, fields, omissions, causalLimit }) for an exception class with one, definition being a Tonel-style class header rendered for display (without #type, which the corpus cannot read); code.protocols { class, side } with side instance or class answers [{ name, selectors }] sorted, selectors sorted, the protocol being the method category or as yet unclassified; code.source { class, side, selector } answers { source, category, primitive, pragmas } with source nil in an image built without sources and pragmas as [{ selector, arguments }] (printStrings). lifecycle.self answers the lifecycle facts this session's own process holds authority for (section 8.11.7): { name, priority }. diag.processes is the one diagnostic operation (section 31; ADR-011 H.10): { processes: [{ pid, name, band, state, waitKind, steps }], ledger: { children, childrenCapacity, endpoints, endpointsCapacity, pendingEndpoints, readyEndpoints, abandonedEndpoints, discardedUnits, regions, sharedStorages } }, what RuntimeDiagnostics processes and ledgerCounts answer — implementation observations outside the logical lifecycle APIs, which the page labels as diagnostics; no worker identity, record index or other process's priority is exposed.
+Operations. eval.evaluate with args source evaluates Smalltalk source in this session's task — with the task's authority and allocation domain, blocking this connection only — and answers { printString, className }; session.ping answers pong. The read-only browsing operations of the system browser (namespace code.*, logical reflection through Behavior, ClassDescription, CompiledMethod and the descriptors; nothing is compiled or installed): code.packages answers [{ name, classes }] sorted by name, classes declared at run time counted under (unpackaged); code.classes { package } answers [{ name, superclass, kind, category }] sorted by name, kind being identity, value (a concrete value class) or abstract (a value class without a descriptor); code.class { name } answers { name, superclass, package, category, comment, kind, instanceVariableNames, classVariableNames, classInstanceVariableNames, definition } plus fields, equalityKey, constraints and domain for a value class with a descriptor and escapeSchema ({ tag, delivery, version, fields, omissions, causalLimit }) for an exception class with one, definition being a Tonel-style class header rendered for display (without #type, which the corpus cannot read); code.protocols { class, side } with side instance or class answers [{ name, selectors }] sorted, selectors sorted, the protocol being the method category or as yet unclassified; code.source { class, side, selector } answers { source, category, primitive, pragmas } with source nil in an image built without sources and pragmas as [{ selector, arguments }] (printStrings). lifecycle.self answers the lifecycle facts this session's own process holds authority for (section 8.11.7): { name, priority }. The diagnostic operations (section 31; ADR-011 H.10, ADR-017 F) answer what RuntimeDiagnostics answers — implementation observations outside the logical lifecycle APIs, which the page labels as diagnostics: diag.processes { processes: [{ pid, name, band, pool, state, waitKind, steps }], ledger: { children, childrenCapacity, endpoints, endpointsCapacity, pendingEndpoints, readyEndpoints, abandonedEndpoints, discardedUnits, regions, sharedStorages } } (no worker identity, record index or other process's priority); diag.actors { limit } { total, terminated, actors: [{ name, state, activeTurn, queued, capacity, pendingSenders, turns, failures, referenceHash }] } (section 31.1: counts and pids, never actor contents; at most limit records, 50 by default, the actors that are not terminated first, since a session's actor records are never freed); diag.waitChains { limit } { total, cycles, chains: [{ cycle, edges: [{ pid, actor, waitKind, request, target, targetPid, known }] }] } (the known wait dependencies of processes and actor turns, cycle true where a chain returns to a process or actor already on it, unknown edges marked known false; at most limit chains, the cycles first). server.stop asks the listener actor that serves this connection to stop (ADR-008, ADR-017 J): it answers true first, then sends #stop, which cancels every connection task, this one included, and ends manytalk serve; a session not served by a listener actor answers the error tag unavailable.
 
-Errors. Unknown operations get the error tag unknownOperation, unreadable requests and missing or mistyped arguments badRequest, failed evaluations evaluationFailed with the exception description, an unknown package, class or selector notFound."
+Errors. Unknown operations get the error tag unknownOperation, unreadable requests and missing or mistyped arguments badRequest, failed evaluations evaluationFailed with the exception description, an unknown package, class or selector notFound, server.stop without a listener unavailable."
 Class {
 	#name : #ToolSession,
 	#superclass : #Object,
-	#instVars : [ 'connection', 'subscribed', 'queue', 'control' ],
+	#instVars : [ 'connection', 'subscribed', 'queue', 'listener' ],
 	#category : 'Web-Tools'
 }
 
@@ -21,6 +21,24 @@ ToolSession class >> on: aWebSocketConnection [
 ToolSession class >> pollTimeoutMillis [
 	"How long run waits for a message before serving the transcript queue again: the server's poll slice."
 	^ HttpServer pollTimeoutMillis
+]
+
+{ #category : #constants }
+ToolSession class >> diagnosticsLimit [
+	"How many records diag.actors and diag.waitChains answer without a limit argument: the records of a session's actors are never freed (ADR-017 open question 4), and every answer is rendered as JSON by this session's task."
+	^ 50
+]
+
+{ #category : #constants }
+ToolSession class >> diagnosticsLimitMaximum [
+	"The largest limit argument diag.actors and diag.waitChains accept."
+	^ 1000
+]
+
+{ #category : #constants }
+ToolSession class >> transcriptQueueCapacity [
+	"How many pieces of transcript output this session's queue holds before the Transcript service drops further pieces for it; a session drains its queue at every poll, so only an evaluation in progress lets it fill."
+	^ 256
 ]
 
 { #category : #initialization }
@@ -40,11 +58,22 @@ ToolSession >> isSubscribed [
 	^ subscribed
 ]
 
+{ #category : #accessing }
+ToolSession >> listener [
+	"The reference of the listener actor that serves this connection (server.stop), or nil."
+	^ listener
+]
+
 { #category : #running }
-ToolSession >> transcriptQueue: aSharedQueueOrNil control: aSharedReferenceOrNil [
-	"The fan-out channel of ADR-011 H.5: the consumer side of the queue the server feeds, and the control cells whose second cell tells the server whether to feed it. Without a queue (the tests of the operations) nothing is pushed."
-	queue := aSharedQueueOrNil.
-	control := aSharedReferenceOrNil
+ToolSession >> listener: anActorReferenceOrNil [
+	"The listener actor's reference, set by the connection task (ConnectionTask >> serve)."
+	listener := anActorReferenceOrNil
+]
+
+{ #category : #accessing }
+ToolSession >> transcriptQueue [
+	"The consumer side of this session's transcript queue, or nil before the first transcript.subscribe."
+	^ queue
 ]
 
 { #category : #running }
@@ -126,6 +155,9 @@ ToolSession >> dispatch: op args: args id: id [
 	op = 'session.ping' ifTrue: [ ^ self reply: id result: 'pong' ].
 	op = 'lifecycle.self' ifTrue: [ ^ self reply: id result: self selfDescription ].
 	op = 'diag.processes' ifTrue: [ ^ self reply: id result: self processesDiagnostics ].
+	op = 'diag.actors' ifTrue: [ ^ self actors: args id: id ].
+	op = 'diag.waitChains' ifTrue: [ ^ self waitChains: args id: id ].
+	op = 'server.stop' ifTrue: [ ^ self stopServer: id ].
 	^ self replyError: id tag: 'unknownOperation' text: 'unknown operation ', op
 ]
 
@@ -432,16 +464,19 @@ ToolSession >> send: aDictionary [
 
 { #category : #transcript }
 ToolSession >> subscribeTranscript [
-	"Switch transcript.output events on: from now on the server offers this session every piece of transcript text it takes from the host device (ADR-011 H.5), through the second control cell it reads."
+	"Switch transcript.output events on (ADR-017 J): create this session's queue once and subscribe its reference with the Transcript service, which offers it every later piece of output."
+	subscribed ifTrue: [ ^ self ].
+	queue isNil ifTrue: [ queue := SharedQueue new: self class transcriptQueueCapacity ].
 	subscribed := true.
-	control isNil ifFalse: [ control at: 2 put: true ]
+	Transcript subscribe: queue reference
 ]
 
 { #category : #transcript }
 ToolSession >> unsubscribeTranscript [
-	"Switch transcript.output events off; what is still queued is dropped at the next pump."
+	"Switch transcript.output events off: withdraw the subscription (a one-way message, so this is safe while the session ends); what is still queued is dropped at the next pump."
+	subscribed ifFalse: [ ^ self ].
 	subscribed := false.
-	control isNil ifFalse: [ control at: 2 put: false ]
+	queue isNil ifFalse: [ Transcript unsubscribe: queue reference ]
 ]
 
 { #category : #transcript }
@@ -485,6 +520,126 @@ ToolSession >> describeProcessRow: anArray [
 		at: 'waitKind' put: ((anArray at: 5) isNil ifTrue: [ nil ] ifFalse: [ (anArray at: 5) asString ]);
 		at: 'steps' put: (anArray at: 6);
 		yourself
+]
+
+{ #category : #'operations - diagnostics' }
+ToolSession >> limitArgument: args [
+	"The limit argument of diag.actors and diag.waitChains: a positive Integer up to diagnosticsLimitMaximum, diagnosticsLimit when absent, nil when invalid."
+	| limit |
+	limit := args at: 'limit' ifAbsent: [ ^ self class diagnosticsLimit ].
+	(limit isInteger and: [ limit between: 1 and: self class diagnosticsLimitMaximum ]) ifFalse: [ ^ nil ].
+	^ limit
+]
+
+{ #category : #'operations - diagnostics' }
+ToolSession >> actors: args id: id [
+	"diag.actors: the bounded answer of actorsDiagnosticsLimitedTo:."
+	| limit |
+	limit := self limitArgument: args.
+	limit isNil ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'limit must be an Integer from 1 to ', self class diagnosticsLimitMaximum printString ].
+	self reply: id result: (self actorsDiagnosticsLimitedTo: limit)
+]
+
+{ #category : #'operations - diagnostics' }
+ToolSession >> actorsDiagnostics [
+	"diag.actors with the default limit."
+	^ self actorsDiagnosticsLimitedTo: self class diagnosticsLimit
+]
+
+{ #category : #'operations - diagnostics' }
+ToolSession >> actorsDiagnosticsLimitedTo: limit [
+	"diag.actors: { total, terminated, actors } over RuntimeDiagnostics actors (section 31.1; ADR-017 F.1) — counts and pids, never actor contents. The records of a session's actors are never freed (ADR-017 open question 4), so the answer is bounded: at most limit records, the actors that are not terminated first, then terminated ones, each group in table order; total and terminated count them all."
+	| rows live ended shown |
+	rows := RuntimeDiagnostics actors.
+	live := rows reject: [ :row | (row at: 2) == #terminated ].
+	ended := rows select: [ :row | (row at: 2) == #terminated ].
+	shown := OrderedCollection new.
+	live do: [ :row | shown size < limit ifTrue: [ shown add: (self describeActorRow: row) ] ].
+	ended do: [ :row | shown size < limit ifTrue: [ shown add: (self describeActorRow: row) ] ].
+	^ Dictionary new
+		at: 'total' put: rows size;
+		at: 'terminated' put: ended size;
+		at: 'actors' put: shown asArray;
+		yourself
+]
+
+{ #category : #'operations - diagnostics' }
+ToolSession >> describeActorRow: anArray [
+	"One record of RuntimeDiagnostics actors ({ name. state. activeTurn. queued. capacity. pendingSenders. turns. failures. referenceHash }) as { name, state, activeTurn, queued, capacity, pendingSenders, turns, failures, referenceHash }: the name a String or null, state accepting, closing or terminated, activeTurn the active turn's pid or null, capacity null for an unbounded mailbox, referenceHash the identity hash of the actor's reference (no table index is exposed)."
+	^ Dictionary new
+		at: 'name' put: (anArray at: 1);
+		at: 'state' put: (anArray at: 2) asString;
+		at: 'activeTurn' put: (anArray at: 3);
+		at: 'queued' put: (anArray at: 4);
+		at: 'capacity' put: (anArray at: 5);
+		at: 'pendingSenders' put: (anArray at: 6);
+		at: 'turns' put: (anArray at: 7);
+		at: 'failures' put: (anArray at: 8);
+		at: 'referenceHash' put: (anArray at: 9);
+		yourself
+]
+
+{ #category : #'operations - diagnostics' }
+ToolSession >> waitChains: args id: id [
+	"diag.waitChains: the bounded answer of waitChainsDiagnosticsLimitedTo:."
+	| limit |
+	limit := self limitArgument: args.
+	limit isNil ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'limit must be an Integer from 1 to ', self class diagnosticsLimitMaximum printString ].
+	self reply: id result: (self waitChainsDiagnosticsLimitedTo: limit)
+]
+
+{ #category : #'operations - diagnostics' }
+ToolSession >> waitChainsDiagnostics [
+	"diag.waitChains with the default limit."
+	^ self waitChainsDiagnosticsLimitedTo: self class diagnosticsLimit
+]
+
+{ #category : #'operations - diagnostics' }
+ToolSession >> waitChainsDiagnosticsLimitedTo: limit [
+	"diag.waitChains: { total, cycles, chains } over the known wait chains of RuntimeDiagnostics waitChains (section 31.1; ADR-017 F.2), each chain { cycle, edges }; at most limit chains, the cycles first — the page highlights them —, total and cycles counting them all."
+	| chains cycles others shown |
+	chains := RuntimeDiagnostics waitChains.
+	cycles := chains select: [ :chain | (chain at: 2) == true ].
+	others := chains reject: [ :chain | (chain at: 2) == true ].
+	shown := OrderedCollection new.
+	cycles do: [ :chain | shown size < limit ifTrue: [ shown add: (self describeChain: chain) ] ].
+	others do: [ :chain | shown size < limit ifTrue: [ shown add: (self describeChain: chain) ] ].
+	^ Dictionary new
+		at: 'total' put: chains size;
+		at: 'cycles' put: cycles size;
+		at: 'chains' put: shown asArray;
+		yourself
+]
+
+{ #category : #'operations - diagnostics' }
+ToolSession >> describeChain: anArray [
+	"One chain { edges. cycle } as { cycle, edges }."
+	^ Dictionary new
+		at: 'cycle' put: (anArray at: 2);
+		at: 'edges' put: ((anArray at: 1) collect: [ :edge | self describeWaitEdge: edge ]);
+		yourself
+]
+
+{ #category : #'operations - diagnostics' }
+ToolSession >> describeWaitEdge: anArray [
+	"One edge { pid. actor. waitKind. request. target. targetPid. known } as { pid, actor, waitKind, request, target, targetPid, known }: the waiting process, the actor whose turn it runs (or null), the logical kind of its wait, for a request to an actor whether it is queued or active (pending: a sender waiting for mailbox capacity), the actor waited on, the process the wait depends on, and whether the edge is known (section 31.1: unknown edges — services, sleeps, checkpoints — end their chain)."
+	^ Dictionary new
+		at: 'pid' put: (anArray at: 1);
+		at: 'actor' put: (anArray at: 2);
+		at: 'waitKind' put: ((anArray at: 3) isNil ifTrue: [ nil ] ifFalse: [ (anArray at: 3) asString ]);
+		at: 'request' put: ((anArray at: 4) isNil ifTrue: [ nil ] ifFalse: [ (anArray at: 4) asString ]);
+		at: 'target' put: (anArray at: 5);
+		at: 'targetPid' put: (anArray at: 6);
+		at: 'known' put: (anArray at: 7);
+		yourself
+]
+
+{ #category : #'operations - server' }
+ToolSession >> stopServer: id [
+	"server.stop (ADR-008, ADR-017 J): answer true, then ask the listener actor to stop. The reply goes out first, because the stop cancels every connection task, this one included; the connection then closes, and manytalk serve exits once the listener actor has terminated. Authenticated like every operation: the WebSocket was opened with the session token."
+	listener isNil ifTrue: [ ^ self replyError: id tag: 'unavailable' text: 'this session is not served by a listener actor' ].
+	self reply: id result: true.
+	[ listener send: #stop ] on: ActorUnavailable do: [ :e | e return: nil ]
 ]
 
 { #category : #'operations - diagnostics' }

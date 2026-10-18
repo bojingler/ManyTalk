@@ -238,13 +238,6 @@ pub trait Host {
     fn transcript_write(&mut self, bytes: &[u8]);
     /// `transcriptFlush`: makes everything written so far visible.
     fn transcript_flush(&mut self) {}
-    /// `transcriptTake` (ADR-011 C.4, H.5): the text written to the transcript device since the
-    /// last take, or `None` when nothing was written (or the device keeps nothing to take). The
-    /// one taker is the in-image web server, which fans the text out to its browser sessions;
-    /// the default device keeps nothing.
-    fn transcript_take(&mut self) -> Option<Vec<u8>> {
-        None
-    }
     /// `unhandledException`: reports an exception the process is about to be terminated for.
     fn report_unhandled(&mut self, report: &str) {
         self.transcript_write(report.as_bytes());
@@ -350,15 +343,6 @@ impl Host for NullHost {
 
     fn transcript_flush(&mut self) {
         self.flushes += 1;
-    }
-
-    /// Drains the recorded transcript: the text is the device's untaken output.
-    fn transcript_take(&mut self) -> Option<Vec<u8>> {
-        if self.transcript.is_empty() {
-            None
-        } else {
-            Some(std::mem::take(&mut self.transcript))
-        }
     }
 
     fn compile_and_install(

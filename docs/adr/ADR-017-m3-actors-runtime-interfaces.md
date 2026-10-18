@@ -1178,6 +1178,120 @@ Findings for the runtime:
   turn, as `testActorsSnapshot` already did (400 parallel seeds of `ActorTest` pass). The runtime
   is unchanged: the specification orders the reply after cleanup, not after the turn's end.
 
+## Implementation notes (WS-E4, round 2, 2026-10-18)
+
+Section J landed on the WS-E4 branch, built on A4.6 (8633a06) and replayed on main after the
+merge of rounds 1 and 2 and WS-K1's barrier fixes (c53a3d5): the system services as actors, the
+listener actor with its clean stop, the actor inspector, and the `SharedDictionary`
+documentation. The suite grows to 665 tests, 656 passed and 9 skipped under each executor.
+
+### What was built
+
+- **`Transcript` service** (`corpus/System`): `TranscriptService` is the behaviour — a bounded
+  buffer of recent output (`contents`), the subscribers (`ServiceSubscribers`: actor references
+  receive `transcriptOutput:`, `SharedQueue` references receive the pieces while they have room;
+  a service never waits for a subscriber) and the device (`transcriptWrite`). `TranscriptStream
+  class >> initialize` spawns it in the boot phase — mailbox 1024, `#wait` admission — and binds
+  its reference to the sealed class variable `Service`; every `nextPutAll:` of the global is a
+  one-way `write:`, `flush` a request, `subscribe:`/`unsubscribe:` one-way messages. Output before
+  the service exists and from its own turns goes straight to the device. The build drains its init
+  turn, so the image carries it idle.
+- **CLI draining**: `Session::drain_transcript` runs `Transcript flush` in a fresh process (quiet,
+  bounded by the test's timeout); `run` drains before it prints the result, `test` after every
+  test — once the test's checkpoint trace has been read, so the drain's own passes never reach a
+  results entry — and before the transcript section, `serve` after a clean stop.
+- **Default reporter** (open question 9): `Actor class >> spawn:`/`spawn:with:` give a spec
+  without a reporter `Actor defaultReporter`, the `Transcript` service (`withDefaultReporter:`,
+  `ActorSpec >> withReporter:`); `TranscriptService >> actorFailure:` writes the runtime's line
+  format (`actor 'name': #selector failed: Tag: text`).
+- **`SystemChangeNotifier`** (`corpus/System`): the class side is the façade and holds the sealed
+  reference, the instance side the behaviour; `SystemChange` is the immutable record (`kind`,
+  `className`, `side`, `selector`, `epoch`), a reference-free value. `SystemDictionary >> at:put:`
+  and System's extensions `Behavior >> addSelector:withMethod:`, `removeSelector:`, `ValueClass
+  class >> named:fields:…` announce after their primitive (the kernel keeps the primitives as
+  `primAddSelector:withMethod:`, `primRemoveSelector:`, `primNamed:…`, `primAt:put:`).
+- **The listener actor** (`corpus/Web-Server`, `Web-Tools`, `manytalk serve`): `HttpServer` is the
+  behaviour; ADR-008's M3 notes have the details — the spawning process binds and hands the handle
+  over (`HttpListenerSpec`), `serveNext` slices of 250 ms, `#stop` between slices, the table of
+  observations and cancellation capabilities, the standard-input policy, `server.stop`.
+- **Actor inspector**: `diag.actors`, `diag.waitChains` (`ToolSession`), the Actors section of
+  `<mt-processes>` with cycles highlighted, `tools/browser_check.py` (the section in the single-tab
+  check; `--actor-cycle` creates the F-34.3-114 cycle from the workspace). Both answers are
+  bounded (at most 50 records by default, the live actors and the cycles first, with the totals):
+  the records of a session's actors are never freed (open question 4), and converting every one
+  to JSON in the session's task made 40 seeds of a test cost 26 s once a few hundred actors
+  existed. Tests wait for an actor's state through a shared cell and take a snapshot a bounded
+  number of times, never in a polling loop.
+- **`SharedDictionary`** (open question 10): the class comment keeps the single-writer convention,
+  unenforced, and shows the actor-owned `Dictionary` as the multi-writer pattern; `Kernel-Actors`'
+  package comment points to it.
+- **Tests**: `Kernel-Tests` `TranscriptServiceTest` (9) and `SystemChangeNotifierTest` (8) with the
+  fixtures `ServiceSubscriberFixture` and `SystemChangeFixture`; `HttpServerTest` (the listener
+  actor on a free loopback port, waiting for `isTerminated` by the clock: a reply can reach the
+  requester before the turn's end is recorded), `ToolSessionTest` (the subscription, the
+  inspector and its bound, `server.stop`);
+  `crates/manytalk/tests/serve.rs` (three clean stops, `/dev/null`, `diag.actors`), `run.rs` (3000
+  pieces through the bounded mailbox, complete and in order), `cli.rs` (`actors: 3`),
+  `mt-interp/tests/executor.rs` (`run_all_until`).
+
+### Runtime changes (kept minimal; no actor semantics changed)
+
+- **`Executor::run_all_until(budget, deadline)`**: `run_all` with a wall-clock deadline
+  (`Run::Timeout`), so `manytalk serve` drives the executor in slices and looks at its standard
+  input and the listener's ledger record in between; `run_all` delegates to it.
+- **`transcriptTake` retired** (a kernel primitive of M2, not actor runtime): the primitive,
+  `Host::transcript_take`, `NullHost`'s take and the CLI's take buffer are removed (ADR-008 M3
+  notes give the reason); the kernel table has 129 entries.
+- **Test harness**: `mt-interp/tests/image.rs` steps a process without a scheduler; its `send`
+  helper now steps through `Step::Yield` as its boot loop already did, because a code modification
+  now sends to the notifier and passes `#actorAccepted`, a seeded yield point.
+
+### Departures from J and findings
+
+- **`stop` closes in the continuation.** J has `stop` run `shutDown` and then close its own actor.
+  The `serveNext` the running slice queued would then be drained by the close and reported
+  `#discarded` (§15.7 step 5) on every clean stop; `stop` marks the server stopped and shuts it
+  down, and the queued `serveNext` turn closes the actor, so nothing is discarded. The actor still
+  stops itself and closes last (open question 7).
+- **The connection table holds observations and capabilities, not `Task`s**: a `Task` answers its
+  principal only and each slice is a fresh process (ADR-008 M3 notes).
+- **The default reporter is filled in at spawn by the corpus**, not resolved by the runtime at
+  report time: the policy stays visible in `Actor` and the runtime unchanged. Two kinds of actors
+  have no reporter at all and keep the runtime's fallback line on the device: actors spawned in the
+  boot phase before `TranscriptStream class >> initialize` ran (none in the corpus: the service is
+  spawned first, before `ActorTestRecorder`'s 'persisted' and `SystemChangeNotifier`), and the
+  service itself — open question 9's "reports nowhere" read as "never to itself"; its methods
+  guard against failing (`textOf:`, `ServiceSubscribers` catching delivery errors).
+- **Bounded mailboxes.** Both services admit by waiting at 1024 queued messages, so a writer that
+  outpaces the service — a loop of `Transcript show:` on a busy machine, many workers writing at
+  once — waits for room instead of piling up accepted messages, each a child record of the
+  ledger's 65 536 (in the reference executor the seeded yield at `#actorAccepted` lets the turns
+  keep up anyway: 100 000 one-way sends in a loop never filled an unbounded mailbox there). A
+  runtime-side report to a full service is refused (a host send never waits) and counted in
+  `reports_dropped`.
+- **Checkpoints.** A `Transcript` write passes `#actorAccepted` (an unscripted, seeded decision
+  point) and the service's turns `#actorTurnStarted`/`#actorTurnEnded`, as every actor's do: a
+  script that names an actor checkpoint should bind it to the actor's turns as a role (`checkpoint:
+  for: 'name'`), and a test that writes to the Transcript inside a role-less window sees these
+  passes in `checkpointTrace`. The per-test drain keeps one test's transcript turns out of the
+  next.
+- **Pre-existing, not changed:** under `--parallel` with the default 10 s per test,
+  `HttpServerTest >> testServesScriptsAndStylesWithoutAToken` and `WebSocketFrameTest >>
+  testSixtyFourBitLength` time out on this machine — with the A4.6 image and main's (a45f190)
+  as well, each takes about 40 s of interpretation — and the processes they leave running make
+  `ToolSessionTest >> testListsProcessesAsDiagnostics` see a foreign running row; the parallel
+  figure above is from `--timeout 120`, under which all 665 pass or skip.
+
+### Owner questions
+
+1. Should `manytalk serve` offer a flag that ignores a terminal on standard input (for a
+   background job of an interactive shell), instead of the documented `< /dev/null`?
+2. The listener spends one actor turn — a process, a message, a child record — per 250 ms slice
+   while idle (four a second); acceptable, or should an idle listener wait longer and let `#stop`
+   wait accordingly?
+3. Should the default reporter also cover actors spawned before the `Transcript` service, which
+   needs a runtime-side default (a registered reporter, resolved at report time)?
+
 ## Open questions (defaults apply until the owner decides)
 
 1. **Admission behaviour per send?** Default: declared per mailbox (`ActorSpec admission:`,

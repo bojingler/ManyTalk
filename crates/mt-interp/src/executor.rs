@@ -437,8 +437,20 @@ impl<'vm> Executor<'vm> {
     /// Runs until no live process remains (every one settled), the budget is spent or a
     /// deadlock is found. Answers `Run::Done(nil)` on quiescence.
     pub fn run_all(&mut self, budget: Option<u64>) -> Run {
+        self.run_all_until(budget, None)
+    }
+
+    /// [`run_all`](Self::run_all) that also ends when the wall-clock `deadline` passes
+    /// (`Run::Timeout`): for a host that drives the executor in slices and does its own work in
+    /// between — `manytalk serve` watches its standard input and the listener actor's state
+    /// between two slices (ADR-017 J). The deadline is checked between scheduling decisions, so
+    /// a slice ends at most one quantum or one idle wait after it.
+    pub fn run_all_until(&mut self, budget: Option<u64>, deadline: Option<Instant>) -> Run {
         let mut steps = 0u64;
         loop {
+            if deadline.is_some_and(|d| Instant::now() >= d) {
+                return Run::Timeout;
+            }
             match self.run_one() {
                 Progress::Ran(n) => {
                     steps += n;

@@ -55,7 +55,7 @@ WebAssets class >> fileNameFor: aPath [
 
 { #category : #assets }
 WebAssets class >> indexHtml [
-	"web/index.html, 4202 bytes."
+	"web/index.html, 4238 bytes."
 	^ '<!doctype html>
 <html lang="en">
 <head>
@@ -83,7 +83,7 @@ WebAssets class >> indexHtml [
               title="Transcript, full width">Transcript</button>
       <button type="button" class="mt-menu-item" role="tab" id="menu-processes" data-view="processes"
               aria-controls="view-processes" aria-selected="false" tabindex="-1"
-              title="Processes: this connection''s task (lifecycle) and the scheduler''s processes and ledger counts (diagnostics)">Processes</button>
+              title="Processes: this connection''s task (lifecycle), the scheduler''s processes, the actors with their wait chains and the ledger counts (diagnostics)">Processes</button>
     </nav>
     <span id="status" class="mt-status" data-state="disconnected" role="status">Not connected</span>
     <form id="token-form" class="mt-token" hidden autocomplete="off">
@@ -1208,16 +1208,28 @@ customElements.define(''mt-browser'', MtBrowser);
 
 { #category : #assets }
 WebAssets class >> mtProcessesJs [
-	"web/mt-processes.js, 13422 bytes."
-	^ '// <mt-processes>: the processes tool (ADR-008, ADR-011 H.10; docs/web-tools.md). Two kinds of
-// facts, labelled as such in the page:
+	"web/mt-processes.js, 24323 bytes."
+	^ '// <mt-processes>: the processes tool (ADR-008, ADR-011 H.10, ADR-017 J; docs/web-tools.md). Two
+// kinds of facts, labelled as such in the page:
 //   lifecycle.self   {}  → { name, priority }            the session''s own task: logical lifecycle
 //                                                        state it holds authority for (§8.11.7)
 //   diag.processes   {}  → { processes: [{ pid, name, band, pool, state, waitKind, steps }],
 //                            ledger: { children, childrenCapacity, ... } }
-//                                                        RuntimeDiagnostics processes / ledgerCounts:
-//                                                        implementation observations (§31), not
-//                                                        lifecycle APIs — never used for decisions
+//   diag.actors      {}  → { total, terminated, actors: [{ name, state, activeTurn, queued,
+//                             capacity, pendingSenders, turns, failures, referenceHash }] }
+//   diag.waitChains  {}  → { total, cycles, chains: [{ cycle, edges: [{ pid, actor, waitKind,
+//                             request, target, targetPid, known }] }] }
+//                                                        (both bounded: at most 50 records, the
+//                                                        live actors and the cycles first)
+//                                                        RuntimeDiagnostics processes / ledgerCounts /
+//                                                        actors / waitChains: implementation
+//                                                        observations (§31, §31.1), not lifecycle
+//                                                        APIs — never used for decisions
+// The Actors section lists every actor (counts and pids, never contents) and the known wait
+// chains; a chain that returns to a process or actor already on it is a cycle — a logical
+// deadlock the runtime names but does not resolve (§15.9.1) — and is highlighted, together with
+// the rows of the actors on it. "Stop server…" asks the listener actor to stop (server.stop,
+// after a confirmation): every connection closes, this one included, and manytalk serve exits.
 // The view refreshes on demand ("Refresh") and, when the checkbox is on, every second while the
 // view is shown and the connection is up. The row of this connection''s own task (the name
 // lifecycle.self answers) is marked, so two tabs show each other as "connection <n>" rows.
@@ -1254,11 +1266,47 @@ const LEDGER_LABELS = {
   regions: ''regions'',
   sharedStorages: ''shared storages'',
 };
+const ACTOR_COLUMNS = [
+  [''name'', ''Name''],
+  [''state'', ''State''],
+  [''activeTurn'', ''Active turn''],
+  [''queued'', ''Queued''],
+  [''capacity'', ''Capacity''],
+  [''pendingSenders'', ''Waiting senders''],
+  [''turns'', ''Turns''],
+  [''failures'', ''Failures''],
+];
 const AUTO_REFRESH_MS = 1000;
+
+/** One wait edge of diag.waitChains as a sentence (the terms of ADR-017 F.2). */
+export function describeEdge(edge) {
+  const who = edge.actor ? `process ${edge.pid} (turn of ''${edge.actor}'')` : `process ${edge.pid}`;
+  if (!edge.known) {
+    return `${who} waits on a ${edge.waitKind ?? ''wait''} — unknown dependency`;
+  }
+  const behind = edge.targetPid === null || edge.targetPid === undefined ? '''' : ` (turn ${edge.targetPid})`;
+  if (edge.target) {
+    if (edge.request === ''pending'') {
+      return `${who} waits for room in the mailbox of ''${edge.target}''${behind}`;
+    }
+    const where = edge.request === ''queued'' ? ''queued behind its active turn'' : (edge.request ?? ''request'');
+    return `${who} waits for a request to ''${edge.target}'', ${where}${behind}`;
+  }
+  if (edge.targetPid !== null && edge.targetPid !== undefined) {
+    return `${who} waits on a ${edge.waitKind} produced by process ${edge.targetPid}`;
+  }
+  return `${who} waits on a ${edge.waitKind}`;
+}
 
 class MtProcesses extends HTMLElement {
   #rows = null;
   #ledger = null;
+  #actorRows = null;
+  #chains = null;
+  #actorsStatus = null;
+  #actorsCount = null;
+  #actorData = [];
+  #chainData = [];
   #self = null;
   #status = null;
   #autoBox = null;
@@ -1329,6 +1377,16 @@ class MtProcesses extends HTMLElement {
     return this.#selfName;
   }
 
+  /** The actors shown, as plain objects (cycle: the actor is on a highlighted cycle). */
+  get actors() {
+    return this.#actorData.map((row) => ({ ...row, cycle: this.#cycleActors().has(row.name) }));
+  }
+
+  /** The wait chains shown, as diag.waitChains answered them. */
+  get waitChains() {
+    return this.#chainData.map((chain) => ({ cycle: chain.cycle === true, edges: [...(chain.edges ?? [])] }));
+  }
+
   /** The rows shown, as plain objects. */
   get processes() {
     return [...this.#rows.children].map((tr) => ({
@@ -1345,14 +1403,18 @@ class MtProcesses extends HTMLElement {
     const generation = ++this.#generation;
     this.#setStatus(''Refreshing'', ''busy'');
     try {
-      const [self, diagnostics] = await Promise.all([
+      const failed = (error) => ({ error });
+      const [self, diagnostics, actors, chains] = await Promise.all([
         client.request(''lifecycle.self''),
         client.request(''diag.processes''),
+        client.request(''diag.actors'').catch(failed),
+        client.request(''diag.waitChains'').catch(failed),
       ]);
       if (generation !== this.#generation) {
         return;
       }
       this.#render(self, diagnostics);
+      this.#renderActors(actors, chains);
       this.#setStatus(`Refreshed ${new Date().toLocaleTimeString()}`, ''idle'');
     } catch (error) {
       if (generation !== this.#generation) {
@@ -1450,6 +1512,131 @@ class MtProcesses extends HTMLElement {
     }
   }
 
+  /** The names of the actors on a chain that is a cycle. */
+  #cycleActors() {
+    const names = new Set();
+    for (const chain of this.#chainData) {
+      if (chain.cycle !== true) {
+        continue;
+      }
+      for (const edge of chain.edges ?? []) {
+        if (edge.actor) {
+          names.add(edge.actor);
+        }
+        if (edge.target) {
+          names.add(edge.target);
+        }
+      }
+    }
+    return names;
+  }
+
+  #renderActors(actors, chains) {
+    const problems = [];
+    if (actors && actors.error) {
+      problems.push(`diag.actors: ${actors.error.message || actors.error}`);
+    }
+    if (chains && chains.error) {
+      problems.push(`diag.waitChains: ${chains.error.message || chains.error}`);
+    }
+    const actorList = actors && Array.isArray(actors.actors) ? actors.actors : [];
+    const chainList = chains && Array.isArray(chains.chains) ? chains.chains : [];
+    this.#actorData = actorList;
+    this.#chainData = chainList;
+    const inCycle = this.#cycleActors();
+    // Both answers are bounded (a session''s actor records are never freed, ADR-017): say so.
+    const notes = [];
+    if (actors && Number.isInteger(actors.total)) {
+      const terminated = Number.isInteger(actors.terminated) ? `, ${actors.terminated} terminated` : '''';
+      notes.push(actors.total > actorList.length
+        ? `${actors.total} actors${terminated}; showing ${actorList.length}, the live ones first.`
+        : `${actors.total} actors${terminated}.`);
+    }
+    if (chains && Number.isInteger(chains.total) && chains.total > chainList.length) {
+      notes.push(`${chains.total} wait chains; showing ${chainList.length}, the cycles first.`);
+    }
+    this.#actorsCount.textContent = notes.join('' '');
+
+    this.#actorRows.replaceChildren();
+    for (const row of this.#actorData) {
+      const tr = document.createElement(''tr'');
+      tr.dataset.name = row.name ?? '''';
+      tr.dataset.state = row.state ?? '''';
+      tr.dataset.cycle = String(row.name !== null && row.name !== undefined && inCycle.has(row.name));
+      if (tr.dataset.cycle === ''true'') {
+        tr.title = ''On a wait cycle: a logical deadlock (§15.9.1)'';
+      }
+      for (const [key] of ACTOR_COLUMNS) {
+        const td = document.createElement(''td'');
+        td.className = `mt-table-cell mt-table-${key}`;
+        const value = row[key];
+        if (value === null || value === undefined) {
+          td.textContent = key === ''name'' ? ''(unnamed)'' : key === ''capacity'' ? ''unbounded'' : '''';
+        } else {
+          td.textContent = String(value);
+        }
+        tr.append(td);
+      }
+      this.#actorRows.append(tr);
+    }
+    this.#actorRows.dataset.count = String(this.#actorData.length);
+
+    this.#chains.replaceChildren();
+    let cycles = 0;
+    this.#chainData.forEach((chain, index) => {
+      const li = document.createElement(''li'');
+      li.className = ''mt-chain'';
+      li.dataset.cycle = String(chain.cycle === true);
+      const head = document.createElement(''span'');
+      head.className = ''mt-chain-head'';
+      if (chain.cycle === true) {
+        cycles += 1;
+        const badge = document.createElement(''span'');
+        badge.className = ''mt-kind mt-cycle'';
+        badge.textContent = ''cycle'';
+        badge.title = ''The chain returns to a process or actor already on it: a logical deadlock the runtime does not resolve (§15.9.1)'';
+        head.append(`Chain ${index + 1} `, badge);
+      } else {
+        head.textContent = `Chain ${index + 1}`;
+      }
+      const edges = document.createElement(''ul'');
+      edges.className = ''mt-chain-edges'';
+      for (const edge of chain.edges ?? []) {
+        const item = document.createElement(''li'');
+        item.className = ''mt-chain-edge'';
+        item.dataset.known = String(edge.known === true);
+        item.textContent = describeEdge(edge);
+        edges.append(item);
+      }
+      li.append(head, edges);
+      this.#chains.append(li);
+    });
+    this.#chains.dataset.count = String(this.#chainData.length);
+    this.#chains.dataset.cycles = String(cycles);
+    if (this.#chainData.length === 0) {
+      const empty = document.createElement(''li'');
+      empty.className = ''mt-chain-empty'';
+      empty.textContent = ''No process waits on a known dependency.'';
+      this.#chains.append(empty);
+    }
+    this.#actorsStatus.textContent = problems.join('' · '');
+    this.#actorsStatus.hidden = problems.length === 0;
+  }
+
+  async #stopServer() {
+    if (!window.confirm(''Stop the server? Every connection closes, this one included, and manytalk serve exits.'')) {
+      return;
+    }
+    this.#setStatus(''Stopping the server'', ''busy'');
+    try {
+      await client.request(''server.stop'');
+      this.#setStatus(''The server is stopping: this page disconnects.'', ''idle'');
+    } catch (error) {
+      const tag = error && error.tag ? ` [${error.tag}]` : '''';
+      this.#setStatus(`${error.message || String(error)}${tag}`, ''error'');
+    }
+  }
+
   #applyEnded() {
     const show = this.showEnded;
     let hidden = 0;
@@ -1496,7 +1683,13 @@ class MtProcesses extends HTMLElement {
       ''Include processes in the state terminal: a host process stays in its slot once settled; a settled task is forgotten'',
       () => this.#applyEnded());
     this.#endedBox = endedBox;
-    bar.append(refreshButton, autoLabel, endedLabel);
+    const stopButton = document.createElement(''button'');
+    stopButton.type = ''button'';
+    stopButton.className = ''mt-button mt-button-danger mt-toolbar-end'';
+    stopButton.textContent = ''Stop server…'';
+    stopButton.title = ''Ask the listener actor to stop (server.stop): every connection closes and manytalk serve exits'';
+    stopButton.addEventListener(''click'', () => this.#stopServer());
+    bar.append(refreshButton, autoLabel, endedLabel, stopButton);
 
     const body = document.createElement(''div'');
     body.className = ''mt-processes-body'';
@@ -1556,7 +1749,47 @@ class MtProcesses extends HTMLElement {
     this.#ledger.className = ''mt-processes-ledger'';
     ledgerSection.append(ledgerHeading, this.#ledger);
 
-    body.append(selfSection, tableSection, ledgerSection);
+    const actorsSection = document.createElement(''section'');
+    actorsSection.className = ''mt-processes-section mt-actors'';
+    actorsSection.dataset.kind = ''diagnostics'';
+    const actorsHeading = document.createElement(''h3'');
+    actorsHeading.className = ''mt-processes-heading'';
+    actorsHeading.textContent = ''Actors'';
+    actorsHeading.append('' '', this.#kindBadge(''diag.actors, diag.waitChains''));
+    const actorsNote = document.createElement(''p'');
+    actorsNote.className = ''mt-processes-note'';
+    actorsNote.textContent = ''Diagnostics (§31.1): what RuntimeDiagnostics actors and waitChains answer — counts and pids, never actor contents. A wait chain follows each waiting process through the dependencies the runtime knows (a request to an actor, a future, a mailbox); a chain that returns to a process or actor already on it is a cycle, a logical deadlock that the runtime names but does not resolve (§15.9.1), highlighted with the actors on it.'';
+    const actorsTable = document.createElement(''table'');
+    actorsTable.className = ''mt-table mt-actors-table'';
+    const actorsHead = document.createElement(''thead'');
+    const actorsHeadRow = document.createElement(''tr'');
+    for (const [key, title] of ACTOR_COLUMNS) {
+      const th = document.createElement(''th'');
+      th.scope = ''col'';
+      th.className = `mt-table-head mt-table-${key}`;
+      th.textContent = title;
+      actorsHeadRow.append(th);
+    }
+    actorsHead.append(actorsHeadRow);
+    this.#actorRows = document.createElement(''tbody'');
+    this.#actorRows.className = ''mt-table-rows mt-actors-rows'';
+    this.#actorRows.dataset.count = ''0'';
+    actorsTable.append(actorsHead, this.#actorRows);
+    const chainsHeading = document.createElement(''h4'');
+    chainsHeading.className = ''mt-processes-subheading'';
+    chainsHeading.textContent = ''Wait chains'';
+    this.#chains = document.createElement(''ol'');
+    this.#chains.className = ''mt-chains'';
+    this.#chains.dataset.count = ''0'';
+    this.#chains.dataset.cycles = ''0'';
+    this.#actorsStatus = document.createElement(''p'');
+    this.#actorsStatus.className = ''mt-processes-note mt-actors-problem'';
+    this.#actorsStatus.hidden = true;
+    this.#actorsCount = document.createElement(''p'');
+    this.#actorsCount.className = ''mt-processes-note mt-actors-count'';
+    actorsSection.append(actorsHeading, actorsNote, this.#actorsCount, actorsTable, chainsHeading, this.#chains, this.#actorsStatus);
+
+    body.append(selfSection, tableSection, actorsSection, ledgerSection);
 
     this.#status = document.createElement(''div'');
     this.#status.className = ''mt-processes-status'';
@@ -1566,12 +1799,12 @@ class MtProcesses extends HTMLElement {
     this.append(bar, body, this.#status);
   }
 
-  #kindBadge() {
+  #kindBadge(operations = ''diag.processes'') {
     const badge = document.createElement(''span'');
     badge.className = ''mt-kind'';
     badge.dataset.kind = ''diagnostics'';
     badge.textContent = ''diagnostics'';
-    badge.title = ''Implementation observations outside the logical lifecycle APIs (§31): diag.processes'';
+    badge.title = `Implementation observations outside the logical lifecycle APIs (§31): ${operations}`;
     return badge;
   }
 }
@@ -1582,7 +1815,7 @@ customElements.define(''mt-processes'', MtProcesses);
 
 { #category : #assets }
 WebAssets class >> styleCss [
-	"web/style.css, 10171 bytes."
+	"web/style.css, 11391 bytes."
 	^ '/* ManyTalk web tools. Light and dark follow the system; no external fonts or resources. */
 
 :root {
@@ -2140,6 +2373,83 @@ body {
 .mt-processes-ledger dd {
   margin: 0;
   text-align: right;
+}
+
+.mt-toolbar-end {
+  margin-left: auto;
+}
+
+.mt-button-danger {
+  color: var(--mt-error);
+}
+
+.mt-button-danger:hover {
+  border-color: var(--mt-error);
+}
+
+.mt-processes-subheading {
+  margin: 10px 0 4px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--mt-muted);
+}
+
+.mt-actors-rows tr[data-state="terminated"] {
+  color: var(--mt-muted);
+}
+
+.mt-actors-rows tr[data-cycle="true"],
+.mt-chain[data-cycle="true"] {
+  background: color-mix(in srgb, var(--mt-error) 12%, transparent);
+  box-shadow: inset 3px 0 0 var(--mt-error);
+}
+
+.mt-table-activeTurn,
+.mt-table-queued,
+.mt-table-capacity,
+.mt-table-pendingSenders,
+.mt-table-turns,
+.mt-table-failures {
+  text-align: right;
+}
+
+.mt-chains {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font: 13px/1.5 var(--mt-mono);
+}
+
+.mt-chain,
+.mt-chain-empty {
+  padding: 4px 10px;
+  border-bottom: 1px solid var(--mt-border);
+}
+
+.mt-chain-empty {
+  color: var(--mt-muted);
+}
+
+.mt-chain-head {
+  font-weight: 600;
+}
+
+.mt-kind.mt-cycle {
+  color: var(--mt-error);
+  border-color: var(--mt-error);
+}
+
+.mt-chain-edges {
+  margin: 2px 0 0;
+  padding-left: 18px;
+}
+
+.mt-chain-edge[data-known="false"] {
+  color: var(--mt-muted);
+}
+
+.mt-actors-problem {
+  color: var(--mt-error);
 }
 
 .mt-processes-status {

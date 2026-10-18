@@ -1,4 +1,4 @@
-"A WebSocket session for the HttpServer tests: each step receives one message, records its text and answers it prefixed with 'echo: '; the session is done when the connection closes. It shows the session protocol a ConnectionTask expects from the object the session class answers for a connection (HttpRequestHandler >> sessionClass:): run (serve until the connection ends), step (handle one message, false once done), transcriptQueue:control: (the transcript fan-out of ADR-011 H.5, which an echo session ignores) and close."
+"A WebSocket session for the HttpServer tests: each step receives one message, records its text and answers it prefixed with 'echo: '; the session is done when the connection closes. It shows the session protocol a ConnectionTask expects from the object the session class answers for a connection (HttpRequestHandler >> sessionClass:): run (serve until the connection ends), step (handle one message, false once done), listener: (the listener actor's reference, which an echo session ignores) and close."
 Class {
 	#name : #EchoSession,
 	#superclass : #Object,
@@ -30,8 +30,8 @@ EchoSession >> run [
 ]
 
 { #category : #running }
-EchoSession >> transcriptQueue: aSharedQueueOrNil control: aSharedReferenceOrNil [
-	"An echo session shows no transcript: it never subscribes (control cell 2 stays nil), so the server never offers it a piece."
+EchoSession >> listener: anActorReferenceOrNil [
+	"An echo session never stops the server: the listener actor's reference is ignored."
 ]
 
 { #category : #running }

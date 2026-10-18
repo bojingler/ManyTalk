@@ -5,7 +5,9 @@ rejects reflective slot access. Code modification (addSelector:withMethod:, remo
 synchronisation boundary that invalidates dispatch assumptions (§28.3); it is forbidden inside a
 transaction, and an attempt to install =, ==, hash or identityHash on a value class, or to
 change a layout that existing values depend on, is rejected with ProtectedSemanticsError before
-effect."
+effect. The primitives are primAddSelector:withMethod: and primRemoveSelector:; the public
+selectors are System's extensions, which announce every change that succeeded to
+SystemChangeNotifier (ADR-014 §5, ADR-017 J)."
 Class {
 	#name : #Behavior,
 	#superclass : #IdentityObject,
@@ -191,16 +193,20 @@ Behavior >> canUnderstand: aSymbol [
 ]
 
 { #category : #'code modification' }
-Behavior >> addSelector: aSymbol withMethod: aCompiledMethod [
-	"Install aCompiledMethod under aSymbol (§28.3). Rejected with ProtectedSemanticsError when
-	aSymbol is a protected semantic operation of a value class; TransactionEffectError inside a
-	transaction."
+Behavior >> primAddSelector: aSymbol withMethod: aCompiledMethod [
+	"Install aCompiledMethod under aSymbol (§28.3): the code-modification primitive, without the
+	announcement. Rejected with ProtectedSemanticsError when aSymbol is a protected semantic
+	operation of a value class; TransactionEffectError inside a transaction. The public
+	addSelector:withMethod: (System) calls me and then announces the change to
+	SystemChangeNotifier (ADR-017 J)."
 	<primitive: #behaviorInstallMethod>
 	^ self error: 'cannot install ', aSymbol printString, ' in ', self name
 ]
 
 { #category : #'code modification' }
-Behavior >> removeSelector: aSymbol [
+Behavior >> primRemoveSelector: aSymbol [
+	"Remove the method installed under aSymbol (§28.3), without the announcement; KeyNotFound
+	when there is none. The public removeSelector: (System) announces the change."
 	<primitive: #behaviorRemoveSelector>
 	^ KeyNotFound signalFor: aSymbol
 ]

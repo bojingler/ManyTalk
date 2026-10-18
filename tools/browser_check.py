@@ -5,20 +5,25 @@ DevTools protocol, with the Python standard library only.
     manytalk serve --port 8788            # prints serving http://127.0.0.1:8788/?token=...
     python3 tools/browser_check.py 'http://127.0.0.1:8788/?token=...' build/first-light.png
     python3 tools/browser_check.py --two-tabs 'http://127.0.0.1:8788/?token=...' build/two-tabs.png
+    python3 tools/browser_check.py --actor-cycle 'http://127.0.0.1:8788/?token=...' build/actor-cycle.png
 
 Single tab (the default): loads the page, waits for the status element to report "connected",
 records which main-menu item is selected (the Browser opens first), switches to the Workspace
 view with a real click on the menu item (DevTools input events), evaluates `Transcript show: 'hi
 from the browser'; cr. 3 + 4` through the workspace component's doIt(), waits for the transcript
-pane to show the output (it travels through the host device, the acceptor's transcriptTake and
-the session's SharedQueue, ADR-011 H.5), evaluates `6 * 7` through a real click on "Do it",
-evaluates `1 / 0` to see the error reported, then clicks the Browser menu item, selects the
+pane to show the output (it travels as a message to the Transcript service actor, whose turn
+puts it on the session's SharedQueue, ADR-017 J), evaluates `6 * 7` through a real click on "Do it",
+evaluates `1 / 0` to see the error reported, opens the Processes view with real clicks on the
+menu item and on "Refresh" and checks its Actors section (ADR-017 J: the actors table lists the
+Transcript service, the SystemChangeNotifier and the listener actor `web server`, and the wait
+chains list is there), then clicks the Browser menu item, selects the
 package Kernel-Numbers, the class Integer, the protocol arithmetic and the selector + through
 clicks on the list items, reads the source pane after each step and checks that it holds the
 class definition and then the method source. It collects console errors, exceptions and log
 entries (a CSP violation or a 404 would show here), saves a screenshot and prints a JSON summary.
 Exit status 0 does not mean success: read the summary (connection_state, initial_view, doIt,
-click, error_case, browser, browser_problems). This is the check that found the transcript
+click, error_case, actors.ok, browser, browser_problems). The transcript output travels through
+the Transcript service actor and the session's SharedQueue (ADR-017 J). This is the check that found the transcript
 component not rendering in a browser while every protocol-level test passed (docs/web-tools.md).
 
 Two tabs (--two-tabs; the exit criterion of ADR-011 I for WS-E): opens two tabs on the same
@@ -26,9 +31,17 @@ server, starts a long evaluation in the first through the workspace (a busy loop
 seconds, not awaited), evaluates `6 * 7` in the second while the first is still busy, opens the
 Processes view in the second with real clicks on the menu item and on "Refresh", reads the table
 and checks that both connection tasks (`connection <handle>` rows, one of them marked as this
-connection) and the acceptor (`web server`) are listed, every row in the `default` pool, then
+connection) and the listener actor's turn (`web server`) are listed, every row in the `default` pool, then
 waits for the long evaluation to finish. The summary's `two_tabs.ok` is true when every one of those checks held; the screenshot
 shows the Processes view of the second tab.
+
+Actor cycle (--actor-cycle; ADR-017 J, §31.1): evaluates in the workspace a doit that spawns two
+actors of the test fixture ActorTestRecorder and lets the first request the second to ask the
+first back — a request cycle no turn can leave (§15.9.1) — then opens the Processes view and
+refreshes until diag.waitChains reports a chain whose cycle is true; it checks that the chain is
+highlighted, that both actors' rows are marked as on a cycle, and saves a screenshot of the
+Actors section. The two actors stay deadlocked for the server's lifetime: run it against a
+throw-away server, never against one you keep. `actor_cycle.ok` summarises the checks.
 
 Chrome is expected at CHROME; the DevTools port is PORT; a throw-away profile is used.
 """
@@ -212,6 +225,43 @@ def run_browser_steps(cdp, summary):
     result["remembered_view"] = cdp.evaluate("sessionStorage.getItem('manytalk.view')")
     summary["browser"] = result
 
+def refresh_processes(cdp):
+    """Opens the Processes view (a real click on the menu item) and clicks Refresh; waits for the
+    refresh to finish."""
+    click_element(cdp, "document.querySelector('.mt-menu [data-view=\"processes\"]')")
+    wait_until(cdp, "!document.getElementById('view-processes').hidden")
+    click_element(cdp, "[...document.querySelectorAll('mt-processes button')].find(b => b.textContent === 'Refresh')")
+    wait_until(cdp, "document.querySelector('mt-processes .mt-processes-status').dataset.kind !== 'busy'", 10.0)
+
+def actors_view(cdp):
+    """The Actors section as the processes tool shows it."""
+    return json.loads(cdp.evaluate("""
+      (() => { const p = document.querySelector('mt-processes');
+               return JSON.stringify({ actors: p.actors, chains: p.waitChains,
+                                       section: !!p.querySelector('.mt-actors .mt-actors-table'),
+                                       rows: Number(p.querySelector('.mt-actors-rows').dataset.count),
+                                       highlightedRows: p.querySelectorAll('.mt-actors-rows tr[data-cycle="true"]').length,
+                                       highlightedChains: p.querySelectorAll('.mt-chain[data-cycle="true"]').length,
+                                       chainTexts: [...p.querySelectorAll('.mt-chain')].map(c => c.textContent),
+                                       problem: p.querySelector('.mt-actors-problem').hidden ? null : p.querySelector('.mt-actors-problem').textContent }); })()
+    """))
+
+def run_actor_steps(cdp, summary):
+    """The Actors section of the processes tool (ADR-017 J): the system services and the listener
+    actor are listed, the wait chains list is there."""
+    refresh_processes(cdp)
+    wait_until(cdp, "Number(document.querySelector('mt-processes .mt-actors-rows').dataset.count) > 0", 10.0)
+    view = actors_view(cdp)
+    names = [a["name"] for a in view["actors"]]
+    expected = ["Transcript", "SystemChangeNotifier", "web server"]
+    summary["actors"] = {
+        "names": names,
+        "section": view["section"],
+        "chains": len(view["chains"]),
+        "problem": view["problem"],
+        "ok": view["section"] and all(name in names for name in expected) and view["problem"] is None,
+    }
+
 def run_steps(cdp, summary):
     # 0. the page opens on the Browser; switch to the Workspace view through a real menu click
     summary["initial_view"] = cdp.evaluate("(document.querySelector('.mt-menu [aria-selected=\"true\"]') || {}).dataset?.view ?? null")
@@ -230,7 +280,7 @@ def run_steps(cdp, summary):
         return JSON.stringify({ result: st.textContent, kind: st.dataset.kind });
       })()
     """, await_promise=True))
-    # the transcript output arrives after the reply: host device -> acceptor -> session queue
+    # the transcript output arrives after the reply: Transcript service turn -> session queue
     wait_until(cdp, "document.querySelector('mt-transcript pre').textContent.includes('hi from the browser')", 5.0)
     summary["doIt"]["transcript"] = cdp.evaluate("document.querySelector('mt-transcript pre').textContent")
     # 2. a real click on the "Do it" button through input events
@@ -257,7 +307,9 @@ def run_steps(cdp, summary):
                      const st = ws.querySelector('.mt-workspace-status');
                      return JSON.stringify({ result: st.textContent, kind: st.dataset.kind }); })()
     """, await_promise=True))
-    # 4. the system browser: menu, lists and the source pane
+    # 4. the Actors section of the processes tool
+    run_actor_steps(cdp, summary)
+    # 5. the system browser: menu, lists and the source pane
     run_browser_steps(cdp, summary)
 
 def wait_for_devtools():
@@ -437,9 +489,73 @@ def two_tabs(page_url, shot_path):
         pass
     return summary
 
+def cycle_doit(suffix):
+    """A workspace doit that spawns two ActorTestRecorder actors and starts the request cycle of
+    F-34.3-114: A's turn requests B to ask A back while A's turn waits (§15.9.1)."""
+    return ("| a b | "
+            f"a := (Actor spawn: ActorTestRecorder with: (ActorSpec named: 'cycleA{suffix}')) reference. "
+            f"b := (Actor spawn: ActorTestRecorder with: (ActorSpec named: 'cycleB{suffix}')) reference. "
+            "a send: #relayTo: with: b. "
+            "'cycle started'")
+
+def actor_cycle(page_url, shot_path):
+    """--actor-cycle: an actor wait cycle created from the workspace, shown highlighted in the
+    Actors section of the processes tool (§31.1)."""
+    summary = {"actor_cycle": {}}
+    result = summary["actor_cycle"]
+    cdp = open_tab(page_url)
+    result["state"] = wait_connected(cdp)
+    suffix = str(int(time.time()))
+    names = [f"cycleA{suffix}", f"cycleB{suffix}"]
+    try:
+        show_workspace(cdp)
+        result["doIt"] = json.loads(cdp.evaluate("""
+          (async () => { const ws = document.querySelector('mt-workspace'); const ta = ws.querySelector('textarea');
+                         ta.value = %s; ta.focus(); ta.setSelectionRange(0, ta.value.length); await ws.doIt();
+                         const st = ws.querySelector('.mt-workspace-status');
+                         return JSON.stringify({ result: st.textContent, kind: st.dataset.kind }); })()
+        """ % json.dumps(cycle_doit(suffix)), await_promise=True))
+        view = None
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            refresh_processes(cdp)
+            view = actors_view(cdp)
+            if any(chain["cycle"] for chain in view["chains"]):
+                break
+            time.sleep(0.3)
+        cycle_chains = [chain for chain in view["chains"] if chain["cycle"]]
+        marked = [a["name"] for a in view["actors"] if a["cycle"]]
+        result["cycle_chains"] = len(cycle_chains)
+        result["chain_texts"] = [text for text in view["chainTexts"] if "cycleA" in text or "cycleB" in text]
+        result["marked_actors"] = marked
+        result["highlighted_rows"] = view["highlightedRows"]
+        result["highlighted_chains"] = view["highlightedChains"]
+        result["ok"] = (result["doIt"]["kind"] == "result" and len(cycle_chains) >= 1
+                        and all(name in marked for name in names)
+                        and view["highlightedRows"] >= 2 and view["highlightedChains"] >= 1)
+        cdp.evaluate("document.querySelector('mt-processes .mt-actors').scrollIntoView({block: 'start'})")
+    except Exception as e:  # keep going: the screenshot and the log are the diagnosis
+        result["error"] = str(e)
+        result["ok"] = False
+    cdp.drain(0.5)
+    screenshot(cdp, shot_path)
+    summary["screenshot"] = shot_path
+    summary["browser_problems"] = problems_of(cdp)
+    try:
+        cdp.call("Browser.close")
+    except Exception:
+        pass
+    return summary
+
 def main():
-    args = [a for a in sys.argv[1:] if a != "--two-tabs"]
-    mode = two_tabs if "--two-tabs" in sys.argv[1:] else single_tab
+    flags = {"--two-tabs", "--actor-cycle"}
+    args = [a for a in sys.argv[1:] if a not in flags]
+    if "--two-tabs" in sys.argv[1:]:
+        mode = two_tabs
+    elif "--actor-cycle" in sys.argv[1:]:
+        mode = actor_cycle
+    else:
+        mode = single_tab
     page_url, shot_path = args[0], args[1]
     profile = tempfile.mkdtemp(prefix="mt-chrome-")
     chrome = subprocess.Popen([CHROME, "--headless=new", f"--remote-debugging-port={PORT}", f"--user-data-dir={profile}",

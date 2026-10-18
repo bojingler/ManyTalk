@@ -251,6 +251,24 @@ report, which names actor cycles. Idle actors travel in the image (A4.6,
 authority marks as persisted roots 1 and 2, and opening the image retires every saved region id
 and tag except the actor regions' tags, which are restored.
 
+**System services and the web listener as actors (ADR-017 J, WS-E4).** The boot phase spawns the
+`Transcript` service (`TranscriptService`) and the `SystemChangeNotifier`, binds their references
+to sealed class variables (`TranscriptStream`'s and `SystemChangeNotifier`'s `Service`) and the
+build saves them idle. `Transcript show:` is a one-way message: the service's turns write the
+host device (`transcriptWrite`) and offer each piece to their subscribers — actor references and
+`SharedQueue`s, never blocks (`ServiceSubscribers`) —, so output is asynchronous and ordered per
+sender, `Transcript flush` is a request, and the CLI drains the service before it reads the
+device (`Session::drain_transcript`: `run` before the result, `test` after every test). The
+service is the default reporter of actor failures (`Actor defaultReporter`). The code-modification
+methods announce immutable `SystemChange` values to the notifier after their primitive succeeded.
+The web server's `HttpServer` is the behaviour of a listener actor: each turn is one serving slice
+ending with a message to itself (§15.9.4), so `#stop` — from `manytalk serve`, which drives the
+executor in slices (`Executor::run_all_until`) and sends it with `Executor::send_to_actor` on a
+`stop` line or the end of a watched standard input, or from the `server.stop` operation — is
+served between slices; connection tasks stay `Task`s, kept across turns by their observation and
+cancellation capability. The processes tool shows `RuntimeDiagnostics actors` and `waitChains`
+(`diag.actors`, `diag.waitChains`) with cycles highlighted.
+
 ## 5. Transactions (ADR-006)
 
 Instrumentation follows authority: only storage that two executions can hold authority over at
@@ -344,7 +362,8 @@ metaclass's declarations record is, which the class-side store path checks befor
 validation. Every rebinding is code modification (§28.3): `Smalltalk at:put:` today (it advances
 the code-modification epoch and is refused inside a transaction), class redefinition and
 re-initialisation after a change with M7. Mutable system state lives behind services, which are
-actors from M3 (`Transcript`, `SystemChangeNotifier`, later `PackageManager`).
+actors from M3 (`Transcript` and `SystemChangeNotifier` since WS-E4, later `PackageManager`),
+reached through sealed class variables.
 
 ADR-012, ADR-013 and ADR-014 are implemented: the corpus passes every plan with `under:`
 (`manytalk lint` rewrites a keyword-per-facet selector), and the boot phase seals class-side

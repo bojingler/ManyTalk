@@ -1,37 +1,119 @@
 "I am the class of the global Transcript, the text sink for diagnostics and program output. I
-accept the character-sink protocol (nextPut:, nextPutAll:, show:, print:, <<, cr, tab, space);
-each nextPutAll: hands its String to the transcriptWrite primitive, an external effect (spec
-§30.1) that the hosting tool displays: the terminal for manytalk run, the browser transcript for
-manytalk serve. Writing inside a transaction requires a transaction-compatible interface
-(§6.7); the baseline rejects it with TransactionEffectError.
+accept the character-sink protocol (nextPut:, nextPutAll:, show:, print:, <<, cr, tab, space),
+and since milestone M3 I am the façade of the Transcript service (ADR-014 §5; ADR-017 J): the
+actor TranscriptService owns the transcript, and its reference is Service, a class variable my
+class-side initialize binds in the boot phase and the boot phase seals. Every nextPutAll: — so
+every show:, cr, tab, print:, display:, << — is a one-way write: message to the service: output
+is asynchronous, ordered per sender (§15.3), written to the hosting tool's device by the
+service's turn (the terminal for manytalk run, the transcript section of manytalk test) and
+offered to the service's subscribers (the browser sessions of manytalk serve). A writer that
+outpaces the device waits for room in the service's bounded mailbox. Output before the service
+exists — the early boot phase, a pre-boot image — and output from the service's own turns go
+straight to the device (the transcriptWrite primitive).
 
-The hosting tool's device keeps what was written until it is taken: privateTake (the
-transcriptTake primitive, ADR-011 C.4) answers the text accumulated since the last take, or nil.
-It is a single-taker protocol for the web server of ADR-008 (HttpServer, M2), which takes the
-text once per turn of its accept loop and fans it out to its browser sessions over per-connection
-SharedQueues (ADR-011 H.5); application code has no reason to take, and two takers would each see
-half of the output. The listener registry (addListener:) admits SafeCallables only and stays for
-in-image listeners; milestone M3 replaces the device round trip with the Transcript actor."
+flush is a request: it answers once everything sent to the service before it has been written,
+which is what a test that reads the transcript after show: waits for (and what the CLI does
+before it reads the device). contents answers the service's recent output (a bounded buffer).
+subscribe: and unsubscribe: take an ActorReference, which receives transcriptOutput: aString for
+every later piece, or the SharedReference of a SharedQueue, which receives the pieces while it
+has room (ServiceSubscribers): one-way messages, ordered with the subscriber's own writes; follow
+them with flush to know they are in effect. Writing inside a transaction is an effect the
+baseline rejects (§6.7, §16.6): TransactionEffectError.
+
+The listener registry (addListener:) stays for in-image listeners: it admits SafeCallables only
+(it is shared storage, ADR-011 E.3) and invokes them synchronously in the writing process before
+the text goes to the service."
 Class {
 	#name : #TranscriptStream,
 	#superclass : #IdentityObject,
 	#instVars : [ 'listeners' ],
+	#classVars : [ 'Service' ],
 	#category : 'System'
 }
+
+{ #category : #'class initialization' }
+TranscriptStream class >> initialize [
+	"Boot phase (ADR-014 §1, §5; ADR-017 J): spawn the Transcript service and bind its reference,
+	a constant the boot phase seals. Its mailbox is bounded and admits by waiting; its init turn
+	runs when the build drains the boot phase, so the image carries it idle (ADR-017 H)."
+	Service := (Actor spawn: TranscriptService with: (ActorSpec build: [ :spec |
+		spec
+			name: 'Transcript';
+			capacity: TranscriptService mailboxCapacity;
+			admission: #wait ])) reference
+]
+
+{ #category : #accessing }
+TranscriptStream class >> service [
+	"The ActorReference of the Transcript service, or nil before the boot phase spawned it."
+	^ Service
+]
 
 { #category : #initialization }
 TranscriptStream >> initialize [
 	listeners := OrderedCollection new
 ]
 
+{ #category : #accessing }
+TranscriptStream >> service [
+	"The ActorReference of the Transcript service, or nil before the boot phase spawned it."
+	^ Service
+]
+
+{ #category : #testing }
+TranscriptStream >> isDirect [
+	"Whether output goes straight to the device: before the service exists, and from the
+	service's own turns (a write: from its own turn would queue behind that turn)."
+	^ Service isNil or: [ Actor current == Service ]
+]
+
 { #category : #writing }
 TranscriptStream >> nextPutAll: aString [
 	"Append aString (a String or Symbol) to the transcript: every listener is invoked
-	synchronously with the String, then the primitive sink receives it."
+	synchronously with the String, then the text goes to the service as a one-way write: (or
+	to the device, see isDirect). Answers the receiver."
 	| text |
 	text := aString asString.
 	listeners do: [ :each | each value: text ].
-	self primWrite: text
+	text isEmpty ifTrue: [ ^ self ].
+	self isDirect ifTrue: [ ^ self primWrite: text ].
+	Service send: #write: with: text
+]
+
+{ #category : #writing }
+TranscriptStream >> flush [
+	"Answer once everything this process sent to the service before has been written to the
+	device — a request the service answers after every message accepted before it (§15.3) —
+	and make the device's output visible to the hosting tool."
+	self isDirect ifFalse: [ (Service request: #flush) value ].
+	self primFlush
+]
+
+{ #category : #accessing }
+TranscriptStream >> contents [
+	"The service's recent output (TranscriptService bufferLimit), including everything this
+	process wrote before; empty before the service exists."
+	self isDirect ifTrue: [ ^ '' ].
+	^ (Service request: #contents) value
+]
+
+{ #category : #subscribing }
+TranscriptStream >> subscribe: aSubscriber [
+	"Offer every later piece of output to aSubscriber: an ActorReference (transcriptOutput: aString)
+	or the read-write SharedReference of a SharedQueue (ServiceSubscribers). A one-way message;
+	anything else signals InvalidArgument. Answers aSubscriber."
+	(ServiceSubscribers isSubscriber: aSubscriber) ifFalse: [ ^ InvalidArgument signal: 'a transcript subscriber is an ActorReference or the SharedReference of a SharedQueue' ].
+	Service isNil ifTrue: [ ^ aSubscriber ].
+	Service send: #subscribe: with: aSubscriber.
+	^ aSubscriber
+]
+
+{ #category : #subscribing }
+TranscriptStream >> unsubscribe: aSubscriber [
+	"Withdraw a subscription (a one-way message: safe in an ensure: block). Answers aSubscriber."
+	Service isNil ifTrue: [ ^ aSubscriber ].
+	Service send: #unsubscribe: with: aSubscriber.
+	^ aSubscriber
 ]
 
 { #category : #listening }
@@ -40,8 +122,8 @@ TranscriptStream >> addListener: aListener [
 	process, every String written to the transcript. I am a global, so my registry is shared
 	storage: a listener must be admissible for repeated sharing (§4.9; ADR-011 E.3) — a
 	SafeCallable or another protocol object, never an ordinary block, which is rejected with
-	BoundaryViolation before the registry changes. The web tools' fan-out moves to
-	transcriptTake and per-session SharedQueues (ADR-011 H.5). Answers the listener."
+	BoundaryViolation before the registry changes. Subscriptions to the service (subscribe:) are
+	the asynchronous alternative. Answers the listener."
 	(aListener boundaryAssessmentFor: #shared mode: #repeatedSharing) == #admissible
 		ifFalse: [ ^ BoundaryViolation signal: 'a transcript listener must be admissible for repeated sharing: a SafeCallable, not a block' ].
 	listeners add: aListener.
@@ -54,18 +136,16 @@ TranscriptStream >> removeListener: aOneArgumentBlock [
 ]
 
 { #category : #private }
-TranscriptStream >> privateTake [
-	"The text written to the hosting tool's device since the last take, as a fresh String, or
-	nil when nothing was written (ADR-011 C.4, H.5). An external input (§30.1). One taker: the
-	web server (HttpServer >> distributeTranscript), which fans the text out to its sessions."
-	<primitive: #transcriptTake>
+TranscriptStream >> primWrite: aString [
+	"Hand aString to the hosting tool's transcript device. External effect."
+	<primitive: #transcriptWrite>
 	self primitiveFailed
 ]
 
 { #category : #private }
-TranscriptStream >> primWrite: aString [
-	"Hand aString to the hosting tool's transcript sink. External effect."
-	<primitive: #transcriptWrite>
+TranscriptStream >> primFlush [
+	"Make everything written to the device so far visible to the hosting tool."
+	<primitive: #transcriptFlush>
 	self primitiveFailed
 ]
 
@@ -107,13 +187,6 @@ TranscriptStream >> tab [
 { #category : #writing }
 TranscriptStream >> space [
 	self nextPutAll: String space
-]
-
-{ #category : #writing }
-TranscriptStream >> flush [
-	"Make everything written so far visible to the hosting tool."
-	<primitive: #transcriptFlush>
-	self primitiveFailed
 ]
 
 { #category : #printing }

@@ -1,47 +1,77 @@
 //! `manytalk serve`: start the in-image web server (`corpus/Web-Tools`, ADR-008) and serve the
-//! browser tools on 127.0.0.1 until the process is ended.
+//! browser tools on 127.0.0.1 until the listener actor stops — cleanly, on a `stop` line or the
+//! end of standard input or the page's `server.stop` operation — or the process is ended.
 //!
 //! The server is corpus code; this module only drives it. It opens (or builds) the image,
-//! compiles `WebTools serverOn: <port> assetsDir: <dir>` as a doit, runs it in a fresh process,
-//! sends `start` (which binds the listener; port 0 picks a free one) and `url` to the server
-//! inside that process, prints `serving <url>` once together with a hint how to stop, and
-//! finally re-arms the process with `run`, which it drives without a step budget
-//! ([`Session::send_with`]) until the server returns or fails.
+//! compiles `WebTools spawnListenerOn: <port> assetsDir: <dir>` as a doit and runs it in a fresh
+//! process: the doit binds the port (port 0 picks a free one; a port that cannot be bound fails
+//! the doit, and the command exits 1) and spawns the **listener actor** (ADR-017 J), answering
+//! `{ reference. url }`. The command prints `serving <url>` once together with a hint how to
+//! stop, then drives the executor in slices ([`mt_interp::Executor::run_all_until`]) until the
+//! listener actor has terminated.
 //!
-//! # Process model (ADR-011 H.5, ADR-008)
+//! # Process model (ADR-017 J, ADR-011 H.5, ADR-008)
 //!
-//! The server process is the acceptor: `HttpServer run` parks on `netAccept` (ADR-011 B.3)
-//! and spawns one `Task` per accepted connection (`ConnectionTask`), which reads the request,
-//! checks the token, serves the asset or upgrades to a WebSocket and runs the `ToolSession`;
-//! the executor interleaves the acceptor and every connection task, so an evaluation that does
-//! not return blocks its own connection only. Transcript output reaches this host's device
-//! through `transcriptWrite` and goes back to the acceptor through `transcriptTake`
-//! ([`crate::host::ReportSink::untaken`]), which fans it out to the subscribed sessions over
-//! per-connection `SharedQueue`s. Nothing about connections or sessions lives in Rust: the oop
-//! of the server object is pinned ([`mt_interp::Interpreter::pinned`]) only so that it survives
-//! collections between the sends that read its URL and the send that runs it. Ctrl-C ends the
-//! process; the operating system closes the listener and the connections with it, and the
-//! image on disk is untouched.
+//! The listener is an actor whose behaviour is the `HttpServer`: every turn is one serving
+//! slice — accept a connection within a short wait (`netAccept` parks the turn, ADR-011 B.3)
+//! and spawn its `ConnectionTask`, forget the finished tasks — and ends by sending `serveNext`
+//! to the actor itself (§15.9.4), so a `#stop` is served between two slices. Connection tasks
+//! stay `Task`s; the executor interleaves the listener's turns and every connection task, so an
+//! evaluation that does not return blocks its own connection only. Transcript output reaches
+//! the browser sessions through the `Transcript` service actor, with which each session
+//! subscribes its own `SharedQueue`; nothing about connections, sessions or the transcript lives
+//! in Rust. The listener's reference is pinned ([`mt_interp::Interpreter::pinned`]) so that it
+//! survives collections between the slices.
+//!
+//! # Clean stop (ADR-008, decided in M3)
+//!
+//! Between two slices the command looks at a flag a watcher thread of standard input sets, and
+//! at the listener actor's state in the ledger. When standard input is **watched**, a line
+//! `stop` or the end of the input sets the flag, and the command sends `#stop` to the listener
+//! actor (a host-side one-way send, [`mt_interp::Executor::send_to_actor`]): `stop` cancels the
+//! connection tasks and closes the listener, the next slice closes the actor, and once it has
+//! terminated the command lets the cancelled tasks settle (at most [`GRACE`]), drains the
+//! `Transcript` service and exits 0. The page's `server.stop` operation takes the same path
+//! from inside the image. Standard input is watched when it is a terminal (type `stop`, or
+//! Ctrl-D) or a pipe or a socket (a supervising program writes `stop` or closes it); it is
+//! **not** watched when it is `/dev/null`, another character device or a regular file — which
+//! is what a background job of a script or of a non-interactive shell gets — so `nohup
+//! manytalk serve … &` keeps serving whatever happens to its input. A background job of an
+//! interactive shell still has the terminal as its input: reading it would suspend the process
+//! (`SIGTTIN`), so such a job is started with `< /dev/null` (`docs/getting-started.md`). Ctrl-C
+//! (or any signal) still ends the process at once; the image on disk is never touched.
 //!
 //! # Output policy (SECURITY.md)
 //!
 //! Standard output carries the URL line, which is the one place the token appears, and the
 //! hint; everything else goes to standard error. Transcript output is not echoed: browser
-//! sessions receive it through the take buffer, and the host keeps no other copy
-//! ([`crate::host::HostSettings::discard_transcript`]), so the server never accumulates it.
+//! sessions receive it from the `Transcript` service, and the host keeps no copy
+//! ([`crate::host::HostSettings::discard_transcript`]).
 
-use std::io::Write;
+use std::io::{BufRead, Write};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::{Duration, Instant};
 
 use mt_core::Format;
-use mt_interp::Step;
+use mt_interp::actors::Undelivered;
+use mt_interp::{Run, Step};
+use mt_ledger::ActorState;
 use mt_process::Termination;
 
 use crate::session::{Outcome, RuntimeOptions, Session, ensure_image};
 
 /// The port `manytalk serve` binds without `--port` (ADR-008).
 pub const DEFAULT_PORT: u16 = 8765;
+
+/// How long one slice of the executor runs before the command looks at standard input and the
+/// listener actor again.
+const SLICE: Duration = Duration::from_millis(100);
+
+/// How long the cancelled connection tasks may take to settle after the listener stopped.
+pub const GRACE: Duration = Duration::from_secs(5);
 
 /// Arguments of `manytalk serve`.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -68,13 +98,105 @@ impl Default for ServeArgs {
     }
 }
 
+/// What standard input is, which decides whether it can stop the server (see the module
+/// documentation).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StdinKind {
+    /// A terminal: a `stop` line or Ctrl-D (end of file) stops the server.
+    Terminal,
+    /// A pipe or a socket: a `stop` line or the end of the input stops the server.
+    Pipe,
+    /// `/dev/null`, another character device, a regular file, or no standard input at all:
+    /// not watched.
+    Ignored,
+}
+
+impl StdinKind {
+    /// Whether the server watches standard input.
+    pub fn is_watched(self) -> bool {
+        !matches!(self, StdinKind::Ignored)
+    }
+
+    /// The hint printed under the URL.
+    pub fn hint(self) -> &'static str {
+        match self {
+            StdinKind::Terminal => {
+                "type stop (or press Ctrl-D) to stop the server cleanly; Ctrl-C ends it at once"
+            }
+            StdinKind::Pipe => {
+                "send a line stop (or close standard input) to stop the server cleanly; Ctrl-C ends it at once"
+            }
+            StdinKind::Ignored => "press Ctrl-C to stop",
+        }
+    }
+}
+
+/// Classifies this process's standard input with the standard library only (ADR-007): a
+/// terminal, a pipe or socket (unix file types), or anything else.
+pub fn stdin_kind() -> StdinKind {
+    use std::io::IsTerminal;
+    let stdin = std::io::stdin();
+    if stdin.is_terminal() {
+        return StdinKind::Terminal;
+    }
+    #[cfg(unix)]
+    {
+        use std::os::fd::AsFd;
+        use std::os::unix::fs::FileTypeExt;
+        // A duplicate of descriptor 0, closed again when the file is dropped.
+        if let Ok(fd) = stdin.as_fd().try_clone_to_owned()
+            && let Ok(meta) = std::fs::File::from(fd).metadata()
+        {
+            let kind = meta.file_type();
+            if kind.is_fifo() || kind.is_socket() {
+                return StdinKind::Pipe;
+            }
+        }
+    }
+    StdinKind::Ignored
+}
+
+/// Whether `line` asks the server to stop.
+fn is_stop_line(line: &str) -> bool {
+    line.trim() == "stop"
+}
+
+/// Starts the watcher thread of standard input: the answered flag is set at the first `stop`
+/// line or at the end of the input. The thread blocks in its read; it ends with the process.
+fn watch_stdin() -> Arc<AtomicBool> {
+    let flag = Arc::new(AtomicBool::new(false));
+    let set = Arc::clone(&flag);
+    let spawned = std::thread::Builder::new()
+        .name("serve-stdin".to_string())
+        .spawn(move || {
+            let stdin = std::io::stdin();
+            let mut line = String::new();
+            loop {
+                line.clear();
+                match stdin.lock().read_line(&mut line) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) if is_stop_line(&line) => break,
+                    Ok(_) if line.trim().is_empty() => {}
+                    Ok(_) => {
+                        eprintln!("manytalk serve: type stop (or end the input) to stop the server")
+                    }
+                }
+            }
+            set.store(true, Ordering::Release);
+        });
+    if spawned.is_err() {
+        eprintln!("manytalk serve: cannot watch standard input; press Ctrl-C to stop");
+    }
+    flag
+}
+
 /// A Smalltalk string literal for `text` (quotes doubled).
 fn smalltalk_string(text: &str) -> String {
     format!("'{}'", text.replace('\'', "''"))
 }
 
-/// The doit that creates the configured, not yet started server.
-fn server_source(port: u16, assets_dir: Option<&Path>) -> Result<String, String> {
+/// The doit that binds the port and spawns the listener actor, answering `{ reference. url }`.
+fn listener_source(port: u16, assets_dir: Option<&Path>) -> Result<String, String> {
     let dir = match assets_dir {
         None => "nil".to_string(),
         Some(dir) => {
@@ -84,7 +206,7 @@ fn server_source(port: u16, assets_dir: Option<&Path>) -> Result<String, String>
             smalltalk_string(text)
         }
     };
-    Ok(format!("WebTools serverOn: {port} assetsDir: {dir}"))
+    Ok(format!("WebTools spawnListenerOn: {port} assetsDir: {dir}"))
 }
 
 /// The canonical assets directory, which must exist and be a directory; the host grants the
@@ -113,6 +235,16 @@ pub fn run(args: &ServeArgs) -> ExitCode {
     }
 }
 
+/// How the serving loop ended.
+enum Ended {
+    /// The listener actor terminated (a clean stop).
+    Stopped,
+    /// The listener actor is still accepting but has nothing to do: its serving chain ended.
+    Broken,
+    /// The executor reported a deadlock, a fatal error or quiescence with the listener alive.
+    Failed(String),
+}
+
 fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
     let assets_root = args.assets_dir.as_deref().map(assets_root).transpose()?;
     let image = ensure_image(args.image.as_deref(), "serve")?;
@@ -121,77 +253,121 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
     session.settings.discard_transcript.set(true);
     *session.settings.file_root.borrow_mut() = assets_root.clone();
 
-    let source = server_source(args.port, assets_root.as_deref())?;
+    let source = listener_source(args.port, assets_root.as_deref())?;
     let method = session
         .compile(&source)
         .map_err(|error| format!("{error} (does the image contain the Web-Tools package?)"))?;
     let pid = session
         .spawn_eval(method)
         .map_err(|error| error.to_string())?;
-    let server = match session.run_bounded(pid) {
-        Outcome::Step(Step::Done(server)) => server,
-        other => return Err(format!("cannot create the server: {}", describe(&other))),
+    let pair = match session.run_bounded(pid) {
+        Outcome::Step(Step::Done(pair)) => pair,
+        other => return Err(format!("the server could not start: {}", describe(&other))),
     };
-    // The oop is pinned so that the collections of the following sends update it in place.
-    let pin = session.interp.pinned().len();
-    session.interp.pinned().push(server);
-
-    match session.send(pid, server, "start", &[]) {
-        Ok(Outcome::Step(Step::Done(_))) => {}
-        Ok(other) => return Err(format!("the server could not start: {}", describe(&other))),
-        Err(error) => return Err(format!("the server could not start: {error}")),
+    let slots = |i: usize| {
+        (pair.is_reference()
+            && session.heap.format(pair) == Format::Pointers
+            && session.heap.len(pair) > i)
+            .then(|| session.heap.slot(pair, i))
+    };
+    let (Some(reference), Some(url)) = (slots(0), slots(1)) else {
+        return Err("the server could not start: no listener reference and URL".to_string());
+    };
+    if !(url.is_reference() && session.heap.format(url) == Format::Bytes) {
+        return Err("the server could not start: the URL is not text".to_string());
     }
-    let server = session.interp.pinned_roots()[pin];
-    let url = match session.send(pid, server, "url", &[]) {
-        Ok(Outcome::Step(Step::Done(text)))
-            if text.is_reference() && session.heap.format(text) == Format::Bytes =>
-        {
-            String::from_utf8_lossy(session.heap.bytes(text)).into_owned()
-        }
-        Ok(other) => return Err(format!("the server has no URL: {}", describe(&other))),
-        Err(error) => return Err(format!("the server has no URL: {error}")),
+    let url = String::from_utf8_lossy(session.heap.bytes(url)).into_owned();
+    let Some(listener) = session.interp.actor_of_reference(&session.heap, reference) else {
+        return Err("the server could not start: no listener actor".to_string());
     };
-    let server = session.interp.pinned_roots()[pin];
+    // The reference is pinned so that the collections of the following slices update it in
+    // place; the ActorId is the dense, stable index of the actor table.
+    let pin = session.interp.pinned().len();
+    session.interp.pinned().push(reference);
 
+    let stdin = stdin_kind();
     {
         let mut out = std::io::stdout().lock();
         writeln!(out, "serving {url}").map_err(|error| error.to_string())?;
-        writeln!(out, "press Ctrl-C to stop").map_err(|error| error.to_string())?;
+        writeln!(out, "{}", stdin.hint()).map_err(|error| error.to_string())?;
         out.flush().map_err(|error| error.to_string())?;
     }
+    let stop = stdin.is_watched().then(watch_stdin);
 
-    let outcome = session
-        .send_with(pid, server, "run", &[], None, None)
-        .map_err(|error| format!("cannot start the server loop: {error}"))?;
-    let code = match outcome {
-        Outcome::Step(Step::Done(_)) => ExitCode::SUCCESS,
-        Outcome::Step(Step::Terminated(Termination::Unhandled(exception))) => {
-            if !session.reports.reported.get() {
-                eprintln!("{}", session.describe_exception(pid, exception));
+    let mut stop_sent = false;
+    let ended = loop {
+        let state = session.interp.ledger.with_actor(listener, |record| {
+            (
+                record.state,
+                record.active.is_none() && record.queue.is_empty(),
+            )
+        });
+        match state {
+            None | Some((ActorState::Terminated, _)) => break Ended::Stopped,
+            Some((ActorState::Accepting, true)) => break Ended::Broken,
+            Some(_) => {}
+        }
+        if !stop_sent
+            && stop
+                .as_ref()
+                .is_some_and(|flag| flag.load(Ordering::Acquire))
+        {
+            let reference = session.interp.pinned_roots()[pin];
+            match session.executor().send_to_actor(reference, "stop", &[]) {
+                // Accepted, or the actor is closing already and its own turns finish the stop.
+                Ok(Ok(())) | Ok(Err(Undelivered::Unavailable)) => stop_sent = true,
+                // The ledger had no record left: try again after the next slice.
+                Ok(Err(_)) => {}
+                Err(error) => break Ended::Failed(format!("cannot send #stop: {error}")),
             }
-            eprintln!("manytalk serve: the server stopped with an unhandled exception");
+        }
+        match session
+            .executor()
+            .run_all_until(None, Some(Instant::now() + SLICE))
+        {
+            Run::Timeout | Run::Done(_) => {}
+            // While the listener serves, its turn waits on a service, so nothing is reported;
+            // once it has terminated, work an evaluation left parked for good (a request cycle
+            // between actors, say) is reported as a deadlock. That is not the server's end.
+            Run::Deadlock(report) => {
+                let terminated = session
+                    .interp
+                    .ledger
+                    .with_actor(listener, |record| record.state == ActorState::Terminated)
+                    .unwrap_or(true);
+                if terminated {
+                    break Ended::Stopped;
+                }
+                break Ended::Failed(report);
+            }
+            Run::Error(error) => break Ended::Failed(format!("fatal interpreter error: {error}")),
+            other => break Ended::Failed(format!("the server loop ended: {other:?}")),
+        }
+    };
+
+    let code = match ended {
+        Ended::Stopped => {
+            // The cancelled connection tasks unwind and close their sockets; whatever an
+            // evaluation left running beyond them is abandoned with the process.
+            let _ = session
+                .executor()
+                .run_all_until(None, Some(Instant::now() + GRACE));
+            session.drain_transcript(Some(Instant::now() + GRACE));
+            eprintln!("manytalk serve: stopped");
+            ExitCode::SUCCESS
+        }
+        Ended::Broken => {
+            eprintln!(
+                "manytalk serve: the listener actor stopped serving (its serving chain ended)"
+            );
             ExitCode::from(1)
         }
-        Outcome::Step(Step::Terminated(Termination::Cancelled)) => {
-            eprintln!("manytalk serve: the server process was cancelled");
-            ExitCode::from(1)
-        }
-        Outcome::Step(Step::Error(error)) => {
-            eprintln!("manytalk serve: fatal interpreter error: {error}");
-            ExitCode::from(1)
-        }
-        Outcome::Deadlock(report) => {
+        Ended::Failed(report) => {
             eprintln!("manytalk serve: {report}");
             ExitCode::from(1)
         }
-        Outcome::Looped | Outcome::Timeout => {
-            eprintln!("manytalk serve: the server loop was stopped");
-            ExitCode::from(1)
-        }
-        Outcome::Step(Step::Continue | Step::Yield | Step::Parked(_)) => {
-            unreachable!("the executor runs through these")
-        }
     };
+    session.stop_workers();
     Ok(code)
 }
 
@@ -216,14 +392,14 @@ mod tests {
     use crate::host::HostSettings;
 
     #[test]
-    fn the_server_doit_quotes_the_assets_directory() {
+    fn the_listener_doit_quotes_the_assets_directory() {
         assert_eq!(
-            server_source(8765, None).unwrap(),
-            "WebTools serverOn: 8765 assetsDir: nil"
+            listener_source(8765, None).unwrap(),
+            "WebTools spawnListenerOn: 8765 assetsDir: nil"
         );
         assert_eq!(
-            server_source(0, Some(Path::new("/tmp/it's web"))).unwrap(),
-            "WebTools serverOn: 0 assetsDir: '/tmp/it''s web'"
+            listener_source(0, Some(Path::new("/tmp/it's web"))).unwrap(),
+            "WebTools spawnListenerOn: 0 assetsDir: '/tmp/it''s web'"
         );
         assert_eq!(smalltalk_string("plain"), "'plain'");
     }
@@ -241,5 +417,20 @@ mod tests {
         let settings = HostSettings::default();
         assert!(settings.file_root.borrow().is_none());
         assert!(!settings.discard_transcript.get());
+    }
+
+    #[test]
+    fn only_a_terminal_or_a_pipe_stops_the_server() {
+        assert!(StdinKind::Terminal.is_watched());
+        assert!(StdinKind::Pipe.is_watched());
+        assert!(!StdinKind::Ignored.is_watched());
+        for kind in [StdinKind::Terminal, StdinKind::Pipe, StdinKind::Ignored] {
+            assert!(kind.hint().contains("Ctrl-C"), "{kind:?}");
+        }
+        assert!(is_stop_line("stop\n"));
+        assert!(is_stop_line("  stop \r\n"));
+        assert!(!is_stop_line("stopp\n"));
+        assert!(!is_stop_line("STOP\n"));
+        assert!(!is_stop_line("\n"));
     }
 }

@@ -29,6 +29,13 @@ server is by design a remote-code-execution endpoint for whoever can reach it.
   trip. The processes tool exposes `diag.processes` (labelled diagnostics) and `lifecycle.self`
   (the session task's own `Future state` and name), never worker identity, record indices or
   another process's priority.*
+  *Amended 2026-10-18 (M3, ADR-017 J, WS-E4):* the listener is an actor whose behaviour is the
+  `HttpServer`: one turn is one serving slice (accept within 250 ms and spawn, forget finished
+  tasks) ending with `serveNext` sent to the actor itself, so `#stop` is served between two
+  slices; connection tasks stay `Task`s. The transcript fan-out is the `Transcript` service
+  actor's: each session subscribes its own `SharedQueue`; `transcriptTake` and the device round
+  trip are retired. A clean stop and the actor inspector join the protocol (implementation notes,
+  M3, below).
 - **Binding and authentication.** Bind `127.0.0.1` on a configurable port (default 8765). A
   per-launch random session token (16 bytes of entropy, hex) is printed to the console once, as
   the URL `http://127.0.0.1:PORT/?token=…`; the tool page itself is served only with that query
@@ -48,7 +55,8 @@ server is by design a remote-code-execution endpoint for whoever can reach it.
   ... } }`; server push `{ "event": "ns.name", "data": ... }`. Namespaces separate logical from
   diagnostic operations: `eval.*`, `code.*` (browsing and editing through the §28.3 protocol),
   `lifecycle.*` (processes, actors, regions as the logical lifecycle APIs expose them) versus
-  `diag.*` (workers, attempts, grants, ledger — labelled diagnostics in the UI).
+  `diag.*` (workers, attempts, grants, ledger, actors and wait chains — labelled diagnostics in
+  the UI); `server.*` (since M3: `server.stop`) controls the server itself.
 - **Assets.** Vanilla HTML, CSS and ES modules; custom elements `<mt-transcript>`,
   `<mt-workspace>`, `<mt-browser>`, `<mt-inspector>`, `<mt-processes>`, `<mt-debugger>`. No
   build step and no external CDN; a strict `Content-Security-Policy` (`default-src 'self';
@@ -230,6 +238,88 @@ M2; where the code departs from H.5, the departure and its reason:
   observed 2026-10-17, the second tab answered after 16 ms while the first tab's evaluation
   took 3.4 s, both tasks listed, `two_tabs.ok` true).
 
+## Implementation notes (M3, the listener actor and the clean stop, WS-E4, 2026-10-18)
+
+ADR-017 J assigned the web server's part of M3 to work stream E4: the listener as an actor, the
+clean stop this record's open question asked for, the actor inspector, and the transcript
+fan-out through the `Transcript` service. What landed, with the decisions the stream had to make:
+
+- **The listener actor.** `manytalk serve` evaluates `WebTools spawnListenerOn:assetsDir:` in a
+  process of its own: the process binds the port — so a port in use fails the command with the
+  `NetError` at once — and `HttpServer >> spawnListener` hands the bound listener's handle to a
+  new actor named `web server`, whose init turn rebuilds the server from an `HttpListenerSpec`
+  (handle, port, token text, assets directory, session class: values only, as ADR-017 E.1 asks of
+  spawn arguments). The doit answers `{ reference. url }`; the CLI prints the URL and keeps the
+  reference pinned. Every later turn is `serveNext`: one `serveOnce` (accept within
+  `acceptTimeoutMillis`, now 250 ms; prune) and the continuation `Actor current send:
+  #serveNext`. A slice's `Error` is reported on the Transcript and the chain goes on; a turn that
+  ends otherwise would break the chain, and the CLI then exits 1 ("the listener actor stopped
+  serving"). Each slice runs in a fresh process named `web server`, which is what the processes
+  tool shows instead of the M2 acceptor.
+- **The connection table across turns.** A `Task` is owner-bound to the process that created it
+  (ADR-011 C.5) — `observation`, `cancel` and `cancellation` are its principal's — and every turn
+  is a fresh process (§13.2), so a table of `Task`s would be unusable from the next slice on. The
+  record (`ServerConnection`) keeps the task's observation `Future` (isPending, awaitOutcome) and a
+  `CancellationCapability` (a bearer capability, §8.11.4) obtained in the spawning turn; the M2
+  queue and subscription cell are gone (the control storage has one cell, the state).
+- **The clean stop (this record's open question, answered).** `#stop` is a message to the listener
+  actor: `stop` marks the server stopped and runs `shutDown` (cancels every connection task through
+  its capability, closes the listener); the `serveNext` already queued behind it then closes the
+  actor (`Actor currentControl close`). ADR-017 J has `stop` close the actor itself; closing in the
+  continuation instead leaves nothing queued to discard, so a clean stop produces no `#discarded`
+  report (§15.7 step 5) — the actor still stops itself and closes last (open question 7). The CLI
+  drives the executor in slices of 100 ms (`Executor::run_all_until`), and between two slices
+  reads the listener's state from the ledger and a flag its standard-input watcher thread sets;
+  it sends `#stop` with `Executor::send_to_actor`, and once the actor has terminated it lets the
+  cancelled tasks settle (at most 5 s), drains the `Transcript` service and exits 0 with
+  `manytalk serve: stopped` on standard error. Ctrl-C still ends the process at once.
+- **Which standard input stops the server (decided here).** Watched: a **terminal** (a line `stop`,
+  or Ctrl-D), a **pipe or a socket** (a line `stop`, or the end of the input: the supervising
+  program closed it or exited). Not watched: `/dev/null`, any other character device, a regular
+  file, no standard input — `nohup manytalk serve … &` started from a script or a non-interactive
+  shell (Claude Code's included) gets `/dev/null` and keeps serving, as before. The kind is read
+  with the standard library only (`IsTerminal`; the unix file type of a duplicate of descriptor 0:
+  `is_fifo`, `is_socket`; ADR-007). A background job of an interactive shell has the terminal as
+  its input, and reading it from the background would stop the whole process (`SIGTTIN`); std
+  cannot tell foreground from background, so the documented way is to start such a job with
+  `< /dev/null` (`docs/getting-started.md`, `docs/web-tools.md`). No flag was added: the
+  redirection says it. The hint under the URL names the stop that applies (`type stop (or press
+  Ctrl-D) …`, `send a line stop (or close standard input) …`, or `press Ctrl-C to stop`).
+- **`server.stop`** (namespace `server.*`, new): authenticated like every operation — the
+  WebSocket was opened with the token — and therefore available to whoever may evaluate. The
+  session answers `true` first and then sends `#stop` to the listener's reference, which the
+  connection task received among its imports (an `ActorReference` is a protocol object) and handed
+  to the session (`listener:`, replacing M2's `transcriptQueue:control:` in the session protocol);
+  the reply goes out before the stop cancels this very task. Without a listener (a test's session)
+  it answers the error tag `unavailable`. The page offers it as **Stop server…** in the processes
+  tool, after a confirmation.
+- **The actor inspector.** `diag.actors` and `diag.waitChains` answer `RuntimeDiagnostics actors`
+  and `waitChains` (ADR-017 F) as JSON (`docs/web-tools.md`); the processes tool's new **Actors**
+  section shows the table and the chains, and highlights a chain whose `cycle` is true and the
+  rows of the actors on it. Labelled diagnostics: counts and pids, never actor contents (§31.1).
+  Both answers are bounded — `{ total, terminated, actors }` and `{ total, cycles, chains }` with
+  at most `limit` records (default 50, at most 1000), the live actors and the cycles first —
+  because a session's actor records are never freed (ADR-017 open question 4) and the session's
+  task renders every answer as JSON: unbounded, a few hundred actors made each refresh cost
+  seconds of interpretation.
+- **Transcript: `transcriptTake` retired (decided here).** Each session subscribes its own
+  `SharedQueue` with the `Transcript` service (`Transcript subscribe: queue reference`), which
+  offers every piece of output without waiting; the M2 path — the device keeping the text, the
+  acceptor taking it once per turn and feeding per-connection queues — has no taker left. Host-side
+  output (text the runtime writes to the device without the service) is only the runtime's
+  fallback line for an actor without any reporter: since the service is the default reporter that
+  is the service itself or an actor spawned before it in the boot phase, too little to keep a take
+  protocol for. So the primitive `transcriptTake`, `TranscriptStream >> privateTake`,
+  `Host::transcript_take` and the CLI's 1 MiB take buffer are removed; the device is a sink —
+  standard output for `run`, the transcript section for `test`, nothing for `serve`.
+- **Verification.** `HttpServerTest` (the listener actor on a free loopback port: served in turns
+  under its name, `#stop` between slices, terminated, no failure; the table's observation and
+  capability), `ToolSessionTest` (the session's subscription, `diag.actors`, `diag.waitChains`,
+  `server.stop` with a stand-in listener and without one), `crates/manytalk/tests/serve.rs` (a
+  `stop` line and the end of a piped standard input, `server.stop`, `/dev/null` stopping nothing,
+  `diag.actors`), `tools/browser_check.py` (the Actors section; `--actor-cycle` creates the
+  request cycle of F-34.3-114 from the workspace and checks it highlighted).
+
 ## Open questions
 
 At the acceptance review (2026-10-18):
@@ -242,6 +332,8 @@ At the acceptance review (2026-10-18):
 - Optional TLS or Unix-socket binding for remote development scenarios (not baseline). *Kept
   open:* decided when remote development is requested, together with any binding beyond the
   loopback address.
-- A clean stop from the terminal (today Ctrl-C ends the process; a `session.stop` operation or a
-  stdin watcher would let `HttpServer stop` run `shutDown`). *Assigned to M3:* the listener
-  becomes an actor, and a stop message to it runs `shutDown`.
+- ~~A clean stop from the terminal (today Ctrl-C ends the process; a `session.stop` operation or a
+  stdin watcher would let `HttpServer stop` run `shutDown`).~~ *Answered in M3 (WS-E4, notes
+  above):* the listener is an actor; a `stop` line or the end of a watched standard input (a
+  terminal, a pipe or a socket — never `/dev/null`) and the `server.stop` operation send it
+  `#stop`, which runs `shutDown`; `manytalk serve` exits 0.

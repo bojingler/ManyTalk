@@ -25,6 +25,11 @@ added ReferenceFreeValueTest (reference-free values across futures, shared cells
 encoder) and ExportProjectionTest (export projections and ProjectedDescriptions) with their
 fixtures. PrimitiveBarrierTest, with its keeper actor PrimitiveBarrierTestKeeper, checks that
 primitives receiving application storage meet the access barrier: a retained alias into a unit
-an actor now owns is refused with OwnershipError before any effect (ADR-002, WS-K1). Kernel
-packages never require SUnit; this package does, so it loads after the kernel and the system."
+an actor now owns is refused with OwnershipError before any effect (ADR-002, WS-K1). M3 also
+added ActorTest with ActorTestRecorder and ActorTestFailingInit (ADR-017), and the system
+services of ADR-017 J TranscriptServiceTest (the asynchronous Transcript, flush,
+contents, subscriptions, the default reporter) and SystemChangeNotifierTest (the change records
+of addSelector:withMethod:, removeSelector:, Smalltalk at:put: and ValueClass named:...) with the
+fixtures ServiceSubscriberFixture and SystemChangeFixture. Kernel packages never require SUnit;
+this package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

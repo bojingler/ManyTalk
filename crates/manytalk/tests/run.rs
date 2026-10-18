@@ -127,6 +127,38 @@ fn transcript_output_precedes_the_result() {
     assert!(out.find("hi") < out.find("42"), "{out}");
 }
 
+/// `Transcript` output is a one-way send to the service actor (ADR-017 J): `run` drains the
+/// service before it prints the result, so even output that outpaces the device — more pieces
+/// than the service's bounded mailbox holds, whose writer waits for room — is complete and in
+/// order, and `Transcript flush` answers once everything written before has been written.
+#[test]
+fn transcript_output_stays_complete_and_ordered() {
+    let Some(image) = kernel("transcript-service") else {
+        return;
+    };
+    let output = eval(
+        &image,
+        "1 to: 3000 do: [ :i | Transcript show: i printString; show: ' ' ]. Transcript cr. 7",
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let out = stdout(&output);
+    let numbers: Vec<u32> = out
+        .split_whitespace()
+        .take(3000)
+        .map(|n| n.parse().unwrap())
+        .collect();
+    assert_eq!(numbers, (1..=3000).collect::<Vec<u32>>());
+    assert!(out.trim_end().ends_with('7'), "{out}");
+    let output = eval(
+        &image,
+        "Transcript show: 'flushed'. Transcript flush. (Transcript contents includesSubstring: 'flushed') printString",
+    );
+    assert!(output.status.success(), "{}", stderr(&output));
+    let out = stdout(&output);
+    assert!(out.starts_with("flushed"), "{out}");
+    assert!(out.trim_end().ends_with("'true'"), "{out}");
+}
+
 #[test]
 fn does_not_understand_is_an_unhandled_error() {
     let Some(image) = kernel("dnu") else {

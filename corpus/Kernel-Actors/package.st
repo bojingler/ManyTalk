@@ -16,5 +16,13 @@ runs the lifecycle of §15.7 (#accepting, #closing, #terminated).
 The safe compositions of §15.9 are documented on ActorReference: the correlation-identifier
 pattern (§15.9.2) and the independent coordinator (§15.9.3); a request a turn makes to its own
 actor, or a cycle of requests between actors, is a logical deadlock the runtime names in its
-diagnostics but does not resolve (§15.9.1)."
+diagnostics but does not resolve (§15.9.1).
+
+Actors are also the multi-writer pattern of M3 (ADR-017 open question 10): state with several
+writers belongs to an actor — an ordinary Dictionary owned by the behaviour, updated by one-way
+messages and read by requests, each turn atomic with respect to every other — while
+SharedDictionary keeps its one-writer convention (its class comment shows the pattern). The
+system services are actors too (ADR-014 §5, ADR-017 J): the Transcript service (TranscriptService,
+also the default reporter of actors spawned without one, Actor defaultReporter) and
+SystemChangeNotifier, both in System."
 Package { #name : #'Kernel-Actors', #requires : [ #'Kernel-Concurrency', #System ] }

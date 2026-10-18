@@ -1,6 +1,8 @@
-"The HTTP/1.1 and WebSocket server of ADR-008, bound to 127.0.0.1: the acceptor of the M2 process model (ADR-011 H.5). run binds the listener and repeats one turn: accept the next connection (netAccept parks the server process, ADR-011 B.3, for acceptWaitMillis), spawn one Task per accepted connection — a ConnectionTask that reads the request, checks the session token, serves the asset or upgrades to a WebSocket and runs the session (ToolSession for the tools) —, record it in the connection table, take the transcript text the host device accumulated since the last turn (Transcript privateTake, the transcriptTake primitive) and put it on the SharedQueue of every subscribed session, and forget the connections whose task has ended. Only values, shared references and a class cross into a connection task: the socket handle (a SmallInteger), the token text, the assets directory, the SharedReferences of the queue and of the control cells, and the session class — never the server, a block or a socket object. Request routing (the token-gated page, the public assets, the upgrade) is HttpRequestHandler's, which the tasks and the tests share; routeRequest: and handleConnection: forward to mine.
+"The HTTP/1.1 and WebSocket server of ADR-008, bound to 127.0.0.1, and since milestone M3 the behaviour of the listener actor (ADR-017 J). The process that configures a server binds it (start) and hands the bound listener to a new actor (spawnListener, which answers the actor's reference): the actor's init turn rebuilds the server from an HttpListenerSpec — the listener's handle, the port, the token text, the assets directory and the session class, all values — and every later turn is one serving slice, serveNext: accept the next connection if one arrives within acceptWaitMillis (netAccept parks the turn, ADR-011 B.3) and spawn one Task for it — a ConnectionTask that reads the request, checks the session token, serves the asset or upgrades to a WebSocket and runs the session (ToolSession for the tools) —, forget the connections whose task has ended, and end the turn by sending serveNext to the actor itself: a later-message continuation (§15.9.4), so a message accepted meanwhile is served between two slices. That is how #stop arrives — from manytalk serve (a stop line or the end of its standard input, Executor::send_to_actor) or from the page (the server.stop operation): stop cancels every connection task (ADR-011 B.4: the request is delivered at the task's park, and its ensure: block closes the socket) and closes the listener (shutDown), and the slice queued behind it closes the actor (Actor currentControl close; ADR-017 open question 7: a service stops itself), so nothing queued is discarded. A slice that fails is reported on the Transcript and serving goes on.
 
-What follows: several tabs are served concurrently, and an evaluation that does not return blocks its own connection only; transcript output written by any process reaches every subscribed browser session after at most two short waits (the acceptor's accept wait and the session's read poll, pollTimeoutMillis each); a session that does not drain its queue — an evaluation in progress — loses the transcript text beyond the queue's capacity (transcriptQueueCapacity pieces, one piece per server turn). The connection table is process-owned by the acceptor, which alone reads and writes it (a Task is owner-bound and cannot live in shared storage, ADR-011 C.5); the per-connection shared state is the queue and the two control cells the task writes and the server reads (ServerConnection). stop makes run return after its turn; shutDown cancels every connection task (ADR-011 B.4: the request is delivered at the task's park, and its ensure: block closes the socket) and closes the listener. Milestone M3 makes the listener and the sessions actors and replaces the transcript device round trip with the Transcript actor."
+Only values, shared references, an actor reference and a class cross into a connection task: the socket handle (a SmallInteger), the token text, the assets directory, the SharedReference of the connection's control cell, the session class and the listener actor's reference (server.stop sends it #stop) — never the server, a block or a socket object. Each turn is a fresh process (§13.2), and a Task is owner-bound to the process that created it (ADR-011 C.5), so the connection table keeps what every later turn may use: the task's observation (a Future, isPending and awaitOutcome) and its CancellationCapability (ServerConnection); the table itself is actor-owned. Transcript output reaches the browser sessions without me: each ToolSession subscribes its own SharedQueue with the Transcript service (ADR-017 J). Request routing (the token-gated page, the public assets, the upgrade) is HttpRequestHandler's, which the tasks and the tests share; routeRequest: and handleConnection: forward to mine.
+
+What follows: several tabs are served concurrently, and an evaluation that does not return blocks its own connection only; a stop takes effect within one slice (acceptTimeoutMillis). A plain server object (not an actor) keeps the M2 table protocol for the tests: accepted:, pruneFinished, shutDown, connectionCount, sessionCount."
 Class {
 	#name : #HttpServer,
 	#superclass : #Object,
@@ -19,22 +21,33 @@ HttpServer class >> on: aPort token: aSessionToken [
 	^ self basicNew setPort: aPort token: aSessionToken
 ]
 
+{ #category : #'instance creation' }
+HttpServer class >> newActorBehaviour: anHttpListenerSpec [
+	"The init turn of the listener actor (ADR-017 E.1, J): the server over the listener the spawning process bound, configured like the spawning server; its first serving slice is queued as a message to the actor itself."
+	^ (self on: anHttpListenerSpec port token: (SessionToken withText: anHttpListenerSpec token))
+		adoptListenerHandle: anHttpListenerSpec handle;
+		assetsDir: anHttpListenerSpec assetsDir;
+		sessionClass: anHttpListenerSpec sessionClass;
+		beginServing;
+		yourself
+]
+
+{ #category : #constants }
+HttpServer class >> listenerName [
+	"The name of the listener actor: its turns' processes carry it, so the processes tool lists the turn serving the listener under it."
+	^ 'web server'
+]
+
 { #category : #constants }
 HttpServer class >> acceptTimeoutMillis [
-	"How long run waits for a connection while no connection is open, before checking whether it was stopped."
-	^ 1000
+	"How long one serving slice waits for a connection: what bounds the time a #stop waits for the slice in progress."
+	^ 250
 ]
 
 { #category : #constants }
 HttpServer class >> pollTimeoutMillis [
-	"How long one wait of the server's turn and of a session's poll lasts while connections are open: the accept wait of the acceptor and the read poll of every connection task, which bound the latency of the transcript fan-out and of a session noticing its queue."
+	"How long one read poll of a connection task lasts: the head wait of a fresh connection and the poll of a session between two messages, which bounds how soon a session notices its transcript queue."
 	^ 20
-]
-
-{ #category : #constants }
-HttpServer class >> transcriptQueueCapacity [
-	"How many pieces of transcript text (one per server turn) a session's queue holds before the server drops further pieces for that session; a session drains its queue at every poll, so only an evaluation in progress lets it fill."
-	^ 256
 ]
 
 { #category : #initialization }
@@ -43,6 +56,12 @@ HttpServer >> setPort: aPort token: aSessionToken [
 	handler := HttpRequestHandler token: aSessionToken.
 	running := false.
 	connections := OrderedCollection new
+]
+
+{ #category : #initialization }
+HttpServer >> adoptListenerHandle: aHandle [
+	"Serve the listener another process bound and handed over as its SmallInteger handle."
+	listener := NetListener onHandle: aHandle port: port
 ]
 
 { #category : #accessing }
@@ -105,6 +124,7 @@ HttpServer >> sessionCount [
 
 { #category : #testing }
 HttpServer >> isRunning [
+	"Whether the listener actor serves: from its init turn until stop."
 	^ running
 ]
 
@@ -123,26 +143,44 @@ HttpServer >> start [
 ]
 
 { #category : #lifecycle }
-HttpServer >> run [
-	"Serve until stop is called, or until the process is ended from outside (manytalk serve ends on Ctrl-C): bind if not yet started, name the process for the processes tool, then repeat serveOnce. The listener and every connection are closed on the way out, whatever ends the loop."
+HttpServer >> spawnListener [
+	"Bind if not yet started, then hand the bound listener to a new listener actor (ADR-017 J) named listenerName, and answer the actor's reference: what #stop is sent to. Its spec carries values only (HttpListenerSpec); I keep nothing of the listener, which the actor closes when it stops."
+	| spec reference |
 	self start.
+	spec := HttpListenerSpec handle: listener handle port: port token: handler token text assetsDir: handler assetsDir sessionClass: handler sessionClass.
+	reference := (Actor spawn: self class with: (ActorSpec build: [ :actorSpec |
+		actorSpec name: self class listenerName; arguments: spec ])) reference.
+	listener := nil.
+	^ reference
+]
+
+{ #category : #lifecycle }
+HttpServer >> beginServing [
+	"The init turn's last step: mark the server running and queue the first slice."
 	running := true.
-	Processor activeProcess name: 'web server'.
-	[ [ running ] whileTrue: [ self serveOnce ] ] ensure: [ self shutDown ]
+	Actor current send: #serveNext
+]
+
+{ #category : #lifecycle }
+HttpServer >> serveNext [
+	"One serving slice, a turn of the listener actor (ADR-017 J): serveOnce, then the continuation — serveNext sent to the actor itself, a later message (§15.9.4), so whatever was accepted meanwhile (a #stop) is served first. A slice that fails is reported on the Transcript and serving goes on. Once stopped, this turn closes the actor instead: it is the last message, so nothing is discarded (§15.7)."
+	running ifFalse: [ ^ Actor currentControl close ].
+	[ self serveOnce ] on: Error do: [ :error | self reportSliceFailure: error ].
+	Actor current send: #serveNext
 ]
 
 { #category : #lifecycle }
 HttpServer >> serveOnce [
-	"One turn of the server: accept a connection if one arrives within the wait and spawn its task, fan the transcript out, forget the finished tasks."
+	"One slice: accept a connection if one arrives within the wait and spawn its task, then forget the finished tasks."
 	self acceptOne.
-	self distributeTranscript.
 	self pruneFinished
 ]
 
 { #category : #lifecycle }
 HttpServer >> stop [
-	"Make run return after its current turn."
-	running := false
+	"Stop serving (ADR-008, ADR-017 J): mark the server stopped and shut it down — every connection task is cancelled and the listener closed. Sent as a message to the listener actor (manytalk serve on a stop line or the end of its input, the server.stop operation), it is served between two slices, and the slice queued behind it closes the actor."
+	running := false.
+	self shutDown
 ]
 
 { #category : #lifecycle }
@@ -157,16 +195,14 @@ HttpServer >> shutDown [
 
 { #category : #announcing }
 HttpServer >> announceOn: aTranscript [
-	"Print the URL with the session token once, for a server started from Smalltalk (WebTools serve); manytalk serve prints url itself."
+	"Print the URL with the session token once, for a server started from Smalltalk (WebTools serveOn:); manytalk serve prints url itself."
 	handler token announceOn: aTranscript port: port
 ]
 
 { #category : #accepting }
 HttpServer >> acceptWaitMillis [
-	"How long acceptOne waits: the full accept timeout while nothing is open, one poll slice otherwise, so that the transcript is fanned out and finished tasks are forgotten promptly."
-	^ connections isEmpty
-		ifTrue: [ self class acceptTimeoutMillis ]
-		ifFalse: [ self class pollTimeoutMillis ]
+	"How long acceptOne waits for a connection: one slice."
+	^ self class acceptTimeoutMillis
 ]
 
 { #category : #accepting }
@@ -179,47 +215,30 @@ HttpServer >> acceptOne [
 
 { #category : #accepting }
 HttpServer >> accepted: aHandle [
-	"Register a freshly accepted connection, aHandle being the SmallInteger mt-net answered: create its transcript queue and its control cells (1: the state, #request until the task upgrades it to #session; 2: whether the session is subscribed to the transcript), spawn the task, and answer the table record. Public for the tests, which pass a handle no socket answers to."
-	| queue control record |
-	queue := SharedQueue new: self class transcriptQueueCapacity.
-	control := SharedStorage size: 2 initial: nil.
-	control at: 1 put: #request.
-	record := ServerConnection onHandle: aHandle queue: queue control: control.
+	"Register a freshly accepted connection, aHandle being the SmallInteger mt-net answered: create its control cell (the state, #request until the task upgrades it to #session), spawn the task, and record its observation and its cancellation capability — what every later turn may use (ServerConnection). Public for the tests, which pass a handle no socket answers to."
+	| control record |
+	control := SharedStorage size: 1 initial: #request.
+	record := ServerConnection onHandle: aHandle control: control.
 	record task: (self
 		spawnTaskOn: aHandle
 		token: handler token text
 		assetsDir: handler assetsDir
-		queue: queue reference
 		control: control
-		sessionClass: handler sessionClass).
+		sessionClass: handler sessionClass
+		listener: Actor current).
 	connections add: record.
 	^ record
 ]
 
 { #category : #accepting }
-HttpServer >> spawnTaskOn: aHandle token: aTokenText assetsDir: aPathStringOrNil queue: aQueueReference control: aControlReference sessionClass: aClassOrNil [
-	"The connection's Task (ADR-011 H.5). The spawned block imports my arguments only — immutable bindings holding a SmallInteger, a String, a String or nil, two SharedReferences and a class or nil, all admissible at the boundary (ADR-011 C.5) — and never self; the task builds its own ConnectionTask over them."
-	^ Task execute: [ (ConnectionTask onHandle: aHandle token: aTokenText assetsDir: aPathStringOrNil queueReference: aQueueReference controlReference: aControlReference sessionClass: aClassOrNil) run ]
-]
-
-{ #category : #serving }
-HttpServer >> distributeTranscript [
-	"Take the transcript text the host device accumulated since the last turn and offer it to every subscribed session (ADR-011 H.5); nothing happens when nothing was written."
-	| text |
-	text := Transcript privateTake.
-	text isNil ifTrue: [ ^ self ].
-	self distribute: text
-]
-
-{ #category : #serving }
-HttpServer >> distribute: aString [
-	"Offer one piece of transcript text to every connection: a subscribed session with room on its queue takes it."
-	connections do: [:each | each offerTranscript: aString]
+HttpServer >> spawnTaskOn: aHandle token: aTokenText assetsDir: aPathStringOrNil control: aControlReference sessionClass: aClassOrNil listener: aListenerOrNil [
+	"The connection's Task (ADR-011 H.5). The spawned block imports my arguments only — immutable bindings holding a SmallInteger, a String, a String or nil, a SharedReference, a class or nil and an ActorReference or nil, all admissible at the boundary (ADR-011 C.5, ADR-017 A.1) — and never self; the task builds its own ConnectionTask over them."
+	^ Task execute: [ (ConnectionTask onHandle: aHandle token: aTokenText assetsDir: aPathStringOrNil controlReference: aControlReference sessionClass: aClassOrNil listener: aListenerOrNil) run ]
 ]
 
 { #category : #serving }
 HttpServer >> pruneFinished [
-	"Forget every connection whose task has ended (its ensure: block closed the socket). A task that failed is reported on the Transcript, which reaches the browser sessions and nothing else."
+	"Forget every connection whose task has ended (its ensure: block closed the socket). A task that failed is reported on the Transcript."
 	connections copy do: [:each |
 		each isFinished ifTrue: [
 			self reportFailureOf: each.
@@ -237,6 +256,12 @@ HttpServer >> reportFailureOf: aServerConnection [
 		show: 'connection ', aServerConnection handle printString, ' failed: ', description tag asString;
 		show: (description messageText isNil ifTrue: [ '' ] ifFalse: [ ': ', description messageText ]);
 		cr
+]
+
+{ #category : #serving }
+HttpServer >> reportSliceFailure: anError [
+	"Write one line about a serving slice that failed to the Transcript; the next slice follows."
+	Transcript show: self class listenerName, ': a serving slice failed: ', anError description; cr
 ]
 
 { #category : #routing }

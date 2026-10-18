@@ -688,6 +688,33 @@ fn the_host_sends_one_way_messages_to_an_actor() {
     assert_eq!(executor.interp.ledger.counts().children, 0);
 }
 
+/// `Executor::run_all_until` (ADR-017 J, WS-E4: `manytalk serve` drives the executor in slices
+/// and watches its standard input in between): a slice ends at its deadline with `Run::Timeout`
+/// while work remains, and with `Run::Done(nil)` once every process has settled.
+#[test]
+fn a_slice_ends_at_its_deadline_or_at_quiescence() {
+    let mut s = Session::open(1, None);
+    let (run, _) = s.eval("3 + 4");
+    assert!(matches!(run, Run::Done(_)), "{run:?}");
+    let far = std::time::Instant::now() + Duration::from_secs(60);
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    let nil = executor.interp.nil();
+    assert_eq!(executor.run_all_until(None, Some(far)), Run::Done(nil));
+    drop(executor);
+    let (run, _) = s.eval("[ [ true ] whileTrue: [ Processor yield ] ] future. 3");
+    assert!(matches!(run, Run::Done(_)), "{run:?}");
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    let started = std::time::Instant::now();
+    let slice = Duration::from_millis(30);
+    assert_eq!(
+        executor.run_all_until(None, Some(started + slice)),
+        Run::Timeout,
+        "the spinning future is still there"
+    );
+    assert!(started.elapsed() >= slice);
+    assert_eq!(executor.run_all_until(Some(1_000), None), Run::Looped);
+}
+
 /// ADR-017 F.2 (slice A4.5, F-34.3-117): a deadlock whose wait chain involves actors is reported
 /// in actor terms — the request cycle of §15.9.1, A's turn waiting for a request to B whose turn
 /// waits for a request queued behind A's turn, reached from the evaluating process — and marked

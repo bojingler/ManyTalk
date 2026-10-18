@@ -2,7 +2,10 @@
 //! `nil` in a fresh process under the reference executor and print the result's `printString`
 //! from inside that process (see [`crate::session`]). The image is expected to be post-boot
 //! (ADR-009); `run` initialises nothing and warns on a pre-boot image. A deadlock (every process
-//! parked, ADR-011 A.1) is reported with its `deadlock:` line and exit status 1.
+//! parked, ADR-011 A.1) is reported with its `deadlock:` line and exit status 1. `Transcript`
+//! output is asynchronous since M3 (the `Transcript` service actor, ADR-017 J): the command
+//! drains the service ([`Session::drain_transcript`]) before it prints the result, so the
+//! evaluation's output comes first, complete and ordered per sender.
 
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -71,10 +74,17 @@ pub fn run(args: &RunArgs) -> ExitCode {
             return ExitCode::from(1);
         }
     };
-    let code = match session.run_bounded(pid) {
-        Outcome::Step(Step::Done(value)) => {
-            let text = session.print_string(pid, value);
-            println!("{text}");
+    let outcome = session.run_bounded(pid);
+    let printed = match &outcome {
+        Outcome::Step(Step::Done(value)) => Some(session.print_string(pid, *value)),
+        _ => None,
+    };
+    // `Transcript` output is a one-way send to the service actor (ADR-017 J): drain the service,
+    // so everything the evaluation wrote is on the terminal before the result line.
+    session.drain_transcript(None);
+    let code = match outcome {
+        Outcome::Step(Step::Done(_)) => {
+            println!("{}", printed.unwrap_or_default());
             ExitCode::SUCCESS
         }
         Outcome::Step(Step::Terminated(Termination::Unhandled(exception))) => {

@@ -1,37 +1,49 @@
-"The body of the Task an HttpServer spawns per accepted connection (ADR-008, ADR-011 H.5). I am built inside the task from the values that crossed its boundary — the socket handle (a SmallInteger), the token text, the assets directory or nil, the SharedReferences of the transcript queue and of the control cells, and the session class — and I serve the connection to completion: I wait for the request head by polling the socket with short reads (each a park of this task, ADR-011 B.3) until input arrives or HttpRequestHandler headTimeoutMillis pass, let an HttpRequestHandler read and answer the request or upgrade it, and, for an upgraded connection, record the state #session in the first control cell, hand the session the consumer side of the transcript queue and the control cells (transcriptQueue:control:) and run it until the connection ends. My process is named 'connection <handle>', so the processes tool (diag.processes) shows one row per connection. Whatever ends the run, the socket is closed, and run answers nil: a task's result crosses back to the server as a value, and I am process-owned.
+"The body of the Task an HttpServer spawns per accepted connection (ADR-008, ADR-011 H.5, ADR-017 J). I am built inside the task from the values that crossed its boundary — the socket handle (a SmallInteger), the token text, the assets directory or nil, the SharedReference of the control cell, the session class and the listener actor's reference (or nil) — and I serve the connection to completion: I wait for the request head by polling the socket with short reads (each a park of this task, ADR-011 B.3) until input arrives or HttpRequestHandler headTimeoutMillis pass, let an HttpRequestHandler read and answer the request or upgrade it, and, for an upgraded connection, record the state #session in the control cell, hand the session the listener's reference (listener:, what the server.stop operation sends #stop to) and run it until the connection ends. My process is named 'connection <handle>', so the processes tool (diag.processes) shows one row per connection. Whatever ends the run, the socket is closed, and run answers nil: a task's result crosses back to the server as a value, and I am process-owned.
 
-Nothing of the server reaches me: the handler is mine, built from the token text; the socket is mine, built from the handle; the queue facade is mine, built from the reference (SharedQueue class comment). For the tests I am also built over a MemorySocket and a ready handler (onSocket:handler:queueReference:controlReference:), which exercises everything but the spawn; headTimeoutMillis: shortens the head wait there."
+Nothing of the server reaches me: the handler is mine, built from the token text; the socket is mine, built from the handle; the listener is reached only through its reference, by messages. For the tests I am also built over a MemorySocket and a ready handler (onSocket:handler:controlReference:), which exercises everything but the spawn; headTimeoutMillis: shortens the head wait there."
 Class {
 	#name : #ConnectionTask,
 	#superclass : #Object,
-	#instVars : [ 'handle', 'socket', 'handler', 'queueReference', 'controlReference', 'headTimeoutMillis' ],
+	#instVars : [ 'handle', 'socket', 'handler', 'controlReference', 'listener', 'headTimeoutMillis' ],
 	#category : 'Web-Server'
 }
 
 { #category : #'instance creation' }
-ConnectionTask class >> onHandle: aHandle token: aTokenText assetsDir: aPathStringOrNil queueReference: aQueueReference controlReference: aControlReference sessionClass: aClassOrNil [
-	"The task body for the connection aHandle (a SmallInteger mt-net handed out), checking the token spelled aTokenText, serving assets from aPathStringOrNil (nil: the embedded ones), consuming the transcript queue over aQueueReference, writing the control cells over aControlReference and building sessions with aClassOrNil (nil declines upgrades)."
+ConnectionTask class >> onHandle: aHandle token: aTokenText assetsDir: aPathStringOrNil controlReference: aControlReference sessionClass: aClassOrNil listener: aListenerOrNil [
+	"The task body for the connection aHandle (a SmallInteger mt-net handed out), checking the token spelled aTokenText, serving assets from aPathStringOrNil (nil: the embedded ones), writing the control cell over aControlReference, building sessions with aClassOrNil (nil declines upgrades) and handing them the listener actor's reference aListenerOrNil."
 	| handler |
 	handler := HttpRequestHandler token: (SessionToken withText: aTokenText).
 	handler assetsDir: aPathStringOrNil.
 	handler sessionClass: aClassOrNil.
-	^ self basicNew setHandle: aHandle socket: (NetSocket onHandle: aHandle) handler: handler queueReference: aQueueReference controlReference: aControlReference
+	^ (self basicNew setHandle: aHandle socket: (NetSocket onHandle: aHandle) handler: handler controlReference: aControlReference)
+		listener: aListenerOrNil;
+		yourself
 ]
 
 { #category : #'instance creation' }
-ConnectionTask class >> onSocket: aSocket handler: aHandler queueReference: aQueueReferenceOrNil controlReference: aControlReferenceOrNil [
+ConnectionTask class >> onSocket: aSocket handler: aHandler controlReference: aControlReferenceOrNil [
 	"A task body over an existing socket (a MemorySocket in tests) and a configured handler; the process keeps its name."
-	^ self basicNew setHandle: nil socket: aSocket handler: aHandler queueReference: aQueueReferenceOrNil controlReference: aControlReferenceOrNil
+	^ self basicNew setHandle: nil socket: aSocket handler: aHandler controlReference: aControlReferenceOrNil
 ]
 
 { #category : #initialization }
-ConnectionTask >> setHandle: aHandleOrNil socket: aSocket handler: aHandler queueReference: aQueueReferenceOrNil controlReference: aControlReferenceOrNil [
+ConnectionTask >> setHandle: aHandleOrNil socket: aSocket handler: aHandler controlReference: aControlReferenceOrNil [
 	handle := aHandleOrNil.
 	socket := aSocket.
 	handler := aHandler.
-	queueReference := aQueueReferenceOrNil.
 	controlReference := aControlReferenceOrNil.
 	headTimeoutMillis := HttpRequestHandler headTimeoutMillis
+]
+
+{ #category : #accessing }
+ConnectionTask >> listener [
+	"The listener actor's reference handed to the session, or nil."
+	^ listener
+]
+
+{ #category : #accessing }
+ConnectionTask >> listener: anActorReferenceOrNil [
+	listener := anActorReferenceOrNil
 ]
 
 { #category : #accessing }
@@ -66,15 +78,13 @@ ConnectionTask >> run [
 
 { #category : #running }
 ConnectionTask >> serve [
-	"Wait for the request, let the handler answer or upgrade it, and run the session of an upgraded connection until it ends."
+	"Wait for the request, let the handler answer or upgrade it, and run the session of an upgraded connection until it ends (the session subscribes to the Transcript service itself, ToolSession)."
 	| session |
 	self awaitRequestHead ifFalse: [ ^ self ].
 	session := handler handleConnection: socket.
 	session isNil ifTrue: [ ^ self ].
 	controlReference isNil ifFalse: [ controlReference at: 1 put: #session ].
-	session
-		transcriptQueue: (queueReference isNil ifTrue: [ nil ] ifFalse: [ SharedQueue on: queueReference ])
-		control: controlReference.
+	session listener: listener.
 	session run
 ]
 

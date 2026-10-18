@@ -456,27 +456,6 @@ pub fn transcript_flush(
     Ok(PrimResult::Return(call.receiver(process)))
 }
 
-/// `TranscriptStream >> privateTake` (ADR-011 C.4, H.5): a fresh String holding the text the
-/// host's transcript device accumulated since the last take, or `nil` when there is none. The
-/// device concatenates whole Strings, so the bytes are UTF-8; anything else is repaired rather
-/// than refused. An external input (§30.1), like reading a clock.
-pub fn transcript_take(
-    interp: &mut Interpreter,
-    heap: &mut Heap,
-    process: &mut Process,
-    _: &PrimCall,
-) -> Out {
-    let Some(bytes) = interp
-        .host
-        .transcript_take()
-        .filter(|bytes| !bytes.is_empty())
-    else {
-        return Ok(PrimResult::Return(interp.nil));
-    };
-    let text = String::from_utf8_lossy(&bytes);
-    Ok(PrimResult::Return(interp.new_string(heap, process, &text)?))
-}
-
 /// Runs `f` with the host taken out of the interpreter so that both the process and the
 /// interpreter can serve as roots while the host allocates.
 pub(super) fn with_host<T>(

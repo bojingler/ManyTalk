@@ -8,7 +8,7 @@ server the image itself runs (`corpus/Web-Server`, `corpus/Web-Tools`; ADR-008,
 (`eval.evaluate`): anyone who can reach the server and present a valid session token has full
 control of the image and of everything the VM process can do on the host.
 
-The baseline protections, as implemented in milestones M1 and M2:
+The baseline protections, as implemented in milestones M1 to M3:
 
 - **Loopback only.** The server binds `127.0.0.1` on the configured port (default 8765). The
   `netListen` primitive binds loopback and nothing else; `mt-net` can bind another address only
@@ -26,7 +26,9 @@ The baseline protections, as implemented in milestones M1 and M2:
   bytes). The page keeps the token in the tab's `sessionStorage` and in the address bar (the URL
   is the credential: do not paste it anywhere you would not paste a password); the
   `Referrer-Policy: no-referrer` header and the `<meta name="referrer">` element keep it out of
-  referrers.
+  referrers. A server started in the background with its standard output redirected writes the
+  URL, token included, into that file: keep such logs out of version control (`build/` and
+  `serve*.log` are ignored) and out of anything you share.
 - **No credentials, tokens or image contents in logs.** The server writes no log; transcript
   output goes to the subscribed browser sessions only, never to the terminal.
 - **Browser hardening.** Every response carries `Content-Security-Policy: default-src 'self';
@@ -41,18 +43,29 @@ The baseline protections, as implemented in milestones M1 and M2:
 - **Bounded input.** Request heads above 16 KiB, bodies above 1 MiB and WebSocket messages above
   the frame limit are refused; a connection that sends nothing for ten seconds is dropped by
   its own task.
-- **One task per connection** (M2, ADR-011 H.5). Each connection is served by its own task,
-  which imports nothing but values, shared references and a class; an evaluation that never
-  returns holds up its own tab only, and the processes tool shows every task. The diagnostics
-  it exposes (`diag.processes`: pids, bands, states, wait kinds, step counts, ledger counts) are
-  available to anyone who holds the token, which already grants evaluation; they reveal no
-  worker identity, record index or other process's priority.
+- **One task per connection** (M2, ADR-011 H.5), **a listener actor** (M3, ADR-017 J). Each
+  connection is served by its own task, which imports nothing but values, shared references, a
+  class and the listener actor's reference; an evaluation that never returns holds up its own tab
+  only, and the processes tool shows every task. The diagnostics it exposes (`diag.processes`:
+  pids, bands, states, wait kinds, step counts, ledger counts; `diag.actors` and
+  `diag.waitChains`: actor names, lifecycle states, queue and turn counts, the pids of turns and
+  of the processes they wait on — never actor contents, §31.1) are available to anyone who holds
+  the token, which already grants evaluation; they reveal no worker identity, record index or
+  other process's priority.
+- **Stopping** (M3, ADR-008). `server.stop` stops the server from the page; like every operation
+  it needs the authenticated WebSocket, and whoever holds the token can already end the process
+  by evaluating code, so it grants nothing new. From the terminal, a line `stop` or the end of
+  standard input stops the server only when standard input is a terminal, a pipe or a socket —
+  never when it is `/dev/null` or a file, so a server started in the background keeps running
+  until it is stopped deliberately. A clean stop cancels every connection task, closes the
+  listener and exits with status 0; nothing is written to the image.
 - **No TLS** in the baseline: the traffic never leaves the machine.
 
-Known limits (ADR-008 implementation notes): every served request leaves a settled process in
-the scheduler's slot table, so a long-running server grows by one small record per connection;
-and an authenticated user can still spawn as many tasks as the admission ledger admits — a
-self-inflicted exhaustion, not a privilege escalation, as evaluation already is.
+Known limits (ADR-008 implementation notes): an authenticated user can spawn as many tasks as the
+admission ledger admits and as many actors as the actor table holds — actor records are never
+freed in M3 (ADR-017 open question 4), so an actor spawned from the workspace stays for the
+server's lifetime, and two actors left in a request cycle stay deadlocked — a self-inflicted
+exhaustion, not a privilege escalation, as evaluation already is.
 
 Do not expose the server to a network. If remote access is needed, tunnel it (for example over
 SSH) and treat the tunnel as granting shell-equivalent access.

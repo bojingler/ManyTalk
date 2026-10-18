@@ -10,7 +10,8 @@ actorSpawn primitive reads by position (mt_core::layout::actor_spec).
 - priority: the base priority band of the turns (0 low, 1 normal, 2 high), or nil for the
   spawner's;
 - reporter: the ActorReference that receives actorFailure: reports of failed and discarded
-  one-way messages (§15.4), or nil;
+  one-way messages (§15.4), or nil for the default reporter, the Transcript service (Actor
+  spawn:with: fills it in; ADR-017 open question 9);
 - arguments: the argument of newActorBehaviour: in the init turn, deeply shareable (a value, a
   literal, an actor reference, a protocol object), or nil.
 
@@ -47,6 +48,12 @@ ActorSpec class >> name: aString capacity: aCapacity admission: anAdmission pool
 ActorSpec class >> named: aString [
 	"An unbounded actor named aString."
 	^ self name: aString capacity: nil admission: nil pool: nil priority: nil reporter: nil arguments: nil
+]
+
+{ #category : #'instance creation' }
+ActorSpec class >> reporter: anActorReference [
+	"An unnamed, unbounded actor reporting to anActorReference."
+	^ self name: nil capacity: nil admission: nil pool: nil priority: nil reporter: anActorReference arguments: nil
 ]
 
 { #category : #initialization }
@@ -95,6 +102,12 @@ ActorSpec >> reporter [
 { #category : #accessing }
 ActorSpec >> arguments [
 	^ arguments
+]
+
+{ #category : #copying }
+ActorSpec >> withReporter: anActorReference [
+	"The same spec with anActorReference as its reporter."
+	^ self class name: name capacity: capacity admission: admission pool: pool priority: priority reporter: anActorReference arguments: arguments
 ]
 
 { #category : #printing }

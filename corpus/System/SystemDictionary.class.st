@@ -29,7 +29,16 @@ SystemDictionary >> at: aSymbol put: anObject [
 	"Bind aSymbol to anObject, creating the binding when needed (§1.10): code modification
 	(§28.3, ADR-014 §3) — the binding is left sealed and the code-modification epoch advances.
 	Signals TransactionEffectError inside a transaction and BoundaryViolation for a value that
-	may not be shared (ADR-011 E.3), before any effect."
+	may not be shared (ADR-011 E.3), before any effect. Once bound, the change is announced to
+	SystemChangeNotifier as #globalBound (ADR-017 J). Answers anObject."
+	self primAt: aSymbol put: anObject.
+	SystemChangeNotifier notify: (SystemChange globalBound: aSymbol).
+	^ anObject
+]
+
+{ #category : #private }
+SystemDictionary >> primAt: aSymbol put: anObject [
+	"The binding-modification primitive of at:put:, without the announcement."
 	<primitive: #globalAtPut>
 	^ self error: 'cannot bind ', aSymbol printString
 ]

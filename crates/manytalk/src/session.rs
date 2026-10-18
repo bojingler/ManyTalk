@@ -600,6 +600,36 @@ impl Session {
         self.executor().forget(pid);
     }
 
+    /// Drains the `Transcript` service (ADR-017 J) before the command reads the transcript
+    /// device: `Transcript flush` — a request the service answers only after every message
+    /// accepted before it, so after everything written so far has reached the device — runs in a
+    /// fresh process until it settles, `deadline` passes or the step budget is spent. Quiet: an
+    /// image without the service (pre-boot) only flushes the device, and a drain that cannot
+    /// finish reports nothing and leaves the device as it is. Answers whether the flush settled.
+    pub fn drain_transcript(&mut self, deadline: Option<Instant>) -> bool {
+        let Some(transcript) = self.interp.global(&self.heap, "Transcript") else {
+            return false;
+        };
+        if transcript == self.interp.nil() {
+            return false;
+        }
+        let Some(flush) = self.symbol("flush") else {
+            return false;
+        };
+        let quiet = self.reports.quiet.get();
+        self.reports.quiet.set(true);
+        let settled = match self.spawn_send(transcript, flush, &[]) {
+            Ok(pid) => {
+                let outcome = self.run(pid, Some(STEP_BUDGET), deadline);
+                self.forget(pid);
+                matches!(outcome, Outcome::Step(Step::Done(_)))
+            }
+            Err(_) => false,
+        };
+        self.reports.quiet.set(quiet);
+        settled
+    }
+
     /// Stops the pool workers of parallel mode (ADR-011 A.2) while this thread — worker 0 —
     /// waits idle with its roots lent: a worker that collects meanwhile neither waits for this
     /// thread nor misses the shared roots this interpreter traces. Dropping the session stops

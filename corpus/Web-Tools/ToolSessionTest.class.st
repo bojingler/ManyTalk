@@ -1,4 +1,4 @@
-"The tool protocol over a RecordingConnection: evaluation replies, error replies, unknown operations, malformed requests, the transcript fan-out of ADR-011 H.5 (the session as the consumer of a SharedQueue the test feeds in the server's role, from what Transcript privateTake answers), the read-only browsing operations code.packages, code.classes, code.class, code.protocols and code.source (happy path and notFound for each), lifecycle.self and the diagnostics of diag.processes. The evaluation tests are the first-light tests of M1: they need the compiler bridge."
+"The tool protocol over a RecordingConnection: evaluation replies, error replies, unknown operations, malformed requests, the transcript fan-out of ADR-017 J (the session subscribes its own SharedQueue with the Transcript service; Transcript flush waits until the service handled what was written before), the read-only browsing operations code.packages, code.classes, code.class, code.protocols and code.source (happy path and notFound for each), lifecycle.self, the diagnostics diag.processes, diag.actors and diag.waitChains (a turn of ToolSessionActorFixture waiting on a future is a known edge), and server.stop (#stop sent to the listener's reference, here the fixture's; unavailable without one). The evaluation tests are the first-light tests of M1: they need the compiler bridge."
 Class {
 	#name : #ToolSessionTest,
 	#superclass : #TestCase,
@@ -67,39 +67,31 @@ ToolSessionTest >> testAnswersPings [
 	self assert: ((self runSession at: 1) at: 'result') equals: 'pong'
 ]
 
-{ #category : #support }
-ToolSessionTest >> offer: aString through: aServerConnection [
-	"The server's turn of ADR-011 H.5 for one piece of text: offered to the record, which takes it when its session is subscribed."
-	^ aServerConnection offerTranscript: aString
-]
-
 { #category : #tests }
 ToolSessionTest >> testPushesTranscriptOutputWhileSubscribed [
-	"The fan-out of ADR-011 H.5 driven step by step in one process: the session is the consumer
-	of a SharedQueue and writes its subscription to the control cells; the test plays the
-	server, taking what the host device accumulated (Transcript privateTake) and offering it
-	through a ServerConnection record, which feeds the queue of a subscribed session only. One
-	transcript.output event carries 'first light'; 'unheard' is written while unsubscribed."
-	| serverQueue control record session replies events |
-	serverQueue := SharedQueue new: 8.
-	control := SharedStorage size: 2 initial: nil.
-	record := ServerConnection onHandle: 0 queue: serverQueue control: control.
+	"The fan-out of ADR-017 J driven step by step in one process: transcript.subscribe subscribes
+	the session's own SharedQueue with the Transcript service, and an evaluation's output reaches
+	it once the service has handled the write (Transcript flush, a request answered after every
+	message this process sent before it); the session's pump pushes it. One transcript.output
+	event carries 'first light'; 'unheard' is written after transcript.unsubscribe."
+	| session replies events |
 	session := ToolSession on: connection.
-	session transcriptQueue: (SharedQueue on: serverQueue reference) control: control.
-	Transcript privateTake.
 	connection queue: '{"id": 1, "op": "transcript.subscribe", "args": {}}'.
 	session step.
-	self assert: record isSubscribed.
+	self assert: session isSubscribed.
+	self assert: session transcriptQueue notNil.
 	connection queue: '{"id": 2, "op": "eval.evaluate", "args": {"source": "Transcript show: ''first light''"}}'.
 	session step.
-	self assert: (self offer: Transcript privateTake through: record).
+	Transcript flush.
+	self deny: session transcriptQueue isEmpty.
 	self assert: session pump.
 	connection queue: '{"id": 3, "op": "transcript.unsubscribe", "args": {}}'.
 	session step.
-	self deny: record isSubscribed.
+	self deny: session isSubscribed.
 	connection queue: '{"id": 4, "op": "eval.evaluate", "args": {"source": "Transcript show: ''unheard''"}}'.
 	session step.
-	self deny: (self offer: Transcript privateTake through: record).
+	Transcript flush.
+	self assert: session transcriptQueue isEmpty.
 	self assert: session pump.
 	self deny: session step.
 	replies := connection sentObjects.
@@ -113,24 +105,128 @@ ToolSessionTest >> testPushesTranscriptOutputWhileSubscribed [
 
 { #category : #tests }
 ToolSessionTest >> testDropsQueuedOutputOnceUnsubscribed [
-	"Text queued before the session unsubscribed is dropped at the next pump, and a session whose connection is gone reports it from pump."
-	| serverQueue control session |
-	serverQueue := SharedQueue new: 4.
-	control := SharedStorage size: 2 initial: nil.
+	"Output queued before the session unsubscribed is dropped at the next pump, and a session whose connection is gone reports it from pump and withdraws its subscription."
+	| session |
 	session := ToolSession on: connection.
-	session transcriptQueue: (SharedQueue on: serverQueue reference) control: control.
 	connection queue: '{"id": 1, "op": "transcript.subscribe", "args": {}}'.
 	session step.
-	serverQueue nextPut: 'late'.
+	Transcript show: 'late'; flush.
+	self deny: session transcriptQueue isEmpty.
 	session unsubscribeTranscript.
 	self assert: session pump.
+	self assert: session transcriptQueue isEmpty.
 	self assert: (connection sentObjects select: [:each | each includesKey: 'event']) isEmpty.
 	session subscribeTranscript.
-	serverQueue nextPut: 'gone'.
+	Transcript show: 'gone'; flush.
 	connection close.
 	self deny: session pump.
-	self deny: session isSubscribed.
-	self deny: ((control at: 2) == true)
+	self deny: session isSubscribed
+]
+
+{ #category : #support }
+ToolSessionTest >> newLog [
+	"The fixture's two shared cells: the stop count and whether a waitOn: turn started waiting."
+	^ SharedStorage size: 2 initial: 0
+]
+
+{ #category : #support }
+ToolSessionTest >> fixtureOn: aLog named: aString [
+	^ (Actor spawn: ToolSessionActorFixture with: (ActorSpec build: [ :spec | spec name: aString; arguments: aLog ])) reference
+]
+
+{ #category : #tests }
+ToolSessionTest >> testListsActorsAsDiagnostics [
+	"diag.actors answers RuntimeDiagnostics actors as the page expects it (section 31.1; ADR-017 F.1): records with the nine keys, the actors that are not terminated first — among them the Transcript service, accepting, with its bounded mailbox — and the counts of all of them."
+	| result actors transcript |
+	result := (self replyTo: '{"id": 1, "op": "diag.actors", "args": {}}') at: 'result'.
+	self assert: (result at: 'total') >= 2.
+	self assert: (result at: 'terminated') <= (result at: 'total').
+	actors := result at: 'actors'.
+	self assert: actors size <= ToolSession diagnosticsLimit.
+	transcript := actors detect: [ :each | (each at: 'name') = 'Transcript' ] ifNone: [ nil ].
+	self assert: transcript notNil.
+	self assert: 9 equals: transcript size.
+	self assert: 'accepting' equals: (transcript at: 'state').
+	self assert: 1024 equals: (transcript at: 'capacity').
+	self assert: (transcript at: 'queued') isInteger.
+	self assert: (transcript at: 'referenceHash') equals: Transcript service identityHash.
+	self assert: (actors anySatisfy: [ :each | (each at: 'name') = 'SystemChangeNotifier' ])
+]
+
+{ #category : #tests }
+ToolSessionTest >> testBoundsTheActorDiagnostics [
+	"A session's actor records are never freed (ADR-017 open question 4), so diag.actors answers at most limit records — the live actors first — and refuses a limit outside 1 to diagnosticsLimitMaximum."
+	| result var reply |
+	result := (self replyTo: '{"id": 1, "op": "diag.actors", "args": {"limit": 1}}') at: 'result'.
+	self assert: 1 equals: (result at: 'actors') size.
+	self deny: ((result at: 'actors') first at: 'state') = 'terminated'.
+	self assert: (result at: 'total') >= 1.
+	reply := self replyTo: '{"id": 2, "op": "diag.actors", "args": {"limit": 0}}'.
+	self assert: ((reply at: 'error') at: 'tag') equals: 'badRequest'.
+	reply := self replyTo: '{"id": 3, "op": "diag.waitChains", "args": {"limit": "all"}}'.
+	self assert: ((reply at: 'error') at: 'tag') equals: 'badRequest'
+]
+
+{ #category : #support }
+ToolSessionTest >> chainOf: anActorName [
+	"The chain diag.waitChains answers with an edge of anActorName's turn, or nil."
+	| result |
+	result := (self replyTo: '{"id": 1, "op": "diag.waitChains", "args": {}}') at: 'result'.
+	self assert: (result at: 'cycles') <= (result at: 'total').
+	^ (result at: 'chains') detect: [ :each | (each at: 'edges') anySatisfy: [ :e | (e at: 'actor') = anActorName ] ] ifNone: [ nil ]
+]
+
+{ #category : #tests }
+ToolSessionTest >> testListsWaitChainsAsDiagnostics [
+	"diag.waitChains answers RuntimeDiagnostics waitChains (section 31.1; ADR-017 F.2): a turn of an actor waiting on a future is a known edge with the actor's name, the wait kind and the producer's pid. The test waits for the turn through a shared cell and then asks a bounded number of times, never polling a snapshot in a loop."
+	| flag log producer waiting var chain var attempts edge |
+	flag := SharedStorage size: 1 initial: 0.
+	log := self newLog.
+	producer := [ [ (flag at: 1) = 0 ] whileTrue: [ Processor yield ]. #released ] future.
+	waiting := self fixtureOn: log named: 'waitingForDiagnostics'.
+	waiting send: #waitOn: with: producer.
+	[ (log at: 2) = 0 ] whileTrue: [ Processor yield ].
+	chain := nil.
+	attempts := 0.
+	[ chain isNil and: [ attempts < 20 ] ] whileTrue: [
+		Processor yield.
+		attempts := attempts + 1.
+		chain := self chainOf: 'waitingForDiagnostics' ].
+	flag at: 1 put: 1.
+	self assert: chain notNil.
+	self deny: (chain at: 'cycle').
+	edge := (chain at: 'edges') detect: [ :e | (e at: 'actor') = 'waitingForDiagnostics' ].
+	self assert: 7 equals: edge size.
+	self assert: 'future' equals: (edge at: 'waitKind').
+	self assert: (edge at: 'known').
+	self assert: (edge at: 'targetPid') isInteger.
+	self assert: #released equals: (waiting request: #waitOn: with: producer) value
+]
+
+{ #category : #tests }
+ToolSessionTest >> testStopsTheListener [
+	"server.stop answers true first and then sends #stop to the listener actor's reference (ADR-008, ADR-017 J); here the reference is a fixture's, which counts the message."
+	| log listener session reply |
+	log := self newLog.
+	listener := self fixtureOn: log named: 'listenerStandIn'.
+	session := ToolSession on: connection.
+	session listener: listener.
+	self assert: session listener == listener.
+	connection queue: '{"id": 1, "op": "server.stop", "args": {}}'.
+	session run.
+	reply := connection sentObjects at: 1.
+	self assert: (reply at: 'id') equals: 1.
+	self assert: (reply at: 'result') equals: true.
+	(listener request: #yourself) value.
+	self assert: 1 equals: (log at: 1)
+]
+
+{ #category : #tests }
+ToolSessionTest >> testStopWithoutAListenerIsUnavailable [
+	| reply |
+	reply := self replyTo: '{"id": 7, "op": "server.stop", "args": {}}'.
+	self assert: (reply at: 'id') equals: 7.
+	self assert: ((reply at: 'error') at: 'tag') equals: 'unavailable'
 ]
 
 { #category : #tests }

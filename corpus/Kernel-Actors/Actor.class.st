@@ -9,7 +9,9 @@ the actor and its init message, and answers the owner-bound ActorControl; the in
 actor's first — evaluates aBehaviourClass newActorBehaviour: arguments (Object class >>
 newActorBehaviour: answers self new), and its result is the behaviour: the actor-owned object
 whose methods every later turn runs. Messages accepted before the init turn ends wait behind it
-(§15.3); an init failure closes the actor and is reported. Spawning is independent creation:
+(§15.3); an init failure closes the actor and is reported. Failures of one-way messages go to the
+spec's reporter, or to the default reporter, the Transcript service (defaultReporter; ADR-017
+open question 9), when the spec names none. Spawning is independent creation:
 inside a transaction it signals TransactionEffectError, and an exhausted ledger signals
 ResourceExhausted before anything exists.
 
@@ -30,17 +32,40 @@ Actor class >> new [
 { #category : #spawning }
 Actor class >> spawn: aBehaviourClass [
 	"Spawn an actor whose behaviour aBehaviourClass newActorBehaviour: nil creates in the init
-	turn; answers its ActorControl."
-	^ self privateSpawn: aBehaviourClass spec: nil
+	turn, reporting to the default reporter; answers its ActorControl."
+	^ self spawn: aBehaviourClass with: nil
 ]
 
 { #category : #spawning }
 Actor class >> spawn: aBehaviourClass with: anActorSpec [
 	"Spawn an actor described by anActorSpec (name, mailbox capacity and admission, pool,
-	priority, reporter, the arguments of newActorBehaviour:); answers its ActorControl. An
-	argument that is not deeply shareable signals BoundaryViolation, an invalid field
-	InvalidArgument, before anything exists."
-	^ self privateSpawn: aBehaviourClass spec: anActorSpec
+	priority, reporter, the arguments of newActorBehaviour:); answers its ActorControl. A spec
+	without a reporter (or no spec) gets the default reporter (defaultReporter). An argument that
+	is not deeply shareable signals BoundaryViolation, an invalid field InvalidArgument, before
+	anything exists."
+	^ self privateSpawn: aBehaviourClass spec: (self withDefaultReporter: anActorSpec)
+]
+
+{ #category : #reporting }
+Actor class >> defaultReporter [
+	"The reporter of an actor spawned without one (§15.4; ADR-017 open question 9): the Transcript
+	service, which writes one line per failed or discarded one-way message — or nil before the
+	boot phase spawned it, in which case the runtime writes that line to the host's transcript
+	device itself."
+	^ TranscriptStream service
+]
+
+{ #category : #private }
+Actor class >> withDefaultReporter: anActorSpecOrNil [
+	"anActorSpecOrNil with the default reporter filled in when it names none; anything that is
+	not an ActorSpec is left to the primitive to refuse."
+	| reporter |
+	reporter := self defaultReporter.
+	reporter isNil ifTrue: [ ^ anActorSpecOrNil ].
+	anActorSpecOrNil isNil ifTrue: [ ^ ActorSpec reporter: reporter ].
+	((anActorSpecOrNil isKindOf: ActorSpec) and: [ anActorSpecOrNil reporter isNil ])
+		ifFalse: [ ^ anActorSpecOrNil ].
+	^ anActorSpecOrNil withReporter: reporter
 ]
 
 { #category : #accessing }

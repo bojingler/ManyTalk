@@ -1,0 +1,30 @@
+"Fixture of ToolSessionTest (ADR-017 J): an actor behaviour standing in for the listener actor and for an actor whose turn waits. It records into a SharedReference given as its spawn arguments — cell 1 the number of #stop messages received, cell 2 set when a waitOn: turn starts to wait —, so a test observes from outside the actor that server.stop sent #stop, and its waitOn: turn parks on a Future, so diag.waitChains has a known edge to show."
+Class {
+	#name : #ToolSessionActorFixture,
+	#superclass : #Object,
+	#instVars : [ 'log' ],
+	#category : 'Web-Tools'
+}
+
+{ #category : #'instance creation' }
+ToolSessionActorFixture class >> newActorBehaviour: aLog [
+	^ self new setLog: aLog
+]
+
+{ #category : #initialization }
+ToolSessionActorFixture >> setLog: aLog [
+	log := aLog
+]
+
+{ #category : #stopping }
+ToolSessionActorFixture >> stop [
+	"What server.stop sends the listener: counted in the log's first cell."
+	log at: 1 put: (log at: 1) + 1
+]
+
+{ #category : #waiting }
+ToolSessionActorFixture >> waitOn: aFuture [
+	"A turn that waits on aFuture, keeping the actor's exclusion meanwhile (§13.1); the log's second cell tells it started."
+	log size >= 2 ifTrue: [ log at: 2 put: 1 ].
+	^ aFuture value
+]

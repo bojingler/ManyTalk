@@ -60,7 +60,7 @@ HttpRequestHandler >> sessionClass [
 
 { #category : #accessing }
 HttpRequestHandler >> sessionClass: aClassOrNil [
-	"The session class: its class-side on: receives each authenticated WebSocketConnection and answers the session, an object answering run (serve until the connection ends), step (handle one message, false once done), transcriptQueue:control: (the fan-out of ADR-011 H.5, which an echo session ignores) and close. A class is a protocol object that crosses into every connection task; nil declines every upgrade."
+	"The session class: its class-side on: receives each authenticated WebSocketConnection and answers the session, an object answering run (serve until the connection ends), step (handle one message, false once done), listener: (the listener actor's reference, for the server.stop operation; an echo session ignores it) and close. A class is a protocol object that crosses into every connection task; nil declines every upgrade."
 	sessionClass := aClassOrNil
 ]
 

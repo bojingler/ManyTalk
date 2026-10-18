@@ -7,10 +7,12 @@ the turn's exception graph (§15.4: no actor-owned mutable graph, no live turn c
 arguments). actor is the reporting actor's reference, selector the message's selector.
 
 A one-way failure goes to the declared reporter, never to the sender's handler stack (§15.4).
-An actor without a reporter reports to the host's transcript device as one line (the Transcript
-service of ADR-014 §5 takes over with WS-E4); a report that cannot be delivered — the reporter
-is closed, its mailbox is full, or it is the failing actor itself — is dropped and counted
-(RuntimeDiagnostics actors)."
+An actor spawned without one reports to the default reporter, the Transcript service (Actor
+defaultReporter; ADR-017 open question 9), which writes one line per report; an actor that has
+no reporter at all — spawned in the early boot phase before the service, or the service itself
+— gets that line written to the host's transcript device by the runtime. A report that cannot
+be delivered — the reporter is closed, its mailbox is full, or it is the failing actor itself —
+is dropped and counted (RuntimeDiagnostics actors)."
 Class {
 	#name : #ActorFailureReport,
 	#superclass : #IdentityObject,
