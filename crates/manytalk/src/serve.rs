@@ -281,7 +281,8 @@ fn serve(args: &ServeArgs) -> Result<ExitCode, String> {
         return Err("the server could not start: no listener actor".to_string());
     };
     // The reference is pinned so that the collections of the following slices update it in
-    // place; the ActorId is the dense, stable index of the actor table.
+    // place; the ActorId (slot and generation) names the listener until its record is
+    // reclaimed, after which it names nobody — the loop below then sees no record: stopped.
     let pin = session.interp.pinned().len();
     session.interp.pinned().push(reference);
 

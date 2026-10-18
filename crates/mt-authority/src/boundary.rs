@@ -763,7 +763,7 @@ mod tests {
         let mut w = World::new();
         let escrow = w.tables.create_region(Domain::Escrow);
         let discarded = w.tables.create_region(Domain::Discarded);
-        let actor = w.tables.create_region(Domain::Actor(7));
+        let actor = w.tables.create_region(Domain::Actor(ActorId::new(7, 0)));
         let shared = w.tables.create_region(Domain::Shared);
         let in_escrow = w.object(THING, w.tables.root_tag(escrow), &[]);
         let in_discard = w.object(THING, w.tables.root_tag(discarded), &[]);

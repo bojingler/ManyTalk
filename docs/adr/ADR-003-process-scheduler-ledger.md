@@ -239,6 +239,10 @@ The two open questions below are answered:
   kind }`, the one `active` turn, the `pending` senders and the `handed` hand-offs of a waiting
   mailbox, counters for diagnostics. Records are never freed in M3, so an `ActorId` is the dense
   table index; the published capacity is `Capacities::actors` (default 4096, `--ledger-actors`).
+  *Since M4 slice 0 (ADR-017 amendment "freeing actor records"):* a terminated actor's record is
+  reclaimed once nothing holds it (`ActorRecord.holds`: its unfinished messages and the endpoints
+  naming it), its slot reused under the next generation, so an `ActorId` is a slot and a
+  generation like a `ChildIdx`, and the capacity bounds the actors that exist at once.
   Lock order: actor → child shard → endpoints. The operations are those of ADR-017 A.2
   (`reserve_actor`, `accept_actor`, `with_actor`, `accept_message`, `turn_ended`, `withdraw`,
   `close_actor`, `actor_of`) plus `register_pending` and `release_sender` for waiting admission.

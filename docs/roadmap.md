@@ -353,6 +353,22 @@ server keeps no terminated actor. M4's design round also adds an `#actorClosed` 
 the closing transition and considers per-turn roles for scripts (ADR-017, WS-D3); the next runtime
 layout bump removes the unused `actor_reference::STATE` slot.
 
+Slice 0 progress (WS-A5, 2026-10-18; ADR-017 "Amendment (M4 slice 0, D17)"): done. A terminated
+actor's record is reclaimed when its last hold goes — every accepted message holds it until its
+record has settled and its turn's process is gone — and its slot is reused under the next
+generation: `ActorId` is a slot and a generation, carried whole by references, controls,
+`Domain::Actor` and turn contexts, so a reclaimed actor's reference answers `#terminated`, keeps
+its name and identity and refuses every send, and the actor that reuses the slot gains nothing of
+the old regions. `--ledger-actors` bounds the actors that exist at once; `RuntimeDiagnostics
+actors` lists them and `actorCounts` counts the reclaimed ones (`diag.actors` and the processes
+tool show both). Runtime layout version 4: `ActorReference` lost its `STATE` slot, images carry
+the idle accepting actors at their ids and the table's slot marks, and terminated actors no longer
+travel. `manytalk test` closes the actors a test leaves idle, so the stage-3 soak runs at the
+default capacity and in linear time: the actor suites took 11.9 s for 100 parallel seeds and 35.9 s
+for 300 (22.9 s and 136.1 s before), and the 200-seed soak peaked at 183 MB instead of 321 MB; the
+stage-3 gate passes at `--require-soak 200` (98 rows). 670 SUnit tests (661 passing, 9 skipped)
+under each executor.
+
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;
 Companion §6 structured-admission bullets; §33.6 examples 1–3, 8, 12–14, 23, 27–29;

@@ -11,7 +11,12 @@ actor's previous turn ended, in a fresh process with fresh handlers and turn aut
 actor's regions (§13.1–13.3, §14.1): a turn that waits keeps the actor's exclusion, and nothing —
 no helping, no inlining — can start a later turn early. Mailboxes are unbounded or declare a
 capacity with rejecting (MailboxFull) or waiting admission (Companion §3). ActorControl >> close
-runs the lifecycle of §15.7 (#accepting, #closing, #terminated).
+runs the lifecycle of §15.7 (#accepting, #closing, #terminated). A terminated actor's record is
+reclaimed once nothing in the runtime refers to it any more, and its slot serves a later actor
+under a new generation (ADR-017, M4 slice 0): the actor's reference keeps its identity and name,
+answers #terminated and refuses every message, and manytalk --ledger-actors bounds the actors
+that exist at once. RuntimeDiagnostics actors lists the actors that exist, actorCounts counts
+the reclaimed ones.
 
 The safe compositions of §15.9 are documented on ActorReference: the correlation-identifier
 pattern (§15.9.2) and the independent coordinator (§15.9.3); a request a turn makes to its own

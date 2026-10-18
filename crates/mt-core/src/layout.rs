@@ -30,7 +30,15 @@ use crate::Format;
 /// persisted actor table ([`actor_table_entry`], persisted root 1) and the authority marks
 /// `{ regionCount. nextTag }` (persisted root 2), both present only in an image that carries
 /// actors (ADR-017 H).
-pub const RUNTIME_LAYOUT_VERSION: u16 = 3;
+///
+/// 4 since milestone M4 slice 0, freeing actor records (ADR-017 amendment "M4 slice 0, D17";
+/// ADR-005 notes "runtime layout version 4"): an actor id is a slot and its generation, packed
+/// into the `ACTOR` slots of [`actor_reference`] and [`actor_control`] like a child index;
+/// [`actor_reference`] lost its unused `STATE` slot (two slots); persisted root 1 holds the
+/// accepting actors only, each named by its reference's id rather than by its position; and
+/// persisted root 2 is `{ regionCount. nextTag. actorSlots }` ([`session_marks`]), present
+/// whenever the session ever had an actor.
+pub const RUNTIME_LAYOUT_VERSION: u16 = 4;
 
 /// Ownership tags (H1 LEAF_SUBDIVISION, ADR-002) of the objects an image contains. `0` is
 /// runtime-protected and `1` a completed value (`crate::Tag`); this is the first ordinary
@@ -1022,21 +1030,20 @@ pub mod transfer_receiver {
 
 /// An `ActorReference` (ADR-017 A.1; §13, §15.8): the shareable identity of one actor. Every
 /// holder holds the same object, so `==` is actor identity, and it stays valid after
-/// termination. Runtime-protected (tag 0); the corpus reaches the slots through the `actor*`
-/// primitives. A boundary passes it as a protocol object and stops the walk (ADR-011 C.5): a
-/// reference reaches the actor only through `actorSend` and grants no turn authority (§14.1).
+/// termination and after the actor's record is reclaimed: its id then names nobody, so the
+/// reference answers `#terminated`, keeps its name and refuses every send before acceptance
+/// (ADR-017 amendment "M4 slice 0"). Runtime-protected (tag 0); the corpus reaches the slots
+/// through the `actor*` primitives. A boundary passes it as a protocol object and stops the walk
+/// (ADR-011 C.5): a reference reaches the actor only through `actorSend` and grants no turn
+/// authority (§14.1). Layout version 4 removed the third slot, `STATE`, a lifecycle cache that
+/// nothing read (the A4.7 review; ADR-017 D17).
 pub mod actor_reference {
-    /// SmallInteger: the `ActorId` (the index of the ledger's actor table).
+    /// SmallInteger: the packed `ActorId` (slot and generation, `mt_core::ActorId::pack`).
     pub const ACTOR: usize = 0;
     /// The spawn name (a String value), or `nil`.
     pub const NAME: usize = 1;
-    /// Reserved, always `nil`. ADR-017 A.1 had it cache the lifecycle Symbol at the
-    /// transitions; written outside the actor's lock, the cache could end wrong under the
-    /// parallel executor, and nothing read it — `actorState` reads the ledger's record, the only
-    /// state (A4.7 review).
-    pub const STATE: usize = 2;
     /// Number of slots.
-    pub const SLOT_COUNT: usize = 3;
+    pub const SLOT_COUNT: usize = 2;
 }
 
 /// An `ActorControl` (ADR-017 A.1, E.2): the owner-bound control handle of an actor, answered
@@ -1044,7 +1051,7 @@ pub mod actor_reference {
 /// Runtime-protected; every use checks [`actor_control::PRINCIPAL`] against the active process
 /// (`OwnershipError` otherwise) and a boundary rejects it (ADR-011 C.5, like a `Task`).
 pub mod actor_control {
-    /// SmallInteger: the `ActorId`.
+    /// SmallInteger: the packed `ActorId` (slot and generation).
     pub const ACTOR: usize = 0;
     /// SmallInteger: the pid of the principal (the spawner, or the turn that asked).
     pub const PRINCIPAL: usize = 1;
@@ -1112,7 +1119,10 @@ pub mod actor_spec {
 }
 
 /// One entry of the persisted actor table (ADR-017 H; persisted root 1 of an image): a
-/// runtime-protected Array per actor, in actor-id order, so an image carries its idle actors.
+/// runtime-protected Array per idle accepting actor, in spawn order, so an image carries its idle
+/// actors. The actor's id is the one its reference's `ACTOR` slot holds (layout version 4: the
+/// position no longer names the actor, and terminated actors do not travel — a reference to one
+/// restores as a terminated reference, ADR-017 amendment "M4 slice 0").
 pub mod actor_table_entry {
     /// The [`super::actor_reference`].
     pub const REFERENCE: usize = 0;
@@ -1121,7 +1131,8 @@ pub mod actor_table_entry {
     /// A runtime-protected Array of SmallIntegers: the root tags of the actor's regions, home
     /// first.
     pub const REGION_TAGS: usize = 2;
-    /// SmallInteger: the lifecycle state (0 accepting, 1 closing, 2 terminated).
+    /// SmallInteger: the lifecycle state, always 0 (accepting) since layout version 4: only
+    /// idle accepting actors travel (1 closing and 2 terminated are refused as malformed).
     pub const STATE: usize = 3;
     /// SmallInteger capacity, or `nil` for an unbounded mailbox.
     pub const CAPACITY: usize = 4;
@@ -1139,6 +1150,25 @@ pub mod actor_table_entry {
     pub const ENVIRONMENT: usize = 10;
     /// Number of slots.
     pub const SLOT_COUNT: usize = 11;
+}
+
+/// The session's high-water marks (ADR-017 H, persisted root 2 of an image that ever had an
+/// actor): a runtime-protected Array of SmallIntegers that the restore retires, so that no
+/// region id, tag or actor id a saved object may carry is ever issued again.
+pub mod session_marks {
+    /// The number of regions the saving session had (region ids below it are retired).
+    pub const REGION_COUNT: usize = 0;
+    /// The next subdivision tag the saving session would have issued (tags below it are
+    /// retired).
+    pub const NEXT_TAG: usize = 1;
+    /// The actor table's slots (layout version 4): a runtime-protected Array with one entry per
+    /// slot, the generation the slot's next actor takes — every actor id the saving session
+    /// issued for the slot has a smaller one — or `nil` for a retired slot. The restored table
+    /// starts every slot there, so a reference or a control naming a terminated or reclaimed
+    /// actor never names a later one.
+    pub const ACTOR_SLOTS: usize = 2;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 3;
 }
 
 /// The format of the special-objects array and the other plain pointer objects of this module.
@@ -1407,12 +1437,16 @@ mod tests {
     #[test]
     fn actor_layouts_are_dense() {
         distinct(
-            &[
-                actor_reference::ACTOR,
-                actor_reference::NAME,
-                actor_reference::STATE,
-            ],
+            &[actor_reference::ACTOR, actor_reference::NAME],
             actor_reference::SLOT_COUNT,
+        );
+        distinct(
+            &[
+                session_marks::REGION_COUNT,
+                session_marks::NEXT_TAG,
+                session_marks::ACTOR_SLOTS,
+            ],
+            session_marks::SLOT_COUNT,
         );
         distinct(
             &[
@@ -1473,13 +1507,23 @@ mod tests {
 
     #[test]
     fn layout_version_3_adds_the_actors() {
-        assert_eq!(RUNTIME_LAYOUT_VERSION, 3);
+        const { assert!(RUNTIME_LAYOUT_VERSION >= 3) };
         assert_eq!(well_known_classes::COUNT, 60);
     }
 
     #[test]
+    fn layout_version_4_frees_actor_records() {
+        // ADR-017 amendment "M4 slice 0": the reference keeps its id and its name only, and the
+        // session marks carry the actor table's slots.
+        assert_eq!(RUNTIME_LAYOUT_VERSION, 4);
+        assert_eq!(actor_reference::SLOT_COUNT, 2);
+        assert_eq!(session_marks::ACTOR_SLOTS, 2);
+        assert_eq!(actor_table_entry::SLOT_COUNT, 11);
+    }
+
+    #[test]
     fn layout_version_3_adds_the_export_projection_slot() {
-        assert_eq!(RUNTIME_LAYOUT_VERSION, 3);
+        const { assert!(RUNTIME_LAYOUT_VERSION >= 3) };
         // Version 2: the cause and the band.
         assert_eq!(
             exception_object::CAUSE,

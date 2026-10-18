@@ -12,7 +12,10 @@ queued one-way messages are reported to the actor's reporter as discarded; the a
 cancellation is requested and it settles as usual (cooperatively: a turn that does not cooperate
 delays termination); then #terminated is established. Closing a terminated actor does nothing.
 Termination returns no accepted transfer: the actor's regions stay its own, unreachable by
-anyone (§15.8). Only my principal, or a turn of the actor itself, may close (OwnershipError)."
+anyone (§15.8). Only my principal, or a turn of the actor itself, may close (OwnershipError).
+After termination the actor's record is reclaimed once nothing refers to it any more (ADR-017,
+M4 slice 0); I keep answering as before — state #terminated, close doing nothing, reference to
+my principal — and the actor's regions keep its id, which no later actor carries."
 Class {
 	#name : #ActorControl,
 	#superclass : #IdentityObject,

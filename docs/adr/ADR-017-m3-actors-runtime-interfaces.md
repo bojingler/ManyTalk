@@ -3,7 +3,8 @@
 Status: Accepted (owner approval 2026-10-18 after the acceptance review: "ADR-017 accepted as built, with the departures in its implementation notes; open questions as recommended; freeing actor records is M4's first slice; no priority band reserved for system services").
 Written as the design round of milestone M3 (2026-10-18), implemented by its streams (see the
 implementation notes, whose departures are part of the accepted record) and closed with M3 on
-2026-10-18 (see "Verification at M3's close")
+2026-10-18 (see "Verification at M3's close"); amended by M4's first slice, freeing actor records
+(D17; see "Amendment (M4 slice 0, D17)")
 Date: 2026-10-18
 Spec: §13 (actor identity and turns), §14 (actor authority and structured work), §15 (mailboxes,
 requests and termination), §15.9 (request composition and turn boundaries), §31.1 (actor
@@ -188,7 +189,10 @@ impl Ledger {
 - `ActorId` keeps its type and becomes the dense index of the actor table. Actor records are never
   freed in M3 (terminated actors keep theirs, a few hundred bytes), so the id needs no generation
   (open question 4). The table has a published capacity, `Capacities::actors`, default 4096, VM
-  flag `--ledger-actors` (§27.6.6).
+  flag `--ledger-actors` (§27.6.6). *Amended in M4 slice 0 (below, "freeing actor records"): an
+  `ActorId` is a slot and its generation; a terminated actor's record is reclaimed once nothing
+  holds it and its slot reused under the next generation; the capacity bounds the actors that
+  exist at once.*
 - Locks: one mutex per actor record, looked up through a read-locked table of `Arc`s (as the
   scheduler's sharded slot table). Order: actor lock → child shard lock → endpoint lock; the
   authority tables' lock is never taken while an actor lock is held, except inside a world stop
@@ -463,7 +467,9 @@ racing with it are ordered against that point, §15.7) and then performs the ste
 
 A noncooperating turn delays step 7 (§15.7). After termination the actor's identity stays valid,
 sends fail before acceptance, its regions stay `Domain::Actor(aid)` with nobody holding turn
-authority (collected when unreachable), and a supervisor gains nothing (§15.8).
+authority (collected when unreachable), and a supervisor gains nothing (§15.8). *Amended in M4
+slice 0: the record itself is reclaimed once nothing in the runtime refers to it, and all of this
+holds after that as before.*
 
 ### F. Diagnostics (§31.1; F-34.3-117)
 
@@ -472,7 +478,8 @@ authority (collected when unreachable), and a supervisor gains nothing (§15.8).
 An Array of read-only records `{ name. state. activeTurn. queued. capacity. pendingSenders.
 turns. failures. referenceHash }`: `activeTurn` is the active turn's pid or nil; `referenceHash`
 the identity hash of the actor's reference (§31: no table index is exposed). Counts only — never
-contents (§31.1).
+contents (§31.1). *Amended in M4 slice 0: one record per actor whose record exists, in spawn
+order; the reclaimed ones are counted by `RuntimeDiagnostics actorCounts`, not listed.*
 
 #### F.2 `RuntimeDiagnostics waitChains`
 
@@ -537,6 +544,9 @@ no access to actor contents, exposes no resumable turn context and resolves noth
   and persisted root 1. ADR-016's FORMAT bit 14 is a header change of its own; if the two land in
   one integration they share the bump, otherwise the later one takes the next number (ADR-005).
   `manytalk inspect` prints the actors of an image.
+- *Amended in M4 slice 0 (layout version 4): root 1 carries the idle accepting actors only, each
+  named by its reference's id; root 2 adds the actor table's slot marks, so ids a saved object
+  keeps never name a later actor; terminated actors do not travel.*
 
 ### I. The `Kernel-Actors` package (corpus; WS-A4)
 
@@ -1335,6 +1345,195 @@ listener keeps its 250 ms slices; no runtime default reporter. ADR-011's questio
 ("Owner decisions at M2's close", item 3) is closed: no priority band is reserved for system
 services, which run in the default band (§27.2: base priority affects latency only).
 
+## Amendment (M4 slice 0, D17): freeing actor records (2026-10-18)
+
+The acceptance review made freeing actor records M4's first slice (open question 4; roadmap D17):
+"a terminated actor's record slot is reused, references check a generation number (no weak
+references needed), and `RuntimeDiagnostics actors` lists live actors; unreachable idle actors wait
+for weak references". This amendment records the slice as built. It changes A.2, F and H as
+below; the protocol of sections B to E and G is unchanged, and one diagnostic primitive is added.
+
+### A.2 as amended: slots, generations and holds
+
+- **`ActorId { slot, generation }`** (`mt_core`): the table's slot and the slot's generation when
+  the actor was accepted, packed like a `ChildIdx` (31 bits each, one SmallInteger) into the `ACTOR`
+  slots of `actor_reference` and `actor_control`. The table is a vector of slots, each with its
+  generation and, while an actor holds it, the actor's record. Every lookup (`Ledger::with_actor`
+  and every operation built on it) compares the generation, so the id of a reclaimed actor answers
+  `None` and never the record of the actor that reuses the slot: no ABA.
+- **What refers to a record** is counted in `ActorRecord.holds`: every accepted message from its
+  acceptance until it is done with — its child record has settled and, when its turn ran, the
+  turn's process is gone — and every endpoint whose recipient is the actor (M3 creates none: a
+  `TransferReceiver` names its creating process; the hold keeps the rule exact for the first one, and
+  §4.20.4's abandonment by actor termination comes with it). A record is reclaimed when the actor is
+  `Terminated` and nothing holds it. `Terminated` already implies no active turn, an empty queue and
+  no waiting or handed sender: closing drained them and nothing is accepted afterwards. The only
+  process whose `turn` names an actor is its turn's process, released last; and the only wait edge
+  that names an actor rather than a record, `WaitReason::Mailbox`, is gone once closing has woken
+  the waiting senders (a wake takes the edge), which happens before the record can go. So
+  the conditions of D17 — no active turn, empty queue, no pending or handed sender, every message's
+  record settled, no live turn process, no wait edge or endpoint naming it — are exactly
+  `Terminated` with `holds == 0`.
+- **The reclamation point** is the release of the last hold (`Ledger::release_actor`), never a
+  transition: `close_actor` and `turn_ended` establish `Terminated` but leave the record to the code
+  that drives them, which still reads it (reports, counters, the reporter). The releases are the
+  executor's after a turn's settlement, once the process is dropped and its slot forgotten
+  (`Executor::settle`); `start_turn` and `start_init_turn` after a denied start; `cancel_record`
+  after a withdrawal; `Interpreter::close_actor` for the messages it drained — an actor that
+  terminated at once is reclaimed there by its closer —; and `free_endpoint` for an endpoint naming
+  the actor. The decision is taken under the actor's lock and the slot freed afterwards under the
+  table's write lock, if the slot still holds that record (lock order table → actor: no actor lock
+  is held while the write lock is taken). A reclamation allocates nothing; the free list's capacity
+  grows with the slots.
+- **Reuse.** The freed slot takes the next generation and goes to the end of the free list; a spawn
+  takes the most recently freed slot, so the actor spawned right after a reclamation reuses it. A
+  slot whose generations are spent (2³¹ − 1) retires and is never reused: no id wraps around.
+- **Capacity.** `Capacities::actors` (`--ledger-actors`, default 4096) bounds the records that exist
+  at once — accepting, closing, terminated and not yet reclaimed — and the reservations; it is
+  clamped to 2³¹ − 1, the largest slot an id carries.
+
+### The domain rule
+
+- `Domain::Actor` carries the whole `ActorId`, and so do `AuthorityContext.actor` and
+  `Principal.actor` (ADR-002 note). A reclaimed actor's regions keep its id: nobody holds turn
+  authority over them any more — §15.8, "regions remain in the actor's ownership domain until
+  reclaimed or handled by a declared recovery, disposal, or transfer protocol" — and the actor that
+  reuses the slot is a new id, so `check`, `owns` and the structural checks deny it there as they
+  deny any other principal. The collector reclaims what of those regions nothing reaches, as
+  before.
+- Rejected: retiring the regions to `Domain::Discarded` at reclamation and reusing bare ids. The
+  boundary engine classifies an object of a discarded region as `Discarded` but one of an actor
+  region as `ActorOwned`, so a retained alias would change its verdict at a moment that depends on
+  when the last hold went — reclamation would become observable —, and the domain of a region
+  claimed into the actor would have to be found and rewritten at every reclamation.
+
+### References, controls, reporters
+
+- A reference of a reclaimed actor keeps its identity (it is the same object) and its name (the
+  reference holds `NAME`); `actorState` answers `#terminated`; `actorSend` refuses at step 1 with
+  `ActorUnavailable` as for any terminated actor, and also when the record goes between the steps
+  (steps 3 and 7 then refuse `ActorUnavailable`, not `MailboxFull`); `deliver_actor_message` and
+  `Executor::send_to_actor` answer `Unavailable`; a report to a reclaimed reporter is dropped and
+  counted, as to a terminated one, never written to the device instead.
+- A control of a reclaimed actor answers `#terminated`, `close` does nothing, and `reference` answers
+  the reference to its principal. The spawner is no longer recorded, so `spawner_holds` accepts a
+  control's principal when the actor was spawned in this session — the spawn control names its
+  spawner, and a turn's control names a turn that has ended for good — and nobody when the actor
+  came from an image, as before its record went (`Ledger::actor_spawned_in_session`: each slot
+  keeps the first generation this session issued for it).
+- The runtime's device line for an unnamed actor without a reporter says `actor (unnamed)`, as the
+  `Transcript` service writes it: a slot index names nobody in particular any more.
+
+### The test runner (departure)
+
+Idle actors that nobody can reach are not reclaimed (that needs weak references, D17), and the
+suites leave their actors idle: the stage-3 selection spawns about 90 actors per seed and closes few.
+`manytalk test` therefore closes, after each test and its transcript drain, the actors the test
+spawned that are still accepting and idle (`Ledger::close_idle_actors_since`, by spawn serial). For
+an idle actor the closing of §15.7 has nothing to drain, wake, report or cancel: termination is
+established at once and the record reclaimed. No checkpoint is passed and no scheduling decision is
+drawn; busy actors are left as they are. The image's actors were spawned before the run and are
+never touched. This keeps a long run linear in its seeds at the default capacity.
+
+### F as amended
+
+- `RuntimeDiagnostics actors` lists the actors whose records exist — accepting, closing, and
+  terminated ones not yet reclaimed — in spawn order (each slot keeps its actor's spawn serial); a
+  record reclaimed while the rows are built is left out.
+- `RuntimeDiagnostics actorCounts` (new primitive `actorCounts`, diagnostics): a read-only
+  `{ existing. reclaimed. capacity }`. `diag.actors` answers `{ total, terminated, reclaimed,
+  capacity, actors }`; the processes tool's totals line reads "N actors, T terminated, R reclaimed
+  (at most C at once)", and `tools/browser_check.py` checks it.
+- Wait chains are unchanged: a request edge names an actor through a live message record, which
+  holds it; a `Mailbox` edge exists only while the sender waits.
+
+### H as amended (runtime layout version 4)
+
+- **Root 1** holds the idle accepting actors only, in spawn order; each entry's actor is the id its
+  reference carries, not its position; `STATE` is always 0 (any other value is malformed).
+  Terminated actors do not travel.
+- **Root 2**, the session marks (`mt_core::layout::session_marks`), is `{ regionCount. nextTag.
+  actorSlots }`: `actorSlots` holds one entry per slot of the saving table, the generation the
+  slot's next actor takes — every id the session issued for it is smaller — or `nil` for a retired
+  slot. `Ledger::restore_actors` recreates the slots at those generations and every travelling actor
+  at its saved id, so a reference or a control the image keeps names exactly what it named: a
+  restored actor, or nobody, which reads as a terminated actor. Roots 1 and 2 exist whenever the
+  session ever had an actor (a session whose actors were all reclaimed still saves the marks); an
+  image of a session without one is unchanged.
+- **`actor_reference` loses its unused `STATE` slot** (two slots), as D17 asked for the next runtime
+  layout bump: `RUNTIME_LAYOUT_VERSION` is 4 (ADR-005 note), because root 1 changed its meaning, root
+  2 grew and references carry packed ids; images of version 3 are refused by `verify` and rebuilt.
+- The kernel image keeps the reference of an actor the boot phase spawned and closed
+  (`ActorTestRecorder retired`); the build reclaims its record, and `ActorReclamationTest` checks
+  that every session finds it terminated, named and refusing sends.
+
+### Tests
+
+- **Rust.** `mt-ledger`: reclamation at the last hold and never in a transition; slot reuse under
+  the next generation with every operation refusing the stale id; the capacity counting the records
+  that exist over 1000 spawn-and-close rounds; an endpoint's hold; the runner's close; the restore
+  with slot marks and stale ids; retirement. `mt-authority`: the actor that reuses a slot gains
+  nothing of the reclaimed actor's region. `mt-core`: packing. `mt-interp`'s executor tests: the
+  image round trip with a reclaimed actor's reference kept in a travelling behaviour (also after a
+  fresh actor reused its slot), and a unit moved into a reclaimed actor out of reach of the slot's
+  next actor's turn.
+- **SUnit.** `Kernel-Tests` `ActorReclamationTest` (5): twice the capacity of actors spawned and
+  closed in one session; a reclaimed reference's identity, name, state and refused sends (an
+  envelope stays with its sender) and its control; a retained alias into a reclaimed actor's unit
+  faulting and unreachable for the actor spawned next; the snapshot and `actorCounts`; the image
+  round trip. `HttpServerTest`, `ToolSessionTest` and `crates/manytalk/tests/serve.rs` accept or
+  check the new totals. The stage-3 conformance rows are unchanged.
+
+### Verification
+
+On the slice's final code (2026-10-18, 16-core Apple Silicon, other agents building meanwhile):
+`scripts/check.sh` green; the whole suite 670 tests — 661 passing, the 9 fault-injection tests
+skipped — under `manytalk test` and under `manytalk test --parallel --timeout 120`; the seed-7
+`--filter Scheduler` output, its checkpoint trace included, identical to fef329d's; the stage-3
+soak selection of `docs/conformance.md` (297 tests) over 200 parallel seeds **without**
+`--ledger-actors` (288 passing, 9 skipped), the fault-injection build's 65 tests over 200 seeds,
+the Rust rows, and the gate `--stage 3 --require-mode reference,parallel --require-soak 200`: 98
+of 98 rows (stage 2: 87 of 87); `cargo test -p manytalk --test serve` 7 of 7;
+`tools/browser_check.py` single, `--two-tabs` and `--actor-cycle` against a server of its own (with
+the cycle, the totals line read "6 actors, 0 terminated, 0 reclaimed (at most 4096 at once)"); `manytalk build`
+and `verify`, `lint corpus` (no finding) and `convert corpus` (nothing to change);
+`MANYTALK_GC_STRESS` in a debug build: `ActorReclamationTest` at every allocation (reference
+executor, `--ledger-actors 32`, so that its first test spawns 64 actors) and at every third
+(parallel executor, seeds 1–3), and `ActorTest`, `HandOverTest`, `Conformance-Actors` and
+`Example06ActorWaitCycle` — 74 tests, 73 passing, the fault-injection one skipped — at every
+allocation (reference) and at every third (parallel, seeds 1–3).
+
+Linearity (the actor suites, `--filter ActorTest --filter Conformance-Actors --filter Example06`,
+69 tests, `--parallel`, 15 workers; before on fef329d with `--ledger-actors 200000`, after at the
+default capacity):
+
+| | 100 seeds | 300 seeds | 300 / 100 | peak RSS at 300 |
+|---|---|---|---|---|
+| before | 22.9 s | 136.1 s | 5.9 | 171 MB |
+| after | 11.9 s | 35.9 s | 3.0 | 57 MB |
+
+The 200-seed soak of the stage-3 selection took 586.6 s with a peak of 321 MB before and 534.7 s
+with 183 MB after; its other suites dominate its time, and its peak no longer grows with the
+actors spawned.
+
+### Owner questions
+
+1. **The test runner's cleanup.** `manytalk test` closes the idle actors a test leaves behind, so
+   the suites need no change and a soak stays linear. Keep it, or make every harness close its
+   actors in `tearDown` and let the runner only report leftovers — until weak references reclaim
+   unreachable idle actors?
+2. **Region records.** A reclaimed actor's regions keep their entries in the authority tables, as
+   every child process's region does: a long-running server still grows the region and
+   subdivision tables by a few dozen bytes per spawned actor or process. Reclaiming region
+   records whose objects nothing reaches needs a collector-side census; M4's region inspector, or
+   later?
+3. **Endpoint holds.** An endpoint whose recipient is an actor holds its record, although M3 creates
+   none (a `TransferReceiver` names its creating process). Keep the hold, or add it with the first
+   actor-recipient endpoint and §4.20.4's abandonment on actor termination?
+4. **`actorCounts` beside `ledgerCounts`.** The reclaimed count is a separate diagnostic rather than
+   two more elements of `ledgerCounts`, whose equality before and after an operation is a footprint
+   check that a reclamation on another worker would disturb. Acceptable?
+
 ## Open questions (answered at the acceptance review, 2026-10-18)
 
 1. **Admission behaviour per send?** Default: declared per mailbox (`ActorSpec admission:`,
@@ -1352,6 +1551,7 @@ services, which run in the default band (§27.2: base priority affects latency o
    *Assigned to M4's first slice (acceptance review, 2026-10-18; roadmap D17):* a terminated actor's
    record slot is reused, references check a generation number (no weak references needed), and
    `RuntimeDiagnostics actors` lists live actors; unreachable idle actors wait for weak references.
+   *Done in M4 slice 0 (amendment "freeing actor records" above).*
 5. **Declared initialization environment** (§13.3)? Default: empty in M3; `ActorSpec bindings:`
    (an Array of `DynamicBinding` → value associations, boundary-validated) when a use appears.
    *Closed:* empty; `ActorSpec bindings:` when a use appears.

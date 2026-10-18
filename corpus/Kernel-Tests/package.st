@@ -26,7 +26,9 @@ encoder) and ExportProjectionTest (export projections and ProjectedDescriptions)
 fixtures. PrimitiveBarrierTest, with its keeper actor PrimitiveBarrierTestKeeper, checks that
 primitives receiving application storage meet the access barrier: a retained alias into a unit
 an actor now owns is refused with OwnershipError before any effect (ADR-002, WS-K1). M3 also
-added ActorTest with ActorTestRecorder and ActorTestFailingInit (ADR-017), and the system
+added ActorTest with ActorTestRecorder and ActorTestFailingInit (ADR-017), M4's first slice
+ActorReclamationTest (terminated actors' records reclaimed and their slots reused; ADR-017
+amendment 'M4 slice 0'), and the system
 services of ADR-017 J TranscriptServiceTest (the asynchronous Transcript, flush,
 contents, subscriptions, the default reporter) and SystemChangeNotifierTest (the change records
 of addSelector:withMethod:, removeSelector:, Smalltalk at:put: and ValueClass named:...) with the

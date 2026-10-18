@@ -258,7 +258,7 @@ HttpServerTest >> testRecordsTheConnectionStateFromItsControlCell [
 
 { #category : #tests }
 HttpServerTest >> testListenerActorServesUntilStopped [
-	"ADR-017 J: spawnListener binds a free loopback port and hands it to a listener actor whose turns are serving slices, under the name the processes tool shows; #stop is served between two slices, shuts the server down, and the slice queued behind it closes the actor. Nothing queued is discarded, so the actor reports nothing to its reporter, the Transcript service; afterwards every message is refused before acceptance."
+	"ADR-017 J: spawnListener binds a free loopback port and hands it to a listener actor whose turns are serving slices, under the name the processes tool shows; #stop is served between two slices, shuts the server down, and the slice queued behind it closes the actor. Nothing queued is discarded, so the actor reports nothing to its reporter, the Transcript service; afterwards every message is refused before acceptance. Once nothing refers to the terminated actor its record is reclaimed (ADR-017, M4 slice 0): the snapshot then no longer lists it, and while it does, it counts no failure."
 	| server reference var row queue deadline pieces |
 	server := self server.
 	server sessionClass: EchoSession.
@@ -280,7 +280,7 @@ HttpServerTest >> testListenerActorServesUntilStopped [
 	self assert: reference isTerminated.
 	self should: [ reference request: #isRunning ] raise: ActorUnavailable.
 	row := RuntimeDiagnostics actors detect: [ :each | (each at: 9) = reference identityHash ] ifNone: [ nil ].
-	self assert: (row at: 8) equals: 0.
+	self assert: (row isNil or: [ (row at: 8) = 0 ]).
 	pieces := OrderedCollection new.
 	[ queue isEmpty ] whileFalse: [ pieces add: queue next ].
 	self deny: (pieces anySatisfy: [ :each | each includesSubstring: HttpServer listenerName ])

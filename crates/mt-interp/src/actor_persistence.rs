@@ -1,43 +1,50 @@
-//! Idle actors in the image (ADR-017 H; ADR-014 §5, assumption A7).
+//! Idle actors in the image (ADR-017 H, amended in M4 slice 0; ADR-014 §5, assumption A7).
 //!
 //! An image is saved only when every actor is idle — no active turn, an empty queue, no waiting
 //! sender — after `manytalk build` ran the executor to quiescence. [`Interpreter::persist_actors`]
 //! then builds two persisted roots beside the value-domain state (root 0):
 //!
-//! - **root 1**, the actor table: a runtime-protected Array with one
-//!   [`actor_table_entry`] per actor in id order — the reference, the behaviour, the root tags
-//!   of the actor's regions, state, mailbox and scheduling fields, name, reporter, environment.
-//!   A terminated actor keeps its identity (its reference names it) and travels without a
-//!   behaviour or regions.
-//! - **root 2**, the authority high-water marks `{ regionCount. nextTag }`: every region id and
-//!   tag the saving session issued, so that the restore retires them all — an id or a tag a
-//!   saved object may carry (a stale descriptor, a retained alias) is never issued again.
+//! - **root 1**, the actor table: a runtime-protected Array with one [`actor_table_entry`] per
+//!   idle accepting actor, in spawn order — the reference (whose `ACTOR` slot holds the actor's
+//!   id, slot and generation), the behaviour, the root tags of the actor's regions, state,
+//!   mailbox and scheduling fields, name, reporter, environment. Terminated actors do not travel
+//!   (layout version 4): a reference to one that the image keeps restores as the reference of a
+//!   terminated actor, because its id names nobody in the restored table.
+//! - **root 2**, the session's high-water marks ([`session_marks`]) `{ regionCount. nextTag.
+//!   actorSlots }`: every region id and tag the saving session issued, so that the restore
+//!   retires them all — an id or a tag a saved object may carry (a stale descriptor, a retained
+//!   alias) is never issued again — and, per slot of the actor table, the generation its next
+//!   actor takes (`nil` for a retired slot), so that an actor id a saved reference or control
+//!   carries never names a later actor.
 //!
-//! Objects keep their region's subdivision tag in H1 across the save, so
+//! The roots exist whenever the session ever had an actor; an image of a session without one
+//! carries root 0 only. Objects keep their region's subdivision tag in H1 across the save, so
 //! [`Interpreter::restore_actors`] recreates each actor region with its root tag
 //! (`AuthorityTables::restore_region`) after retiring the saved ids, and rebuilds the actor
-//! table (`Ledger::restore_actor`). M3 persists plain regions only: a save refuses an actor
-//! region that is sealed or in escrow, was made by `OwnedRegion create` (its descriptor and
-//! control name it by an id the restore does not keep), or has registered subregions or ranges.
-//! A restored actor has no spawner, so only its own turns may close it.
+//! table (`Ledger::restore_actors`) with every actor at its saved id. M3 persists plain regions
+//! only: a save refuses an actor region that is sealed or in escrow, was made by `OwnedRegion
+//! create` (its descriptor and control name it by an id the restore does not keep), or has
+//! registered subregions or ranges. A restored actor has no spawner, so only its own turns may
+//! close it.
 
 use mt_authority::{Domain, RegionId};
-use mt_core::layout::{actor_reference, actor_table_entry, well_known_classes};
+use mt_core::layout::{actor_reference, actor_table_entry, session_marks, well_known_classes};
 use mt_core::{ActorId, Oop, Pid, PoolId, Tag};
 use mt_heap::{AllocRequest, Heap};
 use mt_ledger::{ActorInit, ActorState, Admission};
 
+use crate::actors::read_actor_id;
 use crate::runtime::{rt_bytes, rt_int, rt_set_slot, rt_slot, small};
 use crate::{Interpreter, VmError};
 
 /// Index of the actor table among the persisted roots (root 0 is the value-domain state).
 pub const ACTOR_TABLE_ROOT: usize = 1;
-/// Index of the authority high-water marks `{ regionCount. nextTag }`.
+/// Index of the session marks `{ regionCount. nextTag. actorSlots }`.
 pub const AUTHORITY_MARKS_ROOT: usize = 2;
 
-/// What one actor carries into the image, decided before anything is allocated.
+/// What one travelling actor carries into the image, decided before anything is allocated.
 struct Plan {
-    state: ActorState,
+    aid: ActorId,
     tags: Vec<u32>,
 }
 
@@ -64,36 +71,35 @@ impl Interpreter {
     }
 
     /// Builds persisted roots 1 and 2 of an image save (see the module documentation), or
-    /// answers `None` when the session has no actor — the image then carries root 0 only, as
-    /// before M3. Refuses, before allocating anything, an actor that is not idle ("actor 'X' is
-    /// not idle") or holds a region the image cannot carry. Allocates with the interpreter as
-    /// its roots (no process runs any more); the answered oops are valid until the next
-    /// allocation, which the caller makes with them rooted (`mt_boot::save_heap`).
+    /// answers `None` when the session never had an actor — the image then carries root 0 only,
+    /// as before M3. Refuses, before allocating anything, an actor that is not idle ("actor 'X'
+    /// is not idle") or holds a region the image cannot carry; a terminated actor does not
+    /// travel. Allocates with the interpreter as its roots (no process runs any more); the
+    /// answered oops are valid until the next allocation, which the caller makes with them
+    /// rooted (`mt_boot::save_heap`).
     pub fn persist_actors(&mut self, heap: &mut Heap) -> Result<Option<[Oop; 2]>, String> {
-        let count = self.ledger.actor_count();
-        if count == 0 {
+        let marks = self.ledger.actor_slot_marks();
+        if marks.is_empty() {
             return Ok(None);
         }
-        let mut plans = Vec::with_capacity(count);
-        for i in 0..count {
-            let aid = ActorId(i as u32);
+        let ids = self.ledger.actor_ids();
+        let mut plans = Vec::with_capacity(ids.len());
+        for aid in ids {
             let Some((state, idle, initialized, regions)) = self.ledger.with_actor(aid, |r| {
                 (r.state, r.is_idle(), r.initialized, r.regions.clone())
             }) else {
-                return Err(format!("actor record {i} is missing"));
+                // Reclaimed since the ids were listed: it has terminated, it does not travel.
+                continue;
             };
             match state {
-                ActorState::Terminated => plans.push(Plan {
-                    state,
-                    tags: Vec::new(),
-                }),
+                ActorState::Terminated => {}
                 ActorState::Accepting if idle && initialized => {
                     let mut tags = Vec::with_capacity(regions.len());
                     for raw in regions {
                         let region = RegionId(raw);
                         // Regions that left the actor (a transfer out, escrow) stay behind.
                         if self.authority.region(region).map(|r| r.domain)
-                            != Some(Domain::Actor(aid.0))
+                            != Some(Domain::Actor(aid))
                         {
                             continue;
                         }
@@ -105,24 +111,25 @@ impl Interpreter {
                         })?;
                         tags.push(tag.0);
                     }
-                    plans.push(Plan { state, tags });
+                    plans.push(Plan { aid, tags });
                 }
                 _ => return Err(format!("{} is not idle", self.actor_label(heap, aid))),
             }
         }
         let base = self.scratch.len();
-        let built = self.build_actor_roots(heap, &plans, base);
+        let built = self.build_actor_roots(heap, &plans, &marks, base);
         let roots = built.map(|()| [self.scratch[base], self.scratch[base + 1]]);
         self.scratch.truncate(base);
         roots.map(Some).map_err(|e| e.to_string())
     }
 
-    /// Allocates the roots for `plans` and leaves them on the scratch holder at `base` (the
-    /// table, then the marks).
+    /// Allocates the roots for `plans` and the actor table's slot `marks` and leaves them on
+    /// the scratch holder at `base` (the table, then the session marks).
     fn build_actor_roots(
         &mut self,
         heap: &mut Heap,
         plans: &[Plan],
+        marks: &[Option<u32>],
         base: usize,
     ) -> Result<(), VmError> {
         let array = self.require_class(well_known_classes::ARRAY)?;
@@ -139,7 +146,7 @@ impl Interpreter {
                 self.alloc_rooted(heap, &mut [], runtime_array(actor_table_entry::SLOT_COUNT))?;
             let tags = self.scratch.pop().expect("pushed above");
             // The record's oops, read after the allocations (the collector updates them).
-            let aid = ActorId(i as u32);
+            let aid = plan.aid;
             let nil = self.nil;
             let fields = self.ledger.with_actor(aid, |r| {
                 (
@@ -159,18 +166,12 @@ impl Interpreter {
             else {
                 return Err(VmError::Layout("an actor record vanished during the save"));
             };
-            let live = plan.state == ActorState::Accepting;
             let or_nil = |oop: Oop| if oop.is_null() { nil } else { oop };
             use actor_table_entry as e;
             rt_set_slot(heap, entry, e::REFERENCE, reference)?;
-            rt_set_slot(
-                heap,
-                entry,
-                e::BEHAVIOUR,
-                if live { or_nil(behaviour) } else { nil },
-            )?;
+            rt_set_slot(heap, entry, e::BEHAVIOUR, or_nil(behaviour))?;
             rt_set_slot(heap, entry, e::REGION_TAGS, tags)?;
-            rt_set_slot(heap, entry, e::STATE, small(plan.state as i64))?;
+            rt_set_slot(heap, entry, e::STATE, small(ActorState::Accepting as i64))?;
             let capacity = capacity.map_or(nil, |c| small(i64::from(c)));
             rt_set_slot(heap, entry, e::CAPACITY, capacity)?;
             let admission = match admission {
@@ -181,29 +182,38 @@ impl Interpreter {
             rt_set_slot(heap, entry, e::POOL, small(i64::from(pool.0)))?;
             rt_set_slot(heap, entry, e::BAND, small(i64::from(band)))?;
             rt_set_slot(heap, entry, e::NAME, or_nil(name))?;
-            rt_set_slot(
-                heap,
-                entry,
-                e::REPORTER,
-                if live { or_nil(reporter) } else { nil },
-            )?;
+            rt_set_slot(heap, entry, e::REPORTER, or_nil(reporter))?;
             rt_set_slot(heap, entry, e::ENVIRONMENT, or_nil(env))?;
             let table = self.scratch[base];
             rt_set_slot(heap, table, i, entry)?;
         }
-        let marks = self.alloc_rooted(heap, &mut [], runtime_array(2))?;
+        let slots = self.alloc_rooted(heap, &mut [], runtime_array(marks.len()))?;
+        for (i, mark) in marks.iter().enumerate() {
+            let mark = mark.map_or(self.nil, |generation| small(i64::from(generation)));
+            rt_set_slot(heap, slots, i, mark)?;
+        }
+        self.scratch.push(slots);
+        let session = self.alloc_rooted(heap, &mut [], runtime_array(session_marks::SLOT_COUNT))?;
+        let slots = self.scratch.pop().expect("pushed above");
         let regions = i64::try_from(self.authority.region_count()).unwrap_or(i64::MAX >> 2);
-        rt_set_slot(heap, marks, 0, small(regions))?;
-        rt_set_slot(heap, marks, 1, small(i64::from(self.authority.next_tag())))?;
-        self.scratch.push(marks);
+        rt_set_slot(heap, session, session_marks::REGION_COUNT, small(regions))?;
+        rt_set_slot(
+            heap,
+            session,
+            session_marks::NEXT_TAG,
+            small(i64::from(self.authority.next_tag())),
+        )?;
+        rt_set_slot(heap, session, session_marks::ACTOR_SLOTS, slots)?;
+        self.scratch.push(session);
         Ok(())
     }
 
     /// Restores the actors of an opened image from its persisted roots (see the module
     /// documentation) into this interpreter's fresh ledger and authority tables: the saved
     /// region ids retired, every actor region recreated with its root tag (ascending), the
-    /// remaining saved tags retired, the actor records rebuilt in id order. Answers the number
-    /// of actors; 0 for an image without root 1. Allocates nothing.
+    /// remaining saved tags retired, the actor table rebuilt with every actor at its saved id and
+    /// every other slot at its saved mark. Answers the number of actors; 0 for an image without
+    /// root 1. Allocates nothing.
     pub fn restore_actors(&mut self, heap: &Heap, roots: &[Oop]) -> Result<usize, String> {
         let (Some(&table), Some(&marks)) =
             (roots.get(ACTOR_TABLE_ROOT), roots.get(AUTHORITY_MARKS_ROOT))
@@ -214,12 +224,35 @@ impl Interpreter {
         if self.ledger.actor_count() != 0 || self.authority.region_count() != 1 {
             return Err("actors are restored into a fresh session only".to_owned());
         }
-        if !table.is_reference() || !marks.is_reference() || heap.len(marks) < 2 {
+        if !table.is_reference()
+            || !marks.is_reference()
+            || heap.len(marks) < session_marks::SLOT_COUNT
+        {
             return Err(bad("roots 1 and 2"));
         }
         let int = |oop: Oop, index: usize| rt_int(heap, oop, index).map_err(|_| bad("a field"));
-        let regions = u32::try_from(int(marks, 0)?).map_err(|_| bad("the region count"))?;
-        let next_tag = u32::try_from(int(marks, 1)?).map_err(|_| bad("the next tag"))?;
+        let regions = u32::try_from(int(marks, session_marks::REGION_COUNT)?)
+            .map_err(|_| bad("the region count"))?;
+        let next_tag =
+            u32::try_from(int(marks, session_marks::NEXT_TAG)?).map_err(|_| bad("the next tag"))?;
+        let slots =
+            rt_slot(heap, marks, session_marks::ACTOR_SLOTS).map_err(|_| bad("the actor slots"))?;
+        if !slots.is_reference() {
+            return Err(bad("the actor slots"));
+        }
+        let mut slot_marks = Vec::with_capacity(heap.len(slots));
+        for k in 0..heap.len(slots) {
+            let mark = rt_slot(heap, slots, k).map_err(|_| bad("an actor slot"))?;
+            slot_marks.push(if mark == self.nil {
+                None
+            } else {
+                Some(
+                    mark.small_integer_value()
+                        .and_then(|m| u32::try_from(m).ok())
+                        .ok_or_else(|| bad("an actor slot"))?,
+                )
+            });
+        }
         let count = heap.len(table);
         let mut entries = Vec::with_capacity(count);
         let mut by_tag = Vec::new();
@@ -228,13 +261,20 @@ impl Interpreter {
             if !entry.is_reference() || heap.len(entry) < actor_table_entry::SLOT_COUNT {
                 return Err(bad("an entry"));
             }
+            let reference = rt_slot(heap, entry, actor_table_entry::REFERENCE)
+                .map_err(|_| bad("a reference"))?;
+            if !reference.is_reference() || heap.len(reference) < actor_reference::SLOT_COUNT {
+                return Err(bad("a reference"));
+            }
+            let aid = read_actor_id(heap, reference, actor_reference::ACTOR)
+                .ok_or_else(|| bad("a reference's actor id"))?;
             let tags = rt_slot(heap, entry, actor_table_entry::REGION_TAGS)
                 .map_err(|_| bad("the region tags"))?;
             for k in 0..heap.len(tags) {
                 let tag = u32::try_from(int(tags, k)?).map_err(|_| bad("a region tag"))?;
                 by_tag.push((tag, i));
             }
-            entries.push(entry);
+            entries.push((entry, reference, aid));
         }
         self.authority.retire_regions(regions);
         by_tag.sort_unstable();
@@ -242,28 +282,21 @@ impl Interpreter {
         for (tag, i) in by_tag {
             let region = self
                 .authority
-                .restore_region(Domain::Actor(i as u32), Tag(tag))
+                .restore_region(Domain::Actor(entries[i].2), Tag(tag))
                 .map_err(|e| bad(&e.to_string()))?;
             restored[i].push((tag, region.0));
         }
         self.authority.retire_tags(next_tag);
-        let nil = self.nil;
-        for (i, entry) in entries.into_iter().enumerate() {
+        let mut actors = Vec::with_capacity(count);
+        for (i, (entry, reference, aid)) in entries.into_iter().enumerate() {
             use actor_table_entry as e;
             let field = |index: usize| rt_slot(heap, entry, index).map_err(|_| bad("a field"));
-            let reference = field(e::REFERENCE)?;
-            if !reference.is_reference()
-                || rt_int(heap, reference, actor_reference::ACTOR).ok() != Some(i as i64)
-            {
-                return Err(bad("a reference names another actor"));
+            // Only idle accepting actors travel (layout version 4).
+            if int(entry, e::STATE)? != ActorState::Accepting as i64 {
+                return Err(bad("a state"));
             }
-            let state = match int(entry, e::STATE)? {
-                0 => ActorState::Accepting,
-                2 => ActorState::Terminated,
-                _ => return Err(bad("a state")),
-            };
             let capacity = match field(e::CAPACITY)? {
-                c if c == nil => None,
+                c if c == self.nil => None,
                 c => Some(
                     c.small_integer_value()
                         .and_then(|c| u32::try_from(c).ok())
@@ -298,14 +331,10 @@ impl Interpreter {
                 environment: field(e::ENVIRONMENT)?,
                 spawner: Pid(0),
             };
-            let aid = self
-                .ledger
-                .restore_actor(init, state, regions)
-                .map_err(|e| e.to_string())?;
-            if aid.0 as usize != i {
-                return Err(bad("actor ids"));
-            }
+            actors.push((aid, init, regions));
         }
-        Ok(count)
+        self.ledger
+            .restore_actors(&slot_marks, actors)
+            .map_err(|e| bad(&e))
     }
 }

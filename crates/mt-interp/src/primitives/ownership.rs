@@ -10,7 +10,7 @@ use mt_authority::{
     AccessFault, FootprintId, FootprintKind, Principal, RegionId, Selection, SubdivisionId, resolve,
 };
 use mt_core::layout::{IMAGE_SHARED_TAG, well_known_classes};
-use mt_core::{ActorId, AllocationClass, Branch, FaultOperation, InjectionPoint, Oop, Tag};
+use mt_core::{AllocationClass, Branch, FaultOperation, InjectionPoint, Oop, Tag};
 use mt_heap::{AllocRequest, Heap};
 use mt_process::{FaultCompletion, Process};
 
@@ -78,7 +78,7 @@ pub fn region_create(
     let principal = Principal::of(&process.authority);
     let region = interp.authority.create_region(principal.domain());
     if let Some(actor) = principal.actor {
-        interp.ledger.add_actor_region(ActorId(actor), region.0);
+        interp.ledger.add_actor_region(actor, region.0);
     }
     let tag = interp.alloc_tag(process);
     let mark = interp.scratch.len();

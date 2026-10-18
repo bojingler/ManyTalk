@@ -26,6 +26,11 @@
 //! every test — once its trace is read — and before the transcript section, the runner drains
 //! the service ([`Session::drain_transcript`]), so the section holds every test's output, in
 //! order per sender, and no transcript turn of one test runs inside the next.
+//!
+//! After the drain the runner closes the actors the test spawned that are still accepting and
+//! idle (`Ledger::close_idle_actors_since`, ADR-017 amendment "M4 slice 0"): their records are
+//! reclaimed, so a run of many seeds keeps only the image's actors and those still busy, and
+//! `--ledger-actors` bounds the actors of one test rather than those of the whole run.
 
 use std::collections::BTreeSet;
 use std::path::PathBuf;
@@ -171,6 +176,8 @@ fn test_methods(session: &Session) -> Vec<TestMethod> {
 
 /// Runs one test in a fresh process under `seed`.
 fn run_test(session: &mut Session, test: &TestMethod, seed: u64) -> SeedResult {
+    // The actors the test spawns are those accepted after this mark.
+    let actors = session.interp.ledger.next_actor_serial();
     let (status, message) = run_test_once(session, test);
     // A test that left a script installed (it ended inside `runSchedule:during:` without the
     // ensure block running) must not constrain the next one; neither must a fault governor whose
@@ -201,6 +208,13 @@ fn run_test(session: &mut Session, test: &TestMethod, seed: u64) -> SeedResult {
         .effective_timeout()
         .map(|limit| Instant::now() + limit);
     session.drain_transcript(deadline);
+    // The idle actors the test left behind are closed and reclaimed (ADR-017 amendment "M4
+    // slice 0"): a finished test's actors are not meant to outlive it, and unreachable idle
+    // actors are not reclaimed otherwise (that needs weak references), so a long run of seeds
+    // keeps no record of them and `RuntimeDiagnostics actors` stays as short as one test's
+    // actors. An idle actor's closing drains, wakes, reports and cancels nothing (§15.7); a busy
+    // one is left as it is.
+    session.interp.ledger.close_idle_actors_since(actors);
     SeedResult {
         seed,
         status,
