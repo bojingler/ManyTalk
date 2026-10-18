@@ -380,7 +380,9 @@ issuing lease's, or to the region and its owner — consolidation without relabe
 A tree's quota is one counter in its root lease, charged in `Interpreter::alloc`; exhaustion under
 a lease is `ResourceExhausted` in the allocating process. Temporary footprints are range records
 over slots of a lease's fresh storage — named slots numbered from `NAMED_SLOTS` — that its holder
-lends through the borrow plans and that end with the lease.
+lends through the borrow plans and that end with the lease; a borrow of a dead one is
+`InvalidFootprint` for every issuer, checked before the issuer's authority (one bit per footprint
+id ever issued as a temporary).
 
 **The stage-4 harness (WS-D4; ADR-018 I and M).** A schedule script binds a checkpoint to a role
 and, since M4, to the role's *n*-th arrival there (`checkpoint:for:occurrence:`): the scheduler

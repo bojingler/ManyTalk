@@ -412,16 +412,16 @@ type IdMap<V> = HashMap<u32, V, BuildHasherDefault<IdHasher>>;
 
 /// One bit per id, growing on demand: an id beyond the words reads as clear.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-struct Bits(Vec<u64>);
+pub(crate) struct Bits(Vec<u64>);
 
 impl Bits {
-    fn get(&self, id: u32) -> bool {
+    pub(crate) fn get(&self, id: u32) -> bool {
         self.0
             .get((id / 64) as usize)
             .is_some_and(|word| (word >> (id % 64)) & 1 == 1)
     }
 
-    fn set(&mut self, id: u32, value: bool) {
+    pub(crate) fn set(&mut self, id: u32, value: bool) {
         let word = (id / 64) as usize;
         if word >= self.0.len() {
             if !value {

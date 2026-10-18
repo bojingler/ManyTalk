@@ -576,7 +576,9 @@ impl AuthorityTables {
     }
 
     /// Step 1 of B.3 for `requests`, without effect (§4.15.3 step 1–2, §4.16.3): for each
-    /// request in order, the issuer's authority over the footprint's region — its owner, the
+    /// request in order, first whether a temporary descriptor it names still lives
+    /// (`InvalidFootprint` once its allocation lease returned or it was released, whoever asks;
+    /// WS-A8, slice A8.5), then the issuer's authority over the footprint's region — its owner, the
     /// active turn of its actor, the holder of a live lease whose delegation permits the request
     /// and which contains it (that lease becomes the request's `parent`), or the manager of the
     /// shared storage — else `OwnershipError`; then the footprint's validity in that region
@@ -592,6 +594,9 @@ impl AuthorityTables {
     ) -> Result<(), GrantRefusal> {
         let principal = Principal::of(issuer);
         for i in 0..requests.len() {
+            // A dead temporary descriptor is `InvalidFootprint` before the issuer's authority
+            // (§4.23.6–4.23.7; WS-A8, slice A8.5): its death is fixed at its lease's return.
+            self.temporary_alive_for(&requests[i], i)?;
             let parent = self.issuer_authority(issuer, principal, &requests[i], i)?;
             requests[i].parent = parent;
             let request = &requests[i];
