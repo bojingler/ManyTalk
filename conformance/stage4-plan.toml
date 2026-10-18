@@ -1,9 +1,11 @@
 # Stage-4 conformance plan: one [[row]] per stage-4 requirement of conformance/matrix.toml.
-# Committed empty by slice M4.0 (ADR-018 N); hand-maintained by work stream D (WS-D4, ADR-018 M),
-# which adds every row with its test skeleton. The rows, their forms, packages, streams and
-# assertions are ADR-018 M.1; the narrative becomes docs/conformance.md "Stage 4 plan".
-# tools/stage_plan.py --stage 4 --check keeps this file and the matrix in step; until WS-D4 fills
-# it, it reports the 75 stage-4 rows as unplanned.
+# Hand-maintained by work stream D (WS-D4, ADR-018 M); the narrative is docs/conformance.md
+# "Stage 4 plan". Slice M4.0 committed it empty; WS-D4's round 1 planned every row and wrote the
+# test skeletons of the conformance packages, each of which skips with 'needs <slice> (ADR-018
+# N)' until the streams it names land; round 2 removes the skips and turns the rows green. The
+# rows, their forms, packages, streams and assertions follow ADR-018 M.1; the examples and the
+# corpus patterns are WS-C5's (round 2). tools/stage_plan.py --stage 4 --check keeps this file
+# and the matrix in step (gate through tools/tests).
 #
 # Fields (as in stage3-plan.toml; the stage-4 vocabulary is tools/stage_plan.py STAGES[4])
 #   id          matrix row (stage = 4)
@@ -29,3 +31,755 @@
 #               collectionHandoffAccepted, actorClosed)
 #   injection   fault-injection rows only: { point = ..., class = ... }
 #   ambiguity   rows ambiguous or only partly testable as written, and the stance taken
+
+# --- §34.3 borrow bullets: Conformance-Borrowing (ADR-018 B, M.1) ------------------------------
+
+[[row]]
+id = "F-34.3-018"
+facility = "borrowing"
+form = "sunit"
+package = "Conformance-Borrowing"
+blocked_by = ["shared-storage borrows and their footprint (ADR-018 B.5)", "compound acceptance of a fork's plan (B.3)", "task scopes with fork:under: (E.1, E.3)"]
+streams = ["WS-A6", "WS-F3", "WS-D4"]
+assertion = "A read-only SharedReference refuses its holder only: a read-write reference, in this process or a future, keeps writing. A read-only borrow of SharedStorageControl footprint (manager only) stops every writer - the borrower, the manager's read-write reference, another process's - with OwnershipError while reads proceed; after the borrowing child settled writes work again and the read-only capability still refuses its holder."
+
+[[row]]
+id = "F-34.3-019"
+facility = "borrowing"
+form = "interleaving"
+package = "Conformance-Borrowing"
+blocked_by = ["grant table, subtree grants of registered subregions and the barrier's slow path (ADR-018 B.2, B.4)", "compound acceptance of a fork's plan (B.3)", "mandatory return at settlement (B.6, D.3)", "task scopes with fork:under: (E.3)", "runtime-internal checkpoints of lease returns (I)"]
+streams = ["WS-A6", "WS-F3", "WS-D4"]
+orders = ["ownerAliasDuringExclusiveBorrow"]
+checkpoints = ["leaseReturned"]
+assertion = "The owner lends the subregion holding an Array exclusively; while the child holds (held after its first write) every retained owner alias into it faults with OwnershipError before touching contents - reads, writes, and through another object referring to it - while owner storage outside the subregion stays usable; after the child settled and its #leaseReturned passed, the owner reaches the subregion and finds the child's writes."
+
+[[row]]
+id = "F-34.3-020"
+facility = "borrowing"
+form = "interleaving"
+package = "Conformance-Borrowing"
+blocked_by = ["range grants checked per object and index (ADR-018 B.4 step 4)", "shared-storage borrows (B.5)", "compound acceptance of a plan with several requests (B.3)", "task scopes with fork:under: (E.3)", "runtime-internal checkpoints of lease returns (I)"]
+streams = ["WS-A6", "WS-F3", "WS-D4"]
+orders = ["writersDuringReadOnlyBorrow"]
+checkpoints = ["leaseReturned"]
+assertion = "One plan lends a range of the owner's Array and a whole shared storage read-only; a sibling borrows the range read-only too (compatible). While the reader holds, no alias writes - the borrower's own writes, the owner's retained alias, the manager's read-write SharedReference and another process's all fail with OwnershipError - and everybody reads; after the join and #leaseReturned the owner writes both again."
+
+[[row]]
+id = "F-34.3-021"
+facility = "borrowing"
+form = "sunit"
+package = "Conformance-Borrowing"
+blocked_by = ["validation of grants before acceptance, the issuer's authority first (ADR-018 B.3 step 1)", "the structured boundary rule for captures (B.4, validate_structured)", "pairwise overlap and live-grant compatibility (B.3, section 4.13.4)", "task scopes with fork:under: (E.3)"]
+streams = ["WS-A6", "WS-F3", "WS-D4"]
+assertion = "A footprint of another process's region (OwnershipError), an unregistered descriptor (InvalidFootprint), the whole region with a range of it in one plan (InvalidFootprint), a capture outside every lent footprint (BoundaryViolation) and a request conflicting with a live exclusive grant (BorrowConflict, never waited for) each refuse the fork before acceptance: no child runs, ledgerCounts (children, leases, scopes) unchanged, the log empty, the owner keeps its authority, the scope stays open and accepts a valid fork."
+
+[[row]]
+id = "F-34.3-022"
+facility = "borrowing"
+form = "interleaving"
+package = "Conformance-Borrowing"
+blocked_by = ["mandatory return at settlement, before the outcome (ADR-018 B.6, D.3)", "cancellation linkage of scopes (E.4)", "joins that accept the owner's cancellation (E.5)", "the aggregate and arbitration (D.5, section 8.9)", "runtime-internal checkpoints of lease returns (I)"]
+streams = ["WS-A6", "WS-F3", "WS-D4"]
+orders = ["cancelWhileBorrowing", "cleanupFailsDuringReturn"]
+checkpoints = ["leaseReturnBeforeAcceptance", "leaseReturned"]
+assertion = "Order 1: a borrower cancelled because a sibling fails passes #leaseReturnBeforeAcceptance and #leaseReturned; when the join answers (ScopeFailure: the sibling's failure, cancellation incorporated) no lease is left, the borrower has no result (NoResult isCancelled) and the owner reaches its storage. Order 2: an owner task cancelled while joining; its borrower's cleanup fails; the lease returns all the same, the join's ScopeFailure carries the cleanup failure exactly once with the cancellation, the owner holds no lease, writes its storage and ends normally."
+ambiguity = "Section 4.16.1 places the cleanup failure's report after the authority return; the test observes it as the order of #leaseReturned before the owner's step after the join, and through the lease count at the join's answer. That the owner task ends normally after catching the join's failure follows section 8.9 (an incorporated cancellation is not delivered again) and ADR-018 E.5."
+
+[[row]]
+id = "F-34.3-023"
+facility = "disjoint-plans"
+form = "sunit"
+package = "Conformance-Borrowing"
+blocked_by = ["disjoint-plan validation (ADR-018 B.3 step 1, B.7)", "collection plans (F.2)", "forkAll:under: (E.1)"]
+streams = ["WS-A6", "WS-F3", "WS-D4"]
+assertion = "exclusiveEach: over two overlapping registered ranges, or twice over one range, is refused with InvalidFootprint before any invocation, for parallelDo:under: and forkAll:under: alike: the log stays empty, ledgerCounts unchanged (no lease, child or scope left), the scope stays open, the owner writes the ranges; the plan over disjoint ranges is accepted and each invocation writes its own range."
+
+[[row]]
+id = "F-34.3-024"
+facility = "disjoint-plans"
+form = "sunit"
+package = "Conformance-Borrowing"
+blocked_by = ["sequential lending: validation at admission, one reused lease record, a grant per invocation (ADR-018 B.7)", "collection plans (F.2)", "the #leaseGranted and #leaseReturned checkpoints (I)"]
+streams = ["WS-A6", "WS-F3", "WS-D4"]
+assertion = "parallelDo:under: (BorrowRequest sequential:) over four invocations: each finds the lent cells free (busy cell 0), marks them, yields and leaves without a fault, the sum is 10; the trace has four #leaseGranted and four #leaseReturned, the k-th return before the (k+1)-th grant; the owner writes the cells afterwards."
+ambiguity = "The trace order of #leaseReturned before the next #leaseGranted assumes the mandatory return records #leaseReturned before the successor's grant can be accepted (ADR-018 B.7, I); under the parallel executor the merged trace orders passes by time. Should the runtime record the return later, round 2 relaxes that comparison to the counts; the in-callback exclusion check stands either way."
+
+# --- §34.3 capture-boundary bullets of stage 4: Conformance-Closures ----------------------------
+
+[[row]]
+id = "F-34.3-039"
+facility = "capture-boundary"
+form = "sunit"
+package = "Conformance-Closures"
+blocked_by = ["parallel collections with common snapshots and private callback cells (ADR-018 F.2)", "snapshot plans through under: (ADR-013)"]
+streams = ["WS-F3", "WS-D4"]
+assertion = "ConformanceClosuresTest: base := 100 snapshotted with under: #(base); each of three callbacks assigns its own cell twice and answers 102, 104 and 106 - each from the snapshot, not a running sum - and the source cell stays 100; a later operation snapshots the cell's later contents (7 gives 9) and leaves it 7."
+
+[[row]]
+id = "F-34.3-040"
+facility = "capture-boundary"
+form = "sunit"
+package = "Conformance-Closures"
+blocked_by = ["borrow plans in fork:under: with subtree grants (ADR-018 B.2-B.4, E.3)", "structured capture validation admitting granted storage (B.4 validate_structured)", "rejection of borrowed bindings of lexical cells (B.9)"]
+streams = ["WS-A6", "WS-F3", "WS-D4"]
+assertion = "ConformanceClosuresTest: a fork borrows the subregion holding the Array a var cell refers to and snapshots the cell; the child writes the Array's slot through the borrow and sets its own binding to nil, leaving the test's cell referring to the Array; a fork whose plan names the cell itself in its borrowing facet is InvalidCapture before acceptance and writes nothing."
+ambiguity = "The corpus has no constructor for a borrowed-binding request: the test writes it as the cell's name in the plan's borrowing facet (CapturePlan snapshotting:borrowing:allocating:), the form the M2 safe-callable test uses; WS-A6 and WS-F3.6 decide whether a BorrowRequest naming a binding is refused the same way."
+
+# --- §34.3 structured-outcome and transfer-collection bullets: Conformance-Structured -----------
+
+[[row]]
+id = "F-34.3-005"
+facility = "parallel-collections"
+form = "sunit"
+package = "Conformance-Structured"
+blocked_by = ["parallel collections without plans (ADR-018 F.1-F.3)", "lazy invocation processes with a stable logical identity per position (F.2-F.3, Companion §2.1-2.2)", "RuntimeDiagnostics processes"]
+streams = ["WS-F3", "WS-D4"]
+assertion = "ConformanceCollectionTest: four positions, three holding the same object, answer four pairwise distinct Process references, none the invoker's (both executors); each of four callbacks names itself, reads its pid from RuntimeDiagnostics processes, parks in a sleep and finds the same Process and the same pid; the four pids are distinct and none is the invoker's."
+ambiguity = "Process answers no pid, so a callback observes its pid through RuntimeDiagnostics processes under a name it gives itself; 'stable across a park' is a SystemClock sleep inside the callback."
+
+[[row]]
+id = "F-34.3-012"
+facility = "task-scopes"
+form = "interleaving"
+package = "Conformance-Structured"
+blocked_by = ["task scopes: forks, join, scope exit and the scope boundary (ADR-018 E.1-E.6)", "cancellation linkage of structured children (E.4)", "borrow plans in fork:under: with mandatory return at settlement (B.3, B.6, E.3)", "RuntimeDiagnostics ledgerCounts with the lease count (J)"]
+streams = ["WS-F3", "WS-A6", "WS-D4"]
+orders = ["cancelOwnerWhileChildrenRun", "cancelOwnerWhileJoining"]
+checkpoints = ["scopeJoinParked"]
+assertion = "ConformanceScopeTest: the owner, a Task the test cancels, forks two children - one under an exclusive borrow of a subregion it created, whose slot the child writes - that run until cancelled. Cancelled in its body once both run (order 1) or parked in join after #scopeJoinParked (order 2), the owner's scope cancels both children; their ensure: blocks run and the borrow returns before the owner's own cleanup, which finds both children's outcomes cancelled, the live leases back at the test's baseline and the borrowed slot writable by the owner again; the owner's outcome is a cancellation."
+
+[[row]]
+id = "F-34.3-071"
+facility = "task-scopes"
+form = "interleaving"
+package = "Conformance-Structured"
+blocked_by = ["task scopes with join and its acceptance of the owner's cancellation (ADR-018 E.5)", "the aggregate and §8.9 arbitration with delivery of ScopeFailure (D.5, E.5)", "cancellation linkage (E.4)"]
+streams = ["WS-F3", "WS-D4"]
+orders = ["failureThenOwnerCancelled"]
+assertion = "ConformanceScopeTest: a child fails, so the scope cancels its sibling, which the script holds in its cleanup; with the owner parked in join the test cancels the owner and only then releases the sibling. The join delivers a ScopeFailure of kind #scope with the one failure, its cancellation incorporated; the owner handles it, continues - the incorporated cancellation is not delivered again (§8.9) - and its task completes with the body's value."
+ambiguity = "The ScopeFailure's cancellation is present also because the scope cancelled the sibling; that the owner's own request was incorporated rather than left pending is observed by the owner continuing after its handler and completing."
+
+[[row]]
+id = "F-34.3-072"
+facility = "task-scopes"
+form = "interleaving"
+package = "Conformance-Structured"
+blocked_by = ["task scopes with join and its acceptance of the owner's cancellation (ADR-018 E.5)", "the aggregate and §8.9 arbitration with delivery of ScopeFailure (D.5, E.5)", "cancellation linkage (E.4)"]
+streams = ["WS-F3", "WS-D4"]
+orders = ["cleanupFailsAfterCancellation"]
+checkpoints = ["scopeJoinParked"]
+assertion = "ConformanceScopeTest: the child runs and the owner has parked in join (#scopeJoinParked) when the test cancels the owner; the join propagates the cancellation and the child's ensure: block signals an Error while it unwinds, so the child fails. The join delivers a ScopeFailure - the cleanup's one failure, the cancellation incorporated - rather than cancellation; the owner handles it and its task completes."
+
+[[row]]
+id = "F-34.3-073"
+facility = "task-scopes"
+form = "sunit"
+package = "Conformance-Structured"
+blocked_by = ["task scopes: join, scope exit and the scope boundary (ADR-018 E.5-E.6)", "delivery of the recorded outcome and its delivered flag (D.5, E.2, E.5)"]
+streams = ["WS-F3", "WS-D4"]
+assertion = "ConformanceScopeTest: the body catches the join's ScopeFailure and answers #caught; TaskScope run: answers #caught and signals nothing at exit (an outer ScopeFailure handler never runs); the scope's state is #exited and a join or a fork after exit is ScopeStateError."
+
+[[row]]
+id = "F-34.3-074"
+facility = "task-scopes"
+form = "sunit"
+package = "Conformance-Structured"
+blocked_by = ["task scopes: join and repeated join (ADR-018 E.5)", "the aggregate with its retention rule and fresh ScopeFailure per delivery (D.5)"]
+streams = ["WS-F3", "WS-D4"]
+assertion = "ConformanceScopeTest: two failing children; three joins deliver three distinct ScopeFailures over the identical failures Array, with equal ascending positions; each child ran at most once and nothing ran again after the first join."
+ambiguity = "Which children fail varies with the schedule (the second is cancelled when the first failure is established first), so the test asserts identity, order and single execution of whatever the scope recorded, with at least one failure."
+
+[[row]]
+id = "F-34.3-075"
+facility = "task-scopes"
+form = "sunit"
+package = "Conformance-Structured"
+blocked_by = ["task scopes: scope exit and the scope boundary for body failures (ADR-018 E.6)", "delivery of the recorded outcome and its delivered flag (D.5, E.5)"]
+streams = ["WS-F3", "WS-D4"]
+assertion = "ConformanceScopeTest: after catching the join's ScopeFailure the body divides by zero; the ZeroDivide does not cross the scope boundary (an outer ZeroDivide handler never runs) and a ScopeFailure of kind #scope arrives whose cause is that ZeroDivide, with no child failure and no operation failure."
+
+[[row]]
+id = "F-34.3-076"
+facility = "task-scopes"
+form = "sunit"
+package = "Conformance-Structured"
+blocked_by = ["owner-bound task scopes and scoped results (ADR-018 A.2, E.8)", "scope control operations checking the owner first (E.3, E.5, E.8)", "borrow plans in fork:under: (B.3, E.3)"]
+streams = ["WS-F3", "WS-A6", "WS-D4"]
+assertion = "ConformanceScopeTest: an independent future or a fork capturing the scope or a scoped result, and a shared cell storing either, are BoundaryViolation; the refused forks are no children and the scope stays #open, its one child's result answered after join. A child that reads the scope out of a buffer the owner lent it (an exclusive borrow of the buffer's subregion) gets OwnershipError from fork:, join and state; the owner's join answers the scope, #settled."
+ambiguity = "'Lent storage' is a buffer in an explicit OwnedRegion whose subregion the child borrows: a process's default region has no control, so nothing in it can be lent (ADR-018 open question 13)."
+
+[[row]]
+id = "F-34.3-067"
+facility = "parallel-collections"
+form = "sunit"
+package = "Conformance-Structured"
+blocked_by = ["parallel collections without plans (ADR-018 F.1-F.4)", "outcome-mediated cancellation of a callback cancelling its operation (F.4, E.4)"]
+streams = ["WS-F3", "WS-D4"]
+assertion = "ConformanceCollectionTest: in a task nobody cancels, callback 2 of a parallelCollect: asks a cancelled future for its value; its siblings, running until cancelled, are cancelled by the operation (their cleanups precede the invoker's); the invoker never reaches the statement after the operation and its outcome is a cancellation, not a failure."
+ambiguity = "'No enclosing cancellation request' holds by construction: the invoker is a task the test never cancels."
+
+[[row]]
+id = "F-34.3-068"
+facility = "parallel-collections"
+form = "sunit"
+package = "Conformance-Structured"
+blocked_by = ["parallel collections without plans (ADR-018 F.1-F.4)", "§8.9 arbitration and outcome-mediated cancellation of the invoker (E.5, F.4)"]
+streams = ["WS-F3", "WS-D4"]
+assertion = "ConformanceCollectionTest: positions 1 and 3 answer 10 and 30, position 2 observes a cancelled future; the invoker's parallelCollect: answers nothing - no partial collection - and its Error handler never runs; it delivers cancellation, so the invoker's only log entry is its unwinding and its outcome is a cancellation."
+
+[[row]]
+id = "F-34.3-069"
+facility = "parallel-collections"
+form = "sunit"
+package = "Conformance-Structured"
+blocked_by = ["parallel collections without plans (ADR-018 F.1-F.4)", "§8.9 arbitration and outcome-mediated cancellation of the invoker (E.5, F.4)"]
+streams = ["WS-F3", "WS-D4"]
+assertion = "ConformanceCollectionTest: position 2 of a parallelDo: observes a cancelled future; the operation never answers its receiver and signals no failure; it delivers cancellation to the invoker, whose only log entry is its unwinding."
+
+[[row]]
+id = "F-34.3-070"
+facility = "reductions"
+form = "sunit"
+package = "Conformance-Structured"
+blocked_by = ["reductions: the sequential fold and the fixed tree with readiness (ADR-018 F.6)", "cancellation of dependents without substitution (F.6, E.4)"]
+streams = ["WS-F3", "WS-D4"]
+assertion = "ConformanceCollectionTest: the fold node of input 2 observes a cancelled future; the fold delivers cancellation and its nodes received exactly 0->1 and 1->2 (inputs 3 and 4 never ran). Over the leaves 0 1 2 3 4 the tree node (2, 3) observes a cancelled future; parallelReduceFixed: and parallelReduce: both deliver cancellation, and every node that ran received two leaves - (2, 3), and (0, 1) if it ran - never initial in place of a missing result; no dependent node ran."
+
+[[row]]
+id = "F-34.3-079"
+facility = "parallel-collections"
+form = "sunit"
+package = "Conformance-Structured"
+blocked_by = ["task scopes, parallel collections, transfer collections and reductions on empty input (ADR-018 E.1, F.2, F.5, F.6)", "the operations' own cancellation point before their empty answer (F.2)", "CancellationCapability"]
+streams = ["WS-F3", "WS-D4"]
+assertion = "ConformanceCollectionTest: in an ensure: cleanup run by an unwind, masked, with the task's cancellation requested meanwhile, every empty operation succeeds - parallelCollect:, parallelCollectTransfer: and parallelDo: answer an empty Array (the receiver for parallelDo:), the three reductions their initial value 7, a TaskScope without forks its body's value. Unmasked, a task that requested its own cancellation through a CancellationCapability and then runs each empty operation is cancelled there and never stores the value."
+ambiguity = "An ensure: block that completes normally runs unmasked; only a cleanup the unwinder arms is masked (mt_process arm_cleanup), so the masked leg unwinds through the cleanup with an exception its handler returns from. An empty TaskScope is included as the scope form of 'empty structured operations'; that its exit is a cancellation point delivering a deliverable request is WS-F3.1's to confirm. Every send is a cancellation point in this runtime (the safepoint poll at sends), so the deliverable leg cannot separate the operation's own cancellation point from the send before it: it pins that no empty operation answers once a request is deliverable; the masked leg carries the row's distinction."
+
+[[row]]
+id = "F-34.3-044"
+facility = "transfer-collections"
+form = "sunit"
+package = "Conformance-Structured"
+blocked_by = ["transfer-result collections with one endpoint per position and the all-or-none handoff (ADR-018 F.5)", "RuntimeDiagnostics ledgerCounts"]
+streams = ["WS-F3", "WS-D4"]
+assertion = "ConformanceTransferCollectionTest: three callbacks build units holding their inputs and log their TransferUnit descriptors; the operation answers the roots in input order; another process cannot unseal a claimed unit, the invoker reads each root, unseals it through the logged descriptor and writes it; no endpoint record is left pending, ready or abandoned, and no unit was discarded."
+ambiguity = "'Producers' aliases fault': a callback's aliases die with its process, which settles - publishing its unit - before the handoff, so no producer survives to use one; the leg is observed as nobody but the invoker having authority over a claimed unit (a foreign unseal fails)."
+
+[[row]]
+id = "F-34.3-045"
+facility = "transfer-collections"
+form = "sunit"
+package = "Conformance-Structured"
+blocked_by = ["transfer-result collections with managed discard before delivery (ADR-018 F.5)", "the aggregate and CollectionFailure delivery (D.5, F.4)", "RuntimeDiagnostics ledgerCounts"]
+streams = ["WS-F3", "WS-D4"]
+assertion = "ConformanceTransferCollectionTest: callbacks 1 and 3 publish their units, callback 2 waits until both are in escrow (two more ready endpoints) and fails; the operation claims nothing and signals a CollectionFailure of kind #collectTransfer whose one retained failure is position 2's ('callback 2 fails'), with no operation failure; the discarded-unit count grew by 2 and no endpoint record is left."
+ambiguity = "Positions are taken to be 1-based input positions (Smalltalk indexing); ADR-018 F.2 numbers an operation's pids base + i, which reads 0-based, so WS-F3 fixes the base StructuredFailure >> positions reports."
+
+[[row]]
+id = "F-34.3-046"
+facility = "transfer-collections"
+form = "interleaving"
+package = "Conformance-Structured"
+blocked_by = ["transfer-result collections with the handoff in one world stop (ADR-018 F.5)", "the runtime-internal checkpoints around the handoff (I)", "RuntimeDiagnostics ledgerCounts"]
+streams = ["WS-F3", "WS-D4"]
+orders = ["cancelBeforeHandoff", "cancelAfterHandoff"]
+checkpoints = ["collectionHandoffBeforeAcceptance", "collectionHandoffAccepted"]
+assertion = "ConformanceTransferCollectionTest: an invoker task's two-position parallelCollectTransfer: is held at #collectionHandoffBeforeAcceptance (order 1) or #collectionHandoffAccepted (order 2) while the test cancels it. Before: no unit is claimed, both escrowed units are discarded, no endpoint record is left and the invoker's continuation never runs. After: nothing is discarded or abandoned, every endpoint was claimed and freed. Both invokers' outcomes are cancellations."
+ambiguity = "Whether the request is delivered at the hold or accepted as C by the operation's masked join is WS-F3.5's choice; the tests assert the dispositions and the outcome only."
+
+[[row]]
+id = "F-34.3-077"
+facility = "transfer-collections"
+form = "sunit"
+package = "Conformance-Structured"
+blocked_by = ["transfer-result collections with managed discard before delivery (ADR-018 F.5)", "outcome-mediated cancellation of a callback cancelling its operation (F.4)", "RuntimeDiagnostics ledgerCounts"]
+streams = ["WS-F3", "WS-D4"]
+assertion = "ConformanceTransferCollectionTest: callbacks 1 and 3 publish their units, then callback 2 observes a cancelled future; the operation claims nothing, the discarded-unit count grows by 2, no endpoint record is left, and the invoker task - which logs neither a result nor an Error - ends cancelled."
+
+# --- §34.3 "Delegated allocation" (Conformance-Allocation, ConformanceAllocationLeaseTest) --------
+
+[[row]]
+id = "F-34.3-092"
+facility = "allocation-leases"
+form = "sunit"
+package = "Conformance-Allocation"
+blocked_by = ["range borrows of registered slots (ADR-018 B.2-B.4)", "store validation under a lease (B.4 step 5)", "task-scope forks with plans (E.3)", "scope failure delivery (D.5, E.5)"]
+streams = ["WS-A8", "WS-A6", "WS-F3", "WS-D4"]
+assertion = "A child holding only an exclusive borrow of slot 1 of the owner's Array stores a node it allocated in its own domain: BoundaryViolation before the store, the slot stays nil; an immediate is stored; slot 2, not lent, is OwnershipError; after the join the owner reads 42 in slot 1. Left uncaught, the same store fails the child with a typed BoundaryViolation (ScopeFailure with one entry, NoResult failed) and the slot is never written."
+ambiguity = "No allocation lease is involved, so what makes the row pass is WS-A6.2's store validation (B.4 step 5); ADR-018 M.1 counts every Conformance-Allocation row as WS-A8's, so WS-A8 stays the primary stream."
+
+[[row]]
+id = "F-34.3-093"
+facility = "allocation-leases"
+form = "sunit"
+package = "Conformance-Allocation"
+blocked_by = ["allocation leases with fresh storage (ADR-018 C.1-C.2)", "consolidation at return (C.4)", "range borrows with store validation (B.4)", "task-scope forks with plans (E.3)"]
+streams = ["WS-A8", "WS-A6", "WS-F3", "WS-D4"]
+assertion = "A child allocates a node (and its child Array) under its lease, installs it into the borrowed slot and answers it: after settlement the result is the installed node, its identity hash is the one the child logged, the lease's destination was the owner's region descriptor, the owner reads and writes the node, and a range of the node's fresh Array registers in the destination region (membership)."
+ambiguity = "Region membership has no direct query; as in Conformance-Ownership it is observed through registration, which assumes that a range of an object in a returned lease's fresh subdivision is registrable by the destination owner (C.4, C.8: no lease covers it any more)."
+
+[[row]]
+id = "F-34.3-094"
+facility = "allocation-leases"
+form = "sunit"
+package = "Conformance-Allocation"
+blocked_by = ["allocation leases with fresh storage and allocateDuring: (ADR-018 C.2)", "consolidation at return (C.4)", "store validation under a lease (B.4 step 5)", "task-scope forks with plans (E.3)"]
+streams = ["WS-A8", "WS-A6", "WS-F3", "WS-D4"]
+assertion = "Inside the lease's allocateDuring: AllocationDomain current is the lease, a future created there sees no selection, and a constructor (ConformanceGraphNode payload:children: 3) builds a node, an Array and three nodes that install into the borrowed slot as one destination-owned graph; an Array allocated under a region the child selects explicitly inside the body is refused by the slot (BoundaryViolation); after the join the owner reads payloads 1 to 3 and registers a range of the fresh Array."
+
+[[row]]
+id = "F-34.3-095"
+facility = "allocation-leases"
+form = "sunit"
+package = "Conformance-Allocation"
+blocked_by = ["allocation leases with fresh storage (ADR-018 C.2)", "consolidation at return (C.4)", "store validation under a lease (B.4 step 5)", "result validation for the owner (B.4, E.7)", "task-scope forks with plans (E.3)"]
+streams = ["WS-A8", "WS-A6", "WS-F3", "WS-D4"]
+assertion = "Arrays the child allocates before and after allocateDuring: stay its own (it writes them; the borrowed slot refuses both with BoundaryViolation) while the fresh one installs and the owner writes it after the join. A child that answers an Array allocated outside its lease fails with a typed BoundaryViolation (NoResult, failed); one that answers an Array allocated under its lease hands it to the owner, who writes it and registers a range of it."
+
+[[row]]
+id = "F-34.3-096"
+facility = "allocation-leases"
+form = "sunit"
+package = "Conformance-Allocation"
+blocked_by = ["allocation leases with fresh storage (ADR-018 C.2)", "store validation under a lease (B.4 step 5)", "validated primitive fills under a live fresh subdivision (C.3)", "task-scope forks with plans (E.3)"]
+streams = ["WS-A8", "WS-A6", "WS-F3", "WS-D4"]
+assertion = "Under the lease a constructor that keeps a child-private Array in the fresh node it builds signals BoundaryViolation at that store; storing the same Array into a fresh node is refused and its link stays nil, and the node installs without it. A shallowCopy under the lease of a child-private Array holding a child-private Array is BoundaryViolation (C.3), a shallowCopy of immediates and Symbols fills, installs and reaches the owner."
+
+[[row]]
+id = "F-34.3-097"
+facility = "allocation-leases"
+form = "sunit"
+package = "Conformance-Allocation"
+blocked_by = ["compound acceptance with allocation requests (ADR-018 B.3, C.1)", "range and disjoint borrows (B.2, B.7)", "task-scope forks and forkAll: with plans (E.3)", "RuntimeDiagnostics ledgerCounts with lease and scope counts (J)"]
+streams = ["WS-A8", "WS-A6", "WS-F3", "WS-D4"]
+assertion = "A fork whose plan borrows the slot and asks for two leases named #growth is InvalidArgument, one asking for a lease into a region another process created is OwnershipError: neither block runs, the children, endpoint, lease, scope and temporary-footprint counts are unchanged, the owner still writes the slot, and a valid fork afterwards is accepted in the same open scope. forkAll:under: with a disjoint plan of two slots and a lease per child into that foreign region is OwnershipError too: no block runs, no count changes, both slots stay the owner's."
+ambiguity = "C.1 names no exception for an ineligible destination; the issuer's missing authority over the destination is OwnershipError by B.3 step 1 and duplicate names are InvalidArgument by C.1. The foreign region's creator has settled, so its region may have been retired (G.3), which B.3 step 1 answers with OwnershipError as well. The comparison leaves out the region counts, since retirement is batched."
+
+[[row]]
+id = "F-34.3-098"
+facility = "allocation-leases"
+form = "interleaving"
+package = "Conformance-Allocation"
+blocked_by = ["allocation leases with fresh-storage exclusion (ADR-018 B.4 step 2, C.2)", "explicit borrow return (B.6)", "consolidation at return (C.4)", "task-scope forks with plans (E.3)", "runtime-internal checkpoints of lease return (I)"]
+streams = ["WS-A8", "WS-A6", "WS-F3", "WS-D4"]
+orders = ["ownerReadsInstalledFreshNode"]
+checkpoints = ["leaseReturned"]
+assertion = "The child installs a fresh node into its borrowed slot and returns the slot borrow (its first #leaseReturned, bound by occurrence) keeping its allocation lease; the owner, held until then, reads the installed reference from its own slot and faults reading and writing the node (OwnershipError); released, the child settles, its lease returns and the owner reads the very node."
+
+[[row]]
+id = "F-34.3-099"
+facility = "allocation-leases"
+form = "interleaving"
+package = "Conformance-Allocation"
+blocked_by = ["allocation leases with fresh-storage exclusion (ADR-018 B.4 step 2, C.2)", "read-only range borrows (B.2)", "explicit borrow return (B.6)", "consolidation at return (C.4)", "task-scope forks with plans (E.3)", "runtime-internal checkpoints of lease return (I)"]
+streams = ["WS-A8", "WS-A6", "WS-F3", "WS-D4"]
+orders = ["siblingReadsInstalledFreshNode"]
+checkpoints = ["leaseReturned"]
+assertion = "The installer installs a fresh node and returns its slot borrow (#leaseReturned, first occurrence) keeping its lease; only then the owner forks a sibling with a read-only borrow of the same slot, which reads the installed reference and faults on the node (OwnershipError) while the installer is held at a test checkpoint; released, both settle and the owner reads the node."
+ambiguity = "The two children cannot hold the slot at once (an exclusive and a read-only borrow of one footprint conflict), so the sibling is forked after the installer returned its slot borrow: the exclusion the row asserts is the installer's fresh-storage grant, which outlives that borrow."
+
+[[row]]
+id = "F-34.3-100"
+facility = "allocation-leases"
+form = "sunit"
+package = "Conformance-Allocation"
+blocked_by = ["whole-region footprints and grants (ADR-018 B.2-B.3)", "destination eligibility against live grants (C.1)", "allocation leases with fresh storage (C.2)", "task-scope forks with plans (E.3)"]
+streams = ["WS-A8", "WS-A6", "WS-F3", "WS-D4"]
+assertion = "While a child holds a read-only borrow of the whole region, a fork asking for a lease into it is BorrowConflict before acceptance (no count changes, nothing runs); after that grant returned the same request is accepted and the child grows the region. A child given an exclusive whole-region borrow and a lease into the region in one plan is accepted and grows the owner's graph, while a sibling's lease request into the region is BorrowConflict."
+ambiguity = "C.1 names no exception for growth refused by a live grant; B.3 step 1 makes a request incompatible with a live grant BorrowConflict, which the test asserts. A read-only whole-region borrow and growth requested in one plan (a pairwise incompatibility, InvalidFootprint or BorrowConflict) is left out."
+
+[[row]]
+id = "F-34.3-101"
+facility = "allocation-leases"
+form = "sunit"
+package = "Conformance-Allocation"
+blocked_by = ["allocation leases with fresh storage (ADR-018 C.2-C.3)", "consolidation at return (C.4)", "scope failure delivery and arbitration (D.5, E.4-E.5)", "task-scope forks with plans (E.3)"]
+streams = ["WS-A8", "WS-A6", "WS-F3", "WS-D4"]
+assertion = "A child that installs a fresh node and then fails: the join delivers its one failure (#Error), the node stays installed with the identity hash the child logged, and the lease count is back to its baseline. A child that installs a node and is cancelled by a failing sibling: the join delivers the sibling's failure with the cancellation incorporated, the child's handle is NoResult (cancelled), the node stays."
+
+[[row]]
+id = "F-34.3-104"
+facility = "allocation-leases"
+form = "interleaving"
+package = "Conformance-Allocation"
+blocked_by = ["mandatory lease return at settlement (ADR-018 B.6, D.3)", "cancellation linkage of scopes (E.4)", "allocation leases with fresh-storage exclusion (C.2)", "scope failure delivery and arbitration (D.5, E.5)", "RuntimeDiagnostics ledgerCounts lease count (J)"]
+streams = ["WS-A8", "WS-A6", "WS-F3", "WS-D4"]
+orders = ["cancelledChildHoldsLeaseInCleanup"]
+assertion = "The holder installs a fresh node, returns its slot borrow and polls; a sibling held until the installation fails and so cancels the holder, whose ensure: block the script holds at a test checkpoint: meanwhile the lease count is above the baseline and the owner, reading the installed node from its own slot, faults on it (OwnershipError). Released, the cleanup ends, the lease returns, the join delivers the sibling's failure with the cancellation incorporated, the holder's handle is NoResult (cancelled), and the owner reads the node with the lease count back at the baseline."
+ambiguity = "RuntimeDiagnostics leases has no specified layout yet (ADR-018 K); the test reads the lease count of RuntimeDiagnostics ledgerCounts (J) and the owner's fault on the fresh node. The script binds test checkpoints only: the cancellation is the scope's own propagation, which no runtime checkpoint marks."
+
+# --- §34.3 'Required illustrative outcome': temporary footprints and the allocation depth ---------
+
+[[row]]
+id = "F-34.3-134"
+facility = "temporary-footprints"
+form = "sunit"
+package = "Conformance-Allocation"
+blocked_by = ["allocation leases with fresh storage (ADR-018 C.1-C.2)", "temporary footprints, all or none (C.7)", "allocation requests in fork:under: (E.3, B.3)", "RuntimeDiagnostics ledgerCounts temporary footprints (J)"]
+streams = ["WS-A8", "WS-F3", "WS-D4"]
+assertion = "A builder holding an allocation lease asks for temporary ranges of an Array of 8 in its fresh storage: overlapping specifications and a range past the end are InvalidFootprint, ranges of a child-private Array are refused (InvalidFootprint or OwnershipError), the slot form refuses an index past the node's slots; none leaves a descriptor (ledgerCounts' temporary footprints unchanged). A valid batch of two ranges and one of two slots establish all four descriptors, temporary and valid; after the lease returned the count is back."
+ambiguity = "Section 4.23.4 names no error for an object outside the lease's fresh-storage footprint; the test accepts InvalidFootprint or OwnershipError there and requires InvalidFootprint for overlap and bounds."
+
+[[row]]
+id = "F-34.3-136"
+facility = "temporary-footprints"
+form = "interleaving"
+package = "Conformance-Allocation"
+blocked_by = ["temporary footprints (ADR-018 C.7)", "range grants checked per object and index (B.4 step 4)", "disjoint plans: exclusiveEach: in forkAll:under: (B.7)", "mandatory return with #leaseReturned (B.6, I)", "occurrence-qualified schedule bindings (I)"]
+streams = ["WS-A8", "WS-A6", "WS-F3", "WS-D4"]
+orders = ["builderAliasDuringRangeBorrow"]
+checkpoints = ["leaseReturned"]
+assertion = "R-4.23.9-01's shape: a builder lends the ranges 1-3 and 4-6 of a fresh Array of 8 to two workers (exclusiveEach:). Held before they write, the builder faults on slots 2 and 5 through the Array and through a holder node's alias, and writes slot 8, outside every range. After the second worker's lease returned (#leaseReturned bound to its role), slot 5 reads #b while slot 2 still faults; the first worker faults on slot 4 and slot 8, outside its own range; after the join the builder reaches every slot."
+
+[[row]]
+id = "F-34.3-137"
+facility = "temporary-footprints"
+form = "sunit"
+package = "Conformance-Allocation"
+blocked_by = ["temporary footprints invalidated at their lease's return (ADR-018 C.7)", "bounded redelegation and consolidation (C.4-C.5)", "allocation and borrow requests in fork:under: (E.3, B.3)"]
+streams = ["WS-A8", "WS-F3", "WS-D4"]
+assertion = "A descendant describes two ranges of an Array in its own fresh storage and answers buffer and descriptors. Once it settled, the builder (depth 1) writes the consolidated buffer, finds both descriptors invalid, sees a borrow of one refused with InvalidFootprint before any block runs, and describes the same buffer anew under its own lease: valid descriptors, one lent to a worker that writes its range."
+
+[[row]]
+id = "F-34.3-140"
+facility = "redelegation"
+form = "sunit"
+package = "Conformance-Allocation"
+blocked_by = ["bounded redelegation with remainingRedelegationDepth (ADR-018 C.1, C.5)", "temporary footprints (C.7)", "allocation requests in forks and collections, one lease per invocation (B.7, F.2)"]
+streams = ["WS-A8", "WS-F3", "WS-D4"]
+assertion = "A depth-0 holder allocates a thousand nodes, links a chain of 300 through 300 recursive calls, describes two ranges and forks twenty plain children; only a descendant lease is refused (AllocationDelegationDepthExceeded), its depth still 0. A depth-1 holder runs twenty callbacks under fromLease: (each sees depth 0) and twenty more that each allocate a node it receives; its own depth stays 1, and a sibling asking for depth 1 is refused."
+
+[[row]]
+id = "F-34.3-141"
+facility = "redelegation"
+form = "sunit"
+package = "Conformance-Allocation"
+blocked_by = ["bounded redelegation with remainingRedelegationDepth (ADR-018 C.5)", "parallelCollect:under: with descendant leases (F.1-F.3, B.7)", "callback process identity (F.3)"]
+streams = ["WS-A8", "WS-F3", "WS-D4"]
+assertion = "ConformanceTreeBuilder takes section 4.22.12.5's branch on remainingRedelegationDepth before acceptance. Under depth 1 the root's two children are built in parallel callbacks with descendant leases and their leaves locally: the builder, the two callbacks and the owner are four distinct processes and each leaf is built in its parent's callback process. Under depth 0 every node is built by the root builder's own process. The owner receives the whole tree after the lease returned."
+ambiguity = "The row asserts a distinction, not a pattern: the pattern itself is R-4.22.12.5-01 (WS-C5's TreeBuilder); the conformance test uses its own builder and observes process identity through logged Process references."
+
+# --- §34.3 'Recursive allocation delegation' -----------------------------------------------------
+
+[[row]]
+id = "F-34.3-158"
+facility = "redelegation"
+form = "sunit"
+package = "Conformance-Allocation"
+blocked_by = ["bounded redelegation: depth checked before acceptance (ADR-018 C.1)", "allocation requests in forks and collections (E.3, F.2)", "RuntimeDiagnostics ledgerCounts leases (J)"]
+streams = ["WS-A8", "WS-F3", "WS-D4"]
+assertion = "A depth-0 holder's descendant requests — for a fork, for every invocation of a collection, explicitly with depth 0 — each signal AllocationDelegationDepthExceeded before acceptance: no block or callback runs, the live leases are unchanged; a plain child forked earlier completes, and the lease stays unreturned, of depth 0, and keeps allocating."
+
+[[row]]
+id = "F-34.3-159"
+facility = "redelegation"
+form = "sunit"
+package = "Conformance-Allocation"
+blocked_by = ["bounded redelegation with remainingRedelegationDepth (ADR-018 C.1, C.5)", "allocation requests in fork:under: (E.3)"]
+streams = ["WS-A8", "WS-F3", "WS-D4"]
+assertion = "Under a root lease of depth 3 each level forks one child under fromLease:named:: the holders see 3, 2, 1 and 0. From a second root lease of depth 3 an explicit request of depth 1 is accepted with depth 1, one of depth 3 is refused (AllocationDelegationDepthExceeded), and the root still sees 3."
+
+[[row]]
+id = "F-34.3-160"
+facility = "redelegation"
+form = "sunit"
+package = "Conformance-Allocation"
+blocked_by = ["holder-bound allocation leases (ADR-018 A.2, C.2)", "boundary validation of structured captures and inputs (B.4)", "store validation under a lease (B.4 step 5)", "allocation requests in forks and collections (E.3, F.2)"]
+streams = ["WS-A8", "WS-F3", "WS-D4"]
+assertion = "A depth-1 holder tries to pass its own lease to a descendant — captured by a fork block, as a collection input, inside a captured fromLease: request — and to store it in its fresh node: each is BoundaryViolation before acceptance or before the store, no block runs, the live leases are unchanged; the request used by its creator is accepted and the descendant allocates under a lease of its own, of depth 0."
+ambiguity = "A lease cannot reach a descendant at all — every passage is refused before acceptance and fresh storage refuses to hold it — so 'copied source leases' are tested as the refused copies; a descendant holding a reference to its ancestor's lease cannot be constructed."
+
+[[row]]
+id = "F-34.3-161"
+facility = "redelegation"
+form = "sunit"
+package = "Conformance-Allocation"
+blocked_by = ["compound acceptance of borrows and descendant leases (ADR-018 B.3, C.1)", "temporary footprints lent as borrows (C.7)", "capture plans with borrow and allocation requests (B.1)", "RuntimeDiagnostics ledgerCounts leases (J)"]
+streams = ["WS-A8", "WS-A6", "WS-F3", "WS-D4"]
+assertion = "A depth-1 holder offers a temporary slot of its fresh node with two descendant requests, one of depth 5: AllocationDelegationDepthExceeded, no block runs, no lease is established and the holder still writes the slot; a plan naming two requests alike is InvalidArgument with the same absence of effect; without the faulty request the plan is accepted whole and the descendant holds its borrow and its lease."
+
+[[row]]
+id = "F-34.3-162"
+facility = "redelegation"
+form = "sunit"
+package = "Conformance-Allocation"
+blocked_by = ["fresh storage reached only by its lease's holder (ADR-018 B.4 step 2, C.2)", "range grants and read-only borrows of temporary slots (B.4 step 4, C.7)", "borrows not delegated by default (B.8)", "allocation and borrow requests in fork:under: (E.3, B.3)"]
+streams = ["WS-A8", "WS-A6", "WS-F3", "WS-D4"]
+assertion = "The owner lends a child one slot of an existing Array with a lease of depth 1; the child links its fresh node and the owner's Array from a holder and lends only the holder's link and children slots read-only to a descendant, which reads both references but faults on the child's node, on the Array's lent and unlent slots and on the holder's payload, and reaches its own fresh node. A second descendant, lent the child node's payload slot, writes it and faults on the node's other slots."
+
+[[row]]
+id = "F-34.3-163"
+facility = "redelegation"
+form = "interleaving"
+package = "Conformance-Allocation"
+blocked_by = ["distinct fresh subdivisions per descendant lease (ADR-018 C.1-C.2)", "explicit lease return with #leaseReturned (B.6, I)", "temporary slot borrows (C.7)", "occurrence-qualified schedule bindings (I)"]
+streams = ["WS-A8", "WS-A6", "WS-F3", "WS-D4"]
+orders = ["siblingReadsDescendantFreshNode"]
+checkpoints = ["leaseReturned"]
+assertion = "A first descendant installs its fresh node in a holder slot it borrows, returns that borrow explicitly (its first #leaseReturned, bound by occurrence) and holds its allocation lease; only then is a second descendant lent the slot read-only: it reads the reference, faults on the node (read and write) and allocates under its own lease. Released, the first reaches its node; after both returned, the builder reaches the consolidated node."
+
+[[row]]
+id = "F-34.3-164"
+facility = "redelegation"
+form = "sunit"
+package = "Conformance-Allocation"
+blocked_by = ["consolidation by ending, nothing relabelled (ADR-018 C.4)", "results judged by lease ancestry (B.4 validate_result)", "temporary slot borrows (C.7)"]
+streams = ["WS-A8", "WS-F3", "WS-D4"]
+assertion = "A descendant installs a fresh node in the builder's holder slot it borrows and answers it; after its return the builder holds the same object — the answered result is the installed reference, its identity hash and the destination region unchanged — and reads and writes it; after the builder's return the owner reaches it with the same identity hash and both writes."
+ambiguity = "The corpus has no query for an object's region; membership is observed through the lease's destination and through the owner's ordinary access after the outermost return."
+
+[[row]]
+id = "F-34.3-165"
+facility = "redelegation"
+form = "interleaving"
+package = "Conformance-Allocation"
+blocked_by = ["consolidation into the issuing lease (ADR-018 C.4)", "explicit lease return with #leaseReturned (B.6, I)", "range grants of the owner's registered slot (B.4 step 4)", "occurrence-qualified schedule bindings (I)"]
+streams = ["WS-A8", "WS-A6", "WS-F3", "WS-D4"]
+orders = ["ownerExcludedUntilOutermostReturn"]
+checkpoints = ["leaseReturned"]
+assertion = "A descendant's node consolidates into the root's lease; the root installs it in the owner's slot it borrows and returns that borrow (its first #leaseReturned). The owner reads its slot again but faults on the node, read and write, while the root holds; after the root's settlement returned the outermost lease, the owner reads #descendant and writes the node."
+
+[[row]]
+id = "F-34.3-166"
+facility = "redelegation"
+form = "sunit"
+package = "Conformance-Allocation"
+blocked_by = ["authority returned before the outcome is visible (ADR-018 D.3, C.4)", "ScopedResult before settlement is ScopeStateError (E.7)", "collections with descendant leases (F.1-F.4)", "#leaseReturned in the checkpoint trace (I)"]
+streams = ["WS-A8", "WS-F3", "WS-D4"]
+assertion = "While a descendant waits on a flag its ScopedResult signals ScopeStateError for value and outcome; joined, its #leaseReturned precedes the builder's #parentConsumes in the trace and the builder writes the answered node at once, the outcome succeeded; the nodes a parallelCollect: under fromLease: answers are reachable as soon as it answers."
+
+[[row]]
+id = "F-34.3-167"
+facility = "redelegation"
+form = "sunit"
+package = "Conformance-Allocation"
+blocked_by = ["consolidation after failure (ADR-018 C.4)", "no rollback of ordinary mutations (C.3)", "scope failures and NoResult (E.5, E.7)", "temporary slot borrows (C.7)"]
+streams = ["WS-A8", "WS-F3", "WS-D4"]
+assertion = "A descendant installs a fresh node in the builder's holder slot and signals an Error: the builder's caught join failure has one child failure, the ScopedResult signals NoResult (failed), and the node stays in the slot, readable and writable by the builder after consolidation and reaching the owner with its contents."
+
+[[row]]
+id = "F-34.3-170"
+facility = "redelegation"
+form = "interleaving"
+package = "Conformance-Allocation"
+blocked_by = ["cancellation propagated level by level through joins (ADR-018 E.4-E.6)", "mandatory descendant-first return with #leaseReturned (B.6, D.3, I)", "consolidation (C.4)", "temporary slot borrows (C.7)", "occurrence-qualified schedule bindings (I)"]
+streams = ["WS-A8", "WS-A6", "WS-F3", "WS-D4"]
+orders = ["cancelTreeWhileDescendantsHold"]
+checkpoints = ["leaseReturned"]
+assertion = "A root (depth 2) grows a child and a grandchild under fromLease:, linking their nodes; the owner faults on the root's node, then its body fails and the scope cancels the tree. The script holds the grandchild in its cleanup while a watcher sees the child and the root parked in their joins and no lease returned; after the grandchild's first #leaseReturned fewer are live. The cleanups and #leaseReturned passes run grandchild, child, root in the trace, the owner's ScopeFailure carries its own error and no child failure, and only then does the owner reach all three nodes."
+ambiguity = "The owner cannot cancel one fork (ADR-018 E.4), so the root is cancelled by the owner's body failure (section 10.8); whether a mandatory return passes #leaseReturned once per child or once per lease is left open by ADR-018 I, so the script binds the grandchild's first pass and the trace assertions only order the passes against the cleanups."
+
+[[row]]
+id = "F-34.3-171"
+facility = "redelegation"
+form = "sunit"
+package = "Conformance-Allocation"
+blocked_by = ["quotas: one counter in the root lease (ADR-018 C.6)", "exhaustion under a lease as a catchable ResourceExhausted (C.6)", "bounded redelegation (C.1)"]
+streams = ["WS-A8", "WS-F3", "WS-D4"]
+assertion = "Under a lease of depth 1 with a quota of 1000 words, a first descendant allocates an Array of 600 slots; a second, asking for as much, gets ResourceExhausted and survives it, as does the holder's own request of 600; a request of 100 still fits."
+ambiguity = "That a refused allocation charges nothing is ADR-018 C.6's reading (the count is of allocations made); the last leg depends on it."
+
+[[row]]
+id = "F-34.3-172"
+facility = "redelegation"
+form = "sunit"
+package = "Conformance-Allocation"
+blocked_by = ["whole-region grants (ADR-018 B.3, J regionWholeFootprint)", "destination eligibility at acceptance (C.1)", "structural restrictions under a lease (C.8)", "bounded redelegation (C.1)"]
+streams = ["WS-A8", "WS-A6", "WS-F3", "WS-D4"]
+assertion = "While a read-only borrow of the whole region lives, a lease of depth 1 into it is BorrowConflict; while an accepted lease tree lives, read-only and exclusive whole-region borrows are BorrowConflict, and one is accepted after the tree returned. A request into a region sealed by a transfer unit is refused at acceptance (RegionSealed), the owner's allocation into it at selection; sealing the leased region is BorrowConflict until the tree returned."
+ambiguity = "ADR-018 J lists no RegionSealed for scopeFork; the test expects RegionSealed for a sealed destination at acceptance, the error allocation into a sealed region already signals (section 4.17.1), and WS-A8 decides."
+
+# --- Companion section 6 structured admission and section 27.6.10 rows 4, 5, 7: Conformance-Exhaustion
+
+[[row]]
+id = "C-6-011"
+facility = "structured-admission"
+form = "fault-injection"
+package = "Conformance-Exhaustion"
+blocked_by = ["task scopes and forks (ADR-018 E.1-E.3)", "the scopeFork fault operation at compound acceptance (A.3, D.4 row 1)", "RuntimeFaultInjection failAt:class:operation:nth:during:"]
+streams = ["WS-F3", "WS-D4"]
+injection = { point = "beforeCompoundAcceptance", class = "admission" }
+assertion = "With the admission step (and, in a second test, the handle's application allocation) of the second fork failing, that fork signals ResourceExhausted to the owner and creates no child: its block never runs, ledgerCounts unchanged, no failed child; the first child keeps running, the scope stays open, a third fork is accepted and the join answers the scope with both results; the governor fired."
+
+[[row]]
+id = "C-6-012"
+facility = "structured-admission"
+form = "fault-injection"
+package = "Conformance-Exhaustion"
+blocked_by = ["forkAll:under: with a disjoint plan (ADR-018 B.7, E.1)", "collection admission with a plan (F.2)", "the scopeFork and collectionAdmit fault operations (A.3, D.4 row 1)", "RuntimeFaultInjection failAt:class:operation:nth:during:"]
+streams = ["WS-F3", "WS-A6", "WS-D4"]
+injection = { point = "beforeCompoundAcceptance", class = "admission" }
+assertion = "forkAll:under: and parallelDo:under: with a disjoint plan whose admission step fails signal ResourceExhausted and accept nothing of the plan: no block or callback runs, ledgerCounts unchanged, the owner still writes both ranges, a child accepted earlier runs to its end; the same plans are accepted afterwards; the governor fired."
+
+[[row]]
+id = "C-6-013"
+facility = "structured-admission"
+form = "fault-injection"
+package = "Conformance-Exhaustion"
+blocked_by = ["collections with lazily materialised invocations (ADR-018 F.3, G.1)", "the collectionInvoke fault operation after acceptance (A.3, D.4 row 2)", "operation-level failures in the aggregate (D.5)"]
+streams = ["WS-F3", "WS-D4"]
+injection = { point = "afterChildAcceptance", class = "application" }
+assertion = "The second invocation's materialisation fails after admission: parallelCollect: signals a CollectionFailure with one operation-level failure (applicationExhaustion), no callback failure and the cancellation incorporated; at least one position never ran, the started ones were cancelled, no partial result; the children, leases and scopes counts are back to before; the governor fired."
+
+[[row]]
+id = "C-6-014"
+facility = "structured-admission"
+form = "fault-injection"
+package = "Conformance-Exhaustion"
+blocked_by = ["transfer collections with per-position endpoints (ADR-018 F.5)", "the collectionInvoke fault operation after acceptance (A.3, D.4 row 2)", "managed discard of escrowed units (section 4.20)"]
+streams = ["WS-F3", "WS-D4"]
+injection = { point = "afterChildAcceptance", class = "application" }
+assertion = "The third invocation of parallelCollectTransfer: fails to materialise: a CollectionFailure with the operation-level failure and no child failure; no unit claimed, every endpoint abandoned and released (endpoints, pending and ready counts as before), at most one discarded unit per invocation that built its result; the operation's records are gone; the governor fired."
+
+[[row]]
+id = "X-27.6.10-04"
+facility = "exhaustion"
+form = "fault-injection"
+package = "Conformance-Exhaustion"
+blocked_by = ["transfer collections and their all-or-none handoff (ADR-018 F.5)", "the collectionHandoff fault operation before the result collection's allocation (A.3, D.4 row 4)", "managed discard of escrowed units (section 4.20)"]
+streams = ["WS-F3", "WS-D4"]
+injection = { point = "duringTransferCollectionAssembly", class = "application" }
+assertion = "All three callbacks publish; the result collection's allocation fails: a CollectionFailure whose one operation-level failure has the reason resultAssemblyExhaustion and no child failure; no unit claimed, every endpoint released (endpoints and ready counts as before), all three units discarded, no scope left; the same operation then answers the roots in input order, writable by the invoker; the governor fired."
+
+[[row]]
+id = "X-27.6.10-05"
+facility = "exhaustion"
+form = "fault-injection"
+package = "Conformance-Exhaustion"
+blocked_by = ["allocation leases with bounded redelegation and consolidation (ADR-018 C.1, C.4)", "allocation-free nested return with its probe (B.6, D.4 row 5)", "task scopes with fork:under: (E.3)"]
+streams = ["WS-A8", "WS-F3", "WS-D4"]
+injection = { point = "duringNestedLeaseReturn", class = "admission" }
+assertion = "A child with a depth-1 allocation lease redelegates to a grandchild; the probe of the nested return fires and changes nothing: the grandchild's lease returns first and consolidates (the child reads its node), the child's returns into the destination (the owner reads both nodes, identity unchanged), no lease is left; the governor fired. The Rust companion mt-conformance::lease_rows::nested_return_allocates_nothing (WS-A8) proves the return allocates nothing."
+ambiguity = "tools/stage_plan.py lets only rust-harness rows list mt-conformance:: tests, so the Rust companion cannot be linked to this fault-injection row in the matrix as ADR-018 M.1 says; round 2 either admits companions on such rows or keeps the companion out of the matrix's tests, named here and run by the gate's step 2."
+
+[[row]]
+id = "X-27.6.10-07"
+facility = "exhaustion"
+form = "fault-injection"
+package = "Conformance-Exhaustion"
+blocked_by = ["the aggregate with its preallocated minimal failure (ADR-018 D.5)", "the aggregateBuild fault operation at delivery (A.3, D.4 row 7)", "task scopes and collections (E, F)"]
+streams = ["WS-F3", "WS-D4"]
+injection = { point = "duringAggregateConstruction", class = "reporting" }
+assertion = "Two forks fail and a third is cancelled by their failure; with the delivered failure's allocation failing the join signals the scope's preallocated minimal ScopeFailure: isTruncated, kind scope, a failure with the cancellation incorporated; a repeated join signals the identical failure (D.5). A parallelCollect: whose callbacks all fail delivers its truncated minimal CollectionFailure the same way; the governor fired."
+
+# --- §33.6 programming-model examples and the corpus patterns (WS-C5, round 2) --------------------
+
+[[row]]
+id = "E-33.6-01"
+facility = "allocation-leases"
+form = "sunit"
+package = "Examples-ProgrammingModel"
+blocked_by = ["task scopes with plans (ADR-018 E.1, B.1)", "borrows of registered slots (B.3)", "store validation under a lease (B.4 step 5)"]
+streams = ["WS-C5", "WS-A6", "WS-F3"]
+assertion = "Example 1 with its narrative in docs/programming-model/: a child borrowing a slot of its parent's graph (an exclusive range borrow, no allocation request) stores a Node it allocated itself: BoundaryViolation before the store, the slot unchanged after the join; the narrative explains that the node is child-private and that the borrow authorizes the slot, not a reference into the child's region (§4.21.1, §4.21.7)."
+
+[[row]]
+id = "E-33.6-02"
+facility = "allocation-leases"
+form = "sunit"
+package = "Examples-ProgrammingModel"
+blocked_by = ["allocation leases and fresh storage (ADR-018 C.1-C.3)", "borrows of registered slots (B.3)", "task scopes with plans and ChildAuthority (E.1)"]
+streams = ["WS-C5", "WS-A8", "WS-F3"]
+assertion = "Example 2: the same insertion under a plan that adds AllocationRequest into: ownerRegion named: #growth, the node allocated in (authority allocationNamed: #growth) allocateDuring:, succeeds; after the join the owner reads the node, which its region owns and whose identity is unchanged (section 4.21.11's pattern; §4.21.4-4.21.5, §4.21.9)."
+
+[[row]]
+id = "E-33.6-03"
+facility = "allocation-leases"
+form = "sunit"
+package = "Examples-ProgrammingModel"
+blocked_by = ["allocation leases and fresh storage (ADR-018 C)", "task scopes with ScopeFailure delivery (E.5-E.6)"]
+streams = ["WS-C5", "WS-A8", "WS-F3"]
+assertion = "Example 3: the child inserts its node under the lease and then signals an Error; the join delivers a ScopeFailure, and afterwards the owner finds the inserted node still in its graph: ordinary failure rolls nothing back (§4.21.8)."
+
+[[row]]
+id = "E-33.6-08"
+facility = "parallel-collections"
+form = "sunit"
+package = "Examples-ProgrammingModel"
+blocked_by = ["parallel collections without plans (ADR-018 F.1-F.4)", "safe callables crossing a structured boundary (§6.9; ADR-011 H.6)"]
+streams = ["WS-C5", "WS-F3"]
+assertion = "Example 8: a safe callable built with asSafeCallable is captured by a parallelCollect: callback as ordinary data and invoked once per element; every invocation starts from the callable's template with private cells, the results come back in input order, and an ordinary block captured the same way is refused (§6.9, §11.3-11.4)."
+
+[[row]]
+id = "E-33.6-12"
+facility = "redelegation"
+form = "sunit"
+package = "Examples-ProgrammingModel"
+blocked_by = ["bounded redelegation and consolidation (ADR-018 C.4-C.5)", "result validation by lease ancestry (B.4 validate_result)", "collections with allocation plans (F.2, F3.6)"]
+streams = ["WS-C5", "WS-A8", "WS-F3"]
+assertion = "Example 12: an owner accepts a root lease of finite depth and a TreeBuilder builds a tree recursively, each level redelegating fromLease: to one callback per child plan through parallelCollect:under:; the builder at every depth receives its children's nodes after their leases consolidated, and after the outermost return the owner reads the whole tree, every node in its region (§4.22.11, §4.22.6-4.22.7)."
+
+[[row]]
+id = "E-33.6-13"
+facility = "redelegation"
+form = "sunit"
+package = "Examples-ProgrammingModel"
+blocked_by = ["redelegation depth checked at acceptance (ADR-018 C.1)", "AllocationDelegationDepthExceeded", "collections with allocation plans"]
+streams = ["WS-C5", "WS-A8", "WS-F3"]
+assertion = "Example 13: a builder whose lease has no remaining depth requests descendant leases: AllocationDelegationDepthExceeded before acceptance, no callback runs and no lease or child is established (RuntimeDiagnostics leases unchanged), the builder's own lease stays usable (§4.22.12.4)."
+
+[[row]]
+id = "E-33.6-14"
+facility = "redelegation"
+form = "sunit"
+package = "Examples-ProgrammingModel"
+blocked_by = ["bounded redelegation and consolidation (ADR-018 C.4)", "collection failure delivery (F.4)"]
+streams = ["WS-C5", "WS-A8", "WS-F3"]
+assertion = "Example 14: one subtree's builder fails after installing some nodes; the collection delivers a CollectionFailure naming its position, and after the outermost return the owner finds the nodes the failed and the successful builders installed: ordinary partial progress (§4.22.8, §4.22.11)."
+
+[[row]]
+id = "E-33.6-23"
+facility = "temporary-footprints"
+form = "sunit"
+package = "Examples-ProgrammingModel"
+blocked_by = ["temporary footprints (ADR-018 C.7)", "disjoint plans over range grants (B.4 step 4, B.7)", "collections with plans"]
+streams = ["WS-C5", "WS-A8", "WS-A6", "WS-F3"]
+assertion = "Example 23: a builder allocates a buffer under its lease, establishes temporary disjoint ranges over it and lends one range to each parallelDo: callback (BorrowRequest exclusiveEach:), which initializes its partition; once every range returned, the builder reads the complete buffer and the descriptors are invalid after its lease returns (§4.23.1-4.23.6)."
+
+[[row]]
+id = "E-33.6-27"
+facility = "redelegation"
+form = "sunit"
+package = "Examples-ProgrammingModel"
+blocked_by = ["bounded redelegation (ADR-018 C.1, C.5)", "remainingRedelegationDepth", "collections with allocation plans"]
+streams = ["WS-C5", "WS-A8", "WS-F3"]
+assertion = "Example 27: the known-depth policy derives the root depth from the input tree's height and never exhausts it; the parallelism-budget policy grants a chosen depth below the eventual height and the builders below it construct locally; both build the same tree (§4.22.12.2)."
+
+[[row]]
+id = "E-33.6-28"
+facility = "redelegation"
+form = "sunit"
+package = "Examples-ProgrammingModel"
+blocked_by = ["remainingRedelegationDepth (ADR-018 C.5)", "collections with allocation plans"]
+streams = ["WS-C5", "WS-A8", "WS-F3"]
+assertion = "Example 28: a builder whose remaining depth is 0 chooses before acceptance to build its subtree locally in its own process, under its own lease; the result equals the parallel build, and the narrative lists the observable differences of section 4.22.12.6 (process identity, dynamic context, handlers, non-local return, failure aggregation)."
+
+[[row]]
+id = "E-33.6-29"
+facility = "exhaustion"
+form = "fault-injection"
+package = "Examples-ProgrammingModel"
+blocked_by = ["exhaustion under a lease as ResourceExhausted (ADR-018 C.6)", "minimal failure entries in the aggregate (D.4 row 3, D.5)", "mandatory lease return at settlement (B.6)", "RuntimeFaultInjection with the structured fault operations (A.3)"]
+streams = ["WS-C5", "WS-A8", "WS-F3"]
+injection = { point = "duringFailureEncoding", class = "reporting" }
+assertion = "Example 29: a child under an allocation lease exhausts its quota and fails with ResourceExhausted, and the encoding of that failure is denied by injection: the scope delivers a ScopeFailure whose entry is the minimal safe record (reason and origin, no description), the child's lease has returned before the delivery (RuntimeDiagnostics leases back to its count), and the owner reaches the nodes the child installed (§27.6.4-27.6.8). Skips without the cargo feature fault-injection."
+ambiguity = "The transactional half of §27.6.10 row 3 is M5's; the example shows the ordinary half."
+
+[[row]]
+id = "R-4.22.12.5-01"
+facility = "redelegation"
+form = "sunit"
+package = "Examples-ProgrammingModel"
+blocked_by = ["remainingRedelegationDepth (ADR-018 C.5)", "collections with allocation plans", "TreeBuilder (ADR-018 M.1)"]
+streams = ["WS-C5", "WS-A8", "WS-F3"]
+assertion = "The pattern of §4.22.12.5 as TreeBuilder class >> build:allocating:: remainingRedelegationDepth = 0 selects the local loop (plan children collect: in the invoking process) before any operation is accepted, otherwise parallelCollect:under: with one fromLease: request per callback; the test drives both branches and checks the branch taken, not the result alone."
+
+[[row]]
+id = "R-4.23.9-01"
+facility = "temporary-footprints"
+form = "sunit"
+package = "Examples-ProgrammingModel"
+blocked_by = ["temporary footprints (ADR-018 C.7)", "range grants checked per access (B.4 step 4)", "collections with disjoint plans (B.7)"]
+streams = ["WS-C5", "WS-A8", "WS-A6", "WS-F3"]
+assertion = "The partitioned initialization of §4.23.9: buffer := Array new: input size under the lease, ranges := growth temporaryDisjointRangesOf: buffer specifications: partitions, partitions parallelDo: [...] under: a plan snapshotting nothing mutable and lending range i to callback i; the buffer equals the input afterwards, and one callback writing one index beyond its range gets OwnershipError (the row's required rejection) while the others complete."

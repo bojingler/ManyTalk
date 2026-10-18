@@ -337,6 +337,16 @@ and `validate_structured` (`mt-authority`); the fallible allocation path
 which settlement calls, as a stub (`mt-interp`); the structured primitive rows registered failing
 (`mt_interp::structured`, `mt_facilities::structured`); the `Kernel-Structured` skeleton.
 
+**The stage-4 harness (WS-D4; ADR-018 I and M).** A schedule script binds a checkpoint to a role
+and, since M4, to the role's *n*-th arrival there (`checkpoint:for:occurrence:`): the scheduler
+asks the installed `ScheduleProgress` to count the arrivals of the matching processes per name and
+constrains only the bound one, so the turns of one actor, which share its name, and the unnamed
+invocations of a collection can be ordered one by one. `ActorControl >> close` arrives at
+`#actorClosing` before the closing transition and at `#actorClosed` after it, before it answers.
+The stage-4 rows are planned in `conformance/stage4-plan.toml`, and the conformance packages
+`Conformance-Borrowing`, `Conformance-Allocation` and `Conformance-Structured` hold their tests as
+skeletons that skip until the streams of ADR-018 N land (docs/conformance.md "Stage 4 plan").
+
 **Cheaper children, slice A7.1 (ADR-018 G.2–G.3, built 2026-10-18).** Every `Process` object is
 runtime-protected, so a child needs no region to exist: its `AuthorityContext` starts unbound and
 `Interpreter::home_tag`, the allocation path's default branch, creates its region at its first

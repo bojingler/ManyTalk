@@ -37,12 +37,25 @@
 //! as edges, so `order(afterClaim, beforeClaim)` against `thread(recipient, [beforeClaim,
 //! afterClaim])` is a cycle at validation instead of a certain deadlock at run time.
 //!
+//! **Occurrence-qualified bindings** (ADR-018 I, D17). A role binding consumes the role's first
+//! arrival at the name, and a second process of the role arriving there is the script error
+//! `AlreadyReached`; but every turn of an actor runs under the actor's name, and the invocations
+//! of a parallel collection have no name at all. [`ScheduleScript::checkpoint_for_occurrence`]
+//! (`ScheduleScript >> checkpoint:for:occurrence:` in the corpus) therefore binds the *n*-th
+//! arrival of the role at the name — "the third turn of `'A'` at `#actorTurnStarted`", or with no
+//! role the *n*-th arrival of any process (`checkpoint: #callbackStarted for: nil occurrence:
+//! 2`) — and the role's other arrivals there pass unconstrained, as at an undeclared name.
+//! [`ScheduleProgress::count_arrival`] counts the arrivals per declared name, so per (role,
+//! name); the scheduler does not count the holding process's own re-arrival (a re-executed
+//! primitive). Validation is unchanged: a name is declared once, with at most one occurrence.
+//!
 //! This module moved from `mt-conformance` to `mt-sched` with M2 slice 1 (the scheduler is
 //! below the conformance crate in the layer list); `mt_conformance::schedule` re-exports it.
 
 use std::borrow::Cow;
 use std::collections::{BTreeSet, HashMap};
 use std::fmt;
+use std::num::NonZeroU32;
 
 /// A named point in a scenario that the scheduler can hold a process at.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
@@ -50,50 +63,62 @@ pub struct Checkpoint {
     name: String,
     context: Option<String>,
     role: Option<String>,
+    occurrence: Option<NonZeroU32>,
 }
 
 impl Checkpoint {
     /// A checkpoint without frame context, bound to no role.
     pub fn new(name: impl Into<String>) -> Self {
-        Checkpoint {
-            name: name.into(),
-            context: None,
-            role: None,
-        }
+        Checkpoint::full(name, None, None, None)
     }
 
     /// A checkpoint that must be reached in the given frame context (kind and method, e.g.
     /// `"Unwind ensure:"`), see the module documentation.
     pub fn with_context(name: impl Into<String>, context: impl Into<String>) -> Self {
-        Checkpoint {
-            name: name.into(),
-            context: Some(context.into()),
-            role: None,
-        }
+        Checkpoint::full(name, Some(context.into()), None, None)
     }
 
     /// A checkpoint bound to the process role `role` (matched against the arriving process's
     /// name); other processes pass it unconstrained.
     pub fn for_role(name: impl Into<String>, role: impl Into<String>) -> Self {
-        Checkpoint {
-            name: name.into(),
-            context: None,
-            role: Some(role.into()),
-        }
+        Checkpoint::full(name, None, Some(role.into()), None)
     }
 
-    /// A checkpoint with an optional frame context and an optional role.
-    pub fn full(name: impl Into<String>, context: Option<String>, role: Option<String>) -> Self {
+    /// A checkpoint bound to the `occurrence`-th arrival of the role at the name — of any
+    /// process without a role (ADR-018 I); the role's other arrivals pass unconstrained.
+    pub fn for_occurrence(
+        name: impl Into<String>,
+        role: Option<String>,
+        occurrence: NonZeroU32,
+    ) -> Self {
+        Checkpoint::full(name, None, role, Some(occurrence))
+    }
+
+    /// A checkpoint with an optional frame context, an optional role and an optional
+    /// occurrence.
+    pub fn full(
+        name: impl Into<String>,
+        context: Option<String>,
+        role: Option<String>,
+        occurrence: Option<NonZeroU32>,
+    ) -> Self {
         Checkpoint {
             name: name.into(),
             context,
             role,
+            occurrence,
         }
     }
 
     /// The process role the checkpoint is bound to, if any.
     pub fn role(&self) -> Option<&str> {
         self.role.as_deref()
+    }
+
+    /// The arrival of the role the checkpoint binds (ADR-018 I), if it is occurrence-qualified;
+    /// `None` binds the role's first arrival, and a second one is `AlreadyReached`.
+    pub fn occurrence(&self) -> Option<NonZeroU32> {
+        self.occurrence
     }
 
     /// The checkpoint's name as the corpus spells it (`#beforeClaim` is `"beforeClaim"`).
@@ -206,15 +231,30 @@ impl ScheduleScript {
         self
     }
 
-    /// Declares a checkpoint with an optional frame context and an optional role (the form
-    /// the `scheduleInstall` primitive uses).
+    /// Declares a checkpoint bound to the `occurrence`-th arrival of `role` at it — of any
+    /// process when `role` is `None` (ADR-018 I; see the module documentation).
+    pub fn checkpoint_for_occurrence(
+        mut self,
+        name: impl Into<String>,
+        role: Option<String>,
+        occurrence: NonZeroU32,
+    ) -> Self {
+        self.checkpoints
+            .push(Checkpoint::for_occurrence(name, role, occurrence));
+        self
+    }
+
+    /// Declares a checkpoint with an optional frame context, an optional role and an optional
+    /// occurrence (the form the `scheduleInstall` primitive uses).
     pub fn checkpoint_full(
         mut self,
         name: impl Into<String>,
         context: Option<String>,
         role: Option<String>,
+        occurrence: Option<NonZeroU32>,
     ) -> Self {
-        self.checkpoints.push(Checkpoint::full(name, context, role));
+        self.checkpoints
+            .push(Checkpoint::full(name, context, role, occurrence));
         self
     }
 
@@ -389,6 +429,7 @@ impl ValidatedScript {
     pub fn progress(&self) -> ScheduleProgress<'_> {
         ScheduleProgress {
             reached: vec![false; self.script.checkpoints.len()],
+            arrivals: vec![0; self.script.checkpoints.len()],
             script: Cow::Borrowed(self),
         }
     }
@@ -397,17 +438,20 @@ impl ValidatedScript {
     pub fn into_progress(self) -> ScheduleProgress<'static> {
         ScheduleProgress {
             reached: vec![false; self.script.checkpoints.len()],
+            arrivals: vec![0; self.script.checkpoints.len()],
             script: Cow::Owned(self),
         }
     }
 }
 
 /// The state of one run against a [`ValidatedScript`]: which checkpoints have been arrived at
-/// (by [`arrive`](Self::arrive) or [`reach`](Self::reach)).
+/// (by [`arrive`](Self::arrive) or [`reach`](Self::reach)), and how often the role of each
+/// occurrence-qualified binding has arrived at its name ([`count_arrival`](Self::count_arrival)).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ScheduleProgress<'a> {
     script: Cow<'a, ValidatedScript>,
     reached: Vec<bool>,
+    arrivals: Vec<u32>,
 }
 
 impl ScheduleProgress<'_> {
@@ -474,6 +518,30 @@ impl ScheduleProgress<'_> {
     /// decision point in reference mode, a no-op in parallel mode).
     pub fn is_declared(&self, name: &str) -> bool {
         self.script.index.contains_key(name)
+    }
+
+    /// Counts one arrival at `name` of a process whose name the binding's role matches (the
+    /// caller matched it) and answers whether it is the arrival the script binds there (ADR-018
+    /// I): for an occurrence-qualified binding the *n*-th such arrival only — the others pass
+    /// unconstrained, as at an undeclared name —, for a binding without an occurrence every
+    /// arrival (its first is recorded by [`arrive`](Self::arrive), a second is
+    /// `AlreadyReached`, as before), and `false` for an undeclared name. A holding process's
+    /// re-arrival is not a new arrival: the scheduler recognises it before counting.
+    pub fn count_arrival(&mut self, name: &str) -> bool {
+        let Some(&i) = self.script.index.get(name) else {
+            return false;
+        };
+        let Some(occurrence) = self.script.script.checkpoints[i].occurrence else {
+            return true;
+        };
+        self.arrivals[i] = self.arrivals[i].saturating_add(1);
+        self.arrivals[i] == occurrence.get()
+    }
+
+    /// The arrivals [`count_arrival`](Self::count_arrival) counted at `name` (0 for a binding
+    /// without an occurrence and for an undeclared name).
+    pub fn arrivals(&self, name: &str) -> u32 {
+        self.script.index.get(name).map_or(0, |&i| self.arrivals[i])
     }
 
     /// Whether a process holding at `name` may be released: the name has been arrived at and
@@ -824,6 +892,7 @@ mod tests {
                 name: "x".into(),
                 context: Some("y".into()),
                 role: None,
+                occurrence: None,
             }
         );
     }
@@ -886,13 +955,106 @@ mod tests {
         assert_eq!(script.checkpoint("a").and_then(Checkpoint::role), None);
         assert_eq!(script.checkpoint("b").and_then(Checkpoint::role), Some("r"));
         assert_eq!(
-            Checkpoint::full("n", Some("ctx".into()), Some("role".into())),
+            Checkpoint::full("n", Some("ctx".into()), Some("role".into()), None),
             Checkpoint {
                 name: "n".into(),
                 context: Some("ctx".into()),
                 role: Some("role".into()),
+                occurrence: None,
             }
         );
+    }
+
+    fn nth(n: u32) -> NonZeroU32 {
+        NonZeroU32::new(n).expect("a positive occurrence")
+    }
+
+    #[test]
+    fn occurrence_bindings_count_the_roles_arrivals_and_bind_only_the_nth() {
+        // ADR-018 I: "the third turn of 'A' at #actorTurnStarted", and the second arrival of any
+        // process at #callbackStarted (no role).
+        let script = ScheduleScript::new()
+            .checkpoint_for_occurrence("actorTurnStarted", Some("A".into()), nth(3))
+            .checkpoint_for_occurrence("callbackStarted", None, nth(2))
+            .checkpoint_for("plain", "A")
+            .order("callbackStarted", "actorTurnStarted")
+            .validate()
+            .unwrap();
+        assert_eq!(
+            script
+                .checkpoint("actorTurnStarted")
+                .and_then(Checkpoint::occurrence),
+            Some(nth(3))
+        );
+        assert_eq!(
+            script
+                .checkpoint("actorTurnStarted")
+                .and_then(Checkpoint::role),
+            Some("A")
+        );
+        assert_eq!(
+            script
+                .checkpoint("callbackStarted")
+                .and_then(Checkpoint::role),
+            None
+        );
+        assert_eq!(
+            script.checkpoint("plain").and_then(Checkpoint::occurrence),
+            None
+        );
+        let mut progress = script.progress();
+        // The first two arrivals of the role pass unconstrained (counted, nothing recorded).
+        assert!(!progress.count_arrival("actorTurnStarted"));
+        assert!(!progress.count_arrival("actorTurnStarted"));
+        assert!(!progress.is_reached("actorTurnStarted"));
+        assert_eq!(progress.arrivals("actorTurnStarted"), 2);
+        // The third is the bound one: it is arrived at, and holds for its predecessor.
+        assert!(progress.count_arrival("actorTurnStarted"));
+        assert_eq!(
+            progress.arrive("actorTurnStarted"),
+            Ok(Arrival { proceed: false })
+        );
+        // Later arrivals of the role pass unconstrained again, never AlreadyReached.
+        assert!(!progress.count_arrival("actorTurnStarted"));
+        assert_eq!(progress.arrivals("actorTurnStarted"), 4);
+        // Without a role every arrival counts: the second binds.
+        assert!(!progress.count_arrival("callbackStarted"));
+        assert!(progress.count_arrival("callbackStarted"));
+        assert_eq!(
+            progress.arrive("callbackStarted"),
+            Ok(Arrival { proceed: true })
+        );
+        assert!(progress.is_released("actorTurnStarted"));
+        // A binding without an occurrence binds every arrival the caller counts (its first is
+        // recorded, a second is AlreadyReached as before); undeclared names bind nothing.
+        assert!(progress.count_arrival("plain"));
+        assert_eq!(progress.arrivals("plain"), 0);
+        assert!(!progress.count_arrival("undeclared"));
+        assert_eq!(progress.arrivals("undeclared"), 0);
+        assert_eq!(progress.remaining(), vec!["plain"]);
+        // Validation is unchanged: a name is declared once, whatever its occurrences.
+        assert_eq!(
+            ScheduleScript::new()
+                .checkpoint_for_occurrence("x", Some("r".into()), nth(1))
+                .checkpoint_for_occurrence("x", Some("r".into()), nth(2))
+                .validate(),
+            Err(ScheduleError::DuplicateCheckpoint("x".to_owned()))
+        );
+        assert_eq!(
+            ScheduleScript::new()
+                .checkpoint_full("y", Some("ctx".into()), Some("r".into()), Some(nth(2)))
+                .validate()
+                .unwrap()
+                .checkpoint("y"),
+            Some(&Checkpoint::full(
+                "y",
+                Some("ctx".into()),
+                Some("r".into()),
+                Some(nth(2))
+            ))
+        );
+        // A fresh run counts from zero.
+        assert_eq!(script.progress().arrivals("actorTurnStarted"), 0);
     }
 
     #[test]

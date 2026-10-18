@@ -13,6 +13,10 @@ cancellation is requested and it settles as usual (cooperatively: a turn that do
 delays termination); then #terminated is established. Closing a terminated actor does nothing.
 Termination returns no accepted transfer: the actor's regions stay its own, unreachable by
 anyone (§15.8). Only my principal, or a turn of the actor itself, may close (OwnershipError).
+For scripted tests, close arrives at the runtime-internal checkpoints #actorClosing before the
+transition and #actorClosed after it — the queue drained, the waiting senders woken — before it
+answers (ADR-017 G, ADR-018 I): a send a script orders after #actorClosed finds the actor
+closing.
 After termination the actor's record is reclaimed once nothing refers to it any more (ADR-017,
 M4 slice 0); I keep answering as before — state #terminated, close doing nothing, reference to
 my principal — and the actor's regions keep its id, which no later actor carries."

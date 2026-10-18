@@ -2121,10 +2121,23 @@ impl Scheduler {
                 (
                     checkpoint.context().map(str::to_owned),
                     installed.progress.validated().index_of(name).unwrap_or(0),
+                    checkpoint.occurrence().is_some(),
                 )
             })
         });
-        let Some((pin, index)) = declared else {
+        // An occurrence-qualified binding (ADR-018 I) binds one arrival of its role: the holding
+        // process's re-arrival (a re-executed primitive) is not a new one, every other arrival
+        // of the role is counted, and only the n-th is bound — the others are unconstrained.
+        let state_ref = &mut *state;
+        let declared = declared.filter(|&(_, _, counted)| {
+            !counted
+                || state_ref.holders.get(name) == Some(&pid)
+                || state_ref
+                    .script
+                    .as_mut()
+                    .is_some_and(|installed| installed.progress.count_arrival(name))
+        });
+        let Some((pin, index, counted)) = declared else {
             // Unconstrained (rule 3): a seeded decision point in reference mode when another
             // process could run instead (rule 4).
             self.record_pass(&mut state, name);
@@ -2153,6 +2166,11 @@ impl Scheduler {
                     .is_none_or(|s| s.progress.is_released(name));
                 if released {
                     state.held.retain(|(p, n)| !(*p == pid && n == name));
+                    if counted {
+                        // The bound arrival has passed: the role's later arrivals, this
+                        // process's included, are new ones, counted and unconstrained.
+                        state.holders.remove(name);
+                    }
                     self.record_pass(&mut state, name);
                     Reach::Proceed
                 } else {
@@ -2170,7 +2188,11 @@ impl Scheduler {
                     .unwrap_or(Ok(Arrival { proceed: true }));
                 match arrival {
                     Ok(Arrival { proceed: true }) => {
-                        state.holders.insert(name.to_owned(), pid);
+                        // A bound occurrence that proceeds at once is spent; a later arrival of
+                        // the same process is a new one (ADR-018 I).
+                        if !counted {
+                            state.holders.insert(name.to_owned(), pid);
+                        }
                         self.record_pass(&mut state, name);
                         self.release(&mut state, name);
                         Reach::Proceed
@@ -2787,6 +2809,91 @@ mod tests {
             Reach::Proceed
         );
         assert!(sched.script_status().complete);
+    }
+
+    #[test]
+    fn occurrence_bindings_hold_only_the_nth_arrival_of_the_role() {
+        // ADR-018 I: the second turn of 'A' at #turn holds until #release; the role's other
+        // turns, another role and the holder's own later arrivals pass unconstrained.
+        let sched = reference(3);
+        let pids = spawn_n(&sched, 5, 1);
+        let (first, other, second, third, releaser) = (pids[0], pids[1], pids[2], pids[3], pids[4]);
+        let nth = |n| std::num::NonZeroU32::new(n).unwrap();
+        let script = ScheduleScript::new()
+            .checkpoint_for_occurrence("turn", Some("A".into()), nth(2))
+            .checkpoint("release")
+            .checkpoint_for_occurrence("callback", None, nth(2))
+            .order("release", "turn")
+            .validate()
+            .unwrap();
+        sched.install_script("secondTurn", script).unwrap();
+        let ctx = FrameContext::none();
+        for _ in 0..5 {
+            sched.pick(WorkerId(0));
+        }
+        // Everything runs, so unconstrained passes never yield.
+        assert_eq!(sched.reach(first, "turn", Some("A"), &ctx), Reach::Proceed);
+        assert_eq!(sched.reach(other, "turn", Some("B"), &ctx), Reach::Proceed);
+        assert_eq!(sched.reach(other, "turn", None, &ctx), Reach::Proceed);
+        assert_eq!(
+            sched.script_status().remaining,
+            vec!["release", "turn", "callback"],
+            "unconstrained arrivals record nothing"
+        );
+        // The role's second arrival is the bound one: recorded, and held for #release.
+        assert_eq!(
+            sched.reach(second, "turn", Some("A"), &ctx),
+            Reach::Hold(CheckpointId(0))
+        );
+        let p = sched.take(second).unwrap();
+        sched.park(second, p, WaitReason::Checkpoint(CheckpointId(0)));
+        assert_eq!(
+            sched.reach(second, "turn", Some("A"), &ctx),
+            Reach::Hold(CheckpointId(0)),
+            "the holder's re-arrival is not counted and holds again"
+        );
+        // A third turn passes while the second holds: no AlreadyReached.
+        assert_eq!(sched.reach(third, "turn", Some("A"), &ctx), Reach::Proceed);
+        assert!(
+            sched
+                .deadlock_report()
+                .is_none_or(|r| r.contains("parked at #turn waiting for #release"))
+        );
+        // Without a role every process counts: the releaser's arrival is the first, the third
+        // turn's the second (bound, it proceeds: nothing precedes #callback).
+        assert_eq!(
+            sched.reach(releaser, "callback", None, &ctx),
+            Reach::Proceed
+        );
+        assert_eq!(
+            sched.reach(third, "callback", Some("A"), &ctx),
+            Reach::Proceed
+        );
+        assert_eq!(
+            sched.reach(releaser, "callback", None, &ctx),
+            Reach::Proceed,
+            "a later arrival of the bound process's role is unconstrained"
+        );
+        assert_eq!(sched.reach(releaser, "release", None, &ctx), Reach::Proceed);
+        assert_eq!(sched.slot(second).unwrap().state(), SlotState::Runnable);
+        assert_eq!(sched.reach(second, "turn", Some("A"), &ctx), Reach::Proceed);
+        // Spent: the same process arriving again is a new, unconstrained arrival — a seeded
+        // decision point, since the released process is runnable — never a hold or an error.
+        assert!(matches!(
+            sched.reach(second, "turn", Some("A"), &ctx),
+            Reach::Proceed | Reach::Yield
+        ));
+        let status = sched.script_status();
+        assert!(status.complete);
+        assert_eq!(
+            status.trace,
+            vec![
+                "turn", "turn", "turn", "turn", "callback", "callback", "callback", "release",
+                "turn", "turn"
+            ],
+            "every pass is traced, bound or not"
+        );
+        assert_eq!(sched.uninstall_script(), Some(true));
     }
 
     #[test]

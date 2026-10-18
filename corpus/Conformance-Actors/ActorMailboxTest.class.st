@@ -16,8 +16,9 @@ the unit with the sender, acceptance moves it into the actor.
   after the acceptance established the request and moved the unit, while it is cancelled — the
   cancellation is delivered to the sender afterwards, and the accepted message still runs.
 - C-6-009 ('actor closing while senders await capacity'): one sender holds a handed slot,
-  held by the script right before acceptance, another is parked on the full mailbox, when the
-  actor closes (#actorClosing): both learn ActorUnavailable and keep their units, the queued
+  held by the script right before acceptance until the closing has passed #actorClosed (the
+  runtime's checkpoint after the transition, ADR-018 I), another is parked on the full mailbox,
+  when the actor closes (#actorClosing): both learn ActorUnavailable and keep their units, the queued
   request fails with ActorTerminated, the queued one-way message is reported #discarded, the
   active turn is cancelled and the actor terminates. A companion closes from the actor's own
   turn while both senders are parked.
@@ -176,7 +177,8 @@ ActorMailboxTest >> testClosingWhileSendersAwaitCapacity [
 	one-way note) behind the active turn; two senders with envelopes wait. The active turn ends,
 	the holding message starts and its slot is handed to the first sender, which the script holds
 	right before acceptance (#actorSendBeforeAcceptance); the second stays parked on the mailbox.
-	The spawner closes the actor (#actorClosing) and only then releases the first sender: the
+	The spawner closes the actor (#actorClosing, before the transition) and the script releases
+	the first sender at #actorClosed, the runtime's checkpoint after it (ADR-018 I): the
 	transition to closing prevents every unaccepted send from being accepted, so both senders
 	learn ActorUnavailable and keep their units. The queued request fails with ActorTerminated,
 	the queued one-way note is reported #discarded, the running turn is cancelled, the actor
@@ -203,9 +205,9 @@ ActorMailboxTest >> testClosingWhileSendersAwaitCapacity [
 	script := ScheduleScript named: #closeWhileSendersAwaitCapacity.
 	script checkpoint: #actorSendBeforeAcceptance for: 'waiter009a'.
 	script checkpoint: #actorClosing.
-	script checkpoint: #closed.
-	script order: #actorClosing before: #closed.
-	script order: #closed before: #actorSendBeforeAcceptance.
+	script checkpoint: #actorClosed.
+	script order: #actorClosing before: #actorClosed.
+	script order: #actorClosed before: #actorSendBeforeAcceptance.
 	self runSchedule: script during: [ | row |
 		first at: 1 put: 1.
 		self waitUntil: [ self isProcessNamed: 'waiter009a' waitingOn: #checkpoint ].
@@ -218,8 +220,7 @@ ActorMailboxTest >> testClosingWhileSendersAwaitCapacity [
 		self assert: #(#accepting) equals: (row copyFrom: 2 to: 2).
 		self assert: #(2 3 2) equals: (row copyFrom: 4 to: 6).
 		control close.
-		self deny: actor isAccepting.
-		Checkpoint reach: #closed ].
+		self deny: actor isAccepting ].
 	self assert: #keptByFirst equals: firstWaiter observation value.
 	self assert: #keptBySecond equals: secondWaiter observation value.
 	self should: [ request value ] raise: ActorTerminated.
