@@ -275,7 +275,12 @@ world stop and transfer replies (the transfer legs of C-6-007 to C-6-009, F-34.3
 alias). A4.5 `RuntimeDiagnostics actors` and `waitChains` with cycles, and actor terms in the
 deadlock report (F-34.3-117's first version). A4.6 idle actors in the image: the build's drain
 to quiescence, persisted roots 1 and 2, the restore by region tag, the save refusals, `manytalk
-inspect`.
+inspect`. A4.7 ADR-015's H5 hand-over with its visibility test, the actor tests under both
+executors and `MANYTALK_GC_STRESS`, a 200-seed soak of the stage-2 selection with `ActorTest`
+(the stage-2 gate 87 of 87), and the fixes of an independent review (ADR-017 notes: a stale
+handle across the envelope stop, a stale Symbol in closing, a denied init turn, argument Arrays
+read without the barrier in five primitives, bindings inside the acceptance, the senders' index
+under the actor's lock, the reference's state cache dropped).
 
 Exit: "actor waits with active-turn exclusion" and the six "Actors" bullets; §34.1 isolation;
 Companion §6 mailbox bullets.

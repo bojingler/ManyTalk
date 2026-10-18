@@ -8,9 +8,11 @@ round led by another worker moves an owner's objects while the owner is parked a
 H4: a transfer unit built by a producer task is claimed by the recipient. H6 through H1: values
 completed by a child arrive whole. Under the reference executor the hand-overs are sequential
 and these are plain functional checks; under the parallel executor (manytalk test --parallel,
-the 1000-seed soak of docs/conformance.md) they cross workers. H3 (borrows) waits for stage 4
-and H5 (actor turns) for M3. The patterns live on the class side so that spawned blocks reach
-them without capturing the test case, which is process-owned."
+the 1000-seed soak of docs/conformance.md) they cross workers. H5 (M3): successive turns of an
+actor, fresh processes on any worker, hand its behaviour's words over through the actor's lock
+(HandOverActorFixture). H3 (borrows) waits for stage 4. The patterns live on the class side so
+that spawned blocks and actor turns reach them without capturing the test case, which is
+process-owned."
 Class {
 	#name : #HandOverTest,
 	#superclass : #TestCase,
@@ -62,6 +64,19 @@ HandOverTest >> ownerCheckingUntil: phase [
 		[ (phase at: 1) = 1 ] whileTrue: [
 			seen at: 1 put: (seen at: 1) + (HandOverTest mismatchesIn: words round: 17) ].
 		(seen at: 1) + (HandOverTest mismatchesIn: words round: 17) ] future
+]
+
+{ #category : #tests }
+HandOverTest >> testActorTurnsHandOverTheBehaviour [
+	"H5 (ADR-017 C): an actor's behaviour owns an Array — 511 SmallIntegers and a ByteBuffer —
+	that each of forty turns checks against the previous turn's pattern and refills; the turns
+	are fresh processes any worker may run, and only the actor's lock at the dequeue and the turn
+	end orders them (ADR-015 §2). Every word and byte the turns saw must match."
+	| actor |
+	actor := (Actor spawn: HandOverActorFixture with: (ActorSpec build: [ :spec | spec arguments: 512 ])) reference.
+	1 to: 40 do: [ :i | actor send: #nextRound ].
+	self assert: 40 equals: (actor request: #round) value.
+	self assert: 0 equals: (actor request: #mismatches) value
 ]
 
 { #category : #tests }

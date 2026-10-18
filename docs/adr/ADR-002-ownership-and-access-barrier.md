@@ -292,6 +292,12 @@ M3 slice A4.0 implements ADR-017 A.3 in this record's terms:
   `retire_tags(next)` fills every other saved tag with a subdivision of no region (`NO_REGION`):
   `check` denies such a tag, `region_of_tag` answers `None`. `persistable_region` says whether a
   region can travel (plain: unsealed, outside escrow, no `RegionControl`, no subregion or range).
+- **A caller-supplied argument Array is read through the barrier** (A4.7 review): the primitives
+  that spread one into a send, an activation, an actor message or a new value
+  (`performWithArguments`, `blockValueWithArguments`, `safeCallableValueWithArguments`,
+  `valueFromFields`, `actorSend`) read its elements with the process's authority
+  (`primitives::read_arguments`) and signal `OwnershipError` before any effect; trusted reads
+  had let a retained alias into an actor-owned unit deliver its contents.
 
 ## Open questions
 

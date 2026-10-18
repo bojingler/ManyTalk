@@ -751,6 +751,20 @@ fn idle_actors_travel_in_the_image() {
     let saved_regions = s.interp.authority.region_count() as u32;
     let saved_next_tag = s.interp.authority.next_tag();
     assert_eq!(s.actor(1).0, mt_ledger::ActorState::Terminated);
+    // No state cache on the references (the A4.7 review): the record is the only state.
+    let nil = s.interp.nil();
+    for aid in [0, 1] {
+        let reference = s
+            .interp
+            .ledger
+            .with_actor(mt_core::ActorId(aid), |r| r.reference)
+            .unwrap();
+        assert_eq!(
+            s.heap
+                .slot(reference, mt_core::layout::actor_reference::STATE),
+            nil
+        );
+    }
     let bytes = s.save();
 
     let mut s = Session::open_bytes(&bytes, 1, None);

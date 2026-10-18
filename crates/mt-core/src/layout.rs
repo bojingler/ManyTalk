@@ -1030,8 +1030,10 @@ pub mod actor_reference {
     pub const ACTOR: usize = 0;
     /// The spawn name (a String value), or `nil`.
     pub const NAME: usize = 1;
-    /// Symbol `#accepting`, `#closing` or `#terminated`: a cache written at the transitions;
-    /// the ledger's actor record is authoritative.
+    /// Reserved, always `nil`. ADR-017 A.1 had it cache the lifecycle Symbol at the
+    /// transitions; written outside the actor's lock, the cache could end wrong under the
+    /// parallel executor, and nothing read it — `actorState` reads the ledger's record, the only
+    /// state (A4.7 review).
     pub const STATE: usize = 2;
     /// Number of slots.
     pub const SLOT_COUNT: usize = 3;

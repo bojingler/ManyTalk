@@ -596,6 +596,11 @@ once 0.1.0 is cut at milestone M7.
     tag; `manytalk inspect` lists them. `Kernel-Tests` spawns one actor at boot, which every
     session finds idle with its behaviour (37 `ActorTest` tests). A restored actor has no
     spawner, so a saved `ActorControl` authorizes nothing.
+  - *A4.7 parallel.* ADR-015's H5 hand-over (the actor's lock at enqueue, dequeue and turn end)
+    is documented and tested: `HandOverTest >> testActorTurnsHandOverTheBehaviour` checks every
+    word forty turns hand over. The actor tests ran under both executors, under
+    `MANYTALK_GC_STRESS`, and with the stage-2 selection over 200 seeds of the parallel executor
+    (247 tests; the stage-2 gate 87 of 87). The review's fixes are listed under Fixed.
 
 ### Changed
 
@@ -659,6 +664,15 @@ once 0.1.0 is cut at milestone M7.
 - Every allocation of slice 2 read the heap's worker-slot `RwLock` (the TLAB size), a shared
   lock on the allocation fast path; the count is an atomic and the size is computed only when a
   TLAB is refilled.
+- The review of the actor core (WS-A4, A4.7; ADR-017 notes "Review fixes"): a request's reply
+  handle read before the envelope stop could go stale (parallel); closing kept the `#discarded`
+  Symbol across the reports' allocations; a denied init turn left the actor accepting with its
+  class as the behaviour (it now closes and reports, E.1); the reply handles and a transfer
+  reply's producer are bound inside the acceptance's critical section; the senders' index
+  changes only under the actor's lock; the reference's state cache is dropped. Five primitives
+  read a caller-supplied argument Array without the barrier — `actorSend`,
+  `perform:withArguments:`, both `valueWithArguments:` and `fromFields:` — so a retained alias
+  into an actor-owned unit delivered its contents; they now signal `OwnershipError` first.
 
 ### Specification
 

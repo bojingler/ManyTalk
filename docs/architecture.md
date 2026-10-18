@@ -96,7 +96,11 @@ versioned-cell protocol of §5 below; private region → tag-set probe (two load
 then direct access. A miss refills the sets in one cold call and re-executes the bytecode; the
 slow path walks subdivision → region → grant tree → the process's leases and fails with
 `OwnershipError` before touching contents. Measured cost of the barrier: 2.2–2.4 % in
-dispatch-bound interpreter code (ADR-002 Evidence).
+dispatch-bound interpreter code (ADR-002 Evidence). A primitive reads a caller-supplied object
+through the barrier too: the argument Arrays that `perform:withArguments:`, both
+`valueWithArguments:`, `fromFields:` and an actor send spread are read with the process's
+authority (`primitives::read_arguments`), so a retained alias cannot launder contents through a
+trusted read (ADR-002 notes, ADR-017 review fixes).
 
 Suspending authority through retained aliases (§4.15.6) uses a **quiescence handshake**: the
 grant is marked pending, every worker executing an affected principal flushes its authority
