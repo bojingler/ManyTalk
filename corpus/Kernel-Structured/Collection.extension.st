@@ -15,7 +15,7 @@ Collection >> parallelCollect: aBlock [
 Collection >> parallelCollect: aBlock under: aPlan [
 	"parallelCollect: under one plan (ADR-013): snapshots, a borrow or allocation request for
 	every invocation, or a disjoint plan giving footprint i to position i (§4.16.3)."
-	^ self privateParallel: aBlock kind: #collect plan: aPlan
+	^ self privateParallel: aBlock kind: #collect plan: (TaskScope plan: aPlan for: #collection)
 ]
 
 { #category : #'*Kernel-Structured' }
@@ -28,7 +28,7 @@ Collection >> parallelDo: aBlock [
 { #category : #'*Kernel-Structured' }
 Collection >> parallelDo: aBlock under: aPlan [
 	"parallelDo: under one plan (ADR-013)."
-	^ self privateParallel: aBlock kind: #do plan: aPlan
+	^ self privateParallel: aBlock kind: #do plan: (TaskScope plan: aPlan for: #collection)
 ]
 
 { #category : #'*Kernel-Structured' }
@@ -43,7 +43,7 @@ Collection >> parallelCollectTransfer: aBlock [
 { #category : #'*Kernel-Structured' }
 Collection >> parallelCollectTransfer: aBlock under: aPlan [
 	"parallelCollectTransfer: under one plan (ADR-013)."
-	^ self privateParallel: aBlock kind: #collectTransfer plan: aPlan
+	^ self privateParallel: aBlock kind: #collectTransfer plan: (TaskScope plan: aPlan for: #collection)
 ]
 
 { #category : #'*Kernel-Structured' }
@@ -57,7 +57,7 @@ Collection >> parallelFold: aBlock initial: anObject [
 Collection >> parallelFold: aBlock initial: anObject under: aPlan [
 	"parallelFold:initial: under one plan; a mutable accumulator uses sequential lending
 	(BorrowRequest sequential:, §12.6)."
-	^ self privateReduce: aBlock initial: anObject structure: #fold plan: aPlan
+	^ self privateReduce: aBlock initial: anObject structure: #fold plan: (TaskScope plan: aPlan for: #collection)
 ]
 
 { #category : #'*Kernel-Structured' }
@@ -71,7 +71,7 @@ Collection >> parallelReduceFixed: aBlock initial: anObject [
 { #category : #'*Kernel-Structured' }
 Collection >> parallelReduceFixed: aBlock initial: anObject under: aPlan [
 	"parallelReduceFixed:initial: under one plan (ADR-013)."
-	^ self privateReduce: aBlock initial: anObject structure: #fixedTree plan: aPlan
+	^ self privateReduce: aBlock initial: anObject structure: #fixedTree plan: (TaskScope plan: aPlan for: #collection)
 ]
 
 { #category : #'*Kernel-Structured' }
@@ -84,7 +84,7 @@ Collection >> parallelReduce: aBlock initial: anObject [
 { #category : #'*Kernel-Structured' }
 Collection >> parallelReduce: aBlock initial: anObject under: aPlan [
 	"parallelReduce:initial: under one plan (ADR-013)."
-	^ self privateReduce: aBlock initial: anObject structure: #associative plan: aPlan
+	^ self privateReduce: aBlock initial: anObject structure: #associative plan: (TaskScope plan: aPlan for: #collection)
 ]
 
 { #category : #'*Kernel-Structured' }

@@ -891,8 +891,18 @@ pub fn reconstruct(
     if !message_text_set && !is_nil(interp, text) && named > exception_object::MESSAGE_TEXT {
         rt_set_slot(heap, exception, exception_object::MESSAGE_TEXT, text)?;
     }
-    interp.mark_non_resumable(exception);
-    Ok(Reconstructed::Typed(exception))
+    // The record is weak and may allocate (a GC point): the description stays rooted, for the
+    // descriptive delivery a failed record falls back to.
+    let pins = Pins::open(interp);
+    let description_h = pins.hold(interp, description);
+    let marked = interp.mark_non_resumable(heap, process, exception);
+    let description = pins.get(interp, description_h);
+    pins.release(interp);
+    match marked {
+        Ok(exception) => Ok(Reconstructed::Typed(exception)),
+        Err(VmError::Allocation(_)) => Ok(Reconstructed::Descriptive(description)),
+        Err(e) => Err(e),
+    }
 }
 
 /// `FailureDescription class >> of: anException` (`failureEncode`): the description the trusted

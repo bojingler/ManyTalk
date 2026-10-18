@@ -38,7 +38,13 @@ Class {
 
 { #category : #'instance creation' }
 BorrowRequest class >> mode: aMode footprint: aFootprint delegation: aDelegation assignment: anAssignment [
-	"The request with every field given."
+	"The request with every field given, made in the current process's own region whatever
+	allocation domain is selected (ADR-018 C.2; WS-F3.6): a request names descriptors of the
+	issuer's storage, which fresh storage of a lease's destination may not hold, and a builder
+	describes its plans while it allocates under a lease (spec §4.22.11)."
+	AllocationDomain current isNil ifFalse: [
+		^ AllocationDomain select: nil during: [
+			self mode: aMode footprint: aFootprint delegation: aDelegation assignment: anAssignment ] ].
 	^ self basicNew
 		setMode: aMode footprint: aFootprint delegation: aDelegation assignment: anAssignment key: (self keyOf: aFootprint);
 		complete
@@ -81,7 +87,11 @@ BorrowRequest class >> readOnly: aFootprint delegation: aDelegation [
 { #category : #'instance creation' }
 BorrowRequest class >> exclusiveEach: footprints [
 	"A disjoint plan (§4.16.3): footprint i of the sequence footprints is lent exclusively to
-	invocation or fork i; overlapping footprints are InvalidFootprint before any child starts."
+	invocation or fork i; overlapping footprints are InvalidFootprint before any child starts.
+	The request and its copy of the footprints are made in the current process's own region (see
+	mode:footprint:delegation:assignment:)."
+	AllocationDomain current isNil ifFalse: [
+		^ AllocationDomain select: nil during: [ self exclusiveEach: footprints ] ].
 	^ self mode: #exclusive footprint: footprints asArray delegation: #none assignment: #each
 ]
 

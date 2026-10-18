@@ -3,7 +3,7 @@ F-34.3-157: ordinary blocks inadmissible at every boundary without asSafeCallabl
 validation of immutable bindings and mutable cells (144, 145), owned and owner-bound captures
 rejected (146; its actor leg arrived with M3 in Conformance-Actors, its borrowed leg —
 testBorrowedCapturesAreRejected, a callable built in a structured child over borrowed storage —
-with M4, a skeleton of WS-D4 that skips until WS-A6 and WS-F3.6 land), a captured SharedReference
+with M4, a skeleton of WS-D4 that runs since WS-F3.6), a captured SharedReference
 keeping its mode (147), invocation-private cells initialised from the immutable template,
 synchronous invocation in the caller's process with its dynamic bindings, handlers and
 allocation domain, rejection of lexical non-local returns before construction, the limits of

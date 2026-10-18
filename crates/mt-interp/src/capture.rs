@@ -108,7 +108,7 @@ pub struct BuiltTemplate {
 /// Fields of the corpus value class `CapturePlan` (`#fields : [ #snapshotting, #borrowing,
 /// #allocating, #snapshotKey ]`; the fourth is the plan's derived equality key, ADR-013, which
 /// the resolver does not read).
-mod capture_plan {
+pub(crate) mod capture_plan {
     pub const SNAPSHOTTING: usize = 0;
     pub const BORROWING: usize = 1;
     pub const ALLOCATING: usize = 2;
@@ -174,6 +174,29 @@ pub fn resolve_plan(
     closure: Oop,
     plan: Oop,
 ) -> Result<Result<ResolvedPlan, PlanError>, VmError> {
+    resolve(interp, heap, closure, plan, false)
+}
+
+/// [`resolve_plan`] for a structured operation (ADR-018 B.1, B.3 step 1; WS-F3.6): the plan's
+/// snapshot entries are resolved against `closure`'s manifest as for any child, while its borrow
+/// and allocation requests are the operation's, resolved and validated for its children or
+/// positions by `crate::plans` — so neither refuses the plan here.
+pub fn resolve_structured_plan(
+    interp: &Interpreter,
+    heap: &Heap,
+    closure: Oop,
+    plan: Oop,
+) -> Result<Result<ResolvedPlan, PlanError>, VmError> {
+    resolve(interp, heap, closure, plan, true)
+}
+
+fn resolve(
+    interp: &Interpreter,
+    heap: &Heap,
+    closure: Oop,
+    plan: Oop,
+    structured: bool,
+) -> Result<Result<ResolvedPlan, PlanError>, VmError> {
     let cb = rt_slot(heap, closure, block_closure::COMPILED_BLOCK)?;
     let mut has_nlr = rt_slot(heap, cb, block::CONTAINS_NLR)? == interp.true_object;
     let manifest = rt_slot(heap, cb, block::MANIFEST)?;
@@ -208,10 +231,12 @@ pub fn resolve_plan(
             {
                 return Ok(Err(PlanError::NotAPlan));
             }
-            if requests(interp, heap, rt_slot(heap, plan, capture_plan::BORROWING)?) {
+            if !structured && requests(interp, heap, rt_slot(heap, plan, capture_plan::BORROWING)?)
+            {
                 return Ok(Err(PlanError::Borrowing));
             }
-            if requests(interp, heap, rt_slot(heap, plan, capture_plan::ALLOCATING)?) {
+            if !structured && requests(interp, heap, rt_slot(heap, plan, capture_plan::ALLOCATING)?)
+            {
                 return Ok(Err(PlanError::Allocating));
             }
             match names_of(
@@ -315,23 +340,23 @@ fn admissible(
     )
 }
 
+/// A structured recipient's verdict on one captured value (ADR-018 B.4; WS-F3.6): the caller's
+/// `validate_structured` with the coverage of the footprints the accepted plan grants.
+pub type StructuredVerdict<'a> = &'a dyn Fn(&Interpreter, &Heap, Oop) -> Result<(), Violation>;
+
 /// The boundary rule a template's captures are judged by.
-#[derive(Clone, Copy, Debug)]
-enum Judge {
+#[derive(Clone, Copy)]
+enum Judge<'a> {
     /// An ordinary recipient (`childCreate`, safe callables).
     Recipient(Recipient),
-    /// A structured child (ADR-018 B.4, E.3, F.2): `validate_structured`, which WS-A6 extends
-    /// with the plan's grant coverage; round 1 accepts no plan with requests, so the coverage is
-    /// empty.
-    Structured(mt_core::Pid),
+    /// A structured child or a collection's invocations (ADR-018 B.4, E.3, F.2).
+    Structured(StructuredVerdict<'a>),
 }
 
 fn judged(interp: &Interpreter, heap: &Heap, value: Oop, judge: Judge) -> Result<(), Violation> {
     match judge {
         Judge::Recipient(recipient) => admissible(interp, heap, value, recipient),
-        Judge::Structured(child) => {
-            boundary::validate_structured(heap, &interp.authority, value, child, &[])
-        }
+        Judge::Structured(verdict) => verdict(interp, heap, value),
     }
 }
 
@@ -362,19 +387,20 @@ pub fn build_template(
 }
 
 /// [`build_template`] for a structured child (ADR-018 B.4, E.3, F.2): the receiver and every
-/// captured binding are judged by `mt_authority::boundary::validate_structured` for `child` —
-/// a fork's pid, or for a collection's common template, built once for every invocation, a pid
-/// of the operation's block (the verdicts do not depend on which) — and a lexical non-local
-/// return is admitted: executed in the child it finds no home and signals `CannotReturn`, a child
-/// failure (§11.5, §6.8.8). Round 1 accepts no plan with requests, so no grant covers anything
-/// yet; WS-F3.6 passes the accepted plan's coverage.
+/// captured binding are judged by `verdict` — `mt_authority::boundary::validate_structured`
+/// for a fork's pid, or for a collection's common template, built once for every invocation,
+/// for each invocation (the caller's) — and a lexical non-local return is admitted: executed in
+/// the child it finds no home and signals `CannotReturn`, a child failure (§11.5, §6.8.8). The
+/// verdict's coverage is what the accepted plan grants (WS-F3.6): a captured reference into one
+/// of those footprints passes (B.4, §6.8.7); its oops must be current (every verdict precedes
+/// the first allocation).
 pub fn build_template_structured(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     closure: Oop,
     plan: &ResolvedPlan,
-    child: mt_core::Pid,
+    verdict: StructuredVerdict<'_>,
 ) -> Result<Result<BuiltTemplate, TemplateError>, VmError> {
     build_judged(
         interp,
@@ -382,7 +408,7 @@ pub fn build_template_structured(
         process,
         closure,
         plan,
-        Judge::Structured(child),
+        Judge::Structured(verdict),
         false,
     )
 }

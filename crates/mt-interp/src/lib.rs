@@ -90,6 +90,7 @@ pub mod capture;
 pub mod exec;
 pub mod executor;
 pub mod placeholders;
+mod plans;
 pub mod primitives;
 pub mod retirement;
 pub mod runtime;
@@ -98,7 +99,7 @@ pub mod structured;
 pub mod traits;
 pub mod unwind;
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
 
@@ -347,10 +348,12 @@ pub struct World {
     pending_count: AtomicUsize,
     /// Exceptions reconstructed from failure descriptions (ADR-011 F.3): fresh identities
     /// without resumption authority, so `exceptionResume` on one signals
-    /// `ProtectedSemanticsError` (F-34.3-185).
-    /// Keyed by the raw oop and rebuilt at every collection (`trace`), so a lookup is one hash
-    /// probe however many reconstructions a long run made (a soak makes thousands).
-    non_resumable: Mutex<HashSet<u64>>,
+    /// `ProtectedSemanticsError` (F-34.3-185). Held weakly (WS-F3.6): a collection clears the
+    /// entry of a reconstructed exception nothing else references, so a long run keeps only
+    /// the ones still reachable. An oop-keyed set traced as a root kept every reconstruction
+    /// of the session alive — with its signal context, the frames and receivers that reached,
+    /// and their processes —, the M4 soak's growth with the structured operations' failures.
+    non_resumable: Mutex<WeakTable>,
     /// Logical sizes of objects shrunk by `basicResize:`; the heap keeps the physical size (it
     /// cannot shrink an object in place), so the keys are traced and consulted by every
     /// primitive that reads an indexed size. `resized_count` is the lock-free "nothing resized"
@@ -363,11 +366,132 @@ pub struct World {
     fault_scope: Mutex<Option<Arc<CountingGovernor>>>,
     /// The retirement batches of the session (ADR-018 G.3; [`retirement`]).
     pub(crate) retirement: retirement::RetirementState,
+    /// The sequential lendings of the live collections and reductions (ADR-018 B.7; WS-F3.6), by
+    /// operation: the validated request — whose coverage holds oops, traced here — the issuer's
+    /// authority as admitted, and the one lease record every grant reuses.
+    sequential: Mutex<HashMap<mt_core::ScopeIdx, primitives::SequentialLending>>,
+    /// How many sequential lendings live: the check of every invocation's start asks without the
+    /// lock.
+    sequential_count: AtomicUsize,
 }
 
 impl Default for World {
     fn default() -> World {
         World::new()
+    }
+}
+
+/// A set of oops held weakly (`World::non_resumable`): a runtime-protected object of format
+/// `Weak` whose first `used` slots are the entries. The world traces the object, not its
+/// slots, so a collection forwards the slot of an entry something else keeps alive and clears
+/// (to `nil`) the slot of one that died (`mt_heap`'s weak processing); a full table is
+/// compacted before it grows. A lookup scans the entries, which a run keeps few.
+#[derive(Debug)]
+pub(crate) struct WeakTable {
+    table: Oop,
+    used: usize,
+}
+
+impl Default for WeakTable {
+    fn default() -> WeakTable {
+        WeakTable {
+            table: Oop::NULL,
+            used: 0,
+        }
+    }
+}
+
+impl WeakTable {
+    /// Whether `oop` is an entry.
+    fn contains(&self, heap: &mt_heap::SharedHeap, oop: Oop) -> bool {
+        !self.table.is_null() && (0..self.used).any(|i| heap.slot(self.table, i) == oop)
+    }
+
+    /// The live entries (those no collection cleared).
+    fn live(&self, heap: &mt_heap::SharedHeap, nil: Oop) -> usize {
+        if self.table.is_null() {
+            return 0;
+        }
+        (0..self.used)
+            .filter(|&i| {
+                let entry = heap.slot(self.table, i);
+                entry.is_reference() && entry != nil
+            })
+            .count()
+    }
+
+    /// The table's capacity.
+    fn capacity(&self, heap: &mt_heap::SharedHeap) -> usize {
+        if self.table.is_null() {
+            0
+        } else {
+            heap.len(self.table)
+        }
+    }
+
+    /// Adds `oop` when the table has room — compacting it first when its slots are used up,
+    /// cleared entries dropped —, without allocating; `false` when it is full of live entries
+    /// (or not allocated yet).
+    fn insert(&mut self, heap: &mt_heap::SharedHeap, nil: Oop, oop: Oop) -> bool {
+        let capacity = self.capacity(heap);
+        if self.used == capacity {
+            self.compact(heap, nil);
+        }
+        if self.used == capacity {
+            return false;
+        }
+        heap.set_slot(self.table, self.used, oop);
+        self.used += 1;
+        true
+    }
+
+    /// Moves the live entries to the front.
+    fn compact(&mut self, heap: &mt_heap::SharedHeap, nil: Oop) {
+        if self.table.is_null() {
+            return;
+        }
+        let mut kept = 0;
+        for i in 0..self.used {
+            let entry = heap.slot(self.table, i);
+            if entry.is_reference() && entry != nil {
+                heap.set_slot(self.table, kept, entry);
+                kept += 1;
+            }
+        }
+        for i in kept..self.used {
+            heap.set_slot(self.table, i, nil);
+        }
+        self.used = kept;
+    }
+
+    /// Installs `table`, a fresh weak object larger than the current one, with the live entries
+    /// copied into it; keeps the current table when another worker installed a larger one
+    /// meanwhile.
+    fn grow_into(&mut self, heap: &mt_heap::SharedHeap, nil: Oop, table: Oop) {
+        if heap.len(table) <= self.capacity(heap) {
+            return;
+        }
+        let mut kept = 0;
+        if !self.table.is_null() {
+            for i in 0..self.used {
+                let entry = heap.slot(self.table, i);
+                if entry.is_reference() && entry != nil {
+                    heap.set_slot(table, kept, entry);
+                    kept += 1;
+                }
+            }
+        }
+        for i in kept..heap.len(table) {
+            heap.set_slot(table, i, nil);
+        }
+        self.table = table;
+        self.used = kept;
+    }
+
+    fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
+        if !self.table.is_null() {
+            visitor(&mut self.table);
+        }
     }
 }
 
@@ -379,11 +503,13 @@ impl World {
             outcomes: Mutex::new(HashMap::new()),
             pending_settlements: Mutex::new(HashMap::new()),
             pending_count: AtomicUsize::new(0),
-            non_resumable: Mutex::new(HashSet::new()),
+            non_resumable: Mutex::new(WeakTable::default()),
             resized: RwLock::new(HashMap::new()),
             resized_count: AtomicUsize::new(0),
             fault_scope: Mutex::new(None),
             retirement: retirement::RetirementState::default(),
+            sequential: Mutex::new(HashMap::new()),
+            sequential_count: AtomicUsize::new(0),
         };
         // Lazily initialised std locks are touched once here, never first inside a settlement.
         drop(lock(&world.outcomes));
@@ -391,7 +517,54 @@ impl World {
         drop(lock(&world.non_resumable));
         drop(world.resized.read().unwrap_or_else(PoisonError::into_inner));
         drop(lock(&world.fault_scope));
+        drop(lock(&world.sequential));
         world
+    }
+
+    /// Records the sequential lending of operation `scope` (ADR-018 B.7), admitted with it.
+    pub(crate) fn lend_sequentially(
+        &self,
+        scope: mt_core::ScopeIdx,
+        lending: primitives::SequentialLending,
+    ) {
+        if lock(&self.sequential).insert(scope, lending).is_none() {
+            self.sequential_count.fetch_add(1, Ordering::AcqRel);
+        }
+    }
+
+    /// Whether operation `scope` lends sequentially: one atomic load while nothing does.
+    pub(crate) fn lends_sequentially(&self, scope: mt_core::ScopeIdx) -> bool {
+        self.sequential_count.load(Ordering::Acquire) > 0
+            && lock(&self.sequential).contains_key(&scope)
+    }
+
+    /// Runs `f` on the sequential lending of operation `scope`, if any, under its lock (no
+    /// allocation of heap objects inside: a collection traces the lendings under it).
+    pub(crate) fn with_sequential<R>(
+        &self,
+        scope: mt_core::ScopeIdx,
+        f: impl FnOnce(&mut primitives::SequentialLending) -> R,
+    ) -> Option<R> {
+        if self.sequential_count.load(Ordering::Acquire) == 0 {
+            return None;
+        }
+        lock(&self.sequential).get_mut(&scope).map(f)
+    }
+
+    /// Takes the sequential lending of operation `scope` at its end (B.7: the active grant
+    /// returns, the record is freed by the caller).
+    pub(crate) fn take_sequential(
+        &self,
+        scope: mt_core::ScopeIdx,
+    ) -> Option<primitives::SequentialLending> {
+        if self.sequential_count.load(Ordering::Acquire) == 0 {
+            return None;
+        }
+        let taken = lock(&self.sequential).remove(&scope);
+        if taken.is_some() {
+            self.sequential_count.fetch_sub(1, Ordering::AcqRel);
+        }
+        taken
     }
 
     /// Stashes the settlement of `pid` held at a checkpoint (ADR-011 C.3).
@@ -427,18 +600,12 @@ impl World {
         for pending in lock(&self.pending_settlements).values_mut() {
             pending.trace(visitor);
         }
-        // The keyed tables are rebuilt with the moved oops.
-        let mut non_resumable = lock(&self.non_resumable);
-        let moved: Vec<u64> = non_resumable
-            .drain()
-            .map(|raw| {
-                let mut oop = Oop::from_raw(raw);
-                visitor(&mut oop);
-                oop.raw()
-            })
-            .collect();
-        non_resumable.extend(moved);
-        drop(non_resumable);
+        for lending in lock(&self.sequential).values_mut() {
+            lending.request.trace(visitor);
+        }
+        // The weak table itself, not its entries (`WeakTable`).
+        lock(&self.non_resumable).trace(visitor);
+        // The keyed table is rebuilt with the moved oops.
         let mut resized = self.resized.write().unwrap_or_else(PoisonError::into_inner);
         let moved: Vec<(u64, u32)> = resized
             .drain()
@@ -1153,15 +1320,64 @@ impl Interpreter {
 
     /// Records a reconstructed exception (ADR-011 F.3): a fresh identity with no resumption
     /// authority, so `exceptionResume` on it signals `ProtectedSemanticsError` (F-34.3-185).
-    pub fn mark_non_resumable(&mut self, exception: Oop) {
-        if exception.is_reference() {
-            lock(&self.world.non_resumable).insert(exception.raw());
+    /// The record is weak (`World::non_resumable`): it lasts as long as the exception does.
+    /// A table full of live entries grows by an allocation in `process`'s context — a GC point,
+    /// across which `exception` is rooted; answers its current oop. An allocation failure leaves
+    /// the exception unrecorded and is the caller's to handle (it must not deliver it).
+    pub fn mark_non_resumable(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        exception: Oop,
+    ) -> Result<Oop, VmError> {
+        if !exception.is_reference() {
+            return Ok(exception);
+        }
+        let mut exception = exception;
+        loop {
+            // `nil` is read afresh after every allocation: a collection moves it, and a weak slot
+            // it clears holds the current one.
+            let capacity = {
+                let mut set = lock(&self.world.non_resumable);
+                if set.insert(&self.shared_heap, self.nil, exception) {
+                    return Ok(exception);
+                }
+                set.capacity(&self.shared_heap)
+            };
+            // No lock is held across the allocation: a collection traces the table.
+            let mark = self.scratch.len();
+            self.scratch.push(exception);
+            let array = mt_core::layout::well_known_classes::ARRAY;
+            let table = self.require_class(array).and_then(|array| {
+                self.alloc(
+                    heap,
+                    process,
+                    mt_heap::AllocRequest::new(
+                        array,
+                        mt_core::Format::Weak,
+                        (capacity * 2).max(16),
+                    )
+                    .with_tag(mt_core::Tag::RUNTIME),
+                )
+            });
+            exception = self.scratch[mark];
+            self.scratch.truncate(mark);
+            let table = table?;
+            lock(&self.world.non_resumable).grow_into(&self.shared_heap, self.nil, table);
         }
     }
 
-    /// Whether `exception` was reconstructed from a failure description.
+    /// Whether `exception` was reconstructed from a failure description (and still recorded:
+    /// the record lasts as long as the exception).
     pub fn is_non_resumable(&self, exception: Oop) -> bool {
-        exception.is_reference() && lock(&self.world.non_resumable).contains(&exception.raw())
+        exception.is_reference()
+            && lock(&self.world.non_resumable).contains(&self.shared_heap, exception)
+    }
+
+    /// How many reconstructed exceptions are recorded and not yet collected (a diagnostic: the
+    /// weak record drops the others at the next collection).
+    pub fn non_resumable_count(&self) -> usize {
+        lock(&self.world.non_resumable).live(&self.shared_heap, self.nil)
     }
 
     /// Roots a process a host steps itself, outside the scheduler: its roots are traced until it

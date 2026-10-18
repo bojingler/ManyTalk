@@ -666,8 +666,9 @@ that lends a subregion exclusively to a scope's child (`fork:under: (BorrowReque
 footprint)`), which holds the lease for three seconds, returns it and lives three more, and the
 second tab finds the lease under *diagnostics* with its holder and the scope with its owner (the
 screenshot), the lease gone while the scope lives, and both gone after the answer. Plans with
-borrow requests arrive with ADR-018's round 2 (WS-F3.6): until then the image refuses the lending
-doit (`refused: InvalidCapture`), and the check says so (`regions.complete` false,
+borrow requests arrived with ADR-018's round 2 (WS-F3.6), under which the lending doit answers
+`'lent and returned'` on both executors; an image before it refuses the doit (`refused:
+InvalidCapture`), and the check says so (`regions.complete` false,
 `regions.lease.reason`) and watches a plain scope whose child holds instead. `regions.ok`
 summarises the checks that ran. A doit that holds something open in a served image waits on the
 monotonic clock with yields (`[ SystemClock monotonicMillis < until ] whileTrue: [ Processor

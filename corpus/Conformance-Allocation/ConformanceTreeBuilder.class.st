@@ -10,7 +10,10 @@ ordinary synchronous recursion in the invoking process and its selected allocati
 branch is an application decision taken before the collection's acceptance, not a conversion of
 an accepted parallel operation (§4.22.12.5). Every node logs its payload, then the Process that
 built it, so a test tells the distinct logical callback processes of the parallel branch from the
-invoking process of the local one (§4.22.12.6)."
+invoking process of the local one (§4.22.12.6). The callbacks of one collection run at once and an
+append is not atomic (three cell accesses until M5), so each callback logs its subtree into a log
+of its own, which its node carries in its link, and the builder appends those logs to its own, in
+input order, once the collection has answered."
 Class {
 	#name : #ConformanceTreeBuilder,
 	#superclass : #IdentityObject,
@@ -27,10 +30,21 @@ ConformanceTreeBuilder class >> build: aPlan allocating: growth log: aLog [
 		children := growth remainingRedelegationDepth = 0
 			ifTrue: [ (aPlan at: 2) collect: [ :childPlan | self buildLocally: childPlan log: aLog ] ]
 			ifFalse: [
-				(aPlan at: 2)
+				| built |
+				built := (aPlan at: 2)
 					parallelCollect: [ :childPlan :authority |
-						ConformanceTreeBuilder build: childPlan allocating: (authority allocationNamed: #growth) log: aLog ]
-					under: (AllocationRequest fromLease: growth named: #growth) ].
+						| childLog child |
+						childLog := SharedStorage size: 64 initial: 0.
+						child := ConformanceTreeBuilder build: childPlan allocating: (authority allocationNamed: #growth) log: childLog.
+						child link: childLog.
+						child ]
+					under: (AllocationRequest fromLease: growth named: #growth).
+				built do: [ :child |
+					| childLog |
+					childLog := child link.
+					1 to: (childLog at: 1) do: [ :i | ConformanceAllocationCase logEntry: (childLog at: i + 1) in: aLog ].
+					child link: nil ].
+				built ].
 		node children: children.
 		node ]
 ]

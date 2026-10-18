@@ -15,9 +15,8 @@ RuntimeFaultInjection failAt:class:operation:nth:during: with the operation disc
 ADR-018 A.3 (#scopeFork, #collectionAdmit, #collectionInvoke, #collectionHandoff, #leaseReturn,
 #aggregateBuild) and asserts that the governor fired, so that no injection passes vacuously; an
 image without the cargo feature fault-injection skips them ('needs feature fault-injection').
-Skeletons of WS-D4's round 1: each test first skips with the streams it waits for (ADR-018 N:
-WS-F3's scopes, collections, aggregate and transfer collections, WS-A6's and WS-F3.6's plans,
-WS-A8's nested returns); round 2 removes those skips. X-27.6.10-05's proof that the return
+Written by WS-D4 (round 1) as skeletons; every test runs since WS-F3.6 (ADR-018 N), in the
+fault-injection build. X-27.6.10-05's proof that the return
 allocates nothing is the Rust companion WS-A8 writes (mt-conformance::lease_rows)."
 Class {
 	#name : #ConformanceStructuredExhaustionTest,
@@ -146,7 +145,7 @@ ConformanceStructuredExhaustionTest >> testAtomicForkPlanFailureAcceptsNothingOf
 	no grant of the plan: neither block runs, the ledger counts are unchanged and the owner still
 	writes both ranges; a child the scope accepted earlier is unaffected and runs to its end; the
 	same plan is accepted afterwards."
-	self skip: 'needs WS-F3.6 and WS-A6.4 (ADR-018 N)'.
+	self requireFaultInjection.
 	region := OwnedRegion create.
 	data := region allocateDuring: [ Array new: 4 ].
 	ranges := region registerDisjointRanges: { { data. 1. 2 }. { data. 3. 2 } }.
@@ -189,7 +188,6 @@ ConformanceStructuredExhaustionTest >> testAtomicCollectionPlanFailureRunsNoCall
 	whose disjoint plan's admission step fails signals ResourceExhausted before any callback: no
 	callback runs, no lease, scope or child record is left, the owner still writes the ranges;
 	afterwards the same operation is admitted and each callback writes its range."
-	self skip: 'needs WS-F3.6 and WS-A6.4 (ADR-018 N)'.
 	region := OwnedRegion create.
 	data := region allocateDuring: [ Array new: 4 ].
 	ranges := region registerDisjointRanges: { { data. 1. 2 }. { data. 3. 2 } }.
@@ -318,7 +316,6 @@ ConformanceStructuredExhaustionTest >> testNestedLeaseReturnCompletesUnderAnInje
 	the destination — the owner then reads both nodes, which kept their identity —, and no lease
 	is left. That the return allocates nothing is the Rust companion's to prove
 	(mt-conformance::lease_rows::nested_return_allocates_nothing, WS-A8)."
-	self skip: 'needs WS-A8.2 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	log := SharedStorage size: 2 initial: nil.
 	leases := RuntimeDiagnostics ledgerCounts at: 11.

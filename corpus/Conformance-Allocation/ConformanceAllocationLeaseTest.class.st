@@ -30,8 +30,7 @@ BorrowRequest, an AllocationRequest, or a CapturePlan holding both (slotPlanFor:
   sibling keeps its allocation lease through its ensure: block; the owner faults on the fresh
   node until the cleanup ends and the lease returns (§4.21.3, §4.21.8, §4.16.2).
 
-Skeletons of WS-D4 (round 1): every test first skips, naming the slices of ADR-018 N it waits for;
-round 2 removes the skips."
+Written by WS-D4 (round 1) as skeletons; every test runs since WS-F3.6 (ADR-018 N)."
 Class {
 	#name : #ConformanceAllocationLeaseTest,
 	#superclass : #ConformanceAllocationCase,
@@ -70,7 +69,6 @@ ConformanceAllocationLeaseTest >> testBorrowedSlotRefusesAChildPrivateNode [
 	child, holding only an exclusive borrow of slot 1, allocates a node in its own domain: storing
 	it is BoundaryViolation and the slot stays nil; an immediate is stored; slot 2, not lent, is
 	OwnershipError. After the join the owner reads its slots."
-	self skip: 'needs WS-A6.2 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	parent := self ownerGraphIn: region slots: 2.
 	slots := parent children.
@@ -104,7 +102,6 @@ ConformanceAllocationLeaseTest >> testAnUncaughtStoreViolationFailsTheChild [
 	insertion left uncaught fails the child with a typed BoundaryViolation: the join delivers a
 	ScopeFailure with that one entry, the child's result handle signals NoResult (failed), and
 	the slot was never written."
-	self skip: 'needs WS-A6.2, WS-F3.2 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	parent := self ownerGraphIn: region slots: 1.
 	slots := parent children.
@@ -135,7 +132,6 @@ ConformanceAllocationLeaseTest >> testDelegatedAllocationKeepsDestinationOwnersh
 	one the child logged, the owner reads and writes it under ordinary ownership, the lease's
 	destination was the owner's region, and the fresh Array is a member of that region (a range
 	of it registers, as in Conformance-Ownership)."
-	self skip: 'needs WS-A8.2, WS-A6.2 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	destination := region descriptor.
 	parent := self ownerGraphIn: region slots: 1.
@@ -179,7 +175,6 @@ ConformanceAllocationLeaseTest >> testSynchronousConstructorsInheritTheLeaseDoma
 	borrowed slot; a future created there allocates in its own domain (no selection); a region the
 	child selects explicitly inside the body wins, so what it allocates there is refused by the
 	slot (BoundaryViolation)."
-	self skip: 'needs WS-A8.2, WS-A6.2 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	parent := self ownerGraphIn: region slots: 1.
 	slots := parent children.
@@ -217,7 +212,6 @@ ConformanceAllocationLeaseTest >> testAllocationsOutsideTheLeaseStayChildOwned [
 	ADR-018 C.2 ('Allocations outside the block stay child-owned'). The child allocates an Array
 	before allocateDuring:, one inside and one after: it writes its own two as usual, the slot
 	refuses both (BoundaryViolation) and takes the fresh one, which the owner then writes."
-	self skip: 'needs WS-A8.2, WS-A6.2 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	parent := self ownerGraphIn: region slots: 1.
 	slots := parent children.
@@ -256,7 +250,6 @@ ConformanceAllocationLeaseTest >> testAChildPrivateResultFailsTheChildAndAFreshO
 	allocated outside allocateDuring: fails with a typed BoundaryViolation (NoResult, failed);
 	a child answering an Array allocated under its lease hands it to the owner, who writes it and
 	finds it a member of the destination region."
-	self skip: 'needs WS-A8.2, WS-F3.2 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	TaskScope run: [ :scope |
 		| leaker failure |
@@ -293,7 +286,6 @@ ConformanceAllocationLeaseTest >> testAConstructorCannotRetainChildPrivateStorag
 	a child-private Array signals BoundaryViolation at its link: store; a fresh node's link: of the
 	same Array is refused and the link stays nil (before the store); the node without it installs
 	and reaches the owner with an empty link."
-	self skip: 'needs WS-A8.2, WS-A6.2 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	parent := self ownerGraphIn: region slots: 1.
 	slots := parent children.
@@ -331,7 +323,6 @@ ConformanceAllocationLeaseTest >> testPrimitiveFillsUnderALeaseValidateWhatTheyS
 	destination's domain. Under the lease, a shallowCopy of a child-private Array holding a
 	child-private Array is refused (BoundaryViolation); a shallowCopy of an Array of immediates
 	and Symbols fills and installs, and the owner reads it."
-	self skip: 'needs WS-A8.2, WS-A6.2 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	parent := self ownerGraphIn: region slots: 1.
 	slots := parent children.
@@ -368,7 +359,6 @@ ConformanceAllocationLeaseTest >> testAnIneligibleAllocationRequestEstablishesNo
 	another process created OwnershipError (the issuer has no allocation authority there). Either
 	way the block never runs, the admission counts are unchanged, the owner still writes the slot
 	(no borrow took effect), and the scope stays open: a valid fork afterwards is accepted."
-	self skip: 'needs WS-A8.1, WS-A6.2 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	parent := self ownerGraphIn: region slots: 1.
 	slots := parent children.
@@ -416,7 +406,6 @@ ConformanceAllocationLeaseTest >> testAnAtomicPlanWithAnIneligibleLeaseAcceptsNo
 	callback execution'); ADR-018 B.7. forkAll:under: with a disjoint plan of the two slots and a
 	lease per child into a region the issuer does not own: OwnershipError before acceptance;
 	neither block runs, the admission counts are unchanged, and the owner writes both slots."
-	self skip: 'needs WS-A8.1, WS-A6.4 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	parent := self ownerGraphIn: region slots: 2.
 	slots := parent children.
@@ -460,7 +449,6 @@ ConformanceAllocationLeaseTest >> testOwnerReadsAnInstalledFreshNodeButNotItsCon
 	installed reference from its own slot and faults reading and writing the node
 	(OwnershipError); released, the child settles, its lease returns, and the owner reads the very
 	node."
-	self skip: 'needs WS-A8.2, WS-A6.2 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	parent := self ownerGraphIn: region slots: 1.
 	slots := parent children.
@@ -510,7 +498,6 @@ ConformanceAllocationLeaseTest >> testSiblingReadsAnInstalledFreshNodeButNotItsC
 	sibling with a read-only borrow of the same slot, which reads the installed reference and
 	faults on the node (OwnershipError) while the installer is held; released, both settle and the
 	owner reads the node."
-	self skip: 'needs WS-A8.2, WS-A6.2 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	parent := self ownerGraphIn: region slots: 1.
 	slots := parent children.
@@ -565,7 +552,6 @@ ConformanceAllocationLeaseTest >> testReadOnlyWholeRegionGrantForbidsGrowth [
 	child holds a read-only borrow of the whole region, a fork asking for a lease into the region
 	is refused before acceptance and runs nothing; once that grant has returned, the same request
 	is accepted and the child grows the region."
-	self skip: 'needs WS-A8.1, WS-A6.1 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	whole := region control wholeRegionFootprint.
 	log := self newLog.
@@ -609,7 +595,6 @@ ConformanceAllocationLeaseTest >> testExclusiveWholeRegionGrantAdmitsGrowthOnlyF
 	receives an exclusive borrow of the whole region and a lease into it in one plan: accepted, it
 	grows the owner's graph. While it holds them, a sibling's request for a lease into the region
 	is BorrowConflict and runs nothing; after the join the owner reads the grown node."
-	self skip: 'needs WS-A8.2, WS-A6.1 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	parent := self ownerGraphIn: region slots: 1.
 	slots := parent children.
@@ -653,7 +638,6 @@ ConformanceAllocationLeaseTest >> testOrdinaryFailureKeepsAnInstalledNode [
 	ADR-018 C.3, D.3. The child installs a fresh node and then fails: the join delivers its
 	failure, the node stays installed with the identity the child logged, and every lease has
 	returned."
-	self skip: 'needs WS-A8.2, WS-A6.2, WS-F3.2 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	parent := self ownerGraphIn: region slots: 1.
 	slots := parent children.
@@ -686,7 +670,6 @@ ConformanceAllocationLeaseTest >> testCancellationKeepsAnInstalledNode [
 	§10.5; ADR-018 E.4. The child installs a fresh node and keeps polling; a sibling's failure
 	cancels it. The join delivers the sibling's failure with the cancellation incorporated, the
 	child's handle signals NoResult (cancelled), and the inserted node stays."
-	self skip: 'needs WS-A8.2, WS-A6.2, WS-F3.2 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	parent := self ownerGraphIn: region slots: 1.
 	slots := parent children.
@@ -726,7 +709,6 @@ ConformanceAllocationLeaseTest >> testACancelledChildKeepsItsLeaseThroughItsClea
 	node from its own slot, faults on it (OwnershipError). Released, the cleanup ends, the lease
 	returns, and the join delivers the sibling's failure with the cancellation incorporated; then
 	the owner reads the node and the lease count is back to the baseline."
-	self skip: 'needs WS-A8.2, WS-A6.2, WS-F3.2 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	parent := self ownerGraphIn: region slots: 1.
 	slots := parent children.

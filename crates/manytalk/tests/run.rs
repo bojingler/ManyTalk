@@ -389,3 +389,60 @@ fn sleeps_last_their_duration_in_real_time() {
     }
     let _ = std::fs::remove_dir_all(Path::new(image).parent().unwrap());
 }
+
+#[test]
+fn a_read_only_plan_lends_a_collection_wider_than_the_lease_capacity() {
+    // ADR-018 B.7 (WS-F3.6; the integrator's decision on WS-A6's first owner question): a
+    // read-only footprint lent to every invocation of a collection is one grant the operation
+    // holds, so a collection of 64 positions borrows under `--ledger-leases 8`, on both
+    // executors; a lease per position — an allocation request, one lease per invocation — does
+    // not fit and is refused before any callback runs (ResourceExhausted, §27.6.10 row 1).
+    let Some(image) = kernel("wide") else {
+        return;
+    };
+    let image = image.to_str().unwrap();
+    let cases = [
+        (
+            "| region data cells | region := OwnedRegion create. \
+             data := region allocateDuring: [ Array with: 1 ]. \
+             cells := region registerRangeOf: data from: 1 length: 1. \
+             ((1 to: 64) parallelCollect: [ :i | (data at: 1) + i ] under: (BorrowRequest readOnly: cells)) last",
+            "65",
+        ),
+        (
+            "[ (1 to: 64) parallelCollect: [ :i | i ] under: (AllocationRequest into: OwnedRegion create named: #growth). #admitted ] \
+             on: ResourceExhausted do: [ :e | e return: #exhausted ]",
+            "#exhausted",
+        ),
+    ];
+    for flags in [&[][..], &["--parallel"][..]] {
+        for (expression, printed) in cases {
+            let output = manytalk(
+                &[
+                    &[
+                        "run",
+                        "--image",
+                        image,
+                        "--ledger-leases",
+                        "8",
+                        "--eval",
+                        expression,
+                    ][..],
+                    flags,
+                ]
+                .concat(),
+            );
+            assert!(
+                output.status.success(),
+                "{flags:?} {expression}: {}",
+                stderr(&output)
+            );
+            assert_eq!(
+                stdout(&output),
+                format!("{printed}\n"),
+                "{flags:?} {expression}"
+            );
+        }
+    }
+    let _ = std::fs::remove_dir_all(Path::new(image).parent().unwrap());
+}

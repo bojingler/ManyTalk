@@ -8,7 +8,7 @@ claims (F-34.3-029), the sequential orders of claim and abandonment (F-34.3-030,
 Rust race), recipient termination while the producer is pending (F-34.3-031), late completion
 after abandonment (F-34.3-032), managed discard's observable consequences (F-34.3-033, companion
 of the Rust barrier assertion; since M4 also the retained alias of a structured borrower after
-its lease returned, ADR-018 M.2, a skeleton of WS-D4 that skips until WS-A6 and WS-F3.6 land),
+its lease returned, ADR-018 M.2, a skeleton of WS-D4 that runs since WS-F3.6),
 no implicit claim (F-34.3-112), the transfer receiver as a non-authorizing capture (F-34.3-146),
 and the stale-assessment rows (C-6-010, C-6-015, C-6-016).
 Interleaving rows use runSchedule:during: with one method per order and the runtime-internal

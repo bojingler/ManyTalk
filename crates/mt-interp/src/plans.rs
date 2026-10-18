@@ -1,0 +1,676 @@
+//! The plans of structured operations (ADR-018 B.1, B.3, B.7, C.1, E.1; WS-F3.6): the borrow and
+//! allocation requests of a fork's, a `forkAll:`'s, a collection's or a reduction's plan resolved
+//! and validated for the operation's children or positions before any effect, reserved and
+//! accepted with the operation all or none (§4.15.3, §4.21.3), and the lease handles of a
+//! structured child's `ChildAuthority`.
+//!
+//! **Resolution** ([`resolve_requests`], B.3 step 1). The plan's `borrowing` facet goes through
+//! WS-A6's `Interpreter::resolve_borrows` with the operation's assignment (B.7's table), its
+//! `allocating` facet through WS-A8's `Interpreter::resolve_allocation_request` once per child or
+//! position and request (a lease per child, a lease per invocation: distinct fresh footprints,
+//! §4.21.6), and the allocation requests are validated against the plan's borrows
+//! (`validate_allocations`). A read-only footprint lent to every invocation of a collection or
+//! reduction is one grant the operation holds — its pid block, `base .. base + n`, holds it
+//! (`mt_authority::Grant::span`; the integrator's decision on WS-A6's first owner question) — so
+//! a collection of any width takes one lease record for it; its invocations read under it but
+//! hold no lease of their own, and it returns when the operation ends.
+//!
+//! **Order of the reservation's leases** (B.3 step 2): the operation's own grants, the per-child
+//! or per-position borrows (request by request, holder by holder), the allocation requests, and
+//! last the one record a sequential lending reuses (B.7). The acceptance installs and accepts
+//! them in that order, so the reservation's pre-assigned indices name them.
+//!
+//! **Installation** ([`install_requests`], B.3 step 4, B.5): WS-A8's `install_plan`, all or none
+//! under one write lock of the tables; when a grant covers shared storage, inside a world stop
+//! that sets the storage's marks, so every other `SharedReference` writer is suspended.
+//!
+//! **The coverage** of a child's captures and inputs ([`Requests::coverage_of`], B.4): the
+//! footprints the plan grants that child, the operation's read-only ones and a sequential
+//! lending's footprint, each as `mt_authority::boundary::CoveredFootprint`s.
+//!
+//! **Handles** ([`Interpreter::plan_child_authority`], E.1): a `BorrowLease` per borrow and an
+//! `AllocationLease` per allocation lease, made when the child materialises, after the
+//! acceptance, so a heap that cannot hold them is the materialisation failure of row 2.
+
+use mt_authority::boundary::CoveredFootprint;
+use mt_authority::shared as cells;
+use mt_authority::{
+    AllocationGrantRequest, AllocationRefusal, AllocationRefusalKind, AuthorityContext, Coverage,
+    GrantRefusal, GrantRequest,
+};
+use mt_core::layout::{
+    allocation_lease as al, allocation_request as ar, borrow_lease as bl, borrow_request as br,
+    child_authority, well_known_classes as w,
+};
+use mt_core::{ErrorCategory, LeaseIdx, Oop, Pid, Tag};
+use mt_heap::{AllocRequest, Heap, Roots};
+use mt_ledger::{LeaseKind, PlanLease, Reservation};
+use mt_process::Process;
+
+use crate::allocation::PlanRefusal;
+use crate::primitives::{BorrowAssignment, BorrowRefusal, PrimCall, PrimResult};
+use crate::runtime::{rt_set_slot, rt_slot, small, symbol_is};
+use crate::{Interpreter, VmError};
+
+/// Why a structured operation's plan is refused, before any effect (ADR-018 B.3 step 1, J): the
+/// exception to signal and its message.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Refusal {
+    /// A global class by name: `InvalidArgument`, `InvalidCapture`,
+    /// `AllocationDelegationDepthExceeded`.
+    Named(&'static str, &'static str),
+    /// A category of §4.11.4: `OwnershipError`, `InvalidFootprint`, `BorrowConflict`,
+    /// `RegionSealed`, `ResourceExhausted` (`ResourceFailure`).
+    Category(ErrorCategory, &'static str),
+}
+
+impl From<BorrowRefusal> for Refusal {
+    fn from(refusal: BorrowRefusal) -> Refusal {
+        match refusal {
+            BorrowRefusal::InvalidArgument(reason) => Refusal::Named("InvalidArgument", reason),
+            BorrowRefusal::InvalidCapture(reason) => Refusal::Named("InvalidCapture", reason),
+            BorrowRefusal::InvalidFootprint(reason) => {
+                Refusal::Category(ErrorCategory::InvalidFootprint, reason)
+            }
+            BorrowRefusal::Grant(refusal) => refusal.into(),
+        }
+    }
+}
+
+impl From<GrantRefusal> for Refusal {
+    fn from(refusal: GrantRefusal) -> Refusal {
+        Refusal::Category(refusal.category, refusal.reason)
+    }
+}
+
+impl From<AllocationRefusal> for Refusal {
+    fn from(refusal: AllocationRefusal) -> Refusal {
+        match refusal.kind {
+            AllocationRefusalKind::Category(category) => {
+                Refusal::Category(category, refusal.reason)
+            }
+            AllocationRefusalKind::DepthExceeded => {
+                Refusal::Named("AllocationDelegationDepthExceeded", refusal.reason)
+            }
+            AllocationRefusalKind::InvalidArgument => {
+                Refusal::Named("InvalidArgument", refusal.reason)
+            }
+        }
+    }
+}
+
+impl From<PlanRefusal> for Refusal {
+    fn from(refusal: PlanRefusal) -> Refusal {
+        match refusal {
+            PlanRefusal::Borrow(refusal) => refusal.into(),
+            PlanRefusal::Allocation(refusal) => refusal.into(),
+        }
+    }
+}
+
+/// Signals `refusal` from a primitive: receiver and arguments dropped, the resumption value the
+/// send's value.
+pub(crate) fn signal_refusal(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    refusal: Refusal,
+) -> Result<PrimResult, VmError> {
+    match refusal {
+        Refusal::Named(class, message) => {
+            interp.signal_from_primitive(heap, process, call, class, message)
+        }
+        Refusal::Category(ErrorCategory::OwnershipError, message) => interp
+            .signal_well_known_from_primitive(heap, process, call, w::OWNERSHIP_ERROR, message),
+        Refusal::Category(ErrorCategory::ResourceFailure, message) => interp
+            .signal_well_known_from_primitive(heap, process, call, w::RESOURCE_EXHAUSTED, message),
+        Refusal::Category(category, message) => {
+            interp.signal_from_primitive(heap, process, call, category.name(), message)
+        }
+    }
+}
+
+/// The request facets of a plan (ADR-013, ADR-018 B.1): its `borrowing` and `allocating`
+/// Arrays, `nil` when absent or when `plan` is no `CapturePlan` (an Array of Symbols, `nil`).
+pub(crate) fn request_facets(interp: &Interpreter, heap: &Heap, plan: Oop) -> (Oop, Oop) {
+    let nil = interp.nil();
+    let Some(class) = interp.global_class(heap, "CapturePlan") else {
+        return (nil, nil);
+    };
+    if !plan.is_reference()
+        || heap.class_index_of(plan) != Some(class)
+        || heap.len(plan) <= crate::capture::capture_plan::ALLOCATING
+    {
+        return (nil, nil);
+    }
+    let field = |i| rt_slot(heap, plan, i).unwrap_or(nil);
+    (
+        field(crate::capture::capture_plan::BORROWING),
+        field(crate::capture::capture_plan::ALLOCATING),
+    )
+}
+
+/// Whether `plan` carries a borrow or allocation request (a `CapturePlan` with a non-empty
+/// `borrowing` or `allocating` facet). Allocates nothing.
+pub(crate) fn has_requests(interp: &Interpreter, heap: &Heap, plan: Oop) -> bool {
+    let (borrowing, allocating) = request_facets(interp, heap, plan);
+    [borrowing, allocating].iter().any(|&facet| {
+        interp.is_instance_of_well_known(heap, facet, w::ARRAY) && heap.len(facet) > 0
+    })
+}
+
+/// The index of `plan`'s sequential borrow request in its borrowing facet (B.7), if any.
+pub(crate) fn sequential_request(interp: &Interpreter, heap: &Heap, plan: Oop) -> Option<u32> {
+    let (borrowing, _) = request_facets(interp, heap, plan);
+    elements(interp, heap, borrowing)
+        .iter()
+        .position(|&request| {
+            request.is_reference()
+                && heap.len(request) > br::ASSIGNMENT
+                && rt_slot(heap, request, br::ASSIGNMENT)
+                    .is_ok_and(|assigned| symbol_is(heap, assigned, b"sequential"))
+        })
+        .map(|index| index as u32)
+}
+
+/// The elements of an Array facet (none for `nil` or anything that is not an Array).
+fn elements(interp: &Interpreter, heap: &Heap, facet: Oop) -> Vec<Oop> {
+    if !interp.is_instance_of_well_known(heap, facet, w::ARRAY) {
+        return Vec::new();
+    }
+    (0..heap.len(facet))
+        .map(|i| rt_slot(heap, facet, i).unwrap_or(Oop::NULL))
+        .collect()
+}
+
+/// A structured operation's requests resolved for its `width` children or positions (ADR-018
+/// B.3 step 1, B.7, C.1), in the order of the reservation's leases (see the module
+/// documentation). The borrows hold oops (a range's target, a shared storage): a caller roots
+/// them across its allocations ([`root`](Self::root), [`refresh`](Self::refresh)).
+#[derive(Debug, Default)]
+pub(crate) struct Requests {
+    /// The borrows to install: the operation's own grants first (`operation` of them), then the
+    /// per-child or per-position ones.
+    pub borrows: Vec<GrantRequest>,
+    /// How many of `borrows` the operation holds itself (B.7: a collection's read-only footprint
+    /// lent to every invocation, held by its pid block).
+    pub operation: usize,
+    /// For each per-holder borrow (`borrows[operation..]`): its holder's position and what it is.
+    pub borrow_holders: Vec<(u32, PlanLease)>,
+    /// The allocation requests, one per request and child or position, request by request.
+    pub allocations: Vec<AllocationGrantRequest>,
+    /// For each allocation request: its holder's position and what it is.
+    pub allocation_holders: Vec<(u32, PlanLease)>,
+    /// A sequential lending (§4.16.4; a collection or reduction only), validated with the
+    /// operation and granted to each invocation as it starts.
+    pub sequential: Option<GrantRequest>,
+    /// What the sequential lending's lease is for each invocation (its `ChildAuthority` entry).
+    pub sequential_lease: Option<PlanLease>,
+    /// How many children or positions.
+    pub width: u32,
+}
+
+impl Requests {
+    /// Whether the plan requests nothing (snapshots only).
+    pub fn is_empty(&self) -> bool {
+        self.borrows.is_empty() && self.allocations.is_empty() && self.sequential.is_none()
+    }
+
+    /// The lease records the operation reserves (`Plan::leases`): one per grant and per
+    /// allocation lease, and one a sequential lending reuses for every grant (B.7).
+    pub fn leases(&self) -> u32 {
+        (self.borrows.len() + self.allocations.len()) as u32 + u32::from(self.sequential.is_some())
+    }
+
+    /// The per-holder borrows of `position`: indices into `borrow_holders`. The resolver lays
+    /// them out request by request, each request's for every position in order — B.7 gives a
+    /// per-holder request one grant per child or position, `exclusive:` only to a single one — so
+    /// position `p`'s of request group `g` is `g * width + p`, found without a search.
+    fn borrows_of(&self, position: u32) -> impl Iterator<Item = usize> + '_ {
+        let width = self.width.max(1) as usize;
+        (0..self.borrow_holders.len() / width).map(move |g| g * width + position as usize)
+    }
+
+    /// The allocation requests of `position`: indices into `allocations`, laid out as the
+    /// borrows are ([`borrows_of`](Self::borrows_of)).
+    fn allocations_of(&self, position: u32) -> impl Iterator<Item = usize> + '_ {
+        let width = self.width.max(1) as usize;
+        (0..self.allocation_holders.len() / width).map(move |g| g * width + position as usize)
+    }
+
+    /// The leases of child or position `position`, in its `ChildAuthority`'s order — its borrows
+    /// in plan order, then its allocation leases —, their indices taken from `indices`, the
+    /// reservation's pre-assigned ones. The operation's own grants and a sequential lending's
+    /// grant are not among them.
+    pub fn leases_of(&self, position: u32, indices: &[LeaseIdx]) -> Vec<(LeaseIdx, PlanLease)> {
+        let mut out = Vec::new();
+        for j in self.borrows_of(position) {
+            debug_assert_eq!(self.borrow_holders[j].0, position, "grouped borrows");
+            out.push((indices[self.operation + j], self.borrow_holders[j].1));
+        }
+        for k in self.allocations_of(position) {
+            debug_assert_eq!(
+                self.allocation_holders[k].0, position,
+                "grouped allocations"
+            );
+            out.push((
+                indices[self.borrows.len() + k],
+                self.allocation_holders[k].1,
+            ));
+        }
+        out
+    }
+
+    /// The index of the sequential lending's record among the reservation's leases.
+    pub fn sequential_index(&self) -> usize {
+        self.borrows.len() + self.allocations.len()
+    }
+
+    /// The footprints the captures and inputs of child or position `position` may lie in
+    /// (ADR-018 B.4, `validate_structured`): its own borrows, the operation's read-only ones and
+    /// a sequential lending's footprint, which every invocation borrows in turn. `None` asks for
+    /// the common template of a collection, which every invocation shares: the operation's and
+    /// the sequential lending's footprints only.
+    pub fn coverage_of(&self, position: Option<u32>) -> Vec<CoveredFootprint> {
+        let mut out = Vec::new();
+        for request in &self.borrows[..self.operation] {
+            covered(request, &mut out);
+        }
+        if let Some(position) = position {
+            for j in self.borrows_of(position) {
+                covered(&self.borrows[self.operation + j], &mut out);
+            }
+        }
+        if let Some(request) = &self.sequential {
+            covered(request, &mut out);
+        }
+        out
+    }
+
+    /// Pushes every oop the requests hold onto the interpreter's scratch holder (a root) and
+    /// answers where they start; [`refresh`](Self::refresh) reads them back after an allocation.
+    pub fn root(&mut self, interp: &mut Interpreter) -> usize {
+        let mark = interp.scratch.len();
+        for request in self.borrows.iter_mut().chain(self.sequential.as_mut()) {
+            request.trace(&mut |oop| interp.scratch.push(*oop));
+        }
+        mark
+    }
+
+    /// Reads the oops [`root`](Self::root) pushed at `mark` back into the requests.
+    pub fn refresh(&mut self, interp: &Interpreter, mark: usize) {
+        let mut at = mark;
+        for request in self.borrows.iter_mut().chain(self.sequential.as_mut()) {
+            request.trace(&mut |oop| {
+                *oop = interp.scratch[at];
+                at += 1;
+            });
+        }
+    }
+}
+
+/// The footprint entries of `request` for `validate_structured`: one per range part of its
+/// coverage (the target confirming the object), else one for the footprint.
+fn covered(request: &GrantRequest, out: &mut Vec<CoveredFootprint>) {
+    let read_only = request.kind == LeaseKind::ReadOnly;
+    let mut targets = Vec::new();
+    collect_targets(&request.coverage, &mut targets);
+    if targets.is_empty() {
+        out.push(CoveredFootprint {
+            footprint: request.footprint,
+            target: Oop::NULL,
+            read_only,
+        });
+    }
+    for target in targets {
+        out.push(CoveredFootprint {
+            footprint: request.footprint,
+            target,
+            read_only,
+        });
+    }
+}
+
+fn collect_targets(coverage: &Coverage, out: &mut Vec<Oop>) {
+    match coverage {
+        Coverage::Range { target, .. } => out.push(*target),
+        Coverage::Union(parts) => parts.iter().for_each(|p| collect_targets(p, out)),
+        _ => {}
+    }
+}
+
+/// Resolves and validates the requests of `plan` for an operation of `assignment` issued by
+/// `issuer`, the holder of child or position `i` being `pid_of(i)` (ADR-018 B.3 step 1, B.7, C.1):
+/// the borrows by WS-A6's resolver, a collection's read-only `#single` footprint kept as one grant
+/// of the operation, the allocation requests resolved per holder and validated against the
+/// borrows. No effect; a refusal leaves nothing behind.
+pub(crate) fn resolve_requests(
+    interp: &Interpreter,
+    heap: &Heap,
+    issuer: &AuthorityContext,
+    plan: Oop,
+    assignment: BorrowAssignment,
+    pid_of: impl Fn(u32) -> Pid,
+) -> Result<Requests, Refusal> {
+    let width = match assignment {
+        BorrowAssignment::Fork => 1,
+        BorrowAssignment::ForkAll(n) | BorrowAssignment::Collection(n) => n,
+    };
+    let mut requests = Requests {
+        width,
+        ..Requests::default()
+    };
+    let (borrowing, allocating) = request_facets(interp, heap, plan);
+    let borrow_requests = elements(interp, heap, borrowing);
+    let allocation_requests = elements(interp, heap, allocating);
+    if borrow_requests.is_empty() && allocation_requests.is_empty() {
+        return Ok(requests);
+    }
+    let resolved = interp.resolve_borrows(heap, issuer, borrowing, assignment, &pid_of)?;
+    let collection = matches!(assignment, BorrowAssignment::Collection(_));
+    let each = |index: usize| {
+        borrow_requests.get(index).is_some_and(|&request| {
+            let assigned = rt_slot(heap, request, br::ASSIGNMENT).unwrap_or(Oop::NULL);
+            symbol_is(heap, assigned, b"each")
+        })
+    };
+    // The operation's own grants first: a collection's read-only `#single` footprint, one grant
+    // for every position, held by the pid block from its first pid (B.7).
+    let mut per_holder = Vec::new();
+    let mut operation_requests: Vec<usize> = Vec::new();
+    for (request, position, index) in resolved.grants {
+        let lease = PlanLease::Borrow {
+            request: index as u32,
+            each: each(index),
+            kind: request.kind,
+        };
+        let block = collection && request.kind == LeaseKind::ReadOnly && !each(index);
+        if block {
+            if !operation_requests.contains(&index) {
+                operation_requests.push(index);
+                let mut request = request;
+                request.holder = pid_of(0);
+                requests.borrows.push(request);
+            }
+        } else {
+            per_holder.push((request, position, lease));
+        }
+    }
+    requests.operation = requests.borrows.len();
+    for (request, position, lease) in per_holder {
+        requests.borrows.push(request);
+        requests.borrow_holders.push((position, lease));
+    }
+    if let Some((request, index)) = resolved.sequential {
+        requests.sequential_lease = Some(PlanLease::Borrow {
+            request: index as u32,
+            each: false,
+            kind: request.kind,
+        });
+        requests.sequential = Some(request);
+    }
+    // The allocation requests: a lease per child or invocation (§4.21.6), request by request.
+    for (index, &request) in allocation_requests.iter().enumerate() {
+        for position in 0..width {
+            let (resolved, _name) =
+                interp.resolve_allocation_request(heap, pid_of(position), request)?;
+            requests.allocations.push(resolved);
+            requests.allocation_holders.push((
+                position,
+                PlanLease::Allocation {
+                    request: index as u32,
+                },
+            ));
+        }
+    }
+    if !requests.allocations.is_empty() {
+        let mut borrows = requests.borrows.clone();
+        borrows.extend(requests.sequential.iter().cloned());
+        interp.validate_allocations(issuer, &mut requests.allocations, &borrows)?;
+    }
+    Ok(requests)
+}
+
+/// Step 4 of a plan's acceptance (ADR-018 B.3, B.5): WS-A8's `Interpreter::install_plan` — the
+/// plan's grants and allocation leases under one write lock of the tables, all or none — and,
+/// when a grant covers shared storage, inside a world stop, where the storage's marks are set
+/// (`grant_read_only`; `grant_exclusive` with the saved version its return resumes from), as
+/// WS-A6's `install_borrows` does for borrows alone: any holder of a `SharedReference` may be
+/// writing a cell, so no `shared*` primitive may be in flight while the marks change. The world
+/// stop is a GC point: the requests' oops are rooted across it.
+pub(crate) fn install_requests(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    requests: &mut Requests,
+    reservation: &Reservation<'_>,
+) -> Result<(), PlanRefusal> {
+    let shared = requests
+        .borrows
+        .iter()
+        .any(|r| matches!(r.coverage, Coverage::SharedCells { .. }));
+    if !shared {
+        return interp.install_plan(
+            &mut process.authority,
+            &mut requests.borrows,
+            &mut requests.allocations,
+            reservation,
+        );
+    }
+    let mark = requests.root(interp);
+    let stop = interp.stop_world(heap, process);
+    requests.refresh(interp, mark);
+    interp.scratch.truncate(mark);
+    let installed = interp.install_plan(
+        &mut process.authority,
+        &mut requests.borrows,
+        &mut requests.allocations,
+        reservation,
+    );
+    if installed.is_ok() {
+        let leases = &reservation.lease_indices()[..requests.borrows.len()];
+        let mut tables = interp.authority.write();
+        for (request, &lease) in requests.borrows.iter().zip(leases) {
+            let Coverage::SharedCells { storage } = request.coverage else {
+                continue;
+            };
+            if request.kind == LeaseKind::Exclusive {
+                let saved = cells::grant_exclusive(&stop, storage, lease.slot);
+                tables.set_saved_version(lease, saved);
+            } else {
+                cells::grant_read_only(&stop, storage);
+            }
+        }
+    }
+    drop(stop);
+    installed
+}
+
+impl Interpreter {
+    /// Interns the Symbols lease handles carry (`#exclusive`, `#readOnly`, `#active`), so that a
+    /// materialisation, which has two processes to keep rooted, never interns one.
+    pub(crate) fn intern_handle_symbols(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+    ) -> Result<(), VmError> {
+        for name in [&b"exclusive"[..], b"readOnly", b"active"] {
+            self.intern(heap, process, name)?;
+        }
+        Ok(())
+    }
+
+    /// The `ChildAuthority` of the structured child `holder` (ADR-018 E.1, B.2, C): the
+    /// `BorrowLease` of each of its borrows and the `AllocationLease` of each of its allocation
+    /// leases — `leases`, in plan order, child or position `position` of an operation admitted
+    /// under the plan at `self.scratch[plan_slot]` — with the allocation leases' names, every
+    /// handle runtime-protected, holder-bound and recorded as its lease record's handle (a
+    /// ledger root). Every allocation keeps `roots` (the creating and the new process) rooted;
+    /// nothing is filled before the last one, so the handles read the plan's current oops.
+    pub(crate) fn plan_child_authority(
+        &mut self,
+        heap: &mut Heap,
+        roots: &mut [&mut dyn Roots],
+        holder: Pid,
+        position: u32,
+        leases: &[(LeaseIdx, PlanLease)],
+        plan_slot: usize,
+    ) -> Result<Oop, VmError> {
+        let array = self.require_class(w::ARRAY)?;
+        let authority_class = self.require_class(w::CHILD_AUTHORITY)?;
+        let borrow_class = self.require_class(w::BORROW_LEASE)?;
+        let allocation_class = self.require_class(w::ALLOCATION_LEASE)?;
+        let borrows = leases
+            .iter()
+            .filter(|(_, l)| matches!(l, PlanLease::Borrow { .. }))
+            .count();
+        let allocations = leases.len() - borrows;
+        let mark = self.scratch.len();
+        let runtime = |class, len| AllocRequest::pointers(class, len).with_tag(Tag::RUNTIME);
+        let built = (|| -> Result<(), VmError> {
+            for request in [
+                runtime(authority_class, child_authority::SLOT_COUNT),
+                runtime(array, borrows),
+                runtime(array, allocations),
+                runtime(array, allocations),
+            ] {
+                let object = self.alloc_rooted(heap, roots, request)?;
+                self.scratch.push(object);
+            }
+            for &(_, lease) in leases {
+                let request = match lease {
+                    PlanLease::Borrow { .. } => runtime(borrow_class, bl::SLOT_COUNT),
+                    PlanLease::Allocation { .. } => runtime(allocation_class, al::SLOT_COUNT),
+                };
+                let object = self.alloc_rooted(heap, roots, request)?;
+                self.scratch.push(object);
+            }
+            Ok(())
+        })();
+        if let Err(e) = built {
+            self.scratch.truncate(mark);
+            return Err(e);
+        }
+        // Nothing allocates below: the scratch holder's oops and the plan's are current.
+        let filled = self.fill_child_authority(heap, holder, position, leases, plan_slot, mark);
+        let authority = self.scratch[mark];
+        self.scratch.truncate(mark);
+        filled.map(|()| authority)
+    }
+
+    /// Fills the `ChildAuthority` at `self.scratch[mark]` — its three Arrays after it, then one
+    /// handle per lease — without allocating.
+    fn fill_child_authority(
+        &mut self,
+        heap: &mut Heap,
+        holder: Pid,
+        position: u32,
+        leases: &[(LeaseIdx, PlanLease)],
+        plan_slot: usize,
+        mark: usize,
+    ) -> Result<(), VmError> {
+        let nil = self.nil;
+        let symbol =
+            |interp: &Interpreter, name: &str| interp.symbol_named(heap, name).unwrap_or(nil);
+        let (exclusive, read_only, active) = (
+            symbol(self, "exclusive"),
+            symbol(self, "readOnly"),
+            symbol(self, "active"),
+        );
+        let plan = self.scratch[plan_slot];
+        let (borrowing, allocating) = request_facets(self, heap, plan);
+        let borrow_requests = elements(self, heap, borrowing);
+        let allocation_requests = elements(self, heap, allocating);
+        let (authority, borrows, allocations, names) = (
+            self.scratch[mark],
+            self.scratch[mark + 1],
+            self.scratch[mark + 2],
+            self.scratch[mark + 3],
+        );
+        let holder_small = small(holder.as_small());
+        let (mut b, mut a) = (0usize, 0usize);
+        for (k, &(lease, kind)) in leases.iter().enumerate() {
+            let handle = self.scratch[mark + 4 + k];
+            let packed = small(
+                lease
+                    .pack()
+                    .ok_or(VmError::Layout("a lease index too large to pack"))?,
+            );
+            match kind {
+                PlanLease::Borrow {
+                    request,
+                    each,
+                    kind,
+                } => {
+                    let request = borrow_requests
+                        .get(request as usize)
+                        .copied()
+                        .ok_or(VmError::Layout("a borrow lease without its request"))?;
+                    let mut footprint = rt_slot(heap, request, br::FOOTPRINT)?;
+                    if each {
+                        footprint = rt_slot(heap, footprint, position as usize)?;
+                    }
+                    let mode = if kind == LeaseKind::Exclusive {
+                        exclusive
+                    } else {
+                        read_only
+                    };
+                    for (slot, value) in [
+                        (bl::LEASE, packed),
+                        (bl::HOLDER, holder_small),
+                        (bl::FOOTPRINT, footprint),
+                        (bl::MODE, mode),
+                        (bl::STATE, active),
+                    ] {
+                        rt_set_slot(heap, handle, slot, value)?;
+                    }
+                    rt_set_slot(heap, borrows, b, handle)?;
+                    b += 1;
+                }
+                PlanLease::Allocation { request } => {
+                    let request = allocation_requests
+                        .get(request as usize)
+                        .copied()
+                        .ok_or(VmError::Layout("an allocation lease without its request"))?;
+                    let name = rt_slot(heap, request, ar::NAME)?;
+                    let mut destination = rt_slot(heap, request, ar::DESTINATION)?;
+                    if destination == nil || destination.is_null() {
+                        // A redelegation inherits its source lease's destination (§4.22.3).
+                        let source = rt_slot(heap, request, ar::SOURCE)?;
+                        destination = if source.is_reference() && heap.len(source) > al::DESTINATION
+                        {
+                            rt_slot(heap, source, al::DESTINATION)?
+                        } else {
+                            nil
+                        };
+                    }
+                    let depth = self
+                        .authority
+                        .read()
+                        .allocation_lease(lease)
+                        .map_or(0, |record| record.depth);
+                    for (slot, value) in [
+                        (al::LEASE, packed),
+                        (al::HOLDER, holder_small),
+                        (al::DESTINATION, destination),
+                        (al::NAME, name),
+                        (al::DEPTH, small(i64::from(depth))),
+                        (al::STATE, active),
+                    ] {
+                        rt_set_slot(heap, handle, slot, value)?;
+                    }
+                    rt_set_slot(heap, allocations, a, handle)?;
+                    rt_set_slot(heap, names, a, name)?;
+                    a += 1;
+                }
+            }
+            self.ledger.set_lease_handle(lease, handle);
+        }
+        rt_set_slot(heap, authority, child_authority::HOLDER, holder_small)?;
+        rt_set_slot(heap, authority, child_authority::BORROWS, borrows)?;
+        rt_set_slot(heap, authority, child_authority::ALLOCATIONS, allocations)?;
+        rt_set_slot(heap, authority, child_authority::NAMES, names)?;
+        Ok(())
+    }
+}

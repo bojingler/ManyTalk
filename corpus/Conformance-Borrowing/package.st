@@ -17,7 +17,7 @@ rows (F-34.3-019, -020, -022) are one method per order, each with a ScheduleScri
 its order; their scripts bind process roles a child gives itself (Process >> name:) and the
 runtime-internal checkpoints #leaseReturnBeforeAcceptance and #leaseReturned (ADR-018 I).
 
-These are the skeletons of WS-D4's round 1: each test is written as the specification demands
-and skips first with the streams it waits for (ADR-018 N: WS-A6's grants and returns, WS-F3's
-plans in structured operations); round 2 removes the skips."
+WS-D4 wrote them in its round 1 as the specification demands, as skeletons that skipped until
+WS-A6's grants and returns and WS-F3's plans in structured operations landed; every test runs
+since WS-F3.6 (ADR-018 N)."
 Package { #name : #'Conformance-Borrowing', #requires : [ #SUnit, #'Kernel-Structured', #'Kernel-Ownership', #'Kernel-Shared', #'Kernel-Concurrency' ] }

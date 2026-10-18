@@ -830,7 +830,8 @@ at run time under an existing name gets a fresh tag. The layout-change leg is ap
   declared class with `basicNew`-equivalent raw allocation in the observer's region, install the
   decoded fields and the omission defaults by position, `signalContext := nil`, no constructor
   or `initialize` (§19.11.8; F-34.3-176), record the oop in `Interpreter.non_resumable` (a traced
-  `Vec<Oop>` like `resized`) so that `exceptionResume` on it fails with
+  `Vec<Oop>` like `resized`; a weak table since M4, see "Long runs" below) so that
+  `exceptionResume` on it fails with
   `ProtectedSemanticsError` (fresh identity, no resumption authority; F-34.3-185), then signal it
   by pushing the `signal` send. `#descriptive` or `#minimal` → signal `IndependentFailure`
   carrying the description (`description`, `tag`, `isDescriptive` — never an instance of the
@@ -2165,7 +2166,11 @@ it. Filtering by affected principal is not done.
   every indexed-size read: the logical sizes of objects shrunk by `basicResize:` (M1c), and the
   exceptions reconstructed without resumption authority (WS-F2). Both are now hashed by raw oop
   and rebuilt at every collection. They still hold their objects strongly, one per resize or
-  reconstruction; weak tables are left for later.
+  reconstruction; weak tables are left for later. *Amended in M4 (WS-F3.6, ADR-018 "Implementation
+  notes (WS-F3, round 2)")*: the reconstructions are recorded in a weak table — a runtime object of
+  format `Weak` the world traces, not its entries, compacted before it grows —, so a record lasts
+  as long as its exception; held strongly, every reconstruction of a session stayed alive with its
+  signal context and what that reached, the M4 soak's growth. `resized` still holds its objects.
 - *Publication order of transfer results.* With one worker a claimer cannot run between a
   producer's escrow publication and the producer's own settlement; with several it can. Three
   orders are enforced in parallel mode only, each the order reference mode produces anyway:

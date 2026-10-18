@@ -8,12 +8,13 @@ receives me.
 		under: (AllocationRequest into: region named: #growth)
 
 allocationNamed: answers the AllocationLease the plan named so (KeyNotFound otherwise),
-allocations all of them, leases every lease. I am runtime-protected
-(mt_core::layout::child_authority) and holder-bound: only the child I was made for may use me
-(§7.5, OwnershipError), and no boundary passes me. The leases return when the child settles,
-whatever happens (§4.16.2). Until ADR-018's round 2 (WS-F3.6, over WS-A6 and WS-A8) no plan
-carries a request, so a child's authority is empty: allocations and leases answer #() and
-allocationNamed: signals KeyNotFound."
+allocations all of them, leases every lease — fresh Arrays in the child's home region. I am
+runtime-protected (mt_core::layout::child_authority) and holder-bound: only the child I was made
+for may use me (§7.5, OwnershipError), and no boundary passes me. The leases return when the
+child settles, whatever happens (§4.16.2); a lease the child returns explicitly reads as
+returned. A read-only footprint lent to every invocation of a collection is one grant the
+operation holds (ADR-018 B.7): its invocations read under it but hold no lease of their own, so
+it is not among mine; a sequential lending's grant is, for the invocation it was granted to."
 Class {
 	#name : #ChildAuthority,
 	#superclass : #IdentityObject,

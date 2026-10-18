@@ -10,8 +10,8 @@ ADR-013; the specification writes futureSnapshotting:, §6.8.6) and Future >> aw
 a plan; the snapshot rows (036, 037, 038) declare their cells `| var counter |` so that they keep
 exercising the snapshot policy.
 
-Stage 4 (ADR-018 F.2, B.9; WS-D4's skeletons of round 1, each skipping with the slices it needs,
-ADR-018 N): the common snapshot of a parallel collection — taken once at admission, a private
+Stage 4 (ADR-018 F.2, B.9; WS-D4's skeletons of round 1, which run since WS-F3.6, ADR-018 N):
+the common snapshot of a parallel collection — taken once at admission, a private
 cell per callback initialised from it, the source cell unchanged (F-34.3-039, §6.8.6) — and the
 difference between borrowing the object a cell refers to and borrowing the cell itself
 (F-34.3-040, §6.8.5): a borrow of the referent's storage authorizes its contents while the child's
@@ -233,7 +233,6 @@ ConformanceClosuresTest >> testBorrowingACellsReferentIsNotBorrowingTheCell [
 	child's binding is a private snapshot: its assignment box := nil leaves the test's cell
 	referring to the Array. A request to borrow the lexical cell itself — the cell's name in the
 	plan's borrowing facet — is InvalidCapture before acceptance: that fork runs nothing."
-	self skip: 'needs WS-A6.1 and WS-F3.6 (ADR-018 N)'.
 	seen := SharedStorage size: 1 initial: nil.
 	region := OwnedRegion create.
 	box := region allocateDuring: [ Array new: 1 ].

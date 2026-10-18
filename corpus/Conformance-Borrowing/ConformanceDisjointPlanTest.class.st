@@ -2,9 +2,9 @@
 a disjoint plan (BorrowRequest exclusiveEach:) over overlapping or repeated footprints is
 refused before any callback or fork runs (F-34.3-023), and sequential lending (BorrowRequest
 sequential:) grants one footprint to one invocation at a time in input order, each grant after
-its predecessor's return (F-34.3-024). Skeletons of WS-D4's round 1: each test skips until
-WS-A6.4 (disjoint plans, sequential lending) and WS-F3.6 (plans in collections and forkAll:)
-land."
+its predecessor's return (F-34.3-024). Written by WS-D4 (round 1) as skeletons; both run since
+WS-F3.6 (plans in collections and forkAll:, over WS-A6.4's disjoint plans and sequential
+lending)."
 Class {
 	#name : #ConformanceDisjointPlanTest,
 	#superclass : #ConformanceBorrowCase,
@@ -22,11 +22,12 @@ ConformanceDisjointPlanTest >> testOverlappingDisjointPlanIsRefusedBeforeAnyCall
 	parallelDo:under: and for forkAll:under: alike: the log stays empty, no lease, child or scope
 	record is left, the scope stays open and the owner keeps writing the ranges. The same plan
 	over disjoint ranges is accepted, and each invocation writes its own range."
-	self skip: 'needs WS-A6.4 and WS-F3.6 (ADR-018 N)'.
 	region := self newRegion.
 	data := self arrayOf: 4 in: region.
 	first := region registerRangeOf: data from: 1 length: 2.
-	overlapping := region registerRangeOf: data from: 2 length: 2.
+	"Registration refuses a range overlapping a registered one (InvalidFootprint, §4.13), so the
+	footprint overlapping first is the whole region's."
+	overlapping := self wholeOf: region.
 	second := region registerRangeOf: data from: 3 length: 2.
 	log := self newLog.
 	before := self ledgerFootprint.
@@ -74,7 +75,6 @@ ConformanceDisjointPlanTest >> testSequentialLendingNeverOverlapsItsGrants [
 	#leaseGranted, and each grant follows its predecessor's #leaseReturned in the checkpoint trace
 	(B.7: the next grant waits until the predecessor has settled and returned). The owner's own
 	access is suspended for the operation and restored after it."
-	self skip: 'needs WS-A6.4 and WS-F3.6 (ADR-018 N)'.
 	region := self newRegion.
 	account := region allocateDuring: [ Array with: 0 with: 0 ].
 	accountCells := region registerRangeOf: account from: 1 length: 2.

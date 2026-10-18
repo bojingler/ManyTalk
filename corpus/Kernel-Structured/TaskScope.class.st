@@ -14,7 +14,8 @@ fork: and fork:under: admit one child each (Companion §4.2: a refused fork is n
 children run on); forkAll: and forkAll:under: admit an Array of blocks atomically, all or none
 (§4.16.3), answering an Array of ScopedResults. A fork block takes no argument or one, its
 ChildAuthority; whatever enters the child beyond its immutable bindings travels in the one
-under: plan (ADR-013): snapshots now, BorrowRequests and AllocationRequests from ADR-018's round 2.
+under: plan (ADR-013): snapshots, BorrowRequests and AllocationRequests (ADR-018 B.1, C.1),
+accepted with the child all or none (§4.15.3, §4.21.3) and held in its ChildAuthority.
 Every child runs in my owner's band and pool and starts from the dynamic bindings my owner had
 when I was created, those whose values may cross to it (§6.2, §10.4); it polls my cancellation
 word (§8.6, §10.5): a child failure or cancellation, an accepted cancellation of my owner and a
@@ -57,6 +58,20 @@ TaskScope class >> run: aBlock [
 	^ self privateRun: aBlock
 ]
 
+{ #category : #plans }
+TaskScope class >> plan: aPlan for: anOperation [
+	"aPlan — a CapturePlan, BorrowRequest, AllocationRequest, an Array of Symbols or nil
+	(ADR-013) — as the plan of the structured operation anOperation (#fork, #forkAll or
+	#collection; CapturePlan >> asStructuredPlanFor:), made in the current process's own region
+	whatever allocation domain is selected (ADR-018 C.2): a plan is the runtime's input to the
+	operation, not storage of a destination, and a request from a lease names a holder-bound
+	handle that fresh storage may not hold. So a builder that redelegates its lease while it
+	allocates under it (spec §4.22.11, §4.22.12.5) describes its descendant leases in its own
+	region, and the operation's result collection still takes the selected lease (§11.4)."
+	AllocationDomain current isNil ifTrue: [ ^ aPlan asCapturePlan asStructuredPlanFor: anOperation ].
+	^ AllocationDomain select: nil during: [ aPlan asCapturePlan asStructuredPlanFor: anOperation ]
+]
+
 { #category : #private }
 TaskScope class >> privateRun: aBlock [
 	"The scopeRun primitive (ADR-018 E.2, E.6): admits the scope with its aggregate
@@ -79,7 +94,7 @@ TaskScope >> fork: aBlock under: aPlan [
 	"Admit one child running aBlock under aPlan — one CapturePlan, BorrowRequest or
 	AllocationRequest (ADR-013) — and answer its ScopedResult; the plan's grants and leases are
 	accepted with the child, all or none (§4.15.3)."
-	^ self accepted: (self privateFork: aBlock plan: aPlan)
+	^ self accepted: (self privateFork: aBlock plan: (TaskScope plan: aPlan for: #fork))
 ]
 
 { #category : #forking }
@@ -93,7 +108,7 @@ TaskScope >> forkAll: blocks [
 TaskScope >> forkAll: blocks under: aPlan [
 	"forkAll: with one plan for the whole operation (a disjoint plan gives footprint i to block i,
 	§4.16.3)."
-	^ self accepted: (self privateForkAll: blocks plan: aPlan)
+	^ self accepted: (self privateForkAll: blocks plan: (TaskScope plan: aPlan for: #forkAll))
 ]
 
 { #category : #private }

@@ -18,9 +18,9 @@ them and never migrate to an ancestor (§4.23.6).
   and the builder describes the consolidated storage anew under its own lease.
 
 Children report through SharedStorage logs and the class-side helpers here and in
-ConformanceAllocationCase, never through the test case. Skeletons of WS-D4 (round 1, ADR-018 N):
-every test skips until temporary footprints (WS-A8.4), the range grants and disjoint plans they
-are lent through (WS-A6) and plans in structured operations (WS-F3.6) land."
+ConformanceAllocationCase, never through the test case. Written by WS-D4 (round 1, ADR-018 N) as
+skeletons; the tests run since WS-F3.6 but F-34.3-137's, which waits for an owner decision: a
+borrow of a dead temporary descriptor is OwnershipError where it expects InvalidFootprint."
 Class {
 	#name : #ConformanceTemporaryFootprintTest,
 	#superclass : #ConformanceAllocationCase,
@@ -130,7 +130,6 @@ ConformanceTemporaryFootprintTest >> testRejectedBatchesEstablishNoTemporaryFoot
 	(ledgerCounts' temporary footprints unchanged). A valid batch of two ranges and one of two
 	slots then establish all four descriptors, temporary and valid; when the builder's lease has
 	returned with its settlement, the count is back where it was."
-	self skip: 'needs WS-A8.4 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	log := self newLog.
 	footprints := self temporaryFootprints.
@@ -190,7 +189,6 @@ ConformanceTemporaryFootprintTest >> testBuilderAliasDuringRangeBorrow [
 	reads #b in slot 5 while slot 2 still faults, and writes slot 7. The first worker then faults
 	on slot 4, no longer lent to anyone but the builder, and on slot 8, and writes its own range;
 	after the join the builder reaches every slot: #a #a #a #b #b #b #builder #builder."
-	self skip: 'needs WS-A8.4, WS-A6.4 and WS-F3.6 (ADR-018 N)'.
 	region := OwnedRegion create.
 	log := self newLog.
 	script := ScheduleScript named: #builderAliasDuringRangeBorrow.
@@ -228,7 +226,7 @@ ConformanceTemporaryFootprintTest >> testDescendantTemporaryDescriptorsDieWithTh
 	refused with InvalidFootprint before the fork's block runs, and describes the same buffer anew
 	under its own lease: valid descriptors, one of which it lends to a worker that writes its
 	range."
-	self skip: 'needs WS-A8.2, WS-A8.4 and WS-F3.6 (ADR-018 N)'.
+	self skip: 'needs an owner decision (WS-F3.6 report): a borrow of a dead temporary descriptor is refused with OwnershipError — WS-A6 checks the issuer against a footprint whose record is gone first (ADR-018 B.3, G.3) — where this test expects InvalidFootprint (§4.23.6)'.
 	region := OwnedRegion create.
 	log := self newLog.
 	TaskScope run: [ :scope |

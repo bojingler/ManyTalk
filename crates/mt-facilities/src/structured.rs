@@ -69,6 +69,9 @@ pub(crate) const SCOPES_SNAPSHOT: PrimFn = structured::prim_scopes_snapshot;
 pub(crate) const REGION_GRANTS: PrimFn = primitives::region_grants;
 /// `Array >> asReadOnlyCopy` (F.7).
 pub(crate) const ARRAY_AS_READ_ONLY_COPY: PrimFn = structured::prim_array_as_read_only_copy;
+/// `SafeCallable >> privateLeaseGranted` (B.7, I; WS-F3.6): a sequential lending's invocation
+/// arrives at `#leaseGranted` as it starts.
+pub(crate) const CALLBACK_LEASE_GRANTED: PrimFn = structured::prim_callback_lease_granted;
 
 /// The checks both observations of a `ScopedResult` make first (E.7, §10.3, §10.9): the owner
 /// only — `OwnershipError` before anything is inspected —, then a scope that has settled
