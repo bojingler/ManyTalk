@@ -591,6 +591,36 @@ pub struct ScopeInit {
     pub receiver: Oop,
 }
 
+/// What settling a member changes besides the aggregate (ADR-018 E.2; G.4, WS-A7, slice A7.3):
+/// a collection's or reduction's per-position states ([`PositionState`]), fixed in number at
+/// admission, and the unsettled count of every scope. They are shared between the record and the
+/// workers' [`OperationView`]s, so that a collection's invocation that succeeded settles without
+/// the slab's lock ([`crate::Ledger::settle_succeeded`]): its position goes from `Running` to
+/// `Succeeded` by one compare-and-swap — no other step changes a running position —, and only
+/// the settlement that takes the count to zero locks the slab, to record the outcome. A task
+/// scope's states grow with each fork and stay in its record.
+#[derive(Debug)]
+pub struct MemberStates {
+    positions: Box<[AtomicU8]>,
+    unsettled: AtomicU32,
+}
+
+impl MemberStates {
+    fn new(positions: usize, unsettled: u32) -> MemberStates {
+        MemberStates {
+            positions: (0..positions)
+                .map(|_| AtomicU8::new(PositionState::Unstarted as u8))
+                .collect(),
+            unsettled: AtomicU32::new(unsettled),
+        }
+    }
+
+    /// Members not yet settled.
+    pub fn unsettled(&self) -> u32 {
+        self.unsettled.load(Ordering::Acquire)
+    }
+}
+
 /// One structured operation from admission to exit (ADR-018 E.2): its lifecycle, kind and
 /// owner, the cancellation word its members poll (E.4), its members — a task scope's forks by
 /// position, or a collection's pid block, per-position states, operands and leases —, the
@@ -619,36 +649,39 @@ pub struct ScopeRecord {
     pub base_pid: Pid,
     /// A collection's or reduction's number of positions (a task scope's forks so far).
     pub count: u32,
-    /// The per-position states ([`PositionState`]), secured at admission (grown by each fork).
-    pub positions: Vec<AtomicU8>,
+    /// A task scope's per-position states ([`PositionState`]), grown by each fork; a
+    /// collection's or reduction's, secured at admission, are in `states`.
+    fork_positions: Vec<AtomicU8>,
+    /// A collection's or reduction's per-position states and every scope's unsettled count
+    /// ([`MemberStates`]), shared with the workers' [`OperationView`]s.
+    pub states: Arc<MemberStates>,
     /// A collection's or reduction's per-position leases (ADR-018 B.7, C.1; WS-F3.6): position
     /// `i`'s are `position_leases[i * lease_stride .. (i + 1) * lease_stride]`, what
-    /// `stride_kinds` says each is; empty without a plan with requests.
-    pub position_leases: Vec<LeaseIdx>,
+    /// `stride_kinds` says each is; empty without a plan with requests. Shared with the workers'
+    /// [`OperationView`]s, like the other vectors fixed at admission.
+    pub position_leases: Arc<[LeaseIdx]>,
     /// How many leases each position holds by the plan.
     pub lease_stride: u32,
     /// What each of a position's leases is, in its `ChildAuthority`'s order.
-    pub stride_kinds: Vec<PlanLease>,
+    pub stride_kinds: Arc<[PlanLease]>,
     /// The leases the operation itself holds (B.7: a read-only footprint lent to every
     /// invocation is one grant held by the operation's pid block), returned when it ends.
-    pub operation_leases: Vec<LeaseIdx>,
+    pub operation_leases: Arc<[LeaseIdx]>,
     /// The plan the operation was admitted under (a ledger root), from which a position's lease
     /// handles take their footprint, name and destination; `Oop::NULL` without one.
     pub plan: Oop,
     /// Whether positions run one at a time in position order (sequential lending, B.7).
     pub chained: bool,
     /// Per position, its operands ([`Topology::operands`]).
-    pub operands: Vec<[u32; 2]>,
+    pub operands: Arc<[[u32; 2]]>,
     /// Per position, the position consuming its result ([`Topology::consumer`]).
-    pub consumer: Vec<u32>,
+    pub consumer: Arc<[u32]>,
     /// Per position, the operands that are results not available yet.
     pending: Vec<u8>,
     /// The ready stack: per position, the next ready position ([`NO_POSITION`] ends it).
     ready_next: Vec<u32>,
     /// The top of the ready stack.
     ready_head: u32,
-    /// Members not yet settled; the owner is woken when it reaches zero in a closed scope.
-    pub unsettled: AtomicU32,
     /// The failure aggregate (D.5).
     pub aggregate: Aggregate,
     /// The recorded outcome, once settled.
@@ -668,7 +701,7 @@ pub struct ScopeRecord {
     /// frees the record.
     pub credits: u32,
     /// A transfer collection's endpoint per position (F.5).
-    pub endpoints: Vec<EndpointIdx>,
+    pub endpoints: Arc<[EndpointIdx]>,
     /// The owner, waiting in a join or at exit (`WaitReason::Scope`).
     pub waiters: WaitList,
     /// The `task_scope` handle, or `Oop::NULL` for a collection (a ledger root).
@@ -699,9 +732,23 @@ impl ScopeRecord {
         ScopeState::from_u8(self.state.load(Ordering::Acquire))
     }
 
+    /// The per-position states: a task scope's own, a collection's or reduction's shared ones.
+    fn positions(&self) -> &[AtomicU8] {
+        if self.kind == ScopeKind::Forks {
+            &self.fork_positions
+        } else {
+            &self.states.positions
+        }
+    }
+
+    /// Members not yet settled; the owner is woken when it reaches zero in a closed scope.
+    pub fn unsettled(&self) -> u32 {
+        self.states.unsettled.load(Ordering::Acquire)
+    }
+
     /// The state of `position`.
     pub fn position_state(&self, position: u32) -> Option<PositionState> {
-        self.positions
+        self.positions()
             .get(position as usize)
             .map(|s| PositionState::from_u8(s.load(Ordering::Acquire)))
     }
@@ -721,7 +768,7 @@ impl ScopeRecord {
     /// The pid of the first member that has not settled (the known edge of a `#scope` wait,
     /// ADR-018 J), if any.
     pub fn first_unsettled(&self) -> Option<Pid> {
-        (0..self.positions.len() as u32)
+        (0..self.positions().len() as u32)
             .find(|&p| self.position_state(p).is_some_and(|s| !s.is_settled()))
             .map(|p| self.member_pid(p))
     }
@@ -732,7 +779,7 @@ impl ScopeRecord {
     }
 
     fn set_position(&self, position: u32, state: PositionState) {
-        if let Some(s) = self.positions.get(position as usize) {
+        if let Some(s) = self.positions().get(position as usize) {
             s.store(state as u8, Ordering::Release);
         }
     }
@@ -746,7 +793,7 @@ impl ScopeRecord {
     /// Records the outcome if the scope is closed and nothing is unsettled; answers whether it
     /// did (the caller wakes the owner).
     fn try_record(&mut self) -> bool {
-        if self.state() != ScopeState::Settling || self.unsettled.load(Ordering::Acquire) != 0 {
+        if self.state() != ScopeState::Settling || self.unsettled() != 0 {
             return false;
         }
         self.recorded = Some(self.aggregate.arbitrate());
@@ -763,7 +810,7 @@ impl ScopeRecord {
             return false;
         }
         let mut never_started = 0u32;
-        for position in 0..self.positions.len() as u32 {
+        for position in 0..self.positions().len() as u32 {
             match self.position_state(position) {
                 Some(PositionState::Running) => wake(self.member_pid(position)),
                 Some(PositionState::Unstarted | PositionState::Ready) => {
@@ -776,9 +823,39 @@ impl ScopeRecord {
         self.ready_head = NO_POSITION;
         if never_started > 0 {
             self.aggregate.cancellation.child_cancelled = true;
-            self.unsettled.fetch_sub(never_started, Ordering::AcqRel);
+            self.states
+                .unsettled
+                .fetch_sub(never_started, Ordering::AcqRel);
         }
         true
+    }
+
+    /// What an invocation of this operation reads of the record, none of which changes while
+    /// its positions run ([`OperationView`]).
+    pub fn view(&self) -> OperationView {
+        OperationView {
+            kind: self.kind,
+            owner: self.owner,
+            owner_actor: self.owner_actor,
+            band: self.band,
+            pool: self.pool,
+            cancel: Arc::clone(&self.cancel),
+            states: Arc::clone(&self.states),
+            chained: self.chained,
+            base_pid: self.base_pid,
+            operands: Arc::clone(&self.operands),
+            consumer: Arc::clone(&self.consumer),
+            endpoints: Arc::clone(&self.endpoints),
+            position_leases: Arc::clone(&self.position_leases),
+            lease_stride: self.lease_stride,
+            stride_kinds: Arc::clone(&self.stride_kinds),
+            operation_leases: Arc::clone(&self.operation_leases),
+            plan: self.plan,
+            results: self.results,
+            inputs: self.inputs,
+            callable: self.callable,
+            bindings: self.bindings,
+        }
     }
 
     /// Visits the record's oops.
@@ -795,6 +872,62 @@ impl ScopeRecord {
         visitor(&mut self.delivered_failure);
         self.aggregate.trace(visitor);
     }
+}
+
+/// What every invocation of a collection or reduction reads of its record — and a fork of a
+/// task scope of its scope's —, none of which changes while its positions run (ADR-018 G.4,
+/// G.5; WS-A7, slice A7.3): the kind, owner, band and pool, the cancellation word, the pid block,
+/// the per-position operands, consumers, endpoints and plan leases fixed at admission, and the
+/// operation's oops. A worker reads it once under the slab's lock
+/// ([`crate::Ledger::operation_view`]) and keeps it in its interpreter's operation cache, so
+/// materialising and settling an invocation lock the slab only for what does change: the claim
+/// and the settlement proper. The vectors are shared with the record, never copied; the oops are
+/// the record's at the moment of reading (the cache is emptied at every collection, which moves
+/// them).
+#[derive(Clone, Debug)]
+pub struct OperationView {
+    /// The operation.
+    pub kind: ScopeKind,
+    /// The owner's pid.
+    pub owner: Pid,
+    /// The actor whose turn owns the operation, if any.
+    pub owner_actor: Option<ActorId>,
+    /// The owner's band.
+    pub band: u8,
+    /// The owner's pool.
+    pub pool: PoolId,
+    /// The cancellation word.
+    pub cancel: Arc<AtomicBool>,
+    /// The per-position states and the unsettled count.
+    pub states: Arc<MemberStates>,
+    /// Whether positions run one at a time in position order (sequential lending, B.7).
+    pub chained: bool,
+    /// The pid block's base.
+    pub base_pid: Pid,
+    /// Per position, its operands.
+    pub operands: Arc<[[u32; 2]]>,
+    /// Per position, the position consuming its result.
+    pub consumer: Arc<[u32]>,
+    /// A transfer collection's endpoint per position; empty otherwise.
+    pub endpoints: Arc<[EndpointIdx]>,
+    /// The per-position plan leases (`lease_stride` per position).
+    pub position_leases: Arc<[LeaseIdx]>,
+    /// How many leases each position holds by the plan.
+    pub lease_stride: u32,
+    /// What each of a position's leases is.
+    pub stride_kinds: Arc<[PlanLease]>,
+    /// The leases the operation itself holds.
+    pub operation_leases: Arc<[LeaseIdx]>,
+    /// The plan, or `Oop::NULL`.
+    pub plan: Oop,
+    /// The result Array, or `Oop::NULL`.
+    pub results: Oop,
+    /// The input snapshot Array, or `Oop::NULL`.
+    pub inputs: Oop,
+    /// The callbacks' `SafeCallable`, or `Oop::NULL`.
+    pub callable: Oop,
+    /// The dynamic-binding snapshot, or `Oop::NULL`.
+    pub bindings: Oop,
 }
 
 /// Why a scope's cancellation is requested by the runtime ([`crate::Ledger::cancel_scope`], E.4).
@@ -874,21 +1007,32 @@ impl Ledger {
             members: Vec::new(),
             base_pid: init.base_pid,
             count: count as u32,
-            positions: (0..count)
-                .map(|_| AtomicU8::new(PositionState::Unstarted as u8))
-                .collect(),
-            position_leases: Vec::new(),
+            fork_positions: if init.kind == ScopeKind::Forks {
+                (0..count)
+                    .map(|_| AtomicU8::new(PositionState::Unstarted as u8))
+                    .collect()
+            } else {
+                Vec::new()
+            },
+            states: Arc::new(MemberStates::new(
+                if init.kind == ScopeKind::Forks {
+                    0
+                } else {
+                    count
+                },
+                count as u32,
+            )),
+            position_leases: Arc::default(),
             lease_stride: 0,
-            stride_kinds: Vec::new(),
-            operation_leases: Vec::new(),
+            stride_kinds: Arc::default(),
+            operation_leases: Arc::default(),
             plan: Oop::NULL,
             chained: init.topology.chained,
-            operands: init.topology.operands,
-            consumer: init.topology.consumer,
+            operands: init.topology.operands.into(),
+            consumer: init.topology.consumer.into(),
             pending,
             ready_next: vec![NO_POSITION; count],
             ready_head: NO_POSITION,
-            unsettled: AtomicU32::new(count as u32),
             aggregate: Aggregate::new(),
             recorded: None,
             delivered: false,
@@ -896,7 +1040,7 @@ impl Ledger {
             handed_off: false,
             fallback: false,
             credits: init.credits,
-            endpoints: init.endpoints,
+            endpoints: init.endpoints.into(),
             waiters: WaitList::new(),
             handle: init.handle,
             results: init.results,
@@ -956,10 +1100,10 @@ impl Ledger {
         });
         record.members.push(pid);
         record
-            .positions
+            .fork_positions
             .push(AtomicU8::new(PositionState::Running as u8));
         record.count = position + 1;
-        record.unsettled.fetch_add(1, Ordering::AcqRel);
+        record.states.unsettled.fetch_add(1, Ordering::AcqRel);
         Some((idx, position))
     }
 
@@ -984,6 +1128,11 @@ impl Ledger {
             .slab
             .get_mut(idx.slot, idx.generation)
             .map(f)
+    }
+
+    /// The [`OperationView`] of scope `idx`, read under the slab's lock; `None` for a stale index.
+    pub fn operation_view(&self, idx: ScopeIdx) -> Option<OperationView> {
+        self.with_scope(idx, ScopeRecord::view)
     }
 
     /// The pid of position `position` of the collection or reduction `idx` — its operation's
@@ -1172,7 +1321,7 @@ impl Ledger {
                     done.cancelled = r.cancel_members(&mut wake);
                 }
             }
-            r.unsettled.fetch_sub(1, Ordering::AcqRel);
+            r.states.unsettled.fetch_sub(1, Ordering::AcqRel);
             if r.try_record() {
                 owner_waiters = Some(std::mem::take(&mut r.waiters));
                 done.settled = true;
@@ -1183,6 +1332,54 @@ impl Ledger {
             wake_owner(&mut waiters);
         }
         Some(done)
+    }
+
+    /// The settlement of position `position` of the collection `idx` with a success, when
+    /// nothing but its state and the unsettled count changes — a `parallelCollect:`'s or
+    /// `parallelDo:`'s position, not chained, consuming nothing (ADR-018 G.4; WS-A7, slice
+    /// A7.3) —, through the operation's shared `states` (the caller's view of it): `Running`
+    /// becomes `Succeeded` and the count drops without the slab's lock; the settlement that takes
+    /// the count to zero locks it to record the outcome and hands the owner's waiters to
+    /// `wake_owner`, as [`settle_member`](Self::settle_member) does. A concurrent
+    /// cancellation — which only settles the positions that never started — or failure
+    /// arbitrates under the lock as before: whichever step finds the count at zero there records
+    /// the outcome, once. Answers `false`, settling nothing, when the position is not running
+    /// (it has settled). Allocation-free.
+    pub fn settle_succeeded(
+        &self,
+        idx: ScopeIdx,
+        states: &MemberStates,
+        position: u32,
+        wake_owner: impl FnOnce(&mut WaitList),
+    ) -> bool {
+        let _zone = NoAllocZone::enter();
+        let Some(state) = states.positions.get(position as usize) else {
+            return false;
+        };
+        if state
+            .compare_exchange(
+                PositionState::Running as u8,
+                PositionState::Succeeded as u8,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            )
+            .is_err()
+        {
+            return false;
+        }
+        if states.unsettled.fetch_sub(1, Ordering::AcqRel) != 1 {
+            return true;
+        }
+        let mut owner_waiters = None;
+        self.with_scope_mut(idx, |r| {
+            if r.try_record() {
+                owner_waiters = Some(std::mem::take(&mut r.waiters));
+            }
+        });
+        if let Some(mut waiters) = owner_waiters {
+            wake_owner(&mut waiters);
+        }
+        true
     }
 
     /// Claims up to `out.len()` ready positions of scope `idx` for materialisation (ADR-018 F.3,
@@ -1259,8 +1456,8 @@ impl Ledger {
                 kind: r.kind,
                 state: r.state(),
                 owner: r.owner,
-                positions: r.positions.len() as u32,
-                unsettled: r.unsettled.load(Ordering::Acquire),
+                positions: r.positions().len() as u32,
+                unsettled: r.unsettled(),
                 cancelled: r.is_cancelled(),
             })
             .collect()
@@ -1445,6 +1642,70 @@ mod tests {
         leases: 0,
         scopes: 1,
     };
+
+    #[test]
+    fn a_collections_successes_settle_without_the_lock_and_the_last_records() {
+        // ADR-018 G.4 (WS-A7, slice A7.3): the view shares the record's vectors and member
+        // states; a success settles through them — the position `Succeeded`, the count lower —
+        // and only the last one records the outcome and hands the owner's waiters over. A
+        // position that has settled (or never ran) is left alone, and a failure meanwhile still
+        // arbitrates under the lock.
+        let ledger = Ledger::new(Capacities::default());
+        let mut reservation = ledger.reserve(ONE_SCOPE).unwrap();
+        let idx = ledger.accept_scope(
+            &mut reservation,
+            init(ScopeKind::Collect, Topology::collection(3)),
+        );
+        drop(reservation);
+        let view = ledger.operation_view(idx).unwrap();
+        assert_eq!(
+            (view.kind, view.base_pid, view.owner),
+            (ScopeKind::Collect, Pid(100), Pid(7))
+        );
+        assert_eq!(view.operands.len(), 3);
+        assert!(!view.chained);
+        let mut out = [0u32; 8];
+        assert_eq!(ledger.claim_positions(idx, &mut out), 3);
+        assert!(ledger.push_scope_waiter(idx, Pid(7)));
+        let mut woken = Vec::new();
+        assert!(ledger.settle_succeeded(idx, &view.states, 2, |w| woken.extend(w.drain())));
+        assert!(
+            !ledger.settle_succeeded(idx, &view.states, 2, |_| panic!("settled once")),
+            "a settled position is left alone"
+        );
+        assert_eq!(view.states.unsettled(), 2);
+        assert_eq!(ledger.scope_state(idx), Some(ScopeState::Settling));
+        assert!(ledger.settle_succeeded(idx, &view.states, 0, |w| woken.extend(w.drain())));
+        assert!(woken.is_empty(), "the owner waits for the last");
+        assert!(ledger.settle_succeeded(idx, &view.states, 1, |w| woken.extend(w.drain())));
+        assert_eq!(woken, vec![Pid(7)]);
+        assert_eq!(ledger.scope_state(idx), Some(ScopeState::Settled));
+        assert_eq!(
+            ledger.with_scope(idx, |r| (r.recorded, r.first_unsettled())),
+            Some((Some(RecordedOutcome::Successful), None))
+        );
+        // A failure among lock-free successes: arbitrated under the lock, the count shared.
+        let mut reservation = ledger.reserve(ONE_SCOPE).unwrap();
+        let idx = ledger.accept_scope(
+            &mut reservation,
+            init(ScopeKind::Collect, Topology::collection(3)),
+        );
+        drop(reservation);
+        let view = ledger.operation_view(idx).unwrap();
+        assert_eq!(ledger.claim_positions(idx, &mut out), 3);
+        assert!(ledger.settle_succeeded(idx, &view.states, 0, |_| {}));
+        let failed = Settled::Failed(Oop::NULL, MinimalFailure::new(Reason::VmFault, 101));
+        ledger.settle_member(idx, 1, &failed, |_| {}, |_| {});
+        assert!(
+            view.cancel.load(Ordering::Acquire),
+            "the failure set the word"
+        );
+        assert!(ledger.settle_succeeded(idx, &view.states, 2, |_| {}));
+        assert_eq!(
+            ledger.with_scope(idx, |r| r.recorded),
+            Some(Some(RecordedOutcome::Failed))
+        );
+    }
 
     #[test]
     fn a_collection_claims_in_order_and_settles_to_its_owner() {

@@ -89,6 +89,7 @@ pub mod blocks;
 pub mod capture;
 pub mod exec;
 pub mod executor;
+mod invocations;
 pub mod placeholders;
 mod plans;
 pub mod primitives;
@@ -668,6 +669,9 @@ pub struct Interpreter {
     /// numeric primitives; `None` when the image lacks one of them.
     pub(crate) known: Option<KnownClasses>,
     pub(crate) cache: MethodCache,
+    /// The operation cache, entry selectors and spare native processes of the per-invocation
+    /// path (ADR-018 G.4; WS-A7, `invocations`): emptied at every collection, like `cache`.
+    pub(crate) operations: invocations::OperationCache,
     pub(crate) yield_requested: bool,
     /// Whether this interpreter's trace covers the shared state — the authority tables, the
     /// scheduler's processes, the ledger's records and the [`World`] — besides its own roots:
@@ -795,6 +799,7 @@ impl Interpreter {
             parked: Vec::new(),
             known: None,
             cache: MethodCache::new(),
+            operations: invocations::OperationCache::default(),
             yield_requested: false,
             traces_shared: false,
         };
@@ -1402,6 +1407,12 @@ impl Interpreter {
         self.return_all_leases(holder)
     }
 
+    /// [`return_all`](Self::return_all) for a holder whose pid the caller knows — a settling
+    /// child or invocation, the process itself (ADR-018 G.4).
+    pub fn return_all_of(&self, pid: mt_core::Pid) -> usize {
+        self.return_all_leases_of(pid)
+    }
+
     /// Removes and answers the parked process with `pid`.
     pub fn unpark(&mut self, pid: u64) -> Option<Process> {
         let i = self.parked.iter().position(|p| p.pid == pid)?;
@@ -1445,7 +1456,9 @@ impl Roots for Interpreter {
             self.ledger.trace_roots(visitor);
         }
         // Entries are keyed by selector oops and hold method oops: cheaper to drop than to
-        // relocate; the next sends refill them.
+        // relocate; the next sends refill them. The operation views and entry selectors of the
+        // per-invocation path likewise (ADR-018 G.4).
         self.cache.clear();
+        self.operations.clear();
     }
 }

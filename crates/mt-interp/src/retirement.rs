@@ -31,7 +31,7 @@
 //! `RegionDescriptor` of a retired region answers `isSealed` false, as it did (only unsealed
 //! regions retire). `ledgerCounts`' `regions` counts the live regions.
 
-use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 
 use mt_core::ActorId;
 
@@ -57,6 +57,10 @@ pub struct RetirementState {
     retired: AtomicU64,
     /// Batches run in this session.
     batches: AtomicU64,
+    /// Whether a worker runs a batch now: one batch at a time (ADR-018 G.4, WS-A7 slice A7.3 —
+    /// with fifteen workers settling a million invocations a second, workers that all found a
+    /// batch due took the slot table's shard locks in turn, each batch finding little left).
+    running: AtomicBool,
 }
 
 impl Default for RetirementState {
@@ -67,6 +71,7 @@ impl Default for RetirementState {
             scanned_reclaims: AtomicU64::new(0),
             retired: AtomicU64::new(0),
             batches: AtomicU64::new(0),
+            running: AtomicBool::new(false),
         }
     }
 }
@@ -93,8 +98,10 @@ impl Interpreter {
         let pending = self.sched.forgotten_count();
         let reclaimed = self.ledger.reclaimed_actors();
         let reclaims = reclaimed.saturating_sub(state.scanned_reclaims.load(Ordering::Relaxed));
+        // A forced batch runs whatever the count says: workers publish their forgotten pids to
+        // it in steps (`Scheduler::forget_settled`), so it may lag behind the pids pending.
         let due = if force {
-            pending > 0 || reclaims > 0
+            true
         } else {
             pending >= state.process_threshold.load(Ordering::Relaxed)
                 || reclaims >= state.actor_threshold.load(Ordering::Relaxed)
@@ -102,6 +109,23 @@ impl Interpreter {
         if !due {
             return 0;
         }
+        // One batch at a time: a batch due meanwhile is another worker's — or this one's next
+        // look —, except a forced one (a host forgetting a process), which waits for the running
+        // batch and then runs its own.
+        while state.running.swap(true, Ordering::Acquire) {
+            if !force {
+                return 0;
+            }
+            std::thread::yield_now();
+        }
+        let retired = self.retirement_batch(pending, reclaimed, reclaims);
+        state.running.store(false, Ordering::Release);
+        retired
+    }
+
+    /// One retirement batch (the caller holds the batch flag).
+    fn retirement_batch(&self, pending: usize, reclaimed: u64, reclaims: u64) -> usize {
+        let state = &self.world.retirement;
         let mut pids = Vec::with_capacity(pending);
         self.sched.take_forgotten(&mut pids);
         pids.sort_unstable();

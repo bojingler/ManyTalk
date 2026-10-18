@@ -18,6 +18,35 @@ thread_local! {
     /// A thief's buffer for the half of a victim's deque it takes (parallel mode), reused so
     /// that a steal allocates only while the buffer grows.
     static STEAL_BUFFER: RefCell<Vec<Pid>> = const { RefCell::new(Vec::new()) };
+    /// Slots of forgotten processes this thread keeps for the next spawns (ADR-018 G.4; WS-A7):
+    /// a slot nobody else refers to any more is re-initialised instead of freed, so a short-lived
+    /// process — an invocation of a parallel collection — costs no slot allocation and no lazy
+    /// mutex initialisation.
+    static SPARE_SLOTS: RefCell<Vec<Arc<ProcessSlot>>> = const { RefCell::new(Vec::new()) };
+}
+
+/// The forgotten slots a thread keeps for re-use.
+const SPARE_SLOTS_KEPT: usize = 64;
+
+/// The forgotten pids a worker counts before it raises the scheduler's count by them.
+const FORGOTTEN_PUBLISHED: usize = 32;
+
+/// A value alone on its cache line — 128 bytes, Apple silicon's line, which covers the 64-byte
+/// lines elsewhere twice (ADR-018 G.4; WS-A7, slice A7.3). The scheduler's counters that every
+/// spawn, pick and settlement writes — and each worker's deque, which its owner writes at every
+/// push and pick — would otherwise share lines with the fields every worker reads at every
+/// decision (the mode, the queues, the checkpoint flags), and each write would cost every other
+/// worker a miss on its next read.
+#[derive(Debug, Default)]
+#[repr(align(128))]
+struct Padded<T>(T);
+
+impl<T> std::ops::Deref for Padded<T> {
+    type Target = T;
+
+    fn deref(&self) -> &T {
+        &self.0
+    }
 }
 
 use mt_authority::{Domain, Quiescer};
@@ -184,11 +213,54 @@ pub struct ProcessSlot {
     /// `AT_INJECTOR` or `AT_NONE`), a hint for helping and band changes that is re-checked under
     /// that queue's lock.
     queue_at: AtomicU32,
+    /// Whether the slot is one of the `live` count. A process a driver runs inline (ADR-018
+    /// G.4, [`Scheduler::install_running`]) is not while it runs — its driver, live and running,
+    /// stands for it —, so that a million settlements a second do not take turns owning the
+    /// count's cache line; it is counted the moment it yields or parks
+    /// ([`Scheduler::count_escaped`]), before anything can queue it.
+    counted: AtomicBool,
 }
 
 impl ProcessSlot {
     fn new(band: u8, pool: PoolId) -> ProcessSlot {
         ProcessSlot::of_kind(SlotKind::Process, band, pool)
+    }
+
+    /// A process slot for `band` and `pool`: one this thread kept from a forgotten process,
+    /// re-initialised, or a new one.
+    fn fresh(band: u8, pool: PoolId) -> Arc<ProcessSlot> {
+        let spare = SPARE_SLOTS.with(|spares| spares.borrow_mut().pop());
+        if let Some(mut slot) = spare
+            && let Some(s) = Arc::get_mut(&mut slot)
+        {
+            s.kind = SlotKind::Process;
+            s.pool = pool;
+            *s.process.get_mut().unwrap_or_else(PoisonError::into_inner) = None;
+            s.state.store(SlotState::Running as u8, Ordering::Relaxed);
+            s.wake_pending.store(false, Ordering::Relaxed);
+            s.band.store(band, Ordering::Relaxed);
+            s.queue_at.store(AT_NONE, Ordering::Relaxed);
+            s.counted.store(true, Ordering::Relaxed);
+            return slot;
+        }
+        Arc::new(ProcessSlot::new(band, pool))
+    }
+
+    /// Keeps the slot of a forgotten process for this thread's next spawn when nobody else
+    /// refers to it (a lookup in flight elsewhere holds a reference; then it is freed as before).
+    fn recycle(mut slot: Arc<ProcessSlot>) {
+        if Arc::get_mut(&mut slot).is_none() || slot.kind != SlotKind::Process {
+            return;
+        }
+        SPARE_SLOTS.with(|spares| {
+            let mut spares = spares.borrow_mut();
+            if spares.len() < SPARE_SLOTS_KEPT {
+                if spares.capacity() == 0 {
+                    spares.reserve_exact(SPARE_SLOTS_KEPT);
+                }
+                spares.push(slot);
+            }
+        });
     }
 
     fn of_kind(kind: SlotKind, band: u8, pool: PoolId) -> ProcessSlot {
@@ -200,6 +272,7 @@ impl ProcessSlot {
             band: AtomicU8::new(band),
             pool,
             queue_at: AtomicU32::new(AT_NONE),
+            counted: AtomicBool::new(true),
         };
         // A std mutex initialises its lock lazily on first use (a boxed pthread mutex on
         // macOS); the first lock of this one must not be the wake inside a settlement.
@@ -446,12 +519,17 @@ impl RunQueue {
 /// while the lock is not the limit (ADR-011 Evidence, M2 exit measurements). On its own cache
 /// line, so that the length one worker publishes does not share a line with another's.
 #[repr(align(128))]
+#[repr(align(128))]
 struct WorkDeque {
     queue: RunQueue,
     /// The pool this worker serves (§6.6); a deque holds processes of that pool only.
     pool: PoolId,
     /// Picks so far ([`INJECTOR_EVERY`]).
     ticks: AtomicU32,
+    /// Pids this worker forgot that the scheduler's `forgotten` count does not show yet: it is
+    /// raised by [`FORGOTTEN_PUBLISHED`] at a time (ADR-018 G.4), so that the settlements of
+    /// many workers do not take turns owning the count's cache line. Only the worker writes it.
+    forgotten: AtomicUsize,
 }
 
 impl WorkDeque {
@@ -460,6 +538,7 @@ impl WorkDeque {
             queue: RunQueue::new(),
             pool,
             ticks: AtomicU32::new(0),
+            forgotten: AtomicUsize::new(0),
         }
     }
 }
@@ -482,9 +561,9 @@ struct IdleWorkers {
     /// for long costs no spinning.
     dozing: Box<[AtomicBool]>,
     threads: Box<[OnceLock<Thread>]>,
-    rotor: AtomicUsize,
+    rotor: Padded<AtomicUsize>,
     /// Workers of each pool (by `PoolId`) polling for work right now.
-    spinning: [AtomicUsize; 2],
+    spinning: Padded<[AtomicUsize; 2]>,
 }
 
 impl IdleWorkers {
@@ -496,8 +575,8 @@ impl IdleWorkers {
             sleeping: (0..workers).map(|_| AtomicBool::new(false)).collect(),
             dozing: (0..workers).map(|_| AtomicBool::new(false)).collect(),
             threads: (0..workers).map(|_| OnceLock::new()).collect(),
-            rotor: AtomicUsize::new(0),
-            spinning: [AtomicUsize::new(0), AtomicUsize::new(0)],
+            rotor: Padded(AtomicUsize::new(0)),
+            spinning: Padded([AtomicUsize::new(0), AtomicUsize::new(0)]),
         }
     }
 
@@ -681,21 +760,24 @@ struct Installed {
     progress: ScheduleProgress<'static>,
 }
 
-/// A checkpoint name as parallel mode's lock-free passes record it: the shared spelling and the
+/// A checkpoint name as parallel mode's lock-free passes record it, shared by every worker: the
 /// clear epoch in which it was last arrived at (`Checkpoint await:` asks for "since the last
-/// clear").
+/// clear"). Each worker's [`PassLog`] keeps its own copy of the spelling.
 #[derive(Debug)]
 struct NameRecord {
-    text: Arc<str>,
     arrived: AtomicU64,
 }
 
 /// One worker's share of parallel mode's checkpoint bookkeeping: the passes it recorded, each
-/// with the time it happened (the merged trace orders by it), and the names it has met.
+/// with the time it happened (the merged trace orders by it), and the names it has met — each
+/// with the shared record and this worker's own copy of its spelling, which its passes hold, so
+/// that recording a pass touches no reference count another worker shares (ADR-018 G.4) —, the
+/// last one met first.
 #[derive(Default)]
 struct PassLog {
     passes: VecDeque<(u64, Arc<str>)>,
-    names: HashMap<String, Arc<NameRecord>>,
+    names: HashMap<String, (Arc<NameRecord>, Arc<str>)>,
+    last: Option<(Arc<NameRecord>, Arc<str>)>,
 }
 
 /// Submitted service operations (B.3): the pid waiting for each, and the completions that
@@ -782,16 +864,16 @@ pub struct Scheduler {
     virtual_millis: AtomicU64,
     /// The zero of the monotonic clock ([`Clock::Monotonic`]).
     origin: Instant,
-    next_pid: AtomicU64,
-    live: AtomicUsize,
+    next_pid: Padded<AtomicU64>,
+    live: Padded<AtomicUsize>,
     /// Pids forgotten and not yet taken by a retirement batch (ADR-018 G.3).
-    forgotten: AtomicUsize,
+    forgotten: Padded<AtomicUsize>,
     /// The live drivers of each structured operation (ADR-018 G.1), by scope.
     drivers: Mutex<HashMap<ScopeIdx, Vec<Pid>>>,
     /// The next driver id, counted from [`Pid::LIMIT`] up, beyond every pid.
-    next_driver: AtomicU64,
-    picks: AtomicU64,
-    steals: AtomicU64,
+    next_driver: Padded<AtomicU64>,
+    picks: Padded<AtomicU64>,
+    steals: Padded<AtomicU64>,
 }
 
 impl std::fmt::Debug for Scheduler {
@@ -851,13 +933,13 @@ impl Scheduler {
             },
             virtual_millis: AtomicU64::new(0),
             origin: Instant::now(),
-            next_pid: AtomicU64::new(1),
-            live: AtomicUsize::new(0),
-            forgotten: AtomicUsize::new(0),
+            next_pid: Padded(AtomicU64::new(1)),
+            live: Padded(AtomicUsize::new(0)),
+            forgotten: Padded(AtomicUsize::new(0)),
             drivers: Mutex::new(HashMap::new()),
-            next_driver: AtomicU64::new(Pid::LIMIT),
-            picks: AtomicU64::new(0),
-            steals: AtomicU64::new(0),
+            next_driver: Padded(AtomicU64::new(Pid::LIMIT)),
+            picks: Padded(AtomicU64::new(0)),
+            steals: Padded(AtomicU64::new(0)),
         };
         sched.warm_locks();
         sched
@@ -1405,6 +1487,83 @@ impl Scheduler {
     /// left `Terminal` by an earlier life of the same pid is reused (hosts re-arm their
     /// processes, `Interpreter::start_send`).
     pub fn spawn(&self, process: Box<Process>, band: u8, pool: PoolId) -> Pid {
+        let (pid, band, slot) = self.install(process, band, pool);
+        if self.is_reference() {
+            self.push_runnable(pid, band);
+        } else {
+            self.spawn_parallel(pid, &slot);
+        }
+        pid
+    }
+
+    /// [`spawn`](Self::spawn) of an invocation a structured operation's driver materialised
+    /// (ADR-018 G.1, G.4): in parallel mode onto the current worker's own deque, where thieves
+    /// take batches — not into the pool's injection queue, which every worker of the pool would
+    /// then contend for at every invocation —, waking a sleeping worker while none spins; the
+    /// driver goes back into its band behind them. Reference mode spawns as `spawn` does.
+    pub fn spawn_local(&self, process: Box<Process>, band: u8, pool: PoolId) -> Pid {
+        let (pid, band, slot) = self.install(process, band, pool);
+        if self.is_reference() {
+            self.push_runnable(pid, band);
+        } else {
+            self.push_parallel(pid, &slot, true);
+        }
+        pid
+    }
+
+    /// Admits the process `pid`, which the calling worker runs at once instead of queueing it —
+    /// an invocation a structured operation's driver runs on its own worker (ADR-018 G.4,
+    /// parallel mode) —, as if it had been spawned and picked: its slot is `Running` with the
+    /// process out of it, live, in `band` and `pool`, so a wake is remembered for its next park
+    /// and diagnostics list it as any running process. The caller ends the run as `run_one`
+    /// does: [`requeue`](Self::requeue), [`park`](Self::park), or a settlement.
+    pub fn install_running(&self, pid: Pid, band: u8, pool: PoolId) {
+        let band = band.min(2);
+        {
+            let mut shard = self
+                .slots
+                .shard(pid.0)
+                .write()
+                .unwrap_or_else(PoisonError::into_inner);
+            match shard.slots.get(&pid.0) {
+                Some(existing) if existing.state() == SlotState::Terminal => {
+                    existing.band.store(band, Ordering::SeqCst);
+                    existing.queue_at.store(AT_NONE, Ordering::SeqCst);
+                    existing.wake_pending.store(false, Ordering::Release);
+                    existing.counted.store(false, Ordering::Release);
+                    existing.set_state(SlotState::Running);
+                }
+                Some(_) => panic!("install_running: pid {} is still alive", pid.0),
+                None => {
+                    // `fresh` answers a slot `Running`, its process out of it.
+                    let slot = ProcessSlot::fresh(band, pool);
+                    slot.counted.store(false, Ordering::Release);
+                    shard.slots.insert(pid.0, slot);
+                }
+            }
+        }
+        self.picks.fetch_add(1, Ordering::Relaxed);
+    }
+
+    /// Counts a process a driver ran inline ([`install_running`](Self::install_running)) that
+    /// outlives the driver's step — it yields, or parks (its body waits, its settlement holds at
+    /// a checkpoint) —: it joins the `live` count, and the injection queues are reserved for it,
+    /// before anything can queue it. Idempotent; one load for a counted slot.
+    fn count_escaped(&self, slot: &ProcessSlot) {
+        if !slot.counted.load(Ordering::Acquire) && !slot.counted.swap(true, Ordering::AcqRel) {
+            let live = self.live.fetch_add(1, Ordering::AcqRel) + 1;
+            self.reserve_injection(live);
+        }
+    }
+
+    /// Gives `process` its slot — a terminal one of an earlier life of the same pid, or a fresh
+    /// one ([`ProcessSlot::fresh`]) — and makes it runnable and live; the caller queues it.
+    fn install(
+        &self,
+        process: Box<Process>,
+        band: u8,
+        pool: PoolId,
+    ) -> (Pid, u8, Arc<ProcessSlot>) {
         let pid = Pid(process.pid);
         let band = band.min(2);
         let slot = {
@@ -1420,7 +1579,7 @@ impl Scheduler {
                 }
                 Some(_) => panic!("spawn: pid {} is still alive", pid.0),
                 None => {
-                    let slot = Arc::new(ProcessSlot::new(band, pool));
+                    let slot = ProcessSlot::fresh(band, pool);
                     shard.slots.insert(pid.0, Arc::clone(&slot));
                     slot
                 }
@@ -1431,12 +1590,7 @@ impl Scheduler {
         slot.set_state(SlotState::Runnable);
         let live = self.live.fetch_add(1, Ordering::AcqRel) + 1;
         self.reserve_injection(live);
-        if self.is_reference() {
-            self.push_runnable(pid, band);
-        } else {
-            self.spawn_parallel(pid, &slot);
-        }
-        pid
+        (pid, band, slot)
     }
 
     /// Every live process fits every band of each injection queue without growing it later:
@@ -1532,6 +1686,7 @@ impl Scheduler {
         let Some(slot) = self.slot(pid) else {
             return;
         };
+        self.count_escaped(&slot);
         *lock(&slot.process) = Some(process);
         slot.wake_pending.store(false, Ordering::Release);
         slot.set_state(SlotState::Runnable);
@@ -1562,6 +1717,7 @@ impl Scheduler {
         let Some(slot) = self.slot(pid) else {
             return Parked::Waiting;
         };
+        self.count_escaped(&slot);
         *lock(&slot.process) = Some(process);
         slot.set_state(SlotState::Waiting);
         if slot.wake_pending.swap(false, Ordering::AcqRel)
@@ -1844,7 +2000,7 @@ impl Scheduler {
         let Some(slot) = self.slot(pid) else {
             return;
         };
-        let was_live = slot.state() != SlotState::Terminal;
+        let was_live = slot.state() != SlotState::Terminal && slot.counted.load(Ordering::Acquire);
         *lock(&slot.process) = process;
         slot.wake_pending.store(false, Ordering::Release);
         // The state goes terminal before the live count drops: a host that sees the count at
@@ -1889,10 +2045,14 @@ impl Scheduler {
             .shard(pid.0)
             .write()
             .unwrap_or_else(PoisonError::into_inner);
-        if shard.slots.remove(&pid.0).is_some() {
+        let removed = shard.slots.remove(&pid.0);
+        if removed.is_some() {
             shard.forgotten.push(pid.0);
-            // Counted under the lock, so a batch that takes the pid has seen the count rise.
-            self.forgotten.fetch_add(1, Ordering::Relaxed);
+            self.count_forgotten();
+        }
+        drop(shard);
+        if let Some(slot) = removed {
+            ProcessSlot::recycle(slot);
         }
     }
 
@@ -1912,8 +2072,35 @@ impl Scheduler {
             out.append(&mut shard.forgotten);
         }
         let taken = out.len() - before;
-        self.forgotten.fetch_sub(taken, Ordering::Relaxed);
+        // Some of the pids may not have been published yet (`count_forgotten`): the count
+        // stops at zero, and their later publication starts at most one batch early.
+        let _ = self
+            .forgotten
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+                Some(count.saturating_sub(taken))
+            });
         taken
+    }
+
+    /// Counts one forgotten pid (under its shard's lock): a worker publishes its count in steps
+    /// of [`FORGOTTEN_PUBLISHED`], any other thread at once. The count is approximate — a batch
+    /// that is due starts a little later — and a forced batch never asks it
+    /// (`Interpreter::retire_settled`).
+    fn count_forgotten(&self) {
+        match self.own_deque() {
+            Some(deque) => {
+                let n = deque.forgotten.load(Ordering::Relaxed) + 1;
+                if n >= FORGOTTEN_PUBLISHED {
+                    deque.forgotten.store(0, Ordering::Relaxed);
+                    self.forgotten.fetch_add(n, Ordering::Relaxed);
+                } else {
+                    deque.forgotten.store(n, Ordering::Relaxed);
+                }
+            }
+            None => {
+                self.forgotten.fetch_add(1, Ordering::Relaxed);
+            }
+        }
     }
 
     /// Takes a settled process out of its slot (a host re-arming it with a new entry send).
@@ -2222,39 +2409,58 @@ impl Scheduler {
         &self.pass_logs[self.current_worker().unwrap_or(last).min(last)]
     }
 
-    /// Parallel mode: the record of `name`, through `log`'s cache of the names this worker met.
-    fn name_record(&self, log: &mut PassLog, name: &str) -> Arc<NameRecord> {
-        if let Some(record) = log.names.get(name) {
-            return Arc::clone(record);
+    /// Parallel mode: makes `name` the last name `log` met — `log.last` holds its shared record
+    /// and this worker's copy of its spelling —, through the log's cache of the names this worker
+    /// met. Meeting the last name again clones nothing: the shared record's reference count is
+    /// not touched at every pass (ADR-018 G.4).
+    fn meet_name(&self, log: &mut PassLog, name: &str) {
+        if log.last.as_ref().is_some_and(|(_, text)| &**text == name) {
+            return;
         }
-        let record = Arc::clone(
-            lock(&self.name_records)
-                .entry(name.to_owned())
-                .or_insert_with(|| {
-                    Arc::new(NameRecord {
-                        text: Arc::from(name),
-                        arrived: AtomicU64::new(0),
-                    })
-                }),
-        );
-        log.names.insert(name.to_owned(), Arc::clone(&record));
-        record
+        let entry = match log.names.get(name) {
+            Some(entry) => entry.clone(),
+            None => {
+                let record = Arc::clone(
+                    lock(&self.name_records)
+                        .entry(name.to_owned())
+                        .or_insert_with(|| {
+                            Arc::new(NameRecord {
+                                arrived: AtomicU64::new(0),
+                            })
+                        }),
+                );
+                let entry = (record, Arc::from(name));
+                log.names.insert(name.to_owned(), entry.clone());
+                entry
+            }
+        };
+        log.last = Some(entry);
+    }
+
+    /// Records the arrival at `record` in the current clear epoch, sequentially consistent;
+    /// a record that already carries the epoch is not written again, so the workers passing one
+    /// name do not take turns owning its cache line (ADR-018 G.4).
+    fn note_arrival(&self, record: &NameRecord) {
+        let epoch = self.trace_epoch.load(Ordering::SeqCst);
+        if record.arrived.load(Ordering::SeqCst) != epoch {
+            record.arrived.store(epoch, Ordering::SeqCst);
+        }
     }
 
     /// Parallel mode: records that `name` was arrived at in the current clear epoch (for
     /// `await:`) and, with `pass`, the pass in this worker's part of the trace.
     fn note_parallel(&self, name: &str, pass: bool) {
         let mut log = lock(self.pass_log());
-        let record = self.name_record(&mut log, name);
-        record
-            .arrived
-            .store(self.trace_epoch.load(Ordering::SeqCst), Ordering::SeqCst);
+        self.meet_name(&mut log, name);
+        let (record, text) = log.last.as_ref().expect("met above");
+        self.note_arrival(record);
+        let text = Arc::clone(text);
         if pass {
             if log.passes.len() >= TRACE_LIMIT {
                 log.passes.pop_front();
             }
             let at = self.origin.elapsed().as_nanos() as u64;
-            log.passes.push_back((at, Arc::clone(&record.text)));
+            log.passes.push_back((at, text));
         }
     }
 
@@ -2264,19 +2470,30 @@ impl Scheduler {
     /// records the pass).
     fn pass_unscripted(&self, name: &str) -> bool {
         let mut log = lock(self.pass_log());
-        let record = self.name_record(&mut log, name);
-        record
-            .arrived
-            .store(self.trace_epoch.load(Ordering::SeqCst), Ordering::SeqCst);
+        self.meet_name(&mut log, name);
+        let (record, text) = log.last.as_ref().expect("met above");
+        self.note_arrival(record);
         if self.awaiting.load(Ordering::SeqCst) > 0 {
             return false;
         }
+        let text = Arc::clone(text);
         if log.passes.len() >= TRACE_LIMIT {
             log.passes.pop_front();
         }
         let at = self.origin.elapsed().as_nanos() as u64;
-        log.passes.push_back((at, Arc::clone(&record.text)));
+        log.passes.push_back((at, text));
         true
+    }
+
+    /// `Checkpoint reach:`'s pass in parallel mode without a script (ADR-011 A.1: a no-op save
+    /// the bookkeeping), for a caller that has not yet worked out what only a scripted or
+    /// awaited checkpoint needs — the arriving process's name and frame (ADR-018 G.4): `true`
+    /// when the pass is recorded and the process proceeds, `false` when [`reach`](Self::reach)
+    /// must decide (reference mode, a script, an awaiter to wake).
+    pub fn pass_if_unscripted(&self, name: &str) -> bool {
+        !self.is_reference()
+            && !self.script_installed.load(Ordering::SeqCst)
+            && self.pass_unscripted(name)
     }
 
     /// Whether `name` was arrived at since the last clear.
@@ -2285,7 +2502,8 @@ impl Scheduler {
             return state.arrived.contains(name);
         }
         let mut log = lock(self.pass_log());
-        let record = self.name_record(&mut log, name);
+        self.meet_name(&mut log, name);
+        let (record, _) = log.last.as_ref().expect("met above");
         record.arrived.load(Ordering::SeqCst) == self.trace_epoch.load(Ordering::SeqCst)
     }
 
@@ -3618,6 +3836,65 @@ mod tests {
 
     fn parallel(workers: u32) -> Scheduler {
         Scheduler::new(Mode::Parallel { workers })
+    }
+
+    #[test]
+    fn an_inline_run_joins_the_live_count_only_when_it_outlives_its_driver_step() {
+        // ADR-018 G.4 (WS-A7, slice A7.3): a process a driver runs inline has a `Running` slot
+        // — a wake is remembered, diagnostics list it — but is not one of the live count while
+        // it runs; settling then leaves the count alone, a yield or a park counts it first, and
+        // its own settlement uncounts it again. A forgotten slot is re-used by this thread's next
+        // spawn; a local spawn queues on the spawning worker's own deque.
+        let sched = parallel(2);
+        sched.enter_worker(WorkerId(0));
+        let settled = Pid(sched.next_pid().unwrap());
+        sched.install_running(settled, 1, PoolId::DEFAULT);
+        assert_eq!(sched.slot(settled).unwrap().state(), SlotState::Running);
+        assert_eq!(sched.live_count(), 0);
+        assert_eq!(sched.pids(), vec![settled], "listed as any running process");
+        assert!(!sched.wake(settled), "remembered, not queued");
+        sched.forget_settled(settled);
+        assert_eq!(sched.live_count(), 0, "settled inline: the count untouched");
+        assert!(sched.slot(settled).is_none());
+        // It yields: counted when requeued, uncounted when it settles.
+        let yielded = Pid(sched.next_pid().unwrap());
+        sched.install_running(yielded, 1, PoolId::DEFAULT);
+        sched.requeue(yielded, process(yielded.0));
+        assert_eq!(sched.live_count(), 1);
+        assert_eq!(sched.pick(WorkerId(0)), Some(yielded));
+        let p = sched.take(yielded).unwrap();
+        // It parks: counted already, the remembered wake answers at once.
+        assert!(!sched.wake(yielded));
+        assert_eq!(
+            sched.park(yielded, p, WaitReason::Checkpoint(CheckpointId(0))),
+            Parked::WokenMeanwhile
+        );
+        assert_eq!(sched.live_count(), 1);
+        assert_eq!(sched.pick(WorkerId(0)), Some(yielded));
+        let _ = sched.take(yielded).unwrap();
+        sched.forget_settled(yielded);
+        assert_eq!(sched.live_count(), 0);
+        // The forgotten slots are re-used, counted again; a local spawn stays on this worker.
+        let local = Pid(sched.next_pid().unwrap());
+        sched.spawn_local(process(local.0), 1, PoolId::DEFAULT);
+        assert_eq!(sched.live_count(), 1);
+        assert_eq!(
+            sched.deques[0].queue.len(),
+            1,
+            "the spawning worker's own deque"
+        );
+        // A worker publishes its forgotten pids in steps (the count is approximate); a batch
+        // takes them all.
+        assert_eq!(sched.forgotten_count(), 0, "not published yet");
+        let mut pids = Vec::new();
+        assert_eq!(sched.take_forgotten(&mut pids), 2);
+        assert_eq!(sched.forgotten_count(), 0);
+        for _ in 0..FORGOTTEN_PUBLISHED {
+            let pid = Pid(sched.next_pid().unwrap());
+            sched.install_running(pid, 1, PoolId::DEFAULT);
+            sched.forget_settled(pid);
+        }
+        assert_eq!(sched.forgotten_count(), FORGOTTEN_PUBLISHED);
     }
 
     #[test]

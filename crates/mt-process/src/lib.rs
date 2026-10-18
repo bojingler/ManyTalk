@@ -191,6 +191,20 @@ impl Cancellation {
         }
     }
 
+    /// Re-arms the state over a structured operation's `word`, as [`sticky`](Self::sticky) makes
+    /// it, for a re-armed process (ADR-018 G.4): unmasked, not accepted. When the state already
+    /// holds that word — a worker re-arms its process for the next invocation of the same
+    /// operation — it is kept rather than cloned again, so the word's reference count, which
+    /// every worker running the operation shares, is not touched.
+    pub fn rearm_sticky(&mut self, word: &Arc<AtomicBool>) {
+        if !Arc::ptr_eq(&self.requested, word) {
+            self.requested = Arc::clone(word);
+        }
+        self.mask_depth = 0;
+        self.sticky = true;
+        self.accepted = false;
+    }
+
     /// Whether the word is a structured operation's, shared and never cleared by delivery.
     pub fn is_sticky(&self) -> bool {
         self.sticky
@@ -368,6 +382,79 @@ impl Process {
             tag_credit: false,
             generation: 0,
         }
+    }
+
+    /// Re-arms a settled process as a new logical process (ADR-018 G.4, the re-armed native
+    /// process; WS-A7): every field as [`Process::new`] sets it — `pid`, `object` and
+    /// `authority` given — but the cancellation state, which the caller re-arms over the new
+    /// process's word ([`Cancellation::rearm_sticky`]); the frame, stack, binding, local and
+    /// handler vectors emptied but keeping their capacity, so a short invocation allocates none
+    /// of them. The frame generation goes on counting, so a [`FrameRef`] of an earlier life
+    /// never denotes a frame of this one.
+    pub fn rearm(&mut self, pid: u64, object: Oop, authority: AuthorityContext) {
+        self.empty();
+        // Exhaustive, so that a field added to `Process` must be re-armed here too.
+        let Process {
+            pid: own_pid,
+            object: own_object,
+            state,
+            frames: _,
+            stack: _,
+            authority: own_authority,
+            alloc_authorities: _,
+            cancel: _,
+            dyn_bindings: _,
+            proc_local: _,
+            handlers: _,
+            txn,
+            epoch,
+            steps,
+            priority,
+            wait_edge,
+            last_wait,
+            child,
+            hosted,
+            marked_running,
+            transfer_endpoint,
+            turn,
+            invocation,
+            reserved_exhaustion,
+            tag_credit,
+            generation: _,
+        } = self;
+        *own_pid = pid;
+        *own_object = object;
+        *state = ProcessState::Runnable;
+        *own_authority = authority;
+        *txn = None;
+        *epoch = 0;
+        *steps = 0;
+        *priority = 1;
+        *wait_edge = None;
+        *last_wait = None;
+        *child = None;
+        *hosted = false;
+        *marked_running = false;
+        *transfer_endpoint = None;
+        *turn = None;
+        *invocation = None;
+        *reserved_exhaustion = Oop::NULL;
+        *tag_credit = false;
+    }
+
+    /// Empties the vectors that hold oops — frames, stack, authorities, bindings, locals,
+    /// handlers — keeping their capacity, and drops the `Process` object reference: a settled
+    /// process kept for re-arming holds no oop a collection would have to know of.
+    pub fn empty(&mut self) {
+        self.frames.clear();
+        self.stack.clear();
+        self.alloc_authorities.clear();
+        self.dyn_bindings.clear();
+        self.proc_local.clear();
+        self.handlers.clear();
+        self.object = Oop::NULL;
+        self.reserved_exhaustion = Oop::NULL;
+        self.state = ProcessState::Runnable;
     }
 
     /// Takes the reason the process was just woken from (ADR-011 B.1): the resumed primitive
@@ -742,6 +829,50 @@ mod tests {
         );
         assert!(p.frames[1].is_materialised() && !p.frames[1].is_native());
         assert_eq!(p.generation(), 3);
+    }
+
+    #[test]
+    fn a_rearmed_process_is_new_but_for_its_capacities_and_generations() {
+        // ADR-018 G.4 (WS-A7): re-armed for a new invocation, a settled process holds no oop of
+        // its earlier life and answers every field as `Process::new` does, but keeps the
+        // capacity of its vectors and goes on counting frame generations, so a reference to a
+        // frame of its earlier life never denotes a frame of the new one.
+        let mut p = process();
+        p.stack.extend([int(10), int(1), int(2)]);
+        let old = method_frame(&mut p, 2, 3);
+        p.bind(int(5), int(6));
+        p.steps = 40;
+        p.child = Some(ChildIdx::new(3, 1));
+        p.invocation = Some((ScopeIdx::new(1, 1), 4));
+        p.state = ProcessState::Finished(int(9));
+        p.tag_credit = true;
+        let word = Arc::new(AtomicBool::new(false));
+        p.cancel = Cancellation::sticky(Arc::clone(&word));
+        p.cancel.mask_depth = 2;
+        let capacity = p.stack.capacity();
+        p.rearm(
+            77,
+            Oop::NULL,
+            AuthorityContext::new(77, RegionId(1), SubdivisionId(3)),
+        );
+        let mut oops = 0;
+        p.trace(&mut |_| oops += 1);
+        assert_eq!(oops, 1, "the Process object slot alone");
+        assert_eq!((p.pid, p.steps, p.child, p.invocation), (77, 0, None, None));
+        assert!(matches!(p.state, ProcessState::Runnable));
+        assert!(p.frames.is_empty() && p.stack.is_empty() && p.dyn_bindings.is_empty());
+        assert!(!p.tag_credit);
+        assert_eq!(p.stack.capacity(), capacity);
+        assert!(!p.is_live(old));
+        p.stack.extend([int(10), int(1), int(2)]);
+        let new = method_frame(&mut p, 2, 3);
+        assert_eq!(new.index, old.index);
+        assert_ne!(new.generation, old.generation);
+        // The caller re-arms the cancellation state: the same word is kept, unmasked.
+        p.cancel.rearm_sticky(&word);
+        assert!(p.cancel.is_sticky());
+        assert_eq!(p.cancel.mask_depth, 0);
+        assert_eq!(Arc::strong_count(&word), 2, "kept, not cloned again");
     }
 
     #[test]

@@ -885,6 +885,23 @@ once 0.1.0 is cut at milestone M7.
   retires when nothing is ready unless a position became ready meanwhile; an owner joining its
   operation helps one of its drivers (`helper_hint` for `WaitReason::Scope`). Tests in `mt-sched`
   (2) and `mt-facilities` (3).
+- M4 WS-A7 slice A7.3, G.5's exit measurement and the per-invocation path (ADR-018 G.4–G.5;
+  "Implementation notes (WS-A7, slice A7.3)", Evidence "G.5, the exit measurement"): 10 µs
+  callbacks of `(1 to: 100000) parallelCollect:` reach 10.3× on 15 workers (2.9× before) and an
+  invocation costs 0.54 µs on one parallel worker (1.96 µs before), so G.5's criterion is met.
+  Each worker caches the operations it serves (`OperationView`, read once under the scope slab's
+  lock; `mt_interp::invocations`), a collection's successful invocation settles without that lock
+  (`MemberStates`, `Ledger::settle_succeeded`), an invocation spends its operation's tag credit
+  only when it allocates, a settled invocation's native process is re-armed for the next one
+  (`Process::rearm`), a driver runs the positions it claims on its own worker under the parallel
+  executor (`Executor::run_claimed`, `Scheduler::install_running`; the rest of its claim is spawned
+  on its worker the moment one waits), the admission enumerates an `Interval` of small integers
+  itself instead of the method body's `asArray`, and the scheduler's per-invocation shared state is
+  kept per worker (slot re-use, local spawns, a forgotten count published in steps, one retirement
+  batch at a time, unscripted checkpoint passes without the process's name and frame, padded
+  counters); a settling holder returns its leases by its own pid and the lease table answers a pid
+  that holds none without its lock. Tests in `mt-ledger`, `mt-process`, `mt-sched`, `mt-interp`'s
+  executor tests (3, parallel executor) and `ParallelCollectionTest` (+3).
 - M4 WS-F3.1–F3.2, task scopes (ADR-018 E, D.3, D.5–D.6, J; "Implementation notes (WS-F3)"):
   `TaskScope run:` admits a scope record with its inline aggregate (`--ledger-aggregates`), the
   owner's dynamic-binding snapshot and a preallocated minimal `ScopeFailure`, and runs its block
@@ -1148,6 +1165,13 @@ once 0.1.0 is cut at milestone M7.
 
 ### Fixed
 
+- `parallelDo:` over a receiver that is not an Array — an `Interval`, an `OrderedCollection` —
+  answered the snapshot Array instead of the receiver, the completion value the corpus defines
+  (§11.6); it answers the receiver (M4 WS-A7 slice A7.3, ADR-018 G.5).
+- A collection or reduction under `BorrowRequest readOnly:` validated its one read-only grant once
+  per position against every earlier position, so its admission was quadratic in the positions
+  (12 s for 100 000); the request is resolved and validated once (M4 WS-A7 slice A7.3, ADR-018
+  B.7, G.5).
 - Three rooting bugs that predate the parallel executor, found by its collector stress mode:
   `processes_snapshot`, the safe-callable activation of `childCreate` and
   `transferReceiverCreate` each used a reference read before an allocation, which a moving

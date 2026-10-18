@@ -1634,6 +1634,102 @@ about 6 are not comparable with ADR-011's figures.
   comparable with ADR-011's 6.1×; before and after agree within the noise there too (a seven-run
   re-run at a load of 17–25: 552 and 573 ms for 10 µs on 15 workers, 301 and 289 ms for 1 µs).
 
+**G.5, the exit measurement (WS-A7, slice A7.3, 2026-10-18).** G.5's program verbatim but for k,
+l and the operation — `inline` the loop in the invoking process, `elapsed` the operation over
+`(1 to: k)`, both read with `SystemClock monotonicMillis` inside one `manytalk run [--parallel
+--workers N]` —, before (main at e7f87a0) and after slice A7.3, on the M4 Max of ADR-011's
+Evidence, the two binaries interleaved run by run so that they share the machine's load, medians
+of three. µs/inv is G.5's per-invocation overhead, (elapsed − inline) / K, for the reference
+executor and one parallel worker. The one-minute load average stayed between 1.6 and 3.8 (other
+agents' sessions were open; no build or test ran during the measurement). The criterion: **10 µs
+bodies on 15 workers reach 10.3× (`parallelCollect:`) and 10.3× (`parallelDo:`), against 2.9× and
+2.7× before; an invocation costs 0.54 µs (`parallelCollect:`) and 0.89 µs (`parallelDo:`) on one
+parallel worker, against 1.96 and 1.87 µs.** Met on this machine at this load; the owner's
+re-measurement on a quiet machine decides.
+
+`parallelCollect:`:
+
+| Body | Executor | Inline ms | Before: elapsed ms | speed-up | µs/inv | After: elapsed ms | speed-up | µs/inv | Load |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 µs | reference | 266 | 655 | 0.40× | 1.95 | 442 | 0.60× | 0.88 | 1.6–3.1 |
+|  | parallel, 1 worker | 267 | 621 | 0.43× | 1.77 | 387 | 0.69× | 0.59 | 1.6–3.1 |
+|  | 2 workers | 266 | 441 | 0.61× |  | 221 | 1.20× |  | 1.6–3.1 |
+|  | 4 workers | 266 | 371 | 0.72× |  | 120 | 2.22× |  | 1.9–3.0 |
+|  | 8 workers | 266 | 556 | 0.48× |  | 85 | 3.16× |  | 1.9–3.0 |
+|  | 15 workers | 267 | 627 | 0.43× |  | 73 | 3.66× |  | 1.9–3.0 |
+| 10 µs | reference | 1029 | 1241 | 0.82× | 2.19 | 1138 | 0.91× | 1.05 | 2.8–3.0 |
+|  | parallel, 1 worker | 1025 | 1220 | 0.84× | 1.96 | 1082 | 0.95× | 0.54 | 2.7–3.0 |
+|  | 2 workers | 1036 | 674 | 1.54× |  | 559 | 1.85× |  | 2.5–3.2 |
+|  | 4 workers | 1028 | 380 | 2.71× |  | 288 | 3.55× |  | 2.5–3.2 |
+|  | 8 workers | 1026 | 330 | 3.12× |  | 158 | 6.49× |  | 2.4–3.1 |
+|  | 15 workers | 1027 | 354 | 2.88× |  | 100 | 10.34× |  | 2.4–3.1 |
+| 100 µs | reference | 1022 | 1046 | 0.98× | 2.20 | 1042 | 0.98× | 2.30 | 2.3–3.1 |
+|  | parallel, 1 worker | 1010 | 1025 | 0.99× | 1.40 | 1018 | 0.99× | 1.00 | 2.4–3.1 |
+|  | 2 workers | 1016 | 526 | 1.93× |  | 523 | 1.94× |  | 2.2–3.1 |
+|  | 4 workers | 1010 | 272 | 3.71× |  | 260 | 3.88× |  | 2.2–3.1 |
+|  | 8 workers | 1020 | 145 | 7.02× |  | 134 | 7.63× |  | 2.2–3.8 |
+|  | 15 workers | 1016 | 96 | 10.52× |  | 84 | 12.24× |  | 2.2–3.8 |
+
+`parallelDo:`:
+
+| Body | Executor | Inline ms | Before: elapsed ms | speed-up | µs/inv | After: elapsed ms | speed-up | µs/inv | Load |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 µs | reference | 268 | 645 | 0.41× | 1.89 | 438 | 0.61× | 0.85 | 2.1–3.8 |
+|  | parallel, 1 worker | 267 | 609 | 0.44× | 1.70 | 381 | 0.70× | 0.58 | 2.1–3.5 |
+|  | 2 workers | 266 | 436 | 0.61× |  | 212 | 1.27× |  | 2.1–3.5 |
+|  | 4 workers | 267 | 356 | 0.75× |  | 116 | 2.30× |  | 2.1–3.5 |
+|  | 8 workers | 267 | 533 | 0.50× |  | 79 | 3.37× |  | 2.1–3.5 |
+|  | 15 workers | 267 | 604 | 0.44× |  | 56 | 4.86× |  | 2.1–3.4 |
+| 10 µs | reference | 1028 | 1248 | 0.82× | 2.23 | 1142 | 0.90× | 1.12 | 2.1–3.4 |
+|  | parallel, 1 worker | 1025 | 1220 | 0.85× | 1.87 | 1099 | 0.92× | 0.89 | 2.0–3.2 |
+|  | 2 workers | 1026 | 668 | 1.53× |  | 569 | 1.80× |  | 1.9–3.5 |
+|  | 4 workers | 1017 | 378 | 2.68× |  | 286 | 3.56× |  | 1.8–3.5 |
+|  | 8 workers | 1034 | 306 | 3.36× |  | 160 | 6.46× |  | 1.8–3.5 |
+|  | 15 workers | 1018 | 377 | 2.69× |  | 99 | 10.33× |  | 1.8–3.5 |
+| 100 µs | reference | 1016 | 1057 | 0.96× | 3.80 | 1041 | 0.98× | 2.60 | 1.8–3.3 |
+|  | parallel, 1 worker | 1009 | 1029 | 0.98× | 1.90 | 1016 | 0.99× | 0.80 | 1.8–3.1 |
+|  | 2 workers | 1013 | 527 | 1.92× |  | 512 | 1.98× |  | 1.7–3.0 |
+|  | 4 workers | 1018 | 271 | 3.77× |  | 260 | 3.85× |  | 1.7–3.0 |
+|  | 8 workers | 1018 | 147 | 6.93× |  | 136 | 7.50× |  | 1.6–2.9 |
+|  | 15 workers | 1006 | 95 | 10.60× |  | 84 | 11.96× |  | 1.6–2.9 |
+
+`parallelCollect: … under: (BorrowRequest readOnly: cells)`:
+
+| Body | Executor | Inline ms | Before: elapsed ms | speed-up | µs/inv | After: elapsed ms | speed-up | µs/inv | Load |
+|---|---|---|---|---|---|---|---|---|---|
+| 10 µs | reference | 1025 | 12787 | 0.08× | 117.65 | 1141 | 0.91× | 1.08 | 1.6–2.9 |
+|  | parallel, 1 worker | 1023 | 12756 | 0.08× | 117.29 | 1110 | 0.91× | 0.99 | 1.8–2.7 |
+|  | 15 workers | 1024 | 11962 | 0.09× |  | 103 | 9.94× |  | 1.6–3.4 |
+| 100 µs | reference | 1016 | 1190 | 0.86× | 16.90 | 1045 | 0.97× | 3.30 | 1.6–3.4 |
+|  | parallel, 1 worker | 1006 | 1164 | 0.86× | 16.10 | 1019 | 0.99× | 0.80 | 1.6–3.3 |
+|  | 15 workers | 1020 | 234 | 4.36× |  | 85 | 11.98× |  | 1.6–3.3 |
+
+
+- *Where the time went before.* With 15 workers the scope slab's lock took 43 % of the workers'
+  samples (eight acquisitions per invocation); with every lock out of the way, a collection over
+  an Interval still peaked at about 1.2 million invocations a second whatever the number of
+  workers, because the method body snapshot `(1 to: k)` at Smalltalk speed — about half a
+  microsecond per position on the invoker alone, 110 ms of 200 000 positions — before the
+  primitive admitted the Array. Over an Array the same empty callbacks ran at 4.9 million a second.
+  ("Implementation notes (WS-A7, slice A7.3)" lists the levers.)
+- *1 µs bodies* do not pay for their invocation on any number of workers (3.7× and 4.9× on 15, from
+  0.4×): the overhead per invocation, 0.6 µs on one worker, is of the order of the body.
+- *100 µs bodies* scaled before and do a little better after (12.2× from 10.5× on 15 workers);
+  their overhead figures, ten thousand invocations whose millisecond clock differs by a few
+  milliseconds from run to run, are within the noise.
+- *A read-only plan* (`BorrowRequest readOnly:` over a one-slot range, the operation's one grant)
+  costs 0.99 µs per invocation on one worker and reaches 9.9× on 15 after; before, its admission
+  validated a grant per position against every earlier one and took 12 s for 100 000 positions.
+- *Independent children* are unchanged: ADR-011's futures demo, re-run the same way (reference,
+  one and 15 workers), costs 4.04 µs per 10 µs future on one worker after and 3.92 µs before,
+  2.02× and 1.97× on 15 workers; 1 µs futures 3.64 and 3.69 µs, 100 µs futures 9.9× and 10.2×.
+- *What remains* on 15 workers (profile after, G.5's program): the interpretation itself — a
+  quarter of a worker's step time is the bytecode fetch through the barrier (`bytes_trusted`),
+  inline and in an invocation alike —, the entry method (`privateCallback:`, the
+  `#callbackStarted` pass, the private environment's synthetic context), the slot table's insert
+  and removal per invocation and the collector's stop-the-world pauses (about 3 % of the workers'
+  time).
+
 ## Amendments to earlier ADRs (for the integrator, with slice M4.0)
 
 - **ADR-001.** H1's tag stays 32 bits; its space is now the long-run limit of an image lineage
@@ -3485,3 +3581,134 @@ run; the alternative — the runner's process owning the scope, a cancelled test
 run as it does in the in-process mode — is the owner's to prefer. (3) The integrator's reading of
 WS-F3.6's question 3 could not be built soundly (above): is "plans made by the kernel in the own
 region, the program's own containers refused with a message" the rule to keep?
+
+## Implementation notes (WS-A7, slice A7.3, 2026-10-18)
+
+Slice A7.3 is G.5's exit measurement and the levers it needed, on main's 942cbf5 (WS-F3.6), then
+d9ff12b and e7f87a0 (WS-C5) merged before the commit. The figures are in Evidence ("G.5, the exit
+measurement"); the criterion is met: 10 µs bodies reach 10.3× on 15 workers from one invoking
+process (2.9× before), and an invocation costs 0.54 µs on one parallel worker (1.96 µs before).
+
+*What the profile showed* (macOS `sample` of G.5's program on 1 and 15 workers, before):
+
+- the scope slab's one lock, taken eight times per invocation — four times to materialise it,
+  once to spend its tag credit, once each for its result rule, its judgement and its settlement —:
+  43 % of the workers' samples waited for it on 15 workers;
+- per invocation, scheduler-wide state every worker wrote: the pool's injection queue (`spawn`
+  sends a non-spinning creator's children there), the live and forgotten counts, a checkpoint
+  pass's shared name record (its reference count and arrival epoch), the retirement batches that
+  every worker finding one due ran at once, each taking the slot table's 64 shard locks; the symbol
+  lock of the entry selector's lookup; a fresh native process, slot, slot mutex and cancellation
+  word per invocation;
+- and, behind all of it, the invoker's snapshot of `(1 to: k)`: the method body's `asArray`, at
+  Smalltalk speed about half a microsecond per position, serial on the invoker. With every other
+  lever in place a collection over an Interval peaked at about 1.2 million invocations a second
+  whatever the number of workers; over an Array it reached 4.9 million.
+
+*What changed* — none of it observable but the corrections named:
+
+- **The operation cache** (`mt_interp::invocations`): each worker's interpreter keeps the
+  `OperationView` of the few operations it materialises or settles — kind, owner, band, pool,
+  cancellation word, pid block, the per-position operands, consumers, endpoints and plan leases
+  (`Arc` slices the record shares, never copied) and the operation's oops — read once under the
+  slab's lock (`Ledger::operation_view`) and emptied at every collection, as the method cache is.
+  Materialisation, `result_rule`, `judge_result` (which asks the tables which lease holds the
+  result Array only when it was fresh storage at the read: storage allocated before cannot become
+  fresh later) and `settle_structured_member` read it without the lock. The entry selectors are
+  interned once per collection cycle and their method comes from the method cache (whose code
+  epoch sees a redefinition), where every invocation looked the selector up in the symbol table.
+- **Successes settle without the lock.** A collection's or reduction's per-position states and
+  every scope's unsettled count (`MemberStates`) are shared by the record and the views; a
+  `parallelCollect:`'s or `parallelDo:`'s invocation that succeeded settles by one
+  compare-and-swap of its position (`Running` to `Succeeded`, which no other step changes) and one
+  decrement (`Ledger::settle_succeeded`); only the settlement that takes the count to zero locks
+  the slab, to record the outcome and wake the owner. Failures, cancellations, reductions and
+  chained (sequentially lent) positions settle under the lock as before, and whichever step finds
+  the count at zero there records once.
+- **An invocation holds no tag credit of its own.** Its home region, should it allocate in its
+  default domain, spends one of its operation's credits (`Interpreter::create_home`,
+  `Ledger::spend_scope_credit`), so no credit moves per invocation; the operation hands its unspent
+  ones back when its record is freed, as before. The budget's `credits` count stays higher while
+  an operation runs (it never was observable from Smalltalk).
+- **The re-armed native process** (G.4's first lever): a settled invocation's
+  `mt_process::Process` stays with the worker that settled it (up to 32) and is re-armed for the
+  next invocation it materialises (`Process::rearm`, exhaustive over the fields, keeping the vectors'
+  capacity and counting frame generations on; `Cancellation::rearm_sticky` keeps the operation's
+  word rather than cloning it again — its reference count, like every count the workers of one
+  operation share, is not touched per invocation). G.4 put the process with the driver; it sits
+  with the worker, which is where a driver runs.
+- **A driver runs what it claims** (parallel mode; `Executor::run_claimed`): each claimed
+  position is materialised just before it runs, at once on the driver's worker, for one quantum,
+  in a slot that is `Running` from the start (`Scheduler::install_running`), so a wake is
+  remembered and every listing shows it as any running process. One that settles within the
+  quantum is done; one that yields or parks becomes an ordinary scheduled process and the
+  positions the driver still held are materialised at once as processes runnable on its worker
+  (`Scheduler::spawn_local`), where thieves take them — G.1's rule that no claimed position waits
+  behind an invocation that waits or spins. The reference executor keeps A7.2's driver step (one
+  position, materialised as a runnable process), so a seed decides every interleaving as before
+  and the seed-7 trace is unchanged. An inline run is not one of the scheduler's `live` count
+  while it runs — its driver, live and running, stands for it —; it is counted the moment it
+  yields or parks (`requeue`, `park`), before anything can queue it.
+- **Scheduler state per worker.** A forgotten slot is re-used by its thread's next spawn (64
+  kept); the forgotten count is published per worker in steps of 32 (the retirement threshold is
+  approximate; a forced batch takes whatever is pending); the counters every spawn, pick and
+  settlement writes and each worker's deque sit alone on 128-byte lines; one retirement batch
+  runs at a time (a forced one waits for it); a parallel-mode pass of an unscripted checkpoint
+  (`Scheduler::pass_if_unscripted`, from `Checkpoint reach:` before the process's name and frame are
+  worked out) meets its name in the worker's own log, writes the shared arrival epoch only when it
+  changes and keeps a per-worker copy of the spelling.
+- **Leases.** A settling child or invocation returns its leases by its own pid
+  (`Interpreter::return_all_of`) instead of looking it up in its record, and the lease table keeps
+  its holders in a bucket filter (`HolderFilter`, 4096 buckets, counted where chain heads come and
+  go), so a pid that holds nothing — every invocation under a read-only plan, whose footprint is the
+  operation's one grant held under the invoker's pid — is answered without the lease lock, where
+  each settlement took it three times.
+- **The admission enumerates an Interval** (`collectionRun`, `reductionRun`): an instance of
+  `Interval` itself (a subclass may enumerate otherwise) whose fields are small integers is
+  snapshot by the primitive in its do: order — start, then start + step while within stop —,
+  up to 2²⁶ positions; any other receiver is converted by the method body as before. A
+  correction follows: `parallelDo:` answers its receiver, the corpus-defined completion value
+  (§11.6), also for an Interval — and the method bodies now answer the receiver for every
+  receiver they snapshot (`Collection >> privateParallel:kind:plan:`, `ValueSequence`'s), where
+  they answered the snapshot Array.
+- **A collection's read-only footprint is resolved once** (`resolve_borrows`): it is the one grant
+  WS-F3.6 made of it, and the per-position copies were validated each against every earlier one
+  for the same verdict — quadratic in the positions (12 s to admit 100 000 positions under
+  `BorrowRequest readOnly:`, 0.1 s after). `BorrowPlan` lists the one grant;
+  `plans_are_resolved_by_assignment_and_sequential_lending_reuses_one_record` (WS-A6's test) says
+  so.
+
+*Not taken.* G.4's second lever, a `Process` object created only when observed: every invocation
+of G.5's program captures `l`, so its private environment is a synthetic `Context` whose
+`PROCESS` slot names the `Process` object, which the non-local-return checks compare; deferring
+the object would need an indirection in every context, and the criterion is met without it (the
+object costs one 40-byte allocation per invocation). G.4's other levers — a per-value verdict
+cache, sharding the authority tables' lock, per-worker reservation caches, parallel copying —
+were not needed either: the judgement of a result, the tables and the collector were not in the
+profile's top entries after the changes above.
+
+*What remains* on 15 workers (profile after): the interpretation itself — the bytecode fetch
+through the barrier (`bytes_trusted`) is a quarter of a worker's step time, inline and in an
+invocation alike —, the entry method (`privateCallback:`, the `#callbackStarted` pass, the
+activation's private environment), the slot table's insert and removal per invocation, and the
+collector's stop-the-world pauses (about 3 % of the workers' time).
+
+*Touched outside WS-A7's files:* WS-F3's `structured.rs` (materialisation, the settlement
+helpers, the admission's Interval) and scope records (`Arc` slices, `MemberStates`,
+`OperationView`), the corpus's `privateParallel:kind:plan:` fallbacks and
+`ParallelCollectionTest`; WS-A6's `resolve_borrows`, `return_all_leases` and lease table
+(`HolderFilter`), and its test `plans_are_resolved_by_assignment_and_sequential_lending_reuses_one_record`.
+
+Tests: `mt-ledger` (a collection's successes settle without the lock, the last records, a failure
+among them arbitrates under it), `mt-process` (a re-armed process is new but for its capacities
+and generations), `mt-sched` (an inline run joins the live count only when it outlives its driver
+step; a forgotten slot is re-used; a local spawn stays on its worker), `mt-interp`'s executor tests
+under the parallel executor — four workers, one worker, three workers under collector stress at
+every third allocation: collections, `parallelDo:` answering its Interval, a fold, an invocation
+that sleeps and looks for a flag a later one sets, and afterwards no record, driver, live process
+or tag credit left —, and `ParallelCollectionTest` (+3: an Interval enumerated in its do: order,
+including a fraction step and the reductions; `parallelDo:` answering any receiver itself; an
+invocation that waits letting the rest of its driver's claim start). The suite passes under both
+executors, over parallel seeds 1..200, in the fault-injection build, and the new tests under
+`MANYTALK_GC_STRESS` in debug builds; `manytalk test --filter Scheduler --seed 7` prints the same
+trace as e7f87a0.

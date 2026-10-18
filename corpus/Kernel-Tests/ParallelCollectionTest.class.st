@@ -1,6 +1,8 @@
 "The kernel's tests of parallel collections (spec §11, §8.8–8.10, Companion §4.4–4.5; ADR-018
 F.1–F.4, F.3, G.1's interim; WS-F3): parallelCollect: by input position and parallelDo:
-answering its receiver, any collection snapshot in its do: order, empty input, the common
+answering its receiver (any receiver, ADR-018 G.5), any collection snapshot in its do: order — an
+Interval of small integers enumerated by the admission itself (G.5) —, an invocation that waits
+letting the rest of its driver's claim start (§27.4, G.4), empty input, the common
 capture template with a private cell per callback, inputs and results judged at the boundary,
 a callback failure delivered as a CollectionFailure by position, a callback's ^ as CannotReturn,
 distinct callback processes, the inherited bindings, a cancelled observation cancelling the
@@ -60,6 +62,48 @@ ParallelCollectionTest >> testDoAnswersTheReceiverAfterEveryInvocation [
 	receiver := #(1 2 3).
 	self assert: receiver == (receiver parallelDo: [ :i | log at: i put: i * 10 ]).
 	self assert: #(10 20 30) equals: ((1 to: 3) collect: [ :i | log at: i ])
+]
+
+{ #category : #tests }
+ParallelCollectionTest >> testAnIntervalIsEnumeratedInItsDoOrder [
+	"§11.2 (ADR-018 G.5, WS-A7): an Interval of small integers is enumerated by the admission
+	itself, as its do: would; any other Interval is snapshot by asArray first. The positions,
+	the results and a reduction's order are the same either way."
+	self assert: ((1 to: 7) collect: [ :i | i * i ]) equals: ((1 to: 7) parallelCollect: [ :i | i * i ]).
+	self assert: #(10 7 4 1) equals: ((10 to: 1 by: -3) parallelCollect: [ :i | i ]).
+	self assert: #(1 4) equals: ((1 to: 6 by: 3) parallelCollect: [ :i | i ]).
+	self assert: #() equals: ((5 to: 1) parallelCollect: [ :i | i ]).
+	self assert: { 1. 3 / 2. 2 } equals: ((1 to: 2 by: 1 / 2) parallelCollect: [ :i | i ]).
+	self assert: 5050 equals: ((1 to: 100) parallelFold: [ :a :b | a + b ] initial: 0).
+	self assert: 210 equals: ((1 to: 20) parallelReduceFixed: [ :a :b | a + b ] initial: 0)
+]
+
+{ #category : #tests }
+ParallelCollectionTest >> testDoAnswersAnyReceiverItself [
+	"§11.6's corpus-defined completion value: parallelDo: answers its receiver whatever it is (an
+	Interval the admission enumerates, ADR-018 G.5, or a collection snapshot first), never the
+	snapshot."
+	| interval fractions ordered |
+	interval := 1 to: 3.
+	self assert: interval == (interval parallelDo: [ :i | i ]).
+	fractions := 1 to: 2 by: 1 / 2.
+	self assert: fractions == (fractions parallelDo: [ :i | i ]).
+	ordered := OrderedCollection with: 1 with: 2.
+	self assert: ordered == (ordered parallelDo: [ :i | i ])
+]
+
+{ #category : #tests }
+ParallelCollectionTest >> testAnInvocationThatWaitsLetsTheRestOfItsClaimStart [
+	"§27.4 (ADR-018 G.1, G.4): in parallel mode a driver runs the invocations it claimed one after
+	another on its own worker; one that waits (here it sleeps, then looks, until a later one sets
+	a flag) leaves its driver, and every position the driver still held starts at once."
+	| flag results |
+	flag := SharedStorage size: 1 initial: false.
+	results := (1 to: 40) parallelCollect: [ :i |
+		i = 1 ifTrue: [ [ flag at: 1 ] whileFalse: [ SystemClock sleepMillis: 1 ] ].
+		i = 2 ifTrue: [ flag at: 1 put: true ].
+		i ].
+	self assert: (1 to: 40) asArray equals: results
 ]
 
 { #category : #tests }

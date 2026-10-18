@@ -201,6 +201,17 @@ pub fn checkpoint_reach(
     if let Some(refused) = authorize_reads(interp, heap, process, call, &[argument], 0) {
         return Ok(refused);
     }
+    // Parallel mode without a script, nobody awaiting: the pass is recorded under the name as
+    // the heap spells it, and neither the process's name nor its frame is worked out — only a
+    // scripted or awaited checkpoint reads them (ADR-018 G.4: every invocation of a parallel
+    // collection arrives at `#callbackStarted`).
+    if argument.is_reference()
+        && heap.format(argument) == mt_core::Format::Bytes
+        && let Ok(name) = std::str::from_utf8(heap.bytes(argument))
+        && interp.sched.pass_if_unscripted(name)
+    {
+        return ret(call.receiver(process));
+    }
     let Some(name) = text_arg(heap, call.arg(process, 0)) else {
         return Ok(PrimResult::Fail);
     };
@@ -1020,10 +1031,45 @@ impl Interpreter {
         let ctx = mt_authority::AuthorityContext::unbound(pid.0);
         let mut child = Process::new(pid.0, Oop::NULL, ctx);
         child.cancel = mt_process::Cancellation::with_handle(requested);
+        self.give_process_object(heap, creator, &mut child, pid, priority)?;
+        Ok(child)
+    }
+
+    /// [`new_child_process`](Self::new_child_process) for a collection's or reduction's
+    /// invocation (ADR-018 F.3, G.4): the native process is one the worker kept from a settled
+    /// invocation, re-armed, when it has one (`Interpreter::invocation_process`); the caller
+    /// sets the operation's cancellation word. The heap refusing the `Process` object keeps the
+    /// native process for the next invocation.
+    pub(crate) fn new_invocation_process(
+        &mut self,
+        heap: &mut Heap,
+        creator: &mut Process,
+        pid: Pid,
+        priority: u8,
+    ) -> Result<Box<Process>, VmError> {
+        let ctx = mt_authority::AuthorityContext::unbound(pid.0);
+        let mut child = self.invocation_process(pid.0, ctx);
+        if let Err(error) = self.give_process_object(heap, creator, &mut child, pid, priority) {
+            self.recycle_process(child);
+            return Err(error);
+        }
+        Ok(child)
+    }
+
+    /// Allocates `child`'s runtime-protected `Process` object (G.2) with its pid and band,
+    /// `creator` and `child` rooted; nothing without the well-known class (a hand-built image).
+    fn give_process_object(
+        &mut self,
+        heap: &mut Heap,
+        creator: &mut Process,
+        child: &mut Process,
+        pid: Pid,
+        priority: u8,
+    ) -> Result<(), VmError> {
         if let Some(class) = self.well_known_class(well_known_classes::PROCESS) {
             let request = mt_heap::AllocRequest::pointers(class, process_object::SLOT_COUNT)
                 .with_tag(Tag::RUNTIME);
-            let mut roots: [&mut dyn Roots; 2] = [creator, &mut child];
+            let mut roots: [&mut dyn Roots; 2] = [creator, child];
             let object = self.alloc_rooted(heap, &mut roots, request)?;
             rt_set_slot(heap, object, process_object::PID, small(pid.as_small()))?;
             rt_set_slot(
@@ -1034,7 +1080,7 @@ impl Interpreter {
             )?;
             child.object = object;
         }
-        Ok(child)
+        Ok(())
     }
 
     /// The base priority of `process` (§6.6): the band the scheduler holds for it — which

@@ -420,6 +420,23 @@ itself behind them, so it never holds a claimed position unstarted; a step that 
 ready retires the driver unless a position became ready meanwhile. An owner joining its operation
 helps one of its drivers (`helper_hint` for `WaitReason::Scope`).
 
+**The per-invocation path, slice A7.3 (ADR-018 G.4–G.5, built 2026-10-18).** Each worker's
+interpreter caches the operations it serves (`mt_interp::invocations`): their `OperationView` —
+kind, owner, band, pool, cancellation word, pid block, the per-position operands, consumers,
+endpoints and plan leases the record shares as `Arc` slices, the operation's oops — read once
+under the scope slab's lock and emptied at every collection, the entry selectors interned once,
+and up to 32 settled invocations' native processes, re-armed for the next ones. A collection's
+successful invocation settles by one compare-and-swap of its position and one decrement of the
+unsettled count (`MemberStates`, `Ledger::settle_succeeded`); the last one takes the lock to
+record the outcome. Under the parallel executor a driver runs the positions it claims on its own
+worker, each for one quantum in a slot `Running` from the start (`Executor::run_claimed`,
+`Scheduler::install_running`); one that yields or parks becomes an ordinary scheduled process and
+the rest of the claim is spawned on the driver's worker (`Scheduler::spawn_local`). The admission
+enumerates an `Interval` of small integers itself. The scheduler keeps per-invocation state per
+worker: re-used slots, local spawns, the forgotten count published in steps, one retirement batch
+at a time, padded counters, and unscripted checkpoint passes that touch no shared reference count;
+the lease table answers a pid that holds no lease without its lock (`HolderFilter`).
+
 **Structured execution (WS-F3, round 1, built 2026-10-18).** A structured operation is a scope
 record in the ledger (`mt_ledger::scopes`): its owner, the cancellation word every member polls
 as its own, sticky (`Cancellation::sticky`), its members by position, the unsettled count, the

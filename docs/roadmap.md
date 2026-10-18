@@ -514,6 +514,16 @@ them at once on its worker, where thieves may take them; the owner's join helps 
 or parked invocation cannot keep a later one from starting. G.5's exit measurement and the levers
 of G.4 are slice A7.3's (round 2).
 
+WS-A7 slice A7.3 progress (2026-10-18; ADR-018 "Implementation notes (WS-A7, slice A7.3)" and
+Evidence "G.5, the exit measurement"): done. G.5's criterion is met on the M4 Max at a load of
+1.6–3.8: 10 µs callbacks of `(1 to: 100000) parallelCollect:` reach 10.3× on 15 workers (2.9×
+before) and an invocation costs 0.54 µs on one parallel worker (1.96 µs before); `parallelDo:`
+10.3× and 0.89 µs, a read-only plan 9.9× and 0.99 µs (its admission was quadratic before). Each
+worker caches the operations it serves, successes settle without the scope slab's lock, a settled
+invocation's native process is re-armed, a driver runs what it claims on its own worker, the
+admission enumerates an `Interval` itself, and the scheduler's per-invocation shared state is kept
+per worker. The owner re-measures on a quiet machine in round 3.
+
 WS-F3 progress (round 1, 2026-10-18; ADR-018 "Implementation notes (WS-F3)"). F3.1–F3.2, task
 scopes: done. `TaskScope run:`, `fork:`, `forkAll:`, `join`, `state`, `ScopedResult >> value` and
 `outcome` run over the ledger's scope records: forks poll their scope's cancellation word, joins

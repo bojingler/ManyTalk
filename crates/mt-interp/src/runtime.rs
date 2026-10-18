@@ -356,11 +356,17 @@ impl Interpreter {
     }
 
     /// Creates `process`'s own region and binds it (ADR-018 G.3): from its tag credit when its
-    /// admission secured one, from the budget otherwise.
+    /// admission secured one — a collection's or reduction's invocation spends one of the
+    /// credits its operation holds for its positions (D.2; G.4: no credit moves per invocation
+    /// otherwise) —, from the budget otherwise.
     #[cold]
     fn create_home(&self, process: &mut Process) -> Result<Tag, AllocFault> {
         let domain = mt_authority::Principal::of(&process.authority).domain();
-        let (region, tag) = if std::mem::take(&mut process.tag_credit) {
+        let credited = std::mem::take(&mut process.tag_credit)
+            || process
+                .invocation
+                .is_some_and(|(scope, _)| self.ledger.spend_scope_credit(scope));
+        let (region, tag) = if credited {
             self.authority.create_region_from_credit(domain)
         } else {
             self.authority

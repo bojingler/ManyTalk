@@ -77,10 +77,13 @@ ValueSequence >> parallelReduce: aBlock initial: anObject under: aPlan [
 ValueSequence >> privateParallel: aBlock kind: aSymbol plan: aPlanOrNil [
 	"The collectionRun primitive (ADR-018 F.2–F.5), as for Collection."
 	<primitive: #collectionRun>
-	| array |
+	| array answer |
 	array := self asArray.
 	array == self ifTrue: [ ^ self primitiveFailed ].
-	^ array privateParallel: aBlock kind: aSymbol plan: aPlanOrNil
+	answer := array privateParallel: aBlock kind: aSymbol plan: aPlanOrNil.
+	^ aSymbol == #do
+		ifTrue: [ self ]
+		ifFalse: [ answer ]
 ]
 
 { #category : #'*Kernel-Structured' }
