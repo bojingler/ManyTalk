@@ -275,6 +275,19 @@ world stop and transfer replies (the transfer legs of C-6-007 to C-6-009, F-34.3
 alias). A4.5 `RuntimeDiagnostics actors` and `waitChains` with cycles, and actor terms in the
 deadlock report (F-34.3-117's first version).
 
+WS-D3 progress (round 2, branched from A4.5; ADR-017, "Implementation notes (WS-D3)"): the ten
+stage-3 rows have their tests in `corpus/Conformance-Actors` (21 tests; the interleavings
+scripted over `#actorSendBeforeAcceptance`, `#actorAccepted`, `#actorTurnStarted`,
+`#actorTurnEnded` and `#actorClosing`, one method per order) and example 6 in
+`Examples-ProgrammingModel` (E-33.6-06, three tests, narrative
+`docs/programming-model/06-actor-wait-cycle.md`); all pass under both executors, over 300
+reference seeds and in a 200-seed parallel soak. `conformance/stage3-plan.toml` and
+`tools/stage_plan.py --stage 3` keep the plan in step with the matrix; `docs/conformance.md`
+states the stage-3 gate and the extended soak selection. Under `MANYTALK_GC_STRESS` with
+`--parallel` the tests found one A4.4 defect — a request carrying a transfer envelope, accepted
+while another worker collects, leaves a stale reply handle in the ledger — reported to WS-A4 with
+its evidence and fix (ADR-017, WS-D3 notes). The 1000-seed gate run is round 3's.
+
 Exit: "actor waits with active-turn exclusion" and the six "Actors" bullets; §34.1 isolation;
 Companion §6 mailbox bullets.
 

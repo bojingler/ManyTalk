@@ -1,0 +1,267 @@
+"Mailbox capacity, admission waiting and closing (Companion §3, §6; spec §15.1–15.2, §15.7–15.8;
+ADR-017 B.2–B.5, E.2). Capacity counts accepted messages whose turns have not started; a full
+rejecting mailbox refuses a send with MailboxFull before acceptance, a full waiting mailbox parks
+the sender — no record, no reservation, no transfer — until a slot is handed to it. Every sender
+here carries a transfer envelope (a TransferResult): whatever happens before acceptance leaves
+the unit with the sender, acceptance moves it into the actor.
+
+- C-6-007 ('mailbox-full rejection without transfer'): a full rejecting mailbox of capacity 1
+  refuses a one-way send and a request carrying an envelope; the ledger and the actor are as
+  they were, and the sender still owns the unit: sealed, readable, and writable once unsealed.
+- C-6-008 ('cancellation racing with waiting-send acceptance'), one method per order. A sender
+  waits for capacity; a slot is handed to it and it is woken to complete its acceptance.
+  Cancellation first: the script holds the woken sender at #actorSendBeforeAcceptance while it
+  is cancelled — the send stays unaccepted, the unit stays the sender's, the handed slot goes
+  back, no record is left. Acceptance first: the script holds the sender at #actorAccepted,
+  after the acceptance established the request and moved the unit, while it is cancelled — the
+  cancellation is delivered to the sender afterwards, and the accepted message still runs.
+- C-6-009 ('actor closing while senders await capacity'): one sender holds a handed slot,
+  held by the script right before acceptance, another is parked on the full mailbox, when the
+  actor closes (#actorClosing): both learn ActorUnavailable and keep their units, the queued
+  request fails with ActorTerminated, the queued one-way message is reported #discarded, the
+  active turn is cancelled and the actor terminates. A companion closes from the actor's own
+  turn while both senders are parked.
+
+Both executors run every test."
+Class {
+	#name : #ActorMailboxTest,
+	#superclass : #ConformanceActorCase,
+	#category : 'Conformance-Actors'
+}
+
+{ #category : #support }
+ActorMailboxTest >> sendingTask: aRole to: anActorReference keeping: aSymbol request: aBoolean [
+	"A task named aRole that builds an envelope holding aSymbol and sends it to
+	anActorReference (a request when aBoolean, else one-way); refused with ActorUnavailable, it
+	unseals its unit and answers what the root holds, which proves the unit is still its own."
+	^ Task execute: [ | envelope |
+		Processor activeProcess name: aRole.
+		envelope := TransferResult build: [ Array with: aSymbol ].
+		[ aBoolean
+			ifTrue: [ (anActorReference request: #receive: with: envelope) value ]
+			ifFalse: [ anActorReference send: #receive: with: envelope ].
+		  #transferred ]
+			on: ActorUnavailable
+			do: [ :e | envelope unit unseal. e return: (envelope root at: 1) ] ]
+]
+
+{ #category : #tests }
+ActorMailboxTest >> testFullRejectingMailboxRefusesAnEnvelopeWithoutTransfer [
+	<conforms: 'C-6-007'>
+	| log flag actor envelope before row |
+	"Companion §3.1–3.2, §3.5; §15.2: the active turn does not count, the queued message fills the
+	capacity of 1. Sending an envelope — one-way or as a request — signals MailboxFull before
+	acceptance: the ledger counts and the actor's record are unchanged, and nothing transferred:
+	the unit is still sealed and the sender's, which reads it, unseals it and writes its root."
+	log := self newLog.
+	flag := self newFlag.
+	actor := (self spawn: 'rejecting007' log: log capacity: 1 admission: #reject reporter: nil) reference.
+	self settle: actor.
+	actor send: #holdUntil: with: flag.
+	self waitUntil: [ (self entriesOf: log) includes: #holdStarted ].
+	actor send: #note: with: #queued.
+	envelope := self newEnvelope: #stays.
+	before := RuntimeDiagnostics ledgerCounts.
+	row := self rowOf: actor.
+	self should: [ actor send: #receive: with: envelope ] raise: MailboxFull.
+	self should: [ actor request: #receive: with: envelope ] raise: MailboxFull.
+	self assert: before equals: RuntimeDiagnostics ledgerCounts.
+	self assert: row equals: (self rowOf: actor).
+	self assert: envelope unit isSealed.
+	self assert: #stays equals: (envelope root at: 1).
+	envelope unit unseal.
+	envelope root at: 1 put: #changedBySender.
+	self assert: #changedBySender equals: (envelope root at: 1).
+	flag at: 1 put: 1.
+	self waitUntil: [ (self entriesOf: log) includes: #queued ].
+	self settle: actor.
+	self assert: #(#holdStarted #holdEnded #queued) equals: (self entriesOf: log)
+]
+
+{ #category : #tests }
+ActorMailboxTest >> testCancellationBeforeAcceptanceLeavesTheWaitingSendUnaccepted [
+	<conforms: 'C-6-008'>
+	| log flag kept actor base script row |
+	"Companion §3.3–3.4, order 'cancellation first': the sender waits on the full waiting
+	mailbox; the busy turn ends, the queued message starts and its slot is handed to the sender,
+	which is woken and re-executes its send — the script holds it at #actorSendBeforeAcceptance,
+	the step right before acceptance. Its cancellation is delivered there: the send stays
+	unaccepted, the envelope's unit stays the sender's (its ensure: block still reads the root),
+	the handed slot is released (no pending sender, a new send is admitted at once), the actor
+	never sees the message and no record is left behind."
+	log := self newLog.
+	flag := self newFlag.
+	kept := SharedStorage size: 1 initial: nil.
+	actor := (self spawn: 'cancelFirst008' log: log capacity: 1 admission: #wait reporter: nil) reference.
+	self settle: actor.
+	base := self childCount.
+	actor send: #holdUntil: with: flag.
+	self waitUntil: [ (self entriesOf: log) includes: #holdStarted ].
+	actor send: #note: with: #queued.
+	script := ScheduleScript named: #cancelBeforeWaitingSendAcceptance.
+	script checkpoint: #actorSendBeforeAcceptance for: 'sender008a'.
+	script checkpoint: #cancelRequested.
+	script order: #cancelRequested before: #actorSendBeforeAcceptance.
+	self runSchedule: script during: [ | sender |
+		sender := Task execute: [ | envelope |
+			Processor activeProcess name: 'sender008a'.
+			envelope := TransferResult build: [ Array with: #keptBySender ].
+			[ actor request: #receive: with: envelope ] ensure: [ kept at: 1 put: (envelope root at: 1) ] ].
+		self waitUntil: [ self isProcessNamed: 'sender008a' waitingOn: #mailbox ].
+		flag at: 1 put: 1.
+		self waitUntil: [ self isProcessNamed: 'sender008a' waitingOn: #checkpoint ].
+		sender cancel.
+		Checkpoint reach: #cancelRequested.
+		self assert: sender awaitOutcome isCancelled ].
+	self assert: #keptBySender equals: (kept at: 1).
+	self waitUntil: [ (self entriesOf: log) includes: #queued ].
+	row := self rowOf: actor.
+	self assert: 0 equals: (row at: 6).
+	self assert: 0 equals: (row at: 4).
+	actor send: #note: with: #admitted.
+	self settle: actor.
+	self assert: #(#holdStarted #holdEnded #queued #admitted) equals: (self entriesOf: log).
+	self waitUntil: [ self childCount = base ]
+]
+
+{ #category : #tests }
+ActorMailboxTest >> testAcceptanceBeforeCancellationKeepsTheAcceptedMessage [
+	<conforms: 'C-6-008'>
+	| log flag kept actor base script |
+	"Companion §3.4, order 'acceptance first': the woken sender's acceptance completes — the
+	request is established with its reply handle and the envelope's unit moves into the actor —
+	and the script holds the sender at #actorAccepted, the façade's first step after the
+	primitive answered. Its cancellation is delivered there, after acceptance: the sender unwinds
+	(its ensure: block finds its alias into the unit faulting), and the cancellation of the sender
+	neither withdraws the accepted message nor reverses its transfer — the message runs and the
+	actor's turn reads the unit."
+	log := self newLog.
+	flag := self newFlag.
+	kept := SharedStorage size: 1 initial: nil.
+	actor := (self spawn: 'acceptFirst008' log: log capacity: 1 admission: #wait reporter: nil) reference.
+	self settle: actor.
+	base := self childCount.
+	actor send: #holdUntil: with: flag.
+	self waitUntil: [ (self entriesOf: log) includes: #holdStarted ].
+	actor send: #note: with: #queued.
+	script := ScheduleScript named: #acceptWaitingSendBeforeCancellation.
+	script checkpoint: #actorAccepted for: 'sender008b'.
+	script checkpoint: #cancelRequested.
+	script order: #cancelRequested before: #actorAccepted.
+	self runSchedule: script during: [ | sender |
+		sender := Task execute: [ | envelope |
+			Processor activeProcess name: 'sender008b'.
+			envelope := TransferResult build: [ Array with: #keptBySender ].
+			[ actor request: #receive: with: envelope ]
+				ensure: [ kept at: 1 put: ([ envelope root at: 1 ] on: OwnershipError do: [ :e | e return: #movedToTheActor ]) ] ].
+		self waitUntil: [ self isProcessNamed: 'sender008b' waitingOn: #mailbox ].
+		flag at: 1 put: 1.
+		self waitUntil: [ self isProcessNamed: 'sender008b' waitingOn: #checkpoint ].
+		self assert: 0 equals: ((self rowOf: actor) at: 6).
+		sender cancel.
+		Checkpoint reach: #cancelRequested.
+		self assert: sender awaitOutcome isCancelled ].
+	self assert: #movedToTheActor equals: (kept at: 1).
+	self waitUntil: [ (self entriesOf: log) includes: #changedByTheActor ].
+	self settle: actor.
+	self assert: #(#holdStarted #holdEnded #queued #keptBySender #changedByTheActor) equals: (self entriesOf: log).
+	self waitUntil: [ self childCount = base ]
+]
+
+{ #category : #tests }
+ActorMailboxTest >> testClosingWhileSendersAwaitCapacity [
+	<conforms: 'C-6-009'>
+	| log reports first second collector control actor base request firstWaiter secondWaiter script |
+	"Companion §3.7, §15.7: capacity 3, all queued (a holding one-way message, a request, a
+	one-way note) behind the active turn; two senders with envelopes wait. The active turn ends,
+	the holding message starts and its slot is handed to the first sender, which the script holds
+	right before acceptance (#actorSendBeforeAcceptance); the second stays parked on the mailbox.
+	The spawner closes the actor (#actorClosing) and only then releases the first sender: the
+	transition to closing prevents every unaccepted send from being accepted, so both senders
+	learn ActorUnavailable and keep their units. The queued request fails with ActorTerminated,
+	the queued one-way note is reported #discarded, the running turn is cancelled, the actor
+	terminates and keeps refusing sends; no record is left."
+	log := self newLog.
+	reports := self newLog.
+	first := self newFlag.
+	second := self newFlag.
+	collector := self spawn: 'reports009' log: reports.
+	control := self spawn: 'closing009' log: log capacity: 3 admission: #wait reporter: collector.
+	actor := control reference.
+	self settle: actor.
+	self settle: collector.
+	base := self childCount.
+	actor send: #holdUntil: with: first.
+	self waitUntil: [ (self entriesOf: log) includes: #holdStarted ].
+	actor send: #holdUntil: with: second.
+	request := actor request: #note: with: #queuedRequest.
+	actor send: #note: with: #queuedSend.
+	firstWaiter := self sendingTask: 'waiter009a' to: actor keeping: #keptByFirst request: false.
+	self waitUntil: [ self isProcessNamed: 'waiter009a' waitingOn: #mailbox ].
+	secondWaiter := self sendingTask: 'waiter009b' to: actor keeping: #keptBySecond request: true.
+	self waitUntil: [ self isProcessNamed: 'waiter009b' waitingOn: #mailbox ].
+	script := ScheduleScript named: #closeWhileSendersAwaitCapacity.
+	script checkpoint: #actorSendBeforeAcceptance for: 'waiter009a'.
+	script checkpoint: #actorClosing.
+	script checkpoint: #closed.
+	script order: #actorClosing before: #closed.
+	script order: #closed before: #actorSendBeforeAcceptance.
+	self runSchedule: script during: [ | row |
+		first at: 1 put: 1.
+		self waitUntil: [ self isProcessNamed: 'waiter009a' waitingOn: #checkpoint ].
+		row := self rowOf: actor.
+		self assert: #(#accepting) equals: (row copyFrom: 2 to: 2).
+		self assert: #(2 3 2) equals: (row copyFrom: 4 to: 6).
+		control close.
+		self deny: actor isAccepting.
+		Checkpoint reach: #closed ].
+	self assert: #keptByFirst equals: firstWaiter observation value.
+	self assert: #keptBySecond equals: secondWaiter observation value.
+	self should: [ request value ] raise: ActorTerminated.
+	self assert: #ActorTerminated equals: request awaitOutcome failureDescription tag.
+	self waitUntil: [ actor isTerminated ].
+	self settle: collector.
+	self assert: #(#discarded #note:) equals: (self entriesOf: reports).
+	self assert: #(#holdStarted #holdEnded #holdStarted) equals: (self entriesOf: log).
+	self should: [ actor send: #note: with: #late ] raise: ActorUnavailable.
+	control close.
+	self assert: #terminated equals: control state.
+	self waitUntil: [ self childCount = base ]
+]
+
+{ #category : #tests }
+ActorMailboxTest >> testActorClosingItselfAnswersEveryWaitingSender [
+	<conforms: 'C-6-009'>
+	| log reports flag collector actor base request firstWaiter secondWaiter |
+	"Companion §3.7, §15.7, the authorized termination request coming from the actor's own turn
+	(Actor currentControl close; ADR-017 E.2): with two senders parked on the full mailbox, the
+	running turn closes its actor. Both senders learn ActorUnavailable and keep their units, the
+	queued request fails with ActorTerminated, the queued one-way note is reported #discarded,
+	and the actor terminates when the closing turn ends."
+	log := self newLog.
+	reports := self newLog.
+	flag := self newFlag.
+	collector := self spawn: 'reports009b' log: reports.
+	actor := (self spawn: 'selfClosing009' log: log capacity: 2 admission: #wait reporter: collector) reference.
+	self settle: actor.
+	self settle: collector.
+	base := self childCount.
+	actor send: #closeWhen: with: flag.
+	self waitUntil: [ (self entriesOf: log) includes: #holdStarted ].
+	request := actor request: #note: with: #queuedRequest.
+	actor send: #note: with: #queuedSend.
+	firstWaiter := self sendingTask: 'waiter009c' to: actor keeping: #keptByFirst request: false.
+	secondWaiter := self sendingTask: 'waiter009d' to: actor keeping: #keptBySecond request: true.
+	self waitUntil: [ (self isProcessNamed: 'waiter009c' waitingOn: #mailbox) and: [ self isProcessNamed: 'waiter009d' waitingOn: #mailbox ] ].
+	self assert: 2 equals: ((self rowOf: actor) at: 6).
+	flag at: 1 put: 1.
+	self assert: #keptByFirst equals: firstWaiter observation value.
+	self assert: #keptBySecond equals: secondWaiter observation value.
+	self should: [ request value ] raise: ActorTerminated.
+	self waitUntil: [ actor isTerminated ].
+	self settle: collector.
+	self assert: #(#discarded #note:) equals: (self entriesOf: reports).
+	self assert: #(#holdStarted #holdEnded) equals: (self entriesOf: log).
+	self should: [ actor send: #note: with: #late ] raise: ActorUnavailable.
+	self waitUntil: [ self childCount = base ]
+]

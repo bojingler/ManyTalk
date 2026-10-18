@@ -589,6 +589,32 @@ once 0.1.0 is cut at milestone M7.
     `#pending`, unknown edges marked — with cycles identified (§31.1, F-34.3-117's first version);
     the deadlock report names actor cycles ("actor 'A' (turn 4) waits for #ask: to 'B' (active,
     turn 5); …"). 36 `ActorTest` tests.
+- M3 WS-D3, the stage-3 conformance rows (ADR-017 L): `corpus/Conformance-Actors` proves each of
+  the ten rows once, under both executors — `ActorExclusionTest` (F-34.3-007, F-34.3-113,
+  F-34.3-114: a waiting turn held by a script at `#actorTurnEnded` or parked on a request whose
+  turn is held at `#actorTurnStarted` keeps its actor's exclusion, as `RuntimeDiagnostics actors`
+  shows; no helping or inlining into a queued message, the A→B→A cycle broken by cancellation),
+  `ActorCompositionTest` (F-34.3-115 later-message continuations in fresh turns — another Process
+  and pid, no handler, process-local value, binding or cancellation of the earlier turn;
+  F-34.3-118 the §15.9.2 completion revalidating its identifier and the state an intervening turn
+  changed, the completion held at `#actorSendBeforeAcceptance`), `ActorIsolationTest` (F-34.3-116
+  captures refused in a turn, transferred storage moving authority out of and into actors, the
+  §15.9.3 coordinator; F-34.3-146's actor-exclusive leg), `ActorDiagnosticsTest` (F-34.3-117
+  cycles, chains leading into them, known and unknown edges) and `ActorMailboxTest` (C-6-007,
+  C-6-008 in both orders at `#actorSendBeforeAcceptance` and `#actorAccepted`, C-6-009 at
+  `#actorClosing`, all with transfer envelopes), with the harness `ConformanceActorCase` and the
+  behaviours `ConformanceActorProbe`, `ConformanceCorrelatingActor`,
+  `ConformanceCorrelationWorker`. Example 6 of §33.6 (E-33.6-06):
+  `Example06ActorWaitCycle` (a warehouse/pricer wait cycle shown by `waitChains` and broken by
+  cancellation, the correlation-identifier composition avoiding it with §15.9.5's three
+  notifications, a stale quote after an intervening turn) and
+  `docs/programming-model/06-actor-wait-cycle.md`. `conformance/stage3-plan.toml` and
+  `tools/stage_plan.py --stage N` (the stage-2 tool generalised: per-stage vocabularies, runtime
+  checkpoints for interleaving rows, one matrix test per order; `stage2_plan.py` delegates to it;
+  10 tool tests). `docs/conformance.md` "Stage 3 plan": rows, ambiguities, the actor harness, the
+  stage-3 gate with the extended soak selection (`--filter Conformance-Actors --filter
+  ActorTest --ledger-actors 200000`). The `ActorTest` methods that were first versions of these
+  rows carry no `<conforms:>` pragma and stay runtime tests.
 
 ### Changed
 

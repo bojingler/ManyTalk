@@ -6,8 +6,9 @@ documentation and whose test method is the executable example, carrying the `<co
 pragma of its matrix row. The narrative documents in this directory add the longer explanation.
 `manytalk test --filter Example` runs the executable examples that exist. Stage 1 delivered
 examples 7 and 10; the M2 corpus stream (ADR-011 H.9) adds 5, 9, 11, 21 and 22 — 9, 11 and 21
-run on the slice-1 facilities, 5 and 22 are written against `awaitOutcome`, `Outcome` and the
-cancellation capability of the second facilities round and err until those land.
+run on the slice-1 facilities, 5 and 22 on `awaitOutcome`, `Outcome` and the cancellation
+capability of the second facilities round. M3's stage-3 conformance stream (WS-D3, ADR-017 L)
+adds example 6 on the actor runtime of ADR-017.
 
 The examples use the same capture, ownership, cancellation and reflection rules as application code.
 The narratives show the corpus as it runs today. ADR-012 is applied: once-assigned temporaries
@@ -24,8 +25,8 @@ They arrive with the milestone that brings their facilities (see [../roadmap.md]
 | 2 | How an explicit allocation lease permits ordinary graph growth | 4 | M4 | planned |
 | 3 | Why ordinary child failure does not undo an inserted node | 4 | M4 | planned |
 | 4 | How the corresponding transactional operation rolls back | 6 | M6 | planned |
-| 5 | [How `awaitOutcome` handles producer cancellation as data while preserving observer cancellation](05-await-outcome.md) | 2 | M2 | executable (`Example05AwaitOutcome`; errs until `awaitOutcome` lands, WS-F2) |
-| 6 | An actor wait cycle and at least one non-reentrant asynchronous composition avoiding it | 3 | M3 | planned |
+| 5 | [How `awaitOutcome` handles producer cancellation as data while preserving observer cancellation](05-await-outcome.md) | 2 | M2 | executable (`Example05AwaitOutcome`) |
+| 6 | [An actor wait cycle and at least one non-reentrant asynchronous composition avoiding it](06-actor-wait-cycle.md) | 3 | M3 | executable (`Example06ActorWaitCycle`) |
 | 7 | [A value-version workflow that constructs replacements without changing existing values](07-value-versions.md) | 1 | M1 | executable (`Example07ValueVersions`) |
 | 8 | Passing a safe callable as captured data to a parallel collection callback | 4 | M4 | planned |
 | 9 | [Rejection of an ordinary captured block despite snapshot capture of its binding](09-captured-block-rejected.md) | 2 | M2 | executable (`Example09CapturedBlockRejected`) |
@@ -41,7 +42,7 @@ They arrive with the milestone that brings their facilities (see [../roadmap.md]
 | 19 | Descriptive conversion retaining a domain tag without pretending to preserve the original exception | 5 | M5 | planned |
 | 20 | Nontransactional Level 0 suffix recovery after an ordinary effect has become irreversible | 8 | M9 | after the first outcome |
 | 21 | [Observation-handle sharing without delegation of cancellation authority](21-observation-handle.md) | 2 | M2 | executable (`Example21ObservationHandle`) |
-| 22 | [Explicit cancellation-capability delegation](22-cancellation-delegation.md) | 2 | M2 | executable (`Example22CancellationDelegation`; errs until the cancellation capability and `awaitOutcome` land, WS-F2) |
+| 22 | [Explicit cancellation-capability delegation](22-cancellation-delegation.md) | 2 | M2 | executable (`Example22CancellationDelegation`) |
 | 23 | Partitioned initialization of an ancestor-created indexed object through temporary fresh-storage footprints | 4 | M4 | planned |
 | 24 | A later transactional candidate failure delayed by predecessor validation | 6 | M6 | planned |
 | 25 | Ordered aggregation with schedule-dependent failure membership | 6 | M6 | planned |
