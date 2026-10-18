@@ -912,6 +912,14 @@ once 0.1.0 is cut at milestone M7.
   25 of WS-D4's skeleton tests run (`Conformance-Structured`, `-Exhaustion`, `-Closures`), five
   of them with a change of the test: a skip before the scope opens, a start flag, one writer per
   log. The suite: 827 tests, 749 passing and 78 skipped.
+- M4 WS-F3 after merging main's 12b2e57 (WS-A6, WS-A7; ADR-018 "Implementation notes
+  (WS-F3)"): `RuntimeDiagnostics ledgerCounts`' `scopes` (element 13) counts the live task
+  scopes, collections and reductions; an invocation's pid as a lease holder comes from its scope
+  record (`Ledger::invocation_pid`); reductions and transfer collections start on WS-A7's
+  drivers; C-6-013, C-6-014 and X-27.6.10-04 run in the fault-injection build. WS-F3 adopts
+  WS-A6's proposal for the mandatory return's checkpoints — once per settling holder, under its
+  name —, built with F3.6, when structured children first hold leases. The suite: 839 tests, 761
+  passing and 78 skipped.
 
 ### Changed
 

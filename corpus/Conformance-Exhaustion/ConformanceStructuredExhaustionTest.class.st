@@ -222,7 +222,6 @@ ConformanceStructuredExhaustionTest >> testPostAdmissionFailureSettlesUnstartedI
 	the unfinished invocations incorporated; the invocation that could not materialise never ran,
 	those started are cancelled, those not started settle cancelled without running, no partial
 	result is answered, and the operation's records are gone."
-	self skip: 'needs WS-F3.3 and WS-F3.2 (ADR-018 N)'.
 	started := SharedStorage size: 8 initial: nil.
 	before := self footprint.
 	self failAt: #afterChildAcceptance class: #application operation: #collectionInvoke nth: 2 during: [
@@ -256,7 +255,6 @@ ConformanceStructuredExhaustionTest >> testPostAdmissionFailureDisposesOfEveryTr
 	had published was discarded — the ready, pending and live endpoint counts are those before
 	the operation and at most one unit per published invocation was discarded —, and its records
 	are gone."
-	self skip: 'needs WS-F3.5 (ADR-018 N)'.
 	published := SharedStorage size: 4 initial: nil.
 	before := self footprint.
 	self failAt: #afterChildAcceptance class: #application operation: #collectionInvoke nth: 3 during: [
@@ -288,7 +286,6 @@ ConformanceStructuredExhaustionTest >> testHandoffAssemblyFailureClaimsNothingAn
 	outcome is delivered: a CollectionFailure whose one operation-level failure has the reason
 	resultAssemblyExhaustion, with no child failure. The same operation succeeds afterwards and
 	answers the roots in input order, the invoker's to write."
-	self skip: 'needs WS-F3.5 (ADR-018 N)'.
 	before := self footprint.
 	self failAt: #duringTransferCollectionAssembly class: #application operation: #collectionHandoff during: [
 		outcome := [ (1 to: 3) parallelCollectTransfer: [ :i | TransferResult build: [ Array with: i ] ] ]

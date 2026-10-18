@@ -203,6 +203,11 @@ fn scopes_settle_their_forks_into_scoped_results_without_allocating() {
         11,
         "one failure, the first fork's: positions are 1-based"
     );
+    // `ledgerCounts`' element 13 counts the live scope records (ADR-018 J).
+    assert_eq!(
+        s.int("TaskScope run: [ :scope | RuntimeDiagnostics ledgerCounts at: 13 ]"),
+        1
+    );
     // Every record is freed: the forks' child records, the scope records.
     let counts = s.interp.ledger.counts();
     assert_eq!((counts.children, counts.scopes), (0, 0));

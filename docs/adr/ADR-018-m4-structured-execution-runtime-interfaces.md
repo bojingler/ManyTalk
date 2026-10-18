@@ -2572,14 +2572,15 @@ transfer collections disposed of first — and the process settles `Failed(VmFau
 
 **Tag credits (D.2).** Forks, invocations and independent children reserve their credits at
 admission (`reserve_tag_credits`, `ResourceExhausted` when the space cannot cover them) and hand
-them back on every refusal. Since M4.0's `home_tag` still creates the home region at
-materialisation, which takes a tag of its own, `Interpreter::credit_materialised` hands the credit
-back at once — the one place WS-A7 changes to keep it (`Process::tag_credit`, which settlement hands
-back when unspent, D.3). A collection's credits for positions that never materialised are counted in
-its record and handed back when the record is freed.
+them back on every refusal. Since M4.0's `home_tag` still created the home region at
+materialisation, which takes a tag of its own, `Interpreter::credit_materialised` handed the credit
+back at once in round 1 — the one place WS-A7 changes to keep it: since main's 12b2e57 it marks the
+credit held (`Process::tag_credit`), `home_tag` spends it at the child's first allocation, and
+settlement hands back an unspent one (D.3). A collection's credits for positions that never
+materialised are counted in its record and handed back when the record is freed.
 
 **Diagnostics.** `RuntimeDiagnostics scopes` answers read-only rows `{ kind. state. ownerPid.
-positions. unsettled. cancelled }`. `ledgerCounts` keeps its ten elements in round 1 (WS-A6 appends
+positions. unsettled. cancelled }`. `ledgerCounts` kept its ten elements in round 1 (WS-A6 appends
 the lease counts too; the five elements of J are appended once at the merge).
 
 **Collections (F.1–F.4, G.1's interim; F3.3).**
@@ -2598,7 +2599,8 @@ the lease counts too; the five elements of J are appended once at the merge).
   and materialises each). The materialisation takes a `creator` process to keep rooted — the owner
   at admission, the settled member at readiness —, which a driver, having no process, will replace.
   Until G.1, the owner materialises every ready position at admission and the worker whose
-  settlement made a reduction position ready materialises it after settlement proper. A
+  settlement made a reduction position ready materialises it after settlement proper; since
+  main's 12b2e57 WS-A7's drivers do both (`materialise_ready` requests them, A7.2). A
   materialisation the runtime cannot complete is an operation-level failure (Companion §4.5): the
   word is set and the claimed position settles cancelled with the others that never started.
 - **`#callbackStarted`** is arrived at by the corpus entry methods `SafeCallable >>
@@ -2617,7 +2619,8 @@ and then the elements, its node results in a runtime-protected Array. A node's i
 is judged with `validate_structured` for the pid of the node that consumes it (§12.6) — a refusal
 fails the producing node —, the root's with `validate_result` for the invoker, and the delivery
 answers the root's result. A settlement that brings a consumer its last operand makes it ready and
-the settling worker materialises it after settlement proper; a failed or cancelled node sets the
+the settling worker materialises it after settlement proper (since main's 12b2e57 it requests a
+driver when none is live); a failed or cancelled node sets the
 word, so its dependents settle cancelled without running and nothing substitutes an operand
 (F-34.3-070). Empty input answers `initial` after the operation's cancellation point.
 
@@ -2688,21 +2691,48 @@ as the specification describes it:
 **WS-D4's skeletons that run.** 25 of the 84 skeleton tests pass and no longer skip:
 `ConformanceScopeTest`'s F-34.3-071 to -075 and -076's boundary leg (6), every
 `ConformanceCollectionTest` (9) and `ConformanceTransferCollectionTest` (5) test,
-`ConformanceClosuresTest`'s F-34.3-039, and `ConformanceStructuredExhaustionTest`'s C-6-011 (2)
-and X-27.6.10-07 (2), which run in the fault-injection build. Five needed one of three changes
-of the test, not of the runtime: the three injection tests that open a scope skip before it opens
+`ConformanceClosuresTest`'s F-34.3-039, and `ConformanceStructuredExhaustionTest`'s C-6-011 (2) and
+X-27.6.10-07 (2), which run in the fault-injection build. Five needed one of three changes of the
+test, not of the runtime: the three injection tests that open a scope skip before it opens
 (`requireFaultInjection`), since a skip inside a scope's body ends the body with an unhandled
-exception, which the exit delivers as a `ScopeFailure` (§10.8); F-34.3-071's failer fails only
-once the sleeper runs inside its protected block (a flag) — under the reference executor's seed 1
-the scope cancelled the sleeper at its first send, before its `ensure:` existed, and the script
+exception, which the exit delivers as a `ScopeFailure` (§10.8); F-34.3-071's failer fails only once
+the sleeper runs inside its protected block (a flag) — under the reference executor's seed 1 the
+scope cancelled the sleeper at its first send, before its `ensure:` existed, and the script
 deadlocked; F-34.3-070's tree test logs the node (2, 3) apart from the other nodes, since two
 callbacks appending to one `SharedStorage` log at once lose an entry (an append is three cell
-accesses). C-6-013, C-6-014 and X-27.6.10-04 pass but for `ledgerCounts`' elements 11 to 15,
-which arrive with WS-A6's merge; the rest wait for WS-A6, WS-A8 and F3.6. Verification: the whole
-suite 827 tests (749 passing, 78 skipped) under each executor; the 25 and WS-F3's 60 over 300
-reference and 300 parallel seeds, in the fault-injection build over 100 parallel seeds, and under
-`MANYTALK_GC_STRESS` in debug builds (every allocation under the reference executor, 183 s; every third under the parallel
-executor over seeds 1–3, 240 s; the fault-injection build at every allocation, 201 s).
+accesses). C-6-013, C-6-014 and X-27.6.10-04 pass but for `ledgerCounts`' elements 11 to 15, which
+arrive with WS-A6's merge; the rest wait for WS-A6, WS-A8 and F3.6. Verification: the whole suite
+827 tests (749 passing, 78 skipped) under each executor; the 25 and WS-F3's 60 over 300 reference
+and 300 parallel seeds, in the fault-injection build over 100 parallel seeds, and under
+`MANYTALK_GC_STRESS` in debug builds (every allocation under the reference executor, 183 s; every
+third under the parallel executor over seeds 1–3, 240 s; the fault-injection build at every
+allocation, 201 s).
+
+**Main's 12b2e57 merged (WS-A6, WS-A7).** `ledgerCounts`' element 13 counts the live scope records —
+task scopes, collections and reductions (`LedgerCounts::scopes`) —, which WS-A6's fifteen elements
+left 0, so C-6-013, C-6-014 and X-27.6.10-04, which compare elements 1, 11 and 13 before and after
+an operation, run in the fault-injection build. An invocation's pid as a lease holder comes from its
+operation's pid block in the scope record (`Ledger::invocation_pid`, `base + position`), which
+`Interpreter::holder_pid` reads instead of the sweep of the lease slab WS-A6 used until the scope
+slab existed. Reductions and transfer collections run on WS-A7's drivers: `materialise_ready`, whose
+signature A7.2 kept, requests them at admission and at a reduction's readiness, so nothing of F3.4
+or F3.5 materialises outside a driver. *The mandatory return's checkpoints* (WS-D4's third question;
+WS-A6's proposal in its notes above): WS-F3 adopts the proposal. A settling child or invocation that
+holds a lease (`Interpreter::holds_leases`) arrives at `#leaseReturnBeforeAcceptance` once during
+its result assembly, where a hold parks the settlement as the escrow checkpoints do, and records
+`#leaseReturned` once after settlement proper without holding, under its own name — once per
+settling holder, not once per lease, so a script binds a role's first pass. No structured child the
+corpus makes holds a lease in round 1 (forks and invocations take plans with requests with F3.6), so
+both arrivals land with F3.6, together with the record of a pass that cannot hold, which I describes
+and `Scheduler::reach` does not offer yet; `Executor::settle_from` calls `return_all(holder)` once
+per settling child or invocation before its outcome is published (D.3), as before. Verification: the
+whole suite 839 tests (761 passing, 78 skipped) under each executor; the seed-7 `Scheduler` trace
+unchanged; WS-F3's tests and the skeletons it runs (106) over 300 reference and 300 parallel seeds,
+in the fault-injection build over 100 parallel seeds (99 passing, the 7 others waiting for F3.6, one
+also for WS-A8), and under `MANYTALK_GC_STRESS` in debug builds (every allocation under the
+reference executor, 187 s; every third under the parallel executor over seeds 1–3, 278 s; the
+fault-injection build at every allocation, 210 s), and the scope, collection and reduction tests
+over 1000 reference and 1000 parallel seeds.
 
 ## Implementation notes (WS-A7, slice A7.2, 2026-10-18)
 

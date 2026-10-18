@@ -417,14 +417,14 @@ A parallel collection is one scope record admitted at once (Companion §4.4): a 
 input snapshot, a result Array, a pid block and per position a state byte and the operands its
 invocation takes (`mt_ledger::Topology`). An invocation has no child record: its process is
 materialised when its position is claimed (`Ledger::claim_positions`,
-`Interpreter::materialise_invocation`; until WS-A7's drivers, at admission), carries
+`Interpreter::materialise_invocation`, by the operation's drivers), carries
 `Process.invocation`, enters at `SafeCallable >> privateCallback:` and settles into its position:
 its result judged for the invoker and written into the result Array, its failure into the
 aggregate. The invoker joins in the same `StructuredJoin` frame as a task scope's owner.
 A reduction is the same operation with readiness: a fold's position takes the previous position's
 result, a fixed tree's node its two operands' (leaves from the input snapshot, `initial` first),
-and the settlement that brings a node its last operand pushes it onto the record's ready stack;
-the settling worker materialises it after settlement proper.
+and the settlement that brings a node its last operand pushes it onto the record's ready stack
+and requests a driver when none is live.
 A transfer collection gives each position a private endpoint received by the invoking domain;
 its callbacks publish into escrow at their settlement, and the join hands every unit to the
 invoker in one world stop, all or none, or discards every escrowed unit before it delivers a

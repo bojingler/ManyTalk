@@ -46,9 +46,10 @@
 //! then the [`mt_ledger::Topology`] that says what each position combines and when it is ready.
 //! Invocations are compact positions (F.3): a position's process is materialised when it is
 //! claimed ([`Interpreter::materialise_invocation`], the interface WS-A7's drivers use with
-//! [`mt_ledger::Ledger::claim_positions`]); before G.1's drivers every ready position is claimed
-//! and materialised at admission and, for a reduction, by the worker whose settlement made it
-//! ready (`Executor::settle_from`). An invocation enters at `SafeCallable >>
+//! [`mt_ledger::Ledger::claim_positions`]): the admission requests the operation's drivers, and a
+//! settlement that makes a reduction position ready requests one when none is live
+//! (`Interpreter::materialise_ready`; the drivers run in `Executor::run_driver`, G.1). An
+//! invocation enters at `SafeCallable >>
 //! privateCallback:`… , which arrives at `#callbackStarted` before the callback runs. The join is
 //! the `StructuredJoin` frame; it arrives at `#collectionAdmitted` on its first step (a hold there
 //! cannot re-execute the admission).
@@ -2157,8 +2158,8 @@ pub fn prim_reduction_run(
     admit_operation(interp, heap, process, call, kind, Some(1), 3)
 }
 
-/// The one admission of a collection or reduction (F.2; Companion §4.4) and the materialisation
-/// of its ready positions (G.1's interim), then the join frame. `initial_arg` is a reduction's
+/// The one admission of a collection or reduction (F.2; Companion §4.4), the drivers of its
+/// ready positions requested (G.1), then the join frame. `initial_arg` is a reduction's
 /// `initial` argument index, `plan_arg` the plan's.
 fn admit_operation(
     interp: &mut Interpreter,

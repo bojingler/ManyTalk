@@ -521,7 +521,9 @@ executor. Round 2 (WS-F3.6) brings plans with requests, `ChildAuthority`'s lease
 lending and structured work in turns. After the round WS-F3 answered WS-D4's questions —
 failure positions are 1-based, a scope's exit is a cancellation point, a request held at a
 transfer collection's handoff is accepted by the join — and 25 of WS-D4's skeleton tests run
-(827 tests, 749 passing and 78 skipped).
+(827 tests, 749 passing and 78 skipped). With WS-A6 merged, `ledgerCounts` counts the live scope
+records, three more skeleton tests run (C-6-013, C-6-014, X-27.6.10-04) and reductions and transfer
+collections start on WS-A7's drivers; the suite counts 839 tests (761 passing, 78 skipped).
 
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;

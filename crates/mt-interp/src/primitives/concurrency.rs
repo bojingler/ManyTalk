@@ -507,8 +507,9 @@ pub fn processes_snapshot(
 /// `{ children. childrenCapacity. endpoints. endpointsCapacity. pendingEndpoints.
 /// readyEndpoints. abandonedEndpoints. discardedUnits. regions. sharedStorages. leases.
 /// leasesCapacity. scopes. aggregatesCapacity. temporaryFootprints }` (ADR-018 J: the last five
-/// appended in M4, so earlier indices keep their meaning; `scopes` is WS-F3's and
-/// `temporaryFootprints` WS-A8's to count, 0 until their slabs exist).
+/// appended in M4, so earlier indices keep their meaning; `scopes` counts the live scope records
+/// — task scopes, collections and reductions —, `temporaryFootprints` is WS-A8's to count, 0
+/// until its slab exists).
 pub fn ledger_counts(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -530,7 +531,7 @@ pub fn ledger_counts(
         0,
         counts.leases,
         counts.leases_capacity,
-        0,
+        counts.scopes,
         interp.ledger.capacities().aggregates,
         0,
     ];

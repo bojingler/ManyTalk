@@ -22,9 +22,9 @@
 //!   arbitration ([`Aggregate::arbitrate`]: failure, with or without cancellation, over
 //!   cancellation over success) and wakes the owner.
 //! - **Claims** ([`crate::Ledger::claim_positions`]): the ready positions, in readiness order
-//!   (ascending position for a collection), handed to whoever materialises them — the owner at
-//!   admission and the settling worker at readiness in round 1, WS-A7's drivers from A7.2 on
-//!   (G.1). Claiming allocates nothing: the ready positions form an intrusive stack.
+//!   (ascending position for a collection), handed to the operation's drivers, which
+//!   materialise them (G.1, WS-A7's `Executor::run_driver`). Claiming allocates nothing: the
+//!   ready positions form an intrusive stack.
 //! - **Exit** ([`crate::Ledger::free_scope`]): the owner frees the record once it has copied
 //!   what it keeps; D.6 frees the records of an owner that ended fatally after their members
 //!   settled ([`crate::Ledger::scopes_owned_by`]).
@@ -915,6 +915,18 @@ impl Ledger {
             .map(f)
     }
 
+    /// The pid of position `position` of the collection or reduction `idx` — its operation's
+    /// pid block, `base + position` (F.2) —, whether or not it has been materialised; `None`
+    /// for a stale index, a task scope (its forks are children) or a position beyond the count.
+    /// Allocates nothing (a lease holder's pid at a mandatory return, B.6).
+    pub fn invocation_pid(&self, idx: ScopeIdx, position: u32) -> Option<Pid> {
+        self.with_scope(idx, |r| {
+            (r.kind != ScopeKind::Forks && position < r.count)
+                .then(|| Pid(r.base_pid.0 + u64::from(position)))
+        })
+        .flatten()
+    }
+
     /// The state of scope `idx`, or `None` once its record is freed.
     pub fn scope_state(&self, idx: ScopeIdx) -> Option<ScopeState> {
         self.with_scope(idx, ScopeRecord::state)
@@ -1392,6 +1404,36 @@ mod tests {
         assert_eq!(ledger.scope_count(), 0);
         assert_eq!(ledger.scope_state(idx), None);
         assert!(ledger.reserve(ONE_SCOPE).is_ok(), "capacity returned");
+    }
+
+    #[test]
+    fn an_invocations_pid_is_its_place_in_the_pid_block() {
+        // B.6's mandatory return reads a lease-holding invocation's pid here (WS-A6).
+        let ledger = Ledger::new(Capacities::default());
+        let mut reservation = ledger.reserve(ONE_SCOPE).unwrap();
+        let collection = ledger.accept_scope(
+            &mut reservation,
+            init(ScopeKind::Collect, Topology::collection(3)),
+        );
+        drop(reservation);
+        assert_eq!(ledger.invocation_pid(collection, 0), Some(Pid(100)));
+        assert_eq!(ledger.invocation_pid(collection, 2), Some(Pid(102)));
+        assert_eq!(
+            ledger.invocation_pid(collection, 3),
+            None,
+            "beyond the count"
+        );
+        let mut reservation = ledger.reserve(ONE_SCOPE).unwrap();
+        let scope = ledger.accept_scope(
+            &mut reservation,
+            init(ScopeKind::Forks, Topology::default()),
+        );
+        drop(reservation);
+        assert_eq!(
+            ledger.invocation_pid(scope, 0),
+            None,
+            "a task scope's forks are children, not invocations"
+        );
     }
 
     #[test]
