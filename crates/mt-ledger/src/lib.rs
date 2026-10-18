@@ -44,13 +44,17 @@
 //!   machinery above. A terminated actor's record is reclaimed once nothing holds it, and its
 //!   slot is reused under the next generation, so an [`mt_core::ActorId`] is a slot and a
 //!   generation like a [`ChildIdx`] (ADR-017 amendment "M4 slice 0").
-//! - The vocabulary of structured execution (ADR-018 A.5, slice M4.0; declarations only):
-//!   [`LeaseRecord`] with its [`LeaseKind`], [`GrantClass`], [`LeaseState`], [`Holder`] and
-//!   [`Issuer`] (module `leases`, B.2), [`ScopeRecord`] with its inline [`Aggregate`] (module
-//!   `scopes`, E.2, D.5), the capacities [`Capacities::leases`] and [`Capacities::aggregates`]
-//!   (`--ledger-leases`, `--ledger-aggregates`) and the widened [`Plan`], whose lease and scope
-//!   counts [`Ledger::reserve`] commits against them. WS-A6 and WS-A8 add the lease slab, WS-F3
-//!   the scope slab; nothing accepts a lease or a scope record yet.
+//! - The vocabulary of structured execution (ADR-018 A.5, slice M4.0): [`LeaseRecord`] with
+//!   its [`LeaseKind`], [`GrantClass`], [`LeaseState`], [`Holder`] and [`Issuer`] (module
+//!   `leases`, B.2), [`ScopeRecord`] with its inline [`Aggregate`] (module `scopes`, E.2, D.5),
+//!   the capacities [`Capacities::leases`] and [`Capacities::aggregates`] (`--ledger-leases`,
+//!   `--ledger-aggregates`) and the widened [`Plan`], whose lease and scope counts
+//!   [`Ledger::reserve`] commits against them. WS-A6 and WS-A8 add the lease slab. WS-F3 added
+//!   the scope slab (module `scopes`): [`Ledger::accept_scope`], the forks of a task scope
+//!   ([`Ledger::accept_fork`], their position in [`ChildRecord::position`]), the allocation-free
+//!   [`Ledger::settle_member`] and [`Ledger::cancel_scope`] with the aggregate's retention rule
+//!   and §8.9's arbitration, the readiness of a reduction's positions ([`Topology`]) and
+//!   [`Ledger::claim_positions`], the interface WS-A7's drivers use.
 //!
 //! # Invariants maintained
 //!
@@ -91,8 +95,9 @@ pub use actors::{
 };
 pub use leases::{GrantClass, Holder, Issuer, LeaseKind, LeaseRecord, LeaseState};
 pub use scopes::{
-    AGGREGATE_ENTRIES, Aggregate, CancelInfo, FailureEntry, PositionState, RecordedOutcome,
-    ScopeKind, ScopeRecord, ScopeState,
+    AGGREGATE_ENTRIES, Aggregate, CancelInfo, CancelSource, FailureEntry, LEAF, MemberSettled,
+    NO_POSITION, OPERATION_ENTRIES, PositionState, RecordedOutcome, ScopeInfo, ScopeInit,
+    ScopeKind, ScopeRecord, ScopeState, Topology,
 };
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -835,6 +840,8 @@ pub struct ChildRecord {
     pub parent: Option<ChildIdx>,
     /// The task scope whose fork this record is (ADR-018 E.2; `mt_core::ScopeIdx` since M4.0).
     pub scope: Option<ScopeIdx>,
+    /// The fork's position in its scope (aggregation order, §27.6.6), when `scope` is set.
+    pub position: u32,
     /// The next record of a scope's fork chain (ADR-018 E.2).
     pub settle_next: Option<ChildIdx>,
     /// The actor this record is a message of (ADR-017 A.2): the init message, a one-way send
@@ -1086,6 +1093,12 @@ impl<T> Slab<T> {
         Some((index, entry.generation))
     }
 
+    /// The generation and record at `slot`, if it holds a live record (a walk over the slots).
+    pub fn entry_at(&self, slot: u32) -> Option<(u32, &T)> {
+        let entry = self.entries.get(slot as usize)?;
+        entry.value.as_ref().map(|v| (entry.generation, v))
+    }
+
     /// The record at `slot` if its generation is `generation`.
     pub fn get(&self, slot: u32, generation: u32) -> Option<&T> {
         let entry = self.entries.get(slot as usize)?;
@@ -1244,8 +1257,8 @@ pub struct Reservation<'l> {
     /// Lease capacity committed against [`Capacities::leases`] (ADR-018 A.5); the lease slab
     /// that accepts it arrives with WS-A6.
     leases: u32,
-    /// Scope capacity committed against [`Capacities::aggregates`] (ADR-018 A.5); the scope
-    /// slab that accepts it arrives with WS-F3.
+    /// Scope capacity committed against [`Capacities::aggregates`] (ADR-018 A.5), accepted by
+    /// [`Ledger::accept_scope`].
     scopes: u16,
     /// The child shard the reserved children are accepted into.
     shard: usize,
@@ -1298,6 +1311,7 @@ impl Drop for Reservation<'_> {
                 .fetch_sub(self.leases, Ordering::AcqRel);
         }
         if self.scopes > 0 {
+            ledger.release_scope_slots(u32::from(self.scopes));
             ledger
                 .committed_scopes
                 .fetch_sub(u32::from(self.scopes), Ordering::AcqRel);
@@ -1423,6 +1437,8 @@ pub struct LedgerCounts {
     pub reserved_children: u32,
     /// Endpoint capacity reserved but not accepted.
     pub reserved_endpoints: u32,
+    /// Live scope records: task scopes, collections and reductions (ADR-018 E.2).
+    pub scopes: u32,
 }
 
 /// The admission ledger (ADR-011 C.3, G).
@@ -1438,8 +1454,10 @@ pub struct Ledger {
     committed_endpoints: AtomicU32,
     /// Leases reserved (ADR-018 A.5; live ones from WS-A6).
     committed_leases: AtomicU32,
-    /// Scope records reserved (ADR-018 A.5; live ones from WS-F3).
+    /// Scope records live or reserved (ADR-018 A.5, E.2).
     committed_scopes: AtomicU32,
+    /// The scope records (ADR-018 E.2; module `scopes`).
+    scopes: Mutex<scopes::ScopeSlab>,
     attempts: Mutex<AttemptLog>,
     /// Whether [`Ledger::check`] logs attempts (the `fault-injection` build, or a test).
     attempt_logging: AtomicBool,
@@ -1475,6 +1493,7 @@ impl Ledger {
             committed_endpoints: AtomicU32::new(0),
             committed_leases: AtomicU32::new(0),
             committed_scopes: AtomicU32::new(0),
+            scopes: Mutex::new(scopes::ScopeSlab::default()),
             attempts: Mutex::new(AttemptLog {
                 entries: Vec::with_capacity(ATTEMPT_LOG_LIMIT),
                 next: 0,
@@ -1491,6 +1510,7 @@ impl Ledger {
             drop(lock(shard));
         }
         drop(lock(&ledger.endpoints));
+        drop(lock(&ledger.scopes));
         drop(lock(&ledger.attempts));
         ledger
     }
@@ -1661,6 +1681,9 @@ impl Ledger {
             let total = slab.slab.len() + slab.reserved as usize;
             slab.slab.ensure_capacity(total);
         }
+        if scopes > 0 {
+            self.reserve_scope_slots(scopes);
+        }
         Ok(Reservation {
             ledger: self,
             children: plan.children,
@@ -1703,6 +1726,7 @@ impl Ledger {
             result_mode: init.result_mode,
             parent: init.parent,
             scope: None,
+            position: 0,
             settle_next: None,
             actor: init.actor,
         };
@@ -2005,6 +2029,8 @@ impl Ledger {
                     let shard = lock(shard);
                     (live + shard.slab.len() as u32, reserved + shard.reserved)
                 });
+        // The scope lock before the endpoint lock (D.1's order).
+        let scopes = self.scope_count();
         let endpoints = lock(&self.endpoints);
         let count_state =
             |s: EndpointState| endpoints.iter().filter(|e| e.state() == s).count() as u32;
@@ -2019,6 +2045,7 @@ impl Ledger {
             discarded_units: self.discarded_units.load(Ordering::Relaxed),
             reserved_children,
             reserved_endpoints: endpoints.reserved,
+            scopes,
         }
     }
 
@@ -2032,6 +2059,7 @@ impl Ledger {
         for record in lock(&self.endpoints).iter_mut() {
             record.trace(visitor);
         }
+        self.trace_scopes(visitor);
         self.trace_actors(visitor);
     }
 }

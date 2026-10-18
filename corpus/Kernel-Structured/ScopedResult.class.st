@@ -12,8 +12,7 @@ BoundaryViolation (§10.3: borrowed authority must not escape).
 My first four slots are those of a Future — the child's record, the state, the outcome and the
 origin of a packed minimal failure — so settlement publishes into both alike; then the scope,
 the fork's position and the owner (mt_core::layout::scoped_result). I am runtime-protected and
-owner-bound like my scope (§10.9): every observation checks the owner first. Not available
-before ADR-018's round 1 (WS-F3)."
+owner-bound like my scope (§10.9): every observation checks the owner first."
 Class {
 	#name : #ScopedResult,
 	#superclass : #IdentityObject,
@@ -31,7 +30,7 @@ ScopedResult >> value [
 	"The child's result once the scope has settled; ScopeStateError before, NoResult for a
 	failed or cancelled child (§10.3)."
 	<primitive: #scopedResultValue>
-	^ self error: 'ScopedResult value is not available yet (primitive #scopedResultValue, ADR-018 E.7)'
+	^ self primitiveFailed
 ]
 
 { #category : #observing }
@@ -39,5 +38,5 @@ ScopedResult >> outcome [
 	"The child's Outcome as data once the scope has settled (§9.8, §10.3); ScopeStateError
 	before."
 	<primitive: #scopedResultOutcome>
-	^ self error: 'ScopedResult outcome is not available yet (primitive #scopedResultOutcome, ADR-018 E.7)'
+	^ self primitiveFailed
 ]

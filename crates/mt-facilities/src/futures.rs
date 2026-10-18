@@ -404,6 +404,22 @@ pub fn future_await_outcome(
     if let Some(out) = park_while_pending(interp, heap, process, call, future)? {
         return Ok(out);
     }
+    match outcome_of_receiver(interp, heap, process, call)? {
+        Some(outcome) => ret(outcome),
+        None => fail(),
+    }
+}
+
+/// A fresh read-only `Outcome` over the terminal handle that is `call`'s receiver — a
+/// `future_object` or a `scoped_result`, whose `STATE`, `OUTCOME` and `ORIGIN` slots coincide
+/// (ADR-018 A.2) — or `None` for a handle that is not terminal (§9.8.2, §9.8.4; ADR-018 E.7).
+pub(crate) fn outcome_of_receiver(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Result<Option<Oop>, VmError> {
+    let future = call.receiver(process);
     let symbols = interp.outcome_symbols();
     let state = handle_state(heap, future)?;
     // Interning `#succeeded` and materialising a packed record allocate, and an allocation may
@@ -423,7 +439,7 @@ pub fn future_await_outcome(
         let payload = cancellation_payload(interp, heap, process, future, fo::OUTCOME, fo::ORIGIN)?;
         (interp.outcome_symbols().cancelled, payload)
     } else {
-        return fail();
+        return Ok(None);
     };
     debug_assert!(
         [b"succeeded".as_slice(), b"failed", b"cancelled"]
@@ -458,5 +474,5 @@ pub fn future_await_outcome(
     )?;
     // A read-only wrapper (tag VALUE): every holder may read it and it passes every boundary.
     heap.set_tag(outcome, Tag::VALUE);
-    ret(outcome)
+    Ok(Some(outcome))
 }

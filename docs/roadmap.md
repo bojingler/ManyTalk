@@ -432,6 +432,17 @@ build found a stale reference in `Future >> awaitOutcome` that predates the slic
 unchanged, and the stage-3 gate at `--require-soak 100` (98 rows). Round 1 (WS-A6, WS-A8 from
 A6.2, WS-F3, WS-A7, WS-D4) starts from here.
 
+WS-F3 progress (round 1, 2026-10-18; ADR-018 "Implementation notes (WS-F3)"). F3.1–F3.2, task
+scopes: done. `TaskScope run:`, `fork:`, `forkAll:`, `join`, `state`, `ScopedResult >> value` and
+`outcome` run over the ledger's scope records: forks poll their scope's cancellation word, joins
+accept the owner's cancellation without abandoning the wait, the aggregate keeps 16 failures by
+position, every delivery follows §8.9, the exit protocol of §10.8 turns a body's `Error` into a
+`ScopeFailure` below the scope's boundary, rows 1, 2 and 7 of §27.6.10 hold, and a process that
+ends fatally settles its structured children first (D.6). Children inherit the admissible dynamic
+bindings (E.9, independent children too) and admissions secure tag credits (D.2). `TaskScopeTest`
+(28 tests) passes in both executors, over 1000 parallel seeds and under collector stress. Plans
+with requests wait for WS-F3.6.
+
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;
 Companion §6 structured-admission bullets; §33.6 examples 1–3, 8, 12–14, 23, 27–29;

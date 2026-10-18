@@ -40,13 +40,17 @@
 //!   ([`Process::take_last_wait`]). Diagnostics report the reason's kind only, never a record
 //!   index or a worker. The park itself is a `Resend` native frame ([`NativeKind::Resend`],
 //!   ADR-011 B.2): no Rust frame lives across the suspension.
-//! - **Structured execution** (ADR-018 A.4, slice M4.0; declarations only): a scope's owner
-//!   waits on [`WaitReason::Scope`], a lease's returner on [`WaitReason::Lease`] (both named by
-//!   their `mt_core` indices); a callback invocation carries its operation and position in
+//! - **Structured execution** (ADR-018 A.4; WS-F3): a scope's owner waits on
+//!   [`WaitReason::Scope`], a lease's returner on [`WaitReason::Lease`] (both named by their
+//!   `mt_core` indices); a callback invocation carries its operation and position in
 //!   [`Process::invocation`]; a structured child polls its scope's cancellation word as its own,
 //!   sticky ([`Cancellation::sticky`], E.4); the scope boundary is [`Marker::ScopeBoundary`] on a
-//!   [`NativeKind::ScopeExit`] frame (E.6), and collections and reductions join in a
-//!   [`NativeKind::StructuredJoin`] frame (E.5). Nothing creates them before WS-F3.
+//!   [`NativeKind::ScopeExit`] frame in [`ScopePhase::Body`] (E.6), whose exit protocol
+//!   ([`ScopePhase::Exit`]) runs masked; `TaskScope >> join` and the collections and reductions
+//!   join in a [`NativeKind::StructuredJoin`] frame (E.5), masked from its push to its pop, which
+//!   accepts the owner's cancellation itself ([`Cancellation::accept_in_join`]) when the owner
+//!   was unmasked as it began. A child's admission secures a tag credit ([`Process::tag_credit`],
+//!   ADR-018 D.2, G.3).
 
 mod frame;
 
@@ -61,8 +65,8 @@ use mt_core::{
 use mt_heap::Roots;
 
 pub use frame::{
-    FaultCompletion, Frame, FrameKind, FrameRef, Marker, NativeKind, Pending, TempLocation,
-    Termination,
+    ExitTransfer, FaultCompletion, Frame, FrameKind, FrameRef, Marker, NativeKind, Pending,
+    ScopePhase, TempLocation, Termination,
 };
 pub use mt_ledger::{MessageKind, WaitList};
 
@@ -209,7 +213,19 @@ impl Cancellation {
     /// not masked and this process has not accepted it yet. A plain word is consumed; a sticky
     /// one stays set for the other members, and this process records that it accepted it.
     pub fn accept(&mut self) -> bool {
-        if self.mask_depth != 0 || !self.is_requested() {
+        if self.mask_depth != 0 {
+            return false;
+        }
+        self.accept_in_join()
+    }
+
+    /// The acceptance of a structured join or a scope's exit (ADR-018 E.5, §10.7): the join
+    /// raised the mask itself so that no safepoint unwinds the owner out of its wait, and accepts
+    /// a recorded request as C — consumed like [`accept`](Self::accept) — when the owner was
+    /// unmasked as the join began (the caller decides that). `true` iff a request was recorded and
+    /// not accepted yet.
+    pub fn accept_in_join(&mut self) -> bool {
+        if !self.is_requested() {
             return false;
         }
         if self.sticky {
@@ -305,6 +321,12 @@ pub struct Process {
     /// (ADR-018 A.4, F.3), fixed when the invocation materialises; `None` for every other
     /// process. A fork keeps [`child`](Self::child) instead, and its record names the scope.
     pub invocation: Option<(ScopeIdx, u32)>,
+    /// Whether the process holds an unspent tag credit its admission secured (ADR-018 D.2,
+    /// G.3): the tag of the home region it creates should it ever allocate in its default
+    /// domain. Settlement hands an unspent credit back (D.3). Since M4.0's `home_tag` still
+    /// creates the region eagerly, a materialisation spends the credit at once and this stays
+    /// `false` until WS-A7 makes the region lazy.
+    pub tag_credit: bool,
     generation: u64,
 }
 
@@ -335,6 +357,7 @@ impl Process {
             transfer_endpoint: None,
             turn: None,
             invocation: None,
+            tag_credit: false,
             generation: 0,
         }
     }
@@ -409,12 +432,18 @@ impl Process {
     }
 
     /// The bounded, non-allocating hook of a native frame that is leaving the stack: releases
-    /// the cancellation mask held for a running cleanup, restores the allocation domain of a
-    /// native `allocateDuring:` (§4.12.2 mandatory cleanup).
+    /// the cancellation mask held for a running cleanup, a structured join or a scope's exit
+    /// (ADR-018 E.5–E.6), restores the allocation domain of a native `allocateDuring:` (§4.12.2
+    /// mandatory cleanup).
     pub fn run_drop_hook(&mut self, frame: &Frame) {
         if let FrameKind::Native(kind) = frame.kind {
             match kind {
-                NativeKind::UnwindContinue(_) => {
+                NativeKind::UnwindContinue(_)
+                | NativeKind::StructuredJoin { .. }
+                | NativeKind::ScopeExit {
+                    phase: ScopePhase::Exit { .. },
+                    ..
+                } => {
                     self.cancel.mask_depth = self.cancel.mask_depth.saturating_sub(1);
                 }
                 NativeKind::AllocateDuring { depth } => self.restore_allocation(depth as usize),
@@ -909,5 +938,70 @@ mod tests {
         assert!(second.accept(), "the other member still receives it");
         let mut late = Cancellation::sticky(word);
         assert!(late.accept(), "a member that polls later sees the request");
+    }
+
+    #[test]
+    fn a_join_accepts_under_its_own_mask_and_its_frames_release_it() {
+        // ADR-018 E.5: the join raises the mask so no safepoint unwinds the owner out of its
+        // wait, and accepts the request itself; the frames' drop hooks release the mask.
+        let mut p = process();
+        p.cancel.mask_depth = 1;
+        p.cancel.request();
+        assert!(!p.cancel.accept(), "masked: a safepoint does not deliver");
+        assert!(
+            p.cancel.accept_in_join(),
+            "the join accepts under its own mask"
+        );
+        assert!(!p.cancel.is_requested() && !p.cancel.accept_in_join());
+        let word = Arc::new(AtomicBool::new(true));
+        let mut member = Cancellation::sticky(Arc::clone(&word));
+        member.mask_depth = 1;
+        assert!(member.accept_in_join());
+        assert!(word.load(Ordering::Relaxed), "a sticky word stays set");
+        p.stack.push(int(0));
+        let scope = ScopeIdx::new(1, 0);
+        p.push_native_fresh(
+            NativeKind::StructuredJoin {
+                scope,
+                accepts: true,
+            },
+            Marker::RuntimeCleanup,
+            int(1),
+        );
+        p.cancel.mask_depth += 1;
+        p.push_native_fresh(
+            NativeKind::ScopeExit {
+                scope,
+                phase: ScopePhase::Exit {
+                    transfer: ExitTransfer::Pending(Pending::Return {
+                        home: FrameRef {
+                            index: 0,
+                            generation: 0,
+                        },
+                        value: int(7),
+                    }),
+                    accepts: false,
+                },
+            },
+            Marker::RuntimeCleanup,
+            int(2),
+        );
+        assert_eq!(p.cancel.mask_depth, 2);
+        let mut visited = Vec::new();
+        p.frames[1].trace(&mut |oop| visited.push(*oop));
+        assert!(visited.contains(&int(7)), "the pending transfer is a root");
+        p.drop_all_frames();
+        assert_eq!(p.cancel.mask_depth, 0, "both frames released their mask");
+        p.push_native_fresh(
+            NativeKind::ScopeExit {
+                scope,
+                phase: ScopePhase::Body,
+            },
+            Marker::ScopeBoundary,
+            int(3),
+        );
+        p.drop_all_frames();
+        assert_eq!(p.cancel.mask_depth, 0, "a body's exit frame holds no mask");
+        assert!(!p.tag_credit);
     }
 }

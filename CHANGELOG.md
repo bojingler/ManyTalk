@@ -724,6 +724,34 @@ once 0.1.0 is cut at milestone M7.
   `AllocationDelegationDepthExceeded`, as skeletons; `tools/stage_plan.py` `STAGES[4]` with an
   empty `conformance/stage4-plan.toml`. No structured operation runs yet; the suite's counts are
   unchanged.
+- M4 WS-F3.1–F3.2, task scopes (ADR-018 E, D.3, D.5–D.6, J; "Implementation notes (WS-F3)"):
+  `TaskScope run:` admits a scope record with its inline aggregate (`--ledger-aggregates`), the
+  owner's dynamic-binding snapshot and a preallocated minimal `ScopeFailure`, and runs its block
+  above the scope's exit frame; `fork:` and `forkAll:` (all or none) admit structured children —
+  the owner only, an open scope, the captures judged for the structured recipient, a child record,
+  a tag credit and a `ScopedResult` each, `#scopeForkBeforeAcceptance` and `#scopeForkAccepted` —
+  that poll the scope's sticky cancellation word, run in the owner's band and pool and start from
+  the inheritable bindings of the snapshot; `join` closes the scope and waits masked in a
+  `StructuredJoin` frame, accepting the owner's cancellation as C without abandoning the wait
+  (`#scopeJoinParked`), then delivers the recorded outcome by §8.9 — the scope, a fresh
+  `ScopeFailure` over the identical failures Array (K = 16 retained by position, the rest counted,
+  operation-level failures apart, the incorporated cancellation), or outcome-mediated
+  cancellation; repeated joins re-observe it. The exit protocol of §10.8: the unwinder stops at
+  the scope's boundary, handler search for an `Error` does not cross it (the children are
+  cancelled and settled and a `ScopeFailure` whose cause is the error is signalled from below the
+  boundary, with only the child failures no join delivered), a caught join failure is not
+  signalled again, a valid return completes after settlement. `ScopedResult >> value` and
+  `outcome` (owner only; `ScopeStateError` before settlement, `NoResult` for a failed or cancelled
+  fork); `TaskScope >> state`; `ChildAuthority` for a fork block that takes one (empty until
+  WS-F3.6); `RuntimeDiagnostics scopes`. A child's failure or cancellation, the owner's accepted
+  cancellation and a body failure cancel the unfinished children. Rows 1, 2 and 7 of §27.6.10
+  (`ScopeRun`, `ScopeFork`, `AggregateBuild`). D.6: a process that ends in a fatal error cancels
+  and settles the structured operations it owns before it settles, freeing their records.
+  `childCreate` now starts an independent child from its creator's inheritable bindings (E.9) and
+  secures a tag credit (D.2). The ledger's scope slab (`Ledger::accept_scope`, `accept_fork`,
+  `settle_member`, `cancel_scope`, `claim_positions` over a `Topology` of operands and readiness)
+  and `Scheduler::next_pids`. `TaskScopeTest` (28 tests, 3 of them under the fault-injection
+  build).
 
 ### Changed
 

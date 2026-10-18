@@ -337,6 +337,24 @@ and `validate_structured` (`mt-authority`); the fallible allocation path
 which settlement calls, as a stub (`mt-interp`); the structured primitive rows registered failing
 (`mt_interp::structured`, `mt_facilities::structured`); the `Kernel-Structured` skeleton.
 
+**Structured execution (WS-F3, round 1, built 2026-10-18).** A structured operation is a scope
+record in the ledger (`mt_ledger::scopes`): its owner, the cancellation word every member polls
+as its own, sticky (`Cancellation::sticky`), its members by position, the unsettled count, the
+inline aggregate — the earliest 16 failures by position whatever their arrival order, the rest
+counted, operation-level failures apart —, the recorded outcome of §8.9 and the owner's waiters.
+A task scope's forks are child records that name the scope and their position; each fork's
+settlement (`Executor::settle_from`, D.3) returns its leases, hands back an unspent tag credit,
+publishes its outcome into its `ScopedResult` and then records it in the scope, a failure or a
+cancellation setting the word, which wakes the running members. The owner joins in a
+`StructuredJoin` native frame, masked from its push to its pop, that accepts the owner's own
+cancellation as C (`Cancellation::accept_in_join`) and parks on `WaitReason::Scope` until the
+scope has settled. `TaskScope run:` runs its block above a `ScopeExit` frame: the unwinder stops
+there as at an `ensure:` (`structured::innermost_boundary`), handler search for an `Error` stops at
+its `ScopeBoundary` marker, and the frame's exit protocol settles the children and completes,
+replaces or delivers the transfer by §10.8 (`mt_interp::structured`). A process that ends in
+`Step::Error` while it owns structured operations parks its settlement until their members have
+settled (D.6).
+
 ## 5. Transactions (ADR-006)
 
 Instrumentation follows authority: only storage that two executions can hold authority over at

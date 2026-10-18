@@ -115,9 +115,16 @@ fn wait_edge(
                 .flatten();
             edge.known = true;
         }
-        // A lease return and a scope's join are followed from WS-A6 and WS-F3 on (ADR-018 J).
+        // A join or a scope's exit waits for the scope's members: a known edge to the first one
+        // that has not settled (ADR-018 J).
+        WaitReason::Scope(scope) => {
+            if let Some(member) = ledger.with_scope(scope, |r| r.first_unsettled()).flatten() {
+                edge.target_pid = Some(member);
+                edge.known = true;
+            }
+        }
+        // A lease return is followed from WS-A6 on (ADR-018 J).
         WaitReason::Lease(_)
-        | WaitReason::Scope(_)
         | WaitReason::Checkpoint(_)
         | WaitReason::Service(_)
         | WaitReason::Sleep(_) => {}
