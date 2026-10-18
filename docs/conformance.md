@@ -51,7 +51,7 @@ layout. Every tool answers `--help`.
 | `python3 tools/conformance_sync.py --check` | Fail when a selector in the matrix is not defined in the corpus, a pragma names an unknown ID, a pragma is malformed, a selector is defined twice, or `--sync` would change the matrix; hand-linked Rust test names (`mt-conformance::<module>::<test>`) are kept by `--sync` and exempt from the corpus lookup |
 | `python3 tools/conformance_sync.py --report` | Per-stage counts of rows with and without tests and their statuses |
 | `python3 tools/conformance_results.py RESULTS.json [...]` | Set `passing`/`failing` from one or more results files (schema below); a `skipped` test is listed with its reason and never counts as passing; `--stage N` additionally fails unless every row of stage 1..N is passing; `--require-mode reference\|parallel` fails unless every file declares that `run.mode`, and the comma list `reference,parallel` admits either mode and requires each to be present (both executors ran; the worst outcome over both decides every row); `--require-soak N` fails unless every test of the gated stages passed with `seeds_run >= N` or is skipped with a message; `--dry-run` reports without writing |
-| `python3 tools/stage_plan.py --stage N [--check]` | Report the stage-N plan (`conformance/stageN-plan.toml`, sections "Stage 2 plan" and "Stage 3 plan" below; stage 4's vocabulary is ADR-018 M.4 and its plan is committed empty until WS-D4 fills it) per test form, package, facility, stream and — for stages 3 and 4 — runtime checkpoint; `--check` fails when the plan and the stage-N rows of the matrix disagree, an entry is malformed against the stage's vocabulary (`STAGES` in the tool), or an `interleaving` row lists fewer matrix tests than orders (covered by the tools' tests) |
+| `python3 tools/stage_plan.py --stage N [--check]` | Report the stage-N plan (`conformance/stageN-plan.toml`, sections "Stage 2 plan", "Stage 3 plan" and "Stage 4 plan" below; stage 4's vocabulary is ADR-018 M.4) per test form, package, facility, stream and — for stages 3 and 4 — runtime checkpoint; `--check` fails when the plan and the stage-N rows of the matrix disagree, an entry is malformed against the stage's vocabulary (`STAGES` in the tool), or an `interleaving` row lists fewer matrix tests than orders (covered by the tools' tests) |
 | `python3 tools/stage2_plan.py [--check]` | The same for stage 2 under the tool's original name (`stage_plan.py --stage 2`) |
 | `python3 -B -m unittest discover -s tools/tests` | The tools' own tests (fixtures with small corpus trees and matrices; gate in `scripts/check.sh`) |
 
@@ -437,7 +437,7 @@ orders of an interleaving row (one test method each).
 | ID | Facility | Form | Blocked by | Sketch |
 |---|---|---|---|---|
 | F-34.3-143 | safe-callables | sunit | futures, capture plans, boundary validation of closures | Snapshotted ordinary block rejected before acceptance; `asSafeCallable` version accepted; block inside a result fails publication |
-| F-34.3-146 | safe-callables | sunit | task control (fixture), transfer receiver (fixture) | Owned collection, region control, task control handle and receiver all `InvalidCapture`; the actor leg appended in M3 (`Conformance-Actors`, "Stage 3 plan"), the borrowed leg in M4 |
+| F-34.3-146 | safe-callables | sunit | task control (fixture), transfer receiver (fixture) | Owned collection, region control, task control handle and receiver all `InvalidCapture`; the actor leg appended in M3 (`Conformance-Actors`, "Stage 3 plan"), the borrowed leg in M4 (a skeleton since WS-D4, "Stage 4 plan") |
 | F-34.3-147 | safe-callables | sunit | SharedStorage, futures | Read-only capture rejects writes before touching the slot, reads work, read-write capture writes; same inside a future |
 | F-34.3-157 | safe-callables | sunit | futures, boundary validation of results | Callable answering an owned collection: fine locally, safe boundary failure as a future's result, `size` variant answers 0 |
 
@@ -482,7 +482,7 @@ data, `value` for the control-delivering reconstruction, §19.11.10)
 | ID | Facility | Sketch |
 |---|---|---|
 | F-34.3-030 | transfer | Claim and abandonment proposed concurrently from two workers against one Ready endpoint over N seeds: exactly one accepts, never both deliver and discard; sunit companion for the two sequential orders |
-| F-34.3-033 | transfer | After managed discard every retained oop into the unit fails the barrier with `OwnershipError`, the domain is Discarded, no descriptor or Process reference revives authority; sunit companion for `#abandoned` and the abandoned condition |
+| F-34.3-033 | transfer | After managed discard every retained oop into the unit fails the barrier with `OwnershipError`, the domain is Discarded, no descriptor or Process reference revives authority; sunit companion for `#abandoned` and the abandoned condition; M4 adds an in-image retained-alias leg (a skeleton since WS-D4, "Stage 4 plan") |
 | C-6-004 | transfer | Recipient drops its receiver and terminates: the ledger endpoint record is Abandoned at termination, a later publication routes to Discarded, settlement allocates nothing |
 
 ### Rows ambiguous or only partly testable as written
@@ -1076,6 +1076,265 @@ send); it now waits for that turn and passed 8000. The whole suite is 676 tests,
 skipped, under each executor, in 12.5 s instead of 88 s, and `--parallel` no longer needs
 `--timeout 120`: `WebSocketFrameTest >> testSixtyFourBitLength` and `HttpServerTest >>
 testServesScriptsAndStylesWithoutAToken` had spent their time indexing long strings.
+
+## Stage 4 plan
+
+Milestone M4 (`docs/roadmap.md`) turns the 75 stage-4 rows green (ADR-018 M.1): the borrow
+bullets of §34.3 (F-34.3-018 to F-34.3-024), its §6.8 and §11.9 bullets (F-34.3-005, F-34.3-039,
+F-34.3-040, F-34.3-044 to F-34.3-046), the structured-outcome bullets (F-34.3-012, F-34.3-067 to
+F-34.3-077, F-34.3-079), "Delegated allocation" (F-34.3-092 to F-34.3-101, F-34.3-104), the
+stage-4 part of "Required illustrative outcome" (F-34.3-134, F-34.3-136, F-34.3-137, F-34.3-140,
+F-34.3-141) and "Recursive allocation delegation" (F-34.3-158 to F-34.3-167, F-34.3-170 to
+F-34.3-172), Companion §6's structured-admission bullets (C-6-011 to C-6-014), §27.6.10 rows 4, 5
+and 7 (X-27.6.10-04, -05, -07), the §33.6 examples 1–3, 8, 12–14, 23 and 27–29 and the corpus
+patterns R-4.22.12.5-01 and R-4.23.9-01 — every row of stages 1 to 3 staying green, under both
+executors and over the 1000-seed soak (ADR-018 M.5). `conformance/stage4-plan.toml` is the
+machine-readable plan, one `[[row]]` per row with its full assertion sketch, and `python3
+tools/stage_plan.py --stage 4 --check` keeps it in step with the matrix; a tool test pins M.1's
+counts. The rows' tests are WS-D4's: the packages `Conformance-Borrowing`,
+`Conformance-Allocation` and `Conformance-Structured`, and additions to `Conformance-Exhaustion`
+and `Conformance-Closures`. The examples and patterns are WS-C5's (`Examples-ProgrammingModel`,
+round 2). Two stage-2 rows gain legs (M.2): F-34.3-146 a borrowed leg in
+`Conformance-SafeCallables`, F-34.3-033 an in-image retained-alias leg in `Conformance-Transfer`.
+
+**Skeletons first.** In round 1 nothing structured runs, so every test of a stage-4 row — and the
+two legs — is written as the specification demands, with the assertions it will make, and calls
+`self skip: 'needs <slices> (ADR-018 N)'` as its first statement, naming the slices of ADR-018 N
+it waits for (`WS-A6.1` to `WS-A6.4`, `WS-A8.1` to `WS-A8.4`, `WS-F3.1` to `WS-F3.6`).
+`manytalk test` reports such a test `skipped` with that reason; `conformance_sync.py --sync` links
+it, so its row is `planned`, and `tools/conformance_results.py` never counts a skip as passing,
+so no stage-4 row turns `passing` before its tests run. Round 2 removes each skip as the slices it
+names merge, fixes what the implementation reveals and brings every row green.
+
+### Vocabulary
+
+Facilities (`STAGES[4]` of `tools/stage_plan.py`): `borrowing` (§4.11, §4.15–4.16.2),
+`disjoint-plans` (§4.16.3–4.16.4), `capture-boundary` (§6.8.5–6.8.7), `allocation-leases`
+(§4.21), `redelegation` (§4.22), `temporary-footprints` (§4.23), `task-scopes` (§10, §8.6–8.10),
+`parallel-collections` (§11.1–11.8), `transfer-collections` (§11.9), `reductions` (§12),
+`structured-admission` (Companion §4) and `exhaustion` (§27.6.10). The forms are stage 2's: 53
+`sunit` rows (12 of them examples and patterns), 14 `interleaving`, 8 `fault-injection`, no
+`rust-harness` row — X-27.6.10-05 has a Rust companion, WS-A8's
+`mt-conformance::lease_rows::nested_return_allocates_nothing` (ADR-018 M.1). Packages:
+Conformance-Allocation 29, Conformance-Structured 17, Examples-ProgrammingModel 13,
+Conformance-Exhaustion 7, Conformance-Borrowing 7, Conformance-Closures 2. Primary streams — the
+stream whose code makes the row pass: WS-A6 8, WS-A8 30, WS-F3 24, WS-C5 13; WS-D4 writes the
+conformance packages' tests, and WS-A7 (drivers, cheaper children) and WS-E5 (the inspector)
+contribute. An `interleaving` row names the runtime-internal checkpoints of ADR-018 I its scripts
+bind: `scopeForkBeforeAcceptance`, `scopeForkAccepted`, `scopeJoinParked`,
+`collectionBeforeAdmission`, `collectionAdmitted`, `callbackStarted`, `leaseGranted`,
+`leaseReturnBeforeAcceptance`, `leaseReturned`, `collectionHandoffBeforeAcceptance`,
+`collectionHandoffAccepted` and `actorClosed`.
+
+### Rows
+
+The tests are those `conformance_sync.py` links (the count per class), the streams the plan's
+(primary first). Every test of a conformance package skips today, naming the slices it waits for;
+the examples and patterns have no test before WS-C5's round 2.
+
+| ID | Facility | Form (orders; checkpoints) | Tests | Streams |
+|---|---|---|---|---|
+| F-34.3-018 | borrowing | sunit | `ConformanceBorrowTest` (1) | WS-A6, WS-F3, WS-D4 |
+| F-34.3-019 | borrowing | interleaving (`ownerAliasDuringExclusiveBorrow`; `#leaseReturned`) | `ConformanceBorrowTest` (1) | WS-A6, WS-F3, WS-D4 |
+| F-34.3-020 | borrowing | interleaving (`writersDuringReadOnlyBorrow`; `#leaseReturned`) | `ConformanceBorrowTest` (1) | WS-A6, WS-F3, WS-D4 |
+| F-34.3-021 | borrowing | sunit | `ConformanceBorrowTest` (2) | WS-A6, WS-F3, WS-D4 |
+| F-34.3-022 | borrowing | interleaving (`cancelWhileBorrowing`, `cleanupFailsDuringReturn`; `#leaseReturnBeforeAcceptance`, `#leaseReturned`) | `ConformanceBorrowTest` (2) | WS-A6, WS-F3, WS-D4 |
+| F-34.3-023 | disjoint-plans | sunit | `ConformanceDisjointPlanTest` (1) | WS-A6, WS-F3, WS-D4 |
+| F-34.3-024 | disjoint-plans | sunit | `ConformanceDisjointPlanTest` (1) | WS-A6, WS-F3, WS-D4 |
+| F-34.3-039 | capture-boundary | sunit | `ConformanceClosuresTest` (1) | WS-F3, WS-D4 |
+| F-34.3-040 | capture-boundary | sunit | `ConformanceClosuresTest` (1) | WS-A6, WS-F3, WS-D4 |
+| F-34.3-005 | parallel-collections | sunit | `ConformanceCollectionTest` (2) | WS-F3, WS-D4 |
+| F-34.3-012 | task-scopes | interleaving (`cancelOwnerWhileChildrenRun`, `cancelOwnerWhileJoining`; `#scopeJoinParked`) | `ConformanceScopeTest` (2) | WS-F3, WS-A6, WS-D4 |
+| F-34.3-071 | task-scopes | interleaving (`failureThenOwnerCancelled`) | `ConformanceScopeTest` (1) | WS-F3, WS-D4 |
+| F-34.3-072 | task-scopes | interleaving (`cleanupFailsAfterCancellation`; `#scopeJoinParked`) | `ConformanceScopeTest` (1) | WS-F3, WS-D4 |
+| F-34.3-073 | task-scopes | sunit | `ConformanceScopeTest` (1) | WS-F3, WS-D4 |
+| F-34.3-074 | task-scopes | sunit | `ConformanceScopeTest` (1) | WS-F3, WS-D4 |
+| F-34.3-075 | task-scopes | sunit | `ConformanceScopeTest` (1) | WS-F3, WS-D4 |
+| F-34.3-076 | task-scopes | sunit | `ConformanceScopeTest` (2) | WS-F3, WS-A6, WS-D4 |
+| F-34.3-067 | parallel-collections | sunit | `ConformanceCollectionTest` (1) | WS-F3, WS-D4 |
+| F-34.3-068 | parallel-collections | sunit | `ConformanceCollectionTest` (1) | WS-F3, WS-D4 |
+| F-34.3-069 | parallel-collections | sunit | `ConformanceCollectionTest` (1) | WS-F3, WS-D4 |
+| F-34.3-070 | reductions | sunit | `ConformanceCollectionTest` (2) | WS-F3, WS-D4 |
+| F-34.3-079 | parallel-collections | sunit | `ConformanceCollectionTest` (2) | WS-F3, WS-D4 |
+| F-34.3-044 | transfer-collections | sunit | `ConformanceTransferCollectionTest` (1) | WS-F3, WS-D4 |
+| F-34.3-045 | transfer-collections | sunit | `ConformanceTransferCollectionTest` (1) | WS-F3, WS-D4 |
+| F-34.3-046 | transfer-collections | interleaving (`cancelBeforeHandoff`, `cancelAfterHandoff`; `#collectionHandoffBeforeAcceptance`, `#collectionHandoffAccepted`) | `ConformanceTransferCollectionTest` (2) | WS-F3, WS-D4 |
+| F-34.3-077 | transfer-collections | sunit | `ConformanceTransferCollectionTest` (1) | WS-F3, WS-D4 |
+| F-34.3-092 | allocation-leases | sunit | `ConformanceAllocationLeaseTest` (2) | WS-A8, WS-A6, WS-F3, WS-D4 |
+| F-34.3-093 | allocation-leases | sunit | `ConformanceAllocationLeaseTest` (1) | WS-A8, WS-A6, WS-F3, WS-D4 |
+| F-34.3-094 | allocation-leases | sunit | `ConformanceAllocationLeaseTest` (1) | WS-A8, WS-A6, WS-F3, WS-D4 |
+| F-34.3-095 | allocation-leases | sunit | `ConformanceAllocationLeaseTest` (2) | WS-A8, WS-A6, WS-F3, WS-D4 |
+| F-34.3-096 | allocation-leases | sunit | `ConformanceAllocationLeaseTest` (2) | WS-A8, WS-A6, WS-F3, WS-D4 |
+| F-34.3-097 | allocation-leases | sunit | `ConformanceAllocationLeaseTest` (2) | WS-A8, WS-A6, WS-F3, WS-D4 |
+| F-34.3-098 | allocation-leases | interleaving (`ownerReadsInstalledFreshNode`; `#leaseReturned`) | `ConformanceAllocationLeaseTest` (1) | WS-A8, WS-A6, WS-F3, WS-D4 |
+| F-34.3-099 | allocation-leases | interleaving (`siblingReadsInstalledFreshNode`; `#leaseReturned`) | `ConformanceAllocationLeaseTest` (1) | WS-A8, WS-A6, WS-F3, WS-D4 |
+| F-34.3-100 | allocation-leases | sunit | `ConformanceAllocationLeaseTest` (2) | WS-A8, WS-A6, WS-F3, WS-D4 |
+| F-34.3-101 | allocation-leases | sunit | `ConformanceAllocationLeaseTest` (2) | WS-A8, WS-A6, WS-F3, WS-D4 |
+| F-34.3-104 | allocation-leases | interleaving (`cancelledChildHoldsLeaseInCleanup`) | `ConformanceAllocationLeaseTest` (1) | WS-A8, WS-A6, WS-F3, WS-D4 |
+| F-34.3-134 | temporary-footprints | sunit | `ConformanceTemporaryFootprintTest` (1) | WS-A8, WS-F3, WS-D4 |
+| F-34.3-136 | temporary-footprints | interleaving (`builderAliasDuringRangeBorrow`; `#leaseReturned`) | `ConformanceTemporaryFootprintTest` (1) | WS-A8, WS-A6, WS-F3, WS-D4 |
+| F-34.3-137 | temporary-footprints | sunit | `ConformanceTemporaryFootprintTest` (1) | WS-A8, WS-F3, WS-D4 |
+| F-34.3-140 | redelegation | sunit | `ConformanceRedelegationTest` (2) | WS-A8, WS-F3, WS-D4 |
+| F-34.3-141 | redelegation | sunit | `ConformanceRedelegationTest` (2) | WS-A8, WS-F3, WS-D4 |
+| F-34.3-158 | redelegation | sunit | `ConformanceRedelegationTest` (1) | WS-A8, WS-F3, WS-D4 |
+| F-34.3-159 | redelegation | sunit | `ConformanceRedelegationTest` (1) | WS-A8, WS-F3, WS-D4 |
+| F-34.3-160 | redelegation | sunit | `ConformanceRedelegationTest` (1) | WS-A8, WS-F3, WS-D4 |
+| F-34.3-161 | redelegation | sunit | `ConformanceRedelegationTest` (1) | WS-A8, WS-A6, WS-F3, WS-D4 |
+| F-34.3-162 | redelegation | sunit | `ConformanceRedelegationTest` (1) | WS-A8, WS-A6, WS-F3, WS-D4 |
+| F-34.3-163 | redelegation | interleaving (`siblingReadsDescendantFreshNode`; `#leaseReturned`) | `ConformanceRedelegationTest` (1) | WS-A8, WS-A6, WS-F3, WS-D4 |
+| F-34.3-164 | redelegation | sunit | `ConformanceRedelegationTest` (1) | WS-A8, WS-F3, WS-D4 |
+| F-34.3-165 | redelegation | interleaving (`ownerExcludedUntilOutermostReturn`; `#leaseReturned`) | `ConformanceRedelegationTest` (1) | WS-A8, WS-A6, WS-F3, WS-D4 |
+| F-34.3-166 | redelegation | sunit | `ConformanceRedelegationTest` (1) | WS-A8, WS-F3, WS-D4 |
+| F-34.3-167 | redelegation | sunit | `ConformanceRedelegationTest` (1) | WS-A8, WS-F3, WS-D4 |
+| F-34.3-170 | redelegation | interleaving (`cancelTreeWhileDescendantsHold`; `#leaseReturned`) | `ConformanceRedelegationTest` (1) | WS-A8, WS-A6, WS-F3, WS-D4 |
+| F-34.3-171 | redelegation | sunit | `ConformanceRedelegationTest` (1) | WS-A8, WS-F3, WS-D4 |
+| F-34.3-172 | redelegation | sunit | `ConformanceRedelegationTest` (2) | WS-A8, WS-A6, WS-F3, WS-D4 |
+| C-6-011 | structured-admission | fault-injection (`#beforeCompoundAcceptance`, `#admission`) | `ConformanceStructuredExhaustionTest` (2) | WS-F3, WS-D4 |
+| C-6-012 | structured-admission | fault-injection (`#beforeCompoundAcceptance`, `#admission`) | `ConformanceStructuredExhaustionTest` (2) | WS-F3, WS-A6, WS-D4 |
+| C-6-013 | structured-admission | fault-injection (`#afterChildAcceptance`, `#application`) | `ConformanceStructuredExhaustionTest` (1) | WS-F3, WS-D4 |
+| C-6-014 | structured-admission | fault-injection (`#afterChildAcceptance`, `#application`) | `ConformanceStructuredExhaustionTest` (1) | WS-F3, WS-D4 |
+| X-27.6.10-04 | exhaustion | fault-injection (`#duringTransferCollectionAssembly`, `#application`) | `ConformanceStructuredExhaustionTest` (1) | WS-F3, WS-D4 |
+| X-27.6.10-05 | exhaustion | fault-injection (`#duringNestedLeaseReturn`, `#admission`) | `ConformanceStructuredExhaustionTest` (1) | WS-A8, WS-F3, WS-D4 |
+| X-27.6.10-07 | exhaustion | fault-injection (`#duringAggregateConstruction`, `#reporting`) | `ConformanceStructuredExhaustionTest` (2) | WS-F3, WS-D4 |
+| E-33.6-01 | allocation-leases | sunit | — (WS-C5) | WS-C5, WS-A6, WS-F3 |
+| E-33.6-02 | allocation-leases | sunit | — (WS-C5) | WS-C5, WS-A8, WS-F3 |
+| E-33.6-03 | allocation-leases | sunit | — (WS-C5) | WS-C5, WS-A8, WS-F3 |
+| E-33.6-08 | parallel-collections | sunit | — (WS-C5) | WS-C5, WS-F3 |
+| E-33.6-12 | redelegation | sunit | — (WS-C5) | WS-C5, WS-A8, WS-F3 |
+| E-33.6-13 | redelegation | sunit | — (WS-C5) | WS-C5, WS-A8, WS-F3 |
+| E-33.6-14 | redelegation | sunit | — (WS-C5) | WS-C5, WS-A8, WS-F3 |
+| E-33.6-23 | temporary-footprints | sunit | — (WS-C5) | WS-C5, WS-A8, WS-A6, WS-F3 |
+| E-33.6-27 | redelegation | sunit | — (WS-C5) | WS-C5, WS-A8, WS-F3 |
+| E-33.6-28 | redelegation | sunit | — (WS-C5) | WS-C5, WS-A8, WS-F3 |
+| E-33.6-29 | exhaustion | fault-injection (`#duringFailureEncoding`, `#reporting`) | — (WS-C5) | WS-C5, WS-A8, WS-F3 |
+| R-4.22.12.5-01 | redelegation | sunit | — (WS-C5) | WS-C5, WS-A8, WS-F3 |
+| R-4.23.9-01 | temporary-footprints | sunit | — (WS-C5) | WS-C5, WS-A8, WS-A6, WS-F3 |
+
+Counts: 8 `fault-injection`, 14 `interleaving`, 53 `sunit`
+
+Stage-2 rows with an M4 leg (ADR-018 M.2), each skipped likewise and leaving its `passing` row as
+it is (a skip never changes a row's status):
+
+- F-34.3-146 (`Conformance-SafeCallables.SafeCallableTest>>testBorrowedCapturesAreRejected`,
+  needs WS-A6.2 and WS-F3.6): a structured child holding an exclusive borrow uses the borrowed
+  storage, but a safe callable it builds over that storage is `InvalidCapture`, captured directly
+  or snapshotted; a callable over a value read from it is admitted.
+- F-34.3-033 (`Conformance-Transfer.ConformanceTransferTest>>testBorrowersRetainedAliasRevivesNothingAfterDiscard`,
+  needs WS-A6.1 and WS-F3.6): after an explicit `lease return` the borrower's retained alias
+  faults with `OwnershipError`; the owner then defines and publishes the region as a unit, the
+  recipient abandons it, the unit is discarded, and neither the region descriptor nor the
+  borrower's `Process` reference revives any authority.
+
+### Rows ambiguous or only partly testable as written
+
+The plan's `ambiguity` fields carry each stance in full; in short:
+
+- **Identity and positions.** `Process` answers no pid, so a callback finds its own through
+  `RuntimeDiagnostics processes` under a name it gives itself (F-34.3-005). The tests read
+  `StructuredFailure >> positions` as 1-based input positions, while F.2's pids `base + i` read
+  0-based: WS-F3 fixes the base (F-34.3-045).
+- **Release points.** ADR-018 I does not say whether a mandatory return passes `#leaseReturned`
+  once per child or once per lease, so scripts bind a role's first pass only and trace assertions
+  order passes against the test's own checkpoints (F-34.3-163, -165, -170); scripts bind the lease
+  checkpoints to the borrower's role, so the mandatory return must arrive under the settled
+  child's process name (F-34.3-019, -020, -022). F-34.3-024 expects each `#leaseReturned` before
+  the next `#leaseGranted` in the trace (B.7); should the runtime record the return later, round 2
+  compares counts.
+- **Exceptions the record does not name.** An ineligible destination is `OwnershipError` and a
+  duplicate lease name `InvalidArgument` (F-34.3-097); growth refused by a live grant is
+  `BorrowConflict` (F-34.3-100, B.3 step 1); an object outside the lease's fresh storage is
+  `InvalidFootprint` or `OwnershipError` (F-34.3-134); a sealed destination at acceptance is
+  `RegionSealed`, which J does not list for `scopeFork` (F-34.3-172). The owning streams decide.
+- **What cannot be constructed.** A transfer callback's aliases die with its process before the
+  handoff (F-34.3-044: observed as nobody but the invoker having authority over a claimed unit); a
+  holder-bound lease never reaches a descendant (F-34.3-160: tested as the refused passages); the
+  F-34.3-033 leg publishes after the borrowing child settled, because a scope exits only after its
+  children and a producer publishes only at its settlement.
+- **Masking.** An `ensure:` block that completes normally runs unmasked, so F-34.3-079's masked
+  leg runs inside a cleanup the unwinder arms; whether an empty scope's exit is a cancellation
+  point is WS-F3.1's to confirm.
+- **Lexical cells.** No constructor makes a borrowed-binding request: F-34.3-040 names the cell
+  in the plan's borrowing facet (B.9's `InvalidCapture`).
+- **Region membership** has no query: it is observed through registration and the owner's
+  ordinary access after the outermost return (F-34.3-093, -164).
+- **X-27.6.10-05's Rust companion** cannot be linked to its `fault-injection` row:
+  `tools/stage_plan.py` admits `mt-conformance::` tests on `rust-harness` rows only. Round 2
+  admits companions beside such a row's corpus tests or runs the companion in the gate's step 2
+  unlisted.
+
+### The structured harness
+
+The stage-4 packages share the stage-3 harness's habits — logs in `SharedStorage`, polling waits
+that yield, one test method per scripted order, scripts named after their orders — and add:
+
+- **Lenders and holders.** Lendable storage lives in an explicit `OwnedRegion`: a process's
+  default region has no control, so nothing in it can be registered or lent (ADR-018 open
+  question 13). A test builds the owner's data there, registers the slots a child may use
+  (`registerRangeOf:from:length:`, `registerSubregionContaining:`, `registerDisjointRanges:`,
+  `RegionControl >> wholeRegionFootprint`, `SharedStorageControl >> footprint`) and lends them in
+  the one `under:` plan of the fork or collection (ADR-013): a `BorrowRequest` (`exclusive:`,
+  `readOnly:`, `exclusiveEach:`, `sequential:`), an `AllocationRequest` (`into:named:`,
+  `fromLease:named:`, `withQuota:`), or a `CapturePlan` composing them with snapshots. The owner
+  is the lender; a child holds what the plan grants, through its `ChildAuthority`.
+- **Holding a holder.** A row that needs a lease to stay alive while another process looks — the
+  owner's retained alias, a sibling, a cancelled child in its cleanup — holds the holder at a
+  test checkpoint inside the child (or inside its `ensure:` block), lets the other process act
+  and observe, then reaches the predecessor that releases it. The runtime checkpoints of
+  ADR-018 I order the rest: `#leaseReturnBeforeAcceptance` and `#leaseReturned` around a return,
+  `#scopeForkAccepted` after a fork's acceptance, `#scopeJoinParked` before the owner parks in a
+  join, `#callbackStarted` when an invocation starts, `#collectionHandoffBeforeAcceptance` and
+  `#collectionHandoffAccepted` around a transfer collection's handoff.
+- **Roles and occurrences.** A fork names its process (`Processor activeProcess name:`) and a
+  script binds it by that role; the invocations of a collection have no name, so a script binds
+  them by occurrence (`checkpoint: #callbackStarted for: nil occurrence: 2`, D4.1), and every turn
+  of an actor runs under the actor's name (`for: 'A' occurrence: 3`).
+- **Faults as data.** A child reports a fault it provokes — `OwnershipError` through a retained
+  alias, `BoundaryViolation` at a store, `BorrowConflict`, `InvalidFootprint` — into a log as a
+  Symbol (`ConformanceAllocationCase class >> faultOf:` and its kind), so that its own outcome
+  stays success and the test asserts the fault itself. Children never capture the test case or
+  other process-owned objects: a structured child's captures pass the structured boundary rule
+  unless the plan lends them (ADR-018 B.4), so helpers children call are class-side methods.
+- **Records.** `RuntimeDiagnostics ledgerCounts` gains `{ leases. leasesCapacity. scopes.
+  aggregatesCapacity. temporaryFootprints }` as elements 11 to 15 (ADR-018 J): a refused
+  establishment leaves the whole record unchanged; `RuntimeDiagnostics leases` and `scopes` show
+  live leases and structured operations by kind (K).
+
+### The stage-4 gate
+
+ADR-018 M.5, after round 2:
+
+```sh
+# 1. The reference runs: the plain build (fault-injection tests skip) and the fault-injection build
+./target/release/manytalk test --coverage -o build/results.json
+./target/fi/release/manytalk test --filter Conformance-Exhaustion --filter Example29 \
+    --coverage -o build/results-fi.json
+# 2. The Rust rows and companions
+MT_RESULTS=build/rust.json cargo test -p mt-conformance --test ledger_rows --test lease_rows
+# 3. The soak (parallel executor)
+./target/release/manytalk test --parallel --seeds 1..1000 --filter Conformance- \
+    --filter Examples-ProgrammingModel --filter SchedulerTest --filter ConcurrencyFacilitiesTest \
+    --filter HandOverTest --filter SharedCellLitmusTest --filter TaskSchedulingTest \
+    --filter RuntimeTablesTest --filter ReferenceFreeValueTest --filter ExportProjectionTest \
+    --filter ActorTest --filter PrimitiveBarrierTest --filter TranscriptServiceTest \
+    --filter SystemChangeNotifierTest --filter BorrowTest --filter AllocationLeaseTest \
+    --filter TaskScopeTest --filter ParallelCollectionTest --filter ReductionTest \
+    --filter StructuredTurnTest --coverage -o build/results-soak.json
+./target/fi/release/manytalk test --parallel --seeds 1..1000 --filter Conformance-Exhaustion \
+    --filter ExportProjectionTest --filter ActorTest --filter Example29 \
+    --coverage -o build/results-fi-soak.json
+MT_RESULTS=build/results-soak.json MT_SOAK_SEEDS=1000 cargo test -p mt-conformance \
+    --test ledger_rows --test lease_rows
+# 4. Both executors, every row of stages 1 to 4 (173), every test over 1000 seeds
+python3 tools/conformance_results.py build/results.json build/results-fi.json build/rust.json \
+    build/results-soak.json build/results-fi-soak.json --stage 4 --require-mode reference,parallel \
+    --require-soak 1000
+python3 tools/stage_plan.py --stage 4 --check   # and --stage 3, --stage 2
+python3 tools/conformance_sync.py --check
+```
+
+The interleaving rows also run over reference seeds 1..300 (`--filter Conformance-Borrowing
+--filter Conformance-Allocation --filter Conformance-Structured`): a fully constrained script is
+seed-independent. Until round 2 the gate cannot pass: every stage-4 test skips.
 
 ## Adding a requirement test
 

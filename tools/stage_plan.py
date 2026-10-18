@@ -18,9 +18,9 @@ one matrix test per order (one test method per order); only ``interleaving`` row
 and runtime checkpoints, only ``fault-injection`` rows an injection; a ``rust-harness`` row with
 tests must be linked by hand to an ``mt-conformance::<module>::<test>`` in the matrix, and no
 other row may list one. A stage that names runtime-internal checkpoints (stage 3: the actor
-checkpoints of ADR-017 G; stage 4: those of ADR-018 I) accepts only those in ``checkpoints``.
-The stage-4 plan is committed empty by slice M4.0 (ADR-018 N); WS-D4 fills it, so until then
-``--stage 4`` reports every stage-4 row as unplanned.
+checkpoints of ADR-017 G with ADR-018's ``actorClosed``; stage 4: those of ADR-018 I) accepts
+only those in ``checkpoints``. The stage-4 plan was committed empty by slice M4.0 (ADR-018 N);
+WS-D4 planned every row in round 1, with the test skeletons of the conformance packages.
 
 ``--matrix`` and ``--plan`` override the repository paths (the plan defaults to
 ``conformance/stage<N>-plan.toml``). ``tools/stage2_plan.py`` is this tool with ``--stage 2``.

@@ -744,6 +744,20 @@ once 0.1.0 is cut at milestone M7.
   testClosingWhileSendersAwaitCapacity`) releases the woken sender there instead of at a
   checkpoint of its own; the stage-3 plan lists it and `tools/stage_plan.py` admits it for stage
   3. `Kernel-Tests` `ActorTest` gains two tests.
+- The stage-4 conformance plan and the row skeletons (WS-D4, M4; ADR-018 M):
+  `conformance/stage4-plan.toml` plans the 75 stage-4 rows — forms, packages, primary streams,
+  scripted orders with their runtime checkpoints, injections, assertion sketches and the stance on
+  each ambiguous row — and `tools/stage_plan.py --stage 4 --check` passes (a tool test pins ADR-018
+  M.1's counts). The new packages `Conformance-Borrowing` (9 tests), `Conformance-Allocation` (38)
+  and `Conformance-Structured` (23), with `Conformance-Exhaustion`'s
+  `ConformanceStructuredExhaustionTest` (10) and two tests in `Conformance-Closures`, cover the 62
+  rows of the conformance packages, one method per scripted order; each test is written as the
+  specification demands and skips with `needs <slices> (ADR-018 N)` until the streams it names
+  land. F-34.3-146 gains its borrowed leg and F-34.3-033 its in-image retained-alias leg (M.2),
+  skipped likewise. `conformance_sync.py --sync` links them, so the 62 rows are `planned` and no
+  row turns `passing`; the 13 example and pattern rows are planned for WS-C5.
+  `docs/conformance.md` gains "Stage 4 plan" (the rows, the ambiguous ones, the structured harness,
+  the gate). The suite grows to 767 tests, 674 passing and 93 skipped.
 
 ### Changed
 

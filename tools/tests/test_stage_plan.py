@@ -1,9 +1,10 @@
-"""Tests for tools/stage_plan.py: a stage's plan against the matrix (stage 3 here; stage 2
-through tools/stage2_plan.py in test_stage2_plan.py)."""
+"""Tests for tools/stage_plan.py: a stage's plan against the matrix (stages 3 and 4 here; stage
+2 through tools/stage2_plan.py in test_stage2_plan.py)."""
 
 from __future__ import annotations
 
 import unittest
+from collections import Counter
 
 from helpers import REPO, ToolCase, req
 from test_stage2_plan import entry, render_plan
@@ -57,20 +58,35 @@ class CommittedStage3PlanTests(unittest.TestCase):
 
 
 class CommittedStage4PlanTests(unittest.TestCase):
-    """ADR-018 N, M.4: slice M4.0 adds the stage-4 vocabulary and commits an empty plan, which
-    WS-D4 fills; until then every stage-4 row of the matrix is reported as unplanned."""
+    """ADR-018 N, M.4: slice M4.0 added the stage-4 vocabulary and an empty plan; WS-D4 (round
+    1) planned every row with its test skeletons. The counts are ADR-018 M.1's."""
 
-    def test_the_committed_plan_is_empty_and_every_stage4_row_unplanned(self):
+    def test_the_committed_plan_matches_the_committed_matrix(self):
         rows = stage_plan.load_plan(REPO / "conformance" / "stage4-plan.toml")
-        self.assertEqual(rows, [])
         reqs = stage_plan.load_matrix(REPO / "conformance" / "matrix.toml")
+        stage4 = stage_plan.vocabulary(4)
         stage_ids = [r.id for r in reqs if r.stage == 4]
         self.assertEqual(len(stage_ids), 75)
-        problems = stage_plan.check_plan(rows, stage_ids, stage_plan.vocabulary(4))
-        self.assertEqual(problems, [f"{rid}: stage-4 row without a plan entry" for rid in stage_ids])
-        code, _, err = ToolCase.run_main(stage_plan.main, ["--stage", "4", "--check"])
-        self.assertEqual(code, 1)
-        self.assertIn("stage_plan: 75 problem(s)", err)
+        tests = {r.id: list(r.tests) for r in reqs if r.stage == 4}
+        self.assertEqual(stage_plan.check_plan(rows, stage_ids, stage4, tests), [])
+        self.assertEqual(len(rows), 75)
+        self.assertEqual(Counter(r["form"] for r in rows),
+                         {"sunit": 53, "interleaving": 14, "fault-injection": 8})
+        self.assertEqual(Counter(r["streams"][0] for r in rows),
+                         {"WS-A6": 8, "WS-A8": 30, "WS-F3": 24, "WS-C5": 13})
+        self.assertEqual(Counter(r["package"] for r in rows),
+                         {"Conformance-Allocation": 29, "Conformance-Structured": 17,
+                          "Examples-ProgrammingModel": 13, "Conformance-Exhaustion": 7,
+                          "Conformance-Borrowing": 7, "Conformance-Closures": 2})
+        # The conformance packages' rows have their skeletons linked; the examples are WS-C5's.
+        unlinked = sorted(r["id"] for r in rows if not tests[r["id"]])
+        self.assertEqual(unlinked, sorted(r["id"] for r in rows if r["package"] == "Examples-ProgrammingModel"))
+        report = stage_plan.render_report(rows, stage4)
+        self.assertIn("75 stage-4 rows planned", report)
+        self.assertIn("By runtime checkpoint", report)
+        code, out, err = ToolCase.run_main(stage_plan.main, ["--stage", "4", "--check"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("75 plan entries match the 75 stage-4 rows", out)
 
     def test_the_stage4_vocabulary(self):
         stage4 = stage_plan.vocabulary(4)

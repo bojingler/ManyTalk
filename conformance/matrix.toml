@@ -44,8 +44,8 @@ group = "general"
 text = "inline callbacks with distinct process identity"
 source = "spec/foundation_specification.md:8138"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceCollectionTest>>testACallbacksIdentityAndPidAreStableAcrossAPark", "Conformance-Structured.ConformanceCollectionTest>>testEveryPositionIsADistinctLogicalProcess"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-006"
@@ -107,8 +107,8 @@ group = "general"
 text = "mandatory settlement under cancellation"
 source = "spec/foundation_specification.md:8145"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceScopeTest>>testOwnerCancelledWhileChildrenRunSettlesThemFirst", "Conformance-Structured.ConformanceScopeTest>>testOwnerCancelledWhileJoiningSettlesTheChildrenFirst"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-013"
@@ -161,8 +161,8 @@ group = "general"
 text = "read-only shared capabilities distinguished from read-only borrows"
 source = "spec/foundation_specification.md:8151"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Borrowing.ConformanceBorrowTest>>testReadOnlyCapabilityIsNotAReadOnlyBorrow"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-019"
@@ -170,8 +170,8 @@ group = "general"
 text = "exclusive borrowing revoking access through retained aliases"
 source = "spec/foundation_specification.md:8152"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Borrowing.ConformanceBorrowTest>>testOwnerAliasFaultsDuringExclusiveBorrow"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-020"
@@ -179,8 +179,8 @@ group = "general"
 text = "read-only borrowing preventing mutation through every shared alias"
 source = "spec/foundation_specification.md:8153"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Borrowing.ConformanceBorrowTest>>testNoAliasWritesDuringReadOnlyBorrow"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-021"
@@ -188,8 +188,8 @@ group = "general"
 text = "borrow establishment failing without partially accepting a child"
 source = "spec/foundation_specification.md:8154"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Borrowing.ConformanceBorrowTest>>testFailedEstablishmentLeavesNoChildAndNoLease", "Conformance-Borrowing.ConformanceBorrowTest>>testLiveConflictingGrantRefusesTheForkWithoutWaiting"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-022"
@@ -197,8 +197,8 @@ group = "general"
 text = "lease return under cancellation and cleanup failure"
 source = "spec/foundation_specification.md:8155"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Borrowing.ConformanceBorrowTest>>testCancelledBorrowersLeaseReturnsBeforeTheJoinAnswers", "Conformance-Borrowing.ConformanceBorrowTest>>testCleanupFailureDuringReturnIsReportedOnceAndKeepsNoLease"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-023"
@@ -206,8 +206,8 @@ group = "general"
 text = "disjoint-plan rejection before any callback executes"
 source = "spec/foundation_specification.md:8156"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Borrowing.ConformanceDisjointPlanTest>>testOverlappingDisjointPlanIsRefusedBeforeAnyCallback"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-024"
@@ -215,8 +215,8 @@ group = "general"
 text = "sequential lending with no overlap between grants"
 source = "spec/foundation_specification.md:8157"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Borrowing.ConformanceDisjointPlanTest>>testSequentialLendingNeverOverlapsItsGrants"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-025"
@@ -296,7 +296,7 @@ group = "general"
 text = "managed discard without authority revival through retained aliases"
 source = "spec/foundation_specification.md:8166"
 stage = 2
-tests = ["Conformance-Transfer.ConformanceTransferTest>>testManagedDiscardLeavesNothingClaimable", "mt-conformance::ledger_rows::managed_discard_revives_no_authority_through_retained_aliases"]
+tests = ["Conformance-Transfer.ConformanceTransferTest>>testBorrowersRetainedAliasRevivesNothingAfterDiscard", "Conformance-Transfer.ConformanceTransferTest>>testManagedDiscardLeavesNothingClaimable", "mt-conformance::ledger_rows::managed_discard_revives_no_authority_through_retained_aliases"]
 status = "passing"
 
 [[requirement]]
@@ -350,8 +350,8 @@ group = "general"
 text = "common collection snapshots with distinct callback-private cells"
 source = "spec/foundation_specification.md:8172"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Closures.ConformanceClosuresTest>>testCollectionCallbacksGetPrivateCellsFromOneSnapshot"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-040"
@@ -359,8 +359,8 @@ group = "general"
 text = "borrowed lexical cells distinguished from borrowed referents"
 source = "spec/foundation_specification.md:8173"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Closures.ConformanceClosuresTest>>testBorrowingACellsReferentIsNotBorrowingTheCell"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-041"
@@ -395,8 +395,8 @@ group = "general"
 text = "transfer-result collection success with ordered ownership handoff"
 source = "spec/foundation_specification.md:8177"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceTransferCollectionTest>>testHandoffClaimsEveryUnitInInputOrder"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-045"
@@ -404,8 +404,8 @@ group = "general"
 text = "mixed callback outcomes discarding unclaimed successful units"
 source = "spec/foundation_specification.md:8178"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceTransferCollectionTest>>testAFailedCallbackDiscardsEverySuccessfulUnit"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-046"
@@ -413,8 +413,8 @@ group = "general"
 text = "cancellation immediately before and after collection handoff"
 source = "spec/foundation_specification.md:8179"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceTransferCollectionTest>>testCancellationRightAfterTheHandoffLeavesTheUnitsClaimed", "Conformance-Structured.ConformanceTransferCollectionTest>>testCancellationRightBeforeTheHandoffDiscardsEveryUnit"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-047"
@@ -602,8 +602,8 @@ group = "general"
 text = "a collection callback observing an already-cancelled future, with no enclosing cancellation request"
 source = "spec/foundation_specification.md:8205"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceCollectionTest>>testACallbackObservingACancelledFutureCancelsTheOperation"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-068"
@@ -611,8 +611,8 @@ group = "general"
 text = "cancellation-only `parallelCollect:` delivering cancellation without returning a partial collection"
 source = "spec/foundation_specification.md:8206"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceCollectionTest>>testCancellationOnlyCollectAnswersNothingAndSignalsNoFailure"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-069"
@@ -620,8 +620,8 @@ group = "general"
 text = "cancellation-only `parallelDo:` not reporting success"
 source = "spec/foundation_specification.md:8207"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceCollectionTest>>testCancellationOnlyDoNeverReportsSuccess"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-070"
@@ -629,8 +629,8 @@ group = "general"
 text = "cancellation of a required reduction node without substituting an identity or operand"
 source = "spec/foundation_specification.md:8208"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceCollectionTest>>testACancelledFoldNodeSubstitutesNothing", "Conformance-Structured.ConformanceCollectionTest>>testACancelledTreeNodeSubstitutesNothing"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-071"
@@ -638,8 +638,8 @@ group = "general"
 text = "established child failure taking precedence over enclosing cancellation"
 source = "spec/foundation_specification.md:8209"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceScopeTest>>testFailureEstablishedBeforeTheOwnersCancellationIsDelivered"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-072"
@@ -647,8 +647,8 @@ group = "general"
 text = "failure arising during cancellation settlement taking precedence over cancellation-only completion"
 source = "spec/foundation_specification.md:8210"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceScopeTest>>testCleanupFailingDuringCancellationSettlementIsDelivered"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-073"
@@ -656,8 +656,8 @@ group = "general"
 text = "caught explicit scope-join failure not being reported again at implicit exit"
 source = "spec/foundation_specification.md:8211"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceScopeTest>>testCaughtJoinFailureIsNotSignalledAgainAtExit"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-074"
@@ -665,8 +665,8 @@ group = "general"
 text = "repeated explicit joins re-observing the cached settlement outcome"
 source = "spec/foundation_specification.md:8212"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceScopeTest>>testRepeatedJoinsReobserveTheRecordedOutcome"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-075"
@@ -674,8 +674,8 @@ group = "general"
 text = "a new body failure after a caught join failure without duplicate child-failure entries"
 source = "spec/foundation_specification.md:8213"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceScopeTest>>testNewBodyFailureAfterACaughtJoinFailureRepeatsNoChildFailure"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-076"
@@ -683,8 +683,8 @@ group = "general"
 text = "unauthorized scope operations by a child failing before observation or effect"
 source = "spec/foundation_specification.md:8214"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceScopeTest>>testAChildReachingTheScopeThroughLentStorageIsRefused", "Conformance-Structured.ConformanceScopeTest>>testTheScopeAndItsResultsNeverCrossABoundary"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-077"
@@ -692,8 +692,8 @@ group = "general"
 text = "cancellation-only transfer collection settlement discarding unclaimed successful units"
 source = "spec/foundation_specification.md:8215"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceTransferCollectionTest>>testACancelledCallbackDiscardsEverySuccessfulUnit"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-078"
@@ -710,8 +710,8 @@ group = "general"
 text = "empty structured operations distinguishing pending requests from accepted cancellation"
 source = "spec/foundation_specification.md:8217"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Structured.ConformanceCollectionTest>>testEmptyOperationsDeliverADeliverableRequest", "Conformance-Structured.ConformanceCollectionTest>>testEmptyOperationsSucceedWhileARequestIsMasked"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-080"
@@ -827,8 +827,8 @@ group = "Delegated allocation"
 text = "borrowing a slot without allocation delegation rejecting insertion of a child-private object"
 source = "spec/foundation_specification.md:8236"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceAllocationLeaseTest>>testAnUncaughtStoreViolationFailsTheChild", "Conformance-Allocation.ConformanceAllocationLeaseTest>>testBorrowedSlotRefusesAChildPrivateNode"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-093"
@@ -836,8 +836,8 @@ group = "Delegated allocation"
 text = "delegated allocation preserving destination ownership and stable object identity"
 source = "spec/foundation_specification.md:8237"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceAllocationLeaseTest>>testDelegatedAllocationKeepsDestinationOwnershipAndIdentity"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-094"
@@ -845,8 +845,8 @@ group = "Delegated allocation"
 text = "synchronous constructor calls inheriting the selected allocation domain"
 source = "spec/foundation_specification.md:8238"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceAllocationLeaseTest>>testSynchronousConstructorsInheritTheLeaseDomain"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-095"
@@ -854,8 +854,8 @@ group = "Delegated allocation"
 text = "unrelated child allocations retaining ordinary child ownership"
 source = "spec/foundation_specification.md:8239"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceAllocationLeaseTest>>testAChildPrivateResultFailsTheChildAndAFreshOnePasses", "Conformance-Allocation.ConformanceAllocationLeaseTest>>testAllocationsOutsideTheLeaseStayChildOwned"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-096"
@@ -863,8 +863,8 @@ group = "Delegated allocation"
 text = "constructor attempts to retain child-private references being rejected before the invalid store"
 source = "spec/foundation_specification.md:8240"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceAllocationLeaseTest>>testAConstructorCannotRetainChildPrivateStorage", "Conformance-Allocation.ConformanceAllocationLeaseTest>>testPrimitiveFillsUnderALeaseValidateWhatTheyStore"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-097"
@@ -872,8 +872,8 @@ group = "Delegated allocation"
 text = "allocation-lease establishment failing without partially accepting children or borrows"
 source = "spec/foundation_specification.md:8241"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceAllocationLeaseTest>>testAnAtomicPlanWithAnIneligibleLeaseAcceptsNoChild", "Conformance-Allocation.ConformanceAllocationLeaseTest>>testAnIneligibleAllocationRequestEstablishesNothing"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-098"
@@ -881,8 +881,8 @@ group = "Delegated allocation"
 text = "fresh-storage exclusions remaining effective through retained aliases"
 source = "spec/foundation_specification.md:8242"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceAllocationLeaseTest>>testOwnerReadsAnInstalledFreshNodeButNotItsContents"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-099"
@@ -890,8 +890,8 @@ group = "Delegated allocation"
 text = "disjoint children receiving distinct fresh-storage footprints"
 source = "spec/foundation_specification.md:8243"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceAllocationLeaseTest>>testSiblingReadsAnInstalledFreshNodeButNotItsContents"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-100"
@@ -899,8 +899,8 @@ group = "Delegated allocation"
 text = "whole-region and read-only grants correctly constraining growth"
 source = "spec/foundation_specification.md:8244"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceAllocationLeaseTest>>testExclusiveWholeRegionGrantAdmitsGrowthOnlyForItsHolder", "Conformance-Allocation.ConformanceAllocationLeaseTest>>testReadOnlyWholeRegionGrantForbidsGrowth"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-101"
@@ -908,8 +908,8 @@ group = "Delegated allocation"
 text = "ordinary failure preserving already completed graph mutations"
 source = "spec/foundation_specification.md:8245"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceAllocationLeaseTest>>testCancellationKeepsAnInstalledNode", "Conformance-Allocation.ConformanceAllocationLeaseTest>>testOrdinaryFailureKeepsAnInstalledNode"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-102"
@@ -935,8 +935,8 @@ group = "Delegated allocation"
 text = "cancellation returning allocation authority only after settlement"
 source = "spec/foundation_specification.md:8248"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceAllocationLeaseTest>>testACancelledChildKeepsItsLeaseThroughItsCleanup"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-105"
@@ -1205,8 +1205,8 @@ group = "Required illustrative outcome"
 text = "temporary-footprint batch rejection without partial establishment"
 source = "spec/foundation_specification.md:8314"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceTemporaryFootprintTest>>testRejectedBatchesEstablishNoTemporaryFootprint"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-135"
@@ -1223,8 +1223,8 @@ group = "Required illustrative outcome"
 text = "temporary range borrows excluding the allocating builder through retained aliases"
 source = "spec/foundation_specification.md:8316"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceTemporaryFootprintTest>>testBuilderAliasDuringRangeBorrow"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-137"
@@ -1232,8 +1232,8 @@ group = "Required illustrative outcome"
 text = "allocation-lease consolidation not preserving descendant temporary descriptors"
 source = "spec/foundation_specification.md:8317"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceTemporaryFootprintTest>>testDescendantTemporaryDescriptorsDieWithTheirLease"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-138"
@@ -1259,8 +1259,8 @@ group = "Required illustrative outcome"
 text = "finite allocation depth not being mistaken for a memory or child-count quota"
 source = "spec/foundation_specification.md:8320"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceRedelegationTest>>testDepthZeroLeaseStillAllocatesRecursesAndForks", "Conformance-Allocation.ConformanceRedelegationTest>>testSiblingDescendantsLeaveTheRemainingDepthUnchanged"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-141"
@@ -1268,8 +1268,8 @@ group = "Required illustrative outcome"
 text = "explicit local fallback preserving the distinction from logical parallel callbacks"
 source = "spec/foundation_specification.md:8321"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceRedelegationTest>>testLocalBranchRunsInTheInvokingProcess", "Conformance-Allocation.ConformanceRedelegationTest>>testParallelBranchRunsInDistinctCallbackProcesses"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-142"
@@ -1314,7 +1314,7 @@ group = "Safe callables"
 text = "owned, borrowed, and actor-exclusive captures being rejected"
 source = "spec/foundation_specification.md:8329"
 stage = 2
-tests = ["Conformance-Actors.ActorIsolationTest>>testSafeCallablesCannotCaptureActorExclusiveStorage", "Conformance-SafeCallables.SafeCallableTest>>testOwnedAndOwnerBoundCapturesAreRejected", "Conformance-Transfer.ConformanceTransferTest>>testTransferReceiverCaptureGrantsObservationOnly"]
+tests = ["Conformance-Actors.ActorIsolationTest>>testSafeCallablesCannotCaptureActorExclusiveStorage", "Conformance-SafeCallables.SafeCallableTest>>testBorrowedCapturesAreRejected", "Conformance-SafeCallables.SafeCallableTest>>testOwnedAndOwnerBoundCapturesAreRejected", "Conformance-Transfer.ConformanceTransferTest>>testTransferReceiverCaptureGrantsObservationOnly"]
 status = "passing"
 
 [[requirement]]
@@ -1422,8 +1422,8 @@ group = "Recursive allocation delegation"
 text = "depth-zero leases rejecting redelegation"
 source = "spec/foundation_specification.md:8344"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceRedelegationTest>>testDepthZeroLeaseRejectsRedelegation"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-159"
@@ -1431,8 +1431,8 @@ group = "Recursive allocation delegation"
 text = "descendant leases decreasing the remaining depth"
 source = "spec/foundation_specification.md:8345"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceRedelegationTest>>testEachDescendantLeaseDecreasesTheRemainingDepth"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-160"
@@ -1440,8 +1440,8 @@ group = "Recursive allocation delegation"
 text = "copied source leases remaining unusable by descendants"
 source = "spec/foundation_specification.md:8346"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceRedelegationTest>>testCopiedSourceLeasesStayUnusableByDescendants"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-161"
@@ -1449,8 +1449,8 @@ group = "Recursive allocation delegation"
 text = "compound acceptance failure establishing no partial descendant authority"
 source = "spec/foundation_specification.md:8347"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceRedelegationTest>>testFailedCompoundAcceptanceEstablishesNoDescendantAuthority"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-162"
@@ -1458,8 +1458,8 @@ group = "Recursive allocation delegation"
 text = "descendants receiving no access to ancestor fresh storage without a separate grant"
 source = "spec/foundation_specification.md:8348"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceRedelegationTest>>testDescendantsReachNoAncestorStorageWithoutAGrant"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-163"
@@ -1467,8 +1467,8 @@ group = "Recursive allocation delegation"
 text = "siblings remaining excluded from one another’s fresh footprints"
 source = "spec/foundation_specification.md:8349"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceRedelegationTest>>testSiblingReadsDescendantFreshNode"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-164"
@@ -1476,8 +1476,8 @@ group = "Recursive allocation delegation"
 text = "descendant return consolidating authority without changing ownership or identity"
 source = "spec/foundation_specification.md:8350"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceRedelegationTest>>testDescendantReturnConsolidatesWithoutChangingIdentity"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-165"
@@ -1485,8 +1485,8 @@ group = "Recursive allocation delegation"
 text = "the destination owner remaining excluded until outermost return"
 source = "spec/foundation_specification.md:8351"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceRedelegationTest>>testOwnerExcludedUntilOutermostReturn"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-166"
@@ -1494,8 +1494,8 @@ group = "Recursive allocation delegation"
 text = "parent result consumption waiting for settlement and outcome establishment"
 source = "spec/foundation_specification.md:8352"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceRedelegationTest>>testParentConsumesResultsOnlyAfterSettlement"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-167"
@@ -1503,8 +1503,8 @@ group = "Recursive allocation delegation"
 text = "ordinary descendant failure preserving valid partial mutations"
 source = "spec/foundation_specification.md:8353"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceRedelegationTest>>testDescendantFailurePreservesItsInstalledNode"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-168"
@@ -1530,8 +1530,8 @@ group = "Recursive allocation delegation"
 text = "cancellation settling the entire lease tree before restoring owner access"
 source = "spec/foundation_specification.md:8356"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceRedelegationTest>>testCancelTreeWhileDescendantsHold"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-171"
@@ -1539,8 +1539,8 @@ group = "Recursive allocation delegation"
 text = "quota accounting not being multiplied by redelegation"
 source = "spec/foundation_specification.md:8357"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceRedelegationTest>>testQuotaIsSharedByTheWholeLeaseTree"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-172"
@@ -1548,8 +1548,8 @@ group = "Recursive allocation delegation"
 text = "whole-region grants and sealing restrictions remaining effective"
 source = "spec/foundation_specification.md:8358"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Allocation.ConformanceRedelegationTest>>testSealingAndLeasesExcludeEachOther", "Conformance-Allocation.ConformanceRedelegationTest>>testWholeRegionGrantsExcludeLeasesAtEveryDepth"]
+status = "planned"
 
 [[requirement]]
 id = "F-34.3-173"
@@ -1791,8 +1791,8 @@ group = "companion"
 text = "a caught fork resource failure leaving earlier children active"
 source = "spec/companion.md:542"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testCaughtForkAdmissionFailureLeavesEarlierChildrenActive", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testCaughtForkHandleFailureLeavesEarlierChildrenActive"]
+status = "planned"
 
 [[requirement]]
 id = "C-6-012"
@@ -1800,8 +1800,8 @@ group = "companion"
 text = "atomic-plan resource failure accepting no partial plan"
 source = "spec/companion.md:543"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testAtomicCollectionPlanFailureRunsNoCallback", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testAtomicForkPlanFailureAcceptsNothingOfThePlan"]
+status = "planned"
 
 [[requirement]]
 id = "C-6-013"
@@ -1809,8 +1809,8 @@ group = "companion"
 text = "post-admission collection resource failure settling unstarted invocations"
 source = "spec/companion.md:544"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testPostAdmissionFailureSettlesUnstartedInvocations"]
+status = "planned"
 
 [[requirement]]
 id = "C-6-014"
@@ -1818,8 +1818,8 @@ group = "companion"
 text = "transfer-result cleanup after post-admission failure"
 source = "spec/companion.md:545"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testPostAdmissionFailureDisposesOfEveryTransferResult"]
+status = "planned"
 
 [[requirement]]
 id = "C-6-015"
@@ -1872,8 +1872,8 @@ group = "exhaustion"
 text = "During transfer-result collection assembly → No partial claim; all unclaimed escrowed units undergo required abandonment and managed discard"
 source = "spec/foundation_specification.md:7546"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testHandoffAssemblyFailureClaimsNothingAndDiscardsEveryUnit"]
+status = "planned"
 
 [[requirement]]
 id = "X-27.6.10-05"
@@ -1881,8 +1881,8 @@ group = "exhaustion"
 text = "During nested lease return → Complete descendant-first return and consolidation without new bookkeeping allocation"
 source = "spec/foundation_specification.md:7547"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testNestedLeaseReturnCompletesUnderAnInjectedProbe"]
+status = "planned"
 
 [[requirement]]
 id = "X-27.6.10-06"
@@ -1899,8 +1899,8 @@ group = "exhaustion"
 text = "During aggregate construction → Deliver a bounded, explicitly truncated aggregate preserving failure-over-cancellation arbitration"
 source = "spec/foundation_specification.md:7549"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testCollectionAggregateExhaustionDeliversTheTruncatedMinimalFailure", "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testScopeAggregateExhaustionDeliversTheTruncatedMinimalFailure"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-01"

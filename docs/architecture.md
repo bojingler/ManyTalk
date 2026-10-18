@@ -343,6 +343,9 @@ asks the installed `ScheduleProgress` to count the arrivals of the matching proc
 constrains only the bound one, so the turns of one actor, which share its name, and the unnamed
 invocations of a collection can be ordered one by one. `ActorControl >> close` arrives at
 `#actorClosing` before the closing transition and at `#actorClosed` after it, before it answers.
+The stage-4 rows are planned in `conformance/stage4-plan.toml`, and the conformance packages
+`Conformance-Borrowing`, `Conformance-Allocation` and `Conformance-Structured` hold their tests as
+skeletons that skip until the streams of ADR-018 N land (docs/conformance.md "Stage 4 plan").
 
 ## 5. Transactions (ADR-006)
 

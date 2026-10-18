@@ -440,8 +440,13 @@ in 1.6 s instead of 12.6 s under each executor. Schedule scripts bind occurrence
 checkpoint — of any process with a `nil` role — while the role's other arrivals pass, so a script
 can hold one turn of an actor or one callback of a collection. `close` arrives at the new
 runtime-internal checkpoint `#actorClosed` right after the closing transition, and C-6-009's
-script releases its woken sender there (D17). 683 SUnit tests (674 passing, 9 skipped) under each
-executor.
+script releases its woken sender there (D17). `conformance/stage4-plan.toml` plans the 75 stage-4
+rows (`stage_plan.py --stage 4 --check` passes) and the conformance packages hold the tests of
+their 62 rows — `Conformance-Borrowing`, `Conformance-Allocation` and `Conformance-Structured`
+(new), `Conformance-Exhaustion` and `Conformance-Closures` — and F-34.3-146's and F-34.3-033's M4
+legs: 84 tests written as the specification demands, each skipping with the slices it waits for
+until round 2 removes the skip. The rows are `planned`; the 13 examples and patterns are WS-C5's.
+767 SUnit tests (674 passing, 93 skipped) under each executor.
 
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;
