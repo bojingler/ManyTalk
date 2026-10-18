@@ -724,6 +724,19 @@ once 0.1.0 is cut at milestone M7.
   `AllocationDelegationDepthExceeded`, as skeletons; `tools/stage_plan.py` `STAGES[4]` with an
   empty `conformance/stage4-plan.toml`. No structured operation runs yet; the suite's counts are
   unchanged.
+- M4 WS-A7 slice A7.1, cheaper children (ADR-018 G.2–G.3; "Implementation notes (WS-A7, slice
+  A7.1)"): every `Process` object is runtime-protected; a child's region is created at its first
+  allocation in its default domain (`Interpreter::home_tag`) from a tag credit its admission
+  secured (`mt_authority::TagCredit`, handed back by a child that never allocates), so children
+  that only compute take no authority-tables write lock; `OwnedRegion create`, a subregion's
+  registration, `childCreate`, `actorSpawn` (its home region's tag reserved with its record) and
+  a host's process refuse a spent tag budget before any effect; the regions of forgotten processes
+  and reclaimed actors retire in batches (`mt_interp::retirement`: the scheduler records the pids
+  it forgets, the ledger counts reclaims, one pass over the live regions per batch), each tag
+  keeping its kind bit and each freed footprint its validity, so no verdict or descriptor answer
+  changes and a soak or a server keeps only its live regions; `unregister:` frees the
+  registration's record. Tests in `mt-authority`, `mt-facilities` and
+  `ConcurrencyFacilitiesTest` (3).
 
 ### Changed
 

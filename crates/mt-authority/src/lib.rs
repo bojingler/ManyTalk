@@ -55,6 +55,13 @@
 //! [`Recipient::Owner`] for stores under a lease, [`validate_result`] for the results of
 //! structured children and [`validate_structured`] for their captures, arguments and bindings,
 //! the last two with interim verdicts that WS-A6 and WS-A8 extend without changing a caller.
+//!
+//! WS-A7 (ADR-018 G.3) adds the run-time creation and retirement calls over that storage:
+//! creation counted against the tag budget ([`AuthorityTables::try_create_region`], a subregion's
+//! registration) or spending a [`TagCredit`] an admission secured
+//! ([`SharedTables::create_region_from_credit`]: a child's lazy home region, an actor's home
+//! region), and batched retirement of the regions of forgotten processes and reclaimed actors
+//! ([`SharedTables::retire_owners`]) with no verdict or descriptor answer changing.
 
 mod barrier;
 pub mod boundary;
@@ -76,7 +83,7 @@ pub use boundary::{
 };
 pub use context::{Access, AuthorityContext, CACHE_WAYS, Selection};
 pub use quiesce::{Quiescer, SingleWorker};
-pub use shared_tables::SharedTables;
+pub use shared_tables::{SharedTables, TagCredit};
 pub use tables::{
     AuthorityTables, Domain, Endpoint, EndpointId, EndpointState, FootprintId, FootprintKind,
     FootprintRecord, LeaseKind, NO_REGION, Principal, Region, RegionId, RestoreError, RetiredKind,

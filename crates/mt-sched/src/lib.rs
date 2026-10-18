@@ -42,6 +42,10 @@
 //!   wherever it is — a queued process moves into the new band of its queue, a waiting one is
 //!   queued in it when woken, a running one when it next yields or parks; a push that read the
 //!   old band meanwhile relocates the process itself, so the change is never lost.
+//! - **Forgotten pids** (ADR-018 G.3, M4): [`Scheduler::forget_settled`] records every pid it
+//!   forgets in the pid's slot shard, under the write lock it takes anyway, and
+//!   [`Scheduler::take_forgotten`] hands them to the interpreter's next retirement batch, which
+//!   retires the regions of their domains (`mt_interp::retirement`).
 //!
 //! # Invariants maintained
 //!

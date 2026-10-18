@@ -337,6 +337,20 @@ and `validate_structured` (`mt-authority`); the fallible allocation path
 which settlement calls, as a stub (`mt-interp`); the structured primitive rows registered failing
 (`mt_interp::structured`, `mt_facilities::structured`); the `Kernel-Structured` skeleton.
 
+**Cheaper children, slice A7.1 (ADR-018 G.2–G.3, built 2026-10-18).** Every `Process` object is
+runtime-protected, so a child needs no region to exist: its `AuthorityContext` starts unbound and
+`Interpreter::home_tag`, the allocation path's default branch, creates its region at its first
+allocation from the tag credit its admission secured (`mt_authority::TagCredit`, kept in
+`Process::home_credit`; a credit dropped unspent returns to the budget). A child that only computes
+never takes the tables' write lock. Run-time creation is counted against the tag budget —
+`OwnedRegion create`, a subregion's registration, a host's process, a child's or an actor's
+admission refuse a spent budget with `ResourceExhausted` before any effect; an actor's home tag is
+reserved with its record. Retirement is batched: `Scheduler::forget_settled` records the pid in its
+slot shard, the ledger counts reclaimed actors, and `Interpreter::retire_settled` — asked at every
+scheduling decision, forced when a host forgets a process — scans the live regions once and retires
+those of forgotten processes and of actors whose record is gone, freeing their footprint records in
+one pass (`mt_interp::retirement`).
+
 ## 5. Transactions (ADR-006)
 
 Instrumentation follows authority: only storage that two executions can hold authority over at

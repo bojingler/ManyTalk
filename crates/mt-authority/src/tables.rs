@@ -23,6 +23,18 @@
 //! is WS-A7's and WS-A8's (G.3, C.7). The **tag budget** ([`TagBudget`]) counts the tags issued
 //! and the tag credits admissions hold (D.2): an image lineage issues at most
 //! [`TagBudget::limit`] tags.
+//!
+//! # Creation and retirement (ADR-018 G.3; WS-A7)
+//!
+//! Run-time creation takes a tag from the budget: [`AuthorityTables::try_create_region`] and a
+//! subregion registration refuse a spent budget before any effect (`ResourceExhausted` to the
+//! program), and [`AuthorityTables::create_region_from_credit`] turns a credit an admission
+//! secured into the tag of the region it creates — a child's lazy home region, an actor's home —
+//! so that creation cannot fail. [`AuthorityTables::create_region`] stays the uncounted form of
+//! the boot, a restore and the tests. Retirement is batched: the owners that can never hold
+//! authority again — forgotten processes, reclaimed actors — are matched against the live regions
+//! once ([`AuthorityTables::retirement_candidates`]) and their regions retire together
+//! ([`AuthorityTables::retire`]), the footprint records of every one of them freed in one pass.
 
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
@@ -500,6 +512,11 @@ impl AuthorityTables {
 
     /// Establishes a fresh, empty region owned by `domain` with one root subdivision (§4.12.1,
     /// `OwnedRegion create`; also the process-owned region of every new process, §4.3).
+    ///
+    /// The uncounted form, for the boot, a restore and the tests: it takes the next tag without
+    /// consulting the budget (a debug assertion guards the space). Run-time creation uses
+    /// [`try_create_region`](Self::try_create_region) or
+    /// [`create_region_from_credit`](Self::create_region_from_credit) (ADR-018 G.3).
     pub fn create_region(&mut self, domain: Domain) -> RegionId {
         let region = RegionId(self.next_region);
         self.next_region += 1;
@@ -519,14 +536,51 @@ impl AuthorityTables {
         region
     }
 
+    /// Run-time creation of a region without a credit (ADR-018 G.3: `OwnedRegion create`, a
+    /// host's process): the tag comes from what the budget has left after the credits admissions
+    /// hold, and a spent budget is refused before any effect.
+    pub fn try_create_region(&mut self, domain: Domain) -> Result<RegionId, TagSpaceExhausted> {
+        self.take_tag()?;
+        Ok(self.create_region(domain))
+    }
+
+    /// Run-time creation of a region from a tag credit an admission secured (ADR-018 D.2, G.3: a
+    /// child's lazy home region, an actor's home region): the credit becomes the region's tag, so
+    /// the creation cannot fail and leaves what the budget has available unchanged. The caller
+    /// holds the credit ([`crate::TagCredit`], which hands it to the tables here).
+    pub fn create_region_from_credit(&mut self, domain: Domain) -> RegionId {
+        debug_assert!(
+            self.tag_credits.load(Ordering::Acquire) > 0,
+            "a creation from a credit nobody holds"
+        );
+        self.return_tag_credits(1);
+        self.create_region(domain)
+    }
+
+    /// Checks that the budget can issue one more tag beside the credits held (ADR-018 G.3):
+    /// `Err` and nothing changes otherwise. The caller holds the write lock, which excludes the
+    /// reservations and returns of credits (they take the read lock), so the budget cannot change
+    /// before the tag is taken.
+    fn take_tag(&self) -> Result<(), TagSpaceExhausted> {
+        let available = self.tag_budget().available();
+        if available == 0 {
+            return Err(TagSpaceExhausted {
+                requested: 1,
+                available,
+            });
+        }
+        Ok(())
+    }
+
     fn new_subdivision(
         &mut self,
         region: RegionId,
         parent: Option<SubdivisionId>,
         kind: SubdivisionKind,
     ) -> SubdivisionId {
-        // The tag budget (G.3): creation refusing a spent budget with `ResourceExhausted`
-        // before any effect is WS-A7's; until then the space is asserted, never wrapped.
+        // The tag budget (G.3): run-time creation checks it before any effect (`take_tag`), or
+        // spends a credit; the uncounted forms (the boot, a restore, the tests) only assert the
+        // space, which is never wrapped.
         debug_assert!(self.next_tag < TAG_LIMIT, "the tag space is exhausted");
         let id = SubdivisionId(self.next_tag);
         self.next_tag += 1;
@@ -619,43 +673,89 @@ impl AuthorityTables {
     /// process or actor domain outside escrow retires (shared, escrowed, discarded, transferred
     /// and sealed regions are untouched, so a unit's descriptor keeps answering as before);
     /// `false` and nothing changes otherwise. Which regions retire and when — a forgotten
-    /// process, a reclaimed actor — is WS-A7's; a region a live grant names never retires
-    /// (WS-A6). Runs outside every settlement: it allocates (the footprint ids it frees).
+    /// process, a reclaimed actor — is WS-A7's ([`retire`](Self::retire), batched); a region a
+    /// live grant names never retires (WS-A6). Runs outside every settlement: it allocates (the
+    /// footprint ids it frees).
     pub fn retire_region(&mut self, region: RegionId) -> bool {
-        let Some(entry) = self.regions.get(&region.0) else {
-            return false;
-        };
-        let r = &entry.region;
+        self.retire(&[region]) == 1
+    }
+
+    /// Whether `region` may retire (G.3): an unsealed region of a process or actor domain outside
+    /// escrow. Answers whether its former owner was an actor.
+    fn retirable(&self, region: RegionId) -> Option<bool> {
+        let r = &self.regions.get(&region.0)?.region;
         let actor = match r.domain {
             Domain::Process(_) => false,
             Domain::Actor(_) => true,
-            _ => return false,
+            _ => return None,
         };
-        if r.sealed.is_some() || r.escrow.is_some() {
-            return false;
+        (r.sealed.is_none() && r.escrow.is_none()).then_some(actor)
+    }
+
+    /// The live regions whose owners may have gone (ADR-018 G.3), for a retirement batch: every
+    /// retirable region of `Domain::Process(pid)` for a pid in `pids` (sorted ascending — the
+    /// forgotten processes) and, with `actors`, every retirable actor region with its domain, for
+    /// the caller to keep those whose actor was reclaimed. One pass over the live regions; the
+    /// caller decides outside the tables' lock and retires with [`retire`](Self::retire).
+    pub fn retirement_candidates(&self, pids: &[u64], actors: bool) -> Vec<(RegionId, Domain)> {
+        debug_assert!(pids.is_sorted(), "the pids are sorted");
+        self.regions
+            .iter()
+            .filter(|(_, entry)| {
+                let r = &entry.region;
+                r.sealed.is_none()
+                    && r.escrow.is_none()
+                    && match r.domain {
+                        Domain::Process(pid) => pids.binary_search(&pid).is_ok(),
+                        Domain::Actor(_) => actors,
+                        _ => false,
+                    }
+            })
+            .map(|(&id, entry)| (RegionId(id), entry.region.domain))
+            .collect()
+    }
+
+    /// Retires every region of `regions` that may retire (see
+    /// [`retire_region`](Self::retire_region)) and answers how many did: the footprint records of
+    /// all of them are freed in one pass over the footprints, each keeping its validity bit,
+    /// then each region's subdivision tree goes, each tag keeping its kind bit, then the region
+    /// records (ADR-018 G.3, a retirement batch). Ids that are not live, or not retirable, are
+    /// skipped.
+    pub fn retire(&mut self, regions: &[RegionId]) -> usize {
+        let retiring: IdMap<bool> = regions
+            .iter()
+            .filter_map(|&r| self.retirable(r).map(|actor| (r.0, actor)))
+            .collect();
+        if retiring.is_empty() {
+            return 0;
         }
-        let root = r.root_sub;
-        // The footprints first: a union's validity reads its parts, so every answer is taken
-        // before any record goes.
+        // The footprints first: a union's validity reads its parts (of its own region), so every
+        // answer is taken before any record goes.
         let freed: Vec<(u32, bool)> = self
             .footprints
             .iter()
-            .filter(|(_, f)| f.region == region)
+            .filter(|(_, f)| retiring.contains_key(&f.region.0))
             .map(|(&id, _)| (id, self.footprint_is_valid(FootprintId(id))))
             .collect();
         for (id, valid) in freed {
             self.footprints.remove(&id);
             self.valid_freed.set(id, valid);
         }
-        let mut stack = vec![root];
-        while let Some(sub) = stack.pop() {
-            if let Some(s) = self.subdivisions.remove(&sub.0) {
-                stack.extend(s.children);
-                self.actor_tags.set(sub.0, actor);
+        let mut stack = Vec::new();
+        for (&region, &actor) in &retiring {
+            let entry = self
+                .regions
+                .remove(&region)
+                .expect("a retirable region is live");
+            stack.push(entry.region.root_sub);
+            while let Some(sub) = stack.pop() {
+                if let Some(s) = self.subdivisions.remove(&sub.0) {
+                    stack.extend(s.children);
+                    self.actor_tags.set(sub.0, actor);
+                }
             }
         }
-        self.regions.remove(&region.0);
-        true
+        retiring.len()
     }
 
     /// Frees the record of footprint `id` (ADR-018 G.3, C.7: an unregistered footprint, or a
@@ -890,7 +990,8 @@ impl AuthorityTables {
 
     /// Registers a child subregion under `parent` for the owner `principal` (§4.13.2) and
     /// answers its subdivision (the tag the caller writes into the members' H1 under the
-    /// quiescence handshake) together with the footprint record.
+    /// quiescence handshake) together with the footprint record. `ResourceFailure` when the tag
+    /// budget is spent (ADR-018 G.3), after the owner and validity checks and before any effect.
     pub fn register_subregion(
         &mut self,
         principal: impl Into<Principal>,
@@ -905,6 +1006,10 @@ impl AuthorityTables {
         }
         let region = parent_sub.region;
         self.structural_check(principal, region)?;
+        // The subregion's tag comes from the budget (ADR-018 G.3): a spent budget is a resource
+        // failure before any effect (`ResourceExhausted` to the program).
+        self.take_tag()
+            .map_err(|_| ErrorCategory::ResourceFailure)?;
         let sub = self.new_subdivision(region, Some(parent), SubdivisionKind::Registered);
         let id = self.add_footprint(region, FootprintKind::Subregion(sub));
         Ok((sub, id))
@@ -1000,7 +1105,9 @@ impl AuthorityTables {
     }
 
     /// Unregisters `id` on behalf of `principal` (§4.13.5): `OwnershipError` for a non-owner,
-    /// `InvalidFootprint` for an unknown, already invalid or union footprint.
+    /// `InvalidFootprint` for an unknown, already invalid or union footprint. The record is
+    /// freed at once (ADR-018 G.3): its id answers invalid from then on and is never issued
+    /// again; a subregion's subdivision stays, its members keep its tag.
     pub fn unregister(
         &mut self,
         principal: impl Into<Principal>,
@@ -1018,6 +1125,7 @@ impl AuthorityTables {
             return Err(ErrorCategory::InvalidFootprint);
         }
         self.invalidate(id);
+        self.free_footprint(id);
         Ok(())
     }
 
@@ -1681,6 +1789,152 @@ mod tests {
             }
             .to_string()
             .contains("exhausted")
+        );
+    }
+
+    #[test]
+    fn run_time_creation_spends_the_budget_or_a_credit() {
+        // ADR-018 G.3 (WS-A7): creation without a credit takes what the credits leave and is
+        // refused before any effect once nothing is left; creation from a credit cannot fail and
+        // leaves the available tags unchanged; a subregion's registration takes a tag too.
+        let mut t = AuthorityTables::new();
+        let owner = t.try_create_region(Domain::Process(1)).unwrap();
+        let root = SubdivisionId(t.root_tag(owner).0);
+        t.retire_tags(TAG_LIMIT - 3);
+        assert_eq!(t.tag_budget().available(), 3);
+        assert_eq!(t.reserve_tag_credits(2), Ok(()));
+        let before = (t.next_region_id(), t.next_tag(), t.region_count());
+        let free = t.try_create_region(Domain::Process(2)).unwrap();
+        assert_eq!(t.tag_budget().available(), 0);
+        assert_eq!(
+            t.try_create_region(Domain::Process(2)),
+            Err(TagSpaceExhausted {
+                requested: 1,
+                available: 0
+            }),
+            "two credits are held"
+        );
+        assert_eq!(
+            t.register_subregion(1, root),
+            Err(ErrorCategory::ResourceFailure),
+            "a subregion takes a tag"
+        );
+        assert_eq!(
+            (t.next_region_id(), t.next_tag(), t.region_count()),
+            (before.0 + 1, before.1 + 1, before.2 + 1),
+            "only the first creation took effect"
+        );
+        let a = t.create_region_from_credit(Domain::Process(3));
+        let b = t.create_region_from_credit(Domain::Actor(actor(1)));
+        assert_eq!(t.tag_budget().credits, 0);
+        assert_eq!(t.tag_budget().available(), 0);
+        assert_eq!(t.next_tag(), TAG_LIMIT, "the lineage's last tag");
+        assert!(t.owns(3, a) && t.region(b).is_some() && t.owns(2, free));
+        // An ownership refusal still comes first.
+        assert_eq!(
+            t.register_subregion(2, root),
+            Err(ErrorCategory::OwnershipError)
+        );
+    }
+
+    #[test]
+    fn an_unregistered_footprints_record_is_freed() {
+        // ADR-018 G.3: `unregister:` frees the record at once; the id answers invalid, a union
+        // over it turns invalid, the subregion's members keep its (now invalid) subdivision.
+        let mut t = AuthorityTables::new();
+        let r = t.create_region(Domain::Process(1));
+        let root = SubdivisionId(t.root_tag(r).0);
+        let (sub, sub_fp) = t.register_subregion(1, root).unwrap();
+        let range = t.register_range(1, r, 9, 4, 0, 1).unwrap();
+        let union = t.create_union(r, &[sub_fp, range]).unwrap();
+        assert_eq!(t.unregister(1, sub_fp), Ok(()));
+        assert_eq!(t.footprint(sub_fp), None, "freed");
+        assert!(!t.footprint_is_valid(sub_fp) && !t.footprint_is_valid(union));
+        assert!(t.footprint_is_valid(range));
+        assert!(!t.subdivision(sub.tag()).unwrap().valid);
+        assert_eq!(
+            t.unregister(1, sub_fp),
+            Err(ErrorCategory::InvalidFootprint)
+        );
+        assert!(t.next_footprint_id() > union.0, "never reissued");
+    }
+
+    #[test]
+    fn a_retirement_batch_retires_the_owners_regions_together() {
+        // ADR-018 G.3: the candidates of forgotten processes and of actors, then one batch; the
+        // footprints of every retired region are freed in one pass with their validity, and
+        // regions that may not retire stay.
+        let mut t = AuthorityTables::new();
+        let home = t.create_region(Domain::Process(5));
+        let made = t.create_region(Domain::Process(5));
+        let other = t.create_region(Domain::Process(6));
+        let sealed = t.create_region(Domain::Process(5));
+        t.seal(5, sealed).unwrap();
+        let turn_home = t.create_region(Domain::Actor(actor(2)));
+        let live_actor = t.create_region(Domain::Actor(actor(3)));
+        let root = SubdivisionId(t.root_tag(made).0);
+        let (sub, sub_fp) = t.register_subregion(5, root).unwrap();
+        let range = t.register_range(5, made, 7, 4, 0, 2).unwrap();
+        let union = t.create_union(made, &[sub_fp, range]).unwrap();
+        let kept = t.register_range(6, other, 8, 4, 0, 2).unwrap();
+        let mut candidates = t.retirement_candidates(&[3, 5, 9], false);
+        candidates.sort_by_key(|(r, _)| *r);
+        assert_eq!(
+            candidates,
+            vec![(home, Domain::Process(5)), (made, Domain::Process(5))],
+            "the sealed region and the other process's stay"
+        );
+        let mut with_actors = t.retirement_candidates(&[], true);
+        with_actors.sort_by_key(|(r, _)| *r);
+        assert_eq!(
+            with_actors,
+            vec![
+                (turn_home, Domain::Actor(actor(2))),
+                (live_actor, Domain::Actor(actor(3)))
+            ]
+        );
+        let tags = [
+            t.root_tag(home),
+            t.root_tag(made),
+            sub.tag(),
+            t.root_tag(turn_home),
+        ];
+        assert_eq!(
+            t.retire(&[
+                home,
+                made,
+                sealed,
+                turn_home,
+                RegionId(999),
+                t.shared_region()
+            ]),
+            3,
+            "the sealed, unknown and shared regions are skipped"
+        );
+        assert_eq!(t.retire(&[home]), 0, "once");
+        assert_eq!(
+            tags.map(|tag| t.retired_tag_kind(tag)),
+            [
+                Some(RetiredKind::Process),
+                Some(RetiredKind::Process),
+                Some(RetiredKind::Process),
+                Some(RetiredKind::Actor)
+            ]
+        );
+        for id in [sub_fp, range, union] {
+            assert_eq!(t.footprint(id), None, "freed");
+            assert!(t.footprint_is_valid(id), "valid when freed");
+        }
+        assert!(
+            t.footprint(kept).is_some(),
+            "another region's footprint stays"
+        );
+        assert!(t.region(sealed).is_some() && t.region(other).is_some());
+        assert!(t.region(live_actor).is_some());
+        assert_eq!(
+            t.region_count(),
+            4,
+            "shared, other, sealed, the live actor's"
         );
     }
 

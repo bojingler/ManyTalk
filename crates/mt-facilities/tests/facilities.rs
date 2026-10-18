@@ -729,3 +729,188 @@ fn projection_exhaustion_at_every_reporting_allocation_ends_in_the_minimal_failu
         "every description, field array, copy and the FailureDescription itself is a Reporting allocation ({minimal})"
     );
 }
+
+/// The tags the authority tables issued from `from` up to (excluding) the mark now.
+fn issued_since(s: &Session, from: u32) -> std::ops::Range<u32> {
+    from..s.interp.authority.next_tag()
+}
+
+#[test]
+fn children_create_their_regions_lazily_from_a_credit_and_retire_with_them() {
+    // ADR-018 G.2–G.3 (WS-A7): a child's Process object is runtime-protected and its own region
+    // is created at its first allocation, from the tag credit its admission secured; a child
+    // that only computes creates none and hands its credit back. Forgotten children's regions
+    // retire in a batch, each tag keeping its kind bit. Under collector stress: the lazy creation
+    // sits on the allocation path.
+    use mt_authority::RetiredKind;
+    let mut s = Session::open(3);
+    assert_eq!(s.int("3 + 4"), 7);
+    let (regions, budget) = (
+        s.interp.authority.region_count(),
+        s.interp.authority.tag_budget(),
+    );
+    s.heap.set_gc_stress(true);
+    assert_eq!(
+        s.int("| fs | fs := (1 to: 40) collect: [ :i | [ i * 2 ] future ]. fs inject: 0 into: [ :a :f | a + f value ]"),
+        1640
+    );
+    s.heap.set_gc_stress(false);
+    assert_eq!(
+        s.interp.authority.region_count(),
+        regions + 1,
+        "only the evaluating host process's own region"
+    );
+    assert_eq!(s.interp.authority.tag_budget().issued, budget.issued + 1);
+    assert_eq!(
+        s.interp.authority.tag_budget().credits,
+        0,
+        "every unspent credit handed back"
+    );
+    // Children that allocate: one region each, from their credits.
+    let from = s.interp.authority.next_tag();
+    s.heap.set_gc_stress(true);
+    assert_eq!(
+        s.int("| fs | fs := (1 to: 30) collect: [ :i | [ (Array new: 2) size + i ] future ]. fs inject: 0 into: [ :a :f | a + f value ]"),
+        525
+    );
+    s.heap.set_gc_stress(false);
+    let tags = issued_since(&s, from);
+    assert_eq!(tags.len(), 31, "the host's region and one per child");
+    assert_eq!(s.interp.authority.region_count(), regions + 2 + 30);
+    assert_eq!(s.interp.authority.tag_budget().credits, 0);
+    assert_eq!(
+        s.sched.forgotten_count(),
+        70,
+        "the 70 children were forgotten"
+    );
+    // The batch a host's `forget` would run: the forgotten children's regions retire.
+    assert_eq!(s.interp.retire_settled(true), 30);
+    assert_eq!(s.sched.forgotten_count(), 0);
+    assert_eq!(s.interp.authority.region_count(), regions + 2);
+    let retired: Vec<Option<RetiredKind>> = tags
+        .clone()
+        .skip(1)
+        .map(|t| s.interp.authority.retired_tag_kind(mt_core::Tag(t)))
+        .collect();
+    assert!(
+        retired.iter().all(|k| *k == Some(RetiredKind::Process)),
+        "{retired:?}"
+    );
+    assert_eq!(
+        s.interp
+            .authority
+            .retired_tag_kind(mt_core::Tag(tags.start)),
+        None,
+        "the host's region lives: its process is not forgotten"
+    );
+    assert_eq!(s.interp.retire_settled(true), 0, "nothing pending");
+    assert_eq!(s.interp.retire_settled(false), 0);
+}
+
+#[test]
+fn process_objects_are_runtime_protected() {
+    // ADR-018 G.2, Companion §2.1: a host's process, a child and an actor's turn answer
+    // runtime-protected Process objects, which cross every boundary as protocol objects.
+    let mut s = Session::open(4);
+    let mut tags = Vec::new();
+    for source in [
+        "Processor activeProcess",
+        "[ Processor activeProcess ] future value",
+        "| c p | c := Actor spawn: ActorTestRecorder with: (ActorSpec named: 'probe'). p := (c reference request: #process) value. c close. p",
+    ] {
+        match s.eval(source) {
+            Run::Done(process) => {
+                assert_eq!(
+                    s.interp.class_name_of(&s.heap, process),
+                    "Process",
+                    "{source}"
+                );
+                tags.push(s.heap.tag(process));
+            }
+            other => panic!("{source}: {other:?}"),
+        }
+    }
+    assert_eq!(tags, vec![mt_core::Tag::RUNTIME; 3]);
+    // The process still names itself and reports its own priority (primitives, trusted reads).
+    assert_eq!(
+        s.int("Processor activeProcess name: 'probe'. (Processor activeProcess name = 'probe' and: [ Processor activeProcess priority = 1 ]) ifTrue: [ 1 ] ifFalse: [ 0 ]"),
+        1
+    );
+}
+
+#[test]
+fn a_spent_tag_budget_refuses_creation_before_any_effect() {
+    // ADR-018 G.3, D.2 (WS-A7): with one tag left — the evaluating host process takes it — a
+    // future, an actor spawn (its home region's tag reserved with its record) and `OwnedRegion
+    // create` each signal ResourceExhausted and leave nothing behind.
+    let mut s = Session::open(6);
+    assert_eq!(s.int("3 + 4"), 7);
+    let actors = s.interp.ledger.actor_count();
+    s.interp.authority.retire_tags(mt_authority::TAG_LIMIT - 1);
+    let regions = s.interp.authority.region_count();
+    assert_eq!(
+        s.int(
+            "| a b c | \
+             a := [ [ 1 ] future. 0 ] on: ResourceExhausted do: [ :e | e return: 1 ]. \
+             b := [ Actor spawn: ActorTestRecorder with: (ActorSpec named: 'late'). 0 ] on: ResourceExhausted do: [ :e | e return: 2 ]. \
+             c := [ OwnedRegion create. 0 ] on: ResourceExhausted do: [ :e | e return: 4 ]. \
+             a + b + c"
+        ),
+        7
+    );
+    assert_eq!(
+        s.interp.authority.region_count(),
+        regions + 1,
+        "the host's region only"
+    );
+    assert_eq!(s.interp.authority.tag_budget().available(), 0);
+    assert_eq!(s.interp.authority.tag_budget().credits, 0);
+    assert_eq!(s.interp.ledger.actor_count(), actors, "no actor record");
+    assert_eq!(s.interp.ledger.counts().children, 0, "no child record");
+}
+
+#[test]
+fn a_reclaimed_actors_regions_retire_and_its_descriptors_answer_as_before() {
+    // ADR-018 G.3 (WS-A7): a closed idle actor's record is reclaimed; the next batch retires its
+    // home region and the region its turn created, each tag keeping the actor kind bit, and a
+    // RegionDescriptor of the retired region answers isSealed false as before.
+    use mt_authority::RetiredKind;
+    let mut s = Session::open(7);
+    assert_eq!(s.int("3 + 4"), 7);
+    let regions = s.interp.authority.region_count();
+    let from = s.interp.authority.next_tag();
+    let run = s.eval(
+        "| c d | c := Actor spawn: ActorTestRecorder with: (ActorSpec named: 'regions'). \
+         d := (c reference request: #regionDescriptor) value. c close. d",
+    );
+    let Run::Done(descriptor) = run else {
+        panic!("{run:?}")
+    };
+    s.interp.pinned().push(descriptor);
+    assert_eq!(
+        s.interp.authority.region_count(),
+        regions + 3,
+        "the host's, the actor's home and the region its turn created"
+    );
+    assert_eq!(s.interp.retire_settled(true), 2);
+    assert_eq!(s.interp.authority.region_count(), regions + 1);
+    let kinds: Vec<Option<RetiredKind>> = issued_since(&s, from)
+        .map(|t| s.interp.authority.retired_tag_kind(mt_core::Tag(t)))
+        .collect();
+    assert_eq!(
+        kinds,
+        vec![None, Some(RetiredKind::Actor), Some(RetiredKind::Actor)],
+        "the host's region, then the actor's two"
+    );
+    let descriptor = s.interp.pinned().pop().expect("pinned above");
+    let is_sealed = s.compile("self isSealed");
+    let process = s
+        .interp
+        .spawn(&mut s.heap, descriptor, is_sealed, &[])
+        .expect("spawn");
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    let pid = executor.admit(process).expect("admitted");
+    let answer = executor.run_until(pid, Some(1_000_000), None);
+    drop(executor);
+    assert_eq!(answer, Run::Done(s.interp.false_object()));
+}

@@ -472,7 +472,8 @@ impl<'vm> Executor<'vm> {
     /// Forgets a settled host process that will not be re-armed: its raw outcome, its host mark
     /// and its slot (`Scheduler::forget_settled`). A process that has not settled is left alone.
     /// A test runner calls this after every test, so a long run keeps nothing per finished test
-    /// (ADR-011 A.2).
+    /// (ADR-011 A.2) — not even the regions: a retirement batch runs at once (ADR-018 G.3), for
+    /// this process and whatever else is pending.
     pub fn forget(&mut self, pid: Pid) {
         if self
             .sched
@@ -481,6 +482,7 @@ impl<'vm> Executor<'vm> {
         {
             self.interp.world_outcomes().remove(&pid.0);
             self.sched.forget_settled(pid);
+            self.interp.retire_settled(true);
         }
     }
 
@@ -497,6 +499,9 @@ impl<'vm> Executor<'vm> {
     /// One scheduling decision of the loop of ADR-011 A.1.
     fn run_one(&mut self) -> Progress {
         self.sched.fire_timers();
+        // Region retirement (ADR-018 G.3): a batch when enough forgotten processes or reclaimed
+        // actors are pending; a few relaxed loads otherwise.
+        self.interp.retire_settled(false);
         let Some(pid) = self.sched.pick(self.worker) else {
             if self.pool_worker {
                 self.idle_wait();

@@ -396,6 +396,23 @@ before the footprint's validity (B.3, G.3); the tag budget bounds creation (D.2,
   and `AllocationLease` are owner-bound classes of the engine.
 - `AuthorityContext.pid`, `Principal.pid` and `Domain::Process` carry 48-bit pids (A.1).
 
+*Built by WS-A7, slice A7.1 (2026-10-18; ADR-018 G.2–G.3, "Implementation notes (WS-A7, slice
+A7.1)"):*
+
+- **`Process` objects are runtime-protected**, every one: a host's, a child's, a turn's.
+- **A child's default region is created lazily**: its `AuthorityContext` starts unbound
+  (`AuthorityContext::unbound`, `has_home`, `bind_home`) and `Interpreter::home_tag` creates the
+  region at the first allocation in the default domain from the child's tag credit
+  (`mt_authority::TagCredit`, reserved at admission and handed back unspent when the child is
+  dropped).
+- **Creation is counted against the tag budget** (`AuthorityTables::try_create_region`,
+  `create_region_from_credit`; a subregion's registration answers `ResourceFailure`), so a spent
+  budget is a `ResourceExhausted` before any effect.
+- **Retirement runs in batches** (`AuthorityTables::retirement_candidates` and `retire`,
+  `SharedTables::retire_owners`): the regions of forgotten processes and of actors whose record is
+  gone leave the tables with their subdivisions and footprint records in one write lock; a
+  `RegionDescriptor` of a retired region answers `isSealed` false, as before.
+
 ## Open questions
 
 At the acceptance review (2026-10-18):

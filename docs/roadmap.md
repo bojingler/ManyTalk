@@ -432,6 +432,19 @@ build found a stale reference in `Future >> awaitOutcome` that predates the slic
 unchanged, and the stage-3 gate at `--require-soak 100` (98 rows). Round 1 (WS-A6, WS-A8 from
 A6.2, WS-F3, WS-A7, WS-D4) starts from here.
 
+WS-A7 slice A7.1 progress (2026-10-18; ADR-018 "Implementation notes (WS-A7, slice A7.1)"): done.
+Every `Process` object is runtime-protected, and a child's region is created at its first
+allocation from the tag credit its admission secured, so a child that only computes never touches
+the authority tables' write lock and leaves no region behind. Run-time creation is counted
+against the tag budget (`ResourceExhausted` before any effect; an actor's home tag is reserved
+with its record). The regions of forgotten processes and reclaimed actors retire in batches
+without changing a verdict or a descriptor's answer, so a long run keeps only its live regions.
+ADR-011's futures demo, re-measured (ADR-018 Evidence), keeps its per-future overhead (4.0 µs on
+one worker) and its scaling, and ends every run with the session's nine regions instead of one
+more per future; the stage-3 soak selection over 100 seeds holds about 4000 live regions — units
+left sealed and managed discards, which G.3 keeps — where e26a62b held 144 709. Slice A7.2
+(drivers) builds on WS-F3's collections (F3.3).
+
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;
 Companion §6 structured-admission bullets; §33.6 examples 1–3, 8, 12–14, 23, 27–29;

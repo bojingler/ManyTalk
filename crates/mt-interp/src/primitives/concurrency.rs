@@ -827,6 +827,21 @@ pub fn child_create(
             "the admission ledger has no child record left",
         );
     };
+    // The tag space (ADR-018 D.2, G.3): a credit for the region the child creates should it ever
+    // allocate, so that creating it cannot fail. Spent at the child's first allocation, handed
+    // back when the child is dropped without having allocated, and on every refusal below when
+    // this local goes.
+    let Ok(credit) = mt_authority::TagCredit::reserve(&interp.authority) else {
+        drop(reservation);
+        interp.scratch.truncate(mark);
+        return interp.signal_well_known_from_primitive(
+            heap,
+            process,
+            call,
+            well_known_classes::RESOURCE_EXHAUSTED,
+            "the tag space is exhausted",
+        );
+    };
     if ledger
         .check(
             InjectionPoint::BeforeCompoundAcceptance,
@@ -836,6 +851,7 @@ pub fn child_create(
         .is_err()
     {
         drop(reservation);
+        drop(credit);
         interp.scratch.truncate(mark);
         return interp.signal_well_known_from_primitive(
             heap,
@@ -915,6 +931,7 @@ pub fn child_create(
         return ret(answer);
     }
     let mut child = interp.new_child_process(heap, process, child_pid, requested, priority)?;
+    child.home_credit = Some(credit);
     child.child = Some(idx);
     child.transfer_endpoint = endpoint;
     child.priority = priority;
@@ -931,6 +948,12 @@ pub fn child_create(
 impl Interpreter {
     /// A child process for `childCreate`: `pid` was taken from the scheduler, `requested` is the
     /// record's cancellation word; the `Process` object is allocated with the creator rooted.
+    ///
+    /// Cheaper children (ADR-018 G.2–G.3): the `Process` object is runtime-protected (Companion
+    /// §2.1), so the child needs no region to exist, and its own region is created at its first
+    /// allocation in its default domain (`Interpreter::home_tag`), from the tag credit the
+    /// caller hands it in `Process::home_credit`. A child that only computes never takes the
+    /// authority tables' write lock.
     pub fn new_child_process(
         &mut self,
         heap: &mut Heap,
@@ -939,17 +962,12 @@ impl Interpreter {
         requested: Arc<std::sync::atomic::AtomicBool>,
         priority: u8,
     ) -> Result<Process, VmError> {
-        let region = self
-            .authority
-            .create_region(mt_authority::Domain::Process(pid.0));
-        let tag = self.authority.root_tag(region);
-        let ctx =
-            mt_authority::AuthorityContext::new(pid.0, region, mt_authority::SubdivisionId(tag.0));
+        let ctx = mt_authority::AuthorityContext::unbound(pid.0);
         let mut child = Process::new(pid.0, Oop::NULL, ctx);
         child.cancel = mt_process::Cancellation::with_handle(requested);
         if let Some(class) = self.well_known_class(well_known_classes::PROCESS) {
-            let request =
-                mt_heap::AllocRequest::pointers(class, process_object::SLOT_COUNT).with_tag(tag);
+            let request = mt_heap::AllocRequest::pointers(class, process_object::SLOT_COUNT)
+                .with_tag(Tag::RUNTIME);
             let mut roots: [&mut dyn Roots; 2] = [creator, &mut child];
             let object = self.alloc_rooted(heap, &mut roots, request)?;
             rt_set_slot(heap, object, process_object::PID, small(pid.as_small()))?;

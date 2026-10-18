@@ -19,9 +19,10 @@ use crate::{Interpreter, VmError};
 pub(crate) const T: Trusted = Trusted::primitive();
 
 /// Why the allocation path refused a tag ([`Interpreter::alloc_tag`]; ADR-018 A.7, C.6, G.3).
-/// The interim bodies of slice M4.0 never answer one; WS-A8 turns a refusal into
-/// `ResourceExhausted` signalled in the allocating process at every allocation site (C.6), and
-/// until then a call site converts it into the fatal [`VmError::AllocFault`].
+/// Only a process without a tag credit whose region does not exist yet can meet one before
+/// WS-A8 (a child holds a credit, a host's process and a turn have their regions); WS-A8 turns a
+/// refusal into `ResourceExhausted` signalled in the allocating process at every allocation site
+/// (C.6), and until then a call site converts it into the fatal [`VmError::AllocFault`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AllocFault {
     /// The selected allocation lease's tree has spent its quota (C.6, WS-A8).
@@ -312,9 +313,9 @@ impl Interpreter {
     /// The tag fresh application allocations of `process` receive right now (ADR-018 A.7): a
     /// dispatch on the current selection — the default domain to [`home_tag`](Self::home_tag),
     /// an explicit region to its subdivision's tag, an allocation lease to the lease branch.
-    /// WS-A8 owns the path past this dispatch (the lease branch with its quota charge, C.6) and
-    /// WS-A7 fills `home_tag` (G.3); the interim bodies of slice M4.0 keep M3's behaviour and
-    /// never fail.
+    /// WS-A8 owns the path past this dispatch (the lease branch with its quota charge, C.6);
+    /// `home_tag` creates a child's region lazily (G.3, WS-A7). The lease branch keeps M3's
+    /// behaviour until WS-A8.
     pub fn alloc_tag(&self, process: &mut Process) -> Result<Tag, AllocFault> {
         match process.authority.alloc_stack.last().copied() {
             None => self.home_tag(process),
@@ -328,12 +329,39 @@ impl Interpreter {
     }
 
     /// The tag of `process`'s own region, its default allocation domain (§4.3; ADR-018 A.7,
-    /// G.3): the hook through which WS-A7 creates a child's home region lazily, at its first
-    /// allocation in its default domain, from the tag credit its admission secured. **Interim
-    /// body of slice M4.0**: the region is created eagerly at materialisation, as since M2, and
-    /// this answers its tag.
+    /// G.3). A child's region does not exist until it is needed: this hook creates it at the
+    /// child's first allocation in its default domain — one predictable branch on the allocation
+    /// path while it exists — so a child that only computes, writes borrowed storage or
+    /// allocates under a lease never takes the authority tables' write lock. The region is
+    /// created from the tag credit the child's admission secured (`Process::home_credit`, D.2),
+    /// so the creation cannot fail; a process without a credit takes a tag from what the budget
+    /// has left and answers [`AllocFault::TagSpaceExhausted`] when nothing is (fatal until WS-A8
+    /// signals it, C.6). C.2 allocates the objects the runtime creates for the execution itself
+    /// here under any selection (WS-A8's allocation path).
+    #[inline]
     pub fn home_tag(&self, process: &mut Process) -> Result<Tag, AllocFault> {
-        Ok(process.authority.home_tag())
+        if process.authority.has_home() {
+            return Ok(process.authority.home_tag());
+        }
+        self.create_home(process)
+    }
+
+    /// Creates `process`'s own region and binds it (ADR-018 G.3): from its tag credit when its
+    /// admission secured one, from the budget otherwise.
+    #[cold]
+    fn create_home(&self, process: &mut Process) -> Result<Tag, AllocFault> {
+        let domain = mt_authority::Principal::of(&process.authority).domain();
+        let (region, tag) = match process.home_credit.take() {
+            Some(credit) => self.authority.create_region_from_credit(domain, credit),
+            None => self
+                .authority
+                .try_create_region(domain)
+                .map_err(|_| AllocFault::TagSpaceExhausted)?,
+        };
+        process
+            .authority
+            .bind_home(region, mt_authority::SubdivisionId(tag.0));
+        Ok(tag)
     }
 
     /// The lease branch of the allocation path (ADR-018 C.2, C.6): the fresh subdivision's tag

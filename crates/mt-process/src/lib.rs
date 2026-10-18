@@ -53,7 +53,7 @@ mod frame;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use mt_authority::AuthorityContext;
+use mt_authority::{AuthorityContext, TagCredit};
 use mt_core::{
     ActorId, AttemptId, CheckpointId, ChildIdx, Deadline, EndpointIdx, LeaseIdx, Oop, ScopeIdx,
     ServiceId,
@@ -305,6 +305,13 @@ pub struct Process {
     /// (ADR-018 A.4, F.3), fixed when the invocation materialises; `None` for every other
     /// process. A fork keeps [`child`](Self::child) instead, and its record names the scope.
     pub invocation: Option<(ScopeIdx, u32)>,
+    /// The tag credit its admission secured for its own region, while that region does not
+    /// exist (ADR-018 D.2, G.3): a child's region is created at its first allocation in its
+    /// default domain (`Interpreter::home_tag`), which spends the credit; a child that never
+    /// allocates hands the credit back when the process is dropped after its settlement (or
+    /// earlier, by taking it). `None` for a process whose region exists — a host's process, a
+    /// turn — and once spent.
+    pub home_credit: Option<TagCredit>,
     generation: u64,
 }
 
@@ -335,6 +342,7 @@ impl Process {
             transfer_endpoint: None,
             turn: None,
             invocation: None,
+            home_credit: None,
             generation: 0,
         }
     }

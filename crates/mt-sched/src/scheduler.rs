@@ -567,18 +567,28 @@ impl Hasher for PidHasher {
 /// Process slots by pid (48 bits since M4.0, ADR-018 A.1).
 type PidMap<V> = HashMap<u64, V, BuildHasherDefault<PidHasher>>;
 
+/// One shard of the [`SlotTable`]: the slots of its pids, and the pids it forgot since the last
+/// retirement batch took them (ADR-018 G.3), recorded under the write lock the forgetting takes
+/// anyway.
+#[derive(Default)]
+struct Shard {
+    slots: PidMap<Arc<ProcessSlot>>,
+    forgotten: Vec<u64>,
+}
+
 /// The process slots by pid, sharded: a lookup read-locks one of [`SLOT_SHARDS`] shards, so
 /// the workers of slice 2 do not all touch one lock word, and a forgotten slot leaves no entry
-/// behind (a long run keeps only its live processes).
+/// behind (a long run keeps only its live processes) — only its pid, until a retirement batch
+/// takes it ([`Scheduler::take_forgotten`]).
 struct SlotTable {
-    shards: Box<[RwLock<PidMap<Arc<ProcessSlot>>>]>,
+    shards: Box<[RwLock<Shard>]>,
 }
 
 impl SlotTable {
     fn new() -> SlotTable {
         let table = SlotTable {
             shards: (0..SLOT_SHARDS)
-                .map(|_| RwLock::new(PidMap::default()))
+                .map(|_| RwLock::new(Shard::default()))
                 .collect(),
         };
         for shard in table.shards.iter() {
@@ -587,7 +597,7 @@ impl SlotTable {
         table
     }
 
-    fn shard(&self, pid: u64) -> &RwLock<PidMap<Arc<ProcessSlot>>> {
+    fn shard(&self, pid: u64) -> &RwLock<Shard> {
         &self.shards[pid as usize % SLOT_SHARDS]
     }
 
@@ -595,6 +605,7 @@ impl SlotTable {
         self.shard(pid)
             .read()
             .unwrap_or_else(PoisonError::into_inner)
+            .slots
             .get(&pid)
             .cloned()
     }
@@ -607,6 +618,7 @@ impl SlotTable {
                 shard
                     .read()
                     .unwrap_or_else(PoisonError::into_inner)
+                    .slots
                     .keys()
                     .map(|&p| Pid(p))
                     .collect::<Vec<Pid>>()
@@ -721,6 +733,8 @@ pub struct Scheduler {
     origin: Instant,
     next_pid: AtomicU64,
     live: AtomicUsize,
+    /// Pids forgotten and not yet taken by a retirement batch (ADR-018 G.3).
+    forgotten: AtomicUsize,
     picks: AtomicU64,
     steals: AtomicU64,
 }
@@ -780,6 +794,7 @@ impl Scheduler {
             origin: Instant::now(),
             next_pid: AtomicU64::new(1),
             live: AtomicUsize::new(0),
+            forgotten: AtomicUsize::new(0),
             picks: AtomicU64::new(0),
             steals: AtomicU64::new(0),
         };
@@ -1305,7 +1320,7 @@ impl Scheduler {
                 .shard(pid.0)
                 .write()
                 .unwrap_or_else(PoisonError::into_inner);
-            match shard.get(&pid.0) {
+            match shard.slots.get(&pid.0) {
                 Some(existing) if existing.state() == SlotState::Terminal => {
                     existing.band.store(band, Ordering::SeqCst);
                     Arc::clone(existing)
@@ -1313,7 +1328,7 @@ impl Scheduler {
                 Some(_) => panic!("spawn: pid {} is still alive", pid.0),
                 None => {
                     let slot = Arc::new(ProcessSlot::new(band, pool));
-                    shard.insert(pid.0, Arc::clone(&slot));
+                    shard.slots.insert(pid.0, Arc::clone(&slot));
                     slot
                 }
             }
@@ -1644,13 +1659,44 @@ impl Scheduler {
     /// Process object is garbage unless the program holds it (ADR-011 A.2; a long run, a soak
     /// or a server, no longer keeps every finished process). A wake or a lookup of the pid
     /// afterwards finds nothing, as for a pid that never existed.
+    ///
+    /// The pid is recorded for the next retirement batch (ADR-018 G.3): nobody can ever hold
+    /// authority over the regions of its domain again, so they retire
+    /// ([`take_forgotten`](Self::take_forgotten)). Recorded under the shard's write lock, which
+    /// the forgetting takes anyway; it allocates only while the shard's list grows, outside every
+    /// settlement (the executor forgets after settlement proper).
     pub fn forget_settled(&self, pid: Pid) {
         self.settle_slot(pid, None, false);
-        self.slots
+        let mut shard = self
+            .slots
             .shard(pid.0)
             .write()
-            .unwrap_or_else(PoisonError::into_inner)
-            .remove(&pid.0);
+            .unwrap_or_else(PoisonError::into_inner);
+        if shard.slots.remove(&pid.0).is_some() {
+            shard.forgotten.push(pid.0);
+            // Counted under the lock, so a batch that takes the pid has seen the count rise.
+            self.forgotten.fetch_add(1, Ordering::Relaxed);
+        }
+    }
+
+    /// The pids forgotten since a retirement batch last took them (ADR-018 G.3): an
+    /// approximate count, read without a lock (a batch that runs meanwhile may have taken some).
+    pub fn forgotten_count(&self) -> usize {
+        self.forgotten.load(Ordering::Relaxed)
+    }
+
+    /// Moves the pids forgotten since the last call into `out` (ADR-018 G.3, a retirement batch:
+    /// the regions of their domains retire). Answers how many it moved. Each pid is taken once,
+    /// by one caller.
+    pub fn take_forgotten(&self, out: &mut Vec<u64>) -> usize {
+        let before = out.len();
+        for shard in self.slots.shards.iter() {
+            let mut shard = shard.write().unwrap_or_else(PoisonError::into_inner);
+            out.append(&mut shard.forgotten);
+        }
+        let taken = out.len() - before;
+        self.forgotten.fetch_sub(taken, Ordering::Relaxed);
+        taken
     }
 
     /// Takes a settled process out of its slot (a host re-arming it with a new entry send).
@@ -2500,6 +2546,32 @@ mod tests {
         a.reseed(8);
         let ra2 = run_rounds(&a, 64);
         assert_ne!(ra2, ra);
+    }
+
+    #[test]
+    fn forgotten_pids_wait_for_a_retirement_batch() {
+        // ADR-018 G.3: every pid forgotten is recorded once, under its shard's lock, and a batch
+        // takes them all; forgetting an unknown or already forgotten pid records nothing, and a
+        // terminal host process kept in its slot is not forgotten.
+        let sched = reference(1);
+        let pids = spawn_n(&sched, 70, 1);
+        for &pid in &pids[..69] {
+            let p = sched.take(pid);
+            drop(p);
+            sched.forget_settled(pid);
+        }
+        sched.forget_settled(pids[0]);
+        sched.forget_settled(Pid(9999));
+        sched.terminal(pids[69], None);
+        assert_eq!(sched.forgotten_count(), 69);
+        let mut taken = vec![1];
+        assert_eq!(sched.take_forgotten(&mut taken), 69);
+        taken.remove(0);
+        taken.sort_unstable();
+        assert_eq!(taken, pids[..69].iter().map(|p| p.0).collect::<Vec<u64>>());
+        assert_eq!(sched.forgotten_count(), 0);
+        assert_eq!(sched.take_forgotten(&mut taken), 0, "taken once");
+        assert!(sched.slot(pids[69]).is_some(), "the host's process stays");
     }
 
     #[test]

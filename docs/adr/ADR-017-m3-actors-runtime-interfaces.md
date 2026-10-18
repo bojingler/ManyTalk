@@ -1692,6 +1692,11 @@ a reclaimed actor's unsealed regions are retired without changing a verdict, one
 (ADR-018 G.3); and **a spawn reserves its home region's tag** with its record (G.3, WS-A7). Slice
 M4.0 (2026-10-18) built the tables' storage for that retirement — regions held by id, retired tags
 with their kind bits — and the 48-bit pids a turn's process takes; nothing retires before WS-A7.
+WS-A7's slice A7.1 (2026-10-18) built both: `actorSpawn` reserves a tag credit with the actor and
+child records and creates the home region from it, and a retirement batch retires every unsealed
+region of `Domain::Actor(id)` once the actor's record is gone — units claimed into the actor
+included — each tag keeping the actor kind bit (ADR-018 "Implementation notes (WS-A7, slice
+A7.1)"). A turn's `Process` object is runtime-protected (G.2).
 
 ## Open questions (answered at the acceptance review, 2026-10-18)
 
