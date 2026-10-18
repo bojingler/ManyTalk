@@ -1,9 +1,8 @@
 # ADR-011: M2 runtime interfaces — reference executor, wait protocol, facilities, shared storage, boundary validation, failure publication, ledger
 
-Status: Proposed (design round of milestone M2, 2026-10-17; defaults apply until the owner
-decides otherwise; the four implementation streams start from this record; slice 1 (WS-A)
-implemented 2026-10-17, see "Implementation notes"; M2 closed 2026-10-18, see "Owner decisions
-at M2's close")
+Status: Accepted (owner approval 2026-10-18 after the acceptance review: "ADR-001 to 005, 007, 008 and 011 accepted; ADR-006 accepted in part (instrumentation rule and day-one hooks), its transaction design stays Proposed until M5; open questions as recommended").
+Written as the design round of milestone M2 (2026-10-17), implemented by its streams (see the
+implementation notes) and closed with M2 on 2026-10-18 (see "Owner decisions at M2's close")
 Date: 2026-10-17
 Spec: §4.9 (globals are shared managed storage), §4.14 (minimum shared-storage protocol),
 §4.17–4.20 (transfer units, endpoints, claim, abandonment), §5.3 (physical workers), §6.1–6.2
@@ -2696,6 +2695,7 @@ The owner accepted the integrator's recommendations on the five questions of the
   because it moves tool logic into Rust (ADR-008 "Rust serves bytes only"). The owner may prefer
   to pull the Transcript actor forward into M2's tail instead. (Implemented as the interim by
   WS-E: the event follows the evaluation's reply instead of preceding it as the M1 listener did.)
+  *Assigned to M3 (acceptance review, 2026-10-18):* the Transcript actor of ADR-014 replaces it.
 - ~~**Settled children keep their scheduler slots** (WS-E's implementation notes): a long-running
   `manytalk serve` grows by one slot and `Process` object per served request.~~ Slice 2 forgets a
   settled child's process and slot (`Scheduler::forget_settled`) but left an empty entry per pid
@@ -2709,16 +2709,22 @@ The owner accepted the integrator's recommendations on the five questions of the
   M2's close", item 2).
 - **`SharedDictionary` single-writer discipline** is convention, not enforcement; an
   owner-bound write path (`SharedStorageControl` as the only writer) would enforce it at the cost
-  of making the control a non-bearer argument of every `at:put:`. Decide with WS-C's first use.
+  of making the control a non-bearer argument of every `at:put:`. *Assigned to M3 (acceptance
+  review, 2026-10-18):* the convention stays; M3 revisits it, where an actor is the natural owner
+  of a dictionary that several processes write.
 - **Boundary verdict caching**: the engine walks on every shared write and every child creation;
   if the soak shows it, immutable verdicts can be cached per completed value (Companion §5.5).
+  *Assigned to M4* with the cheaper futures: capture and boundary work is 13 % of the M2-exit
+  profile on 15 workers.
 - ~~**`RwLock<AuthorityTables>` versus a seqlock** for the slow-path reads in slice 2.~~ Slice 2
   uses an `RwLock` (`SharedTables`). A seqlock waits until a profile shows the read lock
   (Implementation notes, slice 2).
 - **Reserved failure pool** (decision-queue item 5): M2 needs none because the minimal failure
-  fits a SmallInteger; M5's per-boundary `TransactionFailure` reservation stays open.
+  fits a SmallInteger; M5's per-boundary `TransactionFailure` reservation stays open. *Assigned
+  to M5.*
 - **Deterministic service completions in reference mode**: external I/O is non-deterministic by
   nature; a recorded-completion replay (`--replay`) is M10's replay contract (§32), not M2.
+  *Assigned to M10.*
 - ~~**Short futures from one producer** (M2 exit; owner question).~~ Decided at M2's close: the
   criterion is met as restated and cheaper futures move to M4 ("Owner decisions at M2's close",
   item 1); the levers below are M4's starting points. The scheduler no longer limits

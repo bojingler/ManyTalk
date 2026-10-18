@@ -1,6 +1,6 @@
 # ADR-008: Web protocol and security model
 
-Status: Proposed (defaults apply)
+Status: Accepted (owner approval 2026-10-18 after the acceptance review: "ADR-001 to 005, 007, 008 and 011 accepted; ADR-006 accepted in part (instrumentation rule and day-one hooks), its transaction design stays Proposed until M5; open questions as recommended")
 Date: 2026-10-17
 Spec: §28.1 (logical reflection), §28.3 (code modification is a synchronisation boundary),
 §28.6.1 (edit classification), §31 (diagnostics are not lifecycle APIs), §30 (external effects)
@@ -36,8 +36,11 @@ server is by design a remote-code-execution endpoint for whoever can reach it.
   the query stays in the address bar), the static assets under `/web/` are public, and the page
   keeps the token in the tab's `sessionStorage` and presents it as `?token=` on the WebSocket
   upgrade, which is checked before any other upgrade validation (403 before 400). After that the
-  connection is authenticated for its lifetime. No token, no service. No TLS in the baseline
-  (loopback only); binding elsewhere requires an explicit `allow_remote` flag that is off.
+  connection is authenticated for its lifetime. No token, no service. No TLS in the baseline:
+  the server binds the loopback address only, and no command, option or primitive can make it
+  bind another (accepted 2026-10-18). The `allow_remote` switch the first draft described as a
+  flag exists only as an internal parameter of `mt-net`'s listen operation, which no caller
+  passes (SECURITY.md); remote use returns with the TLS question below.
   (Amended 2026-10-17: the original text carried the token in the URL fragment, which the server
   never sees; moving it to the query lets the server gate the page as well.)
 - **Protocol.** One WebSocket per browser tab. Requests `{ "id": n, "op": "ns.name", "args":
@@ -229,9 +232,16 @@ M2; where the code departs from H.5, the departure and its reason:
 
 ## Open questions
 
-- Releasing a settled child's scheduler slot (the processes tool and the server's memory grow
-  by one record per served request until then).
+At the acceptance review (2026-10-18):
+
+- ~~Releasing a settled child's scheduler slot (the processes tool and the server's memory grow
+  by one record per served request until then).~~ *Answered in M2:* the scheduler forgets a
+  settled child (ADR-011 A.2).
 - Passing the network error kind into the image (for example `<primitive: #name error: code>`).
-- Optional TLS or Unix-socket binding for remote development scenarios (not baseline).
+  *Kept open* until a tool needs to tell network errors apart.
+- Optional TLS or Unix-socket binding for remote development scenarios (not baseline). *Kept
+  open:* decided when remote development is requested, together with any binding beyond the
+  loopback address.
 - A clean stop from the terminal (today Ctrl-C ends the process; a `session.stop` operation or a
-  stdin watcher would let `HttpServer stop` run `shutDown`).
+  stdin watcher would let `HttpServer stop` run `shutDown`). *Assigned to M3:* the listener
+  becomes an actor, and a stop message to it runs `shutDown`.

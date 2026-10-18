@@ -516,6 +516,12 @@ once 0.1.0 is cut at milestone M7.
 
 ### Changed
 
+- ADR-001 to ADR-005, ADR-007, ADR-008 and ADR-011 are accepted, and ADR-006 in part (its
+  instrumentation rule and day-one hooks; the transaction design stays Proposed until M5), after
+  the acceptance review of 2026-10-18 (roadmap decision D16). Every open question of these
+  records is answered or assigned to M3, M4, M5, M7 or M10. ADR-008 now states that no command,
+  option or primitive can bind the server beyond the loopback address; `mt-net`'s internal
+  `allow_remote` parameter stays unused, as SECURITY.md says.
 - `asSafeCallableUnder:` with an argument that is neither a plan nor an Array of Symbols signals
   `InvalidArgument` (its predecessor `asSafeCallableSnapshotting:` signalled `InvalidCapture`).
 - Region-0 storage — `var` class variables, class-side cells, `#globals` instances — is read and

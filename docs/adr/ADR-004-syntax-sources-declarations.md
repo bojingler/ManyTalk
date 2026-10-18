@@ -1,6 +1,6 @@
 # ADR-004: Syntax policy, Tonel sources, declarative forms and literals
 
-Status: Proposed (defaults apply)
+Status: Accepted (owner approval 2026-10-18 after the acceptance review: "ADR-001 to 005, 007, 008 and 011 accepted; ADR-006 accepted in part (instrumentation rule and day-one hooks), its transaction design stays Proposed until M5; open questions as recommended")
 Date: 2026-10-17
 Spec: §1.7.1 (value declarations), §1.8 (exceptional domains), §6.8.3–6.8.6 (capture manifests
 and plans), §6.8.4 (enforced immutable-binding form), §6.9 (safe callables), §19.11.1 (escape
@@ -176,8 +176,14 @@ described here.
 
 ## Open questions
 
-- Whether nested literal arrays inside `#(...)` are also read-only identity arrays (default yes).
-- Selector flavour where the specification leaves a corpus choice (decision queue item 9).
+Both closed at the acceptance review (2026-10-18):
+
+- ~~Whether nested literal arrays inside `#(...)` are also read-only identity arrays (default
+  yes).~~ *Closed:* yes, as built: a store into `#(#(1 2)) first` raises `ImmutableError`.
+- ~~Selector flavour where the specification leaves a corpus choice (decision queue item 9).~~
+  *Closed:* the specification's illustrative selectors, VisualWorks flavour for packaging and
+  parcels; compatibility aliases belong to the compatibility parcel (decision D9,
+  `docs/compatibility-plan.md`).
 
 ## Amendment (ADR-016, 2026-10-18)
 

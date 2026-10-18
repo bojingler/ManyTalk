@@ -1,6 +1,6 @@
 # ADR-005: Bytecode set and image format
 
-Status: Proposed (defaults apply)
+Status: Accepted (owner approval 2026-10-18 after the acceptance review: "ADR-001 to 005, 007, 008 and 011 accepted; ADR-006 accepted in part (instrumentation rule and day-one hooks), its transaction design stays Proposed until M5; open questions as recommended")
 Date: 2026-10-17
 Spec: §2.1 (image identity domain), §1.7–1.8 (descriptors and domains persist), §19.11.2
 (schema tag identity persists), §28.3 (code-modification epoch), §29 (relocation), §33 (corpus
@@ -310,6 +310,12 @@ WS-B3: `Context >> tempAt:put:` had refused argument slots only and now reads th
 
 ## Open questions
 
-- Extended operand encodings for large literal frames and deep scope levels.
-- Whether the image embeds the web assets (default yes, as `ByteArray` values) or references a
-  directory.
+Both answered (acceptance review, 2026-10-18):
+
+- ~~Extended operand encodings for large literal frames and deep scope levels.~~ *Answered:* the
+  `ext` prefix (0xF0) widens the next instruction's byte operands to 16 bits (M1b); anything
+  larger is revisited only when a method needs it.
+- ~~Whether the image embeds the web assets (default yes, as `ByteArray` values) or references a
+  directory.~~ *Answered:* embedded, as `ByteArray` values answered by the generated `WebAssets`
+  class (`web/embed.py`, ADR-008); `manytalk serve --assets-dir web/` serves from disk while
+  developing.

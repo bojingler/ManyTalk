@@ -1,6 +1,6 @@
 # ADR-007: Rust dependency policy
 
-Status: Proposed (defaults apply)
+Status: Accepted (owner approval 2026-10-18 after the acceptance review: "ADR-001 to 005, 007, 008 and 011 accepted; ADR-006 accepted in part (instrumentation rule and day-one hooks), its transaction design stays Proposed until M5; open questions as recommended")
 Date: 2026-10-17
 
 ## Context

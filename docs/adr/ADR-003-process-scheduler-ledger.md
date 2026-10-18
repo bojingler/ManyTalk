@@ -1,6 +1,7 @@
 # ADR-003: Logical process, continuation, scheduler and admission ledger
 
-Status: Proposed (defaults apply; evidence from spike `spikes/flat-loop` recorded below)
+Status: Accepted (owner approval 2026-10-18 after the acceptance review: "ADR-001 to 005, 007, 008 and 011 accepted; ADR-006 accepted in part (instrumentation rule and day-one hooks), its transaction design stays Proposed until M5; open questions as recommended";
+evidence from spike `spikes/flat-loop` recorded below)
 Date: 2026-10-17
 Spec: §5 (logical processes and workers), §6 (child creation), §8 (cancellation), §8.11
 (handles), §13.1 (turn exclusion), §27 (scheduling), §27.6 (admission resources), §28.1
@@ -68,6 +69,10 @@ default pool size to cores − 1 rather than N = cores and has workers spin at s
 parking for the handshake: at 15–16 busy threads the handshake p99 is OS preemption (45–66 µs,
 ms tail) while at 12 it equals the median, and parking costs 98–136 µs median with a ms p99.*
 
+*Accepted 2026-10-18 as built:* the default pool has cores − 1 workers; the deques are mutex
+deques with batch stealing (ADR-011, "Implementation notes (M2 exit)"), and Chase–Lev deques are
+not adopted.*
+
 **Admission ledger** (§27.6): fixed-capacity slabs reserved at VM start, grown only outside
 acceptance, intrusive links, registered as GC roots.
 
@@ -102,6 +107,8 @@ class, operation)`.*
 16 384 endpoint records, 4 096 aggregate records, aggregate retention `K = 16` keeping the
 earliest entries in the facility's declared aggregation order (§27.6.6). Exceeding a capacity at
 admission is `AdmissionExhausted`, reported through the facility's pre-acceptance failure path.
+*Lease and aggregate records arrive with M4; their capacities and `K` here are its targets
+(accepted 2026-10-18).*
 
 ## Consequences
 
@@ -253,19 +260,16 @@ expected frame kind and method, because "park inside primitive X" is ambiguous o
 
 ## Open questions
 
-- **Collection inside allocation (raised by M1a).** `Heap::alloc` may collect (and does at every
-  allocation in `gc_stress` mode), so the interpreter must keep every live oop reachable from a
-  `Roots` holder across allocations — frames and operand stacks are heap objects anyway (§4.3),
-  so the discipline is: allocation sites are GC points, Rust locals holding oops are re-read
-  after an allocation, and no raw oop lives in a Rust local across a send. The alternative, an
-  `Allocator` that never collects plus collection only at scheduler safepoints when usage passes
-  a threshold, is kept open until M1c writes the allocation primitives.
-- **Safepoint handshake.** `Heap::collect` requests an epoch and acknowledges for all workers
-  itself (one worker in M1); in M2 `mt-sched`'s `Quiescer` runs the real handshake and calls a
-  collect variant that assumes quiescence.
-- Priority band weights and the default pool configuration.
-  *Closed 2026-10-17 (ADR-011 A.1, Evidence):* weights `[1, 4, 16]`; one default pool of cores − 1
-  workers plus a flag-configured second pool.*
-- Whether `Process` objects for parallel-collection callbacks are materialised eagerly in
-  reference mode for simpler debugging.
-  *Closed 2026-10-17 (ADR-011 C.3):* eagerly at acceptance in both modes.*
+All four are answered (the first two in the slice-2 notes above, the last two on 2026-10-17):
+
+- ~~**Collection inside allocation (raised by M1a).**~~ *Answered (M2 slice 2):* the discipline
+  was kept. Allocation sites, quiescence sites and parks are GC points, no oop lives in a Rust
+  local across one, and `MANYTALK_GC_STRESS=N` checks it in either executor.
+- ~~**Safepoint handshake.**~~ *Answered (M2 slice 2):* `mt_heap::handshake`. A collection is led
+  by the allocating worker, quiescence through `Interpreter::quiesce`.
+- ~~Priority band weights and the default pool configuration.~~ *Closed 2026-10-17 (ADR-011 A.1,
+  Evidence):* weights `[1, 4, 16]`; one default pool of cores − 1 workers plus a flag-configured
+  second pool (`--secondary-pool N` since M2's exit, with workers of its own).
+- ~~Whether `Process` objects for parallel-collection callbacks are materialised eagerly in
+  reference mode for simpler debugging.~~ *Closed 2026-10-17 (ADR-011 C.3):* eagerly at
+  acceptance in both modes.

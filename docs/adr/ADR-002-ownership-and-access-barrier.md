@@ -1,6 +1,7 @@
 # ADR-002: Ownership representation and the access barrier
 
-Status: Proposed (defaults apply; evidence from spike `spikes/authority-barrier` recorded below)
+Status: Accepted (owner approval 2026-10-18 after the acceptance review: "ADR-001 to 005, 007, 008 and 011 accepted; ADR-006 accepted in part (instrumentation rule and day-one hooks), its transaction design stays Proposed until M5; open questions as recommended";
+evidence from spike `spikes/authority-barrier` recorded below)
 Date: 2026-10-17
 Spec: §4 (ownership and access authority, §4.11–4.23 minimum protocols), §7 (boundary
 validation), §14.1 (turn authority), Companion §1, §4, §5
@@ -263,12 +264,15 @@ ownership domain, never a root set.
 
 ## Open questions
 
+At the acceptance review (2026-10-18):
+
 - Cache placement: direct-mapped by `tag & 15` is the default; if real workloads show > 0.5 %
   misses from tag collisions, hash the tag into the slot (`(tag * K) >> 28`) or go 2-way before
-  growing the cache.
+  growing the cache. *Assigned to M7:* the miss rate is measured in the §34.4 baseline
+  ("ownership checks").
 - A binary per-method "all accesses are home-tag" flag could remove the remaining +0.3 ns in
-  tight loops; measure in M1c once real sends exist.
-- Exact layout of the shared-region state word shared with ADR-006's orecs.
+  tight loops. *Assigned to M7:* decided with the §34.4 baseline.
+- ~~Exact layout of the shared-region state word shared with ADR-006's orecs.~~
   *Answered 2026-10-17 (ADR-011 C.2):* `shared_storage_object.STATE` — `readonly_count` in 30
   bits, `exclusive_active` and `pending_external` above — plus one orec word per cell (low two
   bits the state `Unlocked | TxLocked | Granted`, the rest the version, attempt or lease id).*

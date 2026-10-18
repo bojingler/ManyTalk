@@ -1,22 +1,23 @@
 # Architecture decision records
 
 One record per load-bearing decision. Statuses: **Proposed** (under discussion, defaults apply),
-**Accepted** (binding; code follows it), **Superseded by ADR-nnn**. Each record has Context,
+**Accepted** (binding; code follows it), **Accepted in part** (the named sections bind, the rest
+stays Proposed), **Superseded by ADR-nnn**. Each record has Context,
 Decision, Consequences and, where a spike produced numbers, Evidence.
 
 | ADR | Title | Status |
 |---|---|---|
-| [ADR-001](ADR-001-object-header-ids-hashes.md) | Object header, formats, object IDs and identity hashes | Proposed |
-| [ADR-002](ADR-002-ownership-and-access-barrier.md) | Ownership representation and the access barrier | Proposed |
-| [ADR-003](ADR-003-process-scheduler-ledger.md) | Logical process, continuation, scheduler and admission ledger | Proposed |
-| [ADR-004](ADR-004-syntax-sources-declarations.md) | Syntax policy, Tonel sources, declarative forms, literals | Proposed |
-| [ADR-005](ADR-005-bytecode-and-image-format.md) | Bytecode set and image format | Proposed |
-| [ADR-006](ADR-006-transactions-and-level0-hooks.md) | Transaction design and day-one hooks for transactions and Level 0 | Proposed |
-| [ADR-007](ADR-007-rust-dependency-policy.md) | Rust dependency policy | Proposed |
-| [ADR-008](ADR-008-web-protocol-and-security.md) | Web protocol and security model | Proposed |
+| [ADR-001](ADR-001-object-header-ids-hashes.md) | Object header, formats, object IDs and identity hashes | Accepted (2026-10-18) |
+| [ADR-002](ADR-002-ownership-and-access-barrier.md) | Ownership representation and the access barrier | Accepted (2026-10-18) |
+| [ADR-003](ADR-003-process-scheduler-ledger.md) | Logical process, continuation, scheduler and admission ledger | Accepted (2026-10-18) |
+| [ADR-004](ADR-004-syntax-sources-declarations.md) | Syntax policy, Tonel sources, declarative forms, literals | Accepted (2026-10-18) |
+| [ADR-005](ADR-005-bytecode-and-image-format.md) | Bytecode set and image format | Accepted (2026-10-18) |
+| [ADR-006](ADR-006-transactions-and-level0-hooks.md) | Transaction design and day-one hooks for transactions and Level 0 | Accepted in part (2026-10-18): the instrumentation rule and the day-one hooks; the transaction design Proposed until M5 |
+| [ADR-007](ADR-007-rust-dependency-policy.md) | Rust dependency policy | Accepted (2026-10-18) |
+| [ADR-008](ADR-008-web-protocol-and-security.md) | Web protocol and security model | Accepted (2026-10-18) |
 | [ADR-009](ADR-009-bootstrap-phases-and-native-corpus.md) | Bootstrap in phases (lowering, in-image boot, self-hosting) and a ManyTalk-native corpus | Accepted (2026-10-17) |
 | [ADR-010](ADR-010-iterable-contract-two-roots.md) | Iterable, the common contract of collections and streams, with two roots | Accepted (2026-10-17) |
-| [ADR-011](ADR-011-m2-runtime-interfaces.md) | M2 runtime interfaces — reference executor, wait protocol, facilities, shared storage, boundary validation, failure publication, ledger | Proposed |
+| [ADR-011](ADR-011-m2-runtime-interfaces.md) | M2 runtime interfaces — reference executor, wait protocol, facilities, shared storage, boundary validation, failure publication, ledger | Accepted (2026-10-18) |
 | [ADR-012](ADR-012-immutable-temporaries-by-default.md) | Immutable temporaries by default (`\| x \|` assign-once, `\| x := expr \|`, `\| var y \|` cells), the package policy for classic code, conversion on import | Accepted (2026-10-17) |
 | [ADR-013](ADR-013-one-plan-per-operation-under.md) | One capture-and-authority plan per operation, passed with `under:` (`CapturePlan` value composed with `,` or built with a cascade) | Accepted (2026-10-17) |
 | [ADR-014](ADR-014-sealed-class-side-state-and-system-services.md) | Sealed class-side state (constants after boot, `var` for mutable class variables, rebinding only through code modification) and system services (actors from M3) | Accepted (2026-10-17) |

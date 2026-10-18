@@ -23,6 +23,7 @@ and the production VM must agree on every row.
 | D13 | Class-side state is sealed after its class's initialisation (the boot phase for the corpus): class variables and class-side instance variables are constants unless declared `var`, global bindings are sealed, and every rebinding is code modification (§28.3, `Smalltalk at:put:` for the §28.6.2 workflow); system state with several writers lives behind services, actors from M3 (`Transcript`, `SystemChangeNotifier`, later `PackageManager`) (ADR-014; requested 2026-10-17, `var` confirmed by the owner) Done 2026-10-17 (WS-B4): `var` markers and `#classVariables`, `bootstrapSeal` with the privileged `bindingsSeal`, sealed globals and `Smalltalk at:put:` as code modification, the class-side converter; corpus migrated (`'var Armed'`); `inspect` reports what the boot phase sealed |
 | D14 | Memory model through ownership: plain access (relaxed single-word atomics, no fence, no log) for owned, actor-owned and immutable data; sequentially consistent operations only for shared cells; every movement of a process, authority or turn between workers through one of eight listed synchronizing hand-overs; attempts switch handlers instead of testing per access (ADR-015; requested and accepted 2026-10-17) |
 | D15 | Failure export stays strictly declarative in the baseline (§19.11): reference-free completed values cross every boundary without a walk (FORMAT bit 14); classes may declare export projections that the trusted encoder turns into bounded `ProjectedDescription` values; application describers are an optional, off-by-default extension outside conformance that runs contained in the failing execution, never inside the encoder (ADR-016; requested and accepted 2026-10-18) |
+| D16 | The records of M0–M2 bind: ADR-001 to ADR-005, ADR-007, ADR-008 and ADR-011 are accepted, and ADR-006 in part (its instrumentation rule and day-one hooks; the transaction design stays Proposed until M5). Every open question of these records is answered or assigned to the milestone that decides it (acceptance review, accepted 2026-10-18) |
 
 ## Milestones
 
@@ -230,6 +231,8 @@ regions, FIFO acceptance linearization, fresh turn process per turn, non-reentra
 across waits enforced by the scheduler, requests, lifecycle, bounded mailboxes, wait-chain
 diagnostics, actor inspector.
 System services become actors (ADR-014): `Transcript` (buffer and subscribers; the host device and `transcriptTake` stay its I/O) and `SystemChangeNotifier` (immutable change records to subscribed actors and queues); an idle actor is quiescent and can be saved in the image.
+Assigned to M3 at the ADR acceptance review (2026-10-18): a clean stop of the web server from the
+terminal (ADR-008) and `SharedDictionary`'s single-writer discipline (ADR-011).
 Alongside M3, one slice implements ADR-016 §2–3: reference-free values (FORMAT bit 14, admitted
 by the boundary engine and exported as `#completedValue` without a walk) and declarative export
 projections (`#exportProjection`, the field kind `#projection`, the kernel collections' built-in
@@ -249,8 +252,9 @@ governor, required corpus patterns, region/lease inspector.
 Every structured operation takes its capture and authority plan with one `under:` keyword (`scope fork: aBlock under: aPlan`, `items parallelCollect: aBlock under: aPlan`; ADR-013).
 Cheaper futures, moved from M2's exit (2026-10-18; ADR-011, "Owner decisions at M2's close"):
 children created in bulk inside `parallelCollect:` and `parallelDo:`, and a cheaper `childCreate`
-— its capture and boundary work, the per-child ledger reservation, the authority tables' lock —
-so that bodies of about 10 µs scale with the worker count.
+— its capture and boundary work (caching boundary verdicts, ADR-011), the per-child ledger
+reservation, the authority tables' lock — so that bodies of about 10 µs scale with the worker
+count.
 
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;
@@ -263,7 +267,11 @@ futures created by one process did not reach).
 Scope: §3.3–3.4, §4.11.5–4.11.6, §4.16.5–4.16.7, §4.21.10, §8.7, §16.1–16.6, §17–19, §28.3,
 §30. M5a reference TM (global mutex, eager undo, rollback, abort boundaries, escape schemas);
 M5b production TM (TL2-hybrid versioned cells, transactional globals, transaction-local grants
-with transparent external coordination).
+with transparent external coordination). M5's design round decides what the ADR acceptance review
+left to it (2026-10-18): ADR-006's transaction design and its four open questions (the §4.16.6
+conflict default, whole-outer-attempt retry, transactional `var` class variables, the commit
+clock), the reserved failure pool (ADR-011), and the region-0 orecs and handler interception of
+ADR-006's hooks 1 and 3.
 
 Exit: every stage-5 matrix row green — §17.2 example; §34.3 transactional-state and
 transaction-local-grant groups and the "Required illustrative outcome"; the remaining escape-schema
@@ -285,7 +293,9 @@ recursive-delegation bullets; Companion §6 callback-identity bullets; §33.6 ex
 All §33.6 examples except #20; §34.4 performance baseline; web core tools complete (transcript,
 workspace, class browser with edit classification, inspectors); staged-conformance statement;
 in-image compiler at the bootstrap fixpoint; packaging; release documentation (README quickstart
-verified on a clean machine, CHANGELOG 0.1.0, getting-started walkthrough, web-tools guide).
+verified on a clean machine, CHANGELOG 0.1.0, getting-started walkthrough, web-tools guide). The
+§34.4 baseline also decides the access barrier's cache placement and a per-method home-tag flag
+(ADR-002, assigned at the ADR acceptance review).
 
 ### After the first outcome
 
@@ -293,8 +303,9 @@ verified on a clean machine, CHANGELOG 0.1.0, getting-started walkthrough, web-t
   deferred references (§25); kept only with a measured §34.4 win.
 - **M9 Broader Level 0** (stage 8): segments and recovery (§23), conditional views (§24),
   irrevocable prefix (§23.7.5), progress and fallback (§26).
-- **M10 Extensions** (stage 9): replay (§32), broader native integration, public `become:`,
-  parcels, persisted non-quiescent images, Linux VM, debugger edit/restart.
+- **M10 Extensions** (stage 9): replay (§32, including deterministic service completions in
+  reference mode, ADR-011), broader native integration, public `become:`, parcels, persisted
+  non-quiescent images, Linux VM, debugger edit/restart.
 
 ## ManyTalk-native corpus (ADR-009)
 
@@ -320,18 +331,24 @@ parcel — `docs/compatibility-plan.md` is the running list.
 
 1. Immutable-binding conveniences beyond binding blocks: decided 2026-10-17 by ADR-012 — temporaries are immutable by default (`| x |`, `| x := expr |`), mutable cells are declared `| var y |`; `let`, `::=` and `<immutable:>` not adopted.
 2. Literal policy: `String`/`Symbol`/`ByteArray` literals are values; `#(...)` literals are
-   read-only identity `Array`s (default).
+   read-only identity `Array`s, nested ones included — decided 2026-10-18 (ADR-004 accepted).
 3. Object IDs: 48-bit counter + 16 reserved bits (decided); lazy, bijection-scrambled, side-table
-   assignment (default) vs eager in-header.
-4. Immediate set and `identityHash` width (default 32-bit).
-5. Ledger capacities, aggregate retention `K` (default 16), causal depth, reserved failure pool.
-6. §4.16.6 external-conflict default: wait on the grant (default) vs invalidate the attempt.
-7. Whole-outer-attempt retry as the sole v1 invalidation recovery (default yes).
-8. Globals and class-side state fully transactional (default yes); since ADR-014 this concerns `var` class variables — sealed bindings are immutable and need no tracking, and rebinding one is code modification, refused inside transactions.
-9. Vocabulary flavour where the spec leaves a choice (default: spec's illustrative selectors).
-10. Rust dependency policy (default: std-only in the runtime crates).
+   assignment — decided 2026-10-18 (ADR-001 accepted).
+4. Immediate set and `identityHash` width: 32 bits — decided 2026-10-18 (ADR-001 accepted).
+5. Ledger capacities and aggregate retention `K` = 16 — decided 2026-10-18 (ADR-003 accepted; the
+   lease and aggregate capacities are M4's targets); causal depth and the reserved failure pool
+   go to M5.
+6. §4.16.6 external-conflict default: wait on the grant (default) vs invalidate the attempt —
+   M5's design round (ADR-006).
+7. Whole-outer-attempt retry as the sole v1 invalidation recovery (default yes) — M5's design
+   round (ADR-006).
+8. Globals and class-side state fully transactional (default yes); since ADR-014 this concerns `var` class variables — sealed bindings are immutable and need no tracking, and rebinding one is code modification, refused inside transactions. M5's design round (ADR-006).
+9. Vocabulary flavour where the spec leaves a choice: the spec's illustrative selectors,
+   VisualWorks flavour for packaging and parcels — decided 2026-10-18 (ADR-004 accepted).
+10. Rust dependency policy: std-only in the runtime crates — decided 2026-10-18 (ADR-007
+    accepted).
 11. Browser editor: textarea first (default) vs vendored CodeMirror 5.
 12. License: MIT (decided 2026-10-17; LICENSE confirmed by the owner). Repository: private on GitHub
     (2026-10-17); the timing of going public is open, and the security contact in `SECURITY.md` is
     deferred until the repository becomes public.
-13. Quiescent-only image saves through stage 6 (default yes).
+13. Quiescent-only image saves through stage 6 — decided 2026-10-18 (ADR-005 accepted).

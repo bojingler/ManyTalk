@@ -1,6 +1,11 @@
 # ADR-006: Transaction design and day-one hooks for transactions and Level 0
 
-Status: Proposed (defaults apply; evidence from spike `spikes/versioned-cell` recorded below)
+Status: Accepted in part (owner approval 2026-10-18 after the acceptance review: "ADR-006
+accepted in part (instrumentation rule and day-one hooks), its transaction design stays Proposed
+until M5; open questions as recommended"). "Instrumentation follows authority" and "Day-one
+hooks" are Accepted and bind stages 1–4; "TL2-hybrid transactional memory", "Closed children",
+"Failure export" and "Level 0 staging" stay Proposed until M5's design round (defaults apply).
+Evidence from spike `spikes/versioned-cell` recorded below.
 Date: 2026-10-17
 Spec: §3.3–3.4 (memory model), §4.11.5–4.11.6 (classification, grant classes), §4.16.5–4.16.7
 (transaction-local grants), §16–20 (transactions, witnesses, closed children), §21–26 (Level 0),
@@ -210,7 +215,29 @@ Budget adopted: shared read ≤ 1 ns single-threaded and ≤ 2 ns per thread wit
 shared write without tick ≤ 2 ns in-cluster; 8r/4w transaction ≤ 50 ns single-threaded;
 10–30 M commits/s machine-wide until the commit clock changes; lease wake-up < 1 µs median.
 
+## Acceptance in part (2026-10-18)
+
+Accepted and binding for stages 1–4: "Instrumentation follows authority", which is also ADR-015's
+memory-model rule, and the twelve day-one hooks. The TL2-hybrid transactional memory, closed
+children, the transactional failure export and Level 0 staging stay Proposed until M5's design
+round (closed children are M6, Level 0 is M8), because none of it has run yet.
+
+The hooks as built on 2026-10-18:
+
+- **In the code:** the barrier and the orecs of shared-storage cells (1), the header reserves (2),
+  frames with epoch stamps and the `AbortBoundary` marker (3), the store hook as a no-op (4), the
+  admission ledger with pre-reserved records (5), the trusted encoder and `MinimalFailure` (7),
+  the code-modification epoch (8), effect categories on every primitive (9), no primitive that
+  exposes an address or a worker identity (10), per-attempt allocation chunks (11) and
+  `Checkpoint reach:` (12).
+- **To come:** grant classes, `Granted` orecs and lease wait queues (6) with M4's grants; the
+  orecs of region 0 and the padding of frequently written class-side state (part of 1), and
+  handler interception at the abort boundary (part of 3), with M5.
+
 ## Open questions (decision queue items 6–8, plus the commit clock)
+
+*Assigned to M5's design round (acceptance review, 2026-10-18); the defaults below apply until
+then.*
 
 - §4.16.6 default: wait on the grant (default) vs invalidate the granting attempt.
 - Whole-outer-attempt retry as the sole v1 recovery (default yes).

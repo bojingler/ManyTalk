@@ -1,6 +1,7 @@
 # ADR-001: Object header, formats, object IDs and identity hashes
 
-Status: Proposed (defaults apply; evidence from spike `spikes/toy-heap` recorded below)
+Status: Accepted (owner approval 2026-10-18 after the acceptance review: "ADR-001 to 005, 007, 008 and 011 accepted; ADR-006 accepted in part (instrumentation rule and day-one hooks), its transaction design stays Proposed until M5; open questions as recommended";
+evidence from spike `spikes/toy-heap` recorded below)
 Date: 2026-10-17
 Spec: §1 (object model), §1.7.5 (derived hashing), §2 (identity objects and hashing), §4.13.1
 (leaf subdivision), §29 (GC), §2.1 (image identity domain)
@@ -97,7 +98,8 @@ SipHash (also supports ADR-007), and the table is double-buffered like the semis
   encoding and no constructor yet; `110` deferred reference (§25), reserved — only a predicate
   exists and the physical store debug-asserts it is never written.
 - **FORMAT byte**: bits 8–14 hold the kind (Pointers 0, Bytes 1, Words 2, CompiledCode 3,
-  Weak 4); bit 15 is the OVERFLOW_LENGTH modifier (SIZE = 0 and a 64-bit length word follows
+  Weak 4; bits 8–13 once ADR-016's reference-free mark takes bit 14, see the amendment below);
+  bit 15 is the OVERFLOW_LENGTH modifier (SIZE = 0 and a 64-bit length word follows
   H1). SIZE counts elements in the unit of the format — bytes for byte objects, so 16 MB before
   the length word is needed.
 - **CompiledCode** objects are scanned exactly like pointer objects (an all-oop literal frame);
@@ -151,11 +153,15 @@ Level 0 barriers (ADR-006 hook 2).
 
 ## Open questions
 
-- Hash width: 32 bits (default) versus full SmallInteger range.
-- Inline ID slot: not now. Quantitative trigger from the spike — consider an extended header with
-  an inline ID only for a class whose instances reach ≥ 27–60 % ID density among ≥ 10^5 live,
-  *moving* objects. A mostly non-moving old generation would make this moot for long-lived
-  ID-bearing classes such as `Process`.
+Both closed at the acceptance review (2026-10-18):
+
+- ~~Hash width: 32 bits (default) versus full SmallInteger range.~~ *Closed:* 32 bits. The hash
+  fills the low half of H1, every image uses it, and a wider hash would need a third header word
+  or a smaller ownership tag.
+- ~~Inline ID slot.~~ *Closed:* not adopted. The spike's trigger stays recorded: consider an
+  extended header with an inline ID only for a class whose instances reach ≥ 27–60 % ID density
+  among ≥ 10^5 live, *moving* objects. A mostly non-moving old generation would make this moot
+  for long-lived ID-bearing classes such as `Process`.
 
 ## Amendment (ADR-016: reference-free values, 2026-10-18)
 

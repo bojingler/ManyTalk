@@ -191,14 +191,14 @@ The **admission ledger** (§27.6) holds fixed-capacity slabs of `ChildRecord`, `
 settlement walks their intrusive links without allocating. Every allocation carries an
 `AllocationClass` (Application, Admission, Settlement, Reporting) for fault injection.
 
-**M2 interfaces (ADR-011, Proposed).** The design round of milestone M2 fixes, in one record, the
+**M2 interfaces (ADR-011, Accepted 2026-10-18).** The design round of milestone M2 fixes, in one record, the
 interfaces the implementation streams consume: the reference executor and its arrive-and-hold
 checkpoints (A), the wait protocol — `WaitReason`, `wait_edge`, park as a re-executed send (B) —,
 the facility objects as runtime-protected heap layouts plus ledger records that die at settlement
 (C), boundary invocation and validation (D), shared storage as versioned cells (E), failure
 publication through the trusted encoder and `Exception cause` (F), the ledger skeleton and the
 fault hook with its operation discriminator (G), and the corpus classes of `Kernel-Concurrency`,
-`Kernel-Shared` and `Kernel-Transfer` (H). It is Proposed, so this document does not restate it;
+`Kernel-Shared` and `Kernel-Transfer` (H). It is long and detailed, so this document does not restate it;
 slice 0 (the shared vocabulary in `mt-core`, `mt-process`, `mt-ledger`, `mt-conformance`, the
 corpus skeletons and runtime layout version 2) landed on 2026-10-17, and slice 1 (WS-A: the
 reference executor in `mt-sched` and `mt_interp::executor`, the ledger records, the wait protocol
