@@ -17,5 +17,7 @@ parallelCollectTransfer: (F3.5). The plans' grants and leases (WS-A6 and WS-A8, 
 the structured operations in WS-F3.6: a plan's borrow and allocation requests are accepted with the
 children or the admission, all or none, and each child holds its leases in its ChildAuthority
 (TaskScope class >> plan:for: converts an under: argument, in the home region under a selected
-lease)."
+lease). SequenceableCollection >> parallelSort: is the kernel's first use of the collections
+(ADR-018 F.7; WS-C5): read-only slices (Array >> asReadOnlyCopy) sorted by callbacks under the
+sort block converted to a safe callable, merged in the invoking process, creating no region."
 Package { #name : #'Kernel-Structured', #requires : [ #'Kernel-Concurrency', #'Kernel-Ownership', #'Kernel-Collections' ] }

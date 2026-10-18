@@ -8,7 +8,9 @@ a facility of a later milestone — says so instead of passing vacuously; TestRe
 apart from passes and failures, and manytalk test reports the status skipped with the reason
 (docs/conformance.md). runSchedule:during: runs a scripted interleaving (ADR-011 A.1): it
 installs a ScheduleScript for the block, fails unless the script completed and uninstalls it on
-every exit.
+every exit. An assertion that fails, or a skip, inside the body of a TaskScope the test opens
+leaves the scope as the cause of a ScopeFailure (§10.8); runCase reports it as the failure or
+skip it is.
 
 Conformance convention: a test method that covers a requirement of conformance/matrix.toml
 carries one pragma per requirement, each a string literal, written as the first lines of the
@@ -87,8 +89,27 @@ TestCase >> tearDown [
 
 { #category : #running }
 TestCase >> runCase [
-	[ self setUp.
-	  self performTest ] ensure: [ self tearDown ]
+	"setUp, the test, and tearDown on every exit. A failed assertion or a skip inside the body of
+	a TaskScope the test opens reaches the scope's boundary as the body's failure and leaves
+	TaskScope run: as the cause of a ScopeFailure (spec §10.8; ADR-018 E.6); such a ScopeFailure
+	is reported as the failure or skip it carries (unwrapScopeFailure:), so a test fails or skips
+	alike inside and outside a scope."
+	[ [ self setUp.
+	    self performTest ]
+		on: ScopeFailure
+		do: [ :failure | self unwrapScopeFailure: failure ] ]
+		ensure: [ self tearDown ]
+]
+
+{ #category : #running }
+TestCase >> unwrapScopeFailure: aScopeFailure [
+	"Signal the TestFailure or TestSkipped a ScopeFailure carries as its cause afresh, with its
+	message, from the test; any other ScopeFailure passes on unchanged — an error of the test."
+	| cause |
+	cause := aScopeFailure cause.
+	(cause isKindOf: TestSkipped) ifTrue: [ ^ self skip: cause messageText ].
+	(cause isKindOf: TestFailure) ifTrue: [ ^ self signalFailure: cause messageText ].
+	^ aScopeFailure pass
 ]
 
 { #category : #running }
