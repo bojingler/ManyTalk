@@ -22,9 +22,9 @@
 //!   arbitration ([`Aggregate::arbitrate`]: failure, with or without cancellation, over
 //!   cancellation over success) and wakes the owner.
 //! - **Claims** ([`crate::Ledger::claim_positions`]): the ready positions, in readiness order
-//!   (ascending position for a collection), handed to whoever materialises them — the owner at
-//!   admission and the settling worker at readiness in round 1, WS-A7's drivers from A7.2 on
-//!   (G.1). Claiming allocates nothing: the ready positions form an intrusive stack.
+//!   (ascending position for a collection), handed to the operation's drivers, which
+//!   materialise them (G.1, WS-A7's `Executor::run_driver`). Claiming allocates nothing: the
+//!   ready positions form an intrusive stack.
 //! - **Exit** ([`crate::Ledger::free_scope`]): the owner frees the record once it has copied
 //!   what it keeps; D.6 frees the records of an owner that ended fatally after their members
 //!   settled ([`crate::Ledger::scopes_owned_by`]).
@@ -528,6 +528,9 @@ pub struct ScopeInit {
     pub inputs: Oop,
     /// The preallocated minimal `StructuredFailure` (D.5, row 7), or `Oop::NULL`.
     pub minimal_failure: Oop,
+    /// The `CancellationDescription` preallocated with it (row 7 retains an incorporated
+    /// cancellation, §8.9), or `Oop::NULL`.
+    pub minimal_cancellation: Oop,
     /// The callbacks' `SafeCallable` (the common capture template, F.2), or `Oop::NULL`.
     pub callable: Oop,
     /// The dynamic-binding snapshot (`key, value` pairs in an Array, E.9), or `Oop::NULL`.
@@ -610,6 +613,9 @@ pub struct ScopeRecord {
     pub inputs: Oop,
     /// The minimal `StructuredFailure` preallocated at admission (D.5, row 7), or `Oop::NULL`.
     pub minimal_failure: Oop,
+    /// The `CancellationDescription` preallocated with it (a ledger root), or `Oop::NULL`: row
+    /// 7's stand-in carries it when the delivery incorporates a cancellation (§8.9).
+    pub minimal_cancellation: Oop,
     /// The callbacks' `SafeCallable` (a ledger root), or `Oop::NULL`.
     pub callable: Oop,
     /// The dynamic-binding snapshot (a ledger root), or `Oop::NULL`.
@@ -715,6 +721,7 @@ impl ScopeRecord {
         visitor(&mut self.results);
         visitor(&mut self.inputs);
         visitor(&mut self.minimal_failure);
+        visitor(&mut self.minimal_cancellation);
         visitor(&mut self.callable);
         visitor(&mut self.bindings);
         visitor(&mut self.receiver);
@@ -823,6 +830,7 @@ impl Ledger {
             results: init.results,
             inputs: init.inputs,
             minimal_failure: init.minimal_failure,
+            minimal_cancellation: init.minimal_cancellation,
             callable: init.callable,
             bindings: init.bindings,
             receiver: init.receiver,
@@ -905,6 +913,18 @@ impl Ledger {
             .slab
             .get_mut(idx.slot, idx.generation)
             .map(f)
+    }
+
+    /// The pid of position `position` of the collection or reduction `idx` — its operation's
+    /// pid block, `base + position` (F.2) —, whether or not it has been materialised; `None`
+    /// for a stale index, a task scope (its forks are children) or a position beyond the count.
+    /// Allocates nothing (a lease holder's pid at a mandatory return, B.6).
+    pub fn invocation_pid(&self, idx: ScopeIdx, position: u32) -> Option<Pid> {
+        self.with_scope(idx, |r| {
+            (r.kind != ScopeKind::Forks && position < r.count)
+                .then(|| Pid(r.base_pid.0 + u64::from(position)))
+        })
+        .flatten()
     }
 
     /// The state of scope `idx`, or `None` once its record is freed.
@@ -1326,6 +1346,7 @@ mod tests {
             results: Oop::NULL,
             inputs: Oop::NULL,
             minimal_failure: Oop::NULL,
+            minimal_cancellation: Oop::NULL,
             callable: Oop::NULL,
             bindings: Oop::NULL,
             receiver: Oop::NULL,
@@ -1383,6 +1404,36 @@ mod tests {
         assert_eq!(ledger.scope_count(), 0);
         assert_eq!(ledger.scope_state(idx), None);
         assert!(ledger.reserve(ONE_SCOPE).is_ok(), "capacity returned");
+    }
+
+    #[test]
+    fn an_invocations_pid_is_its_place_in_the_pid_block() {
+        // B.6's mandatory return reads a lease-holding invocation's pid here (WS-A6).
+        let ledger = Ledger::new(Capacities::default());
+        let mut reservation = ledger.reserve(ONE_SCOPE).unwrap();
+        let collection = ledger.accept_scope(
+            &mut reservation,
+            init(ScopeKind::Collect, Topology::collection(3)),
+        );
+        drop(reservation);
+        assert_eq!(ledger.invocation_pid(collection, 0), Some(Pid(100)));
+        assert_eq!(ledger.invocation_pid(collection, 2), Some(Pid(102)));
+        assert_eq!(
+            ledger.invocation_pid(collection, 3),
+            None,
+            "beyond the count"
+        );
+        let mut reservation = ledger.reserve(ONE_SCOPE).unwrap();
+        let scope = ledger.accept_scope(
+            &mut reservation,
+            init(ScopeKind::Forks, Topology::default()),
+        );
+        drop(reservation);
+        assert_eq!(
+            ledger.invocation_pid(scope, 0),
+            None,
+            "a task scope's forks are children, not invocations"
+        );
     }
 
     #[test]
@@ -1509,6 +1560,39 @@ mod tests {
         );
         assert_eq!(ledger.scopes_owned_by(Pid(7)).len(), 2);
         assert_eq!(ledger.scopes_snapshot().len(), 2);
+    }
+
+    #[test]
+    fn a_handoff_failure_turns_an_undelivered_success_into_a_failure() {
+        // F.5, row 4 of §27.6.10: a transfer collection whose handoff cannot be prepared records
+        // an operation-level failure after its members settled, before anyone observed it.
+        let ledger = Ledger::new(Capacities::default());
+        let mut reservation = ledger.reserve(ONE_SCOPE).unwrap();
+        let idx = ledger.accept_scope(
+            &mut reservation,
+            init(ScopeKind::CollectTransfer, Topology::collection(1)),
+        );
+        drop(reservation);
+        let mut out = [0u32; 1];
+        assert_eq!(ledger.claim_positions(idx, &mut out), 1);
+        ledger.settle_member(idx, 0, &Settled::Succeeded(Oop::NULL), |_| {}, |_| {});
+        let recorded = |ledger: &Ledger| ledger.with_scope(idx, |r| r.recorded).flatten();
+        assert_eq!(recorded(&ledger), Some(RecordedOutcome::Successful));
+        assert!(ledger.fail_operation(idx, entry(0)));
+        assert_eq!(recorded(&ledger), Some(RecordedOutcome::Failed));
+        ledger.with_scope(idx, |r| {
+            assert!(r.aggregate.failures().is_empty(), "not a child failure");
+            assert_eq!(r.aggregate.operation_failures().len(), 1);
+        });
+        ledger.with_scope_mut(idx, |r| r.delivered = true);
+        assert!(
+            !ledger.fail_operation(idx, entry(1)),
+            "a delivered outcome never changes"
+        );
+        assert_eq!(
+            ledger.with_scope(idx, |r| r.aggregate.operation_failures().len()),
+            Some(1)
+        );
     }
 
     #[test]

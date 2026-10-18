@@ -23,7 +23,9 @@
 //!   its push to its pop: it accepts the owner's cancellation as C when the owner was unmasked as
 //!   the join began, parks on `WaitReason::Scope` after `#scopeJoinParked`, and once the scope has
 //!   settled delivers the recorded outcome by §8.9 — the scope, a fresh `ScopeFailure` over the
-//!   identical failures Array (§10.7, F-34.3-074), or outcome-mediated cancellation (§8.8).
+//!   identical failures Array (§10.7, F-34.3-074), or outcome-mediated cancellation (§8.8). A
+//!   delivered failure names its retained failures by 1-based position and presents a minimal
+//!   record (§27.6.4) as a `#minimal` `FailureDescription`, as a `Future`'s observation does.
 //! - The exit frame (E.6): a normal return, a valid non-local exit, an accepted cancellation and
 //!   a body failure all reach it — the unwinder stops there as at an `ensure:` activation, and
 //!   handler search for an `Error` stops at the boundary — and it runs the exit protocol masked:
@@ -44,9 +46,10 @@
 //! then the [`mt_ledger::Topology`] that says what each position combines and when it is ready.
 //! Invocations are compact positions (F.3): a position's process is materialised when it is
 //! claimed ([`Interpreter::materialise_invocation`], the interface WS-A7's drivers use with
-//! [`mt_ledger::Ledger::claim_positions`]); before G.1's drivers every ready position is claimed
-//! and materialised at admission and, for a reduction, by the worker whose settlement made it
-//! ready (`Executor::settle_from`). An invocation enters at `SafeCallable >>
+//! [`mt_ledger::Ledger::claim_positions`]): the admission requests the operation's drivers, and a
+//! settlement that makes a reduction position ready requests one when none is live
+//! (`Interpreter::materialise_ready`; the drivers run in `Executor::run_driver`, G.1). An
+//! invocation enters at `SafeCallable >>
 //! privateCallback:`… , which arrives at `#callbackStarted` before the callback runs. The join is
 //! the `StructuredJoin` frame; it arrives at `#collectionAdmitted` on its first step (a hold there
 //! cannot re-execute the admission).
@@ -64,8 +67,8 @@ use std::sync::atomic::AtomicBool;
 use mt_authority::boundary::{validate_result, validate_structured};
 use mt_authority::{Principal, RegionId, UnitId};
 use mt_core::layout::{
-    cancellation_description, child_authority, scoped_result, structured_failure, task_scope,
-    well_known_classes as w,
+    cancellation_description, child_authority, failure_description, scoped_result,
+    structured_failure, task_scope, well_known_classes as w,
 };
 use mt_core::{AllocationClass, ChildIdx, FaultOperation, InjectionPoint, Oop, Pid, ScopeIdx, Tag};
 use mt_heap::{AllocRequest, Heap, Roots};
@@ -273,26 +276,44 @@ impl Interpreter {
 
     /// Preallocates the minimal failure of a structured operation (ADR-018 D.5, row 7 of
     /// §27.6.10): an instance of the failure class of `kind` without arrays, its `kind` set, its
-    /// aggregate explicitly truncated. Delivered only when the full failure cannot be allocated.
+    /// aggregate explicitly truncated, and the `CancellationDescription` (origin the owner) it
+    /// carries when a delivery incorporates a cancellation (§8.9: failure over cancellation, the
+    /// cancellation retained). Delivered only when the full failure cannot be allocated. Answers
+    /// both unrooted: the caller roots them before it allocates again.
     fn preallocate_minimal_failure(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
         kind: ScopeKind,
-    ) -> Result<Oop, VmError> {
+    ) -> Result<(Oop, Oop), VmError> {
         let class = self.require_class(failure_class(kind))?;
         let mark = self.scratch.len();
-        let kind_symbol = self.intern(heap, process, kind.symbol().as_bytes())?;
-        self.scratch.push(kind_symbol);
-        let failure = self.new_exception(
-            heap,
-            process,
-            class,
-            "the structured operation failed; its failures could not be described (the aggregate is truncated, §27.6.5)",
-        );
-        let kind_symbol = self.scratch[mark];
+        let built = (|| -> Result<(), VmError> {
+            let kind_symbol = self.intern(heap, process, kind.symbol().as_bytes())?;
+            self.scratch.push(kind_symbol);
+            let description =
+                self.owner_cancellation_description(heap, process, AllocationClass::Admission)?;
+            self.scratch.push(description);
+            let failure = self.new_exception(
+                heap,
+                process,
+                class,
+                "the structured operation failed; its failures could not be described (the aggregate is truncated, §27.6.5)",
+            )?;
+            self.scratch.push(failure);
+            Ok(())
+        })();
+        let roots = (mark + 3 <= self.scratch.len()).then(|| {
+            (
+                self.scratch[mark],
+                self.scratch[mark + 1],
+                self.scratch[mark + 2],
+            )
+        });
         self.scratch.truncate(mark);
-        let failure = failure?;
+        built?;
+        let (kind_symbol, description, failure) =
+            roots.ok_or(VmError::Layout("the minimal failure was not rooted"))?;
         let (nil, truth) = (self.nil, self.true_object);
         rt_set_slot(heap, failure, structured_failure::KIND, kind_symbol)?;
         for slot in [
@@ -305,7 +326,94 @@ impl Interpreter {
         }
         rt_set_slot(heap, failure, structured_failure::OMITTED, small(0))?;
         rt_set_slot(heap, failure, structured_failure::TRUNCATED, truth)?;
-        Ok(failure)
+        Ok((failure, description))
+    }
+
+    /// A fresh `CancellationDescription` whose origin is `process` (the owner incorporating a
+    /// cancellation, §8.9), read-only (tag VALUE), allocated in `class`.
+    fn owner_cancellation_description(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        class: AllocationClass,
+    ) -> Result<Oop, VmError> {
+        let description_class = self.require_class(w::CANCELLATION_DESCRIPTION)?;
+        let tag = self.alloc_tag(process)?;
+        let description = self.alloc(
+            heap,
+            process,
+            AllocRequest::pointers(description_class, cancellation_description::SLOT_COUNT)
+                .with_tag(tag)
+                .in_class(class),
+        )?;
+        let nil = self.nil;
+        rt_set_slot(heap, description, cancellation_description::REASON, nil)?;
+        rt_set_slot(
+            heap,
+            description,
+            cancellation_description::ORIGIN,
+            small(Pid(process.pid).as_small()),
+        )?;
+        heap.set_tag(description, Tag::VALUE);
+        Ok(description)
+    }
+
+    /// The `#minimal` `FailureDescription` of a minimal record (§27.6.4), as a `Future`'s
+    /// observation materialises one (`mt_facilities::futures`, §9.8.4): `TAG` and `REASON` the
+    /// reason Symbol, `DELIVERY` `#minimal`, the payload slots `nil`, `OMITTED` whether detail
+    /// was omitted, `ORIGIN` the failing process's pid. Allocated in the Reporting class.
+    fn minimal_description(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        minimal: MinimalFailure,
+    ) -> Result<Oop, VmError> {
+        let class = self.require_class(w::FAILURE_DESCRIPTION)?;
+        let reason = minimal.reason().map_or("minimal", Reason::symbol);
+        let mark = self.scratch.len();
+        let built = (|| -> Result<Oop, VmError> {
+            let reason_symbol = self.intern(heap, process, reason.as_bytes())?;
+            self.scratch.push(reason_symbol);
+            let delivery = self.intern(heap, process, b"minimal")?;
+            self.scratch.push(delivery);
+            let tag = self.alloc_tag(process)?;
+            self.alloc(
+                heap,
+                process,
+                AllocRequest::pointers(class, failure_description::SLOT_COUNT)
+                    .with_tag(tag)
+                    .in_class(AllocationClass::Reporting),
+            )
+        })();
+        let symbols =
+            (mark + 2 <= self.scratch.len()).then(|| (self.scratch[mark], self.scratch[mark + 1]));
+        self.scratch.truncate(mark);
+        let description = built?;
+        let (reason_symbol, delivery) =
+            symbols.ok_or(VmError::Layout("the reason symbols were not rooted"))?;
+        let nil = self.nil;
+        let omitted = self.boolean(minimal.flags & flags::DETAIL_OMITTED != 0);
+        let truncated = self.false_object;
+        for (slot, value) in [
+            (failure_description::TAG, reason_symbol),
+            (failure_description::SCHEMA, nil),
+            (failure_description::CLASS_NAME, nil),
+            (failure_description::DELIVERY, delivery),
+            (failure_description::MESSAGE_TEXT, nil),
+            (failure_description::FIELDS, nil),
+            (failure_description::CAUSES, nil),
+            (failure_description::OMITTED, omitted),
+            (failure_description::TRUNCATED, truncated),
+            (failure_description::REASON, reason_symbol),
+            (
+                failure_description::ORIGIN,
+                small(Pid(minimal.origin).as_small()),
+            ),
+        ] {
+            rt_set_slot(heap, description, slot, value)?;
+        }
+        heap.set_tag(description, Tag::VALUE);
+        Ok(description)
     }
 
     /// Arrives at a runtime-internal checkpoint from a native frame (ADR-018 I): `Some(step)`
@@ -443,8 +551,10 @@ pub fn prim_scope_run(
         interp.scratch.push(handle);
         let bindings = interp.binding_snapshot(heap, process)?;
         interp.scratch.push(bindings);
-        let minimal = interp.preallocate_minimal_failure(heap, process, ScopeKind::Forks)?;
+        let (minimal, minimal_cancellation) =
+            interp.preallocate_minimal_failure(heap, process, ScopeKind::Forks)?;
         interp.scratch.push(minimal);
+        interp.scratch.push(minimal_cancellation);
         let open = interp.intern(heap, process, ScopeState::Open.symbol().as_bytes())?;
         interp.scratch.push(open);
         Ok(())
@@ -453,11 +563,12 @@ pub fn prim_scope_run(
         interp.scratch.truncate(mark);
         return Err(e);
     }
-    let (handle, bindings, minimal, open) = (
+    let (handle, bindings, minimal, minimal_cancellation, open) = (
         interp.scratch[mark],
         interp.scratch[mark + 1],
         interp.scratch[mark + 2],
         interp.scratch[mark + 3],
+        interp.scratch[mark + 4],
     );
     // Acceptance: the record exists from here on, holding the oops.
     let owner = Pid(process.pid);
@@ -478,6 +589,7 @@ pub fn prim_scope_run(
             results: Oop::NULL,
             inputs: Oop::NULL,
             minimal_failure: minimal,
+            minimal_cancellation,
             callable: Oop::NULL,
             bindings,
             receiver: Oop::NULL,
@@ -1752,15 +1864,17 @@ impl Interpreter {
                 Err(e) => return Err(e),
             }
         }
-        // Row 7: the minimal failure preallocated at admission (no allocation from here).
-        let (minimal, total) = ledger
+        // Row 7: the minimal failure preallocated at admission (no allocation from here),
+        // carrying the preallocated cancellation description when this delivery incorporates a
+        // cancellation (§8.9: failure over cancellation, the cancellation retained).
+        let (minimal, minimal_cancellation, total) = ledger
             .with_scope_mut(scope, |r| {
                 r.fallback = true;
                 let total = r.aggregate.failures().len() as u64
                     + u64::from(r.aggregate.omitted)
                     + r.aggregate.operation_failures().len() as u64
                     + u64::from(r.aggregate.omitted_operation);
-                (r.minimal_failure, total)
+                (r.minimal_failure, r.minimal_cancellation, total)
             })
             .ok_or(VmError::Layout("a delivery without its scope"))?;
         if !minimal.is_reference() {
@@ -1778,6 +1892,12 @@ impl Interpreter {
         rt_set_slot(heap, minimal, structured_failure::CAUSE, cause)?;
         let truth = self.true_object;
         rt_set_slot(heap, minimal, structured_failure::TRUNCATED, truth)?;
+        let retained = if cancellation && minimal_cancellation.is_reference() {
+            minimal_cancellation
+        } else {
+            self.nil
+        };
+        rt_set_slot(heap, minimal, structured_failure::CANCELLATION, retained)?;
         Ok(minimal)
     }
 
@@ -1847,26 +1967,29 @@ impl Interpreter {
         self.scratch.push(positions);
         let operation_array = self.new_array(heap, process, operations)?;
         self.scratch.push(operation_array);
+        // A minimal record (§27.6.4) is delivered as a `#minimal` `FailureDescription`, as a
+        // `Future`'s observation materialises one (§9.8.4): one per entry without a
+        // description — the child entries of an Array built now, then the operation-level ones.
+        let minimal_records = ledger
+            .with_scope(scope, |r| {
+                let children =
+                    r.aggregate
+                        .failures()
+                        .iter()
+                        .take(if cached.is_none() { failures } else { 0 });
+                children
+                    .chain(r.aggregate.operation_failures().iter())
+                    .filter(|entry| entry.description.is_null())
+                    .map(|entry| entry.minimal)
+                    .collect::<Vec<MinimalFailure>>()
+            })
+            .unwrap_or_default();
+        for minimal in minimal_records {
+            let description = self.minimal_description(heap, process, minimal)?;
+            self.scratch.push(description);
+        }
         let description = if cancellation {
-            let class = self.require_class(w::CANCELLATION_DESCRIPTION)?;
-            let tag = self.alloc_tag(process)?;
-            let description = self.alloc(
-                heap,
-                process,
-                AllocRequest::pointers(class, cancellation_description::SLOT_COUNT)
-                    .with_tag(tag)
-                    .in_class(AllocationClass::Reporting),
-            )?;
-            let nil = self.nil;
-            rt_set_slot(heap, description, cancellation_description::REASON, nil)?;
-            rt_set_slot(
-                heap,
-                description,
-                cancellation_description::ORIGIN,
-                small(Pid(process.pid).as_small()),
-            )?;
-            heap.set_tag(description, Tag::VALUE);
-            description
+            self.owner_cancellation_description(heap, process, AllocationClass::Reporting)?
         } else {
             self.nil
         };
@@ -1878,6 +2001,7 @@ impl Interpreter {
             self.scratch[base + 3],
             self.scratch[base + 4],
         );
+        let mut materialised = self.scratch.split_off(base + 5).into_iter();
         self.scratch.truncate(base);
         let cause = self.scratch[cause_slot];
         let nil = self.nil;
@@ -1894,11 +2018,15 @@ impl Interpreter {
             })
             .ok_or(VmError::Layout("a delivery without its scope"))?;
         let (child_entries, operation_entries, omitted_operations, handle) = entries;
-        let encode = |entry: &FailureEntry| {
-            if entry.description.is_null() {
-                Oop::small_integer(entry.minimal.pack()).unwrap_or(nil)
-            } else {
+        let mut encode = |entry: &FailureEntry| {
+            if !entry.description.is_null() {
                 entry.description
+            } else {
+                // Materialised above in the same order; the packed record only if the
+                // aggregate changed in between (it cannot once the operation has settled).
+                materialised
+                    .next()
+                    .unwrap_or_else(|| Oop::small_integer(entry.minimal.pack()).unwrap_or(nil))
             }
         };
         if cached.is_none() {
@@ -1910,12 +2038,20 @@ impl Interpreter {
                 rt_set_slot(heap, handle, task_scope::FAILURES, failures_array)?;
             }
         }
+        // Positions are 1-based, as the receiver's and the result's `at:` (the first fork, the
+        // first input, the fold step of the first input, the first node in postorder is 1).
         for (i, entry) in child_entries.iter().take(failures).enumerate() {
             rt_set_slot(
                 heap,
                 positions,
                 i,
-                small(entry.minimal.position.min(i64::MAX as u64) as i64),
+                small(
+                    entry
+                        .minimal
+                        .position
+                        .saturating_add(1)
+                        .min(i64::MAX as u64) as i64,
+                ),
             )?;
         }
         heap.set_tag(positions, Tag::VALUE);
@@ -1977,8 +2113,7 @@ pub fn prim_collection_run(
     } else if symbol_is(heap, selector, b"do") {
         ScopeKind::Do
     } else if symbol_is(heap, selector, b"collectTransfer") {
-        // Transfer collections arrive with WS-F3.5: until then the method body refuses them.
-        return Ok(PrimResult::Fail);
+        ScopeKind::CollectTransfer
     } else {
         return interp.signal_from_primitive(
             heap,
@@ -2023,8 +2158,8 @@ pub fn prim_reduction_run(
     admit_operation(interp, heap, process, call, kind, Some(1), 3)
 }
 
-/// The one admission of a collection or reduction (F.2; Companion §4.4) and the materialisation
-/// of its ready positions (G.1's interim), then the join frame. `initial_arg` is a reduction's
+/// The one admission of a collection or reduction (F.2; Companion §4.4), the drivers of its
+/// ready positions requested (G.1), then the join frame. `initial_arg` is a reduction's
 /// `initial` argument index, `plan_arg` the plan's.
 fn admit_operation(
     interp: &mut Interpreter,
@@ -2322,8 +2457,10 @@ fn admit_positions(
             )?,
         };
         interp.scratch.push(results);
-        let minimal = interp.preallocate_minimal_failure(heap, process, kind)?;
+        let (minimal, minimal_cancellation) =
+            interp.preallocate_minimal_failure(heap, process, kind)?;
         interp.scratch.push(minimal);
+        interp.scratch.push(minimal_cancellation);
         Ok(())
     })();
     if let Err(e) = allocated {
@@ -2332,7 +2469,8 @@ fn admit_positions(
         return Err(e);
     }
     let top = interp.scratch.len();
-    let (inputs, results, minimal) = (
+    let (inputs, results, minimal, minimal_cancellation) = (
+        interp.scratch[top - 4],
         interp.scratch[top - 3],
         interp.scratch[top - 2],
         interp.scratch[top - 1],
@@ -2377,6 +2515,7 @@ fn admit_positions(
             results,
             inputs,
             minimal_failure: minimal,
+            minimal_cancellation,
             callable: interp.scratch[callable_slot],
             bindings: interp.scratch[bindings_slot],
             receiver: call.receiver(process),

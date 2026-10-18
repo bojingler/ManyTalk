@@ -61,8 +61,9 @@
 //! outcome is published (a fork's `ScopedResult` through its record, an invocation's result into
 //! the result Array), and the scope records the member — its failure in the aggregate, a failure
 //! or cancellation setting the word every member polls, the owner woken at the last settlement
-//! (`Interpreter::settle_structured_member`). A reduction position that settlement made ready is
-//! materialised after settlement proper, on this worker (G.1's interim). **D.6**: a process that
+//! (`Interpreter::settle_structured_member`). A reduction position that settlement made ready gets
+//! a driver after settlement proper (`Interpreter::materialise_ready` requests one when none is
+//! live, G.1; the drivers run in `Executor::run_driver`, WS-A7). **D.6**: a process that
 //! ends in `Step::Error` while it owns structured operations is not settled at once — their words
 //! are set, the settlement parks on `WaitReason::Scope` until every member has settled
 //! (`Interpreter::settle_owned_operations`), the records are freed, and only then does it settle
@@ -820,8 +821,8 @@ impl<'vm> Executor<'vm> {
         }
         self.interp.settling = false;
         if let Some(scope) = ready {
-            // G.1's interim: the reduction position this settlement made ready starts here,
-            // after settlement proper; the settled process stays rooted meanwhile.
+            // The reduction position this settlement made ready: after settlement proper, a
+            // driver is requested for it when none is live (G.1, WS-A7).
             let takes_authority = self.interp.takes_authority(self.heap, scope);
             if let Err(error) =
                 self.interp
