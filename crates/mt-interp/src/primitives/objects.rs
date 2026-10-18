@@ -342,11 +342,13 @@ pub fn shallow_copy(
     if !receiver.is_reference() || heap.tag(receiver) == Tag::VALUE {
         return ret(receiver);
     }
-    // Authority check on the contents before copying (protected receivers fail).
-    if let Err(f) = mt_authority::resolve(
+    // Authority check on the contents before copying (protected receivers fail; every slot
+    // of an object with lent ranges, ADR-018 B.4 step 4).
+    if let Err(f) = mt_authority::resolve_object(
         &interp.authority,
         &mut process.authority,
-        heap.tag(receiver),
+        heap,
+        receiver,
         mt_authority::Access::Read,
     ) {
         return Ok(fault(interp, heap, process, call, f));
@@ -982,10 +984,18 @@ pub fn value_complete(
     if !receiver.is_reference() || heap.branch(receiver) != Branch::Value {
         return Ok(PrimResult::Fail);
     }
-    if let Err(f) = mt_authority::resolve(
+    // Completion relabels the storage as a value: a layout change no grant over it permits
+    // (ADR-018 C.8, §4.13.4) — BorrowConflict for whoever may touch it.
+    if let Some(out) =
+        super::ownership::lent_storage_conflict(interp, heap, process, call, receiver)
+    {
+        return Ok(out);
+    }
+    if let Err(f) = mt_authority::resolve_object(
         &interp.authority,
         &mut process.authority,
-        heap.tag(receiver),
+        heap,
+        receiver,
         mt_authority::Access::Write,
     ) {
         return Ok(fault(interp, heap, process, call, f));

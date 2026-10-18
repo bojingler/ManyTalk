@@ -51,7 +51,7 @@
 //! witness (§19.11.5, §16.7, §20; ADR-006 amendment). The description is a fresh value, so no
 //! discarded identity survives (§19.5).
 
-use mt_authority::{Access, resolve};
+use mt_authority::{Access, resolve_object};
 use mt_core::layout::{
     association_object, class_object, export_projection as ep, projected_description as pd,
     well_known_classes as w,
@@ -166,10 +166,11 @@ macro_rules! attempt {
 
 /// Whether the failing execution may read `object` (§19.11.5): the producer's authority.
 fn readable(interp: &Interpreter, heap: &Heap, process: &mut Process, object: Oop) -> bool {
-    resolve(
+    resolve_object(
         &interp.authority,
         &mut process.authority,
-        heap.tag(object),
+        heap,
+        object,
         Access::Read,
     )
     .is_ok()

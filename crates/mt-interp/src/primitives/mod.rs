@@ -31,6 +31,12 @@ use mt_process::{FaultCompletion, Process, WaitReason};
 
 use crate::{Interpreter, Step, VmError};
 
+/// The acceptance and return of grants (ADR-018 B.3, B.6; WS-A6): what a compound acceptance
+/// answers and how a return step ends.
+pub use ownership::{
+    BorrowAssignment, BorrowPlan, BorrowRefusal, FootprintCoverage, GrantSet, LeaseReturn,
+    SequentialLending,
+};
 /// The lease, footprint and grant primitives of structured execution (ADR-018 J), implemented
 /// beside the ownership primitives and registered by `mt_facilities::structured`; each fails
 /// into its method body until its stream (WS-A6, WS-A8) fills it.
@@ -788,16 +794,17 @@ pub(crate) fn authorize_graph_read(
     depth: usize,
 ) -> Result<(), AccessFault> {
     let mut readable = |oop: Oop| {
-        let tag = heap.tag(oop);
-        if tag == mt_core::Tag::VALUE {
+        if heap.tag(oop) == mt_core::Tag::VALUE {
             return Ok(());
         }
-        mt_authority::resolve(
+        mt_authority::resolve_object(
             &interp.authority,
             &mut process.authority,
-            tag,
+            heap,
+            oop,
             mt_authority::Access::Read,
         )
+        .map(|_| ())
     };
     if depth == 0 {
         return roots

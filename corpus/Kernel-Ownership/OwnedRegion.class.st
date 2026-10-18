@@ -93,9 +93,12 @@ OwnedRegion >> printOn: aStream [
 
 { #category : #inspecting }
 OwnedRegion >> grants [
-	"The ordinary grants currently lent from the region — mode, footprint kind, holder pid and
-	state — for its owner only (spec §4.16.7, ordinary authority inspection; ADR-018 K). Not
-	available before WS-A6."
+	"The ordinary grants the owner currently lends from the region, as read-only records {
+	mode. footprintKind. holderPid. state } — #exclusive or #readOnly; #subregion, #range,
+	#union or #region; the holder's pid; #active or #returning — for its owner only
+	(OwnershipError). What a holder lends on from its lease is not listed. An ordinary inspection
+	(spec §4.16.7): it reports the ordinary authority state without claiming that an access is
+	available now (ADR-018 K)."
 	<primitive: #regionGrants>
-	^ self error: 'OwnedRegion grants is not available yet (primitive #regionGrants, ADR-018 K)'
+	^ OwnershipError signal: 'only the owner of a region inspects its grants'
 ]

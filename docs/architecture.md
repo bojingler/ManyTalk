@@ -337,6 +337,27 @@ and `validate_structured` (`mt-authority`); the fallible allocation path
 which settlement calls, as a stub (`mt-interp`); the structured primitive rows registered failing
 (`mt_interp::structured`, `mt_facilities::structured`); the `Kernel-Structured` skeleton.
 
+**Grants and borrows (WS-A6, ADR-018 B).** A lease is two records under one `LeaseIdx`: its
+bookkeeping in the ledger's lease slab — holder chain by pid, lease tree, waiters, handle — and its
+authority in the tables' grant table (`mt_authority::grants`): coverage (a subtree, a range of one
+identity-confirmed object, a union, fresh storage, a shared storage's cells), mode, delegation,
+holder, parent. A compound acceptance validates the plan under the tables' read lock, reserves
+the ledger's records (whose indices the reservation pre-assigns) and the table's capacity, then
+installs every grant under the write lock — the acceptance point — before the records are filled;
+the issuer flushes its caches. The slow path admits an owner unless a covering grant suspends it
+and a non-owner through a lease of its context; owners' and lease reads' verdicts are cached, a
+write under a lease never is and has its stored reference validated against the target's domain.
+A return removes the grant and frees the record without allocating, descendant-first, and
+`Interpreter::return_all` runs it for every settling holder. A lent range takes its object's
+subdivision off the cached path: every access to it is decided per object and slot (the barrier
+probes the slots on a miss), primitives resolve whole objects (`resolve_object`), and structural
+operations on lent storage answer `BorrowConflict` (ADR-018 C.8). A grant over a shared
+storage is accepted inside a world stop, which marks the storage's `STATE` and orecs (B.5); the
+shared primitives consult the grant table only while `STATE` records a grant. A plan's borrow
+requests are resolved for the operation that carries them (`Interpreter::resolve_borrows`, B.7's
+assignments) and validated whole; a sequential lending reuses one ledger record; a borrowing
+entry that names a lexical cell is `InvalidCapture` (B.9).
+
 **The stage-4 harness (WS-D4; ADR-018 I and M).** A schedule script binds a checkpoint to a role
 and, since M4, to the role's *n*-th arrival there (`checkpoint:for:occurrence:`): the scheduler
 asks the installed `ScheduleProgress` to count the arrivals of the matching processes per name and

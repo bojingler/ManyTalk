@@ -60,7 +60,7 @@
 //! allocation.
 
 use mt_authority::boundary::{self, Mode, Recipient};
-use mt_authority::{Access, resolve};
+use mt_authority::{Access, resolve_object};
 use mt_core::layout::{
     class_object, exception_escape_schema as es, exception_object, failure_description as fd,
     well_known_classes as w,
@@ -909,10 +909,11 @@ pub fn prim_encode(
         return fail();
     }
     // The encoder reads by trusted access: the caller must hold read authority itself.
-    if resolve(
+    if resolve_object(
         &interp.authority,
         &mut process.authority,
-        heap.tag(exception),
+        heap,
+        exception,
         Access::Read,
     )
     .is_err()

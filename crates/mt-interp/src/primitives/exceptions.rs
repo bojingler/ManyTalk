@@ -143,10 +143,11 @@ pub fn unhandled_exception(
 ) -> Out {
     let exception = call.receiver(process);
     if exception.is_reference()
-        && let Err(f) = mt_authority::resolve(
+        && let Err(f) = mt_authority::resolve_object(
             &interp.authority,
             &mut process.authority,
-            heap.tag(exception),
+            heap,
+            exception,
             mt_authority::Access::Read,
         )
     {

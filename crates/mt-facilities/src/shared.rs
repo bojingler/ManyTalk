@@ -19,8 +19,10 @@ use mt_interp::{Interpreter, PrimCall};
 use mt_process::Process;
 
 use crate::support::{
-    Out, Pins, fail, is_well_known, ret, rt_int, rt_set_slot, rt_slot, small, sym, symbol_is,
+    Out, Pins, fail, is_well_known, ret, rt_int, rt_set_slot, rt_slot, signal_well_known, small,
+    sym, symbol_is,
 };
+use mt_authority::Access;
 
 /// Whether `value` may be stored in shared storage (repeated sharing).
 fn admissible(interp: &Interpreter, heap: &Heap, value: Oop) -> bool {
@@ -155,9 +157,44 @@ pub fn at(
     let Some(i) = cell_index(heap, storage, call.arg(process, 0)) else {
         return fail();
     };
+    if let Some(refused) = suspended(interp, heap, process, call, storage, Access::Read) {
+        return refused;
+    }
     match cells::read_cell(heap, storage, i) {
         Ok(value) => ret(value),
         Err(_) => fail(),
+    }
+}
+
+/// A grant over the storage suspends the access (ADR-018 B.5; §4.15.4–4.15.6, F-34.3-018): an
+/// exclusive grant admits its holder alone (and a holder of a read-only sub-lease of it to
+/// read), read-only grants admit every reader and no writer. `OwnershipError` before any cell is
+/// touched; `None` when the access proceeds. One load of `STATE` while nothing is lent.
+fn suspended(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    storage: Oop,
+    op: Access,
+) -> Option<Out> {
+    if !cells::has_grants(heap, storage) {
+        return None;
+    }
+    let access = interp
+        .authority
+        .read()
+        .shared_access(&process.authority, storage, op);
+    match access {
+        Ok(()) => None,
+        Err(_) => Some(signal_well_known(
+            interp,
+            heap,
+            process,
+            call,
+            w::OWNERSHIP_ERROR,
+            "a borrow of the shared storage suspends this access",
+        )),
     }
 }
 
@@ -186,12 +223,23 @@ pub fn at_put(
     if !admissible(interp, heap, value) {
         return fail();
     }
+    if let Some(refused) = suspended(interp, heap, process, call, storage, Access::Write) {
+        return refused;
+    }
     // The runtime-internal checkpoint before the write (ADR-011 A.1): a hold leaves the cell
     // unwritten and the re-executed send re-validates everything above.
     if let Some(out) =
         interp.runtime_checkpoint(heap, process, call, "sharedWriteBeforeAcceptance", true)
     {
         return out;
+    }
+    // The holder of an exclusive grant writes the cell in place; its orec stays `Granted`
+    // until the return releases the versions (ADR-018 B.5).
+    if cells::has_grants(heap, storage) {
+        return match cells::write_granted_cell(heap, storage, i, value) {
+            Ok(()) => ret(value),
+            Err(_) => fail(),
+        };
     }
     match cells::write_cell(heap, storage, i, value) {
         Ok(_) => ret(value),
