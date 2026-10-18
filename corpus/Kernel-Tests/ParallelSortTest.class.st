@@ -23,15 +23,15 @@ ParallelSortTest >> scrambled: anInteger [
 
 { #category : #tests }
 ParallelSortTest >> testSortsLikeSorted [
-	"Three thousand elements, so twelve slices of 256 sorted in parallel callbacks and merged:
+	"Three hundred elements, so five slices of 64 sorted in parallel callbacks and merged:
 	the answer is sorted:'s, a new writable Array; the receiver is unchanged."
 	| input sorted |
-	input := (self scrambled: 3000) asArray.
+	input := (self scrambled: 300) asArray.
 	sorted := input parallelSort: [ :a :b | a <= b ].
 	self assert: (input sorted: [ :a :b | a <= b ]) equals: sorted.
 	self deny: sorted isReadOnly.
 	self deny: sorted == input.
-	self assert: (self scrambled: 3000) asArray equals: input.
+	self assert: (self scrambled: 300) asArray equals: input.
 	self assert: (input sorted: [ :a :b | a >= b ]) equals: (input parallelSort: [ :a :b | a >= b ]).
 	self assert: (input sorted: [ :a :b | a <= b ]) equals: input parallelSort
 ]
@@ -41,7 +41,7 @@ ParallelSortTest >> testIsStable [
 	"Associations (values) ordered by key only: elements with equal keys keep their input order,
 	across slices too, as with sorted:."
 	| input sorted |
-	input := (1 to: 2000) collect: [ :i | (i \\ 7) -> i ].
+	input := (1 to: 200) collect: [ :i | (i \\ 7) -> i ].
 	sorted := input parallelSort: [ :a :b | a key <= b key ].
 	self assert: (input sorted: [ :a :b | a key <= b key ]) equals: sorted.
 	1 to: sorted size - 1 do: [ :i |
@@ -69,7 +69,7 @@ ParallelSortTest >> testTheSortBlockIsASafeCallable [
 	assigns a captured cell is InvalidCapture; one that only reads immutable bindings sorts."
 	| var comparisons descending |
 	comparisons := 0.
-	self should: [ (self scrambled: 600) parallelSort: [ :a :b | comparisons := comparisons + 1. a <= b ] ] raise: InvalidCapture.
+	self should: [ (self scrambled: 300) parallelSort: [ :a :b | comparisons := comparisons + 1. a <= b ] ] raise: InvalidCapture.
 	self assert: 0 equals: comparisons.
 	descending := true.
 	self assert: #(3 2 1) equals: (#(1 3 2) parallelSort: [ :a :b | descending ifTrue: [ a >= b ] ifFalse: [ a <= b ] ])
