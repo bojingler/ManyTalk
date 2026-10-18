@@ -2649,6 +2649,19 @@ interpreter and primitive work beyond M2's exit (owner question).
   with the slice-2 binary, the same tests fail within the first seeds ("the selector is not
   interned").
 
+**Integrator verification of main** (WS-A3's commit, the band-change fix of the review and the
+merge of ADR-016, 2026-10-18): `scripts/check.sh` green; the whole suite 545 tests, 538 passing,
+7 skipped under each executor (81 s each, the parallel one on 15 workers); `manytalk test
+--filter Scheduler --seed 7` prints the same checkpoint trace as the binary of c6fc730; the
+fault-injection build 7 of 7, also over 1000 seeds; the Rust rows 3 of 3; the soak 182 tests
+over seeds 1..1000, 175 passing and 7 skipped, in 521 s with a peak resident size of 332 MB
+(1742 s user and 62 s system time — system time fell from 21 % of the CPU time in slice 2's
+soak to 3.5 %; load average 3.6 at the start, 6.7 at the end); the gate `--require-mode
+reference,parallel --require-soak 1000` 87 of 87 rows, `stage2_plan --check` and
+`conformance_sync --check` clean; `build`, `verify`, `lint` and `convert` report nothing to
+change; both browser checks pass on a private server (the second tab answered in 7 ms while the
+first evaluated for 3.5 s).
+
 ## Open questions
 
 - **Transcript fan-out through the host device** (H.5) is an interim until the M3 actor; the
