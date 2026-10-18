@@ -1908,8 +1908,8 @@ group = "programming-model"
 text = "Why storing a child-private allocation into a borrowed parent structure may fail"
 source = "spec/foundation_specification.md:8040"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example01PrivateNodeInBorrowedSlot>>testAChildPrivateNodeIsRefusedByTheBorrowedSlot"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-02"
@@ -1917,8 +1917,8 @@ group = "programming-model"
 text = "How an explicit allocation lease permits ordinary graph growth"
 source = "spec/foundation_specification.md:8041"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example02AllocationLeaseGrowth>>testAnAllocationLeasePermitsGraphGrowth"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-03"
@@ -1926,8 +1926,8 @@ group = "programming-model"
 text = "Why ordinary child failure does not undo an inserted node"
 source = "spec/foundation_specification.md:8042"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example03FailureKeepsInsertedNode>>testAFailedChildLeavesItsInsertedNode"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-04"
@@ -1971,8 +1971,8 @@ group = "programming-model"
 text = "Passing a safe callable as captured data to a parallel collection callback"
 source = "spec/foundation_specification.md:8052"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example08SafeCallableInCollection>>testASafeCallableIsCapturedDataOfTheCallbacks"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-09"
@@ -2007,8 +2007,8 @@ group = "programming-model"
 text = "Recursive graph construction through bounded descendant allocation leases"
 source = "spec/foundation_specification.md:8056"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example12RecursiveConstruction>>testATreeIsBuiltThroughBoundedDescendantLeases"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-13"
@@ -2016,8 +2016,8 @@ group = "programming-model"
 text = "Depth exhaustion without partial child or lease acceptance"
 source = "spec/foundation_specification.md:8057"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example13DepthExhaustion>>testRedelegationBeyondTheDepthAcceptsNothing"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-14"
@@ -2025,8 +2025,8 @@ group = "programming-model"
 text = "Ordinary recursive-construction failure preserving partial progress"
 source = "spec/foundation_specification.md:8058"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example14PartialProgress>>testAFailedBuilderLeavesWhatItInstalled"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-15"
@@ -2106,8 +2106,8 @@ group = "programming-model"
 text = "Partitioned initialization of an ancestor-created indexed object through temporary fresh-storage footprints"
 source = "spec/foundation_specification.md:8067"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example23PartitionedInitialization>>testPartitionedInitializationThroughTemporaryFootprints"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-24"
@@ -2142,8 +2142,8 @@ group = "programming-model"
 text = "Known-depth and parallelism-budget allocation policies"
 source = "spec/foundation_specification.md:8071"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example27DelegationPolicies>>testKnownDepthAndParallelismBudgetPolicies"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-28"
@@ -2151,8 +2151,8 @@ group = "programming-model"
 text = "Explicit local construction after allocation redelegation depth is exhausted"
 source = "spec/foundation_specification.md:8072"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example28LocalConstruction>>testLocalConstructionOnceTheDepthIsExhausted", "Examples-ProgrammingModel.Example28LocalConstruction>>testTheBranchesDifferForCodeThatObservesThem"]
+status = "planned"
 
 [[requirement]]
 id = "E-33.6-29"
@@ -2160,8 +2160,8 @@ group = "programming-model"
 text = "Minimal safe failure delivery and authority return under allocator exhaustion"
 source = "spec/foundation_specification.md:8073"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example29MinimalFailureUnderExhaustion>>testMinimalFailureAndAuthorityReturnUnderExhaustion"]
+status = "planned"
 
 [[requirement]]
 id = "R-17.2-01"
@@ -2224,8 +2224,8 @@ group = "normative-examples"
 text = "Explicit local fallback pattern when remainingRedelegationDepth = 0, selected before acceptance of the alternative operation"
 source = "spec/foundation_specification.md:2492"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example28LocalConstruction>>testTreeBuilderTakesTheBranchItsDepthAllows"]
+status = "planned"
 
 [[requirement]]
 id = "R-4.23.9-01"
@@ -2233,8 +2233,8 @@ group = "normative-examples"
 text = "Required partitioned-initialization example with temporary disjoint ranges, including rejection of an out-of-range access by one callback"
 source = "spec/foundation_specification.md:2713"
 stage = 4
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example23PartitionedInitialization>>testTheRequiredPartitionedInitializationExample"]
+status = "planned"
 
 [[requirement]]
 id = "R-33.5-01"
