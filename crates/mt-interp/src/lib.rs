@@ -104,8 +104,8 @@ use mt_values::{KnownClasses, Values};
 
 pub use executor::{Executor, Run};
 pub use primitives::{
-    FootprintCoverage, GrantSet, LeaseReturn, PrimCall, PrimResult, PrimitiveEntry,
-    PrimitiveRegistry, primitive_table,
+    BorrowAssignment, BorrowPlan, BorrowRefusal, FootprintCoverage, GrantSet, LeaseReturn,
+    PrimCall, PrimResult, PrimitiveEntry, PrimitiveRegistry, SequentialLending, primitive_table,
 };
 pub use runtime::{AllocFault, KnownSelectors};
 pub use send::MethodCache;

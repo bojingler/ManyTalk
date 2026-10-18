@@ -2080,3 +2080,76 @@ departures are listed per slice.
   the holder writes and reads one, and after the holder's settlement the manager reads the write
   and writes again — also under collector stress at every allocation. `BorrowTest` (4 tests): the
   two footprints, their crossing of a boundary, and the lease handles made by acceptance only.
+
+**Slice A6.4 (2026-10-18): plans with requests, disjoint plans, sequential lending, delegation,
+the lease primitives.**
+
+- *Plans resolved for their operation* (B.1, B.7). `Interpreter::resolve_borrows(heap, issuer,
+  borrowing, assignment, holder)` reads a plan's `BorrowRequest`s by position, resolves their
+  descriptors and applies B.7's table for `BorrowAssignment::Fork`, `ForkAll(n)` or
+  `Collection(n)`: `#single` exclusive for one child or position only (`InvalidFootprint`
+  otherwise), read-only to every one — one grant per position, which the lease capacity bounds:
+  a read-only footprint lent to a collection of more positions than `--ledger-leases` is
+  `ResourceExhausted` at its reservation (owner question below) —; `#each` footprint *i* to
+  position *i*, as many as there are, never for a single fork (`InvalidArgument`); `#sequential`
+  for a collection only, at most once. Then the whole plan, the sequential request included, is
+  validated at once in §4.15.3's order: overlapping exclusive footprints of a disjoint plan are
+  `InvalidFootprint` before any child (§4.16.3, F-34.3-023's runtime half). It answers a
+  `BorrowPlan` (the grants with their holder positions and request indices; `leases()` for the
+  plan's reservation). `BorrowRefusal` distinguishes `InvalidArgument`, `InvalidFootprint` and the
+  tables' refusals.
+- *Delegation* (B.8) is the tables' (A6.1): a request a holder issues from its own lease takes
+  that lease as parent; the slice exercises it end to end.
+- *Sequential lending* (B.7, §4.16.4). `admit_sequential` fills the operation's one record
+  `Returned` — under its parent, in no holder's chain — and flushes the issuer's caches;
+  `grant_sequential` re-grants it to the invocation about to start under the slot's next
+  generation (a predecessor's handle reads as returned) and installs the grant against the
+  issuer's authority as admitted; the probe `(BeforeCompoundAcceptance, Application,
+  LeaseGrant)` precedes it, and a grant asked for while the predecessor's lives is refused (§4.7:
+  never two at once); the invocation's settlement returns it through `return_all`, which keeps the
+  record; `end_sequential` frees it. `#leaseGranted` is the invocation's to arrive at (WS-F3).
+- *The lease handles* (A.2, J). `Interpreter::new_borrow_lease` makes a `BorrowLease` (WS-F3.6
+  puts them into `ChildAuthority`). `leaseReturn` is the explicit return of B.6: the holder only;
+  while a lease delegated from it lives it parks on `WaitReason::Lease` with the cancellation mask
+  raised for the wait (lowered when the re-executed send resumes it), so cancellation cannot
+  abandon it (§4.16.1); then the handle reads as returned, the holder's lease list shrinks, its
+  caches are flushed; `#leaseReturnBeforeAcceptance` and `#leaseReturned` are arrived at, and a
+  second return is a no-op. `leaseState` answers `isReturned` and `footprint` (the allocation
+  lease's `destination` and `remainingRedelegationDepth` are WS-A8's).
+- *Inspection and diagnostics* (K). `OwnedRegion >> grants` lists, to the owner, the ordinary
+  grants it lends from the region — not what a holder lends on, which is the holder's (§4.16.7's
+  ordinary treatment); `RuntimeDiagnostics leases` lists every live lease as `{ kind. class.
+  state. holderPid. depth. coverage }`; `ledgerCounts` appends `{ leases. leasesCapacity. scopes.
+  aggregatesCapacity. temporaryFootprints }` (J), `scopes` and `temporaryFootprints` 0 until
+  WS-F3's and WS-A8's slabs count them. `SchedulerTest` and the executor's diagnostics test check
+  the fifteen elements (a one-line change in each).
+- *The corpus* (B.1). `CapturePlan` keeps its three Array fields and gains `requestKey`, its
+  requests in plan order as a chain of `Association` values: plans holding equal requests are
+  equal (ADR-013 open question 3). `BorrowRequest` gains a fifth field, `key` — the descriptor, or
+  the footprints of an `exclusiveEach:` as such a chain — because the Array an `exclusiveEach:`
+  holds is an identity object, which would make equal requests unequal (`mt_core::layout::
+  borrow_request::KEY`, a layout addition the resolver does not read). `CapturePlanBuilder`
+  gains `exclusive:`, `readOnly:`, `exclusiveEach:`, `sequential:`, `borrow:`, `allocate:into:`,
+  `allocate:fromLease:` and `request:`; `CapturePlan >> asStructuredPlanFor:` checks the
+  assignments an operation takes (`#fork`, `#forkAll`, `#collection`) for the façades WS-F3
+  owns.
+- *Verification.* Rust tests: the sequential record filled returned, re-granted, kept and freed
+  (ledger); an executor test resolving three plans — `exclusiveEach:` by position and size,
+  overlapping footprints refused before any child, `sequential:` only for a collection — and
+  lending one subregion sequentially to two invocations through one record; an executor test in
+  which H's explicit return of its `#partition` lease parks, masked, until G — to whom H lent it
+  on — settles, with a stranger refused, a second return a no-op, and the owner's inspection and
+  the diagnostics listing the grants meanwhile. `BorrowTest` gains four tests: request values,
+  plans holding equal requests, structured assignments, grants and diagnostics.
+
+**Owner questions (WS-A6).**
+
+1. *A read-only footprint lent to a collection* (B.7) takes one grant and one ledger record per
+   position, so a collection wider than the lease capacity (`--ledger-leases`, 16384 by default)
+   is `ResourceExhausted` at its reservation although its read-only grants never conflict. One
+   grant held by the operation's pid block (`base .. base + n`) would cost one record at any width,
+   but it changes B.2's holder (one pid) and the holder chains (keyed by pid). Keep one grant per
+   position, or add the block grant in round 2 together with WS-F3's scope slab?
+2. *A returned lease record is freed at its return* (A6.1 above), not at its holder's settlement
+   as B.6 describes: a stale handle reads as returned through the slot's next generation, and
+   `ledgerCounts` counts live leases only. Confirm, or keep returned records until settlement?

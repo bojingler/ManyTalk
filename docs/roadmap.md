@@ -446,7 +446,11 @@ transfer-unit definition of lent storage), and the borrow and plan coverage of `
 and `validate_structured`; WS-A8 starts from this slice. Slice A6.3 done (2026-10-18):
 shared-storage borrows — the manager's `#sharedStorage` footprint and the owner's `#region`
 footprint, grants over shared cells accepted inside a world stop and returned without one, the
-shared primitives refusing what a grant suspends — and `BorrowTest`.
+shared primitives refusing what a grant suspends — and `BorrowTest`. Slice A6.4 done
+(2026-10-18): plans resolved for their operation and validated whole (disjoint plans), sequential
+lending through one reused record, delegation end to end, `BorrowLease` handles with the explicit
+return's masked wait, the grants inspection and the lease diagnostics, and plans holding equal
+requests equal.
 
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;

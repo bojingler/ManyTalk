@@ -62,6 +62,84 @@ BorrowTest >> testFootprintsGrantNothingAndCrossBoundaries [
 ]
 
 { #category : #tests }
+BorrowTest >> testBorrowRequestsAreValuesKeyedByTheirFields [
+	"ADR-018 B.1: a request records its footprint, mode, delegation and assignment and grants
+	nothing; equal fields are equal requests, a descriptor contributing its identity (§1.4)."
+	| region footprint other |
+	region := OwnedRegion create.
+	footprint := region control wholeRegionFootprint.
+	other := region control wholeRegionFootprint.
+	self assert: (BorrowRequest exclusive: footprint) equals: (BorrowRequest exclusive: footprint).
+	self assert: (BorrowRequest exclusive: footprint) hash equals: (BorrowRequest exclusive: footprint) hash.
+	self deny: (BorrowRequest exclusive: footprint) = (BorrowRequest readOnly: footprint).
+	self deny: (BorrowRequest exclusive: footprint) = (BorrowRequest exclusive: other).
+	self deny: (BorrowRequest exclusive: footprint) = (BorrowRequest exclusive: footprint delegation: #partition).
+	self assert: #partition equals: (BorrowRequest readOnly: footprint delegation: #partition) delegation.
+	self assert: #each equals: (BorrowRequest exclusiveEach: { footprint. other }) assignment.
+	self assert: #sequential equals: (BorrowRequest sequential: footprint) assignment.
+	self assert: (BorrowRequest sequential: footprint) isExclusive.
+	self assert: (BorrowRequest readOnly: footprint) isCompleted
+]
+
+{ #category : #tests }
+BorrowTest >> testPlansHoldingEqualRequestsAreEqual [
+	"ADR-018 B.1 (ADR-013 open question 3): the requests of a plan are part of its value key, in
+	plan order; the builder's borrow messages answer the plan of the constructors."
+	| region footprint built |
+	region := OwnedRegion create.
+	footprint := region control wholeRegionFootprint.
+	built := CapturePlan build: [ :plan | plan snapshot: #total; readOnly: footprint; exclusiveEach: { footprint } ].
+	self
+		assert: (CapturePlan
+			snapshotting: #(total)
+			borrowing: { BorrowRequest readOnly: footprint. BorrowRequest exclusiveEach: { footprint } }
+			allocating: nil)
+		equals: built.
+	self assert: 2 equals: built borrowing size.
+	self deny: built = (CapturePlan
+		snapshotting: #(total)
+		borrowing: { BorrowRequest exclusiveEach: { footprint }. BorrowRequest readOnly: footprint }
+		allocating: nil).
+	self assert: (CapturePlan snapshotting: nil borrowing: { BorrowRequest exclusive: footprint } allocating: nil)
+		equals: (CapturePlan build: [ :plan | plan exclusive: footprint ]).
+	self assert: (CapturePlan build: [ :plan | plan sequential: footprint ]) hasRequests.
+	self should: [ CapturePlan build: [ :plan | plan borrow: #notARequest ] ] raise: InvalidArgument
+]
+
+{ #category : #tests }
+BorrowTest >> testStructuredPlansTakeTheAssignmentsOfTheirOperation [
+	"ADR-018 B.7: exclusiveEach: is refused by a single fork, sequential: by every operation but
+	a collection; an independent operation refuses any request (ADR-013)."
+	| footprint each sequential |
+	footprint := OwnedRegion create control wholeRegionFootprint.
+	each := CapturePlan build: [ :plan | plan exclusiveEach: { footprint } ].
+	sequential := CapturePlan build: [ :plan | plan sequential: footprint ].
+	self assert: each equals: (each asStructuredPlanFor: #forkAll).
+	self assert: each equals: (each asStructuredPlanFor: #collection).
+	self should: [ each asStructuredPlanFor: #fork ] raise: InvalidArgument.
+	self assert: sequential equals: (sequential asStructuredPlanFor: #collection).
+	self should: [ sequential asStructuredPlanFor: #forkAll ] raise: InvalidArgument.
+	self should: [ sequential asStructuredPlanFor: #fork ] raise: InvalidArgument.
+	self should: [ (sequential , sequential) asStructuredPlanFor: #collection ] raise: InvalidArgument.
+	self should: [ each asStructuredPlanFor: #detached ] raise: InvalidArgument.
+	self should: [ each asIndependentPlan ] raise: InvalidCapture
+]
+
+{ #category : #tests }
+BorrowTest >> testGrantsAndLeaseDiagnosticsAnswerTheLiveOnes [
+	"ADR-018 K: an owner inspects the ordinary grants lent from its region — none while nothing
+	is lent —; the diagnostics list the live leases and the ledger counts them."
+	| region counts |
+	region := OwnedRegion create.
+	self assert: #() equals: region grants asArray.
+	self assert: (RuntimeDiagnostics leases isKindOf: Array).
+	counts := RuntimeDiagnostics ledgerCounts.
+	self assert: 15 equals: counts size.
+	self assert: RuntimeDiagnostics leases size equals: (counts at: 11).
+	self assert: (counts at: 12) > 0
+]
+
+{ #category : #tests }
 BorrowTest >> testLeaseHandlesAreMadeByAcceptanceOnly [
 	"ADR-018 B.2: a BorrowLease or an AllocationLease is the handle of an accepted plan's lease,
 	never created directly."

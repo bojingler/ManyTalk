@@ -489,9 +489,12 @@ pub fn processes_snapshot(
     ret(outer)
 }
 
-/// `RuntimeDiagnostics class >> ledgerCounts`: a read-only Array of ten SmallIntegers
+/// `RuntimeDiagnostics class >> ledgerCounts`: a read-only Array of fifteen SmallIntegers
 /// `{ children. childrenCapacity. endpoints. endpointsCapacity. pendingEndpoints.
-/// readyEndpoints. abandonedEndpoints. discardedUnits. regions. sharedStorages }`.
+/// readyEndpoints. abandonedEndpoints. discardedUnits. regions. sharedStorages. leases.
+/// leasesCapacity. scopes. aggregatesCapacity. temporaryFootprints }` (ADR-018 J: the last five
+/// appended in M4, so earlier indices keep their meaning; `scopes` is WS-F3's and
+/// `temporaryFootprints` WS-A8's to count, 0 until their slabs exist).
 pub fn ledger_counts(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -510,6 +513,11 @@ pub fn ledger_counts(
         counts.abandoned_endpoints,
         counts.discarded_units,
         regions,
+        0,
+        counts.leases,
+        counts.leases_capacity,
+        0,
+        interp.ledger.capacities().aggregates,
         0,
     ];
     let array = interp.new_array(heap, process, values.len())?;

@@ -19,12 +19,14 @@ the issuer's authority, the footprints' validity and their compatibility with li
 checked at the operation's compound acceptance (ADR-018 B.3), where an accepted borrow becomes
 the child's BorrowLease. My fields are my equality key: two requests over the same footprint
 with the same mode, delegation and assignment are equal (a descriptor contributes its identity,
-§1.4). Not accepted by any operation before ADR-018's round 1 (WS-A6)."
+§1.4); the footprints of an exclusiveEach: count by their sequence (key: a chain of Association
+values, derived at creation), not by the identity of the Array that holds them."
 Class {
 	#name : #BorrowRequest,
 	#superclass : #ValueObject,
 	#kind : #value,
-	#fields : [ #mode, #footprint, #delegation, #assignment ],
+	#fields : [ #mode, #footprint, #delegation, #assignment, #key ],
+	#equalityKey : [ #mode, #key, #delegation, #assignment ],
 	#category : 'Kernel-Ownership'
 }
 
@@ -32,8 +34,16 @@ Class {
 BorrowRequest class >> mode: aMode footprint: aFootprint delegation: aDelegation assignment: anAssignment [
 	"The request with every field given."
 	^ self basicNew
-		setMode: aMode footprint: aFootprint delegation: aDelegation assignment: anAssignment;
+		setMode: aMode footprint: aFootprint delegation: aDelegation assignment: anAssignment key: (self keyOf: aFootprint);
 		complete
+]
+
+{ #category : #private }
+BorrowRequest class >> keyOf: aFootprint [
+	"The equality key of a footprint field: the descriptor itself, or the footprints of an
+	exclusiveEach: as a chain of Association values in order (descriptor -> rest, nil at the end)."
+	(aFootprint isKindOf: Array) ifFalse: [ ^ aFootprint ].
+	^ aFootprint reversed inject: nil into: [ :rest :each | Association key: each value: rest ]
 ]
 
 { #category : #'instance creation' }
@@ -77,11 +87,12 @@ BorrowRequest class >> sequential: aFootprint [
 ]
 
 { #category : #initialization }
-BorrowRequest >> setMode: aMode footprint: aFootprint delegation: aDelegation assignment: anAssignment [
+BorrowRequest >> setMode: aMode footprint: aFootprint delegation: aDelegation assignment: anAssignment key: aKey [
 	mode := aMode.
 	footprint := aFootprint.
 	delegation := aDelegation.
-	assignment := anAssignment
+	assignment := anAssignment.
+	key := aKey
 ]
 
 { #category : #accessing }

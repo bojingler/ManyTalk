@@ -766,6 +766,16 @@ once 0.1.0 is cut at milestone M7.
   `OwnershipError` while a grant suspends them — every write under a read-only grant, every
   access but its holder's under an exclusive one — and the holder writes in place;
   `Kernel-Tests` `BorrowTest`.
+- M4 WS-A6 slice A6.4, plans with requests (ADR-018 B.1, B.6–B.8, J, K): plans resolved for
+  their operation by B.7's table (`Interpreter::resolve_borrows`, `BorrowAssignment`,
+  `BorrowPlan`, `BorrowRefusal`) and validated whole, so a disjoint plan's overlapping
+  footprints are `InvalidFootprint` before any child; sequential lending through one reused
+  record (`admit_sequential`, `grant_sequential`, `end_sequential`); `BorrowLease` handles
+  (`new_borrow_lease`) with `return` — a masked wait while a lease lent on from it lives — and
+  `isReturned`/`footprint`; `OwnedRegion >> grants`, `RuntimeDiagnostics leases` and five more
+  `ledgerCounts` elements; `CapturePlan`'s `requestKey` (plans holding equal requests are
+  equal), `BorrowRequest`'s derived `key`, `CapturePlanBuilder`'s borrow and allocation
+  messages and `CapturePlan >> asStructuredPlanFor:`.
 
 ### Changed
 
