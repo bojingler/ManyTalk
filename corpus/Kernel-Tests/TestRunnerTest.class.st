@@ -1,7 +1,10 @@
 "TestRunner over TestRunnerFixture: the in-process runner records a pass, a failure and an
 error with their messages, and the isolated runner (ADR-011 H.4) records the same from the
 Outcomes of three tasks — a safe description per failing test, never the exception. The isolated
-leg is written against Future >> awaitOutcome and Outcome (WS-F2) and errs until they land."
+leg is written against Future >> awaitOutcome and Outcome (WS-F2) and errs until they land.
+testAssertEqualsDescribesOnlyAFailure pins TestCase >> assert:equals:: it prints its operands
+only when it fails (AssertionOperandFixture refuses to be printed), with the failure's
+description unchanged."
 Class {
 	#name : #TestRunnerTest,
 	#superclass : #TestCase,
@@ -35,6 +38,18 @@ TestRunnerTest >> testInProcessRunnerRecordsPassFailureAndError [
 	self deny: runner isIsolated.
 	self assertFixtureResult: (runner runSuiteOf: (Array with: TestRunnerFixture)).
 	self assert: runner result == (runner runSuiteOf: #())
+]
+
+{ #category : #tests }
+TestRunnerTest >> testAssertEqualsDescribesOnlyAFailure [
+	"TestCase >> assert:equals: builds its description only when it fails: equal operands are
+	never printed (the fixture's printOn: signals an Error), and unequal ones still fail with
+	'Expected 1 but was 2'."
+	| operand failure |
+	operand := AssertionOperandFixture new.
+	self assert: operand equals: operand.
+	failure := [ self assert: 1 equals: 2. #passed ] on: TestFailure do: [ :e | e return: e messageText ].
+	self assert: 'Expected 1 but was 2' equals: failure
 ]
 
 { #category : #tests }

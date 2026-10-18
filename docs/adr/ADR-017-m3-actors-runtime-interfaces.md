@@ -1676,6 +1676,10 @@ checkpoint trace included; `manytalk verify`, `lint corpus` (no finding) and `co
 2. **Eager failure texts.** `TestCase >> assert:equals:` builds `'Expected ', expected printString,
    ' but was ', actual printString` whether the assertion holds or not; with a 64 KB ByteArray that
    is most of `testSixtyFourBitLength`'s remaining 5 s. Build it only on failure?
+   *Done (WS-D4, M4, 2026-10-18):* the description is built only when the assertion fails, and a
+   failure's text is unchanged (`TestRunnerTest >> testAssertEqualsDescribesOnlyAFailure`). It was
+   most of the whole suite's time: 1.6 s instead of 12.6 s under each executor
+   (`WebSocketFrameTest` 0.4 s).
 3. **Class growth in the soak** (above): accept the remainder — about 200 s of a 1000-seed soak,
    extrapolated — or let the run-time value-class tests share their classes across seeds?
 

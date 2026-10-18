@@ -7,8 +7,10 @@ after unit definition (F-34.3-026), cancellation around claim acceptance (F-34.3
 claims (F-34.3-029), the sequential orders of claim and abandonment (F-34.3-030, companion of the
 Rust race), recipient termination while the producer is pending (F-34.3-031), late completion
 after abandonment (F-34.3-032), managed discard's observable consequences (F-34.3-033, companion
-of the Rust barrier assertion), no implicit claim (F-34.3-112), the transfer receiver as a
-non-authorizing capture (F-34.3-146), and the stale-assessment rows (C-6-010, C-6-015, C-6-016).
+of the Rust barrier assertion; since M4 also the retained alias of a structured borrower after
+its lease returned, ADR-018 M.2, a skeleton of WS-D4 that skips until WS-A6 and WS-F3.6 land),
+no implicit claim (F-34.3-112), the transfer receiver as a non-authorizing capture (F-34.3-146),
+and the stale-assessment rows (C-6-010, C-6-015, C-6-016).
 Interleaving rows use runSchedule:during: with one method per order and the runtime-internal
 checkpoints #escrowPublishBeforeAcceptance, #escrowPublished, #claimBeforeAcceptance,
 #claimAccepted and #abandonBeforeAcceptance of ADR-011 A.1. The endpoint tests are written against
@@ -16,4 +18,4 @@ ADR-011 C.4–C.6 and H.3 (TransferReceiver new/state/claim/abandon, futureTrans
 receiver per §8.11.3, Task execute:transferTo: where the producer's outcome is asserted,
 TransferResult build:/root:unit:) and pass since M2 round 2; the §33.5 construction helper
 TransferResult build: has its own TransferResultBuildTest (R-33.5-01)."
-Package { #name : #'Conformance-Transfer', #requires : [ #SUnit, #'Kernel-Shared', #'Kernel-Transfer', #'Kernel-Ownership', #'Kernel-Concurrency' ] }
+Package { #name : #'Conformance-Transfer', #requires : [ #SUnit, #'Kernel-Shared', #'Kernel-Transfer', #'Kernel-Ownership', #'Kernel-Concurrency', #'Kernel-Structured' ] }

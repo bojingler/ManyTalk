@@ -776,6 +776,40 @@ once 0.1.0 is cut at milestone M7.
   `ledgerCounts` elements; `CapturePlan`'s `requestKey` (plans holding equal requests are
   equal), `BorrowRequest`'s derived `key`, `CapturePlanBuilder`'s borrow and allocation
   messages and `CapturePlan >> asStructuredPlanFor:`.
+- Occurrence-qualified schedule-script bindings (WS-D4, M4; ADR-018 I, D17):
+  `ScheduleScript >> checkpoint:for:occurrence:` binds the *n*-th arrival of a role at a
+  checkpoint — of any process with a `nil` role — and lets the role's other arrivals pass
+  unconstrained, so a script can hold the third turn of an actor (every turn runs under the
+  actor's name) or the second callback of a collection without relabelling a process.
+  `mt_sched::schedule` counts the arrivals per name (`Checkpoint::occurrence`,
+  `ScheduleScript::checkpoint_for_occurrence`, `ScheduleProgress::count_arrival`), the scheduler
+  constrains only the bound one and does not count a holder's re-arrival, and `scheduleInstall`
+  reads an optional fourth element of each checkpoint entry; a non-positive occurrence is
+  `InvalidArgument` at declaration. `Kernel-Tests` `SchedulerTest` gains four tests and
+  `mt-sched` two.
+- The runtime-internal checkpoint `#actorClosed` (WS-D4, M4; ADR-018 I, D17): `ActorControl >>
+  close` arrives at it right after `Closing` is linearized, the queue drained and the waiting
+  senders woken, before it answers, so a script orders a send after the transition by ordering it
+  after `#actorClosed`. A hold there re-executes `close`, which finds the actor closing and
+  answers the control; a closing turn's arrival is recorded even when its own cancellation is
+  delivered at the hold. C-6-009's script (`ActorMailboxTest >>
+  testClosingWhileSendersAwaitCapacity`) releases the woken sender there instead of at a
+  checkpoint of its own; the stage-3 plan lists it and `tools/stage_plan.py` admits it for stage
+  3. `Kernel-Tests` `ActorTest` gains two tests.
+- The stage-4 conformance plan and the row skeletons (WS-D4, M4; ADR-018 M):
+  `conformance/stage4-plan.toml` plans the 75 stage-4 rows — forms, packages, primary streams,
+  scripted orders with their runtime checkpoints, injections, assertion sketches and the stance on
+  each ambiguous row — and `tools/stage_plan.py --stage 4 --check` passes (a tool test pins ADR-018
+  M.1's counts). The new packages `Conformance-Borrowing` (9 tests), `Conformance-Allocation` (38)
+  and `Conformance-Structured` (23), with `Conformance-Exhaustion`'s
+  `ConformanceStructuredExhaustionTest` (10) and two tests in `Conformance-Closures`, cover the 62
+  rows of the conformance packages, one method per scripted order; each test is written as the
+  specification demands and skips with `needs <slices> (ADR-018 N)` until the streams it names
+  land. F-34.3-146 gains its borrowed leg and F-34.3-033 its in-image retained-alias leg (M.2),
+  skipped likewise. `conformance_sync.py --sync` links them, so the 62 rows are `planned` and no
+  row turns `passing`; the 13 example and pattern rows are planned for WS-C5.
+  `docs/conformance.md` gains "Stage 4 plan" (the rows, the ambiguous ones, the structured harness,
+  the gate). The suite grows to 767 tests, 674 passing and 93 skipped.
 
 ### Changed
 
@@ -848,6 +882,13 @@ once 0.1.0 is cut at milestone M7.
   processes tool's totals line shows them. The runtime's line for a failed or discarded message
   of an unnamed actor without a reporter reads `actor (unnamed)`, as the `Transcript` service's,
   instead of a table index.
+- `TestCase >> assert:equals:` builds its failure description — `'Expected …'` with both
+  operands' `printString` — only when the assertion fails (WS-D4, M4; ADR-017 WS-K2 owner
+  question 2); a failure's description is unchanged. Printing large operands was most of the
+  suite's time: the whole suite takes 1.6 s instead of 12.6 s under each executor
+  (`WebSocketFrameTest` 5.0 s → 0.4 s). `Kernel-Tests` `TestRunnerTest >>
+  testAssertEqualsDescribesOnlyAFailure` with `AssertionOperandFixture`, an operand that refuses
+  to be printed, pins both sides.
 
 ### Removed
 

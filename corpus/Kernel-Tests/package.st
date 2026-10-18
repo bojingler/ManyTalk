@@ -13,7 +13,8 @@ of a collection used as a queue (WS-K2). SchedulerTest covers the reference exec
 slice-1 concurrency facades of ADR-011 (futures, scripted interleavings, cancellation at a park,
 the diagnostics). The M2 corpus protocol of ADR-011 H has its tests here too: SharedQueueTest
 and SharedDictionaryTest (H.2), GeneratorTest (H.7), TestRunnerTest with its TestRunnerFixture (H.4; the isolated leg
-waits for awaitOutcome) and ContextReflectionTest (tempNames, §28.1); CapturePlanTest covers the
+waits for awaitOutcome) and AssertionOperandFixture (assert:equals: describes only a failure)
+and ContextReflectionTest (tempNames, §28.1); CapturePlanTest covers the
 plan value of ADR-013 and the rule that the under: façades of independent operations take
 snapshot entries only. The memory-model tests of ADR-015 §6 run in the parallel soak:
 HandOverTest checks owned words and bytes after each hand-over between workers (migration, a

@@ -355,6 +355,16 @@ operations on lent storage answer `BorrowConflict` (ADR-018 C.8). A grant over a
 storage is accepted inside a world stop, which marks the storage's `STATE` and orecs (B.5); the
 shared primitives consult the grant table only while `STATE` records a grant.
 
+**The stage-4 harness (WS-D4; ADR-018 I and M).** A schedule script binds a checkpoint to a role
+and, since M4, to the role's *n*-th arrival there (`checkpoint:for:occurrence:`): the scheduler
+asks the installed `ScheduleProgress` to count the arrivals of the matching processes per name and
+constrains only the bound one, so the turns of one actor, which share its name, and the unnamed
+invocations of a collection can be ordered one by one. `ActorControl >> close` arrives at
+`#actorClosing` before the closing transition and at `#actorClosed` after it, before it answers.
+The stage-4 rows are planned in `conformance/stage4-plan.toml`, and the conformance packages
+`Conformance-Borrowing`, `Conformance-Allocation` and `Conformance-Structured` hold their tests as
+skeletons that skip until the streams of ADR-018 N land (docs/conformance.md "Stage 4 plan").
+
 ## 5. Transactions (ADR-006)
 
 Instrumentation follows authority: only storage that two executions can hold authority over at
