@@ -754,7 +754,7 @@ mod tests {
             WaitReason::Future(ChildIdx::new(0, 0)),
             WaitReason::Claim(EndpointIdx::new(0, 0)),
             WaitReason::Lease(LeaseId(0)),
-            WaitReason::Mailbox(ActorId(0)),
+            WaitReason::Mailbox(ActorId::new(0, 0)),
             WaitReason::Checkpoint(CheckpointId(0)),
             WaitReason::Service(ServiceId(0)),
             WaitReason::Sleep(Deadline(0)),

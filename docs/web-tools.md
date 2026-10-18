@@ -219,7 +219,7 @@ The actor inspector (ADR-017 J; two diagnostic operations) and the server's stop
 
 ```json
 { "id": 13, "op": "diag.actors", "args": {} }
-{ "id": 13, "result": { "total": 6, "terminated": 0,
+{ "id": 13, "result": { "total": 6, "terminated": 0, "reclaimed": 41, "capacity": 4096,
                         "actors": [ { "name": "Transcript", "state": "accepting", "activeTurn": null, "queued": 0, "capacity": 1024,
                                       "pendingSenders": 0, "turns": 13, "failures": 0, "referenceHash": 3793061756 },
                                     { "name": "web server", "state": "accepting", "activeTurn": 2324, "queued": 0, "capacity": null,
@@ -238,13 +238,17 @@ The actor inspector (ADR-017 J; two diagnostic operations) and the server's stop
 { "id": 15, "result": true }
 ```
 
-Both diagnostic answers are **bounded**, because the records of a session's actors are never
-freed (ADR-017 open question 4) and every answer is rendered as JSON by the session's own task:
-at most `limit` records (an optional argument, 1 to 1000, default 50) — the actors that are not
-terminated first, the cycles first —, with `total` (and `terminated`, `cycles`) counting them
-all; an invalid `limit` is a `badRequest`. `diag.actors` answers the records of
-`RuntimeDiagnostics actors` (§31.1, ADR-017 F.1) as `{ total, terminated, actors: [{
-name, state, activeTurn, queued, capacity, pendingSenders, turns, failures, referenceHash }] }` —
+Both diagnostic answers are **bounded**, because a session may hold as many actors as the actor
+table admits at once (`--ledger-actors`, 4096 by default) and every answer is rendered as JSON by
+the session's own task: at most `limit` records (an optional argument, 1 to 1000, default 50) —
+the actors that are not terminated first, the cycles first —, with `total` (and `terminated`,
+`cycles`) counting them all; an invalid `limit` is a `badRequest`. `diag.actors` answers the
+records of `RuntimeDiagnostics actors` (§31.1, ADR-017 F.1) — the actors whose records exist: a
+terminated actor's record is reclaimed once nothing refers to it (ADR-017 amendment "M4 slice
+0"), after which `reclaimed` counts it — as `{ total, terminated, reclaimed, capacity, actors: [{
+name, state, activeTurn, queued, capacity, pendingSenders, turns, failures, referenceHash }] }`,
+`reclaimed` and the top-level `capacity` from `RuntimeDiagnostics actorCounts` (the records
+reclaimed in this session and the actors that may exist at once) —
 `state` `accepting`, `closing` or `terminated`, `activeTurn` a pid or `null`, `capacity` `null`
 for an unbounded mailbox, `referenceHash` the identity hash of the actor's reference (no table
 index is exposed); `diag.waitChains` answers `RuntimeDiagnostics waitChains` (ADR-017 F.2) as `{
@@ -492,7 +496,8 @@ I for the web stream — runs a long evaluation on one WebSocket while a short o
 answered at once, asks `diag.processes` from the second and finds both `connection <n>` tasks
 and the listener's `web server` turn listed. Since M3 it also checks the actor inspector
 (`diag.actors` lists the `Transcript` service, the `SystemChangeNotifier` and the `web server`
-listener, `diag.waitChains` the listener's accept as an unknown edge) and the three clean stops:
+listener with the totals, `reclaimed` and `capacity` among them since M4 slice 0, and
+`diag.waitChains` the listener's accept as an unknown edge) and the three clean stops:
 a line `stop` and the end of standard input when it is a pipe, and the `server.stop` operation
 from a WebSocket with standard input at `/dev/null`, which on its own stops nothing — each time
 the open WebSocket is closed, the port refuses connections afterwards, `manytalk serve: stopped`
@@ -525,7 +530,8 @@ item, switches to the Workspace view with a real click on the menu item, evaluat
 workspace component and through a real click on "Do it", waits for the transcript pane to show
 the output, opens the Processes view with real clicks on the menu item and on **Refresh** and
 checks the Actors section (the `Transcript`, `SystemChangeNotifier` and `web server` actors are
-listed, the wait chains list is there; `actors.ok`), clicks the Browser menu item, selects
+listed, the wait chains list is there, and the totals line counts the reclaimed actors and names
+the capacity, M4 slice 0; `actors.ok`), clicks the Browser menu item, selects
 `Kernel-Numbers`, `Integer`, `arithmetic` and `+` through clicks on the list items and checks
 that the source pane shows the class definition and then the method source, collects console
 errors, exceptions and log entries, and saves a screenshot. The two-tab check opens two tabs on

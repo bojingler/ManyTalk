@@ -1,7 +1,7 @@
 //! Object IDs (§2.1, decision D5) and the small identifier newtypes shared by the runtime crates:
-//! attempts and workers (ADR-006, ADR-001) and the M2 scheduler and ledger ids of ADR-011 A.1
-//! (`Pid`, `ChildIdx`, `EndpointIdx`, `PoolId`, `CheckpointId`, `ServiceId`, with the M3/M4
-//! placeholders `ActorId` and `Deadline`).
+//! attempts and workers (ADR-006, ADR-001), the M2 scheduler and ledger ids of ADR-011 A.1
+//! (`Pid`, `ChildIdx`, `EndpointIdx`, `PoolId`, `CheckpointId`, `ServiceId`, `Deadline`) and the
+//! actor id of ADR-017 (`ActorId`: a slot and its generation, like the ledger's record indices).
 
 use std::fmt;
 
@@ -211,10 +211,43 @@ pub struct CheckpointId(pub u16);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct ServiceId(pub u64);
 
-/// An actor id (§13, milestone M3). Declared now so that `WaitReason::Mailbox` has a type
-/// (ADR-011 B.1); nothing creates one before M3.
+/// An actor id (§13; ADR-017 A.2 and its M4 slice 0 amendment, "freeing actor records"): the
+/// slot of the ledger's actor table plus the slot's generation when the actor was accepted, with
+/// the shape and packing of [`ChildIdx`]. A terminated actor's record is reclaimed once nothing
+/// in the runtime refers to it, and its slot is reused under a later generation, so a stale id —
+/// kept by an `ActorReference`, an `ActorControl`, the domain of a region the actor owned — names
+/// nobody: every table lookup compares the generation, and the actor that reuses the slot is
+/// never reached through it (no ABA; §15.8). [`pack`](Self::pack) fits the pair into one
+/// SmallInteger (`generation << 31 | slot`) for the `ACTOR` slots of `actor_reference` and
+/// `actor_control`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct ActorId(pub u32);
+pub struct ActorId {
+    /// The actor table's slot.
+    pub slot: u32,
+    /// The slot's generation when the actor was accepted.
+    pub generation: u32,
+}
+
+impl ActorId {
+    /// The id of `slot` under generation `generation`.
+    pub const fn new(slot: u32, generation: u32) -> ActorId {
+        ActorId { slot, generation }
+    }
+
+    /// The SmallInteger payload, or `None` when a half exceeds [`INDEX_HALF_MAX`].
+    pub const fn pack(self) -> Option<i64> {
+        pack_index(self.slot, self.generation)
+    }
+
+    /// The id a payload written by [`pack`](Self::pack) denotes; `None` for a negative or
+    /// oversized value.
+    pub const fn unpack(packed: i64) -> Option<ActorId> {
+        match unpack_index(packed) {
+            Some((slot, generation)) => Some(ActorId { slot, generation }),
+            None => None,
+        }
+    }
+}
 
 /// A timer deadline in milliseconds on the executor's clock (ADR-011 B.3): the monotonic clock
 /// in parallel mode, a virtual clock that jumps to the earliest deadline when nothing is
@@ -252,7 +285,19 @@ mod tests {
                 "same packing for both indices"
             );
             assert_eq!(EndpointIdx::unpack(packed), Some(endpoint));
+            let actor = ActorId::new(slot, generation);
+            assert_eq!(actor.pack(), Some(packed), "actor ids pack the same way");
+            assert_eq!(ActorId::unpack(packed), Some(actor));
         }
+        // A reused slot's id differs from the stale one by its generation only.
+        assert_ne!(ActorId::new(4, 0), ActorId::new(4, 1));
+        assert_eq!(
+            ActorId::new(4, 0).pack(),
+            Some(4),
+            "generation 0 packs as the slot"
+        );
+        assert_eq!(ActorId::new(0, INDEX_HALF_MAX + 1).pack(), None);
+        assert_eq!(ActorId::unpack(-3), None);
         assert_eq!(ChildIdx::new(3, 2).pack(), Some((2 << 31) | 3));
         assert_eq!(ChildIdx::new(INDEX_HALF_MAX + 1, 0).pack(), None);
         assert_eq!(EndpointIdx::new(0, INDEX_HALF_MAX + 1).pack(), None);
@@ -271,10 +316,10 @@ mod tests {
                 "{:?} {:?} {:?} {:?}",
                 CheckpointId(1),
                 ServiceId(2),
-                ActorId(3),
+                ActorId::new(3, 5),
                 Pid(4)
             ),
-            "CheckpointId(1) ServiceId(2) ActorId(3) Pid(4)"
+            "CheckpointId(1) ServiceId(2) ActorId { slot: 3, generation: 5 } Pid(4)"
         );
     }
 

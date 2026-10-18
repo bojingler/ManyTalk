@@ -47,10 +47,22 @@ RuntimeDiagnostics class >> processes [
 { #category : #actors }
 RuntimeDiagnostics class >> actors [
 	"An Array of read-only records { name. state. activeTurn. queued. capacity. pendingSenders.
-	turns. failures. referenceHash }, one per actor (§31.1; ADR-017 F.1): counts and pids only,
+	turns. failures. referenceHash }, one per actor that exists — accepting, closing, or
+	terminated and not yet reclaimed — in spawn order (§31.1; ADR-017 F.1): counts and pids only,
 	never actor contents; activeTurn is the active turn's pid or nil, referenceHash the identity
-	hash of the actor's reference (no table index is exposed)."
+	hash of the actor's reference (no table index is exposed). A terminated actor's record is
+	reclaimed once nothing refers to it any more (ADR-017, M4 slice 0): it is then counted by
+	actorCounts, not listed, and its reference still answers #terminated."
 	<primitive: #actorsSnapshot>
+	self primitiveFailed
+]
+
+{ #category : #actors }
+RuntimeDiagnostics class >> actorCounts [
+	"A read-only { existing. reclaimed. capacity }: how many actor records exist now (the records
+	actors lists), how many were reclaimed in this session, and how many may exist at once (the
+	actor table's capacity, manytalk --ledger-actors; ADR-017 F.1, M4 slice 0). Counts only."
+	<primitive: #actorCounts>
 	self primitiveFailed
 ]
 

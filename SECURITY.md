@@ -62,10 +62,12 @@ The baseline protections, as implemented in milestones M1 to M3:
 - **No TLS** in the baseline: the traffic never leaves the machine.
 
 Known limits (ADR-008 implementation notes): an authenticated user can spawn as many tasks as the
-admission ledger admits and as many actors as the actor table holds — actor records are never
-freed in M3 (ADR-017 open question 4), so an actor spawned from the workspace stays for the
-server's lifetime, and two actors left in a request cycle stay deadlocked — a self-inflicted
-exhaustion, not a privilege escalation, as evaluation already is.
+admission ledger admits and as many actors as the actor table holds at once (`--ledger-actors`,
+4096 by default). A closed actor's record is reclaimed once nothing refers to it (ADR-017
+amendment "M4 slice 0"), but an actor spawned from the workspace and never closed stays for the
+server's lifetime even when nothing can reach it any more (reclaiming those needs weak
+references), and two actors left in a request cycle stay deadlocked — a self-inflicted exhaustion,
+not a privilege escalation, as evaluation already is.
 
 Do not expose the server to a network. If remote access is needed, tunnel it (for example over
 SSH) and treat the tunnel as granting shell-equivalent access.

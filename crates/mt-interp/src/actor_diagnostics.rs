@@ -327,23 +327,22 @@ fn count(n: u64) -> Oop {
     small(i64::try_from(n).unwrap_or(i64::from(i32::MAX)))
 }
 
-/// `RuntimeDiagnostics class >> actors` (§31.1; ADR-017 F.1): one read-only record per actor
-/// the table holds, terminated ones included — `{ name. state. activeTurn. queued. capacity.
+/// `RuntimeDiagnostics class >> actors` (§31.1; ADR-017 F.1, as amended in M4 slice 0): one
+/// read-only record per actor whose record exists — accepting, closing, and terminated ones not
+/// yet reclaimed — in spawn order: `{ name. state. activeTurn. queued. capacity.
 /// pendingSenders. turns. failures. referenceHash }`: counts, pids and the identity hash of the
 /// actor's reference, never contents nor a table index; `pendingSenders` counts the senders
-/// waiting for capacity, those a slot was handed to included (B.5).
+/// waiting for capacity, those a slot was handed to included (B.5). Reclaimed actors are not
+/// listed; `actorCounts` counts them. A record reclaimed while the rows are built is left out.
 pub fn prim_actors_snapshot(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     _: &PrimCall,
 ) -> Out {
-    let actors = interp.ledger.actor_count();
-    let outer = interp.new_array(heap, process, actors)?;
+    let ids = interp.ledger.actor_ids();
     let mark = interp.scratch.len();
-    interp.scratch.push(outer);
-    for i in 0..actors {
-        let aid = ActorId(i as u32);
+    for aid in ids {
         let row = interp.new_array(heap, process, 9)?;
         // Read after the allocation: the record holds the current oops.
         let Some(fields) = interp.ledger.with_actor(aid, |r| {
@@ -379,13 +378,43 @@ pub fn prim_actors_snapshot(
         };
         rt_set_slot(heap, row, 8, hash)?;
         heap.set_tag(row, Tag::VALUE);
-        let outer = interp.scratch[mark];
-        rt_set_slot(heap, outer, i, row)?;
+        interp.scratch.push(row);
     }
-    let outer = interp.scratch[mark];
+    // The rows ride in the scratch holder across the outer Array's allocation.
+    let rows = interp.scratch.len() - mark;
+    let outer = interp.new_array(heap, process, rows);
+    let outer = match outer {
+        Ok(outer) => outer,
+        Err(error) => {
+            interp.scratch.truncate(mark);
+            return Err(error);
+        }
+    };
+    for i in 0..rows {
+        rt_set_slot(heap, outer, i, interp.scratch[mark + i])?;
+    }
     interp.scratch.truncate(mark);
     heap.set_tag(outer, Tag::VALUE);
     Ok(PrimResult::Return(outer))
+}
+
+/// `RuntimeDiagnostics class >> actorCounts` (§31.1; ADR-017 F.1 as amended in M4 slice 0): a
+/// read-only `{ existing. reclaimed. capacity }` — the actor records that exist now (the
+/// records `actors` lists), the records reclaimed in this session, and the table's capacity,
+/// the actors that may exist at once (`--ledger-actors`). Counts only.
+pub fn prim_actor_counts(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    let counts = interp.new_array(heap, process, 3)?;
+    let ledger = &interp.ledger;
+    rt_set_slot(heap, counts, 0, count(ledger.actor_count() as u64))?;
+    rt_set_slot(heap, counts, 1, count(ledger.reclaimed_actors()))?;
+    rt_set_slot(heap, counts, 2, count(u64::from(ledger.actor_capacity())))?;
+    heap.set_tag(counts, Tag::VALUE);
+    Ok(PrimResult::Return(counts))
 }
 
 /// `RuntimeDiagnostics class >> waitChains` (§31.1; ADR-017 F.2): the wait chains of the parked

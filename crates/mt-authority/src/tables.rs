@@ -10,7 +10,7 @@
 //! of [`crate::Quiescer`].
 
 use mt_core::layout::IMAGE_SHARED_TAG;
-use mt_core::{ErrorCategory, Oop, Tag};
+use mt_core::{ActorId, ErrorCategory, Oop, Tag};
 use mt_heap::Roots;
 
 use crate::barrier::AccessFault;
@@ -22,8 +22,12 @@ use crate::context::{Access, AuthorityContext};
 pub enum Domain {
     /// Owned by a logical process.
     Process(u32),
-    /// Owned by an actor (its turns act under actor authority, §14.1).
-    Actor(u32),
+    /// Owned by an actor (its turns act under actor authority, §14.1). The id carries its
+    /// slot's generation (ADR-017 amendment "M4 slice 0"): a reclaimed actor's regions keep its
+    /// id, which no later actor ever has, so they stay in its domain with nobody holding turn
+    /// authority over them (§15.8), and the boundary engine still classifies their objects as
+    /// actor-owned.
+    Actor(ActorId),
     /// Shared under a sharing protocol (versioned cells from M2).
     Shared,
     /// In transfer escrow: no application access (§4.19).
@@ -44,7 +48,7 @@ pub struct Principal {
     /// The process.
     pub pid: u32,
     /// The actor whose turn the process runs, if any.
-    pub actor: Option<u32>,
+    pub actor: Option<ActorId>,
 }
 
 impl Principal {
@@ -887,6 +891,11 @@ mod tests {
         AuthorityContext::new(pid, RegionId(1), SubdivisionId(home.0))
     }
 
+    /// The actor id of `slot` under generation 0.
+    fn actor(slot: u32) -> ActorId {
+        ActorId::new(slot, 0)
+    }
+
     #[test]
     fn boot_tables_have_the_shared_region_at_image_shared_tag() {
         let t = AuthorityTables::new();
@@ -905,19 +914,19 @@ mod tests {
         // with their root tags; nothing issued later collides with either.
         let mut saved = AuthorityTables::new();
         let process = saved.create_region(Domain::Process(3));
-        let home = saved.create_region(Domain::Actor(0));
+        let home = saved.create_region(Domain::Actor(actor(0)));
         let (process_tag, home_tag) = (saved.root_tag(process), saved.root_tag(home));
         let (regions, next) = (saved.region_count() as u32, saved.next_tag());
         assert_eq!(saved.persistable_region(home), Ok(home_tag));
         let mut t = AuthorityTables::new();
         t.retire_regions(regions);
-        let restored = t.restore_region(Domain::Actor(0), home_tag).unwrap();
+        let restored = t.restore_region(Domain::Actor(actor(0)), home_tag).unwrap();
         t.retire_tags(next);
         assert_eq!(t.root_tag(restored), home_tag);
         assert!(restored.0 >= regions, "restored regions take fresh ids");
         assert_eq!(t.region(process).unwrap().domain, Domain::Discarded);
         assert_eq!(t.region_of_tag(process_tag), None);
-        let turn = AuthorityContext::for_turn(9, restored, SubdivisionId(home_tag.0), 0);
+        let turn = AuthorityContext::for_turn(9, restored, SubdivisionId(home_tag.0), actor(0));
         assert_eq!(t.check(&turn, home_tag, Access::Write), Ok(()));
         let old_owner = ctx(3, process_tag);
         assert_eq!(
@@ -925,21 +934,21 @@ mod tests {
             Err(AccessFault::Ownership)
         );
         assert_eq!(
-            t.restore_region(Domain::Actor(1), home_tag),
+            t.restore_region(Domain::Actor(actor(1)), home_tag),
             Err(RestoreError::TagTaken(home_tag))
         );
         let fresh = t.create_region(Domain::Process(1));
         assert!(t.root_tag(fresh).0 >= next && fresh.0 > restored.0);
         // A region `OwnedRegion create` made, or a sealed one, does not travel.
         let mut s = AuthorityTables::new();
-        let made = s.create_region(Domain::Actor(0));
+        let made = s.create_region(Domain::Actor(actor(0)));
         s.set_region_control(made, Oop::small_integer(1).unwrap());
         assert!(s.persistable_region(made).is_err());
-        let sealed = s.create_region(Domain::Actor(0));
+        let sealed = s.create_region(Domain::Actor(actor(0)));
         s.seal(
             Principal {
                 pid: 0,
-                actor: Some(0),
+                actor: Some(actor(0)),
             },
             sealed,
         )
@@ -952,11 +961,11 @@ mod tests {
         // ADR-017 A.3, §14.1: a turn's context admits its actor's regions; no other context
         // does, and a reference grants nothing (the tables never see one).
         let mut t = AuthorityTables::new();
-        let home = t.create_region(Domain::Actor(4));
-        let other = t.create_region(Domain::Actor(5));
+        let home = t.create_region(Domain::Actor(actor(4)));
+        let other = t.create_region(Domain::Actor(actor(5)));
         let owned = t.create_region(Domain::Process(9));
         let (home_tag, other_tag) = (t.root_tag(home), t.root_tag(other));
-        let turn = AuthorityContext::for_turn(9, home, SubdivisionId(home_tag.0), 4);
+        let turn = AuthorityContext::for_turn(9, home, SubdivisionId(home_tag.0), actor(4));
         assert_eq!(t.check(&turn, home_tag, Access::Write), Ok(()));
         assert_eq!(
             t.check(&turn, other_tag, Access::Read),
@@ -973,8 +982,33 @@ mod tests {
         assert!(t.owns(&turn, home) && !t.owns(&turn, other) && !t.owns(9, home));
         assert_eq!(t.seal(9, home), Err(ErrorCategory::OwnershipError));
         assert!(t.seal(&turn, home).is_ok());
-        assert_eq!(Principal::of(&turn).domain(), Domain::Actor(4));
+        assert_eq!(Principal::of(&turn).domain(), Domain::Actor(actor(4)));
         assert_eq!(Principal::process(9).domain(), Domain::Process(9));
+    }
+
+    #[test]
+    fn a_reused_actor_slot_gains_nothing_of_the_reclaimed_actors_regions() {
+        // ADR-017 amendment "M4 slice 0": a reclaimed actor's slot is reused under the next
+        // generation. Its regions keep the old id, so a turn of the slot's next actor is denied
+        // there exactly as any other principal is (§14.1, §15.8), structurally too.
+        let mut t = AuthorityTables::new();
+        let (old, new) = (ActorId::new(4, 0), ActorId::new(4, 1));
+        let kept = t.create_region(Domain::Actor(old));
+        let home = t.create_region(Domain::Actor(new));
+        let (kept_tag, home_tag) = (t.root_tag(kept), t.root_tag(home));
+        let turn = AuthorityContext::for_turn(12, home, SubdivisionId(home_tag.0), new);
+        assert_eq!(t.check(&turn, home_tag, Access::Write), Ok(()));
+        for access in [Access::Read, Access::Write] {
+            assert_eq!(
+                t.check(&turn, kept_tag, access),
+                Err(AccessFault::Ownership),
+                "the reclaimed actor's region"
+            );
+        }
+        assert!(t.owns(&turn, home) && !t.owns(&turn, kept));
+        assert!(!Principal::of(&turn).holds(Domain::Actor(old)));
+        assert_eq!(t.seal(&turn, kept), Err(ErrorCategory::OwnershipError));
+        assert_eq!(Principal::of(&turn).domain(), Domain::Actor(new));
     }
 
     #[test]
@@ -985,18 +1019,18 @@ mod tests {
         let unit_region = t.create_region(Domain::Process(3));
         let tag = t.root_tag(unit_region);
         assert_eq!(
-            t.transfer_to(unit_region, UnitId(1), 3, Domain::Actor(7)),
+            t.transfer_to(unit_region, UnitId(1), 3, Domain::Actor(actor(7))),
             Err(ErrorCategory::TransferStateError),
             "not sealed"
         );
         let unit = t.seal(3, unit_region).unwrap();
         assert_eq!(
-            t.transfer_to(unit_region, unit, 4, Domain::Actor(7)),
+            t.transfer_to(unit_region, unit, 4, Domain::Actor(actor(7))),
             Err(ErrorCategory::OwnershipError),
             "not the owner"
         );
         assert_eq!(
-            t.transfer_to(unit_region, unit, 3, Domain::Actor(7)),
+            t.transfer_to(unit_region, unit, 3, Domain::Actor(actor(7))),
             Ok(())
         );
         let sender = AuthorityContext::new(3, unit_region, SubdivisionId(tag.0));
@@ -1004,7 +1038,7 @@ mod tests {
             t.check(&sender, tag, Access::Read),
             Err(AccessFault::Ownership)
         );
-        let turn = AuthorityContext::for_turn(8, unit_region, SubdivisionId(tag.0), 7);
+        let turn = AuthorityContext::for_turn(8, unit_region, SubdivisionId(tag.0), actor(7));
         assert_eq!(t.check(&turn, tag, Access::Write), Ok(()));
         assert!(t.is_sealed(tag));
         assert_eq!(t.unseal(unit_region, unit), Ok(()));

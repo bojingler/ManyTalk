@@ -25,6 +25,14 @@
 //!    every `NoAllocZone`: a failed one-way turn is reported (C.6), a failed init turn closes the
 //!    actor (E.1), then `Ledger::turn_ended` clears the active turn and starts the next queued
 //!    message on this worker, waking the sender a freed slot was handed to.
+//! 5. **Release** (ADR-017 amendment "M4 slice 0"): every accepted message holds its actor's
+//!    record until it is done with — the executor releases a turn's hold once the turn's process
+//!    is gone (`Executor::settle`), and the paths that settle a message without a turn (a denied
+//!    start, a withdrawal, closing's drain) release it after the settlement. The last hold of a
+//!    terminated actor reclaims the record (`Ledger::release_actor`); the slot is reused under
+//!    the next generation, so the actor's reference, controls and regions keep an id that names
+//!    nobody: sends fail `ActorUnavailable` before acceptance, `state` answers `#terminated`,
+//!    and no later actor's turn has authority over the regions (§15.8).
 //!
 //! The hand-over H5 of ADR-015: the actor's lock orders a turn's end (`turn_ended` clears
 //! `active`) before the next turn's start (`turn_ended` or `accept_message` sets it), and the
@@ -210,22 +218,22 @@ impl Interpreter {
         if symbol.is_null() { self.nil } else { symbol }
     }
 
-    /// The actor an `ActorReference` names, if `oop` is one whose id the table holds.
+    /// The actor an `ActorReference` names, if `oop` is one — whether or not the actor's record
+    /// still exists: the id of a reclaimed actor names nobody, so `Ledger::with_actor` answers
+    /// `None` for it and the caller treats the actor as terminated (§15.8; ADR-017 amendment
+    /// "M4 slice 0").
     pub fn actor_of_reference(&self, heap: &Heap, oop: Oop) -> Option<ActorId> {
         if !self.is_instance_of_well_known(heap, oop, well_known_classes::ACTOR_REFERENCE)
             || heap.len(oop) < actor_reference::SLOT_COUNT
         {
             return None;
         }
-        let id = rt_int(heap, oop, actor_reference::ACTOR).ok()?;
-        let aid = ActorId(u32::try_from(id).ok()?);
-        self.ledger.with_actor(aid, |_| ())?;
-        Some(aid)
+        read_actor_id(heap, oop, actor_reference::ACTOR)
     }
 
     /// The actor whose turn `process` runs (§14.1), if any.
     pub fn turn_actor(&self, process: &Process) -> Option<ActorId> {
-        process.authority.actor.map(ActorId)
+        process.authority.actor
     }
 
     /// Allocates an `actor_message` (Tag::RUNTIME, `AllocationClass::Admission`; ADR-017 B.2
@@ -311,7 +319,11 @@ impl Interpreter {
             );
             self.settle_record(heap, queued.idx, failed);
             self.ledger.with_actor(aid, |r| r.failures += 1);
-            match self.ledger.turn_ended(aid, queued.idx) {
+            let ended = self.ledger.turn_ended(aid, queued.idx);
+            // The denied message is done with: its hold goes (the last of a terminated actor
+            // reclaims the record; ADR-017 amendment "M4 slice 0").
+            self.ledger.release_actor(aid, 1);
+            match ended {
                 TurnEnd::Next { next, wake } => {
                     if let Some(pid) = wake {
                         self.sched.wake(pid);
@@ -371,6 +383,8 @@ impl Interpreter {
             matches!(ended, TurnEnd::Terminated),
             "a closing actor with nothing queued terminates at its turn end"
         );
+        // The init message is done with: its hold was the last, so the record goes.
+        self.ledger.release_actor(aid, 1);
         fault.and(reported).and(closed)
     }
 
@@ -570,6 +584,8 @@ impl Interpreter {
                 let description = self.scratch[mark];
                 self.scratch.truncate(mark);
                 self.settle_record(heap, idx, Settled::Cancelled(description));
+                // The withdrawn message is done with (ADR-017 amendment "M4 slice 0").
+                self.ledger.release_actor(aid, 1);
                 if let Some(sender) = wake {
                     self.sched.wake(sender);
                 }
@@ -629,7 +645,7 @@ impl Interpreter {
         }
         let tag = self.authority.root_tag(home);
         let pid = queued.pid;
-        let ctx = AuthorityContext::for_turn(pid.0, home, SubdivisionId(tag.0), aid.0);
+        let ctx = AuthorityContext::for_turn(pid.0, home, SubdivisionId(tag.0), aid);
         let mut process = Process::new(pid.0, Oop::NULL, ctx);
         process.cancel = Cancellation::with_handle(requested);
         process.child = Some(queued.idx);
@@ -848,6 +864,10 @@ impl Interpreter {
         {
             self.sched.wake(pid);
         }
+        // The drained messages are done with; an actor that terminated at once (no active
+        // turn) is reclaimed here once nothing else holds it (ADR-017 amendment "M4 slice 0").
+        let drained = u32::try_from(drained.len()).unwrap_or(u32::MAX);
+        self.ledger.release_actor(aid, drained);
         fault
     }
 
@@ -875,6 +895,8 @@ impl Interpreter {
             .ledger
             .with_actor(aid, |r| r.reporter)
             .unwrap_or(Oop::NULL);
+        // A reporter that terminated — its record reclaimed or not — refuses the report, which
+        // is dropped and counted below; only an actor without a reporter writes the device.
         let reporter_aid = if reporter.is_reference() && reporter != self.nil {
             self.actor_of_reference(heap, reporter)
         } else {
@@ -963,7 +985,9 @@ impl Interpreter {
             .ledger
             .with_actor(aid, |r| r.name)
             .and_then(text)
-            .map_or_else(|| format!("actor {}", aid.0), |n| format!("actor '{n}'"));
+            // The `Transcript` service's format (`TranscriptService >> lineFor:`): a table slot
+            // is reused once its actor is reclaimed, so it names nobody in particular.
+            .map_or_else(|| "actor (unnamed)".to_owned(), |n| format!("actor '{n}'"));
         let selector = text(selector).unwrap_or_else(|| "?".to_owned());
         let kind = text(kind).unwrap_or_else(|| "failed".to_owned());
         let mut line = format!("{name}: #{selector} {kind}");
@@ -1268,7 +1292,7 @@ pub fn prim_spawn(
             heap,
             &interp.authority,
             value,
-            Recipient::Actor(ActorId(u32::MAX)),
+            Recipient::Actor(ActorId::new(u32::MAX, u32::MAX)),
             Mode::RepeatedSharing,
         ) {
             return interp.signal_well_known_from_primitive(
@@ -1380,14 +1404,9 @@ pub fn prim_spawn(
             spawner,
         },
     );
-    rt_set_slot(
-        heap,
-        reference,
-        actor_reference::ACTOR,
-        small(i64::from(aid.0)),
-    )?;
+    rt_set_slot(heap, reference, actor_reference::ACTOR, actor_id_oop(aid)?)?;
     rt_set_slot(heap, reference, actor_reference::NAME, name)?;
-    rt_set_slot(heap, control, actor_control::ACTOR, small(i64::from(aid.0)))?;
+    rt_set_slot(heap, control, actor_control::ACTOR, actor_id_oop(aid)?)?;
     rt_set_slot(
         heap,
         control,
@@ -1397,7 +1416,7 @@ pub fn prim_spawn(
     rt_set_slot(heap, control, actor_control::REFERENCE, reference)?;
     let region = interp
         .authority
-        .create_region(mt_authority::Domain::Actor(aid.0));
+        .create_region(mt_authority::Domain::Actor(aid));
     ledger.add_actor_region(aid, region.0);
     let pid = Pid(interp.sched.next_pid());
     let init = ChildInit {
@@ -1499,10 +1518,11 @@ pub fn prim_send(
     } else {
         None
     };
-    // 1. Eligibility (Companion §3.7, §15.8).
-    let Some((state, admission)) = interp.ledger.with_actor(aid, |r| (r.state, r.admission)) else {
-        return Ok(PrimResult::Fail);
-    };
+    // 1. Eligibility (Companion §3.7, §15.8): an actor whose record was reclaimed is terminated.
+    let (state, admission) = interp
+        .ledger
+        .with_actor(aid, |r| (r.state, r.admission))
+        .unwrap_or((ActorState::Terminated, Admission::Reject));
     if state != ActorState::Accepting {
         return interp.refuse_send(heap, process, call, mark, Refusal::Unavailable);
     }
@@ -1636,9 +1656,9 @@ pub fn prim_send(
     //    (B.4): the envelopes are revalidated, the message accepted, and every unit's region
     //    moved into the actor — all or none.
     let (_, accepted) = loop {
+        // Closed and reclaimed since step 1: refused like any terminated actor.
         let Some((pool, band)) = ledger.with_actor(aid, |r| (r.pool, r.band)) else {
-            interp.scratch.truncate(mark);
-            return Ok(PrimResult::Fail);
+            return interp.refuse_send(heap, process, call, mark, Refusal::Unavailable);
         };
         // The handle is filled in where the acceptance holds (inside the stop with envelopes,
         // whose start may wait for another worker's collection; the A4.7 review).
@@ -1875,7 +1895,7 @@ impl Interpreter {
                     root,
                     Recipient::Transfer {
                         unit: region,
-                        recipient: Domain::Actor(aid.0),
+                        recipient: Domain::Actor(aid),
                     },
                     Mode::Transfer,
                 ) {
@@ -1897,7 +1917,7 @@ impl Interpreter {
                                     envelope.region,
                                     envelope.unit,
                                     principal,
-                                    Domain::Actor(aid.0),
+                                    Domain::Actor(aid),
                                 );
                                 debug_assert!(moved.is_ok(), "checked inside the same stop");
                                 ledger.add_actor_region(aid, envelope.region.0);
@@ -1912,7 +1932,7 @@ impl Interpreter {
         // (ADR-015 H4): its own caches are flushed here, every other worker flushed the process
         // it ran when it parked for the stop, and the parked processes are flushed too.
         process.authority.flush();
-        mt_authority::Quiescer::quiesce(&*self.sched, &[Domain::Actor(aid.0)]);
+        mt_authority::Quiescer::quiesce(&*self.sched, &[Domain::Actor(aid)]);
         outcome
     }
 
@@ -2033,12 +2053,12 @@ impl Interpreter {
     ) -> Option<Out> {
         let sender = Pid(process.pid);
         match admission {
-            Admission::Reject => {
-                if self.ledger.has_room(aid, sender) {
-                    return None;
-                }
-                Some(self.refuse_send(heap, process, call, mark, Refusal::Full))
-            }
+            Admission::Reject => match self.ledger.has_room(aid, sender) {
+                Some(true) => None,
+                Some(false) => Some(self.refuse_send(heap, process, call, mark, Refusal::Full)),
+                // Closed and reclaimed since step 1.
+                None => Some(self.refuse_send(heap, process, call, mark, Refusal::Unavailable)),
+            },
             Admission::Wait => match self.ledger.register_pending(aid, sender) {
                 PendingAdmission::Room => None,
                 PendingAdmission::Unavailable => {
@@ -2084,6 +2104,7 @@ pub fn prim_close(
             "closing an actor is an authority effect, refused inside a transaction",
         );
     }
+    // A closing or terminated actor — its record reclaimed or not — is left as it is.
     if interp.ledger.with_actor(aid, |r| r.state) != Some(ActorState::Accepting) {
         return Ok(PrimResult::Return(call.receiver(process)));
     }
@@ -2105,9 +2126,14 @@ pub fn prim_state(
     let aid = interp
         .actor_of_reference(heap, receiver)
         .or_else(|| interp.actor_of_control(heap, receiver).map(|(aid, _)| aid));
-    let Some(state) = aid.and_then(|aid| interp.ledger.with_actor(aid, |r| r.state)) else {
+    let Some(aid) = aid else {
         return Ok(PrimResult::Fail);
     };
+    // A reclaimed actor's id names nobody: the actor terminated (§15.8).
+    let state = interp
+        .ledger
+        .with_actor(aid, |r| r.state)
+        .unwrap_or(ActorState::Terminated);
     let symbol = interp.actor_symbol(heap, |s| s.state(state));
     Ok(PrimResult::Return(symbol))
 }
@@ -2193,7 +2219,7 @@ pub fn prim_current_control(
         .ledger
         .with_actor(aid, |r| r.reference)
         .unwrap_or(interp.nil);
-    rt_set_slot(heap, control, actor_control::ACTOR, small(i64::from(aid.0)))?;
+    rt_set_slot(heap, control, actor_control::ACTOR, actor_id_oop(aid)?)?;
     rt_set_slot(
         heap,
         control,
@@ -2234,24 +2260,48 @@ pub fn prim_message_run(
 }
 
 impl Interpreter {
-    /// The actor and the principal an `ActorControl` names.
+    /// The actor and the principal an `ActorControl` names — whether or not the actor's record
+    /// still exists (see [`Interpreter::actor_of_reference`]).
     pub fn actor_of_control(&self, heap: &Heap, oop: Oop) -> Option<(ActorId, Pid)> {
         if !self.is_instance_of_well_known(heap, oop, well_known_classes::ACTOR_CONTROL)
             || heap.len(oop) < actor_control::SLOT_COUNT
         {
             return None;
         }
-        let aid = ActorId(u32::try_from(rt_int(heap, oop, actor_control::ACTOR).ok()?).ok()?);
+        let aid = read_actor_id(heap, oop, actor_control::ACTOR)?;
         let principal = Pid(u32::try_from(rt_int(heap, oop, actor_control::PRINCIPAL).ok()?).ok()?);
-        self.ledger.with_actor(aid, |_| ())?;
         Some((aid, principal))
     }
 
     /// Whether `process` is the spawner a control naming `principal` speaks for (ADR-017 E.2,
     /// open question 7): the control's principal is the running process and the process that
     /// spawned actor `aid`. A restored actor has no spawner (`Pid(0)`, ADR-017 H), so a control
-    /// saved in an image authorizes nothing, whichever process later receives its old pid.
+    /// saved in an image authorizes nothing, whichever process later receives its old pid. Once
+    /// the actor's record is reclaimed (ADR-017 amendment "M4 slice 0") the spawner is no longer
+    /// recorded: a control then speaks for its principal when the actor was spawned in this
+    /// session — the spawn control's principal is the spawner, and a turn's control names a
+    /// turn that ended for good — and for nobody when the actor came from an image, so the
+    /// answer does not change when the record goes.
     pub fn spawner_holds(&self, process: &Process, aid: ActorId, principal: Pid) -> bool {
-        principal.0 == process.pid && self.ledger.actor_spawner(aid) == Some(principal)
+        principal.0 == process.pid
+            && match self.ledger.actor_spawner(aid) {
+                Some(spawner) => spawner == principal,
+                None => self.ledger.actor_spawned_in_session(aid),
+            }
     }
+}
+
+/// The SmallInteger an `ACTOR` slot holds for `aid` ([`ActorId::pack`]): the actor table keeps
+/// every slot and generation within an id's halves (it retires a slot whose generations are
+/// spent), so the packing never fails for an id it issued.
+pub(crate) fn actor_id_oop(aid: ActorId) -> Result<Oop, VmError> {
+    aid.pack()
+        .map(small)
+        .ok_or(VmError::Layout("an actor id beyond a SmallInteger"))
+}
+
+/// The actor id a runtime-protected object keeps at `index` (an `ACTOR` slot), if it holds a
+/// packed one.
+pub(crate) fn read_actor_id(heap: &Heap, oop: Oop, index: usize) -> Option<ActorId> {
+    rt_int(heap, oop, index).ok().and_then(ActorId::unpack)
 }

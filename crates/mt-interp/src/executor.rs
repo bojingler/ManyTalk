@@ -52,9 +52,11 @@
 //! A turn of an actor settles exactly as a child, with two rules at result assembly: the init
 //! turn's result becomes the actor's behaviour, and a one-way turn's result is dropped without
 //! validation (nobody observes it); a request's reply is validated like a future's. After
-//! settlement proper and the slot's release, `Interpreter::finish_turn` reports a failed one-way
-//! turn, closes the actor after a failed init turn, and starts the next queued message on this
-//! worker (`mt_interp::actors`).
+//! settlement proper, `Interpreter::finish_turn` reports a failed one-way turn, closes the actor
+//! after a failed init turn, and starts the next queued message on this worker
+//! (`mt_interp::actors`); then the turn's process and its slot go, and the turn releases its
+//! hold on the actor's record — the last hold of a terminated actor reclaims it (ADR-017
+//! amendment "M4 slice 0").
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -355,7 +357,8 @@ impl<'vm> Executor<'vm> {
     /// stops the web listener with `#stop`): the admission sequence of B.2 with the host as the
     /// sender, `args` admissible for the actor and as many as `selector` takes. A full mailbox
     /// refuses (the host never waits); an idle actor's turn starts at once and runs under this
-    /// executor's loop. Answers why nothing was accepted, if nothing was.
+    /// executor's loop; a terminated actor, its record reclaimed or not, refuses with
+    /// `Unavailable`. Answers why nothing was accepted, if nothing was.
     pub fn send_to_actor(
         &mut self,
         reference: Oop,
@@ -689,7 +692,9 @@ impl<'vm> Executor<'vm> {
         self.interp.settling = false;
         process.child = None;
         if process.hosted {
-            // A host's process: kept with its raw outcome for the host to read and re-arm.
+            // A host's process: kept with its raw outcome for the host to read and re-arm. A
+            // turn's process is never a host's (ADR-017 C.4), so no actor hold is kept here.
+            debug_assert!(turn.is_none(), "a turn's process is never hosted");
             self.interp.world_outcomes().insert(pid.0, raw);
             self.sched.terminal(pid, Some(process));
         } else {
@@ -718,6 +723,13 @@ impl<'vm> Executor<'vm> {
             }
             drop(process);
             self.sched.forget_settled(pid);
+            // The turn is done with (ADR-017 amendment "M4 slice 0"): its record has settled and
+            // its process is gone, so nothing of it refers to the actor any more. Its hold goes
+            // last; the last hold of a terminated actor reclaims the record, whose slot a later
+            // actor reuses under the next generation.
+            if let Some((turn, _)) = turn {
+                self.interp.ledger.release_actor(turn.actor, 1);
+            }
         }
     }
 
@@ -968,7 +980,7 @@ impl<'vm> Executor<'vm> {
         }
         let recipient_domain = match recipient {
             EndpointRecipient::Process(p) => Domain::Process(p.0),
-            EndpointRecipient::Actor(a) => Domain::Actor(a.0),
+            EndpointRecipient::Actor(a) => Domain::Actor(a),
         };
         // §4.17.2, §4.18.3: the unit's current outgoing references and the root, for the
         // recipient; references into the unit move with it.

@@ -40,7 +40,9 @@
 //!   lifecycle, its FIFO mailbox of [`Queued`] messages, the one active turn and the senders
 //!   waiting for capacity. Every accepted message is a [`ChildRecord`] whose `actor` names the
 //!   actor, so its outcome, cancellation, waiters, admission and fault injection are the
-//!   machinery above.
+//!   machinery above. A terminated actor's record is reclaimed once nothing holds it, and its
+//!   slot is reused under the next generation, so an [`mt_core::ActorId`] is a slot and a
+//!   generation like a [`ChildIdx`] (ADR-017 amendment "M4 slice 0").
 //!
 //! # Invariants maintained
 //!
@@ -1123,7 +1125,8 @@ pub struct Capacities {
     pub children: u32,
     /// Endpoint records.
     pub endpoints: u32,
-    /// Actor records (ADR-017 A.2; never freed in M3, so this bounds the actors of a session).
+    /// Actor records (ADR-017 A.2): the actors that exist at once, accepting, closing or
+    /// terminated and not yet reclaimed (ADR-017 amendment "M4 slice 0").
     pub actors: u32,
 }
 
@@ -1634,6 +1637,11 @@ impl Ledger {
         endpoints.reserved = endpoints.reserved.saturating_sub(1);
         drop(endpoints);
         reservation.endpoints -= 1;
+        // An endpoint whose recipient is an actor refers to it until the record is freed: the
+        // actor's record is not reclaimed meanwhile (ADR-017 amendment "M4 slice 0"; §4.20.4).
+        if let Recipient::Actor(aid) = init.recipient {
+            self.hold_actor(aid);
+        }
         EndpointIdx::new(slot, generation)
     }
 
@@ -1852,15 +1860,18 @@ impl Ledger {
             .map(f)
     }
 
-    /// Frees an endpoint record (once terminal and its producer settled, §4.20.4).
+    /// Frees an endpoint record (once terminal and its producer settled, §4.20.4); an endpoint
+    /// whose recipient is an actor releases its hold on the actor's record.
     pub fn free_endpoint(&self, idx: EndpointIdx) -> bool {
-        let freed = lock(&self.endpoints)
-            .remove(idx.slot, idx.generation)
-            .is_some();
-        if freed {
-            self.committed_endpoints.fetch_sub(1, Ordering::AcqRel);
+        let freed = lock(&self.endpoints).remove(idx.slot, idx.generation);
+        let Some(record) = freed else {
+            return false;
+        };
+        self.committed_endpoints.fetch_sub(1, Ordering::AcqRel);
+        if let Recipient::Actor(aid) = record.recipient {
+            self.release_actor(aid, 1);
         }
-        freed
+        true
     }
 
     /// Counts a unit sent to managed discard (WS-F2).
@@ -2352,7 +2363,7 @@ mod tests {
         let c = ledger.accept_endpoint(
             &mut r,
             EndpointInit {
-                recipient: Recipient::Actor(ActorId(1)),
+                recipient: Recipient::Actor(ActorId::new(1, 0)),
                 handle,
             },
         );

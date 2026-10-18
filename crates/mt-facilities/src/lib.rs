@@ -165,6 +165,7 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("actorCurrentControl", E::Authority, actors::CURRENT_CONTROL),
     entry("actorMessageRun", E::Unclassified, actors::MESSAGE_RUN),
     entry("actorsSnapshot", E::Diagnostics, actors::SNAPSHOT),
+    entry("actorCounts", E::Diagnostics, actors::COUNTS),
     entry("waitChainsSnapshot", E::Diagnostics, actors::WAIT_CHAINS),
 ];
 
@@ -188,7 +189,7 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), PRIMITIVES.len(), "no duplicate names");
-        assert_eq!(PRIMITIVES.len(), 38);
+        assert_eq!(PRIMITIVES.len(), 39);
         let registry =
             mt_interp::PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, PRIMITIVES]);
         assert_eq!(registry.len(), kernel.len() + PRIMITIVES.len());

@@ -32,5 +32,8 @@ pub(crate) const CURRENT_CONTROL: PrimFn = actors::prim_current_control;
 pub(crate) const MESSAGE_RUN: PrimFn = actors::prim_message_run;
 /// `RuntimeDiagnostics class >> actors` (ADR-017 F.1).
 pub(crate) const SNAPSHOT: PrimFn = actor_diagnostics::prim_actors_snapshot;
+/// `RuntimeDiagnostics class >> actorCounts` (ADR-017 F.1 as amended in M4 slice 0: the reclaimed
+/// actors are counted, not listed).
+pub(crate) const COUNTS: PrimFn = actor_diagnostics::prim_actor_counts;
 /// `RuntimeDiagnostics class >> waitChains` (ADR-017 F.2).
 pub(crate) const WAIT_CHAINS: PrimFn = actor_diagnostics::prim_wait_chains;

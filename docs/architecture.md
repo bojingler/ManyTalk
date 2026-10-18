@@ -70,7 +70,8 @@ is an allocation failure, never wrap-around.
 Authority is a function of (current logical process, storage tag, operation), never of the
 reference. Runtime-protected structures reference each other by id, never by address:
 
-- `Domain = Process(pid) | Actor(aid) | Shared | Escrow | Discarded | Runtime`
+- `Domain = Process(pid) | Actor(aid) | Shared | Escrow | Discarded | Runtime` (an `aid` is an
+  actor table slot and its generation, M4 slice 0)
 - `Region { domain, root_sub, sealed, escrow, grant_tree, range_grants }`
 - `Subdivision { region, parent, children, kind: Registered | Fresh(LeaseId) }` — a fresh-storage
   footprint is one subdivision per allocation lease; allocating under the lease writes its id into
@@ -268,6 +269,22 @@ executor in slices (`Executor::run_all_until`) and sends it with `Executor::send
 served between slices; connection tasks stay `Task`s, kept across turns by their observation and
 cancellation capability. The processes tool shows `RuntimeDiagnostics actors` and `waitChains`
 (`diag.actors`, `diag.waitChains`) with cycles highlighted.
+
+**Freeing actor records (M4 slice 0; ADR-017 amendment, D17).** An actor's record counts its
+holds — every accepted message until its child record has settled and its turn's process is gone,
+every endpoint naming the actor — and the release of the last hold of a terminated actor reclaims
+the record (`Ledger::release_actor`: the executor after a turn, the paths that settle a message
+without a turn, the closer of an actor that terminated at once). The actor table is a vector of
+slots with generations; a reclaimed slot is reused under the next generation, and an `ActorId` is
+a slot and a generation, carried whole by references and controls (packed like a child index),
+`Domain::Actor`, turn contexts and principals. A stale id therefore names nobody: every lookup
+compares the generation, a reclaimed actor's reference reads as terminated, and its regions keep
+its id, which no later turn holds. `--ledger-actors` bounds the actors that exist at once;
+`RuntimeDiagnostics actors` lists them and `actorCounts` counts the reclaimed ones. An image
+(runtime layout version 4) carries the idle accepting actors at their ids and, per slot, the
+generation its next actor takes, so a saved reference to a terminated or reclaimed actor restores
+terminated. Idle actors nobody can reach are not reclaimed (that needs weak references); `manytalk
+test` closes the idle actors a finished test leaves behind.
 
 **M4 interfaces (ADR-018, Proposed).** The design round of milestone M4 fixes structured
 execution. Borrow and allocation requests are values in the one `under:` plan of a fork or a

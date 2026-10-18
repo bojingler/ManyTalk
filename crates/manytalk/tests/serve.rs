@@ -732,9 +732,12 @@ fn the_actor_diagnostics_list_the_services_and_the_listener() {
     assert!(reply.contains("\"state\":\"accepting\""), "{reply}");
     assert!(reply.contains("\"capacity\":1024"), "{reply}");
     assert!(reply.contains("\"referenceHash\":"), "{reply}");
-    // Bounded: a session's actor records are never freed (ADR-017 open question 4).
+    // Bounded, with the totals: the actors that exist, the terminated ones among them, the
+    // reclaimed ones (counted, not listed) and the table's capacity (ADR-017, M4 slice 0).
     assert!(reply.contains("\"total\":"), "{reply}");
     assert!(reply.contains("\"terminated\":"), "{reply}");
+    assert!(reply.contains("\"reclaimed\":"), "{reply}");
+    assert!(reply.contains("\"capacity\":4096"), "{reply}");
     send_text(
         &mut socket,
         r#"{"id": 2, "op": "diag.waitChains", "args": {"limit": 10}}"#,
