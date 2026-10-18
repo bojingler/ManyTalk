@@ -1214,6 +1214,13 @@ once 0.1.0 is cut at milestone M7.
   materialising an invocation across a collection or a world stop (WS-F3.6, M4): the confirmed
   check counted processes only, and the invocation's process had no slot yet. No deadlock is
   reported while a driver lives.
+- A borrow of a dead temporary descriptor — its allocation lease returned, or its holder released
+  it — was refused with `OwnershipError` for every issuer but the owner (M4 WS-A8 slice A8.5;
+  ADR-018 "Implementation notes (WS-A8)"): it is `InvalidFootprint` for every issuer (§4.23.6-
+  4.23.7), checked before the issuer's authority, which every other footprint still meets first.
+  `ConformanceTemporaryFootprintTest >> testDescendantTemporaryDescriptorsDieWithTheirLease`
+  (F-34.3-137) runs; the suite: 866 tests, 839 passing and 27 skipped under each executor, all 866
+  passing in the fault-injection build.
 
 ### Specification
 

@@ -472,7 +472,10 @@ allocating process, with a reserved instance for the heap's refusal. Slice A8.4 
 (2026-10-18): temporary footprints over ranges and named slots of a lease's fresh storage,
 established all or none, lent by the builder through the borrow plans, released while unused and
 invalidated with their lease; row 5's probe with its Rust companion. WS-A8's round 1 is complete;
-its acceptance API waits for WS-F3.6's plans in structured operations.
+its acceptance API waits for WS-F3.6's plans in structured operations. Round 2, slice A8.5
+(2026-10-18): a borrow of a dead temporary descriptor is `InvalidFootprint` for every issuer,
+checked before the issuer's authority, so F-34.3-137's test runs (866 tests, 839 passing and 27
+skipped under each executor, every one passing in the fault-injection build).
 
 WS-D4 progress (round 1, 2026-10-18; ADR-018 "Implementation notes (WS-D4)"):
 `TestCase >> assert:equals:` builds its failure description only when it fails (ADR-017 WS-K2

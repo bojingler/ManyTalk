@@ -2553,6 +2553,33 @@ instead of an invented scope index. `ledgerCounts` keeps WS-F3's `scopes` and WS
 `temporaryFootprints`. X-27.6.10-05's corpus test stays a skeleton until WS-F3.6 accepts
 allocation plans in `fork:under:`.
 
+**Slice A8.5 (round 2, 2026-10-18): a dead temporary descriptor is `InvalidFootprint` for every
+issuer.** §4.23.6 makes a temporary descriptor invalid no later than its issuing lease's return and
+§4.23.7 has later use of an invalid descriptor fail with `InvalidFootprint`; WS-A6's
+`validate_grants` checked the issuer's authority first (B.3 step 1, G.3) and so answered
+`OwnershipError` to a builder lending a returned descendant's descriptor — the dead id names no
+lease of its context — which kept F-34.3-137's test skipped (WS-F3.6's owner question 1).
+§4.15.3 step 1 validates the issuer's authority and every footprint together without ordering
+them; B.3 puts the issuer first so that no answer depends on when a batch of retirements runs, and
+a temporary descriptor's death is fixed at its lease's return or its release, never at a
+retirement. So `validate_grants` now first asks whether a request names a temporary footprint that
+no longer lives (`AuthorityTables::temporary_alive_for`, one line in WS-A6's loop) and answers
+`InvalidFootprint` whoever issues it: the ancestor holding the consolidated storage, the
+destination's owner, a stranger. The tables keep one bit per footprint id ever established as a
+temporary footprint (`FreshTable.issued`, WS-A7's `Bits`, now crate-visible), set at establishment
+— outside every settlement — and never cleared, since footprint ids are never issued again, so the
+return stays allocation-free and no lookup needs the freed record. A live temporary descriptor and
+every other footprint keep the issuer-first order: a stranger lending a live one is
+`OwnershipError`, a registration its owner unregistered is `OwnershipError` for a non-owner and
+`InvalidFootprint` for the owner, as before. `FootprintDescriptor >> release` already answered
+`InvalidFootprint` for a dead descriptor before its holder check. The same answer comes from a
+plan's resolution (`resolve_borrows`) and from installation (`install_grants` validates again).
+Verification: a Rust test (dead by its lease's return and by release, lent by each of those
+issuers; a live one and a freed registration keeping the order) and `ConformanceTemporaryFootprintTest
+>> testDescendantTemporaryDescriptorsDieWithTheirLease` (F-34.3-137), no longer skipped, under both
+executors, over 100 parallel and 100 reference seeds, under collector stress at every allocation
+in both executors and in the fault-injection build (866 tests, all passing).
+
 ## Implementation notes (WS-D4, round 1, 2026-10-18)
 
 WS-D4 branched from M4.0 (e26a62b) and builds the harness side of I and M: occurrence-qualified

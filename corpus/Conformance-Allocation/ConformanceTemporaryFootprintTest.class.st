@@ -19,8 +19,8 @@ them and never migrate to an ancestor (§4.23.6).
 
 Children report through SharedStorage logs and the class-side helpers here and in
 ConformanceAllocationCase, never through the test case. Written by WS-D4 (round 1, ADR-018 N) as
-skeletons; the tests run since WS-F3.6 but F-34.3-137's, which waits for an owner decision: a
-borrow of a dead temporary descriptor is OwnershipError where it expects InvalidFootprint."
+skeletons; the tests run since WS-F3.6, F-34.3-137's since WS-A8's slice A8.5, which checks a
+dead temporary descriptor (InvalidFootprint, §4.23.7) before the issuer's authority."
 Class {
 	#name : #ConformanceTemporaryFootprintTest,
 	#superclass : #ConformanceAllocationCase,
@@ -226,7 +226,6 @@ ConformanceTemporaryFootprintTest >> testDescendantTemporaryDescriptorsDieWithTh
 	refused with InvalidFootprint before the fork's block runs, and describes the same buffer anew
 	under its own lease: valid descriptors, one of which it lends to a worker that writes its
 	range."
-	self skip: 'needs an owner decision (WS-F3.6 report): a borrow of a dead temporary descriptor is refused with OwnershipError — WS-A6 checks the issuer against a footprint whose record is gone first (ADR-018 B.3, G.3) — where this test expects InvalidFootprint (§4.23.6)'.
 	region := OwnedRegion create.
 	log := self newLog.
 	TaskScope run: [ :scope |

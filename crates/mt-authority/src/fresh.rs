@@ -91,6 +91,11 @@ pub(crate) struct FreshTable {
     leases: HashMap<LeaseIdx, AllocationLeaseRecord, BuildHasherDefault<IdHasher>>,
     /// The issuing lease of each live temporary footprint, by footprint id (C.7).
     temporaries: HashMap<u32, LeaseIdx, BuildHasherDefault<IdHasher>>,
+    /// Every footprint id ever established as a temporary footprint, one bit per id: set at
+    /// establishment, outside every settlement, and never cleared — footprint ids are never
+    /// issued again —, so a borrow of a dead temporary descriptor is told apart from one of any
+    /// other footprint without allocating when its lease returns (slice A8.5).
+    issued: crate::tables::Bits,
 }
 
 /// One allocation request of a plan, resolved for acceptance (ADR-018 C.1, B.3 step 1): its
@@ -692,11 +697,42 @@ impl AuthorityTables {
             .collect();
         for id in &ids {
             self.fresh.temporaries.insert(id.0, lease);
+            self.fresh.issued.set(id.0, true);
         }
         if let Some(record) = self.fresh.leases.get_mut(&lease) {
             record.temporaries.extend_from_slice(&ids);
         }
         Ok(ids)
+    }
+
+    /// Whether `id` was ever established as a temporary footprint (C.7), live or dead.
+    pub fn was_temporary(&self, id: FootprintId) -> bool {
+        self.fresh.issued.get(id.0)
+    }
+
+    /// The liveness of a temporary descriptor a borrow names (§4.23.6–4.23.7; slice A8.5):
+    /// request `i` over a temporary footprint that no longer lives — its issuing lease returned,
+    /// or its holder released it — is `InvalidFootprint`, whoever issues the request. Checked
+    /// before the issuer's authority: B.3 keeps the issuer first so that no answer depends on
+    /// when a batch of retirements runs, and a temporary descriptor's death is fixed at its
+    /// lease's return or its release, not at a retirement. Every other footprint keeps that
+    /// order (`Ok` here).
+    pub(crate) fn temporary_alive_for(
+        &self,
+        request: &crate::GrantRequest,
+        i: usize,
+    ) -> Result<(), crate::GrantRefusal> {
+        let id = request.footprint;
+        if self.was_temporary(id)
+            && (self.temporary_lease_of(id).is_none() || !self.footprint_is_valid(id))
+        {
+            return Err(crate::GrantRefusal {
+                category: ErrorCategory::InvalidFootprint,
+                request: i,
+                reason: "the temporary footprint is invalid: its allocation lease returned or it was released (§4.23.6)",
+            });
+        }
+        Ok(())
     }
 
     /// Releases the unused temporary footprint `id` for `ctx` (C.7, §4.23.6: "an explicit
@@ -1564,5 +1600,110 @@ mod tests {
         w.t.remove_grant(l1).unwrap();
         assert_eq!(w.t.temporary_footprint_count(), 0);
         assert!(!w.t.footprint_is_valid(ranges[0]) && !w.t.footprint_is_valid(slots[0]));
+    }
+
+    #[test]
+    fn a_dead_temporary_descriptor_is_invalid_whoever_lends_it() {
+        // §4.23.6-4.23.7 (F-34.3-137; slice A8.5): once its issuing lease returned, or its
+        // holder released it, a temporary descriptor is InvalidFootprint for every issuer — the
+        // ancestor holding the consolidated storage, the destination's owner, a stranger —,
+        // checked before the issuer's authority. A live one keeps B.3's issuer-first order, and
+        // so does every other footprint: a freed registration lent by a non-owner stays
+        // OwnershipError.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let (l1, _) = w
+            .accept(
+                &owner,
+                vec![AllocationGrantRequest::into(Pid(7), w.region).with_depth(1)],
+                0,
+            )
+            .unwrap()[0];
+        let b = holder(7, &[l1]);
+        let (l2, f2) = w
+            .accept(&b, vec![AllocationGrantRequest::from_lease(Pid(8), l1)], 1)
+            .unwrap()[0];
+        let c = holder(8, &[l2]);
+        let stranger = holder(99, &[]);
+        let (buffer, hash) = (Oop::small_integer(700).unwrap(), 0x70);
+        let ids =
+            w.t.establish_temporaries(&c, l2, buffer, f2.tag(), hash, &[(0, 2), (2, 2)])
+                .unwrap();
+        assert!(ids.iter().all(|&id| w.t.was_temporary(id)));
+        let lend = |footprint, first| GrantRequest {
+            kind: LeaseKind::Exclusive,
+            class: GrantClass::Ordinary,
+            delegation: Delegation::None,
+            footprint,
+            region: Some(w.region),
+            coverage: Coverage::Range {
+                target: buffer,
+                hash,
+                first,
+                len: 2,
+                layout: 0,
+                sub: f2,
+            },
+            holder: Pid(9),
+            parent: None,
+            manager: false,
+        };
+        let category = |w: &World, issuer: &AuthorityContext, request: GrantRequest| {
+            w.t.validate_grants(issuer, &mut [request])
+                .map_err(|r| r.category)
+        };
+        // Alive: the issuer first, as for any footprint.
+        assert_eq!(
+            category(&w, &stranger, lend(ids[0], 0)),
+            Err(ErrorCategory::OwnershipError)
+        );
+        assert_eq!(category(&w, &c, lend(ids[0], 0)), Ok(()));
+        // Released by its holder: invalid at once, whoever lends it.
+        w.t.release_temporary(&c, ids[1]).unwrap();
+        for issuer in [&c, &stranger] {
+            assert_eq!(
+                category(&w, issuer, lend(ids[1], 2)),
+                Err(ErrorCategory::InvalidFootprint)
+            );
+        }
+        // The descendant's lease returns: its descriptor dies with it and does not migrate to l1,
+        // whose holder describes the consolidated buffer anew and lends that (§4.23.3).
+        {
+            let _zone = mt_core::NoAllocZone::enter();
+            w.t.remove_grant(l2).unwrap();
+        }
+        for issuer in [&b, &owner, &stranger] {
+            assert_eq!(
+                category(&w, issuer, lend(ids[0], 0)),
+                Err(ErrorCategory::InvalidFootprint),
+                "the dead descriptor, lent by {}",
+                issuer.pid
+            );
+        }
+        let anew =
+            w.t.establish_temporaries(&b, l1, buffer, f2.tag(), hash, &[(0, 2)])
+                .unwrap();
+        assert_eq!(category(&w, &b, lend(anew[0], 0)), Ok(()));
+        // Any other footprint keeps the order: a registration its owner unregistered is
+        // OwnershipError for a non-owner and InvalidFootprint for the owner.
+        let registration = w.t.add_footprint(
+            w.region,
+            crate::tables::FootprintKind::Range {
+                object_hash: 0x71,
+                first: 0,
+                len: 2,
+                layout_ver: 0,
+            },
+        );
+        w.t.unregister(1, registration).unwrap();
+        assert!(!w.t.was_temporary(registration));
+        assert_eq!(
+            category(&w, &stranger, lend(registration, 0)),
+            Err(ErrorCategory::OwnershipError)
+        );
+        assert_eq!(
+            category(&w, &owner, lend(registration, 0)),
+            Err(ErrorCategory::InvalidFootprint)
+        );
     }
 }
