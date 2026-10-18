@@ -269,7 +269,9 @@ mod tests {
     #[test]
     fn the_structured_rows_fail_into_their_method_bodies() {
         // ADR-018 A.6, N: slice M4.0 registers the rows of J, each answering `Fail` until its
-        // stream lands, so a corpus method's body runs and says so.
+        // stream lands, so a corpus method's body runs and says so. The rows a stream has
+        // implemented fail here on the receiver's kind (a null receiver), except the diagnostics
+        // row of WS-F3, which answers for any receiver and is exercised by the kernel tests.
         let structured = &PRIMITIVES[39..];
         assert_eq!(structured.first().map(|e| e.name), Some("scopeRun"));
         assert_eq!(
@@ -289,8 +291,12 @@ mod tests {
         );
         process.stack.push(mt_core::Oop::NULL);
         // A filled row fails for this malformed receiver as well; a diagnostics row never fails
-        // and answers its listing (`leasesSnapshot`, WS-A6), so it is not asked here.
-        for entry in structured.iter().filter(|e| e.name != "leasesSnapshot") {
+        // and answers its listing (`leasesSnapshot`, WS-A6; `scopesSnapshot`, WS-F3), so it is not
+        // asked here.
+        for entry in structured
+            .iter()
+            .filter(|e| e.name != "leasesSnapshot" && e.name != "scopesSnapshot")
+        {
             let call = PrimCall {
                 name: entry.name,
                 method_slot: 0,

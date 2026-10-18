@@ -62,6 +62,14 @@
 //! covering grant, a holder admitted by a lease of its context, writes under a lease validated
 //! against the target's domain and never cached, bulk accesses resolved per object
 //! ([`resolve_object`], [`Resolution`]).
+//!
+//! WS-A7 (ADR-018 G.3) adds the run-time creation and retirement calls over that storage:
+//! creation counted against the tag budget ([`AuthorityTables::try_create_region`], a subregion's
+//! registration) or spending a tag credit an admission secured
+//! ([`SharedTables::create_region_from_credit`]: a child's lazy home region; [`TagCredit`]: an
+//! actor's home region), and batched retirement of the regions of forgotten processes and
+//! reclaimed actors ([`SharedTables::retire_owners`]) with no verdict or descriptor answer
+//! changing.
 
 mod barrier;
 pub mod boundary;
@@ -87,7 +95,7 @@ pub use context::{Access, AuthorityContext, CACHE_WAYS, Selection};
 pub use grants::{Coverage, Delegation, Grant, GrantRefusal, GrantRequest, SlotProbe, Verdict};
 pub use mt_ledger::GrantClass;
 pub use quiesce::{Quiescer, SingleWorker};
-pub use shared_tables::SharedTables;
+pub use shared_tables::{SharedTables, TagCredit};
 pub use tables::{
     AuthorityTables, Domain, Endpoint, EndpointId, EndpointState, FootprintId, FootprintKind,
     FootprintRecord, LeaseKind, NO_REGION, Principal, Region, RegionId, RestoreError, RetiredKind,

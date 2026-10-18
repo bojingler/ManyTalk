@@ -368,6 +368,58 @@ The stage-4 rows are planned in `conformance/stage4-plan.toml`, and the conforma
 `Conformance-Borrowing`, `Conformance-Allocation` and `Conformance-Structured` hold their tests as
 skeletons that skip until the streams of ADR-018 N land (docs/conformance.md "Stage 4 plan").
 
+**Cheaper children, slice A7.1 (ADR-018 G.2–G.3, built 2026-10-18).** Every `Process` object is
+runtime-protected, so a child needs no region to exist: its `AuthorityContext` starts unbound and
+`Interpreter::home_tag`, the allocation path's default branch, creates its region at its first
+allocation from the tag credit its admission secured (`Process::tag_credit`; settlement hands an
+unspent one back). A child that only computes never takes the tables' write lock. Run-time
+creation is counted against the tag budget —
+`OwnedRegion create`, a subregion's registration, a host's process, a child's or an actor's
+admission refuse a spent budget with `ResourceExhausted` before any effect; an actor's home tag is
+reserved with its record. Retirement is batched: `Scheduler::forget_settled` records the pid in its
+slot shard, the ledger counts reclaimed actors, and `Interpreter::retire_settled` — asked at every
+scheduling decision, forced when a host forgets a process — scans the live regions once and retires
+those of forgotten processes and of actors whose record is gone, freeing their footprint records in
+one pass (`mt_interp::retirement`).
+
+**Drivers, slice A7.2 (ADR-018 G.1, built 2026-10-18).** A collection's or reduction's invocations
+are started by drivers: scheduler entries of kind `SlotKind::Driver(scope)` without a process, whose
+ids lie beyond the pid space, so no reflection lists them, runnable in the bands like processes —
+picked, requeued, stolen. An operation starts with as many as its pool has workers (one under the
+reference executor) and a settlement that makes a position ready requests one if none is live
+(`Interpreter::materialise_ready`, `Scheduler::request_drivers`). A driver step
+(`Executor::run_driver`) claims up to 16 ready positions — one under the reference executor, so a
+seed decides every interleaving — materialises them at once as runnable processes and requeues
+itself behind them, so it never holds a claimed position unstarted; a step that finds nothing
+ready retires the driver unless a position became ready meanwhile. An owner joining its operation
+helps one of its drivers (`helper_hint` for `WaitReason::Scope`).
+
+**Structured execution (WS-F3, round 1, built 2026-10-18).** A structured operation is a scope
+record in the ledger (`mt_ledger::scopes`): its owner, the cancellation word every member polls
+as its own, sticky (`Cancellation::sticky`), its members by position, the unsettled count, the
+inline aggregate — the earliest 16 failures by position whatever their arrival order, the rest
+counted, operation-level failures apart —, the recorded outcome of §8.9 and the owner's waiters.
+A task scope's forks are child records that name the scope and their position; each fork's
+settlement (`Executor::settle_from`, D.3) returns its leases, hands back an unspent tag credit,
+publishes its outcome into its `ScopedResult` and then records it in the scope, a failure or a
+cancellation setting the word, which wakes the running members. The owner joins in a
+`StructuredJoin` native frame, masked from its push to its pop, that accepts the owner's own
+cancellation as C (`Cancellation::accept_in_join`) and parks on `WaitReason::Scope` until the
+scope has settled. `TaskScope run:` runs its block above a `ScopeExit` frame: the unwinder stops
+there as at an `ensure:` (`structured::innermost_boundary`), handler search for an `Error` stops at
+its `ScopeBoundary` marker, and the frame's exit protocol settles the children and completes,
+replaces or delivers the transfer by §10.8 (`mt_interp::structured`). A process that ends in
+`Step::Error` while it owns structured operations parks its settlement until their members have
+settled (D.6).
+A parallel collection is one scope record admitted at once (Companion §4.4): a runtime-protected
+input snapshot, a result Array, a pid block and per position a state byte and the operands its
+invocation takes (`mt_ledger::Topology`). An invocation has no child record: its process is
+materialised when its position is claimed (`Ledger::claim_positions`,
+`Interpreter::materialise_invocation`; until WS-A7's drivers, at admission), carries
+`Process.invocation`, enters at `SafeCallable >> privateCallback:` and settles into its position:
+its result judged for the invoker and written into the result Array, its failure into the
+aggregate. The invoker joins in the same `StructuredJoin` frame as a task scope's owner.
+
 ## 5. Transactions (ADR-006)
 
 Instrumentation follows authority: only storage that two executions can hold authority over at

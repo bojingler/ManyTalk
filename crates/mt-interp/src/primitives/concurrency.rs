@@ -849,6 +849,19 @@ pub fn child_create(
             "the admission ledger has no child record left",
         );
     };
+    // The child's tag credit (ADR-018 D.2, G.3): the tag of the home region it creates should
+    // it ever allocate, secured before acceptance like its record.
+    if interp.authority.reserve_tag_credits(1).is_err() {
+        drop(reservation);
+        interp.scratch.truncate(mark);
+        return interp.signal_well_known_from_primitive(
+            heap,
+            process,
+            call,
+            well_known_classes::RESOURCE_EXHAUSTED,
+            "the tag space is exhausted (ADR-018 G.3)",
+        );
+    }
     if ledger
         .check(
             InjectionPoint::BeforeCompoundAcceptance,
@@ -858,6 +871,7 @@ pub fn child_create(
         .is_err()
     {
         drop(reservation);
+        interp.authority.return_tag_credits(1);
         interp.scratch.truncate(mark);
         return interp.signal_well_known_from_primitive(
             heap,
@@ -867,17 +881,24 @@ pub fn child_create(
             "the handle could not be allocated",
         );
     }
-    interp.ensure_outcome_symbols(heap, process)?;
-    let handle = {
-        let mut roots: [&mut dyn Roots; 1] = [process];
-        interp.new_future_handle(heap, &mut roots, controlled)?
-    };
-    interp.scratch.push(handle);
-    let principal = Pid(process.pid);
-    if controlled {
-        let mut roots: [&mut dyn Roots; 1] = [process];
-        let task = interp.new_task_handle(heap, &mut roots, handle, principal, priority)?;
-        interp.scratch.push(task);
+    let handles = (|| -> Result<(), VmError> {
+        interp.ensure_outcome_symbols(heap, process)?;
+        let handle = {
+            let mut roots: [&mut dyn Roots; 1] = [process];
+            interp.new_future_handle(heap, &mut roots, controlled)?
+        };
+        interp.scratch.push(handle);
+        let principal = Pid(process.pid);
+        if controlled {
+            let mut roots: [&mut dyn Roots; 1] = [process];
+            let task = interp.new_task_handle(heap, &mut roots, handle, principal, priority)?;
+            interp.scratch.push(task);
+        }
+        Ok(())
+    })();
+    if let Err(e) = handles {
+        interp.authority.return_tag_credits(1);
+        return Err(e);
     }
     // 4. Acceptance: the record exists from here; the handles point at it.
     let requested = Arc::new(std::sync::atomic::AtomicBool::new(false));
@@ -924,6 +945,8 @@ pub fn child_create(
             MinimalFailure::new(Reason::ApplicationExhaustion, child_pid.0)
                 .with_flag(failure_flags::DETAIL_OMITTED),
         );
+        // It never ran, so it never allocated: its credit goes back (D.3).
+        interp.authority.return_tag_credits(1);
         let sched = Arc::clone(&interp.sched);
         let interp_ref: &Interpreter = interp;
         ledger.settle_child(
@@ -940,6 +963,11 @@ pub fn child_create(
     child.child = Some(idx);
     child.transfer_endpoint = endpoint;
     child.priority = priority;
+    interp.credit_materialised(&mut child);
+    // ADR-018 E.9 (closing M2's gap): the child starts from a snapshot of the creator's
+    // inheritable dynamic bindings — those whose value may cross to it (§6.2); the others are
+    // left out, so their defaults show.
+    interp.inherit_creator_bindings(heap, &mut child, process);
     let callable = interp.scratch[mark];
     child.stack.push(callable);
     // The creator (the running process) stays rooted while the child's environment is built.
@@ -951,8 +979,34 @@ pub fn child_create(
 }
 
 impl Interpreter {
+    /// Adopts the inheritable dynamic bindings of `creator` for `child` (ADR-018 E.9, §6.2): a
+    /// binding whose value passes the child's boundary rule (`Recipient::Child`) is copied — a
+    /// snapshot, not a link —, another is left out, so its default shows. Allocates nothing.
+    pub fn inherit_creator_bindings(&self, heap: &Heap, child: &mut Process, creator: &Process) {
+        let pid = Pid(child.pid);
+        for &(key, value) in &creator.dyn_bindings {
+            if mt_authority::boundary::validate(
+                heap,
+                &self.authority,
+                value,
+                Recipient::Child(pid),
+                mt_authority::boundary::Mode::RepeatedSharing,
+            )
+            .is_ok()
+            {
+                child.bind(key, value);
+            }
+        }
+    }
+
     /// A child process for `childCreate`: `pid` was taken from the scheduler, `requested` is the
     /// record's cancellation word; the `Process` object is allocated with the creator rooted.
+    ///
+    /// Cheaper children (ADR-018 G.2–G.3): the `Process` object is runtime-protected (Companion
+    /// §2.1), so the child needs no region to exist, and its own region is created at its first
+    /// allocation in its default domain (`Interpreter::home_tag`), from the tag credit the
+    /// caller marks it as holding (`Process::tag_credit`). A child that only computes never takes the
+    /// authority tables' write lock.
     pub fn new_child_process(
         &mut self,
         heap: &mut Heap,
@@ -961,17 +1015,12 @@ impl Interpreter {
         requested: Arc<std::sync::atomic::AtomicBool>,
         priority: u8,
     ) -> Result<Process, VmError> {
-        let region = self
-            .authority
-            .create_region(mt_authority::Domain::Process(pid.0));
-        let tag = self.authority.root_tag(region);
-        let ctx =
-            mt_authority::AuthorityContext::new(pid.0, region, mt_authority::SubdivisionId(tag.0));
+        let ctx = mt_authority::AuthorityContext::unbound(pid.0);
         let mut child = Process::new(pid.0, Oop::NULL, ctx);
         child.cancel = mt_process::Cancellation::with_handle(requested);
         if let Some(class) = self.well_known_class(well_known_classes::PROCESS) {
-            let request =
-                mt_heap::AllocRequest::pointers(class, process_object::SLOT_COUNT).with_tag(tag);
+            let request = mt_heap::AllocRequest::pointers(class, process_object::SLOT_COUNT)
+                .with_tag(Tag::RUNTIME);
             let mut roots: [&mut dyn Roots; 2] = [creator, &mut child];
             let object = self.alloc_rooted(heap, &mut roots, request)?;
             rt_set_slot(heap, object, process_object::PID, small(pid.as_small()))?;

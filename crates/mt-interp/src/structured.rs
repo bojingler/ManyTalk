@@ -1,58 +1,2897 @@
-//! Structured execution (ADR-018 E, F; spec §10–12): task scopes and their forks, joins and
-//! exits, parallel collections and reductions, and the delivery of their outcomes — beside the
-//! executor's settlement of structured children, which they share. `mt_facilities::structured`
-//! registers the primitives after the kernel table (ADR-017's pattern for actors).
+//! Structured execution (ADR-018 E, F, D.5–D.6; spec §10–12, §8.6–8.10, §27.6.4–27.6.7):
+//! task scopes and their forks, joins and exits, parallel collections and reductions, and the
+//! delivery of their outcomes — beside the executor's settlement of structured children, which
+//! they share. `mt_facilities::structured` registers the primitives after the kernel table
+//! (ADR-017's pattern for actors).
 //!
-//! **Slice M4.0** (ADR-018 A.6, N) lands the vocabulary only: every primitive of this module is
-//! registered and fails into its method body, which signals that structured execution is not
-//! available yet. WS-F3 replaces the bodies (scopes, forks and joins in F3.1–F3.2, collections in
-//! F3.3, reductions in F3.4, transfer collections in F3.5); the façades of the corpus
-//! (`Kernel-Structured`) already send them, so no registration or corpus selector changes when
-//! they land. The lease and footprint primitives of the same table live in
-//! [`crate::primitives`]'s ownership module (WS-A6, WS-A8).
+//! # Task scopes (E.1–E.9)
+//!
+//! - `scopeRun` admits the scope (`FaultOperation::ScopeRun`, row 1 of §27.6.10 around the
+//!   reservation): the runtime-protected `TaskScope`, the owner's dynamic-binding snapshot (E.9)
+//!   and the preallocated minimal `ScopeFailure` of row 7 (D.5), then activates the block above a
+//!   `NativeKind::ScopeExit` frame marked `Marker::ScopeBoundary`.
+//! - `scopeFork` admits one fork (or every block of `forkAll:`, all or none) after the owner
+//!   check (`OwnershipError` before inspection, §10.9), the state check (`ScopeStateError`) and
+//!   the transaction check: the plan resolved and the captures judged for the structured recipient
+//!   (`capture::build_template_structured`), `#scopeForkBeforeAcceptance`, the child records and
+//!   their tag credits reserved (D.2), the `ScopedResult`s allocated, the forks accepted into the
+//!   scope ([`mt_ledger::Ledger::accept_fork`]), row 2 (`AfterChildAcceptance`: the accepted fork
+//!   settles with a minimal failure, §27.6.7), and each fork materialised: a process polling the
+//!   scope's word as its own, sticky (E.4), in the owner's band and pool, with the inheritable
+//!   bindings of the scope's snapshot.
+//! - `scopeJoin` closes the scope and pushes a `NativeKind::StructuredJoin` frame, masked from
+//!   its push to its pop: it accepts the owner's cancellation as C when the owner was unmasked as
+//!   the join began, parks on `WaitReason::Scope` after `#scopeJoinParked`, and once the scope has
+//!   settled delivers the recorded outcome by §8.9 — the scope, a fresh `ScopeFailure` over the
+//!   identical failures Array (§10.7, F-34.3-074), or outcome-mediated cancellation (§8.8).
+//! - The exit frame (E.6): a normal return, a valid non-local exit, an accepted cancellation and
+//!   a body failure all reach it — the unwinder stops there as at an `ensure:` activation, and
+//!   handler search for an `Error` stops at the boundary — and it runs the exit protocol masked:
+//!   close, request cancellation of unfinished children for a body failure or cancellation,
+//!   wait like a join, then §10.8's table: complete the transfer, signal a `ScopeFailure` from
+//!   below the boundary (whose `cause` is the body's error, carrying only the child failures no
+//!   join delivered, F-34.3-075), or deliver cancellation. The recorded outcome is copied into the
+//!   `TaskScope` and the record freed.
+//!
+//! # Collections and reductions (F.1–F.6)
+//!
+//! `collectionRun` and `reductionRun` admit every position at once (Companion §4.4): the input
+//! snapshot (an Array receiver read through the barrier; the corpus converts other receivers with
+//! `asArray`), the common template built once (each invocation gets fresh private cells from it,
+//! F-34.3-039), each input judged for its invocation, the bindings snapshot, the result Array — in
+//! the invoker's allocation domain for `parallelCollect:`, runtime-protected for a reduction's
+//! node results —, the pid block (`Scheduler::next_pids`), the tag credits, the minimal failure,
+//! then the [`mt_ledger::Topology`] that says what each position combines and when it is ready.
+//! Invocations are compact positions (F.3): a position's process is materialised when it is
+//! claimed ([`Interpreter::materialise_invocation`], the interface WS-A7's drivers use with
+//! [`mt_ledger::Ledger::claim_positions`]); before G.1's drivers every ready position is claimed
+//! and materialised at admission and, for a reduction, by the worker whose settlement made it
+//! ready (`Executor::settle_from`). An invocation enters at `SafeCallable >>
+//! privateCallback:`… , which arrives at `#callbackStarted` before the callback runs. The join is
+//! the `StructuredJoin` frame; it arrives at `#collectionAdmitted` on its first step (a hold there
+//! cannot re-execute the admission).
+//!
+//! # Fatal exits (D.6)
+//!
+//! [`Interpreter::settle_owned_operations`] is what the executor runs before settling a process
+//! that ended in `Step::Error`: the word of every operation it owns is set, the operations closed
+//! and their members woken; the settlement parks on `WaitReason::Scope` until every member has
+//! settled; then the records are freed.
 
-use mt_heap::Heap;
-use mt_process::Process;
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
-use crate::primitives::{PrimCall, PrimResult};
-use crate::{Interpreter, VmError};
+use mt_authority::boundary::{validate_result, validate_structured};
+use mt_authority::{Principal, RegionId, UnitId};
+use mt_core::layout::{
+    cancellation_description, child_authority, scoped_result, structured_failure, task_scope,
+    well_known_classes as w,
+};
+use mt_core::{AllocationClass, ChildIdx, FaultOperation, InjectionPoint, Oop, Pid, ScopeIdx, Tag};
+use mt_heap::{AllocRequest, Heap, Roots};
+use mt_ledger::{
+    CancelSource, ChildInit, EndpointInit, EndpointState, FailureEntry, Holder, LEAF,
+    MinimalFailure, NO_POSITION, Plan, Reason, Recipient as EndpointRecipient, RecordedOutcome,
+    ResultMode, ScopeInit, ScopeKind, ScopeState, Settled, Topology, flags,
+};
+use mt_process::{
+    Cancellation, ExitTransfer, FrameKind, Marker, NativeKind, Pending, Process, ScopePhase,
+    Termination, WaitReason,
+};
+use mt_sched::Reach;
+
+use crate::capture::{self, PlanError, TemplateError};
+use crate::placeholders::global_names;
+use crate::primitives::{PrimCall, PrimResult, activate_safe_callable_for, read_arguments};
+use crate::runtime::{rt_int, rt_set_slot, rt_slot, small, symbol_is};
+use crate::{Interpreter, Step, VmError};
 
 /// What a primitive answers.
 type Out = Result<PrimResult, VmError>;
 
-/// The interim answer of every primitive of slice M4.0: fail into the method body.
+fn ret(v: Oop) -> Out {
+    Ok(PrimResult::Return(v))
+}
+
+// ---------------------------------------------------------------------------------------------
+// Handles
+// ---------------------------------------------------------------------------------------------
+
+fn is_task_scope(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
+    interp.is_instance_of_well_known(heap, oop, w::TASK_SCOPE)
+        && heap.len(oop) >= task_scope::SLOT_COUNT
+}
+
+/// The pid a handle's owner slot names (`task_scope::OWNER`, `scoped_result::OWNER`).
+fn owner_slot(heap: &Heap, handle: Oop, slot: usize) -> Option<u64> {
+    rt_slot(heap, handle, slot)
+        .ok()?
+        .small_integer_value()
+        .and_then(Pid::from_small)
+        .map(|pid| pid.0)
+}
+
+/// The scope a `TaskScope` names while its record lives; `None` after its exit.
+pub fn scope_index(heap: &Heap, handle: Oop) -> Option<ScopeIdx> {
+    rt_slot(heap, handle, task_scope::SCOPE)
+        .ok()?
+        .small_integer_value()
+        .and_then(ScopeIdx::unpack)
+}
+
+/// The well-known class of the failure a structured operation of `kind` delivers.
+fn failure_class(kind: ScopeKind) -> usize {
+    match kind {
+        ScopeKind::Forks => w::SCOPE_FAILURE,
+        ScopeKind::Collect | ScopeKind::Do | ScopeKind::CollectTransfer => w::COLLECTION_FAILURE,
+        ScopeKind::Fold | ScopeKind::FixedTree | ScopeKind::Associative => w::REDUCTION_FAILURE,
+    }
+}
+
+/// The entry selector of an invocation taking `n` arguments (ADR-018 I: `#callbackStarted`).
+fn callback_selector(n: usize) -> Option<&'static str> {
+    match n {
+        1 => Some("privateCallback:"),
+        2 => Some("privateCallback:with:"),
+        3 => Some("privateCallback:with:with:"),
+        _ => None,
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Shared admission steps
+// ---------------------------------------------------------------------------------------------
+
+impl Interpreter {
+    /// The owner's dynamic bindings as a runtime-protected Array of key/value pairs (ADR-018
+    /// E.9: the scope snapshots them once, every child starts from the snapshot), or `nil` when
+    /// it has none.
+    fn binding_snapshot(&mut self, heap: &mut Heap, process: &mut Process) -> Result<Oop, VmError> {
+        let n = process.dyn_bindings.len();
+        if n == 0 {
+            return Ok(self.nil);
+        }
+        let class = self.require_class(w::ARRAY)?;
+        let snapshot = self.alloc(
+            heap,
+            process,
+            AllocRequest::pointers(class, 2 * n)
+                .with_tag(Tag::RUNTIME)
+                .in_class(AllocationClass::Admission),
+        )?;
+        for (i, &(key, value)) in process.dyn_bindings.iter().enumerate() {
+            rt_set_slot(heap, snapshot, 2 * i, key)?;
+            rt_set_slot(heap, snapshot, 2 * i + 1, value)?;
+        }
+        Ok(snapshot)
+    }
+
+    /// Adopts the inheritable bindings of `snapshot` for `child` (ADR-018 E.9, §6.2): a binding
+    /// whose value passes the child's structured boundary rule is inherited; another is left
+    /// out, so its default shows. Allocates nothing.
+    fn inherit_bindings(
+        &self,
+        heap: &Heap,
+        child: &mut Process,
+        snapshot: Oop,
+    ) -> Result<(), VmError> {
+        if snapshot.is_null() || snapshot == self.nil {
+            return Ok(());
+        }
+        let pid = Pid(child.pid);
+        for i in 0..heap.len(snapshot) / 2 {
+            let key = rt_slot(heap, snapshot, 2 * i)?;
+            let value = rt_slot(heap, snapshot, 2 * i + 1)?;
+            if validate_structured(heap, &self.authority, value, pid, &[]).is_ok() {
+                child.bind(key, value);
+            }
+        }
+        Ok(())
+    }
+
+    /// The tag credit of a materialised child (ADR-018 D.2, G.3): the child holds it
+    /// (`Process::tag_credit`) until its first allocation in its default domain creates its
+    /// region from it (`Interpreter::home_tag`, WS-A7), and settlement hands back an unspent one
+    /// (D.3).
+    pub(crate) fn credit_materialised(&self, child: &mut Process) {
+        child.tag_credit = true;
+    }
+
+    /// Allocates the one-shot `SafeCallable` of a structured child over `built` (§6.9.3; as
+    /// `childCreate`'s): the block is read from `interp.scratch[closure_slot]`, so it may move.
+    fn structured_callable(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        closure_slot: usize,
+        built: capture::BuiltTemplate,
+    ) -> Result<Oop, VmError> {
+        let mark = self.scratch.len();
+        self.scratch.push(built.receiver);
+        self.scratch.push(built.template);
+        self.scratch.push(built.names);
+        let class = self.require_class(w::SAFE_CALLABLE)?;
+        let callable = self.alloc(
+            heap,
+            process,
+            AllocRequest::pointers(class, mt_core::layout::safe_callable::SLOT_COUNT)
+                .with_tag(Tag::RUNTIME),
+        );
+        let (receiver, template, names) = (
+            self.scratch[mark],
+            self.scratch[mark + 1],
+            self.scratch[mark + 2],
+        );
+        self.scratch.truncate(mark);
+        let callable = callable?;
+        let closure = self.scratch[closure_slot];
+        let cb = rt_slot(
+            heap,
+            closure,
+            mt_core::layout::block_closure::COMPILED_BLOCK,
+        )?;
+        let arity = rt_slot(heap, cb, mt_bytecode::layout::block::NUM_ARGS)?;
+        use mt_core::layout::safe_callable as sc;
+        rt_set_slot(heap, callable, sc::COMPILED_BLOCK, cb)?;
+        rt_set_slot(heap, callable, sc::TEMPLATE, template)?;
+        rt_set_slot(heap, callable, sc::RECEIVER, receiver)?;
+        rt_set_slot(heap, callable, sc::ARITY, arity)?;
+        rt_set_slot(heap, callable, sc::CAPTURE_NAMES, names)?;
+        Ok(callable)
+    }
+
+    /// A fresh, empty `ChildAuthority` for `holder` (ADR-018 E.1): round 1 accepts no plan with
+    /// requests, so a structured child holds no lease yet. Runtime-protected and holder-bound.
+    fn new_child_authority(
+        &mut self,
+        heap: &mut Heap,
+        roots: &mut [&mut dyn Roots],
+        holder: Pid,
+    ) -> Result<Oop, VmError> {
+        let class = self.require_class(w::CHILD_AUTHORITY)?;
+        let authority = self.alloc_rooted(
+            heap,
+            roots,
+            AllocRequest::pointers(class, child_authority::SLOT_COUNT).with_tag(Tag::RUNTIME),
+        )?;
+        let nil = self.nil;
+        rt_set_slot(
+            heap,
+            authority,
+            child_authority::HOLDER,
+            small(holder.as_small()),
+        )?;
+        for slot in [
+            child_authority::BORROWS,
+            child_authority::ALLOCATIONS,
+            child_authority::NAMES,
+        ] {
+            rt_set_slot(heap, authority, slot, nil)?;
+        }
+        Ok(authority)
+    }
+
+    /// Preallocates the minimal failure of a structured operation (ADR-018 D.5, row 7 of
+    /// §27.6.10): an instance of the failure class of `kind` without arrays, its `kind` set, its
+    /// aggregate explicitly truncated. Delivered only when the full failure cannot be allocated.
+    fn preallocate_minimal_failure(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        kind: ScopeKind,
+    ) -> Result<Oop, VmError> {
+        let class = self.require_class(failure_class(kind))?;
+        let mark = self.scratch.len();
+        let kind_symbol = self.intern(heap, process, kind.symbol().as_bytes())?;
+        self.scratch.push(kind_symbol);
+        let failure = self.new_exception(
+            heap,
+            process,
+            class,
+            "the structured operation failed; its failures could not be described (the aggregate is truncated, §27.6.5)",
+        );
+        let kind_symbol = self.scratch[mark];
+        self.scratch.truncate(mark);
+        let failure = failure?;
+        let (nil, truth) = (self.nil, self.true_object);
+        rt_set_slot(heap, failure, structured_failure::KIND, kind_symbol)?;
+        for slot in [
+            structured_failure::FAILURES,
+            structured_failure::POSITIONS,
+            structured_failure::OPERATION_FAILURES,
+            structured_failure::CANCELLATION,
+        ] {
+            rt_set_slot(heap, failure, slot, nil)?;
+        }
+        rt_set_slot(heap, failure, structured_failure::OMITTED, small(0))?;
+        rt_set_slot(heap, failure, structured_failure::TRUNCATED, truth)?;
+        Ok(failure)
+    }
+
+    /// Arrives at a runtime-internal checkpoint from a native frame (ADR-018 I): `Some(step)`
+    /// when the process must park there (a hold) or a script error is signalled; an unscripted
+    /// yield is ignored, since the caller is about to park or deliver anyway.
+    fn frame_checkpoint(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        name: &str,
+    ) -> Option<Step> {
+        let role = self.process_name(heap, process);
+        let context = self.frame_context(heap, process);
+        match self
+            .sched
+            .reach(Pid(process.pid), name, role.as_deref(), &context)
+        {
+            Reach::Proceed | Reach::Yield => None,
+            Reach::Hold(id) if self.sched.slot(Pid(process.pid)).is_some() => {
+                Some(Step::Parked(WaitReason::Checkpoint(id)))
+            }
+            Reach::Hold(_) => None,
+            Reach::Error(message) => self.signal_named(
+                heap,
+                process,
+                global_names::INVALID_SCHEDULE,
+                &message,
+                mt_process::FaultCompletion::PushValue,
+            ),
+        }
+    }
+
+    /// Requests the cancellation of `scope`'s unfinished members for `source` (E.4), waking the
+    /// running members and, should that settle the scope, its owner. Answers whether the source
+    /// was incorporated into the record (`false` once the outcome was recorded).
+    pub(crate) fn cancel_structured(&self, scope: ScopeIdx, source: CancelSource) -> bool {
+        let sched = Arc::clone(&self.sched);
+        self.ledger
+            .cancel_scope(
+                scope,
+                source,
+                |pid| {
+                    sched.wake(pid);
+                },
+                |waiters| sched.wake_all(waiters),
+            )
+            .unwrap_or(false)
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Task scopes (E.1–E.9)
+// ---------------------------------------------------------------------------------------------
+
+/// `TaskScope class >> privateRun: aBlock` (`scopeRun`, ADR-018 E.2, E.6): admits the scope with
+/// its aggregate (`#scopeRun`), activates the block with the `TaskScope` above the scope's exit
+/// frame and answers the block's value after the exit protocol.
+pub fn prim_scope_run(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    if call.arity != 1 || interp.block_arity(heap, call.arg(process, 0)) != Some(1) {
+        return Ok(PrimResult::Fail);
+    }
+    if process.txn.is_some() {
+        return interp.signal_from_primitive(
+            heap,
+            process,
+            call,
+            global_names::TRANSACTION_EFFECT_ERROR,
+            "a task scope inside a transaction (§10.6)",
+        );
+    }
+    // Row 1 of §27.6.10 around the reservation: a denied step establishes nothing.
+    let ledger = Arc::clone(&interp.ledger);
+    let exhausted = |interp: &mut Interpreter, heap: &mut Heap, process: &mut Process, what| {
+        interp.signal_well_known_from_primitive(heap, process, call, w::RESOURCE_EXHAUSTED, what)
+    };
+    if ledger
+        .check(
+            InjectionPoint::BeforeCompoundAcceptance,
+            AllocationClass::Admission,
+            FaultOperation::ScopeRun,
+        )
+        .is_err()
+    {
+        return exhausted(
+            interp,
+            heap,
+            process,
+            "the scope's admission bookkeeping could not be allocated",
+        );
+    }
+    let scopes = Plan {
+        scopes: 1,
+        ..Plan::default()
+    };
+    let Ok(mut reservation) = ledger.reserve(scopes) else {
+        return exhausted(
+            interp,
+            heap,
+            process,
+            "the admission ledger has no scope record left (--ledger-aggregates)",
+        );
+    };
+    if ledger
+        .check(
+            InjectionPoint::BeforeCompoundAcceptance,
+            AllocationClass::Application,
+            FaultOperation::ScopeRun,
+        )
+        .is_err()
+    {
+        drop(reservation);
+        return exhausted(
+            interp,
+            heap,
+            process,
+            "the scope's handle could not be allocated",
+        );
+    }
+    // The handle, the binding snapshot and the minimal failure, rooted until acceptance.
+    let mark = interp.scratch.len();
+    let built = (|| -> Result<(), VmError> {
+        let class = interp.require_class(w::TASK_SCOPE)?;
+        let handle = interp.alloc(
+            heap,
+            process,
+            AllocRequest::pointers(class, task_scope::SLOT_COUNT)
+                .with_tag(Tag::RUNTIME)
+                .in_class(AllocationClass::Admission),
+        )?;
+        interp.scratch.push(handle);
+        let bindings = interp.binding_snapshot(heap, process)?;
+        interp.scratch.push(bindings);
+        let minimal = interp.preallocate_minimal_failure(heap, process, ScopeKind::Forks)?;
+        interp.scratch.push(minimal);
+        let open = interp.intern(heap, process, ScopeState::Open.symbol().as_bytes())?;
+        interp.scratch.push(open);
+        Ok(())
+    })();
+    if let Err(e) = built {
+        interp.scratch.truncate(mark);
+        return Err(e);
+    }
+    let (handle, bindings, minimal, open) = (
+        interp.scratch[mark],
+        interp.scratch[mark + 1],
+        interp.scratch[mark + 2],
+        interp.scratch[mark + 3],
+    );
+    // Acceptance: the record exists from here on, holding the oops.
+    let owner = Pid(process.pid);
+    let idx = ledger.accept_scope(
+        &mut reservation,
+        ScopeInit {
+            kind: ScopeKind::Forks,
+            owner,
+            owner_actor: process.authority.actor,
+            band: interp.base_priority(process),
+            pool: interp.pool_of(process),
+            cancel: Arc::new(AtomicBool::new(false)),
+            base_pid: Pid(0),
+            topology: Topology::default(),
+            credits: 0,
+            endpoints: Vec::new(),
+            handle,
+            results: Oop::NULL,
+            inputs: Oop::NULL,
+            minimal_failure: minimal,
+            callable: Oop::NULL,
+            bindings,
+            receiver: Oop::NULL,
+        },
+    );
+    drop(reservation);
+    interp.scratch.truncate(mark);
+    let packed = idx
+        .pack()
+        .ok_or(VmError::Layout("scope index does not pack"))?;
+    let (nil, falsity) = (interp.nil, interp.false_object);
+    rt_set_slot(heap, handle, task_scope::SCOPE, small(packed))?;
+    rt_set_slot(heap, handle, task_scope::OWNER, small(owner.as_small()))?;
+    rt_set_slot(heap, handle, task_scope::STATE, open)?;
+    rt_set_slot(heap, handle, task_scope::RECORDED, nil)?;
+    rt_set_slot(heap, handle, task_scope::FAILURES, nil)?;
+    rt_set_slot(heap, handle, task_scope::DELIVERED, falsity)?;
+    // The exit frame over the receiver and the block, then the body above it (E.6).
+    process.push_native(
+        NativeKind::ScopeExit {
+            scope: idx,
+            phase: ScopePhase::Body,
+        },
+        Marker::ScopeBoundary,
+        call.arity,
+    );
+    process.frames.last_mut().expect("just pushed").code = call.method(interp);
+    let block = call.arg(process, 0);
+    Ok(PrimResult::Control(interp.invoke_block(
+        heap,
+        process,
+        block,
+        &[handle],
+    )))
+}
+
+/// The checks every scope control operation makes first (§10.9, F-34.3-076): a `TaskScope`, the
+/// owner only — `OwnershipError` before anything about the scope is inspected —, then a scope
+/// that has not exited (`ScopeStateError`). Answers the scope, or how the primitive ends.
+fn checked_scope(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    operation: &str,
+) -> Result<Result<ScopeIdx, PrimResult>, VmError> {
+    let handle = call.receiver(process);
+    if !is_task_scope(interp, heap, handle) {
+        return Ok(Err(PrimResult::Fail));
+    }
+    if owner_slot(heap, handle, task_scope::OWNER) != Some(process.pid) {
+        let message = format!("only the scope's owner may {operation} it (§10.9)");
+        return interp
+            .signal_well_known_from_primitive(heap, process, call, w::OWNERSHIP_ERROR, &message)
+            .map(Err);
+    }
+    match scope_index(heap, handle) {
+        Some(idx) => Ok(Ok(idx)),
+        None => {
+            let message = format!("the scope has exited: it cannot {operation} any more (§10.9)");
+            interp
+                .signal_well_known_from_primitive(
+                    heap,
+                    process,
+                    call,
+                    w::SCOPE_STATE_ERROR,
+                    &message,
+                )
+                .map(Err)
+        }
+    }
+}
+
+/// `TaskScope >> privateFork: aBlock plan: aPlanOrNil` and `privateForkAll: blocks plan:
+/// aPlanOrNil` (`scopeFork`, ADR-018 E.3, B.3; see the module documentation): answers the
+/// `ScopedResult`, or for `forkAll:` an Array of them, every block accepted or none.
+pub fn prim_scope_fork(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let scope = match checked_scope(interp, heap, process, call, "fork in")? {
+        Ok(scope) => scope,
+        Err(out) => return Ok(out),
+    };
+    let ledger = Arc::clone(&interp.ledger);
+    if ledger.scope_state(scope) != Some(ScopeState::Open) {
+        return interp.signal_well_known_from_primitive(
+            heap,
+            process,
+            call,
+            w::SCOPE_STATE_ERROR,
+            "the scope is closed: a join or its exit closed it to further forks (§10.2)",
+        );
+    }
+    if process.txn.is_some() {
+        return interp.signal_from_primitive(
+            heap,
+            process,
+            call,
+            global_names::TRANSACTION_EFFECT_ERROR,
+            "a fork inside a transaction (§10.6)",
+        );
+    }
+    // The blocks, rooted in the scratch holder: one, or the Array of forkAll: read through the
+    // barrier with the owner's authority.
+    let target = call.arg(process, 0);
+    let all = interp.is_instance_of_well_known(heap, target, w::ARRAY);
+    let blocks = if all {
+        let n = interp.logical_len(heap, target);
+        match read_arguments(interp, heap, process, target, n) {
+            Ok(blocks) => blocks,
+            Err(f) => return Ok(crate::primitives::fault(interp, heap, process, call, f)),
+        }
+    } else {
+        vec![target]
+    };
+    let n = blocks.len();
+    let mut takes_authority = Vec::with_capacity(n);
+    for &block in &blocks {
+        match interp.block_arity(heap, block) {
+            Some(0) => takes_authority.push(false),
+            Some(1) => takes_authority.push(true),
+            _ => {
+                return interp.signal_from_primitive(
+                    heap,
+                    process,
+                    call,
+                    global_names::INVALID_ARGUMENT,
+                    "a fork block takes no argument or its ChildAuthority (ADR-018 E.1)",
+                );
+            }
+        }
+    }
+    let mark = interp.scratch.len();
+    interp.scratch.extend_from_slice(&blocks);
+    drop(blocks);
+    let out = fork_blocks(
+        interp,
+        heap,
+        process,
+        call,
+        scope,
+        mark,
+        n,
+        &takes_authority,
+        all,
+    );
+    interp.scratch.truncate(mark);
+    out
+}
+
+/// The admission of `n` fork blocks rooted at `interp.scratch[mark..mark + n]` (E.3, B.3); the
+/// caller truncates the scratch holder to `mark` afterwards.
+#[allow(clippy::too_many_arguments)]
+fn fork_blocks(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    scope: ScopeIdx,
+    mark: usize,
+    n: usize,
+    takes_authority: &[bool],
+    all: bool,
+) -> Out {
+    let ledger = Arc::clone(&interp.ledger);
+    // 1. Validate, without effect: a pid per child, its plan and its captures judged for it;
+    //    the callables are built only once everything passed for that block.
+    let mut pids = Vec::with_capacity(n);
+    for i in 0..n {
+        let Some(pid) = interp.sched.next_pid().map(Pid) else {
+            return interp.signal_well_known_from_primitive(
+                heap,
+                process,
+                call,
+                w::RESOURCE_EXHAUSTED,
+                "the pid space is exhausted",
+            );
+        };
+        pids.push(pid);
+        let closure = interp.scratch[mark + i];
+        let plan = match capture::resolve_plan(interp, heap, closure, call.arg(process, 1))? {
+            Ok(plan) => plan,
+            Err(PlanError::Borrowing | PlanError::Allocating) => {
+                return interp.signal_well_known_from_primitive(
+                    heap,
+                    process,
+                    call,
+                    w::INVALID_CAPTURE,
+                    "plans with borrow or allocation requests arrive with ADR-018's round 2 (WS-F3.6)",
+                );
+            }
+            Err(_) => {
+                return interp.signal_well_known_from_primitive(
+                    heap,
+                    process,
+                    call,
+                    w::INVALID_CAPTURE,
+                    "the block cannot be forked: every mutable capture needs a snapshot and every plan name must resolve to one binding",
+                );
+            }
+        };
+        let built =
+            match capture::build_template_structured(interp, heap, process, closure, &plan, pid)? {
+                Ok(built) => built,
+                Err(TemplateError::Boundary(violation)) => {
+                    return interp.signal_well_known_from_primitive(
+                        heap,
+                        process,
+                        call,
+                        w::BOUNDARY_VIOLATION,
+                        violation.describe(),
+                    );
+                }
+                Err(TemplateError::NonLocalReturn) => {
+                    return Err(VmError::Layout("a structured template rejected a return"));
+                }
+            };
+        let callable = interp.structured_callable(heap, process, mark + i, built)?;
+        interp.scratch.push(callable);
+    }
+    // scratch[mark + n + i] is the callable of block i.
+    // 2. The runtime-internal checkpoint before acceptance (I): a hold establishes nothing.
+    if let Some(out) =
+        interp.runtime_checkpoint(heap, process, call, "scopeForkBeforeAcceptance", true)
+    {
+        return out;
+    }
+    // 3. Reserve (row 1 around it): the child records and their tag credits (D.2).
+    let exhausted = |interp: &mut Interpreter, heap: &mut Heap, process: &mut Process, what| {
+        interp.signal_well_known_from_primitive(heap, process, call, w::RESOURCE_EXHAUSTED, what)
+    };
+    if ledger
+        .check(
+            InjectionPoint::BeforeCompoundAcceptance,
+            AllocationClass::Admission,
+            FaultOperation::ScopeFork,
+        )
+        .is_err()
+    {
+        return exhausted(
+            interp,
+            heap,
+            process,
+            "the fork's admission bookkeeping could not be allocated",
+        );
+    }
+    let Ok(mut reservation) = ledger.reserve(Plan {
+        children: n as u32,
+        ..Plan::default()
+    }) else {
+        return exhausted(
+            interp,
+            heap,
+            process,
+            "the admission ledger has no child record left",
+        );
+    };
+    if interp.authority.reserve_tag_credits(n as u32).is_err() {
+        drop(reservation);
+        return exhausted(
+            interp,
+            heap,
+            process,
+            "the tag space is exhausted (ADR-018 G.3)",
+        );
+    }
+    let release = |interp: &Interpreter, credits: u32| interp.authority.return_tag_credits(credits);
+    if ledger
+        .check(
+            InjectionPoint::BeforeCompoundAcceptance,
+            AllocationClass::Application,
+            FaultOperation::ScopeFork,
+        )
+        .is_err()
+    {
+        drop(reservation);
+        release(interp, n as u32);
+        return exhausted(
+            interp,
+            heap,
+            process,
+            "the fork's handle could not be allocated",
+        );
+    }
+    // 4. The handles (Admission class): a ScopedResult per fork, and forkAll:'s answer Array.
+    let allocated = (|| -> Result<(), VmError> {
+        interp.ensure_outcome_symbols(heap, process)?;
+        let class = interp.require_class(w::SCOPED_RESULT)?;
+        for _ in 0..n {
+            let handle = interp.alloc(
+                heap,
+                process,
+                AllocRequest::pointers(class, scoped_result::SLOT_COUNT)
+                    .with_tag(Tag::RUNTIME)
+                    .in_class(AllocationClass::Admission),
+            )?;
+            interp.scratch.push(handle);
+        }
+        if all {
+            let answer = interp.new_array(heap, process, n)?;
+            interp.scratch.push(answer);
+        }
+        Ok(())
+    })();
+    if let Err(e) = allocated {
+        drop(reservation);
+        release(interp, n as u32);
+        return Err(e);
+    }
+    // scratch[mark + 2n + i] is the ScopedResult of fork i; scratch[mark + 3n] forkAll:'s Array.
+    // 5. Acceptance: every fork joins the scope, its record holding its ScopedResult.
+    let Some(word) = ledger.scope_word(scope) else {
+        drop(reservation);
+        release(interp, n as u32);
+        return Err(VmError::Layout("a scope without its record"));
+    };
+    let (band, pool) = ledger
+        .with_scope(scope, |r| (r.band, r.pool))
+        .unwrap_or((1, mt_core::PoolId::DEFAULT));
+    let owner = Pid(process.pid);
+    let mut accepted = Vec::with_capacity(n);
+    for (i, &pid) in pids.iter().enumerate() {
+        let handle = interp.scratch[mark + 2 * n + i];
+        let Some((idx, position)) = ledger.accept_fork(
+            &mut reservation,
+            scope,
+            ChildInit {
+                pid,
+                handle,
+                requested: Arc::clone(&word),
+                hash: 0,
+                id: None,
+                pool,
+                base_priority: band,
+                control_principal: owner,
+                result_mode: ResultMode::Repeated,
+                parent: process.child,
+                actor: None,
+            },
+        ) else {
+            // The owner runs this primitive, so nothing closes its scope meanwhile.
+            return Err(VmError::Layout("a fork refused by its open scope"));
+        };
+        accepted.push((idx, position));
+    }
+    drop(reservation);
+    let symbols = interp.outcome_symbols();
+    let (nil, pending) = (
+        interp.nil,
+        if symbols.pending.is_null() {
+            interp.nil
+        } else {
+            symbols.pending
+        },
+    );
+    let scope_handle = call.receiver(process);
+    for (i, &(idx, position)) in accepted.iter().enumerate() {
+        let handle = interp.scratch[mark + 2 * n + i];
+        interp.bind_handle_child(heap, handle, idx)?;
+        rt_set_slot(heap, handle, scoped_result::STATE, pending)?;
+        rt_set_slot(heap, handle, scoped_result::OUTCOME, nil)?;
+        rt_set_slot(heap, handle, scoped_result::ORIGIN, nil)?;
+        rt_set_slot(heap, handle, scoped_result::SCOPE, scope_handle)?;
+        rt_set_slot(
+            heap,
+            handle,
+            scoped_result::POSITION,
+            small(i64::from(position)),
+        )?;
+        rt_set_slot(heap, handle, scoped_result::OWNER, small(owner.as_small()))?;
+        if all {
+            let answer = interp.scratch[mark + 3 * n];
+            rt_set_slot(heap, answer, i, handle)?;
+        }
+    }
+    // 6. Row 2 of §27.6.10 for each accepted fork, else its materialisation. An accepted child
+    //    that cannot begin still settles (§27.6.7), with a minimal failure: an application
+    //    exhaustion for a heap that refused it; after a fatal error, every fork not started yet
+    //    settles so before the error is reported, so no accepted member is left unsettled.
+    let mut fatal = None;
+    for (i, &(idx, position)) in accepted.iter().enumerate() {
+        let reason = if fatal.is_some() {
+            release(interp, 1);
+            Reason::VmFault
+        } else if ledger
+            .check(
+                InjectionPoint::AfterChildAcceptance,
+                AllocationClass::Application,
+                FaultOperation::ScopeFork,
+            )
+            .is_err()
+        {
+            release(interp, 1);
+            Reason::ApplicationExhaustion
+        } else {
+            // The materialisation spends its credit, or hands it back when it fails.
+            match interp.materialise_fork(
+                heap,
+                process,
+                scope,
+                idx,
+                pids[i],
+                mark + n + i,
+                takes_authority[i],
+            ) {
+                Ok(()) => continue,
+                Err(VmError::Allocation(_)) => Reason::ApplicationExhaustion,
+                Err(error) => {
+                    fatal = Some(error);
+                    Reason::VmFault
+                }
+            }
+        };
+        let failed = Settled::Failed(
+            Oop::NULL,
+            MinimalFailure::new(reason, pids[i].0).with_flag(flags::DETAIL_OMITTED),
+        );
+        interp.settle_fork_without_running(heap, idx, scope, position, failed);
+    }
+    if let Some(error) = fatal {
+        return Err(error);
+    }
+    let answer = if all {
+        interp.scratch[mark + 3 * n]
+    } else {
+        interp.scratch[mark + 2 * n]
+    };
+    ret(answer)
+}
+
+impl Interpreter {
+    /// Settles an accepted fork that never ran (row 2 of §27.6.10, §27.6.7): its record with
+    /// `outcome` into its `ScopedResult`, then its membership of the scope (D.3).
+    fn settle_fork_without_running(
+        &mut self,
+        heap: &mut Heap,
+        idx: ChildIdx,
+        scope: ScopeIdx,
+        position: u32,
+        outcome: Settled,
+    ) {
+        self.return_all(Holder::Child(idx));
+        let ledger = Arc::clone(&self.ledger);
+        let sched = Arc::clone(&self.sched);
+        let this: &Interpreter = self;
+        ledger.settle_child(
+            idx,
+            outcome,
+            |handle, outcome, origin| this.publish_outcome(heap, handle, outcome, origin),
+            |waiters| sched.wake_all(waiters),
+        );
+        ledger.settle_member(
+            scope,
+            position,
+            &outcome,
+            |pid| {
+                sched.wake(pid);
+            },
+            |waiters| sched.wake_all(waiters),
+        );
+    }
+
+    /// Materialises an accepted fork (E.3, E.9): its process polls the scope's word as its own,
+    /// sticky (E.4), runs in the owner's band and pool, starts from the inheritable bindings of
+    /// the scope's snapshot, and enters its one-shot callable (`self.scratch[callable_slot]`),
+    /// with a fresh `ChildAuthority` when the block takes one. `owner` stays rooted.
+    #[allow(clippy::too_many_arguments)]
+    fn materialise_fork(
+        &mut self,
+        heap: &mut Heap,
+        owner: &mut Process,
+        scope: ScopeIdx,
+        idx: ChildIdx,
+        pid: Pid,
+        callable_slot: usize,
+        with_authority: bool,
+    ) -> Result<(), VmError> {
+        let ledger = Arc::clone(&self.ledger);
+        let Some((word, band, pool)) =
+            ledger.with_scope(scope, |r| (Arc::clone(&r.cancel), r.band, r.pool))
+        else {
+            return Err(VmError::Layout("a fork without its scope"));
+        };
+        let mut child = match self.new_child_process(heap, owner, pid, Arc::clone(&word), band) {
+            Ok(child) => child,
+            Err(error) => {
+                self.authority.return_tag_credits(1);
+                return Err(error);
+            }
+        };
+        child.cancel = Cancellation::sticky(word);
+        child.child = Some(idx);
+        child.priority = band;
+        self.credit_materialised(&mut child);
+        let mark = self.scratch.len();
+        if with_authority {
+            let mut roots: [&mut dyn Roots; 2] = [owner, &mut child];
+            let authority = self.new_child_authority(heap, &mut roots, pid)?;
+            self.scratch.push(authority);
+        }
+        let bindings = ledger
+            .with_scope(scope, |r| r.bindings)
+            .unwrap_or(Oop::NULL);
+        self.inherit_bindings(heap, &mut child, bindings)?;
+        child.stack.push(self.scratch[callable_slot]);
+        let nargs = if with_authority {
+            child.stack.push(self.scratch[mark]);
+            1
+        } else {
+            0
+        };
+        self.scratch.truncate(mark);
+        activate_safe_callable_for(self, heap, &mut child, nargs, Some(owner))?;
+        self.sched.spawn(Box::new(child), band, pool);
+        Ok(())
+    }
+}
+
+/// `TaskScope >> join` (`scopeJoin`, ADR-018 E.5): the owner only; closes the scope and pushes
+/// the masked `StructuredJoin` frame, which waits and delivers (see the module documentation).
+pub fn prim_scope_join(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let scope = match checked_scope(interp, heap, process, call, "join")? {
+        Ok(scope) => scope,
+        Err(out) => return Ok(out),
+    };
+    interp.ledger.close_scope(scope);
+    push_join(interp, process, call, scope);
+    Ok(PrimResult::Pushed)
+}
+
+/// Pushes the `StructuredJoin` frame over the primitive's receiver and arguments, raising the
+/// mask from here to its pop (E.5).
+fn push_join(interp: &Interpreter, process: &mut Process, call: &PrimCall, scope: ScopeIdx) {
+    let accepts = process.cancel.mask_depth == 0;
+    process.cancel.mask_depth += 1;
+    process.push_native(
+        NativeKind::StructuredJoin { scope, accepts },
+        Marker::RuntimeCleanup,
+        call.arity,
+    );
+    process.frames.last_mut().expect("just pushed").code = call.method(interp);
+}
+
+/// `TaskScope >> state` (`scopeState`, ADR-018 E.2, §10.9): the owner only; `#open`,
+/// `#settling`, `#settled` or `#exited`.
+pub fn prim_scope_state(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let handle = call.receiver(process);
+    if !is_task_scope(interp, heap, handle) {
+        return Ok(PrimResult::Fail);
+    }
+    if owner_slot(heap, handle, task_scope::OWNER) != Some(process.pid) {
+        return interp.signal_well_known_from_primitive(
+            heap,
+            process,
+            call,
+            w::OWNERSHIP_ERROR,
+            "only the scope's owner may inspect it (§10.9)",
+        );
+    }
+    let state = scope_index(heap, handle)
+        .and_then(|idx| interp.ledger.scope_state(idx))
+        .unwrap_or(ScopeState::Exited);
+    ret(interp.intern(heap, process, state.symbol().as_bytes())?)
+}
+
+// ---------------------------------------------------------------------------------------------
+// The exit frame and the boundary (E.6)
+// ---------------------------------------------------------------------------------------------
+
+/// What a scope's exit does once its children have settled (§10.8).
+enum ExitAction {
+    /// Complete the transfer that reached the frame.
+    Complete,
+    /// Signal this failure from below the boundary.
+    Signal(Oop),
+    /// Deliver cancellation.
+    Cancel,
+}
+
+/// The innermost scope exit frame at or above `floor` whose body still runs: where an unwind
+/// stops (E.6).
+pub(crate) fn innermost_boundary(process: &Process, floor: usize) -> Option<usize> {
+    (floor..process.frames.len()).rev().find(|&i| {
+        matches!(
+            process.frames[i].kind,
+            FrameKind::Native(NativeKind::ScopeExit {
+                phase: ScopePhase::Body,
+                ..
+            })
+        )
+    })
+}
+
+impl Interpreter {
+    /// Begins the exit protocol of the scope exit frame at `index` (E.6): the transfer that
+    /// reached it is recorded in the frame, the mask raised (the frame's drop hook releases it),
+    /// the scope closed, and for a body failure or an accepted cancellation the unfinished
+    /// children's cancellation requested. The frame is no longer a boundary.
+    pub(crate) fn begin_scope_exit(
+        &mut self,
+        process: &mut Process,
+        index: usize,
+        transfer: ExitTransfer,
+    ) {
+        let FrameKind::Native(NativeKind::ScopeExit { scope, .. }) = process.frames[index].kind
+        else {
+            return;
+        };
+        let accepts = process.cancel.mask_depth == 0;
+        process.cancel.mask_depth += 1;
+        process.frames[index].kind = FrameKind::Native(NativeKind::ScopeExit {
+            scope,
+            phase: ScopePhase::Exit { transfer, accepts },
+        });
+        process.frames[index].marker = Marker::RuntimeCleanup;
+        self.ledger.close_scope(scope);
+        match transfer {
+            ExitTransfer::Pending(Pending::Terminate(Termination::Cancelled)) => {
+                self.cancel_structured(scope, CancelSource::Body { cancelled: true });
+            }
+            ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(_))) => {
+                self.cancel_structured(scope, CancelSource::Body { cancelled: false });
+            }
+            _ => {}
+        }
+    }
+
+    /// An `Error` signalled inside a scope's body found no handler above the scope's boundary
+    /// at `boundary` (E.6): handler search does not continue below it. The unfinished children's
+    /// cancellation is requested, then the body unwinds — its cleanups run — to the exit frame,
+    /// which settles the children and signals a `ScopeFailure` whose cause is `exception` from
+    /// below the boundary (§10.8).
+    pub(crate) fn scope_body_failure(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        boundary: usize,
+        exception: Oop,
+    ) -> Step {
+        if let FrameKind::Native(NativeKind::ScopeExit { scope, .. }) =
+            process.frames[boundary].kind
+        {
+            self.cancel_structured(scope, CancelSource::Body { cancelled: false });
+        }
+        self.unwind(
+            heap,
+            process,
+            Pending::Terminate(Termination::Unhandled(exception)),
+        )
+    }
+
+    /// Whether `exception` is an `Error` (the boundary of E.6 stops handler search for errors
+    /// only; `Notification` and `Warning` pass it with their ordinary semantics).
+    pub(crate) fn is_error(&self, heap: &Heap, exception: Oop) -> bool {
+        let Some(error) = self.global_class(heap, "Error") else {
+            return false;
+        };
+        let Ok(mut class) = self.class_of(heap, exception) else {
+            return false;
+        };
+        while !class.is_null() && class != self.nil {
+            if self.class_index_of_class(heap, class).ok() == Some(error) {
+                return true;
+            }
+            match rt_slot(heap, class, mt_core::layout::class_object::SUPERCLASS) {
+                Ok(superclass) => class = superclass,
+                Err(_) => return false,
+            }
+        }
+        false
+    }
+
+    /// Steps a scope's exit frame (E.6): while the body ran, its return begins the exit; during
+    /// the exit, the frame accepts the owner's cancellation as a join does, waits until the scope
+    /// has settled and then finishes the exit.
+    pub(crate) fn step_scope_exit(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        scope: ScopeIdx,
+        phase: ScopePhase,
+    ) -> Step {
+        let (transfer, accepts) = match phase {
+            ScopePhase::Body => {
+                // The block returned: its value is on the frame's operand stack.
+                self.begin_scope_exit(process, index, ExitTransfer::Normal);
+                return Step::Continue;
+            }
+            ScopePhase::Exit { transfer, accepts } => (transfer, accepts),
+        };
+        match self.await_settled(heap, process, scope, accepts) {
+            Ok(c_now) => self.finish_scope_exit(heap, process, index, scope, transfer, c_now),
+            Err(step) => step,
+        }
+    }
+
+    /// The wait of a join or an exit (E.5): accepts the owner's cancellation as C when the owner
+    /// was unmasked as the wait began (`accepts`) — incorporated into the record while the scope
+    /// settles, or this observation's alone once its outcome is recorded (`Ok(true)`) — and parks
+    /// until the scope has settled, after `#scopeJoinParked`. `Ok(c_now)` once settled.
+    fn await_settled(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        scope: ScopeIdx,
+        accepts: bool,
+    ) -> Result<bool, Step> {
+        let mut c_now = false;
+        if accepts && process.cancel.is_requested() && process.cancel.accept_in_join() {
+            c_now = !self.cancel_structured(scope, CancelSource::OwnerAccepted);
+        }
+        let ledger = Arc::clone(&self.ledger);
+        match ledger.scope_state(scope) {
+            Some(ScopeState::Settled) => return Ok(c_now),
+            None => return Err(Step::Error(VmError::Layout("a join without its scope"))),
+            Some(_) => {}
+        }
+        if let Some(step) = self.frame_checkpoint(heap, process, "scopeJoinParked") {
+            return Err(step);
+        }
+        if ledger.push_scope_waiter(scope, Pid(process.pid)) {
+            return Err(Step::Parked(WaitReason::Scope(scope)));
+        }
+        // Settled between the check and the registration.
+        Ok(c_now)
+    }
+
+    /// Finishes a scope's exit (E.6, §10.8) once its children have settled: decides the exit's
+    /// outcome from the transfer and the undelivered recorded outcome, allocates what it
+    /// delivers, copies the recorded outcome into the `TaskScope`, frees the record, pops the
+    /// frame and completes, replaces or delivers.
+    fn finish_scope_exit(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        scope: ScopeIdx,
+        transfer: ExitTransfer,
+        c_now: bool,
+    ) -> Step {
+        let ledger = Arc::clone(&self.ledger);
+        let Some((recorded, delivered, delivered_failure, aggregate_c)) =
+            ledger.with_scope(scope, |r| {
+                (
+                    r.recorded,
+                    r.delivered,
+                    r.delivered_failure,
+                    r.aggregate.cancellation.any(),
+                )
+            })
+        else {
+            return Step::Error(VmError::Layout("a scope exit without its scope"));
+        };
+        let recorded = recorded.unwrap_or(RecordedOutcome::Failed);
+        let undelivered = (!delivered).then_some(recorded);
+        let body_failure = match transfer {
+            ExitTransfer::Pending(Pending::Terminate(Termination::Unhandled(b))) => Some(b),
+            _ => None,
+        };
+        let cancelled = c_now
+            || matches!(
+                transfer,
+                ExitTransfer::Pending(Pending::Terminate(Termination::Cancelled))
+            );
+        let failed_children = undelivered == Some(RecordedOutcome::Failed);
+        let incorporate = cancelled || aggregate_c;
+        let action = if let Some(b) = body_failure {
+            if !delivered_failure.is_null() && b == delivered_failure {
+                // The failure the scope's own join delivered escaped the body: not duplicated
+                // as a body failure and a second copy of the aggregate (§10.8).
+                Ok(ExitAction::Signal(b))
+            } else {
+                self.structured_failure(heap, process, scope, b, failed_children, incorporate)
+                    .map(ExitAction::Signal)
+            }
+        } else if failed_children {
+            self.structured_failure(heap, process, scope, Oop::NULL, true, incorporate)
+                .map(ExitAction::Signal)
+        } else if cancelled || undelivered == Some(RecordedOutcome::Cancelled) {
+            Ok(ExitAction::Cancel)
+        } else {
+            Ok(ExitAction::Complete)
+        };
+        let action = match action {
+            Ok(action) => action,
+            Err(e) => return Step::Error(e),
+        };
+        // The record's last words into the handle (the symbols may allocate: before the free).
+        let symbols = (|| -> Result<(Oop, Oop), VmError> {
+            let exited = self.intern(heap, process, ScopeState::Exited.symbol().as_bytes())?;
+            self.scratch.push(exited);
+            let recorded = self.intern(heap, process, recorded.symbol().as_bytes())?;
+            let exited = self.scratch.pop().expect("pushed above");
+            Ok((exited, recorded))
+        })();
+        let (exited, recorded_symbol) = match symbols {
+            Ok(symbols) => symbols,
+            Err(e) => return Step::Error(e),
+        };
+        let handle = ledger.with_scope(scope, |r| r.handle).unwrap_or(Oop::NULL);
+        if handle.is_reference() {
+            let nil = self.nil;
+            let delivered_now = delivered || undelivered.is_some();
+            let delivered_now = self.boolean(delivered_now);
+            for (slot, value) in [
+                (task_scope::SCOPE, nil),
+                (task_scope::STATE, exited),
+                (task_scope::RECORDED, recorded_symbol),
+                (task_scope::DELIVERED, delivered_now),
+            ] {
+                if let Err(e) = rt_set_slot(heap, handle, slot, value) {
+                    return Step::Error(e);
+                }
+            }
+        }
+        if let Some(credits) = ledger.free_scope(scope) {
+            self.authority.return_tag_credits(credits);
+        }
+        match (action, transfer) {
+            (ExitAction::Complete, ExitTransfer::Normal) => {
+                let value = process
+                    .stack
+                    .last()
+                    .copied()
+                    .filter(|_| process.stack.len() > process.frames[index].operand_base())
+                    .unwrap_or(self.nil);
+                self.return_from_top(heap, process, value)
+            }
+            (ExitAction::Complete, ExitTransfer::Pending(pending)) => {
+                pop_frame(process);
+                self.unwind(heap, process, pending)
+            }
+            (ExitAction::Cancel, _) => {
+                pop_frame(process);
+                self.unwind(heap, process, Pending::Terminate(Termination::Cancelled))
+            }
+            (ExitAction::Signal(failure), _) => {
+                pop_frame(process);
+                self.signal_existing(
+                    heap,
+                    process,
+                    failure,
+                    mt_process::FaultCompletion::PushValue,
+                )
+            }
+        }
+    }
+}
+
+/// How a transfer collection's handoff went (F.5).
+enum Handoff {
+    /// The units are the invoker's; the result collection is the record's `results`.
+    Done,
+    /// Held at a checkpoint: the join parks there.
+    Held(Step),
+    /// The handoff could not be prepared: an operation-level failure was recorded.
+    Failed,
+}
+
+/// Pops the native frame on top and drops its receiver and arguments (its drop hook runs).
+fn pop_frame(process: &mut Process) {
+    if let Some(frame) = process.pop_frame() {
+        process.stack.truncate(frame.receiver_slot());
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Joins and delivery (E.5, D.5, F.4)
+// ---------------------------------------------------------------------------------------------
+
+impl Interpreter {
+    /// Steps a `StructuredJoin` frame (E.5): a collection's arrives at `#collectionAdmitted` on
+    /// its first step; every step accepts the owner's cancellation as C when the owner was
+    /// unmasked as the join began, parks until the operation has settled, and then delivers.
+    pub(crate) fn step_structured_join(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        scope: ScopeIdx,
+        accepts: bool,
+    ) -> Step {
+        let ledger = Arc::clone(&self.ledger);
+        let Some((kind, arrived)) = ledger.with_scope(scope, |r| (r.kind, r.arrived)) else {
+            return Step::Error(VmError::Layout("a join without its scope"));
+        };
+        if kind != ScopeKind::Forks && !arrived {
+            // The arrival after the collection's acceptance (I), once: a hold here parks the
+            // join, never re-executes the admission.
+            if let Some(step) = self.frame_checkpoint(heap, process, "collectionAdmitted") {
+                return step;
+            }
+            ledger.with_scope_mut(scope, |r| r.arrived = true);
+        }
+        match self.await_settled(heap, process, scope, accepts) {
+            Ok(c_now) => self.deliver_structured(heap, process, index, scope, kind, c_now),
+            Err(step) => step,
+        }
+    }
+
+    /// Delivers a settled operation's outcome from its join frame at `index` (E.5, §8.9, §10.7,
+    /// §11.6, §12.7): a recorded failure as a fresh failure over the recorded entries (the
+    /// cancellation incorporated), a recorded cancellation — or a success observed with a
+    /// cancellation `c_now` this join accepted — as outcome-mediated cancellation (§8.8), a success
+    /// as the operation's answer. A task scope's outcome is marked delivered and stays for
+    /// repeated joins; a collection's record is freed.
+    fn deliver_structured(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        scope: ScopeIdx,
+        kind: ScopeKind,
+        c_now: bool,
+    ) -> Step {
+        let ledger = Arc::clone(&self.ledger);
+        let Some((recorded, aggregate_c)) =
+            ledger.with_scope(scope, |r| (r.recorded, r.aggregate.cancellation.any()))
+        else {
+            return Step::Error(VmError::Layout("a delivery without its scope"));
+        };
+        let mut recorded = recorded.unwrap_or(RecordedOutcome::Failed);
+        // A transfer collection (F.5, §11.9.3–11.9.4): after every callback succeeded, the
+        // handoff; otherwise — or once it cannot be prepared — every endpoint is abandoned and
+        // every escrowed unit discarded before the outcome is delivered.
+        if kind == ScopeKind::CollectTransfer {
+            if recorded == RecordedOutcome::Successful && !c_now {
+                match self.transfer_handoff(heap, process, scope) {
+                    Ok(Handoff::Done) => {}
+                    Ok(Handoff::Held(step)) => return step,
+                    Ok(Handoff::Failed) => recorded = RecordedOutcome::Failed,
+                    Err(e) => return Step::Error(e),
+                }
+            }
+            if recorded != RecordedOutcome::Successful || c_now {
+                self.dispose_endpoints(heap, process, scope);
+            }
+        }
+        // Authority returns before the outcome becomes visible (D.3): the leases of positions
+        // that never started (§4.16.2; none before WS-F3.6's plans).
+        let unstarted: Vec<u32> = ledger
+            .with_scope(scope, |r| {
+                (0..r.position_leases.len() as u32)
+                    .filter(|&p| r.position_leases[p as usize].is_some())
+                    .collect()
+            })
+            .unwrap_or_default();
+        for position in unstarted {
+            self.return_all(Holder::Invocation(scope, position));
+        }
+        match (recorded, c_now) {
+            (RecordedOutcome::Failed, _) => {
+                let failure = match self.structured_failure(
+                    heap,
+                    process,
+                    scope,
+                    Oop::NULL,
+                    true,
+                    aggregate_c || c_now,
+                ) {
+                    Ok(failure) => failure,
+                    Err(e) => return Step::Error(e),
+                };
+                ledger.with_scope_mut(scope, |r| {
+                    r.delivered = true;
+                    r.delivered_failure = failure;
+                });
+                self.mark_scope_delivered(heap, scope);
+                self.release_operation(scope, kind);
+                pop_frame(process);
+                self.signal_existing(
+                    heap,
+                    process,
+                    failure,
+                    mt_process::FaultCompletion::PushValue,
+                )
+            }
+            (RecordedOutcome::Cancelled, _) | (RecordedOutcome::Successful, true) => {
+                ledger.with_scope_mut(scope, |r| r.delivered = true);
+                self.mark_scope_delivered(heap, scope);
+                self.release_operation(scope, kind);
+                pop_frame(process);
+                self.unwind(heap, process, Pending::Terminate(Termination::Cancelled))
+            }
+            (RecordedOutcome::Successful, false) => {
+                let answer = match self.successful_answer(heap, process, index, scope, kind) {
+                    Ok(answer) => answer,
+                    Err(e) => return Step::Error(e),
+                };
+                ledger.with_scope_mut(scope, |r| r.delivered = true);
+                self.mark_scope_delivered(heap, scope);
+                self.release_operation(scope, kind);
+                self.return_from_top(heap, process, answer)
+            }
+        }
+    }
+
+    /// The handoff of a transfer collection whose callbacks all succeeded (F.5, §11.9.3): row 4
+    /// of §27.6.10 (`DuringTransferCollectionAssembly`, `Application`, `CollectionHandoff`)
+    /// before the result collection is allocated — in the invoker's home region, whatever
+    /// allocation domain is selected, since the units are claimed into the invoking domain —,
+    /// `#collectionHandoffBeforeAcceptance`, then in one world stop every unit leaves escrow for
+    /// the invoking domain, every endpoint becomes `Claimed` and the roots are installed in input
+    /// order, all or none; `#collectionHandoffAccepted` follows, and a hold there re-steps into
+    /// the accepted handoff. A collection that cannot be prepared is an operation-level failure
+    /// (`#resultAssemblyExhaustion`).
+    fn transfer_handoff(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        scope: ScopeIdx,
+    ) -> Result<Handoff, VmError> {
+        let ledger = Arc::clone(&self.ledger);
+        let (handed_off, count) = ledger
+            .with_scope(scope, |r| (r.handed_off, r.count))
+            .ok_or(VmError::Layout("a handoff without its scope"))?;
+        if !handed_off {
+            let collection = if ledger
+                .check(
+                    InjectionPoint::DuringTransferCollectionAssembly,
+                    AllocationClass::Application,
+                    FaultOperation::CollectionHandoff,
+                )
+                .is_ok()
+                && let Ok(tag) = self.home_tag(process)
+            {
+                let array = self.require_class(w::ARRAY)?;
+                match self.alloc(
+                    heap,
+                    process,
+                    AllocRequest::pointers(array, count as usize).with_tag(tag),
+                ) {
+                    Ok(collection) => Some(collection),
+                    Err(VmError::Allocation(_)) => None,
+                    Err(e) => return Err(e),
+                }
+            } else {
+                None
+            };
+            let Some(collection) = collection else {
+                ledger.fail_operation(
+                    scope,
+                    FailureEntry {
+                        minimal: MinimalFailure::new(Reason::ResultAssemblyExhaustion, process.pid)
+                            .with_flag(flags::DETAIL_OMITTED),
+                        description: Oop::NULL,
+                    },
+                );
+                return Ok(Handoff::Failed);
+            };
+            let mark = self.scratch.len();
+            self.scratch.push(collection);
+            if let Some(step) =
+                self.frame_checkpoint(heap, process, "collectionHandoffBeforeAcceptance")
+            {
+                self.scratch.truncate(mark);
+                return Ok(Handoff::Held(step));
+            }
+            let recipient = Principal::of(&process.authority).domain();
+            let endpoints = ledger
+                .with_scope(scope, |r| r.endpoints.clone())
+                .unwrap_or_default();
+            let accepted = {
+                let mut stop = self.stop_world(heap, process);
+                let heap: &mut Heap = &mut stop;
+                // All or none: every endpoint holds its escrowed unit before anything moves.
+                let units: Option<Vec<(RegionId, UnitId)>> = endpoints
+                    .iter()
+                    .map(|&ep| {
+                        ledger
+                            .with_endpoint(ep, |r| match (r.state(), r.region, r.unit) {
+                                (EndpointState::Ready, Some(region), Some(unit)) => {
+                                    Some((RegionId(region), UnitId(unit)))
+                                }
+                                _ => None,
+                            })
+                            .flatten()
+                    })
+                    .collect();
+                match units {
+                    Some(units) if units.len() == count as usize => {
+                        let collection = self.scratch[mark];
+                        for (i, (&ep, (region, unit))) in endpoints.iter().zip(units).enumerate() {
+                            let claimed = self.authority.claim_escrow(region, unit, recipient);
+                            debug_assert!(claimed.is_ok(), "checked inside the same stop");
+                            let mut root = Oop::NULL;
+                            ledger.with_endpoint_mut(ep, |r| {
+                                r.state.store(
+                                    EndpointState::Claimed as u8,
+                                    std::sync::atomic::Ordering::Release,
+                                );
+                                root = r.root;
+                                r.root = Oop::NULL;
+                            });
+                            rt_set_slot(heap, collection, i, root)?;
+                        }
+                        true
+                    }
+                    _ => false,
+                }
+            };
+            let collection = self.scratch[mark];
+            self.scratch.truncate(mark);
+            if !accepted {
+                ledger.fail_operation(
+                    scope,
+                    FailureEntry {
+                        minimal: MinimalFailure::new(Reason::ResultAssemblyExhaustion, process.pid)
+                            .with_flag(flags::DETAIL_OMITTED),
+                        description: Oop::NULL,
+                    },
+                );
+                return Ok(Handoff::Failed);
+            }
+            // The units' regions belong to the invoker now: its caches and the parked ones'
+            // learn it (ADR-015 H4); the claimed endpoints' records go, their producers settled.
+            process.authority.flush();
+            mt_authority::Quiescer::quiesce(&*self.sched, &[recipient]);
+            for ep in endpoints {
+                ledger.free_endpoint(ep);
+            }
+            ledger.with_scope_mut(scope, |r| {
+                r.results = collection;
+                r.handed_off = true;
+                r.endpoints.clear();
+            });
+        }
+        if let Some(step) = self.frame_checkpoint(heap, process, "collectionHandoffAccepted") {
+            return Ok(Handoff::Held(step));
+        }
+        Ok(Handoff::Done)
+    }
+
+    /// The disposition of a transfer collection that delivers no result (§11.9.4, F.5): every
+    /// endpoint is abandoned, every escrowed unit goes to managed discard (§4.20.1), the records
+    /// are freed — before the outcome is delivered. Also the fatal owner's (D.6).
+    fn dispose_endpoints(&mut self, heap: &mut Heap, process: &mut Process, scope: ScopeIdx) {
+        let ledger = Arc::clone(&self.ledger);
+        let endpoints = ledger
+            .with_scope_mut(scope, |r| std::mem::take(&mut r.endpoints))
+            .unwrap_or_default();
+        let mut discarded = false;
+        for ep in endpoints {
+            let ready = ledger
+                .with_endpoint_mut(ep, |r| {
+                    let state = r.state();
+                    let ready = (state == EndpointState::Ready)
+                        .then_some(r.region.zip(r.unit))
+                        .flatten();
+                    if matches!(state, EndpointState::Pending | EndpointState::Ready) {
+                        r.state.store(
+                            EndpointState::Abandoned as u8,
+                            std::sync::atomic::Ordering::Release,
+                        );
+                    }
+                    r.root = Oop::NULL;
+                    ready
+                })
+                .flatten();
+            if let Some((region, unit)) = ready
+                && self
+                    .authority
+                    .discard(RegionId(region), UnitId(unit))
+                    .is_ok()
+            {
+                ledger.note_discarded_unit();
+                discarded = true;
+            }
+            ledger.free_endpoint(ep);
+        }
+        if discarded {
+            self.quiesce(heap, process, &[mt_authority::Domain::Escrow]);
+        }
+    }
+
+    /// The answer of a successful operation (§10.7, §11.4, §11.6, §12.2–12.4): the scope for a
+    /// join, the result Array of `parallelCollect:`, the receiver of `parallelDo:`, the root's
+    /// result of a reduction. Read after every allocation of the delivery: nothing allocates
+    /// between this and the frame's pop.
+    fn successful_answer(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        index: usize,
+        scope: ScopeIdx,
+        kind: ScopeKind,
+    ) -> Result<Oop, VmError> {
+        let ledger = Arc::clone(&self.ledger);
+        let (results, receiver, count) = ledger
+            .with_scope(scope, |r| (r.results, r.receiver, r.count))
+            .ok_or(VmError::Layout("a delivery without its scope"))?;
+        Ok(match kind {
+            // The join's receiver is the scope.
+            ScopeKind::Forks => process.frames[index].receiver,
+            ScopeKind::Collect | ScopeKind::CollectTransfer => results,
+            ScopeKind::Do => receiver,
+            ScopeKind::Fold | ScopeKind::FixedTree | ScopeKind::Associative => {
+                rt_slot(heap, results, count.saturating_sub(1) as usize)?
+            }
+        })
+    }
+
+    /// Marks a task scope's outcome delivered in its handle (§10.7).
+    fn mark_scope_delivered(&self, heap: &mut Heap, scope: ScopeIdx) {
+        if let Some(handle) = self.ledger.with_scope(scope, |r| r.handle)
+            && handle.is_reference()
+        {
+            let truth = self.true_object;
+            let _ = rt_set_slot(heap, handle, task_scope::DELIVERED, truth);
+        }
+    }
+
+    /// A collection's or reduction's record is freed once its outcome is delivered (one-shot,
+    /// §11.6); a task scope's stays until its exit.
+    fn release_operation(&self, scope: ScopeIdx, kind: ScopeKind) {
+        if kind != ScopeKind::Forks
+            && let Some(credits) = self.ledger.free_scope(scope)
+        {
+            self.authority.return_tag_credits(credits);
+        }
+    }
+
+    /// The failure a structured operation delivers (D.5): a fresh instance of its failure class
+    /// with the retained child failures by position (when `children`; a task scope reuses its
+    /// recorded failures Array, so repeated deliveries share it, §10.7), the operation-level
+    /// failures apart, the omitted count, the incorporated cancellation and `cause` (a body's
+    /// error, §10.8). Row 7 of §27.6.10 (`DuringAggregateConstruction`, `Reporting`,
+    /// `AggregateBuild`) — or a heap that cannot allocate it — delivers the operation's
+    /// preallocated minimal failure instead, explicitly truncated, and every later delivery of
+    /// the outcome delivers it again.
+    fn structured_failure(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        scope: ScopeIdx,
+        cause: Oop,
+        children: bool,
+        cancellation: bool,
+    ) -> Result<Oop, VmError> {
+        let ledger = Arc::clone(&self.ledger);
+        let fallback = ledger.with_scope(scope, |r| r.fallback).unwrap_or(true);
+        if !fallback
+            && ledger
+                .check(
+                    InjectionPoint::DuringAggregateConstruction,
+                    AllocationClass::Reporting,
+                    FaultOperation::AggregateBuild,
+                )
+                .is_ok()
+        {
+            let mark = self.scratch.len();
+            self.scratch.push(cause);
+            let built = self.build_failure(heap, process, scope, mark, children, cancellation);
+            self.scratch.truncate(mark);
+            match built {
+                Ok(failure) => return Ok(failure),
+                Err(VmError::Allocation(_)) => {}
+                Err(e) => return Err(e),
+            }
+        }
+        // Row 7: the minimal failure preallocated at admission (no allocation from here).
+        let (minimal, total) = ledger
+            .with_scope_mut(scope, |r| {
+                r.fallback = true;
+                let total = r.aggregate.failures().len() as u64
+                    + u64::from(r.aggregate.omitted)
+                    + r.aggregate.operation_failures().len() as u64
+                    + u64::from(r.aggregate.omitted_operation);
+                (r.minimal_failure, total)
+            })
+            .ok_or(VmError::Layout("a delivery without its scope"))?;
+        if !minimal.is_reference() {
+            return Err(VmError::Layout(
+                "a structured operation without its minimal failure",
+            ));
+        }
+        let cause = if cause.is_null() { self.nil } else { cause };
+        rt_set_slot(
+            heap,
+            minimal,
+            structured_failure::OMITTED,
+            small(total.min(i64::MAX as u64) as i64),
+        )?;
+        rt_set_slot(heap, minimal, structured_failure::CAUSE, cause)?;
+        let truth = self.true_object;
+        rt_set_slot(heap, minimal, structured_failure::TRUNCATED, truth)?;
+        Ok(minimal)
+    }
+
+    /// Allocates and fills the full failure (see [`Self::structured_failure`]); `cause` is at
+    /// `self.scratch[cause_slot]`. Every allocation comes first; the aggregate is read after the
+    /// last one, so its descriptions are current when they are stored.
+    fn build_failure(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        scope: ScopeIdx,
+        cause_slot: usize,
+        children: bool,
+        cancellation: bool,
+    ) -> Result<Oop, VmError> {
+        let ledger = Arc::clone(&self.ledger);
+        let (kind, failures, operations, omitted, handle) = ledger
+            .with_scope(scope, |r| {
+                (
+                    r.kind,
+                    if children {
+                        r.aggregate.failures().len()
+                    } else {
+                        0
+                    },
+                    r.aggregate.operation_failures().len(),
+                    r.aggregate.omitted,
+                    r.handle,
+                )
+            })
+            .ok_or(VmError::Layout("a delivery without its scope"))?;
+        let class = self.require_class(failure_class(kind))?;
+        let cause = self.scratch[cause_slot];
+        let message = if cause.is_reference() {
+            let mut text = format!("the {} failed: ", kind_noun(kind));
+            text.push_str(&self.class_name_of(heap, cause));
+            text
+        } else {
+            format!(
+                "the {} failed: {} child failure(s), {} operation failure(s)",
+                kind_noun(kind),
+                failures + omitted as usize,
+                operations
+            )
+        };
+        let base = self.scratch.len();
+        let failure = self.new_exception(heap, process, class, &message)?;
+        self.scratch.push(failure);
+        let kind_symbol = self.intern(heap, process, kind.symbol().as_bytes())?;
+        self.scratch.push(kind_symbol);
+        // A task scope's recorded failures Array is built once and kept in its handle (§10.7).
+        let cached = if kind == ScopeKind::Forks && children && handle.is_reference() {
+            let current = ledger.with_scope(scope, |r| r.handle).unwrap_or(Oop::NULL);
+            let nil = self.nil;
+            rt_slot(heap, current, task_scope::FAILURES)
+                .ok()
+                .filter(|a| a.is_reference() && *a != nil)
+        } else {
+            None
+        };
+        let failures_array = match cached {
+            Some(array) => array,
+            None => self.new_array(heap, process, failures)?,
+        };
+        self.scratch.push(failures_array);
+        let positions = self.new_array(heap, process, failures)?;
+        self.scratch.push(positions);
+        let operation_array = self.new_array(heap, process, operations)?;
+        self.scratch.push(operation_array);
+        let description = if cancellation {
+            let class = self.require_class(w::CANCELLATION_DESCRIPTION)?;
+            let tag = self.alloc_tag(process)?;
+            let description = self.alloc(
+                heap,
+                process,
+                AllocRequest::pointers(class, cancellation_description::SLOT_COUNT)
+                    .with_tag(tag)
+                    .in_class(AllocationClass::Reporting),
+            )?;
+            let nil = self.nil;
+            rt_set_slot(heap, description, cancellation_description::REASON, nil)?;
+            rt_set_slot(
+                heap,
+                description,
+                cancellation_description::ORIGIN,
+                small(Pid(process.pid).as_small()),
+            )?;
+            heap.set_tag(description, Tag::VALUE);
+            description
+        } else {
+            self.nil
+        };
+        // No allocation below.
+        let (failure, kind_symbol, failures_array, positions, operation_array) = (
+            self.scratch[base],
+            self.scratch[base + 1],
+            self.scratch[base + 2],
+            self.scratch[base + 3],
+            self.scratch[base + 4],
+        );
+        self.scratch.truncate(base);
+        let cause = self.scratch[cause_slot];
+        let nil = self.nil;
+        let entries = ledger
+            .with_scope(scope, |r| {
+                let failures: Vec<FailureEntry> = r.aggregate.failures().to_vec();
+                let operations: Vec<FailureEntry> = r.aggregate.operation_failures().to_vec();
+                (
+                    failures,
+                    operations,
+                    r.aggregate.omitted_operation,
+                    r.handle,
+                )
+            })
+            .ok_or(VmError::Layout("a delivery without its scope"))?;
+        let (child_entries, operation_entries, omitted_operations, handle) = entries;
+        let encode = |entry: &FailureEntry| {
+            if entry.description.is_null() {
+                Oop::small_integer(entry.minimal.pack()).unwrap_or(nil)
+            } else {
+                entry.description
+            }
+        };
+        if cached.is_none() {
+            for (i, entry) in child_entries.iter().take(failures).enumerate() {
+                rt_set_slot(heap, failures_array, i, encode(entry))?;
+            }
+            heap.set_tag(failures_array, Tag::VALUE);
+            if kind == ScopeKind::Forks && children && handle.is_reference() {
+                rt_set_slot(heap, handle, task_scope::FAILURES, failures_array)?;
+            }
+        }
+        for (i, entry) in child_entries.iter().take(failures).enumerate() {
+            rt_set_slot(
+                heap,
+                positions,
+                i,
+                small(entry.minimal.position.min(i64::MAX as u64) as i64),
+            )?;
+        }
+        heap.set_tag(positions, Tag::VALUE);
+        for (i, entry) in operation_entries.iter().enumerate() {
+            rt_set_slot(heap, operation_array, i, encode(entry))?;
+        }
+        heap.set_tag(operation_array, Tag::VALUE);
+        let truncated = omitted > 0 || omitted_operations > 0;
+        let truncated = self.boolean(truncated);
+        let cause = if cause.is_reference() { cause } else { nil };
+        for (slot, value) in [
+            (structured_failure::CAUSE, cause),
+            (structured_failure::KIND, kind_symbol),
+            (structured_failure::FAILURES, failures_array),
+            (structured_failure::POSITIONS, positions),
+            (structured_failure::OPERATION_FAILURES, operation_array),
+            (
+                structured_failure::OMITTED,
+                small(i64::from(if children { omitted } else { 0 })),
+            ),
+            (structured_failure::TRUNCATED, truncated),
+            (structured_failure::CANCELLATION, description),
+        ] {
+            rt_set_slot(heap, failure, slot, value)?;
+        }
+        Ok(failure)
+    }
+}
+
+/// The noun of a failure message.
+fn kind_noun(kind: ScopeKind) -> &'static str {
+    match kind {
+        ScopeKind::Forks => "task scope",
+        ScopeKind::Collect | ScopeKind::Do | ScopeKind::CollectTransfer => "parallel collection",
+        ScopeKind::Fold | ScopeKind::FixedTree | ScopeKind::Associative => "parallel reduction",
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Collections and reductions (F.1–F.6)
+// ---------------------------------------------------------------------------------------------
+
+/// `Collection >> privateParallel: aBlock kind: aSymbol plan: aPlanOrNil` and `ValueSequence`'s
+/// (`collectionRun`, ADR-018 F.2–F.5): an Array receiver (the method body converts any other
+/// with `asArray`); `#collect`, `#do` or `#collectTransfer`.
+pub fn prim_collection_run(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let receiver = call.receiver(process);
+    if !interp.is_instance_of_well_known(heap, receiver, w::ARRAY) {
+        return Ok(PrimResult::Fail);
+    }
+    let selector = call.arg(process, 1);
+    let kind = if symbol_is(heap, selector, b"collect") {
+        ScopeKind::Collect
+    } else if symbol_is(heap, selector, b"do") {
+        ScopeKind::Do
+    } else if symbol_is(heap, selector, b"collectTransfer") {
+        // Transfer collections arrive with WS-F3.5: until then the method body refuses them.
+        return Ok(PrimResult::Fail);
+    } else {
+        return interp.signal_from_primitive(
+            heap,
+            process,
+            call,
+            global_names::INVALID_ARGUMENT,
+            "a parallel collection operation is #collect, #do or #collectTransfer",
+        );
+    };
+    admit_operation(interp, heap, process, call, kind, None, 2)
+}
+
+/// `Collection >> privateReduce: aBlock initial: anObject structure: aSymbol plan: aPlanOrNil`
+/// and `ValueSequence`'s (`reductionRun`, ADR-018 F.6): `#fold`, `#fixedTree` or `#associative`
+/// (the fixed tree in M4).
+pub fn prim_reduction_run(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let receiver = call.receiver(process);
+    if !interp.is_instance_of_well_known(heap, receiver, w::ARRAY) {
+        return Ok(PrimResult::Fail);
+    }
+    let structure = call.arg(process, 2);
+    let kind = if symbol_is(heap, structure, b"fold") {
+        ScopeKind::Fold
+    } else if symbol_is(heap, structure, b"fixedTree") {
+        ScopeKind::FixedTree
+    } else if symbol_is(heap, structure, b"associative") {
+        ScopeKind::Associative
+    } else {
+        return interp.signal_from_primitive(
+            heap,
+            process,
+            call,
+            global_names::INVALID_ARGUMENT,
+            "a parallel reduction's structure is #fold, #fixedTree or #associative",
+        );
+    };
+    admit_operation(interp, heap, process, call, kind, Some(1), 3)
+}
+
+/// The one admission of a collection or reduction (F.2; Companion §4.4) and the materialisation
+/// of its ready positions (G.1's interim), then the join frame. `initial_arg` is a reduction's
+/// `initial` argument index, `plan_arg` the plan's.
+fn admit_operation(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    kind: ScopeKind,
+    initial_arg: Option<usize>,
+    plan_arg: usize,
+) -> Out {
+    if process.txn.is_some() {
+        return interp.signal_from_primitive(
+            heap,
+            process,
+            call,
+            global_names::TRANSACTION_EFFECT_ERROR,
+            "a parallel collection or reduction inside a transaction (§10.6, §11.9.6)",
+        );
+    }
+    let block = call.arg(process, 0);
+    let operands = if kind.is_reduction() { 2 } else { 1 };
+    let takes_authority = match interp.block_arity(heap, block) {
+        Some(n) if n == operands => false,
+        Some(n) if n == operands + 1 => true,
+        _ => {
+            let message = if kind.is_reduction() {
+                "a reduction's block takes two arguments, and optionally its ChildAuthority"
+            } else {
+                "a collection's block takes one argument, and optionally its ChildAuthority"
+            };
+            return interp.signal_from_primitive(
+                heap,
+                process,
+                call,
+                global_names::INVALID_ARGUMENT,
+                message,
+            );
+        }
+    };
+    // The positions: the receiver's elements in order, read through the barrier (§11.2).
+    let receiver = call.receiver(process);
+    let n = interp.logical_len(heap, receiver);
+    let elements = match read_arguments(interp, heap, process, receiver, n) {
+        Ok(elements) => elements,
+        Err(f) => return Ok(crate::primitives::fault(interp, heap, process, call, f)),
+    };
+    if n == 0 {
+        // Empty input invokes nothing — after the operation's own cancellation point (F.2,
+        // F-34.3-079): a deliverable request is delivered, a masked one stays pending.
+        if process.accept_cancellation() {
+            process.stack.truncate(call.base - 1);
+            return Ok(PrimResult::Control(interp.unwind(
+                heap,
+                process,
+                Pending::Terminate(Termination::Cancelled),
+            )));
+        }
+        return match (kind, initial_arg) {
+            (_, Some(initial)) => ret(call.arg(process, initial)),
+            (ScopeKind::Do, _) => ret(receiver),
+            _ => ret(interp.new_array(heap, process, 0)?),
+        };
+    }
+    let count = n as u32;
+    let topology = match kind {
+        ScopeKind::Fold => Topology::fold(count),
+        ScopeKind::FixedTree | ScopeKind::Associative => Topology::fixed_tree(count),
+        _ => Topology::collection(count),
+    };
+    // The leaves: a reduction's input Array holds `initial` first (Topology's LEAF 0).
+    let mark = interp.scratch.len();
+    if let Some(initial) = initial_arg {
+        interp.scratch.push(call.arg(process, initial));
+    }
+    interp.scratch.extend_from_slice(&elements);
+    drop(elements);
+    let leaves = interp.scratch.len() - mark;
+    let out = admit_positions(
+        interp,
+        heap,
+        process,
+        call,
+        kind,
+        topology,
+        mark,
+        leaves,
+        takes_authority,
+        plan_arg,
+    );
+    interp.scratch.truncate(mark);
+    out
+}
+
+/// The admission proper over the leaves rooted at `interp.scratch[mark..mark + leaves]`.
+#[allow(clippy::too_many_arguments)]
+fn admit_positions(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    kind: ScopeKind,
+    topology: Topology,
+    mark: usize,
+    leaves: usize,
+    takes_authority: bool,
+    plan_arg: usize,
+) -> Out {
+    let ledger = Arc::clone(&interp.ledger);
+    let count = topology.len() as u32;
+    // The pid block: position i is pid base + i from acceptance on (F.2).
+    let Some(base) = interp.sched.next_pids(u64::from(count)).map(Pid) else {
+        return interp.signal_well_known_from_primitive(
+            heap,
+            process,
+            call,
+            w::RESOURCE_EXHAUSTED,
+            "the pid space is exhausted",
+        );
+    };
+    // The common template, built once and judged for the structured recipient (F.2, B.4).
+    let closure_slot = interp.scratch.len();
+    interp.scratch.push(call.arg(process, 0));
+    let plan = match capture::resolve_plan(
+        interp,
+        heap,
+        call.arg(process, 0),
+        call.arg(process, plan_arg),
+    )? {
+        Ok(plan) => plan,
+        Err(PlanError::Borrowing | PlanError::Allocating) => {
+            return interp.signal_well_known_from_primitive(
+                heap,
+                process,
+                call,
+                w::INVALID_CAPTURE,
+                "plans with borrow or allocation requests arrive with ADR-018's round 2 (WS-F3.6)",
+            );
+        }
+        Err(_) => {
+            return interp.signal_well_known_from_primitive(
+                heap,
+                process,
+                call,
+                w::INVALID_CAPTURE,
+                "the callback cannot be invoked: every mutable capture needs a snapshot and every plan name must resolve to one binding",
+            );
+        }
+    };
+    let closure = call.arg(process, 0);
+    let built =
+        match capture::build_template_structured(interp, heap, process, closure, &plan, base)? {
+            Ok(built) => built,
+            Err(TemplateError::Boundary(violation)) => {
+                return interp.signal_well_known_from_primitive(
+                    heap,
+                    process,
+                    call,
+                    w::BOUNDARY_VIOLATION,
+                    violation.describe(),
+                );
+            }
+            Err(TemplateError::NonLocalReturn) => {
+                return Err(VmError::Layout("a structured template rejected a return"));
+            }
+        };
+    let callable = interp.structured_callable(heap, process, closure_slot, built)?;
+    interp.scratch.push(callable);
+    let callable_slot = interp.scratch.len() - 1;
+    // Each leaf is crossing data for the invocation that takes it (§7.1, F.2).
+    let mut consumers = vec![0u32; leaves];
+    for (position, operands) in topology.operands.iter().enumerate() {
+        for &operand in operands {
+            if operand != NO_POSITION && operand & LEAF != 0 {
+                consumers[(operand & !LEAF) as usize] = position as u32;
+            }
+        }
+    }
+    for (leaf, &consumer) in consumers.iter().enumerate() {
+        let value = interp.scratch[mark + leaf];
+        if let Err(violation) = validate_structured(
+            heap,
+            &interp.authority,
+            value,
+            Pid(base.0 + u64::from(consumer)),
+            &[],
+        ) {
+            return interp.signal_well_known_from_primitive(
+                heap,
+                process,
+                call,
+                w::BOUNDARY_VIOLATION,
+                violation.describe(),
+            );
+        }
+    }
+    let bindings = interp.binding_snapshot(heap, process)?;
+    interp.scratch.push(bindings);
+    let bindings_slot = interp.scratch.len() - 1;
+    // The runtime-internal checkpoint before admission (I): a hold establishes nothing.
+    if let Some(out) =
+        interp.runtime_checkpoint(heap, process, call, "collectionBeforeAdmission", true)
+    {
+        return out;
+    }
+    // Reserve, row 1 around it: the scope record with its aggregate, the tag credits (D.2).
+    let exhausted = |interp: &mut Interpreter, heap: &mut Heap, process: &mut Process, what| {
+        interp.signal_well_known_from_primitive(heap, process, call, w::RESOURCE_EXHAUSTED, what)
+    };
+    if ledger
+        .check(
+            InjectionPoint::BeforeCompoundAcceptance,
+            AllocationClass::Admission,
+            FaultOperation::CollectionAdmit,
+        )
+        .is_err()
+    {
+        return exhausted(
+            interp,
+            heap,
+            process,
+            "the operation's admission bookkeeping could not be allocated",
+        );
+    }
+    // A transfer collection takes one endpoint record per position (F.5; open question 8).
+    let endpoints = if kind == ScopeKind::CollectTransfer {
+        count
+    } else {
+        0
+    };
+    let Ok(mut reservation) = ledger.reserve(Plan {
+        scopes: 1,
+        endpoints,
+        ..Plan::default()
+    }) else {
+        return exhausted(
+            interp,
+            heap,
+            process,
+            "the admission ledger has no scope or endpoint record left (--ledger-aggregates, --ledger-endpoints)",
+        );
+    };
+    if interp.authority.reserve_tag_credits(count).is_err() {
+        drop(reservation);
+        return exhausted(
+            interp,
+            heap,
+            process,
+            "the tag space is exhausted (ADR-018 G.3)",
+        );
+    }
+    if ledger
+        .check(
+            InjectionPoint::BeforeCompoundAcceptance,
+            AllocationClass::Application,
+            FaultOperation::CollectionAdmit,
+        )
+        .is_err()
+    {
+        drop(reservation);
+        interp.authority.return_tag_credits(count);
+        return exhausted(
+            interp,
+            heap,
+            process,
+            "the operation's result storage could not be allocated",
+        );
+    }
+    // The input snapshot, the result Array and the minimal failure.
+    let allocated = (|| -> Result<(), VmError> {
+        let array = interp.require_class(w::ARRAY)?;
+        let inputs = interp.alloc(
+            heap,
+            process,
+            AllocRequest::pointers(array, leaves)
+                .with_tag(Tag::RUNTIME)
+                .in_class(AllocationClass::Admission),
+        )?;
+        for i in 0..leaves {
+            let value = interp.scratch[mark + i];
+            rt_set_slot(heap, inputs, i, value)?;
+        }
+        interp.scratch.push(inputs);
+        let results = match kind {
+            // In the invoker's selected allocation domain (§11.4).
+            ScopeKind::Collect => interp.new_array(heap, process, count as usize)?,
+            // A transfer collection's result collection is allocated at its handoff (F.5).
+            ScopeKind::Do | ScopeKind::CollectTransfer => interp.nil,
+            // A reduction's node results wait in runtime-protected storage (F.6).
+            _ => interp.alloc(
+                heap,
+                process,
+                AllocRequest::pointers(array, count as usize)
+                    .with_tag(Tag::RUNTIME)
+                    .in_class(AllocationClass::Admission),
+            )?,
+        };
+        interp.scratch.push(results);
+        let minimal = interp.preallocate_minimal_failure(heap, process, kind)?;
+        interp.scratch.push(minimal);
+        Ok(())
+    })();
+    if let Err(e) = allocated {
+        drop(reservation);
+        interp.authority.return_tag_credits(count);
+        return Err(e);
+    }
+    let top = interp.scratch.len();
+    let (inputs, results, minimal) = (
+        interp.scratch[top - 3],
+        interp.scratch[top - 2],
+        interp.scratch[top - 1],
+    );
+    let results = if results == interp.nil {
+        Oop::NULL
+    } else {
+        results
+    };
+    // Acceptance: every position is an obligation of the operation from here on — for a
+    // transfer collection with its private endpoint, received by the invoking domain (§11.9.1:
+    // the actor's for a turn).
+    let recipient = match process.authority.actor {
+        Some(actor) => EndpointRecipient::Actor(actor),
+        None => EndpointRecipient::Process(Pid(process.pid)),
+    };
+    let endpoints = (0..endpoints)
+        .map(|_| {
+            ledger.accept_endpoint(
+                &mut reservation,
+                EndpointInit {
+                    recipient,
+                    handle: Oop::NULL,
+                },
+            )
+        })
+        .collect();
+    let scope = ledger.accept_scope(
+        &mut reservation,
+        ScopeInit {
+            kind,
+            owner: Pid(process.pid),
+            owner_actor: process.authority.actor,
+            band: interp.base_priority(process),
+            pool: interp.pool_of(process),
+            cancel: Arc::new(AtomicBool::new(false)),
+            base_pid: base,
+            topology,
+            credits: count,
+            endpoints,
+            handle: Oop::NULL,
+            results,
+            inputs,
+            minimal_failure: minimal,
+            callable: interp.scratch[callable_slot],
+            bindings: interp.scratch[bindings_slot],
+            receiver: call.receiver(process),
+        },
+    );
+    drop(reservation);
+    // The join frame over the receiver and arguments; the invocations start beneath it.
+    push_join(interp, process, call, scope);
+    interp.materialise_ready(heap, process, scope, takes_authority)?;
+    Ok(PrimResult::Pushed)
+}
+
+impl Interpreter {
+    /// Starts the ready positions of `scope` through its drivers (ADR-018 G.1; WS-A7): at
+    /// admission — `creator` the owner — the operation gets as many drivers as its pool has
+    /// workers (one in reference mode); a settlement that makes a position ready (F.6) —
+    /// `creator` the settled member — re-enqueues one if none is live. The drivers, entries of
+    /// the scheduler's bands that are not processes, claim and materialise the positions when
+    /// they are picked (`Executor`'s driver dispatch, [`Interpreter::materialise_claimed`]);
+    /// nothing is materialised here, and `heap` and `takes_authority`, which the interim
+    /// materialisation took, are read by the driver.
+    pub(crate) fn materialise_ready(
+        &mut self,
+        heap: &mut Heap,
+        creator: &mut Process,
+        scope: ScopeIdx,
+        takes_authority: bool,
+    ) -> Result<(), VmError> {
+        let _ = (heap, takes_authority);
+        let Some((band, pool)) = self.ledger.with_scope(scope, |r| (r.band, r.pool)) else {
+            return Ok(());
+        };
+        let readiness = creator.invocation.is_some_and(|(s, _)| s == scope);
+        let want = if readiness {
+            1
+        } else {
+            self.sched.pool_workers(pool)
+        };
+        self.sched.request_drivers(scope, want, band, pool);
+        Ok(())
+    }
+
+    /// Materialises the positions of `scope` a driver claimed (ADR-018 G.1, F.3): each in turn
+    /// through [`materialise_invocation`](Self::materialise_invocation), so a driver keeps no
+    /// claimed position unstarted; when one fails with a fault, the rest of the claim settles
+    /// cancelled without running (every claimed position settles, §27.6.7) and the fault is
+    /// answered. `anchor` is rooted across the allocations (a driver has no process of its own).
+    pub(crate) fn materialise_claimed(
+        &mut self,
+        heap: &mut Heap,
+        anchor: &mut Process,
+        scope: ScopeIdx,
+        claimed: &[u32],
+        takes_authority: bool,
+    ) -> Result<(), VmError> {
+        for (k, &position) in claimed.iter().enumerate() {
+            if let Err(error) =
+                self.materialise_invocation(heap, anchor, scope, position, takes_authority)
+            {
+                for &rest in &claimed[k + 1..] {
+                    self.settle_unstarted(scope, rest);
+                }
+                return Err(error);
+            }
+        }
+        Ok(())
+    }
+
+    /// Materialises the claimed position `position` of `scope` (ADR-018 F.3; the interface of
+    /// G.1's drivers, with [`mt_ledger::Ledger::claim_positions`]): a process with pid
+    /// `base + position`, polling the operation's word as its own, sticky (E.4), in the owner's
+    /// band and pool, with the inheritable bindings of the operation's snapshot,
+    /// `Process.invocation` naming the position, entering `SafeCallable >> privateCallback:` —
+    /// or `privateCallback:with:`, `privateCallback:with:with:` — on the common callable with the
+    /// position's operands (and a fresh `ChildAuthority` when the block takes one), which
+    /// arrives at `#callbackStarted` before the callback runs. Once the word is set the position
+    /// settles cancelled without running; a materialisation the runtime cannot complete — row 2
+    /// of §27.6.10 (`AfterChildAcceptance`, `Application`, `CollectionInvoke`) or a heap that
+    /// cannot allocate the process — is an operation-level failure: the word is set, the
+    /// positions that never started settle cancelled, this one included (Companion §4.5).
+    /// `creator` — the owner at admission, the settled member at readiness — stays rooted.
+    pub fn materialise_invocation(
+        &mut self,
+        heap: &mut Heap,
+        creator: &mut Process,
+        scope: ScopeIdx,
+        position: u32,
+        takes_authority: bool,
+    ) -> Result<(), VmError> {
+        match self.try_materialise(heap, creator, scope, position, takes_authority) {
+            Ok(()) => Ok(()),
+            Err(error) => {
+                // A claimed position always settles (§27.6.7): a materialisation that failed is
+                // an operation-level failure — an application exhaustion for a heap that refused
+                // it, which is not fatal to anyone, a fault reported after the settlement for
+                // anything else.
+                let exhausted = matches!(error, VmError::Allocation(_));
+                let reason = if exhausted {
+                    Reason::ApplicationExhaustion
+                } else {
+                    Reason::VmFault
+                };
+                let owner = self.ledger.with_scope(scope, |r| r.owner.0).unwrap_or(0);
+                let entry = FailureEntry {
+                    minimal: MinimalFailure::new(reason, owner).with_flag(flags::DETAIL_OMITTED),
+                    description: Oop::NULL,
+                };
+                self.cancel_structured(scope, CancelSource::Operation(entry));
+                self.settle_unstarted(scope, position);
+                if exhausted { Ok(()) } else { Err(error) }
+            }
+        }
+    }
+
+    fn try_materialise(
+        &mut self,
+        heap: &mut Heap,
+        creator: &mut Process,
+        scope: ScopeIdx,
+        position: u32,
+        takes_authority: bool,
+    ) -> Result<(), VmError> {
+        let ledger = Arc::clone(&self.ledger);
+        let Some((word, cancelled, base, band, pool, operands, owner, transfer)) = ledger
+            .with_scope(scope, |r| {
+                (
+                    Arc::clone(&r.cancel),
+                    r.is_cancelled(),
+                    r.base_pid,
+                    r.band,
+                    r.pool,
+                    r.operands.get(position as usize).copied(),
+                    r.owner,
+                    r.endpoints.get(position as usize).copied(),
+                )
+            })
+        else {
+            return Ok(());
+        };
+        let Some(operands) = operands else {
+            return Err(VmError::Layout("a claimed position outside its operation"));
+        };
+        if cancelled {
+            self.settle_unstarted(scope, position);
+            return Ok(());
+        }
+        let failed_to_start = ledger
+            .check(
+                InjectionPoint::AfterChildAcceptance,
+                AllocationClass::Application,
+                FaultOperation::CollectionInvoke,
+            )
+            .is_err();
+        let pid = Pid(base.0 + u64::from(position));
+        let child = if failed_to_start {
+            None
+        } else {
+            match self.new_child_process(heap, creator, pid, Arc::clone(&word), band) {
+                Ok(child) => Some(child),
+                Err(VmError::Allocation(_)) => None,
+                Err(e) => return Err(e),
+            }
+        };
+        let Some(mut child) = child else {
+            // An operation-level failure (Companion §4.5): the operation is cancelled, the
+            // positions that never started settle cancelled — this one included.
+            let entry = FailureEntry {
+                minimal: MinimalFailure::new(Reason::ApplicationExhaustion, owner.0)
+                    .with_flag(flags::DETAIL_OMITTED),
+                description: Oop::NULL,
+            };
+            self.cancel_structured(scope, CancelSource::Operation(entry));
+            self.settle_unstarted(scope, position);
+            return Ok(());
+        };
+        if ledger.spend_scope_credit(scope) {
+            self.credit_materialised(&mut child);
+        }
+        child.cancel = Cancellation::sticky(word);
+        child.invocation = Some((scope, position));
+        child.priority = band;
+        child.transfer_endpoint = transfer;
+        let mark = self.scratch.len();
+        if takes_authority {
+            let mut roots: [&mut dyn Roots; 2] = [creator, &mut child];
+            let authority = self.new_child_authority(heap, &mut roots, pid)?;
+            self.scratch.push(authority);
+        }
+        // Nothing allocates from here to the spawn: the record's oops stay current.
+        let Some((callable, inputs, results, bindings)) =
+            ledger.with_scope(scope, |r| (r.callable, r.inputs, r.results, r.bindings))
+        else {
+            self.scratch.truncate(mark);
+            return Ok(());
+        };
+        self.inherit_bindings(heap, &mut child, bindings)?;
+        child.stack.push(callable);
+        let mut nargs = 0;
+        for operand in operands {
+            if operand == NO_POSITION {
+                continue;
+            }
+            let value = if operand & LEAF != 0 {
+                rt_slot(heap, inputs, (operand & !LEAF) as usize)?
+            } else {
+                rt_slot(heap, results, operand as usize)?
+            };
+            child.stack.push(value);
+            nargs += 1;
+        }
+        if takes_authority {
+            child.stack.push(self.scratch[mark]);
+            nargs += 1;
+        }
+        self.scratch.truncate(mark);
+        // The corpus entry method (I: `#callbackStarted` first); a hand-built image without it
+        // enters the callable directly.
+        let entry = callback_selector(nargs)
+            .and_then(|name| self.symbol_named(heap, name))
+            .map(|selector| {
+                self.class_of(heap, callable)
+                    .and_then(|class| self.lookup_method(heap, class, selector))
+            })
+            .transpose()?
+            .flatten();
+        match entry {
+            Some(method) => {
+                crate::send::activate_method(self, heap, &mut child, method, nargs, Marker::None)?
+            }
+            None => activate_safe_callable_for(self, heap, &mut child, nargs, Some(creator))?,
+        }
+        self.sched.spawn(Box::new(child), band, pool);
+        Ok(())
+    }
+
+    /// Settles a claimed position that never started cancelled (Companion §4.5): its leases
+    /// return, its tag credit stays with the operation, which hands it back when its record is
+    /// freed.
+    fn settle_unstarted(&self, scope: ScopeIdx, position: u32) {
+        self.return_all(Holder::Invocation(scope, position));
+        let sched = Arc::clone(&self.sched);
+        self.ledger.settle_member(
+            scope,
+            position,
+            &Settled::Cancelled(Oop::NULL),
+            |pid| {
+                sched.wake(pid);
+            },
+            |waiters| sched.wake_all(waiters),
+        );
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Settlement support for the executor (D.3, D.6, E.7, F.4, F.6)
+// ---------------------------------------------------------------------------------------------
+
+/// How a structured child's result is judged at its result assembly (E.7, F.4, F.6).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ResultRule {
+    /// Not a structured child: a future's result, for repeated sharing (§9.4).
+    Repeated,
+    /// A fork's result, a collection's, a reduction's root: for the invoker
+    /// (`validate_result`).
+    Invoker(Principal),
+    /// A reduction's intermediate: for the invocation that consumes it (`validate_structured`,
+    /// §12.6).
+    Consumer(Pid),
+    /// A `parallelDo:` callback's result, discarded (§11.4).
+    Discard,
+}
+
+impl Interpreter {
+    /// The rule `process`'s result is judged by (see [`ResultRule`]).
+    pub fn result_rule(&self, process: &Process) -> ResultRule {
+        let ledger = &self.ledger;
+        let scope = match (process.invocation, process.child) {
+            (Some((scope, position)), _) => Some((scope, Some(position))),
+            (None, Some(idx)) => ledger.fork_of(idx).map(|(scope, _)| (scope, None)),
+            (None, None) => None,
+        };
+        let Some((scope, position)) = scope else {
+            return ResultRule::Repeated;
+        };
+        ledger
+            .with_scope(scope, |r| {
+                let invoker = ResultRule::Invoker(Principal {
+                    pid: r.owner.0,
+                    actor: r.owner_actor,
+                });
+                match (r.kind, position) {
+                    (ScopeKind::Do, _) => ResultRule::Discard,
+                    (kind, Some(position)) if kind.is_reduction() => {
+                        match r.consumer.get(position as usize).copied() {
+                            Some(consumer) if consumer != NO_POSITION => {
+                                ResultRule::Consumer(Pid(r.base_pid.0 + u64::from(consumer)))
+                            }
+                            _ => invoker,
+                        }
+                    }
+                    _ => invoker,
+                }
+            })
+            .unwrap_or(ResultRule::Repeated)
+    }
+
+    /// Judges a structured child's `result` by `rule` (B.4): `Ok` when it may reach its
+    /// recipient.
+    pub fn judge_result(
+        &self,
+        heap: &Heap,
+        result: Oop,
+        rule: ResultRule,
+    ) -> Result<(), mt_authority::boundary::Violation> {
+        match rule {
+            ResultRule::Repeated => mt_authority::boundary::validate(
+                heap,
+                &self.authority,
+                result,
+                mt_authority::Recipient::Repeated,
+                mt_authority::boundary::Mode::RepeatedSharing,
+            ),
+            ResultRule::Invoker(invoker) => validate_result(heap, &self.authority, result, invoker),
+            ResultRule::Consumer(pid) => {
+                validate_structured(heap, &self.authority, result, pid, &[])
+            }
+            ResultRule::Discard => Ok(()),
+        }
+    }
+
+    /// The settlement of member `position` of `scope` with `outcome`, after its leases returned
+    /// and — for a fork — its outcome was published (D.3; inside settlement proper, allocating
+    /// nothing): a collection's or reduction's result is written into its slot of the result
+    /// Array by the runtime (F.4: the invoker cannot read the Array before the operation
+    /// returns), then the scope records it (aggregate, word, readiness, count, owner's wake).
+    /// Answers a reduction position this made ready.
+    pub fn settle_structured_member(
+        &self,
+        heap: &mut Heap,
+        scope: ScopeIdx,
+        position: u32,
+        outcome: &Settled,
+    ) -> Option<u32> {
+        if let Settled::Succeeded(value) = outcome
+            && let Some(results) = self
+                .ledger
+                .with_scope(scope, |r| match r.kind {
+                    ScopeKind::Collect
+                    | ScopeKind::Fold
+                    | ScopeKind::FixedTree
+                    | ScopeKind::Associative => Some(r.results),
+                    _ => None,
+                })
+                .flatten()
+            && results.is_reference()
+        {
+            let _ = rt_set_slot(heap, results, position as usize, *value);
+        }
+        let sched = Arc::clone(&self.sched);
+        self.ledger
+            .settle_member(
+                scope,
+                position,
+                outcome,
+                |pid| {
+                    sched.wake(pid);
+                },
+                |waiters| sched.wake_all(waiters),
+            )
+            .and_then(|done| done.ready)
+    }
+
+    /// Whether `scope`'s block takes a `ChildAuthority` beyond its operands.
+    pub(crate) fn takes_authority(&self, heap: &Heap, scope: ScopeIdx) -> bool {
+        self.ledger
+            .with_scope(scope, |r| (r.kind, r.callable))
+            .and_then(|(kind, callable)| {
+                let arity = rt_int(heap, callable, mt_core::layout::safe_callable::ARITY).ok()?;
+                let operands = if kind.is_reduction() { 2 } else { 1 };
+                Some(arity > operands)
+            })
+            .unwrap_or(false)
+    }
+
+    /// D.6: the structured operations `pid` owns when it ended fatally (`Step::Error`) are
+    /// cancelled and closed — their members woken —, and the settlement waits until every member
+    /// has settled: `Some(reason)` to park on (the settlement registered as the scope's waiter),
+    /// `None` once nothing is unsettled, the records then freed (their recorded outcomes dropped:
+    /// no continuation of the owner observes them) and their tag credits handed back.
+    pub fn settle_owned_operations(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        pid: Pid,
+    ) -> Option<WaitReason> {
+        let owned = self.ledger.scopes_owned_by(pid);
+        if owned.is_empty() {
+            return None;
+        }
+        for &scope in &owned {
+            self.ledger.close_scope(scope);
+            self.cancel_structured(scope, CancelSource::Fatal);
+        }
+        for &scope in &owned {
+            if self.ledger.scope_state(scope) != Some(ScopeState::Settled)
+                && self.ledger.push_scope_waiter(scope, pid)
+            {
+                return Some(WaitReason::Scope(scope));
+            }
+        }
+        for scope in owned {
+            // A transfer collection's endpoints are abandoned and its escrowed units discarded
+            // (§11.9.4) before its record goes.
+            self.dispose_endpoints(heap, process, scope);
+            if let Some(credits) = self.ledger.free_scope(scope) {
+                self.authority.return_tag_credits(credits);
+            }
+        }
+        None
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Child authorities and diagnostics
+// ---------------------------------------------------------------------------------------------
+
+/// `ChildAuthority >> allocationNamed:`, `allocations`, `leases` (`childAuthorityAt`, ADR-018
+/// E.1): the holder only (`OwnershipError`); round 1's authorities hold no lease, so
+/// `allocations` and `leases` answer empty Arrays and `allocationNamed:` signals `KeyNotFound`.
+/// WS-F3.6 fills them with the plan's leases.
+pub fn prim_child_authority_at(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let authority = call.receiver(process);
+    if !interp.is_instance_of_well_known(heap, authority, w::CHILD_AUTHORITY) {
+        return Ok(PrimResult::Fail);
+    }
+    if owner_slot(heap, authority, child_authority::HOLDER) != Some(process.pid) {
+        return interp.signal_well_known_from_primitive(
+            heap,
+            process,
+            call,
+            w::OWNERSHIP_ERROR,
+            "a ChildAuthority is usable by its holder only (§7.5)",
+        );
+    }
+    if call.arity == 1 {
+        return interp.signal_from_primitive(
+            heap,
+            process,
+            call,
+            "KeyNotFound",
+            "the plan named no allocation lease so",
+        );
+    }
+    ret(interp.new_array(heap, process, 0)?)
+}
+
+/// `RuntimeDiagnostics class >> scopes` (`scopesSnapshot`, ADR-018 K): a read-only Array of
+/// read-only rows `{ kind. state. ownerPid. positions. unsettled. cancelled }`, one per live task
+/// scope, collection or reduction — counts and pids, never contents.
+pub fn prim_scopes_snapshot(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    let rows = interp.ledger.scopes_snapshot();
+    let outer = interp.new_array(heap, process, rows.len())?;
+    let mark = interp.scratch.len();
+    interp.scratch.push(outer);
+    for (i, row) in rows.iter().enumerate() {
+        let kind = interp.intern(heap, process, row.kind.symbol().as_bytes())?;
+        interp.scratch.push(kind);
+        let state = interp.intern(heap, process, row.state.symbol().as_bytes())?;
+        interp.scratch.push(state);
+        let array = interp.new_array(heap, process, 6)?;
+        let state = interp.scratch.pop().expect("pushed above");
+        let kind = interp.scratch.pop().expect("pushed above");
+        let cancelled = interp.boolean(row.cancelled);
+        for (slot, value) in [
+            (0, kind),
+            (1, state),
+            (2, small(row.owner.as_small())),
+            (3, small(i64::from(row.positions))),
+            (4, small(i64::from(row.unsettled))),
+            (5, cancelled),
+        ] {
+            rt_set_slot(heap, array, slot, value)?;
+        }
+        heap.set_tag(array, Tag::VALUE);
+        let outer = interp.scratch[mark];
+        rt_set_slot(heap, outer, i, array)?;
+    }
+    let outer = interp.scratch[mark];
+    interp.scratch.truncate(mark);
+    heap.set_tag(outer, Tag::VALUE);
+    ret(outer)
+}
+
+// ---------------------------------------------------------------------------------------------
+// Not in round 1
+// ---------------------------------------------------------------------------------------------
+
+/// The interim answer of the primitives ADR-018's round 2 fills: fail into the method body.
 fn unavailable() -> Out {
     Ok(PrimResult::Fail)
 }
 
-/// `TaskScope class >> privateRun: aBlock` (`scopeRun`, ADR-018 E.2, E.6): admits the scope
-/// with its aggregate, activates the block above the scope's exit frame and answers the
-/// block's value after exit. Fails into its body until WS-F3.
-pub fn prim_scope_run(_: &mut Interpreter, _: &mut Heap, _: &mut Process, _: &PrimCall) -> Out {
-    unavailable()
-}
-
-/// `TaskScope >> privateFork: aBlock plan: aPlanOrNil` and `privateForkAll:plan:`
-/// (`scopeFork`, ADR-018 E.3, B.3): one compound acceptance per fork, or of every block of
-/// `forkAll:`. Fails into its body until WS-F3.
-pub fn prim_scope_fork(_: &mut Interpreter, _: &mut Heap, _: &mut Process, _: &PrimCall) -> Out {
-    unavailable()
-}
-
-/// `TaskScope >> join` (`scopeJoin`, ADR-018 E.5): closes the scope, waits on
-/// `WaitReason::Scope` and delivers the recorded outcome. Fails into its body until WS-F3.
-pub fn prim_scope_join(_: &mut Interpreter, _: &mut Heap, _: &mut Process, _: &PrimCall) -> Out {
-    unavailable()
-}
-
-/// `TaskScope >> state` (`scopeState`, ADR-018 E.2): the owner's view of the scope's state.
-/// Fails into its body until WS-F3.
-pub fn prim_scope_state(_: &mut Interpreter, _: &mut Heap, _: &mut Process, _: &PrimCall) -> Out {
-    unavailable()
-}
-
-/// `ScopedResult >> value` (`scopedResultValue`, ADR-018 E.7). Fails into its body until
-/// WS-F3.
+/// `ScopedResult >> value` (`scopedResultValue`, ADR-018 E.7): implemented by
+/// `mt_facilities::structured`, beside the future observation it shares (the materialisation of
+/// packed records and the reconstruction of descriptions live there); this entry fails.
 pub fn prim_scoped_result_value(
     _: &mut Interpreter,
     _: &mut Heap,
@@ -62,48 +2901,9 @@ pub fn prim_scoped_result_value(
     unavailable()
 }
 
-/// `ScopedResult >> outcome` (`scopedResultOutcome`, ADR-018 E.7). Fails into its body until
-/// WS-F3.
+/// `ScopedResult >> outcome` (`scopedResultOutcome`, ADR-018 E.7): implemented by
+/// `mt_facilities::structured`; this entry fails.
 pub fn prim_scoped_result_outcome(
-    _: &mut Interpreter,
-    _: &mut Heap,
-    _: &mut Process,
-    _: &PrimCall,
-) -> Out {
-    unavailable()
-}
-
-/// `Collection >> privateParallel: aBlock kind: aSymbol plan: aPlanOrNil` and
-/// `ValueSequence`'s (`collectionRun`, ADR-018 F.2–F.5). Fails into its body until WS-F3.
-pub fn prim_collection_run(
-    _: &mut Interpreter,
-    _: &mut Heap,
-    _: &mut Process,
-    _: &PrimCall,
-) -> Out {
-    unavailable()
-}
-
-/// `Collection >> privateReduce: aBlock initial: v structure: aSymbol plan: aPlanOrNil` and
-/// `ValueSequence`'s (`reductionRun`, ADR-018 F.6). Fails into its body until WS-F3.
-pub fn prim_reduction_run(_: &mut Interpreter, _: &mut Heap, _: &mut Process, _: &PrimCall) -> Out {
-    unavailable()
-}
-
-/// `ChildAuthority >> allocationNamed:`, `allocations`, `leases` (`childAuthorityAt`, ADR-018
-/// E.1). Fails into its body until WS-F3.6.
-pub fn prim_child_authority_at(
-    _: &mut Interpreter,
-    _: &mut Heap,
-    _: &mut Process,
-    _: &PrimCall,
-) -> Out {
-    unavailable()
-}
-
-/// `RuntimeDiagnostics class >> scopes` (`scopesSnapshot`, ADR-018 K): the live structured
-/// operations by kind and state. Fails into its body until WS-F3.
-pub fn prim_scopes_snapshot(
     _: &mut Interpreter,
     _: &mut Heap,
     _: &mut Process,
@@ -114,7 +2914,7 @@ pub fn prim_scopes_snapshot(
 
 /// `Array >> asReadOnlyCopy` (`arrayAsReadOnlyCopy`, ADR-018 F.7): a fresh read-only identity
 /// Array (tag 1) with the receiver's elements, the kernel's slices for `parallelSort:`. Fails
-/// into its body until ADR-018's round 2.
+/// into its body until ADR-018's round 2 (WS-C5).
 pub fn prim_array_as_read_only_copy(
     _: &mut Interpreter,
     _: &mut Heap,

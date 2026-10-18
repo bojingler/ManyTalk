@@ -284,6 +284,23 @@ and reclaimed actors (G.3, WS-A5's finding), and admission reserves tag credits 
   (`Cancellation::sticky`); `Marker::ScopeBoundary`, `NativeKind::ScopeExit` and
   `NativeKind::StructuredJoin`, declared and not yet pushed.
 
+*Built by WS-A7, slice A7.1 (2026-10-18; ADR-018 G.2–G.3, "Implementation notes (WS-A7, slice
+A7.1)"):* a child's `Process` object is still created eagerly at acceptance, but runtime-protected
+and without a region: the child's region is created at its first allocation from the tag credit
+`childCreate` reserves with the ledger record (`Process::tag_credit`). `Scheduler::forget_settled`
+records each pid it forgets for the next retirement batch (`take_forgotten`), which
+`Executor::run_one` asks for at every scheduling decision and `Executor::forget` forces; region
+records are freed there, never in settlement proper.
+
+*Built by WS-A7, slice A7.2 (2026-10-18; ADR-018 G.1, "Implementation notes (WS-A7, slice
+A7.2)"):* a collection's or reduction's invocations are started by **drivers**, slots of kind
+`SlotKind::Driver(scope)` without a process and with ids beyond the pid space, runnable entries of
+the bands like processes: as many as the pool has workers at admission (one in reference mode),
+one more when a settlement makes a position ready and none is live. A driver step
+(`Executor::run_driver`) claims up to 16 ready positions (one in reference mode), materialises
+them at once and requeues itself behind them; one that finds nothing ready retires. An owner that
+joins its operation helps a runnable driver of it (`helper_hint` for `WaitReason::Scope`).
+
 ## Evidence
 
 `spikes/flat-loop` (2026-10-17; `RESULTS.md` there has the details). A throwaway flat interpreter

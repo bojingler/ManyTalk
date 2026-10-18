@@ -4,24 +4,25 @@ runtime instantiates when it delivers a failed outcome. I am an Error and not re
 
 - kind: the operation, #scope, #collect, #do, #collectTransfer, #fold, #fixedTree or
   #associative;
-- failures: the retained child failures — FailureDescriptions, or minimal records where nothing
-  could be described — ordered by position, at most K = 16: the earliest in aggregation order
-  are kept however the failures arrive, the others only counted (§27.6.6);
+- failures: the retained child failures — FailureDescriptions, or minimal records packed into
+  SmallIntegers where nothing could be described (category, reason << 8, flags << 16; §27.6.4)
+  — ordered by position, at most K = 16: the earliest in aggregation order are kept however the
+  failures arrive, the others only counted (§27.6.6); a scope's repeated joins share one Array;
 - positions: each retained failure's position, parallel to failures (a fork's order in its
   scope, an input position, a fold position or a tree node in left-to-right postorder);
 - operationFailures: the failures of the operation itself — its admission, an invocation's
   materialisation, a transfer collection's handoff — kept apart from child failures
   (Companion §4.5, §4.7);
 - omitted: how many child failures were not retained;
-- truncated: whether the aggregate is explicitly truncated: when the delivered failure could not
-  be allocated, the minimal failure the operation preallocated at admission is delivered instead
-  (row 7 of §27.6.10);
+- truncated: whether the aggregate is explicitly truncated: failures were omitted, or the
+  delivered failure could not be allocated and the minimal failure the operation preallocated at
+  admission is delivered instead, with no entries and the total count as omitted (row 7 of
+  §27.6.10; every later delivery of that outcome delivers it again);
 - cancellation: the cancellation incorporated by arbitration (§8.9: a failure is delivered over
-  a cancellation, with the cancellation recorded), or nil.
+  a cancellation, with the cancellation recorded) as a CancellationDescription, or nil.
 
 A scope failure signalled at exit because the scope's body failed has that error as its cause
-(§10.8). My layout is mt_core::layout::structured_failure. Nothing signals me before ADR-018's
-round 1 (WS-F3)."
+(§10.8). My layout is mt_core::layout::structured_failure."
 Class {
 	#name : #StructuredFailure,
 	#superclass : #Error,

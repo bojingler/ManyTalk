@@ -2,6 +2,13 @@
 //! at a time through `UnwindContinue` frames; the native continuation frames of the exception
 //! primitives (`corpus/PRIMITIVES.md` "Exceptions and unwinding") are stepped here; runtime
 //! faults become Smalltalk exceptions signalled from the middle of a bytecode.
+//!
+//! **The scope boundary** (ADR-018 E.6, §10.8): an unwind stops at a task scope's exit frame
+//! whose body still runs as it stops at an `ensure:` activation — whichever is innermost — and
+//! hands the frame its pending transfer (`Interpreter::begin_scope_exit`), never discarding it
+//! with a bounded hook, because the exit waits and may allocate; handler search for an `Error`
+//! does not continue below such a frame (`Interpreter::scope_body_failure`). The exit frame and
+//! the structured join are stepped by `mt_interp::structured`.
 
 use mt_authority::AccessFault;
 use mt_core::layout::{class_object, context, method_dictionary, well_known_classes};
@@ -90,7 +97,21 @@ impl Interpreter {
             },
             Pending::Terminate(_) => 0,
         };
-        if let Some(i) = process.next_cleanup_above(floor) {
+        let cleanup = process.next_cleanup_above(floor);
+        // ADR-018 E.6: a task scope's boundary stops the unwind as an `ensure:` does; whichever
+        // is innermost acts first.
+        if let Some(boundary) = crate::structured::innermost_boundary(process, floor)
+            && cleanup.is_none_or(|i| boundary > i)
+        {
+            process.drop_frames_above(boundary);
+            self.begin_scope_exit(
+                process,
+                boundary,
+                mt_process::ExitTransfer::Pending(pending),
+            );
+            return Step::Continue;
+        }
+        if let Some(i) = cleanup {
             let location = process.arm_cleanup(i, pending, self.nil, context::NAMED_SLOTS);
             let block = match self.read_location(heap, process, location) {
                 Ok(b) => b,
@@ -248,11 +269,13 @@ impl Interpreter {
                 process.stack.push(answer);
                 Step::Continue
             }
-            // ADR-018 E.5–E.6 (vocabulary of slice M4.0): nothing pushes a scope's exit frame or
-            // a structured join before WS-F3 builds the machinery that steps them.
-            NativeKind::ScopeExit { .. } | NativeKind::StructuredJoin { .. } => Step::Error(
-                VmError::Layout("a structured-execution frame before its machinery"),
-            ),
+            // ADR-018 E.5–E.6: the exit protocol of a task scope and the structured join.
+            NativeKind::ScopeExit { scope, phase } => {
+                self.step_scope_exit(heap, process, index, scope, phase)
+            }
+            NativeKind::StructuredJoin { scope, accepts } => {
+                self.step_structured_join(heap, process, index, scope, accepts)
+            }
         }
     }
 
@@ -304,6 +327,11 @@ impl Interpreter {
                     break;
                 }
                 Marker::AbortBoundary => break,
+                // ADR-018 E.6: an `Error` no handler inside a scope's body accepted does not
+                // reach the handlers below the scope; the scope settles and signals its failure.
+                Marker::ScopeBoundary if self.is_error(heap, exception) => {
+                    return self.scope_body_failure(heap, process, i, exception);
+                }
                 _ => {}
             }
         }

@@ -4,9 +4,11 @@ failure (§9.7, §19.11; ADR-011 F.3), the cancelled outcome's CancellationDescr
 bearer CancellationCapability (§8.11.4), transfer-result endpoints — claim, abandon, state, the
 authority check before inspection (§4.18–4.20, §8.11.8) —, the managed discard of a ready unit
 whose recipient terminated (§4.20.4), a late publication to an abandoned endpoint under a
-ScheduleScript (§4.20.2), and the runtime-internal checkpoints of the facilities in the pass
-trace. The conformance rows these shapes serve are cited in the comments; the rows themselves
-live in the Conformance-* packages."
+ScheduleScript (§4.20.2), the runtime-internal checkpoints of the facilities in the pass
+trace, and the regions of cheaper children (ADR-018 G.2-G.3, M4): a child's region is created at
+its first allocation and retired once the child is forgotten, so the live regions stay bounded
+however many children run. The conformance rows these shapes serve are cited in the comments;
+the rows themselves live in the Conformance-* packages."
 Class {
 	#name : #ConcurrencyFacilitiesTest,
 	#superclass : #TestCase,
@@ -317,4 +319,58 @@ ConcurrencyFacilitiesTest >> testFacilityCheckpointsAreInTheTrace [
 		do: [ :name | self assert: (trace includes: name) ].
 	self assert: (trace indexOf: #escrowPublished) < (trace indexOf: #claimBeforeAcceptance).
 	self assert: (trace indexOf: #claimBeforeAcceptance) < (trace indexOf: #claimAccepted)
+]
+
+{ #category : #fixture }
+ConcurrencyFacilitiesTest >> liveRegions [
+	"The live regions of the authority tables (RuntimeDiagnostics ledgerCounts, element 9)."
+	^ RuntimeDiagnostics ledgerCounts at: 9
+]
+
+{ #category : #tests }
+ConcurrencyFacilitiesTest >> testChildrenThatOnlyComputeCreateNoRegion [
+	"ADR-018 G.2-G.3: a child's Process object is runtime-protected and its own region is created
+	at its first allocation in its default domain, so children that only compute leave the live
+	regions as they were (a few may come and go meanwhile with work of earlier tests)."
+	| before futures sum |
+	before := self liveRegions.
+	futures := (1 to: 400) collect: [ :i | [ i * 2 ] future ].
+	sum := futures inject: 0 into: [ :total :f | total + f value ].
+	self assert: 160400 equals: sum.
+	self assert: self liveRegions - before < 40
+]
+
+{ #category : #tests }
+ConcurrencyFacilitiesTest >> testRegionsOfForgottenChildrenRetire [
+	"ADR-018 G.3: each child below allocates, so each creates its own region; once settled and
+	forgotten its region retires in a batch, which starts when the forgotten processes reach 256
+	or an eighth of the live regions, whichever is more. So 1000 children in rounds of 50 keep the
+	live regions within a batch and a round of where they were — not 1000 above them while a batch
+	is 256, as in a plain run of the suite. A long soak keeps the regions G.3 leaves alone — units
+	sealed and never unsealed, managed discards — so its batches grow with them, and the bound with
+	the batch."
+	| before highest batch |
+	before := self liveRegions.
+	highest := (1 to: 20) inject: before into: [ :peak :round |
+		| futures |
+		futures := (1 to: 50) collect: [ :i | [ (Array new: 2) size + i + round ] future ].
+		futures do: [ :f | f value ].
+		peak max: self liveRegions ].
+	batch := 256 max: highest // 8.
+	self
+		assert: highest - before < (batch + 150)
+		description: 'live regions before ', before printString, ', highest ', highest printString
+]
+
+{ #category : #tests }
+ConcurrencyFacilitiesTest >> testARegionDescriptorAnswersAsBeforeItsRegionRetires [
+	"ADR-018 G.3: a RegionDescriptor of a child's OwnedRegion answers isSealed false while the
+	child lives and after its regions retired with it (only unsealed regions retire); the 300
+	allocating children after it make a retirement batch run."
+	| descriptor futures |
+	descriptor := [ OwnedRegion create descriptor ] future value.
+	self deny: descriptor isSealed.
+	futures := (1 to: 300) collect: [ :i | [ (Array new: 1) size + i ] future ].
+	futures do: [ :f | f value ].
+	self deny: descriptor isSealed
 ]

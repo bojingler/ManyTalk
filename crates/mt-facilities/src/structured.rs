@@ -5,12 +5,30 @@
 //! The implementations live below this crate, beside the machinery they share — the executor's
 //! settlement of structured children (`mt_interp::structured`) and the barrier
 //! (`mt_interp::primitives`' ownership module); this module is the table's view of them, as
-//! `actors` is for ADR-017. Slice M4.0 registers every row failing into its method body (A.6, N);
-//! the streams fill the implementations without changing a row.
+//! `actors` is for ADR-017. Slice M4.0 registered every row failing into its method body (A.6,
+//! N); the streams fill the implementations without changing a row.
+//!
+//! The two observations of a `ScopedResult` (E.7) are implemented here rather than in
+//! `mt_interp::structured` (WS-F3's departure from J): they share the future observation's
+//! materialisation of packed minimal records and its `Outcome` (`futures`), which need the
+//! facilities' encoder. A `ScopedResult`'s first four slots are a `Future`'s (A.2), so the same
+//! code reads both.
 
-use mt_interp::{primitives, structured};
+use std::sync::atomic::{Ordering, fence};
+
+use mt_core::Pid;
+use mt_core::layout::{scoped_result as sr, well_known_classes as w};
+use mt_heap::Heap;
+use mt_interp::{Interpreter, PrimCall, PrimResult, VmError, primitives, structured};
+use mt_ledger::ScopeState;
+use mt_process::{FaultCompletion, Process};
 
 use crate::PrimFn;
+use crate::futures::outcome_of_receiver;
+use crate::support::{
+    Out, Pins, fail, is_well_known, ret, rt_set_slot, rt_slot, signal_well_known, slot_index_of,
+    sym,
+};
 
 /// `TaskScope class >> privateRun:` (E.2, E.6).
 pub(crate) const SCOPE_RUN: PrimFn = structured::prim_scope_run;
@@ -21,13 +39,14 @@ pub(crate) const SCOPE_JOIN: PrimFn = structured::prim_scope_join;
 /// `TaskScope >> state` (E.2).
 pub(crate) const SCOPE_STATE: PrimFn = structured::prim_scope_state;
 /// `ScopedResult >> value` (E.7).
-pub(crate) const SCOPED_RESULT_VALUE: PrimFn = structured::prim_scoped_result_value;
+pub(crate) const SCOPED_RESULT_VALUE: PrimFn = scoped_result_value;
 /// `ScopedResult >> outcome` (E.7).
-pub(crate) const SCOPED_RESULT_OUTCOME: PrimFn = structured::prim_scoped_result_outcome;
+pub(crate) const SCOPED_RESULT_OUTCOME: PrimFn = scoped_result_outcome;
 /// `privateParallel:kind:plan:` of `Collection` and `ValueSequence` (F.2–F.5).
 pub(crate) const COLLECTION_RUN: PrimFn = structured::prim_collection_run;
-/// `privateReduce:initial:structure:plan:` of `Collection` and `ValueSequence` (F.6).
-pub(crate) const REDUCTION_RUN: PrimFn = structured::prim_reduction_run;
+/// `privateReduce:initial:structure:plan:` of `Collection` and `ValueSequence` (F.6): fails into
+/// its body until WS-F3.4 registers `structured::prim_reduction_run`.
+pub(crate) const REDUCTION_RUN: PrimFn = primitives::not_implemented;
 /// `ChildAuthority >> allocationNamed:`, `allocations`, `leases` (E.1).
 pub(crate) const CHILD_AUTHORITY_AT: PrimFn = structured::prim_child_authority_at;
 /// `BorrowLease >> return`, `AllocationLease >> return` (B.6).
@@ -51,3 +70,143 @@ pub(crate) const SCOPES_SNAPSHOT: PrimFn = structured::prim_scopes_snapshot;
 pub(crate) const REGION_GRANTS: PrimFn = primitives::region_grants;
 /// `Array >> asReadOnlyCopy` (F.7).
 pub(crate) const ARRAY_AS_READ_ONLY_COPY: PrimFn = structured::prim_array_as_read_only_copy;
+
+/// The checks both observations of a `ScopedResult` make first (E.7, §10.3, §10.9): the owner
+/// only — `OwnershipError` before anything is inspected —, then a scope that has settled
+/// (`ScopeStateError` before: a successful result is observed only after the scope settled).
+/// `None` when the observation may proceed.
+fn checked_observation(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Result<Option<PrimResult>, VmError> {
+    let handle = call.receiver(process);
+    if !is_well_known(interp, heap, handle, w::SCOPED_RESULT) || heap.len(handle) < sr::SLOT_COUNT {
+        return fail().map(Some);
+    }
+    let owner = rt_slot(heap, handle, sr::OWNER)?
+        .small_integer_value()
+        .and_then(Pid::from_small);
+    if owner != Some(Pid(process.pid)) {
+        return signal_well_known(
+            interp,
+            heap,
+            process,
+            call,
+            w::OWNERSHIP_ERROR,
+            "only the scope's owner may observe its results (§10.9)",
+        )
+        .map(Some);
+    }
+    let scope_handle = rt_slot(heap, handle, sr::SCOPE)?;
+    let settled = match structured::scope_index(heap, scope_handle) {
+        // Exited: settled and gone.
+        None => true,
+        Some(idx) => interp
+            .ledger
+            .scope_state(idx)
+            .is_none_or(|state| matches!(state, ScopeState::Settled | ScopeState::Exited)),
+    };
+    if !settled {
+        return signal_well_known(
+            interp,
+            heap,
+            process,
+            call,
+            w::SCOPE_STATE_ERROR,
+            "the scope has not settled yet: a scoped result is observed after its join (§10.3)",
+        )
+        .map(Some);
+    }
+    // The fork's publication precedes its scope's settlement (D.3); the acquire pairs with the
+    // release of `publish_outcome`.
+    fence(Ordering::Acquire);
+    Ok(None)
+}
+
+/// `ScopedResult >> value` (`scopedResultValue`, ADR-018 E.7): the fork's result once the scope
+/// has settled; for a failed or cancelled fork a `NoResult` carrying its `Outcome` is signalled —
+/// an observation error, never a new child failure and never the aggregate again (§10.3).
+fn scoped_result_value(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    if let Some(out) = checked_observation(interp, heap, process, call)? {
+        return Ok(out);
+    }
+    let handle = call.receiver(process);
+    let state = rt_slot(heap, handle, sr::STATE)?;
+    if state == interp.outcome_symbols().completed {
+        return ret(rt_slot(heap, handle, sr::OUTCOME)?);
+    }
+    let failed = state == interp.outcome_symbols().failed;
+    let Some(outcome) = outcome_of_receiver(interp, heap, process, call)? else {
+        return fail();
+    };
+    let class = interp.require_class(w::NO_RESULT)?;
+    let pins = Pins::open(interp);
+    let outcome_h = pins.hold(interp, outcome);
+    let name = sym(interp, heap, process, "outcome");
+    let name_h = name.map(|name| pins.hold(interp, name));
+    let message = if failed {
+        "the child failed: it has no result (§10.3)"
+    } else {
+        "the child was cancelled: it has no result (§10.3)"
+    };
+    let exception = interp.new_exception(heap, process, class, message);
+    let outcome = pins.get(interp, outcome_h);
+    let name = name_h.map(|h| pins.get(interp, h));
+    pins.release(interp);
+    let exception = exception?;
+    let class_object = interp.class_object(heap, class)?;
+    if let Some(slot) = slot_index_of(interp, heap, class_object, name?)?
+        && slot < heap.len(exception)
+    {
+        rt_set_slot(heap, exception, slot, outcome)?;
+    }
+    process.stack.truncate(call.base - 1);
+    Ok(PrimResult::Control(interp.signal_existing(
+        heap,
+        process,
+        exception,
+        FaultCompletion::PushValue,
+    )))
+}
+
+/// `ScopedResult >> outcome` (`scopedResultOutcome`, ADR-018 E.7, §9.8): the fork's `Outcome` as
+/// data once the scope has settled — a fresh read-only wrapper over the same payload identity.
+fn scoped_result_outcome(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    if let Some(out) = checked_observation(interp, heap, process, call)? {
+        return Ok(out);
+    }
+    match outcome_of_receiver(interp, heap, process, call)? {
+        Some(outcome) => ret(outcome),
+        None => fail(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_observations_are_the_facilities_own() {
+        // E.7: the two observations are registered from here, every other row from below.
+        assert!(std::ptr::fn_addr_eq(
+            SCOPED_RESULT_VALUE,
+            scoped_result_value as PrimFn
+        ));
+        assert!(!std::ptr::fn_addr_eq(
+            SCOPED_RESULT_VALUE,
+            structured::prim_scoped_result_value as PrimFn
+        ));
+    }
+}
