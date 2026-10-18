@@ -26,6 +26,9 @@
       <button type="button" class="mt-menu-item" role="tab" id="menu-processes" data-view="processes"
               aria-controls="view-processes" aria-selected="false" tabindex="-1"
               title="Processes: this connection's task (lifecycle), the scheduler's processes, the actors with their wait chains and the ledger counts (diagnostics)">Processes</button>
+      <button type="button" class="mt-menu-item" role="tab" id="menu-regions" data-view="regions"
+              aria-controls="view-regions" aria-selected="false" tabindex="-1"
+              title="Regions: this connection's regions with their registrations and grants (lifecycle), the image's leases and structured operations (diagnostics)">Regions</button>
     </nav>
     <span id="status" class="mt-status" data-state="disconnected" role="status">Not connected</span>
     <form id="token-form" class="mt-token" hidden autocomplete="off">
@@ -63,11 +66,18 @@
         <mt-processes></mt-processes>
       </section>
     </section>
+    <section id="view-regions" class="mt-view mt-tools" role="tabpanel" aria-labelledby="menu-regions" data-view="regions" hidden>
+      <section class="mt-pane mt-pane-full" aria-labelledby="regions-heading">
+        <h2 id="regions-heading" class="mt-pane-title">Regions and leases</h2>
+        <mt-regions></mt-regions>
+      </section>
+    </section>
   </main>
   <script type="module" src="/web/app.js"></script>
   <script type="module" src="/web/mt-transcript.js"></script>
   <script type="module" src="/web/mt-workspace.js"></script>
   <script type="module" src="/web/mt-browser.js"></script>
   <script type="module" src="/web/mt-processes.js"></script>
+  <script type="module" src="/web/mt-regions.js"></script>
 </body>
 </html>

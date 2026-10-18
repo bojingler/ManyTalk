@@ -1,4 +1,4 @@
-"The tool protocol over a RecordingConnection: evaluation replies, error replies, unknown operations, malformed requests, the transcript fan-out of ADR-017 J (the session subscribes its own SharedQueue with the Transcript service; Transcript flush waits until the service handled what was written before), the read-only browsing operations code.packages, code.classes, code.class, code.protocols and code.source (happy path and notFound for each), lifecycle.self, the diagnostics diag.processes, diag.actors and diag.waitChains (a turn of ToolSessionActorFixture waiting on a future is a known edge), and server.stop (#stop sent to the listener's reference, here the fixture's; unavailable without one). The evaluation tests are the first-light tests of M1: they need the compiler bridge."
+"The tool protocol over a RecordingConnection: evaluation replies, error replies, unknown operations, malformed requests, the transcript fan-out of ADR-017 J (the session subscribes its own SharedQueue with the Transcript service; Transcript flush waits until the service handled what was written before), the read-only browsing operations code.packages, code.classes, code.class, code.protocols and code.source (happy path and notFound for each), lifecycle.self, the diagnostics diag.processes, diag.actors and diag.waitChains (a turn of ToolSessionActorFixture waiting on a future is a known edge), the region and lease inspector of ADR-018 K (lifecycle.regions over the regions the session's evaluations answered, kept up to a bound; diag.grants listing this process's live task scopes with their owner, bounded, beside the lease diagnostics and the structured ledger counts; diagnostic records read generically, unknown elements included), and server.stop (#stop sent to the listener's reference, here the fixture's; unavailable without one). The evaluation tests are the first-light tests of M1: they need the compiler bridge."
 Class {
 	#name : #ToolSessionTest,
 	#superclass : #TestCase,
@@ -264,6 +264,139 @@ ToolSessionTest >> testAnswersTheSessionsOwnLifecycleFacts [
 	self assert: result size equals: 2.
 	self assert: (result at: 'name') equals: Processor activeProcess name.
 	self assert: (result at: 'priority') equals: Processor activeProcess priority
+]
+
+{ #category : #tests }
+ToolSessionTest >> testKeepsTheRegionsItsEvaluationsAnswer [
+	"lifecycle.regions (ADR-018 K; section 4.16.7's second treatment): the session keeps the OwnedRegion an evaluation answers — no other value — and describes it as its owner, this session's process, sees it: its id, its sealing, its registrations (a subregion; a range with its bounds and its target's class; both valid) and the ordinary grants lent from it now, none outside a lending operation."
+	| replies regions region registrations subregion range |
+	connection queue: '{"id": 1, "op": "eval.evaluate", "args": {"source": "| region box items | region := OwnedRegion create. box := region allocateDuring: [ Array new: 4 ]. items := region allocateDuring: [ Array new: 8 ]. region registerSubregionContaining: { box }. region registerRangeOf: items from: 1 length: 4. region"}}'.
+	connection queue: '{"id": 2, "op": "eval.evaluate", "args": {"source": "3 + 4"}}'.
+	connection queue: '{"id": 3, "op": "lifecycle.regions", "args": {}}'.
+	replies := self runSession.
+	self assert: 3 equals: replies size.
+	self assert: 'OwnedRegion' equals: (((replies at: 1) at: 'result') at: 'className').
+	regions := (replies at: 3) at: 'result'.
+	self assert: 1 equals: (regions at: 'kept').
+	self assert: ToolSession keptRegionsLimit equals: (regions at: 'limit').
+	self assert: 1 equals: (regions at: 'regions') size.
+	region := (regions at: 'regions') first.
+	self assert: (region at: 'owner').
+	self deny: (region at: 'sealed').
+	self assert: ((((replies at: 1) at: 'result') at: 'printString') includesSubstring: (region at: 'id') printString).
+	self assert: #() equals: (region at: 'grants').
+	registrations := region at: 'registrations'.
+	self assert: 2 equals: registrations size.
+	subregion := registrations detect: [ :each | (each at: 'kind') = 'subregion' ].
+	range := registrations detect: [ :each | (each at: 'kind') = 'range' ].
+	self assert: (subregion at: 'valid').
+	self assert: (subregion at: 'first') isNil.
+	self assert: (range at: 'valid').
+	self assert: 1 equals: (range at: 'first').
+	self assert: 4 equals: (range at: 'length').
+	self assert: 'Array' equals: (range at: 'target')
+]
+
+{ #category : #tests }
+ToolSessionTest >> testBoundsTheKeptRegions [
+	"A session keeps at most keptRegionsLimit regions, each once, and drops the oldest; lifecycle.regions lists them newest first."
+	| session region ids |
+	session := ToolSession on: connection.
+	region := OwnedRegion create.
+	session keepIfRegion: region; keepIfRegion: region; keepIfRegion: 42.
+	self assert: { region } equals: session keptRegions.
+	1 to: ToolSession keptRegionsLimit do: [ :each | session keepIfRegion: OwnedRegion create ].
+	self assert: ToolSession keptRegionsLimit equals: session keptRegions size.
+	self deny: (session keptRegions includes: region).
+	ids := (session regionsDescription at: 'regions') collect: [ :each | each at: 'id' ].
+	self assert: session keptRegions last descriptor regionId equals: ids first.
+	self assert: session keptRegions first descriptor regionId equals: ids last.
+	self assert: ids first > ids last
+]
+
+{ #category : #support }
+ToolSessionTest >> grantsWithWaitingScopes: nested limit: aLimit [
+	"The result of diag.grants { limit } asked while this process owns a task scope with one member waiting — and, when nested is true, a second scope inside it with a waiting member of its own; the members are released and the scopes joined before this answers."
+	| flag request |
+	flag := SharedStorage size: 1 initial: 0.
+	request := '{"id": 1, "op": "diag.grants", "args": {"limit": ', aLimit printString, '}}'.
+	^ TaskScope run: [ :scope | | answer |
+		scope fork: [ [ (flag at: 1) = 0 ] whileTrue: [ Processor yield ] ].
+		answer := nested
+			ifTrue: [ TaskScope run: [ :inner | | inside |
+				inner fork: [ [ (flag at: 1) = 0 ] whileTrue: [ Processor yield ] ].
+				inside := (self replyTo: request) at: 'result'.
+				flag at: 1 put: 1.
+				inner join.
+				inside ] ]
+			ifFalse: [ (self replyTo: request) at: 'result' ].
+		flag at: 1 put: 1.
+		scope join.
+		answer ]
+]
+
+{ #category : #tests }
+ToolSessionTest >> testListsScopesAndLeasesAsDiagnostics [
+	"diag.grants (ADR-018 K; section 31): this process's open task scope with its one unsettled member is listed with the owner's pid and process name, beside the lease diagnostics — counted as the ledger counts them, none here: this test lends nothing — and the ledger's structured counts; once the scope has exited its record is gone."
+	| result scopes record leases ledger after |
+	result := self grantsWithWaitingScopes: false limit: 50.
+	scopes := result at: 'scopes'.
+	self assert: (scopes at: 'total') >= 1.
+	self assert: (scopes at: 'unsettled') >= 1.
+	self assert: ((scopes at: 'byKind') at: 'scope') >= 1.
+	record := (scopes at: 'records') detect: [ :each | (each at: 'kind') = 'scope' and: [ (each at: 'state') = 'open' ] ] ifNone: [ nil ].
+	self assert: record notNil.
+	self assert: (record at: 'ownerPid') isInteger.
+	self assert: Processor activeProcess name equals: (record at: 'ownerName').
+	self assert: 1 equals: (record at: 'positions').
+	self assert: 1 equals: (record at: 'unsettled').
+	self deny: (record at: 'cancelled').
+	self assert: 7 equals: record size.
+	leases := result at: 'leases'.
+	ledger := result at: 'ledger'.
+	self assert: (ledger at: 'leases') equals: (leases at: 'total').
+	self assert: (leases at: 'records') size <= (leases at: 'total').
+	self assert: (leases includesKey: 'maxDepth').
+	#('regions' 'leases' 'leasesCapacity' 'scopes' 'aggregatesCapacity' 'temporaryFootprints') do: [ :key |
+		self assert: (ledger at: key) isInteger ].
+	self assert: (ledger at: 'scopes') >= 1.
+	self assert: (ledger at: 'leasesCapacity') > 0.
+	after := ((self replyTo: '{"id": 2, "op": "diag.grants", "args": {}}') at: 'result') at: 'scopes'.
+	self deny: ((after at: 'records') anySatisfy: [ :each | (each at: 'ownerPid') = (record at: 'ownerPid') ])
+]
+
+{ #category : #tests }
+ToolSessionTest >> testBoundsTheGrantDiagnostics [
+	"diag.grants answers at most limit records of each kind, the open scopes first, with the totals of all of them, and refuses a limit outside 1 to diagnosticsLimitMaximum."
+	| scopes var reply |
+	scopes := (self grantsWithWaitingScopes: true limit: 1) at: 'scopes'.
+	self assert: (scopes at: 'total') >= 2.
+	self assert: 1 equals: (scopes at: 'records') size.
+	self assert: 'open' equals: ((scopes at: 'records') first at: 'state').
+	reply := self replyTo: '{"id": 3, "op": "diag.grants", "args": {"limit": 0}}'.
+	self assert: ((reply at: 'error') at: 'tag') equals: 'badRequest'.
+	reply := self replyTo: '{"id": 4, "op": "diag.grants", "args": {"limit": "all"}}'.
+	self assert: ((reply at: 'error') at: 'tag') equals: 'badRequest'
+]
+
+{ #category : #tests }
+ToolSessionTest >> testReadsDiagnosticRecordsItDoesNotKnow [
+	"Diagnostic records are read generically (ADR-018 K; WS-A8's allocation leases and any later field): an element beyond the known names appears under field<n>, a Symbol as its String, an Array element by element, and a value that is no nil, Boolean, number, String or Array of those as its class name only, never its printString (section 31.1)."
+	| session secret record |
+	session := ToolSession on: connection.
+	secret := OrderedCollection new.
+	secret add: 'contents'.
+	record := session
+		describeRecord: { #allocation. #ordinary. #active. 7. 0. #fresh. 4096. #(#a 1). secret }
+		named: ToolSession leaseFieldNames.
+	self assert: 9 equals: record size.
+	self assert: 'allocation' equals: (record at: 'kind').
+	self assert: 7 equals: (record at: 'holderPid').
+	self assert: 'fresh' equals: (record at: 'coverage').
+	self assert: 4096 equals: (record at: 'field7').
+	self assert: #('a' 1) equals: (record at: 'field8').
+	self assert: '<OrderedCollection>' equals: (record at: 'field9').
+	self deny: ((Json render: record) includesSubstring: 'contents')
 ]
 
 { #category : #support }

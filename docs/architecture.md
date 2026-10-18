@@ -430,6 +430,18 @@ its callbacks publish into escrow at their settlement, and the join hands every 
 invoker in one world stop, all or none, or discards every escrowed unit before it delivers a
 failure or a cancellation (§11.9).
 
+**The region and lease inspector (WS-E5; ADR-018 K, ADR-008).** The web tools' Regions view
+(`<mt-regions>`) has a logical part and a diagnostic one, as the namespaces of ADR-008 separate
+them. `lifecycle.regions` is ordinary authority state: the connection's `ToolSession` keeps the
+`OwnedRegion`s its evaluations answered — its task created them and owns them — and describes
+them through the owner-only protocol (`registeredFootprints`, `OwnedRegion >> grants`, §4.16.7's
+second treatment). `diag.grants` reads `RuntimeDiagnostics leases`, `scopes` and `ledgerCounts`
+across the image: counts, kinds, states and pids, with the holders' and owners' process names,
+bounded like `diag.actors`. Both read the runtime's records by position and pass any element
+they do not know on generically (`field<n>`, a value shown by its class name only), and the page
+renders unknown fields as columns, so a record the runtime extends — WS-A8's allocation leases —
+needs no change of the tools.
+
 ## 5. Transactions (ADR-006)
 
 Instrumentation follows authority: only storage that two executions can hold authority over at

@@ -22,6 +22,7 @@ The script (standard library only) holds the routing table and writes one Tonel 
 | `/web/mt-workspace.js` | `mt-workspace.js` | `mtWorkspaceJs` | `text/javascript; charset=utf-8` |
 | `/web/mt-browser.js` | `mt-browser.js` | `mtBrowserJs` | `text/javascript; charset=utf-8` |
 | `/web/mt-processes.js` | `mt-processes.js` | `mtProcessesJs` | `text/javascript; charset=utf-8` |
+| `/web/mt-regions.js` | `mt-regions.js` | `mtRegionsJs` | `text/javascript; charset=utf-8` |
 | `/web/style.css` | `style.css` | `styleCss` | `text/css; charset=utf-8` |
 
 Each asset method is `^ '<file contents with every quote doubled>' utf8Encoded`: a Smalltalk
@@ -62,7 +63,7 @@ header (`HttpResponse class >> contentSecurityPolicy`): `default-src 'self'` plu
 `connect-src` for the same-origin WebSocket, `base-uri 'none'`, `object-src 'none'` and
 `frame-ancestors 'none'` (the last only has effect as a header). Because inline `<style>` is
 forbidden by that policy, the custom elements build light DOM and are styled by `style.css`
-rather than by shadow-DOM style sheets. Scripts are loaded as five `<script type="module">`
+rather than by shadow-DOM style sheets. Scripts are loaded as six `<script type="module">`
 elements in order (`app.js` first); the tool modules import `client` from `app.js`, and `app.js`
 imports nothing from them, so there is no circular import. The session token reaches the page
 through the URL query (`/?token=…`, which the server requires to serve the page at all and which

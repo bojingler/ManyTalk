@@ -4,11 +4,13 @@ Transcript (ADR-017 J). transcript.subscribe creates this session's SharedQueue 
 
 Operations. eval.evaluate with args source evaluates Smalltalk source in this session's task — with the task's authority and allocation domain, blocking this connection only — and answers { printString, className }; session.ping answers pong. The read-only browsing operations of the system browser (namespace code.*, logical reflection through Behavior, ClassDescription, CompiledMethod and the descriptors; nothing is compiled or installed): code.packages answers [{ name, classes }] sorted by name, classes declared at run time counted under (unpackaged); code.classes { package } answers [{ name, superclass, kind, category }] sorted by name, kind being identity, value (a concrete value class) or abstract (a value class without a descriptor); code.class { name } answers { name, superclass, package, category, comment, kind, instanceVariableNames, classVariableNames, classInstanceVariableNames, definition } plus fields, equalityKey, constraints and domain for a value class with a descriptor and escapeSchema ({ tag, delivery, version, fields, omissions, causalLimit }) for an exception class with one, definition being a Tonel-style class header rendered for display (without #type, which the corpus cannot read); code.protocols { class, side } with side instance or class answers [{ name, selectors }] sorted, selectors sorted, the protocol being the method category or as yet unclassified; code.source { class, side, selector } answers { source, category, primitive, pragmas } with source nil in an image built without sources and pragmas as [{ selector, arguments }] (printStrings). lifecycle.self answers the lifecycle facts this session's own process holds authority for (section 8.11.7): { name, priority }. The diagnostic operations (section 31; ADR-011 H.10, ADR-017 F) answer what RuntimeDiagnostics answers — implementation observations outside the logical lifecycle APIs, which the page labels as diagnostics: diag.processes { processes: [{ pid, name, band, pool, state, waitKind, steps }], ledger: { children, childrenCapacity, endpoints, endpointsCapacity, pendingEndpoints, readyEndpoints, abandonedEndpoints, discardedUnits, regions, sharedStorages } } (no worker identity, record index or other process's priority); diag.actors { limit } { total, terminated, reclaimed, capacity, actors: [{ name, state, activeTurn, queued, capacity, pendingSenders, turns, failures, referenceHash }] } (section 31.1: counts and pids, never actor contents; at most limit records, 50 by default, the actors that are not terminated first; total and terminated count the actors whose records exist, reclaimed the terminated actors whose records were reclaimed in this session, which are not listed, and capacity the actors that may exist at once — RuntimeDiagnostics actorCounts, ADR-017 M4 slice 0); diag.waitChains { limit } { total, cycles, chains: [{ cycle, edges: [{ pid, actor, waitKind, request, target, targetPid, known }] }] } (the known wait dependencies of processes and actor turns, cycle true where a chain returns to a process or actor already on it, unknown edges marked known false; at most limit chains, the cycles first). server.stop asks the listener actor that serves this connection to stop (ADR-008, ADR-017 J): it answers true first, then sends #stop, which cancels every connection task, this one included, and ends manytalk serve; a session not served by a listener actor answers the error tag unavailable.
 
+The region and lease inspector (ADR-018 K; two kinds, labelled apart on the page). lifecycle.regions answers the ordinary authority state of this session's own regions (section 4.16.7's second treatment: the ordinary state, without claiming that an access is available now): the session keeps every OwnedRegion an evaluation answers — the regions its task created and handed to the tool, at most keptRegionsLimit, the oldest dropped — and answers { kept, limit, regions: [{ id, sealed, owner, registrations: [{ kind, valid, first, length, target, parts }], grants: [{ mode, footprintKind, holderPid, state }] }] }, newest first, the registrations as registeredFootprints and the grants as OwnedRegion >> grants answer them to the owner (owner false, and no registrations or grants, for a region that belongs to another domain now). A connection task is an independent child, which no plan with requests reaches, so it holds no lease of its own; every lease is in diag.grants. diag.grants { limit } answers the diagnostics of grants, leases and structured operations across the image (section 31; RuntimeDiagnostics leases, scopes and ledgerCounts): { leases: { total, byKind, byClass, byState, byCoverage, byDepth, maxDepth, records: [{ kind, class, state, holderPid, holderName, depth, coverage }] }, scopes: { total, byKind, byState, unsettled, records: [{ kind, state, ownerPid, ownerName, positions, unsettled, cancelled }] }, ledger: { regions, leases, leasesCapacity, scopes, aggregatesCapacity, temporaryFootprints } } — counts, kinds, states and pids with the process names diag.processes shows, never contents; at most limit records of each kind (50 by default, 1 to 1000), the active leases and the open scopes first. Both read diagnostic records generically: an element a later runtime appends to a record appears under field<n> (count<n> in the ledger), and a value that is not nil, a Boolean, a number, a String, a Symbol or an Array of those appears as its class name only (describeRecord:named:, jsonValue:).
+
 Errors. Unknown operations get the error tag unknownOperation, unreadable requests and missing or mistyped arguments badRequest, failed evaluations evaluationFailed with the exception description, an unknown package, class or selector notFound, server.stop without a listener unavailable."
 Class {
 	#name : #ToolSession,
 	#superclass : #Object,
-	#instVars : [ 'connection', 'subscribed', 'queue', 'listener' ],
+	#instVars : [ 'connection', 'subscribed', 'queue', 'listener', 'regions' ],
 	#category : 'Web-Tools'
 }
 
@@ -36,6 +38,36 @@ ToolSession class >> diagnosticsLimitMaximum [
 ]
 
 { #category : #constants }
+ToolSession class >> keptRegionsLimit [
+	"How many OwnedRegions a session keeps for lifecycle.regions — the regions its evaluations answered —; beyond it the oldest is dropped. The session's task owns the regions it created, so they retire with the task when the connection ends (ADR-018 G.3)."
+	^ 16
+]
+
+{ #category : #constants }
+ToolSession class >> grantFieldNames [
+	"The names lifecycle.regions gives the elements of an OwnedRegion >> grants record (ADR-018 K)."
+	^ #('mode' 'footprintKind' 'holderPid' 'state')
+]
+
+{ #category : #constants }
+ToolSession class >> leaseFieldNames [
+	"The names diag.grants gives the elements of a RuntimeDiagnostics leases record (ADR-018 K)."
+	^ #('kind' 'class' 'state' 'holderPid' 'depth' 'coverage')
+]
+
+{ #category : #constants }
+ToolSession class >> scopeFieldNames [
+	"The names diag.grants gives the elements of a RuntimeDiagnostics scopes row (ADR-018 K)."
+	^ #('kind' 'state' 'ownerPid' 'positions' 'unsettled' 'cancelled')
+]
+
+{ #category : #constants }
+ToolSession class >> structuredLedgerCounts [
+	"The elements of RuntimeDiagnostics ledgerCounts that diag.grants answers, with their names: the live regions (9) and ADR-018 J's five — the live leases, the lease capacity, the live structured operations, the aggregate capacity, the temporary footprints (11 to 15)."
+	^ #(#(9 'regions') #(11 'leases') #(12 'leasesCapacity') #(13 'scopes') #(14 'aggregatesCapacity') #(15 'temporaryFootprints'))
+]
+
+{ #category : #constants }
 ToolSession class >> transcriptQueueCapacity [
 	"How many pieces of transcript output this session's queue holds before the Transcript service drops further pieces for it; a session drains its queue at every poll, so only an evaluation in progress lets it fill."
 	^ 256
@@ -44,7 +76,8 @@ ToolSession class >> transcriptQueueCapacity [
 { #category : #initialization }
 ToolSession >> setConnection: aWebSocketConnection [
 	connection := aWebSocketConnection.
-	subscribed := false
+	subscribed := false.
+	regions := OrderedCollection new
 ]
 
 { #category : #accessing }
@@ -154,9 +187,11 @@ ToolSession >> dispatch: op args: args id: id [
 		^ self reply: id result: true ].
 	op = 'session.ping' ifTrue: [ ^ self reply: id result: 'pong' ].
 	op = 'lifecycle.self' ifTrue: [ ^ self reply: id result: self selfDescription ].
+	op = 'lifecycle.regions' ifTrue: [ ^ self reply: id result: self regionsDescription ].
 	op = 'diag.processes' ifTrue: [ ^ self reply: id result: self processesDiagnostics ].
 	op = 'diag.actors' ifTrue: [ ^ self actors: args id: id ].
 	op = 'diag.waitChains' ifTrue: [ ^ self waitChains: args id: id ].
+	op = 'diag.grants' ifTrue: [ ^ self grants: args id: id ].
 	op = 'server.stop' ifTrue: [ ^ self stopServer: id ].
 	^ self replyError: id tag: 'unknownOperation' text: 'unknown operation ', op
 ]
@@ -166,10 +201,25 @@ ToolSession >> evaluate: args id: id [
 	| source result |
 	source := args at: 'source' ifAbsent: [ nil ].
 	(source isKindOf: String) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'eval.evaluate needs a source string' ].
-	result := [ self describe: (self evaluateSource: source) ]
+	result := [ self describe: (self keepIfRegion: (self evaluateSource: source)) ]
 		on: Error
 		do: [:ex | ^ self replyError: id tag: 'evaluationFailed' text: ex description ].
 	self reply: id result: result
+]
+
+{ #category : #'operations - lifecycle' }
+ToolSession >> keepIfRegion: anObject [
+	"Keep anObject for lifecycle.regions when it is an OwnedRegion the session does not keep yet — the value of an evaluation, so a region this session's task created and handed to the tool —, dropping the oldest beyond keptRegionsLimit; answer anObject."
+	((anObject isKindOf: OwnedRegion) and: [ (regions includes: anObject) not ]) ifTrue: [
+		regions add: anObject.
+		regions size > self class keptRegionsLimit ifTrue: [ regions removeFirst ] ].
+	^ anObject
+]
+
+{ #category : #'operations - lifecycle' }
+ToolSession >> keptRegions [
+	"The OwnedRegions this session keeps, oldest first."
+	^ regions asArray
 ]
 
 { #category : #operations }
@@ -499,6 +549,53 @@ ToolSession >> selfDescription [
 		yourself
 ]
 
+{ #category : #'operations - lifecycle' }
+ToolSession >> regionsDescription [
+	"lifecycle.regions (ADR-018 K): the ordinary authority state of the OwnedRegions this session keeps, newest first, as their owner — this session's task — inspects it: section 4.16.7's second treatment, the ordinary state reported without claiming that an access is available now (from M5, transaction-local grants are not listed). { kept, limit, regions }."
+	^ Dictionary new
+		at: 'kept' put: regions size;
+		at: 'limit' put: self class keptRegionsLimit;
+		at: 'regions' put: (regions reversed collect: [ :region | self describeRegion: region ]) asArray;
+		yourself
+]
+
+{ #category : #'operations - lifecycle' }
+ToolSession >> describeRegion: anOwnedRegion [
+	"One kept region as { id, sealed, owner, registrations, grants }: the region's id (RegionDescriptor >> regionId), whether a transfer unit seals it, and — through the owner-only protocol (registeredFootprints, grants) — its valid registrations and the ordinary grants lent from it now (what a holder lends on from its lease is the holder's, not listed); owner false, registrations and grants nil, once the region belongs to another domain."
+	| result |
+	result := Dictionary new.
+	result
+		at: 'id' put: anOwnedRegion descriptor regionId;
+		at: 'sealed' put: anOwnedRegion isSealed.
+	[ result
+		at: 'registrations' put: (anOwnedRegion registeredFootprints collect: [ :each | self describeFootprint: each ]) asArray;
+		at: 'grants' put: (anOwnedRegion grants collect: [ :each | self describeRecord: each named: self class grantFieldNames ]) asArray;
+		at: 'owner' put: true ]
+		on: OwnershipError
+		do: [ :e |
+			result
+				at: 'registrations' put: nil;
+				at: 'grants' put: nil;
+				at: 'owner' put: false ].
+	^ result
+]
+
+{ #category : #'operations - lifecycle' }
+ToolSession >> describeFootprint: aFootprintDescriptor [
+	"One registration as { kind, valid, first, length, target, parts }: kind subregion, range or union (section 4.13.1), whether it is still established (section 4.13.4), a range's first slot, its length and the class name of its target object, a union's number of parts; nil where a key does not apply."
+	| range union |
+	range := aFootprintDescriptor isRange.
+	union := aFootprintDescriptor kind == #union.
+	^ Dictionary new
+		at: 'kind' put: aFootprintDescriptor kind asString;
+		at: 'valid' put: aFootprintDescriptor isValid;
+		at: 'first' put: (range ifTrue: [ aFootprintDescriptor first ] ifFalse: [ nil ]);
+		at: 'length' put: (range ifTrue: [ aFootprintDescriptor length ] ifFalse: [ nil ]);
+		at: 'target' put: (range ifTrue: [ aFootprintDescriptor target class name asString ] ifFalse: [ nil ]);
+		at: 'parts' put: (union ifTrue: [ aFootprintDescriptor parts size ] ifFalse: [ nil ]);
+		yourself
+]
+
 { #category : #'operations - diagnostics' }
 ToolSession >> processesDiagnostics [
 	"diag.processes: the section 31 diagnostics RuntimeDiagnostics answers — one row per process the scheduler knows and the admission ledger's counts. Implementation observations, not lifecycle state: the page labels them diagnostics (ADR-008)."
@@ -635,6 +732,158 @@ ToolSession >> describeWaitEdge: anArray [
 		at: 'targetPid' put: (anArray at: 6);
 		at: 'known' put: (anArray at: 7);
 		yourself
+]
+
+{ #category : #'operations - diagnostics' }
+ToolSession >> grants: args id: id [
+	"diag.grants: the bounded answer of grantsDiagnosticsLimitedTo:."
+	| limit |
+	limit := self limitArgument: args.
+	limit isNil ifTrue: [ ^ self replyError: id tag: 'badRequest' text: 'limit must be an Integer from 1 to ', self class diagnosticsLimitMaximum printString ].
+	self reply: id result: (self grantsDiagnosticsLimitedTo: limit)
+]
+
+{ #category : #'operations - diagnostics' }
+ToolSession >> grantsDiagnostics [
+	"diag.grants with the default limit."
+	^ self grantsDiagnosticsLimitedTo: self class diagnosticsLimit
+]
+
+{ #category : #'operations - diagnostics' }
+ToolSession >> grantsDiagnosticsLimitedTo: limit [
+	"diag.grants (ADR-018 K; section 31, section 4.16.7: diagnostics, which report grants of every class): { leases, scopes, ledger } over RuntimeDiagnostics leases, scopes and ledgerCounts — counts, kinds, states and pids, with the names of the holders' and owners' processes as diag.processes shows them; never contents or another process's storage. At most limit records of each kind."
+	| names |
+	names := self processNames.
+	^ Dictionary new
+		at: 'leases' put: (self leasesDiagnostics: RuntimeDiagnostics leases limitedTo: limit names: names);
+		at: 'scopes' put: (self scopesDiagnostics: RuntimeDiagnostics scopes limitedTo: limit names: names);
+		at: 'ledger' put: self structuredLedgerDiagnostics;
+		yourself
+]
+
+{ #category : #'operations - diagnostics' }
+ToolSession >> leasesDiagnostics: rows limitedTo: limit names: names [
+	"The leases of diag.grants: { total, byKind, byClass, byState, byCoverage, byDepth, maxDepth, records } — the live leases counted by kind (exclusive, readOnly, allocation, ...), grant class, state, coverage (a range coverage is a range-granted subdivision's grant) and depth in their lease tree, the deepest depth (nil without a lease), and at most limit records, the active leases first, then the returning ones, then the rest (a sequential lending's record between two grants), each with holderName, the holder's process name or nil."
+	| records |
+	records := rows collect: [ :row | self describeRecord: row named: self class leaseFieldNames ].
+	^ Dictionary new
+		at: 'total' put: records size;
+		at: 'byKind' put: (self tally: records key: 'kind');
+		at: 'byClass' put: (self tally: records key: 'class');
+		at: 'byState' put: (self tally: records key: 'state');
+		at: 'byCoverage' put: (self tally: records key: 'coverage');
+		at: 'byDepth' put: (self tally: records key: 'depth');
+		at: 'maxDepth' put: (self largest: records key: 'depth');
+		at: 'records' put: ((self first: limit of: (self in: records key: 'state' leading: #('active' 'returning')))
+			collect: [ :each | self name: each pidKey: 'holderPid' nameKey: 'holderName' from: names ]);
+		yourself
+]
+
+{ #category : #'operations - diagnostics' }
+ToolSession >> scopesDiagnostics: rows limitedTo: limit names: names [
+	"The structured operations of diag.grants: { total, byKind, byState, unsettled, records } — the live task scopes, collections and reductions counted by kind (scope, collect, do, collectTransfer, fold, fixedTree, associative) and state, their members not settled yet summed, and at most limit records, the open scopes first, then the settling operations, then the rest, each with ownerName, the owner's process name or nil."
+	| records |
+	records := rows collect: [ :row | self describeRecord: row named: self class scopeFieldNames ].
+	^ Dictionary new
+		at: 'total' put: records size;
+		at: 'byKind' put: (self tally: records key: 'kind');
+		at: 'byState' put: (self tally: records key: 'state');
+		at: 'unsettled' put: (records inject: 0 into: [ :sum :each | | count |
+			count := each at: 'unsettled' ifAbsent: [ 0 ].
+			count isInteger ifTrue: [ sum + count ] ifFalse: [ sum ] ]);
+		at: 'records' put: ((self first: limit of: (self in: records key: 'state' leading: #('open' 'settling')))
+			collect: [ :each | self name: each pidKey: 'ownerPid' nameKey: 'ownerName' from: names ]);
+		yourself
+]
+
+{ #category : #'operations - diagnostics' }
+ToolSession >> structuredLedgerDiagnostics [
+	"The ledger of diag.grants: the counts structuredLedgerCounts names, and any element a later runtime appends to RuntimeDiagnostics ledgerCounts beyond the fifteen of ADR-018 J under count<n>."
+	| counts result |
+	counts := RuntimeDiagnostics ledgerCounts.
+	result := Dictionary new.
+	self class structuredLedgerCounts do: [ :pair |
+		(pair at: 1) <= counts size ifTrue: [ result at: (pair at: 2) put: (self jsonValue: (counts at: (pair at: 1))) ] ].
+	16 to: counts size do: [ :index | result at: 'count', index printString put: (self jsonValue: (counts at: index)) ].
+	^ result
+]
+
+{ #category : #'operations - diagnostics' }
+ToolSession >> processNames [
+	"pid -> name of every process RuntimeDiagnostics processes lists (the names diag.processes shows), which names the holders and owners of diag.grants."
+	| names |
+	names := Dictionary new.
+	RuntimeDiagnostics processes do: [ :row | names at: (row at: 1) put: (row at: 2) ].
+	^ names
+]
+
+{ #category : #'operations - diagnostics' }
+ToolSession >> name: aRecord pidKey: pidKey nameKey: nameKey from: names [
+	"Put the name of the process whose pid aRecord holds under pidKey — nil when no process row has it (an invocation not materialised yet, a process gone meanwhile) — under nameKey; answer aRecord."
+	| pid |
+	pid := aRecord at: pidKey ifAbsent: [ nil ].
+	aRecord at: nameKey put: (pid isNil ifTrue: [ nil ] ifFalse: [ names at: pid ifAbsent: [ nil ] ]).
+	^ aRecord
+]
+
+{ #category : #'operations - diagnostics' }
+ToolSession >> describeRecord: anArray named: fieldNames [
+	"A diagnostic record (an Array) as a Dictionary: element i under fieldNames at: i, an element beyond fieldNames under field<i> — so a record a later runtime extends stays readable and its new elements reach the page, which shows unknown keys as columns of their own —, each value made JSON-safe by jsonValue:."
+	| result |
+	result := Dictionary new.
+	anArray doWithIndex: [ :value :index |
+		result
+			at: (index <= fieldNames size ifTrue: [ fieldNames at: index ] ifFalse: [ 'field', index printString ])
+			put: (self jsonValue: value) ].
+	^ result
+]
+
+{ #category : #'operations - diagnostics' }
+ToolSession >> jsonValue: anObject [
+	"anObject as a diagnostic answer carries it: nil, a Boolean, a number or a String as itself, a Symbol as its String, an Array element by element, anything else as its class name in angle brackets — never its printString, so an answer reveals no contents (section 31.1) whatever a later runtime puts into a record."
+	(anObject isNil or: [ anObject == true or: [ anObject == false ] ]) ifTrue: [ ^ anObject ].
+	anObject isSymbol ifTrue: [ ^ anObject asString ].
+	(anObject isString or: [ anObject isNumber ]) ifTrue: [ ^ anObject ].
+	anObject isArray ifTrue: [ ^ anObject collect: [ :each | self jsonValue: each ] ].
+	^ '<', anObject class name asString, '>'
+]
+
+{ #category : #'operations - diagnostics' }
+ToolSession >> tally: records key: aKey [
+	"How many records hold each value under aKey: a Dictionary from the value's text (null for nil) to the count."
+	| counts |
+	counts := Dictionary new.
+	records do: [ :each | | value text |
+		value := each at: aKey ifAbsent: [ nil ].
+		text := value isNil ifTrue: [ 'null' ] ifFalse: [ value isString ifTrue: [ value ] ifFalse: [ value printString ] ].
+		counts at: text put: (counts at: text ifAbsent: [ 0 ]) + 1 ].
+	^ counts
+]
+
+{ #category : #'operations - diagnostics' }
+ToolSession >> largest: records key: aKey [
+	"The largest Integer the records hold under aKey, nil when none holds one."
+	^ records inject: nil into: [ :largest :each | | value |
+		value := each at: aKey ifAbsent: [ nil ].
+		(value isInteger and: [ largest isNil or: [ value > largest ] ]) ifTrue: [ value ] ifFalse: [ largest ] ]
+]
+
+{ #category : #'operations - diagnostics' }
+ToolSession >> in: records key: aKey leading: leadingValues [
+	"records reordered: those holding the first of leadingValues under aKey, then those holding the second, ..., then the others, each group in its original order."
+	| ordered |
+	ordered := OrderedCollection new.
+	leadingValues do: [ :value | ordered addAll: (records select: [ :each | (each at: aKey ifAbsent: [ nil ]) = value ]) ].
+	ordered addAll: (records reject: [ :each | leadingValues includes: (each at: aKey ifAbsent: [ nil ]) ]).
+	^ ordered
+]
+
+{ #category : #'operations - diagnostics' }
+ToolSession >> first: limit of: aCollection [
+	"At most the first limit elements of aCollection, as an Array."
+	^ aCollection size <= limit
+		ifTrue: [ aCollection asArray ]
+		ifFalse: [ (aCollection copyFrom: 1 to: limit) asArray ]
 ]
 
 { #category : #'operations - server' }

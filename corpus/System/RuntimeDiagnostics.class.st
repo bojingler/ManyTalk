@@ -29,7 +29,8 @@ answers whether the class side of a class, or the global binding a Symbol names,
 Stage 4 (ADR-018 K): leases answers the live leases by kind and grant class, the range-granted
 subdivisions, temporary footprints and lease-tree depths, scopes the live scopes, collections and
 reductions by kind and state with their unsettled counts — counts and pids, never contents. Slice
-M4.0 registered both primitives failing into their bodies until WS-A6 and WS-F3."
+M4.0 registered both primitives failing into their bodies; they answer since WS-A6 and WS-F3, and
+the web tools' region and lease inspector shows them (diag.grants)."
 Class {
 	#name : #RuntimeDiagnostics,
 	#superclass : #IdentityObject,
@@ -167,9 +168,12 @@ RuntimeDiagnostics class >> leases [
 
 { #category : #structured }
 RuntimeDiagnostics class >> scopes [
-	"Diagnostics of the live structured operations (spec §31; ADR-018 K): scopes, collections
-	and reductions by kind and state with their unsettled counts and owner pids. Not available
-	before WS-F3."
+	"Diagnostics of the live structured operations (spec §31; ADR-018 K): a read-only Array of
+	read-only rows { kind. state. ownerPid. positions. unsettled. cancelled }, one per live task
+	scope, collection or reduction — kind #scope, #collect, #do, #collectTransfer, #fold,
+	#fixedTree or #associative; state #open, #settling, #settled or #exited; the owner's pid; the
+	positions, the members not settled yet, and whether the operation was cancelled. Counts and
+	pids only, never contents (WS-F3; the web tools show it under diag.grants)."
 	<primitive: #scopesSnapshot>
 	^ self error: 'RuntimeDiagnostics scopes is not available yet (primitive #scopesSnapshot, ADR-018 K)'
 ]

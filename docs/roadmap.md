@@ -525,6 +525,18 @@ transfer collection's handoff is accepted by the join — and 25 of WS-D4's skel
 records, three more skeleton tests run (C-6-013, C-6-014, X-27.6.10-04) and reductions and transfer
 collections start on WS-A7's drivers; the suite counts 839 tests (761 passing, 78 skipped).
 
+WS-E5 progress (round 2, 2026-10-18; ADR-018 "Implementation notes (WS-E5)", ADR-008 notes "M4,
+the region and lease inspector"): done, its lease leg waiting for WS-F3.6. The web tools gain the
+region and lease inspector: a **Regions** item in the main menu with `<mt-regions>`, over
+`lifecycle.regions` — the regions the session's evaluations created and kept, with their
+registrations and the ordinary grants lent from them, as their owner inspects them (§4.16.7) —
+and `diag.grants` — every live lease, task scope, collection and reduction of the image with
+holders, owners and the ledger's counts, labelled diagnostics, bounded, read generically so
+WS-A8's allocation leases appear without a change. `tools/browser_check.py --regions` checks the
+lifecycle part, the generic rendering and, from a second tab, the scope a tab's evaluation holds
+open; its lease leg (a lent subregion seen with its holder, then returned) runs once WS-F3.6 is
+merged. 844 tests (766 passing, 78 skipped) under each executor.
+
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;
 Companion §6 structured-admission bullets; §33.6 examples 1–3, 8, 12–14, 23, 27–29;

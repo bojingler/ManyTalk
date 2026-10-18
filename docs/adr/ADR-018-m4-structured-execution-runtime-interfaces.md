@@ -2785,3 +2785,48 @@ reference and parallel seeds 1..300, the fault-injection build's over 50 seeds, 
 `ParallelCollectionTest` under `MANYTALK_GC_STRESS` in debug builds (every allocation under the
 reference executor, every third under the parallel one over seeds 1..3, both in the
 fault-injection build too).
+
+## Implementation notes (WS-E5, round 2, 2026-10-18)
+
+WS-E5 builds K on main's 4395f96 (`corpus/Web-Tools`, `web/`, `tools/browser_check.py`; the
+protocol's details are in ADR-008's notes "M4, the region and lease inspector"). It adds no
+primitive and changes no runtime file. Where K left a choice or could not be built as written:
+
+- **The session's own regions are the ones its evaluations answered.** No primitive enumerates
+  the regions a process created, so `ToolSession` keeps every `OwnedRegion` an `eval.evaluate`
+  answers (at most 16, the oldest dropped, for the connection's lifetime) and `lifecycle.regions`
+  describes them as their owner sees them: id, sealing, the valid registrations (kind, bounds, the
+  range's target class, a union's parts, validity) and `OwnedRegion >> grants` — §4.16.7's second
+  treatment, as K says.
+- **No lease part under lifecycle.** "The leases it holds": a connection task is an independent
+  child, which no plan with requests reaches (ADR-013), so it holds none; every lease is in
+  `diag.grants`. A grant lent from a session's region lives while the lending evaluation runs,
+  which keeps that session busy, so the page sends the user to a second tab and its diagnostics.
+- **`diag.grants` is generic.** It names the elements of `RuntimeDiagnostics leases` (`kind
+  class state holderPid depth coverage`) and `scopes` (`kind state ownerPid positions unsettled
+  cancelled`) and ledger elements 9 and 11–15, answers any element appended later as `field<n>`
+  (`count<n>`) and any value other than nil, a Boolean, a number, a String, a Symbol or an Array of
+  those as its class name only; `<mt-regions>` renders unknown keys as columns. WS-A8's
+  allocation leases (kind `#allocation`, coverage `#fresh`) and temporary-footprint count therefore
+  appear with no change here; a field WS-A8 adds shows as `field7`, … until a one-line addition to
+  `ToolSession class >> leaseFieldNames` names it. The holders' and owners' process names come
+  from `RuntimeDiagnostics processes`. "Range-granted subdivisions" are counted per lease
+  (`byCoverage.range`), the snapshot being per lease; "lease-tree depths" are `byDepth` and
+  `maxDepth`.
+- **The browser check** follows K's plan — a region and its registrations under *lifecycle* in
+  one tab, a lease under *diagnostics* from another — with the brief's lending scenario: a scope's
+  child holding a subregion lent by `fork:under: (BorrowRequest exclusive: footprint)`, returning
+  it explicitly while the scope lives, and gone after the answer. That scenario needs WS-F3.6:
+  on 4395f96 the plan is refused (`InvalidCapture`), and the check reports the lease leg
+  unavailable (`regions.complete` false) and watches a plain scope's child instead; the lease leg
+  runs unchanged once F3.6 is merged (round 3's browser checks). Synthetic answers rendered
+  through the component cover the lease and grant rows meanwhile.
+- **Holds use the monotonic clock.** Under `manytalk serve` (reference executor) a
+  `clockSleepMillis` ends on the virtual clock, which advances only while no service operation is
+  pending, so a sleep in a served image may never end (ADR-008's notes); the tests and the check
+  hold with `[ SystemClock monotonicMillis < until ] whileTrue: [ Processor yield ]`.
+
+Verification: `ToolSessionTest` (27 tests, 5 new) under both executors; `cargo test -p manytalk
+--test serve` (8 tests, 1 new); `tools/browser_check.py` single, `--two-tabs`, `--actor-cycle` and
+`--regions` against a throw-away server; the whole suite under each executor (counts in the
+CHANGELOG entry).

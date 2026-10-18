@@ -3,7 +3,9 @@
 //! (from the `Transcript` service actor into the session's `SharedQueue`, ADR-017 J), one
 //! `code.source` round trip (the browser's read-only reflection), two tabs evaluating
 //! concurrently — one task per connection — with `diag.processes` listing both connection tasks
-//! and the listener actor's turn, `diag.actors` and `diag.waitChains`, and the clean stop of
+//! and the listener actor's turn, `diag.actors` and `diag.waitChains`, the region and lease
+//! inspector of ADR-018 K (`lifecycle.regions` over a region one tab's evaluation answered,
+//! `diag.grants` listing that tab's task scope from another tab), and the clean stop of
 //! ADR-008 (decided in M3): a `stop` line or the end of standard input when it is a pipe, the
 //! `server.stop` operation from a WebSocket, and standard input at `/dev/null` stopping nothing.
 //! Over a hand-rolled RFC 6455 client. Standard library only (ADR-007).
@@ -547,6 +549,7 @@ fn serves_the_assets_from_a_directory() {
         "mt-workspace.js",
         "mt-browser.js",
         "mt-processes.js",
+        "mt-regions.js",
         "style.css",
     ] {
         std::fs::copy(web.join(name), dir.join(name)).unwrap();
@@ -755,6 +758,108 @@ fn the_actor_diagnostics_list_the_services_and_the_listener() {
     );
     let reply = read_text(&mut socket);
     assert!(reply.contains("\"name\":\"web server\""), "{reply}");
+    let (rest, err) = server.finish();
+    assert_eq!(rest, "");
+    assert!(
+        !err.contains(&token),
+        "the token leaked to standard error: {err}"
+    );
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+/// The region and lease inspector (ADR-018 K): `lifecycle.regions` describes the region a tab's
+/// evaluation answered — its registrations, nothing lent —, and `diag.grants`, asked from a
+/// second tab while the first tab's evaluation holds a task scope open, lists that scope with its
+/// owner, the first tab's connection task; once the evaluation has answered, it is gone.
+#[test]
+fn the_region_inspector_shows_regions_and_structured_diagnostics() {
+    let Some(image) = kernel("regions") else {
+        return;
+    };
+    let server = Server::start(&image, &[]);
+    let (port, token) = (server.port, server.token.clone());
+    let mut owner = upgrade(port, &token);
+    let mut observer = upgrade(port, &token);
+
+    send_text(
+        &mut owner,
+        r#"{"id": 1, "op": "eval.evaluate", "args": {"source": "| region box items | region := OwnedRegion create. box := region allocateDuring: [ Array new: 4 ]. items := region allocateDuring: [ Array new: 8 ]. region registerSubregionContaining: { box }. region registerRangeOf: items from: 1 length: 4. region"}}"#,
+    );
+    let reply = read_text(&mut owner);
+    assert!(reply.contains("\"className\":\"OwnedRegion\""), "{reply}");
+    send_text(
+        &mut owner,
+        r#"{"id": 2, "op": "lifecycle.regions", "args": {}}"#,
+    );
+    let reply = read_text(&mut owner);
+    assert!(reply.contains("\"kept\":1"), "{reply}");
+    assert!(reply.contains("\"owner\":true"), "{reply}");
+    assert!(reply.contains("\"kind\":\"subregion\""), "{reply}");
+    assert!(reply.contains("\"kind\":\"range\""), "{reply}");
+    assert!(reply.contains("\"target\":\"Array\""), "{reply}");
+    assert!(reply.contains("\"grants\":[]"), "{reply}");
+    send_text(
+        &mut owner,
+        r#"{"id": 3, "op": "lifecycle.self", "args": {}}"#,
+    );
+    let reply = read_text(&mut owner);
+    let name = reply
+        .split("\"name\":\"")
+        .nth(1)
+        .and_then(|rest| rest.split('"').next())
+        .unwrap_or_else(|| panic!("no name in {reply}"))
+        .to_string();
+    assert!(name.starts_with("connection "), "{reply}");
+
+    // The owner's evaluation holds a task scope open while its child waits three seconds on the
+    // monotonic clock (not `SystemClock sleepMillis:`: under the reference executor a sleep ends
+    // on the virtual clock, which advances only while no service operation is pending, and a
+    // served image always has one); the observer finds the scope under diagnostics, owned by the
+    // owner's connection task.
+    send_text(
+        &mut owner,
+        r#"{"id": 4, "op": "eval.evaluate", "args": {"source": "TaskScope run: [ :scope | scope fork: [ | until | until := SystemClock monotonicMillis + 3000. [ SystemClock monotonicMillis < until ] whileTrue: [ Processor yield ] ]. scope join ]. 'scope held'"}}"#,
+    );
+    let owned = format!("\"ownerName\":\"{name}\"");
+    let mut seen = None;
+    for attempt in 0..50 {
+        send_text(
+            &mut observer,
+            &format!(
+                r#"{{"id": {}, "op": "diag.grants", "args": {{}}}}"#,
+                10 + attempt
+            ),
+        );
+        let reply = read_text(&mut observer);
+        if reply.contains(&owned) {
+            seen = Some(reply);
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
+    let reply =
+        seen.unwrap_or_else(|| panic!("the owner's scope never appeared under diag.grants"));
+    assert!(reply.contains("\"kind\":\"scope\""), "{reply}");
+    assert!(reply.contains("\"unsettled\":1"), "{reply}");
+    assert!(reply.contains("\"leases\":{"), "{reply}");
+    assert!(reply.contains("\"leasesCapacity\":16384"), "{reply}");
+    assert!(reply.contains("\"aggregatesCapacity\":4096"), "{reply}");
+    send_text(
+        &mut observer,
+        r#"{"id": 99, "op": "diag.grants", "args": {"limit": 0}}"#,
+    );
+    let reply = read_text(&mut observer);
+    assert!(reply.contains("\"tag\":\"badRequest\""), "{reply}");
+
+    // Once the evaluation has answered, the scope is gone.
+    let reply = read_text(&mut owner);
+    assert!(reply.contains("'scope held'"), "{reply}");
+    send_text(
+        &mut observer,
+        r#"{"id": 100, "op": "diag.grants", "args": {}}"#,
+    );
+    let reply = read_text(&mut observer);
+    assert!(!reply.contains(&owned), "{reply}");
     let (rest, err) = server.finish();
     assert_eq!(rest, "");
     assert!(

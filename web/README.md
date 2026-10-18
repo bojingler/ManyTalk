@@ -9,12 +9,13 @@ here; `--check` tells whether the generated class is current.
 
 | File | Purpose |
 |---|---|
-| `index.html` | The page: strict `Content-Security-Policy` meta, the main menu (`<nav class="mt-menu" role="tablist">`: Browser, Workspace, Transcript, Processes), status, token form, one view panel per menu item with `<mt-browser>`, `<mt-workspace>`, `<mt-transcript>` and `<mt-processes>` |
+| `index.html` | The page: strict `Content-Security-Policy` meta, the main menu (`<nav class="mt-menu" role="tablist">`: Browser, Workspace, Transcript, Processes, Regions), status, token form, one view panel per menu item with `<mt-browser>`, `<mt-workspace>`, `<mt-transcript>`, `<mt-processes>` and `<mt-regions>` |
 | `app.js` | `MtClient` (WebSocket to `/ws?token=…`, request/reply correlation by `id`, reconnect with backoff, event bus for server push), token handling (from the page URL's `?token=`, the tab's `sessionStorage` or the token form) and page glue, including the main menu (`selectView`, remembered per tab in `sessionStorage`, keyboard operable as a tablist) |
 | `mt-browser.js` | `<mt-browser>`: the view-only system browser — packages, classes, protocols (instance/class side), selectors and a read-only source pane over `code.packages`, `code.classes`, `code.class`, `code.protocols`, `code.source` |
 | `mt-transcript.js` | `<mt-transcript>`: shows `transcript.output` events, auto-scrolls, clears |
 | `mt-workspace.js` | `<mt-workspace>`: textarea with Do it (Ctrl/Cmd-D) and Print it (Ctrl/Cmd-P) over `eval.evaluate` |
 | `mt-processes.js` | `<mt-processes>`: the processes tool — this connection's task over `lifecycle.self` (labelled lifecycle), the scheduler's processes and the admission ledger's counts over `diag.processes`, and the Actors section over `diag.actors` and `diag.waitChains` with wait cycles highlighted (labelled diagnostics, §31, §31.1); Refresh button, an auto-refresh checkbox, and **Stop server…** over `server.stop` (ADR-017 J) |
+| `mt-regions.js` | `<mt-regions>`: the region and lease inspector (ADR-018 K) — this connection's kept `OwnedRegion`s with their registrations and the ordinary grants lent from them over `lifecycle.regions` (labelled lifecycle, §4.16.7), the image's leases, structured operations and their ledger counts over `diag.grants` (labelled diagnostics, §31); records rendered generically, so fields a later runtime adds get columns of their own; Refresh button and an auto-refresh checkbox |
 | `style.css` | System font stack, light and dark through `prefers-color-scheme` |
 | `embed.py` | Generates `corpus/Web-Assets/WebAssets.class.st` (`--check` verifies it is current) |
 | `EMBED.md` | How the assets are embedded now and by `mt-boot` later |

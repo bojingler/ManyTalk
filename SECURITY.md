@@ -8,7 +8,7 @@ server the image itself runs (`corpus/Web-Server`, `corpus/Web-Tools`; ADR-008,
 (`eval.evaluate`): anyone who can reach the server and present a valid session token has full
 control of the image and of everything the VM process can do on the host.
 
-The baseline protections, as implemented in milestones M1 to M3:
+The baseline protections, as implemented in milestones M1 to M4:
 
 - **Loopback only.** The server binds `127.0.0.1` on the configured port (default 8765). The
   `netListen` primitive binds loopback and nothing else, and `mt-net` refuses every other
@@ -39,7 +39,7 @@ The baseline protections, as implemented in milestones M1 to M3:
 - **No file access by default.** The image reaches the file system only through the `fileRead`
   primitive, which the CLI refuses unless `manytalk serve --assets-dir <dir>` was given; it then
   reads files inside that directory only (paths are canonicalised and must stay under it), and
-  only the seven asset files of the page (eight request paths) are ever mapped to files.
+  only the eight asset files of the page (nine request paths) are ever mapped to files.
 - **Bounded input.** Request heads above 16 KiB, bodies above 1 MiB and WebSocket messages above
   the frame limit are refused; a connection that sends nothing for ten seconds is dropped by
   its own task.
@@ -49,9 +49,15 @@ The baseline protections, as implemented in milestones M1 to M3:
   only, and the processes tool shows every task. The diagnostics it exposes (`diag.processes`:
   pids, bands, states, wait kinds, step counts, ledger counts; `diag.actors` and
   `diag.waitChains`: actor names, lifecycle states, queue and turn counts, the pids of turns and
-  of the processes they wait on — never actor contents, §31.1) are available to anyone who holds
-  the token, which already grants evaluation; they reveal no worker identity, record index or
-  other process's priority.
+  of the processes they wait on — never actor contents, §31.1; since M4 `diag.grants`: the kinds,
+  grant classes, states, depths and coverage kinds of every live lease and the kinds, states and
+  member counts of every live task scope, collection and reduction, with the pids and process
+  names of their holders and owners — never contents, §31) are available to anyone who holds the
+  token, which already grants evaluation; they reveal no worker identity, record index or other
+  process's priority, and a value the session does not know is answered as its class name, never
+  printed. The region and lease inspector's logical part (`lifecycle.regions`, M4) describes only
+  the regions the session's own evaluations created and answered — at most 16 per session, kept
+  until the connection ends — through the owner-only protocol.
 - **Stopping** (M3, ADR-008). `server.stop` stops the server from the page; like every operation
   it needs the authenticated WebSocket, and whoever holds the token can already end the process
   by evaluating code, so it grants nothing new. From the terminal, a line `stop` or the end of
