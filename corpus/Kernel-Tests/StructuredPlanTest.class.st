@@ -3,7 +3,8 @@
 lease handles by name, a read-only footprint lent to every invocation of a collection as one grant
 the operation holds, the fresh result check of a result Array allocated under a selected lease,
 the transfer collection's handoff made in the home region under one, a sealed destination refused
-at a collection's acceptance, a shared storage lent sequentially, reductions under their plans, and row 2 of §27.6.10 for a
+at a collection's acceptance, an empty operation checking what its plan declares and nothing it
+would lend or issue (§11.2, round 3), a shared storage lent sequentially, reductions under their plans, and row 2 of §27.6.10 for a
 plan (D.4: a fork or an invocation that cannot start, its plan's leases returned; skipped without
 the cargo feature fault-injection). The conformance rows these shapes serve live in
 Conformance-Borrowing, Conformance-Allocation and Conformance-Structured; the turn's side is
@@ -174,6 +175,54 @@ StructuredPlanTest >> testASealedDestinationRefusesTheCollection [
 		parallelDo: [ :i :authority | log at: i put: ((authority allocationNamed: #growth) isKindOf: AllocationLease) ]
 		under: (AllocationRequest into: region named: #growth).
 	self assert: #(true true) equals: { log at: 1. log at: 2 }
+]
+
+{ #category : #tests }
+StructuredPlanTest >> testAnEmptyOperationChecksWhatItsPlanDeclares [
+	"§11.2 (WS-C5's question 1, round 3): an operation over empty input establishes its plan and
+	its captures before it answers, so what they declare fails alike over #() and #(1) —
+	exclusiveEach: with more footprints than positions InvalidArgument, a mutable capture
+	without a snapshot InvalidCapture. What the plan would lend or issue is judged for a holder
+	only, and an empty operation has none (§4.15.3 step 1, §4.22.12.1): over #() an
+	unregistered footprint, a sealed destination and a descendant request from a lease with no
+	depth left answer the empty result, the receiver or the initial value — §4.22.11's builder
+	needs the last at its leaves —, over #(1) they are refused before any callback runs."
+	| region data range gone sealed log before var counter |
+	region := OwnedRegion create.
+	data := region allocateDuring: [ Array new: 2 ].
+	range := region registerRangeOf: data from: 1 length: 2.
+	gone := region registerRangeOf: (region allocateDuring: [ Array new: 1 ]) from: 1 length: 1.
+	region unregister: gone.
+	sealed := OwnedRegion create.
+	TransferUnit define: sealed.
+	counter := 0.
+	before := self liveLeases.
+	#(#() #(1)) do: [ :input |
+		self should: [ input parallelCollect: [ :i | i ] under: (BorrowRequest exclusiveEach: ((0 to: input size) collect: [ :k | range ]) asArray) ] raise: InvalidArgument.
+		self should: [ input parallelCollect: [ :i | counter ] ] raise: InvalidCapture ].
+	self assert: #() equals: (#() parallelCollect: [ :i | i ] under: (BorrowRequest exclusive: gone)).
+	self assert: #() equals: (#() parallelDo: [ :i | i ] under: (BorrowRequest readOnly: gone)).
+	self assert: 7 equals: (#() parallelFold: [ :a :b | a + b ] initial: 7 under: (BorrowRequest readOnly: gone)).
+	self assert: #() equals: (#() parallelDo: [ :i | i ] under: (AllocationRequest into: sealed named: #growth)).
+	self assert: #() equals: (#() parallelCollect: [ :i | i ] under: (BorrowRequest exclusiveEach: #())).
+	self assert: #() equals: (#() parallelCollect: [ :i | counter ] under: #(counter) asCapturePlan).
+	self should: [ #(1) parallelCollect: [ :i | i ] under: (BorrowRequest exclusive: gone) ] raise: InvalidFootprint.
+	self should: [ #(1) parallelDo: [ :i | i ] under: (BorrowRequest readOnly: gone) ] raise: InvalidFootprint.
+	self should: [ #(1) parallelDo: [ :i | i ] under: (AllocationRequest into: sealed named: #growth) ] raise: RegionSealed.
+	log := SharedStorage size: 3 initial: nil.
+	TaskScope run: [ :scope |
+		scope
+			fork: [ :authority | | growth |
+				growth := authority allocationNamed: #growth.
+				log at: 1 put: growth remainingRedelegationDepth.
+				log at: 2 put: (#() parallelCollect: [ :i :a | i ] under: (AllocationRequest fromLease: growth named: #growth)) size.
+				log at: 3 put: ([ #(1) parallelCollect: [ :i :a | i ] under: (AllocationRequest fromLease: growth named: #growth). #accepted ]
+					on: AllocationDelegationDepthExceeded
+					do: [ :e | e return: #refused ]) ]
+			under: (AllocationRequest into: region named: #growth).
+		scope join ].
+	self assert: #(0 0 #refused) equals: { log at: 1. log at: 2. log at: 3 }.
+	self assert: before equals: self liveLeases
 ]
 
 { #category : #tests }

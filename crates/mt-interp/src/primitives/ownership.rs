@@ -1556,7 +1556,9 @@ pub enum BorrowAssignment {
     Fork,
     /// `forkAll:under:`: `n` children, block `i` at position `i`.
     ForkAll(u32),
-    /// A parallel collection or reduction of `n` positions.
+    /// A parallel collection or reduction of `n` positions. `Collection(0)`, an operation over
+    /// empty input, lends nothing: its requests are checked for their form only (§11.2; WS-C5's
+    /// question 1, round 3), see [`Interpreter::resolve_borrows`].
     Collection(u32),
 }
 
@@ -1636,7 +1638,11 @@ impl Interpreter {
     /// read-only to every one; `#each` footprint `i` to position `i`, as many as there are
     /// (`InvalidArgument` otherwise, and for a single fork); `#sequential` for a collection only
     /// —, the holder of position `i` being `holder(i)`; an entry naming a lexical cell is
-    /// `InvalidCapture` (B.9). Then the whole plan is validated against
+    /// `InvalidCapture` (B.9). An operation over empty input (`BorrowAssignment::Collection(0)`)
+    /// lends nothing, so its requests are checked for their form alone — `#each` with no
+    /// footprint, `#single` and `#sequential` lent to nobody — and no grant is validated: the
+    /// conditions of lending (the issuer's authority, a live footprint) arise only for a holder
+    /// (§11.2; WS-C5's question 1, round 3). Then the whole plan is validated against
     /// the tables (issuer authority, validity, the plan's overlaps — a disjoint plan's mutable
     /// footprints may not overlap, §4.16.3 —, the live grants), the sequential request with it.
     /// No effect; a refusal leaves nothing behind. The answer holds oops (see [`GrantRequest`]).
@@ -1665,6 +1671,7 @@ impl Interpreter {
         let is_symbol =
             |oop: Oop| self.is_instance_of_well_known(heap, oop, well_known_classes::SYMBOL);
         const BORROWED_BINDING: &str = "borrowed bindings of lexical cells are not supported: borrow the object the cell refers to through its footprint, or snapshot the cell (ADR-018 B.9)";
+        let mut sequential_named = false;
         for index in 0..heap.len(requests) {
             let request = rt_slot(heap, requests, index).unwrap_or(Oop::NULL);
             if is_symbol(request) {
@@ -1725,8 +1732,11 @@ impl Interpreter {
                     manager: resolved.manager == Some(issuer.pid),
                 })
             };
+            // An operation over empty input lends nothing: its requests are checked for their
+            // form only (§11.2; WS-C5's question 1, round 3).
+            let empty = assignment == BorrowAssignment::Collection(0);
             if symbol_named(self, heap, b"single", assigned) {
-                if kind == mt_ledger::LeaseKind::Exclusive && positions != 1 {
+                if kind == mt_ledger::LeaseKind::Exclusive && positions != 1 && !empty {
                     return Err(BorrowRefusal::InvalidFootprint(
                         "an exclusive footprint cannot be lent to every one of several children: lend one to each with exclusiveEach:",
                     ));
@@ -1771,12 +1781,15 @@ impl Interpreter {
                         "sequential: lends to the invocations of a parallel collection or reduction in input order",
                     ));
                 }
-                if plan.sequential.is_some() {
+                if sequential_named {
                     return Err(BorrowRefusal::InvalidArgument(
                         "a plan lends sequentially at most once",
                     ));
                 }
-                plan.sequential = Some((grant(footprint, holder(0))?, index));
+                sequential_named = true;
+                if !empty {
+                    plan.sequential = Some((grant(footprint, holder(0))?, index));
+                }
             } else {
                 return Err(BorrowRefusal::InvalidArgument(
                     "a borrow's assignment is #single, #each or #sequential",

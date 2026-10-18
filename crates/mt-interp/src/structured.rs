@@ -2390,8 +2390,13 @@ fn admit_operation(
     };
     let n = elements.len();
     if n == 0 {
-        // Empty input invokes nothing — after the operation's own cancellation point (F.2,
-        // F-34.3-079): a deliverable request is delivered, a masked one stays pending.
+        // Empty input invokes nothing, once its plan and captures are validated as for input of
+        // any size (§11.2), and after the operation's own cancellation point (F.2, F-34.3-079):
+        // a deliverable request is delivered, a masked one stays pending.
+        if let Some(refusal) = refuse_plan_without_positions(interp, heap, process, call, plan_arg)
+        {
+            return refusal;
+        }
         if process.accept_cancellation() {
             process.stack.truncate(call.base - 1);
             return Ok(PrimResult::Control(interp.unwind(
@@ -2400,6 +2405,8 @@ fn admit_operation(
                 Pending::Terminate(Termination::Cancelled),
             )));
         }
+        // The validation may have collected: the receiver is read again from the frame.
+        let receiver = call.receiver(process);
         return match (kind, initial_arg) {
             (_, Some(initial)) => ret(call.arg(process, initial)),
             (ScopeKind::Do, _) => ret(receiver),
@@ -2434,6 +2441,63 @@ fn admit_operation(
     );
     interp.scratch.truncate(mark);
     out
+}
+
+/// The `InvalidCapture` of a callback whose plan does not cover its captures (§6.8.3, B.3).
+const UNRESOLVED_CAPTURES: &str = "the callback cannot be invoked: every mutable capture needs a snapshot and every plan name must resolve to one binding";
+
+/// The checks of an operation over empty input (§11.2: the declared authority plan and the
+/// captured callback inputs are established before callbacks begin, whatever the input's size;
+/// WS-C5's question 1, round 3): what the plan *declares* fails alike over empty and non-empty
+/// input — a malformed request, `exclusiveEach:` with a footprint more than there are positions
+/// (`BorrowAssignment::Collection(0)`), a mutable capture without a snapshot or a plan name that
+/// resolves to no binding, as [`admit_positions`] resolves them —, while what it would *lend or
+/// issue* is not judged: with no invocation the operation lends no footprint and issues no lease,
+/// so the issuer's authority, a footprint's validity, a lease's depth and quota and a sealed
+/// destination never arise (§4.15.3 step 1, §4.22.12.1). §4.22.11's builders depend on that at
+/// their leaves, where a lease with no depth left runs an empty collection under a descendant
+/// request. Nothing crosses either, so the captures' admissibility is not judged. No effect:
+/// nothing is reserved, granted or accepted, and the resolution is dropped. `Some` answers the
+/// refusal, signalled as a non-empty operation signals it.
+fn refuse_plan_without_positions(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    plan_arg: usize,
+) -> Option<Out> {
+    if plans::has_requests(interp, heap, call.arg(process, plan_arg))
+        && let Err(e) = interp.intern_handle_symbols(heap, process)
+    {
+        return Some(Err(e));
+    }
+    // No position, so no holder: the resolution never asks for one.
+    if let Err(refusal) = plans::resolve_requests(
+        interp,
+        heap,
+        &process.authority,
+        call.arg(process, plan_arg),
+        BorrowAssignment::Collection(0),
+        |_| Pid(0),
+    ) {
+        return Some(plans::signal_refusal(interp, heap, process, call, refusal));
+    }
+    match capture::resolve_structured_plan(
+        interp,
+        heap,
+        call.arg(process, 0),
+        call.arg(process, plan_arg),
+    ) {
+        Err(e) => Some(Err(e)),
+        Ok(Ok(_)) => None,
+        Ok(Err(_)) => Some(interp.signal_well_known_from_primitive(
+            heap,
+            process,
+            call,
+            w::INVALID_CAPTURE,
+            UNRESOLVED_CAPTURES,
+        )),
+    }
 }
 
 /// The admission proper over the leaves rooted at `interp.scratch[mark..mark + leaves]`.
@@ -2502,7 +2566,7 @@ fn admit_positions(
                 process,
                 call,
                 w::INVALID_CAPTURE,
-                "the callback cannot be invoked: every mutable capture needs a snapshot and every plan name must resolve to one binding",
+                UNRESOLVED_CAPTURES,
             );
         }
     };

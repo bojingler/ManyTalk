@@ -1164,6 +1164,16 @@ once 0.1.0 is cut at milestone M7.
   allocates under a lease is still refused — the destination's graph may not hold a lease handle —
   now with a `BoundaryViolation` that says to assemble the plan outside the lease selection
   (`Violation::PlanUnderLease`, ADR-011 amended).
+- A parallel collection or reduction over empty input checks what its plan declares before it
+  answers (M4 round 3, WS-C5's question 1; ADR-018 "Implementation notes (integrator, round 3)";
+  §11.2): `exclusiveEach:` with more footprints than positions is `InvalidArgument` and a mutable
+  capture without a snapshot `InvalidCapture` over `#()` as over `#(1)`, where both answered the
+  empty result. What the plan would lend or issue is still judged for a holder only, and an empty
+  operation has none — an invalid footprint, a sealed destination or a descendant request from a
+  lease with no depth left answers over `#()` (§4.15.3 step 1, §4.22.12.1), as §4.22.11's
+  builders need at their leaves. `StructuredPlanTest >>
+  testAnEmptyOperationChecksWhatItsPlanDeclares`; the suite: 897 tests, 869 passing and 28 skipped
+  under each executor, all 897 passing in the fault-injection build.
 
 ### Removed
 

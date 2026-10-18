@@ -889,7 +889,10 @@ Then the operation's pid block is drawn (`base`, `count`: one `fetch_add`), and 
 logical process identity is `base + i` from acceptance on, stable and never reused (Companion
 §2.2, §11.7). Empty input invokes nothing and answers `#()`, the receiver or `initial` — after
 the operation's own cancellation point, so a deliverable pending request is delivered as accepted
-cancellation and a masked one is not (F-34.3-079).
+cancellation and a masked one is not (F-34.3-079). *Amended in round 3* ("Implementation notes
+(integrator, round 3)"): before that point an empty operation checks what its plan declares —
+the requests' form, `exclusiveEach:`'s one footprint per position, the capture plan — and nothing
+it would lend or issue, for it has no holder.
 `parallelCollectTransfer:`, collections, reductions and task scopes signal
 `TransactionEffectError` inside a transaction (§10.6, §11.9.6; collections and reductions until
 M6's closed children).
@@ -3818,3 +3821,60 @@ in the fault-injection build under both, and over parallel seeds 1..100;
 `ConcurrencyFacilitiesTest` passes over seeds 1..100 under each executor and the new test under
 `MANYTALK_GC_STRESS=3` in debug builds under each; `manytalk test --filter Scheduler --seed 7`
 prints the same trace as e7f87a0.
+
+## Implementation notes (integrator, round 3, 2026-10-18)
+
+Round 3 merged WS-C5 (main e7f87a0) and WS-A7's round 2 (main 60a614e), each after the whole
+verification — `scripts/check.sh`, the suite under both executors and in the fault-injection
+build, the seed-7 `--filter Scheduler` trace (unchanged), the new tests over 100 seeds of each
+executor, `stage_plan.py --stage 4 --check` and `conformance_sync.py --check` — and answered the
+questions those streams left to the integrator.
+
+**An empty operation checks what its plan declares** (WS-C5's question 1). §11.2 establishes "a
+declared authority plan" and the "captured callback inputs" before callbacks begin, whatever the
+input's size; F.2 answered empty input after the cancellation point only, so `#()
+parallelCollect: b under: (BorrowRequest exclusiveEach: { f. g })` answered `#()` where `#(1)` is
+refused. A first cut checked the whole plan over empty input, each footprint and request for a
+stand-in holder; it broke §4.22.11 as written. The pattern's builder runs `plan children
+parallelCollect: … allocatingFrom: growth named: #growth` at every node, the leaves included, and
+the bound counts the delegation edges below the accepted lease (§4.22.12.1: a depth-zero lease
+"cannot issue another allocation lease" — it may still do everything else), so a tree of height
+*h* is built under depth *h*, its leaves holding depth-zero leases while they run an empty
+collection under a descendant request. Checked for a stand-in, that request is
+`AllocationDelegationDepthExceeded` at every leaf, and the pattern would need depth *h* + 1. The
+rule built separates what a plan *declares* from what it would *lend or issue*:
+
+- Checked over empty input as over any input (`refuse_plan_without_positions` in
+  `mt-interp`'s `structured.rs`, before the cancellation point): the requests' form (a
+  `BorrowRequest`, its mode, delegation and assignment, no lexical cell, one sequential lending
+  at most), `exclusiveEach:`'s one footprint per position — none over empty input
+  (`BorrowAssignment::Collection(0)` in `resolve_borrows`) —, and the capture plan's names and
+  snapshots (`resolve_structured_plan`): `InvalidArgument`, `InvalidCapture`.
+- Judged for a holder only, so never over empty input: the issuer's authority over a footprint
+  and the footprint's validity (§4.15.3 step 1 — validation of a grant, and an empty operation
+  makes none), an exclusive footprint lent to several positions (none), an allocation request's
+  source, depth, quota and destination (§4.21.3, §4.22.12: conditions of issuing a lease), and
+  the captures' admissibility (§7: nothing crosses). `#() parallelCollect: b under:
+  (BorrowRequest exclusive: aDeadFootprint)` answers `#()`, as `#() parallelDo: b under:
+  (AllocationRequest into: aSealedRegion named: #g)` does; `#(1)` refuses both before any
+  callback runs.
+
+`forkAll: #()` is unchanged: it accepts no child and its plan's requests resolve for none (an
+exclusive `#single` footprint is refused there with B.7's message for several children, as
+before). `StructuredPlanTest >> testAnEmptyOperationChecksWhatItsPlanDeclares` covers both sides,
+the leaf of §4.22.11 included (a fork whose lease has no depth left: an empty collection under a
+descendant request answers, `#(1)` is `AllocationDelegationDepthExceeded`); it fails on main
+60a614e. The suite is 897 tests: 869 passing and 28 skipped under each executor, all 897 passing
+in the fault-injection build. *Owner question:* should an empty operation also judge what its
+plan would lend or issue? The default is no: the spec's recursive pattern depends on it.
+
+**WS-C5's question 3, the plan rule — accepted.** The integrator's reading of WS-F3.6's question 3
+(`under:` reading a container assembled under a lease with the issuer's authority) could not be
+built: the program's own store of a request into fresh storage is refused first, as B.4 step 5
+requires — the destination's graph may not hold a holder-bound lease handle or the issuer's
+private storage (§4.21.7). The rule WS-C5 built stands: the kernel makes every plan in the
+process's own region whatever allocation domain is selected, a container the program allocates
+under the lease stays refused, with `Violation::PlanUnderLease`'s message.
+
+**WS-C5's question 2** (`TestRunner isolated`: a `Task` owns each test's scope, so a cancelled
+test is recorded as an error and the run goes on) is the owner's to prefer; as built until then.

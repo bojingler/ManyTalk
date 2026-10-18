@@ -344,7 +344,10 @@ fn collect_targets(coverage: &Coverage, out: &mut Vec<Oop>) {
 /// `issuer`, the holder of child or position `i` being `pid_of(i)` (ADR-018 B.3 step 1, B.7, C.1):
 /// the borrows by WS-A6's resolver, a collection's read-only `#single` footprint kept as one grant
 /// of the operation, the allocation requests resolved per holder and validated against the
-/// borrows. No effect; a refusal leaves nothing behind.
+/// borrows. No effect; a refusal leaves nothing behind. `BorrowAssignment::Collection(0)`, an
+/// operation over empty input, lends and issues nothing: its borrow requests are checked for
+/// their form and its allocation requests not resolved — a lease's depth, quota and destination
+/// matter only to a holder (§11.2, §4.22.12.1; WS-C5's question 1, round 3).
 pub(crate) fn resolve_requests(
     interp: &Interpreter,
     heap: &Heap,
