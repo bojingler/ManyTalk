@@ -160,11 +160,12 @@ impl SharedTables {
     }
 
     /// One retirement batch (ADR-018 G.3): every region of `Domain::Process(pid)` for a pid in
-    /// `pids` (forgotten processes, sorted ascending) retires and, when `actor_gone` is given,
-    /// every region of an actor for which it answers `true` (reclaimed). The candidates are
-    /// collected under the read lock, `actor_gone` is asked with no tables lock held, and the
-    /// confirmed regions retire under one write lock ([`AuthorityTables::retire`]). Answers the
-    /// number of regions retired.
+    /// `pids` (forgotten processes, sorted ascending) retires, sealed ones included, every
+    /// managed discard and, when `actor_gone` is given, every region of an actor for which it
+    /// answers `true` (reclaimed) — escrowed regions and regions a live grant names excepted
+    /// (WS-A7, slice A7.4). The candidates are collected under the read lock, `actor_gone` is
+    /// asked with no tables lock held, and the confirmed regions retire under one write lock
+    /// ([`AuthorityTables::retire`]). Answers the number of regions retired.
     pub fn retire_owners(
         &self,
         pids: &[u64],
@@ -176,7 +177,7 @@ impl SharedTables {
         let confirmed: Vec<RegionId> = candidates
             .into_iter()
             .filter(|&(_, domain)| match domain {
-                Domain::Process(_) => true,
+                Domain::Process(_) | Domain::Discarded => true,
                 Domain::Actor(actor) => actor_gone.is_some_and(|gone| gone(actor)),
                 _ => false,
             })
@@ -191,6 +192,11 @@ impl SharedTables {
     /// [`AuthorityTables::region`] (a copy).
     pub fn region(&self, id: RegionId) -> Option<Region> {
         self.read().region(id).cloned()
+    }
+
+    /// [`AuthorityTables::region_is_sealed`].
+    pub fn region_is_sealed(&self, id: RegionId) -> Option<bool> {
+        self.read().region_is_sealed(id)
     }
 
     /// [`AuthorityTables::region_count`].
@@ -556,5 +562,26 @@ mod tests {
         assert!(t.region(g).is_none() && t.region(l).is_some());
         assert_eq!(t.retire_owners(&[7, 9], Some(&judge)), 0, "nothing left");
         assert_eq!(t.region_count(), 3, "shared, q, l");
+        // WS-A7, slice A7.4: a forgotten owner's sealed region retires with it, and every
+        // managed discard with any batch; an escrowed unit stays.
+        let sealed = t.try_create_region(Domain::Process(10)).unwrap().0;
+        let discard = t.try_create_region(Domain::Process(11)).unwrap().0;
+        let escrowed = t.try_create_region(Domain::Process(10)).unwrap().0;
+        {
+            let mut w = t.write();
+            w.seal(10, sealed).unwrap();
+            let unit = w.seal(11, discard).unwrap();
+            w.discard(discard, unit).unwrap();
+            let unit = w.seal(10, escrowed).unwrap();
+            w.publish_escrow(escrowed, unit, 10, EndpointId(1)).unwrap();
+        }
+        assert_eq!(t.retire_owners(&[], None), 1, "the discard");
+        assert_eq!(t.retire_owners(&[10], None), 1, "the sealed region");
+        assert!(t.region(escrowed).is_some());
+        assert_eq!(
+            [sealed, discard, escrowed].map(|r| t.region_is_sealed(r)),
+            [Some(true); 3]
+        );
+        assert_eq!(t.region_count(), 4, "shared, q, l, the escrowed unit");
     }
 }

@@ -1803,6 +1803,14 @@ impl Interpreter {
             ));
         };
         let Some(record) = self.authority.region(region) else {
+            // A retired region's owner is gone (ADR-018 G.3): the sender is not it, as before the
+            // batch ran.
+            if region.0 < self.authority.next_region_id() {
+                return Err(Refusal::WellKnown(
+                    well_known_classes::OWNERSHIP_ERROR,
+                    "only the owner of a unit may send it in an envelope",
+                ));
+            }
             return Err(Refusal::WellKnown(
                 well_known_classes::TRANSFER_STATE_ERROR,
                 "the envelope's unit names no region",

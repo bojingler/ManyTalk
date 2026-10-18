@@ -1030,6 +1030,16 @@ A4.6's `NO_REGION` semantics, now without a record per tag. Two moments retire:
 Sealed, escrowed, discarded, transferred and shared regions are untouched, so a unit's
 descriptor keeps answering as before.
 
+*Amended by the integrator's decision (round 2; WS-A7, slice A7.4):* a forgotten owner's sealed
+regions — units it defined and never dissolved, units claimed into its domain and never unsealed;
+only their owner could unseal them (§4.17.3) — retire with its other regions, and every managed
+discard retires with any batch (nobody can ever hold it again, §4.20.1). Escrowed and shared
+regions stay. A retired tag then keeps two bits, its region's kind — a process's, an actor's or a
+discard's —, and a third, whether the region was sealed; a retired region id keeps one bit,
+sealed. So the boundary engine classifies a retired discard's objects `Discarded`, `isSealed`
+answers true for a retired sealed region's tags and its `RegionDescriptor`, and every verdict and
+descriptor answer stays the same ("Implementation notes (WS-A7, slice A7.4)").
+
 *Verdicts do not change.* WS-A5 rejected moving a reclaimed actor's regions to
 `Domain::Discarded` because the boundary engine would then answer `Discarded` where it answered
 `ActorOwned`, making reclamation observable. Retirement therefore keeps one bit per retired tag,
@@ -1044,7 +1054,9 @@ which the collector reclaims as before.
 
 *Descriptors and footprints do not change either* (the second review). Retirement is batched, so
 nothing a program can ask may depend on when it ran. A `RegionDescriptor` of a retired region
-answers `isSealed` false, as before (only unsealed regions retire). Footprint records are held by
+answers `isSealed` false, as before (only unsealed regions retire; as amended above for slice
+A7.4, a retired region id keeps one bit, sealed, and its descriptor answers what it answered when
+it retired). Footprint records are held by
 id (A.7), and like tags their ids are never reissued; retirement frees a retired region's
 footprint records with it and keeps one bit per freed id, its validity at that moment, which
 nobody can change afterwards (only the owner could `unregister:`), so `FootprintDescriptor
@@ -1729,6 +1741,33 @@ re-measurement on a quiet machine decides.
   `#callbackStarted` pass, the private environment's synthetic context), the slot table's insert
   and removal per invocation and the collector's stop-the-world pauses (about 3 % of the workers'
   time).
+
+**Regions after A7.4 (WS-A7, slice A7.4, 2026-10-18).** The live regions (`ledgerCounts`,
+element 9) a run keeps, before (the A7.3 commit) and after slice A7.4 (release builds; counts, not
+times, though the machine carried other sessions' load):
+
+| Run | Executor | Before: live regions | After: highest | After: at the end |
+|---|---|---|---|---|
+| 300 rounds of 20 units children left sealed, 20 transfers abandoned once ready, 20 units children claimed and left sealed (one `--eval`) | reference | 19 774 | 429 | 334 |
+|  | 15 workers | 19 550 (end 18 612) | 453 (three runs: 453, 453, 452) | 333 |
+| The suite of the A7.3 commit (895 tests) over parallel seeds 1..100, then a test reading the count | 15 workers | 8 010 | — | 5 |
+
+Before, every round of the first run left about 66 regions behind for good; after, the live
+regions stay within a retirement batch (at least 256 forgotten pids, each child here leaving up to
+two regions) of where they were. With A7.3's 32-pid publication steps alone the 15-worker run
+peaked at 849 (end 304); a worker now publishes its own forgotten pids whenever it asks the count.
+That publication costs nothing measurable: G.5's program, the A7.3 commit and A7.4 interleaved,
+medians of three at a load of 1.1–1.5 — `parallelCollect:` with 10 µs bodies 9.5× and 10.0× on
+15 workers, 0.66 and 0.77 µs per invocation on one worker; `parallelDo:` 9.9× and 10.0×, 0.78
+and 0.71 µs (run-to-run spread about 0.1 µs; the A7.3 rows above were measured at a load of
+1.6–3.8) —, and ADR-011's futures demo stays within a run's spread (1 µs futures on 15 workers:
+861–897 ms before, 851–889 ms after; 20 producers: 127–150 and 136–140 ms).
+The suite kept the units its tests leave sealed and its discards — about 80 per seed — and keeps
+only the session's live regions now. In both suite runs `RuntimeTablesTest >>
+testDefinitionsAndInterningInterleave` failed once (seed 77 before, seed 10 after), a plain
+`assert:` under the machine's load: it fails on e7f87a0 too (`--filter RuntimeTablesTest`,
+parallel seeds 1..1000: seed 84; seed 175 after), rarely (2000 more seeds of the class and 3000 of
+the test alone passed), and this slice does not touch it.
 
 ## Amendments to earlier ADRs (for the integrator, with slice M4.0)
 
@@ -3712,3 +3751,70 @@ invocation that waits letting the rest of its driver's claim start). The suite p
 executors, over parallel seeds 1..200, in the fault-injection build, and the new tests under
 `MANYTALK_GC_STRESS` in debug builds; `manytalk test --filter Scheduler --seed 7` prints the same
 trace as e7f87a0.
+
+## Implementation notes (WS-A7, slice A7.4, 2026-10-18)
+
+The integrator's decision on the owner question of slice A7.1 ("What a soak keeps") and on
+WS-F3's measurement (about 47 such regions per soak seed kept with their controls): G.3 also
+retires **managed discards** and **sealed regions whose owner can no longer unseal them**, each
+retired tag keeping what its answers need.
+
+- **What retires.** A batch's candidates (`AuthorityTables::retirement_candidates`) are the
+  regions of the forgotten processes' and gone actors' domains outside escrow — sealed ones
+  included now: a unit is unsealed by its owner only (§4.17.3), so a unit a gone owner defined and
+  never dissolved, or claimed into its domain and never unsealed, is sealed for good — and every
+  managed discard, whoever owned it, since nobody can ever hold it again (§4.20.1). A region in
+  escrow stays (its endpoint may still be claimed; an abandoned one discards it, and the discard
+  retires at the next batch), and so do shared and runtime regions and every region a live grant
+  names (WS-A6's guard). A restore's placeholder regions (`retire_regions`, discards owning no
+  subdivision) retire with the first batch; a region's retirement removes only the subdivisions
+  that are its own.
+- **What a retired tag keeps.** Two bits, its region's kind — a process's, an actor's or a
+  discard's (`RetiredKind::Discarded`, new) — and a third, whether the region was sealed; a retired
+  region id keeps one bit, sealed. So the boundary engine classifies a retired discard's objects
+  `Discarded` and a retired sealed region's as its owner's kind, as before; the barrier answers
+  `OwnershipError` for every retired tag, as it did for those regions (escrowed and discarded units
+  and other owners' regions all fail before contents); `AuthorityTables::is_sealed` answers true
+  for a tag of a region that retired sealed (the allocation and structural-change checks that ask
+  it run after an ownership check anyway); and `AuthorityTables::region_is_sealed` — what
+  `RegionDescriptor >> isSealed` (`regionIsSealed`) asks — answers a retired region's bit, so a
+  `TransferUnit`'s `isSealed` and the error bodies that consult it (`unseal`'s,
+  `TransferResult root:unit:`'s) answer as before. A managed discard repeated on a retired sealed
+  region is the no-op it was (`AuthorityTables::discard`); two of its answers differ once a
+  region retired, neither reachable — only endpoint records call it, for a unit in escrow or of
+  its live producer —: a restore's placeholder id answers `TransferStateError` (it was the
+  no-op), and a gone owner's sealed unit the no-op whatever unit id is given (the discard was
+  for its own id only). An actor envelope naming a retired region's unit is refused with
+  `OwnershipError`, as before the batch ran (`check_envelope`: the sender is not the gone
+  owner), where an id never issued stays `TransferStateError`. The bits are not saved with an
+  image: as for A7.1's kind bit, a restored image's retired tags read as a process's, as unknown
+  tags always have.
+- **The batch's trigger.** A7.3 publishes each worker's forgotten pids to the scheduler's count in
+  steps of 32; a worker that asks the count (`Scheduler::forgotten_count`, at every scheduling
+  decision) now publishes its own first, so a batch that is due starts at most what the other
+  workers forgot since their last decision late. With the steps alone, Evidence's soak peaked at
+  849 live regions on 15 workers (453 now), and under collector stress the new SUnit test
+  overshot its bound.
+- **What a soak keeps.** Escrowed units and the live programs' regions. The program of
+  Evidence's "Regions after A7.4" — rounds of 20 units children left sealed, 20 transfers
+  abandoned once ready (managed discards) and 20 units children claimed and left sealed — keeps
+  its live regions within a batch of where they were (at most 429 under the reference executor,
+  453 on 15 workers, over 300 rounds) where they grew by about 66 a round before (19 774 after 300
+  rounds); the whole suite over 100 parallel seeds ends with 5 live regions, where it kept 8 010.
+
+Tests: `mt-authority` (sealed units and discards retire keeping every answer — the barrier,
+`is_sealed`, the kinds, a descriptor's `isSealed` —, an escrowed unit stays, a restore's
+placeholders own no subdivision; the batch of A7.1's test now takes the forgotten owner's sealed
+region; the boundary engine classifies a retired discard `Discarded` and a retired sealed region
+as before; `retire_owners` retires discards with any batch and sealed regions with their owner),
+`mt-facilities` (a unit a child left sealed and a managed discard retire with the next batch; the
+unit's `isSealed`, its region's and `unseal`'s `OwnershipError` answer as before),
+`mt-sched` (a worker asking the forgotten count publishes its own pids) and
+`ConcurrencyFacilitiesTest` (30 rounds of 20 sealed units, 20 discards and 20 claimed units keep
+the live regions less than twice a batch and 200 above where they were — a child here leaves up to
+two regions; the kept unit answers `isSealed` — it fails on the A7.3 commit, at 1905 live
+regions). The suite (896 tests: 868 passing, 28 skipped) passes under both executors and whole
+in the fault-injection build under both, and over parallel seeds 1..100;
+`ConcurrencyFacilitiesTest` passes over seeds 1..100 under each executor and the new test under
+`MANYTALK_GC_STRESS=3` in debug builds under each; `manytalk test --filter Scheduler --seed 7`
+prints the same trace as e7f87a0.

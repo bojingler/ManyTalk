@@ -2058,7 +2058,17 @@ impl Scheduler {
 
     /// The pids forgotten since a retirement batch last took them (ADR-018 G.3): an
     /// approximate count, read without a lock (a batch that runs meanwhile may have taken some).
+    /// A worker asking publishes its own pids first, so the count lags only by what the other
+    /// workers forgot since they last asked — every scheduling decision asks
+    /// (`Interpreter::retire_settled`) — and fewer than `FORGOTTEN_PUBLISHED` (32) each.
     pub fn forgotten_count(&self) -> usize {
+        if let Some(deque) = self.own_deque() {
+            let own = deque.forgotten.load(Ordering::Relaxed);
+            if own > 0 {
+                deque.forgotten.store(0, Ordering::Relaxed);
+                self.forgotten.fetch_add(own, Ordering::Relaxed);
+            }
+        }
         self.forgotten.load(Ordering::Relaxed)
     }
 
@@ -3883,9 +3893,14 @@ mod tests {
             1,
             "the spawning worker's own deque"
         );
-        // A worker publishes its forgotten pids in steps (the count is approximate); a batch
-        // takes them all.
-        assert_eq!(sched.forgotten_count(), 0, "not published yet");
+        // A worker publishes its forgotten pids in steps, and whenever it asks the count itself;
+        // a batch takes them all.
+        assert_eq!(
+            sched.forgotten.load(Ordering::Relaxed),
+            0,
+            "not published yet"
+        );
+        assert_eq!(sched.forgotten_count(), 2, "published by asking");
         let mut pids = Vec::new();
         assert_eq!(sched.take_forgotten(&mut pids), 2);
         assert_eq!(sched.forgotten_count(), 0);
@@ -3894,7 +3909,11 @@ mod tests {
             sched.install_running(pid, 1, PoolId::DEFAULT);
             sched.forget_settled(pid);
         }
-        assert_eq!(sched.forgotten_count(), FORGOTTEN_PUBLISHED);
+        assert_eq!(
+            sched.forgotten.load(Ordering::Relaxed),
+            FORGOTTEN_PUBLISHED,
+            "published at the step"
+        );
     }
 
     #[test]

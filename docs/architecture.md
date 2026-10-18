@@ -437,6 +437,14 @@ worker: re-used slots, local spawns, the forgotten count published in steps, one
 at a time, padded counters, and unscripted checkpoint passes that touch no shared reference count;
 the lease table answers a pid that holds no lease without its lock (`HolderFilter`).
 
+**Retirement of what a soak kept, slice A7.4 (ADR-018 G.3 as amended, built 2026-10-18).** A
+retirement batch also takes a forgotten owner's sealed regions — only the owner could unseal
+them — and every managed discard; escrowed and shared regions stay. A retired tag keeps two bits
+for its region's kind (process, actor, discard) and one for whether it was sealed, a retired
+region id one bit (sealed), so the boundary engine, the barrier, `is_sealed` and
+`RegionDescriptor >> isSealed` answer as before (`AuthorityTables::retire`,
+`retirement_candidates`, `region_is_sealed`).
+
 **Structured execution (WS-F3, round 1, built 2026-10-18).** A structured operation is a scope
 record in the ledger (`mt_ledger::scopes`): its owner, the cancellation word every member polls
 as its own, sticky (`Cancellation::sticky`), its members by position, the unsettled count, the

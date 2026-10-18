@@ -524,6 +524,13 @@ invocation's native process is re-armed, a driver runs what it claims on its own
 admission enumerates an `Interval` itself, and the scheduler's per-invocation shared state is kept
 per worker. The owner re-measures on a quiet machine in round 3.
 
+WS-A7 slice A7.4 progress (2026-10-18; ADR-018 G.3 as amended, "Implementation notes (WS-A7, slice
+A7.4)"): done. The units a gone owner left sealed and every managed discard retire too, each tag
+keeping its region's kind and whether it was sealed, so no verdict or descriptor answer changes;
+a soak keeps only escrowed units and its live programs' regions. The whole suite over 100
+parallel seeds ends with 5 live regions instead of 8 010, and 300 rounds of transfers left
+sealed, discarded and claimed keep at most 429 (453 on 15 workers) where they reached 19 774.
+
 WS-F3 progress (round 1, 2026-10-18; ADR-018 "Implementation notes (WS-F3)"). F3.1–F3.2, task
 scopes: done. `TaskScope run:`, `fork:`, `forkAll:`, `join`, `state`, `ScopedResult >> value` and
 `outcome` run over the ledger's scope records: forks poll their scope's cancellation word, joins

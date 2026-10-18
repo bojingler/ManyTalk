@@ -221,13 +221,10 @@ pub fn region_is_sealed(
     let Some(id) = u32::try_from(id).ok().map(RegionId) else {
         return Ok(PrimResult::Fail);
     };
-    match interp.authority.region(id) {
-        Some(region) => Ok(PrimResult::Return(interp.boolean(region.sealed.is_some()))),
-        // A retired region (ADR-018 G.3): only unsealed regions retire, so its descriptor answers
-        // `false` as it did before, whenever the batch ran.
-        None if id.0 < interp.authority.next_region_id() => {
-            Ok(PrimResult::Return(interp.false_object))
-        }
+    // A retired region (ADR-018 G.3) answers what it answered when it retired — sealed or not
+    // (WS-A7, slice A7.4) —, whenever the batch ran.
+    match interp.authority.region_is_sealed(id) {
+        Some(sealed) => Ok(PrimResult::Return(interp.boolean(sealed))),
         None => Ok(PrimResult::Fail),
     }
 }

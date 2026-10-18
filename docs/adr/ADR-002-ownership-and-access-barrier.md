@@ -412,6 +412,13 @@ A7.1)"):*
   gone leave the tables with their subdivisions and footprint records in one write lock; a
   `RegionDescriptor` of a retired region answers `isSealed` false, as before.
 
+*Built by WS-A7, slice A7.4 (2026-10-18; ADR-018 G.3 as amended, "Implementation notes (WS-A7,
+slice A7.4)"):* a forgotten owner's sealed regions and every managed discard retire too. A retired
+tag keeps its region's kind — process, actor or discard (`RetiredKind::Discarded`) — and whether it
+was sealed, a retired region id whether it was sealed (`AuthorityTables::region_is_sealed`), so the
+boundary engine (`Discarded`), the barrier (`OwnershipError`), `is_sealed` and `isSealed` answer as
+before; escrowed and shared regions stay.
+
 ## Implementation notes (M4 WS-A6: grants and borrows, 2026-10-18)
 
 WS-A6 builds the grant table and the slow path of ADR-018 B (its notes "Implementation notes

@@ -1006,3 +1006,83 @@ fn drivers_materialise_under_collector_stress() {
     s.heap.set_gc_stress(false);
     assert_eq!(s.sched.driver_count(), 0);
 }
+
+/// Runs `source` as a doit on `receiver` (pinned meanwhile) and answers the outcome.
+fn eval_on(s: &mut Session, receiver: Oop, source: &str) -> Run {
+    s.interp.pinned().push(receiver);
+    let method = s.compile(source);
+    let receiver = *s.interp.pinned().last().expect("pinned above");
+    let process = s
+        .interp
+        .spawn(&mut s.heap, receiver, method, &[])
+        .expect("spawn");
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    let pid = executor.admit(process).expect("admitted");
+    let run = executor.run_until(pid, Some(10_000_000), None);
+    drop(executor);
+    s.interp.pinned().pop();
+    run
+}
+
+#[test]
+fn units_left_sealed_and_discards_retire_and_answer_as_before() {
+    // ADR-018 G.3 (WS-A7, slice A7.4): a unit a child left sealed retires once the child is
+    // forgotten, and a managed discard with any batch, each tag keeping its kind — a process's,
+    // a discard's — and its sealed bit: the descriptors answer isSealed true and unseal fails
+    // with OwnershipError for anyone else, before and after; the live regions drop back.
+    use mt_authority::RetiredKind;
+    let mut s = Session::open(5);
+    assert_eq!(s.int("3 + 4"), 7);
+    let regions = s.interp.authority.region_count();
+    let from = s.interp.authority.next_tag();
+    let run = s.eval(
+        "| unit receiver | \
+         unit := [ | r | r := OwnedRegion create. r allocateDuring: [ Array new: 2 ]. \
+            TransferUnit define: r ] future value. \
+         receiver := TransferReceiver new. \
+         [ TransferResult build: [ Array with: 1 ] ] futureTransferTo: receiver. \
+         [ receiver isReady ] whileFalse: [ Processor yield ]. \
+         receiver abandon. \
+         unit",
+    );
+    let Run::Done(unit) = run else {
+        panic!("{run:?}")
+    };
+    s.interp.pinned().push(unit);
+    // The producer of the abandoned transfer settles — its unit goes to managed discard — and
+    // every child is forgotten.
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    assert!(matches!(executor.run_all(Some(10_000_000)), Run::Done(_)));
+    drop(executor);
+    let answers = |s: &mut Session| {
+        let unit = s.interp.pinned()[0];
+        [
+            "self isSealed ifTrue: [ 1 ] ifFalse: [ 0 ]",
+            "self region isSealed ifTrue: [ 1 ] ifFalse: [ 0 ]",
+            "[ self unseal. 0 ] on: OwnershipError do: [ :e | e return: 1 ]",
+        ]
+        .map(|source| eval_on(s, unit, source))
+    };
+    let before = answers(&mut s);
+    assert_eq!(
+        before,
+        [1, 1, 1].map(|n| Run::Done(Oop::small_integer(n).unwrap()))
+    );
+    let live = s.interp.authority.region_count();
+    assert!(
+        live >= regions + 2,
+        "the sealed unit and the discard are live"
+    );
+    s.interp.retire_settled(true);
+    assert!(
+        s.interp.authority.region_count() + 2 <= live,
+        "the sealed unit and the discard retired"
+    );
+    let kinds: Vec<Option<RetiredKind>> = issued_since(&s, from)
+        .map(|t| s.interp.authority.retired_tag_kind(mt_core::Tag(t)))
+        .collect();
+    assert!(kinds.contains(&Some(RetiredKind::Discarded)), "{kinds:?}");
+    assert!(kinds.contains(&Some(RetiredKind::Process)), "{kinds:?}");
+    assert_eq!(answers(&mut s), before, "every answer as before");
+    s.interp.pinned().pop();
+}

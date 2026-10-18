@@ -902,6 +902,18 @@ once 0.1.0 is cut at milestone M7.
   counters); a settling holder returns its leases by its own pid and the lease table answers a pid
   that holds none without its lock. Tests in `mt-ledger`, `mt-process`, `mt-sched`, `mt-interp`'s
   executor tests (3, parallel executor) and `ParallelCollectionTest` (+3).
+- M4 WS-A7 slice A7.4, the regions a soak kept (ADR-018 G.3 as amended; "Implementation notes
+  (WS-A7, slice A7.4)"): a forgotten process's or reclaimed actor's sealed regions — units it never
+  dissolved or claimed and never unsealed, which only it could unseal — retire with its other
+  regions, and every managed discard with any batch; a retired tag keeps its region's kind
+  (process, actor or discard, `RetiredKind::Discarded`) and whether it was sealed, a retired region
+  id whether it was sealed (`AuthorityTables::region_is_sealed`), so the boundary engine, the
+  barrier, `isSealed` and every descriptor answer as before. A worker asking the forgotten count
+  publishes its own pids first (`Scheduler::forgotten_count`), so a due batch no longer waits
+  for A7.3's 32-pid steps. 300 rounds of 20 units left sealed, 20 discards and 20 units claimed
+  and left sealed keep at most 429 live regions (453 on 15 workers) where they reached 19 774;
+  the whole suite over 100 parallel seeds ends with 5 live regions instead of 8 010. Tests in
+  `mt-authority`, `mt-facilities`, `mt-sched` and `ConcurrencyFacilitiesTest` (+1).
 - M4 WS-F3.1–F3.2, task scopes (ADR-018 E, D.3, D.5–D.6, J; "Implementation notes (WS-F3)"):
   `TaskScope run:` admits a scope record with its inline aggregate (`--ledger-aggregates`), the
   owner's dynamic-binding snapshot and a preallocated minimal `ScopeFailure`, and runs its block
