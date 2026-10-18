@@ -288,7 +288,10 @@ ConformanceCollectionTest >> testEmptyOperationsDeliverADeliverableRequest [
 	the deliverable half: for every empty structured operation a task requests its own
 	cancellation through a CancellationCapability the test hands it (§8.11.4) and then runs the
 	operation unmasked. The operation delivers the request although it invokes nothing: the task
-	is cancelled and never stores the operation's value."
+	is cancelled and never stores the operation's value. Every send is a cancellation point here
+	(the safepoint poll at sends, §8.2), so this leg cannot tell the operation's own point from
+	the send before it; what it pins is that no empty operation answers once a request is
+	deliverable, while the masked leg pins that a pending request does not defeat success."
 	self skip: 'needs WS-F3.1, WS-F3.3, WS-F3.4 and WS-F3.5 (ADR-018 N)'.
 	ConformanceStructuredCase emptyOperationKinds do: [ :entry | | handoff task |
 		handoff := SharedStorage size: 2 initial: nil.
