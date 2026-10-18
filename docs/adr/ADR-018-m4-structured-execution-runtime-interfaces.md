@@ -3233,3 +3233,58 @@ keeping one bit for `isSealed`? (3) A plan the program assembles itself under a 
 brace Array or a `CapturePlan` of requests — is fresh storage, which refuses the requests: is
 "assemble plans outside the selection, or inside `AllocationDomain select: nil during:`" the rule,
 or should the requests' home-region construction extend to plans?
+
+## Implementation notes (WS-D4, round 2, 2026-10-18)
+
+WS-D4's round 2 starts from main's 942cbf5 (round 1 and WS-F3.6), where every skeleton runs but
+F-34.3-137's.
+
+**WS-F3's changes of the skeletons, reviewed.** Each is kept; none weakens what its row asserts:
+
+- *Per-child logs merged by the owner* (`ConformanceScopeTest`'s owner of F-34.3-012,
+  `ConformanceTreeBuilder` of F-34.3-141, F-34.3-070's node log). An append is three cell
+  accesses of one `SharedStorage`, atomic only per cell (§4.14.2) until M5's transactions, so two
+  children appending at once may lose an entry. One log per child, merged by the owner after the
+  children settled, keeps every assertion: an entry present at the merge was logged before the
+  owner's cleanup, which is the order F-34.3-012 asserts.
+- *F-34.3-021's foreign footprint is a whole region's.* A subregion's or a range's descriptor
+  holds objects of its region — a range's `TARGET`, and a subregion's members, of which
+  `registerSubregionContaining:` keeps a runtime copy in `PARTS` (whose layout comment names only
+  a union's parts) — so it is not deeply shareable and crosses no future's result boundary
+  (`BoundaryViolation`, checked in an image); nothing in §4.13 or §7 asks it to. The row's leg is a
+  non-owner issuer (§4.15.2), which a whole-region footprint of a region the future created — a
+  descriptor that holds only its `RegionDescriptor` and crosses — exercises as well.
+- *F-34.3-023's overlapping footprint is the whole region.* Registration refuses a range
+  overlapping a registered one, so registered footprints overlap only as §4.13.4 describes —
+  a whole object or region over its ranges, an ancestor over its descendants —; `exclusiveEach:`
+  over a range and the whole region is the overlap §4.16.3 refuses with `InvalidFootprint`, and
+  the duplicate leg stands.
+- *The injection tests that open a scope skip before it opens* (`requireFaultInjection`): a skip
+  inside the body is a body failure, which the exit delivers as a `ScopeFailure` (§10.8).
+- *F-34.3-071's failer fails once the sleeper runs inside its protected block*: the row needs the
+  sleeper cancelled in its cleanup, not before its `ensure:` exists.
+
+**A race of a test, closed.** F-34.3-022's `cleanupFailsDuringReturn` failed at reference seed 265
+(`IndependentFailure: ScopeFailure`): the script let the test cancel the owner once the borrower
+held, but not necessarily once the owner waited in its join, and a request delivered in the body
+is the body's accepted cancellation, which with the failed child is a `ScopeFailure` signalled out
+of `TaskScope run:` (§10.8, "accepted cancellation, failed") — the runtime answered as the
+specification demands for the order it was given. The script now binds `#scopeJoinParked` for the
+owner (occurrence 1) before the test cancels, and the test waits for the owner's `#scope` wait,
+as F-34.3-012's join order does; the plan row names the checkpoint. 1000 reference and 300
+parallel seeds of `ConformanceBorrowTest` pass.
+
+**X-27.6.10-05's companion is linked.** `tools/stage_plan.py` admits an `mt-conformance::` test on
+a row that is not `rust-harness` when the row's plan entry declares it in `companions`, and checks
+both ways (every listed Rust test declared, every declared companion listed); interleaving rows
+count their corpus tests against their orders. The matrix lists
+`mt-conformance::lease_rows::nested_return_allocates_nothing` beside the corpus test (the `tests`
+field is hand-maintained for Rust names; `conformance_sync.py` keeps it). The companion ran once
+under `MT_SOAK_SEEDS` (`RowTest::run`), so the gate's `--require-soak` found no `seeds_run`; it
+now runs as `run_seeds(1, …)`, as the deterministic ledger rows do.
+
+**The gate prepared.** The soak selection of docs/conformance.md "Stage 4 plan" adds M4's runtime
+suites, `StructuredPlanTest` included. Over 100 seeds the dry run reported 159 of 173 rows
+passing — the 13 examples and patterns (WS-C5, round 2) and F-34.3-137 (A8.5) missing — and the
+soak gate passed; the files were then ingested through `conformance_results.py`, so the matrix
+records the 61 stage-4 rows of the conformance packages `passing`.

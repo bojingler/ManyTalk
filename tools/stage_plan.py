@@ -16,8 +16,11 @@ vocabulary (``STAGES``)::
 Rules for every stage: an ``interleaving`` row declares its scripted orders and lists at least
 one matrix test per order (one test method per order); only ``interleaving`` rows declare orders
 and runtime checkpoints, only ``fault-injection`` rows an injection; a ``rust-harness`` row with
-tests must be linked by hand to an ``mt-conformance::<module>::<test>`` in the matrix, and no
-other row may list one. A stage that names runtime-internal checkpoints (stage 3: the actor
+tests must be linked by hand to an ``mt-conformance::<module>::<test>`` in the matrix, and another
+row may list one only as a *companion* its plan entry declares (``companions``, the Rust tests
+linked by hand beside its corpus tests: X-27.6.10-05's proof that a nested return allocates
+nothing, ADR-018 M.1) — every declared companion listed in the matrix, every listed one
+declared. A stage that names runtime-internal checkpoints (stage 3: the actor
 checkpoints of ADR-017 G with ADR-018's ``actorClosed``; stage 4: those of ADR-018 I) accepts
 only those in ``checkpoints``. The stage-4 plan was committed empty by slice M4.0 (ADR-018 N);
 WS-D4 planned every row in round 1, with the test skeletons of the conformance packages.
@@ -49,7 +52,7 @@ INJECTION_POINTS = (
 )
 ALLOCATION_CLASSES = ("application", "admission", "settlement", "reporting")
 REQUIRED = ("id", "facility", "form", "package", "blocked_by", "streams", "assertion")
-OPTIONAL = ("orders", "checkpoints", "injection", "ambiguity")
+OPTIONAL = ("orders", "checkpoints", "injection", "companions", "ambiguity")
 
 
 @dataclass(frozen=True)
@@ -195,6 +198,13 @@ def check_row(row: dict, vocab: Vocabulary) -> list[str]:
                 problems.append(f"{rid}: allocation class {injection['class']!r} is not one of {', '.join(ALLOCATION_CLASSES)}")
     elif injection is not None:
         problems.append(f"{rid}: only fault-injection rows declare an injection")
+    companions = row.get("companions")
+    if companions is not None:
+        if form == "rust-harness":
+            problems.append(f"{rid}: a rust-harness row's Rust tests are its own, not companions")
+        elif not _is_str_list(companions) or len(set(companions)) != len(companions) \
+                or any(not c.startswith(RUST_TEST_PREFIX) for c in companions):
+            problems.append(f"{rid}: companions must be distinct {RUST_TEST_PREFIX}module::test names")
     if "ambiguity" in row and (not isinstance(row["ambiguity"], str) or not row["ambiguity"].strip()):
         problems.append(f"{rid}: ambiguity, when present, is a non-empty string")
     return problems
@@ -205,8 +215,9 @@ def check_plan(rows: list[dict], stage_ids: list[str], vocab: Vocabulary,
     """Problems that make ``--check`` fail: malformed entries, duplicates, rows missing from
     either side, plan entries that are not stage rows of the matrix and, when ``tests_by_id``
     (the matrix's ``tests`` per row) is given, rust-harness rows whose tests include no
-    ``mt-conformance::`` name, other rows that list one, and interleaving rows with tests but
-    fewer than one per declared order."""
+    ``mt-conformance::`` name, other rows that list one their plan entry does not declare as a
+    companion (or declare a companion the matrix does not list), and interleaving rows with
+    corpus tests but fewer than one per declared order."""
     problems: list[str] = []
     seen: Counter[str] = Counter()
     stage = vocab.stage
@@ -219,12 +230,20 @@ def check_plan(rows: list[dict], stage_ids: list[str], vocab: Vocabulary,
         if tests_by_id is not None and isinstance(rid, str) and rid in tests_by_id and not row_problems:
             tests = tests_by_id[rid]
             rust = [t for t in tests if t.startswith(RUST_TEST_PREFIX)]
+            corpus = [t for t in tests if not t.startswith(RUST_TEST_PREFIX)]
             if row["form"] == "rust-harness" and tests and not rust:
                 problems.append(f"{rid}: a rust-harness row with tests must list an {RUST_TEST_PREFIX}module::test")
-            if row["form"] != "rust-harness" and rust:
-                problems.append(f"{rid}: only rust-harness rows list {RUST_TEST_PREFIX} tests ({', '.join(rust)})")
-            if row["form"] == "interleaving" and tests and len(tests) < len(row["orders"]):
-                problems.append(f"{rid}: {len(row['orders'])} orders but {len(tests)} test(s); one test method per order")
+            if row["form"] != "rust-harness":
+                companions = row.get("companions", [])
+                undeclared = [t for t in rust if t not in companions]
+                unlisted = [c for c in companions if c not in rust]
+                if undeclared:
+                    problems.append(f"{rid}: only rust-harness rows list {RUST_TEST_PREFIX} tests, other rows "
+                                    f"their declared companions ({', '.join(undeclared)})")
+                if unlisted:
+                    problems.append(f"{rid}: declared companion(s) the matrix does not list: {', '.join(unlisted)}")
+            if row["form"] == "interleaving" and corpus and len(corpus) < len(row["orders"]):
+                problems.append(f"{rid}: {len(row['orders'])} orders but {len(corpus)} test(s); one test method per order")
     for rid, n in sorted(seen.items()):
         if n > 1:
             problems.append(f"{rid}: planned {n} times")

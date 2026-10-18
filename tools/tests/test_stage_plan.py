@@ -100,6 +100,64 @@ class CommittedStage4PlanTests(unittest.TestCase):
         self.assertEqual(stage_plan.check_row(row, stage4), [])
         self.assertTrue(stage_plan.check_row(row, STAGE3))
 
+    def test_x_27_6_10_05_links_its_rust_companion(self):
+        # ADR-018 M.1: the row is a fault-injection row whose Rust companion is linked by hand.
+        rows = {r["id"]: r for r in stage_plan.load_plan(REPO / "conformance" / "stage4-plan.toml")}
+        reqs = {r.id: r for r in stage_plan.load_matrix(REPO / "conformance" / "matrix.toml")}
+        companion = "mt-conformance::lease_rows::nested_return_allocates_nothing"
+        self.assertEqual(rows["X-27.6.10-05"]["form"], "fault-injection")
+        self.assertEqual(rows["X-27.6.10-05"]["companions"], [companion])
+        self.assertIn(companion, reqs["X-27.6.10-05"].tests)
+        self.assertEqual([rid for rid, row in rows.items() if "companions" in row], ["X-27.6.10-05"])
+
+
+class CompanionTests(unittest.TestCase):
+    """A row that is not rust-harness lists an mt-conformance:: test only as a companion its plan
+    entry declares; every declared companion is listed in the matrix."""
+
+    companion = "mt-conformance::lease_rows::nested_return_allocates_nothing"
+    corpus = "Conformance-Exhaustion.ConformanceStructuredExhaustionTest>>testNested"
+
+    def fault_row(self, **overrides) -> dict:
+        return entry("X-27.6.10-05", form="fault-injection", package="Conformance-Exhaustion",
+                     facility="exhaustion", streams=["WS-A8", "WS-D4"],
+                     injection={"point": "duringNestedLeaseReturn", "class": "admission"}, **overrides)
+
+    def check(self, row: dict, tests: list[str]) -> list[str]:
+        return stage_plan.check_plan([row], ["X-27.6.10-05"], stage_plan.vocabulary(4),
+                                     {"X-27.6.10-05": tests})
+
+    def test_a_declared_companion_listed_in_the_matrix_passes(self):
+        row = self.fault_row(companions=[self.companion])
+        self.assertEqual(stage_plan.check_row(row, stage_plan.vocabulary(4)), [])
+        self.assertEqual(self.check(row, [self.corpus, self.companion]), [])
+
+    def test_an_undeclared_rust_test_is_refused(self):
+        problems = self.check(self.fault_row(), [self.corpus, self.companion])
+        self.assertEqual(problems, [f"X-27.6.10-05: only rust-harness rows list mt-conformance:: tests, other "
+                                    f"rows their declared companions ({self.companion})"])
+
+    def test_a_declared_companion_the_matrix_does_not_list_is_refused(self):
+        problems = self.check(self.fault_row(companions=[self.companion]), [self.corpus])
+        self.assertEqual(problems, [f"X-27.6.10-05: declared companion(s) the matrix does not list: {self.companion}"])
+
+    def test_companions_are_distinct_rust_names_and_never_on_rust_harness_rows(self):
+        vocab = stage_plan.vocabulary(4)
+        for bad in (["Conformance-Exhaustion.X>>testY"], [self.companion, self.companion], [], "x"):
+            self.assertIn(f"X-27.6.10-05: companions must be distinct mt-conformance::module::test names",
+                          stage_plan.check_row(self.fault_row(companions=bad), vocab))
+        rust = entry("F-34.3-030", form="rust-harness", package="mt-conformance", facility="transfer",
+                     streams=["WS-F", "WS-D"], companions=[self.companion])
+        self.assertIn("F-34.3-030: a rust-harness row's Rust tests are its own, not companions",
+                      stage_plan.check_row(rust, stage_plan.vocabulary(2)))
+
+    def test_orders_count_corpus_tests_only(self):
+        row = entry("F-34.3-019", form="interleaving", package="Conformance-Borrowing", facility="borrowing",
+                    streams=["WS-A6", "WS-D4"], orders=["first", "second"], companions=[self.companion])
+        problems = stage_plan.check_plan([row], ["F-34.3-019"], stage_plan.vocabulary(4),
+                                         {"F-34.3-019": ["P.C>>testFirst", self.companion]})
+        self.assertEqual(problems, ["F-34.3-019: 2 orders but 1 test(s); one test method per order"])
+
 
 class Stage3PlanCase(ToolCase):
     def setUp(self):

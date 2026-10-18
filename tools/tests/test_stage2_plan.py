@@ -156,14 +156,15 @@ class CheckTests(PlanCase):
                 entry("X-27.6.10-01", form="fault-injection", package="Conformance-Exhaustion")]
         ids = ["F-34.3-006", "F-34.3-028", "X-27.6.10-01"]
         # Without the matrix tests the link check is skipped; with them a rust-harness row needs a Rust name
-        # and no other row may carry one.
+        # and another row may carry one only as a companion its plan entry declares (test_stage_plan).
         self.assertEqual(stage2_plan.check_plan(rows, ids), [])
         self.assertEqual(stage2_plan.check_plan(rows, ids, {"F-34.3-028": [rust, "P.C>>testCompanion"]}), [])
         self.assertEqual(stage2_plan.check_plan(rows, ids, {"F-34.3-028": []}), [])
         self.assertEqual(stage2_plan.check_plan(rows, ids, {"F-34.3-028": ["P.C>>testCompanion"]}),
                          ["F-34.3-028: a rust-harness row with tests must list an mt-conformance::module::test"])
         self.assertEqual(stage2_plan.check_plan(rows, ids, {"F-34.3-006": [rust]}),
-                         [f"F-34.3-006: only rust-harness rows list mt-conformance:: tests ({rust})"])
+                         [f"F-34.3-006: only rust-harness rows list mt-conformance:: tests, other rows "
+                          f"their declared companions ({rust})"])
         # Through main, against a matrix whose rust-harness row lists only a corpus test.
         self.reqs[1].tests = ["P.C>>testCompanion"]
         self.reqs[1].status = "planned"

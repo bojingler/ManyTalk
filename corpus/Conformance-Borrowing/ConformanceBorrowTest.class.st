@@ -354,15 +354,20 @@ ConformanceBorrowTest >> testCleanupFailureDuringReturnIsReportedOnceAndKeepsNoL
 	child's lease is returned all the same — #leaseReturned passes for it before the owner's join
 	answers —, and the join delivers one ScopeFailure carrying the cleanup failure exactly once,
 	the cancellation incorporated; the owner then holds no lease, reaches its storage, is not
-	signalled again at scope exit and ends normally."
+	signalled again at scope exit and ends normally. The test cancels the owner only once it
+	waits in its join (#scopeJoinParked, then the #scope wait): a request delivered in the body
+	before the join would be the body's accepted cancellation, which a failed child turns into a
+	ScopeFailure signalled out of TaskScope run: (§10.8, last rows) — another order."
 	log := self newLog.
 	script := ScheduleScript named: #cleanupFailsDuringReturn.
 	script checkpoint: #borrowerHolds for: 'borrower022b'.
+	script checkpoint: #scopeJoinParked for: 'owner022b' occurrence: 1.
 	script checkpoint: #cancelOwner.
 	script checkpoint: #leaseReturnBeforeAcceptance for: 'borrower022b'.
 	script checkpoint: #leaseReturned for: 'borrower022b'.
 	script checkpoint: #ownerAnswered for: 'owner022b'.
 	script order: #borrowerHolds before: #cancelOwner.
+	script order: #scopeJoinParked before: #cancelOwner.
 	script order: #cancelOwner before: #leaseReturnBeforeAcceptance.
 	script order: #leaseReturnBeforeAcceptance before: #leaseReturned.
 	script order: #leaseReturned before: #ownerAnswered.
@@ -399,6 +404,7 @@ ConformanceBorrowTest >> testCleanupFailureDuringReturnIsReportedOnceAndKeepsNoL
 			ConformanceBorrowCase logEntry: #exited in: log.
 			#ownerDone ].
 		Checkpoint reach: #cancelOwner.
+		self waitUntil: [ self isProcessNamed: 'owner022b' waitingOn: #scope ].
 		owner cancel.
 		self assert: #ownerDone equals: owner observation value ].
 	self

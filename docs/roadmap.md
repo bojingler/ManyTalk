@@ -580,6 +580,16 @@ as the parallel executor always has, and the reference executor's idle wait ends
 deadline. `manytalk test`'s output is unchanged byte for byte (the seed-7 checkpoint trace
 included); 852 tests (774 passing, 78 skipped) under each executor.
 
+WS-D4 progress (round 2, 2026-10-18; ADR-018 "Implementation notes (WS-D4, round 2)"): WS-F3's
+five changes of the skeletons are reviewed and kept; every skeleton but F-34.3-137's (WS-A8's
+A8.5) passes over 1000 reference and 300 parallel seeds, in the fault-injection build over 300 of
+each, and under `MANYTALK_GC_STRESS` — after closing one race of a test (F-34.3-022's second
+order cancelled the owner before it joined at reference seed 265). X-27.6.10-05's Rust companion
+is linked (`companions` in the stage-4 plan). The stage-4 gate over 100 seeds passes 159 of 173
+rows, the 14 left being WS-C5's 13 examples and patterns and F-34.3-137; its soak gate passes,
+and the matrix records the 61 rows `passing`. 866 tests (838 passing, 28 skipped) under each
+executor.
+
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;
 Companion §6 structured-admission bullets; §33.6 examples 1–3, 8, 12–14, 23, 27–29;

@@ -1005,6 +1005,16 @@ once 0.1.0 is cut at milestone M7.
   collection under `--ledger-leases 8`; 55 of WS-D4's skeletons now run (one stays skipped for an
   owner decision), five with a test change. The suite: 866 tests, 838 passing and 28 skipped under
   each executor (865 and 1 in the fault-injection build).
+- M4 WS-D4 round 2, the stage-4 rows green (ADR-018 N; "Implementation notes (WS-D4, round 2)"):
+  WS-F3's five changes of the skeletons reviewed and kept; F-34.3-022's `cleanupFailsDuringReturn`
+  order closed a race of its own (reference seed 265 cancelled the owner before it joined: the
+  script now binds `#scopeJoinParked`); X-27.6.10-05's Rust companion
+  `mt-conformance::lease_rows::nested_return_allocates_nothing` linked beside its corpus test —
+  `tools/stage_plan.py` admits an `mt-conformance::` test on a row that is not `rust-harness` when
+  its plan entry declares it in `companions` (tool tests), and the companion records `seeds_run`
+  in a soak; the stage-4 soak selection adds `StructuredPlanTest`. Over 100 seeds the stage-4
+  gate passes 159 of 173 rows — WS-C5's 13 examples and patterns and F-34.3-137 (A8.5) remain —
+  and its soak gate passes; the results are ingested: 61 stage-4 rows `passing`.
 
 ### Changed
 
