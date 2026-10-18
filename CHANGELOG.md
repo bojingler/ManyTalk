@@ -735,6 +735,15 @@ once 0.1.0 is cut at milestone M7.
   reads an optional fourth element of each checkpoint entry; a non-positive occurrence is
   `InvalidArgument` at declaration. `Kernel-Tests` `SchedulerTest` gains four tests and
   `mt-sched` two.
+- The runtime-internal checkpoint `#actorClosed` (WS-D4, M4; ADR-018 I, D17): `ActorControl >>
+  close` arrives at it right after `Closing` is linearized, the queue drained and the waiting
+  senders woken, before it answers, so a script orders a send after the transition by ordering it
+  after `#actorClosed`. A hold there re-executes `close`, which finds the actor closing and
+  answers the control; a closing turn's arrival is recorded even when its own cancellation is
+  delivered at the hold. C-6-009's script (`ActorMailboxTest >>
+  testClosingWhileSendersAwaitCapacity`) releases the woken sender there instead of at a
+  checkpoint of its own; the stage-3 plan lists it and `tools/stage_plan.py` admits it for stage
+  3. `Kernel-Tests` `ActorTest` gains two tests.
 
 ### Changed
 

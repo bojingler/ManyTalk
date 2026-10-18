@@ -49,6 +49,9 @@ class CommittedStage3PlanTests(unittest.TestCase):
         self.assertEqual(sorted(stage_plan.STAGES), [2, 3, 4])
         self.assertEqual(stage_plan.vocabulary(2).checkpoints, ())
         self.assertIn("actorClosing", STAGE3.checkpoints)
+        # ADR-018 I: #actorClosed after the closing transition, C-6-009's release point since M4.
+        self.assertIn("actorClosed", STAGE3.checkpoints)
+        self.assertIn("actorClosed", stage_plan.vocabulary(4).checkpoints)
         with self.assertRaises(KeyError):
             stage_plan.vocabulary(9)
 

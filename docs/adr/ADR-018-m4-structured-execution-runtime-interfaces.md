@@ -1941,6 +1941,21 @@ one is the bound arrival; `Scheduler::reach` calls it after the role and before 
   `mt_interp::primitives::concurrency::schedule_install`, a file WS-F3 also edits (`child_create`
   for binding snapshots): another function, no shared lines.
 
+**`#actorClosed` (I).** Arrived at in `mt_interp::actors::prim_close` after
+`Interpreter::close_actor` returns, so after every step of the closing — the transition, the
+senders' wake, the drained requests' settlement and reports, the active turn's cancellation
+request — none of which parks. A hold re-executes the primitive, which takes its existing early
+return for an actor that is no longer accepting and does not arrive again: the arrival is
+recorded by the script, but its pass does not appear in `checkpointTrace` (a pass is recorded
+when a process proceeds). A turn closing its own actor parks there with its own cancellation
+pending (the close woke it), so the cancellation is delivered at the hold, after the arrival was
+recorded. In reference mode the checkpoint is one more seeded decision point after every `close`
+no script declares; the seed-7 `SchedulerTest` trace is unchanged (it closes no actor) and the
+closing tests pass over 300 reference and 3000 parallel seeds. C-6-009's script now releases its
+woken sender at `#actorClosed` (its own `#closed` is gone), so the stage-3 plan's C-6-009 row
+names the checkpoint and `tools/stage_plan.py` admits `actorClosed` in `STAGES[3]` as well as
+`STAGES[4]`.
+
 **Eager failure texts** (ADR-017, WS-K2 owner question 2; slice D4.0, a commit of its own).
 `TestCase >> assert:equals:` builds its description only when it fails; printing large operands
 had been most of the suite's time (12.6 s → 1.6 s under each executor).

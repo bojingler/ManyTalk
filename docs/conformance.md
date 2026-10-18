@@ -875,7 +875,8 @@ Facilities: `actor-exclusion` (§13.1, §15.9.1), `turn-initialization` (§13.2�
 (§15.7–15.8, Companion §3.7). The forms are stage 2's; an `interleaving` row of stage 3 also names
 the runtime-internal checkpoints of ADR-017 G its scripts bind (`checkpoints`:
 `actorSendBeforeAcceptance`, `actorAccepted`, `actorTurnStarted`, `actorTurnEnded`,
-`actorClosing`), and an `interleaving` row of any stage lists at least one matrix test per order.
+`actorClosing`, and since M4 `actorClosed`, ADR-018 I's checkpoint after the closing
+transition), and an `interleaving` row of any stage lists at least one matrix test per order.
 Streams: `WS-A4` (the actor core, whose code makes every row pass) and `WS-D3` (the tests).
 
 Counts: 6 `sunit`, 5 `interleaving`; Conformance-Actors 10, Examples-ProgrammingModel 1.
@@ -893,7 +894,7 @@ Counts: 6 `sunit`, 5 `interleaving`; Conformance-Actors 10, Examples-Programming
 | F-34.3-118 | actor-composition | interleaving (`completionAfterAnInterveningTurn`; `#actorSendBeforeAcceptance`) | `ActorCompositionTest` (2) | §15.9.2: B's completion held before acceptance while an intervening turn of A changes the version; the completion is not applied; a duplicate and an unknown identifier are refused (sunit companion) |
 | C-6-007 | mailbox-admission | sunit | `ActorMailboxTest` (1) | A full rejecting mailbox refuses an envelope one-way and as a request (`MailboxFull`); ledger and record unchanged; the sender keeps, unseals and writes its unit |
 | C-6-008 | mailbox-admission | interleaving (`cancelBeforeWaitingSendAcceptance`, `acceptWaitingSendBeforeCancellation`; `#actorSendBeforeAcceptance`, `#actorAccepted`) | `ActorMailboxTest` (2) | A woken waiting sender cancelled before acceptance accepts and transfers nothing and releases its slot; cancelled after acceptance, its message runs and its unit stays moved |
-| C-6-009 | actor-lifecycle | interleaving (`closeWhileSendersAwaitCapacity`; `#actorSendBeforeAcceptance`, `#actorClosing`) | `ActorMailboxTest` (2) | Closing while one sender holds a handed slot and another waits: both get `ActorUnavailable` and keep their units, the queued request fails `ActorTerminated`, the queued note is reported `#discarded`; companion: the actor closes itself |
+| C-6-009 | actor-lifecycle | interleaving (`closeWhileSendersAwaitCapacity`; `#actorSendBeforeAcceptance`, `#actorClosing`, `#actorClosed`) | `ActorMailboxTest` (2) | Closing while one sender holds a handed slot and another waits: both get `ActorUnavailable` and keep their units, the queued request fails `ActorTerminated`, the queued note is reported `#discarded`; companion: the actor closes itself |
 | E-33.6-06 | actor-composition | sunit | `Example06ActorWaitCycle` (3) | The warehouse/pricer cycle shown by `waitChains` and broken by cancellation; the correlation-identifier composition with §15.9.5's three notifications; a stale quote after an intervening restock |
 
 M2 rows with an actor leg (ADR-017 L): F-34.3-146 gains the actor-exclusive leg the stage-2 plan
@@ -918,11 +919,13 @@ row's.
 - **C-6-008 "the Task is established".** The sender is cancelled inside the send façade (held at
   `#actorAccepted`), so the request's `Task` never reaches it; the establishment is observed
   through acceptance's other effects — the unit moved, the message ran, nothing is left behind.
-- **C-6-009 the release point.** The script releases the woken sender after `close` returned (a
-  checkpoint `#closed` the test reaches), not at `#actorClosing`: the checkpoint precedes the
-  transition, so a release there lets the sender race the closing under the parallel executor, and
-  an acceptance before the transition — its message then drained — is a legal outcome of §15.7
-  that this order does not assert.
+- **C-6-009 the release point.** The script releases the woken sender after the transition, not
+  at `#actorClosing`: that checkpoint precedes the transition, so a release there lets the sender
+  race the closing under the parallel executor, and an acceptance before the transition — its
+  message then drained — is a legal outcome of §15.7 that this order does not assert. In M3 the
+  release point was a checkpoint `#closed` the test reached after `close` returned; since M4 it is
+  the runtime's `#actorClosed`, arrived at inside `close` right after the transition, the drain
+  and the senders' wake (ADR-018 I).
 
 ### The actor harness
 
@@ -942,7 +945,9 @@ The tests share `ConformanceActorCase` (no tests of its own) and the behaviours
   `#actorSendBeforeAcceptance` or `#actorAccepted` of that one turn; a declared name is consumed
   by one arrival, and a second turn arriving under the same role would be a script error
   (`InvalidSchedule`). A test settles every actor its script names (two request round trips)
-  before it installs the script, so no init turn arrives at a declared checkpoint.
+  before it installs the script, so no init turn arrives at a declared checkpoint. Since M4 a
+  script may instead bind one turn by its occurrence (`checkpoint: #actorTurnStarted for: 'A'
+  occurrence: 3`, ADR-018 I), the other turns of the actor passing unconstrained.
 - **Holds and inspections.** The test waits for a process to park at the held checkpoint
   (`RuntimeDiagnostics processes`), inspects (`actors`, `waitChains`, the log), then reaches the
   predecessor the script declared. Busy turns poll a flag cell with `Processor yield`, a

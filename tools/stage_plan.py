@@ -79,7 +79,9 @@ STAGES: dict[int, Vocabulary] = {
         streams=("WS-A", "WS-B", "WS-C", "WS-D", "WS-E", "WS-F", "WS-G", "WS-H"),
     ),
     # ADR-017 L and M: the actor rows of M3, the work streams of its rounds, and the
-    # runtime-internal checkpoints of ADR-017 G that the scripted interleavings bind.
+    # runtime-internal checkpoints of ADR-017 G that the scripted interleavings bind, with
+    # actorClosed, which ADR-018 I adds after the closing transition (C-6-009's release point
+    # since M4).
     3: Vocabulary(
         stage=3,
         facilities=(
@@ -90,7 +92,7 @@ STAGES: dict[int, Vocabulary] = {
         streams=("WS-A4", "WS-D3", "WS-E4", "WS-V"),
         checkpoints=(
             "actorSendBeforeAcceptance", "actorAccepted", "actorTurnStarted", "actorTurnEnded",
-            "actorClosing",
+            "actorClosing", "actorClosed",
         ),
     ),
     # ADR-018 M.4: the structured-execution rows of M4, the work streams of its rounds (N), and

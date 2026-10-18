@@ -2100,8 +2100,14 @@ impl Interpreter {
 /// control's principal or by a turn of the actor itself (ADR-017 open question 7), otherwise
 /// the body signals `OwnershipError`. The runtime-internal checkpoint `#actorClosing` precedes
 /// the transition (a hold closes nothing; the reissued send repeats the checks), then
-/// [`Interpreter::close_actor`] linearizes `Closing` and performs its steps. A closing or
-/// terminated actor is left as it is. Answers the control.
+/// [`Interpreter::close_actor`] linearizes `Closing` and performs its steps, and
+/// `#actorClosed` follows them (ADR-018 I, D17): `Closing` is linearized, the queue drained and
+/// the waiting senders woken, so a script orders a send after the transition by ordering it
+/// after `#actorClosed` (C-6-009's release point). A hold there re-executes the primitive,
+/// which finds the actor closing or terminated and answers the control without arriving again;
+/// a closing turn's arrival is recorded even when its own cancellation, which the close
+/// requested, is delivered at the hold. A closing or terminated actor is left as it is. Answers
+/// the control.
 pub fn prim_close(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -2132,6 +2138,9 @@ pub fn prim_close(
         return out;
     }
     interp.close_actor(heap, process, aid)?;
+    if let Some(out) = interp.runtime_checkpoint(heap, process, call, "actorClosed", true) {
+        return out;
+    }
     Ok(PrimResult::Return(call.receiver(process)))
 }
 

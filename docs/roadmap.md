@@ -438,8 +438,10 @@ owner question 2), and printing large operands had been most of the suite's time
 in 1.6 s instead of 12.6 s under each executor. Schedule scripts bind occurrences
 (`ScheduleScript >> checkpoint:for:occurrence:`, ADR-018 I): the *n*-th arrival of a role at a
 checkpoint — of any process with a `nil` role — while the role's other arrivals pass, so a script
-can hold one turn of an actor or one callback of a collection. 681 SUnit tests (672 passing, 9
-skipped) under each executor.
+can hold one turn of an actor or one callback of a collection. `close` arrives at the new
+runtime-internal checkpoint `#actorClosed` right after the closing transition, and C-6-009's
+script releases its woken sender there (D17). 683 SUnit tests (674 passing, 9 skipped) under each
+executor.
 
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;

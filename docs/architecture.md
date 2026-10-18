@@ -341,7 +341,8 @@ which settlement calls, as a stub (`mt-interp`); the structured primitive rows r
 and, since M4, to the role's *n*-th arrival there (`checkpoint:for:occurrence:`): the scheduler
 asks the installed `ScheduleProgress` to count the arrivals of the matching processes per name and
 constrains only the bound one, so the turns of one actor, which share its name, and the unnamed
-invocations of a collection can be ordered one by one.
+invocations of a collection can be ordered one by one. `ActorControl >> close` arrives at
+`#actorClosing` before the closing transition and at `#actorClosed` after it, before it answers.
 
 ## 5. Transactions (ADR-006)
 
