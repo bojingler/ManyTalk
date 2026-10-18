@@ -258,7 +258,8 @@ round 3: the soak and the stage-3 gate (`--stage 3 --require-mode reference,para
 WS-A4 progress (ADR-017, "Implementation notes (WS-A4)"): A4.0 vocabulary — layout version 3,
 the actor table, turn authority, the `Kernel-Actors` skeleton with its primitives registered;
 A4.1 spawn, one-way sends, requests and turns with exclusion and reporting (F-34.3-007,
-F-34.3-115 and the exclusion leg of F-34.3-113 green in `ActorTest`).
+F-34.3-115 and the exclusion leg of F-34.3-113 green in `ActorTest`); A4.2 request withdrawal
+and cooperative cancellation (F-34.3-114, F-34.3-116 without its transfer leg).
 
 Exit: "actor waits with active-turn exclusion" and the six "Actors" bullets; §34.1 isolation;
 Companion §6 mailbox bullets.

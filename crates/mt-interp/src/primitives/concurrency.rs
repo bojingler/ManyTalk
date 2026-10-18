@@ -31,7 +31,7 @@ use mt_core::{
 };
 use mt_heap::{Heap, Roots};
 use mt_ledger::{
-    CancelOutcome, ChildInit, CountingGovernor, MinimalFailure, Plan, Reason, ResultMode, Settled,
+    ChildInit, CountingGovernor, MinimalFailure, Plan, Reason, ResultMode, Settled,
     flags as failure_flags,
 };
 use mt_process::{FaultCompletion, Marker, NativeKind, Pending, Process, Termination, WaitReason};
@@ -956,7 +956,8 @@ pub fn task_observation(
 }
 
 /// `Task >> cancel` (principal only): records the request and wakes the target (B.4); a
-/// terminal target is a no-op.
+/// terminal target is a no-op. The `Task` of a request to an actor withdraws the message while
+/// its turn has not started (§15.6; ADR-017 D.2, `Interpreter::cancel_record`).
 pub fn task_cancel(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -970,11 +971,10 @@ pub fn task_cancel(
     if let Some(idx) = rt_int(heap, task, task_object::CHILD)
         .ok()
         .and_then(ChildIdx::unpack)
-        && let CancelOutcome::Requested(pid) = interp.ledger.request_cancel(idx)
     {
-        interp.sched.wake(pid);
+        interp.cancel_record(heap, process, idx)?;
     }
-    ret(task)
+    ret(call.receiver(process))
 }
 
 #[cfg(test)]

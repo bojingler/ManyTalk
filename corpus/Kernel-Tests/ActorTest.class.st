@@ -224,3 +224,129 @@ ActorTest >> testInitFailureTerminatesTheActor [
 	self waitUntil: [ actor isTerminated ].
 	self should: [ actor send: #yourself ] raise: ActorUnavailable
 ]
+
+{ #category : #tests }
+ActorTest >> testRequestTaskCarriesNoSchedulingPermission [
+	"§13.3, §8.11.6: the actor selects pool and priority; a requester cannot change them."
+	| recorder task |
+	recorder := self recorderOn: nil named: 'scheduled'.
+	task := recorder request: #yourself.
+	self should: [ task priority: 2 ] raise: OwnershipError.
+	self assert: recorder == task value
+]
+
+{ #category : #tests }
+ActorTest >> testRepliesMustBeAdmissible [
+	"§15.5: an ordinary reply is boundary-valid; an actor-owned result fails the request with
+	a safe BoundaryViolation, and the actor stays available."
+	| recorder |
+	recorder := self recorderOn: nil named: 'owner'.
+	self should: [ (recorder request: #newCollection) value ] raise: BoundaryViolation.
+	self assert: recorder == (recorder request: #yourself) value
+]
+
+{ #category : #tests }
+ActorTest >> testCancellingAQueuedRequestWithdrawsIt [
+	"§15.6, ADR-017 D.2: before turn start, cancellation withdraws the message — its outcome is
+	a cancellation at once, its turn never starts, and the remaining messages keep their order."
+	| log flag recorder withdrawn kept |
+	log := self newLog.
+	flag := SharedStorage size: 1 initial: 0.
+	recorder := self recorderOn: log named: 'withdrawing'.
+	recorder send: #holdUntil: with: flag.
+	withdrawn := recorder request: #note: with: #withdrawn.
+	kept := recorder request: #note: with: #kept.
+	withdrawn cancel.
+	self assert: withdrawn awaitOutcome isCancelled.
+	self assert: withdrawn observation isCancelled.
+	flag at: 1 put: 1.
+	self assert: recorder == kept value.
+	self assert: #(#holdStarted #holdEnded #kept) equals: (self entriesOf: log) asArray.
+	withdrawn cancel.
+	self assert: withdrawn awaitOutcome isCancelled
+]
+
+{ #category : #tests }
+ActorTest >> testCancellingAnActiveRequestIsCooperative [
+	"§15.6: after turn start, cancellation is delivered cooperatively at the turn's next
+	cancellation point; the actor is not terminated and serves the next message."
+	| log flag recorder task |
+	log := self newLog.
+	flag := SharedStorage size: 1 initial: 0.
+	recorder := self recorderOn: log named: 'cooperative'.
+	task := recorder request: #holdUntil: with: flag.
+	self waitUntil: [ (self entriesOf: log) includes: #holdStarted ].
+	task cancel.
+	self assert: task awaitOutcome isCancelled.
+	self assert: #accepting equals: recorder state.
+	recorder send: #note: with: #after.
+	self settle: recorder.
+	self assert: #(#holdStarted #after) equals: (self entriesOf: log) asArray
+]
+
+{ #category : #tests }
+ActorTest >> testQueuedRequestIsNeverHelpedIntoItsTurn [
+	"F-34.3-114: a requester waiting on a request queued behind a busy turn is not helped into
+	it — the queued message has no process to run — and the turn starts only after the busy
+	turn ended (§13.1, §27.3)."
+	| log flag recorder opener |
+	log := self newLog.
+	flag := SharedStorage size: 1 initial: 0.
+	recorder := self recorderOn: log named: 'busy'.
+	recorder send: #holdUntil: with: flag.
+	opener := [ [ RuntimeDiagnostics processes anySatisfy: [ :row | (row at: 2) = 'requester' and: [ (row at: 4) == #waiting ] ] ]
+			whileFalse: [ Processor yield ].
+		flag at: 1 put: 1 ] future.
+	Processor activeProcess name: 'requester'.
+	self assert: recorder == (recorder request: #note: with: #requested) value.
+	opener value.
+	self assert: #(#holdStarted #holdEnded #requested) equals: (self entriesOf: log) asArray
+]
+
+{ #category : #tests }
+ActorTest >> testRequestCycleIsBrokenOnlyByCancellation [
+	"F-34.3-114, §15.9.1: A's turn waits for a request to B whose turn waits for a request
+	queued behind A's turn. Neither a second turn of A starts nor does B's request run on A's
+	process; cancelling the request that keeps A's turn waiting ends that turn through its
+	protocol, A then serves B's request, and B completes."
+	| logA logB a b task |
+	logA := self newLog.
+	logB := self newLog.
+	a := self recorderOn: logA named: 'cycleA'.
+	b := self recorderOn: logB named: 'cycleB'.
+	task := a request: #relayTo: with: b.
+	self waitUntil: [ (self isProcessNamed: 'cycleA' waitingOn: #future) and: [ self isProcessNamed: 'cycleB' waitingOn: #future ] ].
+	self assert: #(#relayStarted) equals: (self entriesOf: logA) asArray.
+	self assert: #(#askStarted) equals: (self entriesOf: logB) asArray.
+	task cancel.
+	self assert: task awaitOutcome isCancelled.
+	self settle: b.
+	self assert: #(#askStarted #askEnded) equals: (self entriesOf: logB) asArray.
+	self assert: #(#relayStarted) equals: (self entriesOf: logA) asArray.
+	self assert: #accepting equals: a state
+]
+
+{ #category : #tests }
+ActorTest >> testIndependentWorkGetsNoTurnAuthority [
+	"F-34.3-116, §14.3: a future created in a turn cannot capture the behaviour or an
+	actor-owned object (BoundaryViolation), nor an unnamed mutable cell (InvalidCapture)."
+	| recorder |
+	recorder := self recorderOn: nil named: 'isolated'.
+	self assert: #rejected equals: (recorder request: #captureSelfInFuture) value.
+	self assert: #rejected equals: (recorder request: #captureOwnedInFuture) value.
+	self assert: #invalid equals: (recorder request: #captureCellInFuture) value
+]
+
+{ #category : #tests }
+ActorTest >> testIndependentCoordinatorCompletesThroughALaterMessage [
+	"F-34.3-116, §15.9.3: the turn hands an independent coordinator actor references and
+	shareable data and ends; the coordinator requests, observes the outcome as data and sends
+	the result back as a later message."
+	| log recorder other |
+	log := self newLog.
+	recorder := self recorderOn: log named: 'coordinating'.
+	other := self recorderOn: nil named: 'served'.
+	recorder send: #coordinateWith: with: other.
+	self waitUntil: [ (self entriesOf: log) includes: #succeeded ].
+	self assert: #(#coordinationStarted #coordinationTurnEnded #coordinated #succeeded) equals: (self entriesOf: log) asArray
+]

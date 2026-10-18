@@ -781,6 +781,45 @@ Departures:
 - **`actorSpawn` validates the name and the arguments** with `Recipient::Actor` of a placeholder
   id: the id exists only at acceptance, and the verdicts do not depend on it.
 
+### A4.2 requests and cancellation
+
+- **Requests** (built in A4.1) answer a `Task` whose principal is the requester and whose
+  `PERMISSIONS` is 0, so `priority:` signals `OwnershipError` (§13.3); the reply is validated for
+  repeated sharing like a future's result, so an actor-owned reply fails the request with a typed
+  `BoundaryViolation` and the actor stays available.
+- **Cancellation** (D.2) is `Interpreter::cancel_record`, which `taskCancel` and
+  `cancellationCancel` share: a request whose turn has not started is withdrawn — the
+  `CancellationDescription` is allocated first, outside every zone, then `Ledger::withdraw`
+  removes the message under the actor's lock and hands its slot to a waiting sender, and the
+  record settles `Cancelled` — so it never starts and the others keep acceptance order; a request
+  whose turn is active is cancelled cooperatively as a child is (the record's word, a wake); a
+  terminal one is a no-op. A message whose turn starts between the check and the withdrawal falls
+  through to the cooperative path.
+- **Tests**: `ActorTest` gains eight: no scheduling permission, inadmissible replies, withdrawal
+  of a queued request, cooperative cancellation of an active one, F-34.3-114's requester never
+  helped into a queued request and its A→B→A cycle broken only by cancelling the request that
+  keeps A's turn waiting, F-34.3-116's captures refused in a turn (`BoundaryViolation` for the
+  behaviour and an actor-owned binding, `InvalidCapture` for an unnamed cell) and the independent
+  coordinator of §15.9.3 completing through a later message. F-34.3-116's retained-alias leg
+  needs a transfer into the actor and lands with A4.4. 19 tests, green over 300 reference and
+  200 parallel seeds and under `MANYTALK_GC_STRESS` in both executors.
+
+Departures and findings:
+
+- **The origin of a withdrawn request's `CancellationDescription`** is the message's pid (the
+  logical process identity fixed at acceptance), not the canceller's: the description describes
+  the cancelled obligation. A `CancellationCapability` issued for a queued request records the
+  target hash 0 — no `Process` exists before the turn starts (Companion §2.2 makes the pid the
+  identity until then).
+- **Actor records and long runs (open question 4).** Records are never freed, so the table's
+  default capacity of 4096 is the number of actors a session can ever spawn: `ActorTest` over
+  300 seeds spawns about 23 actors per seed, 6 900 in all, and exhausts it (`ResourceExhausted`
+  from `Actor spawn:`).
+  The default is kept; a soak passes `--ledger-actors` (100 000 for the runs above, about 300
+  bytes of record each plus the behaviours they keep reachable). Owner question: reclaim idle
+  actors whose reference is unreachable — the weak reference of open question 4 — before the
+  services of WS-E4 make `manytalk serve` spawn actors per connection.
+
 ## Open questions (defaults apply until the owner decides)
 
 1. **Admission behaviour per send?** Default: declared per mailbox (`ActorSpec admission:`,

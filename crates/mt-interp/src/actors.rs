@@ -37,7 +37,7 @@ use mt_authority::boundary::{Mode, Recipient, validate};
 use mt_authority::{AuthorityContext, RegionId, SubdivisionId};
 use mt_core::layout::{
     actor_control, actor_failure_report, actor_message, actor_reference, actor_spec,
-    process_object, task_object, well_known_classes,
+    cancellation_description, process_object, task_object, well_known_classes,
 };
 use mt_core::{
     ActorId, AllocationClass, ChildIdx, FaultOperation, InjectionPoint, Oop, Pid, PoolId, Tag,
@@ -335,6 +335,100 @@ impl Interpreter {
             |handle, outcome| interp.publish_outcome(heap, handle, outcome),
             |waiters| sched.wake_all(waiters),
         )
+    }
+
+    /// A read-only `CancellationDescription` (`AllocationClass::Reporting`) for a cancellation
+    /// of the logical process `origin`, allocated by `process`; the minimal record with
+    /// `CANCEL_INCORPORATED` packed into a SmallInteger when it cannot be allocated (§27.6.4).
+    pub fn new_cancellation_description(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        origin: Pid,
+    ) -> Result<Oop, VmError> {
+        let fallback = Oop::small_integer(
+            MinimalFailure::new(Reason::EncodingExhaustion, origin.0)
+                .with_flag(failure_flags::DETAIL_OMITTED)
+                .with_flag(failure_flags::CANCEL_INCORPORATED)
+                .pack(),
+        )
+        .unwrap_or(self.nil);
+        let Some(class) = self.well_known_class(well_known_classes::CANCELLATION_DESCRIPTION)
+        else {
+            return Ok(fallback);
+        };
+        let tag = self.alloc_tag(process);
+        let request = AllocRequest::pointers(class, cancellation_description::SLOT_COUNT)
+            .with_tag(tag)
+            .in_class(AllocationClass::Reporting);
+        let description = match self.alloc(heap, process, request) {
+            Ok(description) => description,
+            Err(VmError::Allocation(_)) => return Ok(fallback),
+            Err(e) => return Err(e),
+        };
+        rt_set_slot(
+            heap,
+            description,
+            cancellation_description::REASON,
+            self.nil,
+        )?;
+        rt_set_slot(
+            heap,
+            description,
+            cancellation_description::ORIGIN,
+            small(i64::from(origin.0)),
+        )?;
+        heap.set_tag(description, Tag::VALUE);
+        Ok(description)
+    }
+
+    /// `Task >> cancel` and `CancellationCapability >> cancel` on the record `idx` (§15.6;
+    /// ADR-017 D.2, ADR-011 B.4): a message whose turn has not started is withdrawn — removed
+    /// from its actor's FIFO, its record settled `Cancelled` with a fresh
+    /// `CancellationDescription` (allocated before the withdrawal, outside the zone), its queue
+    /// slot handed to a waiting sender — so it never starts; any other live record — a child,
+    /// an active turn — has its cancellation requested and its process woken, which delivers it
+    /// cooperatively at the next cancellation point; a terminal record is a no-op. Answers
+    /// whether the record was still live.
+    pub fn cancel_record(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        idx: ChildIdx,
+    ) -> Result<bool, VmError> {
+        if let Some(aid) = self.ledger.actor_of(idx)
+            && self
+                .ledger
+                .with_actor(aid, |r| r.queue.iter().any(|q| q.idx == idx))
+                .unwrap_or(false)
+        {
+            let origin = self.ledger.producer_of(idx).unwrap_or(Pid(0));
+            let mark = self.scratch.len();
+            let description = self.new_cancellation_description(heap, process, origin)?;
+            self.scratch.push(description);
+            if let Some((_, wake)) = self.ledger.withdraw(aid, idx) {
+                self.ledger.with_child(idx, |r| {
+                    r.cancel_recorded
+                        .store(true, std::sync::atomic::Ordering::Release);
+                });
+                let description = self.scratch[mark];
+                self.scratch.truncate(mark);
+                self.settle_record(heap, idx, Settled::Cancelled(description));
+                if let Some(sender) = wake {
+                    self.sched.wake(sender);
+                }
+                return Ok(true);
+            }
+            // The turn started meanwhile: cooperative cancellation below.
+            self.scratch.truncate(mark);
+        }
+        match self.ledger.request_cancel(idx) {
+            mt_ledger::CancelOutcome::Requested(pid) => {
+                self.sched.wake(pid);
+                Ok(true)
+            }
+            mt_ledger::CancelOutcome::NoOpTerminal => Ok(false),
+        }
     }
 
     /// Materialises and spawns the turn process of `queued` (C.1); `false` when the runtime

@@ -536,6 +536,13 @@ once 0.1.0 is cut at milestone M7.
     `Actor current`/`currentControl`, failure reports to the actor's reporter
     (`ActorFailureReport`), `Executor::send_to_actor`; `ActorTest` (11) and Rust tests for turn
     order, host-side sends and turn authority.
+  - *A4.2 requests and cancellation.* A request's `Task` carries no scheduling permission;
+    `Task >> cancel` and a `CancellationCapability` withdraw a request whose turn has not started
+    (settled `Cancelled`, never started, its slot handed on) and cancel an active one
+    cooperatively; `ActorTest` covers F-34.3-114 (no helping into a queued request, an A→B→A
+    cycle broken by cancellation) and F-34.3-116 (captures refused in a turn, the independent
+    coordinator of §15.9.3). Long runs of the actor tests pass `--ledger-actors` (records are
+    never freed in M3).
 
 ### Changed
 

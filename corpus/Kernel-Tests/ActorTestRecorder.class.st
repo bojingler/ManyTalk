@@ -135,3 +135,66 @@ ActorTestRecorder >> actorFailure: aReport [
 	self note: aReport kind.
 	self note: aReport selector
 ]
+
+{ #category : #waiting }
+ActorTestRecorder >> relayTo: anActorReference [
+	"A turn that requests anActorReference to ask this actor back: the cycle of §15.9.1 when
+	the other actor's turn requests this actor while this turn waits (F-34.3-114)."
+	self note: #relayStarted.
+	(anActorReference request: #ask: with: Actor current) value.
+	self note: #relayEnded
+]
+
+{ #category : #observing }
+ActorTestRecorder >> newCollection [
+	"Answers an actor-owned object: no request may carry it as a reply (§15.5, §9.4)."
+	^ OrderedCollection new
+]
+
+{ #category : #isolation }
+ActorTestRecorder >> captureSelfInFuture [
+	"F-34.3-116: a future created in a turn cannot capture the behaviour (actor-owned)."
+	^ [ [ log size ] future.
+	    #accepted ] on: BoundaryViolation do: [ :e | e return: #rejected ]
+]
+
+{ #category : #isolation }
+ActorTestRecorder >> captureOwnedInFuture [
+	"F-34.3-116: nor an actor-owned object a binding names."
+	| notes |
+	notes := OrderedCollection new.
+	^ [ [ notes size ] future.
+	    #accepted ] on: BoundaryViolation do: [ :e | e return: #rejected ]
+]
+
+{ #category : #isolation }
+ActorTestRecorder >> captureCellInFuture [
+	"F-34.3-116: nor a mutable cell without a plan (InvalidCapture, F-34.3-036)."
+	| var count |
+	count := 0.
+	count := count + 1.
+	^ [ [ count ] future.
+	    #accepted ] on: InvalidCapture do: [ :e | e return: #invalid ]
+]
+
+{ #category : #coordination }
+ActorTestRecorder >> coordinateWith: anActorReference [
+	"The independent coordinator of §15.9.3 (F-34.3-116): the turn hands an independent task
+	the actor references and shareable data, and ends without waiting; the task makes the
+	request, observes its outcome as data and sends the result back as a later message. The
+	task receives no actor-exclusive authority: it captures references, never the behaviour."
+	| me |
+	me := Actor current.
+	self note: #coordinationStarted.
+	Task execute: [ | outcome |
+		outcome := (anActorReference request: #yourself) awaitOutcome.
+		me send: #coordinated: with: (outcome isSucceeded ifTrue: [ #succeeded ] ifFalse: [ #failed ]) ].
+	self note: #coordinationTurnEnded
+]
+
+{ #category : #coordination }
+ActorTestRecorder >> coordinated: aSymbol [
+	"The later message carrying the coordinator's result (§15.9.3 step 4)."
+	self note: #coordinated.
+	self note: aSymbol
+]
