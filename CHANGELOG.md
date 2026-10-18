@@ -965,6 +965,26 @@ once 0.1.0 is cut at milestone M7.
   WS-A6's proposal for the mandatory return's checkpoints — once per settling holder, under its
   name —, built with F3.6, when structured children first hold leases. The suite: 839 tests, 761
   passing and 78 skipped.
+- M4 WS-E5, the region and lease inspector (ADR-018 K; ADR-008 notes "M4, the region and lease
+  inspector"): two tool operations — `lifecycle.regions`, the ordinary authority state of the
+  `OwnedRegion`s the session keeps (every region an `eval.evaluate` answers, at most 16): id,
+  sealing, registrations with their bounds and validity, and the ordinary grants lent from them
+  (`OwnedRegion >> grants`, §4.16.7's second treatment); and `diag.grants { limit }`, labelled
+  diagnostics over `RuntimeDiagnostics leases`, `scopes` and `ledgerCounts` — every live lease by
+  kind, grant class, state, coverage and lease-tree depth with its holder's pid and process name,
+  every live task scope, collection and reduction by kind and state with its owner and unsettled
+  members, the lease, aggregate and temporary-footprint counts and capacities; counts and pids,
+  never contents, bounded like `diag.actors`. Records are read generically: elements a later
+  runtime appends arrive as `field<n>`, unknown values as their class name only. The page gains
+  a fifth main-menu item, **Regions**, with `<mt-regions>` (`web/mt-regions.js`): the two parts
+  under their badges, unknown fields as columns of their own, so WS-A8's allocation leases need no
+  change of the page. `tools/browser_check.py --regions` checks the lifecycle part, the generic
+  rendering (synthetic answers through the component's own refresh) and, from a second tab, a
+  lease a scope's child holds and returns — reported unavailable (`regions.complete` false) until
+  WS-F3.6 brings plans with borrow requests, a plain scope's child watched instead; every mode
+  now waits for the tool elements to be defined after connecting. `ToolSessionTest` (5 tests),
+  `HttpServerTest` (the ninth asset path) and `crates/manytalk/tests/serve.rs` (one test). The
+  suite: 844 tests, 766 passing and 78 skipped under each executor.
 
 ### Changed
 

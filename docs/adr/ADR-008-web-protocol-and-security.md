@@ -337,6 +337,67 @@ is superseded by M3's listener actor, which owns the connection table; M4 does n
 sessions. *Slice M4.0* registered the primitives behind those operations (`regionGrants`,
 `leasesSnapshot`, `scopesSnapshot`) failing into their method bodies.
 
+## Implementation notes (M4, the region and lease inspector, WS-E5, 2026-10-18)
+
+ADR-018 K and N assigned the inspector to work stream E5 (round 2). What landed, with the
+decisions the stream had to make:
+
+- **Two operations.** `lifecycle.regions` (logical: ordinary authority state the session may
+  see) answers `{ kept, limit, regions: [{ id, sealed, owner, registrations, grants }] }`;
+  `diag.grants { limit }` (labelled diagnostics) answers `{ leases, scopes, ledger }` over
+  `RuntimeDiagnostics leases`, `scopes` and `ledgerCounts` (shapes in `docs/web-tools.md`). Both
+  run in the connection's task like every operation; the page shows them in `<mt-regions>`
+  (`web/mt-regions.js`) behind the fifth main-menu item, **Regions**, under the badges
+  *lifecycle* and *diagnostics*.
+- **Which regions are the session's own (decided here).** Nothing in the corpus enumerates the
+  regions a process created, and a primitive that would is WS-A's, so the session keeps every
+  `OwnedRegion` an `eval.evaluate` answers (`ToolSession >> keepIfRegion:`), at most 16, the oldest
+  dropped, for the connection's lifetime. Its task created them and owns them, so it inspects them
+  through the ordinary owner-only protocol — `registeredFootprints` and `OwnedRegion >> grants`,
+  §4.16.7's second treatment; a region transferred away answers `owner: false` and nothing else.
+- **The session's own leases (a departure from ADR-018 K).** K lists "the leases it holds" under
+  lifecycle; a connection task is an independent child, which no plan with requests reaches
+  (ADR-013), so it never holds one: the answer has no lease part, and every lease is in
+  `diag.grants`. And since a grant lives while the structured operation that lends it runs — the
+  lending tab's own evaluation, which keeps that session busy — a session's `lifecycle.regions`
+  shows a live grant only in principle; the page says so, and leases are watched from a second
+  tab under diagnostics, as K's description of the browser check already does.
+- **Diagnostics read generically.** `diag.grants` names the known elements of each record and
+  answers any element a later runtime appends as `field<n>` (`count<n>` in the ledger), and any
+  value that is not `nil`, a Boolean, a number, a String, a Symbol or an Array of those as its
+  class name in angle brackets — never its print string — so WS-A8's allocation leases and their
+  fields reach the page without a change of the session and without revealing contents (§31). The
+  page renders unknown keys as columns of their own. The holders' and owners' pids are joined with
+  the process names `diag.processes` already exposes (`holderName`, `ownerName`). The answer is
+  bounded like `diag.actors` (at most `limit` records of each kind, 1 to 1000, default 50, the
+  active leases and the open scopes first). K's "range-granted subdivisions" are reported as the
+  leases whose coverage is a range (`byCoverage.range`): `RuntimeDiagnostics leases` is per lease.
+  `diag.processes` keeps its ten ledger counts; the five of ADR-018 J are `diag.grants`'.
+- **The browser check.** `tools/browser_check.py --regions` checks the lifecycle part (a region
+  with a subregion and a range kept and described), the generic rendering (synthetic answers with
+  unknown fields, rendered through the component's own refresh), and the diagnostic part from a
+  second tab: a lease a scope's child holds, then returns while the scope lives, then the scope
+  gone after the answer. Plans with borrow requests arrive with WS-F3.6, so until that merge the
+  image refuses the lending doit (`InvalidCapture`), the check reports the lease leg unavailable
+  (`regions.complete` false) and watches a plain scope instead. Every mode now waits for the tool
+  elements to be defined after connecting: with a sixth module the page connected before its last
+  modules ran often enough to fail `--actor-cycle`'s first click.
+- **Sleeps under `serve` (an observation for the owner).** `manytalk serve` runs the reference
+  executor, whose `clockSleepMillis` ends on a virtual clock that advances only while no service
+  operation is pending; a served image nearly always has one (the listener's accept, every
+  connection's read poll), so `SystemClock sleepMillis:` evaluated from the workspace, or in a
+  child it forks, can wait until the server stops — three scope children parked on `sleep` for
+  minutes while the check was built. The tests and the check hold on the monotonic clock instead.
+  Not changed here (the executor and the clock are WS-A's): timers on the real clock under
+  `serve`, or a virtual clock that catches up with the real one while services are pending, is a
+  question for the owner.
+- **Verification.** `ToolSessionTest` (five more tests: a kept region described with both
+  registrations, the bound on kept regions, this process's open scope listed with its owner and
+  gone after its exit, the bound on the records, unknown record elements read generically),
+  `HttpServerTest` (the ninth asset path), `crates/manytalk/tests/serve.rs` (`lifecycle.regions`
+  over a real socket, `diag.grants` from a second socket listing the first one's scope) and
+  `tools/browser_check.py --regions`.
+
 ## Open questions
 
 At the acceptance review (2026-10-18):

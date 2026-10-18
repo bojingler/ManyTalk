@@ -8,7 +8,7 @@ Class {
 { #category : #routing }
 WebAssets class >> paths [
 	"Every request path served."
-	^ #('/' '/index.html' '/web/app.js' '/web/mt-transcript.js' '/web/mt-workspace.js' '/web/mt-browser.js' '/web/mt-processes.js' '/web/style.css')
+	^ #('/' '/index.html' '/web/app.js' '/web/mt-transcript.js' '/web/mt-workspace.js' '/web/mt-browser.js' '/web/mt-processes.js' '/web/mt-regions.js' '/web/style.css')
 ]
 
 { #category : #routing }
@@ -21,6 +21,7 @@ WebAssets class >> at: aPath [
 	aPath = '/web/mt-workspace.js' ifTrue: [ ^ self mtWorkspaceJs ].
 	aPath = '/web/mt-browser.js' ifTrue: [ ^ self mtBrowserJs ].
 	aPath = '/web/mt-processes.js' ifTrue: [ ^ self mtProcessesJs ].
+	aPath = '/web/mt-regions.js' ifTrue: [ ^ self mtRegionsJs ].
 	aPath = '/web/style.css' ifTrue: [ ^ self styleCss ].
 	^ nil
 ]
@@ -35,6 +36,7 @@ WebAssets class >> contentTypeFor: aPath [
 	aPath = '/web/mt-workspace.js' ifTrue: [ ^ 'text/javascript; charset=utf-8' ].
 	aPath = '/web/mt-browser.js' ifTrue: [ ^ 'text/javascript; charset=utf-8' ].
 	aPath = '/web/mt-processes.js' ifTrue: [ ^ 'text/javascript; charset=utf-8' ].
+	aPath = '/web/mt-regions.js' ifTrue: [ ^ 'text/javascript; charset=utf-8' ].
 	aPath = '/web/style.css' ifTrue: [ ^ 'text/css; charset=utf-8' ].
 	^ nil
 ]
@@ -49,13 +51,14 @@ WebAssets class >> fileNameFor: aPath [
 	aPath = '/web/mt-workspace.js' ifTrue: [ ^ 'mt-workspace.js' ].
 	aPath = '/web/mt-browser.js' ifTrue: [ ^ 'mt-browser.js' ].
 	aPath = '/web/mt-processes.js' ifTrue: [ ^ 'mt-processes.js' ].
+	aPath = '/web/mt-regions.js' ifTrue: [ ^ 'mt-regions.js' ].
 	aPath = '/web/style.css' ifTrue: [ ^ 'style.css' ].
 	^ nil
 ]
 
 { #category : #assets }
 WebAssets class >> indexHtml [
-	"web/index.html, 4238 bytes."
+	"web/index.html, 5011 bytes."
 	^ '<!doctype html>
 <html lang="en">
 <head>
@@ -84,6 +87,9 @@ WebAssets class >> indexHtml [
       <button type="button" class="mt-menu-item" role="tab" id="menu-processes" data-view="processes"
               aria-controls="view-processes" aria-selected="false" tabindex="-1"
               title="Processes: this connection''s task (lifecycle), the scheduler''s processes, the actors with their wait chains and the ledger counts (diagnostics)">Processes</button>
+      <button type="button" class="mt-menu-item" role="tab" id="menu-regions" data-view="regions"
+              aria-controls="view-regions" aria-selected="false" tabindex="-1"
+              title="Regions: this connection''s regions with their registrations and grants (lifecycle), the image''s leases and structured operations (diagnostics)">Regions</button>
     </nav>
     <span id="status" class="mt-status" data-state="disconnected" role="status">Not connected</span>
     <form id="token-form" class="mt-token" hidden autocomplete="off">
@@ -121,12 +127,19 @@ WebAssets class >> indexHtml [
         <mt-processes></mt-processes>
       </section>
     </section>
+    <section id="view-regions" class="mt-view mt-tools" role="tabpanel" aria-labelledby="menu-regions" data-view="regions" hidden>
+      <section class="mt-pane mt-pane-full" aria-labelledby="regions-heading">
+        <h2 id="regions-heading" class="mt-pane-title">Regions and leases</h2>
+        <mt-regions></mt-regions>
+      </section>
+    </section>
   </main>
   <script type="module" src="/web/app.js"></script>
   <script type="module" src="/web/mt-transcript.js"></script>
   <script type="module" src="/web/mt-workspace.js"></script>
   <script type="module" src="/web/mt-browser.js"></script>
   <script type="module" src="/web/mt-processes.js"></script>
+  <script type="module" src="/web/mt-regions.js"></script>
 </body>
 </html>
 ' utf8Encoded
@@ -134,7 +147,7 @@ WebAssets class >> indexHtml [
 
 { #category : #assets }
 WebAssets class >> appJs [
-	"web/app.js, 10903 bytes."
+	"web/app.js, 11138 bytes."
 	^ '// ManyTalk web tools: the WebSocket client and the page glue (ADR-008).
 //
 // Protocol, one WebSocket per tab:
@@ -148,12 +161,15 @@ WebAssets class >> appJs [
 // from this tab''s sessionStorage, or from the token form; it is never shown in a prompt() or
 // logged.
 //
-// The tool modules (`mt-transcript.js`, `mt-workspace.js`, `mt-browser.js`) import `client`
-// from this module; this module imports none of them, so there is no import cycle.
+// The tool modules (`mt-transcript.js`, `mt-workspace.js`, `mt-browser.js`, `mt-processes.js`,
+// `mt-regions.js`) import `client` from this module; this module imports none of them, so there
+// is no import cycle.
 //
 // The main menu (`<nav class="mt-menu" role="tablist">` in index.html) selects one view:
 // Browser (first, selected when the page opens), Workspace (workspace and transcript side by
-// side) or Transcript (full width). The selection is remembered per tab in sessionStorage;
+// side), Transcript (full width), Processes or Regions (the region and lease inspector). Showing
+// a view dispatches an `mt-view` event on the document with the view''s name, which the
+// Processes and Regions views use to refresh. The selection is remembered per tab in sessionStorage;
 // the menu is keyboard operable as a tablist (Tab reaches the selected item, Left/Right/Home/End
 // move and select). The one <mt-transcript> element is moved into the pane of the view that
 // shows it, so its contents survive switching views.
@@ -1834,8 +1850,649 @@ customElements.define(''mt-processes'', MtProcesses);
 ]
 
 { #category : #assets }
+WebAssets class >> mtRegionsJs [
+	"web/mt-regions.js, 26342 bytes."
+	^ '// <mt-regions>: the region and lease inspector (ADR-018 K, ADR-008; docs/web-tools.md). Two kinds
+// of facts, labelled apart in the page:
+//   lifecycle.self     {}  → { name, priority }          this connection''s task (marks its rows)
+//   lifecycle.regions  {}  → { kept, limit, regions: [{ id, sealed, owner,
+//                              registrations: [{ kind, valid, first, length, target, parts }],
+//                              grants: [{ mode, footprintKind, holderPid, state }] }] }
+//                                                         ordinary authority state (§4.16.7''s
+//                                                         second treatment) of the OwnedRegions
+//                                                         this connection''s task created and kept:
+//                                                         a region an evaluation answers is kept
+//                                                         (at most `limit`, newest first)
+//   diag.grants        {}  → { leases: { total, byKind, byClass, byState, byCoverage, byDepth,
+//                                        maxDepth, records: [{ kind, class, state, holderPid,
+//                                        holderName, depth, coverage }] },
+//                              scopes: { total, byKind, byState, unsettled, records: [{ kind,
+//                                        state, ownerPid, ownerName, positions, unsettled,
+//                                        cancelled }] },
+//                              ledger: { regions, leases, leasesCapacity, scopes,
+//                                        aggregatesCapacity, temporaryFootprints } }
+//                                                         RuntimeDiagnostics leases / scopes /
+//                                                         ledgerCounts: diagnostics (§31), kinds,
+//                                                         states, counts and pids, never contents;
+//                                                         at most 50 records of each kind, the
+//                                                         active leases and the open scopes first
+// Records are rendered generically: the known keys in fixed columns, every other key a record
+// carries in a column of its own named after it, every value as it comes — so the lease kinds
+// and the fields a later runtime adds (WS-A8''s allocation leases, their temporary footprints)
+// appear without a change here.
+//
+// A grant lives while the structured operation that lends it runs, and that operation runs in the
+// lending task: a tab whose evaluation lends is busy until the lease has returned, so the lease is
+// watched from another tab, under diagnostics. The view refreshes on demand ("Refresh") and, when
+// the checkbox is on, every second while it is shown and the connection is up.
+//
+// Light DOM only (the strict Content-Security-Policy forbids inline styles): classes live in
+// style.css under .mt-regions-*, .mt-region* and the shared .mt-processes-* and .mt-table* rules.
+// No method of this class carries a DOM method name (append, remove, ...): see mt-transcript.js
+// for why.
+
+import { client } from ''./app.js'';
+
+const AUTO_REFRESH_MS = 1000;
+
+const REGISTRATION_COLUMNS = [
+  { key: ''kind'', title: ''Kind'' },
+  { key: ''first'', title: ''First slot'' },
+  { key: ''length'', title: ''Length'' },
+  { key: ''target'', title: ''Target'' },
+  { key: ''parts'', title: ''Parts'' },
+  { key: ''valid'', title: ''Valid'' },
+];
+const GRANT_COLUMNS = [
+  { key: ''mode'', title: ''Mode'' },
+  { key: ''footprintKind'', title: ''Footprint'' },
+  { key: ''holderPid'', title: ''Holder pid'' },
+  { key: ''state'', title: ''State'' },
+];
+const LEASE_COLUMNS = [
+  { key: ''kind'', title: ''Kind'' },
+  { key: ''class'', title: ''Class'' },
+  { key: ''state'', title: ''State'' },
+  { key: ''holderPid'', title: ''Holder'', also: [''holderName''], show: (row) => processLabel(row.holderPid, row.holderName) },
+  { key: ''depth'', title: ''Depth'' },
+  { key: ''coverage'', title: ''Coverage'' },
+];
+const SCOPE_COLUMNS = [
+  { key: ''kind'', title: ''Kind'' },
+  { key: ''state'', title: ''State'' },
+  { key: ''ownerPid'', title: ''Owner'', also: [''ownerName''], show: (row) => processLabel(row.ownerPid, row.ownerName) },
+  { key: ''positions'', title: ''Positions'' },
+  { key: ''unsettled'', title: ''Unsettled'' },
+  { key: ''cancelled'', title: ''Cancelled'' },
+];
+const LEDGER_LABELS = {
+  leases: ''live leases'',
+  leasesCapacity: ''lease capacity'',
+  temporaryFootprints: ''temporary footprints'',
+  scopes: ''live structured operations'',
+  aggregatesCapacity: ''aggregate capacity'',
+  regions: ''live regions'',
+};
+
+/** A record''s value as text: nothing for null, yes/no for a Boolean, an Array''s elements joined. */
+export function formatValue(value) {
+  if (value === null || value === undefined) {
+    return '''';
+  }
+  if (typeof value === ''boolean'') {
+    return value ? ''yes'' : ''no'';
+  }
+  if (Array.isArray(value)) {
+    return value.map(formatValue).join('', '');
+  }
+  if (typeof value === ''object'') {
+    return JSON.stringify(value);
+  }
+  return String(value);
+}
+
+/** A process as a holder or owner: its pid and, when it has one, its name. */
+export function processLabel(pid, name) {
+  if (pid === null || pid === undefined) {
+    return '''';
+  }
+  return typeof name === ''string'' && name !== '''' ? `${pid} ''${name}''` : String(pid);
+}
+
+/** The columns of a table over records: the known ones, then every other key in name order. */
+export function columnsFor(records, known) {
+  const taken = new Set(known.flatMap((column) => [column.key, ...(column.also ?? [])]));
+  const extra = new Set();
+  for (const record of records) {
+    for (const key of Object.keys(record ?? {})) {
+      if (!taken.has(key)) {
+        extra.add(key);
+      }
+    }
+  }
+  return [...known, ...[...extra].sort().map((key) => ({ key, title: key, extra: true }))];
+}
+
+/** A tally { value: count } as text: "2 exclusive, 1 readOnly", by value. */
+export function describeTally(tally) {
+  const entries = Object.entries(tally ?? {}).filter(([, count]) => Number.isInteger(count) && count > 0);
+  entries.sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+  return entries.map(([value, count]) => `${count} ${value}`).join('', '');
+}
+
+/** "1 lease" or "2 leases". */
+function counted(count, noun, plural = `${noun}s`) {
+  return `${count} ${count === 1 ? noun : plural}`;
+}
+
+/**
+ * A table over records with the columns of columnsFor; mark(tr, record) sets a row''s data
+ * attributes. Answers the table element; its tbody carries data-count.
+ */
+function tableOf(records, known, className, mark) {
+  const columns = columnsFor(records, known);
+  const table = document.createElement(''table'');
+  table.className = `mt-table ${className}`;
+  const thead = document.createElement(''thead'');
+  const headRow = document.createElement(''tr'');
+  for (const column of columns) {
+    const th = document.createElement(''th'');
+    th.scope = ''col'';
+    th.className = `mt-table-head mt-table-${column.key}${column.extra ? '' mt-table-extra'' : ''''}`;
+    th.textContent = column.title;
+    th.dataset.key = column.key;
+    if (column.extra) {
+      th.title = ''A field this page does not know by name: shown as the image answered it'';
+    }
+    headRow.append(th);
+  }
+  thead.append(headRow);
+  const tbody = document.createElement(''tbody'');
+  tbody.className = ''mt-table-rows'';
+  for (const record of records) {
+    const tr = document.createElement(''tr'');
+    for (const column of columns) {
+      const td = document.createElement(''td'');
+      td.className = `mt-table-cell mt-table-${column.key}${column.extra ? '' mt-table-extra'' : ''''}`;
+      td.textContent = column.show ? column.show(record) : formatValue(record[column.key]);
+      tr.append(td);
+    }
+    if (mark) {
+      mark(tr, record);
+    }
+    tbody.append(tr);
+  }
+  tbody.dataset.count = String(records.length);
+  table.append(thead, tbody);
+  return table;
+}
+
+class MtRegions extends HTMLElement {
+  #status = null;
+  #autoBox = null;
+  #timer = 0;
+  #unsubscribe = [];
+  #generation = 0;
+  #selfName = null;
+  #lifecycle = null;
+  #diagnostics = null;
+  #regionsCount = null;
+  #regionsList = null;
+  #regionsProblem = null;
+  #leasesCount = null;
+  #leasesHost = null;
+  #scopesCount = null;
+  #scopesHost = null;
+  #ledger = null;
+  #diagnosticsProblem = null;
+
+  connectedCallback() {
+    if (this.#status === null) {
+      this.#build();
+    }
+    this.#unsubscribe.push(
+      client.events.on(''client.state'', (state) => {
+        if (state === ''connected'') {
+          if (this.#isShown()) {
+            this.refresh();
+          }
+          this.#schedule();
+        } else {
+          this.#stopTimer();
+        }
+      }),
+    );
+    document.addEventListener(''mt-view'', this.#onView);
+    if (!client.isConnected) {
+      this.#setStatus(''Connecting to the image…'', ''busy'');
+    } else if (this.#isShown()) {
+      this.refresh();
+      this.#schedule();
+    }
+  }
+
+  disconnectedCallback() {
+    for (const unsubscribe of this.#unsubscribe) {
+      unsubscribe();
+    }
+    this.#unsubscribe = [];
+    document.removeEventListener(''mt-view'', this.#onView);
+    this.#stopTimer();
+  }
+
+  /** Whether the view refreshes itself every second. */
+  get autoRefresh() {
+    return this.#autoBox !== null && this.#autoBox.checked;
+  }
+
+  set autoRefresh(on) {
+    if (this.#autoBox !== null) {
+      this.#autoBox.checked = Boolean(on);
+    }
+    this.#schedule();
+  }
+
+  /** The name of this connection''s own task, as the last refresh learnt it. */
+  get selfName() {
+    return this.#selfName;
+  }
+
+  /** The regions of the last lifecycle.regions answer (newest first), as plain objects. */
+  get regions() {
+    const regions = this.#lifecycle && Array.isArray(this.#lifecycle.regions) ? this.#lifecycle.regions : [];
+    return regions.map((region) => JSON.parse(JSON.stringify(region)));
+  }
+
+  /** The lease records shown, as plain objects (self: held by this connection''s task). */
+  get leases() {
+    return this.#records(''leases'').map((row) => ({ ...row, self: this.#isSelf(row.holderName) }));
+  }
+
+  /** The structured operations shown, as plain objects (self: owned by this connection''s task). */
+  get scopes() {
+    return this.#records(''scopes'').map((row) => ({ ...row, self: this.#isSelf(row.ownerName) }));
+  }
+
+  /** The totals of the last diag.grants answer''s leases (everything but the records). */
+  get leaseTotals() {
+    return this.#totals(''leases'');
+  }
+
+  /** The totals of the last diag.grants answer''s structured operations. */
+  get scopeTotals() {
+    return this.#totals(''scopes'');
+  }
+
+  /** The ledger counts of the last diag.grants answer. */
+  get ledger() {
+    const ledger = this.#diagnostics && typeof this.#diagnostics.ledger === ''object'' ? this.#diagnostics.ledger : null;
+    return ledger === null ? null : { ...ledger };
+  }
+
+  /** Asks the image for lifecycle.self, lifecycle.regions and diag.grants and shows the answers. */
+  async refresh() {
+    const generation = ++this.#generation;
+    this.#setStatus(''Refreshing'', ''busy'');
+    try {
+      const failed = (error) => ({ error });
+      const [self, lifecycle, diagnostics] = await Promise.all([
+        client.request(''lifecycle.self'').catch(failed),
+        client.request(''lifecycle.regions'').catch(failed),
+        client.request(''diag.grants'').catch(failed),
+      ]);
+      if (generation !== this.#generation) {
+        return;
+      }
+      this.#selfName = self && !self.error && typeof self.name === ''string'' ? self.name : null;
+      this.#renderLifecycle(lifecycle);
+      this.#renderDiagnostics(diagnostics);
+      const failures = [self, lifecycle, diagnostics].filter((answer) => answer && answer.error);
+      if (failures.length === 0) {
+        this.#setStatus(`Refreshed ${new Date().toLocaleTimeString()}`, ''idle'');
+      } else {
+        const error = failures[0].error;
+        const tag = error && error.tag ? ` [${error.tag}]` : '''';
+        this.#setStatus(`${error.message || String(error)}${tag}`, ''error'');
+      }
+    } catch (error) {
+      if (generation !== this.#generation) {
+        return;
+      }
+      const tag = error && error.tag ? ` [${error.tag}]` : '''';
+      this.#setStatus(`${error.message || String(error)}${tag}`, ''error'');
+    }
+  }
+
+  // -------------------------------------------------------------------------------------------
+
+  #onView = (event) => {
+    if (event.detail === ''regions'') {
+      if (client.isConnected) {
+        this.refresh();
+      }
+      this.#schedule();
+    } else {
+      this.#stopTimer();
+    }
+  };
+
+  #isShown() {
+    const panel = this.closest(''.mt-view'');
+    return panel === null || !panel.hidden;
+  }
+
+  #schedule() {
+    this.#stopTimer();
+    if (this.autoRefresh && client.isConnected && this.#isShown()) {
+      this.#timer = setInterval(() => {
+        if (client.isConnected && this.#isShown()) {
+          this.refresh();
+        } else {
+          this.#stopTimer();
+        }
+      }, AUTO_REFRESH_MS);
+    }
+  }
+
+  #stopTimer() {
+    if (this.#timer !== 0) {
+      clearInterval(this.#timer);
+      this.#timer = 0;
+    }
+  }
+
+  #isSelf(name) {
+    return this.#selfName !== null && name === this.#selfName;
+  }
+
+  #part(name) {
+    const part = this.#diagnostics && !this.#diagnostics.error ? this.#diagnostics[name] : null;
+    return part && typeof part === ''object'' ? part : null;
+  }
+
+  #records(name) {
+    const part = this.#part(name);
+    return part && Array.isArray(part.records) ? part.records.map((row) => ({ ...row })) : [];
+  }
+
+  #totals(name) {
+    const part = this.#part(name);
+    if (part === null) {
+      return null;
+    }
+    const { records, ...totals } = part;
+    return JSON.parse(JSON.stringify(totals));
+  }
+
+  #renderLifecycle(lifecycle) {
+    this.#lifecycle = lifecycle && !lifecycle.error ? lifecycle : null;
+    this.#regionsList.replaceChildren();
+    if (lifecycle && lifecycle.error) {
+      this.#regionsCount.textContent = '''';
+      this.#regionsProblem.textContent = `lifecycle.regions: ${lifecycle.error.message || lifecycle.error}`;
+      this.#regionsProblem.hidden = false;
+      this.#regionsList.dataset.count = ''0'';
+      return;
+    }
+    this.#regionsProblem.hidden = true;
+    const regions = this.#lifecycle && Array.isArray(this.#lifecycle.regions) ? this.#lifecycle.regions : [];
+    const limit = this.#lifecycle && Number.isInteger(this.#lifecycle.limit) ? this.#lifecycle.limit : null;
+    this.#regionsCount.textContent = regions.length === 0
+      ? ''No region kept yet. Evaluate an expression whose value is an OwnedRegion in the Workspace (for example OwnedRegion create) to keep it here.''
+      : `${counted(regions.length, ''region'')} kept${limit === null ? '''' : ` (at most ${limit}; a reload starts a new session with none)`}, the newest first.`;
+    for (const region of regions) {
+      this.#regionsList.append(this.#regionCard(region));
+    }
+    this.#regionsList.dataset.count = String(regions.length);
+  }
+
+  #regionCard(region) {
+    const card = document.createElement(''article'');
+    card.className = ''mt-region'';
+    card.dataset.regionId = String(region.id ?? '''');
+    card.dataset.owner = String(region.owner !== false);
+    card.dataset.sealed = String(region.sealed === true);
+    const heading = document.createElement(''h4'');
+    heading.className = ''mt-region-heading'';
+    heading.textContent = `Region ${region.id ?? ''?''}`;
+    const summary = document.createElement(''p'');
+    summary.className = ''mt-processes-note mt-region-summary'';
+    const registrations = Array.isArray(region.registrations) ? region.registrations : [];
+    const grants = Array.isArray(region.grants) ? region.grants : [];
+    if (region.owner === false) {
+      summary.textContent = `${region.sealed ? ''sealed'' : ''unsealed''} · belongs to another domain now (a transfer): its registrations and grants are its owner''s to inspect.`;
+      card.append(heading, summary);
+      return card;
+    }
+    summary.textContent = [
+      region.sealed ? ''sealed by a transfer unit'' : ''unsealed'',
+      counted(registrations.length, ''registration''),
+      grants.length === 0 ? ''nothing lent now'' : `${counted(grants.length, ''grant'')} lent now`,
+    ].join('' · '');
+    card.append(heading, summary);
+    if (registrations.length > 0) {
+      card.append(tableOf(registrations, REGISTRATION_COLUMNS, ''mt-regions-table mt-registrations'', (tr, row) => {
+        tr.dataset.kind = String(row.kind ?? '''');
+        tr.dataset.valid = String(row.valid === true);
+      }));
+    }
+    if (grants.length > 0) {
+      card.append(tableOf(grants, GRANT_COLUMNS, ''mt-regions-table mt-grants'', (tr, row) => {
+        tr.dataset.mode = String(row.mode ?? '''');
+        tr.dataset.holderPid = String(row.holderPid ?? '''');
+        tr.dataset.state = String(row.state ?? '''');
+      }));
+    }
+    return card;
+  }
+
+  #renderDiagnostics(diagnostics) {
+    this.#diagnostics = diagnostics && !diagnostics.error ? diagnostics : null;
+    if (diagnostics && diagnostics.error) {
+      this.#diagnosticsProblem.textContent = `diag.grants: ${diagnostics.error.message || diagnostics.error}`;
+      this.#diagnosticsProblem.hidden = false;
+    } else {
+      this.#diagnosticsProblem.hidden = true;
+    }
+
+    const leases = this.#part(''leases'') ?? {};
+    const leaseRecords = this.#records(''leases'');
+    const leaseTotal = Number.isInteger(leases.total) ? leases.total : leaseRecords.length;
+    const leaseNotes = [counted(leaseTotal, ''live lease'')];
+    if (leaseTotal > 0) {
+      const kinds = describeTally(leases.byKind);
+      const classes = describeTally(leases.byClass);
+      if (kinds) {
+        leaseNotes[0] += `: ${kinds}`;
+      }
+      if (classes) {
+        leaseNotes.push(`grant class ${classes}`);
+      }
+      if (Number.isInteger(leases.maxDepth)) {
+        leaseNotes.push(`the deepest at depth ${leases.maxDepth} of its lease tree`);
+      }
+      const ranges = leases.byCoverage && Number.isInteger(leases.byCoverage.range) ? leases.byCoverage.range : 0;
+      if (ranges > 0) {
+        leaseNotes.push(`${ranges} over ranges`);
+      }
+    }
+    if (leaseTotal > leaseRecords.length) {
+      leaseNotes.push(`showing ${leaseRecords.length}, the active ones first`);
+    }
+    this.#leasesCount.textContent = `${leaseNotes.join(''; '')}.`;
+    this.#leasesHost.replaceChildren(leaseRecords.length === 0
+      ? this.#empty(''No lease is live: nothing is lent or allocated under a lease now.'')
+      : tableOf(leaseRecords, LEASE_COLUMNS, ''mt-leases-table'', (tr, row) => {
+        tr.dataset.kind = String(row.kind ?? '''');
+        tr.dataset.state = String(row.state ?? '''');
+        tr.dataset.holderPid = String(row.holderPid ?? '''');
+        tr.dataset.holderName = String(row.holderName ?? '''');
+        tr.dataset.self = String(this.#isSelf(row.holderName));
+        if (tr.dataset.self === ''true'') {
+          tr.title = ''Held by this connection'';
+        }
+      }));
+
+    const scopes = this.#part(''scopes'') ?? {};
+    const scopeRecords = this.#records(''scopes'');
+    const scopeTotal = Number.isInteger(scopes.total) ? scopes.total : scopeRecords.length;
+    const scopeNotes = [counted(scopeTotal, ''live structured operation'')];
+    if (scopeTotal > 0) {
+      const kinds = describeTally(scopes.byKind);
+      if (kinds) {
+        scopeNotes[0] += `: ${kinds}`;
+      }
+      if (Number.isInteger(scopes.unsettled)) {
+        scopeNotes.push(`${counted(scopes.unsettled, ''member'')} not settled yet`);
+      }
+    }
+    if (scopeTotal > scopeRecords.length) {
+      scopeNotes.push(`showing ${scopeRecords.length}, the open ones first`);
+    }
+    this.#scopesCount.textContent = `${scopeNotes.join(''; '')}.`;
+    this.#scopesHost.replaceChildren(scopeRecords.length === 0
+      ? this.#empty(''No task scope, parallel collection or reduction is live.'')
+      : tableOf(scopeRecords, SCOPE_COLUMNS, ''mt-scopes-table'', (tr, row) => {
+        tr.dataset.kind = String(row.kind ?? '''');
+        tr.dataset.state = String(row.state ?? '''');
+        tr.dataset.ownerPid = String(row.ownerPid ?? '''');
+        tr.dataset.ownerName = String(row.ownerName ?? '''');
+        tr.dataset.unsettled = String(row.unsettled ?? '''');
+        tr.dataset.self = String(this.#isSelf(row.ownerName));
+        if (tr.dataset.self === ''true'') {
+          tr.title = ''Owned by this connection'';
+        }
+      }));
+
+    // The known counts in their order, then any count a later runtime adds, under its key.
+    const ledger = this.ledger ?? {};
+    const known = Object.keys(LEDGER_LABELS).filter((key) => key in ledger);
+    const others = Object.keys(ledger).filter((key) => !(key in LEDGER_LABELS)).sort();
+    this.#ledger.replaceChildren();
+    for (const key of [...known, ...others]) {
+      const dt = document.createElement(''dt'');
+      dt.textContent = LEDGER_LABELS[key] ?? key;
+      const dd = document.createElement(''dd'');
+      dd.textContent = formatValue(ledger[key]);
+      dd.dataset.key = key;
+      this.#ledger.append(dt, dd);
+    }
+  }
+
+  #empty(text) {
+    const p = document.createElement(''p'');
+    p.className = ''mt-processes-note mt-regions-empty'';
+    p.textContent = text;
+    return p;
+  }
+
+  #setStatus(text, kind) {
+    this.#status.textContent = text;
+    this.#status.dataset.kind = kind;
+  }
+
+  #section(kind, title, operations, note) {
+    const section = document.createElement(''section'');
+    section.className = ''mt-processes-section mt-regions-section'';
+    section.dataset.kind = kind;
+    const heading = document.createElement(''h3'');
+    heading.className = ''mt-processes-heading'';
+    heading.textContent = title;
+    const badge = document.createElement(''span'');
+    badge.className = ''mt-kind'';
+    badge.dataset.kind = kind;
+    badge.textContent = kind;
+    badge.title = kind === ''lifecycle''
+      ? `Ordinary authority state this connection''s task holds (§4.16.7): ${operations}`
+      : `Implementation observations outside the logical lifecycle APIs (§31): ${operations}`;
+    heading.append('' '', badge);
+    const paragraph = document.createElement(''p'');
+    paragraph.className = ''mt-processes-note'';
+    paragraph.textContent = note;
+    section.append(heading, paragraph);
+    return section;
+  }
+
+  #line(className) {
+    const p = document.createElement(''p'');
+    p.className = `mt-processes-note ${className}`;
+    return p;
+  }
+
+  #build() {
+    this.classList.add(''mt-tool'', ''mt-regions'');
+    const bar = document.createElement(''div'');
+    bar.className = ''mt-toolbar'';
+    const refreshButton = document.createElement(''button'');
+    refreshButton.type = ''button'';
+    refreshButton.className = ''mt-button'';
+    refreshButton.textContent = ''Refresh'';
+    refreshButton.title = ''Ask the image for this connection\''s regions and the image\''s leases and structured operations now'';
+    refreshButton.addEventListener(''click'', () => this.refresh());
+    const autoLabel = document.createElement(''label'');
+    autoLabel.className = ''mt-check'';
+    autoLabel.title = ''Ask again every second while this view is shown'';
+    this.#autoBox = document.createElement(''input'');
+    this.#autoBox.type = ''checkbox'';
+    this.#autoBox.addEventListener(''change'', () => this.#schedule());
+    autoLabel.append(this.#autoBox, document.createTextNode('' Auto-refresh every second''));
+    bar.append(refreshButton, autoLabel);
+
+    const body = document.createElement(''div'');
+    body.className = ''mt-processes-body mt-regions-body'';
+
+    const regionsSection = this.#section(''lifecycle'', ''This connection\''s regions'', ''lifecycle.regions'',
+      ''Ordinary authority state (§4.16.7): the OwnedRegions this connection\''s task created and kept, as their owner inspects them — registrations (subregions and ranges, §4.13) and the ordinary grants lent from them now, reported without claiming that an access is available. A grant lives while the operation lending it runs, which is this tab\''s own evaluation: watch it from another tab, under Leases.'');
+    this.#regionsCount = this.#line(''mt-regions-count'');
+    this.#regionsList = document.createElement(''div'');
+    this.#regionsList.className = ''mt-regions-list'';
+    this.#regionsList.dataset.count = ''0'';
+    this.#regionsProblem = this.#line(''mt-regions-problem'');
+    this.#regionsProblem.hidden = true;
+    regionsSection.append(this.#regionsCount, this.#regionsList, this.#regionsProblem);
+
+    const leasesSection = this.#section(''diagnostics'', ''Leases'', ''diag.grants'',
+      ''Diagnostics (§31, §4.16.7): what RuntimeDiagnostics leases answers for the whole image — every live lease, borrowed or allocating, with its grant class, state, holder, depth in its lease tree and coverage; counts and pids, never contents.'');
+    leasesSection.classList.add(''mt-leases'');
+    this.#leasesCount = this.#line(''mt-leases-count'');
+    this.#leasesHost = document.createElement(''div'');
+    this.#leasesHost.className = ''mt-regions-host'';
+    leasesSection.append(this.#leasesCount, this.#leasesHost);
+
+    const scopesSection = this.#section(''diagnostics'', ''Structured operations'', ''diag.grants'',
+      ''Diagnostics (§31): what RuntimeDiagnostics scopes answers — the live task scopes, parallel collections and reductions by kind and state, with their owners and the members not settled yet.'');
+    scopesSection.classList.add(''mt-scopes'');
+    this.#scopesCount = this.#line(''mt-scopes-count'');
+    this.#scopesHost = document.createElement(''div'');
+    this.#scopesHost.className = ''mt-regions-host'';
+    scopesSection.append(this.#scopesCount, this.#scopesHost);
+
+    const ledgerSection = this.#section(''diagnostics'', ''Counts'', ''diag.grants'',
+      ''The ledger\''s counts of regions, leases, structured operations and temporary footprints, with the capacities that bound them (RuntimeDiagnostics ledgerCounts).'');
+    this.#ledger = document.createElement(''dl'');
+    this.#ledger.className = ''mt-processes-ledger mt-regions-ledger'';
+    this.#diagnosticsProblem = this.#line(''mt-regions-problem'');
+    this.#diagnosticsProblem.hidden = true;
+    ledgerSection.append(this.#ledger, this.#diagnosticsProblem);
+
+    body.append(regionsSection, leasesSection, scopesSection, ledgerSection);
+
+    this.#status = document.createElement(''div'');
+    this.#status.className = ''mt-processes-status'';
+    this.#status.setAttribute(''role'', ''status'');
+    this.#status.dataset.kind = ''idle'';
+
+    this.append(bar, body, this.#status);
+  }
+}
+
+customElements.define(''mt-regions'', MtRegions);
+' utf8Encoded
+]
+
+{ #category : #assets }
 WebAssets class >> styleCss [
-	"web/style.css, 11391 bytes."
+	"web/style.css, 12220 bytes."
 	^ '/* ManyTalk web tools. Light and dark follow the system; no external fonts or resources. */
 
 :root {
@@ -2481,6 +3138,60 @@ body {
 }
 
 .mt-processes-status[data-kind="error"] {
+  color: var(--mt-error);
+}
+
+/* Regions: the region and lease inspector (shares the .mt-processes-* section, note, ledger and
+   status rules) */
+
+.mt-regions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mt-region {
+  padding: 6px 10px 8px;
+  border: 1px solid var(--mt-border);
+  border-radius: 6px;
+}
+
+.mt-region[data-owner="false"] {
+  color: var(--mt-muted);
+}
+
+.mt-region-heading {
+  margin: 0 0 2px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.mt-region-summary {
+  margin-bottom: 4px;
+}
+
+.mt-regions-table + .mt-regions-table {
+  margin-top: 6px;
+}
+
+.mt-table-first,
+.mt-table-length,
+.mt-table-parts,
+.mt-table-depth,
+.mt-table-positions,
+.mt-table-unsettled {
+  text-align: right;
+}
+
+.mt-table-head.mt-table-extra {
+  font-style: italic;
+}
+
+.mt-regions-empty {
+  margin: 0;
+}
+
+.mt-regions-problem {
   color: var(--mt-error);
 }
 

@@ -646,6 +646,60 @@ body {
   color: var(--mt-error);
 }
 
+/* Regions: the region and lease inspector (shares the .mt-processes-* section, note, ledger and
+   status rules) */
+
+.mt-regions-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.mt-region {
+  padding: 6px 10px 8px;
+  border: 1px solid var(--mt-border);
+  border-radius: 6px;
+}
+
+.mt-region[data-owner="false"] {
+  color: var(--mt-muted);
+}
+
+.mt-region-heading {
+  margin: 0 0 2px;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.mt-region-summary {
+  margin-bottom: 4px;
+}
+
+.mt-regions-table + .mt-regions-table {
+  margin-top: 6px;
+}
+
+.mt-table-first,
+.mt-table-length,
+.mt-table-parts,
+.mt-table-depth,
+.mt-table-positions,
+.mt-table-unsettled {
+  text-align: right;
+}
+
+.mt-table-head.mt-table-extra {
+  font-style: italic;
+}
+
+.mt-regions-empty {
+  margin: 0;
+}
+
+.mt-regions-problem {
+  color: var(--mt-error);
+}
+
 @media (max-width: 900px) {
   .mt-browser-lists {
     grid-template-columns: repeat(2, minmax(0, 1fr));

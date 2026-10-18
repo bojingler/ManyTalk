@@ -11,12 +11,15 @@
 // from this tab's sessionStorage, or from the token form; it is never shown in a prompt() or
 // logged.
 //
-// The tool modules (`mt-transcript.js`, `mt-workspace.js`, `mt-browser.js`) import `client`
-// from this module; this module imports none of them, so there is no import cycle.
+// The tool modules (`mt-transcript.js`, `mt-workspace.js`, `mt-browser.js`, `mt-processes.js`,
+// `mt-regions.js`) import `client` from this module; this module imports none of them, so there
+// is no import cycle.
 //
 // The main menu (`<nav class="mt-menu" role="tablist">` in index.html) selects one view:
 // Browser (first, selected when the page opens), Workspace (workspace and transcript side by
-// side) or Transcript (full width). The selection is remembered per tab in sessionStorage;
+// side), Transcript (full width), Processes or Regions (the region and lease inspector). Showing
+// a view dispatches an `mt-view` event on the document with the view's name, which the
+// Processes and Regions views use to refresh. The selection is remembered per tab in sessionStorage;
 // the menu is keyboard operable as a tablist (Tab reaches the selected item, Left/Right/Home/End
 // move and select). The one <mt-transcript> element is moved into the pane of the view that
 // shows it, so its contents survive switching views.

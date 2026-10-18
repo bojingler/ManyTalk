@@ -1,9 +1,10 @@
 # Web tools
 
 The image is headless; its development tools are a web application the image itself serves
-(mission statement, ADR-008). This guide covers what exists in milestone M3 — the view-only
-**system browser**, the **workspace**, the **transcript** and the **processes** tool with its
-actor inspector behind one main menu — how `manytalk serve` starts and stops them, the URL and
+(mission statement, ADR-008). This guide covers what exists in milestone M4 — the view-only
+**system browser**, the **workspace**, the **transcript**, the **processes** tool with its
+actor inspector and the **region and lease inspector** (ADR-018 K) behind one main menu — how
+`manytalk serve` starts and stops them, the URL and
 token flow, the WebSocket protocol of `ToolSession`, the security headers, the process model (a
 listener actor, one task per connection, the `Transcript` service; ADR-017 J, ADR-011 H.5), how
 `--assets-dir` works, and how to add a tool. `SECURITY.md` has the threat model.
@@ -27,15 +28,16 @@ type stop (or press Ctrl-D) to stop the server cleanly; Ctrl-C ends it at once
 ```
 
 Open the URL in Safari or Chrome. The page shows the connection status and a main menu with
-four items: **Browser** (selected when the page opens), **Workspace**, **Transcript** and
-**Processes**. The Browser shows packages, classes, protocols and selectors of the live image
+five items: **Browser** (selected when the page opens), **Workspace**, **Transcript**,
+**Processes** and **Regions**. The Browser shows packages, classes, protocols and selectors of the live image
 with the class definition or method source in a read-only pane; the Workspace view shows the
 workspace (type `3 + 4`, press **Do it** or Ctrl/Cmd-D; **Print it** or Ctrl/Cmd-P inserts the
 result after the selection) next to the transcript, which shows what the image writes to
 `Transcript` (`Transcript show: 'hi'` evaluated in the workspace appears there); the Transcript
 view shows the same transcript full width; the Processes view shows this connection's task and
-the scheduler's processes and actors. Every browser tab is served by its own task, so an
-evaluation that takes long holds up its own tab only.
+the scheduler's processes and actors; the Regions view shows the regions this connection's
+evaluations created and kept, and the leases and structured operations of the whole image. Every
+browser tab is served by its own task, so an evaluation that takes long holds up its own tab only.
 
 ### Stopping the server (ADR-008, decided in M3)
 
@@ -105,6 +107,7 @@ Restarting `serve` rotates the token; an old URL then answers `403`.
 | Transcript | `<mt-transcript>` | `web/mt-transcript.js` | `transcript.subscribe`, `transcript.unsubscribe`; receives `transcript.output` events | logical: program output through the public `Transcript` protocol, offered by the `Transcript` service actor to the session's subscribed `SharedQueue` (§4.14; ADR-014 §5, ADR-017 J) |
 | Workspace | `<mt-workspace>` | `web/mt-workspace.js` | `eval.evaluate` | logical reflection (§28.1): `Compiler evaluate:` in the connection's own task (§9), with the task's authority and allocation domain |
 | Processes | `<mt-processes>` | `web/mt-processes.js` | `lifecycle.self`, `diag.processes`, `diag.actors`, `diag.waitChains`, `server.stop` | two kinds, labelled on the page: *lifecycle* — the session's own task name and priority, facts it holds authority for (§8.11.7); *diagnostics* — `RuntimeDiagnostics processes`, `ledgerCounts`, `actors` and `waitChains` (§31, §31.1): implementation observations, never lifecycle APIs; `server.stop` is a control operation of the server (ADR-008) |
+| Regions (the region and lease inspector) | `<mt-regions>` | `web/mt-regions.js` | `lifecycle.self`, `lifecycle.regions`, `diag.grants` | two kinds, labelled on the page (ADR-018 K): *lifecycle* — the ordinary authority state of the `OwnedRegion`s this session's task created and kept, as their owner inspects it (`registeredFootprints`, `OwnedRegion >> grants`; §4.16.7's second treatment: the ordinary state, without claiming that an access is available now); *diagnostics* — `RuntimeDiagnostics leases`, `scopes` and `ledgerCounts` across the image (§31): kinds, states, counts and pids, never contents |
 | Main menu, connection status and token form | (page glue) | `web/app.js` | `session.ping` | session housekeeping, neither lifecycle nor diagnostic |
 
 ### The browser
@@ -162,12 +165,49 @@ scheduler forgets it (ADR-011 A.2). The badges are the §31 distinction made vis
 observations outside the logical lifecycle APIs and outside the Level 0 guarantee, and the
 operation exposes no worker identity, record index or other process's priority.
 
+### The region and lease inspector (M4, ADR-018 K)
+
+The **Regions** view (`<mt-regions>`) shows two kinds of facts under their badges, with a
+toolbar (**Refresh**, **Auto-refresh every second**) and a status line like the processes tool's.
+
+**This connection's regions** (badge *lifecycle*, `lifecycle.regions`): the session keeps every
+`OwnedRegion` an evaluation answers — evaluate `OwnedRegion create`, or a doit whose last
+statement is a region, and it is kept; any other value is not — at most 16, the oldest dropped;
+a reload is a new connection and starts with none. The session's task created those regions, so
+it is their owner and inspects them through the ordinary owner-only protocol: one card per
+region, newest first, with its id, whether a transfer unit seals it, its registrations (§4.13:
+subregions, ranges with their first slot, length and target class, unions with their number of
+parts, each with its validity) and the ordinary grants lent from it now (mode, footprint kind,
+holder pid, state — `OwnedRegion >> grants`). This is §4.16.7's second treatment — the ordinary
+authority state, reported without claiming that an access is available now; transaction-local
+grants (M5) will not be listed. A region that belongs to another domain after a transfer shows
+only its id and sealing. A grant lives while the structured operation that lends it runs, and
+that operation is the lending tab's own evaluation — the tab is busy until the lease has
+returned — so a lease is watched from another tab, under diagnostics. A connection task is an
+independent child, which no plan with requests reaches (ADR-013), so the session holds no lease
+of its own.
+
+**Leases**, **Structured operations** and **Counts** (badge *diagnostics*, `diag.grants`):
+`RuntimeDiagnostics leases` across the whole image — every live lease with its kind (`exclusive`,
+`readOnly`, `allocation` once WS-A8 lands), grant class (`ordinary`), state, holder (pid and the
+holder process's name), depth in its lease tree and coverage (`subtree`, `range`, `union`,
+`fresh`, `sharedStorage`), with totals by kind and class, the deepest depth and the range
+coverages; `RuntimeDiagnostics scopes` — every live task scope, parallel collection and reduction
+with its kind, state, owner (pid and name), positions, unsettled members and whether it was
+cancelled; and the counts of `ledgerCounts` that bound them (live leases, lease capacity,
+temporary footprints, live structured operations, aggregate capacity, live regions). Counts and
+pids only, never contents (§31); at most 50 records of each kind, the active leases and the open
+scopes first. A row held or owned by this connection's task is marked. Records are rendered
+generically: a field the page does not know by name (one a later runtime appends, which the
+session answers as `field<n>`) gets a column of its own under that name, so WS-A8's allocation
+leases and temporary footprints appear without a change of the page.
+
 Planned for milestone M7 (ADR-008): editing in `<mt-browser>` over the rest of `code.*`
 (method saves through the synchronised code-modification protocol, §28.3, class-header edits
-classified per §28.6.1), `<mt-inspector>`, the rest of `lifecycle.*` in `<mt-processes>`
-(actors, regions as the logical lifecycle APIs expose them) and of `diag.*` (workers, attempts,
-grants), and `<mt-debugger>`. The rule for every operation: anything an application could not
-observe through the logical APIs is a `diag.*` operation and is shown as such.
+classified per §28.6.1), `<mt-inspector>`, the rest of `lifecycle.*` (actors as the logical
+lifecycle APIs expose them) and of `diag.*` (workers, attempts), and `<mt-debugger>`. The rule for
+every operation: anything an application could not observe through the logical APIs is a `diag.*`
+operation and is shown as such.
 
 ## Protocol
 
@@ -263,6 +303,60 @@ cancels every connection task — this one included, so the socket closes right 
 and makes `manytalk serve` exit 0; a session that no listener actor serves (a test's) answers the
 error `unavailable`.
 
+The region and lease inspector (ADR-018 K; one logical and one diagnostic operation):
+
+```json
+{ "id": 16, "op": "eval.evaluate", "args": { "source": "| region box items | region := OwnedRegion create. box := region allocateDuring: [ Array new: 4 ]. items := region allocateDuring: [ Array new: 8 ]. region registerSubregionContaining: { box }. region registerRangeOf: items from: 1 length: 4. region" } }
+{ "id": 16, "result": { "printString": "an OwnedRegion(12)", "className": "OwnedRegion" } }
+
+{ "id": 17, "op": "lifecycle.regions", "args": {} }
+{ "id": 17, "result": { "kept": 1, "limit": 16,
+                        "regions": [ { "id": 12, "sealed": false, "owner": true,
+                                       "registrations": [ { "kind": "subregion", "valid": true, "first": null, "length": null, "target": null, "parts": null },
+                                                          { "kind": "range", "valid": true, "first": 1, "length": 4, "target": "Array", "parts": null } ],
+                                       "grants": [] } ] } }
+
+{ "id": 18, "op": "diag.grants", "args": { "limit": 50 } }
+{ "id": 18, "result": { "leases": { "total": 1, "byKind": { "exclusive": 1 }, "byClass": { "ordinary": 1 }, "byState": { "active": 1 },
+                                    "byCoverage": { "subtree": 1 }, "byDepth": { "0": 1 }, "maxDepth": 0,
+                                    "records": [ { "kind": "exclusive", "class": "ordinary", "state": "active", "holderPid": 815,
+                                                   "holderName": "borrower", "depth": 0, "coverage": "subtree" } ] },
+                        "scopes": { "total": 1, "byKind": { "scope": 1 }, "byState": { "settling": 1 }, "unsettled": 1,
+                                    "records": [ { "kind": "scope", "state": "settling", "ownerPid": 812, "ownerName": "connection 7",
+                                                   "positions": 1, "unsettled": 1, "cancelled": false } ] },
+                        "ledger": { "leases": 1, "leasesCapacity": 16384, "temporaryFootprints": 0, "scopes": 1,
+                                    "aggregatesCapacity": 4096, "regions": 31 } } }
+```
+
+`lifecycle.regions` answers `{ kept, limit, regions: [{ id, sealed, owner, registrations, grants
+}] }` for the `OwnedRegion`s the session keeps — every one an `eval.evaluate` answered, at most
+`limit` (16), the newest first —: `id` the region's `RegionDescriptor >> regionId`, `sealed`
+whether a transfer unit seals it, `owner` whether the session's task still owns it (`false`, with
+`registrations` and `grants` `null`, once it belongs to another domain), `registrations` the valid
+registered footprints as `[{ kind, valid, first, length, target, parts }]` (`kind` `subregion`,
+`range` or `union`; `first`, `length` and `target` — the class name of the range's object — for a
+range, `parts` for a union, `null` otherwise) and `grants` the ordinary grants lent from the region
+now as `OwnedRegion >> grants` answers them, `[{ mode, footprintKind, holderPid, state }]` (`mode`
+`exclusive` or `readOnly`, `footprintKind` `subregion`, `range`, `union`, `region` or
+`sharedStorage`, `state` `active` or `returning`). `diag.grants` answers `{ leases, scopes,
+ledger }`: `leases` the records of `RuntimeDiagnostics leases` — `{ total, byKind, byClass,
+byState, byCoverage, byDepth, maxDepth, records: [{ kind, class, state, holderPid, holderName,
+depth, coverage }] }`, the tallies over every live lease (`maxDepth` `null` without one),
+`holderName` the name `diag.processes` shows for the holder's pid (`null` for a process without a
+row, such as an invocation not started yet) —, `scopes` the rows of `RuntimeDiagnostics scopes` —
+`{ total, byKind, byState, unsettled, records: [{ kind, state, ownerPid, ownerName, positions,
+unsettled, cancelled }] }`, `kind` `scope`, `collect`, `do`, `collectTransfer`, `fold`,
+`fixedTree` or `associative`, `state` `open`, `settling`, `settled` or `exited`, `unsettled`
+summed over them all — and `ledger` the counts 9 and 11 to 15 of `RuntimeDiagnostics
+ledgerCounts` under their names. It is **bounded** like `diag.actors`: at most `limit` records of
+each kind (1 to 1000, default 50; an invalid `limit` is a `badRequest`), the active leases and the
+open scopes first, the totals counting them all. Both operations read the runtime's records
+generically, so a field a later runtime appends appears without a change of the session: the n-th
+element of a record beyond the names above is answered as `field<n>` (`count<n>` in `ledger`), and
+a value that is not `nil`, a Boolean, a number, a String, a Symbol or an Array of those as its
+class name in angle brackets (`"<Foo>"`), never its print string — a diagnostic answer reveals no
+contents.
+
 The browser's read operations (`code.*`, all read-only):
 
 ```json
@@ -331,7 +425,7 @@ built binary, two tabs at once.
 |---|---|
 | `GET /?token=…`, `GET /index.html?token=…` | `200`, the page |
 | `GET /`, `GET /index.html` without the right token | `403` |
-| `GET /web/app.js`, `/web/mt-transcript.js`, `/web/mt-workspace.js`, `/web/mt-browser.js`, `/web/mt-processes.js`, `/web/style.css` | `200`, the asset with its media type |
+| `GET /web/app.js`, `/web/mt-transcript.js`, `/web/mt-workspace.js`, `/web/mt-browser.js`, `/web/mt-processes.js`, `/web/mt-regions.js`, `/web/style.css` | `200`, the asset with its media type |
 | `GET /ws?token=…` with the RFC 6455 headers | `101 Switching Protocols`, then frames |
 | `GET /ws` without the right token | `403` (checked first) |
 | `GET /ws?token=…` without the upgrade headers | `400` |
@@ -501,7 +595,11 @@ listener with the totals, `reclaimed` and `capacity` among them since M4 slice 0
 a line `stop` and the end of standard input when it is a pipe, and the `server.stop` operation
 from a WebSocket with standard input at `/dev/null`, which on its own stops nothing — each time
 the open WebSocket is closed, the port refuses connections afterwards, `manytalk serve: stopped`
-is on standard error and the exit status is 0. `tools/browser_check.py --two-tabs` does the same
+is on standard error and the exit status is 0. Since M4 it checks the region and lease inspector
+too: `lifecycle.regions` describes the region one WebSocket's evaluation answered (both
+registrations, nothing lent), and `diag.grants`, asked from a second WebSocket while the first
+one's evaluation holds a task scope open, lists that scope with the first connection's task as
+its owner and one unsettled member — and no longer once the evaluation has answered. `tools/browser_check.py --two-tabs` does the same
 through the page and also checks that every row is in the `default` pool. `manytalk test
 --filter Web` runs the SUnit suites of `Web-Server` and `Web-Tools` inside the image (use the
 release binary; the SHA-1 and asset tests are slow under a debug interpreter): among them the
@@ -522,8 +620,13 @@ target/release/manytalk serve --port 8788 > build/serve.log 2>&1 < /dev/null &
 python3 tools/browser_check.py 'http://127.0.0.1:8788/?token=…' build/first-light.png
 python3 tools/browser_check.py --two-tabs 'http://127.0.0.1:8788/?token=…' build/two-tabs.png
 python3 tools/browser_check.py --actor-cycle 'http://127.0.0.1:8788/?token=…' build/actor-cycle.png
+python3 tools/browser_check.py --regions 'http://127.0.0.1:8788/?token=…' build/regions.png
 kill %1
 ```
+
+Every mode waits, once the page reports connected, until every tool element is defined: the
+modules load beside the WebSocket, each asset one request to the image's server, so a page can
+connect before its last module has run.
 
 The single-tab check waits for the connection, records that the Browser is the selected menu
 item, switches to the Workspace view with a real click on the menu item, evaluates through the
@@ -547,6 +650,24 @@ fixture `ActorTestRecorder` and starts the request cycle of F-34.3-114 between t
 then refreshes the Processes view until `diag.waitChains` reports it, and checks that the chain
 is marked a cycle and highlighted together with both actors' rows (`actor_cycle.ok`; the
 screenshot shows the Actors section). The two actors stay deadlocked for the server's lifetime:
-run it against a throw-away server only. The protocol-level tests cannot see a page that
+run it against a throw-away server only. The regions check (`--regions`, ADR-018 K) opens two
+tabs: the first evaluates a doit answering a region with a registered subregion and range and
+finds it under *lifecycle* in its own Regions view (`build/regions-lifecycle.png`); the view then
+renders synthetic answers — an allocation lease and a grant carrying fields the page does not
+know by name — through its own refresh with the page's client stubbed for those two operations,
+and the check finds every row and the unknown fields as columns; then the first tab starts a doit
+that lends a subregion exclusively to a scope's child (`fork:under: (BorrowRequest exclusive:
+footprint)`), which holds the lease for three seconds, returns it and lives three more, and the
+second tab finds the lease under *diagnostics* with its holder and the scope with its owner (the
+screenshot), the lease gone while the scope lives, and both gone after the answer. Plans with
+borrow requests arrive with ADR-018's round 2 (WS-F3.6): until then the image refuses the lending
+doit (`refused: InvalidCapture`), and the check says so (`regions.complete` false,
+`regions.lease.reason`) and watches a plain scope whose child holds instead. `regions.ok`
+summarises the checks that ran. A doit that holds something open in a served image waits on the
+monotonic clock (`[ SystemClock monotonicMillis < until ] whileTrue: [ Processor yield ]`), never
+with `SystemClock sleepMillis:`: `serve` runs the reference executor, whose sleeps end on its
+virtual clock, which advances only while no service operation is pending — and a served image
+nearly always has one (the listener's accept, every connection's read poll), so a sleep there
+can last until the server stops. The protocol-level tests cannot see a page that
 connects but renders nothing: the transcript component once shadowed the DOM's `append` with its
 own text method, so its output element was never attached, and only this check caught it.
