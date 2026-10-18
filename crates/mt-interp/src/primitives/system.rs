@@ -656,8 +656,10 @@ pub fn host_service(
 }
 
 /// `SystemClock class >> sleepMillis:` (ADR-011 B.3): `WaitReason::Sleep` on the scheduler's
-/// clock — virtual in reference mode, so the sleep ends when nothing else can run. A process
-/// outside the scheduler sleeps synchronously through the host.
+/// clock (`mt_sched::Clock`, ADR-011 notes "WS-K3") — the virtual clock of `manytalk test`, on
+/// which the sleep ends once nothing else can run and no service operation is pending, or the
+/// monotonic clock of `manytalk run`, `manytalk serve` and the parallel executor, on which it
+/// lasts its duration. A process outside the scheduler sleeps synchronously through the host.
 pub fn clock_sleep(
     interp: &mut Interpreter,
     heap: &mut Heap,

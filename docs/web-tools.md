@@ -524,6 +524,12 @@ What follows from this:
   forgets a settled child (ADR-011 A.2); a slice leaves none either, since a turn's process is a
   child of its actor's message. The listener actor's record lives for the session (ADR-017 open
   question 4), one record, however many slices and connections it served.
+- `SystemClock sleepMillis:` lasts its duration, in an evaluation or in a child it forks: `serve`
+  runs the reference executor on the monotonic clock (ADR-011 notes "WS-K3"). Before WS-K3 it
+  measured sleeps on the virtual clock of `manytalk test`, which advances only while no service
+  operation is pending — and a served image nearly always has one, the listener's accept or a
+  connection's read poll —, so a sleep lasted until the server stopped. After a clean stop, a task
+  an evaluation left sleeping is abandoned when the grace period (5 s) ends.
 
 ## Developing the page: `--assets-dir`
 
@@ -664,10 +670,9 @@ borrow requests arrive with ADR-018's round 2 (WS-F3.6): until then the image re
 doit (`refused: InvalidCapture`), and the check says so (`regions.complete` false,
 `regions.lease.reason`) and watches a plain scope whose child holds instead. `regions.ok`
 summarises the checks that ran. A doit that holds something open in a served image waits on the
-monotonic clock (`[ SystemClock monotonicMillis < until ] whileTrue: [ Processor yield ]`), never
-with `SystemClock sleepMillis:`: `serve` runs the reference executor, whose sleeps end on its
-virtual clock, which advances only while no service operation is pending — and a served image
-nearly always has one (the listener's accept, every connection's read poll), so a sleep there
-can last until the server stops. The protocol-level tests cannot see a page that
+monotonic clock with yields (`[ SystemClock monotonicMillis < until ] whileTrue: [ Processor
+yield ]`): written while a sleep in a served image could last until the server stopped, it works
+on either clock, and since WS-K3 `SystemClock sleepMillis:` would serve as well (see "Process
+model" above). The protocol-level tests cannot see a page that
 connects but renders nothing: the transcript component once shadowed the DOM's `append` with its
 own text method, so its output element was never attached, and only this check caught it.

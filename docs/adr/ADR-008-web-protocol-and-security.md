@@ -391,6 +391,10 @@ decisions the stream had to make:
   Not changed here (the executor and the clock are WS-A's): timers on the real clock under
   `serve`, or a virtual clock that catches up with the real one while services are pending, is a
   question for the owner.
+  *Answered (WS-K3, 2026-10-18; ADR-011 "Fix notes (WS-K3, M4)"):* `manytalk serve` and
+  `manytalk run` sleep on the monotonic clock, so a sleep in a served image lasts its duration
+  while the listener waits for connections; the virtual clock stays `manytalk test`'s. After a
+  clean stop, a task an evaluation left sleeping is abandoned when the grace period ends.
 - **Verification.** `ToolSessionTest` (five more tests: a kept region described with both
   registrations, the bound on kept regions, this process's open scope listed with its owner and
   gone after its exit, the bound on the records, unknown record elements read generically),

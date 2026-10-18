@@ -1,6 +1,7 @@
 //! The reference executor of ADR-011 A.1: the loop over the scheduler that steps one process
-//! for a quantum, parks or requeues it, settles it when it ends (C.3), fires timers on the
-//! virtual clock, waits for service completions and reports deadlocks.
+//! for a quantum, parks or requeues it, settles it when it ends (C.3), fires timers — on the
+//! virtual clock, or on the monotonic one when the host chooses it (`mt_sched::Clock`, ADR-011
+//! notes "WS-K3") —, waits for service completions and reports deadlocks.
 //!
 //! The executor lives here rather than in `mt-sched` because it steps the [`Interpreter`]
 //! (`mt-interp` is above `mt-sched` in the layer list); the scheduling state and every decision
@@ -172,7 +173,9 @@ enum Assembled {
     },
 }
 
-/// How long an idle executor waits for a service completion before re-checking the scheduler.
+/// How long an idle executor waits for a service completion before re-checking the scheduler;
+/// on the monotonic clock it waits at most until the earliest deadline
+/// (`Scheduler::until_next_timer`), so a sleep ends on time.
 const IDLE_SLICE: Duration = Duration::from_millis(20);
 
 /// The idle slice of a parallel worker: short, because a requeue wakes nobody unless there is
@@ -317,7 +320,11 @@ impl<'vm> Executor<'vm> {
         let interp: &mut Interpreter = self.interp;
         let mut roots: [&mut dyn Roots; 1] = [interp];
         let slice = if matches!(sched.mode(), mt_sched::Mode::Reference { .. }) {
-            IDLE_SLICE
+            // On the monotonic clock the wait ends at the earliest deadline: a sleep ends on
+            // time while a service operation is pending (ADR-011 notes "WS-K3").
+            sched
+                .until_next_timer()
+                .map_or(IDLE_SLICE, |until| until.min(IDLE_SLICE))
         } else {
             PARALLEL_IDLE_SLICE
         };
@@ -555,6 +562,9 @@ impl<'vm> Executor<'vm> {
             if let Some(report) = self.deadlock() {
                 return Progress::Deadlock(report);
             }
+            // The virtual clock jumps to the earliest deadline once no service operation is
+            // pending either; the monotonic clock is waited for (`idle_wait`; ADR-011 notes
+            // "WS-K3").
             if self.sched.pending_services() == 0 && self.sched.advance_to_next_timer() {
                 self.sched.fire_timers();
                 return Progress::Ran(0);

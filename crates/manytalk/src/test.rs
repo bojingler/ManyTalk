@@ -7,7 +7,11 @@
 //! every class in the chain except `TestCase` (as `TestCase class >> testSelectors` does). A
 //! test runs as `(Class selector: #sel) runCase` in a process of its own against the post-boot
 //! image (no initialisation here, ADR-009); other processes the test creates (futures, tasks)
-//! run interleaved under the scheduler with the quantum and the choices the seed decides.
+//! run interleaved under the scheduler with the quantum and the choices the seed decides. Under
+//! the reference executor sleeps end on the virtual clock (`mt_sched::Clock::Virtual`, ADR-011
+//! notes "WS-K3"): as soon as nothing else can run and no service operation is pending, so a
+//! test's interleaving, sleeps included, is a function of its seed; `--parallel` sleeps in real
+//! time.
 //! Outcomes: `Done` → passed; an unhandled `TestSkipped` (`TestCase >> skip:`) → skipped with
 //! the exception's `messageText` as the reason (never counted as passing by
 //! `tools/conformance_results.py`; the fault-injection rows skip in a build without the cargo

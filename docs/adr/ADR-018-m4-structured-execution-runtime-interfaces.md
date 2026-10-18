@@ -3116,6 +3116,8 @@ primitive and changes no runtime file. Where K left a choice or could not be bui
   `clockSleepMillis` ends on the virtual clock, which advances only while no service operation is
   pending, so a sleep in a served image may never end (ADR-008's notes); the tests and the check
   hold with `[ SystemClock monotonicMillis < until ] whileTrue: [ Processor yield ]`.
+  *Since WS-K3 (ADR-011 "Fix notes (WS-K3, M4)")* `serve` sleeps on the monotonic clock and a
+  sleep there lasts its duration; the holds keep their loop, which works on either clock.
 
 Verification: `ToolSessionTest` (27 tests, 5 new) under both executors; `cargo test -p manytalk
 --test serve` (8 tests, 1 new); `tools/browser_check.py` single, `--two-tabs`, `--actor-cycle` and

@@ -21,7 +21,7 @@ use mt_interp::{
     Run, Step, ValueSemantics,
 };
 use mt_process::Termination;
-use mt_sched::{Mode, Scheduler, SlotState};
+use mt_sched::{Clock, Mode, Scheduler, SlotState};
 use mt_values::Values;
 
 static IMAGE: OnceLock<Vec<u8>> = OnceLock::new();
@@ -170,13 +170,27 @@ impl Session {
         Session::open_bytes(image_bytes(), seed, delay)
     }
 
+    /// [`open`](Self::open) with sleeps measured on `clock` (ADR-011 notes "WS-K3").
+    fn open_on(clock: Clock, delay: Option<Duration>) -> Session {
+        Session::open_bytes_on(image_bytes(), 1, delay, clock)
+    }
+
     /// A session over `bytes`, with the image's actors restored (ADR-017 H).
     fn open_bytes(bytes: &[u8], seed: u64, delay: Option<Duration>) -> Session {
+        Session::open_bytes_on(bytes, seed, delay, Clock::Virtual)
+    }
+
+    /// [`open_bytes`](Self::open_bytes) with sleeps measured on `clock`.
+    fn open_bytes_on(bytes: &[u8], seed: u64, delay: Option<Duration>, clock: Clock) -> Session {
         let opened = open_image_bytes(bytes, HeapConfig::default().base).expect("the image opens");
         let persisted = opened.roots.clone();
         let heap = opened.heap;
         let values = Arc::new(opened.values);
-        let sched = Arc::new(Scheduler::new(Mode::Reference { seed }).with_quantum(64));
+        let sched = Arc::new(
+            Scheduler::new(Mode::Reference { seed })
+                .with_quantum(64)
+                .with_clock(clock),
+        );
         let mut interp = Interpreter::new(&heap);
         interp.set_registry(registry());
         mt_facilities::install(&mut interp);
@@ -271,6 +285,19 @@ impl Session {
             true,
         )
         .unwrap_or_else(|e| panic!("{source}: {e}"))
+    }
+
+    /// Compiles `source` and admits a process running it on `nil`, without running it.
+    fn admit(&mut self, source: &str) -> Pid {
+        let method = self.compile(source);
+        let nil = self.interp.nil();
+        let process = self
+            .interp
+            .spawn(&mut self.heap, nil, method, &[])
+            .expect("spawn");
+        Executor::new(&mut self.interp, &mut self.heap)
+            .admit(process)
+            .expect("admitted")
     }
 
     /// Compiles `source`, admits a process running it on `nil`, runs the executor until it
@@ -413,6 +440,87 @@ fn sleeps_end_on_the_virtual_clock_without_waiting() {
         "a five-second sleep is instantaneous on the virtual clock"
     );
     assert!(s.sched.now() >= 5000);
+}
+
+/// ADR-011 notes "WS-K3" (the reproduction): on the virtual clock a sleep ends only when no
+/// service operation is pending, so a process that waits for a service — `manytalk serve`'s
+/// listener waiting for a connection, here an accept that completes after 800 ms — keeps a
+/// 100 ms sleep from ending; on the monotonic clock (`manytalk run`, `serve`) the sleep ends
+/// after its 100 ms while the service is still pending.
+#[test]
+fn a_pending_service_holds_a_virtual_sleep_but_not_a_monotonic_one() {
+    let service = Duration::from_millis(800);
+    for clock in [Clock::Virtual, Clock::Monotonic] {
+        let mut s = Session::open_on(clock, Some(service));
+        let accept = s.admit("NetListener primAccept: 3 timeout: 50");
+        let sleeper = s.admit("SystemClock sleepMillis: 100. 7");
+        let started = std::time::Instant::now();
+        let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+        let run = executor.run_until(
+            sleeper,
+            Some(50_000_000),
+            Some(started + Duration::from_millis(500)),
+        );
+        let elapsed = started.elapsed();
+        match clock {
+            Clock::Virtual => {
+                assert_eq!(run, Run::Timeout, "the sleep waits for the service");
+                assert_eq!(s.sched.slot(sleeper).unwrap().state(), SlotState::Waiting);
+            }
+            Clock::Monotonic => {
+                assert_eq!(run, Run::Done(Oop::small_integer(7).unwrap()));
+                assert!(
+                    elapsed >= Duration::from_millis(100) && elapsed < service,
+                    "the sleep ends after its duration, before the service: {elapsed:?}"
+                );
+                assert_eq!(s.sched.pending_services(), 1, "the accept is still pending");
+            }
+        }
+        // Either way the accept completes, and on the virtual clock the sleep follows it.
+        let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+        assert_eq!(
+            executor.run_until(accept, Some(50_000_000), None),
+            Run::Done(Oop::small_integer(100).unwrap())
+        );
+        assert_eq!(
+            executor.run_until(sleeper, Some(50_000_000), None),
+            Run::Done(Oop::small_integer(7).unwrap()),
+            "{clock:?}"
+        );
+        assert!(started.elapsed() >= service, "the accept took its time");
+    }
+}
+
+/// ADR-011 notes "WS-K3": on the monotonic clock a sleep lasts its duration even when nothing
+/// else can run — the virtual clock would jump — and the executor's idle wait ends at the
+/// deadline rather than a slice later.
+#[test]
+fn a_sleep_on_the_monotonic_clock_lasts_its_duration() {
+    let mut s = Session::open_on(Clock::Monotonic, None);
+    let started = std::time::Instant::now();
+    assert_eq!(
+        s.int("SystemClock sleepMillis: 300. SystemClock sleepMillis: 0. 9"),
+        9
+    );
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed >= Duration::from_millis(300) && elapsed < Duration::from_secs(3),
+        "{elapsed:?}"
+    );
+    assert!(s.sched.now() >= 300);
+    // Futures that sleep overlap: two 200 ms sleeps take about 200 ms, not 400.
+    let started = std::time::Instant::now();
+    assert_eq!(
+        s.int(
+            "| a b | a := [ SystemClock sleepMillis: 200. 20 ] future. b := [ SystemClock sleepMillis: 200. 22 ] future. a value + b value"
+        ),
+        42
+    );
+    let elapsed = started.elapsed();
+    assert!(
+        elapsed >= Duration::from_millis(200) && elapsed < Duration::from_millis(390),
+        "{elapsed:?}"
+    );
 }
 
 #[test]

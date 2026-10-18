@@ -20,7 +20,7 @@
 //! | `netShutdown` | connection | `shutdown` | `nil` |
 //! | `netClose` | handle | `close` | `nil` |
 //! | `clockMonotonicMillis`, `clockWallMillis` | — | `monotonic_millis` / `wall_millis` | SmallInteger |
-//! | `clockSleepMillis` | ms | the scheduler's virtual clock (`mt-interp`), not the host | `nil` |
+//! | `clockSleepMillis` | ms | the scheduler's clock (`mt-interp`; virtual under `test`, monotonic under `run`, `serve`, `--parallel`), not the host | `nil` |
 //! | `entropyBytes` | count | `entropy(count)` | `ByteArray` |
 //! | `fileRead` (submitted) | path (String) | `Operation::ReadFile` | `ByteArray` |
 //!

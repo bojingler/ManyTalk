@@ -352,9 +352,11 @@ impl ScopeIdx {
     }
 }
 
-/// A timer deadline in milliseconds on the executor's clock (ADR-011 B.3): the monotonic clock
-/// in parallel mode, a virtual clock that jumps to the earliest deadline when nothing is
-/// runnable in reference mode. Ordered so that the executor's timer heap pops the earliest.
+/// A timer deadline in milliseconds on the executor's clock (ADR-011 B.3, `mt_sched::Clock`):
+/// the monotonic clock in parallel mode and under `manytalk run` and `manytalk serve`, a virtual
+/// clock that jumps to the earliest deadline when nothing is runnable and no service operation
+/// is pending in reference mode otherwise (`manytalk test`). Ordered so that the executor's
+/// timer heap pops the earliest.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Deadline(pub u64);
 

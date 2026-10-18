@@ -246,6 +246,18 @@ interleaving in a test; `manytalk test --seed N` replays a run and `--seeds 1..1
 interleavings; a run in which every process is parked ends with `deadlock: parked at #x waiting
 for #y`. `Kernel-Tests/SchedulerTest.class.st` is the worked example.
 
+`SystemClock sleepMillis: 200` parks the calling process for 200 ms. Under `manytalk run` and
+`manytalk serve` — and with `--parallel` — a sleep lasts its duration in real time, in a workspace
+evaluation as in a child it forks. Under `manytalk test` the reference executor ends a sleep on a
+virtual clock instead, as soon as nothing else can run and no service operation is pending, so a
+test's interleaving, sleeps included, replays from its seed and a test never waits for a sleep
+(ADR-011 notes "WS-K3"):
+
+```sh
+$ target/release/manytalk run --eval "| t | t := SystemClock monotonicMillis. SystemClock sleepMillis: 200. (SystemClock monotonicMillis - t) >= 200"
+true
+```
+
 ## 8. Not yet available
 
 - Structured scopes, parallel collections and transactions arrive with milestones M4–M6; see

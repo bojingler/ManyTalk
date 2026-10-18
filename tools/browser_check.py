@@ -68,8 +68,10 @@ has answered. Plans with borrow requests arrive with ADR-018's round 2 (WS-F3.6)
 refuses the lending doit (InvalidCapture), the check records the lease leg as unavailable
 (`regions.complete` false, `regions.lease.reason`) and holds a plain scope instead, checking that
 the observer sees it with the owner's connection as owner and that it is gone after the answer.
-A hold never uses `SystemClock sleepMillis:`, whose sleep ends on the reference executor's virtual
-clock — advanced only while no service operation is pending, which a served image always has.
+A hold waits on the monotonic clock with yields: written while `SystemClock sleepMillis:` in a
+served image ended only on the reference executor's virtual clock — advanced only while no service
+operation is pending, which a served image always has —, it works on either clock (since WS-K3
+`serve` sleeps on the monotonic clock, ADR-011 notes "WS-K3").
 `regions.ok` summarises the checks that ran.
 
 Chrome is expected at CHROME; the DevTools port is PORT; a throw-away profile is used.
@@ -605,8 +607,8 @@ REGION_DOIT = ("| region box items | "
 
 def hold(variable, millis):
     """Statements that wait `millis` on the monotonic clock, yielding: a hold that ends on time in
-    a served image, where `SystemClock sleepMillis:` ends on the reference executor's virtual
-    clock (advanced only while no service operation is pending)."""
+    a served image under any clock (before WS-K3, `SystemClock sleepMillis:` there ended on the
+    reference executor's virtual clock, advanced only while no service operation is pending)."""
     return (f"{variable} := SystemClock monotonicMillis + {millis}. "
             f"[ SystemClock monotonicMillis < {variable} ] whileTrue: [ Processor yield ]")
 

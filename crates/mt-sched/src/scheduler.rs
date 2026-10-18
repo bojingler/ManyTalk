@@ -80,8 +80,8 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 /// The execution model (ADR-011 A).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mode {
-    /// Slice 1: one worker, every scheduling decision drawn from the seed; the clock is
-    /// virtual.
+    /// Slice 1: one worker, every scheduling decision drawn from the seed; sleeps run on the
+    /// virtual clock unless the host chooses the monotonic one ([`Clock`]).
     Reference {
         /// The seed of every decision (`--seed N`, default 1).
         seed: u64,
@@ -94,6 +94,26 @@ pub enum Mode {
         /// Number of worker threads of the default pool (`--workers N`).
         workers: u32,
     },
+}
+
+/// The clock sleeps are measured on (`WaitReason::Sleep`, `SystemClock sleepMillis:`; ADR-011
+/// A.1, B.3 and its notes "WS-K3"). Reading a clock is an external input (§30.1) and replay need
+/// not reproduce timing (§32), so the virtual clock is a test device of the reference executor:
+/// the rule is the command's, not the program's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Clock {
+    /// Starts at 0 and advances only when nothing is runnable and no service operation is
+    /// pending, straight to the earliest deadline ([`Scheduler::advance_to_next_timer`]): a sleep
+    /// ends as soon as nothing else can run, so its interleaving is drawn from the seed like
+    /// every other decision — and it waits for every pending service operation, a served
+    /// image's accept included. Reference mode's default: `manytalk test` and the boot phase of
+    /// `manytalk build`.
+    Virtual,
+    /// The monotonic clock: a sleep lasts its duration in real time, whatever else is runnable
+    /// or pending. `manytalk run` and `manytalk serve` under the reference executor, and the
+    /// parallel executor always (its workers cannot know that nothing anywhere can run without
+    /// stopping the world).
+    Monotonic,
 }
 
 /// Lifecycle state of a [`ProcessSlot`].
@@ -756,7 +776,11 @@ pub struct Scheduler {
     timers: Mutex<BinaryHeap<Reverse<(Deadline, Pid)>>>,
     /// Timers not yet fired (read without the lock by the executor's every step).
     timer_count: AtomicUsize,
-    clock: AtomicU64,
+    /// The clock sleeps are measured on ([`Scheduler::with_clock`]).
+    clock: Clock,
+    /// The virtual clock's reading in milliseconds ([`Clock::Virtual`]).
+    virtual_millis: AtomicU64,
+    /// The zero of the monotonic clock ([`Clock::Monotonic`]).
     origin: Instant,
     next_pid: AtomicU64,
     live: AtomicUsize,
@@ -821,7 +845,11 @@ impl Scheduler {
             services: Mutex::new(ServiceTable::default()),
             timers: Mutex::new(BinaryHeap::new()),
             timer_count: AtomicUsize::new(0),
-            clock: AtomicU64::new(0),
+            clock: match mode {
+                Mode::Reference { .. } => Clock::Virtual,
+                Mode::Parallel { .. } => Clock::Monotonic,
+            },
+            virtual_millis: AtomicU64::new(0),
             origin: Instant::now(),
             next_pid: AtomicU64::new(1),
             live: AtomicUsize::new(0),
@@ -859,6 +887,23 @@ impl Scheduler {
     pub fn with_quantum(mut self, quantum: u32) -> Scheduler {
         self.quantum_max = quantum.max(1);
         self
+    }
+
+    /// The same scheduler measuring sleeps on `clock` (ADR-011 notes "WS-K3"): reference mode
+    /// starts on [`Clock::Virtual`], and a command whose user waits in real time — `manytalk run`,
+    /// `manytalk serve` — chooses [`Clock::Monotonic`]. Parallel mode stays on the monotonic
+    /// clock whatever is asked: it has no virtual one. The seed still draws every decision; what
+    /// changes is when a sleep ends, and so, in a program that sleeps, the decisions after it.
+    pub fn with_clock(mut self, clock: Clock) -> Scheduler {
+        if self.is_reference() {
+            self.clock = clock;
+        }
+        self
+    }
+
+    /// The clock sleeps are measured on.
+    pub fn clock(&self) -> Clock {
+        self.clock
     }
 
     /// The same scheduler with a secondary pool (`--secondary-pool N`; ADR-011 H.1, §6.6):
@@ -2060,19 +2105,27 @@ impl Scheduler {
         lock(&self.services).waiting.len()
     }
 
-    /// The clock sleeps are measured on, in milliseconds: virtual in reference mode (advanced
-    /// only by [`advance_to_next_timer`](Self::advance_to_next_timer)), monotonic otherwise.
+    /// The clock sleeps are measured on ([`Clock`]), in milliseconds: the virtual clock (advanced
+    /// only by [`advance_to_next_timer`](Self::advance_to_next_timer)) or the whole milliseconds
+    /// elapsed on the monotonic clock since the scheduler was created.
     pub fn now(&self) -> u64 {
-        if self.is_reference() {
-            self.clock.load(Ordering::Acquire)
-        } else {
-            self.origin.elapsed().as_millis() as u64
+        match self.clock {
+            Clock::Virtual => self.virtual_millis.load(Ordering::Acquire),
+            Clock::Monotonic => self.origin.elapsed().as_millis() as u64,
         }
     }
 
-    /// The deadline `millis` from now.
+    /// The deadline `millis` from now. On the monotonic clock the current millisecond is
+    /// rounded up, so a sleep never ends before its duration has passed.
     pub fn deadline_in(&self, millis: u64) -> Deadline {
-        Deadline(self.now().saturating_add(millis))
+        let now = match self.clock {
+            Clock::Virtual => self.now(),
+            Clock::Monotonic => {
+                let elapsed = self.origin.elapsed().as_nanos().div_ceil(1_000_000);
+                u64::try_from(elapsed).unwrap_or(u64::MAX)
+            }
+        };
+        Deadline(now.saturating_add(millis))
     }
 
     /// Wakes every process whose deadline has passed; answers how many. Without a pending
@@ -2106,19 +2159,32 @@ impl Scheduler {
 
     /// Reference mode, nothing runnable, no service pending: jumps the virtual clock to the
     /// earliest deadline so the sleep ends now; `false` when no timer is pending (or the clock
-    /// is real).
+    /// is the monotonic one, which nobody advances).
     pub fn advance_to_next_timer(&self) -> bool {
-        if !self.is_reference() {
+        if self.clock != Clock::Virtual {
             return false;
         }
         let earliest = lock(&self.timers).peek().map(|Reverse((d, _))| d.0);
         match earliest {
             Some(deadline) => {
-                self.clock.fetch_max(deadline, Ordering::AcqRel);
+                self.virtual_millis.fetch_max(deadline, Ordering::AcqRel);
                 true
             }
             None => false,
         }
+    }
+
+    /// On the monotonic clock, how long until the earliest pending deadline passes (zero once it
+    /// has): the reference executor waits at most this long when idle, so a sleep ends on time
+    /// even while a service operation is pending — a served image's accept (ADR-011 notes
+    /// "WS-K3"). `None` without a pending timer, and on the virtual clock, whose deadlines pass
+    /// only when it is advanced.
+    pub fn until_next_timer(&self) -> Option<Duration> {
+        if self.clock != Clock::Monotonic || self.timer_count.load(Ordering::Acquire) == 0 {
+            return None;
+        }
+        let earliest = lock(&self.timers).peek().map(|Reverse((d, _))| d.0)?;
+        Some(Duration::from_millis(earliest).saturating_sub(self.origin.elapsed()))
     }
 
     /// Timers not yet fired.
@@ -3318,6 +3384,61 @@ mod tests {
         assert_eq!(sched.fire_timers(), 1);
         assert!(!sched.advance_to_next_timer());
         assert!(!Scheduler::new(Mode::Parallel { workers: 1 }).advance_to_next_timer());
+        assert_eq!(sched.clock(), Clock::Virtual, "reference mode's default");
+        assert_eq!(
+            sched.until_next_timer(),
+            None,
+            "nobody waits for the virtual clock"
+        );
+    }
+
+    /// ADR-011 notes "WS-K3": reference mode on the monotonic clock (`manytalk run`, `serve`)
+    /// ends a sleep in real time — never by a jump, and never before its duration has passed;
+    /// parallel mode has no virtual clock to choose.
+    #[test]
+    fn sleeps_run_on_the_monotonic_clock_when_the_host_chooses_it() {
+        let sched = reference(1).with_clock(Clock::Monotonic);
+        assert_eq!(sched.clock(), Clock::Monotonic);
+        assert_eq!(
+            Scheduler::new(Mode::Parallel { workers: 1 })
+                .with_clock(Clock::Virtual)
+                .clock(),
+            Clock::Monotonic
+        );
+        let pids = spawn_n(&sched, 1, 1);
+        let a = pids[0];
+        sched.pick(WorkerId(0));
+        let pa = sched.take(a).unwrap();
+        let started = Instant::now();
+        sched.park(a, pa, WaitReason::Sleep(sched.deadline_in(200)));
+        assert!(
+            !sched.advance_to_next_timer(),
+            "the monotonic clock never jumps"
+        );
+        assert_eq!(sched.fire_timers(), 0, "200 ms have not passed");
+        assert!(sched.deadlock_report().is_none(), "a timer is pending");
+        let until = sched.until_next_timer().expect("a pending timer");
+        assert!(
+            until > Duration::ZERO && until <= Duration::from_millis(201),
+            "{until:?}"
+        );
+        std::thread::sleep(until);
+        while sched.fire_timers() == 0 {
+            // `until` rounds to the deadline's millisecond: at most a moment more.
+            assert!(
+                started.elapsed() < Duration::from_secs(5),
+                "the timer never fired"
+            );
+            std::thread::sleep(sched.until_next_timer().unwrap_or_default());
+        }
+        assert!(
+            started.elapsed() >= Duration::from_millis(200),
+            "a sleep never ends early: {:?}",
+            started.elapsed()
+        );
+        assert_eq!(sched.slot(a).unwrap().state(), SlotState::Runnable);
+        assert_eq!(sched.until_next_timer(), None);
+        assert_eq!(sched.pending_timers(), 0);
     }
 
     #[test]

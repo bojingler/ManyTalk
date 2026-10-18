@@ -29,6 +29,17 @@
 //! a run replays from it; `--band-weights`, `--ledger-children`, `--ledger-endpoints`,
 //! `--ledger-actors`, `--ledger-leases` and `--ledger-aggregates` configure the scheduler and the
 //! ledger ([`RuntimeOptions`]).
+//!
+//! # The clock (ADR-011 notes "WS-K3")
+//!
+//! Each command decides the clock sleeps are measured on ([`RuntimeOptions::clock`]): `test`
+//! and the boot phase of `build` keep reference mode's virtual clock — a sleep ends as soon as
+//! nothing else can run and no service operation is pending, so a test's interleaving stays a
+//! function of its seed —, while `run` and `serve` sleep on the monotonic clock: a user who asks
+//! for 200 ms waits 200 ms, and a served image, whose listener always has an accept pending,
+//! still wakes its sleepers. They still draw every decision from the seed, but when a sleep ends
+//! — and so what follows it — is real time's (replay need not reproduce timing, §32). The
+//! parallel executor's clock is always monotonic.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -46,7 +57,7 @@ use mt_heap::{Heap, Roots, SharedHeap};
 use mt_interp::{Executor, Interpreter, PrimitiveRegistry, Run, Step, VmError};
 use mt_ledger::{Capacities, Ledger};
 use mt_process::Process;
-use mt_sched::{DEFAULT_QUANTUM, DEFAULT_WEIGHTS, Mode, Scheduler};
+use mt_sched::{Clock, DEFAULT_QUANTUM, DEFAULT_WEIGHTS, Mode, Scheduler};
 use mt_values::Values;
 
 use crate::host::{CliHost, HostSettings, NetPool, ReportSink};
@@ -112,6 +123,12 @@ pub struct RuntimeOptions {
     /// `--secondary-pool N`: a secondary pool (ADR-011 H.1, §6.6) with N worker threads of its
     /// own under the parallel executor; the reference executor's one worker serves it too.
     pub secondary_pool: Option<u32>,
+    /// The clock the reference executor measures sleeps on — the command's rule, not a flag
+    /// (ADR-011 notes "WS-K3"): the virtual clock by default (`manytalk test`, the boot phase
+    /// of `manytalk build`: a test device, deterministic), the monotonic clock for `manytalk
+    /// run` and `manytalk serve`, whose user waits in real time. The parallel executor always
+    /// sleeps on the monotonic clock.
+    pub clock: Clock,
 }
 
 impl Default for RuntimeOptions {
@@ -125,6 +142,7 @@ impl Default for RuntimeOptions {
             capacities: Capacities::default(),
             quantum: DEFAULT_QUANTUM,
             secondary_pool: None,
+            clock: Clock::Virtual,
         }
     }
 }
@@ -336,7 +354,8 @@ impl Session {
         let settings = Arc::new(HostSettings::default());
         let mut scheduler = Scheduler::new(options.scheduler_mode())
             .with_weights(options.band_weights)
-            .with_quantum(options.quantum);
+            .with_quantum(options.quantum)
+            .with_clock(options.clock);
         if let Some(workers) = options.secondary_pool {
             scheduler = scheduler.with_secondary_pool(workers);
         }
@@ -779,6 +798,11 @@ mod tests {
         assert_eq!(options.timeout, None);
         assert_eq!(options.band_weights, [1, 4, 16]);
         assert_eq!(options.capacities.children, 65_536);
+        assert_eq!(
+            options.clock,
+            Clock::Virtual,
+            "the virtual clock is the default: `manytalk test` keeps it"
+        );
         let soak = RuntimeOptions {
             seeds: Some((3, 7)),
             ..RuntimeOptions::default()

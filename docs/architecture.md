@@ -163,6 +163,12 @@ its implementation notes):
 - Cancellation reaches a parked target by a wake, not through the attention word.
 - `--reference` stays the default.
 - `--parallel`/`--workers N` select the parallel executor.
+- Sleeps end on the scheduler's clock (`mt_sched::Clock`, ADR-011 notes "WS-K3"). The parallel
+  executor's clock is the monotonic one. The reference executor's is a virtual clock under
+  `manytalk test` and the boot phase: it jumps to the earliest deadline once nothing is runnable
+  and no service operation is pending, so a test's sleeps replay with its seed. Under `manytalk
+  run` and `manytalk serve` it is the monotonic clock, and its idle wait ends at the earliest
+  deadline.
 
 At M2's exit (ADR-011, "Implementation notes (M2 exit)") the parallel scheduler gained the
 levers that short futures need:
