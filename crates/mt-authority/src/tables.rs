@@ -296,6 +296,10 @@ pub enum FootprintKind {
     Subregion(SubdivisionId),
     /// A union of pairwise disjoint footprints of one region; valid while every part is.
     Union(Vec<FootprintId>),
+    /// The whole region (`RegionControl >> wholeRegionFootprint`; §4.13.4 whole-region grants,
+    /// ADR-018 B.3): its root subdivision and everything beneath it. Not a registration: it is
+    /// in no registration list, cannot be unregistered and stays valid while the region lives.
+    WholeRegion(SubdivisionId),
 }
 
 /// A registration record.
@@ -365,7 +369,7 @@ pub struct Endpoint {
 /// A hasher for the dense `u32` ids of the tables (the multiplicative hash of a counter; std
 /// only, ADR-007): the barrier's slow path looks a tag up on every cache miss.
 #[derive(Default)]
-struct IdHasher(u64);
+pub(crate) struct IdHasher(u64);
 
 impl Hasher for IdHasher {
     fn finish(&self) -> u64 {
@@ -448,6 +452,8 @@ pub struct AuthorityTables {
     valid_freed: Bits,
     /// Tag credits held by admissions (D.2, G.3).
     tag_credits: AtomicU32,
+    /// The grant table (ADR-018 B.2): what the barrier consults about borrows.
+    pub(crate) grants: crate::grants::GrantTable,
     next_unit: u32,
     /// The class table of the boundary engine (ADR-011 D.2), installed at start-up from the
     /// well-known classes; the barrier's shared branch (E.3) validates every region-0 store
@@ -474,6 +480,7 @@ impl AuthorityTables {
             next_footprint: 0,
             valid_freed: Bits::default(),
             tag_credits: AtomicU32::new(0),
+            grants: crate::grants::GrantTable::default(),
             next_unit: 1,
             boundary_kinds: BoundaryKinds::default(),
         };
@@ -620,11 +627,15 @@ impl AuthorityTables {
     /// and sealed regions are untouched, so a unit's descriptor keeps answering as before);
     /// `false` and nothing changes otherwise. Which regions retire and when — a forgotten
     /// process, a reclaimed actor — is WS-A7's; a region a live grant names never retires
-    /// (WS-A6). Runs outside every settlement: it allocates (the footprint ids it frees).
+    /// (WS-A6: `false` while one lives). Runs outside every settlement: it allocates (the
+    /// footprint ids it frees).
     pub fn retire_region(&mut self, region: RegionId) -> bool {
         let Some(entry) = self.regions.get(&region.0) else {
             return false;
         };
+        if self.region_has_grants(region) {
+            return false;
+        }
         let r = &entry.region;
         let actor = match r.domain {
             Domain::Process(_) => false,
@@ -828,36 +839,29 @@ impl AuthorityTables {
             .map_or(Oop::NULL, |entry| entry.control)
     }
 
-    /// The slow path of the barrier (ADR-002 `authority::check`): subdivision → region →
-    /// (a) the context's process owns the region, or the region is shared (plain access in
-    /// M1), (b) otherwise a lease would have to cover the subdivision — none exist in M1 —
-    /// (c) otherwise `OwnershipError` before touching contents. Range-granted subdivisions are
-    /// never cached: the caller must re-check every access, so they are reported as a denial
-    /// here until M4 adds per-object range checks.
-    pub fn check(&self, ctx: &AuthorityContext, tag: Tag, _op: Access) -> Result<(), AccessFault> {
-        let Some(sub) = self.subdivision(tag) else {
-            return Err(AccessFault::Ownership);
-        };
-        if sub.range_grants > 0 {
-            return Err(AccessFault::Ownership);
+    /// The slow path of the barrier (ADR-002 `authority::check`, ADR-018 B.4): `Ok` when
+    /// [`verdict`](Self::verdict) admits `ctx`'s `op` on objects tagged `tag` — ownership (a
+    /// process's own region, or turn authority over its actor's, ADR-017 A.3) not suspended by a
+    /// live grant, the shared domain, or a lease of the context —, `OwnershipError` before
+    /// touching contents otherwise (unknown and retired tags, escrowed and discarded units,
+    /// F-34.3-033). The barrier itself asks [`verdict`](Self::verdict), which says how to cache.
+    pub fn check(&self, ctx: &AuthorityContext, tag: Tag, op: Access) -> Result<(), AccessFault> {
+        self.verdict(ctx, tag, op).map(|_| ())
+    }
+
+    /// A footprint of the whole of `region` for its owner `principal` (§4.13.4 whole-region
+    /// grants; ADR-018 B.3, `RegionControl >> wholeRegionFootprint`): `OwnershipError` for a
+    /// non-owner. Not a registration; answered afresh at every request.
+    pub fn whole_region_footprint(
+        &mut self,
+        principal: impl Into<Principal>,
+        region: RegionId,
+    ) -> Result<FootprintId, ErrorCategory> {
+        if !self.owns(principal, region) {
+            return Err(ErrorCategory::OwnershipError);
         }
-        // A retired tag belongs to no region (ADR-017 H, ADR-018 G.3).
-        let Some(region) = self.region(sub.region) else {
-            return Err(AccessFault::Ownership);
-        };
-        match region.domain {
-            Domain::Process(pid) if pid == ctx.pid => Ok(()),
-            // Turn authority (§14.1; ADR-017 A.3): only a context built by `for_turn` carries an
-            // actor, and it admits that actor's regions; a reference to the actor grants
-            // nothing.
-            Domain::Actor(actor) if ctx.actor == Some(actor) => Ok(()),
-            Domain::Shared => Ok(()),
-            // An alias into an escrowed or discarded unit fails before touching contents
-            // (§4.19, §4.20.1; F-34.3-033; ADR-011 E.3): the quiescence handshake at escrow and
-            // discard flushed the producer's caches, which is why the alias reaches this path.
-            Domain::Escrow | Domain::Discarded => Err(AccessFault::Ownership),
-            Domain::Process(_) | Domain::Actor(_) | Domain::Runtime => Err(AccessFault::Ownership),
-        }
+        let root = self.regions[&region.0].region.root_sub;
+        Ok(self.add_footprint(region, FootprintKind::WholeRegion(root)))
     }
 
     fn structural_check(
@@ -1000,7 +1004,9 @@ impl AuthorityTables {
     }
 
     /// Unregisters `id` on behalf of `principal` (§4.13.5): `OwnershipError` for a non-owner,
-    /// `InvalidFootprint` for an unknown, already invalid or union footprint.
+    /// `InvalidFootprint` for an unknown, already invalid, union or whole-region footprint,
+    /// `BorrowConflict` while a live lease depends on it (§4.13.5: unregistration does not revoke
+    /// an accepted borrow; ADR-018 C.8).
     pub fn unregister(
         &mut self,
         principal: impl Into<Principal>,
@@ -1014,8 +1020,16 @@ impl AuthorityTables {
         if !self.owns(principal, region) {
             return Err(ErrorCategory::OwnershipError);
         }
-        if !record.valid || matches!(record.kind, FootprintKind::Union(_)) {
+        if !record.valid
+            || matches!(
+                record.kind,
+                FootprintKind::Union(_) | FootprintKind::WholeRegion(_)
+            )
+        {
             return Err(ErrorCategory::InvalidFootprint);
+        }
+        if self.footprint_is_lent(id) {
+            return Err(ErrorCategory::BorrowConflict);
         }
         self.invalidate(id);
         Ok(())
@@ -1054,24 +1068,6 @@ impl AuthorityTables {
         }
         r.sealed = None;
         Ok(())
-    }
-
-    /// Exclusive or read-only borrow (§4.15): not available before WS-A6 (ADR-018 B.3, whose
-    /// `validate_grants` and `install_grants` replace it); a borrow request therefore reports
-    /// the incompatible-grant category.
-    pub fn lease(
-        &mut self,
-        _principal: u64,
-        _kind: LeaseKind,
-        _footprint: FootprintId,
-    ) -> Result<LeaseIdx, ErrorCategory> {
-        Err(ErrorCategory::BorrowConflict)
-    }
-
-    /// Return of a lease (§4.15.7, §4.22.6): no lease exists before WS-A6 (ADR-018 B.6), so the
-    /// footprint is invalid.
-    pub fn return_lease(&mut self, _lease: LeaseIdx) -> Result<(), ErrorCategory> {
-        Err(ErrorCategory::InvalidFootprint)
     }
 
     /// Shared references (§4.14) arrive with M2: creating one for anything but the `Shared`
@@ -1186,6 +1182,8 @@ impl Roots for AuthorityTables {
         for entry in self.regions.values_mut() {
             visitor(&mut entry.control);
         }
+        // Range targets and shared storages of live grants (ADR-018 B.2).
+        self.grants.trace(visitor);
     }
 }
 
@@ -1688,14 +1686,6 @@ mod tests {
     fn later_slice_stubs_answer_their_failure_categories() {
         let mut t = AuthorityTables::new();
         let a = t.create_region(Domain::Process(1));
-        assert_eq!(
-            t.lease(1, LeaseKind::Exclusive, FootprintId(0)),
-            Err(ErrorCategory::BorrowConflict)
-        );
-        assert_eq!(
-            t.return_lease(LeaseIdx::new(0, 0)),
-            Err(ErrorCategory::InvalidFootprint)
-        );
         assert_eq!(
             t.share(a, SharedMode::ReadOnly),
             Err(ErrorCategory::OwnershipError)

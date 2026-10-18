@@ -7,11 +7,15 @@
 //! which is how `basicResize:` finds the ranges a shrink cannot preserve.
 
 use mt_authority::{
-    AccessFault, FootprintId, FootprintKind, Principal, RegionId, Selection, SubdivisionId, resolve,
+    AccessFault, AuthorityContext, FootprintId, FootprintKind, GrantRefusal, GrantRequest,
+    Principal, RegionId, Selection, SubdivisionId, resolve,
 };
 use mt_core::layout::{IMAGE_SHARED_TAG, well_known_classes};
-use mt_core::{AllocationClass, Branch, FaultOperation, InjectionPoint, Oop, Tag};
+use mt_core::{
+    AllocationClass, Branch, FaultOperation, InjectionPoint, LeaseIdx, NoAllocZone, Oop, Pid, Tag,
+};
 use mt_heap::{AllocRequest, Heap};
+use mt_ledger::{Holder, Issuer, LeaseInit, Reservation, ReturnStep};
 use mt_process::{FaultCompletion, Process};
 
 use super::objects::{indexed_size, instance_size};
@@ -809,6 +813,8 @@ pub fn footprint_is_valid(
 enum Leaf {
     Range(Oop, i64, i64),
     Subregion(Tag),
+    /// The whole region (`wholeRegionFootprint`): it overlaps every footprint of its region.
+    Whole,
 }
 
 fn leaves(
@@ -830,6 +836,7 @@ fn leaves(
             }
         }
         FootprintKind::Subregion(sub) => out.push(Leaf::Subregion(sub.tag())),
+        FootprintKind::WholeRegion(_) => out.push(Leaf::Whole),
         FootprintKind::Union(_) => {
             let parts = rt_slot(heap, descriptor, fd::PLACEHOLDER_PARTS)?;
             for i in 0..heap.len(parts) {
@@ -845,6 +852,7 @@ fn leaves(
 
 fn disjoint(heap: &Heap, a: Leaf, b: Leaf) -> bool {
     match (a, b) {
+        (Leaf::Whole, _) | (_, Leaf::Whole) => false,
         (Leaf::Range(t1, f1, l1), Leaf::Range(t2, f2, l2)) => {
             t1 != t2 || !ranges_overlap(f1, l1, f2, l2)
         }
@@ -1002,6 +1010,221 @@ pub fn basic_resize(
         }
     }
     Ok(PrimResult::Return(receiver))
+}
+
+// --- The acceptance and return of grants (ADR-018 B.3, B.6; WS-A6) ---
+
+/// The leases an accepted plan granted (ADR-018 B.3 step 4), in request order: each lease's
+/// index — its ledger record and its grant share it — and its holder's pid.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct GrantSet {
+    /// One entry per request: the lease and the pid of its designated execution.
+    pub leases: Vec<(LeaseIdx, Pid)>,
+}
+
+impl GrantSet {
+    /// The leases holder `pid` received, in request order: what its `AuthorityContext.leases`
+    /// starts from when its process materialises.
+    pub fn of(&self, pid: Pid) -> Vec<LeaseIdx> {
+        self.leases
+            .iter()
+            .filter(|(_, holder)| *holder == pid)
+            .map(|(lease, _)| *lease)
+            .collect()
+    }
+}
+
+/// How one return step ended (ADR-018 B.6; [`Interpreter::return_lease`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LeaseReturn {
+    /// The lease is returned now: its grant is gone, its record freed (or kept, for a
+    /// sequential-lending record) and its waiters woken.
+    Returned,
+    /// The lease had returned before, or the index is stale: a no-op (§4.16.1).
+    AlreadyReturned,
+    /// The lease is `Returning`, but a lease delegated from it still lives: the returner waits
+    /// for it (`WaitReason::Lease` on this lease, with the mask raised, §4.16.1) and tries again.
+    Wait(LeaseIdx),
+}
+
+impl Interpreter {
+    /// Step 1 of a compound acceptance (ADR-018 B.3): validates a plan's resolved borrow
+    /// requests for `issuer` without effect, under the tables' read lock, in §4.15.3's order —
+    /// issuer authority, footprint validity, the plan's own overlaps, the live grants. Fills each
+    /// delegated request's `parent`. A refusal establishes nothing (F-34.3-021).
+    pub fn validate_borrows(
+        &self,
+        issuer: &AuthorityContext,
+        requests: &mut [GrantRequest],
+    ) -> Result<(), GrantRefusal> {
+        self.authority.read().validate_grants(issuer, requests)
+    }
+
+    /// The tables' part of step 2 (ADR-018 B.3): secures their capacity for `requests`, so that
+    /// the acceptance allocates nothing. The ledger's part is the caller's `ledger.reserve(plan)`
+    /// with one lease per request (`Plan::leases`), whose pre-assigned indices the grants take.
+    pub fn reserve_borrows(&self, requests: &[GrantRequest]) {
+        self.authority.write().reserve_grants(requests);
+    }
+
+    /// Step 4, the acceptance point (ADR-018 B.3): under the tables' write lock the requests
+    /// are validated once more and every grant is installed under the lease index `reservation`
+    /// pre-assigned to it (request `i` takes `reservation.lease_idx(i)`), all or none; the
+    /// issuer's caches are flushed — under ownership it is the one principal whose verdicts the
+    /// grants may suspend. The ledger records follow with [`accept_borrows`](Self::accept_borrows)
+    /// once the holders' own records exist; nothing can fail in between.
+    pub fn install_borrows(
+        &self,
+        issuer: &mut AuthorityContext,
+        requests: &mut [GrantRequest],
+        reservation: &Reservation<'_>,
+    ) -> Result<(), GrantRefusal> {
+        let leases = &reservation.lease_indices()[..requests.len()];
+        self.authority
+            .write()
+            .install_grants(issuer, requests, leases)?;
+        issuer.flush();
+        Ok(())
+    }
+
+    /// The ledger's half of step 4 (ADR-018 B.3), after [`install_borrows`](Self::install_borrows):
+    /// fills one lease record per request from `reservation` — request `i` held by
+    /// `holder(i)` — and answers the leases. Cannot fail and allocates nothing but the answer.
+    pub fn accept_borrows(
+        &self,
+        issuer: &AuthorityContext,
+        requests: &[GrantRequest],
+        reservation: &mut Reservation<'_>,
+        holder: impl Fn(usize) -> Holder,
+    ) -> GrantSet {
+        let mut set = GrantSet {
+            leases: Vec::with_capacity(requests.len()),
+        };
+        for (i, request) in requests.iter().enumerate() {
+            let issued_by = match request.parent {
+                Some(parent) => Issuer::Lease(parent),
+                None => Issuer::Owner {
+                    pid: Pid(issuer.pid),
+                    actor: issuer.actor,
+                },
+            };
+            let lease = self.ledger.accept_lease(
+                reservation,
+                LeaseInit {
+                    kind: request.kind,
+                    class: request.class,
+                    holder: holder(i),
+                    holder_pid: request.holder,
+                    issuer: issued_by,
+                    footprint: request.footprint.0,
+                    destination: request.region.map_or(u32::MAX, |r| r.0),
+                    depth: 0,
+                    parent: request.parent,
+                    sequential: false,
+                },
+            );
+            set.leases.push((lease, request.holder));
+        }
+        set
+    }
+
+    /// The whole of B.3 step 4 for holders whose records exist already (`holders[i]` holds
+    /// request `i`): [`install_borrows`](Self::install_borrows), then
+    /// [`accept_borrows`](Self::accept_borrows). The Rust-level `establish(plan, holder)` of
+    /// ADR-018 N (A6.1); a fork accepts its child record between the two halves instead.
+    pub fn establish(
+        &self,
+        issuer: &mut AuthorityContext,
+        requests: &mut [GrantRequest],
+        holders: &[Holder],
+        reservation: &mut Reservation<'_>,
+    ) -> Result<GrantSet, GrantRefusal> {
+        assert_eq!(requests.len(), holders.len(), "one holder per request");
+        self.install_borrows(issuer, requests, reservation)?;
+        Ok(self.accept_borrows(issuer, requests, reservation, |i| holders[i]))
+    }
+
+    /// One step of a lease's return (ADR-018 B.6), each under its own lock and never nested
+    /// (D.1): the ledger record becomes `Returning` (no new delegation); while a lease delegated
+    /// from it lives the step answers [`LeaseReturn::Wait`]; otherwise the tables remove the
+    /// grant and the record becomes `Returned`, leaves its chains, wakes its waiters and its
+    /// parent's, and is freed. Allocates nothing and stops no world (§27.6.8): a return only
+    /// restores authority, and a restored verdict was never cached as a denial. The returning
+    /// holder flushes its own caches (an explicit return; a settled holder has none).
+    pub fn return_lease(&self, lease: LeaseIdx) -> LeaseReturn {
+        let _zone = NoAllocZone::enter();
+        match self.ledger.begin_lease_return(lease) {
+            ReturnStep::Returned => return LeaseReturn::AlreadyReturned,
+            ReturnStep::Wait(child) => return LeaseReturn::Wait(child),
+            ReturnStep::Ready => {}
+        }
+        self.authority.write().remove_grant(lease);
+        if self
+            .ledger
+            .finish_lease_return(lease, |waiters| self.sched.wake_all(waiters))
+        {
+            LeaseReturn::Returned
+        } else {
+            LeaseReturn::AlreadyReturned
+        }
+    }
+
+    /// Returns `lease` and everything delegated beneath it, descendant-first (ADR-018 B.6, D.3):
+    /// the leaf reached by first children returns before its parent, without a traversal stack
+    /// (§27.6.8; X-27.6.10-05's concern). Answers how many leases returned.
+    fn return_lease_tree(&self, lease: LeaseIdx) -> usize {
+        let mut returned = 0;
+        loop {
+            let leaf = self.ledger.deepest_first_descendant(lease);
+            match self.return_lease(leaf) {
+                LeaseReturn::Returned => returned += 1,
+                // A leaf has no child: `Wait` cannot occur; a stale leaf ends the walk.
+                LeaseReturn::AlreadyReturned | LeaseReturn::Wait(_) => return returned,
+            }
+            if leaf == lease {
+                return returned;
+            }
+        }
+    }
+
+    /// The pid of a lease holder (ADR-018 B.2): a child's from its record, which lives until
+    /// its settlement finishes; an invocation's from a lease it holds.
+    fn holder_pid(&self, holder: Holder) -> Option<Pid> {
+        match holder {
+            Holder::Child(idx) => self.ledger.producer_of(idx),
+            Holder::Invocation(..) => self.ledger.lease_holder_pid(holder),
+        }
+    }
+
+    /// Whether the process `pid` holds a live lease (ADR-018 I: a settlement arrives at
+    /// `#leaseReturnBeforeAcceptance` and records `#leaseReturned` only for such a holder). One
+    /// atomic load while no lease lives anywhere.
+    pub fn holds_leases(&self, pid: Pid) -> bool {
+        self.ledger.first_lease_of(pid).is_some()
+    }
+
+    /// The mandatory return (ADR-018 B.6, D.3; §4.16.2) of every lease `holder` still holds,
+    /// each with the leases delegated beneath it, descendant-first, allocation-free and without
+    /// a world stop. Settlement calls it before the holder's outcome becomes visible
+    /// (§4.22.7, §10.3), so no exit of a holder escapes it. Answers how many leases returned.
+    pub(crate) fn return_all_leases(&self, holder: Holder) -> usize {
+        if !self.ledger.has_leases() {
+            return 0;
+        }
+        let _zone = NoAllocZone::enter();
+        let Some(pid) = self.holder_pid(holder) else {
+            return 0;
+        };
+        let mut returned = 0;
+        while let Some(lease) = self.ledger.first_lease_of(pid) {
+            let n = self.return_lease_tree(lease);
+            if n == 0 {
+                break;
+            }
+            returned += n;
+        }
+        returned
+    }
 }
 
 // --- Leases, footprints and grants of structured execution (ADR-018 B, C, K; slice M4.0) ---

@@ -432,6 +432,14 @@ build found a stale reference in `Future >> awaitOutcome` that predates the slic
 unchanged, and the stage-3 gate at `--require-soak 100` (98 rows). Round 1 (WS-A6, WS-A8 from
 A6.2, WS-F3, WS-A7, WS-D4) starts from here.
 
+WS-A6 progress (grants and borrows; ADR-018 "Implementation notes (WS-A6)"): slice A6.1 done
+(2026-10-18) — the ledger's lease slab with indices pre-assigned at reservation, holder chains,
+the lease tree and allocation-free returns; the grant table and the barrier's slow path with
+subtree grants (owners suspended, holders admitted, sub-leases suspending their lender, writes
+under a lease validated and never cached); the acceptance and return API WS-F3 consumes, and
+`Interpreter::return_all` filled. Rust tests and an executor test over the kernel image (also
+under collector stress) cover it; no corpus operation grants before WS-F3's round 2.
+
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;
 Companion §6 structured-admission bullets; §33.6 examples 1–3, 8, 12–14, 23, 27–29;

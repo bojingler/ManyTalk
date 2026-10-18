@@ -724,6 +724,24 @@ once 0.1.0 is cut at milestone M7.
   `AllocationDelegationDepthExceeded`, as skeletons; `tools/stage_plan.py` `STAGES[4]` with an
   empty `conformance/stage4-plan.toml`. No structured operation runs yet; the suite's counts are
   unchanged.
+- M4 WS-A6 slice A6.1, the grant table (ADR-018 B.2–B.4, B.6; "Implementation notes (WS-A6)"):
+  the ledger's lease slab, whose reservation pre-assigns the lease indices so that the authority
+  tables install the grants under them before the records are filled, with each holder's chain
+  (by pid) and the lease tree, a return that waits for sub-leases and frees the record without
+  allocating, and a reusable sequential-lending record (`Ledger::accept_lease`,
+  `begin_lease_return`, `finish_lease_return`, `regrant_lease`); the grant table in
+  `mt_authority::grants` (`Coverage`, `Grant`, `GrantRequest`, `validate_grants`,
+  `reserve_grants`, `install_grants`, `remove_grant`) and the barrier's slow path with grants
+  (`AuthorityTables::verdict`): an owner suspended by an exclusive grant to another holder or, for
+  writes, by any read-only grant, a holder admitted by a lease of its context unless a sub-lease
+  it issued covers the storage, the shared domain as before; every write under a lease is
+  validated against the target's domain and never cached, and primitives resolve whole objects
+  with `resolve_object` (`Resolution::ValidateStores`); `AuthorityContext.leases`; whole-region
+  footprints (`FootprintKind::WholeRegion`); `unregister:` of a lent registration is
+  `BorrowConflict` and a region a grant names does not retire; the interpreter's acceptance and
+  return API for WS-F3 (`validate_borrows`, `reserve_borrows`, `install_borrows`,
+  `accept_borrows`, `establish` answering a `GrantSet`, `return_lease`) and the filled
+  `Interpreter::return_all`, which settlement already calls. No corpus operation grants yet.
 
 ### Changed
 

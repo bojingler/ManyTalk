@@ -337,6 +337,19 @@ and `validate_structured` (`mt-authority`); the fallible allocation path
 which settlement calls, as a stub (`mt-interp`); the structured primitive rows registered failing
 (`mt_interp::structured`, `mt_facilities::structured`); the `Kernel-Structured` skeleton.
 
+**Grants and borrows (WS-A6, ADR-018 B).** A lease is two records under one `LeaseIdx`: its
+bookkeeping in the ledger's lease slab — holder chain by pid, lease tree, waiters, handle — and its
+authority in the tables' grant table (`mt_authority::grants`): coverage (a subtree, a range of one
+identity-confirmed object, a union, fresh storage, a shared storage's cells), mode, delegation,
+holder, parent. A compound acceptance validates the plan under the tables' read lock, reserves
+the ledger's records (whose indices the reservation pre-assigns) and the table's capacity, then
+installs every grant under the write lock — the acceptance point — before the records are filled;
+the issuer flushes its caches. The slow path admits an owner unless a covering grant suspends it
+and a non-owner through a lease of its context; owners' and lease reads' verdicts are cached, a
+write under a lease never is and has its stored reference validated against the target's domain.
+A return removes the grant and frees the record without allocating, descendant-first, and
+`Interpreter::return_all` runs it for every settling holder.
+
 ## 5. Transactions (ADR-006)
 
 Instrumentation follows authority: only storage that two executions can hold authority over at

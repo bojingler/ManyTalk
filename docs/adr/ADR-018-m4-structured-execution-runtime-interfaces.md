@@ -1910,3 +1910,80 @@ skipped, in 605 s and 630 s), and the fault-injection build's `ConformanceExhaus
 `ExportProjectionTest` and `SchedulerTest`, which publish packed records (44 tests, all passing,
 in 150 s and 157 s); `manytalk lint corpus` (no finding) and `manytalk convert corpus` (nothing to
 change).
+
+## Implementation notes (WS-A6)
+
+WS-A6 builds grants and borrows (B, N) in five slices on M4.0. Where the record left a choice or
+the code showed it imprecise, the smallest choice the specification allows was taken; the
+departures are listed per slice.
+
+**Slice A6.1 (2026-10-18): the grant table, subtree grants, the slow path, acceptance and return.**
+
+- *Lease indices are known before acceptance.* B.3 step 4 installs the grants and only then
+  accepts the ledger records, while a grant and its record share one `LeaseIdx`. `Ledger::reserve`
+  therefore takes the plan's lease slots out of the slab's free list at reservation
+  (`Reservation::lease_idx(i)`): the tables install the grants under those indices, and
+  `Ledger::accept_lease` fills the records in the same order afterwards, which cannot fail. A
+  reservation dropped unaccepted hands the slots back. The slab and the holders' chain heads grow
+  at reservation, never at acceptance or return.
+- *The holder chain is headed by the holder's pid*, which is known before acceptance (a fork's pid
+  is drawn first, an invocation's is `base + i`), whereas a fork's `ChildIdx` exists only after its
+  record is accepted. `Interpreter::return_all(Holder::Child(idx))` reads the pid from the child
+  record, which lives until `settle_child` frees it, right after `return_all`;
+  `Holder::Invocation` is resolved by an allocation-free sweep of the lease records until WS-F3's
+  scope slab can answer `base_pid + position`. One atomic load (`Ledger::has_leases`) answers
+  every settlement while no lease lives anywhere, so plans without requests take no lock.
+- *A returned record is freed at once*, not when its holder settles (B.6): a stale index — the
+  holder's `BorrowLease`, its context's lease list — reads as returned through the slot's next
+  generation, so nothing needs the record afterwards, and `ledgerCounts` shows only live leases. A
+  sequential-lending record (`LeaseRecord.sequential`, B.7) is kept `Returned` for the next grant
+  (`Ledger::regrant_lease`, which advances its generation) and freed at the operation's end
+  (`Ledger::free_lease`); the API lands now, its use with A6.4.
+- *The return walks without a stack.* `Interpreter::return_lease` is one step of B.6 (the record
+  `Returning`, then — while a lease delegated from it lives — `LeaseReturn::Wait`, else the grant
+  removed under the tables' write lock and the record finished under the lease lock, its waiters
+  and its parent's woken), each lock taken alone (D.1). `return_all` returns every lease of the
+  holder descendant-first by repeatedly returning the leaf reached through first children; every
+  step runs in a `NoAllocZone`, and the executor test below runs it under the debug allocator
+  guard.
+- *Store validation lands with the slow path* (B.4 step 5, listed under A6.2 in N): the verdict of
+  a write admitted by a lease is never cached, and the barrier's slow path validates the stored
+  reference with `Recipient::Owner(domain)` before the store (`Verdict::Lease`). Byte and word
+  stores carry no reference. Primitives use `resolve_object`, whose `Resolution::ValidateStores`
+  tells a bulk writer to validate each reference (`validate_store`); the tag-only `resolve`
+  answers `OwnershipError` for a write under a lease, which it cannot validate. A6.2 moves the
+  primitives' call sites to `resolve_object` with ranges.
+- *Whole-region footprints are a footprint kind* (`FootprintKind::WholeRegion`), not a
+  registration: in no registration list, never unregistered, valid while the region lives.
+- *The issuer's authority* is the owner's, the active turn's, or a lease of the issuer's context
+  that contains the request and whose delegation permits it (B.8: `#readOnly` lends read-only,
+  `#partition` lends disjoint exclusive parts of an exclusive lease or read-only ones); the
+  delegating lease becomes the request's `parent`. A live grant that overlaps a request is
+  compatible when both are read-only or when it is the request's parent lease or one of that
+  lease's ancestors. Requests of one plan conflict when they overlap and one is exclusive
+  (`InvalidFootprint`, §4.16.3) — read-only requests over one footprint may coexist. A lease's
+  holder is suspended where a sub-lease it issued covers the subdivision (B.4 step 3). The shared
+  storage manager's check reads the storage object, so it is the caller's (`GrantRequest.manager`).
+  `mt_core::ErrorCategory` has no `InvalidArgument`; a request that is not a borrow is
+  `InvalidFootprint` (allocation requests are C.1's).
+- `unregister:` of a lent registration answers `BorrowConflict` (§4.13.5) and `retire_region`
+  refuses a region a live grant names (G.3) from this slice on; the other structural refusals of
+  C.8 are A6.2's. `AuthorityTables::lease` and `return_lease`, M1's stubs, are gone.
+- *The checkpoints of a mandatory return* (I) are arrived at by settlement, which WS-F3 owns
+  (`#leaseReturnBeforeAcceptance` during result assembly, `#leaseReturned` after settlement
+  proper); `Interpreter::holds_leases(pid)` tells it whether the settling process holds any.
+- *The API delivered to WS-F3* (B.3, B.6): `Interpreter::validate_borrows` (step 1, read lock),
+  `reserve_borrows` (the tables' part of step 2; the ledger's is the caller's `Plan::leases`),
+  `install_borrows` (step 4, the acceptance point, flushing the issuer's caches), `accept_borrows`
+  (the records, once the holders' records exist) or `establish` for both when they do, answering
+  a `GrantSet`; `return_lease` (an explicit return's step) and `return_all`. A child's
+  `AuthorityContext.leases` starts from `GrantSet::of(pid)`.
+- *Verification.* Rust tests: the lease slab (pre-assigned indices, descendant-first returns that
+  wake the waiting parent, chain unlinking, the sequential record's re-grant), the grant table
+  (exclusive and read-only subtree verdicts, validation order, plan overlaps, live conflicts,
+  delegation with the lender's part suspended, overlap and containment), the barrier (lease reads
+  cached, lease writes validated and never cached, the tag-only `resolve` refusing), and an
+  executor test over the kernel image in which the owner's alias faults while a spawned process
+  holds an exclusive lease, the holder's store of its own private Array is refused, settlement
+  returns the lease and the owner reads the holder's write — also under collector stress at every
+  allocation.

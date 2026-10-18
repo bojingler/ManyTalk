@@ -968,3 +968,164 @@ fn a_busy_actor_or_an_unplain_region_refuses_the_save() {
         "{refused}"
     );
 }
+
+/// ADR-018 B.3, B.4, B.6 (WS-A6, slice A6.1): a lease granted to a spawned process. The owner's
+/// alias into the lent subregion faults while the holder lives (§4.15.4, §4.15.6); the holder
+/// writes there, and a store of its own private object is refused before it lands (B.4 step 5);
+/// the settlement returns the lease without allocating (`return_all`, D.3; the debug guards are
+/// armed), after which the owner reads the holder's write (ADR-015 H3).
+#[test]
+fn a_lease_granted_to_a_spawned_process_returns_at_its_settlement() {
+    lease_to_a_spawned_process(None);
+}
+
+/// The same under collector stress (a collection at every allocation): the grant's oops and
+/// the pinned Array move, the verdicts do not.
+#[test]
+fn a_lease_granted_to_a_spawned_process_survives_collector_stress() {
+    lease_to_a_spawned_process(Some(1));
+}
+
+fn lease_to_a_spawned_process(stress: Option<u32>) {
+    use mt_authority::{Coverage, Delegation, GrantRequest, Principal};
+    use mt_ledger::{GrantClass, Holder, LeaseKind, Plan};
+
+    let mut s = Session::open(1, None);
+    if let Some(every) = stress {
+        s.heap.set_gc_stress_every(every);
+    }
+    // The owner: a process with its home region, a registered subregion and an Array in it.
+    let mut owner = s.interp.new_process(&mut s.heap).expect("owner");
+    let owner_pid = Pid(owner.pid);
+    let region = owner.authority.home.region;
+    let (sub, footprint) = s
+        .interp
+        .authority
+        .register_subregion(
+            Principal::process(owner.pid),
+            owner.authority.home.subdivision,
+        )
+        .unwrap();
+    let array_class = s
+        .interp
+        .well_known_class(mt_core::layout::well_known_classes::ARRAY)
+        .unwrap();
+    let array = s
+        .interp
+        .alloc(
+            &mut s.heap,
+            &mut owner,
+            mt_heap::AllocRequest::pointers(array_class, 2).with_tag(sub.tag()),
+        )
+        .unwrap();
+    s.interp.pinned().push(array);
+    // Processes held outside the scheduler are rooted while others allocate.
+    s.interp.park(owner);
+    // The holder: `self` is the lent Array.
+    let method = s.compile(
+        "self at: 1 put: 42. \
+         ([ self at: 2 put: (Array new: 1). 0 ] on: BoundaryViolation do: [ :e | e return: 5 ]) + 2",
+    );
+    let array = s.interp.pinned()[0];
+    let child = s.interp.spawn(&mut s.heap, array, method, &[]).unwrap();
+    let child_pid = Pid(child.pid);
+    s.interp.park(child);
+    let mut owner = s.interp.unpark(owner_pid.0).unwrap();
+    // B.3: validate, reserve, then the acceptance point.
+    let ledger = Arc::clone(&s.interp.ledger);
+    let mut requests = vec![GrantRequest {
+        kind: LeaseKind::Exclusive,
+        class: GrantClass::Ordinary,
+        delegation: Delegation::None,
+        footprint,
+        region: Some(region),
+        coverage: Coverage::Subtree(sub),
+        holder: child_pid,
+        parent: None,
+        manager: false,
+    }];
+    s.interp
+        .validate_borrows(&owner.authority, &mut requests)
+        .unwrap();
+    let mut reservation = ledger
+        .reserve(Plan {
+            leases: 1,
+            ..Plan::default()
+        })
+        .unwrap();
+    s.interp.reserve_borrows(&requests);
+    s.interp
+        .install_borrows(&mut owner.authority, &mut requests, &reservation)
+        .unwrap();
+    let lease = reservation.lease_idx(0).unwrap();
+    let issuer = owner.authority.clone();
+    // The owner's alias faults while the lease lives. (Every oop is read afresh after a GC
+    // point: the collector moves the image's objects too.)
+    let at = s.interp.symbol_named(&s.heap, "at:").unwrap();
+    let array = s.interp.pinned()[0];
+    s.interp
+        .start_send(
+            &mut s.heap,
+            &mut owner,
+            array,
+            at,
+            &[Oop::small_integer(1).unwrap()],
+        )
+        .unwrap();
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    executor.admit(owner).unwrap();
+    match executor.run_until(owner_pid, Some(10_000_000), None) {
+        Run::Terminated(Termination::Unhandled(e)) => {
+            assert_eq!(s.interp.class_name_of(&s.heap, e), "OwnershipError")
+        }
+        other => panic!("the owner read through its alias: {other:?}"),
+    }
+    // The holder materialises after the acceptance, with its lease in its context.
+    let mut child = s.interp.unpark(child_pid.0).unwrap();
+    child.authority.leases.push(lease);
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    executor.admit(child).unwrap();
+    let idx = s
+        .sched
+        .with_process(child_pid, |p| p.child)
+        .flatten()
+        .unwrap();
+    let set = s
+        .interp
+        .accept_borrows(&issuer, &requests, &mut reservation, |_| Holder::Child(idx));
+    drop(reservation);
+    assert_eq!(set.of(child_pid), vec![lease]);
+    assert_eq!(ledger.counts().leases, 1);
+    assert!(s.interp.holds_leases(child_pid));
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    assert_eq!(
+        executor.run_until(child_pid, Some(10_000_000), None),
+        Run::Done(Oop::small_integer(7).unwrap()),
+        "the holder wrote, and its private Array was refused (5 + 2)"
+    );
+    // The settlement returned the lease (D.3) and freed its record.
+    assert_eq!(ledger.counts().leases, 0);
+    assert!(!s.interp.holds_leases(child_pid));
+    assert!(s.interp.authority.read().grant(lease).is_none());
+    // The owner reads the holder's write; the refused store left the slot as it was.
+    let mut owner = s.sched.take_terminal(owner_pid).unwrap();
+    let at = s.interp.symbol_named(&s.heap, "at:").unwrap();
+    let array = s.interp.pinned()[0];
+    s.interp
+        .start_send(
+            &mut s.heap,
+            &mut owner,
+            array,
+            at,
+            &[Oop::small_integer(1).unwrap()],
+        )
+        .unwrap();
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    executor.readmit(owner).unwrap();
+    assert_eq!(
+        executor.run_until(owner_pid, Some(10_000_000), None),
+        Run::Done(Oop::small_integer(42).unwrap())
+    );
+    let array = s.interp.pinned()[0];
+    assert_eq!(s.heap.slot(array, 1), s.interp.nil());
+}

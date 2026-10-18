@@ -1,19 +1,34 @@
-//! The lease record of structured execution (ADR-018 B.2; §4.15–4.16, §4.21–4.23, §27.6.2,
+//! The lease records of structured execution (ADR-018 B.2; §4.15–4.16, §4.21–4.23, §27.6.2,
 //! §27.6.9): the admission and settlement obligation of one borrow or allocation lease, under
 //! the [`LeaseIdx`] the authority tables' grant entry shares.
 //!
-//! **Slice M4.0 declares the types only** (ADR-018 A.5): no slab holds a `LeaseRecord` yet and
-//! nothing accepts one. [`crate::Plan::leases`] is committed against
-//! [`crate::Capacities::leases`] by [`crate::Ledger::reserve`]; WS-A6 adds the slab, acceptance
-//! and the allocation-free return (B.6), WS-A8 the allocation leases' tree, quota and temporary
-//! footprints (C). Like every record of this crate a lease record holds raw ids only — this crate
-//! depends on `mt-core` alone — and its one oop, the handle, is a ledger root.
+//! **The slab (WS-A6, slice A6.1).** [`Ledger::reserve`](crate::Ledger::reserve) commits a plan's
+//! leases against [`crate::Capacities::leases`] and *takes their slots* at once, so the indices
+//! are known before acceptance ([`crate::Reservation::lease_idx`]): the authority tables install
+//! the grants under them — the acceptance point of B.3 step 4 — and only then does
+//! [`Ledger::accept_lease`](crate::Ledger::accept_lease) fill the records, which cannot fail.
+//! Each record is linked into its holder's chain (`holder_next`, headed by the holder's pid) and
+//! into the lease tree under the lease it was delegated from (`parent`, `first_child`,
+//! `next_sibling`). A return ([`Ledger::begin_lease_return`](crate::Ledger::begin_lease_return),
+//! then [`Ledger::finish_lease_return`](crate::Ledger::finish_lease_return) once the tables
+//! removed the grant) unlinks the record, wakes the processes waiting for it and frees it, all
+//! without allocating (§27.6.8, B.6): every link was secured at acceptance and the chain heads'
+//! capacity at reservation. WS-A8 adds the allocation leases' depth, quota and temporary
+//! footprints (C) on the same records. Like every record of this crate a lease record holds raw
+//! ids only — this crate depends on `mt-core` alone — and its one oop, the handle, is a ledger
+//! root.
+//!
+//! A returned record is freed at once rather than when its holder settles (B.6 keeps it until
+//! then): a stale index — the holder's `BorrowLease` handle, its context's lease list — reads as
+//! returned through the slot's advanced generation, so nothing needs the record afterwards
+//! (ADR-018 "Implementation notes (WS-A6)").
 
+use std::collections::HashMap;
 use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 
-use mt_core::{ActorId, AttemptId, ChildIdx, LeaseIdx, Oop, Pid, ScopeIdx};
+use mt_core::{ActorId, AttemptId, ChildIdx, LeaseIdx, NoAllocZone, Oop, Pid, ScopeIdx};
 
-use crate::WaitList;
+use crate::{Ledger, Reservation, Slab, WaitList, lock};
 
 /// What a lease grants (§4.15.2, §4.21).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -133,6 +148,11 @@ pub struct LeaseRecord {
     /// The `borrow_lease` or `allocation_lease` handle, `Oop::NULL` until materialised (a
     /// ledger root).
     pub handle: Oop,
+    /// Whether a sequential-lending operation reuses the record for every grant (ADR-018 B.7):
+    /// a return keeps it `Returned` for the next grant, which advances its generation
+    /// ([`Ledger::regrant_lease`]), and the operation frees it when it ends
+    /// ([`Ledger::free_lease`]).
+    pub sequential: bool,
 }
 
 impl LeaseRecord {
@@ -144,6 +164,510 @@ impl LeaseRecord {
     /// Visits the record's oops.
     pub fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
         visitor(&mut self.handle);
+    }
+}
+
+/// What [`Ledger::accept_lease`] needs to fill a reserved lease record (ADR-018 B.2, B.3 step
+/// 4).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LeaseInit {
+    /// What the lease grants.
+    pub kind: LeaseKind,
+    /// Ordinary or transaction-local (M5).
+    pub class: GrantClass,
+    /// The designated execution.
+    pub holder: Holder,
+    /// The holder's pid: the head of its chain, which `Interpreter::return_all` walks.
+    pub holder_pid: Pid,
+    /// The issuer.
+    pub issuer: Issuer,
+    /// The `FootprintId` of a borrow; the fresh `SubdivisionId` of an allocation lease.
+    pub footprint: u32,
+    /// The `RegionId` of an allocation lease's destination, or of a borrow's footprint
+    /// (`u32::MAX` for a borrow of shared storage, which has no region).
+    pub destination: u32,
+    /// The remaining redelegation depth (§4.22.12.3).
+    pub depth: u8,
+    /// The lease this one is delegated from (B.8, C.5): its parent in the lease tree.
+    pub parent: Option<LeaseIdx>,
+    /// Whether a sequential-lending operation reuses the record (B.7).
+    pub sequential: bool,
+}
+
+/// A plain copy of a lease record's observable fields (what [`Ledger::lease`] answers; the
+/// record stays behind the table's lock).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct LeaseInfo {
+    /// Lifecycle.
+    pub state: LeaseState,
+    /// What the lease grants.
+    pub kind: LeaseKind,
+    /// Ordinary or transaction-local.
+    pub class: GrantClass,
+    /// The designated execution.
+    pub holder: Holder,
+    /// The holder's pid.
+    pub holder_pid: Pid,
+    /// The issuer.
+    pub issuer: Issuer,
+    /// The footprint (or fresh subdivision) id.
+    pub footprint: u32,
+    /// The destination region id.
+    pub destination: u32,
+    /// The remaining redelegation depth.
+    pub depth: u8,
+    /// The parent in the lease tree.
+    pub parent: Option<LeaseIdx>,
+    /// The first live lease delegated from this one, if any.
+    pub first_child: Option<LeaseIdx>,
+    /// Processes waiting for the lease (or its sub-leases) to return.
+    pub waiters: usize,
+    /// The handle, `Oop::NULL` until materialised.
+    pub handle: Oop,
+}
+
+impl LeaseInfo {
+    fn of(record: &LeaseRecord) -> LeaseInfo {
+        LeaseInfo {
+            state: record.state(),
+            kind: record.kind,
+            class: record.class,
+            holder: record.holder,
+            holder_pid: record.holder_pid,
+            issuer: record.issuer,
+            footprint: record.footprint,
+            destination: record.destination,
+            depth: record.depth,
+            parent: record.parent,
+            first_child: record.first_child,
+            waiters: record.waiters.len(),
+            handle: record.handle,
+        }
+    }
+}
+
+/// The first step of a return (ADR-018 B.6; [`Ledger::begin_lease_return`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReturnStep {
+    /// The index is stale or the lease already returned: nothing to do (a second return is a
+    /// no-op, §4.16.1).
+    Returned,
+    /// The lease is `Returning` and a lease delegated from it still lives: the returner waits
+    /// for it (`WaitReason::Lease`) and tries again.
+    Wait(LeaseIdx),
+    /// The lease is `Returning` and nothing lives beneath it: the tables may remove its grant,
+    /// then [`Ledger::finish_lease_return`] completes the return.
+    Ready,
+}
+
+/// The lease records (ADR-018 B.2, D.1): the slab, the slots reservations took and have not
+/// filled, and the head of each holder's chain by pid. Behind the ledger's lease lock.
+#[derive(Debug, Default)]
+pub(crate) struct LeaseTable {
+    pub(crate) slab: Slab<LeaseRecord>,
+    /// Slots taken by reservations and not yet filled.
+    pub(crate) reserved: u32,
+    /// The first lease of each holder (by pid), the head of its `holder_next` chain. Its
+    /// capacity covers every live and reserved lease, so acceptance never grows it.
+    heads: HashMap<u64, LeaseIdx>,
+}
+
+impl LeaseTable {
+    fn get(&self, idx: LeaseIdx) -> Option<&LeaseRecord> {
+        self.slab.get(idx.slot, idx.generation)
+    }
+
+    fn get_mut(&mut self, idx: LeaseIdx) -> Option<&mut LeaseRecord> {
+        self.slab.get_mut(idx.slot, idx.generation)
+    }
+
+    /// Makes `idx` the head of `pid`'s chain: an existing key is overwritten, a new one fits the
+    /// capacity reserved with the lease's slot. Allocates nothing.
+    fn set_head(&mut self, pid: Pid, idx: LeaseIdx) {
+        match self.heads.get_mut(&pid.0) {
+            Some(head) => *head = idx,
+            None => {
+                self.heads.insert(pid.0, idx);
+            }
+        }
+    }
+
+    /// Unlinks `idx` (of holder `pid`) from its holder's chain. Allocates nothing.
+    fn unlink_holder(&mut self, idx: LeaseIdx, pid: Pid) {
+        let next = self.get(idx).and_then(|r| r.holder_next);
+        let Some(head) = self.heads.get(&pid.0).copied() else {
+            return;
+        };
+        if head == idx {
+            match next {
+                Some(next) => self.set_head(pid, next),
+                None => {
+                    self.heads.remove(&pid.0);
+                }
+            }
+            return;
+        }
+        let mut at = head;
+        while let Some(record) = self.get(at) {
+            match record.holder_next {
+                Some(n) if n == idx => {
+                    if let Some(record) = self.get_mut(at) {
+                        record.holder_next = next;
+                    }
+                    return;
+                }
+                Some(n) => at = n,
+                None => return,
+            }
+        }
+    }
+
+    /// Unlinks `idx` from the children of `parent`. Allocates nothing.
+    fn unlink_parent(&mut self, idx: LeaseIdx, parent: LeaseIdx) {
+        let next = self.get(idx).and_then(|r| r.next_sibling);
+        let Some(first) = self.get(parent).and_then(|r| r.first_child) else {
+            return;
+        };
+        if first == idx {
+            if let Some(p) = self.get_mut(parent) {
+                p.first_child = next;
+            }
+            return;
+        }
+        let mut at = first;
+        while let Some(record) = self.get(at) {
+            match record.next_sibling {
+                Some(n) if n == idx => {
+                    if let Some(record) = self.get_mut(at) {
+                        record.next_sibling = next;
+                    }
+                    return;
+                }
+                Some(n) => at = n,
+                None => return,
+            }
+        }
+    }
+}
+
+impl Ledger {
+    /// Takes `n` lease slots for a reservation (ADR-018 B.3), growing the slab and the chain
+    /// heads first, so that neither grows at acceptance; answers their indices in order.
+    pub(crate) fn take_lease_slots(&self, n: u32) -> Vec<LeaseIdx> {
+        let mut slots = Vec::with_capacity(n as usize);
+        let mut table = lock(&self.leases);
+        let total = table.slab.len() + table.reserved as usize + n as usize;
+        table.slab.ensure_capacity(total);
+        table.reserved += n;
+        let heads = table.heads.len();
+        table.heads.reserve(total.saturating_sub(heads));
+        for _ in 0..n {
+            let (slot, generation) = table
+                .slab
+                .take_free()
+                .expect("the slab grew to cover the reservation");
+            slots.push(LeaseIdx::new(slot, generation));
+        }
+        slots
+    }
+
+    /// Fills the next lease slot `reservation` took (ADR-018 B.3 step 4, after the tables
+    /// installed the grant under its index) with an `Active` record, linked into its holder's
+    /// chain and under its parent lease, and answers its index — the one
+    /// [`Reservation::lease_idx`] answered for it. Cannot fail and allocates nothing.
+    ///
+    /// # Panics
+    ///
+    /// When `reservation` holds no lease capacity, or the parent lease no longer lives (a
+    /// programming error: a delegated lease is accepted while its issuer holds the parent).
+    pub fn accept_lease(&self, reservation: &mut Reservation<'_>, init: LeaseInit) -> LeaseIdx {
+        assert!(
+            reservation.leases > 0,
+            "accept_lease without a reserved lease record"
+        );
+        let idx = reservation.lease_slots[reservation.leases_accepted];
+        let mut table = lock(&self.leases);
+        let holder_next = table.heads.get(&init.holder_pid.0).copied();
+        let next_sibling = init.parent.map(|parent| {
+            table
+                .get(parent)
+                .expect("the parent lease lives while a delegation is accepted")
+                .first_child
+        });
+        let record = LeaseRecord {
+            state: AtomicU8::new(LeaseState::Active as u8),
+            kind: init.kind,
+            class: init.class,
+            holder: init.holder,
+            holder_pid: init.holder_pid,
+            issuer: init.issuer,
+            footprint: init.footprint,
+            destination: init.destination,
+            depth: init.depth,
+            quota: None,
+            quota_words: AtomicU64::new(0),
+            parent: init.parent,
+            first_child: None,
+            next_sibling: next_sibling.flatten(),
+            holder_next,
+            temporaries: None,
+            saved_version: 0,
+            waiters: WaitList::new(),
+            handle: Oop::NULL,
+            sequential: init.sequential,
+        };
+        let filled = table.slab.insert_taken(idx.slot, idx.generation, record);
+        debug_assert!(
+            filled,
+            "a reserved lease slot is empty under its generation"
+        );
+        if let Some(parent) = init.parent
+            && let Some(p) = table.get_mut(parent)
+        {
+            p.first_child = Some(idx);
+        }
+        table.set_head(init.holder_pid, idx);
+        table.reserved = table.reserved.saturating_sub(1);
+        drop(table);
+        reservation.leases -= 1;
+        reservation.leases_accepted += 1;
+        idx
+    }
+
+    /// A copy of the observable fields of lease `idx`, or `None` for a stale index (returned).
+    pub fn lease(&self, idx: LeaseIdx) -> Option<LeaseInfo> {
+        self.with_lease(idx, LeaseInfo::of)
+    }
+
+    /// Runs `f` on lease `idx` under the lease lock.
+    pub fn with_lease<R>(&self, idx: LeaseIdx, f: impl FnOnce(&LeaseRecord) -> R) -> Option<R> {
+        lock(&self.leases).get(idx).map(f)
+    }
+
+    /// Runs `f` on lease `idx`, mutably, under the lease lock.
+    pub fn with_lease_mut<R>(
+        &self,
+        idx: LeaseIdx,
+        f: impl FnOnce(&mut LeaseRecord) -> R,
+    ) -> Option<R> {
+        lock(&self.leases).get_mut(idx).map(f)
+    }
+
+    /// Records `handle` (a `borrow_lease` or `allocation_lease`) as lease `idx`'s handle, a
+    /// ledger root; `false` for a stale index.
+    pub fn set_lease_handle(&self, idx: LeaseIdx, handle: Oop) -> bool {
+        self.with_lease_mut(idx, |r| r.handle = handle).is_some()
+    }
+
+    /// Whether any lease record lives or is reserved: one atomic load, so the settlement of a
+    /// holder without leases — every child of a plan without requests — takes no lock
+    /// (ADR-018 B.3: such operations "touch the grant table not at all").
+    pub fn has_leases(&self) -> bool {
+        self.committed_leases.load(Ordering::Acquire) > 0
+    }
+
+    /// The newest live lease holder `pid` holds (the head of its chain), if any.
+    pub fn first_lease_of(&self, pid: Pid) -> Option<LeaseIdx> {
+        if !self.has_leases() {
+            return None;
+        }
+        lock(&self.leases).heads.get(&pid.0).copied()
+    }
+
+    /// The live leases holder `pid` holds, newest first. Allocates the answer (diagnostics and
+    /// tests; a return walks the chain without allocating).
+    pub fn leases_of(&self, pid: Pid) -> Vec<LeaseIdx> {
+        let table = lock(&self.leases);
+        let mut out = Vec::new();
+        let mut at = table.heads.get(&pid.0).copied();
+        while let Some(idx) = at {
+            out.push(idx);
+            at = table.get(idx).and_then(|r| r.holder_next);
+        }
+        out
+    }
+
+    /// The pid of `holder`, read from a live lease it holds (an invocation, which has no child
+    /// record to read it from); `None` when it holds none. Allocates nothing.
+    pub fn lease_holder_pid(&self, holder: Holder) -> Option<Pid> {
+        let mut table = lock(&self.leases);
+        let mut found = None;
+        table.slab.sweep(|_, _, record| {
+            if found.is_none() && record.holder == holder {
+                found = Some(record.holder_pid);
+            }
+            false
+        });
+        found
+    }
+
+    /// The live lease records in slot order with their indices (diagnostics: `RuntimeDiagnostics
+    /// leases`, `OwnedRegion grants`). Allocates the answer.
+    pub fn live_leases(&self) -> Vec<(LeaseIdx, LeaseInfo)> {
+        let mut table = lock(&self.leases);
+        let mut out = Vec::with_capacity(table.slab.len());
+        table.slab.sweep(|slot, generation, record| {
+            out.push((LeaseIdx::new(slot, generation), LeaseInfo::of(record)));
+            false
+        });
+        out
+    }
+
+    /// How many leases lie between lease `idx` and the root of its lease tree (0 for a lease
+    /// its footprint's owner issued); `None` for a stale index.
+    pub fn lease_depth(&self, idx: LeaseIdx) -> Option<u32> {
+        let table = lock(&self.leases);
+        let mut depth = 0;
+        let mut at = table.get(idx)?.parent;
+        while let Some(parent) = at {
+            depth += 1;
+            at = table.get(parent).and_then(|r| r.parent);
+        }
+        Some(depth)
+    }
+
+    /// The lease reached from `idx` by following first children down to a lease nothing lives
+    /// beneath: the next lease a descendant-first return returns (ADR-018 B.6, D.3). Allocates
+    /// nothing — a naive walk would push a traversal stack (§27.6.8, X-27.6.10-05's concern).
+    pub fn deepest_first_descendant(&self, idx: LeaseIdx) -> LeaseIdx {
+        let table = lock(&self.leases);
+        let mut at = idx;
+        while let Some(child) = table.get(at).and_then(|r| r.first_child) {
+            at = child;
+        }
+        at
+    }
+
+    /// The first step of a return (ADR-018 B.6): an `Active` lease becomes `Returning`, which
+    /// forbids new delegation under it; answers whether the return may proceed or must first
+    /// wait for a lease delegated from it. Idempotent for a lease already `Returning`; a stale
+    /// index or a returned lease answers [`ReturnStep::Returned`]. Allocates nothing.
+    pub fn begin_lease_return(&self, idx: LeaseIdx) -> ReturnStep {
+        let _zone = NoAllocZone::enter();
+        let table = lock(&self.leases);
+        let Some(record) = table.get(idx) else {
+            return ReturnStep::Returned;
+        };
+        match record.state() {
+            LeaseState::Returned | LeaseState::Reserved => return ReturnStep::Returned,
+            LeaseState::Active => record
+                .state
+                .store(LeaseState::Returning as u8, Ordering::Release),
+            LeaseState::Returning => {}
+        }
+        match record.first_child {
+            Some(child) => ReturnStep::Wait(child),
+            None => ReturnStep::Ready,
+        }
+    }
+
+    /// Records `pid` as waiting for the leases delegated from `idx` to return (B.6's managed
+    /// wait); `false` for a stale index or a lease nothing lives beneath any more, in which case
+    /// the caller tries the return again instead of parking.
+    pub fn push_lease_waiter(&self, idx: LeaseIdx, pid: Pid) -> bool {
+        self.with_lease_mut(idx, |r| {
+            if r.first_child.is_none() {
+                return false;
+            }
+            r.waiters.push(pid);
+            true
+        })
+        .unwrap_or(false)
+    }
+
+    /// The last step of a return (ADR-018 B.6), after the tables removed the grant: the record
+    /// becomes `Returned`, leaves its holder's chain and its parent's children, and is freed —
+    /// or, for a sequential-lending record, kept `Returned` for the next grant. The processes
+    /// waiting on it and on its parent (a returner waiting for its sub-leases) are handed to
+    /// `wake` after the lock is released. Answers `false` for a stale index, or a lease that is
+    /// not `Returning` or still has a live sub-lease. Allocates nothing (§27.6.8): the record and
+    /// every link were secured at acceptance.
+    pub fn finish_lease_return(&self, idx: LeaseIdx, mut wake: impl FnMut(&mut WaitList)) -> bool {
+        let _zone = NoAllocZone::enter();
+        let mut table = lock(&self.leases);
+        let Some(record) = table.get(idx) else {
+            return false;
+        };
+        if record.state() != LeaseState::Returning || record.first_child.is_some() {
+            return false;
+        }
+        let (pid, parent, sequential) = (record.holder_pid, record.parent, record.sequential);
+        table.unlink_holder(idx, pid);
+        if let Some(parent) = parent {
+            table.unlink_parent(idx, parent);
+        }
+        let mut own = WaitList::new();
+        let mut parents = WaitList::new();
+        if let Some(record) = table.get_mut(idx) {
+            record
+                .state
+                .store(LeaseState::Returned as u8, Ordering::Release);
+            record.holder_next = None;
+            record.next_sibling = None;
+            std::mem::swap(&mut own, &mut record.waiters);
+        }
+        if let Some(parent) = parent
+            && let Some(p) = table.get_mut(parent)
+        {
+            std::mem::swap(&mut parents, &mut p.waiters);
+        }
+        let freed = !sequential && table.slab.remove(idx.slot, idx.generation).is_some();
+        drop(table);
+        if freed {
+            self.committed_leases.fetch_sub(1, Ordering::AcqRel);
+        }
+        wake(&mut own);
+        wake(&mut parents);
+        true
+    }
+
+    /// Grants the reused record of a sequential-lending operation once more (ADR-018 B.7): a
+    /// `Returned` sequential record becomes `Active` for `holder` under the slot's next
+    /// generation, so a predecessor's handle, which names the earlier generation, reads as
+    /// returned. Answers the new index; `None` for a stale index or a record that is not a
+    /// returned sequential one. Allocates nothing: the record and its chain head's capacity were
+    /// secured at the operation's admission.
+    pub fn regrant_lease(
+        &self,
+        idx: LeaseIdx,
+        holder: Holder,
+        holder_pid: Pid,
+    ) -> Option<LeaseIdx> {
+        let _zone = NoAllocZone::enter();
+        let mut table = lock(&self.leases);
+        let record = table.get(idx)?;
+        if !record.sequential || record.state() != LeaseState::Returned {
+            return None;
+        }
+        let generation = table.slab.bump_generation(idx.slot, idx.generation)?;
+        let next = LeaseIdx::new(idx.slot, generation);
+        let holder_next = table.heads.get(&holder_pid.0).copied();
+        let record = table.get_mut(next)?;
+        record.holder = holder;
+        record.holder_pid = holder_pid;
+        record.holder_next = holder_next;
+        record.handle = Oop::NULL;
+        record
+            .state
+            .store(LeaseState::Active as u8, Ordering::Release);
+        table.set_head(holder_pid, next);
+        Some(next)
+    }
+
+    /// Frees a kept `Returned` lease record (a sequential-lending operation's, when it ends;
+    /// ADR-018 B.7); `false` for a stale index or a record still in use. Allocates nothing.
+    pub fn free_lease(&self, idx: LeaseIdx) -> bool {
+        let _zone = NoAllocZone::enter();
+        let mut table = lock(&self.leases);
+        let returned = table
+            .get(idx)
+            .is_some_and(|r| r.state() == LeaseState::Returned);
+        let freed = returned && table.slab.remove(idx.slot, idx.generation).is_some();
+        drop(table);
+        if freed {
+            self.committed_leases.fetch_sub(1, Ordering::AcqRel);
+        }
+        freed
     }
 }
 
@@ -176,6 +700,7 @@ mod tests {
             saved_version: 0,
             waiters: WaitList::new(),
             handle: Oop::small_integer(5).unwrap(),
+            sequential: false,
         };
         assert_eq!(record.state(), LeaseState::Active);
         record
@@ -195,5 +720,189 @@ mod tests {
         let mut visited = 0;
         record.trace(&mut |_| visited += 1);
         assert_eq!(visited, 1, "the handle is the record's only oop");
+    }
+
+    fn init(holder_pid: u64, parent: Option<LeaseIdx>) -> LeaseInit {
+        LeaseInit {
+            kind: LeaseKind::Exclusive,
+            class: GrantClass::Ordinary,
+            holder: Holder::Child(ChildIdx::new(holder_pid as u32, 0)),
+            holder_pid: Pid(holder_pid),
+            issuer: match parent {
+                Some(p) => Issuer::Lease(p),
+                None => Issuer::Owner {
+                    pid: Pid(1),
+                    actor: None,
+                },
+            },
+            footprint: 3,
+            destination: 2,
+            depth: 0,
+            parent,
+            sequential: false,
+        }
+    }
+
+    fn plan(leases: u32) -> crate::Plan {
+        crate::Plan {
+            leases,
+            ..crate::Plan::default()
+        }
+    }
+
+    #[test]
+    fn reserved_lease_indices_are_known_before_acceptance_and_answered_in_order() {
+        // ADR-018 B.3 step 4: the grants are installed under the indices first, then the records
+        // are filled; an unaccepted slot goes back at release.
+        let ledger = Ledger::default();
+        let mut r = ledger.reserve(plan(3)).unwrap();
+        let indices: Vec<LeaseIdx> = (0..3).map(|i| r.lease_idx(i).unwrap()).collect();
+        assert_eq!(r.lease_idx(3), None);
+        assert_eq!(r.lease_indices(), &indices[..]);
+        assert_eq!(ledger.counts().reserved_leases, 3);
+        let a = ledger.accept_lease(&mut r, init(10, None));
+        let b = ledger.accept_lease(&mut r, init(10, None));
+        assert_eq!((a, b), (indices[0], indices[1]));
+        assert_eq!((r.leases(), ledger.counts().leases), (1, 2));
+        drop(r);
+        let counts = ledger.counts();
+        assert_eq!(
+            (
+                counts.leases,
+                counts.reserved_leases,
+                counts.leases_capacity
+            ),
+            (2, 0, 16_384)
+        );
+        assert_eq!(ledger.leases_of(Pid(10)), vec![b, a], "newest first");
+        assert_eq!(ledger.first_lease_of(Pid(10)), Some(b));
+        assert_eq!(ledger.first_lease_of(Pid(11)), None);
+        // The released slot is free again: the next reservation reuses it.
+        let r = ledger.reserve(plan(1)).unwrap();
+        assert_eq!(r.lease_idx(0), Some(indices[2]));
+    }
+
+    #[test]
+    fn a_return_waits_for_sub_leases_then_unlinks_wakes_and_frees_without_allocating() {
+        // ADR-018 B.6, B.8: descendant-first, allocation-free (the NoAllocZone guard of
+        // `mt_heap::guard` is not linked here, but every step enters a zone).
+        let ledger = Ledger::default();
+        let mut r = ledger.reserve(plan(3)).unwrap();
+        let root = ledger.accept_lease(&mut r, init(20, None));
+        let left = ledger.accept_lease(&mut r, init(21, Some(root)));
+        let right = ledger.accept_lease(&mut r, init(22, Some(root)));
+        drop(r);
+        assert_eq!(ledger.lease(root).unwrap().first_child, Some(right));
+        assert_eq!(ledger.lease_depth(left), Some(1));
+        assert_eq!(ledger.deepest_first_descendant(root), right);
+        // The root's holder returns first: it must wait for both sub-leases.
+        assert_eq!(ledger.begin_lease_return(root), ReturnStep::Wait(right));
+        assert!(ledger.push_lease_waiter(root, Pid(20)));
+        assert_eq!(ledger.lease(root).unwrap().state, LeaseState::Returning);
+        assert!(
+            !ledger.finish_lease_return(root, |_| {}),
+            "never while a sub-lease lives"
+        );
+        assert_eq!(ledger.begin_lease_return(right), ReturnStep::Ready);
+        let mut woken = Vec::new();
+        assert!(ledger.finish_lease_return(right, |w| woken.extend(w.drain())));
+        assert_eq!(woken, vec![Pid(20)], "the waiting parent holder is woken");
+        assert_eq!(ledger.lease(right), None, "freed: a stale index");
+        assert_eq!(ledger.begin_lease_return(right), ReturnStep::Returned);
+        assert_eq!(ledger.lease(root).unwrap().first_child, Some(left));
+        assert_eq!(ledger.begin_lease_return(left), ReturnStep::Ready);
+        assert!(ledger.finish_lease_return(left, |_| {}));
+        assert_eq!(ledger.begin_lease_return(root), ReturnStep::Ready);
+        assert!(ledger.finish_lease_return(root, |_| {}));
+        assert!(!ledger.finish_lease_return(root, |_| {}), "once");
+        let counts = ledger.counts();
+        assert_eq!((counts.leases, counts.reserved_leases), (0, 0));
+        assert!(!ledger.has_leases());
+        assert!(ledger.leases_of(Pid(20)).is_empty() && ledger.leases_of(Pid(21)).is_empty());
+    }
+
+    #[test]
+    fn holder_chains_unlink_any_member() {
+        let ledger = Ledger::default();
+        let mut r = ledger.reserve(plan(3)).unwrap();
+        let first = ledger.accept_lease(&mut r, init(30, None));
+        let middle = ledger.accept_lease(&mut r, init(30, None));
+        let last = ledger.accept_lease(&mut r, init(30, None));
+        drop(r);
+        assert_eq!(ledger.leases_of(Pid(30)), vec![last, middle, first]);
+        for (idx, rest) in [
+            (middle, vec![last, first]),
+            (last, vec![first]),
+            (first, vec![]),
+        ] {
+            assert_eq!(ledger.begin_lease_return(idx), ReturnStep::Ready);
+            assert!(ledger.finish_lease_return(idx, |_| {}));
+            assert_eq!(ledger.leases_of(Pid(30)), rest);
+        }
+        assert_eq!(ledger.first_lease_of(Pid(30)), None);
+    }
+
+    #[test]
+    fn a_sequential_record_is_regranted_under_the_next_generation_and_freed_at_the_end() {
+        // ADR-018 B.7: one record for every grant; a predecessor's index reads as returned.
+        let ledger = Ledger::default();
+        let mut r = ledger.reserve(plan(1)).unwrap();
+        let first = ledger.accept_lease(
+            &mut r,
+            LeaseInit {
+                sequential: true,
+                ..init(40, None)
+            },
+        );
+        drop(r);
+        assert_eq!(
+            ledger.regrant_lease(first, Holder::Child(ChildIdx::new(41, 0)), Pid(41)),
+            None,
+            "only a returned record is granted again"
+        );
+        assert_eq!(ledger.begin_lease_return(first), ReturnStep::Ready);
+        assert!(ledger.finish_lease_return(first, |_| {}));
+        assert_eq!(
+            ledger.lease(first).unwrap().state,
+            LeaseState::Returned,
+            "kept for the next grant"
+        );
+        assert_eq!(ledger.counts().leases, 1);
+        let second = ledger
+            .regrant_lease(first, Holder::Child(ChildIdx::new(41, 0)), Pid(41))
+            .unwrap();
+        assert_eq!(second.slot, first.slot);
+        assert_ne!(second.generation, first.generation);
+        assert_eq!(
+            ledger.lease(first),
+            None,
+            "the predecessor's index is stale"
+        );
+        let info = ledger.lease(second).unwrap();
+        assert_eq!((info.state, info.holder_pid), (LeaseState::Active, Pid(41)));
+        assert_eq!(ledger.leases_of(Pid(40)), vec![]);
+        assert_eq!(ledger.leases_of(Pid(41)), vec![second]);
+        assert!(!ledger.free_lease(second), "not while active");
+        assert_eq!(ledger.begin_lease_return(second), ReturnStep::Ready);
+        assert!(ledger.finish_lease_return(second, |_| {}));
+        assert!(ledger.free_lease(second));
+        assert_eq!(ledger.counts().leases, 0);
+        assert!(!ledger.has_leases());
+    }
+
+    #[test]
+    fn lease_handles_are_ledger_roots() {
+        let ledger = Ledger::default();
+        let mut r = ledger.reserve(plan(1)).unwrap();
+        let idx = ledger.accept_lease(&mut r, init(50, None));
+        drop(r);
+        let handle = Oop::small_integer(77).unwrap();
+        assert!(ledger.set_lease_handle(idx, handle));
+        let mut seen = Vec::new();
+        ledger.trace_roots(&mut |o| seen.push(*o));
+        assert!(seen.contains(&handle));
+        assert_eq!(ledger.live_leases().len(), 1);
+        assert_eq!(ledger.live_leases()[0].0, idx);
+        assert_eq!(ledger.live_leases()[0].1.handle, handle);
     }
 }

@@ -11,6 +11,7 @@ use mt_heap::Heap;
 
 use crate::boundary::{self, Mode, Recipient, Violation};
 use crate::context::{Access, AuthorityContext};
+use crate::grants::Verdict;
 use crate::shared_tables::SharedTables;
 
 /// A token proving that the caller is a trusted runtime path (a primitive implementation or
@@ -79,15 +80,23 @@ fn word_ok(heap: &Heap, oop: Oop, index: usize) -> bool {
     oop.is_reference() && heap.format(oop) == Format::Words && index < heap.len(oop)
 }
 
+/// What a write stores, for the slow path (ADR-018 B.4 step 5): a write admitted by a lease
+/// validates the stored reference against the domain that owns the target. `None` for reads and
+/// for byte and word stores, which store no reference.
+type Stored<'h> = Option<(&'h Heap, Oop)>;
+
 /// The dispatch of ADR-002 on the H1 tag for an application-level access. `Ok(())` means the
 /// physical access may proceed now; `Err(Denied::Retry)` means the cache was refilled and the
-/// caller must re-execute; `Err(Denied::Fault(_))` is a refusal.
+/// caller must re-execute; `Err(Denied::Fault(_))` is a refusal. A write under a lease is never
+/// cached (ADR-018 B.4 step 5): every such write reaches the slow path, which validates `stored`
+/// and answers `Ok(())` for this one access.
 #[inline]
 fn dispatch(
     tables: &SharedTables,
     ctx: &mut AuthorityContext,
     tag: Tag,
     op: Access,
+    stored: Stored<'_>,
 ) -> Result<(), Denied> {
     if tag == Tag::VALUE {
         return match op {
@@ -107,7 +116,34 @@ fn dispatch(
     if ctx.permits(tag, op) {
         return Ok(());
     }
-    Err(barrier_miss(tables, ctx, tag, op))
+    match barrier_miss(tables, ctx, tag, op, stored) {
+        Miss::Retry => Err(Denied::Retry),
+        Miss::Proceed => Ok(()),
+        Miss::Fault(fault) => Err(Denied::Fault(fault)),
+    }
+}
+
+/// The answer of the slow path.
+enum Miss {
+    /// The verdict was cached; re-execute the access (it will hit).
+    Retry,
+    /// Admitted for this one access, not cached (a write under a lease, its stored value
+    /// validated).
+    Proceed,
+    /// Refused.
+    Fault(AccessFault),
+}
+
+/// How a primitive may perform a bulk access [`resolve_object`] admitted (ADR-018 B.4 steps 4–5).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Resolution {
+    /// Every access of the requested kind is admitted as is (ownership, a read under a lease, a
+    /// value, region 0 — whose stores the primitive validates as before).
+    Plain,
+    /// A write under a lease into storage of this domain: every reference the primitive stores
+    /// must first pass `boundary::validate(.., Recipient::Owner(domain), ..)`; immediates and
+    /// reference-free values pass at once, and bytes and words store no reference.
+    ValidateStores(crate::tables::Domain),
 }
 
 /// The shared branch of the barrier for writes (ADR-011 E.3): a value stored into a region-0
@@ -131,30 +167,121 @@ pub fn shared_store_check(
 }
 
 /// The slow path: one cold out-of-line call that refills the per-operation set and reports
-/// `Retry`, or a self-contained denial. Kept out of line so the fast path spills nothing.
+/// `Retry`, admits one uncached write under a lease after validating what it stores, or a
+/// self-contained denial. Kept out of line so the fast path spills nothing.
 #[cold]
 #[inline(never)]
-fn barrier_miss(tables: &SharedTables, ctx: &mut AuthorityContext, tag: Tag, op: Access) -> Denied {
-    match tables.check(ctx, tag, op) {
-        Ok(()) => {
+fn barrier_miss(
+    tables: &SharedTables,
+    ctx: &mut AuthorityContext,
+    tag: Tag,
+    op: Access,
+    stored: Stored<'_>,
+) -> Miss {
+    match tables.verdict(ctx, tag, op) {
+        Ok(Verdict::Owner) => {
             ctx.admit(tag, op);
-            Denied::Retry
+            Miss::Retry
         }
-        Err(fault) => Denied::Fault(fault),
+        Ok(Verdict::Lease(_)) if op == Access::Read => {
+            ctx.admit(tag, Access::Read);
+            Miss::Retry
+        }
+        Ok(Verdict::Lease(domain)) => {
+            // B.4 step 5: what a lease installs belongs to the destination's graph.
+            if let Some((heap, value)) = stored
+                && let Err(violation) = boundary::validate(
+                    heap,
+                    tables,
+                    value,
+                    Recipient::Owner(domain),
+                    Mode::RepeatedSharing,
+                )
+            {
+                return Miss::Fault(AccessFault::Boundary(violation));
+            }
+            Miss::Proceed
+        }
+        Err(fault) => Miss::Fault(fault),
     }
 }
 
 /// Runs the slow path for `tag` and `op` inline (for primitives, which are not dispatch-bound):
-/// `Ok` after a refill, or the fault.
+/// `Ok` after a refill, or the fault. A tag-only check cannot honour what a bulk write under a
+/// lease must do per stored reference (ADR-018 B.4 step 5), so such a write answers
+/// `OwnershipError` here: primitives that hold the object use [`resolve_object`].
 pub fn resolve(
     tables: &SharedTables,
     ctx: &mut AuthorityContext,
     tag: Tag,
     op: Access,
 ) -> Result<(), AccessFault> {
-    match dispatch(tables, ctx, tag, op) {
+    match dispatch(tables, ctx, tag, op, None) {
+        Ok(()) if op == Access::Write && !ctx.permits(tag, op) && is_dynamic(tag) => {
+            Err(AccessFault::Ownership)
+        }
         Ok(()) | Err(Denied::Retry) => Ok(()),
         Err(Denied::Fault(f)) => Err(f),
+    }
+}
+
+/// Whether `tag` names a run-time subdivision (neither reserved nor region 0).
+fn is_dynamic(tag: Tag) -> bool {
+    tag != Tag::VALUE && tag != Tag::RUNTIME && tag.0 != IMAGE_SHARED_TAG
+}
+
+/// [`resolve`] for a bulk access of the whole of `oop` by a primitive (ADR-018 B.4): the
+/// object's tag is resolved for `op`, and a write under a lease answers
+/// [`Resolution::ValidateStores`], which the primitive honours for every reference it stores.
+/// An immediate answers [`Resolution::Plain`] (it has no storage to protect).
+pub fn resolve_object(
+    tables: &SharedTables,
+    ctx: &mut AuthorityContext,
+    heap: &Heap,
+    oop: Oop,
+    op: Access,
+) -> Result<Resolution, AccessFault> {
+    if !oop.is_reference() {
+        return Ok(Resolution::Plain);
+    }
+    let tag = heap.tag(oop);
+    if !is_dynamic(tag) || ctx.permits(tag, op) {
+        return match dispatch(tables, ctx, tag, op, None) {
+            Ok(()) | Err(Denied::Retry) => Ok(Resolution::Plain),
+            Err(Denied::Fault(f)) => Err(f),
+        };
+    }
+    match tables.verdict(ctx, tag, op)? {
+        Verdict::Owner => {
+            ctx.admit(tag, op);
+            Ok(Resolution::Plain)
+        }
+        Verdict::Lease(_) if op == Access::Read => {
+            ctx.admit(tag, Access::Read);
+            Ok(Resolution::Plain)
+        }
+        Verdict::Lease(domain) => Ok(Resolution::ValidateStores(domain)),
+    }
+}
+
+/// Validates `value` for a store under `resolution` (ADR-018 B.4 step 5): nothing to do for
+/// [`Resolution::Plain`]; `Recipient::Owner(domain)` for [`Resolution::ValidateStores`].
+pub fn validate_store(
+    tables: &SharedTables,
+    heap: &Heap,
+    resolution: Resolution,
+    value: Oop,
+) -> Result<(), AccessFault> {
+    match resolution {
+        Resolution::Plain => Ok(()),
+        Resolution::ValidateStores(domain) => boundary::validate(
+            heap,
+            tables,
+            value,
+            Recipient::Owner(domain),
+            Mode::RepeatedSharing,
+        )
+        .map_err(AccessFault::Boundary),
     }
 }
 
@@ -171,7 +298,7 @@ pub fn read_slot(
         return Err(Denied::Fault(AccessFault::NoSuchSlot));
     }
     let tag = heap.tag(oop);
-    dispatch(tables, ctx, tag, Access::Read)?;
+    dispatch(tables, ctx, tag, Access::Read, None)?;
     if tag.0 == IMAGE_SHARED_TAG {
         // Region 0 is shared storage (`var` class variables, class-side cells, `#globals`
         // instances): one sequentially consistent load, as every shared access (§3.3–3.4,
@@ -195,7 +322,7 @@ pub fn write_slot(
         return Err(Denied::Fault(AccessFault::NoSuchSlot));
     }
     let tag = heap.tag(oop);
-    dispatch(tables, ctx, tag, Access::Write)?;
+    dispatch(tables, ctx, tag, Access::Write, Some((heap, value)))?;
     if tag.0 == IMAGE_SHARED_TAG {
         shared_store_check(tables, heap, value).map_err(Denied::Fault)?;
         heap.set_slot_seqcst(oop, index, value);
@@ -258,7 +385,7 @@ pub fn read_byte(
     if !byte_ok(heap, oop, index) {
         return Err(Denied::Fault(AccessFault::NoSuchSlot));
     }
-    dispatch(tables, ctx, heap.tag(oop), Access::Read)?;
+    dispatch(tables, ctx, heap.tag(oop), Access::Read, None)?;
     Ok(heap.byte(oop, index))
 }
 
@@ -274,7 +401,7 @@ pub fn write_byte(
     if !byte_ok(heap, oop, index) {
         return Err(Denied::Fault(AccessFault::NoSuchSlot));
     }
-    dispatch(tables, ctx, heap.tag(oop), Access::Write)?;
+    dispatch(tables, ctx, heap.tag(oop), Access::Write, None)?;
     heap.set_byte(oop, index, value);
     Ok(())
 }
@@ -290,7 +417,7 @@ pub fn read_word(
     if !word_ok(heap, oop, index) {
         return Err(Denied::Fault(AccessFault::NoSuchSlot));
     }
-    dispatch(tables, ctx, heap.tag(oop), Access::Read)?;
+    dispatch(tables, ctx, heap.tag(oop), Access::Read, None)?;
     Ok(heap.word(oop, index))
 }
 
@@ -306,7 +433,7 @@ pub fn write_word(
     if !word_ok(heap, oop, index) {
         return Err(Denied::Fault(AccessFault::NoSuchSlot));
     }
-    dispatch(tables, ctx, heap.tag(oop), Access::Write)?;
+    dispatch(tables, ctx, heap.tag(oop), Access::Write, None)?;
     heap.set_word(oop, index, value);
     Ok(())
 }
@@ -321,7 +448,7 @@ pub fn read_bytes<'h>(
     if !(oop.is_reference() && heap.format(oop) == Format::Bytes) {
         return Err(Denied::Fault(AccessFault::NoSuchSlot));
     }
-    dispatch(tables, ctx, heap.tag(oop), Access::Read)?;
+    dispatch(tables, ctx, heap.tag(oop), Access::Read, None)?;
     Ok(heap.bytes(oop))
 }
 
@@ -717,6 +844,124 @@ mod tests {
         assert_eq!(
             write_byte(&tables, &mut ca, &mut heap, words, 0, 1),
             Err(Denied::Fault(AccessFault::NoSuchSlot))
+        );
+    }
+
+    #[test]
+    fn writes_under_a_lease_are_validated_and_never_cached() {
+        // ADR-018 B.4 steps 3 and 5: the owner's alias faults while the exclusive lease lives;
+        // the holder reads through the cache, but every write reaches the slow path, which
+        // admits the owner's objects and refuses the holder's own private ones before the store.
+        use crate::grants::{Coverage, Delegation, GrantRequest};
+        use mt_core::{LeaseIdx, Pid};
+        use mt_ledger::{GrantClass, LeaseKind};
+        let (tables, mut owner, mut child) = world();
+        let mut heap = heap();
+        let mut roots = RootSet::new();
+        let nil = object(&mut heap, &mut roots, Tag::VALUE, Format::Pointers, 0);
+        heap.set_nil(nil);
+        let region = owner.home.region;
+        let (sub, footprint) = tables
+            .register_subregion(1, owner.home.subdivision)
+            .unwrap();
+        let lent = object(&mut heap, &mut roots, sub.tag(), Format::Pointers, 2);
+        let kept = object(&mut heap, &mut roots, owner.home_tag(), Format::Pointers, 1);
+        let private = object(&mut heap, &mut roots, child.home_tag(), Format::Pointers, 1);
+        let lease = LeaseIdx::new(0, 0);
+        let mut requests = vec![GrantRequest {
+            kind: LeaseKind::Exclusive,
+            class: GrantClass::Ordinary,
+            delegation: Delegation::None,
+            footprint,
+            region: Some(region),
+            coverage: Coverage::Subtree(sub),
+            holder: Pid(child.pid),
+            parent: None,
+            manager: false,
+        }];
+        // The owner's verdict was cached before the grant; acceptance flushes it (B.3).
+        assert_eq!(
+            write_slot_resolving(&tables, &mut owner, &mut heap, lent, 0, nil),
+            Ok(())
+        );
+        {
+            let mut t = tables.write();
+            t.reserve_grants(&requests);
+            t.install_grants(&owner, &mut requests, &[lease]).unwrap();
+        }
+        owner.flush();
+        child.leases.push(lease);
+        assert_eq!(
+            read_slot_resolving(&tables, &mut owner, &heap, lent, 0),
+            Err(AccessFault::Ownership),
+            "the owner's retained alias faults (§4.15.6)"
+        );
+        assert_eq!(
+            read_slot_resolving(&tables, &mut owner, &heap, kept, 0),
+            Ok(nil)
+        );
+        // The holder: a read verdict is cached ...
+        assert_eq!(
+            read_slot(&tables, &mut child, &heap, lent, 0),
+            Err(Denied::Retry)
+        );
+        assert!(child.permits(sub.tag(), Access::Read));
+        assert_eq!(read_slot(&tables, &mut child, &heap, lent, 0), Ok(nil));
+        // ... a write never is: each one is validated.
+        assert_eq!(
+            write_slot(&tables, &mut child, &heap, lent, 1, kept),
+            Ok(())
+        );
+        assert!(!child.permits(sub.tag(), Access::Write));
+        assert_eq!(read_slot(&tables, &mut child, &heap, lent, 1), Ok(kept));
+        assert_eq!(
+            write_slot(&tables, &mut child, &heap, lent, 0, private),
+            Err(Denied::Fault(AccessFault::Boundary(
+                Violation::ProcessOwned {
+                    tag: child.home_tag()
+                }
+            ))),
+            "a reference into the writer's own region never enters borrowed storage"
+        );
+        assert_eq!(
+            read_slot(&tables, &mut child, &heap, lent, 0),
+            Ok(nil),
+            "unchanged"
+        );
+        let one = Oop::small_integer(1).unwrap();
+        assert_eq!(write_slot(&tables, &mut child, &heap, lent, 0, one), Ok(()));
+        // Bulk access by a primitive: reads plain, writes validated per reference.
+        assert_eq!(
+            resolve_object(&tables, &mut child, &heap, lent, Access::Read),
+            Ok(Resolution::Plain)
+        );
+        let resolution = resolve_object(&tables, &mut child, &heap, lent, Access::Write).unwrap();
+        assert_eq!(resolution, Resolution::ValidateStores(Domain::Process(1)));
+        assert_eq!(validate_store(&tables, &heap, resolution, kept), Ok(()));
+        assert!(validate_store(&tables, &heap, resolution, private).is_err());
+        assert_eq!(
+            resolve(&tables, &mut child, sub.tag(), Access::Write),
+            Err(AccessFault::Ownership),
+            "a tag-only resolve cannot validate a bulk write under a lease"
+        );
+        assert_eq!(
+            resolve(&tables, &mut child, sub.tag(), Access::Read),
+            Ok(())
+        );
+        // The return restores the owner; the holder's index then names nothing.
+        assert!(tables.write().remove_grant(lease).is_some());
+        child.flush();
+        assert_eq!(
+            read_slot_resolving(&tables, &mut owner, &heap, lent, 0),
+            Ok(one)
+        );
+        assert_eq!(
+            read_slot_resolving(&tables, &mut child, &heap, lent, 0),
+            Err(AccessFault::Ownership)
+        );
+        assert_eq!(
+            resolve_object(&tables, &mut owner, &heap, lent, Access::Write),
+            Ok(Resolution::Plain)
         );
     }
 }

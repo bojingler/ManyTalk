@@ -103,7 +103,9 @@ use mt_sched::{Mode, Scheduler};
 use mt_values::{KnownClasses, Values};
 
 pub use executor::{Executor, Run};
-pub use primitives::{PrimCall, PrimResult, PrimitiveEntry, PrimitiveRegistry, primitive_table};
+pub use primitives::{
+    GrantSet, LeaseReturn, PrimCall, PrimResult, PrimitiveEntry, PrimitiveRegistry, primitive_table,
+};
 pub use runtime::{AllocFault, KnownSelectors};
 pub use send::MethodCache;
 pub use traits::{
@@ -1129,16 +1131,14 @@ impl Interpreter {
 
     /// Returns every lease `holder` still holds (ADR-018 B.6, D.3; §4.16.2): the mandatory
     /// return of a structured child's or an invocation's leases at its settlement — its
-    /// `holder_next` chain, descendant-first by structure, allocation-free, with no world stop —,
-    /// which settlement calls before the outcome becomes visible (authority returns first,
-    /// §4.22.7, §10.3), so no exit of a holder escapes it. Answers how many leases it returned.
-    ///
-    /// **Stub of slice M4.0** (A.7): no lease exists before WS-A6, which fills this entry
-    /// point; the executor's settlement already calls it for every child it settles, so neither
-    /// stream changes the other's code.
+    /// `holder_next` chain, each lease with the leases delegated beneath it, descendant-first,
+    /// allocation-free, with no world stop —, which settlement calls before the outcome becomes
+    /// visible (authority returns first, §4.22.7, §10.3), so no exit of a holder escapes it.
+    /// Answers how many leases it returned. One atomic load while no lease lives anywhere, so
+    /// the settlement of every child of a plan without requests takes no lock (B.3). The
+    /// implementation is `primitives`' ownership module's (WS-A6, slice A6.1).
     pub fn return_all(&self, holder: mt_ledger::Holder) -> usize {
-        let _ = holder;
-        0
+        self.return_all_leases(holder)
     }
 
     /// Removes and answers the parked process with `pid`.

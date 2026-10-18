@@ -125,6 +125,17 @@ impl SharedTables {
         self.read().check(ctx, tag, op)
     }
 
+    /// [`AuthorityTables::verdict`]: the slow path of the barrier with its caching rule
+    /// (ADR-018 B.4).
+    pub fn verdict(
+        &self,
+        ctx: &AuthorityContext,
+        tag: Tag,
+        op: Access,
+    ) -> Result<crate::grants::Verdict, AccessFault> {
+        self.read().verdict(ctx, tag, op)
+    }
+
     /// [`AuthorityTables::register_subregion`].
     pub fn register_subregion(
         &self,
