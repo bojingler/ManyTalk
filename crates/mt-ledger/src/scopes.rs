@@ -528,6 +528,9 @@ pub struct ScopeInit {
     pub inputs: Oop,
     /// The preallocated minimal `StructuredFailure` (D.5, row 7), or `Oop::NULL`.
     pub minimal_failure: Oop,
+    /// The `CancellationDescription` preallocated with it (row 7 retains an incorporated
+    /// cancellation, §8.9), or `Oop::NULL`.
+    pub minimal_cancellation: Oop,
     /// The callbacks' `SafeCallable` (the common capture template, F.2), or `Oop::NULL`.
     pub callable: Oop,
     /// The dynamic-binding snapshot (`key, value` pairs in an Array, E.9), or `Oop::NULL`.
@@ -610,6 +613,9 @@ pub struct ScopeRecord {
     pub inputs: Oop,
     /// The minimal `StructuredFailure` preallocated at admission (D.5, row 7), or `Oop::NULL`.
     pub minimal_failure: Oop,
+    /// The `CancellationDescription` preallocated with it (a ledger root), or `Oop::NULL`: row
+    /// 7's stand-in carries it when the delivery incorporates a cancellation (§8.9).
+    pub minimal_cancellation: Oop,
     /// The callbacks' `SafeCallable` (a ledger root), or `Oop::NULL`.
     pub callable: Oop,
     /// The dynamic-binding snapshot (a ledger root), or `Oop::NULL`.
@@ -715,6 +721,7 @@ impl ScopeRecord {
         visitor(&mut self.results);
         visitor(&mut self.inputs);
         visitor(&mut self.minimal_failure);
+        visitor(&mut self.minimal_cancellation);
         visitor(&mut self.callable);
         visitor(&mut self.bindings);
         visitor(&mut self.receiver);
@@ -823,6 +830,7 @@ impl Ledger {
             results: init.results,
             inputs: init.inputs,
             minimal_failure: init.minimal_failure,
+            minimal_cancellation: init.minimal_cancellation,
             callable: init.callable,
             bindings: init.bindings,
             receiver: init.receiver,
@@ -1326,6 +1334,7 @@ mod tests {
             results: Oop::NULL,
             inputs: Oop::NULL,
             minimal_failure: Oop::NULL,
+            minimal_cancellation: Oop::NULL,
             callable: Oop::NULL,
             bindings: Oop::NULL,
             receiver: Oop::NULL,

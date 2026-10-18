@@ -786,6 +786,16 @@ once 0.1.0 is cut at milestone M7.
   `#resultAssemblyExhaustion`) abandons every endpoint and discards every escrowed unit before the
   outcome is delivered; a fatal owner's transfer collection is disposed of the same way. Five
   more `ParallelCollectionTest` tests (one under the fault-injection build).
+- M4 WS-F3, WS-D4's questions answered (ADR-018 "Implementation notes (WS-F3)"): a
+  `StructuredFailure` names its retained failures by 1-based position (the n-th fork, input n,
+  the fold step of input n, the n-th node in postorder), presents a minimal record — a child
+  failure that could not be described, an operation-level failure — as a `#minimal`
+  `FailureDescription` answering `reason` and `origin`, and row 7's preallocated stand-in carries
+  an incorporated cancellation in `cancellation`. A scope's exit is a cancellation point, empty or
+  not; a request held at a transfer collection's handoff is accepted by the join when released.
+  25 of WS-D4's skeleton tests run (`Conformance-Structured`, `-Exhaustion`, `-Closures`), five
+  of them with a change of the test: a skip before the scope opens, a start flag, one writer per
+  log. The suite: 827 tests, 749 passing and 78 skipped.
 - Occurrence-qualified schedule-script bindings (WS-D4, M4; ADR-018 I, D17):
   `ScheduleScript >> checkpoint:for:occurrence:` binds the *n*-th arrival of a role at a
   checkpoint — of any process with a `nil` role — and lets the role's other arrivals pass

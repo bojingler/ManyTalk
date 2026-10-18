@@ -43,8 +43,8 @@ ReductionTest >> testTheAssociativeContractReducesOverTheFixedTree [
 
 { #category : #tests }
 ReductionTest >> testAFailedNodeMakesItsDependentsUnrunnable [
-	"F-34.3-070's shape (§12.7): fold position 1 fails; positions 2 and 3 never run and nothing
-	substitutes an operand."
+	"F-34.3-070's shape (§12.7): the fold step of input 2 (position 2) fails; positions 3 and 4
+	never run and nothing substitutes an operand."
 	| log failure |
 	log := SharedStorage size: 4 initial: nil.
 	failure := [ #(1 2 3 4) parallelFold: [ :acc :each |
@@ -54,7 +54,7 @@ ReductionTest >> testAFailedNodeMakesItsDependentsUnrunnable [
 		on: ReductionFailure
 		do: [ :f | f return: f ].
 	self assert: #fold equals: failure kind.
-	self assert: #(1) equals: failure positions.
+	self assert: #(2) equals: failure positions.
 	self assert: 0 equals: (log at: 1).
 	self assert: 1 equals: (log at: 2).
 	self assert: (log at: 3) isNil.
@@ -63,14 +63,14 @@ ReductionTest >> testAFailedNodeMakesItsDependentsUnrunnable [
 
 { #category : #tests }
 ReductionTest >> testTreeFailuresAreOrderedInPostorder [
-	"§12.7: a fixed tree's failures by left-to-right postorder: over initial, 1, 2, 3, 4 the node
-	(2 3) is position 1."
+	"§12.7: a fixed tree's failures by left-to-right postorder, 1-based: over initial, 1, 2, 3, 4
+	the node (0 1) is position 1 and the node (2 3) position 2."
 	| failure |
 	failure := [ #(1 2 3 4) parallelReduceFixed: [ :a :b | a = 2 ifTrue: [ 1 / 0 ]. a + b ] initial: 0 ]
 		on: ReductionFailure
 		do: [ :f | f return: f ].
 	self assert: #fixedTree equals: failure kind.
-	self assert: #(1) equals: failure positions
+	self assert: #(2) equals: failure positions
 ]
 
 { #category : #tests }
@@ -80,7 +80,7 @@ ReductionTest >> testAnIntermediateMustCrossToItsConsumer [
 	failure := [ #(1 2 3) parallelFold: [ :acc :each | OrderedCollection new ] initial: 0 ]
 		on: ReductionFailure
 		do: [ :f | f return: f ].
-	self assert: #(0) equals: failure positions.
+	self assert: #(1) equals: failure positions.
 	self assert: #BoundaryViolation equals: failure failures first className
 ]
 

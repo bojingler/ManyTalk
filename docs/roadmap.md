@@ -458,7 +458,10 @@ discards every escrowed unit before the outcome is delivered (five more `Paralle
 tests). WS-F3's round 1 is complete: 60 new SUnit tests (54 passing, 6 needing the
 fault-injection build, where all 60 pass); 736 tests (721 passing, 15 skipped) under each
 executor. Round 2 (WS-F3.6) brings plans with requests, `ChildAuthority`'s leases, sequential
-lending and structured work in turns.
+lending and structured work in turns. After the round WS-F3 answered WS-D4's questions —
+failure positions are 1-based, a scope's exit is a cancellation point, a request held at a
+transfer collection's handoff is accepted by the join — and 25 of WS-D4's skeleton tests run
+(827 tests, 749 passing and 78 skipped).
 
 WS-D4 progress (round 1, 2026-10-18; ADR-018 "Implementation notes (WS-D4)"):
 `TestCase >> assert:equals:` builds its failure description only when it fails (ADR-017 WS-K2

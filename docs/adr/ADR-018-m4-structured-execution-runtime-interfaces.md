@@ -1992,15 +1992,17 @@ allows was taken:
   `Outcome` in its `outcome` slot.
 
 **Delivery (D.5, row 7).** The delivered failure is allocated by the owner (Reporting class), its
-`failures` holding `FailureDescription`s or the packed SmallInteger of a minimal record (the
-layout allows both), its `positions` parallel, its `operationFailures` apart, `omitted`, and a fresh
-`CancellationDescription` (origin the owner) when C was incorporated. `isTruncated` is true for row
-7's stand-in and also when failures were omitted (§27.6.6: an explicit truncation indicator). A
-task scope's failures Array is built at its first delivery and kept in the `TaskScope`'s `FAILURES`
-slot, so repeated joins share it (F-34.3-074). Row 7 — and a heap that cannot allocate the failure
-(`VmError::Allocation`) — signals the minimal failure preallocated at admission with its kind,
-`isTruncated` and the total count as `omitted`; every later delivery of the outcome signals it
-again.
+`failures` holding `FailureDescription`s — a minimal record as a `#minimal` one, materialised at
+delivery (after the round; round 1 delivered the packed SmallInteger, see "WS-D4's questions"
+below) —, its `positions` parallel and 1-based, its `operationFailures` apart, `omitted`, and a
+fresh `CancellationDescription` (origin the owner) when C was incorporated. `isTruncated` is true
+for row 7's stand-in and also when failures were omitted (§27.6.6: an explicit truncation
+indicator). A task scope's failures Array is built at its first delivery and kept in the
+`TaskScope`'s `FAILURES` slot, so repeated joins share it (F-34.3-074). Row 7 — and a heap that
+cannot allocate the failure (`VmError::Allocation`) — signals the minimal failure preallocated at
+admission with its kind, `isTruncated`, the total count as `omitted` and, when C was incorporated,
+the `CancellationDescription` preallocated beside it; every later delivery of the outcome signals
+it again.
 
 **D.6.** `Executor::settle_from` asks `Interpreter::settle_owned_operations` before it assembles a
 process that ended in `Step::Error`: the scopes the process owns (a walk over the slab by owner
@@ -2086,6 +2088,61 @@ over 300 reference and 300 parallel seeds (and 1000 parallel seeds before the sl
 carved), in the fault-injection build over 100 parallel seeds, and under `MANYTALK_GC_STRESS` in
 debug builds (each slice's tests at every allocation under the reference executor, every third
 under the parallel executor over seeds 1–3, and in the fault-injection build).
+
+**WS-D4's questions (after the round, 2026-10-18).** WS-D4's skeletons assumed three answers of
+WS-F3 (WS-D4's notes below); WS-F3 gives them here, in its code and in its tests.
+
+- *Failure positions are 1-based.* `StructuredFailure >> positions` names the n-th fork of the
+  scope, input position n, the fold step of input n or the n-th node in left-to-right postorder as
+  n — as `at:` reads the receiver and the result. The ledger keeps positions 0-based (F.2's pids
+  `base + i`, `MinimalFailure.position`); the delivery adds one. WS-F3's own tests, which read
+  them 0-based in round 1, changed with it.
+- *A scope's exit is a cancellation point, empty or not.* The exit waits as a join does (E.5):
+  when the owner was unmasked as the exit began, a pending request is accepted as C before the
+  wait — also when the scope settled at close because it has no child — and §8.9 delivers the
+  cancellation over the success; a request pending when the exit began masked (inside a cleanup)
+  stays pending and the scope completes. An empty collection or reduction has its own point before
+  its empty answer (F.2). F-34.3-079's two legs pass.
+- *A request held at a transfer collection's handoff is accepted by the join, not delivered at
+  the hold.* The join frame is masked from its push to its pop; released, it re-steps and accepts
+  the request as C when the invoker was unmasked as the join began. Held at
+  `#collectionHandoffBeforeAcceptance` nothing is claimed yet: every endpoint is abandoned, every
+  unit discarded, and the cancellation delivered. Held at `#collectionHandoffAccepted` the handoff
+  stands, nothing is discarded, and the cancellation follows it (F-34.3-046's two orders).
+
+Two departures of round 1 changed with them, since WS-D4's skeletons read the delivered failure
+as the specification describes it:
+
+- *A minimal record is delivered as a `#minimal` `FailureDescription`.* A child failure that
+  could not be described and every operation-level failure (`#applicationExhaustion`,
+  `#resultAssemblyExhaustion`) reach `failures` and `operationFailures` as descriptions answering
+  `reason` and `origin`, materialised by the delivering owner in the Reporting class as a
+  `Future`'s observation materialises one (§9.8.4); the packed SmallInteger stays the ledger's
+  form. A delivery that cannot allocate them falls back to row 7's stand-in.
+- *Row 7's stand-in keeps an incorporated cancellation.* The minimal failure preallocated at
+  admission has a `CancellationDescription` (origin the owner) preallocated beside it
+  (`ScopeRecord::minimal_cancellation`, a ledger root): a fallback delivery that incorporates a
+  cancellation carries it in `cancellation`, one that does not carries `nil` (§8.9: failure over
+  cancellation, the cancellation retained; X-27.6.10-07). One more small object per admission.
+
+**WS-D4's skeletons that run.** 25 of the 84 skeleton tests pass and no longer skip:
+`ConformanceScopeTest`'s F-34.3-071 to -075 and -076's boundary leg (6), every
+`ConformanceCollectionTest` (9) and `ConformanceTransferCollectionTest` (5) test,
+`ConformanceClosuresTest`'s F-34.3-039, and `ConformanceStructuredExhaustionTest`'s C-6-011 (2)
+and X-27.6.10-07 (2), which run in the fault-injection build. Five needed one of three changes
+of the test, not of the runtime: the three injection tests that open a scope skip before it opens
+(`requireFaultInjection`), since a skip inside a scope's body ends the body with an unhandled
+exception, which the exit delivers as a `ScopeFailure` (§10.8); F-34.3-071's failer fails only
+once the sleeper runs inside its protected block (a flag) — under the reference executor's seed 1
+the scope cancelled the sleeper at its first send, before its `ensure:` existed, and the script
+deadlocked; F-34.3-070's tree test logs the node (2, 3) apart from the other nodes, since two
+callbacks appending to one `SharedStorage` log at once lose an entry (an append is three cell
+accesses). C-6-013, C-6-014 and X-27.6.10-04 pass but for `ledgerCounts`' elements 11 to 15,
+which arrive with WS-A6's merge; the rest wait for WS-A6, WS-A8 and F3.6. Verification: the whole
+suite 827 tests (749 passing, 78 skipped) under each executor; the 25 and WS-F3's 60 over 300
+reference and 300 parallel seeds, in the fault-injection build over 100 parallel seeds, and under
+`MANYTALK_GC_STRESS` in debug builds (every allocation under the reference executor, 183 s; every third under the parallel
+executor over seeds 1–3, 240 s; the fault-injection build at every allocation, 201 s).
 
 ## Implementation notes (WS-D4, round 1, 2026-10-18)
 

@@ -26,8 +26,9 @@ TaskScopeTest >> failAt: pointSymbol class: classSymbol operation: operationSymb
 
 { #category : #fixture }
 TaskScopeTest >> requireFaultInjection [
-	"Skip the test, before any scope opens, in an image without the fault hook (a skip inside a
-	scope's body would reach its boundary as an Error, E.6)."
+	"Skip the test, before any scope opens, in an image without the fault hook: a skip inside a
+	scope's body ends the body with an unhandled exception, which the exit delivers as a
+	ScopeFailure (§10.8, E.6), not as a skip."
 	(RuntimeFaultInjection failAt: #beforeCompoundAcceptance class: #admission operation: #scopeRun nth: 1 during: [ nil ]) == #notAvailable
 		ifTrue: [ self skip: 'needs feature fault-injection' ]
 ]
@@ -98,7 +99,8 @@ TaskScopeTest >> testAResultIsObservedOnlyAfterSettlement [
 
 { #category : #tests }
 TaskScopeTest >> testAChildFailureIsDeliveredByTheJoinByPosition [
-	"§10.5, §10.7, D.5: a ScopeFailure carrying the child failures ordered by fork position."
+	"§10.5, §10.7, D.5: a ScopeFailure carrying the child failures ordered by fork position,
+	1-based: the second fork is position 2."
 	| failure |
 	failure := TaskScope run: [ :scope |
 		scope fork: [ 1 ].
@@ -107,7 +109,7 @@ TaskScopeTest >> testAChildFailureIsDeliveredByTheJoinByPosition [
 	self assert: failure class == ScopeFailure.
 	self assert: #scope equals: failure kind.
 	self assert: 1 equals: failure failures size.
-	self assert: #(1) equals: failure positions.
+	self assert: #(2) equals: failure positions.
 	self assert: #ZeroDivide equals: failure failures first className.
 	self assert: failure cause isNil.
 	self assert: failure operationFailures isEmpty.
@@ -422,7 +424,8 @@ TaskScopeTest >> testARefusedForkEstablishesNothing [
 { #category : #tests }
 TaskScopeTest >> testAnAcceptedForkThatCannotStartFailsMinimally [
 	"Row 2 of §27.6.10 (§27.6.7): an accepted fork that cannot begin settles with a minimal
-	failure, part of the scope's arbitration."
+	failure, part of the scope's arbitration, which the join delivers as a #minimal
+	FailureDescription naming its reason and origin (§27.6.4)."
 	| failure |
 	self requireFaultInjection.
 	failure := TaskScope run: [ :scope |
@@ -430,7 +433,9 @@ TaskScopeTest >> testAnAcceptedForkThatCannotStartFailsMinimally [
 			scope fork: [ 1 ] ].
 		[ scope join. nil ] on: ScopeFailure do: [ :f | f return: f ] ].
 	self assert: 1 equals: failure failures size.
-	self assert: failure failures first isInteger
+	self assert: failure failures first isMinimal.
+	self assert: #applicationExhaustion equals: failure failures first reason.
+	self assert: failure failures first origin isInteger
 ]
 
 { #category : #tests }
@@ -449,5 +454,6 @@ TaskScopeTest >> testAnAggregateThatCannotBeBuiltIsDeliveredTruncated [
 	self assert: pair first isTruncated.
 	self assert: pair first == pair last.
 	self assert: pair first failures isEmpty.
-	self assert: 1 equals: pair first omitted
+	self assert: 1 equals: pair first omitted.
+	self assert: pair first cancellation isNil
 ]

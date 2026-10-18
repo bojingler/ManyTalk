@@ -341,7 +341,9 @@ which settlement calls, as a stub (`mt-interp`); the structured primitive rows r
 record in the ledger (`mt_ledger::scopes`): its owner, the cancellation word every member polls
 as its own, sticky (`Cancellation::sticky`), its members by position, the unsettled count, the
 inline aggregate — the earliest 16 failures by position whatever their arrival order, the rest
-counted, operation-level failures apart —, the recorded outcome of §8.9 and the owner's waiters.
+counted, operation-level failures apart —, the recorded outcome of §8.9 and the owner's waiters;
+a delivered failure names them by 1-based position and presents a minimal record as a `#minimal`
+`FailureDescription`.
 A task scope's forks are child records that name the scope and their position; each fork's
 settlement (`Executor::settle_from`, D.3) returns its leases, hands back an unspent tag credit,
 publishes its outcome into its `ScopedResult` and then records it in the scope, a failure or a

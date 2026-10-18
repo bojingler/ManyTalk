@@ -86,13 +86,13 @@ ParallelCollectionTest >> testEmptyInputSucceedsInACleanup [
 
 { #category : #tests }
 ParallelCollectionTest >> testACallbackFailureIsACollectionFailureByPosition [
-	"§11.6, D.5: the failure names its input position (1-based input 4 is position 3)."
+	"§11.6, D.5: the failure names its input position, 1-based as at: — input 4 is position 4."
 	| failure |
 	failure := [ (1 to: 6) parallelCollect: [ :i | i = 4 ifTrue: [ 1 / 0 ]. i ] ]
 		on: CollectionFailure
 		do: [ :f | f return: f ].
 	self assert: #collect equals: failure kind.
-	self assert: #(3) equals: failure positions.
+	self assert: #(4) equals: failure positions.
 	self assert: #ZeroDivide equals: failure failures first className.
 	self assert: failure operationFailures isEmpty
 ]
@@ -223,7 +223,8 @@ ParallelCollectionTest >> testARefusedAdmissionEstablishesNothing [
 { #category : #tests }
 ParallelCollectionTest >> testAnInvocationThatCannotStartIsAnOperationLevelFailure [
 	"Row 2 of §27.6.10, C-6-013's shape (Companion §4.5): an operation-level failure, apart from
-	the child failures; the invocations that never started settle cancelled."
+	the child failures, delivered as a #minimal FailureDescription naming its reason (§27.6.4);
+	the invocations that never started settle cancelled."
 	| var failure |
 	self requireFaultInjection.
 	self
@@ -231,6 +232,8 @@ ParallelCollectionTest >> testAnInvocationThatCannotStartIsAnOperationLevelFailu
 			failure := [ (1 to: 4) parallelCollect: [ :i | i ] ] on: CollectionFailure do: [ :f | f return: f ] ]).
 	self assert: failure failures isEmpty.
 	self assert: 1 equals: failure operationFailures size.
+	self assert: failure operationFailures first isMinimal.
+	self assert: #applicationExhaustion equals: failure operationFailures first reason.
 	self assert: failure cancellation notNil
 ]
 
@@ -269,7 +272,7 @@ ParallelCollectionTest >> testAFailedTransferCollectionDiscardsEverySuccessfulUn
 		on: CollectionFailure
 		do: [ :f | f return: f ].
 	self assert: #collectTransfer equals: failure kind.
-	self assert: #(2) equals: failure positions.
+	self assert: #(3) equals: failure positions.
 	self assert: before + 3 equals: self discardedUnits.
 	self assert: 0 equals: (RuntimeDiagnostics ledgerCounts at: 3)
 ]
@@ -303,15 +306,15 @@ ParallelCollectionTest >> testATransferResultIsRequired [
 	failure := [ #(1) parallelCollectTransfer: [ :i | i ] ]
 		on: CollectionFailure
 		do: [ :f | f return: f ].
-	self assert: #(0) equals: failure positions.
+	self assert: #(1) equals: failure positions.
 	self assert: #BoundaryViolation equals: failure failures first className
 ]
 
 { #category : #tests }
 ParallelCollectionTest >> testAHandoffThatCannotBeAssembledDiscardsEveryUnit [
 	"Row 4 of §27.6.10, X-27.6.10-04's shape: no unit claimed, every escrowed unit discarded, the
-	operation-level failure #resultAssemblyExhaustion (reason 4 of §27.6.4) apart from the child
-	failures."
+	operation-level failure #resultAssemblyExhaustion (§27.6.4, a #minimal FailureDescription)
+	apart from the child failures."
 	| before var failure |
 	self requireFaultInjection.
 	before := self discardedUnits.
@@ -322,7 +325,8 @@ ParallelCollectionTest >> testAHandoffThatCannotBeAssembledDiscardsEveryUnit [
 				do: [ :f | f return: f ] ]).
 	self assert: failure failures isEmpty.
 	self assert: 1 equals: failure operationFailures size.
-	self assert: 4 equals: ((failure operationFailures first bitShift: -8) bitAnd: 255).
+	self assert: failure operationFailures first isMinimal.
+	self assert: #resultAssemblyExhaustion equals: failure operationFailures first reason.
 	self assert: before + 3 equals: self discardedUnits.
 	self assert: 0 equals: (RuntimeDiagnostics ledgerCounts at: 3)
 ]

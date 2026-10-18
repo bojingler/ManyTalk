@@ -200,7 +200,8 @@ fn scopes_settle_their_forks_into_scoped_results_without_allocating() {
     );
     assert_eq!(
         s.int("[ TaskScope run: [ :scope | scope fork: [ 1 / 0 ]. scope fork: [ 2 ]. scope join. 0 ] ] on: ScopeFailure do: [ :f | f return: f failures size * 10 + f positions first ]"),
-        10
+        11,
+        "one failure, the first fork's: positions are 1-based"
     );
     // Every record is freed: the forks' child records, the scope records.
     let counts = s.interp.ledger.counts();
@@ -220,7 +221,8 @@ fn collections_settle_their_invocations_into_the_result_array() {
     );
     assert_eq!(
         s.int("[ (1 to: 6) parallelCollect: [ :i | i = 4 ifTrue: [ 1 / 0 ]. i ] ] on: CollectionFailure do: [ :f | f return: f positions first ]"),
-        3
+        4,
+        "input 4 is position 4"
     );
     assert_eq!(
         s.int("(1 to: 33) parallelReduceFixed: [ :a :b | a + b ] initial: 0"),
