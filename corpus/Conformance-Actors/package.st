@@ -18,8 +18,9 @@ are ConformanceActorProbe and, for §15.9.2, ConformanceCorrelatingActor and
 ConformanceCorrelationWorker. The interleavings use ScheduleScripts over the runtime-internal
 checkpoints #actorSendBeforeAcceptance, #actorAccepted, #actorTurnStarted, #actorTurnEnded and
 #actorClosing (ADR-017 G), one method per order, a turn relabelling its process so that a script
-binds one turn's checkpoints. Every test runs under both executors and in the stage-3 soak, which
-raises the actor table's capacity (--ledger-actors): actor records live for the session. The
-first versions of these rows in Kernel-Tests ActorTest stay there as runtime tests without
-conformance pragmas."
+binds one turn's checkpoints. Every test runs under both executors and in the stage-3 soak; the
+actors a test leaves idle are closed by manytalk test when the test ends, and a terminated actor's
+record is reclaimed (ADR-017, M4 slice 0), so the soak runs at the actor table's default
+capacity. The first versions of these rows in Kernel-Tests ActorTest stay there as runtime tests
+without conformance pragmas."
 Package { #name : #'Conformance-Actors', #requires : [ #SUnit, #'Kernel-Actors', #'Kernel-Shared', #'Kernel-Concurrency', #'Kernel-Transfer' ] }

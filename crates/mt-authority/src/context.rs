@@ -1,7 +1,7 @@
 //! The per-process authority context: home domain, allocation-domain stack and the two
 //! per-operation tag-set caches (ADR-002).
 
-use mt_core::Tag;
+use mt_core::{ActorId, Tag};
 
 use crate::tables::{RegionId, SubdivisionId};
 
@@ -47,9 +47,11 @@ impl Selection {
 pub struct AuthorityContext {
     /// The owning process.
     pub pid: u32,
-    /// The actor whose turn this process runs (`ActorId` as a raw id), or `None` outside a turn
-    /// (ADR-017 A.3).
-    pub actor: Option<u32>,
+    /// The actor whose turn this process runs, or `None` outside a turn (ADR-017 A.3). The id
+    /// carries its slot's generation, so a turn's authority never extends to the regions of an
+    /// earlier actor whose reclaimed slot the turn's actor reuses (ADR-017 amendment "M4 slice
+    /// 0").
+    pub actor: Option<ActorId>,
     /// The process's own region and root subdivision (§4.3 default allocation).
     pub home: Selection,
     /// Selected allocation domains, innermost last (`allocateDuring:`, §4.12.2).
@@ -89,7 +91,7 @@ impl AuthorityContext {
         pid: u32,
         region: RegionId,
         subdivision: SubdivisionId,
-        actor: u32,
+        actor: ActorId,
     ) -> AuthorityContext {
         AuthorityContext {
             actor: Some(actor),
@@ -202,8 +204,8 @@ mod tests {
     fn only_for_turn_sets_the_actor() {
         let plain = AuthorityContext::new(7, RegionId(1), SubdivisionId(3));
         assert_eq!(plain.actor, None);
-        let turn = AuthorityContext::for_turn(8, RegionId(2), SubdivisionId(4), 5);
-        assert_eq!(turn.actor, Some(5));
+        let turn = AuthorityContext::for_turn(8, RegionId(2), SubdivisionId(4), ActorId::new(5, 1));
+        assert_eq!(turn.actor, Some(ActorId::new(5, 1)));
         assert_eq!((turn.pid, turn.home_tag()), (8, Tag(4)));
         assert!(
             !turn.permits(Tag(4), Access::Read),

@@ -267,7 +267,8 @@ ownership domain, never a root set.
 
 M3 slice A4.0 implements ADR-017 A.3 in this record's terms:
 
-- **`AuthorityContext.actor`** (`Option<u32>`, an `ActorId`) is set only by
+- **`AuthorityContext.actor`** (`Option<u32>`, an `ActorId`; a generation-qualified
+  `Option<ActorId>` since M4 slice 0, below) is set only by
   `AuthorityContext::for_turn`; every other constructor leaves it `None`. The slow path
   (`AuthorityTables::check`) gains one arm, `Domain::Actor(a) if ctx.actor == Some(a)`, before the
   denials; the fast path and the dispatch order are unchanged, and a turn's caches start empty
@@ -336,6 +337,23 @@ M3 slice A4.0 implements ADR-017 A.3 in this record's terms:
 
   `Kernel-Tests` `PrimitiveBarrierTest` holds one regression test per primitive of this list,
   under both executors.
+
+## Amendment (ADR-017 M4 slice 0: freeing actor records, 2026-10-18)
+
+ADR-017's amendment "M4 slice 0, D17" reclaims a terminated actor's record once nothing in the
+runtime refers to it and reuses its table slot for a later actor. The rule of this record is
+unchanged; its actor ids are generation-qualified:
+
+- **`Domain::Actor`, `AuthorityContext.actor` and `Principal.actor` carry an `mt_core::ActorId`**
+  — the slot and its generation — instead of a raw `u32`. `check`, `owns` and the structural
+  checks compare whole ids, so a turn of the actor that reuses a slot holds no authority over the
+  regions of the actor that held it before, whose domain keeps the old id: they stay in that
+  actor's domain with nobody holding turn authority (§15.8), exactly as after its termination, and
+  the boundary engine keeps classifying their objects as actor-owned.
+- **Not chosen: retiring the regions to `Domain::Discarded` at reclamation.** A retained alias
+  into such a region would change its verdict from `ActorOwned` to `Discarded` at a moment that
+  depends on when the record's last hold went, which would make reclamation observable; with
+  generation-qualified ids nothing in the region table changes at reclamation.
 
 ## Open questions
 

@@ -202,6 +202,11 @@ H5 is built (ADR-017 B–E; the slices A4.1–A4.6). In the terms of this record
   checking every word and byte its predecessor wrote into the behaviour's Array and refilling it
   — joins the H1–H4 tests in the parallel soak, beside `ActorTest` under both executors and
   `MANYTALK_GC_STRESS`.
+- **Freeing actor records** (ADR-017 amendment "M4 slice 0") adds no hand-over: a record is
+  reclaimed after its last turn's process is gone, decided under the actor's lock and freed under
+  the table's write lock; the actor that reuses the slot has a new record, a new home region and a
+  new generation in every id, so nothing it can reach was written by the reclaimed actor, whose
+  regions keep their own domain.
 
 ## Open questions
 

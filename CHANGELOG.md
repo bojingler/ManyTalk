@@ -666,6 +666,22 @@ once 0.1.0 is cut at milestone M7.
   system services and the web listener as actors with a clean stop and an actor inspector; every
   stage-1 to stage-3 conformance row passing in reference mode and over a 1000-seed parallel
   soak (ADR-017, "Verification at M3's close"). `manytalk serve --help` describes the clean stop.
+- M4 slice 0, freeing actor records (roadmap D17; ADR-017 amendment "M4 slice 0, D17"; ADR-002,
+  ADR-003, ADR-005, ADR-008 and ADR-015 notes): a terminated actor's record is reclaimed once
+  nothing in the runtime refers to it any more — every accepted message holds it until its record
+  has settled and its turn's process is gone, an endpoint naming the actor holds it too — and the
+  actor table reuses its slot for a later actor under the next generation. `mt_core::ActorId` is a
+  slot and a generation, packed like a child index into the references and controls, and
+  `Domain::Actor` and turn contexts carry it whole, so a stale id names nobody: the reference of a
+  reclaimed actor keeps its identity and name, answers `#terminated` and refuses every send
+  before acceptance, and the actor that reuses the slot gains nothing of the reclaimed actor's
+  regions. A slot whose generations are spent is retired. `RuntimeDiagnostics actorCounts` (new
+  primitive `actorCounts`) answers `{ existing. reclaimed. capacity }`; `RuntimeDiagnostics
+  actors` lists the actors that exist, in spawn order. Images (runtime layout version 4) carry the
+  idle accepting actors at their ids and the actor table's slot marks, so a saved reference to a
+  terminated or reclaimed actor restores terminated (`ActorTestRecorder retired` in the kernel
+  image). Tests: `mt-ledger`, `mt-authority`, `mt-core` and executor tests, and
+  `Kernel-Tests` `ActorReclamationTest` (5).
 
 ### Changed
 
@@ -724,6 +740,16 @@ once 0.1.0 is cut at milestone M7.
   or `secondary` under `--secondary-pool N`; §6.6) and `<mt-processes>` has a Pool column. The
   `manytalk test` summary reports a secondary pool's workers apart ("3 workers + 2 in the
   secondary pool" instead of "5 workers").
+- `--ledger-actors N` bounds the actors that exist at once rather than the actors a session ever
+  spawns (M4 slice 0, ADR-017 amendment). `manytalk test` closes the actors a test spawned that
+  are still accepting and idle when the test ends, so their records are reclaimed and a soak needs
+  no `--ledger-actors` and stays linear in its seeds. Runtime layout version 4: `ActorReference`
+  has two slots (the unused `STATE` slot is gone), persisted root 1 holds the idle accepting
+  actors only and root 2 adds the actor table's slot marks; images of version 3 are rebuilt.
+  `diag.actors` answers `reclaimed` and `capacity` beside `total` and `terminated`, and the
+  processes tool's totals line shows them. The runtime's line for a failed or discarded message
+  of an unnamed actor without a reporter reads `actor (unnamed)`, as the `Transcript` service's,
+  instead of a table index.
 
 ### Removed
 

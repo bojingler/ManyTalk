@@ -4,8 +4,9 @@
 //                                                        state it holds authority for (§8.11.7)
 //   diag.processes   {}  → { processes: [{ pid, name, band, pool, state, waitKind, steps }],
 //                            ledger: { children, childrenCapacity, ... } }
-//   diag.actors      {}  → { total, terminated, actors: [{ name, state, activeTurn, queued,
-//                             capacity, pendingSenders, turns, failures, referenceHash }] }
+//   diag.actors      {}  → { total, terminated, reclaimed, capacity, actors: [{ name, state,
+//                             activeTurn, queued, capacity, pendingSenders, turns, failures,
+//                             referenceHash }] }
 //   diag.waitChains  {}  → { total, cycles, chains: [{ cycle, edges: [{ pid, actor, waitKind,
 //                             request, target, targetPid, known }] }] }
 //                                                        (both bounded: at most 50 records, the
@@ -14,10 +15,11 @@
 //                                                        actors / waitChains: implementation
 //                                                        observations (§31, §31.1), not lifecycle
 //                                                        APIs — never used for decisions
-// The Actors section lists every actor (counts and pids, never contents) and the known wait
-// chains; a chain that returns to a process or actor already on it is a cycle — a logical
-// deadlock the runtime names but does not resolve (§15.9.1) — and is highlighted, together with
-// the rows of the actors on it. "Stop server…" asks the listener actor to stop (server.stop,
+// The Actors section lists the actors that exist (counts and pids, never contents) — a terminated
+// actor's record is reclaimed once nothing refers to it, and the totals line counts the
+// reclaimed ones (ADR-017, M4 slice 0) — and the known wait chains; a chain that returns to a
+// process or actor already on it is a cycle — a logical deadlock the runtime names but does not
+// resolve (§15.9.1) — and is highlighted, together with the rows of the actors on it. "Stop server…" asks the listener actor to stop (server.stop,
 // after a confirmation): every connection closes, this one included, and manytalk serve exits.
 // The view refreshes on demand ("Refresh") and, when the checkbox is on, every second while the
 // view is shown and the connection is up. The row of this connection's own task (the name
@@ -95,6 +97,7 @@ class MtProcesses extends HTMLElement {
   #actorsStatus = null;
   #actorsCount = null;
   #actorData = [];
+  #actorTotals = null;
   #chainData = [];
   #self = null;
   #status = null;
@@ -169,6 +172,11 @@ class MtProcesses extends HTMLElement {
   /** The actors shown, as plain objects (cycle: the actor is on a highlighted cycle). */
   get actors() {
     return this.#actorData.map((row) => ({ ...row, cycle: this.#cycleActors().has(row.name) }));
+  }
+
+  /** The totals of the last diag.actors answer: { total, terminated, reclaimed, capacity }. */
+  get actorTotals() {
+    return this.#actorTotals === null ? null : { ...this.#actorTotals };
   }
 
   /** The wait chains shown, as diag.waitChains answered them. */
@@ -333,13 +341,25 @@ class MtProcesses extends HTMLElement {
     this.#actorData = actorList;
     this.#chainData = chainList;
     const inCycle = this.#cycleActors();
-    // Both answers are bounded (a session's actor records are never freed, ADR-017): say so.
+    // Both answers are bounded (a session may hold as many actors as the actor table admits at
+    // once): say so, with the totals — the reclaimed actors are counted, not listed (ADR-017).
     const notes = [];
     if (actors && Number.isInteger(actors.total)) {
-      const terminated = Number.isInteger(actors.terminated) ? `, ${actors.terminated} terminated` : '';
+      const count = (key) => (Number.isInteger(actors[key]) ? actors[key] : null);
+      this.#actorTotals = {
+        total: actors.total,
+        terminated: count('terminated'),
+        reclaimed: count('reclaimed'),
+        capacity: count('capacity'),
+      };
+      const terminated = count('terminated') === null ? '' : `, ${actors.terminated} terminated`;
+      const reclaimed = count('reclaimed') === null ? '' : `, ${actors.reclaimed} reclaimed`;
+      const capacity = count('capacity') === null ? '' : ` (at most ${actors.capacity} at once)`;
       notes.push(actors.total > actorList.length
-        ? `${actors.total} actors${terminated}; showing ${actorList.length}, the live ones first.`
-        : `${actors.total} actors${terminated}.`);
+        ? `${actors.total} actors${terminated}${reclaimed}${capacity}; showing ${actorList.length}, the live ones first.`
+        : `${actors.total} actors${terminated}${reclaimed}${capacity}.`);
+    } else {
+      this.#actorTotals = null;
     }
     if (chains && Number.isInteger(chains.total) && chains.total > chainList.length) {
       notes.push(`${chains.total} wait chains; showing ${chainList.length}, the cycles first.`);

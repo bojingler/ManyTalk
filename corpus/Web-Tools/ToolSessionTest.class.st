@@ -136,11 +136,14 @@ ToolSessionTest >> fixtureOn: aLog named: aString [
 
 { #category : #tests }
 ToolSessionTest >> testListsActorsAsDiagnostics [
-	"diag.actors answers RuntimeDiagnostics actors as the page expects it (section 31.1; ADR-017 F.1): records with the nine keys, the actors that are not terminated first — among them the Transcript service, accepting, with its bounded mailbox — and the counts of all of them."
+	"diag.actors answers RuntimeDiagnostics actors as the page expects it (section 31.1; ADR-017 F.1): records with the nine keys, the actors that are not terminated first — among them the Transcript service, accepting, with its bounded mailbox — the counts of all of them, the records reclaimed so far and the actor table's capacity (RuntimeDiagnostics actorCounts, M4 slice 0)."
 	| result actors transcript |
 	result := (self replyTo: '{"id": 1, "op": "diag.actors", "args": {}}') at: 'result'.
 	self assert: (result at: 'total') >= 2.
 	self assert: (result at: 'terminated') <= (result at: 'total').
+	self assert: (result at: 'reclaimed') isInteger.
+	self assert: (result at: 'reclaimed') >= 0.
+	self assert: (result at: 'capacity') >= (result at: 'total').
 	actors := result at: 'actors'.
 	self assert: actors size <= ToolSession diagnosticsLimit.
 	transcript := actors detect: [ :each | (each at: 'name') = 'Transcript' ] ifNone: [ nil ].
@@ -155,7 +158,7 @@ ToolSessionTest >> testListsActorsAsDiagnostics [
 
 { #category : #tests }
 ToolSessionTest >> testBoundsTheActorDiagnostics [
-	"A session's actor records are never freed (ADR-017 open question 4), so diag.actors answers at most limit records — the live actors first — and refuses a limit outside 1 to diagnosticsLimitMaximum."
+	"diag.actors answers at most limit records — the live actors first — and refuses a limit outside 1 to diagnosticsLimitMaximum: a session may hold as many actors as the actor table admits at once, each rendered as JSON by the session's task."
 	| result var reply |
 	result := (self replyTo: '{"id": 1, "op": "diag.actors", "args": {"limit": 1}}') at: 'result'.
 	self assert: 1 equals: (result at: 'actors') size.

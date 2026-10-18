@@ -952,17 +952,17 @@ cargo build --release --features fault-injection -p manytalk --target-dir target
 # 2. The Rust rows
 MT_RESULTS=build/rust.json cargo test -p mt-conformance --test ledger_rows
 # 3. The soak (parallel executor): the stage-2 selection plus the actor suites (Conformance- already
-#    matches Conformance-Actors; ActorTest is new). Actor records live for the session (ADR-017
-#    open question 4) and the selection spawns about 90 actors per seed, so the actor table's
-#    capacity is raised.
-./target/release/manytalk test --parallel --seeds 1..1000 --ledger-actors 200000 --filter Conformance- \
+#    matches Conformance-Actors; ActorTest is new). The selection spawns about 90 actors per seed;
+#    since M4 slice 0 the runner closes the actors a test leaves idle and terminated actors'
+#    records are reclaimed (ADR-017 amendment), so the actor table's default capacity holds.
+./target/release/manytalk test --parallel --seeds 1..1000 --filter Conformance- \
     --filter Examples-ProgrammingModel --filter SchedulerTest --filter ConcurrencyFacilitiesTest \
     --filter HandOverTest --filter SharedCellLitmusTest --filter TaskSchedulingTest \
     --filter RuntimeTablesTest --filter ReferenceFreeValueTest --filter ExportProjectionTest \
     --filter Conformance-Actors --filter ActorTest --filter PrimitiveBarrierTest \
     --filter TranscriptServiceTest --filter SystemChangeNotifierTest \
     --coverage -o build/results-soak.json
-./target/fi/release/manytalk test --parallel --seeds 1..1000 --ledger-actors 200000 \
+./target/fi/release/manytalk test --parallel --seeds 1..1000 \
     --filter ConformanceExhaustionTest --filter ExportProjectionTest --filter ActorTest \
     --coverage -o build/results-fi-soak.json
 MT_RESULTS=build/results-soak.json MT_SOAK_SEEDS=1000 cargo test -p mt-conformance --test ledger_rows
@@ -1019,7 +1019,22 @@ schedule-script and checkpoint names — refuse a retained alias into a unit an 
 `OwnershipError` before any effect. No row lists them; they are in the soak because every row's
 isolation rests on the barrier. Each test spawns one keeper actor, 9 per seed, which the raised
 `--ledger-actors` covers: at the default capacity of 4096 records, 1000 seeds exhaust the table.
-1000 seeds of the 9 tests took 6.3 s under 15 workers (2026-10-18).
+1000 seeds of the 9 tests took 6.3 s under 15 workers (2026-10-18). Since M4 slice 0 the runner
+closes each keeper when its test ends and the record is reclaimed, so the default capacity holds.
+
+**Freeing actor records** (M4 slice 0, WS-A5, 2026-10-18; ADR-017, "Amendment (M4 slice 0,
+D17)"). The soak runs at the default `--ledger-actors` (4096): a terminated actor's record is
+reclaimed once nothing refers to it, and `manytalk test` closes the actors a test leaves idle, so
+the actor table holds the image's actors and those of one test, and `RuntimeDiagnostics actors`
+stays as short. The actor suites now scale linearly: their 69 tests (`ActorTest`,
+`Conformance-Actors`, `Example06ActorWaitCycle`) took 11.9 s for 100 parallel seeds and 35.9 s for
+300, with peaks of 34 MB and 57 MB — 22.9 s, 136.1 s, 89 MB and 171 MB on fef329d with
+`--ledger-actors 200000`. The soak selection's 297 tests passed 200 parallel seeds in 535 s with
+a 183 MB peak (587 s and 321 MB before, its other suites dominating the time), the fault-injection
+build's 65 tests 200 seeds in 16 s, and the gate passed at `--require-soak 200` with all 98 rows
+of stages 1 to 3 (87 for stage 2). The whole suite is 670 tests, 661 passing and 9 skipped, under
+each executor; `Kernel-Tests` `ActorReclamationTest` is not in the soak selection (its first test
+spawns twice the table's capacity of actors).
 
 ## Adding a requirement test
 

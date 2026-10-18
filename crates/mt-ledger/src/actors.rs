@@ -31,23 +31,43 @@
 //!   drained for the caller to settle, every pending sender is woken to learn
 //!   `ActorUnavailable`, and the actor is `Terminated` at once when no turn is active, otherwise
 //!   by the turn end (§15.7 step 7).
-//! - Records are never freed in M3 (open question 4), so an [`ActorId`] is the dense index of
-//!   the table and needs no generation. The table has a published capacity
-//!   ([`crate::Capacities::actors`], VM flag `--ledger-actors`).
+//! - **Freeing records** (ADR-017 amendment "M4 slice 0", D17). A record is reclaimed once its
+//!   actor is `Terminated` — so no turn is active, nothing is queued and no sender waits or
+//!   holds a hand-off, closing having drained them — and nothing in the runtime refers to it any
+//!   more: [`ActorRecord::holds`] counts the accepted messages not yet done with (a message is
+//!   done once its child record has settled and, when its turn ran, the turn's process is gone)
+//!   and the endpoints whose recipient is the actor. Whoever releases the last hold of a
+//!   terminated actor reclaims it ([`Ledger::release_actor`]); the transitions themselves
+//!   (`close_actor`, `turn_ended`) never do, so the code that drives them may still read the
+//!   record. A reclaimed record's slot is reused under the next generation, so an [`ActorId`] —
+//!   slot and generation — that a reference, a control or a region's domain still carries names
+//!   nobody: every lookup compares the generation ([`Ledger::with_actor`] answers `None`), and
+//!   the actor that reuses the slot is never reached through it. A slot whose generations are
+//!   spent is retired, never reused. The published capacity ([`crate::Capacities::actors`], VM
+//!   flag `--ledger-actors`) bounds the records that exist at once.
+//! - **Saving and restoring** (ADR-017 H, as amended): [`Ledger::actor_slot_marks`] answers, per
+//!   slot, the generation its next actor takes — every id the session issued for the slot has a
+//!   smaller one — and [`Ledger::restore_actors`] rebuilds a table with the saved actors at
+//!   their ids and every other slot at its mark, so an id a saved object carries never names a
+//!   later actor.
 //!
 //! # Locks
 //!
-//! One mutex per actor record, reached through a read-locked table of `Arc`s. Order: actor lock
-//! → child shard lock → endpoint lock, and actor lock → senders' index lock: the index follows
-//! `pending` and `handed`, so it changes only under the lock of the actor it names (a peek
-//! takes the index lock alone). Nothing here allocates on the heap; the queues and wait lists
-//! grow only at acceptance and registration, never inside a settlement.
+//! One mutex per actor record, reached through a read-locked table of slots. Order: table lock
+//! → actor lock (the trace and the snapshots hold the read lock while they lock each record),
+//! actor lock → child shard lock → endpoint lock, and actor lock → senders' index lock: the
+//! index follows `pending` and `handed`, so it changes only under the lock of the actor it names
+//! (a peek takes the index lock alone). No actor lock is held while the table's write lock is
+//! taken: a reclamation decides under the actor's lock, releases it, then frees the slot under
+//! the write lock if the slot still holds that record. Nothing here allocates on the heap inside
+//! a settlement; the queues and wait lists grow only at acceptance and registration, and the
+//! free list's capacity grows with the slots, so a reclamation never allocates.
 
 use std::collections::{HashMap, VecDeque};
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
-use mt_core::{ActorId, ChildIdx, Oop, Pid, PoolId};
+use mt_core::{ActorId, ChildIdx, INDEX_HALF_MAX, Oop, Pid, PoolId};
 
 use crate::{AdmissionExhausted, ChildInit, Ledger, Reservation, WaitList};
 
@@ -206,9 +226,22 @@ pub struct ActorRecord {
     pub discarded: u64,
     /// Failure and discard reports that could not be delivered (C.6).
     pub reports_dropped: u64,
+    /// What still refers to the record (ADR-017 amendment "M4 slice 0"): the accepted messages
+    /// not yet done with — a message is done once its child record has settled and, when its
+    /// turn ran, the turn's process is gone — and the endpoints whose recipient is this actor.
+    /// A terminated actor's record is reclaimed when the last hold goes
+    /// ([`Ledger::release_actor`]).
+    pub holds: u32,
 }
 
 impl ActorRecord {
+    /// Whether nothing in the runtime refers to the record any more (ADR-017 amendment "M4 slice
+    /// 0"): the actor is terminated — no active turn, an empty queue, no waiting or handed sender,
+    /// which closing drained — and holds nothing.
+    pub fn is_reclaimable(&self) -> bool {
+        self.state == ActorState::Terminated && self.holds == 0
+    }
+
     /// The slots held for senders that were woken with a hand-off.
     pub fn handed_off(&self) -> usize {
         self.handed.len()
@@ -354,13 +387,78 @@ impl Drop for ActorReservation<'_> {
     }
 }
 
+/// The generation of a retired slot: above every generation an id can carry
+/// ([`INDEX_HALF_MAX`]), so no id names it, and the slot is never reused.
+const RETIRED: u32 = u32::MAX;
+
+/// One slot of the actor table: the generation of its current actor (or of its next one while
+/// it is free), and the actor's record while one holds it.
+#[derive(Debug)]
+struct ActorSlot {
+    /// The generation of the actor that holds the slot, or that the next one takes; [`RETIRED`]
+    /// once the slot's generations are spent.
+    generation: u32,
+    /// The first generation this session issued for the slot (0, or the slot's mark in the
+    /// image the session restored): an id below it was issued by a saving session.
+    floor: u32,
+    /// The spawn serial of the actor that holds the slot (spawn order).
+    serial: u64,
+    /// The record, while an actor holds the slot.
+    record: Option<Arc<Mutex<ActorRecord>>>,
+}
+
+/// The slots behind the table's lock.
+#[derive(Debug, Default)]
+struct Slots {
+    entries: Vec<ActorSlot>,
+    /// The free slots, the most recently freed last: a spawn takes that one, so the actor
+    /// accepted right after a reclamation reuses the reclaimed slot. Its capacity grows with
+    /// `entries`, so a reclamation pushes without allocating.
+    free: VecDeque<u32>,
+    /// The serial of the next actor accepted or restored.
+    next_serial: u64,
+}
+
+impl Slots {
+    /// The slot an id names while that id's actor holds it.
+    fn holding(&self, aid: ActorId) -> Option<&ActorSlot> {
+        self.entries
+            .get(aid.slot as usize)
+            .filter(|slot| slot.generation == aid.generation && slot.record.is_some())
+    }
+
+    /// Appends a free slot at `generation` (whose first generation in this session is
+    /// `floor`) and keeps the free list's capacity at the slot count.
+    fn push_free(&mut self, generation: u32, floor: u32) -> u32 {
+        let index = self.entries.len() as u32;
+        self.entries.push(ActorSlot {
+            generation,
+            floor,
+            serial: 0,
+            record: None,
+        });
+        let want = self.entries.len();
+        if self.free.capacity() < want {
+            self.free.reserve(want - self.free.len());
+        }
+        if generation <= INDEX_HALF_MAX {
+            self.free.push_back(index);
+        } else {
+            self.entries[index as usize].generation = RETIRED;
+        }
+        index
+    }
+}
+
 /// The actor records and their capacity (see the module documentation).
 #[derive(Debug)]
 pub(crate) struct ActorTable {
-    records: RwLock<Vec<Arc<Mutex<ActorRecord>>>>,
-    /// Actors live or reserved (records are never freed in M3).
+    slots: RwLock<Slots>,
+    /// Records that exist or are reserved: bounded by `capacity`.
     committed: AtomicU32,
     capacity: u32,
+    /// Records reclaimed in this session (`RuntimeDiagnostics actorCounts`).
+    reclaimed: AtomicU64,
     /// The actor each waiting or handed sender is registered with (one at a time), so that a
     /// sender that settles returns what it holds without a scan.
     senders: Mutex<HashMap<u32, ActorId>>,
@@ -371,24 +469,66 @@ pub(crate) struct ActorTable {
 impl ActorTable {
     pub(crate) fn new(capacity: u32) -> ActorTable {
         let table = ActorTable {
-            records: RwLock::new(Vec::new()),
+            slots: RwLock::new(Slots::default()),
             committed: AtomicU32::new(0),
-            capacity,
+            // A slot index must fit an id's half (`ActorId::pack`).
+            capacity: capacity.min(INDEX_HALF_MAX),
+            reclaimed: AtomicU64::new(0),
             senders: Mutex::new(HashMap::new()),
             sender_count: AtomicUsize::new(0),
         };
         // Lazily initialised std locks are touched once here, never first inside a settlement.
-        drop(table.records.read().unwrap_or_else(PoisonError::into_inner));
+        drop(table.read());
+        drop(table.write());
         drop(lock(&table.senders));
         table
     }
 
+    fn read(&self) -> RwLockReadGuard<'_, Slots> {
+        self.slots.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn write(&self) -> RwLockWriteGuard<'_, Slots> {
+        self.slots.write().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// The record of `aid`, if the slot still holds that actor: a reclaimed actor's id, whose
+    /// slot is free or holds a later generation, finds nothing.
     fn record(&self, aid: ActorId) -> Option<Arc<Mutex<ActorRecord>>> {
-        self.records
-            .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(aid.0 as usize)
-            .cloned()
+        self.read()
+            .holding(aid)
+            .and_then(|slot| slot.record.clone())
+    }
+
+    /// Frees the slot of `aid` if it still holds `record` (idempotent): the slot's next actor
+    /// takes the next generation — at least the slot's first one of this session — or the slot
+    /// retires when its generations are spent. Answers the record, which the caller drops
+    /// outside the lock. Allocates nothing.
+    fn reclaim(
+        &self,
+        aid: ActorId,
+        record: &Arc<Mutex<ActorRecord>>,
+    ) -> Option<Arc<Mutex<ActorRecord>>> {
+        let mut guard = self.write();
+        let Slots { entries, free, .. } = &mut *guard;
+        let slot = entries.get_mut(aid.slot as usize)?;
+        if slot.generation != aid.generation
+            || !slot.record.as_ref().is_some_and(|r| Arc::ptr_eq(r, record))
+        {
+            return None;
+        }
+        let taken = slot.record.take();
+        let next = aid.generation.saturating_add(1).max(slot.floor);
+        if next <= INDEX_HALF_MAX {
+            slot.generation = next;
+            free.push_back(aid.slot);
+        } else {
+            slot.generation = RETIRED;
+        }
+        drop(guard);
+        self.committed.fetch_sub(1, Ordering::AcqRel);
+        self.reclaimed.fetch_add(1, Ordering::Relaxed);
+        taken
     }
 
     fn note_sender(&self, pid: Pid, aid: ActorId) {
@@ -418,16 +558,16 @@ impl ActorTable {
     }
 
     pub(crate) fn trace(&self, visitor: &mut dyn FnMut(&mut Oop)) {
-        let records = self.records.read().unwrap_or_else(PoisonError::into_inner);
-        for record in records.iter() {
+        let slots = self.read();
+        for record in slots.entries.iter().filter_map(|s| s.record.as_ref()) {
             lock(record).trace(visitor);
         }
     }
 }
 
 impl Ledger {
-    /// Reserves one actor record against the published capacity (§27.6.3); exhaustion is a
-    /// pre-acceptance failure (`ResourceExhausted`).
+    /// Reserves one actor record against the published capacity (§27.6.3), which bounds the
+    /// records that exist at once; exhaustion is a pre-acceptance failure (`ResourceExhausted`).
     pub fn reserve_actor(&self) -> Result<ActorReservation<'_>, AdmissionExhausted> {
         let table = &self.actors;
         Ledger::commit(&table.committed, 1, table.capacity).map_err(|available| {
@@ -443,9 +583,10 @@ impl Ledger {
         })
     }
 
-    /// Accepts the reserved actor: answers its id, the next index of the table. The record
-    /// starts `Accepting` with no region; the caller creates the home region for the id and
-    /// records it ([`Ledger::add_actor_region`]) before anybody else can know the actor.
+    /// Accepts the reserved actor: answers its id — the most recently freed slot under that
+    /// slot's current generation, or a new slot. The record starts `Accepting` with no region; the
+    /// caller creates the home region for the id and records it ([`Ledger::add_actor_region`])
+    /// before anybody else can know the actor.
     pub fn accept_actor(&self, mut reservation: ActorReservation<'_>, init: ActorInit) -> ActorId {
         reservation.held = false;
         let record = Arc::new(Mutex::new(ActorRecord {
@@ -470,50 +611,135 @@ impl Ledger {
             failures: 0,
             discarded: 0,
             reports_dropped: 0,
+            holds: 0,
         }));
         // The lock is first taken here, outside any settlement (see `ActorTable::new`).
         drop(lock(&record));
-        let mut records = self
-            .actors
-            .records
-            .write()
-            .unwrap_or_else(PoisonError::into_inner);
-        let aid = ActorId(records.len() as u32);
-        records.push(record);
-        aid
+        let mut slots = self.actors.write();
+        let index = match slots.free.pop_back() {
+            Some(index) => index,
+            None => {
+                // A new slot (no saved id names it): queued by `push_free`, taken at once.
+                let index = slots.push_free(0, 0);
+                slots.free.pop_back();
+                index
+            }
+        };
+        let serial = slots.next_serial;
+        slots.next_serial += 1;
+        let slot = &mut slots.entries[index as usize];
+        slot.record = Some(record);
+        slot.serial = serial;
+        ActorId::new(index, slot.generation)
     }
 
-    /// Restores an actor of a saved image (ADR-017 H; persisted root 1) under the next id: an
-    /// idle record in `state` — `Accepting` with its behaviour object, or `Terminated` — with
-    /// `regions` (the raw `RegionId`s the caller restored, home first). The spawning process no
-    /// longer exists: the record names `Pid(0)`, which no process ever has, so after a restore
-    /// only the actor's own turns may close it (an `ActorControl` saved in the image names its
-    /// spawner's old pid and authorizes nothing). Fails like a spawn when the actor capacity is
-    /// exhausted.
-    pub fn restore_actor(
+    /// Restores the actors of a saved image (ADR-017 H, as amended in M4 slice 0) into this
+    /// table, which must be fresh: `marks` are the saved table's slots — the generation each
+    /// slot's next actor takes, `None` for a retired slot ([`Ledger::actor_slot_marks`]) — and
+    /// `actors` the idle actors that travelled, each at its saved id with its `regions` (the raw
+    /// `RegionId`s the caller restored, home first), `Accepting` with its behaviour object. The
+    /// spawning process no longer exists: every record names `Pid(0)`, which no process ever
+    /// has, so after a restore only the actor's own turns may close it (an `ActorControl` saved
+    /// in the image names its spawner's old pid and authorizes nothing). Every other slot waits
+    /// at its mark, so an id a saved reference or control carries never names a later actor.
+    /// Fails when the capacity is exhausted or an id does not fit the marks; answers the number
+    /// of actors restored.
+    pub fn restore_actors(
         &self,
-        init: ActorInit,
-        state: ActorState,
-        regions: Vec<u32>,
-    ) -> Result<ActorId, AdmissionExhausted> {
-        let reservation = self.reserve_actor()?;
-        let aid = self.accept_actor(
-            reservation,
-            ActorInit {
+        marks: &[Option<u32>],
+        actors: Vec<(ActorId, ActorInit, Vec<u32>)>,
+    ) -> Result<usize, String> {
+        let mut slots = self.actors.write();
+        if !slots.entries.is_empty() || slots.next_serial != 0 {
+            return Err("actors are restored into a fresh table only".to_owned());
+        }
+        for mark in marks {
+            let generation = mark.unwrap_or(RETIRED);
+            slots.push_free(generation, generation.min(INDEX_HALF_MAX + 1));
+        }
+        let count = actors.len();
+        for (aid, init, regions) in actors {
+            let fits = slots
+                .entries
+                .get(aid.slot as usize)
+                .is_some_and(|s| s.record.is_none() && aid.generation < s.generation);
+            if !fits {
+                return Err(format!(
+                    "actor id {}:{} does not fit the saved table",
+                    aid.slot, aid.generation
+                ));
+            }
+            Ledger::commit(&self.actors.committed, 1, self.actors.capacity)
+                .map_err(|_| "the admission ledger has no actor record left".to_owned())?;
+            let record = Arc::new(Mutex::new(ActorRecord {
+                state: ActorState::Accepting,
+                reference: init.reference,
+                name: init.name,
+                behaviour: init.behaviour,
+                initialized: true,
+                regions,
+                capacity: init.capacity,
+                admission: init.admission,
+                pool: init.pool,
+                band: init.band,
+                reporter: init.reporter,
+                environment: init.environment,
                 spawner: Pid(0),
-                ..init
-            },
-        );
-        self.with_actor(aid, |r| {
-            r.state = state;
-            r.initialized = state == ActorState::Accepting;
-            r.regions = regions;
-        });
-        Ok(aid)
+                queue: VecDeque::new(),
+                active: None,
+                pending: WaitList::new(),
+                handed: Vec::new(),
+                turns: 0,
+                failures: 0,
+                discarded: 0,
+                reports_dropped: 0,
+                holds: 0,
+            }));
+            drop(lock(&record));
+            let serial = slots.next_serial;
+            slots.next_serial += 1;
+            let slot = &mut slots.entries[aid.slot as usize];
+            // The restored actor takes the slot at its saved generation; the slot's next actor
+            // still takes the mark (the slot's floor), above every saved id.
+            slot.generation = aid.generation;
+            slot.record = Some(record);
+            slot.serial = serial;
+            slots.free.retain(|&s| s != aid.slot);
+        }
+        Ok(count)
+    }
+
+    /// Per slot of the table, the generation its next actor takes — every id this session
+    /// issued or restored for the slot has a smaller one —, `None` for a retired slot: what an
+    /// image save records (persisted root 2, ADR-017 H as amended) so that the restore issues
+    /// none of those ids again. Empty when the session never had an actor.
+    pub fn actor_slot_marks(&self) -> Vec<Option<u32>> {
+        self.actors
+            .read()
+            .entries
+            .iter()
+            .map(|slot| match (slot.generation, &slot.record) {
+                (RETIRED, _) => None,
+                (generation, Some(_)) => Some(generation.saturating_add(1).max(slot.floor)),
+                (generation, None) => Some(generation),
+            })
+            .collect()
+    }
+
+    /// Whether `aid` was issued by this session rather than restored from an image (ADR-017 H
+    /// as amended): the control of a reclaimed actor speaks for its spawner only then, since an
+    /// actor restored from an image has none.
+    pub fn actor_spawned_in_session(&self, aid: ActorId) -> bool {
+        self.actors
+            .read()
+            .entries
+            .get(aid.slot as usize)
+            .is_some_and(|slot| aid.generation >= slot.floor)
     }
 
     /// The spawning process of actor `aid` (`Pid(0)` after a restore, ADR-017 H): the principal
-    /// an `ActorControl` must name to close the actor from outside its turns.
+    /// an `ActorControl` must name to close the actor from outside its turns. `None` for an id
+    /// whose record is gone (reclaimed).
     pub fn actor_spawner(&self, aid: ActorId) -> Option<Pid> {
         self.with_actor(aid, |r| r.spawner)
     }
@@ -528,25 +754,130 @@ impl Ledger {
         });
     }
 
-    /// Runs `f` on actor `aid` under its lock; `None` for an id the table does not hold.
+    /// Runs `f` on actor `aid` under its lock; `None` for an id whose actor the table does not
+    /// hold — never issued, or reclaimed (its slot free or reused under a later generation).
     pub fn with_actor<R>(&self, aid: ActorId, f: impl FnOnce(&mut ActorRecord) -> R) -> Option<R> {
         let record = self.actors.record(aid)?;
         let mut guard = lock(&record);
         Some(f(&mut guard))
     }
 
-    /// Number of actors (live or terminated: records are never freed in M3).
+    /// Number of actor records that exist: accepting, closing, and terminated ones not yet
+    /// reclaimed.
     pub fn actor_count(&self) -> usize {
         self.actors
-            .records
             .read()
-            .unwrap_or_else(PoisonError::into_inner)
-            .len()
+            .entries
+            .iter()
+            .filter(|slot| slot.record.is_some())
+            .count()
     }
 
-    /// The published actor capacity.
+    /// The ids of the actors whose records exist, in spawn order (restored ones first, in their
+    /// saved order).
+    pub fn actor_ids(&self) -> Vec<ActorId> {
+        let slots = self.actors.read();
+        let mut ids: Vec<(u64, ActorId)> = slots
+            .entries
+            .iter()
+            .enumerate()
+            .filter(|(_, slot)| slot.record.is_some())
+            .map(|(i, slot)| (slot.serial, ActorId::new(i as u32, slot.generation)))
+            .collect();
+        drop(slots);
+        ids.sort_unstable_by_key(|(serial, _)| *serial);
+        ids.into_iter().map(|(_, aid)| aid).collect()
+    }
+
+    /// The spawn serial the next actor will get: a mark that tells the actors accepted after
+    /// it ([`Ledger::close_idle_actors_since`]).
+    pub fn next_actor_serial(&self) -> u64 {
+        self.actors.read().next_serial
+    }
+
+    /// Records reclaimed in this session (ADR-017 F.1 as amended: counted, not listed).
+    pub fn reclaimed_actors(&self) -> u64 {
+        self.actors.reclaimed.load(Ordering::Relaxed)
+    }
+
+    /// The published actor capacity: the records that may exist at once.
     pub fn actor_capacity(&self) -> u32 {
         self.actors.capacity
+    }
+
+    /// Releases `holds` holds of actor `aid` (see [`ActorRecord::holds`]): a message done with,
+    /// an endpoint naming the actor freed — or none, to reclaim an actor that terminated with
+    /// nothing held. When the actor is terminated and nothing holds it any more, its record is
+    /// reclaimed and its slot freed for reuse under the next generation (ADR-017 amendment "M4
+    /// slice 0"); answers whether this call reclaimed it. Allocates nothing.
+    pub fn release_actor(&self, aid: ActorId, holds: u32) -> bool {
+        let Some(record) = self.actors.record(aid) else {
+            return false;
+        };
+        let reclaimable = {
+            let mut actor = lock(&record);
+            debug_assert!(actor.holds >= holds, "a hold released twice");
+            actor.holds = actor.holds.saturating_sub(holds);
+            if actor.is_reclaimable() {
+                debug_assert!(
+                    actor.active.is_none()
+                        && actor.queue.is_empty()
+                        && actor.pending.is_empty()
+                        && actor.handed.is_empty(),
+                    "a terminated actor has no turn, queue or waiting sender"
+                );
+            }
+            actor.is_reclaimable()
+        };
+        // The actor's lock is released before the table's write lock is taken (lock order:
+        // table → actor). A terminated actor never accepts again, so the decision holds; a
+        // second caller that decided the same finds the slot freed already.
+        reclaimable && self.actors.reclaim(aid, &record).is_some()
+    }
+
+    /// Takes a hold on actor `aid` (an endpoint whose recipient is the actor, ADR-017 amendment
+    /// "M4 slice 0"); `false` when the table no longer holds it.
+    pub(crate) fn hold_actor(&self, aid: ActorId) -> bool {
+        self.with_actor(aid, |r| r.holds += 1).is_some()
+    }
+
+    /// Closes every actor accepted at or after spawn serial `mark` that is accepting and idle
+    /// — no active turn, an empty queue, no waiting or handed sender — and reclaims it once
+    /// nothing holds it: `manytalk test` closes the idle actors a finished test leaves behind,
+    /// so that a long run of seeds keeps no record of them (ADR-017 amendment "M4 slice 0").
+    /// For an idle actor the closing of §15.7 has nothing to drain, wake or cancel, so the
+    /// transition establishes termination at once (step 7) and nothing else happens. Answers
+    /// the number of actors closed.
+    pub fn close_idle_actors_since(&self, mark: u64) -> usize {
+        let candidates: Vec<ActorId> = {
+            let slots = self.actors.read();
+            slots
+                .entries
+                .iter()
+                .enumerate()
+                .filter(|(_, slot)| slot.record.is_some() && slot.serial >= mark)
+                .map(|(i, slot)| ActorId::new(i as u32, slot.generation))
+                .collect()
+        };
+        let mut closed = 0;
+        for aid in candidates {
+            let Some(record) = self.actors.record(aid) else {
+                continue;
+            };
+            let reclaimable = {
+                let mut actor = lock(&record);
+                if actor.state != ActorState::Accepting || !actor.is_idle() {
+                    continue;
+                }
+                actor.state = ActorState::Terminated;
+                closed += 1;
+                actor.is_reclaimable()
+            };
+            if reclaimable {
+                self.actors.reclaim(aid, &record);
+            }
+        }
+        closed
     }
 
     /// The acceptance of §15.2 in one critical section under the actor's lock (ADR-017 B.4):
@@ -604,6 +935,8 @@ impl Ledger {
         init.actor = Some(aid);
         let idx = self.accept_child(reservation, init);
         bind(idx);
+        // The message holds the record until it is done with (ADR-017 amendment "M4 slice 0").
+        actor.holds += 1;
         let queued = Queued {
             idx,
             pid,
@@ -630,10 +963,10 @@ impl Ledger {
 
     /// Whether the mailbox of `aid` has room for `sender` now (Companion §3.1; a slot handed to
     /// the sender counts as room): the capacity step of `actorSend` for a rejecting mailbox.
-    /// `false` for an id the table does not hold.
-    pub fn has_room(&self, aid: ActorId, sender: Pid) -> bool {
+    /// `None` for an id whose actor the table no longer holds (reclaimed: the send is refused
+    /// `ActorUnavailable`, as for any terminated actor).
+    pub fn has_room(&self, aid: ActorId, sender: Pid) -> Option<bool> {
         self.with_actor(aid, |r| r.has_room_for(sender))
-            .unwrap_or(false)
     }
 
     /// Registers `sender` as waiting for capacity of a `Wait` mailbox (Companion §3.3; ADR-017
@@ -666,7 +999,13 @@ impl Ledger {
     pub fn release_sender(&self, sender: Pid) -> Option<Pid> {
         loop {
             let aid = self.actors.sender_actor(sender)?;
-            let record = self.actors.record(aid)?;
+            let Some(record) = self.actors.record(aid) else {
+                // The actor is gone: closing forgot its senders before its record could be
+                // reclaimed, so no entry should name it; one that does is dropped, keeping the
+                // index's one-load fast path.
+                self.actors.forget_sender(sender);
+                return None;
+            };
             let mut actor = lock(&record);
             // The entry changes only under the lock of the actor it names: confirm it here.
             if self.actors.sender_actor(sender) != Some(aid) {
@@ -776,17 +1115,17 @@ impl Ledger {
         self.with_child(idx, |r| r.actor).flatten()
     }
 
-    /// Whether every actor is idle (ADR-017 H): the quiescence an image save needs.
+    /// Whether every actor is idle (ADR-017 H): the quiescence an image save needs. A terminated
+    /// actor counts as idle; the first busy one is answered.
     pub fn idle_actors(&self) -> Result<(), ActorId> {
-        let records = self
-            .actors
-            .records
-            .read()
-            .unwrap_or_else(PoisonError::into_inner);
-        for (i, record) in records.iter().enumerate() {
+        let slots = self.actors.read();
+        for (i, slot) in slots.entries.iter().enumerate() {
+            let Some(record) = slot.record.as_ref() else {
+                continue;
+            };
             let actor = lock(record);
             if actor.state != ActorState::Terminated && !actor.is_idle() {
-                return Err(ActorId(i as u32));
+                return Err(ActorId::new(i as u32, slot.generation));
             }
         }
         Ok(())
@@ -872,12 +1211,13 @@ mod tests {
     }
 
     #[test]
-    fn actors_have_dense_ids_and_a_capacity() {
+    fn actors_take_fresh_slots_and_a_capacity() {
         let ledger = ledger();
         let a = spawn(&ledger, None, Admission::Reject);
         let b = spawn(&ledger, None, Admission::Reject);
-        assert_eq!((a, b), (ActorId(0), ActorId(1)));
+        assert_eq!((a, b), (ActorId::new(0, 0), ActorId::new(1, 0)));
         assert_eq!(ledger.actor_count(), 2);
+        assert_eq!(ledger.actor_ids(), vec![a, b], "spawn order");
         assert_eq!(ledger.with_actor(a, |r| r.regions.clone()), Some(vec![7]));
         let held = ledger.reserve_actor().unwrap();
         let _second = ledger.reserve_actor().unwrap();
@@ -888,7 +1228,183 @@ mod tests {
             ledger.reserve_actor().is_ok(),
             "a dropped reservation frees its record"
         );
-        assert_eq!(ledger.with_actor(ActorId(9), |_| ()), None);
+        assert_eq!(ledger.with_actor(ActorId::new(9, 0), |_| ()), None);
+        assert_eq!(
+            ledger.with_actor(ActorId::new(0, 1), |_| ()),
+            None,
+            "another generation"
+        );
+    }
+
+    /// Closes actor `aid` as `close_actor` does and answers the drained messages.
+    fn close(ledger: &Ledger, aid: ActorId) -> (Close, Vec<Queued>) {
+        let mut drained = Vec::new();
+        let close = ledger.close_actor(aid, &mut drained);
+        (close, drained)
+    }
+
+    #[test]
+    fn a_terminated_actor_is_reclaimed_when_its_last_hold_goes() {
+        // ADR-017 amendment "M4 slice 0": closing linearizes Closing; the drained message and
+        // the active turn still hold the record; the turn end establishes Terminated, and the
+        // record goes only when the last message is done with — never inside a transition.
+        let ledger = ledger();
+        let aid = spawn(&ledger, Some(1), Admission::Wait);
+        let (active, _) = send(&ledger, aid, 10, 2).unwrap();
+        let (queued, _) = send(&ledger, aid, 11, 2).unwrap();
+        assert_eq!(ledger.with_actor(aid, |r| r.holds), Some(2));
+        let (closing, drained) = close(&ledger, aid);
+        assert!(closing.transitioned && !closing.terminated);
+        assert_eq!(drained.len(), 1);
+        // The drained message settles and is done with; the actor is only closing.
+        settle(&ledger, queued);
+        assert!(!ledger.release_actor(aid, 1));
+        assert_eq!(ledger.with_actor(aid, |r| r.holds), Some(1));
+        // The active turn ends: termination is established, and the record still exists (the
+        // turn's process has not gone yet).
+        settle(&ledger, active);
+        assert_eq!(ledger.turn_ended(aid, active), TurnEnd::Terminated);
+        assert_eq!(
+            ledger.with_actor(aid, |r| (r.state, r.is_reclaimable())),
+            Some((ActorState::Terminated, false))
+        );
+        assert_eq!(ledger.actor_count(), 1);
+        assert!(
+            ledger.release_actor(aid, 1),
+            "the last hold reclaims the record"
+        );
+        assert_eq!(ledger.with_actor(aid, |_| ()), None);
+        assert_eq!((ledger.actor_count(), ledger.reclaimed_actors()), (0, 1));
+        assert!(!ledger.release_actor(aid, 0), "a reclaimed id names nobody");
+        // An idle actor terminates at once when closed, and its closer reclaims it.
+        let idle = spawn(&ledger, None, Admission::Reject);
+        let (closing, _) = close(&ledger, idle);
+        assert!(closing.terminated);
+        assert!(ledger.release_actor(idle, 0));
+        assert_eq!(ledger.reclaimed_actors(), 2);
+    }
+
+    #[test]
+    fn a_reclaimed_slot_is_reused_under_the_next_generation() {
+        // ADR-017 amendment "M4 slice 0": no ABA — the stale id of the reclaimed actor finds
+        // nothing in any operation, and never the actor that reuses its slot.
+        let ledger = ledger();
+        let old = spawn(&ledger, Some(1), Admission::Wait);
+        let (idx, _) = send(&ledger, old, 10, 2).unwrap();
+        settle(&ledger, idx);
+        assert_eq!(ledger.turn_ended(old, idx), TurnEnd::Idle);
+        assert!(
+            !ledger.release_actor(old, 1),
+            "an accepting actor is never reclaimed"
+        );
+        assert!(close(&ledger, old).0.terminated);
+        assert!(ledger.release_actor(old, 0));
+        let new = spawn(&ledger, Some(1), Admission::Wait);
+        assert_eq!(new, ActorId::new(old.slot, old.generation + 1));
+        let (busy, _) = send(&ledger, new, 20, 3).unwrap();
+        assert_eq!(ledger.with_actor(old, |_| ()), None);
+        assert_eq!(send(&ledger, old, 12, 2), Err(Refused::Unavailable));
+        assert_eq!(ledger.has_room(old, Pid(2)), None);
+        assert_eq!(ledger.has_room(new, Pid(2)), Some(true));
+        assert_eq!(
+            ledger.register_pending(old, Pid(2)),
+            PendingAdmission::Unavailable
+        );
+        assert!(!close(&ledger, old).0.transitioned);
+        assert_eq!(ledger.turn_ended(old, busy), TurnEnd::Stale);
+        assert_eq!(ledger.withdraw(old, busy), None);
+        assert_eq!(ledger.actor_spawner(old), None);
+        assert!(!ledger.release_actor(old, 1));
+        // The slot's new actor is untouched by all of it.
+        assert_eq!(
+            ledger.with_actor(new, |r| (r.state, r.holds, r.active.map(|a| a.idx))),
+            Some((ActorState::Accepting, 1, Some(busy)))
+        );
+        assert_eq!(ledger.actor_ids(), vec![new]);
+    }
+
+    #[test]
+    fn the_capacity_bounds_the_actors_that_exist_at_once() {
+        // `--ledger-actors` counts the records that exist: far more actors than the capacity
+        // of 4 are spawned and closed one after another, and one slot serves them all.
+        let ledger = ledger();
+        let resident = spawn(&ledger, None, Admission::Reject);
+        for round in 0..1000u32 {
+            let aid = spawn(&ledger, None, Admission::Reject);
+            assert_eq!(
+                aid,
+                ActorId::new(1, round),
+                "round {round} reuses the freed slot"
+            );
+            assert!(close(&ledger, aid).0.terminated);
+            assert!(ledger.release_actor(aid, 0));
+        }
+        assert_eq!(ledger.reclaimed_actors(), 1000);
+        assert_eq!(ledger.actor_ids(), vec![resident]);
+        for _ in 0..3 {
+            spawn(&ledger, None, Admission::Reject);
+        }
+        assert_eq!(ledger.reserve_actor().unwrap_err().kind, "actors");
+        assert_eq!(ledger.actor_count(), 4);
+    }
+
+    #[test]
+    fn an_endpoint_naming_the_actor_holds_its_record() {
+        // An endpoint whose recipient is the actor refers to it (ADR-017 amendment "M4 slice
+        // 0"): the terminated record stays until the endpoint record is freed. M3 creates no
+        // such endpoint; the hold keeps the rule exact for the first that does.
+        let ledger = ledger();
+        let aid = spawn(&ledger, None, Admission::Reject);
+        let mut reservation = ledger.reserve(Plan::ONE_ENDPOINT).unwrap();
+        let ep = ledger.accept_endpoint(
+            &mut reservation,
+            crate::EndpointInit {
+                recipient: crate::Recipient::Actor(aid),
+                handle: Oop::NULL,
+            },
+        );
+        assert_eq!(ledger.with_actor(aid, |r| r.holds), Some(1));
+        assert!(close(&ledger, aid).0.terminated);
+        assert!(!ledger.release_actor(aid, 0));
+        assert_eq!(
+            ledger.with_actor(aid, |r| r.state),
+            Some(ActorState::Terminated)
+        );
+        assert!(ledger.free_endpoint(ep));
+        assert_eq!(ledger.with_actor(aid, |_| ()), None);
+        assert_eq!(ledger.reclaimed_actors(), 1);
+    }
+
+    #[test]
+    fn idle_actors_since_a_mark_are_closed_and_reclaimed() {
+        // The test runner's cleanup: an idle actor spawned after the mark terminates and goes;
+        // one spawned before, and a busy one, are left as they are.
+        let ledger = ledger();
+        let before = spawn(&ledger, None, Admission::Reject);
+        let mark = ledger.next_actor_serial();
+        let idle = spawn(&ledger, None, Admission::Reject);
+        let busy = spawn(&ledger, None, Admission::Reject);
+        let (turn, _) = send(&ledger, busy, 10, 2).unwrap();
+        assert_eq!(ledger.close_idle_actors_since(mark), 1);
+        assert_eq!(ledger.with_actor(idle, |_| ()), None);
+        assert_eq!(
+            ledger.with_actor(busy, |r| r.state),
+            Some(ActorState::Accepting)
+        );
+        assert_eq!(
+            ledger.with_actor(before, |r| r.state),
+            Some(ActorState::Accepting)
+        );
+        settle(&ledger, turn);
+        assert_eq!(ledger.turn_ended(busy, turn), TurnEnd::Idle);
+        // Idle now, but its turn is not released yet: closed now, reclaimed at the release.
+        assert_eq!(ledger.close_idle_actors_since(mark), 1);
+        assert_eq!(
+            ledger.with_actor(busy, |r| r.state),
+            Some(ActorState::Terminated)
+        );
+        assert!(ledger.release_actor(busy, 1));
+        assert_eq!(ledger.actor_ids(), vec![before]);
     }
 
     #[test]
@@ -1191,15 +1707,11 @@ mod tests {
         assert!(matches!(accepted, Accepted::Start(q, _) if q.idx == idx));
     }
 
-    #[test]
-    fn restored_actors_are_idle_and_have_no_spawner() {
-        // ADR-017 H: a restored record takes the next id, its state, behaviour and regions, and
-        // names no spawning process.
-        let ledger = ledger();
-        let init = ActorInit {
+    fn restored(behaviour: i64) -> ActorInit {
+        ActorInit {
             reference: Oop::small_integer(1).unwrap(),
             name: Oop::NULL,
-            behaviour: Oop::small_integer(2).unwrap(),
+            behaviour: Oop::small_integer(behaviour).unwrap(),
             capacity: Some(3),
             admission: Admission::Wait,
             pool: PoolId::DEFAULT,
@@ -1207,16 +1719,31 @@ mod tests {
             reporter: Oop::NULL,
             environment: Oop::NULL,
             spawner: Pid(9),
-        };
-        let first = ledger
-            .restore_actor(init, ActorState::Accepting, vec![4, 5])
-            .unwrap();
-        let second = ledger
-            .restore_actor(init, ActorState::Terminated, Vec::new())
-            .unwrap();
-        assert_eq!((first, second), (ActorId(0), ActorId(1)));
+        }
+    }
+
+    #[test]
+    fn restored_actors_keep_their_ids_and_stale_ids_stay_stale() {
+        // ADR-017 H as amended: the saving session's slot marks travel with the idle actors; a
+        // restored actor keeps its id and names no spawning process; ids of actors reclaimed
+        // before the save never name a later actor.
+        let saving = ledger();
+        let gone = spawn(&saving, None, Admission::Reject);
+        let kept = spawn(&saving, None, Admission::Reject);
+        assert!(close(&saving, gone).0.terminated && saving.release_actor(gone, 0));
+        let later = spawn(&saving, None, Admission::Reject);
+        assert_eq!(later, ActorId::new(gone.slot, 1));
+        assert!(close(&saving, later).0.terminated && saving.release_actor(later, 0));
+        let marks = saving.actor_slot_marks();
+        assert_eq!(marks, vec![Some(2), Some(1)]);
+
+        let ledger = ledger();
         assert_eq!(
-            ledger.with_actor(first, |r| (
+            ledger.restore_actors(&marks, vec![(kept, restored(2), vec![4, 5])]),
+            Ok(1)
+        );
+        assert_eq!(
+            ledger.with_actor(kept, |r| (
                 r.state,
                 r.initialized,
                 r.regions.clone(),
@@ -1225,27 +1752,82 @@ mod tests {
             )),
             Some((ActorState::Accepting, true, vec![4, 5], Some(3), true))
         );
-        assert_eq!(ledger.actor_spawner(first), Some(Pid(0)));
-        assert_eq!(
-            ledger.with_actor(second, |r| (r.state, r.initialized)),
-            Some((ActorState::Terminated, false))
-        );
+        assert_eq!(ledger.actor_spawner(kept), Some(Pid(0)));
+        assert!(!ledger.actor_spawned_in_session(kept));
         assert_eq!(ledger.idle_actors(), Ok(()));
-        // The restored actor accepts messages; the capacity counts restored records.
+        for stale in [gone, later] {
+            assert_eq!(ledger.with_actor(stale, |_| ()), None);
+        }
+        // The slot of the reclaimed actors serves a fresh actor above both stale ids.
+        let fresh = spawn(&ledger, None, Admission::Reject);
+        assert_eq!(fresh, ActorId::new(gone.slot, 2));
+        assert!(ledger.actor_spawned_in_session(fresh));
+        assert_eq!(ledger.actor_ids(), vec![kept, fresh]);
+        assert_eq!(ledger.actor_slot_marks(), vec![Some(3), Some(1)]);
+        // The restored actor accepts messages.
         assert!(matches!(
-            send(&ledger, first, 10, 2),
+            send(&ledger, kept, 10, 2),
             Ok((_, Accepted::Start(..)))
         ));
-        ledger
-            .restore_actor(init, ActorState::Accepting, Vec::new())
-            .unwrap();
-        ledger
-            .restore_actor(init, ActorState::Accepting, Vec::new())
-            .unwrap();
+        // Only a fresh table restores, and only ids below their slot's mark.
+        assert!(ledger.restore_actors(&marks, Vec::new()).is_err());
         assert!(
-            ledger
-                .restore_actor(init, ActorState::Accepting, Vec::new())
+            Ledger::default()
+                .restore_actors(&marks, vec![(ActorId::new(1, 1), restored(2), Vec::new())])
                 .is_err()
+        );
+        assert!(
+            Ledger::default()
+                .restore_actors(&marks, vec![(ActorId::new(2, 0), restored(2), Vec::new())])
+                .is_err(),
+            "beyond the saved table"
+        );
+        // The capacity counts restored records.
+        let small = Ledger::new(Capacities {
+            actors: 1,
+            ..Capacities::default()
+        });
+        assert!(
+            small
+                .restore_actors(
+                    &[Some(1), Some(1)],
+                    vec![
+                        (ActorId::new(0, 0), restored(2), Vec::new()),
+                        (ActorId::new(1, 0), restored(3), Vec::new())
+                    ]
+                )
+                .is_err()
+        );
+    }
+
+    #[test]
+    fn a_slot_whose_generations_are_spent_retires() {
+        // No id ever wraps around: the slot that reached the last generation an id can carry
+        // is never reused, and a save keeps it retired.
+        let ledger = ledger();
+        assert_eq!(
+            ledger.restore_actors(&[Some(INDEX_HALF_MAX)], Vec::new()),
+            Ok(0)
+        );
+        let last = spawn(&ledger, None, Admission::Reject);
+        assert_eq!(last, ActorId::new(0, INDEX_HALF_MAX));
+        assert!(close(&ledger, last).0.terminated && ledger.release_actor(last, 0));
+        let next = spawn(&ledger, None, Admission::Reject);
+        assert_eq!(
+            next,
+            ActorId::new(1, 0),
+            "a new slot instead of the spent one"
+        );
+        assert_eq!(ledger.actor_slot_marks(), vec![None, Some(1)]);
+        let restored_table = Ledger::default();
+        assert_eq!(
+            restored_table.restore_actors(&[None, Some(1)], Vec::new()),
+            Ok(0)
+        );
+        assert_eq!(
+            spawn(&restored_table, None, Admission::Reject),
+            ActorId::new(1, 1),
+            "the retired slot stays retired"
         );
     }
 

@@ -302,7 +302,11 @@ fan-out through the `Transcript` service. What landed, with the decisions the st
   at most `limit` records (default 50, at most 1000), the live actors and the cycles first —
   because a session's actor records are never freed (ADR-017 open question 4) and the session's
   task renders every answer as JSON: unbounded, a few hundred actors made each refresh cost
-  seconds of interpretation.
+  seconds of interpretation. *Since M4 slice 0 (ADR-017 amendment "freeing actor records"):* a
+  terminated actor's record is reclaimed once nothing refers to it, so the table holds the actors
+  that exist — at most `--ledger-actors` at once —, and `diag.actors` adds `reclaimed` (the records
+  reclaimed so far, counted, not listed) and `capacity`; the bound stays, since a session may hold
+  thousands of idle actors.
 - **Transcript: `transcriptTake` retired (decided here).** Each session subscribes its own
   `SharedQueue` with the `Transcript` service (`Transcript subscribe: queue reference`), which
   offers every piece of output without waiting; the M2 path — the device keeping the text, the

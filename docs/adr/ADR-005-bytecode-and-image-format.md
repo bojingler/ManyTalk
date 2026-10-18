@@ -355,6 +355,34 @@ main before slice A4.3. The bytecode version stays 2. What changed:
 - Images of version 2 are refused by `verify` (layout version mismatch) and rebuilt by `manytalk
   build`.
 
+## Implementation notes (runtime layout version 4: M4 slice 0, freeing actor records, 2026-10-18; ADR-017 amendment)
+
+`mt_core::layout::RUNTIME_LAYOUT_VERSION` is **4**; the bytecode version stays 2 and the image
+format version 1 (the segments are unchanged). A terminated actor's record is now reclaimed and its
+table slot reused under a new generation (ADR-017, "Amendment (M4 slice 0, D17)"), which changes
+what an image carries:
+
+- **Actor ids are a slot and a generation**, packed like a child index (31 bits each, one
+  SmallInteger) into `actor_reference::ACTOR` and `actor_control::ACTOR`; before, the slot held the
+  dense index of a table that never shrank.
+- **`actor_reference` has two slots** (`ACTOR`, `NAME`): the unused `STATE` slot is removed, as
+  D17 asked for the next runtime layout bump.
+- **Persisted root 1** holds the idle accepting actors only, in spawn order; an entry's actor is
+  the id its reference carries, not its position, and `STATE` is always 0. Terminated actors no
+  longer travel: a reference to one that the image keeps restores as the reference of a terminated
+  actor.
+- **Persisted root 2** is the session marks `{ regionCount. nextTag. actorSlots }`
+  (`mt_core::layout::session_marks`): `actorSlots` holds, per slot of the saving actor table, the
+  generation the slot's next actor takes (`nil` for a retired slot), and the restore starts every
+  slot there, so no actor id a saved reference or control carries names a later actor. The two
+  roots exist whenever the session ever had an actor; an image of a session without one keeps
+  exactly one persisted root and is unchanged byte for byte.
+- `manytalk inspect` prints `layout version:   4` (`crates/manytalk/tests/cli.rs`,
+  `crates/mt-boot/tests/image_round_trip.rs`); `manytalk verify` refuses an image of layout 3
+  ("mismatch: runtime layout version") and `manytalk build` rebuilds it. The kernel image carries
+  three idle actors as before; the reference of a fourth, which the boot phase spawns and closes
+  (`ActorTestRecorder retired`), travels in a sealed class variable while its record does not.
+
 ## Consequences
 
 - The verifier makes "no store into an argument" and "every store is a barrier" structural

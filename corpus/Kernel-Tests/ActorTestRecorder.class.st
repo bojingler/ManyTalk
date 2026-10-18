@@ -8,31 +8,47 @@ receives as some other actor's reporter (§15.4). The DynamicBinding and the Pro
 probes are created at boot (class-side constants, ADR-014), so every turn reaches them. So is
 one recorder actor, 'persisted': the boot phase spawns it and sends it a first message, the
 build runs both turns before it saves the image, and every session opened from the image finds
-the actor idle with its behaviour (ADR-017 H; ActorTest >> testBootSpawnedActorTravelsInTheImage)."
+the actor idle with its behaviour (ADR-017 H; ActorTest >> testBootSpawnedActorTravelsInTheImage).
+A second one, 'retired', is spawned and closed at boot: the build reclaims its record before the
+save, and only its reference travels, in a sealed class variable, so every session finds the
+reference of a reclaimed actor in the image (ADR-017 H as amended in M4 slice 0;
+ActorReclamationTest >> testAReferenceSavedInTheImageRestoresTerminated)."
 Class {
 	#name : #ActorTestRecorder,
 	#superclass : #IdentityObject,
 	#instVars : [ 'log' ],
-	#classVars : [ 'Binding', 'Local', 'Persisted', 'PersistedLog' ],
+	#classVars : [ 'Binding', 'Local', 'Persisted', 'PersistedLog', 'Retired' ],
 	#category : 'Kernel-Tests'
 }
 
 { #category : #'class initialization' }
 ActorTestRecorder class >> initialize [
-	"Boot phase: the probes of F-34.3-115, shared and sealed, and the actor the image carries
-	(ADR-017 H): its init turn and its first message run when the build drains the boot."
+	"Boot phase: the probes of F-34.3-115, shared and sealed, the actor the image carries
+	(ADR-017 H): its init turn and its first message run when the build drains the boot, and the
+	reference of an actor closed at once, whose record the build reclaims before the save."
+	| retiring |
 	Binding := DynamicBinding default: #unbound.
 	Local := ProcessLocal default: #default.
 	PersistedLog := SharedStorage size: 8 initial: 0.
 	Persisted := (Actor spawn: self with: (ActorSpec build: [ :spec |
 		spec name: 'persisted'; arguments: PersistedLog ])) reference.
-	Persisted send: #note: with: #atBoot
+	Persisted send: #note: with: #atBoot.
+	retiring := Actor spawn: self with: (ActorSpec named: 'retired').
+	Retired := retiring reference.
+	retiring close
 ]
 
 { #category : #accessing }
 ActorTestRecorder class >> persisted [
 	"The reference of the recorder actor spawned at boot."
 	^ Persisted
+]
+
+{ #category : #accessing }
+ActorTestRecorder class >> retired [
+	"The reference of the recorder actor closed at boot: its record was reclaimed before the image
+	was saved (ADR-017 H as amended in M4 slice 0)."
+	^ Retired
 ]
 
 { #category : #accessing }

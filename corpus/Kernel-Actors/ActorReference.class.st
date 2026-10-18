@@ -4,6 +4,14 @@ runtime-protected protocol object (mt_core::layout::actor_reference): I cross ev
 the boundary engine never looks behind me (ADR-011 C.5). Holding me grants no access to the
 actor's state (§14.1): I reach the actor only through messages.
 
+Once a terminated actor's record is reclaimed — when nothing in the runtime refers to it any more
+(ADR-017, M4 slice 0) — I stay what I was: the same object, with my name, answering #terminated,
+and every message fails before acceptance with ActorUnavailable. The actor table reuses the
+record's slot for a later actor under a new generation, and the id I carry names the slot and its
+old generation, so I never reach that later actor. An actor that is idle and accepting is never
+reclaimed, even when nobody holds me any more: that needs weak references, which the baseline
+lacks; close it when it is no longer needed.
+
 Messages. send: aSymbol (and send:with:, send:with:with:, send:withArguments:) is a one-way send
 and answers me; request: aSymbol (and its with: forms and request:withArguments:) answers a Task
 whose observation is the reply future (§15.5; ADR-017 D.1): value, awaitOutcome, cancel. A

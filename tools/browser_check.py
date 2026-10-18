@@ -15,8 +15,10 @@ pane to show the output (it travels as a message to the Transcript service actor
 puts it on the session's SharedQueue, ADR-017 J), evaluates `6 * 7` through a real click on "Do it",
 evaluates `1 / 0` to see the error reported, opens the Processes view with real clicks on the
 menu item and on "Refresh" and checks its Actors section (ADR-017 J: the actors table lists the
-Transcript service, the SystemChangeNotifier and the listener actor `web server`, and the wait
-chains list is there), then clicks the Browser menu item, selects the
+Transcript service, the SystemChangeNotifier and the listener actor `web server`, the wait
+chains list is there, and the totals line counts the reclaimed actors — terminated actors whose
+records were freed, ADR-017 M4 slice 0 — and the table's capacity), then clicks the Browser menu
+item, selects the
 package Kernel-Numbers, the class Integer, the protocol arithmetic and the selector + through
 clicks on the list items, reads the source pane after each step and checks that it holds the
 class definition and then the method source. It collects console errors, exceptions and log
@@ -237,7 +239,8 @@ def actors_view(cdp):
     """The Actors section as the processes tool shows it."""
     return json.loads(cdp.evaluate("""
       (() => { const p = document.querySelector('mt-processes');
-               return JSON.stringify({ actors: p.actors, chains: p.waitChains,
+               return JSON.stringify({ actors: p.actors, chains: p.waitChains, totals: p.actorTotals,
+                                       note: p.querySelector('.mt-actors-count').textContent,
                                        section: !!p.querySelector('.mt-actors .mt-actors-table'),
                                        rows: Number(p.querySelector('.mt-actors-rows').dataset.count),
                                        highlightedRows: p.querySelectorAll('.mt-actors-rows tr[data-cycle="true"]').length,
@@ -248,18 +251,26 @@ def actors_view(cdp):
 
 def run_actor_steps(cdp, summary):
     """The Actors section of the processes tool (ADR-017 J): the system services and the listener
-    actor are listed, the wait chains list is there."""
+    actor are listed, the wait chains list is there, and the totals count the reclaimed actors and
+    name the capacity (M4 slice 0)."""
     refresh_processes(cdp)
     wait_until(cdp, "Number(document.querySelector('mt-processes .mt-actors-rows').dataset.count) > 0", 10.0)
     view = actors_view(cdp)
     names = [a["name"] for a in view["actors"]]
     expected = ["Transcript", "SystemChangeNotifier", "web server"]
+    totals = view["totals"] or {}
+    counted = (isinstance(totals.get("reclaimed"), int) and totals["reclaimed"] >= 0
+               and isinstance(totals.get("capacity"), int) and totals["capacity"] >= len(names)
+               and "reclaimed" in view["note"])
     summary["actors"] = {
         "names": names,
         "section": view["section"],
         "chains": len(view["chains"]),
+        "totals": totals,
+        "note": view["note"],
         "problem": view["problem"],
-        "ok": view["section"] and all(name in names for name in expected) and view["problem"] is None,
+        "ok": view["section"] and all(name in names for name in expected) and counted
+              and view["problem"] is None,
     }
 
 def run_steps(cdp, summary):

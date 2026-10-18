@@ -7,8 +7,9 @@ RuntimeDiagnostics actors, the waits from RuntimeDiagnostics processes and waitC
 Every actor a test spawns has a name of its own (the row it serves and a role), because a turn's
 process carries its actor's name — the role a ScheduleScript binds the runtime-internal
 checkpoints #actorTurnStarted and #actorTurnEnded to — and because RuntimeDiagnostics actors
-lists every actor of the session, terminated ones included (ADR-017 A4.5): a test finds its own
-actor's record as the newest one with that name and the identity hash of its reference. A test
+lists every actor whose record exists, in spawn order, terminated ones included until their
+records are reclaimed (ADR-017 A4.5, M4 slice 0): a test finds its own actor's record as the
+newest one with that name and the identity hash of its reference. A test
 that installs a script waits for the init turns of the actors the script names first (settle:),
 so that no init turn arrives at a checkpoint the script declares. Waits are polling loops that
 yield (waitUntil:), which both executors serve: the reference executor runs the other processes

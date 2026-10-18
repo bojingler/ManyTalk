@@ -64,8 +64,9 @@ Runtime options (before or after the command; ADR-011 A):
                             (default 1,4,16)
   --ledger-children <n>     admission-ledger capacity for child records (default 65536)
   --ledger-endpoints <n>    admission-ledger capacity for endpoint records (default 16384)
-  --ledger-actors <n>       admission-ledger capacity for actor records (default 4096; the
-                            records of terminated actors are kept for the session, ADR-017)
+  --ledger-actors <n>       admission-ledger capacity for actor records: the actors that
+                            exist at once (default 4096; a terminated actor's record is
+                            reclaimed once nothing refers to it, ADR-017)
   --secondary-pool <n>      configure the secondary pool (§6.6; `Task execute:on: #secondary`):
                             under the parallel executor <n> worker threads of its own beside
                             the default pool's; the reference executor's one worker serves both

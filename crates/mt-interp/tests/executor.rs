@@ -246,12 +246,10 @@ impl Session {
     }
 
     /// The `(state, regions, turns)` of actor `aid`.
-    fn actor(&self, aid: u32) -> (mt_ledger::ActorState, Vec<u32>, u64) {
+    fn actor(&self, aid: mt_core::ActorId) -> (mt_ledger::ActorState, Vec<u32>, u64) {
         self.interp
             .ledger
-            .with_actor(mt_core::ActorId(aid), |r| {
-                (r.state, r.regions.clone(), r.turns)
-            })
+            .with_actor(aid, |r| (r.state, r.regions.clone(), r.turns))
             .expect("an actor")
     }
 
@@ -755,48 +753,50 @@ fn an_actor_request_cycle_is_reported_in_actor_terms() {
     assert!(cycle.edges.iter().all(|e| e.known));
 }
 
-/// ADR-017 H (slice A4.6): idle actors travel in the image. A session's idle actor and a
-/// terminated one become persisted roots 1 and 2; the heap is saved and opened again, the restore
-/// recreates the actor region under its saved tag with a fresh id beyond the retired ones, and the
-/// restored actor runs later messages on its behaviour while the terminated one refuses them.
+/// ADR-017 H (slice A4.6, amended in M4 slice 0): idle actors travel in the image. A session's
+/// idle actor becomes persisted roots 1 and 2 with the actor table's slots; an actor closed
+/// before the save was reclaimed and does not travel, but the idle actor's behaviour keeps its
+/// reference. The heap is saved and opened again: the restore recreates the actor region under
+/// its saved tag with a fresh id beyond the retired ones, the restored actor keeps its id and
+/// runs later messages on its behaviour, and the kept reference of the reclaimed actor refuses
+/// every message — also after a fresh actor reuses its slot under the next generation.
 #[test]
 fn idle_actors_travel_in_the_image() {
     let mut s = Session::open(1, None);
     assert_eq!(
         s.int(
             "| kept gone | kept := (Actor spawn: OrderedCollection with: (ActorSpec named: 'kept')) \
-             reference. kept send: #add: with: 3. \
-             gone := Actor spawn: OrderedCollection with: (ActorSpec named: 'gone'). gone close. \
+             reference. gone := Actor spawn: OrderedCollection with: (ActorSpec named: 'gone'). \
+             gone close. kept send: #add: with: gone reference. kept send: #add: with: 3. \
              (kept request: #size) value"
         ),
-        1
+        2
     );
     s.drain();
-    let (_, kept_regions, _) = s.actor(0);
+    let ids = s.interp.ledger.actor_ids();
+    assert_eq!(ids.len(), 1, "the closed actor was reclaimed");
+    assert_eq!(s.interp.ledger.reclaimed_actors(), 1);
+    let kept = ids[0];
+    let (_, kept_regions, _) = s.actor(kept);
     let home = mt_authority::RegionId(kept_regions[0]);
     let saved_tag = s.interp.authority.root_tag(home);
     let saved_regions = s.interp.authority.region_count() as u32;
     let saved_next_tag = s.interp.authority.next_tag();
-    assert_eq!(s.actor(1).0, mt_ledger::ActorState::Terminated);
-    // No state cache on the references (the A4.7 review): the record is the only state.
-    let nil = s.interp.nil();
-    for aid in [0, 1] {
-        let reference = s
-            .interp
-            .ledger
-            .with_actor(mt_core::ActorId(aid), |r| r.reference)
-            .unwrap();
-        assert_eq!(
-            s.heap
-                .slot(reference, mt_core::layout::actor_reference::STATE),
-            nil
-        );
-    }
+    // Layout version 4: a reference holds the actor's id and name only.
+    let reference = s.interp.ledger.with_actor(kept, |r| r.reference).unwrap();
+    assert_eq!(
+        s.heap.len(reference),
+        mt_core::layout::actor_reference::SLOT_COUNT
+    );
+    assert_eq!(mt_core::layout::actor_reference::SLOT_COUNT, 2);
+    let marks = s.interp.ledger.actor_slot_marks();
     let bytes = s.save();
 
     let mut s = Session::open_bytes(&bytes, 1, None);
-    assert_eq!(s.interp.ledger.actor_count(), 2);
-    let (state, regions, turns) = s.actor(0);
+    assert_eq!(s.interp.ledger.actor_count(), 1);
+    assert_eq!(s.interp.ledger.actor_ids(), vec![kept], "the id travels");
+    assert_eq!(s.interp.ledger.actor_slot_marks(), marks);
+    let (state, regions, turns) = s.actor(kept);
     assert_eq!(
         (state, regions.len(), turns),
         (mt_ledger::ActorState::Accepting, 1, 0)
@@ -809,42 +809,132 @@ fn idle_actors_travel_in_the_image() {
     assert_eq!(s.interp.authority.root_tag(home), saved_tag);
     assert_eq!(
         s.interp.authority.region(home).map(|r| r.domain),
-        Some(mt_authority::Domain::Actor(0))
+        Some(mt_authority::Domain::Actor(kept))
     );
     assert!(s.interp.authority.next_tag() >= saved_next_tag);
-    let (gone_state, gone_regions, _) = s.actor(1);
-    assert_eq!(gone_state, mt_ledger::ActorState::Terminated);
-    assert!(gone_regions.is_empty());
-    let kept = s
+    // The behaviour, an OrderedCollection { array. firstIndex. lastIndex }, holds the reclaimed
+    // actor's reference and 3.
+    let behaviour = s.interp.ledger.with_actor(kept, |r| r.behaviour).unwrap();
+    let array = s.heap.slot(behaviour, 0);
+    let first = s.heap.slot(behaviour, 1).small_integer_value().unwrap() as usize;
+    let gone = s.heap.slot(array, first - 1);
+    let gone_id = s
         .interp
-        .ledger
-        .with_actor(mt_core::ActorId(0), |r| r.reference)
-        .unwrap();
-    let gone = s
-        .interp
-        .ledger
-        .with_actor(mt_core::ActorId(1), |r| r.reference)
-        .unwrap();
-    s.interp.pinned().extend([kept, gone]);
+        .actor_of_reference(&s.heap, gone)
+        .expect("an ActorReference");
+    assert_eq!(s.interp.ledger.with_actor(gone_id, |_| ()), None);
+    let kept_reference = s.interp.ledger.with_actor(kept, |r| r.reference).unwrap();
+    s.interp.pinned().extend([kept_reference, gone]);
+    // A fresh actor takes the reclaimed actor's slot under the slot's saved mark: the kept
+    // reference does not name it.
+    let (run, _) = s.eval("(Actor spawn: OrderedCollection) reference");
+    assert!(matches!(run, Run::Done(_)), "{run:?}");
+    let fresh = *s.interp.ledger.actor_ids().last().unwrap();
+    assert_eq!(fresh.slot, gone_id.slot);
+    assert!(fresh.generation > gone_id.generation);
     let four = Oop::small_integer(4).unwrap();
     {
         let mut executor = Executor::new(&mut s.interp, &mut s.heap);
-        assert_eq!(executor.send_to_actor(kept, "add:", &[four]), Ok(Ok(())));
+        let kept_reference = executor.interp.pinned_roots()[0];
+        let gone = executor.interp.pinned_roots()[1];
+        assert_eq!(
+            executor.send_to_actor(kept_reference, "add:", &[four]),
+            Ok(Ok(()))
+        );
         assert_eq!(
             executor.send_to_actor(gone, "add:", &[four]),
             Ok(Err(mt_interp::actors::Undelivered::Unavailable))
         );
     }
     s.drain();
-    // The behaviour, an OrderedCollection { array. firstIndex. lastIndex }, holds 3 and 4.
-    let behaviour = s
-        .interp
-        .ledger
-        .with_actor(mt_core::ActorId(0), |r| r.behaviour)
-        .unwrap();
+    let behaviour = s.interp.ledger.with_actor(kept, |r| r.behaviour).unwrap();
     let index = |i| s.heap.slot(behaviour, i).small_integer_value().unwrap();
-    assert_eq!(index(2) - index(1) + 1, 2);
-    assert_eq!(s.actor(0).2, 1, "one turn since the open");
+    assert_eq!(index(2) - index(1) + 1, 3);
+    assert_eq!(s.actor(kept).2, 1, "one turn since the open");
+    assert_eq!(
+        s.interp.ledger.with_actor(fresh, |r| r.turns),
+        Some(1),
+        "the fresh actor ran its init turn only"
+    );
+}
+
+/// ADR-017 amendment "M4 slice 0": a terminated actor's record is reclaimed once its last turn
+/// is done with, and the next spawn reuses its slot under the next generation. The unit an
+/// envelope moved into the reclaimed actor keeps that actor's id as its domain, so a turn of the
+/// slot's next actor is denied there exactly like any other principal (§14.1, §15.8), while it
+/// holds its own home region; the reclaimed actor's reference refuses messages and names the
+/// slot's old generation only.
+#[test]
+fn a_reclaimed_actors_unit_stays_out_of_reach_of_the_slots_next_actor() {
+    use mt_authority::{Access, AccessFault, AuthorityContext, Domain, RegionId, SubdivisionId};
+    let mut s = Session::open(1, None);
+    let (run, _) = s.eval(
+        "| owner envelope | owner := (Actor spawn: ActorTestRecorder with: (ActorSpec named: \
+         'owner')) reference. envelope := TransferResult build: [ Array with: #secret ]. \
+         owner send: #receive: with: envelope. (owner request: #yourself) value. owner",
+    );
+    let Run::Done(owner_reference) = run else {
+        panic!("{run:?}");
+    };
+    s.interp.pinned().push(owner_reference);
+    let owner = s
+        .interp
+        .actor_of_reference(&s.heap, owner_reference)
+        .expect("an ActorReference");
+    let (_, regions, _) = s.actor(owner);
+    assert_eq!(regions.len(), 2, "the home region and the received unit's");
+    let unit = RegionId(regions[1]);
+    let unit_tag = s.interp.authority.root_tag(unit);
+    // The owner's own turn closes it; its end terminates the actor, its release reclaims it.
+    {
+        let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+        let owner_reference = executor.interp.pinned_roots()[0];
+        assert_eq!(
+            executor.send_to_actor(owner_reference, "closeSelf", &[]),
+            Ok(Ok(()))
+        );
+    }
+    s.drain();
+    assert_eq!(s.interp.ledger.with_actor(owner, |_| ()), None);
+    assert_eq!(s.interp.ledger.reclaimed_actors(), 1);
+    let (run, _) =
+        s.eval("(Actor spawn: ActorTestRecorder with: (ActorSpec named: 'successor')) reference");
+    let Run::Done(successor_reference) = run else {
+        panic!("{run:?}");
+    };
+    let successor = s
+        .interp
+        .actor_of_reference(&s.heap, successor_reference)
+        .expect("an ActorReference");
+    assert_eq!(successor.slot, owner.slot, "the slot is reused");
+    assert_eq!(successor.generation, owner.generation + 1);
+    assert_eq!(
+        s.interp.authority.region(unit).map(|r| r.domain),
+        Some(Domain::Actor(owner)),
+        "the unit stays in the reclaimed actor's domain"
+    );
+    let (_, successor_regions, _) = s.actor(successor);
+    let home = RegionId(successor_regions[0]);
+    let home_tag = s.interp.authority.root_tag(home);
+    let turn = AuthorityContext::for_turn(u32::MAX - 1, home, SubdivisionId(home_tag.0), successor);
+    assert_eq!(
+        s.interp.authority.check(&turn, home_tag, Access::Write),
+        Ok(())
+    );
+    for access in [Access::Read, Access::Write] {
+        assert_eq!(
+            s.interp.authority.check(&turn, unit_tag, access),
+            Err(AccessFault::Ownership)
+        );
+    }
+    assert!(!s.interp.authority.owns(&turn, unit));
+    // The reclaimed actor's reference keeps naming the old generation: it reaches nobody.
+    let owner_reference = s.interp.pinned_roots()[0];
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    assert_eq!(
+        executor.send_to_actor(owner_reference, "note:", &[Oop::small_integer(1).unwrap()]),
+        Ok(Err(mt_interp::actors::Undelivered::Unavailable))
+    );
 }
 
 /// ADR-017 H (slice A4.6): a save refuses an actor that is not idle and one holding a region the
