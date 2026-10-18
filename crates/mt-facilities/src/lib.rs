@@ -288,7 +288,9 @@ mod tests {
             ),
         );
         process.stack.push(mt_core::Oop::NULL);
-        for entry in structured {
+        // A filled row fails for this malformed receiver as well; a diagnostics row never fails
+        // and answers its listing (`leasesSnapshot`, WS-A6), so it is not asked here.
+        for entry in structured.iter().filter(|e| e.name != "leasesSnapshot") {
             let call = PrimCall {
                 name: entry.name,
                 method_slot: 0,

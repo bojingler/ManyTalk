@@ -351,7 +351,12 @@ A return removes the grant and frees the record without allocating, descendant-f
 `Interpreter::return_all` runs it for every settling holder. A lent range takes its object's
 subdivision off the cached path: every access to it is decided per object and slot (the barrier
 probes the slots on a miss), primitives resolve whole objects (`resolve_object`), and structural
-operations on lent storage answer `BorrowConflict` (ADR-018 C.8).
+operations on lent storage answer `BorrowConflict` (ADR-018 C.8). A grant over a shared
+storage is accepted inside a world stop, which marks the storage's `STATE` and orecs (B.5); the
+shared primitives consult the grant table only while `STATE` records a grant. A plan's borrow
+requests are resolved for the operation that carries them (`Interpreter::resolve_borrows`, B.7's
+assignments) and validated whole; a sequential lending reuses one ledger record; a borrowing
+entry that names a lexical cell is `InvalidCapture` (B.9).
 
 **Allocation leases (WS-A8, ADR-018 C).** An allocation lease is a fresh subdivision of its
 destination region, created at acceptance under the destination's root — or under the issuing

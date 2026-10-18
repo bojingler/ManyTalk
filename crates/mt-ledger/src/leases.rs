@@ -322,6 +322,33 @@ impl LeaseTable {
         }
     }
 
+    /// Replaces `old` by `new` among the children of `parent` (a sequential record re-granted
+    /// under its slot's next generation). Allocates nothing.
+    fn rename_child(&mut self, parent: LeaseIdx, old: LeaseIdx, new: LeaseIdx) {
+        let Some(first) = self.get(parent).and_then(|r| r.first_child) else {
+            return;
+        };
+        if first == old {
+            if let Some(p) = self.get_mut(parent) {
+                p.first_child = Some(new);
+            }
+            return;
+        }
+        let mut at = first;
+        while let Some(record) = self.get(at) {
+            match record.next_sibling {
+                Some(n) if n == old => {
+                    if let Some(record) = self.get_mut(at) {
+                        record.next_sibling = Some(new);
+                    }
+                    return;
+                }
+                Some(n) => at = n,
+                None => return,
+            }
+        }
+    }
+
     /// Unlinks `idx` from the children of `parent`. Allocates nothing.
     fn unlink_parent(&mut self, idx: LeaseIdx, parent: LeaseIdx) {
         let next = self.get(idx).and_then(|r| r.next_sibling);
@@ -374,7 +401,9 @@ impl Ledger {
     /// Fills the next lease slot `reservation` took (ADR-018 B.3 step 4, after the tables
     /// installed the grant under its index) with an `Active` record, linked into its holder's
     /// chain and under its parent lease, and answers its index — the one
-    /// [`Reservation::lease_idx`] answered for it. Cannot fail and allocates nothing.
+    /// [`Reservation::lease_idx`] answered for it. Cannot fail and allocates nothing. A
+    /// sequential-lending record (`init.sequential`, B.7) is filled `Returned` instead, linked
+    /// under its parent but in no holder's chain: each grant is [`Ledger::regrant_lease`]'s.
     ///
     /// # Panics
     ///
@@ -394,8 +423,13 @@ impl Ledger {
                 .expect("the parent lease lives while a delegation is accepted")
                 .first_child
         });
+        let state = if init.sequential {
+            LeaseState::Returned
+        } else {
+            LeaseState::Active
+        };
         let record = LeaseRecord {
-            state: AtomicU8::new(LeaseState::Active as u8),
+            state: AtomicU8::new(state as u8),
             kind: init.kind,
             class: init.class,
             holder: init.holder,
@@ -409,7 +443,7 @@ impl Ledger {
             parent: init.parent,
             first_child: None,
             next_sibling: next_sibling.flatten(),
-            holder_next,
+            holder_next: if init.sequential { None } else { holder_next },
             temporaries: None,
             saved_version: 0,
             waiters: WaitList::new(),
@@ -426,7 +460,9 @@ impl Ledger {
         {
             p.first_child = Some(idx);
         }
-        table.set_head(init.holder_pid, idx);
+        if !init.sequential {
+            table.set_head(init.holder_pid, idx);
+        }
         table.reserved = table.reserved.saturating_sub(1);
         drop(table);
         reservation.leases -= 1;
@@ -593,7 +629,10 @@ impl Ledger {
         }
         let (pid, parent, sequential) = (record.holder_pid, record.parent, record.sequential);
         table.unlink_holder(idx, pid);
-        if let Some(parent) = parent {
+        // A sequential record stays under its parent until the operation frees it.
+        if let Some(parent) = parent
+            && !sequential
+        {
             table.unlink_parent(idx, parent);
         }
         let mut own = WaitList::new();
@@ -650,6 +689,10 @@ impl Ledger {
         record
             .state
             .store(LeaseState::Active as u8, Ordering::Release);
+        // The parent's link names the slot under its earlier generation: renamed in place.
+        if let Some(parent) = record.parent {
+            table.rename_child(parent, idx, next);
+        }
         table.set_head(holder_pid, next);
         Some(next)
     }
@@ -709,9 +752,12 @@ impl Ledger {
     pub fn free_lease(&self, idx: LeaseIdx) -> bool {
         let _zone = NoAllocZone::enter();
         let mut table = lock(&self.leases);
-        let returned = table
-            .get(idx)
-            .is_some_and(|r| r.state() == LeaseState::Returned);
+        let (returned, parent) = table.get(idx).map_or((false, None), |r| {
+            (r.state() == LeaseState::Returned, r.parent)
+        });
+        if returned && let Some(parent) = parent {
+            table.unlink_parent(idx, parent);
+        }
         let freed = returned && table.slab.remove(idx.slot, idx.generation).is_some();
         drop(table);
         if freed {
@@ -906,18 +952,33 @@ mod tests {
         );
         drop(r);
         assert_eq!(
-            ledger.regrant_lease(first, Holder::Child(ChildIdx::new(41, 0)), Pid(41)),
+            ledger.lease(first).unwrap().state,
+            LeaseState::Returned,
+            "filled returned: each grant is a re-grant"
+        );
+        assert_eq!(
+            ledger.leases_of(Pid(40)),
+            vec![],
+            "in no holder's chain yet"
+        );
+        let granted = ledger
+            .regrant_lease(first, Holder::Child(ChildIdx::new(40, 0)), Pid(40))
+            .unwrap();
+        assert_eq!(ledger.leases_of(Pid(40)), vec![granted]);
+        assert_eq!(
+            ledger.regrant_lease(granted, Holder::Child(ChildIdx::new(41, 0)), Pid(41)),
             None,
             "only a returned record is granted again"
         );
-        assert_eq!(ledger.begin_lease_return(first), ReturnStep::Ready);
-        assert!(ledger.finish_lease_return(first, |_| {}));
+        assert_eq!(ledger.begin_lease_return(granted), ReturnStep::Ready);
+        assert!(ledger.finish_lease_return(granted, |_| {}));
         assert_eq!(
-            ledger.lease(first).unwrap().state,
+            ledger.lease(granted).unwrap().state,
             LeaseState::Returned,
             "kept for the next grant"
         );
         assert_eq!(ledger.counts().leases, 1);
+        let first = granted;
         let second = ledger
             .regrant_lease(first, Holder::Child(ChildIdx::new(41, 0)), Pid(41))
             .unwrap();

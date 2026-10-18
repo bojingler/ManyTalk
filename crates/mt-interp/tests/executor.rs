@@ -534,7 +534,14 @@ fn diagnostics_answer_processes_and_ledger_counts() {
         1,
         "the running process is pid 1 (the first the scheduler handed out)"
     );
-    assert_eq!(s.int("RuntimeDiagnostics ledgerCounts size"), 10);
+    assert_eq!(s.int("RuntimeDiagnostics ledgerCounts size"), 15);
+    assert_eq!(
+        s.int("(RuntimeDiagnostics ledgerCounts at: 11)"),
+        0,
+        "no lease lives"
+    );
+    assert_eq!(s.int("(RuntimeDiagnostics ledgerCounts at: 12)"), 16_384);
+    assert_eq!(s.int("(RuntimeDiagnostics ledgerCounts at: 14)"), 4_096);
     assert_eq!(s.int("(RuntimeDiagnostics ledgerCounts at: 1)"), 1);
     assert_eq!(
         s.int("Processor checkCancellation == Processor ifTrue: [ 1 ] ifFalse: [ 0 ]"),
@@ -1055,7 +1062,7 @@ fn lease_to_a_spawned_process(stress: Option<u32>) {
         .unwrap();
     s.interp.reserve_borrows(&requests);
     s.interp
-        .install_borrows(&mut owner.authority, &mut requests, &reservation)
+        .install_borrows(&mut s.heap, &mut owner, &mut requests, &reservation)
         .unwrap();
     let lease = reservation.lease_idx(0).unwrap();
     let issuer = owner.authority.clone();
@@ -1225,8 +1232,9 @@ fn lent_range(stress: Option<u32>) {
     let child_pid = Pid(child.pid);
     s.interp.park(child);
     let resolved = resolve(&s);
-    // The grant, issued by the owner (its caches flushed as the issuer's are at acceptance).
-    let mut issuer = s
+    // The grant, issued by the owner, which waits in the scheduler (its caches are flushed at
+    // the acceptance, as an issuer's are).
+    let issuer = s
         .sched
         .with_process(owner_pid, |p| p.authority.clone())
         .unwrap();
@@ -1250,10 +1258,13 @@ fn lent_range(stress: Option<u32>) {
         })
         .unwrap();
     s.interp.reserve_borrows(&requests);
-    s.interp
-        .install_borrows(&mut issuer, &mut requests, &reservation)
+    let (interp, heap) = (&mut s.interp, &mut s.heap);
+    s.sched
+        .with_process(owner_pid, |p| {
+            interp.install_borrows(heap, p, &mut requests, &reservation)
+        })
+        .unwrap()
         .unwrap();
-    s.sched.with_process(owner_pid, |p| p.authority.flush());
     let lease = reservation.lease_idx(0).unwrap();
     // The owner resumes once #lent is arrived at.
     assert_eq!(s.int("Checkpoint reach: #lent. 0"), 0);
@@ -1306,4 +1317,821 @@ fn lent_range(stress: Option<u32>) {
         executor.run_until(owner_pid, Some(10_000_000), None),
         Run::Done(Oop::small_integer(5).unwrap())
     );
+}
+
+/// ADR-018 B.5 (WS-A6, slice A6.3; F-34.3-018's runtime half): the manager lends its shared
+/// storage exclusively through `SharedStorageControl >> footprint`. The grant is accepted inside
+/// a world stop; while it lives the manager's own reference reaches no cell, the holder reads and
+/// writes in place; its settlement restores the cells, whose versions keep growing.
+#[test]
+fn a_shared_storage_lent_exclusively_admits_its_holder_alone() {
+    shared_storage_lent(None);
+}
+
+/// The same under collector stress: the grant's storage is a root of the tables.
+#[test]
+fn a_shared_storage_lent_exclusively_survives_collector_stress() {
+    shared_storage_lent(Some(1));
+}
+
+fn shared_storage_lent(stress: Option<u32>) {
+    use mt_authority::{Delegation, GrantRequest};
+    use mt_ledger::{GrantClass, Holder, LeaseKind, Plan};
+
+    let mut s = Session::open(1, None);
+    if let Some(every) = stress {
+        s.heap.set_gc_stress_every(every);
+    }
+    let (run, owner_pid) = s.eval(
+        "| control ref fp first second | \
+         control := SharedStorage managedSize: 3 initial: 0. \
+         ref := control readWrite. \
+         fp := control footprint. \
+         Checkpoint await: #lentShared. \
+         first := { \
+           ([ ref at: 1 put: 5. #written ] on: OwnershipError do: [ :e | e return: #suspended ]) == #suspended. \
+           ([ ref at: 1 ] on: OwnershipError do: [ :e | e return: #suspended ]) == #suspended. \
+           fp kind == #sharedStorage. \
+           fp target isReadOnly. \
+           fp region isNil }. \
+         Checkpoint await: #returnedShared. \
+         second := { \
+           (ref at: 2) = 9. \
+           ([ ref at: 1 put: 6. true ] on: OwnershipError do: [ :e | e return: false ]). \
+           (ref at: 1) = 6 }. \
+         (first , second) inject: 0 into: [ :acc :each | acc * 2 + (each ifTrue: [ 1 ] ifFalse: [ 0 ]) ]",
+    );
+    assert!(matches!(run, Run::Deadlock(_)), "{run:?}");
+    // The descriptor and the read-write reference, from the owner's temporaries (read afresh
+    // after every GC point).
+    let find = |s: &Session, class: &str| {
+        s.sched
+            .with_process(owner_pid, |p| p.stack.clone())
+            .unwrap()
+            .into_iter()
+            .find(|&oop| oop.is_reference() && s.interp.class_name_of(&s.heap, oop) == class)
+            .unwrap_or_else(|| panic!("no {class} on the owner's stack"))
+    };
+    let method = s.compile(
+        "{ ([ self at: 2 put: 9. true ] on: OwnershipError do: [ :e | e return: false ]). \
+           (self at: 2) = 9 } \
+         inject: 0 into: [ :acc :each | acc * 2 + (each ifTrue: [ 1 ] ifFalse: [ 0 ]) ]",
+    );
+    let reference = find(&s, "SharedReference");
+    let child = s.interp.spawn(&mut s.heap, reference, method, &[]).unwrap();
+    let child_pid = Pid(child.pid);
+    s.interp.park(child);
+    let descriptor = find(&s, "FootprintDescriptor");
+    let resolved = s.interp.footprint_coverage(&s.heap, descriptor).unwrap();
+    assert_eq!(resolved.manager, Some(owner_pid.0));
+    assert_eq!(resolved.region, None);
+    let mut requests = vec![GrantRequest {
+        kind: LeaseKind::Exclusive,
+        class: GrantClass::Ordinary,
+        delegation: Delegation::None,
+        footprint: resolved.footprint,
+        region: None,
+        coverage: resolved.coverage.clone(),
+        holder: child_pid,
+        parent: None,
+        manager: resolved.manager == Some(owner_pid.0),
+    }];
+    let issuer = s
+        .sched
+        .with_process(owner_pid, |p| p.authority.clone())
+        .unwrap();
+    s.interp.validate_borrows(&issuer, &mut requests).unwrap();
+    let ledger = Arc::clone(&s.interp.ledger);
+    let mut reservation = ledger
+        .reserve(Plan {
+            leases: 1,
+            ..Plan::default()
+        })
+        .unwrap();
+    s.interp.reserve_borrows(&requests);
+    let (interp, heap) = (&mut s.interp, &mut s.heap);
+    s.sched
+        .with_process(owner_pid, |p| {
+            interp.install_borrows(heap, p, &mut requests, &reservation)
+        })
+        .unwrap()
+        .unwrap();
+    let lease = reservation.lease_idx(0).unwrap();
+    assert_eq!(s.int("Checkpoint reach: #lentShared. 0"), 0);
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    assert!(matches!(
+        executor.run_until(owner_pid, Some(50_000_000), None),
+        Run::Deadlock(_)
+    ));
+    let mut child = s.interp.unpark(child_pid.0).unwrap();
+    child.authority.leases.push(lease);
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    executor.admit(child).unwrap();
+    let idx = s
+        .sched
+        .with_process(child_pid, |p| p.child)
+        .flatten()
+        .unwrap();
+    s.interp
+        .accept_borrows(&issuer, &requests, &mut reservation, |_| Holder::Child(idx));
+    drop(reservation);
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    assert_eq!(
+        executor.run_until(child_pid, Some(50_000_000), None),
+        Run::Done(Oop::small_integer(0b11).unwrap()),
+        "the holder wrote and read the cell"
+    );
+    assert_eq!(ledger.counts().leases, 0);
+    assert_eq!(s.int("Checkpoint reach: #returnedShared. 0"), 0);
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    assert_eq!(
+        executor.run_until(owner_pid, Some(50_000_000), None),
+        Run::Done(Oop::small_integer(0b1111_1111).unwrap()),
+        "every owner check (the first one in bit 7)"
+    );
+}
+
+/// The objects of class `class` an owner process keeps in its temporaries, in declaration order
+/// — on its value stack, or in a frame's materialised `Context` (read afresh after every GC
+/// point).
+fn temps_of_class(s: &Session, pid: Pid, class: &str) -> Vec<Oop> {
+    let (stack, contexts) = s
+        .sched
+        .with_process(pid, |p| {
+            (
+                p.stack.clone(),
+                p.frames.iter().map(|f| f.context).collect::<Vec<_>>(),
+            )
+        })
+        .unwrap();
+    let t = mt_authority::Trusted::primitive();
+    let mut found: Vec<Oop> = Vec::new();
+    for context in contexts.into_iter().filter(|c| c.is_reference()) {
+        for i in 0..s.heap.len(context) {
+            if let Ok(oop) = mt_authority::read_slot_trusted(&s.heap, context, i, t) {
+                found.push(oop);
+            }
+        }
+    }
+    found.extend(stack);
+    let mut seen = Vec::new();
+    found
+        .into_iter()
+        .filter(|&oop| oop.is_reference() && s.interp.class_name_of(&s.heap, oop) == class)
+        .filter(|oop| {
+            let fresh = !seen.contains(oop);
+            seen.push(*oop);
+            fresh
+        })
+        .collect()
+}
+
+/// Slot `i` of `oop`, read as the runtime does.
+fn slot_of(s: &Session, oop: Oop, i: usize) -> Oop {
+    mt_authority::read_slot_trusted(&s.heap, oop, i, mt_authority::Trusted::primitive()).unwrap()
+}
+
+/// ADR-018 B.1, B.7 (WS-A6, slice A6.4): a plan's borrow requests are resolved for the
+/// operation that carries them — `exclusiveEach:` footprint i to child or position i, as many as
+/// there are; an exclusive footprint for one child only; `sequential:` for a collection only —
+/// and validated whole: overlapping exclusive footprints are `InvalidFootprint` before any child
+/// (§4.16.3); an entry naming a lexical cell is `InvalidCapture` (B.9, slice A6.5). A sequential
+/// lending reuses one record, granting it to each invocation in turn once its predecessor
+/// returned, and frees it at the end (§4.16.4).
+#[test]
+fn plans_are_resolved_by_assignment_and_sequential_lending_reuses_one_record() {
+    use mt_interp::{BorrowAssignment, BorrowRefusal};
+    use mt_ledger::{Holder, LeaseState, Plan};
+
+    let mut s = Session::open(1, None);
+    let (run, owner_pid) = s.eval(
+        "| r x y fa fb each overlapping lending binding cell | \
+         r := OwnedRegion create. \
+         x := r allocateDuring: [ Array new: 1 ]. \
+         y := r allocateDuring: [ Array new: 1 ]. \
+         fa := r registerSubregionContaining: { x }. \
+         fb := r registerSubregionContaining: { y }. \
+         each := CapturePlan build: [ :p | p exclusiveEach: { fa. fb } ]. \
+         overlapping := CapturePlan build: [ :p | p exclusiveEach: { fa. fa } ]. \
+         lending := CapturePlan build: [ :p | p readOnly: fa; sequential: fb ]. \
+         binding := CapturePlan snapshotting: nil borrowing: #(x) allocating: nil. \
+         cell := CapturePlan snapshotting: nil borrowing: { BorrowRequest exclusive: #x } allocating: nil. \
+         Checkpoint await: #plans. \
+         y at: 1",
+    );
+    assert!(matches!(run, Run::Deadlock(_)), "{run:?}");
+    let issuer = s
+        .sched
+        .with_process(owner_pid, |p| p.authority.clone())
+        .unwrap();
+    let holders = |i: u32| Pid(1_000 + u64::from(i));
+    let resolve = |s: &Session, plan: usize, assignment| {
+        let plan = temps_of_class(s, owner_pid, "CapturePlan")[plan];
+        s.interp
+            .resolve_borrows(&s.heap, &issuer, slot_of(s, plan, 1), assignment, holders)
+    };
+    // exclusiveEach: — footprint i to position i.
+    let each = resolve(&s, 0, BorrowAssignment::ForkAll(2)).unwrap();
+    assert_eq!(each.leases(), 2);
+    assert_eq!(
+        each.grants
+            .iter()
+            .map(|(r, position, index)| (r.holder, *position, *index))
+            .collect::<Vec<_>>(),
+        vec![(Pid(1_000), 0, 0), (Pid(1_001), 1, 0)]
+    );
+    assert!(resolve(&s, 0, BorrowAssignment::Collection(2)).is_ok());
+    assert!(matches!(
+        resolve(&s, 0, BorrowAssignment::Collection(3)),
+        Err(BorrowRefusal::InvalidArgument(_))
+    ));
+    assert!(matches!(
+        resolve(&s, 0, BorrowAssignment::Fork),
+        Err(BorrowRefusal::InvalidArgument(_))
+    ));
+    // Overlapping exclusive footprints: InvalidFootprint before any child (§4.16.3).
+    match resolve(&s, 1, BorrowAssignment::ForkAll(2)) {
+        Err(BorrowRefusal::Grant(refusal)) => assert_eq!(
+            (refusal.category, refusal.request),
+            (mt_core::ErrorCategory::InvalidFootprint, 1)
+        ),
+        other => panic!("{other:?}"),
+    }
+    // readOnly: to every position, sequential: for a collection only.
+    let lending = resolve(&s, 2, BorrowAssignment::Collection(2)).unwrap();
+    assert_eq!(lending.grants.len(), 2, "one read-only grant per position");
+    assert_eq!(lending.leases(), 3);
+    assert!(matches!(
+        resolve(&s, 2, BorrowAssignment::ForkAll(2)),
+        Err(BorrowRefusal::InvalidArgument(_))
+    ));
+    // B.9: a lexical cell is never borrowed — its name in the facet, or a request over it.
+    for plan in [3, 4] {
+        assert!(matches!(
+            resolve(&s, plan, BorrowAssignment::Fork),
+            Err(BorrowRefusal::InvalidCapture(_))
+        ));
+    }
+    // The sequential lending of fb: admitted once, granted to two holders in turn.
+    let ledger = Arc::clone(&s.interp.ledger);
+    let (sequential, _) = lending.sequential.unwrap();
+    let mut reservation = ledger
+        .reserve(Plan {
+            leases: 1,
+            ..Plan::default()
+        })
+        .unwrap();
+    let interp = &mut s.interp;
+    let mut lending = s
+        .sched
+        .with_process(owner_pid, |p| {
+            interp.admit_sequential(&mut p.authority, sequential.clone(), &mut reservation)
+        })
+        .unwrap();
+    drop(reservation);
+    let record = lending.lease;
+    assert_eq!(ledger.lease(record).unwrap().state, LeaseState::Returned);
+    let write = s.compile("self at: 1 put: 5. self at: 1");
+    let mut granted: Vec<mt_core::LeaseIdx> = Vec::new();
+    for turn in 0..2u32 {
+        // y, from fb's descriptor (its parts), from the sequential request of the third plan.
+        let y = {
+            let plan = temps_of_class(&s, owner_pid, "CapturePlan")[2];
+            let request = slot_of(&s, slot_of(&s, plan, 1), 1);
+            let fb = slot_of(&s, request, 1);
+            slot_of(&s, slot_of(&s, fb, 5), 0)
+        };
+        let mut holder = s.interp.spawn(&mut s.heap, y, write, &[]).unwrap();
+        let pid = Pid(holder.pid);
+        let lease = s
+            .interp
+            .grant_sequential(
+                &mut lending,
+                Holder::Child(mt_core::ChildIdx::new(turn, 0)),
+                pid,
+            )
+            .unwrap();
+        assert_eq!(lease.slot, record.slot, "one record for every grant");
+        if let Some(&previous) = granted.last() {
+            assert!(
+                ledger.lease(previous).is_none(),
+                "the predecessor's index is stale"
+            );
+        }
+        assert!(
+            s.interp
+                .grant_sequential(
+                    &mut lending,
+                    Holder::Child(mt_core::ChildIdx::new(9, 0)),
+                    Pid(9)
+                )
+                .is_err(),
+            "never two grants at once (§4.7)"
+        );
+        granted.push(lease);
+        holder.authority.leases.push(lease);
+        let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+        executor.admit(holder).unwrap();
+        assert_eq!(
+            executor.run_until(pid, Some(50_000_000), None),
+            Run::Done(Oop::small_integer(5).unwrap())
+        );
+        // The holder's settlement returned the grant; the record waits for the next one.
+        assert_eq!(ledger.lease(lease).unwrap().state, LeaseState::Returned);
+        assert!(s.interp.authority.read().grant(lease).is_none());
+    }
+    s.interp.end_sequential(lending);
+    assert_eq!(ledger.counts().leases, 0, "freed at the operation's end");
+    assert_eq!(s.int("Checkpoint reach: #plans. 0"), 0);
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    assert_eq!(
+        executor.run_until(owner_pid, Some(50_000_000), None),
+        Run::Done(Oop::small_integer(5).unwrap()),
+        "the owner reads the last holder's write"
+    );
+}
+
+/// ADR-018 B.6, B.8 (WS-A6, slice A6.4; §4.16.1): an explicit return waits — masked — while a
+/// lease issued beneath it lives. A holder H of an exclusive `#partition` lease lends it on to G;
+/// H's `return` parks on `WaitReason::Lease` until G settles and its sub-lease returns, then
+/// completes; the handle reads as returned, a second return is a no-op, and a process that is not
+/// the holder is refused with `OwnershipError`. The owner's grants inspection and the lease
+/// diagnostics list the live grants meanwhile.
+#[test]
+fn an_explicit_return_waits_for_the_leases_beneath_it() {
+    use mt_authority::{Delegation, GrantRequest};
+    use mt_core::layout::borrow_lease;
+    use mt_ledger::{GrantClass, Holder, LeaseKind, Plan};
+
+    let mut s = Session::open(1, None);
+    let (run, owner_pid) = s.eval(
+        "| r x fa grants leases | \
+         r := OwnedRegion create. \
+         x := r allocateDuring: [ Array new: 1 ]. \
+         fa := r registerSubregionContaining: { x }. \
+         Checkpoint await: #lentOn. \
+         grants := r grants. \
+         leases := RuntimeDiagnostics leases. \
+         Checkpoint await: #allReturned. \
+         ((grants size = 1 and: [ (grants first at: 1) == #exclusive and: [ (grants first at: 2) == #subregion ] ]) \
+           and: [ leases size = 2 and: [ r grants isEmpty ] ]) ifTrue: [ 1 ] ifFalse: [ 0 ]",
+    );
+    assert!(matches!(run, Run::Deadlock(_)), "{run:?}");
+    let ledger = Arc::clone(&s.interp.ledger);
+    let method_h = s.compile(
+        "Checkpoint await: #hGo. self return. \
+         (self isReturned and: [ self return isReturned ]) ifTrue: [ 1 ] ifFalse: [ 0 ]",
+    );
+    let method_g = s.compile("Checkpoint await: #gDone. 0");
+    let method_stranger =
+        s.compile("[ self return. 0 ] on: OwnershipError do: [ :e | e return: 7 ]");
+    // H's lease is reserved first, so that its handle can be H's receiver; the handle names H
+    // once H exists.
+    let mut reservation_h = ledger
+        .reserve(Plan {
+            leases: 1,
+            ..Plan::default()
+        })
+        .unwrap();
+    let lease_h = reservation_h.lease_idx(0).unwrap();
+    let fa = temps_of_class(&s, owner_pid, "FootprintDescriptor")[0];
+    let (interp, heap) = (&mut s.interp, &mut s.heap);
+    let handle = s
+        .sched
+        .with_process(owner_pid, |p| {
+            interp.new_borrow_lease(heap, p, lease_h, Pid(0), fa, LeaseKind::Exclusive)
+        })
+        .unwrap()
+        .unwrap();
+    s.interp.pinned().push(handle);
+    let h = s.interp.spawn(&mut s.heap, handle, method_h, &[]).unwrap();
+    let pid_h = Pid(h.pid);
+    s.interp.park(h);
+    let handle = s.interp.pinned()[0];
+    mt_authority::write_slot_trusted(
+        &mut s.heap,
+        handle,
+        borrow_lease::HOLDER,
+        Oop::small_integer(pid_h.as_small()).unwrap(),
+        mt_authority::Trusted::primitive(),
+    )
+    .unwrap();
+    let stranger = s
+        .interp
+        .spawn(&mut s.heap, handle, method_stranger, &[])
+        .unwrap();
+    let stranger_pid = Pid(stranger.pid);
+    s.interp.park(stranger);
+    let fa = temps_of_class(&s, owner_pid, "FootprintDescriptor")[0];
+    let resolved = s.interp.footprint_coverage(&s.heap, fa).unwrap();
+    let request = |holder, delegation| GrantRequest {
+        kind: LeaseKind::Exclusive,
+        class: GrantClass::Ordinary,
+        delegation,
+        footprint: resolved.footprint,
+        region: resolved.region,
+        coverage: resolved.coverage.clone(),
+        holder,
+        parent: None,
+        manager: false,
+    };
+    let mut requests = vec![request(pid_h, Delegation::Partition)];
+    s.interp.reserve_borrows(&requests);
+    let (interp, heap) = (&mut s.interp, &mut s.heap);
+    s.sched
+        .with_process(owner_pid, |p| {
+            interp.install_borrows(heap, p, &mut requests, &reservation_h)
+        })
+        .unwrap()
+        .unwrap();
+    let owner_ctx = s
+        .sched
+        .with_process(owner_pid, |p| p.authority.clone())
+        .unwrap();
+    let mut h = s.interp.unpark(pid_h.0).unwrap();
+    h.authority.leases.push(lease_h);
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    executor.admit(h).unwrap();
+    let idx_h = s.sched.with_process(pid_h, |p| p.child).flatten().unwrap();
+    s.interp
+        .accept_borrows(&owner_ctx, &requests, &mut reservation_h, |_| {
+            Holder::Child(idx_h)
+        });
+    drop(reservation_h);
+    // G: H lends the subregion on (B.8).
+    let mut g = s
+        .interp
+        .spawn(&mut s.heap, Oop::NULL, method_g, &[])
+        .unwrap();
+    let pid_g = Pid(g.pid);
+    let mut requests_g = vec![request(pid_g, Delegation::None)];
+    let mut reservation_g = ledger
+        .reserve(Plan {
+            leases: 1,
+            ..Plan::default()
+        })
+        .unwrap();
+    s.interp.reserve_borrows(&requests_g);
+    let (interp, heap) = (&mut s.interp, &mut s.heap);
+    s.sched
+        .with_process(pid_h, |p| {
+            interp.install_borrows(heap, p, &mut requests_g, &reservation_g)
+        })
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        requests_g[0].parent,
+        Some(lease_h),
+        "delegated from H's lease"
+    );
+    let lease_g = reservation_g.lease_idx(0).unwrap();
+    g.authority.leases.push(lease_g);
+    let h_ctx = s
+        .sched
+        .with_process(pid_h, |p| p.authority.clone())
+        .unwrap();
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    executor.admit(g).unwrap();
+    let idx_g = s.sched.with_process(pid_g, |p| p.child).flatten().unwrap();
+    s.interp
+        .accept_borrows(&h_ctx, &requests_g, &mut reservation_g, |_| {
+            Holder::Child(idx_g)
+        });
+    drop(reservation_g);
+    assert_eq!(ledger.lease(lease_h).unwrap().first_child, Some(lease_g));
+    // The owner inspects its grants and the diagnostics while both leases live.
+    assert_eq!(s.int("Checkpoint reach: #lentOn. 0"), 0);
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    assert!(matches!(
+        executor.run_until(owner_pid, Some(50_000_000), None),
+        Run::Deadlock(_)
+    ));
+    // A stranger is refused before anything happens.
+    let stranger = s.interp.unpark(stranger_pid.0).unwrap();
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    executor.admit(stranger).unwrap();
+    assert_eq!(
+        executor.run_until(stranger_pid, Some(50_000_000), None),
+        Run::Done(Oop::small_integer(7).unwrap())
+    );
+    // H returns: it waits, masked, while G holds its sub-lease.
+    assert_eq!(s.int("Checkpoint reach: #hGo. 0"), 0);
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    assert!(matches!(
+        executor.run_until(pid_h, Some(50_000_000), None),
+        Run::Deadlock(_)
+    ));
+    assert_eq!(
+        s.sched
+            .with_process(pid_h, |p| (p.wait_edge, p.cancel.mask_depth)),
+        Some((Some(mt_process::WaitReason::Lease(lease_h)), 1)),
+        "a managed wait with the mask raised"
+    );
+    assert_eq!(
+        ledger.lease(lease_h).unwrap().state,
+        mt_ledger::LeaseState::Returning
+    );
+    // G settles: its sub-lease returns and wakes H, whose return completes.
+    assert_eq!(s.int("Checkpoint reach: #gDone. 0"), 0);
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    assert_eq!(
+        executor.run_until(pid_g, Some(50_000_000), None),
+        Run::Done(Oop::small_integer(0).unwrap())
+    );
+    assert_eq!(
+        executor.run_until(pid_h, Some(50_000_000), None),
+        Run::Done(Oop::small_integer(1).unwrap())
+    );
+    assert_eq!(ledger.counts().leases, 0);
+    assert_eq!(s.int("Checkpoint reach: #allReturned. 0"), 0);
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    assert_eq!(
+        executor.run_until(owner_pid, Some(50_000_000), None),
+        Run::Done(Oop::small_integer(1).unwrap()),
+        "the owner listed one exclusive subregion grant and both leases, then none"
+    );
+}
+
+/// The pool threads of a parallel session (ADR-011 A.2): the test thread is worker 0; dropping
+/// the pool sets the other workers' stop bits, wakes and joins them.
+struct WorkerPool {
+    heap: Arc<mt_heap::SharedHeap>,
+    sched: Arc<Scheduler>,
+    threads: Vec<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for WorkerPool {
+    fn drop(&mut self) {
+        for i in 1..=self.threads.len() {
+            if let Some(slot) = self.heap.worker_slot_of(mt_core::WorkerId(i as u32)) {
+                slot.request_stop();
+            }
+        }
+        self.sched.wake_workers();
+        for thread in self.threads.drain(..) {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// A session under the parallel executor with `workers` workers, the test thread among them
+/// (worker 0), wired as `manytalk`'s parallel session is.
+fn open_parallel(workers: u32) -> (Session, WorkerPool) {
+    let opened =
+        open_image_bytes(image_bytes(), HeapConfig::default().base).expect("the image opens");
+    let persisted = opened.roots.clone();
+    let heap = opened.heap;
+    let values = Arc::new(opened.values);
+    let sched = Arc::new(Scheduler::new(Mode::Parallel { workers }));
+    let mut interp = Interpreter::new(&heap);
+    interp.set_registry(registry());
+    mt_facilities::install(&mut interp);
+    interp.set_scheduler(Arc::clone(&sched));
+    interp.set_value_semantics(Box::new(Semantics(Arc::clone(&values))));
+    interp
+        .restore_actors(&heap, &persisted)
+        .expect("the image's actors restore");
+    let shared = Arc::clone(heap.shared());
+    shared.ensure_workers(workers);
+    let mut threads = Vec::new();
+    for i in 1..workers {
+        let worker_heap = shared.attach(mt_core::WorkerId(i));
+        let worker_interp = interp.sibling(
+            &worker_heap,
+            Box::new(Semantics(Arc::clone(&values))),
+            Box::new(mt_interp::StubBigIntegers),
+            Box::new(mt_interp::NullHost::default()),
+        );
+        threads.push(std::thread::spawn(move || {
+            let (mut interp, mut heap) = (worker_interp, worker_heap);
+            Executor::pool_worker(&mut interp, &mut heap).run_worker();
+        }));
+    }
+    let pool = WorkerPool {
+        heap: shared,
+        sched: Arc::clone(&sched),
+        threads,
+    };
+    let session = Session {
+        heap,
+        interp,
+        values,
+        sched,
+        transcript: Arc::new(Mutex::new(String::new())),
+        submitted: Arc::new(Mutex::new(Vec::new())),
+        polls: Arc::new(Mutex::new(0)),
+    };
+    (session, pool)
+}
+
+/// ADR-015 H3 under the parallel executor (WS-A6, slice A6.5; ADR-018 B.3, B.6): an owner lends
+/// eight subregions exclusively to eight holders in one acceptance (a disjoint plan); the
+/// holders run in a pool of four workers, each rewriting its Array word by word under its lease;
+/// their settlements return the leases on whichever worker settles them, and the owner, woken
+/// afterwards, reads every word they wrote.
+#[test]
+fn borrows_hand_storage_over_between_workers_word_by_word() {
+    lent_across_workers(None);
+}
+
+/// The same under collector stress (a collection at every third allocation of each worker): the
+/// holders' Arrays move while they are lent, the grants do not.
+#[test]
+fn borrows_hand_storage_over_between_workers_under_collector_stress() {
+    lent_across_workers(Some(3));
+}
+
+fn lent_across_workers(stress: Option<u32>) {
+    use mt_authority::{Delegation, GrantRequest, RegionId};
+    use mt_interp::placeholders::region_control_object as rc;
+    use mt_ledger::{GrantClass, Holder, LeaseKind, Plan};
+
+    const HOLDERS: usize = 8;
+    let (mut s, pool) = open_parallel(4);
+    if let Some(every) = stress {
+        s.heap.set_gc_stress_every(every);
+    }
+    let deadline = || Some(std::time::Instant::now() + Duration::from_secs(120));
+    let method = s.compile(
+        "| r arrays | \
+         r := OwnedRegion create. \
+         arrays := (1 to: 8) collect: [ :i | r allocateDuring: [ Array new: 64 ] ]. \
+         arrays do: [ :each | r registerSubregionContaining: { each } ]. \
+         Checkpoint await: #lentAll. \
+         Checkpoint await: #returnedAll. \
+         arrays inject: 0 into: [ :sum :each | sum + (each inject: 0 into: [ :a :b | a + b ]) ]",
+    );
+    let nil = s.interp.nil();
+    let owner = s.interp.spawn(&mut s.heap, nil, method, &[]).unwrap();
+    let owner_pid = Pid(owner.pid);
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    executor.admit(owner).unwrap();
+    until_parked(&mut s, owner_pid);
+    let region = (0..s.interp.authority.next_region_id())
+        .map(RegionId)
+        .find(|&r| {
+            s.interp.authority.region(r).map(|r| r.domain)
+                == Some(mt_authority::Domain::Process(owner_pid.0))
+                && !s.interp.authority.region_control(r).is_null()
+        })
+        .expect("the owner's OwnedRegion");
+    // Descriptor i, read afresh after every GC point (the collector moves it).
+    let descriptor = |s: &Session, i: usize| {
+        let control = s.interp.authority.region_control(region);
+        let list = slot_of(s, control, rc::PLACEHOLDER_FOOTPRINTS);
+        slot_of(s, list, i)
+    };
+    // The holders: `self` is their Array; they wait at #go until every record is accepted.
+    let work = s.compile(
+        "Checkpoint await: #go. \
+         1 to: self size do: [ :k | self at: k put: k ]. \
+         1 to: 100 do: [ :round | 1 to: self size do: [ :k | self at: k put: (self at: k) + 1 ] ]. \
+         self inject: 0 into: [ :a :b | a + b ]",
+    );
+    s.interp.pinned().push(work);
+    let mut pids = Vec::new();
+    for i in 0..HOLDERS {
+        let array = slot_of(&s, slot_of(&s, descriptor(&s, i), 5), 0);
+        let work = *s.interp.pinned().last().unwrap();
+        let holder = s.interp.spawn(&mut s.heap, array, work, &[]).unwrap();
+        pids.push(Pid(holder.pid));
+        s.interp.park(holder);
+    }
+    // B.3: one acceptance for the eight grants (a disjoint plan), issued by the parked owner.
+    let issuer = s
+        .sched
+        .with_process(owner_pid, |p| p.authority.clone())
+        .unwrap();
+    let mut requests: Vec<GrantRequest> = (0..HOLDERS)
+        .map(|i| {
+            let resolved = s
+                .interp
+                .footprint_coverage(&s.heap, descriptor(&s, i))
+                .unwrap();
+            GrantRequest {
+                kind: LeaseKind::Exclusive,
+                class: GrantClass::Ordinary,
+                delegation: Delegation::None,
+                footprint: resolved.footprint,
+                region: resolved.region,
+                coverage: resolved.coverage,
+                holder: pids[i],
+                parent: None,
+                manager: false,
+            }
+        })
+        .collect();
+    s.interp.validate_borrows(&issuer, &mut requests).unwrap();
+    let ledger = Arc::clone(&s.interp.ledger);
+    let mut reservation = ledger
+        .reserve(Plan {
+            leases: HOLDERS as u32,
+            ..Plan::default()
+        })
+        .unwrap();
+    s.interp.reserve_borrows(&requests);
+    let (interp, heap) = (&mut s.interp, &mut s.heap);
+    s.sched
+        .with_process(owner_pid, |p| {
+            interp.install_borrows(heap, p, &mut requests, &reservation)
+        })
+        .unwrap()
+        .unwrap();
+    // The holders materialise after the acceptance point, each with its lease, and park at #go
+    // on whichever worker runs them; their child records exist once admitted.
+    let mut holders = Vec::new();
+    for (i, &pid) in pids.iter().enumerate() {
+        let mut holder = s.interp.unpark(pid.0).unwrap();
+        holder
+            .authority
+            .leases
+            .push(reservation.lease_idx(i).unwrap());
+        let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+        executor.admit(holder).unwrap();
+        until_parked(&mut s, pid);
+        holders.push(Holder::Child(
+            s.sched.with_process(pid, |p| p.child).flatten().unwrap(),
+        ));
+    }
+    s.interp
+        .accept_borrows(&issuer, &requests, &mut reservation, |i| holders[i]);
+    drop(reservation);
+    assert_eq!(ledger.counts().leases, HOLDERS as u32);
+    // Go: the owner waits for #returnedAll, the holders run in the pool.
+    assert_eq!(
+        s.int_until(
+            "Checkpoint reach: #lentAll. Checkpoint reach: #go. 0",
+            deadline()
+        ),
+        0
+    );
+    let per_array = (1..=64).sum::<i64>() + 64 * 100;
+    for &pid in &pids {
+        let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+        assert_eq!(
+            executor.run_until(pid, None, deadline()),
+            Run::Done(Oop::small_integer(per_array).unwrap())
+        );
+    }
+    assert_eq!(
+        ledger.counts().leases,
+        0,
+        "every lease returned at its holder's settlement"
+    );
+    assert!(pids.iter().all(|p| {
+        s.interp
+            .authority
+            .read()
+            .grants_held_by(p.0)
+            .next()
+            .is_none()
+    }));
+    assert_eq!(
+        s.int_until("Checkpoint reach: #returnedAll. 0", deadline()),
+        0
+    );
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    assert_eq!(
+        executor.run_until(owner_pid, None, deadline()),
+        Run::Done(Oop::small_integer(per_array * HOLDERS as i64).unwrap()),
+        "the owner reads every word the holders wrote"
+    );
+    drop(pool);
+}
+
+/// Runs the executor until `pid` is parked (`Waiting`, back in its slot), whichever worker runs
+/// it meanwhile; the test thread stays inside the executor, so it answers the other workers'
+/// world stops. Panics when the process settles instead or two minutes pass.
+fn until_parked(s: &mut Session, pid: Pid) {
+    let deadline = Some(std::time::Instant::now() + Duration::from_secs(120));
+    loop {
+        match s.sched.slot(pid).map(|slot| slot.state()) {
+            Some(SlotState::Waiting) if s.sched.with_process(pid, |_| ()).is_some() => return,
+            Some(SlotState::Terminal) | None => {
+                let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+                let run = executor.run_until(pid, None, None);
+                panic!("{pid:?} settled instead of parking: {run:?}");
+            }
+            _ => {}
+        }
+        let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+        if executor.run_until(pid, Some(10_000), deadline) == Run::Timeout {
+            panic!("{pid:?} never parked");
+        }
+    }
+}
+
+impl Session {
+    /// [`Session::int`] with a wall-clock deadline (parallel mode).
+    fn int_until(&mut self, source: &str, deadline: Option<std::time::Instant>) -> i64 {
+        let method = self.compile(source);
+        let nil = self.interp.nil();
+        let process = self.interp.spawn(&mut self.heap, nil, method, &[]).unwrap();
+        let mut executor = Executor::new(&mut self.interp, &mut self.heap);
+        let pid = executor.admit(process).unwrap();
+        match executor.run_until(pid, None, deadline) {
+            Run::Done(v) => v.small_integer_value().unwrap(),
+            other => panic!("{source}: {other:?}"),
+        }
+    }
 }

@@ -11,8 +11,8 @@ before its outcome becomes visible (§4.16.2, §10.3). isReturned answers whethe
 what I cover.
 
 I am runtime-protected (mt_core::layout::borrow_lease) and holder-bound: only my designated
-execution may use me (§7.5, OwnershipError), and no boundary passes me. Not available before
-ADR-018's round 1 (WS-A6): the primitives fail into their method bodies."
+execution may use me (§7.5, OwnershipError), and no boundary passes me. A lease of a sequential
+lending (§4.16.4) reads as returned once its successor's grant is made (ADR-018 B.7)."
 Class {
 	#name : #BorrowLease,
 	#superclass : #IdentityObject,
@@ -30,7 +30,7 @@ BorrowLease >> return [
 	"Return the borrowed authority once every lease issued beneath it has returned (§4.16.1);
 	the holder only. A second return is a no-op."
 	<primitive: #leaseReturn>
-	^ self error: 'BorrowLease return is not available yet (primitive #leaseReturn, ADR-018 B.6)'
+	^ OwnershipError signal: 'a lease is returned by its holder only'
 ]
 
 { #category : #testing }
@@ -38,12 +38,12 @@ BorrowLease >> isReturned [
 	"Whether the lease has returned (a lease of an earlier sequential grant reads as returned,
 	ADR-018 B.7)."
 	<primitive: #leaseState>
-	^ self error: 'BorrowLease isReturned is not available yet (primitive #leaseState, ADR-018 B.2)'
+	^ OwnershipError signal: 'a lease is inspected by its holder only'
 ]
 
 { #category : #accessing }
 BorrowLease >> footprint [
 	"The FootprintDescriptor the lease covers."
 	<primitive: #leaseState>
-	^ self error: 'BorrowLease footprint is not available yet (primitive #leaseState, ADR-018 B.2)'
+	^ OwnershipError signal: 'a lease is inspected by its holder only'
 ]

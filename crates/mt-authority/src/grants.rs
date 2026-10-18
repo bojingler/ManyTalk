@@ -128,6 +128,9 @@ pub struct Grant {
     pub region: Option<RegionId>,
     /// The borrowed footprint.
     pub footprint: FootprintId,
+    /// The highest version an exclusive shared-storage grant replaced in its cells' orecs, which
+    /// its return resumes from (B.5); 0 otherwise.
+    pub saved_version: u64,
 }
 
 /// One request of a plan, resolved for acceptance (ADR-018 B.3 step 1): the borrow request's
@@ -250,6 +253,8 @@ pub(crate) struct GrantTable {
     ranges: GrantMap<u32, Vec<LeaseIdx>>,
     /// The live grants of each holder, by pid (`validate_result`'s borrow coverage, B.4).
     by_holder: GrantMap<u64, Vec<LeaseIdx>>,
+    /// The live grants over shared storages (B.5): they have no region.
+    shared: Vec<LeaseIdx>,
 }
 
 impl GrantTable {
@@ -266,6 +271,11 @@ impl GrantTable {
     /// The live grants with a range over an object of identity hash `hash`.
     pub(crate) fn ranges_of(&self, hash: u32) -> &[LeaseIdx] {
         self.ranges.get(&hash).map_or(&[], Vec::as_slice)
+    }
+
+    /// The live grants over shared storages.
+    pub(crate) fn of_shared(&self) -> &[LeaseIdx] {
+        &self.shared
     }
 
     /// The live grants held by `pid`.
@@ -673,10 +683,11 @@ impl AuthorityTables {
 
     /// Request `i` against the live grants (B.3 step 1, §4.11.3).
     fn compatible_with_live(&self, request: &GrantRequest, i: usize) -> Result<(), GrantRefusal> {
-        let Some(region) = request.region else {
-            return Ok(());
+        let live = match request.region {
+            Some(region) => self.grants.of_region(region),
+            None => self.grants.of_shared(),
         };
-        for &lease in self.grants.of_region(region) {
+        for &lease in live {
             let Some(g) = self.grants.get(lease) else {
                 continue;
             };
@@ -700,6 +711,7 @@ impl AuthorityTables {
     pub fn reserve_grants(&mut self, requests: &[GrantRequest]) {
         let n = requests.len();
         self.grants.by_lease.reserve(n);
+        self.grants.shared.reserve(n);
         // The per-region, per-holder and per-target lists are created here, so acceptance only
         // pushes onto lists whose capacity this secured.
         for request in requests {
@@ -755,13 +767,16 @@ impl AuthorityTables {
                 parent: request.parent,
                 region: request.region,
                 footprint: request.footprint,
+                saved_version: 0,
             };
-            if let Some(region) = request.region {
-                self.grants
+            match request.region {
+                Some(region) => self
+                    .grants
                     .by_region
                     .entry(region.0)
                     .or_default()
-                    .push(lease);
+                    .push(lease),
+                None => self.grants.shared.push(lease),
             }
             self.grants
                 .by_holder
@@ -794,6 +809,11 @@ impl AuthorityTables {
             && let Some(at) = list.iter().position(|&l| l == lease)
         {
             list.swap_remove(at);
+        }
+        if grant.region.is_none()
+            && let Some(at) = self.grants.shared.iter().position(|&l| l == lease)
+        {
+            self.grants.shared.swap_remove(at);
         }
         if let Some(list) = self.grants.by_holder.get_mut(&grant.holder.0)
             && let Some(at) = list.iter().position(|&l| l == lease)
@@ -842,6 +862,59 @@ impl AuthorityTables {
                     && (self.covers_sub(&g.coverage, sub) || range_overlaps(&g.coverage, &probe))
             })
         })
+    }
+
+    /// Records the version an exclusive shared-storage grant replaced (B.5), set inside the
+    /// acceptance's world stop when the grant's marks are made.
+    pub fn set_saved_version(&mut self, lease: LeaseIdx, version: u64) {
+        if let Some(grant) = self.grants.by_lease.get_mut(&lease) {
+            grant.saved_version = version;
+        }
+    }
+
+    /// Whether `ctx` may perform `op` on the cells of shared storage `storage` while grants live
+    /// over it (ADR-018 B.5; §4.15.4–4.15.6, F-34.3-018): with an exclusive grant only its holder
+    /// reaches the cells — the manager included, everyone else is refused — and a holder of a
+    /// read-only sub-lease of it may read; with read-only grants everyone reads and nobody
+    /// writes. `OwnershipError` before any cell is touched. The shared primitives ask only when
+    /// the storage's `STATE` records a grant.
+    pub fn shared_access(
+        &self,
+        ctx: &AuthorityContext,
+        storage: Oop,
+        op: Access,
+    ) -> Result<(), crate::AccessFault> {
+        let refused = Err(crate::AccessFault::Ownership);
+        let over =
+            |g: &&Grant| matches!(g.coverage, Coverage::SharedCells { storage: s } if s == storage);
+        let live: Vec<&Grant> = self
+            .grants
+            .of_shared()
+            .iter()
+            .filter_map(|&l| self.grants.get(l))
+            .filter(over)
+            .collect();
+        let held = |g: &Grant| g.holder.0 == ctx.pid && ctx.leases.contains(&g.lease);
+        match live.iter().find(|g| g.kind == LeaseKind::Exclusive) {
+            Some(exclusive) => {
+                let lent_on = live
+                    .iter()
+                    .any(|g| g.parent == Some(exclusive.lease) && suspends(g, ctx.pid, op));
+                if held(exclusive) && !lent_on {
+                    return Ok(());
+                }
+                // A read-only sub-lease of the exclusive grant reads.
+                let reader = live
+                    .iter()
+                    .any(|g| g.kind == LeaseKind::ReadOnly && g.parent.is_some() && held(g));
+                if op == Access::Read && reader {
+                    return Ok(());
+                }
+                refused
+            }
+            None if op == Access::Write && !live.is_empty() => refused,
+            None => Ok(()),
+        }
     }
 
     /// The live grants `pid` holds (ADR-018 B.4: the borrow coverage of `validate_result`).
@@ -1494,6 +1567,7 @@ mod tests {
                 parent: None,
                 region: None,
                 footprint: FootprintId(0),
+                saved_version: 0,
             },
         );
         let mut seen = 0;
@@ -1733,5 +1807,112 @@ mod tests {
             Ok(Verdict::Lease(Domain::Process(1))),
             "the lender's other subdivisions stay on the cached path"
         );
+    }
+
+    #[test]
+    fn shared_storage_is_lent_by_its_manager_and_suspends_every_other_access() {
+        // ADR-018 B.5; §4.15.2, §4.15.4–4.15.5, F-34.3-018: only the manager lends; an
+        // exclusive grant admits its holder alone (a read-only sub-lease of it reads), read-only
+        // grants coexist and stop every writer; another storage is untouched.
+        let mut w = world();
+        let storage = Oop::small_integer(500).unwrap();
+        let other = Oop::small_integer(501).unwrap();
+        let footprint = w.t.shared_storage_footprint(0x55);
+        assert!(w.t.footprint_is_valid(footprint));
+        assert_eq!(
+            w.t.unregister(1, footprint),
+            Err(ErrorCategory::OwnershipError),
+            "not a registration of anybody's region"
+        );
+        let cells = |kind, holder, manager| GrantRequest {
+            kind,
+            class: GrantClass::Ordinary,
+            delegation: Delegation::ReadOnly,
+            footprint,
+            region: None,
+            coverage: Coverage::SharedCells { storage },
+            holder: Pid(holder),
+            parent: None,
+            manager,
+        };
+        let manager = w.owner.clone();
+        assert_eq!(
+            w.t.validate_grants(&manager, &mut [cells(LeaseKind::Exclusive, 7, false)])
+                .map_err(|e| e.category),
+            Err(ErrorCategory::OwnershipError),
+            "not the manager"
+        );
+        let exclusive = w
+            .install(&manager, vec![cells(LeaseKind::Exclusive, 7, true)], 0)
+            .unwrap()[0];
+        let holder7 = holder(7, &w, &[exclusive]);
+        let reader = |w: &World, pid| holder(pid, w, &[]);
+        assert_eq!(w.t.shared_access(&holder7, storage, Access::Write), Ok(()));
+        for op in [Access::Read, Access::Write] {
+            assert_eq!(
+                w.t.shared_access(&manager, storage, op),
+                Err(crate::AccessFault::Ownership),
+                "the manager too"
+            );
+            assert_eq!(
+                w.t.shared_access(&reader(&w, 9), storage, op),
+                Err(crate::AccessFault::Ownership)
+            );
+            assert_eq!(
+                w.t.shared_access(&manager, other, op),
+                Ok(()),
+                "another storage"
+            );
+        }
+        assert_eq!(
+            w.t.validate_grants(&manager, &mut [cells(LeaseKind::ReadOnly, 8, true)])
+                .map_err(|e| e.category),
+            Err(ErrorCategory::BorrowConflict)
+        );
+        // The holder lends read-only on (its delegation permits it).
+        let sub = w
+            .install(&holder7, vec![cells(LeaseKind::ReadOnly, 8, false)], 1)
+            .unwrap()[0];
+        let holder8 = holder(8, &w, &[sub]);
+        assert_eq!(w.t.shared_access(&holder8, storage, Access::Read), Ok(()));
+        assert_eq!(
+            w.t.shared_access(&holder8, storage, Access::Write),
+            Err(crate::AccessFault::Ownership)
+        );
+        assert_eq!(
+            w.t.shared_access(&holder7, storage, Access::Write),
+            Err(crate::AccessFault::Ownership),
+            "lent read-only: its holder's writes are suspended"
+        );
+        assert_eq!(w.t.shared_access(&holder7, storage, Access::Read), Ok(()));
+        w.t.remove_grant(sub);
+        w.t.remove_grant(exclusive);
+        // Read-only grants coexist; every writer stops, every reader reads.
+        let readers = w
+            .install(
+                &manager,
+                vec![
+                    cells(LeaseKind::ReadOnly, 7, true),
+                    cells(LeaseKind::ReadOnly, 8, true),
+                ],
+                2,
+            )
+            .unwrap();
+        for ctx in [&manager, &holder(7, &w, &readers)] {
+            assert_eq!(w.t.shared_access(ctx, storage, Access::Read), Ok(()));
+            assert_eq!(
+                w.t.shared_access(ctx, storage, Access::Write),
+                Err(crate::AccessFault::Ownership)
+            );
+        }
+        w.t.set_saved_version(readers[0], 9);
+        assert_eq!(w.t.grant(readers[0]).unwrap().saved_version, 9);
+        let mut seen = 0;
+        mt_heap::Roots::trace(&mut w.t, &mut |oop| {
+            if *oop == storage {
+                seen += 1;
+            }
+        });
+        assert_eq!(seen, 2, "the storage is a root while lent");
     }
 }

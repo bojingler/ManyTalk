@@ -396,6 +396,42 @@ before the footprint's validity (B.3, G.3); the tag budget bounds creation (D.2,
   and `AllocationLease` are owner-bound classes of the engine.
 - `AuthorityContext.pid`, `Principal.pid` and `Domain::Process` carry 48-bit pids (A.1).
 
+## Implementation notes (M4 WS-A6: grants and borrows, 2026-10-18)
+
+WS-A6 builds the grant table and the slow path of ADR-018 B (its notes "Implementation notes
+(WS-A6)" have the details and the departures); in this record's terms:
+
+- **The grant tree** is `mt_authority::grants`: grants by lease, the live grants per region (a
+  short list), per range target's identity hash (confirmed by the target the grant holds), per
+  holder, and the shared storages' grants. A grant's oops are roots of the tables. A lease is two
+  records under one `LeaseIdx`: the grant here, the bookkeeping in the ledger's lease slab, whose
+  reservation pre-assigns the index so that the grant is installed — the acceptance point —
+  before the record is filled.
+- **The slow path** (`AuthorityTables::verdict`, `verdict_at`): (a) the owner or the active turn
+  is admitted unless a live grant covering the subdivision suspends it — an exclusive grant to
+  another holder, any read-only grant for a write; (b) otherwise a lease of the context admits
+  the operation its mode permits, unless a sub-lease it issued covers the subdivision and
+  suspends it there; (c) otherwise `OwnershipError`. Verdicts of (a) and lease reads are cached as
+  before; **a write admitted by a lease is never cached**, and the slow path validates its stored
+  reference with `Recipient::Owner(target's domain)` before the store; a subdivision with live
+  range grants is decided per object and slot for everyone (`RangeChecked`), the barrier probing
+  the slots on a miss. The fast path is unchanged: two loads and one compare.
+- **Primitives** resolve the whole object before a bulk access (`resolve_object`, range-aware,
+  answering `Resolution::ValidateStores` for a write under a lease); the tag-only `resolve`
+  refuses what it cannot decide and stays for code that has no object.
+- **Quiescence of an acceptance** is the issuer's own flush: under ownership no other principal
+  can hold a verdict a new grant suspends. A grant over **shared storage** is accepted inside a
+  world stop, which sets its marks (`readonly_count`; `EXCLUSIVE_ACTIVE` and `Granted` orecs),
+  and the shared primitives consult the grants while `STATE` records one. **A return** needs
+  neither: it only restores authority; the returning holder flushes its own caches.
+- **Structural operations** on lent storage — `basicResize:`, completion, registration, moving
+  members into a subregion, `unregister:` of a lent registration, `TransferUnit define:` of a
+  region with a live grant — answer `BorrowConflict` to the owner and the holders and
+  `OwnershipError` to anyone else, before any effect (§4.13.4, ADR-018 C.8); a
+  region a grant names does not retire.
+- **Whole-region and shared-storage footprints** are footprint kinds of their own, not
+  registrations.
+
 ## Open questions
 
 At the acceptance review (2026-10-18):

@@ -88,7 +88,10 @@ RuntimeDiagnostics class >> waitChains [
 RuntimeDiagnostics class >> ledgerCounts [
 	"The footprint snapshot of the admission ledger: { children. childrenCapacity. endpoints.
 	endpointsCapacity. pendingEndpoints. readyEndpoints. abandonedEndpoints. discardedUnits.
-	regions. sharedStorages } (harness requirement 10; X-27.6.10-01/02, C-6-004)."
+	regions. sharedStorages. leases. leasesCapacity. scopes. aggregatesCapacity.
+	temporaryFootprints } (harness requirement 10; X-27.6.10-01/02, C-6-004; the last five are
+	ADR-018 J's: the live leases and the lease capacity, the live structured operations and the
+	aggregate capacity, the temporary footprints)."
 	<primitive: #ledgerCounts>
 	self primitiveFailed
 ]
@@ -151,11 +154,15 @@ RuntimeDiagnostics class >> checkpointTrace [
 
 { #category : #structured }
 RuntimeDiagnostics class >> leases [
-	"Diagnostics of the live leases (spec §31, §4.16.7; ADR-018 K): counts by kind and grant
-	class, range-granted subdivisions, temporary footprints and lease-tree depths, with pids —
-	never contents or another process's storage. Not available before WS-A6."
+	"Diagnostics of the live leases (spec §31, §4.16.7; ADR-018 K): an Array of read-only
+	records { kind. class. state. holderPid. depth. coverage }, one per live lease — kind
+	#exclusive, #readOnly or #allocation; class #ordinary; state #active, #returning or
+	#returned (a sequential lending's record between grants); depth the lease's distance from the
+	root of its lease tree; coverage #subtree, #range, #union, #fresh, #sharedStorage, or #none
+	without a live grant. Counts and pids only, never contents or another process's storage;
+	being diagnostics, it reports grants of every class (§4.16.7)."
 	<primitive: #leasesSnapshot>
-	^ self error: 'RuntimeDiagnostics leases is not available yet (primitive #leasesSnapshot, ADR-018 K)'
+	self primitiveFailed
 ]
 
 { #category : #structured }

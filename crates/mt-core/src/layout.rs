@@ -967,9 +967,12 @@ pub mod allocation_lease {
 }
 
 /// `BorrowRequest` values (ADR-018 A.2, B.1; §4.15.1): the corpus `#fields : [ #mode,
-/// #footprint, #delegation, #assignment ]` of a value class whose fields the plan resolver reads
-/// by position, as it reads a `CapturePlan`'s. Descriptive only (§7.5): creating one grants
-/// nothing.
+/// #footprint, #delegation, #assignment, #key ]` of a value class whose fields the plan resolver
+/// reads by position, as it reads a `CapturePlan`'s. Descriptive only (§7.5): creating one grants
+/// nothing. The fifth field (WS-A6) is the derived equality key, which the resolver does not
+/// read: the descriptor itself, or the footprints of an `exclusiveEach:` as a chain of
+/// `Association` values, so that equal requests are equal although the Array of an
+/// `exclusiveEach:` is an identity object.
 pub mod borrow_request {
     /// Symbol: `#exclusive` or `#readOnly`.
     pub const MODE: usize = 0;
@@ -979,8 +982,11 @@ pub mod borrow_request {
     pub const DELEGATION: usize = 2;
     /// Symbol: `#single`, `#each` or `#sequential` (ADR-018 B.7).
     pub const ASSIGNMENT: usize = 3;
+    /// The derived equality key (the descriptor, or a chain of Associations over the footprints
+    /// of an `exclusiveEach:`).
+    pub const KEY: usize = 4;
     /// Number of fields.
-    pub const SLOT_COUNT: usize = 4;
+    pub const SLOT_COUNT: usize = 5;
 }
 
 /// `AllocationRequest` values (ADR-018 A.2, B.1; §4.21.2, §4.22.2–4.22.3): the corpus `#fields :
@@ -1885,6 +1891,7 @@ mod tests {
                 borrow_request::FOOTPRINT,
                 borrow_request::DELEGATION,
                 borrow_request::ASSIGNMENT,
+                borrow_request::KEY,
             ],
             borrow_request::SLOT_COUNT,
         );

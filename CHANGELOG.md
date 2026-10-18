@@ -756,6 +756,33 @@ once 0.1.0 is cut at milestone M7.
   `BorrowConflict` before any effect (§4.13.4); `validate_result` admits storage the invoker's
   borrow leases cover and `validate_structured` storage in the plan's footprints;
   `Interpreter::footprint_coverage` resolves a footprint descriptor for a plan.
+- M4 WS-A6 slice A6.3, shared-storage borrows (ADR-018 B.5): `SharedStorageControl >>
+  footprint` (the manager's `#sharedStorage` descriptor, its target a read-only reference) and
+  `RegionControl >> wholeRegionFootprint` (the owner's `#region` descriptor), with
+  `FootprintDescriptor >> isWholeRegion` and `isSharedStorage`; a grant over shared storage is
+  accepted inside a world stop, which marks the storage (`readonly_count`, or
+  `EXCLUSIVE_ACTIVE` and `Granted` orecs), and its return restores the marks without a stop,
+  every cell above every earlier version; `SharedReference >> at:` and `at:put:` signal
+  `OwnershipError` while a grant suspends them — every write under a read-only grant, every
+  access but its holder's under an exclusive one — and the holder writes in place;
+  `Kernel-Tests` `BorrowTest`.
+- M4 WS-A6 slice A6.4, plans with requests (ADR-018 B.1, B.6–B.8, J, K): plans resolved for
+  their operation by B.7's table (`Interpreter::resolve_borrows`, `BorrowAssignment`,
+  `BorrowPlan`, `BorrowRefusal`) and validated whole, so a disjoint plan's overlapping
+  footprints are `InvalidFootprint` before any child; sequential lending through one reused
+  record (`admit_sequential`, `grant_sequential`, `end_sequential`); `BorrowLease` handles
+  (`new_borrow_lease`) with `return` — a masked wait while a lease lent on from it lives — and
+  `isReturned`/`footprint`; `OwnedRegion >> grants`, `RuntimeDiagnostics leases` and five more
+  `ledgerCounts` elements; `CapturePlan`'s `requestKey` (plans holding equal requests are
+  equal), `BorrowRequest`'s derived `key`, `CapturePlanBuilder`'s borrow and allocation
+  messages and `CapturePlan >> asStructuredPlanFor:`.
+- M4 WS-A6 slice A6.5 (ADR-018 B.1, B.9; ADR-015 H3): an executor test of H3 under the
+  parallel executor — eight subregions lent in one acceptance to eight holders in a pool of four
+  workers, rewritten word by word and read back by the owner, also under collector stress; a
+  borrowing entry naming a lexical cell is `InvalidCapture` (`asStructuredPlanFor:`,
+  `BorrowRefusal::InvalidCapture`); `BorrowRequest >> asCapturePlan`; the implementation notes
+  of ADR-002 and ADR-015 for grants and borrows; the diagnostics primitives take one lock at a
+  time.
 - M4 WS-A8 slice A8.1, allocation leases and fresh storage (ADR-018 C.1–C.3; "Implementation
   notes (WS-A8)"): an accepted allocation lease is a fresh subdivision of its destination region
   with a record and a grant in the authority tables (`mt_authority::fresh`:
@@ -790,7 +817,6 @@ once 0.1.0 is cut at milestone M7.
   holder keeps one `ResourceExhausted` reserved in its home region (`Process.reserved_exhaustion`)
   for the heap's refusal, replenished after use. `Interpreter::resolve_allocation_request` reads a
   corpus `AllocationRequest` for WS-F3.6.
-
 - Occurrence-qualified schedule-script bindings (WS-D4, M4; ADR-018 I, D17):
   `ScheduleScript >> checkpoint:for:occurrence:` binds the *n*-th arrival of a role at a
   checkpoint — of any process with a `nil` role — and lets the role's other arrivals pass

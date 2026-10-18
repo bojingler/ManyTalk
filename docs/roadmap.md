@@ -443,7 +443,17 @@ done (2026-10-18): range grants decided per object and slot and confirmed by ide
 range-aware resolution in every primitive that resolves before a bulk access, the structural
 refusals of C.8 (`BorrowConflict` for resizes, completion, registration, unregistration and
 transfer-unit definition of lent storage), and the borrow and plan coverage of `validate_result`
-and `validate_structured`; WS-A8 starts from this slice.
+and `validate_structured`; WS-A8 starts from this slice. Slice A6.3 done (2026-10-18):
+shared-storage borrows — the manager's `#sharedStorage` footprint and the owner's `#region`
+footprint, grants over shared cells accepted inside a world stop and returned without one, the
+shared primitives refusing what a grant suspends — and `BorrowTest`. Slice A6.4 done
+(2026-10-18): plans resolved for their operation and validated whole (disjoint plans), sequential
+lending through one reused record, delegation end to end, `BorrowLease` handles with the explicit
+return's masked wait, the grants inspection and the lease diagnostics, and plans holding equal
+requests equal. Slice A6.5 done (2026-10-18): H3 under the parallel executor (eight holders in a
+pool of four workers, also under collector stress), borrowed bindings `InvalidCapture` (B.9),
+requests as one-element plans, and the ADR-002 and ADR-015 notes; WS-A6's round 1 is complete,
+its acceptance and return API waiting for WS-F3's structured operations.
 
 WS-A8 progress (allocation leases; ADR-018 "Implementation notes (WS-A8)"): slice A8.1 done
 (2026-10-18) — allocation leases as fresh subdivisions with their grants and records, accepted

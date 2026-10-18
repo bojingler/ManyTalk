@@ -300,6 +300,14 @@ pub enum FootprintKind {
     /// ADR-018 B.3): its root subdivision and everything beneath it. Not a registration: it is
     /// in no registration list, cannot be unregistered and stays valid while the region lives.
     WholeRegion(SubdivisionId),
+    /// Every cell of a `SharedStorage` (`SharedStorageControl >> footprint`; ADR-018 B.5), by
+    /// the storage object's identity hash; the descriptor holds a read-only reference to it. A
+    /// shared storage has no region record: the record names the shared region. Not a
+    /// registration either.
+    SharedStorage {
+        /// Identity hash of the storage object.
+        storage_hash: u32,
+    },
 }
 
 /// A registration record.
@@ -889,6 +897,14 @@ impl AuthorityTables {
         Ok(self.add_footprint(region, FootprintKind::WholeRegion(root)))
     }
 
+    /// A footprint of every cell of the shared storage whose storage object has identity hash
+    /// `storage_hash` (ADR-018 B.5): the manager's check is the caller's, who holds the
+    /// storage's control. Not a registration.
+    pub fn shared_storage_footprint(&mut self, storage_hash: u32) -> FootprintId {
+        let region = self.shared_region();
+        self.add_footprint(region, FootprintKind::SharedStorage { storage_hash })
+    }
+
     fn structural_check(
         &self,
         principal: Principal,
@@ -1048,7 +1064,9 @@ impl AuthorityTables {
         if !record.valid
             || matches!(
                 record.kind,
-                FootprintKind::Union(_) | FootprintKind::WholeRegion(_)
+                FootprintKind::Union(_)
+                    | FootprintKind::WholeRegion(_)
+                    | FootprintKind::SharedStorage { .. }
             )
         {
             return Err(ErrorCategory::InvalidFootprint);

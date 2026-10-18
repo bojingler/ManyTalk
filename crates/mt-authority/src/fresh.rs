@@ -556,6 +556,7 @@ impl AuthorityTables {
                 parent: request.source,
                 region: Some(region),
                 footprint: NO_FOOTPRINT,
+                saved_version: 0,
             });
             request.fresh = Some(fresh);
             request.quota_root = quota;

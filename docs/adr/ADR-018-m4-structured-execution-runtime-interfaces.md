@@ -2042,6 +2042,161 @@ departures are listed per slice.
   holder, which reached the lent slots only and could neither resize nor store its own private
   Array, has settled — also under collector stress at every allocation.
 
+**Slice A6.3 (2026-10-18): shared-storage borrows.**
+
+- *The footprint* (B.5, J). `SharedStorageControl >> footprint` answers, to the control's
+  principal only (`OwnershipError`), a fresh read-only `FootprintDescriptor` of kind
+  `#sharedStorage` whose `target` is a read-only `SharedReference` to the storage — the storage
+  object itself is never answered (§4.14.1) — and whose `region` is nil; its record
+  (`FootprintKind::SharedStorage`, by the storage's identity hash, filed under the shared
+  region) is no registration. `RegionControl >> wholeRegionFootprint` answers the owner's `#region`
+  descriptor (A6.1's `FootprintKind::WholeRegion`). `FootprintDescriptor` gains `isWholeRegion`
+  and `isSharedStorage` (corpus choices). `Interpreter::footprint_coverage` resolves a
+  shared-storage descriptor to `Coverage::SharedCells` with the storage's manager pid
+  (`FootprintCoverage::manager`), from which a caller sets `GrantRequest::manager`.
+- *Acceptance inside a world stop* (B.3). `Interpreter::install_borrows` now takes the issuing
+  process and the heap: when a request covers shared cells it roots the requests' oops in the
+  interpreter's scratch holder, stops the world, re-reads them, installs the grants and sets the
+  marks — `readonly_count + 1` for a read-only grant; `EXCLUSIVE_ACTIVE` and every orec
+  `Granted(lease slot)` for an exclusive one, the highest version replaced kept in the grant
+  (`Grant::saved_version`, not in the ledger record as B.2 sketched: the return reads the grant it
+  removes) — and then lets the world go. Requests without shared cells take no stop.
+- *Return without a stop* (B.6). The return restores the marks after removing the grant:
+  `readonly_count - 1`, or every orec `Unlocked(saved_version + 1)` and then `EXCLUSIVE_ACTIVE`
+  cleared, by compare-exchange on `STATE`. The settlement that runs `return_all` receives no heap,
+  so the interpreter keeps the session's `SharedHeap` (`Interpreter::shared_heap`, never used to
+  allocate) for these writes.
+- *The shared primitives* (`mt-facilities`, a minimal change in WS-F's file). `sharedAt` and
+  `sharedAtPut` ask the tables only when `STATE` records a grant
+  (`AuthorityTables::shared_access`): an exclusive grant admits its holder alone — a holder of a
+  read-only sub-lease of it to read, the exclusive holder's own writes suspended while it lends
+  read-only — and refuses everyone else, the manager included; read-only grants admit every reader
+  and no writer; a refusal is `OwnershipError` before any cell is touched (§4.15.6). The holder of
+  an exclusive grant writes in place (`write_granted_cell`): its cell's orec stays `Granted`.
+- *Verification.* Rust tests: the marks and their restoration with growing versions (shared),
+  the manager-only issue, the exclusive holder alone, a read-only sub-lease, coexisting
+  read-only grants and the storage as a root (grant table), and an executor test over the kernel
+  image in which a manager lends its storage exclusively, its own reference reaches no cell while
+  the holder writes and reads one, and after the holder's settlement the manager reads the write
+  and writes again — also under collector stress at every allocation. `BorrowTest` (4 tests): the
+  two footprints, their crossing of a boundary, and the lease handles made by acceptance only.
+
+**Slice A6.4 (2026-10-18): plans with requests, disjoint plans, sequential lending, delegation,
+the lease primitives.**
+
+- *Plans resolved for their operation* (B.1, B.7). `Interpreter::resolve_borrows(heap, issuer,
+  borrowing, assignment, holder)` reads a plan's `BorrowRequest`s by position, resolves their
+  descriptors and applies B.7's table for `BorrowAssignment::Fork`, `ForkAll(n)` or
+  `Collection(n)`: `#single` exclusive for one child or position only (`InvalidFootprint`
+  otherwise), read-only to every one — one grant per position, which the lease capacity bounds:
+  a read-only footprint lent to a collection of more positions than `--ledger-leases` is
+  `ResourceExhausted` at its reservation (owner question below) —; `#each` footprint *i* to
+  position *i*, as many as there are, never for a single fork (`InvalidArgument`); `#sequential`
+  for a collection only, at most once. Then the whole plan, the sequential request included, is
+  validated at once in §4.15.3's order: overlapping exclusive footprints of a disjoint plan are
+  `InvalidFootprint` before any child (§4.16.3, F-34.3-023's runtime half). It answers a
+  `BorrowPlan` (the grants with their holder positions and request indices; `leases()` for the
+  plan's reservation). `BorrowRefusal` distinguishes `InvalidArgument`, `InvalidFootprint` and the
+  tables' refusals.
+- *Delegation* (B.8) is the tables' (A6.1): a request a holder issues from its own lease takes
+  that lease as parent; the slice exercises it end to end.
+- *Sequential lending* (B.7, §4.16.4). `admit_sequential` fills the operation's one record
+  `Returned` — under its parent, in no holder's chain — and flushes the issuer's caches;
+  `grant_sequential` re-grants it to the invocation about to start under the slot's next
+  generation (a predecessor's handle reads as returned) and installs the grant against the
+  issuer's authority as admitted; the probe `(BeforeCompoundAcceptance, Application,
+  LeaseGrant)` precedes it, and a grant asked for while the predecessor's lives is refused (§4.7:
+  never two at once); the invocation's settlement returns it through `return_all`, which keeps the
+  record; `end_sequential` frees it. `#leaseGranted` is the invocation's to arrive at (WS-F3).
+- *The lease handles* (A.2, J). `Interpreter::new_borrow_lease` makes a `BorrowLease` (WS-F3.6
+  puts them into `ChildAuthority`). `leaseReturn` is the explicit return of B.6: the holder only;
+  while a lease delegated from it lives it parks on `WaitReason::Lease` with the cancellation mask
+  raised for the wait (lowered when the re-executed send resumes it), so cancellation cannot
+  abandon it (§4.16.1); then the handle reads as returned, the holder's lease list shrinks, its
+  caches are flushed; `#leaseReturnBeforeAcceptance` and `#leaseReturned` are arrived at, and a
+  second return is a no-op. `leaseState` answers `isReturned` and `footprint` (the allocation
+  lease's `destination` and `remainingRedelegationDepth` are WS-A8's).
+- *Inspection and diagnostics* (K). `OwnedRegion >> grants` lists, to the owner, the ordinary
+  grants it lends from the region — not what a holder lends on, which is the holder's (§4.16.7's
+  ordinary treatment); `RuntimeDiagnostics leases` lists every live lease as `{ kind. class.
+  state. holderPid. depth. coverage }`; `ledgerCounts` appends `{ leases. leasesCapacity. scopes.
+  aggregatesCapacity. temporaryFootprints }` (J), `scopes` and `temporaryFootprints` 0 until
+  WS-F3's and WS-A8's slabs count them. `SchedulerTest` and the executor's diagnostics test check
+  the fifteen elements (a one-line change in each).
+- *The corpus* (B.1). `CapturePlan` keeps its three Array fields and gains `requestKey`, its
+  requests in plan order as a chain of `Association` values: plans holding equal requests are
+  equal (ADR-013 open question 3). `BorrowRequest` gains a fifth field, `key` — the descriptor, or
+  the footprints of an `exclusiveEach:` as such a chain — because the Array an `exclusiveEach:`
+  holds is an identity object, which would make equal requests unequal (`mt_core::layout::
+  borrow_request::KEY`, a layout addition the resolver does not read). `CapturePlanBuilder`
+  gains `exclusive:`, `readOnly:`, `exclusiveEach:`, `sequential:`, `borrow:`, `allocate:into:`,
+  `allocate:fromLease:` and `request:`; `CapturePlan >> asStructuredPlanFor:` checks the
+  assignments an operation takes (`#fork`, `#forkAll`, `#collection`) for the façades WS-F3
+  owns.
+- *Verification.* Rust tests: the sequential record filled returned, re-granted, kept and freed
+  (ledger); an executor test resolving three plans — `exclusiveEach:` by position and size,
+  overlapping footprints refused before any child, `sequential:` only for a collection — and
+  lending one subregion sequentially to two invocations through one record; an executor test in
+  which H's explicit return of its `#partition` lease parks, masked, until G — to whom H lent it
+  on — settles, with a stranger refused, a second return a no-op, and the owner's inspection and
+  the diagnostics listing the grants meanwhile. `BorrowTest` gains four tests: request values,
+  plans holding equal requests, structured assignments, grants and diagnostics.
+
+**Slice A6.5 (2026-10-18): H3 across workers, borrowed bindings, the hand-over notes.**
+
+- *H3 under the parallel executor* (ADR-015 §6's leg for borrows). `mt-interp`'s executor test
+  `borrows_hand_storage_over_between_workers_word_by_word` lends eight subregions exclusively in
+  one acceptance (a disjoint plan) to eight holders running in a pool of four workers, each
+  rewriting its Array word by word under its lease (6464 stores, every one through the slow
+  path); their settlements return the leases on whichever worker settles them, and the owner
+  then reads every word — also under collector stress (a collection at every third allocation of
+  each worker). The test thread waits for a process to park inside the executor, so it answers
+  the other workers' world stops. ADR-002 and ADR-015 record the slow path and the hand-over in
+  their implementation notes.
+- *One lock at a time.* The diagnostics primitives (`leasesSnapshot`, `regionGrants`) now read
+  the grants under the tables' lock and the lease records under the ledger's afterwards, as the
+  acceptance and return paths do. D.1 would allow the ledger's lock under the tables'; no WS-A6
+  path needs it, and none takes the tables' lock under a ledger lock.
+- *Borrowed bindings* (B.9; WS-D4's question to WS-A6 and WS-F3.6). A borrowing entry that names
+  a lexical cell — a Symbol in the borrowing facet (F-34.3-040's form), or a `BorrowRequest`
+  whose footprint is a Symbol or an `exclusiveEach:` Array holding one — is `InvalidCapture`
+  before acceptance: `CapturePlan >> asStructuredPlanFor:` signals it, and
+  `Interpreter::resolve_borrows` answers `BorrowRefusal::InvalidCapture`. Any other entry that is
+  not a request stays `InvalidArgument`.
+- *Requests are plans* (ADR-013 §2, B.1). `BorrowRequest >> asCapturePlan` answers the
+  one-element plan, so `under:` takes a request and `,` composes one
+  (`#(box) asCapturePlan , (BorrowRequest exclusive: footprint)`). `AllocationRequest >>
+  asCapturePlan` is C.1's (WS-A8).
+- *The checkpoints of a return* (I; WS-D4's question to WS-A6 and WS-F3). The explicit
+  `BorrowLease >> return` arrives at `#leaseReturnBeforeAcceptance` and `#leaseReturned` once per
+  lease it returns, under the returning holder's name. The mandatory return is one walk inside
+  settlement's `NoAllocZone` (`return_all`), where no process can hold at a checkpoint, so WS-A6
+  proposes that settlement (WS-F3) arrive at each of the two once per settling child that holds
+  a lease (`Interpreter::holds_leases`) — `#leaseReturnBeforeAcceptance` during result assembly,
+  `#leaseReturned` after settlement proper —, under the child's name. Every invocation of a
+  sequential lending then passes `#leaseReturned` before the next `#leaseGranted`, since
+  `grant_sequential` refuses while the predecessor's grant lives (B.7, F-34.3-024).
+- *Verification of every slice* (A6.1–A6.5): `scripts/check.sh`; the whole suite under both
+  executors with equal counts; `BorrowTest`, `CapturePlanTest` and `SchedulerTest` under
+  `MANYTALK_GC_STRESS=1` in a debug build under both executors and over parallel seeds 1..100;
+  the seed-7 Scheduler checkpoint trace unchanged. With a collection at every allocation in a
+  debug build, a test takes up to about 35 s under the parallel executor's 15 workers on a loaded
+  machine, beyond the 10 s that `manytalk test` allows a parallel test by default, so those runs
+  pass `--timeout 600`. No stage-4 skeleton of WS-D4 waits for WS-A6 alone (each needs WS-F3.6
+  too), so none is unskipped.
+
+**Owner questions (WS-A6).**
+
+1. *A read-only footprint lent to a collection* (B.7) takes one grant and one ledger record per
+   position, so a collection wider than the lease capacity (`--ledger-leases`, 16384 by default)
+   is `ResourceExhausted` at its reservation although its read-only grants never conflict. One
+   grant held by the operation's pid block (`base .. base + n`) would cost one record at any width,
+   but it changes B.2's holder (one pid) and the holder chains (keyed by pid). Keep one grant per
+   position, or add the block grant in round 2 together with WS-F3's scope slab?
+2. *A returned lease record is freed at its return* (A6.1 above), not at its holder's settlement
+   as B.6 describes: a stale handle reads as returned through the slot's next generation, and
+   `ledgerCounts` counts live leases only. Confirm, or keep returned records until settlement?
+
 ## Implementation notes (WS-A8)
 
 WS-A8 builds allocation leases (C, N) in four slices on A6.2. Where the record left a choice or
