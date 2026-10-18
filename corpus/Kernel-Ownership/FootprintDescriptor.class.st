@@ -1,10 +1,14 @@
-"I identify registered storage (spec §4.13.1): a whole registered subregion, a registered range
-of logical slots within one indexed object, or a finite union of nonoverlapping footprints. I
-denote storage, not a transitive object graph; following a reference out of me needs separate
+"I identify registered storage (spec §4.13.1): a whole registered subregion (#subregion), a
+registered range of logical slots within one indexed object (#range), or a finite union of
+nonoverlapping footprints (#union) — and, for lending (ADR-018 B.3, B.5), a whole region
+(#region, RegionControl >> wholeRegionFootprint) or every cell of a shared storage
+(#sharedStorage, SharedStorageControl >> footprint, my target a read-only SharedReference to it).
+I denote storage, not a transitive object graph; following a reference out of me needs separate
 authority. A structural mutation that cannot preserve a registration invalidates its descriptor
 atomically; using an invalid descriptor fails with InvalidFootprint (§4.13.4), and isValid
 reports the current state. I am an immutable-content identity object created by the runtime (or,
-for a union, by unionOf:)."
+for a union, by unionOf:); I grant nothing (§4.11.2), so I cross boundaries, and a BorrowRequest
+over me is what an operation's plan lends."
 Class {
 	#name : #FootprintDescriptor,
 	#superclass : #IdentityObject,
@@ -27,7 +31,7 @@ FootprintDescriptor class >> unionOf: footprints [
 
 { #category : #accessing }
 FootprintDescriptor >> kind [
-	"#subregion, #range or #union"
+	"#subregion, #range, #union, #region (a whole region) or #sharedStorage."
 	^ kind
 ]
 
@@ -73,6 +77,18 @@ FootprintDescriptor >> isRange [
 { #category : #testing }
 FootprintDescriptor >> isSubregion [
 	^ kind == #subregion
+]
+
+{ #category : #testing }
+FootprintDescriptor >> isWholeRegion [
+	"Whether I cover a whole region (RegionControl >> wholeRegionFootprint)."
+	^ kind == #region
+]
+
+{ #category : #testing }
+FootprintDescriptor >> isSharedStorage [
+	"Whether I cover every cell of a shared storage (SharedStorageControl >> footprint)."
+	^ kind == #sharedStorage
 ]
 
 { #category : #printing }

@@ -2041,3 +2041,42 @@ departures are listed per slice.
   every structural operation refused with `BorrowConflict`, and reads the holder's write once the
   holder, which reached the lent slots only and could neither resize nor store its own private
   Array, has settled — also under collector stress at every allocation.
+
+**Slice A6.3 (2026-10-18): shared-storage borrows.**
+
+- *The footprint* (B.5, J). `SharedStorageControl >> footprint` answers, to the control's
+  principal only (`OwnershipError`), a fresh read-only `FootprintDescriptor` of kind
+  `#sharedStorage` whose `target` is a read-only `SharedReference` to the storage — the storage
+  object itself is never answered (§4.14.1) — and whose `region` is nil; its record
+  (`FootprintKind::SharedStorage`, by the storage's identity hash, filed under the shared
+  region) is no registration. `RegionControl >> wholeRegionFootprint` answers the owner's `#region`
+  descriptor (A6.1's `FootprintKind::WholeRegion`). `FootprintDescriptor` gains `isWholeRegion`
+  and `isSharedStorage` (corpus choices). `Interpreter::footprint_coverage` resolves a
+  shared-storage descriptor to `Coverage::SharedCells` with the storage's manager pid
+  (`FootprintCoverage::manager`), from which a caller sets `GrantRequest::manager`.
+- *Acceptance inside a world stop* (B.3). `Interpreter::install_borrows` now takes the issuing
+  process and the heap: when a request covers shared cells it roots the requests' oops in the
+  interpreter's scratch holder, stops the world, re-reads them, installs the grants and sets the
+  marks — `readonly_count + 1` for a read-only grant; `EXCLUSIVE_ACTIVE` and every orec
+  `Granted(lease slot)` for an exclusive one, the highest version replaced kept in the grant
+  (`Grant::saved_version`, not in the ledger record as B.2 sketched: the return reads the grant it
+  removes) — and then lets the world go. Requests without shared cells take no stop.
+- *Return without a stop* (B.6). The return restores the marks after removing the grant:
+  `readonly_count - 1`, or every orec `Unlocked(saved_version + 1)` and then `EXCLUSIVE_ACTIVE`
+  cleared, by compare-exchange on `STATE`. The settlement that runs `return_all` receives no heap,
+  so the interpreter keeps the session's `SharedHeap` (`Interpreter::shared_heap`, never used to
+  allocate) for these writes.
+- *The shared primitives* (`mt-facilities`, a minimal change in WS-F's file). `sharedAt` and
+  `sharedAtPut` ask the tables only when `STATE` records a grant
+  (`AuthorityTables::shared_access`): an exclusive grant admits its holder alone — a holder of a
+  read-only sub-lease of it to read, the exclusive holder's own writes suspended while it lends
+  read-only — and refuses everyone else, the manager included; read-only grants admit every reader
+  and no writer; a refusal is `OwnershipError` before any cell is touched (§4.15.6). The holder of
+  an exclusive grant writes in place (`write_granted_cell`): its cell's orec stays `Granted`.
+- *Verification.* Rust tests: the marks and their restoration with growing versions (shared),
+  the manager-only issue, the exclusive holder alone, a read-only sub-lease, coexisting
+  read-only grants and the storage as a root (grant table), and an executor test over the kernel
+  image in which a manager lends its storage exclusively, its own reference reaches no cell while
+  the holder writes and reads one, and after the holder's settlement the manager reads the write
+  and writes again — also under collector stress at every allocation. `BorrowTest` (4 tests): the
+  two footprints, their crossing of a boundary, and the lease handles made by acceptance only.

@@ -443,7 +443,10 @@ done (2026-10-18): range grants decided per object and slot and confirmed by ide
 range-aware resolution in every primitive that resolves before a bulk access, the structural
 refusals of C.8 (`BorrowConflict` for resizes, completion, registration, unregistration and
 transfer-unit definition of lent storage), and the borrow and plan coverage of `validate_result`
-and `validate_structured`; WS-A8 starts from this slice.
+and `validate_structured`; WS-A8 starts from this slice. Slice A6.3 done (2026-10-18):
+shared-storage borrows — the manager's `#sharedStorage` footprint and the owner's `#region`
+footprint, grants over shared cells accepted inside a world stop and returned without one, the
+shared primitives refusing what a grant suspends — and `BorrowTest`.
 
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;

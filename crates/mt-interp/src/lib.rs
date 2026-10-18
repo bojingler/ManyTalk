@@ -445,6 +445,10 @@ pub struct Interpreter {
     pub ledger: Arc<Ledger>,
     /// The state shared by every interpreter of the session (ADR-011 A.2).
     pub world: Arc<World>,
+    /// The object memory, for the steps that write runtime-protected words without a worker's
+    /// handle: a lease's return restores a shared storage's marks inside a settlement (ADR-018
+    /// B.5, B.6), which receives no heap. Never used to allocate.
+    pub(crate) shared_heap: Arc<mt_heap::SharedHeap>,
     /// The Symbols settlement writes.
     pub(crate) outcome_symbols: OutcomeSymbols,
     /// The Symbols and selectors of the actor machinery (ADR-017; `actors`).
@@ -579,6 +583,7 @@ impl Interpreter {
             sched,
             ledger,
             world,
+            shared_heap: Arc::clone(heap.shared()),
             outcome_symbols: OutcomeSymbols::default(),
             actor_symbols: actors::ActorSymbols::default(),
             failure_encoder,

@@ -6,6 +6,7 @@
 //! region's `RegionControl` (a root of the tables) lists its descriptors in registration order,
 //! which is how `basicResize:` finds the ranges a shrink cannot preserve.
 
+use mt_authority::shared as cells;
 use mt_authority::{
     AccessFault, AuthorityContext, Coverage, FootprintId, FootprintKind, GrantRefusal,
     GrantRequest, Principal, RegionId, Selection, SubdivisionId, resolve_object,
@@ -487,7 +488,12 @@ fn new_descriptor(
     );
     interp.scratch.truncate(mark);
     let nil = interp.nil;
-    let region = rt_slot(heap, control, rc::PLACEHOLDER_DESCRIPTOR)?;
+    // A shared storage's footprint has no region (ADR-018 B.5): no control, `REGION` nil.
+    let region = if control.is_null() {
+        nil
+    } else {
+        rt_slot(heap, control, rc::PLACEHOLDER_DESCRIPTOR)?
+    };
     rt_set_slot(heap, descriptor, fd::PLACEHOLDER_KIND, kind)?;
     rt_set_slot(heap, descriptor, fd::PLACEHOLDER_REGION, region)?;
     rt_set_slot(
@@ -924,6 +930,7 @@ fn leaves(
         }
         FootprintKind::Subregion(sub) => out.push(Leaf::Subregion(sub.tag())),
         FootprintKind::WholeRegion(_) => out.push(Leaf::Whole),
+        FootprintKind::SharedStorage { .. } => return Ok(false),
         FootprintKind::Union(_) => {
             let parts = rt_slot(heap, descriptor, fd::PLACEHOLDER_PARTS)?;
             for i in 0..heap.len(parts) {
@@ -1150,6 +1157,9 @@ pub struct FootprintCoverage {
     pub region: Option<RegionId>,
     /// What it covers.
     pub coverage: Coverage,
+    /// For a shared storage's footprint, the pid of the storage's manager — the one issuer
+    /// that may lend it (§4.15.2); `None` otherwise.
+    pub manager: Option<u64>,
 }
 
 impl Interpreter {
@@ -1169,10 +1179,21 @@ impl Interpreter {
             .and_then(|id| u32::try_from(id).ok())
             .map(RegionId);
         let coverage = self.descriptor_coverage(heap, descriptor, 0)?;
+        let manager = match coverage {
+            Coverage::SharedCells { storage } => rt_int(
+                heap,
+                storage,
+                mt_core::layout::shared_storage_object::MANAGER,
+            )
+            .ok()
+            .and_then(|pid| u64::try_from(pid).ok()),
+            _ => None,
+        };
         Some(FootprintCoverage {
             footprint,
-            region,
+            region: if manager.is_some() { None } else { region },
             coverage,
+            manager,
         })
     }
 
@@ -1203,6 +1224,17 @@ impl Interpreter {
                     len,
                     layout: layout_ver,
                     sub: SubdivisionId(heap.tag(target).0),
+                }
+            }
+            FootprintKind::SharedStorage { storage_hash } => {
+                // The descriptor holds a read-only reference to the storage (B.5).
+                let reference = rt_slot(heap, descriptor, fd::PLACEHOLDER_TARGET).ok()?;
+                let storage = rt_slot(heap, reference, mt_core::layout::shared_reference::STORAGE)
+                    .ok()
+                    .filter(|s| s.is_reference() && heap.ident_hash(*s) == storage_hash);
+                match storage {
+                    Some(storage) => Coverage::SharedCells { storage },
+                    None => Coverage::Union(Vec::new()),
                 }
             }
             FootprintKind::Union(_) => {
@@ -1241,21 +1273,66 @@ impl Interpreter {
 
     /// Step 4, the acceptance point (ADR-018 B.3): under the tables' write lock the requests
     /// are validated once more and every grant is installed under the lease index `reservation`
-    /// pre-assigned to it (request `i` takes `reservation.lease_idx(i)`), all or none; the
-    /// issuer's caches are flushed — under ownership it is the one principal whose verdicts the
-    /// grants may suspend. The ledger records follow with [`accept_borrows`](Self::accept_borrows)
+    /// pre-assigned to it (request `i` takes `reservation.lease_idx(i)`), all or none, for the
+    /// issuer `process`; its caches are flushed — under ownership it is the one principal whose
+    /// verdicts the grants may suspend. A grant over shared storage is the exception (B.3, B.5):
+    /// any holder of a `SharedReference` may be writing a cell, so when a request covers shared
+    /// cells the acceptance runs inside a world stop, where no `shared*` primitive is in flight
+    /// while the storage's marks are set. The world stop is a GC point: the requests' oops are
+    /// rooted across it. The ledger records follow with [`accept_borrows`](Self::accept_borrows)
     /// once the holders' own records exist; nothing can fail in between.
     pub fn install_borrows(
-        &self,
-        issuer: &mut AuthorityContext,
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
         requests: &mut [GrantRequest],
         reservation: &Reservation<'_>,
     ) -> Result<(), GrantRefusal> {
         let leases = &reservation.lease_indices()[..requests.len()];
-        self.authority
-            .write()
-            .install_grants(issuer, requests, leases)?;
-        issuer.flush();
+        let shared = requests
+            .iter()
+            .any(|r| matches!(r.coverage, Coverage::SharedCells { .. }));
+        if !shared {
+            self.authority
+                .write()
+                .install_grants(&process.authority, requests, leases)?;
+            process.authority.flush();
+            return Ok(());
+        }
+        let mark = self.scratch.len();
+        for request in requests.iter_mut() {
+            request.trace(&mut |oop| self.scratch.push(*oop));
+        }
+        let stop = self.stop_world(heap, process);
+        let mut at = mark;
+        for request in requests.iter_mut() {
+            request.trace(&mut |oop| {
+                *oop = self.scratch[at];
+                at += 1;
+            });
+        }
+        self.scratch.truncate(mark);
+        let installed = {
+            let mut tables = self.authority.write();
+            let installed = tables.install_grants(&process.authority, requests, leases);
+            if installed.is_ok() {
+                for (request, &lease) in requests.iter().zip(leases) {
+                    let Coverage::SharedCells { storage } = request.coverage else {
+                        continue;
+                    };
+                    if request.kind == mt_ledger::LeaseKind::Exclusive {
+                        let saved = cells::grant_exclusive(&stop, storage, lease.slot);
+                        tables.set_saved_version(lease, saved);
+                    } else {
+                        cells::grant_read_only(&stop, storage);
+                    }
+                }
+            }
+            installed
+        };
+        drop(stop);
+        installed?;
+        process.authority.flush();
         Ok(())
     }
 
@@ -1305,15 +1382,16 @@ impl Interpreter {
     /// [`accept_borrows`](Self::accept_borrows). The Rust-level `establish(plan, holder)` of
     /// ADR-018 N (A6.1); a fork accepts its child record between the two halves instead.
     pub fn establish(
-        &self,
-        issuer: &mut AuthorityContext,
+        &mut self,
+        heap: &mut Heap,
+        issuer: &mut Process,
         requests: &mut [GrantRequest],
         holders: &[Holder],
         reservation: &mut Reservation<'_>,
     ) -> Result<GrantSet, GrantRefusal> {
         assert_eq!(requests.len(), holders.len(), "one holder per request");
-        self.install_borrows(issuer, requests, reservation)?;
-        Ok(self.accept_borrows(issuer, requests, reservation, |i| holders[i]))
+        self.install_borrows(heap, issuer, requests, reservation)?;
+        Ok(self.accept_borrows(&issuer.authority, requests, reservation, |i| holders[i]))
     }
 
     /// One step of a lease's return (ADR-018 B.6), each under its own lock and never nested
@@ -1330,7 +1408,18 @@ impl Interpreter {
             ReturnStep::Wait(child) => return LeaseReturn::Wait(child),
             ReturnStep::Ready => {}
         }
-        self.authority.write().remove_grant(lease);
+        let removed = self.authority.write().remove_grant(lease);
+        // A shared storage's marks are restored without a stop: nobody else reached its cells
+        // (B.5, B.6); the grant's storage is a root of the tables until here.
+        if let Some(grant) = removed
+            && let Coverage::SharedCells { storage } = grant.coverage
+        {
+            if grant.kind == mt_ledger::LeaseKind::Exclusive {
+                cells::return_exclusive(&self.shared_heap, storage, grant.saved_version);
+            } else {
+                cells::return_read_only(&self.shared_heap, storage);
+            }
+        }
         if self
             .ledger
             .finish_lease_return(lease, |waiters| self.sched.wake_all(waiters))
@@ -1435,26 +1524,110 @@ pub fn footprint_release(_: &mut Interpreter, _: &mut Heap, _: &mut Process, _: 
     Ok(PrimResult::Fail)
 }
 
-/// `RegionControl >> wholeRegionFootprint` (`regionWholeFootprint`, ADR-018 B.3). Fails into
-/// its body until WS-A6.
+/// `RegionControl >> wholeRegionFootprint` (`regionWholeFootprint`, ADR-018 B.3; §4.13.4
+/// whole-region grants): a fresh read-only `FootprintDescriptor` of kind `#region` covering the
+/// region's root subdivision and everything beneath it, for the owner only (`OwnershipError`).
+/// It grants nothing (§4.11.2); it is not a registration.
 pub fn region_whole_footprint(
-    _: &mut Interpreter,
-    _: &mut Heap,
-    _: &mut Process,
-    _: &PrimCall,
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
 ) -> Out {
-    Ok(PrimResult::Fail)
+    let control = call.receiver(process);
+    let Some(region) = control_region(interp, heap, control)? else {
+        return Ok(PrimResult::Fail);
+    };
+    if let Some(r) = owner_or_signal(interp, heap, process, call, region) {
+        return Ok(r);
+    }
+    let Ok(id) = interp
+        .authority
+        .write()
+        .whole_region_footprint(&process.authority, region)
+    else {
+        return Ok(PrimResult::Fail);
+    };
+    let descriptor = new_descriptor(
+        interp,
+        heap,
+        process,
+        Spec {
+            kind: b"region",
+            control,
+            target: Oop::NULL,
+            first: None,
+            length: None,
+            parts: Oop::NULL,
+            id,
+        },
+    )?;
+    Ok(PrimResult::Return(descriptor))
 }
 
-/// `SharedStorageControl >> footprint` (`sharedStorageFootprint`, ADR-018 B.5). Fails into its
-/// body until WS-A6.
+/// `SharedStorageControl >> footprint` (`sharedStorageFootprint`, ADR-018 B.5): a fresh
+/// read-only `FootprintDescriptor` of kind `#sharedStorage` covering every cell, for the
+/// storage's manager — the control's principal — only (`OwnershipError`). Its `target` is a
+/// read-only `SharedReference` to the storage, its `region` nil. It grants nothing (§4.11.2).
 pub fn shared_storage_footprint(
-    _: &mut Interpreter,
-    _: &mut Heap,
-    _: &mut Process,
-    _: &PrimCall,
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
 ) -> Out {
-    Ok(PrimResult::Fail)
+    use mt_core::layout::{shared_reference as sr, shared_storage_control as sc};
+    let control = call.receiver(process);
+    if !interp.is_instance_of_well_known(heap, control, well_known_classes::SHARED_STORAGE_CONTROL)
+        || heap.len(control) < sc::SLOT_COUNT
+    {
+        return Ok(PrimResult::Fail);
+    }
+    if rt_int(heap, control, sc::PRINCIPAL)? != Pid(process.pid).as_small() {
+        process.stack.truncate(call.base - 1);
+        return Ok(PrimResult::Control(interp.signal_well_known(
+            heap,
+            process,
+            well_known_classes::OWNERSHIP_ERROR,
+            "only the manager of a shared storage may lend it",
+            FaultCompletion::PushValue,
+        )));
+    }
+    let Some(reference_class) = interp.well_known_class(well_known_classes::SHARED_REFERENCE)
+    else {
+        return Ok(PrimResult::Fail);
+    };
+    let storage = rt_slot(heap, control, sc::STORAGE)?;
+    let id = interp
+        .authority
+        .shared_storage_footprint(heap.ident_hash(storage));
+    let mark = interp.scratch.len();
+    interp.scratch.push(storage);
+    let mode = interp.intern(heap, process, b"readOnly")?;
+    interp.scratch.push(mode);
+    let reference = interp.alloc(
+        heap,
+        process,
+        AllocRequest::pointers(reference_class, sr::SLOT_COUNT).with_tag(Tag::RUNTIME),
+    )?;
+    let (storage, mode) = (interp.scratch[mark], interp.scratch[mark + 1]);
+    interp.scratch.truncate(mark);
+    rt_set_slot(heap, reference, sr::STORAGE, storage)?;
+    rt_set_slot(heap, reference, sr::MODE, mode)?;
+    let descriptor = new_descriptor(
+        interp,
+        heap,
+        process,
+        Spec {
+            kind: b"sharedStorage",
+            control: Oop::NULL,
+            target: reference,
+            first: None,
+            length: None,
+            parts: Oop::NULL,
+            id,
+        },
+    )?;
+    Ok(PrimResult::Return(descriptor))
 }
 
 /// `RuntimeDiagnostics class >> leases` (`leasesSnapshot`, ADR-018 K). Fails into its body

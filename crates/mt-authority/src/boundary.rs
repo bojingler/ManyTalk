@@ -355,6 +355,8 @@ fn footprint_holds(
         FootprintKind::Union(parts) => parts
             .iter()
             .any(|&part| footprint_holds(heap, tables, part, target, oop, tag)),
+        // A shared storage's cells are no identity object's storage.
+        FootprintKind::SharedStorage { .. } => false,
     }
 }
 

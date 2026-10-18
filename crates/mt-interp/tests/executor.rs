@@ -1055,7 +1055,7 @@ fn lease_to_a_spawned_process(stress: Option<u32>) {
         .unwrap();
     s.interp.reserve_borrows(&requests);
     s.interp
-        .install_borrows(&mut owner.authority, &mut requests, &reservation)
+        .install_borrows(&mut s.heap, &mut owner, &mut requests, &reservation)
         .unwrap();
     let lease = reservation.lease_idx(0).unwrap();
     let issuer = owner.authority.clone();
@@ -1225,8 +1225,9 @@ fn lent_range(stress: Option<u32>) {
     let child_pid = Pid(child.pid);
     s.interp.park(child);
     let resolved = resolve(&s);
-    // The grant, issued by the owner (its caches flushed as the issuer's are at acceptance).
-    let mut issuer = s
+    // The grant, issued by the owner, which waits in the scheduler (its caches are flushed at
+    // the acceptance, as an issuer's are).
+    let issuer = s
         .sched
         .with_process(owner_pid, |p| p.authority.clone())
         .unwrap();
@@ -1250,10 +1251,13 @@ fn lent_range(stress: Option<u32>) {
         })
         .unwrap();
     s.interp.reserve_borrows(&requests);
-    s.interp
-        .install_borrows(&mut issuer, &mut requests, &reservation)
+    let (interp, heap) = (&mut s.interp, &mut s.heap);
+    s.sched
+        .with_process(owner_pid, |p| {
+            interp.install_borrows(heap, p, &mut requests, &reservation)
+        })
+        .unwrap()
         .unwrap();
-    s.sched.with_process(owner_pid, |p| p.authority.flush());
     let lease = reservation.lease_idx(0).unwrap();
     // The owner resumes once #lent is arrived at.
     assert_eq!(s.int("Checkpoint reach: #lent. 0"), 0);
@@ -1305,5 +1309,137 @@ fn lent_range(stress: Option<u32>) {
     assert_eq!(
         executor.run_until(owner_pid, Some(10_000_000), None),
         Run::Done(Oop::small_integer(5).unwrap())
+    );
+}
+
+/// ADR-018 B.5 (WS-A6, slice A6.3; F-34.3-018's runtime half): the manager lends its shared
+/// storage exclusively through `SharedStorageControl >> footprint`. The grant is accepted inside
+/// a world stop; while it lives the manager's own reference reaches no cell, the holder reads and
+/// writes in place; its settlement restores the cells, whose versions keep growing.
+#[test]
+fn a_shared_storage_lent_exclusively_admits_its_holder_alone() {
+    shared_storage_lent(None);
+}
+
+/// The same under collector stress: the grant's storage is a root of the tables.
+#[test]
+fn a_shared_storage_lent_exclusively_survives_collector_stress() {
+    shared_storage_lent(Some(1));
+}
+
+fn shared_storage_lent(stress: Option<u32>) {
+    use mt_authority::{Delegation, GrantRequest};
+    use mt_ledger::{GrantClass, Holder, LeaseKind, Plan};
+
+    let mut s = Session::open(1, None);
+    if let Some(every) = stress {
+        s.heap.set_gc_stress_every(every);
+    }
+    let (run, owner_pid) = s.eval(
+        "| control ref fp first second | \
+         control := SharedStorage managedSize: 3 initial: 0. \
+         ref := control readWrite. \
+         fp := control footprint. \
+         Checkpoint await: #lentShared. \
+         first := { \
+           ([ ref at: 1 put: 5. #written ] on: OwnershipError do: [ :e | e return: #suspended ]) == #suspended. \
+           ([ ref at: 1 ] on: OwnershipError do: [ :e | e return: #suspended ]) == #suspended. \
+           fp kind == #sharedStorage. \
+           fp target isReadOnly. \
+           fp region isNil }. \
+         Checkpoint await: #returnedShared. \
+         second := { \
+           (ref at: 2) = 9. \
+           ([ ref at: 1 put: 6. true ] on: OwnershipError do: [ :e | e return: false ]). \
+           (ref at: 1) = 6 }. \
+         (first , second) inject: 0 into: [ :acc :each | acc * 2 + (each ifTrue: [ 1 ] ifFalse: [ 0 ]) ]",
+    );
+    assert!(matches!(run, Run::Deadlock(_)), "{run:?}");
+    // The descriptor and the read-write reference, from the owner's temporaries (read afresh
+    // after every GC point).
+    let find = |s: &Session, class: &str| {
+        s.sched
+            .with_process(owner_pid, |p| p.stack.clone())
+            .unwrap()
+            .into_iter()
+            .find(|&oop| oop.is_reference() && s.interp.class_name_of(&s.heap, oop) == class)
+            .unwrap_or_else(|| panic!("no {class} on the owner's stack"))
+    };
+    let method = s.compile(
+        "{ ([ self at: 2 put: 9. true ] on: OwnershipError do: [ :e | e return: false ]). \
+           (self at: 2) = 9 } \
+         inject: 0 into: [ :acc :each | acc * 2 + (each ifTrue: [ 1 ] ifFalse: [ 0 ]) ]",
+    );
+    let reference = find(&s, "SharedReference");
+    let child = s.interp.spawn(&mut s.heap, reference, method, &[]).unwrap();
+    let child_pid = Pid(child.pid);
+    s.interp.park(child);
+    let descriptor = find(&s, "FootprintDescriptor");
+    let resolved = s.interp.footprint_coverage(&s.heap, descriptor).unwrap();
+    assert_eq!(resolved.manager, Some(owner_pid.0));
+    assert_eq!(resolved.region, None);
+    let mut requests = vec![GrantRequest {
+        kind: LeaseKind::Exclusive,
+        class: GrantClass::Ordinary,
+        delegation: Delegation::None,
+        footprint: resolved.footprint,
+        region: None,
+        coverage: resolved.coverage.clone(),
+        holder: child_pid,
+        parent: None,
+        manager: resolved.manager == Some(owner_pid.0),
+    }];
+    let issuer = s
+        .sched
+        .with_process(owner_pid, |p| p.authority.clone())
+        .unwrap();
+    s.interp.validate_borrows(&issuer, &mut requests).unwrap();
+    let ledger = Arc::clone(&s.interp.ledger);
+    let mut reservation = ledger
+        .reserve(Plan {
+            leases: 1,
+            ..Plan::default()
+        })
+        .unwrap();
+    s.interp.reserve_borrows(&requests);
+    let (interp, heap) = (&mut s.interp, &mut s.heap);
+    s.sched
+        .with_process(owner_pid, |p| {
+            interp.install_borrows(heap, p, &mut requests, &reservation)
+        })
+        .unwrap()
+        .unwrap();
+    let lease = reservation.lease_idx(0).unwrap();
+    assert_eq!(s.int("Checkpoint reach: #lentShared. 0"), 0);
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    assert!(matches!(
+        executor.run_until(owner_pid, Some(50_000_000), None),
+        Run::Deadlock(_)
+    ));
+    let mut child = s.interp.unpark(child_pid.0).unwrap();
+    child.authority.leases.push(lease);
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    executor.admit(child).unwrap();
+    let idx = s
+        .sched
+        .with_process(child_pid, |p| p.child)
+        .flatten()
+        .unwrap();
+    s.interp
+        .accept_borrows(&issuer, &requests, &mut reservation, |_| Holder::Child(idx));
+    drop(reservation);
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    assert_eq!(
+        executor.run_until(child_pid, Some(50_000_000), None),
+        Run::Done(Oop::small_integer(0b11).unwrap()),
+        "the holder wrote and read the cell"
+    );
+    assert_eq!(ledger.counts().leases, 0);
+    assert_eq!(s.int("Checkpoint reach: #returnedShared. 0"), 0);
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    assert_eq!(
+        executor.run_until(owner_pid, Some(50_000_000), None),
+        Run::Done(Oop::small_integer(0b1111_1111).unwrap()),
+        "every owner check (the first one in bit 7)"
     );
 }

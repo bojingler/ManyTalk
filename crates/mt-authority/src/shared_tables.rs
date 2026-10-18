@@ -180,6 +180,11 @@ impl SharedTables {
         self.write().create_union(region, parts)
     }
 
+    /// [`AuthorityTables::shared_storage_footprint`].
+    pub fn shared_storage_footprint(&self, storage_hash: u32) -> FootprintId {
+        self.write().shared_storage_footprint(storage_hash)
+    }
+
     /// [`AuthorityTables::footprint`] (a copy).
     pub fn footprint(&self, id: FootprintId) -> Option<FootprintRecord> {
         self.read().footprint(id).cloned()

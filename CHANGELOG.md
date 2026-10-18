@@ -756,6 +756,16 @@ once 0.1.0 is cut at milestone M7.
   `BorrowConflict` before any effect (§4.13.4); `validate_result` admits storage the invoker's
   borrow leases cover and `validate_structured` storage in the plan's footprints;
   `Interpreter::footprint_coverage` resolves a footprint descriptor for a plan.
+- M4 WS-A6 slice A6.3, shared-storage borrows (ADR-018 B.5): `SharedStorageControl >>
+  footprint` (the manager's `#sharedStorage` descriptor, its target a read-only reference) and
+  `RegionControl >> wholeRegionFootprint` (the owner's `#region` descriptor), with
+  `FootprintDescriptor >> isWholeRegion` and `isSharedStorage`; a grant over shared storage is
+  accepted inside a world stop, which marks the storage (`readonly_count`, or
+  `EXCLUSIVE_ACTIVE` and `Granted` orecs), and its return restores the marks without a stop,
+  every cell above every earlier version; `SharedReference >> at:` and `at:put:` signal
+  `OwnershipError` while a grant suspends them — every write under a read-only grant, every
+  access but its holder's under an exclusive one — and the holder writes in place;
+  `Kernel-Tests` `BorrowTest`.
 
 ### Changed
 
