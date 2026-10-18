@@ -694,7 +694,12 @@ once 0.1.0 is cut at milestone M7.
   under a lease are validated, results are judged by lease ancestry, the regions of forgotten
   processes and reclaimed actors are retired without changing a verdict (WS-A5's finding), and
   slice M4.0 also lands the shared boundary signatures, the tables' map storage and 48-bit pids
-  (runtime layout version 5).
+  (runtime layout version 5). A second revision states the 32-bit tag space as the long-run limit
+  of an image (exhaustion is `ResourceExhausted`; reissuing retired tags is an owner's question,
+  by default in M7), moves the minimal failure record's origin out of its packed form so that
+  48-bit pids fit, validates results written into fresh result collections for their
+  destination, allocates a transfer collection's result in the invoker's home region, and frees a
+  fatal owner's scope records.
 
 ### Changed
 

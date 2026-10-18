@@ -1,9 +1,9 @@
 # ADR-018: M4 runtime interfaces — structured execution: grants and borrows, allocation leases, compound acceptance, task scopes, parallel collections and reductions, cheaper children
 
-Status: Proposed. Written as the design round of milestone M4 (2026-10-18) and revised the same
-day after an independent review of the specification and the code ("Review and revision" at the
-end); defaults apply until the owner decides. The questions that are genuinely the owner's are
-marked in "Open questions".
+Status: Proposed. Written as the design round of milestone M4 (2026-10-18) and revised twice the
+same day after an independent review of the specification and the code and its re-check ("Review
+and revision" at the end); defaults apply until the owner decides. The questions that are
+genuinely the owner's are marked in "Open questions".
 Date: 2026-10-18
 Spec: §4.7–4.8 and §4.11 (borrowing and the minimum protocol), §4.13.4 (disjointness),
 §4.15–4.16 (ordinary grants: requests, establishment, exclusive and read-only borrows,
@@ -158,6 +158,21 @@ decision at the review): bulk operations draw a pid per invocation, and pids are
 `Domain::Process`, `AuthorityContext.pid`, `Principal.pid`, the scheduler's slots and the ledger's
 records follow, and exhausting the space is a resource failure at admission, never a wrap.
 
+**The minimal failure record keeps the pid unpacked** (the second review). `MinimalFailure.origin`
+widens with `Pid`, and the packed SmallInteger of §27.6.4 (ADR-011 C.3) keeps `category |
+reason << 8 | flags << 16` only, 24 bits: with the origin at bit 24, as `MinimalFailure::pack`
+puts it today, a 48-bit pid would need 72 bits where a SmallInteger holds 62. Every handle whose
+outcome slot can hold a packed record gains an `ORIGIN` slot (A.2), which settlement writes with
+the outcome, before the state's release store, without allocating; materialisation
+(`failure_payload`, `cancellation_payload`) reads it. `FailureDescription of:` answers the 24-bit
+form, its origin being the caller. The Rust record grows from 16 to 24 bytes. Repacking into all
+62 bits (4-bit category, 6-bit reason, 4-bit flags, 48-bit origin) would fit but leave no spare
+bit for M5–M8; capping pids below 2³⁸ instead would bound a session at about three days of
+invocations at 10⁶ per second.
+
+**Tags stay 32-bit** (H1, ADR-001) and are never reissued, so the tag space, not the pid space,
+bounds a long-running image; G.3 states the limit and how exhausting it fails.
+
 **A.2 Layouts** (`mt_core::layout`, runtime-protected unless stated). `RUNTIME_LAYOUT_VERSION`
 advances from WS-A5's 4 to 5; `actor_reference::STATE` is already gone (WS-A5, D17).
 
@@ -166,8 +181,11 @@ task_scope         SCOPE (packed ScopeIdx; nil after exit), OWNER (SmallInteger 
                    STATE (#open #settling #settled #exited), RECORDED (#successful #failed
                    #cancelled or nil), FAILURES (the recorded failure Array, kept for repeated
                    joins), DELIVERED (Boolean)                                     -- owner-bound
-scoped_result      CHILD, STATE, OUTCOME (slots 0-2 as future_object, so publish_outcome serves
-                   both), SCOPE (the task_scope), POSITION (SmallInteger), OWNER   -- owner-bound
+future_object      + ORIGIN at slot 3 (SmallInteger pid of a packed outcome, A.1); KIND moves to 4
+scoped_result      CHILD, STATE, OUTCOME, ORIGIN (slots 0-3 as future_object, so publish_outcome
+                   serves both), SCOPE (the task_scope), POSITION (SmallInteger), OWNER
+                                                                                   -- owner-bound
+transfer_receiver  + ORIGIN after RESULT (A.1)
 child_authority    HOLDER (pid), BORROWS (Array of borrow_lease, request order), ALLOCATIONS
                    (Array of allocation_lease), NAMES (Array of Symbols)            -- holder-bound
 borrow_lease       LEASE (packed LeaseIdx; nil once returned), HOLDER, FOOTPRINT (descriptor),
@@ -226,13 +244,23 @@ finding). M4.0 also lands what three streams would otherwise each rewrite:
   captures, arguments and bindings — interim: the verdicts of `Recipient::Child`. WS-A6 (A6.2) adds
   grant coverage to both, WS-A8 the fresh-storage ancestry of the result check; callers never
   change.
-- **The authority tables' storage**: regions and subdivisions held by id in maps instead of
-  vectors, a tag below the high-water mark without a record meaning "retired, no region" (A4.6's
-  `NO_REGION` semantics, now without a record per tag), and one bit per retired tag recording the
-  kind of its former owner, process or actor (G.3). WS-A6 owns `check` and the grants, WS-A7 the
-  creation and retirement calls, WS-A8 the fresh subdivisions; none rewrites the storage.
-- **The `Pid` widening** of A.1 and the lease-return entry point `Interpreter::return_all(holder)`
-  as a stub that WS-A6 fills, which settlement calls (N: WS-F3 owns settlement).
+- **The authority tables' storage**: regions, subdivisions and footprints held by id in maps
+  instead of vectors, a tag below the high-water mark without a record meaning "retired, no
+  region" (A4.6's `NO_REGION` semantics, now without a record per tag), one bit per retired tag
+  recording the kind of its former owner, process or actor, one bit per freed footprint id
+  recording its validity, and the tag budget's two counters, tags issued and tag credits held
+  (G.3). WS-A6 owns `check` and the grants, WS-A7 the creation and retirement calls, WS-A8 the
+  fresh subdivisions; none rewrites the storage.
+- **The `Pid` widening** of A.1 with the unpacked origin of the minimal failure record and the
+  `ORIGIN` slots, and the lease-return entry point `Interpreter::return_all(holder)` as a stub that
+  WS-A6 fills, which settlement calls (N: WS-F3 owns settlement).
+- **The allocation path's dispatch**: `Interpreter::alloc_tag` becomes fallible
+  (`Result<Tag, AllocFault>`) and dispatches on the current selection — the default domain to
+  `Interpreter::home_tag(process)`, an explicit region as today, an allocation lease to the lease
+  branch — with interim bodies that keep today's behaviour. WS-A8 owns the path (the lease branch,
+  the quota charge, and a failed allocation signalled as `ResourceExhausted`, C.6); WS-A7 fills the
+  one hook it calls, `home_tag`, which creates the lazy home region from the admission's tag
+  credit (G.3). Either may merge first.
 
 ### B. Grants and borrows (§4.15–4.16)
 
@@ -335,15 +363,17 @@ Every operation whose plan carries requests — a fork, `forkAll:`, a collection
 admission — accepts in these steps (§4.15.3, §4.21.3, §4.22.4); a later sequential-lending grant
 repeats step 4 alone on what admission secured (B.7):
 
-1. **Validate, no effect** (`AuthorityTables::validate_grants`, read lock): every footprint is a
-   valid registration of a region the issuer owns (the owner, the active turn of its actor, or the
-   holder of a live lease whose delegation permits the request, §4.15.2) or the issuer is the
-   manager of the shared storage; the requests are pairwise compatible (overlapping mutable
-   footprints are `InvalidFootprint`, §4.16.3, under §4.13.4's overlap rules: a whole object
-   overlaps its ranges, an ancestor subregion its descendants); every request is compatible with
-   the live grants (`BorrowConflict`, §4.11.3: an ordinary grant is never waited for); allocation
-   destinations are eligible (C.1); captures and arguments pass the structured boundary rule
-   (B.4). A refusal establishes nothing.
+1. **Validate, no effect** (`AuthorityTables::validate_grants`, read lock), in §4.15.3 step 1's
+   order: first the issuer's authority over each footprint's region, which the descriptor object
+   names (`REGION`), so that no footprint record is needed — the issuer must be the owner, the
+   active turn of its actor, the holder of a live lease whose delegation permits the request
+   (§4.15.2) or the manager of the shared storage (`OwnershipError`); then that every footprint
+   is a valid registration (`InvalidFootprint`); the requests are pairwise compatible
+   (overlapping mutable footprints are `InvalidFootprint`, §4.16.3, under §4.13.4's overlap rules:
+   a whole object overlaps its ranges, an ancestor subregion its descendants); every request is
+   compatible with the live grants (`BorrowConflict`, §4.11.3: an ordinary grant is never waited
+   for); allocation destinations are eligible (C.1); captures and arguments pass the structured
+   boundary rule (B.4). A refusal establishes nothing.
 2. **Reserve** (`ledger.reserve(plan)`, and the grant table's capacity for the new entries),
    after the fault hook `(BeforeCompoundAcceptance, Admission, op)`; then the handles (Admission
    class) after `(BeforeCompoundAcceptance, Application, op)`.
@@ -403,7 +433,8 @@ which the barrier now passes on a miss:
    domain", which the primitive honours per reference. Admitting an identity object of the target
    domain without descending is sound only because every reference that ever enters fresh or
    borrowed storage is validated: bytecode stores here, primitive fills by C.3's amendment of the
-   trusted-write rule, and runtime-internal objects never under a lease (C.2). Writes under
+   trusted-write rule, the runtime's writes of results into a result collection by F.4 and F.5,
+   and runtime-internal objects never under a lease (C.2). Writes under
    ownership stay unvalidated: an owner obtains no reference into another domain's private storage
    to store (every passage to it is validated), so the rule closes the one path a lease opens.
 
@@ -483,9 +514,12 @@ child at once, or none (§4.16.3; C-6-012).
 
 Sequential lending is validated whole at the operation's admission, before any callback begins
 (§4.16.3, Companion §4.5): the footprint and the issuer's authority are checked, one lease record
-is reserved to be reused for every turn, and the owner's caches are flushed — the owner's access
+is reserved to be reused for every turn, and the owner's caches are flushed. The owner's access
 to the footprint stays suspended from admission until the operation ends, which costs nothing
-because the owner is parked in the operation's join meanwhile. Each grant keeps its own
+because the owner is parked in the operation's join meanwhile. The reused record's generation
+advances at each grant, so a predecessor's `BorrowLease`, whose `LEASE` names the earlier
+generation, reads as returned (`isReturned` true, `return` a no-op) and reaches nothing of its
+successor's grant. Each grant keeps its own
 acceptance point (§4.16.4, Companion §4.4): once the predecessor has settled and returned, the
 lease is granted to the next invocation as it is about to start, by whichever worker starts it,
 and the invocation arrives at `#leaseGranted`. That worker cannot flush the parked owner's caches
@@ -525,7 +559,8 @@ request must come from its source lease's holder and fit the remaining depth, el
 E-33.6-13); names are unique within the plan (`InvalidArgument`). Each accepted lease gets a fresh
 subdivision `Fresh(lease)` of the destination region — the child of the destination's root, or of
 the issuing lease's fresh subdivision for a descendant — so its footprint grows only by fresh
-allocation (ADR-002) and siblings' footprints are distinct by construction (§4.21.6).
+allocation (ADR-002) and siblings' footprints are distinct by construction (§4.21.6). Its tag is
+one of the session's tag space, secured at reservation (D.2, G.3).
 
 **C.2 Fresh storage.** `anAllocationLease allocateDuring: aBlock` selects the lease through
 `AllocationDomain select:during:` (the existing native `AllocateDuring` frame restores it on every
@@ -599,7 +634,8 @@ the target object's subdivision, B.4 step 4; F-34.3-136, R-4.23.9-01) and grant 
 authority.
 They become invalid when their lease returns and never migrate to an ancestor (§4.23.6;
 F-34.3-137); `aDescriptor release` invalidates an unused one and fails with `BorrowConflict` while
-it is lent.
+it is lent. An invalidated temporary footprint's record is freed in the same step, its id
+answering invalid from then on (G.3).
 
 **C.8 Structural restrictions** (§4.22.10, §4.17, §4.13.4–4.13.5): `TransferUnit define:`,
 registration, `unregister:` of a registration a live lease depends on, `basicResize:` of an object
@@ -624,12 +660,18 @@ result and input Arrays, allocated with `AllocationClass::Admission`. A collecti
 take no child records (F.3); `Plan` counts them as positions, which no capacity bounds but memory
 (a denied allocation is `ResourceExhausted` before acceptance, X-27.6.10-01) and the pid space,
 48 bits since M4.0 (A.1): an admission that would exhaust it fails with `ResourceExhausted`.
+Reservation also secures the **tag space** (G.3): a tag credit for each fork, invocation and
+independent child — the tag of the home region it creates should it ever allocate — and a tag for
+each allocation lease's fresh subdivision. An admission the tag space cannot cover fails with
+`ResourceExhausted` before acceptance, as one the pid space cannot; a child that settles without
+having allocated hands its credit back.
 
 **D.3 Settlement order** of a structured child, all after result assembly and inside the ledger's
-`NoAllocZone`: return its leases (B.6, descendant-first by structure), publish its outcome (its
-record and `ScopedResult`, or its result slot and state byte), record a failure or cancellation in
-the aggregate and raise the scope's cancellation (E.4), decrement the scope's count and, at zero,
-wake the owner. Authority returns before the outcome becomes visible (§4.22.7, §10.3). Nested
+`NoAllocZone`: return its leases (B.6, descendant-first by structure), hand back its tag credit if
+it never allocated (one atomic decrement, G.3), publish its outcome (its record and
+`ScopedResult` with `ORIGIN`, or its result slot and state byte), record a failure or cancellation
+in the aggregate and raise the scope's cancellation (E.4), decrement the scope's count and, at
+zero, wake the owner. Authority returns before the outcome becomes visible (§4.22.7, §10.3). Nested
 operations settle innermost first, because each is synchronous in its owner; a fatal end of the
 owner keeps that order (D.6).
 
@@ -684,7 +726,10 @@ itself (C.6 turned exhaustion under a lease into an exception) — the executor 
 once: it sets the cancellation word of each structured operation the process owns, innermost
 first (the scope records whose owner is the process), wakes their members, and parks the
 settlement on `WaitReason::Scope` until every member has settled; the members unwind as usual, run
-their cleanups and return their leases descendant-first. Then the process's own leases return
+their cleanups and return their leases descendant-first. Then it frees each of those scope
+records, as E.2's exit would — a fatal owner never reaches that exit, so otherwise
+`--ledger-aggregates` would lose one record per abandoned operation — dropping the recorded
+outcome, which no continuation of the owner will observe. Then the process's own leases return
 (B.6) and it settles `Failed` with the minimal `VmFault`. Its own continuation does not run again —
 it is not trusted after a fatal error — but no runtime obligation is skipped: children never keep
 sub-leases while their parent's leases return, G.3 never retires a region a grant still names, and
@@ -863,25 +908,42 @@ invoker at the invocation's result assembly (B.4) — a child-private result fai
 a reference to the invoker's own storage, to storage its borrow leases cover, or to fresh storage
 descending from its allocation leases passes, so a builder at any depth receives its
 descendants' nodes (§11.4; R-4.22.11-01's pattern, E-33.6-12) — and written into its slot
-at settlement by the runtime: the invoker cannot read the Array before the operation returns. The
-outcome follows §11.6's table through E.5's join: a `CollectionFailure` (child failures by input
-position, operation-level failures apart, cancellation information), cancellation without a
-partial result (F-34.3-068, F-34.3-069), or the completed result. A callback's `^` is
-`CannotReturn`, a child failure (§11.5). A callback cancelled by an observed outcome cancels the
-operation (§8.8, §8.10; F-34.3-067).
+at settlement by the runtime: the invoker cannot read the Array before the operation returns.
+When the result Array is fresh storage — its tag a live `Fresh(l)` subdivision, because the invoker
+allocated it under a selected lease (§11.4: "result-collection allocation participates in that
+lease's fresh-storage grant") — each result is also validated with `Recipient::Owner` of `l`'s
+destination domain, the check B.4 step 5 applies to every store under a lease: a reference the
+invoker may access but the destination's graph may not hold, such as an invoker-owned object lent
+to the callback and handed back, fails the invocation with `BoundaryViolation`, as a
+child-private result does. The runtime's write of a result into the Array therefore keeps B.4
+step 5's premise. The outcome follows §11.6's table through E.5's join: a `CollectionFailure`
+(child failures by input position, operation-level failures apart, cancellation information),
+cancellation without a partial result (F-34.3-068, F-34.3-069), or the completed result. A
+callback's `^` is `CannotReturn`, a child failure (§11.5). A callback cancelled by an observed
+outcome cancels the operation (§8.8, §8.10; F-34.3-067).
 
 **F.5 Transfer-result collections** (§11.9). Each position has an endpoint record (reserved at
 admission; recipient the invoker's domain, the actor's for a turn) and its callback publishes its
 `TransferResult` into escrow at its settlement exactly as a transfer-mode child (ADR-011 C.3, the
 existing `Executor::assemble_transfer`). After every callback succeeded, the invoker allocates the
-result collection (row 4) and performs the handoff in one world stop: every unit leaves escrow for
-the receiving domain, every endpoint becomes `Claimed`, the ordered collection is installed — all
-or none (§11.9.3); `#collectionHandoffBeforeAcceptance` precedes the stop,
-`#collectionHandoffAccepted` follows it, and a cancellation delivered after acceptance leaves the
-handoff in place. Any failure, cancellation or operation-level failure before the handoff abandons
-every endpoint and sends every escrowed unit to managed discard before the outcome is delivered
-(§11.9.4, X-27.6.10-04, C-6-014; F-34.3-045, F-34.3-077). One endpoint record per position: the
-endpoint capacity bounds one transfer collection (16384 by default; open question).
+result collection (row 4) — in its home region, whatever allocation domain is selected — and
+performs the handoff in one world stop: every unit leaves escrow for the receiving domain, every
+endpoint becomes `Claimed`, the ordered collection is installed — all or none (§11.9.3);
+`#collectionHandoffBeforeAcceptance` precedes the stop, `#collectionHandoffAccepted` follows it,
+and a cancellation delivered after acceptance leaves the handoff in place. Any failure,
+cancellation or operation-level failure before the handoff abandons every endpoint and sends every
+escrowed unit to managed discard before the outcome is delivered (§11.9.4, X-27.6.10-04, C-6-014;
+F-34.3-045, F-34.3-077). One endpoint record per position: the endpoint capacity bounds one
+transfer collection (16384 by default; open question).
+
+The handoff collection lives in the home region because the units are claimed into the invoking
+ownership domain (§11.9.1), so the collection that holds their roots belongs to that domain;
+allocated in a selected lease's fresh storage it would put references to invoker-owned units into
+the destination's graph, which B.4 step 5's premise forbids. §11.9.3 allocates it in "the invoking
+execution's authorized allocation domain", without §11.4's "selected". The alternative, refusing
+`parallelCollectTransfer:` while a lease is selected, was rejected: a routine that runs a transfer
+collection cannot see the selection its caller made with `allocateDuring:`, so it would fail
+only in some callers.
 
 **F.6 Reductions** (§12): the same operation with readiness. A fold's invocation *i* + 1 is ready
 when *i* settled with an admissible accumulator (§12.6: intermediates pass `validate_structured`
@@ -892,7 +954,9 @@ promoted, independent of the worker count); the associative contract selects the
 order trivial for M6 (the runtime may later regroup within the contract). A cancelled or failed
 node makes its dependents unrunnable: they settle cancelled, nothing substitutes `initial` or an
 operand (§12.7; F-34.3-070), and failures aggregate in fold position or left-to-right postorder.
-A mutable accumulator uses `sequential:` lending (§12.6).
+A mutable accumulator uses `sequential:` lending (§12.6). Node results wait in a
+runtime-protected Array, never in fresh storage (C.2); the final value is answered, not stored,
+and passes `validate_result` as a collection's result does (F.4).
 
 **F.7 Kernel uses** (ManyTalk-native corpus, roadmap M4 row):
 
@@ -944,7 +1008,9 @@ A child's process then needs no region of its own.
 **G.3 Regions: lazy and retired** (WS-A5's finding: region and subdivision records are never
 freed, one per spawned process or actor). A child's default region is created at its first
 allocation in its default domain, not at materialisation (`AuthorityContext.home` unbound until
-then; one predictable branch on the allocation path); a callback that only computes, writes
+then; one predictable branch on the allocation path, `Interpreter::home_tag`, A.7), from the tag
+credit its admission secured (D.2), so creating it cannot fail for want of a tag; a child that
+settles without having allocated hands the credit back. A callback that only computes, writes
 borrowed storage or allocates under a lease never takes the tables' write lock.
 
 *Retirement.* The unsealed regions of a domain that nobody can ever hold authority over again are
@@ -974,9 +1040,44 @@ regions. This answers WS-A5's owner question 2 without a collector census: what 
 authority that can never return, whatever the reachability of the objects that carry the tags,
 which the collector reclaims as before.
 
+*Descriptors and footprints do not change either* (the second review). Retirement is batched, so
+nothing a program can ask may depend on when it ran. A `RegionDescriptor` of a retired region
+answers `isSealed` false, as before (only unsealed regions retire). Footprint records are held by
+id (A.7), and like tags their ids are never reissued; retirement frees a retired region's
+footprint records with it and keeps one bit per freed id, its validity at that moment, which
+nobody can change afterwards (only the owner could `unregister:`), so `FootprintDescriptor
+isValid` answers as it did. A temporary footprint's record is freed when its lease returns, in the
+step that invalidates it (C.7), and an unregistered one at `unregister:`; their ids answer
+invalid. `validate_grants` checks the issuer's authority over the region named by the descriptor
+object before the footprint's validity (B.3 step 1): a footprint of a retired region is
+`OwnershipError` for every issuer before retirement (its owner is gone and no lease over it
+survives, D.6) and after it (no region), and an issuer's own invalid footprint stays
+`InvalidFootprint`.
+
 Retirement runs after settlement proper, batched, never inside the `NoAllocZone`;
 `ledgerCounts`' `regions` counts live regions, so X-27.6.10-01's test may compare the whole record
 again.
+
+*The tag space is the long-run limit* (the second review). Tags are 32-bit in H1 (ADR-001) and
+never reissued, and the high-water mark travels with a saved image (ADR-017 H), so an image and
+the sessions restored from it issue at most 2³² − 2 subdivision tags: retirement frees records,
+not tags. Every allocating child or invocation (its lazy home region), every actor (its home
+region), every allocation lease (its fresh subdivision), every `OwnedRegion create`, registered
+subregion and `TransferResult build:` takes one for good. At 10⁵ to 10⁶ allocating children per
+second the space lasts between about twelve hours and a little over one hour of sustained bulk
+work: hours, not years. Region ids and footprint ids are 32-bit and never reissued too, but every
+region also takes a tag, and footprints partition objects rather than follow the number of
+children, so the tag space runs out first.
+
+Exhausting the tag space never ends a process through D.6. Admission secures a tag credit for
+every child and invocation and a tag for every lease (D.2), as a spawn's reservation does for the
+actor's home region (ADR-017), so an admission the space cannot cover fails with
+`ResourceExhausted` before acceptance, and a lazy home region, created from its credit, cannot
+fail for want of a tag. Creation in a running process — `OwnedRegion create`, a registration,
+`TransferResult build:` — fails with `ResourceExhausted` before any effect; its exception is
+allocated in the home region, created from the process's credit if it does not exist yet. The
+remedy, reissuing retired tags that a full collection proves absent, is the owner's question 6,
+assigned to M7.
 
 **G.4 Not built**, each with its trigger: a per-value cache of boundary verdicts (ADR-011's open
 question assigned to M4) — reference-free values already pass in O(1) (ADR-016 §2), a bulk
@@ -1246,10 +1347,13 @@ both executors.
 `ParallelCollectionTest`, `ReductionTest` and `StructuredTurnTest` (H), and `HandOverTest` gains
 the H3 legs of ADR-015 §6: a borrow and its return checked word by word on both sides, a fresh
 graph read after consolidation. Rust: `mt-ledger` (lease trees, the aggregate's retention under
-any arrival order, allocation-free return and settlement under the guard), `mt-authority`
-(verdicts of B.4 for every coverage, consolidation, store validation, range targets confirmed by
-identity), `mt-interp` executor tests (settlement order of D.3, scope exit paths), `mt-sched`
-(drivers: fairness, no obstruction, reference-mode determinism).
+any arrival order, allocation-free return and settlement under the guard, the minimal failure
+record with a 48-bit origin), `mt-authority` (verdicts of B.4 for every coverage, consolidation,
+store validation, range targets confirmed by identity, the tag budget and its credits, verdicts
+and descriptor answers identical before and after retirement), `mt-interp` executor tests
+(settlement order of D.3, scope exit paths, D.6 with its scope records freed, a fresh result
+Array refusing what its destination may not hold), `mt-sched` (drivers: fairness, no
+obstruction, reference-mode determinism).
 
 #### M.4 The stage-4 plan
 
@@ -1304,11 +1408,14 @@ criterion.
 
 ### N. Streams, rounds and slices
 
-**Slice M4.0, vocabulary** (integrator, after WS-A5): A.1–A.7 in `mt-core` (the 48-bit `Pid`
-included), `mt-process`, `mt-ledger` (types and capacities only), `mt-authority` (`LeaseIdx`; the
-region and subdivision maps with retired tags; `Recipient::Owner`, `validate_result` and
-`validate_structured` with their interim verdicts), `mt-interp` (`Interpreter::return_all` as a
-stub, the callers of the widened pid), the primitive rows (failing), `corpus/Kernel-Structured`
+**Slice M4.0, vocabulary** (integrator, after WS-A5): A.1–A.7 in `mt-core` (the 48-bit `Pid` and
+the `ORIGIN` slots included), `mt-process`, `mt-ledger` (types and capacities only; the
+minimal failure record's unpacked origin), `mt-authority` (`LeaseIdx`; the region, subdivision
+and footprint maps with retired tags, the kind and validity bits and the tag budget's counters;
+`Recipient::Owner`, `validate_result` and `validate_structured` with their interim verdicts),
+`mt-interp` (`Interpreter::return_all` as a stub, the fallible `alloc_tag` dispatch with its
+`home_tag` hook keeping today's eager region, the callers of the widened pid), `mt-facilities`
+(materialisation reading `ORIGIN`), the primitive rows (failing), `corpus/Kernel-Structured`
 and the new `Kernel-Ownership` classes as skeletons with class comments, `corpus/PRIMITIVES.md`,
 `STAGES[4]` with an empty `stage4-plan.toml`, the amendments below, the flags. *Verifies*:
 `scripts/check.sh` green, both suites with unchanged counts, the authority tables' tests unchanged
@@ -1319,8 +1426,9 @@ otherwise.
 store validation and the grant verdicts it extends):
 
 - **WS-A6, grants and borrows**: `mt-authority` (`grants.rs` new; `check`, which A6 alone
-  changes, `context.rs`, the grant coverage of M4.0's `boundary.rs` signatures, `barrier.rs`
-  range path, range-aware `resolve` and store validation, `shared.rs`),
+  changes, `validate_grants` with the issuer's authority checked before footprint validity,
+  `context.rs`, the grant coverage of M4.0's `boundary.rs` signatures, `barrier.rs` range path,
+  range-aware `resolve` and store validation, `shared.rs`),
   `mt-ledger` (`leases.rs`, borrow records), `mt-interp` (`primitives/ownership.rs`: borrow,
   footprint and lease primitives; the acceptance and return APIs), corpus `Kernel-Ownership`
   (`BorrowRequest`, `BorrowLease`, `RegionControl wholeRegionFootprint`), `Kernel-Shared`
@@ -1332,14 +1440,16 @@ store validation and the grant verdicts it extends):
   the structural refusals of C.8 and store validation (the grant coverage of `Recipient::Owner`,
   `validate_result` and `validate_structured`); **A6.3** shared-storage borrows; **A6.4**
   delegation, disjoint-plan validation and the sequential-lending grant API (B.7: validation at
-  admission, one reusable lease record); **A6.5** parallel and `MANYTALK_GC_STRESS` runs, ADR-002
+  admission, one reused lease record whose generation advances at each grant); **A6.5** parallel
+  and `MANYTALK_GC_STRESS` runs, ADR-002
   and ADR-015 notes. Delivers to WS-F3 the API of B.3 and B.6 and fills
   `Interpreter::return_all(holder)`, which settlement calls.
 - **WS-A8, allocation leases** (branches from A6.2): `mt-authority` (`fresh.rs`: fresh
   subdivisions, the `Coverage::Fresh` arm of A6's verdict, the ancestry walk of `validate_result`,
   consolidation, quotas, temporary footprints), `mt-ledger` (allocation records in `leases.rs`,
-  the lease tree), `mt-interp` (`allocationDomainSelect` for leases, the quota on the selection,
-  `ResourceExhausted` at every allocation site under a lease with its reserved instance (C.6), the
+  the lease tree), `mt-interp` (the allocation path, which A8 owns past M4.0's dispatch:
+  `allocationDomainSelect` for leases, the lease branch of `alloc_tag` with the quota charge,
+  `ResourceExhausted` at every allocation site under a lease with its reserved instance (C.6); the
   audit of primitive fills (C.3), the temporary-footprint primitives, row 5's probe), corpus
   `AllocationRequest`, `AllocationLease`, `AllocationDelegationDepthExceeded`,
   `FootprintDescriptor` additions, `AllocationLeaseTest`, the Rust companion of X-27.6.10-05.
@@ -1349,22 +1459,25 @@ store validation and the grant verdicts it extends):
   position states, `record_scope`'s arbitration), `mt-interp` (`structured.rs` new: scope run,
   fork, join, exit and the scope boundary in `unwind.rs`, collections, reductions, transfer
   collections, delivery of outcomes and aggregates; structured settlement in `executor.rs`, whose
-  `settle_from` and `assemble` F3 alone changes — D.6 included — calling A6's
-  `Interpreter::return_all(holder)`; `capture.rs` structured plans; binding snapshots in
-  `child_create` too), `mt-facilities`
-  (`structured.rs` registration), corpus `Kernel-Structured` (`TaskScope`, `ScopedResult`,
-  `ChildAuthority`, `StructuredFailure` and its three subclasses, `NoResult`, `ScopeStateError`,
-  the collection and reduction extensions), `TaskScopeTest`, `ParallelCollectionTest`,
-  `ReductionTest`, `StructuredTurnTest`. Slices **F3.1** scopes and forks without plans, E.4–E.9,
-  and D.6;
-  **F3.2** the aggregate, arbitration, delivery, rows 2 and 7; **F3.3** collections without plans,
+  `settle_from` and `assemble` F3 alone changes — D.6 with its freeing of scope records included —
+  calling A6's `Interpreter::return_all(holder)`; `capture.rs` structured plans; binding snapshots
+  in `child_create` too; the tag credits of D.2), `mt-facilities` (`structured.rs` registration),
+  corpus `Kernel-Structured` (`TaskScope`, `ScopedResult`, `ChildAuthority`, `StructuredFailure`
+  and its three subclasses, `NoResult`, `ScopeStateError`, the collection and reduction
+  extensions), `TaskScopeTest`, `ParallelCollectionTest`, `ReductionTest`, `StructuredTurnTest`.
+  Slices **F3.1** scopes and forks without plans, E.4–E.9, and D.6; **F3.2** the aggregate,
+  arbitration, delivery, rows 2 and 7; **F3.3** collections without plans,
   invocations materialised at admission and at readiness (G.1's interim); **F3.4** reductions;
   **F3.5** transfer collections and row 4. Round 1 uses no plan with requests.
 - **WS-A7, cheaper children**: `mt-interp` (`new_child_process`: runtime-protected `Process`
-  objects, lazy default regions; driver dispatch in a function of its own in `executor.rs`, never
-  `settle_from`), `mt-authority` (the creation and retirement calls over M4.0's map storage:
-  retirement at `forget_settled` and `release_actor` with the kind bit of G.3 — not the storage,
-  not `check`), `mt-sched` (the `Driver` slot kind, drivers in the bands, `helper_hint(Scope)`),
+  objects, lazy default regions through the one hook it fills on A8's allocation path,
+  `Interpreter::home_tag`, from the tag credit; driver dispatch in a function of its own in
+  `executor.rs`, never `settle_from`), `mt-authority` (the creation and retirement calls over
+  M4.0's map storage: creation that fails with `ResourceExhausted` once the tag budget is spent,
+  the actor spawn's tag reserved with its record, retirement at `forget_settled` and
+  `release_actor` with the kind bits of tags and the validity bits of footprints, G.3 — not the
+  storage, not `check`), `mt-sched` (the
+  `Driver` slot kind, drivers in the bands, `helper_hint(Scope)`),
   and the measurement of G.5, whose program is in this record as ADR-011's was. Round 1: **A7.1**
   G.2–G.3 with the M2 futures demo re-measured and a soak showing the region count bounded;
   **A7.2** drivers against F3.3's interface (`Ledger::claim_positions`,
@@ -1380,7 +1493,8 @@ store validation and the grant verdicts it extends):
 
 - **WS-F3.6** consumes A6 and A8: `fork:under:`, `forkAll:under:`, collection and reduction plans,
   `ChildAuthority` with its lease handles, sequential lending, structured work in turns (H), rows
-  1 and 2 of D.4 for plans (C-6-012).
+  1 and 2 of D.4 for plans (C-6-012), the fresh result check of F.4 and the home-region handoff
+  collection of F.5.
 - **WS-A7.3** the exit measurement and the profile-driven levers (G.4) once F3.6 is in.
 - **WS-D4** brings every row green under both executors, `MANYTALK_GC_STRESS` and 300 reference
   seeds; `docs/conformance.md` "Stage 4 plan".
@@ -1423,7 +1537,15 @@ CHANGELOG line and the roadmap progress, as every milestone's slices have.
   reuse.
 - Region and subdivision records are freed with forgotten processes and reclaimed actors (G.3),
   so a long soak or server no longer grows the authority tables by a region per child or actor
-  (WS-A5's finding); a retired tag costs one bit, is never reused, and no verdict changes.
+  (WS-A5's finding); a retired tag costs one bit, is never reused, and no verdict or descriptor
+  answer changes.
+- The tag space becomes the long-run limit of an image lineage: 2³² − 2 tags, one per allocating
+  child, actor, lease and explicit region, about one to twelve hours of sustained bulk allocation
+  at 10⁶ to 10⁵ allocating children per second. Its exhaustion is a `ResourceExhausted` at
+  admission or at region creation, never a fatal end; reissuing retired tags waits for M7 (owner's
+  question 6). Pids, at 48 bits, are not the limit.
+- A result collection in fresh storage holds only what the destination's graph may hold (F.4),
+  and a transfer collection's result lives in the invoker's home region (F.5).
 - No structured obligation ends abruptly. An owner that ends in `Step::Error` cancels and settles
   its structured children before it settles (D.6), so it settles later than before; exhaustion
   under a lease is a catchable `ResourceExhausted`, not a fatal error (C.6). C-6-001's alias claim
@@ -1434,7 +1556,8 @@ CHANGELOG line and the roadmap progress, as every milestone's slices have.
 - A structured child's result is judged by the invoker's authority — its domain, its borrow
   coverage, and fresh storage whose subdivision descends from a lease the invoker holds (B.4) —
   so a graph built under redelegated leases returns through every level that issued them.
-- The image layout version advances to 5; images are rebuilt.
+- The image layout version advances to 5; images are rebuilt. Handles that can carry a packed
+  minimal failure grow by one slot (`ORIGIN`, A.1).
 
 ## Evidence
 
@@ -1446,6 +1569,8 @@ Evidence does.
 
 ## Amendments to earlier ADRs (for the integrator, with slice M4.0)
 
+- **ADR-001.** H1's tag stays 32 bits; its space is now the long-run limit of an image lineage
+  (G.3), and M7 may reissue retired tags (owner's question 6).
 - **ADR-002.** The grant table (B.2) with coverage kinds, range targets confirmed by identity, the
   context's lease list, the slow path of B.4 including store validation under leases; the
   quiescence of a grant's acceptance is the issuer's own flush, a world stop only for shared
@@ -1456,17 +1581,20 @@ Evidence does.
   trusted-write rule amended — a primitive's fill of storage under a live `Fresh` subdivision
   validates each stored reference (C.3) — and runtime-created objects allocated in the home region
   under any selection (C.2); regions stored by id, retired with forgotten processes and reclaimed
-  actors, one kind bit per retired tag, the default region created lazily (G.3); `Process` objects
-  runtime-protected (G.2).
+  actors, one kind bit per retired tag, the default region created lazily from a tag credit (G.3);
+  footprint records stored by id and freed with a validity bit, and the issuer's authority checked
+  before footprint validity (B.3, G.3); the tag budget (D.2, G.3); results written into a fresh
+  result collection validated for its destination (F.4); `Process` objects runtime-protected (G.2).
 - **ADR-003.** Lease records and scope records with the inline aggregate (D.1, D.5), the
   capacities `--ledger-leases` and `--ledger-aggregates`, `Plan` widened; collection invocations as
   compact positions with lazy processes (F.3), which revisits for callbacks only the closed
   question of eager `Process` objects; drivers as scheduler entries (G.1); `WaitReason::Scope`;
-  `Pid` widened to 48 bits (A.1); no abrupt settlement of a process with structured obligations
-  (D.6); region records freed with forgotten processes and reclaimed actors (G.3, WS-A5's
-  finding).
-- **ADR-005.** Runtime layout version 5 (A.2): the new well-known classes and layouts; WS-A5's
-  version 4 already removed `actor_reference::STATE`.
+  `Pid` widened to 48 bits (A.1); no abrupt settlement of a process with structured obligations,
+  its scope records freed after its members settle (D.6); region records freed with forgotten
+  processes and reclaimed actors (G.3, WS-A5's finding); tag credits reserved at admission (D.2).
+- **ADR-005.** Runtime layout version 5 (A.2): the new well-known classes and layouts and the
+  `ORIGIN` slots of `future_object`, `scoped_result` and `transfer_receiver`; WS-A5's version 4
+  already removed `actor_reference::STATE`.
 - **ADR-006.** Hook 6 delivered: grant classes with `TransactionLocal` declared, `Granted` orecs
   used by exclusive shared-storage grants, lease wait queues as managed waits (B.2, B.5, B.6); hook
   3's interceptable handler search used by the scope boundary (E.6), which M5's abort boundary
@@ -1475,7 +1603,9 @@ Evidence does.
 - **ADR-010.** The parallel protocols are defined on `Collection` and on `ValueSequence`, not on
   `Iterable` (F.1).
 - **ADR-011.** Cheaper futures delivered by G; the boundary-verdict cache answered by G.4; the
-  `ScopeIdx` placeholder replaced (A.1); binding snapshots for independent children (E.9).
+  `ScopeIdx` placeholder replaced (A.1); binding snapshots for independent children (E.9); C.3's
+  packed minimal failure record without its origin, which moves to the handle's `ORIGIN` slot
+  (A.1).
 - **ADR-013.** The request constructors and value keys (B.1), the builder messages, the structured
   façades' plan validation (B.7); open questions 1 and 3 answered, and 4 by `asReadOnlyCopy`
   (F.7).
@@ -1485,7 +1615,8 @@ Evidence does.
   M.3.
 - **ADR-017.** `#actorClosed` and occurrence-qualified roles (I); structured work in turns and E.2
   step 6 (H), a fatal end of a turn included (D.6); WS-A5's owner question 2 answered: a reclaimed
-  actor's unsealed regions are retired without changing a verdict (G.3).
+  actor's unsealed regions are retired without changing a verdict (G.3); a spawn reserves its home
+  region's tag with its record (G.3).
 
 ## Open questions (defaults apply until the owner decides)
 
@@ -1506,23 +1637,34 @@ The owner's questions:
    designators.
 5. **The in-image compiler with `parallelCollect:`** moves from M4's corpus row to M7, where the
    in-image compiler appears (F.7).
+6. **The tag space** (G.3): an image lineage issues at most 2³² − 2 tags, never reissued — about
+   one to twelve hours of sustained bulk allocation at 10⁶ to 10⁵ allocating children per second;
+   M4 makes exhaustion a `ResourceExhausted` and nothing more. Default remedy, assigned to M7
+   (performance): reissue retired tags that a full collection proves absent — the collector
+   visits every live object, so a census of the tags live objects carry, taken while marking,
+   shows which retired tags no object carries any more, and the tables issue those again with
+   fresh records. The alternative is compaction: renumbering live tags densely in the
+   collection's stop and remapping every structure that holds one (contexts, grants, lease
+   records) with the caches flushed; recycling renumbers nothing live. Reissuing a tag before such
+   a proof is unsound — a retained alias would gain its new owner's authority — and widening H1's
+   tag is a header change (ADR-001). The owner decides whether M7 is soon enough.
 
 Questions with defaults that need no decision unless a stream raises them:
 
-6. **Cell ranges of shared storage** (B.5): whole storage only; per-cell `Granted` orecs make ranges
+7. **Cell ranges of shared storage** (B.5): whole storage only; per-cell `Granted` orecs make ranges
    a registration change, not a layout change.
-7. **Endpoint capacity and transfer collections** (F.5): one endpoint record per position;
+8. **Endpoint capacity and transfer collections** (F.5): one endpoint record per position;
    compacting them like invocations if a use needs more than `--ledger-endpoints`.
-8. **Persisting subdivision trees** (L): refused saves until a boot-time actor needs one.
-9. **The associative tree** (F.6): the fixed tree; regrouping within the contract when a
-   measurement shows a benefit.
-10. **Showing the accepted plan per task** (ADR-013 open question 2): not shown; the leases, which
+9. **Persisting subdivision trees** (L): refused saves until a boot-time actor needs one.
+10. **The associative tree** (F.6): the fixed tree; regrouping within the contract when a
+    measurement shows a benefit.
+11. **Showing the accepted plan per task** (ADR-013 open question 2): not shown; the leases, which
     carry the authority, are (K).
-11. **Writes under a lease take the slow path** (B.4 step 5, C.3): filling a large fresh Array,
+12. **Writes under a lease take the slow path** (B.4 step 5, C.3): filling a large fresh Array,
     by bytecode or by a primitive, costs a table lookup and a store check per write. A cache whose
     hit admits stores of immediates and reference-free values only would remove most of it; built
     when a corpus pattern shows the cost.
-12. **Lendable storage lives in explicit regions**: a process's default region has no control, so
+13. **Lendable storage lives in explicit regions**: a process's default region has no control, so
     nothing in it can be registered or lent; the corpus teaches building lendable data in an
     `OwnedRegion` and lending `wholeRegionFootprint` read-only. A control for the default region
     would be a later addition.
@@ -1565,3 +1707,26 @@ question 4); G.3 retires the regions of forgotten processes and reclaimed actors
 per tag, answering WS-A5's region finding without changing a verdict; G.4's levers of a re-armed
 native process per driver and a `Process` object created only when observed. The layout version
 becomes 5.
+
+**Second review** (of cf09124). Findings 1, 3, 4 and 6–8 were confirmed resolved; the rest:
+
+- **A. Result collections in fresh storage** (finding 2's remainder). A result written into a
+  result Array that lies in fresh storage is also validated for the lease's destination
+  (`Recipient::Owner`), failing that callback otherwise (F.4); a transfer collection's handoff
+  collection is allocated in the invoker's home region, because its units are claimed into the
+  invoker's domain, rather than refusing the operation under a selected lease (F.5); reduction
+  intermediates stay runtime-protected (F.6). B.4 step 5's premise lists these writes.
+- **B. 48-bit pids and the packed failure record.** Pids stay 48-bit; the packed minimal record
+  drops its origin, which moves to an `ORIGIN` slot beside each outcome slot that can hold one
+  (A.1, A.2), in M4.0.
+- **C. The tag space.** Stated as the long-run limit of an image lineage, with rates (G.3);
+  admission secures tag credits and lease tags (D.2), so exhaustion is `ResourceExhausted` at
+  admission or region creation, never D.6; reissuing retired tags is the owner's question 6,
+  defaulting to M7.
+- **D.** D.6 frees the owner's scope records once its members have settled.
+- **E. Descriptors and footprints.** Footprint records are freed with a validity bit, and
+  `validate_grants` checks the issuer's authority, read from the descriptor, before footprint
+  validity (B.3, G.3), so no answer depends on when retirement runs.
+- **F. The allocation path.** M4.0 makes `alloc_tag` a fallible dispatch; WS-A8 owns the path,
+  WS-A7 fills its `home_tag` hook (A.7, N).
+- **G.** The reused sequential-lending record advances its generation at each grant (B.7).

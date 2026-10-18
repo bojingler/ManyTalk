@@ -303,7 +303,10 @@ ends abruptly: an owner that ends in a fatal error settles its structured childr
 settles, and exhaustion under a lease is a catchable `ResourceExhausted`. Primitive fills of
 storage under a lease validate what they store, and a child's result is judged by the invoker's
 authority, fresh storage by lease ancestry. The regions of forgotten processes and reclaimed
-actors are retired, one kind bit per tag keeping every verdict unchanged.
+actors are retired, one kind bit per tag keeping every verdict unchanged. Tags stay 32-bit and are
+never reissued, so the tag space bounds a long-running image: admission secures a tag credit for
+every child, so exhausting it is a `ResourceExhausted`, and reissuing retired tags that a full
+collection proves absent is left to M7.
 
 ## 5. Transactions (ADR-006)
 

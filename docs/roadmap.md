@@ -387,7 +387,11 @@ regions created lazily and retired with their process or reclaimed actor (WS-A5'
 `#actorClosed` checkpoint and occurrence-qualified roles; a region and lease inspector; the
 stage-4 gate. The record was revised the same day after an independent review (primitive fills
 under a lease validated, results judged by lease ancestry, the build order); the review re-staged
-F-34.3-142 to stage 8 and R-4.22.11-01 to stage 6, so stage 4 has 75 rows. Slice M4.0 (the
+F-34.3-142 to stage 8 and R-4.22.11-01 to stage 6, so stage 4 has 75 rows. A second review made
+the 32-bit tag space the stated long-run limit of an image (its exhaustion a `ResourceExhausted`;
+reissuing retired tags is an owner's question, by default in M7), kept 48-bit pids by moving the
+minimal failure record's origin out of its packed form, and validated results written into fresh
+result collections for their destination. Slice M4.0 (the
 vocabulary, runtime layout version 5, the shared boundary signatures and table storage, 48-bit
 pids) follows WS-A5; round 1: WS-A6 (grants and borrows), WS-A8 (allocation leases, from A6.2),
 WS-F3 (scopes, collections, reductions), WS-A7 (cheaper children and drivers), WS-D4 (the harness
