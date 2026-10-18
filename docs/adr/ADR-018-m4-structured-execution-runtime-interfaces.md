@@ -2086,3 +2086,115 @@ over 300 reference and 300 parallel seeds (and 1000 parallel seeds before the sl
 carved), in the fault-injection build over 100 parallel seeds, and under `MANYTALK_GC_STRESS` in
 debug builds (each slice's tests at every allocation under the reference executor, every third
 under the parallel executor over seeds 1–3, and in the fault-injection build).
+
+## Implementation notes (WS-D4, round 1, 2026-10-18)
+
+WS-D4 branched from M4.0 (e26a62b) and builds the harness side of I and M: occurrence-qualified
+bindings, the `#actorClosed` checkpoint, the stage-4 plan and the test skeletons of the rows.
+Where the record left a choice, the smallest one the specification allows was taken:
+
+**Occurrence-qualified bindings (I).** `mt_sched::schedule::Checkpoint` gains an optional
+`occurrence` (a `NonZeroU32`); `ScheduleScript::checkpoint_for_occurrence` declares one and
+`checkpoint_full`, the form `scheduleInstall` uses, takes it as a fourth argument.
+`ScheduleProgress::count_arrival` counts the arrivals at a declared name of the processes its
+role matches — per (role, name), since a name is still declared once — and answers whether this
+one is the bound arrival; `Scheduler::reach` calls it after the role and before the holder logic.
+
+- A binding without an occurrence keeps M2's meaning: the role's first arrival binds and another
+  process of the role at the consumed name is `AlreadyReached`. `occurrence: 1` binds the first
+  arrival and lets the role's later ones pass unconstrained.
+- The holding process's re-arrival (its re-executed primitive) is recognised before counting. Once
+  the bound arrival has passed — at once, or released after a hold — the binding is spent: the
+  holder entry is dropped, so the same process's later arrivals at the name are new ones, counted
+  and unconstrained (a seeded decision point in reference mode). A plain binding keeps its holder,
+  whose later arrivals pass as re-arrivals, as before.
+- A `nil` role counts every process, which is how the unnamed invocations of a collection are
+  bound (`checkpoint: #callbackStarted for: nil occurrence: 2`).
+- The corpus checks the occurrence at declaration (`ScheduleScript >> checkpoint:in:for:occurrence:`
+  signals `InvalidArgument` unless it is a positive integer); the primitive reads an optional
+  fourth element of each checkpoint entry and fails on anything but `nil` or a SmallInteger in
+  1..2³² − 1, as it fails on other malformed entries. The change is in
+  `mt_interp::primitives::concurrency::schedule_install`, a file WS-F3 also edits (`child_create`
+  for binding snapshots): another function, no shared lines.
+
+**`#actorClosed` (I).** Arrived at in `mt_interp::actors::prim_close` after
+`Interpreter::close_actor` returns, so after every step of the closing — the transition, the
+senders' wake, the drained requests' settlement and reports, the active turn's cancellation
+request — none of which parks. A hold re-executes the primitive, which takes its existing early
+return for an actor that is no longer accepting and does not arrive again: the arrival is
+recorded by the script, but its pass does not appear in `checkpointTrace` (a pass is recorded
+when a process proceeds). A turn closing its own actor parks there with its own cancellation
+pending (the close woke it), so the cancellation is delivered at the hold, after the arrival was
+recorded. In reference mode the checkpoint is one more seeded decision point after every `close`
+no script declares; the seed-7 `SchedulerTest` trace is unchanged (it closes no actor) and the
+closing tests pass over 300 reference and 3000 parallel seeds. C-6-009's script now releases its
+woken sender at `#actorClosed` (its own `#closed` is gone), so the stage-3 plan's C-6-009 row
+names the checkpoint and `tools/stage_plan.py` admits `actorClosed` in `STAGES[3]` as well as
+`STAGES[4]`.
+
+**The stage-4 plan and the row skeletons (M.1, M.2, M.4).** `conformance/stage4-plan.toml` plans
+the 75 rows with M.1's forms, packages, primary streams, orders and injections; a tool test pins
+M.1's counts (53 `sunit`, 14 `interleaving`, 8 `fault-injection`; WS-A6 8, WS-A8 30, WS-F3 24,
+WS-C5 13; Allocation 29, Structured 17, Examples 13, Exhaustion 7, Borrowing 7, Closures 2). The
+62 rows of the conformance packages have 82 tests — `Conformance-Borrowing` (9),
+`Conformance-Allocation` (38), `Conformance-Structured` (23), and in `Conformance-Exhaustion`
+(10, `ConformanceStructuredExhaustionTest`) and `Conformance-Closures` (2) — one method per order
+of an interleaving row, the scripts named after their orders; the 13 example and pattern rows are
+WS-C5's and have none yet. Every test, and each of M.2's two legs (F-34.3-146 in
+`SafeCallableTest`, F-34.3-033 in `ConformanceTransferTest`), is written as the specification
+demands and calls `self skip: 'needs <slices> (ADR-018 N)'` first, naming the slices of N it
+waits for; round 2 removes the skip. Children report through `SharedStorage` logs and class-side
+helpers, never capturing the test case (B.4's structured boundary rule), and lendable data lives
+in an explicit `OwnedRegion` (open question 13).
+
+- **The skeletons' rows are `planned`.** `conformance_sync.py --sync` links every `<conforms:>`
+  pragma and moves a row that gains tests from `missing` to `planned`, and `--check` fails on a
+  pragma the matrix does not list and on a `missing` row with tests, so the rows cannot stay
+  `missing` once their skeletons exist. Nothing is claimed early: `conformance_results.py` never
+  counts a skip as passing, and the stage-4 gate needs every test passed. The legs sit on rows
+  that are `passing`; a skip keeps a row's status and `--require-soak` accepts a skip with a
+  message, so the stage-2 and stage-3 gates are unchanged.
+- **X-27.6.10-05's Rust companion is not linked** (M.1 says it is linked by hand).
+  `tools/stage_plan.py` admits `mt-conformance::` tests on `rust-harness` rows only, so listing
+  `mt-conformance::lease_rows::nested_return_allocates_nothing` beside the `fault-injection` row
+  would fail `--stage 4 --check`. When WS-A8 writes the companion, round 2 either admits one Rust
+  companion beside a fault-injection row's corpus tests in the tool or runs it unlisted in the
+  gate's step 2; the row's `ambiguity` says so.
+- **F-34.3-033's leg cannot follow M.2's order.** A scope exits only after its children have
+  settled and a producer publishes only at its own settlement, so the owner cannot publish its
+  region while the borrowing child still holds an alias. The leg checks the borrower's retained
+  alias right after its explicit `lease return`, publishes after the scope settled, and leaves a
+  live alias into the discarded unit to the Rust row.
+- **B.9's borrowed-binding request has no constructor.** F-34.3-040 names the cell in the plan's
+  borrowing facet (`CapturePlan snapshotting:borrowing:allocating:` with a Symbol), the form M2's
+  safe-callable test uses, and expects `InvalidCapture` before acceptance; WS-A6 and WS-F3.6 decide
+  whether a `BorrowRequest` naming a binding is refused the same way.
+
+The skeletons assume answers the owning streams give in round 1 or 2; each is the row's
+`ambiguity` in the plan and is listed in docs/conformance.md "Stage 4 plan":
+
+- *WS-F3:* `StructuredFailure >> positions` are 1-based input positions (F.2's pids `base + i`
+  read 0-based); an `ensure:` block that completes normally runs unmasked, so F-34.3-079's masked
+  leg unwinds through a cleanup the unwinder arms, and an empty scope's exit is a cancellation
+  point; whether a request held at a transfer collection's handoff is delivered at the hold or
+  accepted by the masked join is F3.5's (F-34.3-046 asserts only the outcome).
+- *WS-A6 and WS-F3:* a mandatory return arrives at `#leaseReturnBeforeAcceptance` and
+  `#leaseReturned` under the settled child's process name, and I leaves open whether it passes
+  `#leaseReturned` once per child or once per lease, so scripts bind a role's first pass only;
+  F-34.3-024 expects each `#leaseReturned` before the next `#leaseGranted` in the trace (B.7).
+- *WS-A8 and WS-A6:* the exceptions C does not name — an ineligible destination is
+  `OwnershipError` and a duplicate lease name `InvalidArgument` (C.1, B.3 step 1), growth refused
+  by a live grant `BorrowConflict`, an object outside the lease's fresh storage `InvalidFootprint`
+  or `OwnershipError` (F-34.3-134 accepts either), a sealed destination at acceptance
+  `RegionSealed`, which J does not list for `scopeFork` (F-34.3-172); `FootprintDescriptor >>
+  isTemporary` (C.7) and `temporarySlotsOf:indices:` taking 1-based named-slot positions; a
+  refused allocation charging nothing to a quota (C.6; F-34.3-171).
+- *Observation:* `Process` answers no pid and no query answers an object's region, so callbacks
+  find their pids through `RuntimeDiagnostics processes` (F-34.3-005) and membership is observed
+  through registration and the owner's access after the outermost return (F-34.3-093, -164);
+  `RuntimeDiagnostics leases` has no specified layout, so the tests read `ledgerCounts` elements
+  11 to 15 (J).
+
+**Eager failure texts** (ADR-017, WS-K2 owner question 2; slice D4.0, a commit of its own).
+`TestCase >> assert:equals:` builds its description only when it fails; printing large operands
+had been most of the suite's time (12.6 s → 1.6 s under each executor).

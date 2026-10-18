@@ -60,7 +60,9 @@
 //! - Checkpoint names a script does not declare are unconstrained and never errors (rule 3); a
 //!   name bound to a role constrains only the process whose name is the role (rule 1); a
 //!   process re-arriving at the name it holds passes through once released (ADR-011 B.2);
-//!   a second process at a consumed name is the script error `AlreadyReached`.
+//!   a second process at a consumed name is the script error `AlreadyReached`, unless the
+//!   binding is occurrence-qualified (ADR-018 I): then only the role's n-th arrival is
+//!   constrained and its other arrivals, before and after, pass unconstrained.
 //! - No API exposes a worker identity (ADR-006 hook 10); pids are the §31 diagnostic.
 
 pub mod schedule;

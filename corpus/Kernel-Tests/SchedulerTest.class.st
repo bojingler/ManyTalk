@@ -2,7 +2,8 @@
 yield to each other and answer values, repeatable observation, the boundary engine rejecting
 process-owned captures and results (ADR-011 D.2), failure delivery as IndependentFailure, scripted
 interleavings in both orders through runSchedule:during: (observed through the checkpoint
-trace), role-bound checkpoints, script validation, cancellation delivered at a park, the virtual
+trace), role-bound checkpoints and occurrence-qualified ones (checkpoint:for:occurrence:, ADR-018
+I: the n-th arrival of a role, or of any process), script validation, cancellation delivered at a park, the virtual
 clock, the explicit cancellation point, the diagnostics and the fault hook without its feature.
 A deadlock cannot be a passing test (the test itself would be parked): manytalk run --eval
 'Checkpoint await: #never' shows the report, and the Rust tests of mt-sched cover its shape.
@@ -126,6 +127,92 @@ SchedulerTest >> testRoleBoundCheckpointConstrainsOnlyTheNamedProcess [
 		other := [ Checkpoint reach: #stepTwo. Checkpoint reach: #stepOne. #other ] future.
 		self assert: #other equals: other value.
 		self assert: #done equals: recipient value ]
+]
+
+{ #category : #tests }
+SchedulerTest >> testOccurrenceBindsOnlyTheNthArrivalOfTheRole [
+	"ADR-018 I: checkpoint: #step for: 'worker' occurrence: 2 constrains the second arrival of a
+	process named worker at #step, and only that one: the first worker passes, the second holds
+	until #release, a third worker passes meanwhile (no 'already reached'), and so does a process
+	of another role."
+	| script |
+	script := ScheduleScript named: #secondWorker.
+	script checkpoint: #step for: 'worker' occurrence: 2.
+	script checkpoint: #release.
+	script order: #release before: #step.
+	self runSchedule: script during: [ | first second third other |
+		first := [ Processor activeProcess name: 'worker'. Checkpoint reach: #step. #first ] future.
+		self assert: #first equals: first value.
+		second := [ Processor activeProcess name: 'worker'. Checkpoint reach: #step. #second ] future.
+		[ self isWaitingAtACheckpoint: 'worker' ] whileFalse: [ Processor yield ].
+		third := [ Processor activeProcess name: 'worker'. Checkpoint reach: #step. #third ] future.
+		self assert: #third equals: third value.
+		other := [ Processor activeProcess name: 'idler'. Checkpoint reach: #step. #other ] future.
+		self assert: #other equals: other value.
+		self assert: (self isWaitingAtACheckpoint: 'worker').
+		Checkpoint reach: #release.
+		self assert: #second equals: second value ]
+]
+
+{ #category : #tests }
+SchedulerTest >> testOccurrenceCountsRepeatedArrivalsOfOneProcess [
+	"ADR-018 I: the arrivals of one process count too. A looper reaching #loop five times holds at
+	its third arrival until #release — the two before passed —, re-arrives once released without
+	being counted again, and its fourth and fifth arrivals pass unconstrained."
+	| script |
+	script := ScheduleScript named: #thirdLoop.
+	script checkpoint: #loop for: 'looper' occurrence: 3.
+	script checkpoint: #release.
+	script order: #release before: #loop.
+	self runSchedule: script during: [ | count looper |
+		count := SharedStorage size: 1 initial: 0.
+		looper := [
+			Processor activeProcess name: 'looper'.
+			1 to: 5 do: [ :i | Checkpoint reach: #loop. count at: 1 put: i ].
+			#looped ] future.
+		[ self isWaitingAtACheckpoint: 'looper' ] whileFalse: [ Processor yield ].
+		self assert: 2 equals: (count at: 1).
+		Checkpoint reach: #release.
+		self assert: #looped equals: looper value.
+		self assert: 5 equals: (count at: 1) ]
+]
+
+{ #category : #tests }
+SchedulerTest >> testOccurrenceWithoutARoleCountsEveryProcess [
+	"ADR-018 I: for: nil counts the arrivals of every process at the name, as the unnamed
+	invocations of a parallel collection need: the test process arrives first and passes, a
+	future arrives second and holds until #release, and the test process passes again
+	meanwhile."
+	| script |
+	script := ScheduleScript named: #secondArrival.
+	script checkpoint: #anyStep for: nil occurrence: 2.
+	script checkpoint: #release.
+	script order: #release before: #anyStep.
+	self runSchedule: script during: [ | second |
+		Checkpoint reach: #anyStep.
+		second := [ Processor activeProcess name: 'secondArrival'. Checkpoint reach: #anyStep. #second ] future.
+		[ self isWaitingAtACheckpoint: 'secondArrival' ] whileFalse: [ Processor yield ].
+		Checkpoint reach: #anyStep.
+		Checkpoint reach: #release.
+		self assert: #second equals: second value ]
+]
+
+{ #category : #tests }
+SchedulerTest >> testOccurrenceIsAPositiveIntegerDeclaredOnce [
+	"ADR-018 I: an occurrence is a positive integer (InvalidArgument at declaration otherwise), and
+	validation is unchanged: a name is declared once, whatever its occurrences."
+	| script twice |
+	script := ScheduleScript named: #occurrences.
+	self should: [ script checkpoint: #a for: 'r' occurrence: 0 ] raise: InvalidArgument.
+	self should: [ script checkpoint: #a for: 'r' occurrence: -1 ] raise: InvalidArgument.
+	self should: [ script checkpoint: #a for: nil occurrence: #second ] raise: InvalidArgument.
+	script checkpoint: #a for: 'r' occurrence: 1.
+	[ script install.
+	  self assert: #(#a) equals: script remaining ] ensure: [ script uninstall ].
+	twice := ScheduleScript named: #declaredTwice.
+	twice checkpoint: #b for: 'r' occurrence: 1.
+	twice checkpoint: #b for: 'r' occurrence: 2.
+	self should: [ twice install ] raise: InvalidSchedule
 ]
 
 { #category : #tests }

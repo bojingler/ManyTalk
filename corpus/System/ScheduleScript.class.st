@@ -5,10 +5,22 @@ extent of the scenario. Build me with named:, declare checkpoints with checkpoin
 (pinning the frame context — the selector of the method, 'Method selector' or 'Block' — the
 checkpoint must be reached in; a mismatch fails the run), checkpoint:for: (binding the name to a
 process role: only the process whose name is the role is constrained, every other process passes
-the name unconstrained), and orders with order:before:, sequence: (declaring the names not yet
+the name unconstrained), checkpoint:for:occurrence: (binding the n-th arrival of the role at the
+name — of any process when the role is nil —, so that the role's other arrivals there pass
+unconstrained; ADR-018 I), and orders with order:before:, sequence: (declaring the names not yet
 declared and ordering them consecutively) and thread:sequence: (the program order of one role,
 declared with that role, so that an impossible order against it is a cycle at validation rather
 than a deadlock at run time).
+
+A plain role binding is consumed by the role's first arrival, and a second process of the role
+arriving at the name fails the run (InvalidSchedule, 'already reached'). That suits a role one
+process plays; every turn of an actor, however, runs under the actor's name, and the invocations
+of a parallel collection have no name. An occurrence-qualified binding counts the role's arrivals
+at the name since the install and constrains only the n-th: 'the third turn of A at
+#actorTurnStarted' is checkpoint: #actorTurnStarted for: 'A' occurrence: 3, 'the second callback
+to start' checkpoint: #callbackStarted for: nil occurrence: 2. A process held there and released
+re-arrives without being counted again; once it has passed, its own later arrivals are new ones.
+A name is still declared once, with at most one occurrence.
 
 install validates — unknown, duplicate and self-ordered names and cycles fail with InvalidSchedule
 before anything runs — and installs the script; while one is installed a second install fails.
@@ -81,8 +93,25 @@ ScheduleScript >> checkpoint: aSymbol for: aRole [
 ]
 
 { #category : #declaring }
+ScheduleScript >> checkpoint: aSymbol for: aRoleOrNil occurrence: anInteger [
+	"Declare aSymbol for the anInteger-th arrival there of a process whose name is aRoleOrNil —
+	of any process when aRoleOrNil is nil — since the install; the role's other arrivals pass
+	unconstrained (ADR-018 I): checkpoint: #actorTurnStarted for: 'A' occurrence: 3 binds the
+	third turn of the actor named A. InvalidArgument unless anInteger is a positive integer."
+	self checkpoint: aSymbol in: nil for: aRoleOrNil occurrence: anInteger
+]
+
+{ #category : #declaring }
 ScheduleScript >> checkpoint: aSymbol in: aContextOrNil for: aRoleOrNil [
-	checkpoints add: { aSymbol. aContextOrNil. aRoleOrNil }
+	self checkpoint: aSymbol in: aContextOrNil for: aRoleOrNil occurrence: nil
+]
+
+{ #category : #declaring }
+ScheduleScript >> checkpoint: aSymbol in: aContextOrNil for: aRoleOrNil occurrence: anIntegerOrNil [
+	"The general declaration: a frame context, a role and an occurrence, each optional (nil)."
+	(anIntegerOrNil isNil or: [ anIntegerOrNil isInteger and: [ anIntegerOrNil > 0 ] ])
+		ifFalse: [ ^ InvalidArgument signal: 'an occurrence is a positive integer, not ', anIntegerOrNil printString ].
+	checkpoints add: { aSymbol. aContextOrNil. aRoleOrNil. anIntegerOrNil }
 ]
 
 { #category : #declaring }
@@ -124,8 +153,9 @@ ScheduleScript >> install [
 
 { #category : #installing }
 ScheduleScript >> primInstall: aName checkpoints: checkpointArray orders: orderArray [
-	"checkpointArray holds { name. contextOrNil. roleOrNil } triples, orderArray { first. then }
-	pairs. The primitive signals InvalidSchedule itself with the validation message."
+	"checkpointArray holds { name. contextOrNil. roleOrNil. occurrenceOrNil } entries,
+	orderArray { first. then } pairs. The primitive signals InvalidSchedule itself with the
+	validation message."
 	<primitive: #scheduleInstall>
 	^ InvalidSchedule signal: 'the schedule script could not be installed'
 ]
