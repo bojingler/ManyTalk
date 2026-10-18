@@ -112,23 +112,20 @@ fn files_are_read_through_the_pool() {
 }
 
 #[test]
-fn remote_binding_is_refused_without_the_flag() {
+fn remote_binding_is_always_refused() {
     let net = SyncNet::new(1);
-    let any: SocketAddr = (Ipv4Addr::UNSPECIFIED, 0).into();
-    let error = net.listen(any, false).unwrap_err();
-    assert_eq!(error.kind, NetErrorKind::RemoteBindingRefused);
-    assert!(error.message.contains("allow_remote"));
-
-    // With the flag the policy no longer refuses; the operating system (or a sandbox) still
-    // may, so only the refusal kind is checked.
-    match net.listen(any, true) {
-        Ok((listener, _)) => net.close(listener).unwrap(),
-        Err(error) => assert_ne!(error.kind, NetErrorKind::RemoteBindingRefused),
+    // Neither the wildcard address nor a non-loopback one is ever bound (ADR-008): there is no
+    // switch that allows it.
+    for addr in ["0.0.0.0:0", "[::]:0", "192.0.2.1:0"] {
+        let addr: SocketAddr = addr.parse().unwrap();
+        let error = net.listen(addr).unwrap_err();
+        assert_eq!(error.kind, NetErrorKind::RemoteBindingRefused, "{addr}");
+        assert!(error.message.contains("loopback"), "{error}");
     }
 
     // IPv6 loopback is loopback.
     let v6: SocketAddr = "[::1]:0".parse().unwrap();
-    match net.listen(v6, false) {
+    match net.listen(v6) {
         Ok((listener, _)) => net.close(listener).unwrap(),
         Err(error) => assert_ne!(error.kind, NetErrorKind::RemoteBindingRefused),
     }

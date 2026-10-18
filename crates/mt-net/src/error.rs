@@ -10,7 +10,7 @@ use std::io;
 /// Why a primitive failed.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum NetErrorKind {
-    /// A listen on a non-loopback address was requested without `allow_remote` (ADR-008).
+    /// A listen on an address other than loopback was requested (ADR-008: loopback only).
     RemoteBindingRefused,
     /// The handle is unknown, already closed, or of the wrong kind for the operation.
     InvalidHandle,

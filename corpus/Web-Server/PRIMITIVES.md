@@ -31,9 +31,8 @@ semantics, failure, effect category (§30.1).
   which is why the server waits in short slices (`HttpServer pollTimeoutMillis`) rather than
   without a timeout. Every other primitive completes in bounded time and may run inline
   (`fileRead` runs on the pool too, but a local file read is bounded).
-- **Address policy** (ADR-008, SECURITY.md): `netListen` binds `127.0.0.1` only. `mt-net` can
-  bind another address only when the Rust caller passes `allow_remote`, and no primitive in the
-  image exposes that flag.
+- **Address policy** (ADR-008, SECURITY.md): `netListen` binds `127.0.0.1` only, and `mt-net`
+  refuses every address other than loopback (`RemoteBindingRefused`); no switch allows one.
 - **Logging**: no primitive prints or logs; error messages carry no addresses, tokens or data.
 
 ## Table

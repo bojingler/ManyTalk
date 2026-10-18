@@ -53,9 +53,10 @@ impl SyncNet {
         )
     }
 
-    /// Binds a listener; answers its handle and the bound port.
-    pub fn listen(&self, addr: SocketAddr, allow_remote: bool) -> Result<(Handle, u16), NetError> {
-        match self.run(Operation::Listen { addr, allow_remote })? {
+    /// Binds a listener on a loopback address; answers its handle and the bound port. Any
+    /// other address fails with [`NetErrorKind::RemoteBindingRefused`](crate::NetErrorKind).
+    pub fn listen(&self, addr: SocketAddr) -> Result<(Handle, u16), NetError> {
+        match self.run(Operation::Listen { addr })? {
             Outcome::Listening { listener, port } => Ok((listener, port)),
             other => Err(unexpected(&other)),
         }
@@ -63,7 +64,7 @@ impl SyncNet {
 
     /// Binds `127.0.0.1:port` (`0` for an ephemeral port).
     pub fn listen_loopback(&self, port: u16) -> Result<(Handle, u16), NetError> {
-        self.listen(SocketAddr::from((Ipv4Addr::LOCALHOST, port)), false)
+        self.listen(SocketAddr::from((Ipv4Addr::LOCALHOST, port)))
     }
 
     /// The port a listener is bound to.

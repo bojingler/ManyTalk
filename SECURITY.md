@@ -11,8 +11,8 @@ control of the image and of everything the VM process can do on the host.
 The baseline protections, as implemented in milestones M1 to M3:
 
 - **Loopback only.** The server binds `127.0.0.1` on the configured port (default 8765). The
-  `netListen` primitive binds loopback and nothing else; `mt-net` can bind another address only
-  when Rust code passes `allow_remote`, which no command and no primitive exposes.
+  `netListen` primitive binds loopback and nothing else, and `mt-net` refuses every other
+  address: there is no switch, flag or parameter that allows one (ADR-008).
 - **A per-launch session token.** 128 bits of operating-system entropy, 32 hex digits, generated
   in the image at start. The tool page (`GET /`) is served only with `?token=…`, and the
   WebSocket upgrade (`GET /ws?token=…`) checks the token before anything else about the request

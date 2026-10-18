@@ -70,13 +70,11 @@ pub struct OperationId(pub u64);
 /// as the image sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Operation {
-    /// `netListen` — bind a listening socket. Non-loopback addresses are refused unless
-    /// `allow_remote` is set (ADR-008; SECURITY.md says it is off by default).
+    /// `netListen` — bind a listening socket. Only a loopback address is bound; any other is
+    /// refused, and no switch allows one (ADR-008, SECURITY.md).
     Listen {
-        /// The address to bind; port `0` asks for an ephemeral port.
+        /// The address to bind, a loopback address; port `0` asks for an ephemeral port.
         addr: SocketAddr,
-        /// Explicit permission to bind an address other than loopback.
-        allow_remote: bool,
     },
     /// `netLocalPort` — the port a listener is bound to.
     LocalPort {
@@ -186,7 +184,7 @@ pub enum Outcome {
     Accepted {
         /// Its handle.
         connection: Handle,
-        /// The peer's address (loopback unless `allow_remote` was used).
+        /// The peer's address (loopback, as every listener is).
         peer: SocketAddr,
     },
     /// No connection arrived before the deadline.
@@ -633,7 +631,7 @@ fn is_retry(error: &io::Error) -> bool {
 impl Shared {
     fn execute(&self, operation: Operation) -> Result<Outcome, NetError> {
         match operation {
-            Operation::Listen { addr, allow_remote } => self.listen(addr, allow_remote),
+            Operation::Listen { addr } => self.listen(addr),
             Operation::LocalPort { listener } => {
                 let (listener, _) = lock(&self.handles).listener(listener)?;
                 Ok(Outcome::LocalPort(listener.local_addr()?.port()))
@@ -666,11 +664,11 @@ impl Shared {
         }
     }
 
-    fn listen(&self, addr: SocketAddr, allow_remote: bool) -> Result<Outcome, NetError> {
-        if !addr.ip().is_loopback() && !allow_remote {
+    fn listen(&self, addr: SocketAddr) -> Result<Outcome, NetError> {
+        if !addr.ip().is_loopback() {
             return Err(NetError::new(
                 NetErrorKind::RemoteBindingRefused,
-                "listening on an address other than loopback requires allow_remote (ADR-008)",
+                "listening on an address other than loopback is refused (ADR-008)",
             ));
         }
         let listener = TcpListener::bind(addr)?;
@@ -809,7 +807,6 @@ mod tests {
         let operations = [
             Operation::Listen {
                 addr: "127.0.0.1:0".parse().unwrap(),
-                allow_remote: false,
             },
             Operation::LocalPort {
                 listener: Handle(1),

@@ -20,7 +20,6 @@ fn listen(pool: &ServicePool) -> (Handle, u16) {
     let id = pool
         .submit(Operation::Listen {
             addr: (Ipv4Addr::LOCALHOST, 0).into(),
-            allow_remote: false,
         })
         .unwrap();
     match wait(pool, id) {

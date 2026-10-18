@@ -679,8 +679,8 @@ once 0.1.0 is cut at milestone M7.
   instrumentation rule and day-one hooks; the transaction design stays Proposed until M5), after
   the acceptance review of 2026-10-18 (roadmap decision D16). Every open question of these
   records is answered or assigned to M3, M4, M5, M7 or M10. ADR-008 now states that no command,
-  option or primitive can bind the server beyond the loopback address; `mt-net`'s internal
-  `allow_remote` parameter stays unused, as SECURITY.md says.
+  option or primitive can bind the server beyond the loopback address (`mt-net`'s unused
+  internal `allow_remote` parameter was removed afterwards; see Removed).
 - `asSafeCallableUnder:` with an argument that is neither a plan nor an Array of Symbols signals
   `InvalidArgument` (its predecessor `asSafeCallableSnapshotting:` signalled `InvalidCapture`).
 - Region-0 storage — `var` class variables, class-side cells, `#globals` instances — is read and
@@ -727,6 +727,10 @@ once 0.1.0 is cut at milestone M7.
 
 ### Removed
 
+- `mt-net`'s internal `allow_remote` parameter of the listen operation (`Operation::Listen`,
+  `SyncNet::listen`), which no caller passed: `mt-net` now refuses every address other than
+  loopback unconditionally, so no switch, flag or parameter can bind the server elsewhere
+  (ADR-008, SECURITY.md; owner request, 2026-10-18).
 - `transcriptTake` (M2): the primitive, `TranscriptStream >> privateTake`, `Host::transcript_take`
   and the CLI's 1 MiB take buffer — the `Transcript` service writes the device and fans the output
   out to its subscribers itself (ADR-008 M3 notes).

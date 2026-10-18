@@ -20,8 +20,8 @@
 //!
 //! # Invariants
 //!
-//! - A listener binds a non-loopback address only when the submission says `allow_remote`
-//!   ([`NetErrorKind::RemoteBindingRefused`] otherwise).
+//! - A listener binds a loopback address only; any other address is refused with
+//!   [`NetErrorKind::RemoteBindingRefused`], and there is no switch that allows one (ADR-008).
 //! - Every wait inside a pool thread is bounded by a slice ([`WAIT_SLICE`], [`ACCEPT_POLL`]),
 //!   so [`ServicePool::shutdown`] always terminates and closing a handle wakes its users.
 //! - Nothing in this crate prints or logs; error messages carry no addresses, tokens or

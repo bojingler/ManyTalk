@@ -45,9 +45,10 @@ server is by design a remote-code-execution endpoint for whoever can reach it.
   upgrade, which is checked before any other upgrade validation (403 before 400). After that the
   connection is authenticated for its lifetime. No token, no service. No TLS in the baseline:
   the server binds the loopback address only, and no command, option or primitive can make it
-  bind another (accepted 2026-10-18). The `allow_remote` switch the first draft described as a
-  flag exists only as an internal parameter of `mt-net`'s listen operation, which no caller
-  passes (SECURITY.md); remote use returns with the TLS question below.
+  bind another (accepted 2026-10-18). The `allow_remote` switch the first draft described
+  survived only as an internal parameter of `mt-net`'s listen operation that no caller passed;
+  it was removed on 2026-10-18 at the owner's request, so `mt-net` refuses every address other
+  than loopback unconditionally (SECURITY.md); remote use returns with the TLS question below.
   (Amended 2026-10-17: the original text carried the token in the URL fragment, which the server
   never sees; moving it to the query lets the server gate the page as well.)
 - **Protocol.** One WebSocket per browser tab. Requests `{ "id": n, "op": "ns.name", "args":
