@@ -1,0 +1,141 @@
+# Stage-3 conformance plan: one [[row]] per stage-3 requirement of conformance/matrix.toml.
+# Hand-maintained by work stream D (WS-D3, ADR-017 L); the narrative is docs/conformance.md
+# "Stage 3 plan". tools/stage_plan.py --stage 3 --check keeps this file and the matrix in step
+# (gate through tools/tests).
+#
+# Fields (as in stage2-plan.toml; the stage-3 vocabulary is tools/stage_plan.py STAGES[3])
+#   id          matrix row (stage = 3)
+#   facility    actor-exclusion | turn-initialization | actor-isolation | actor-composition |
+#               actor-diagnostics | mailbox-admission | actor-lifecycle
+#   form        sunit            in-image SUnit test, several processes and actors, no forced order
+#               interleaving     SUnit test declaring a ScheduleScript; one test method per order
+#               rust-harness     mt-conformance test for what the image cannot observe
+#               fault-injection  Governor script over the seven InjectionPoints
+#   package     Conformance-Actors | Examples-ProgrammingModel | mt-conformance
+#   blocked_by  the ADR-017 facilities the tests need, by facility (never a primitive name)
+#   streams     WS-A4 (the actor core, whose code makes the row pass) first, then WS-D3 (the tests)
+#   assertion   one-line sketch of what the tests assert
+#   orders      interleaving rows only: the scripted orders (ScheduleScript names), one method each
+#   checkpoints interleaving rows only: the runtime-internal checkpoints of ADR-017 G the scripts
+#               bind (actorSendBeforeAcceptance, actorAccepted, actorTurnStarted, actorTurnEnded,
+#               actorClosing)
+#   ambiguity   rows ambiguous or only partly testable as written, and the stance taken
+
+# --- §34.3 "actor waits with active-turn exclusion" and the six "Actors" bullets -----------------
+
+[[row]]
+id = "F-34.3-007"
+facility = "actor-exclusion"
+form = "interleaving"
+package = "Conformance-Actors"
+blocked_by = ["turns with structural exclusion (ADR-017 C.1-C.2)", "futures", "runtime-internal checkpoints of turns", "RuntimeDiagnostics actors"]
+streams = ["WS-A4", "WS-D3"]
+orders = ["waitingTurnKeepsExclusion"]
+checkpoints = ["actorTurnStarted", "actorTurnEnded"]
+assertion = "A turn waits on a future; a message accepted meanwhile stays queued (RuntimeDiagnostics actors: the waiting turn active, one message queued, also after yielding). Released, the turn is held by the script at #actorTurnEnded, in its cleanup: still the active turn, the later message not started. Only after it ended does the later turn pass #actorTurnStarted (log #waitStarted #waitEnded #later)."
+
+[[row]]
+id = "F-34.3-113"
+facility = "actor-exclusion"
+form = "interleaving"
+package = "Conformance-Actors"
+blocked_by = ["requests (ADR-017 D.1)", "turns with structural exclusion", "runtime-internal checkpoints of turns", "RuntimeDiagnostics actors and waitChains"]
+streams = ["WS-A4", "WS-D3"]
+orders = ["parkedTurnExcludesLaterTurns"]
+checkpoints = ["actorTurnStarted", "actorTurnEnded"]
+assertion = "The asker's turn parks on a request to busy, whose turn the script holds at #actorTurnStarted; a later message to the asker stays queued: RuntimeDiagnostics actors names the parked turn active with one queued, its wait-chain edge is #future/#active to busy's turn, busy's checkpoint edge unknown. Answered, the turn is held at #actorTurnEnded, still active with the message queued; it ends, then the later turn runs."
+
+[[row]]
+id = "F-34.3-114"
+facility = "actor-exclusion"
+form = "sunit"
+package = "Conformance-Actors"
+blocked_by = ["requests and their cancellation (ADR-017 D)", "helping that answers only runnable producers (ADR-011 B.5, ADR-017 C.2)", "RuntimeDiagnostics actors and waitChains"]
+streams = ["WS-A4", "WS-D3"]
+assertion = "A requester waiting on a request queued behind a busy turn keeps a #queued edge and is not helped into it: the request is served after the busy turn, by a turn Process that is not the requester's. In the cycle A->B->A one live process carries A's name (its relay turn, active with B's request queued), B's request never runs on A's waiting process; cancelling the client's request to A ends A's turn and a fresh A turn serves B."
+ambiguity = "Helping and inlining are executor policies the image cannot observe directly. A queued message has a record and a pid but no process (ADR-017 C.2), so the tests assert the consequences: the wait stays #queued, no second turn of the actor exists, the message runs later in a turn Process distinct from the waiting one."
+
+[[row]]
+id = "F-34.3-115"
+facility = "turn-initialization"
+form = "sunit"
+package = "Conformance-Actors"
+blocked_by = ["turn initialization (ADR-017 C.3)", "failure reports to the reporter (C.6)", "request cancellation (D.2)", "DynamicBinding and ProcessLocal"]
+streams = ["WS-A4", "WS-D3"]
+assertion = "A continuation sent by an earlier turn (inside a ZeroDivide handler, with a process-local value set and a dynamic binding in force) runs after the earlier turn's ensure: block, in another Process with another pid, sees the default process-local value and the unbound default, and its ZeroDivide escapes to the reporter (#failed); cancelling the earlier turn's request leaves the continuation uncancelled (#notCancelled)."
+
+[[row]]
+id = "F-34.3-116"
+facility = "actor-isolation"
+form = "sunit"
+package = "Conformance-Actors"
+blocked_by = ["turn authority (ADR-017 A.3)", "boundary validation for actor recipients (B.2)", "transfer envelopes and transfer replies (B.4, D.1)", "awaitOutcome"]
+streams = ["WS-A4", "WS-D3"]
+assertion = "Inside a turn, futures and tasks over an actor-owned binding, the behaviour, a snapshot of an actor-owned cell and a transfer descriptor are refused (BoundaryViolation), a planless mutable cell is InvalidCapture, a future over a shareable value is joined. A coordinator that claims a unit the actor hands out owns it while the actor's retained alias faults; a coordinator that sends its unit to an actor loses it (OwnershipError). The section 15.9.3 coordinator outlives its turn, observes a reply and a failure as data, reports by a later message."
+ambiguity = "Captures are refused at creation, so an independent activity cannot obtain an alias into actor storage through them at all; the 'retained alias' legs are the two transfers in which an alias legitimately exists and must fault: storage transferred out of the actor (section 14.3) and a coordinator's own unit transferred into an actor."
+
+[[row]]
+id = "F-34.3-117"
+facility = "actor-diagnostics"
+form = "sunit"
+package = "Conformance-Actors"
+blocked_by = ["RuntimeDiagnostics actors and waitChains (ADR-017 F)", "requests", "waiting admission"]
+streams = ["WS-A4", "WS-D3"]
+assertion = "The A<->B request cycle is one wait chain with cycle true: A's edge #future/#active to B's turn, B's edge #future/#queued to A's turn, both known; A keeps its exclusion (active, B's request queued); a third actor's request into the cycle leads into it (one chain, cycle true); a wait on a task's future is a known edge, a checkpoint wait unknown (the chain ends), a waiting sender #pending. Records are read-only names, pids, Symbols, Booleans; inspection resolves nothing, cancellation does."
+
+[[row]]
+id = "F-34.3-118"
+facility = "actor-composition"
+form = "interleaving"
+package = "Conformance-Actors"
+blocked_by = ["requests and one-way sends", "runtime-internal checkpoint before acceptance (ADR-017 B.2 step 6)"]
+streams = ["WS-A4", "WS-D3"]
+orders = ["completionAfterAnInterveningTurn"]
+checkpoints = ["actorSendBeforeAcceptance"]
+assertion = "Section 15.9.2: A starts the work (correlation identifier, version) and returns the identifier; B asks A for the version and the script holds B's completion send at #actorSendBeforeAcceptance while an intervening turn of A changes the version; the completion turn finds the identifier valid but the version changed and does not apply the result. Companion (sunit): without an intervening turn the result is applied; a duplicate completion and an unknown identifier are refused."
+
+# --- Companion §6, mailbox bullets ---------------------------------------------------------------
+
+[[row]]
+id = "C-6-007"
+facility = "mailbox-admission"
+form = "sunit"
+package = "Conformance-Actors"
+blocked_by = ["bounded mailboxes with rejecting admission (ADR-017 B.2 step 3)", "transfer envelopes (B.4)", "RuntimeDiagnostics ledgerCounts and actors"]
+streams = ["WS-A4", "WS-D3"]
+assertion = "A full rejecting mailbox of capacity 1 (the active turn not counted, one message queued) refuses a one-way send and a request carrying a TransferResult with MailboxFull; ledgerCounts and the actor's record are unchanged; the unit is still sealed and the sender's, which reads it, unseals it and writes its root; the actor never sees the message."
+
+[[row]]
+id = "C-6-008"
+facility = "mailbox-admission"
+form = "interleaving"
+package = "Conformance-Actors"
+blocked_by = ["waiting admission with its hand-off (ADR-017 B.5)", "cancellation delivered at a waiting send", "transfer envelopes", "runtime-internal checkpoints of acceptance"]
+streams = ["WS-A4", "WS-D3"]
+orders = ["cancelBeforeWaitingSendAcceptance", "acceptWaitingSendBeforeCancellation"]
+checkpoints = ["actorSendBeforeAcceptance", "actorAccepted"]
+assertion = "A sender with an envelope waits for capacity; a slot is handed to it. Order 1: held at #actorSendBeforeAcceptance and cancelled there: unaccepted, its ensure: block still reads the unit, the slot is released (no pending sender, a new send admitted at once), no record left. Order 2: held at #actorAccepted and cancelled: the cancellation reaches the sender after acceptance, its alias faults (the unit moved), the message runs."
+ambiguity = "The sender is cancelled inside the send facade, so the request's Task never reaches it; that the Task was established at acceptance is observed through acceptance's other effects (the unit moved, the message runs and its record settles, nothing is left behind)."
+
+[[row]]
+id = "C-6-009"
+facility = "actor-lifecycle"
+form = "interleaving"
+package = "Conformance-Actors"
+blocked_by = ["closing and termination (ADR-017 E.2)", "waiting admission with its hand-off (B.5)", "transfer envelopes", "failure reports (C.6)", "runtime-internal checkpoints of closing and acceptance"]
+streams = ["WS-A4", "WS-D3"]
+orders = ["closeWhileSendersAwaitCapacity"]
+checkpoints = ["actorSendBeforeAcceptance", "actorClosing"]
+assertion = "Capacity 3, full; one sender with an envelope holds a handed slot (held at #actorSendBeforeAcceptance), another is parked on the mailbox; the spawner closes (#actorClosing) and only then releases the first: both learn ActorUnavailable and keep their units, the queued request fails with ActorTerminated, the queued one-way note is reported #discarded, the running turn is cancelled, the actor terminates. Companion (sunit): the actor closes itself."
+ambiguity = "The script releases the woken sender after the close returned, not at #actorClosing: a release at the checkpoint, which precedes the transition, lets the sender race the closing under the parallel executor, and acceptance before the transition (the message then drained) is a legal outcome of section 15.7 the test does not assert."
+
+# --- §33.6 programming-model example 6 ------------------------------------------------------------
+
+[[row]]
+id = "E-33.6-06"
+facility = "actor-composition"
+form = "sunit"
+package = "Examples-ProgrammingModel"
+blocked_by = ["requests and their cancellation", "RuntimeDiagnostics waitChains", "one-way sends"]
+streams = ["WS-A4", "WS-D3"]
+assertion = "Example06ActorWaitCycle: a warehouse turn waiting for a pricer that asks the warehouse back is one wait chain marked as a cycle (#active and #queued edges), broken by cancelling the quote request; the correlation-identifier composition returns the identifier as the initiating turn's result, then the client receives the acknowledgment and the completion notification (section 15.9.5), and a restock between start and completion makes the completion report the quote stale."

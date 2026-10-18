@@ -22,7 +22,7 @@
 | `python3 tools/conformance_sync.py [--sync\|--check\|--report]` | Link `<conforms: 'ID'>` pragmas in `corpus/` to matrix rows; `--sync` flips missing → planned |
 | `python3 tools/conformance_results.py RESULTS.json... [--stage N] [--require-mode reference\|parallel\|reference,parallel] [--require-soak N] [--dry-run]` | Record a test run (results schema in `docs/conformance.md`) as passing/failing; `--stage N` is the milestone gate; `--require-mode` fails unless every file declares that `run.mode`, and `reference,parallel` requires both executors to be present, so the worst outcome over both decides each row (the stage-2 gate); several files are ingested together (the stage-2 gate takes the plain build's, the fault-injection build's and the Rust rows' files, and the parallel soak's); `--require-soak N` demands a soak entry with `seeds_run >= N`; a `skipped` test never flips a row |
 | `MT_RESULTS=build/rust.json cargo test -p mt-conformance --test ledger_rows` | Run the Rust-harness conformance rows and write their results-schema entries (`mt-conformance::<module>::<test>`) into the file, merged into an existing one; the matrix links those names by hand |
-| `python3 tools/stage2_plan.py [--check]` | Report the stage-2 conformance plan (`conformance/stage2-plan.toml`) per form, package, facility and stream; `--check` fails when it disagrees with the matrix |
+| `python3 tools/stage_plan.py --stage N [--check]` | Report the stage-N conformance plan (`conformance/stageN-plan.toml`; stages 2 and 3) per form, package, facility, stream and runtime checkpoint; `--check` fails when it disagrees with the matrix or with the stage's vocabulary; `tools/stage2_plan.py` is `--stage 2` under its original name |
 | `python3 -B -m unittest discover -s tools/tests` | Tests of the Python tools (gate in `scripts/check.sh`) |
 | `python3 tools/browser_check.py [--two-tabs] <url> <screenshot.png>` | Drive the served tool page in headless Chrome over DevTools: connection, main menu, evaluation, transcript, the system browser down to a method source, console problems, screenshot; `--two-tabs` evaluates in two tabs at once and checks the processes tool lists both connection tasks (`docs/web-tools.md`) |
 | `python3 web/embed.py [--check]` | Regenerate (or verify) `corpus/Web-Assets/WebAssets.class.st` from `web/` |
@@ -150,9 +150,10 @@ Cross-stream interfaces are fixed by ADRs before parallel work starts on both si
   installed scripts are honoured, a suspected deadlock is confirmed with the world stopped, and a
   test is limited to 10 s by default. `--secondary-pool N` adds a secondary pool with N workers
   of its own (`Task execute:on: #secondary`). A parallel failure reproduces as a loop: `manytalk
-  test --parallel --seeds 1..5000 --filter Class>>testSelector`. The 1000-seed soak of the
-  stage-2 gate is in `docs/conformance.md`; the futures benchmark of ADR-011 Evidence ("M2 exit
-  measurements") measures scaling.
+  test --parallel --seeds 1..5000 --filter Class>>testSelector`. The 1000-seed soaks of the
+  stage-2 and stage-3 gates are in `docs/conformance.md` (the stage-3 selection adds the actor
+  suites and `--ledger-actors 200000`, because actor records live for the session); the futures
+  benchmark of ADR-011 Evidence ("M2 exit measurements") measures scaling.
 - **GC stress.** `MANYTALK_GC_STRESS=N manytalk test ...` collects at every N-th allocation of
   each worker, in either mode, with a full world stop each time (`N=1`: at every allocation). In
   a debug build `SharedHeap::set_slot` asserts that a stored reference lies in the active space,

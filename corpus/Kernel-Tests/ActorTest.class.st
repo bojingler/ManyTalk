@@ -727,11 +727,14 @@ ActorTest >> testATurnClosesItsOwnActor [
 { #category : #tests }
 ActorTest >> testClosingAnIdleActorTerminatesAtOnce [
 	"§15.7 step 7: with no active turn, termination is established at the transition; the
-	identity stays valid (§15.8)."
+	identity stays valid (§15.8). The reply settles after the turn's cleanup (§15.5), but the
+	turn's end may follow it on another worker, so the test waits until the record shows no
+	active turn before it closes."
 	| control actor |
 	control := Actor spawn: ActorTestRecorder with: (ActorSpec named: 'idle').
 	actor := control reference.
 	(actor request: #yourself) value.
+	self waitUntil: [ ((self actorRowNamed: 'idle') at: 3) isNil ].
 	control close.
 	self assert: #terminated equals: actor state.
 	self assert: actor == control reference.

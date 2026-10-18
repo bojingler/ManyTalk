@@ -312,7 +312,7 @@ package = "Conformance-SafeCallables"
 blocked_by = ["tasks with control handles (owner-bound capability fixture)", "transfer endpoints (receiver fixture)"]
 streams = ["WS-F", "WS-A"]
 assertion = "asSafeCallableUnder: rejects a snapshotted owned OrderedCollection, a region control capability, a task control handle and a transfer receiver with InvalidCapture before any handle exists; the borrowed and actor-exclusive legs are appended to this row by M4 and M3."
-ambiguity = "Only the owned-capture leg and the owner-bound capabilities are constructible in stage 2; borrowed bindings arrive with structured borrowing (stage 4) and actor-exclusive storage with actors (stage 3). The row is claimed now and gains tests later."
+ambiguity = "Only the owned-capture leg and the owner-bound capabilities are constructible in stage 2; borrowed bindings arrive with structured borrowing (stage 4) and actor-exclusive storage with actors (stage 3). The row is claimed now and gains tests later: the actor-exclusive leg since M3 (Conformance-Actors.ActorIsolationTest>>testSafeCallablesCannotCaptureActorExclusiveStorage)."
 
 [[row]]
 id = "F-34.3-147"
