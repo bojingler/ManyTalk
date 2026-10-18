@@ -2142,6 +2142,49 @@ the lease primitives.**
   the diagnostics listing the grants meanwhile. `BorrowTest` gains four tests: request values,
   plans holding equal requests, structured assignments, grants and diagnostics.
 
+**Slice A6.5 (2026-10-18): H3 across workers, borrowed bindings, the hand-over notes.**
+
+- *H3 under the parallel executor* (ADR-015 §6's leg for borrows). `mt-interp`'s executor test
+  `borrows_hand_storage_over_between_workers_word_by_word` lends eight subregions exclusively in
+  one acceptance (a disjoint plan) to eight holders running in a pool of four workers, each
+  rewriting its Array word by word under its lease (6464 stores, every one through the slow
+  path); their settlements return the leases on whichever worker settles them, and the owner
+  then reads every word — also under collector stress (a collection at every third allocation of
+  each worker). The test thread waits for a process to park inside the executor, so it answers
+  the other workers' world stops. ADR-002 and ADR-015 record the slow path and the hand-over in
+  their implementation notes.
+- *One lock at a time.* The diagnostics primitives (`leasesSnapshot`, `regionGrants`) now read
+  the grants under the tables' lock and the lease records under the ledger's afterwards, as the
+  acceptance and return paths do. D.1 would allow the ledger's lock under the tables'; no WS-A6
+  path needs it, and none takes the tables' lock under a ledger lock.
+- *Borrowed bindings* (B.9; WS-D4's question to WS-A6 and WS-F3.6). A borrowing entry that names
+  a lexical cell — a Symbol in the borrowing facet (F-34.3-040's form), or a `BorrowRequest`
+  whose footprint is a Symbol or an `exclusiveEach:` Array holding one — is `InvalidCapture`
+  before acceptance: `CapturePlan >> asStructuredPlanFor:` signals it, and
+  `Interpreter::resolve_borrows` answers `BorrowRefusal::InvalidCapture`. Any other entry that is
+  not a request stays `InvalidArgument`.
+- *Requests are plans* (ADR-013 §2, B.1). `BorrowRequest >> asCapturePlan` answers the
+  one-element plan, so `under:` takes a request and `,` composes one
+  (`#(box) asCapturePlan , (BorrowRequest exclusive: footprint)`). `AllocationRequest >>
+  asCapturePlan` is C.1's (WS-A8).
+- *The checkpoints of a return* (I; WS-D4's question to WS-A6 and WS-F3). The explicit
+  `BorrowLease >> return` arrives at `#leaseReturnBeforeAcceptance` and `#leaseReturned` once per
+  lease it returns, under the returning holder's name. The mandatory return is one walk inside
+  settlement's `NoAllocZone` (`return_all`), where no process can hold at a checkpoint, so WS-A6
+  proposes that settlement (WS-F3) arrive at each of the two once per settling child that holds
+  a lease (`Interpreter::holds_leases`) — `#leaseReturnBeforeAcceptance` during result assembly,
+  `#leaseReturned` after settlement proper —, under the child's name. Every invocation of a
+  sequential lending then passes `#leaseReturned` before the next `#leaseGranted`, since
+  `grant_sequential` refuses while the predecessor's grant lives (B.7, F-34.3-024).
+- *Verification of every slice* (A6.1–A6.5): `scripts/check.sh`; the whole suite under both
+  executors with equal counts; `BorrowTest`, `CapturePlanTest` and `SchedulerTest` under
+  `MANYTALK_GC_STRESS=1` in a debug build under both executors and over parallel seeds 1..100;
+  the seed-7 Scheduler checkpoint trace unchanged. With a collection at every allocation in a
+  debug build, a test takes up to about 35 s under the parallel executor's 15 workers on a loaded
+  machine, beyond the 10 s that `manytalk test` allows a parallel test by default, so those runs
+  pass `--timeout 600`. No stage-4 skeleton of WS-D4 waits for WS-A6 alone (each needs WS-F3.6
+  too), so none is unskipped.
+
 **Owner questions (WS-A6).**
 
 1. *A read-only footprint lent to a collection* (B.7) takes one grant and one ledger record per

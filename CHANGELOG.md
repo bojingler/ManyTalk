@@ -776,6 +776,13 @@ once 0.1.0 is cut at milestone M7.
   `ledgerCounts` elements; `CapturePlan`'s `requestKey` (plans holding equal requests are
   equal), `BorrowRequest`'s derived `key`, `CapturePlanBuilder`'s borrow and allocation
   messages and `CapturePlan >> asStructuredPlanFor:`.
+- M4 WS-A6 slice A6.5 (ADR-018 B.1, B.9; ADR-015 H3): an executor test of H3 under the
+  parallel executor — eight subregions lent in one acceptance to eight holders in a pool of four
+  workers, rewritten word by word and read back by the owner, also under collector stress; a
+  borrowing entry naming a lexical cell is `InvalidCapture` (`asStructuredPlanFor:`,
+  `BorrowRefusal::InvalidCapture`); `BorrowRequest >> asCapturePlan`; the implementation notes
+  of ADR-002 and ADR-015 for grants and borrows; the diagnostics primitives take one lock at a
+  time.
 - Occurrence-qualified schedule-script bindings (WS-D4, M4; ADR-018 I, D17):
   `ScheduleScript >> checkpoint:for:occurrence:` binds the *n*-th arrival of a role at a
   checkpoint — of any process with a `nil` role — and lets the role's other arrivals pass

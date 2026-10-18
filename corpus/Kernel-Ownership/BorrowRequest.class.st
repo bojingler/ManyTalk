@@ -20,7 +20,13 @@ checked at the operation's compound acceptance (ADR-018 B.3), where an accepted 
 the child's BorrowLease. My fields are my equality key: two requests over the same footprint
 with the same mode, delegation and assignment are equal (a descriptor contributes its identity,
 §1.4); the footprints of an exclusiveEach: count by their sequence (key: a chain of Association
-values, derived at creation), not by the identity of the Array that holds them."
+values, derived at creation), not by the identity of the Array that holds them.
+
+I answer the one-element plan that holds me (asCapturePlan, ADR-013 §2), so an operation takes
+me as its under: argument and a composition as an element: #(total) asCapturePlan ,
+(BorrowRequest readOnly: aFootprint). A lexical cell is never lent (ADR-018 B.9): a footprint
+that is a Symbol names a binding, and the operation refuses it with InvalidCapture before
+acceptance."
 Class {
 	#name : #BorrowRequest,
 	#superclass : #ValueObject,
@@ -117,6 +123,12 @@ BorrowRequest >> delegation [
 BorrowRequest >> assignment [
 	"#single, #each or #sequential."
 	^ assignment
+]
+
+{ #category : #converting }
+BorrowRequest >> asCapturePlan [
+	"The plan that borrows as I describe and requests nothing else (ADR-013 §2)."
+	^ CapturePlan snapshotting: nil borrowing: { self } allocating: nil
 ]
 
 { #category : #testing }

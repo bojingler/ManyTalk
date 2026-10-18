@@ -126,6 +126,25 @@ BorrowTest >> testStructuredPlansTakeTheAssignmentsOfTheirOperation [
 ]
 
 { #category : #tests }
+BorrowTest >> testRequestsArePlansAndCellsAreNeverBorrowed [
+	"ADR-013 §2: a request answers the one-element plan that holds it, so it composes with a
+	snapshot. ADR-018 B.9 (§6.8.5): a borrowing entry naming a lexical cell — the cell's name in
+	the borrowing facet, or a request over a Symbol — is InvalidCapture before acceptance."
+	| footprint request plan |
+	footprint := OwnedRegion create control wholeRegionFootprint.
+	request := BorrowRequest exclusive: footprint.
+	self assert: (CapturePlan snapshotting: nil borrowing: { request } allocating: nil) equals: request asCapturePlan.
+	plan := #(total) asCapturePlan , request.
+	self assert: #(#total) equals: plan snapshotting.
+	self assert: { request } equals: plan borrowing.
+	self assert: plan equals: (plan asStructuredPlanFor: #fork).
+	self should: [ (CapturePlan snapshotting: nil borrowing: #(box) allocating: nil) asStructuredPlanFor: #fork ] raise: InvalidCapture.
+	self should: [ (BorrowRequest exclusive: #box) asCapturePlan asStructuredPlanFor: #fork ] raise: InvalidCapture.
+	self should: [ (BorrowRequest exclusiveEach: { footprint. #box }) asCapturePlan asStructuredPlanFor: #forkAll ] raise: InvalidCapture.
+	self should: [ (CapturePlan snapshotting: nil borrowing: { 3 } allocating: nil) asStructuredPlanFor: #fork ] raise: InvalidArgument
+]
+
+{ #category : #tests }
 BorrowTest >> testGrantsAndLeaseDiagnosticsAnswerTheLiveOnes [
 	"ADR-018 K: an owner inspects the ordinary grants lent from its region — none while nothing
 	is lent —; the diagnostics list the live leases and the ledger counts them."

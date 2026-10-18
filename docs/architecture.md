@@ -353,7 +353,10 @@ subdivision off the cached path: every access to it is decided per object and sl
 probes the slots on a miss), primitives resolve whole objects (`resolve_object`), and structural
 operations on lent storage answer `BorrowConflict` (ADR-018 C.8). A grant over a shared
 storage is accepted inside a world stop, which marks the storage's `STATE` and orecs (B.5); the
-shared primitives consult the grant table only while `STATE` records a grant.
+shared primitives consult the grant table only while `STATE` records a grant. A plan's borrow
+requests are resolved for the operation that carries them (`Interpreter::resolve_borrows`, B.7's
+assignments) and validated whole; a sequential lending reuses one ledger record; a borrowing
+entry that names a lexical cell is `InvalidCapture` (B.9).
 
 **The stage-4 harness (WS-D4; ADR-018 I and M).** A schedule script binds a checkpoint to a role
 and, since M4, to the role's *n*-th arrival there (`checkpoint:for:occurrence:`): the scheduler

@@ -1520,6 +1520,10 @@ pub enum BorrowRefusal {
     /// that do not match the children or positions in number, an assignment the operation does
     /// not take, two sequential lendings.
     InvalidArgument(&'static str),
+    /// A borrowed binding (`InvalidCapture`, ADR-018 B.9, §6.8.5): a Symbol in the borrowing
+    /// facet, or a request whose footprint is one or holds one, names a lexical cell, which M4
+    /// never lends.
+    InvalidCapture(&'static str),
     /// A footprint that is not a `FootprintDescriptor`, or an exclusive footprint lent to every
     /// one of several children or positions (`InvalidFootprint`, §4.16.3).
     InvalidFootprint(&'static str),
@@ -1573,7 +1577,8 @@ impl Interpreter {
     /// `#single` exclusive to one child or position only (`InvalidFootprint` otherwise),
     /// read-only to every one; `#each` footprint `i` to position `i`, as many as there are
     /// (`InvalidArgument` otherwise, and for a single fork); `#sequential` for a collection only
-    /// —, the holder of position `i` being `holder(i)`. Then the whole plan is validated against
+    /// —, the holder of position `i` being `holder(i)`; an entry naming a lexical cell is
+    /// `InvalidCapture` (B.9). Then the whole plan is validated against
     /// the tables (issuer authority, validity, the plan's overlaps — a disjoint plan's mutable
     /// footprints may not overlap, §4.16.3 —, the live grants), the sequential request with it.
     /// No effect; a refusal leaves nothing behind. The answer holds oops (see [`GrantRequest`]).
@@ -1598,8 +1603,15 @@ impl Interpreter {
         let request_class = self.well_known_class(well_known_classes::BORROW_REQUEST);
         let positions = assignment.positions();
         let field = |request: Oop, i: usize| rt_slot(heap, request, i).unwrap_or(Oop::NULL);
+        // B.9: a Symbol names a binding; a lexical cell is never borrowed (§6.8.5 permits it).
+        let is_symbol =
+            |oop: Oop| self.is_instance_of_well_known(heap, oop, well_known_classes::SYMBOL);
+        const BORROWED_BINDING: &str = "borrowed bindings of lexical cells are not supported: borrow the object the cell refers to through its footprint, or snapshot the cell (ADR-018 B.9)";
         for index in 0..heap.len(requests) {
             let request = rt_slot(heap, requests, index).unwrap_or(Oop::NULL);
+            if is_symbol(request) {
+                return Err(BorrowRefusal::InvalidCapture(BORROWED_BINDING));
+            }
             if request_class.is_none()
                 || heap.class_index_of(request) != request_class
                 || heap.len(request) < br::SLOT_COUNT
@@ -1632,6 +1644,13 @@ impl Interpreter {
             };
             let assigned = field(request, br::ASSIGNMENT);
             let footprint = field(request, br::FOOTPRINT);
+            let names_binding = is_symbol(footprint)
+                || (self.is_instance_of_well_known(heap, footprint, well_known_classes::ARRAY)
+                    && (0..heap.len(footprint))
+                        .any(|i| is_symbol(rt_slot(heap, footprint, i).unwrap_or(Oop::NULL))));
+            if names_binding {
+                return Err(BorrowRefusal::InvalidCapture(BORROWED_BINDING));
+            }
             let grant = |descriptor: Oop, pid: Pid| -> Result<GrantRequest, BorrowRefusal> {
                 let resolved = self.footprint_coverage(heap, descriptor).ok_or(
                     BorrowRefusal::InvalidFootprint("a borrow lends a FootprintDescriptor"),
@@ -2226,9 +2245,12 @@ pub fn leases_snapshot(
             };
             let coverage = coverage_name(interp, tables.grant(*idx).map(|g| &g.coverage));
             rows.push([kind.to_vec(), state.to_vec(), coverage.to_vec()]);
-            let depth = interp.ledger.lease_depth(*idx).unwrap_or(0);
-            numbers.push((info.holder_pid.as_small(), i64::from(depth)));
         }
+    }
+    // One lock at a time: the depths under the ledger's lock, after the tables' is released.
+    for (idx, info) in &leases {
+        let depth = interp.ledger.lease_depth(*idx).unwrap_or(0);
+        numbers.push((info.holder_pid.as_small(), i64::from(depth)));
     }
     let outer = interp.new_array(heap, process, rows.len())?;
     let mark = interp.scratch.len();
@@ -2286,35 +2308,44 @@ pub fn region_grants(
     if let Some(r) = owner_or_signal(interp, heap, process, call, region) {
         return Ok(r);
     }
-    /// `(mode, footprint kind, holder pid, state)` of one grant.
+    // The grants under the tables' lock, then their states under the ledger's: one lock at a
+    // time.
+    /// `(mode, footprint kind, holder pid, lease)` and `(.., state)` of one grant.
+    type Lent = (&'static [u8], &'static [u8], i64, LeaseIdx);
     type GrantRow = (&'static [u8], &'static [u8], i64, &'static [u8]);
-    let grants: Vec<GrantRow> = {
+    let lent: Vec<Lent> = {
         let tables = interp.authority.read();
         tables
             .grants_of_region(region)
             .into_iter()
             .filter(|g| g.class == mt_ledger::GrantClass::Ordinary && g.parent.is_none())
             .map(|g| {
-                let mode: &[u8] = if g.kind == mt_ledger::LeaseKind::ReadOnly {
+                let mode: &'static [u8] = if g.kind == mt_ledger::LeaseKind::ReadOnly {
                     b"readOnly"
                 } else {
                     b"exclusive"
                 };
-                let kind: &[u8] = match tables.footprint(g.footprint).map(|f| &f.kind) {
+                let kind: &'static [u8] = match tables.footprint(g.footprint).map(|f| &f.kind) {
                     Some(FootprintKind::Range { .. }) => b"range",
                     Some(FootprintKind::Union(_)) => b"union",
                     Some(FootprintKind::WholeRegion(_)) => b"region",
                     Some(FootprintKind::SharedStorage { .. }) => b"sharedStorage",
                     Some(FootprintKind::Subregion(_)) | None => b"subregion",
                 };
-                let state: &[u8] = match interp.ledger.lease(g.lease).map(|i| i.state) {
-                    Some(mt_ledger::LeaseState::Returning) => b"returning",
-                    _ => b"active",
-                };
-                (mode, kind, g.holder.as_small(), state)
+                (mode, kind, g.holder.as_small(), g.lease)
             })
             .collect()
     };
+    let grants: Vec<GrantRow> = lent
+        .into_iter()
+        .map(|(mode, kind, holder, lease)| {
+            let state: &'static [u8] = match interp.ledger.lease(lease).map(|i| i.state) {
+                Some(mt_ledger::LeaseState::Returning) => b"returning",
+                _ => b"active",
+            };
+            (mode, kind, holder, state)
+        })
+        .collect();
     let outer = interp.new_array(heap, process, grants.len())?;
     let mark = interp.scratch.len();
     interp.scratch.push(outer);

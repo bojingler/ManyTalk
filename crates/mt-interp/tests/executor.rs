@@ -1495,8 +1495,9 @@ fn slot_of(s: &Session, oop: Oop, i: usize) -> Oop {
 /// operation that carries them — `exclusiveEach:` footprint i to child or position i, as many as
 /// there are; an exclusive footprint for one child only; `sequential:` for a collection only —
 /// and validated whole: overlapping exclusive footprints are `InvalidFootprint` before any child
-/// (§4.16.3). A sequential lending reuses one record, granting it to each invocation in turn
-/// once its predecessor returned, and frees it at the end (§4.16.4).
+/// (§4.16.3); an entry naming a lexical cell is `InvalidCapture` (B.9, slice A6.5). A sequential
+/// lending reuses one record, granting it to each invocation in turn once its predecessor
+/// returned, and frees it at the end (§4.16.4).
 #[test]
 fn plans_are_resolved_by_assignment_and_sequential_lending_reuses_one_record() {
     use mt_interp::{BorrowAssignment, BorrowRefusal};
@@ -1504,7 +1505,7 @@ fn plans_are_resolved_by_assignment_and_sequential_lending_reuses_one_record() {
 
     let mut s = Session::open(1, None);
     let (run, owner_pid) = s.eval(
-        "| r x y fa fb each overlapping lending | \
+        "| r x y fa fb each overlapping lending binding cell | \
          r := OwnedRegion create. \
          x := r allocateDuring: [ Array new: 1 ]. \
          y := r allocateDuring: [ Array new: 1 ]. \
@@ -1513,6 +1514,8 @@ fn plans_are_resolved_by_assignment_and_sequential_lending_reuses_one_record() {
          each := CapturePlan build: [ :p | p exclusiveEach: { fa. fb } ]. \
          overlapping := CapturePlan build: [ :p | p exclusiveEach: { fa. fa } ]. \
          lending := CapturePlan build: [ :p | p readOnly: fa; sequential: fb ]. \
+         binding := CapturePlan snapshotting: nil borrowing: #(x) allocating: nil. \
+         cell := CapturePlan snapshotting: nil borrowing: { BorrowRequest exclusive: #x } allocating: nil. \
          Checkpoint await: #plans. \
          y at: 1",
     );
@@ -1562,6 +1565,13 @@ fn plans_are_resolved_by_assignment_and_sequential_lending_reuses_one_record() {
         resolve(&s, 2, BorrowAssignment::ForkAll(2)),
         Err(BorrowRefusal::InvalidArgument(_))
     ));
+    // B.9: a lexical cell is never borrowed — its name in the facet, or a request over it.
+    for plan in [3, 4] {
+        assert!(matches!(
+            resolve(&s, plan, BorrowAssignment::Fork),
+            Err(BorrowRefusal::InvalidCapture(_))
+        ));
+    }
     // The sequential lending of fb: admitted once, granted to two holders in turn.
     let ledger = Arc::clone(&s.interp.ledger);
     let (sequential, _) = lending.sequential.unwrap();
@@ -1840,4 +1850,288 @@ fn an_explicit_return_waits_for_the_leases_beneath_it() {
         Run::Done(Oop::small_integer(1).unwrap()),
         "the owner listed one exclusive subregion grant and both leases, then none"
     );
+}
+
+/// The pool threads of a parallel session (ADR-011 A.2): the test thread is worker 0; dropping
+/// the pool sets the other workers' stop bits, wakes and joins them.
+struct WorkerPool {
+    heap: Arc<mt_heap::SharedHeap>,
+    sched: Arc<Scheduler>,
+    threads: Vec<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for WorkerPool {
+    fn drop(&mut self) {
+        for i in 1..=self.threads.len() {
+            if let Some(slot) = self.heap.worker_slot_of(mt_core::WorkerId(i as u32)) {
+                slot.request_stop();
+            }
+        }
+        self.sched.wake_workers();
+        for thread in self.threads.drain(..) {
+            let _ = thread.join();
+        }
+    }
+}
+
+/// A session under the parallel executor with `workers` workers, the test thread among them
+/// (worker 0), wired as `manytalk`'s parallel session is.
+fn open_parallel(workers: u32) -> (Session, WorkerPool) {
+    let opened =
+        open_image_bytes(image_bytes(), HeapConfig::default().base).expect("the image opens");
+    let persisted = opened.roots.clone();
+    let heap = opened.heap;
+    let values = Arc::new(opened.values);
+    let sched = Arc::new(Scheduler::new(Mode::Parallel { workers }));
+    let mut interp = Interpreter::new(&heap);
+    interp.set_registry(registry());
+    mt_facilities::install(&mut interp);
+    interp.set_scheduler(Arc::clone(&sched));
+    interp.set_value_semantics(Box::new(Semantics(Arc::clone(&values))));
+    interp
+        .restore_actors(&heap, &persisted)
+        .expect("the image's actors restore");
+    let shared = Arc::clone(heap.shared());
+    shared.ensure_workers(workers);
+    let mut threads = Vec::new();
+    for i in 1..workers {
+        let worker_heap = shared.attach(mt_core::WorkerId(i));
+        let worker_interp = interp.sibling(
+            &worker_heap,
+            Box::new(Semantics(Arc::clone(&values))),
+            Box::new(mt_interp::StubBigIntegers),
+            Box::new(mt_interp::NullHost::default()),
+        );
+        threads.push(std::thread::spawn(move || {
+            let (mut interp, mut heap) = (worker_interp, worker_heap);
+            Executor::pool_worker(&mut interp, &mut heap).run_worker();
+        }));
+    }
+    let pool = WorkerPool {
+        heap: shared,
+        sched: Arc::clone(&sched),
+        threads,
+    };
+    let session = Session {
+        heap,
+        interp,
+        values,
+        sched,
+        transcript: Arc::new(Mutex::new(String::new())),
+        submitted: Arc::new(Mutex::new(Vec::new())),
+        polls: Arc::new(Mutex::new(0)),
+    };
+    (session, pool)
+}
+
+/// ADR-015 H3 under the parallel executor (WS-A6, slice A6.5; ADR-018 B.3, B.6): an owner lends
+/// eight subregions exclusively to eight holders in one acceptance (a disjoint plan); the
+/// holders run in a pool of four workers, each rewriting its Array word by word under its lease;
+/// their settlements return the leases on whichever worker settles them, and the owner, woken
+/// afterwards, reads every word they wrote.
+#[test]
+fn borrows_hand_storage_over_between_workers_word_by_word() {
+    lent_across_workers(None);
+}
+
+/// The same under collector stress (a collection at every third allocation of each worker): the
+/// holders' Arrays move while they are lent, the grants do not.
+#[test]
+fn borrows_hand_storage_over_between_workers_under_collector_stress() {
+    lent_across_workers(Some(3));
+}
+
+fn lent_across_workers(stress: Option<u32>) {
+    use mt_authority::{Delegation, GrantRequest, RegionId};
+    use mt_interp::placeholders::region_control_object as rc;
+    use mt_ledger::{GrantClass, Holder, LeaseKind, Plan};
+
+    const HOLDERS: usize = 8;
+    let (mut s, pool) = open_parallel(4);
+    if let Some(every) = stress {
+        s.heap.set_gc_stress_every(every);
+    }
+    let deadline = || Some(std::time::Instant::now() + Duration::from_secs(120));
+    let method = s.compile(
+        "| r arrays | \
+         r := OwnedRegion create. \
+         arrays := (1 to: 8) collect: [ :i | r allocateDuring: [ Array new: 64 ] ]. \
+         arrays do: [ :each | r registerSubregionContaining: { each } ]. \
+         Checkpoint await: #lentAll. \
+         Checkpoint await: #returnedAll. \
+         arrays inject: 0 into: [ :sum :each | sum + (each inject: 0 into: [ :a :b | a + b ]) ]",
+    );
+    let nil = s.interp.nil();
+    let owner = s.interp.spawn(&mut s.heap, nil, method, &[]).unwrap();
+    let owner_pid = Pid(owner.pid);
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    executor.admit(owner).unwrap();
+    until_parked(&mut s, owner_pid);
+    let region = (0..s.interp.authority.next_region_id())
+        .map(RegionId)
+        .find(|&r| {
+            s.interp.authority.region(r).map(|r| r.domain)
+                == Some(mt_authority::Domain::Process(owner_pid.0))
+                && !s.interp.authority.region_control(r).is_null()
+        })
+        .expect("the owner's OwnedRegion");
+    // Descriptor i, read afresh after every GC point (the collector moves it).
+    let descriptor = |s: &Session, i: usize| {
+        let control = s.interp.authority.region_control(region);
+        let list = slot_of(s, control, rc::PLACEHOLDER_FOOTPRINTS);
+        slot_of(s, list, i)
+    };
+    // The holders: `self` is their Array; they wait at #go until every record is accepted.
+    let work = s.compile(
+        "Checkpoint await: #go. \
+         1 to: self size do: [ :k | self at: k put: k ]. \
+         1 to: 100 do: [ :round | 1 to: self size do: [ :k | self at: k put: (self at: k) + 1 ] ]. \
+         self inject: 0 into: [ :a :b | a + b ]",
+    );
+    s.interp.pinned().push(work);
+    let mut pids = Vec::new();
+    for i in 0..HOLDERS {
+        let array = slot_of(&s, slot_of(&s, descriptor(&s, i), 5), 0);
+        let work = *s.interp.pinned().last().unwrap();
+        let holder = s.interp.spawn(&mut s.heap, array, work, &[]).unwrap();
+        pids.push(Pid(holder.pid));
+        s.interp.park(holder);
+    }
+    // B.3: one acceptance for the eight grants (a disjoint plan), issued by the parked owner.
+    let issuer = s
+        .sched
+        .with_process(owner_pid, |p| p.authority.clone())
+        .unwrap();
+    let mut requests: Vec<GrantRequest> = (0..HOLDERS)
+        .map(|i| {
+            let resolved = s
+                .interp
+                .footprint_coverage(&s.heap, descriptor(&s, i))
+                .unwrap();
+            GrantRequest {
+                kind: LeaseKind::Exclusive,
+                class: GrantClass::Ordinary,
+                delegation: Delegation::None,
+                footprint: resolved.footprint,
+                region: resolved.region,
+                coverage: resolved.coverage,
+                holder: pids[i],
+                parent: None,
+                manager: false,
+            }
+        })
+        .collect();
+    s.interp.validate_borrows(&issuer, &mut requests).unwrap();
+    let ledger = Arc::clone(&s.interp.ledger);
+    let mut reservation = ledger
+        .reserve(Plan {
+            leases: HOLDERS as u32,
+            ..Plan::default()
+        })
+        .unwrap();
+    s.interp.reserve_borrows(&requests);
+    let (interp, heap) = (&mut s.interp, &mut s.heap);
+    s.sched
+        .with_process(owner_pid, |p| {
+            interp.install_borrows(heap, p, &mut requests, &reservation)
+        })
+        .unwrap()
+        .unwrap();
+    // The holders materialise after the acceptance point, each with its lease, and park at #go
+    // on whichever worker runs them; their child records exist once admitted.
+    let mut holders = Vec::new();
+    for (i, &pid) in pids.iter().enumerate() {
+        let mut holder = s.interp.unpark(pid.0).unwrap();
+        holder
+            .authority
+            .leases
+            .push(reservation.lease_idx(i).unwrap());
+        let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+        executor.admit(holder).unwrap();
+        until_parked(&mut s, pid);
+        holders.push(Holder::Child(
+            s.sched.with_process(pid, |p| p.child).flatten().unwrap(),
+        ));
+    }
+    s.interp
+        .accept_borrows(&issuer, &requests, &mut reservation, |i| holders[i]);
+    drop(reservation);
+    assert_eq!(ledger.counts().leases, HOLDERS as u32);
+    // Go: the owner waits for #returnedAll, the holders run in the pool.
+    assert_eq!(
+        s.int_until(
+            "Checkpoint reach: #lentAll. Checkpoint reach: #go. 0",
+            deadline()
+        ),
+        0
+    );
+    let per_array = (1..=64).sum::<i64>() + 64 * 100;
+    for &pid in &pids {
+        let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+        assert_eq!(
+            executor.run_until(pid, None, deadline()),
+            Run::Done(Oop::small_integer(per_array).unwrap())
+        );
+    }
+    assert_eq!(
+        ledger.counts().leases,
+        0,
+        "every lease returned at its holder's settlement"
+    );
+    assert!(pids.iter().all(|p| {
+        s.interp
+            .authority
+            .read()
+            .grants_held_by(p.0)
+            .next()
+            .is_none()
+    }));
+    assert_eq!(
+        s.int_until("Checkpoint reach: #returnedAll. 0", deadline()),
+        0
+    );
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    assert_eq!(
+        executor.run_until(owner_pid, None, deadline()),
+        Run::Done(Oop::small_integer(per_array * HOLDERS as i64).unwrap()),
+        "the owner reads every word the holders wrote"
+    );
+    drop(pool);
+}
+
+/// Runs the executor until `pid` is parked (`Waiting`, back in its slot), whichever worker runs
+/// it meanwhile; the test thread stays inside the executor, so it answers the other workers'
+/// world stops. Panics when the process settles instead or two minutes pass.
+fn until_parked(s: &mut Session, pid: Pid) {
+    let deadline = Some(std::time::Instant::now() + Duration::from_secs(120));
+    loop {
+        match s.sched.slot(pid).map(|slot| slot.state()) {
+            Some(SlotState::Waiting) if s.sched.with_process(pid, |_| ()).is_some() => return,
+            Some(SlotState::Terminal) | None => {
+                let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+                let run = executor.run_until(pid, None, None);
+                panic!("{pid:?} settled instead of parking: {run:?}");
+            }
+            _ => {}
+        }
+        let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+        if executor.run_until(pid, Some(10_000), deadline) == Run::Timeout {
+            panic!("{pid:?} never parked");
+        }
+    }
+}
+
+impl Session {
+    /// [`Session::int`] with a wall-clock deadline (parallel mode).
+    fn int_until(&mut self, source: &str, deadline: Option<std::time::Instant>) -> i64 {
+        let method = self.compile(source);
+        let nil = self.interp.nil();
+        let process = self.interp.spawn(&mut self.heap, nil, method, &[]).unwrap();
+        let mut executor = Executor::new(&mut self.interp, &mut self.heap);
+        let pid = executor.admit(process).unwrap();
+        match executor.run_until(pid, None, deadline) {
+            Run::Done(v) => v.small_integer_value().unwrap(),
+            other => panic!("{source}: {other:?}"),
+        }
+    }
 }
