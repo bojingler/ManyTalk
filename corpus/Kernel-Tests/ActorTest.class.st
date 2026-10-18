@@ -741,6 +741,63 @@ ActorTest >> testClosingAnIdleActorTerminatesAtOnce [
 	self should: [ actor send: #yourself ] raise: ActorUnavailable
 ]
 
+{ #category : #tests }
+ActorTest >> testActorClosedFollowsTheTransition [
+	"ADR-018 I: close arrives at #actorClosed after Closing is linearized, the queue drained and
+	the waiting senders woken, before it answers. The script holds the closing process there
+	until an observer has looked: the idle actor has terminated already and refuses a send with
+	ActorUnavailable while close has not answered. Released, the held close re-executes as a
+	no-op and answers the control."
+	| control actor seen script |
+	control := Actor spawn: ActorTestRecorder with: (ActorSpec named: 'closedAfter').
+	actor := control reference.
+	(actor request: #yourself) value.
+	self waitUntil: [ ((self actorRowNamed: 'closedAfter') at: 3) isNil ].
+	seen := SharedStorage size: 2 initial: nil.
+	script := ScheduleScript named: #observedBeforeCloseAnswers.
+	script checkpoint: #actorClosed for: 'closer'.
+	script checkpoint: #observed.
+	script order: #observed before: #actorClosed.
+	self runSchedule: script during: [ | observer answer |
+		observer := [
+			[ RuntimeDiagnostics processes anySatisfy: [ :row |
+				(row at: 2) = 'closer' and: [ (row at: 4) == #waiting and: [ (row at: 5) == #checkpoint ] ] ] ]
+					whileFalse: [ Processor yield ].
+			seen at: 1 put: actor state.
+			seen at: 2 put: ([ actor send: #note: with: #late. #accepted ] on: ActorUnavailable do: [ :e | e return: #unavailable ]).
+			Checkpoint reach: #observed.
+			#observed ] future.
+		Processor activeProcess name: 'closer'.
+		answer := control close.
+		self assert: answer == control.
+		self assert: #observed equals: observer value ].
+	self assert: #terminated equals: (seen at: 1).
+	self assert: #unavailable equals: (seen at: 2).
+	self assert: #terminated equals: control state
+]
+
+{ #category : #tests }
+ActorTest >> testClosingTurnsArrivalAtActorClosedIsRecorded [
+	"ADR-018 I: a turn closing its own actor requests its own cancellation with the transition.
+	Held at #actorClosed, it has that cancellation delivered at the hold, and its arrival is
+	recorded all the same: the script completes, the turn ends there — it never logs #afterClose
+	— and the actor terminates."
+	| log actor script |
+	log := self newLog.
+	actor := self recorderOn: log named: 'closedTurn'.
+	self settle: actor.
+	script := ScheduleScript named: #closingTurnHeldAtActorClosed.
+	script checkpoint: #actorClosed for: 'closedTurn'.
+	script checkpoint: #afterTermination.
+	script order: #afterTermination before: #actorClosed.
+	self runSchedule: script during: [
+		actor send: #closeSelf.
+		self waitUntil: [ actor isTerminated ].
+		Checkpoint reach: #afterTermination ].
+	self assert: #(#closing) equals: (self entriesOf: log) asArray.
+	self should: [ actor send: #note: with: #late ] raise: ActorUnavailable
+]
+
 { #category : #support }
 ActorTest >> newEnvelope: aSymbol [
 	"A transfer envelope: a sealed unit owned by the current process whose root holds aSymbol

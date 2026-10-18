@@ -253,8 +253,8 @@ SafeCallableTest >> testOwnedAndOwnerBoundCapturesAreRejected [
 	"§34.3 'owned, borrowed, and actor-exclusive captures being rejected' (§6.9.3; ADR-011
 	C.5): a snapshotted process-owned collection, a region control capability and a task
 	control handle each fail construction with InvalidCapture before any handle exists, and the
-	captured objects are untouched. The borrowed leg arrives with structured borrowing (M4),
-	the actor-exclusive leg with actors (M3); a transfer receiver is a non-authorizing
+	captured objects are untouched. The borrowed leg is testBorrowedCapturesAreRejected (M4),
+	the actor-exclusive leg ActorIsolationTest's (M3); a transfer receiver is a non-authorizing
 	reference that crosses (ConformanceTransferTest >> testTransferReceiverCaptureGrantsObservationOnly)."
 	owned := OrderedCollection with: 1.
 	control := OwnedRegion create control.
@@ -266,6 +266,43 @@ SafeCallableTest >> testOwnedAndOwnerBoundCapturesAreRejected [
 	self should: [ [ :t | [ t cancel ] asSafeCallable ] value: task ] raise: InvalidCapture.
 	self assert: owned size = 1.
 	self assert: task observation value = 2
+]
+
+{ #category : #tests }
+SafeCallableTest >> testBorrowedCapturesAreRejected [
+	<conforms: 'F-34.3-146'>
+	| region data log |
+	"§34.3 'owned, borrowed, and actor-exclusive captures being rejected' (§6.9.3, §6.8.7,
+	§4.15.4; ADR-018 M.2), the borrowed leg: a structured child holding an exclusive borrow of
+	its owner's Array reads and writes it, but a safe callable it builds over the borrowed
+	storage — captured as an immutable binding or snapshotted from a var cell — fails
+	construction with InvalidCapture before any handle exists: a safe callable is repeatedly
+	shareable, and borrowed authority is the borrower's alone, for the borrow's lifetime. A
+	callable over a value the child read from the storage is admitted; the refused
+	constructions leave the storage as it was."
+	self skip: 'needs WS-A6.2 and WS-F3.6 (ADR-018 N)'.
+	region := OwnedRegion create.
+	data := region allocateDuring: [ Array with: 7 with: 8 ].
+	log := SharedStorage size: 4 initial: nil.
+	TaskScope run: [ :scope |
+		scope
+			fork: [
+				| var cell |
+				log at: 1 put: (data at: 1).
+				log at: 2 put: ([ [ data at: 1 ] asSafeCallable. #constructed ] on: InvalidCapture do: [ :e | e return: #InvalidCapture ]).
+				cell := data.
+				log at: 3 put: ([ [ cell size ] asSafeCallableUnder: #(cell). #constructed ] on: InvalidCapture do: [ :e | e return: #InvalidCapture ]).
+				log at: 4 put: ([ :seven | [ seven + 1 ] asSafeCallable ] value: (data at: 1)) value.
+				data at: 2 put: #borrower.
+				#done ]
+			under: (BorrowRequest exclusive: region control wholeRegionFootprint).
+		scope join ].
+	self assert: 7 equals: (log at: 1).
+	self assert: #InvalidCapture equals: (log at: 2).
+	self assert: #InvalidCapture equals: (log at: 3).
+	self assert: 8 equals: (log at: 4).
+	self assert: 7 equals: (data at: 1).
+	self assert: #borrower equals: (data at: 2)
 ]
 
 { #category : #tests }

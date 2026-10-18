@@ -122,9 +122,12 @@ TestCase >> assert: aBoolean description: aString [
 
 { #category : #asserting }
 TestCase >> assert: expected equals: actual [
-	self
-		assert: expected = actual
-		description: 'Expected ', expected printString, ' but was ', actual printString
+	"Fail unless expected = actual, describing both. The description is built only when the
+	assertion fails: printing a large operand — WebSocketFrameTest's 64 KB payloads — costs far
+	more than comparing it, and a passing assertion never shows the text (ADR-017, owner
+	question 2 of the WS-K2 fix notes)."
+	expected = actual ifFalse: [
+		self signalFailure: 'Expected ', expected printString, ' but was ', actual printString ]
 ]
 
 { #category : #asserting }

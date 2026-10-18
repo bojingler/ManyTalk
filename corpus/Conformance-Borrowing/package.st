@@ -1,0 +1,23 @@
+"Conformance tests for ordinary borrowing (spec §4.11, §4.13.4, §4.14, §4.15–4.16, §6.8.7;
+ADR-018 B, M.1; docs/conformance.md 'Stage 4 plan'): the stage-4 borrow bullets of §34.3.
+ConformanceBorrowTest covers read-only shared capabilities against read-only borrows of shared
+storage (F-34.3-018), the owner's retained alias faulting while an exclusive borrow lives
+(F-34.3-019), every alias refused a write while a read-only borrow lives (F-34.3-020),
+establishment that fails without a child or a lease (F-34.3-021) and the mandatory return under
+cancellation and cleanup failure (F-34.3-022); ConformanceDisjointPlanTest covers disjoint plans
+refused before any callback (F-34.3-023) and sequential lending without overlapping grants
+(F-34.3-024). ConformanceBorrowCase is the shared harness.
+
+Lendable data lives in explicit OwnedRegions — a process's default region has no control, so
+nothing in it can be registered or lent (ADR-018 open question 13) — registered as subregions,
+ranges or the whole region, and every borrow travels in the one under: plan of the fork or the
+collection (ADR-013). Children report through SharedStorage logs and class-side helpers, never
+through the test case or other storage the owner did not lend them (ADR-018 B.4). The interleaving
+rows (F-34.3-019, -020, -022) are one method per order, each with a ScheduleScript named after
+its order; their scripts bind process roles a child gives itself (Process >> name:) and the
+runtime-internal checkpoints #leaseReturnBeforeAcceptance and #leaseReturned (ADR-018 I).
+
+These are the skeletons of WS-D4's round 1: each test is written as the specification demands
+and skips first with the streams it waits for (ADR-018 N: WS-A6's grants and returns, WS-F3's
+plans in structured operations); round 2 removes the skips."
+Package { #name : #'Conformance-Borrowing', #requires : [ #SUnit, #'Kernel-Structured', #'Kernel-Ownership', #'Kernel-Shared', #'Kernel-Concurrency' ] }

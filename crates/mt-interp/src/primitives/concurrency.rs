@@ -277,8 +277,10 @@ fn script_elements(
 }
 
 /// `ScheduleScript >> primInstall: name checkpoints: anArray orders: anArray`: the
-/// checkpoints are 3-element Arrays `{ name. contextOrNil. roleOrNil }`, the orders 2-element
-/// Arrays `{ first. then }`; validation and installation errors signal `InvalidSchedule`. The
+/// checkpoints are Arrays `{ name. contextOrNil. roleOrNil. occurrenceOrNil }` — the occurrence,
+/// a positive SmallInteger, binds the role's n-th arrival (ADR-018 I; a missing fourth element
+/// is `nil`) —, the orders 2-element Arrays `{ first. then }`; a malformed entry fails the
+/// primitive, validation and installation errors signal `InvalidSchedule`. The
 /// two Arrays and their entries are read through the barrier (`script_elements`), and every
 /// name is authorized before its bytes are read (`authorize_reads`): storage the process may
 /// not read signals `OwnershipError` and installs nothing (§4.1, ADR-002).
@@ -320,7 +322,19 @@ pub fn schedule_install(
         };
         let context = parts.get(1).and_then(|o| text_arg(heap, *o));
         let role = parts.get(2).and_then(|o| text_arg(heap, *o));
-        script = script.checkpoint_full(cp_name, context, role);
+        let occurrence = match parts.get(3) {
+            None => None,
+            Some(&o) if o == interp.nil => None,
+            Some(&o) => match o
+                .small_integer_value()
+                .and_then(|n| u32::try_from(n).ok())
+                .and_then(std::num::NonZeroU32::new)
+            {
+                Some(n) => Some(n),
+                None => return Ok(PrimResult::Fail),
+            },
+        };
+        script = script.checkpoint_full(cp_name, context, role, occurrence);
     }
     for parts in orders {
         let (Some(first), Some(then)) = (
