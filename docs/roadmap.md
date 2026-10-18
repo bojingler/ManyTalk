@@ -432,6 +432,11 @@ build found a stale reference in `Future >> awaitOutcome` that predates the slic
 unchanged, and the stage-3 gate at `--require-soak 100` (98 rows). Round 1 (WS-A6, WS-A8 from
 A6.2, WS-F3, WS-A7, WS-D4) starts from here.
 
+WS-D4 progress (round 1, 2026-10-18):
+`TestCase >> assert:equals:` builds its failure description only when it fails (ADR-017 WS-K2
+owner question 2), and printing large operands had been most of the suite's time: 677 SUnit
+tests (668 passing, 9 skipped) in 1.6 s instead of 12.6 s under each executor.
+
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;
 Companion §6 structured-admission bullets; §33.6 examples 1–3, 8, 12–14, 23, 27–29;

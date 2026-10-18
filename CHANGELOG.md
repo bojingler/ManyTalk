@@ -796,6 +796,13 @@ once 0.1.0 is cut at milestone M7.
   processes tool's totals line shows them. The runtime's line for a failed or discarded message
   of an unnamed actor without a reporter reads `actor (unnamed)`, as the `Transcript` service's,
   instead of a table index.
+- `TestCase >> assert:equals:` builds its failure description — `'Expected …'` with both
+  operands' `printString` — only when the assertion fails (WS-D4, M4; ADR-017 WS-K2 owner
+  question 2); a failure's description is unchanged. Printing large operands was most of the
+  suite's time: the whole suite takes 1.6 s instead of 12.6 s under each executor
+  (`WebSocketFrameTest` 5.0 s → 0.4 s). `Kernel-Tests` `TestRunnerTest >>
+  testAssertEqualsDescribesOnlyAFailure` with `AssertionOperandFixture`, an operand that refuses
+  to be printed, pins both sides.
 
 ### Removed
 
