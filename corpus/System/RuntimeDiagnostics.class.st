@@ -24,7 +24,12 @@ M2 exit: a class declared at run time enters it as a code modification).
 
 Code modification (ADR-014): codeModificationEpoch answers the code-modification epoch of §28.3,
 which advances with every method installation and removal and every Smalltalk at:put:; isSealed:
-answers whether the class side of a class, or the global binding a Symbol names, is sealed."
+answers whether the class side of a class, or the global binding a Symbol names, is sealed.
+
+Stage 4 (ADR-018 K): leases answers the live leases by kind and grant class, the range-granted
+subdivisions, temporary footprints and lease-tree depths, scopes the live scopes, collections and
+reductions by kind and state with their unsettled counts — counts and pids, never contents. Slice
+M4.0 registered both primitives failing into their bodies until WS-A6 and WS-F3."
 Class {
 	#name : #RuntimeDiagnostics,
 	#superclass : #IdentityObject,
@@ -142,4 +147,22 @@ RuntimeDiagnostics class >> isSealed: aClassOrSymbol [
 RuntimeDiagnostics class >> checkpointTrace [
 	"The checkpoint names passed since the last script install (or clear), in pass order."
 	^ ScheduleScript checkpointTrace
+]
+
+{ #category : #structured }
+RuntimeDiagnostics class >> leases [
+	"Diagnostics of the live leases (spec §31, §4.16.7; ADR-018 K): counts by kind and grant
+	class, range-granted subdivisions, temporary footprints and lease-tree depths, with pids —
+	never contents or another process's storage. Not available before WS-A6."
+	<primitive: #leasesSnapshot>
+	^ self error: 'RuntimeDiagnostics leases is not available yet (primitive #leasesSnapshot, ADR-018 K)'
+]
+
+{ #category : #structured }
+RuntimeDiagnostics class >> scopes [
+	"Diagnostics of the live structured operations (spec §31; ADR-018 K): scopes, collections
+	and reductions by kind and state with their unsettled counts and owner pids. Not available
+	before WS-F3."
+	<primitive: #scopesSnapshot>
+	^ self error: 'RuntimeDiagnostics scopes is not available yet (primitive #scopesSnapshot, ADR-018 K)'
 ]

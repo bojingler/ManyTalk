@@ -10,7 +10,9 @@
 //! [`CheckpointId`], [`ServiceId`]), the fault vocabulary ([`InjectionPoint`],
 //! [`FaultOperation`]), the seeded generator of reference mode ([`Xorshift64Star`]), the
 //! settlement guard ([`NoAllocZone`], §27.6.8) and the runtime layouts of the concurrency
-//! facilities (`layout`).
+//! facilities (`layout`); ADR-018 A.1–A.3 the structured-execution vocabulary of M4.0 — the
+//! 48-bit [`Pid`], [`LeaseIdx`], [`ScopeIdx`], the layouts of task scopes, scoped results, child
+//! authorities, leases, requests and structured failures, and the fault operations of M4.
 //!
 //! # Invariants maintained
 //!
@@ -22,8 +24,9 @@
 //!   Nothing in this crate can produce a deferred reference; only [`Oop::is_deferred`] exists.
 //! - An [`ObjectId`] is a 48-bit counter value plus 16 reserved high bits that are stored and
 //!   returned verbatim and never interpreted (decision D5).
-//! - A packed record index ([`ChildIdx::pack`], [`EndpointIdx::pack`]) is a non-negative
-//!   SmallInteger and unpacks to the same slot and generation.
+//! - A packed record index ([`ChildIdx::pack`], [`EndpointIdx::pack`], [`ActorId::pack`],
+//!   [`LeaseIdx::pack`], [`ScopeIdx::pack`]) is a non-negative SmallInteger and unpacks to the
+//!   same slot and generation; a [`Pid`] is below 2⁴⁸ and so is a SmallInteger too.
 //!
 //! This crate performs no allocation, no I/O and no `unsafe` operations; it only names bits
 //! (the xorshift generator is integer arithmetic).
@@ -44,7 +47,8 @@ pub use categories::{
 pub use header::{Branch, ClassIndex, Format, Header0, Header1, Tag};
 pub use ids::{
     ActorId, AttemptId, CheckpointId, ChildIdx, Deadline, EndpointIdx, INDEX_HALF_BITS,
-    INDEX_HALF_MAX, INDEX_MAX, InvalidObjectId, ObjectId, Pid, PoolId, ServiceId, WorkerId,
+    INDEX_HALF_MAX, INDEX_MAX, InvalidObjectId, LeaseIdx, ObjectId, Pid, PoolId, ScopeIdx,
+    ServiceId, WorkerId,
 };
 pub use no_alloc::NoAllocZone;
 pub use oop::{Oop, OopKind};

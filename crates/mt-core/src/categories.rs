@@ -284,7 +284,9 @@ impl FromStr for InjectionPoint {
 /// The runtime operation on whose behalf an allocation or admission step is attempted
 /// (ADR-011 G): the operation discriminator of the fault hook, which lets a test target the
 /// compound acceptance of a publication rather than that of the creation before it
-/// (F-34.3-027; harness requirement 9 of `docs/conformance.md`).
+/// (F-34.3-027; harness requirement 9 of `docs/conformance.md`). M4.0 adds the operations of
+/// structured execution (ADR-018 A.3), whose call sites are D.4's: scopes, collections and
+/// reductions, sequential-lending grants, lease returns, temporary footprints and aggregates.
 ///
 /// `Any` plays two roles: as a governor's filter it matches every operation; as the operation
 /// a call site passes it means "not operation-specific" and is matched only by an `Any` filter
@@ -315,13 +317,32 @@ pub enum FaultOperation {
     ActorSend,
     /// Turn start (ADR-017 C.1): the materialisation of the turn's process after acceptance.
     ActorTurn,
+    /// A task scope's admission (`scopeRun`, ADR-018 E.2): the scope record and its aggregate.
+    ScopeRun,
+    /// A fork's compound acceptance and materialisation (`scopeFork`, ADR-018 E.3).
+    ScopeFork,
+    /// A parallel collection's or a reduction's admission (`collectionRun`, `reductionRun`,
+    /// ADR-018 F.2).
+    CollectionAdmit,
+    /// The materialisation of one callback invocation (ADR-018 F.3; row 2 of §27.6.10).
+    CollectionInvoke,
+    /// A transfer-result collection's handoff (ADR-018 F.5; row 4 of §27.6.10).
+    CollectionHandoff,
+    /// A sequential-lending grant (ADR-018 B.7).
+    LeaseGrant,
+    /// A lease return (ADR-018 B.6; row 5's probe of a nested return, D.4).
+    LeaseReturn,
+    /// The establishment of temporary footprints (ADR-018 C.7).
+    TemporaryFootprint,
+    /// The delivered aggregate failure of a structured operation (ADR-018 D.5; row 7).
+    AggregateBuild,
     /// Every operation (filter), or no specific operation (call site).
     Any,
 }
 
 impl FaultOperation {
     /// Every operation, `Any` last.
-    pub const ALL: [FaultOperation; 13] = [
+    pub const ALL: [FaultOperation; 22] = [
         FaultOperation::ChildCreate,
         FaultOperation::EndpointCreate,
         FaultOperation::EscrowPublish,
@@ -334,6 +355,15 @@ impl FaultOperation {
         FaultOperation::ActorSpawn,
         FaultOperation::ActorSend,
         FaultOperation::ActorTurn,
+        FaultOperation::ScopeRun,
+        FaultOperation::ScopeFork,
+        FaultOperation::CollectionAdmit,
+        FaultOperation::CollectionInvoke,
+        FaultOperation::CollectionHandoff,
+        FaultOperation::LeaseGrant,
+        FaultOperation::LeaseReturn,
+        FaultOperation::TemporaryFootprint,
+        FaultOperation::AggregateBuild,
         FaultOperation::Any,
     ];
 
@@ -353,6 +383,15 @@ impl FaultOperation {
             FaultOperation::ActorSpawn => "actorSpawn",
             FaultOperation::ActorSend => "actorSend",
             FaultOperation::ActorTurn => "actorTurn",
+            FaultOperation::ScopeRun => "scopeRun",
+            FaultOperation::ScopeFork => "scopeFork",
+            FaultOperation::CollectionAdmit => "collectionAdmit",
+            FaultOperation::CollectionInvoke => "collectionInvoke",
+            FaultOperation::CollectionHandoff => "collectionHandoff",
+            FaultOperation::LeaseGrant => "leaseGrant",
+            FaultOperation::LeaseReturn => "leaseReturn",
+            FaultOperation::TemporaryFootprint => "temporaryFootprint",
+            FaultOperation::AggregateBuild => "aggregateBuild",
             FaultOperation::Any => "any",
         }
     }
@@ -479,6 +518,22 @@ mod tests {
             assert!(operation.matches(operation));
         }
         assert!(!FaultOperation::EscrowPublish.matches(FaultOperation::ChildCreate));
+        // ADR-018 A.3: the nine operations of structured execution, by their corpus symbols.
+        assert_eq!(FaultOperation::ALL.len(), 22);
+        for (symbol, operation) in [
+            ("#scopeRun", FaultOperation::ScopeRun),
+            ("#scopeFork", FaultOperation::ScopeFork),
+            ("#collectionAdmit", FaultOperation::CollectionAdmit),
+            ("#collectionInvoke", FaultOperation::CollectionInvoke),
+            ("#collectionHandoff", FaultOperation::CollectionHandoff),
+            ("#leaseGrant", FaultOperation::LeaseGrant),
+            ("#leaseReturn", FaultOperation::LeaseReturn),
+            ("#temporaryFootprint", FaultOperation::TemporaryFootprint),
+            ("#aggregateBuild", FaultOperation::AggregateBuild),
+        ] {
+            assert_eq!(symbol.parse::<FaultOperation>(), Ok(operation));
+        }
+        assert!(!FaultOperation::LeaseGrant.matches(FaultOperation::LeaseReturn));
         assert!(
             !FaultOperation::EscrowPublish.matches(FaultOperation::Any),
             "a call site that is not operation-specific is matched by an Any filter only"

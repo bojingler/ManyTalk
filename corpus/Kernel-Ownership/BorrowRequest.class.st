@@ -1,0 +1,119 @@
+"I describe a borrow (spec §4.15.1; ADR-018 B.1): a value a structured operation's plan carries
+in its one under: argument (ADR-013), whose fields the plan resolver reads by position
+(mt_core::layout::borrow_request).
+
+- mode: #exclusive (§4.15.4) or #readOnly (§4.15.5);
+- footprint: the registered FootprintDescriptor lent — for exclusiveEach: an Array of them,
+  footprint i going to invocation or fork i (§4.16.3);
+- delegation: what the borrower may lend on (§4.15.2, ADR-018 B.8): #none, #readOnly (read-only
+  sub-borrows inside its footprint) or #partition (disjoint exclusive or read-only sub-borrows);
+- assignment: #single (one footprint for the child, or for every invocation), #each (a disjoint
+  plan, exclusiveEach:) or #sequential (sequential lending in input order, sequential:,
+  §4.16.4).
+
+	scope fork: [ self rebalance: tree ] under: (BorrowRequest exclusive: treeFootprint).
+	items parallelDo: [ :each | each update ] under: (BorrowRequest exclusiveEach: slots).
+
+Creating me reads no protected contents and grants nothing (§4.15.1, §7.5: descriptive only):
+the issuer's authority, the footprints' validity and their compatibility with live grants are
+checked at the operation's compound acceptance (ADR-018 B.3), where an accepted borrow becomes
+the child's BorrowLease. My fields are my equality key: two requests over the same footprint
+with the same mode, delegation and assignment are equal (a descriptor contributes its identity,
+§1.4). Not accepted by any operation before ADR-018's round 1 (WS-A6)."
+Class {
+	#name : #BorrowRequest,
+	#superclass : #ValueObject,
+	#kind : #value,
+	#fields : [ #mode, #footprint, #delegation, #assignment ],
+	#category : 'Kernel-Ownership'
+}
+
+{ #category : #'instance creation' }
+BorrowRequest class >> mode: aMode footprint: aFootprint delegation: aDelegation assignment: anAssignment [
+	"The request with every field given."
+	^ self basicNew
+		setMode: aMode footprint: aFootprint delegation: aDelegation assignment: anAssignment;
+		complete
+]
+
+{ #category : #'instance creation' }
+BorrowRequest class >> exclusive: aFootprint [
+	"An exclusive borrow of aFootprint without delegation (§4.15.1, §4.15.4)."
+	^ self mode: #exclusive footprint: aFootprint delegation: #none assignment: #single
+]
+
+{ #category : #'instance creation' }
+BorrowRequest class >> readOnly: aFootprint [
+	"A read-only borrow of aFootprint without delegation (§4.15.5)."
+	^ self mode: #readOnly footprint: aFootprint delegation: #none assignment: #single
+]
+
+{ #category : #'instance creation' }
+BorrowRequest class >> exclusive: aFootprint delegation: aDelegation [
+	"An exclusive borrow whose holder may lend on as aDelegation permits: #none, #readOnly or
+	#partition (§4.15.2)."
+	^ self mode: #exclusive footprint: aFootprint delegation: aDelegation assignment: #single
+]
+
+{ #category : #'instance creation' }
+BorrowRequest class >> readOnly: aFootprint delegation: aDelegation [
+	"A read-only borrow whose holder may lend on read-only (aDelegation #readOnly) or not at all
+	(#none) (§4.15.2)."
+	^ self mode: #readOnly footprint: aFootprint delegation: aDelegation assignment: #single
+]
+
+{ #category : #'instance creation' }
+BorrowRequest class >> exclusiveEach: footprints [
+	"A disjoint plan (§4.16.3): footprint i of the sequence footprints is lent exclusively to
+	invocation or fork i; overlapping footprints are InvalidFootprint before any child starts."
+	^ self mode: #exclusive footprint: footprints asArray delegation: #none assignment: #each
+]
+
+{ #category : #'instance creation' }
+BorrowRequest class >> sequential: aFootprint [
+	"Sequential lending (§4.16.4): aFootprint is lent exclusively to one invocation at a time,
+	in input order, each grant after its predecessor returned."
+	^ self mode: #exclusive footprint: aFootprint delegation: #none assignment: #sequential
+]
+
+{ #category : #initialization }
+BorrowRequest >> setMode: aMode footprint: aFootprint delegation: aDelegation assignment: anAssignment [
+	mode := aMode.
+	footprint := aFootprint.
+	delegation := aDelegation.
+	assignment := anAssignment
+]
+
+{ #category : #accessing }
+BorrowRequest >> mode [
+	"#exclusive or #readOnly."
+	^ mode
+]
+
+{ #category : #accessing }
+BorrowRequest >> footprint [
+	"The FootprintDescriptor lent, or for exclusiveEach: the Array of them."
+	^ footprint
+]
+
+{ #category : #accessing }
+BorrowRequest >> delegation [
+	"#none, #readOnly or #partition (§4.15.2)."
+	^ delegation
+]
+
+{ #category : #accessing }
+BorrowRequest >> assignment [
+	"#single, #each or #sequential."
+	^ assignment
+]
+
+{ #category : #testing }
+BorrowRequest >> isExclusive [
+	^ mode == #exclusive
+]
+
+{ #category : #printing }
+BorrowRequest >> printOn: aStream [
+	aStream nextPutAll: 'a BorrowRequest('; print: mode; space; print: assignment; nextPut: $)
+]

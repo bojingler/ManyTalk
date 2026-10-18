@@ -85,6 +85,7 @@ pub mod placeholders;
 pub mod primitives;
 pub mod runtime;
 pub mod send;
+pub mod structured;
 pub mod traits;
 pub mod unwind;
 
@@ -103,7 +104,7 @@ use mt_values::{KnownClasses, Values};
 
 pub use executor::{Executor, Run};
 pub use primitives::{PrimCall, PrimResult, PrimitiveEntry, PrimitiveRegistry, primitive_table};
-pub use runtime::KnownSelectors;
+pub use runtime::{AllocFault, KnownSelectors};
 pub use send::MethodCache;
 pub use traits::{
     AllocContext, BigIntegerOps, CompareOp, CompileRequest, CompletionFailure, Host, HostError,
@@ -158,13 +159,23 @@ pub enum VmError {
     NotRunnable,
     /// A value was expected on the operand stack and was missing.
     StackUnderflow,
-    /// The admission ledger refused the record of a host-created process (§27.6.3).
+    /// The admission ledger refused the record of a host-created process (§27.6.3), or the pid
+    /// space is spent (ADR-018 A.1).
     AdmissionExhausted,
+    /// The allocation path refused a tag (ADR-018 A.7): fatal until WS-A8 signals
+    /// `ResourceExhausted` in the allocating process instead (C.6).
+    AllocFault(AllocFault),
 }
 
 impl From<AllocError> for VmError {
     fn from(e: AllocError) -> VmError {
         VmError::Allocation(e)
+    }
+}
+
+impl From<AllocFault> for VmError {
+    fn from(e: AllocFault) -> VmError {
+        VmError::AllocFault(e)
     }
 }
 
@@ -188,6 +199,7 @@ impl std::fmt::Display for VmError {
             VmError::NotRunnable => f.write_str("the process has nothing to run"),
             VmError::StackUnderflow => f.write_str("operand stack underflow"),
             VmError::AdmissionExhausted => f.write_str("the admission ledger is exhausted"),
+            VmError::AllocFault(e) => write!(f, "allocation refused: {e}"),
         }
     }
 }
@@ -307,10 +319,10 @@ pub struct World {
     /// for the host to read and re-arm; every other process — a child, whose handle carries its
     /// outcome — is forgotten at settlement, so a long run does not keep every finished process
     /// alive (ADR-011 A.2).
-    outcomes: Mutex<HashMap<u32, Step>>,
+    outcomes: Mutex<HashMap<u64, Step>>,
     /// Settlements parked at a runtime-internal checkpoint (ADR-011 A.1, C.3), by pid; the
     /// executor that picks the process resumes them.
-    pending_settlements: Mutex<HashMap<u32, executor::PendingSettlement>>,
+    pending_settlements: Mutex<HashMap<u64, executor::PendingSettlement>>,
     /// How many settlements are parked: the executor's every pick asks without the lock.
     pending_count: AtomicUsize,
     /// Exceptions reconstructed from failure descriptions (ADR-011 F.3): fresh identities
@@ -360,7 +372,7 @@ impl World {
     }
 
     /// Stashes the settlement of `pid` held at a checkpoint (ADR-011 C.3).
-    pub(crate) fn stash_settlement(&self, pid: u32, pending: executor::PendingSettlement) {
+    pub(crate) fn stash_settlement(&self, pid: u64, pending: executor::PendingSettlement) {
         if lock(&self.pending_settlements)
             .insert(pid, pending)
             .is_none()
@@ -370,7 +382,7 @@ impl World {
     }
 
     /// Takes the stashed settlement of `pid`, if any: one atomic load while none is parked.
-    pub(crate) fn take_settlement(&self, pid: u32) -> Option<executor::PendingSettlement> {
+    pub(crate) fn take_settlement(&self, pid: u64) -> Option<executor::PendingSettlement> {
         if self.pending_count.load(Ordering::Acquire) == 0 {
             return None;
         }
@@ -666,7 +678,7 @@ impl Interpreter {
     }
 
     /// The raw outcome of the settled process `pid`, if it settled under an executor.
-    pub fn outcome_of(&self, pid: u32) -> Option<Step> {
+    pub fn outcome_of(&self, pid: u64) -> Option<Step> {
         lock(&self.world.outcomes).get(&pid).copied()
     }
 
@@ -720,7 +732,8 @@ impl Interpreter {
     }
 
     /// Creates a process with a fresh process-owned region (§4.3) and its `Process` object,
-    /// without any activation. [`Interpreter::spawn`] adds the entry activation.
+    /// without any activation. [`Interpreter::spawn`] adds the entry activation. A host's
+    /// process: the 48-bit pid space spent (ADR-018 A.1) is `VmError::AdmissionExhausted`.
     pub fn new_process(&mut self, heap: &mut Heap) -> Result<Process, VmError> {
         self.new_process_rooted(heap, None)
     }
@@ -733,7 +746,7 @@ impl Interpreter {
         heap: &mut Heap,
         creator: Option<&mut Process>,
     ) -> Result<Process, VmError> {
-        let pid = self.sched.next_pid();
+        let pid = self.sched.next_pid().ok_or(VmError::AdmissionExhausted)?;
         let region = self
             .authority
             .create_region(mt_authority::Domain::Process(pid));
@@ -749,7 +762,7 @@ impl Interpreter {
     /// it (the shared region has no owning process).
     pub fn new_shared_process(&mut self, heap: &mut Heap) -> Result<Process, VmError> {
         let region = self.authority.shared_region();
-        let pid = self.sched.next_pid();
+        let pid = self.sched.next_pid().ok_or(VmError::AdmissionExhausted)?;
         self.new_process_in(heap, region, pid, None)
     }
 
@@ -757,7 +770,7 @@ impl Interpreter {
         &mut self,
         heap: &mut Heap,
         region: mt_authority::RegionId,
-        pid: u32,
+        pid: u64,
         creator: Option<&mut Process>,
     ) -> Result<Process, VmError> {
         let tag = self.authority.root_tag(region);
@@ -779,7 +792,7 @@ impl Interpreter {
                 heap,
                 object,
                 mt_core::layout::process_object::PID,
-                Oop::small_integer(i64::from(pid)).expect("pid fits"),
+                Oop::small_integer(mt_core::Pid(pid).as_small()).expect("pid fits"),
             )?;
             process.object = object;
         }
@@ -1003,7 +1016,7 @@ impl Interpreter {
     }
 
     /// The settled outcomes of the world (by pid), locked.
-    pub(crate) fn world_outcomes(&self) -> MutexGuard<'_, HashMap<u32, Step>> {
+    pub(crate) fn world_outcomes(&self) -> MutexGuard<'_, HashMap<u64, Step>> {
         lock(&self.world.outcomes)
     }
 
@@ -1114,8 +1127,22 @@ impl Interpreter {
         self.parked.push(process);
     }
 
+    /// Returns every lease `holder` still holds (ADR-018 B.6, D.3; §4.16.2): the mandatory
+    /// return of a structured child's or an invocation's leases at its settlement — its
+    /// `holder_next` chain, descendant-first by structure, allocation-free, with no world stop —,
+    /// which settlement calls before the outcome becomes visible (authority returns first,
+    /// §4.22.7, §10.3), so no exit of a holder escapes it. Answers how many leases it returned.
+    ///
+    /// **Stub of slice M4.0** (A.7): no lease exists before WS-A6, which fills this entry
+    /// point; the executor's settlement already calls it for every child it settles, so neither
+    /// stream changes the other's code.
+    pub fn return_all(&self, holder: mt_ledger::Holder) -> usize {
+        let _ = holder;
+        0
+    }
+
     /// Removes and answers the parked process with `pid`.
-    pub fn unpark(&mut self, pid: u32) -> Option<Process> {
+    pub fn unpark(&mut self, pid: u64) -> Option<Process> {
         let i = self.parked.iter().position(|p| p.pid == pid)?;
         Some(self.parked.remove(i))
     }

@@ -83,7 +83,13 @@ pub fn storage_create(
             Err(e) => return Err(e),
         };
         let initial = pins.get(interp, initial);
-        cells::initialise(heap, storage, size, initial, small(i64::from(process.pid)));
+        cells::initialise(
+            heap,
+            storage,
+            size,
+            initial,
+            small(mt_core::Pid(process.pid).as_small()),
+        );
         let storage = pins.hold(interp, storage);
         let control = match interp.alloc(
             heap,
@@ -95,7 +101,12 @@ pub fn storage_create(
             Err(e) => return Err(e),
         };
         rt_set_slot(heap, control, sc::STORAGE, pins.get(interp, storage))?;
-        rt_set_slot(heap, control, sc::PRINCIPAL, small(i64::from(process.pid)))?;
+        rt_set_slot(
+            heap,
+            control,
+            sc::PRINCIPAL,
+            small(mt_core::Pid(process.pid).as_small()),
+        )?;
         Ok(Some(control))
     })();
     pins.release(interp);
@@ -275,7 +286,7 @@ pub fn control_reference(
     {
         return fail();
     }
-    if rt_int(heap, control, sc::PRINCIPAL)? != i64::from(process.pid) {
+    if rt_int(heap, control, sc::PRINCIPAL)? != mt_core::Pid(process.pid).as_small() {
         return fail();
     }
     let selector = call.selector(interp);

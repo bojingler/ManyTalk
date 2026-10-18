@@ -2,7 +2,9 @@
 //! as versioned cells behind one access barrier (§4.14), transfer units and endpoints
 //! (§4.17–4.20), future observation and `awaitOutcome` (§9), the cancellation capability
 //! (§8.11), the preliminary shareability assessment of Companion §5, and the trusted failure
-//! encoder with its typed and descriptive delivery (§19.11).
+//! encoder with its typed and descriptive delivery (§19.11); the actor primitives of ADR-017
+//! (`actors`); and since slice M4.0 the rows of structured execution of ADR-018 J
+//! (`structured`), each failing into its method body until its stream lands.
 //!
 //! Specification: §4.9 (globals are shared managed storage), §4.14 (minimum shared-storage
 //! protocol), §4.17–4.20 (transfer units, endpoints, claim, abandonment), §7 (boundary
@@ -53,6 +55,7 @@ mod endpoints;
 pub mod failure;
 mod futures;
 mod projection;
+mod structured;
 mod support;
 mod tasks;
 
@@ -167,6 +170,67 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     entry("actorsSnapshot", E::Diagnostics, actors::SNAPSHOT),
     entry("actorCounts", E::Diagnostics, actors::COUNTS),
     entry("waitChainsSnapshot", E::Diagnostics, actors::WAIT_CHAINS),
+    // Structured execution (§10–12, §4.15–4.23; ADR-018 J): every row fails into its method
+    // body until its stream lands (slice M4.0).
+    entry("scopeRun", E::Authority, structured::SCOPE_RUN),
+    entry("scopeFork", E::Authority, structured::SCOPE_FORK),
+    entry("scopeJoin", E::Suspension, structured::SCOPE_JOIN),
+    entry("scopeState", E::ProcessState, structured::SCOPE_STATE),
+    entry(
+        "scopedResultValue",
+        E::ProcessState,
+        structured::SCOPED_RESULT_VALUE,
+    ),
+    entry(
+        "scopedResultOutcome",
+        E::ProcessState,
+        structured::SCOPED_RESULT_OUTCOME,
+    ),
+    entry("collectionRun", E::Suspension, structured::COLLECTION_RUN),
+    entry("reductionRun", E::Suspension, structured::REDUCTION_RUN),
+    entry(
+        "childAuthorityAt",
+        E::ProcessState,
+        structured::CHILD_AUTHORITY_AT,
+    ),
+    entry("leaseReturn", E::Authority, structured::LEASE_RETURN),
+    entry("leaseState", E::ProcessState, structured::LEASE_STATE),
+    entry(
+        "leaseTemporaryFootprints",
+        E::Authority,
+        structured::LEASE_TEMPORARY_FOOTPRINTS,
+    ),
+    entry(
+        "footprintRelease",
+        E::Authority,
+        structured::FOOTPRINT_RELEASE,
+    ),
+    entry(
+        "regionWholeFootprint",
+        E::Authority,
+        structured::REGION_WHOLE_FOOTPRINT,
+    ),
+    entry(
+        "sharedStorageFootprint",
+        E::Authority,
+        structured::SHARED_STORAGE_FOOTPRINT,
+    ),
+    entry(
+        "leasesSnapshot",
+        E::Diagnostics,
+        structured::LEASES_SNAPSHOT,
+    ),
+    entry(
+        "scopesSnapshot",
+        E::Diagnostics,
+        structured::SCOPES_SNAPSHOT,
+    ),
+    entry("regionGrants", E::ProcessState, structured::REGION_GRANTS),
+    entry(
+        "arrayAsReadOnlyCopy",
+        E::ManagedReadWrite,
+        structured::ARRAY_AS_READ_ONLY_COPY,
+    ),
 ];
 
 #[cfg(test)]
@@ -189,7 +253,8 @@ mod tests {
         names.sort_unstable();
         names.dedup();
         assert_eq!(names.len(), PRIMITIVES.len(), "no duplicate names");
-        assert_eq!(PRIMITIVES.len(), 39);
+        // 39 since M3, and the 19 rows of structured execution (ADR-018 J) since M4.0.
+        assert_eq!(PRIMITIVES.len(), 58);
         let registry =
             mt_interp::PrimitiveRegistry::with(&[mt_interp::primitives::PRIMITIVES, PRIMITIVES]);
         assert_eq!(registry.len(), kernel.len() + PRIMITIVES.len());
@@ -198,6 +263,45 @@ mod tests {
                 .lookup(entry.name.as_bytes())
                 .unwrap_or_else(|| panic!("{} is in the registry", entry.name));
             assert_eq!(registry.entry(index).effect, entry.effect);
+        }
+    }
+
+    #[test]
+    fn the_structured_rows_fail_into_their_method_bodies() {
+        // ADR-018 A.6, N: slice M4.0 registers the rows of J, each answering `Fail` until its
+        // stream lands, so a corpus method's body runs and says so.
+        let structured = &PRIMITIVES[39..];
+        assert_eq!(structured.first().map(|e| e.name), Some("scopeRun"));
+        assert_eq!(
+            structured.last().map(|e| e.name),
+            Some("arrayAsReadOnlyCopy")
+        );
+        let mut heap = mt_heap::Heap::new(mt_heap::HeapConfig::default());
+        let mut interp = Interpreter::new(&heap);
+        let mut process = mt_process::Process::new(
+            1,
+            mt_core::Oop::NULL,
+            mt_authority::AuthorityContext::new(
+                1,
+                mt_authority::RegionId(1),
+                mt_authority::SubdivisionId(3),
+            ),
+        );
+        process.stack.push(mt_core::Oop::NULL);
+        for entry in structured {
+            let call = PrimCall {
+                name: entry.name,
+                method_slot: 0,
+                selector_slot: 0,
+                base: 1,
+                arity: 0,
+            };
+            assert_eq!(
+                (entry.fun)(&mut interp, &mut heap, &mut process, &call),
+                Ok(PrimResult::Fail),
+                "{} fails into its body",
+                entry.name
+            );
         }
     }
 }

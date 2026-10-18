@@ -90,3 +90,12 @@ OwnedRegion >> isSealed [
 OwnedRegion >> printOn: aStream [
 	aStream nextPutAll: 'an OwnedRegion('; print: descriptor regionId; nextPut: $)
 ]
+
+{ #category : #inspecting }
+OwnedRegion >> grants [
+	"The ordinary grants currently lent from the region — mode, footprint kind, holder pid and
+	state — for its owner only (spec §4.16.7, ordinary authority inspection; ADR-018 K). Not
+	available before WS-A6."
+	<primitive: #regionGrants>
+	^ self error: 'OwnedRegion grants is not available yet (primitive #regionGrants, ADR-018 K)'
+]

@@ -319,6 +319,22 @@ Step 1 of the sequence, for M2. Everything the record left open, and what the im
   `crates/manytalk/tests/convert.rs`. The suite has 516 tests: 509 pass and the 7 exhaustion tests
   skip without `--features fault-injection` (7 of 7 pass with it).
 
+## Amendment (ADR-018 B.1, B.7, F.7, 2026-10-18)
+
+ADR-018 (M4's runtime interfaces, Proposed) fixes the request values this record left to M4:
+`BorrowRequest exclusive:`, `readOnly:`, `exclusive:delegation:`, `readOnly:delegation:`,
+`exclusiveEach:` (a disjoint plan) and `sequential:` (sequential lending), and `AllocationRequest
+into:named:`, `into:named:redelegationDepth:`, `fromLease:named:`,
+`fromLease:named:redelegationDepth:` and `withQuota:`; their fields are their equality keys, and a
+`CapturePlan`'s key holds its requests in plan order (`requestKey`), which answers open question 3;
+`CapturePlanBuilder` gains the request messages; the structured façades validate a plan for their
+operation (`asStructuredPlanFor:`, B.7) while `asIndependentPlan` is unchanged; open question 1 is
+answered by B.1, and question 4 by `Array >> asReadOnlyCopy` (F.7). *Slice M4.0* added the two
+request classes to `Kernel-Ownership` with every constructor above (values read by position,
+`mt_core::layout::borrow_request` and `allocation_request`) and registered `asReadOnlyCopy`
+failing into its body; `requestKey`, the builder messages and the façades' validation are
+WS-A6's and WS-F3's.
+
 ## Open questions
 
 - The read-only borrow constructor's name and the allocation limits' names (M4's record).

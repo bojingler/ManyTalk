@@ -916,7 +916,12 @@ fn a_reclaimed_actors_unit_stays_out_of_reach_of_the_slots_next_actor() {
     let (_, successor_regions, _) = s.actor(successor);
     let home = RegionId(successor_regions[0]);
     let home_tag = s.interp.authority.root_tag(home);
-    let turn = AuthorityContext::for_turn(u32::MAX - 1, home, SubdivisionId(home_tag.0), successor);
+    let turn = AuthorityContext::for_turn(
+        mt_core::Pid::LIMIT - 1,
+        home,
+        SubdivisionId(home_tag.0),
+        successor,
+    );
     assert_eq!(
         s.interp.authority.check(&turn, home_tag, Access::Write),
         Ok(())

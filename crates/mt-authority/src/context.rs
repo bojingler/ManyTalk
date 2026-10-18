@@ -1,7 +1,7 @@
 //! The per-process authority context: home domain, allocation-domain stack and the two
 //! per-operation tag-set caches (ADR-002).
 
-use mt_core::{ActorId, Tag};
+use mt_core::{ActorId, LeaseIdx, Tag};
 
 use crate::tables::{RegionId, SubdivisionId};
 
@@ -18,16 +18,30 @@ pub enum Access {
 }
 
 /// One entry of the allocation-domain stack: the region and subdivision fresh allocations are
-/// tagged with while it is selected.
+/// tagged with while it is selected, and the allocation lease the selection runs under, if any.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Selection {
     /// The destination region.
     pub region: RegionId,
     /// The subdivision whose tag fresh objects receive.
     pub subdivision: SubdivisionId,
+    /// The allocation lease selected through `AllocationDomain select:during:` (ADR-018 C.2,
+    /// A.7): `Interpreter::alloc_tag` dispatches such a selection to the lease branch, whose
+    /// quota charge and liveness check are WS-A8's; `None` for an explicit region.
+    pub lease: Option<LeaseIdx>,
 }
 
 impl Selection {
+    /// A selection of an explicit region (`OwnedRegion`'s control) or of a process's own
+    /// region: allocations take `subdivision`'s tag, no lease applies.
+    pub const fn region(region: RegionId, subdivision: SubdivisionId) -> Selection {
+        Selection {
+            region,
+            subdivision,
+            lease: None,
+        }
+    }
+
     /// The H1 tag of allocations under this selection.
     pub const fn tag(self) -> Tag {
         self.subdivision.tag()
@@ -45,8 +59,8 @@ impl Selection {
 /// context and empty caches (§13.2), so no verdict survives a turn.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AuthorityContext {
-    /// The owning process.
-    pub pid: u32,
+    /// The owning process (a 48-bit pid, ADR-018 A.1).
+    pub pid: u64,
     /// The actor whose turn this process runs, or `None` outside a turn (ADR-017 A.3). The id
     /// carries its slot's generation, so a turn's authority never extends to the regions of an
     /// earlier actor whose reclaimed slot the turn's actor reuses (ADR-017 amendment "M4 slice
@@ -69,14 +83,11 @@ const EMPTY: u32 = u32::MAX;
 impl AuthorityContext {
     /// A context for process `pid` whose home region is `region` with root subdivision
     /// `subdivision`. Both caches start empty; the home tag is admitted at the first access.
-    pub fn new(pid: u32, region: RegionId, subdivision: SubdivisionId) -> AuthorityContext {
+    pub fn new(pid: u64, region: RegionId, subdivision: SubdivisionId) -> AuthorityContext {
         AuthorityContext {
             pid,
             actor: None,
-            home: Selection {
-                region,
-                subdivision,
-            },
+            home: Selection::region(region, subdivision),
             alloc_stack: Vec::new(),
             cache_rd: [EMPTY; CACHE_WAYS],
             cache_wr: [EMPTY; CACHE_WAYS],
@@ -88,7 +99,7 @@ impl AuthorityContext {
     /// slow path admits every region of `Domain::Actor(actor)`. The only constructor that sets
     /// [`actor`](Self::actor). Both caches start empty.
     pub fn for_turn(
-        pid: u32,
+        pid: u64,
         region: RegionId,
         subdivision: SubdivisionId,
         actor: ActorId,
@@ -216,13 +227,10 @@ mod tests {
     #[test]
     fn selection_stack_push_pop_and_replace() {
         let mut c = AuthorityContext::new(1, RegionId(1), SubdivisionId(3));
-        let a = Selection {
-            region: RegionId(2),
-            subdivision: SubdivisionId(4),
-        };
+        let a = Selection::region(RegionId(2), SubdivisionId(4));
         let b = Selection {
-            region: RegionId(3),
-            subdivision: SubdivisionId(5),
+            lease: Some(LeaseIdx::new(1, 0)),
+            ..Selection::region(RegionId(3), SubdivisionId(5))
         };
         assert_eq!(c.alloc_tag(), Tag(3));
         assert!(!c.has_selection());
@@ -230,6 +238,11 @@ mod tests {
         assert_eq!((depth, c.alloc_tag()), (0, Tag(4)));
         c.push_selection(b);
         assert_eq!(c.alloc_tag(), Tag(5));
+        assert_eq!(
+            c.current_selection().lease,
+            Some(LeaseIdx::new(1, 0)),
+            "a lease selection (ADR-018 A.7)"
+        );
         c.restore_selection_depth(depth);
         assert_eq!(c.alloc_tag(), Tag(3));
         c.restore_selection_depth(depth);

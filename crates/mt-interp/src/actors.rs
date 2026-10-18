@@ -281,7 +281,7 @@ impl Interpreter {
             heap,
             message,
             actor_message::SENDER,
-            small(i64::from(sender.0)),
+            small(sender.as_small()),
         )?;
         Ok(message)
     }
@@ -394,10 +394,10 @@ impl Interpreter {
     /// endpoint first, so its claimer learns the outcome too. Answers whether the record was
     /// live.
     pub fn settle_record(&mut self, heap: &mut Heap, idx: ChildIdx, outcome: Settled) -> bool {
-        if let Some(mt_ledger::ResultMode::Transfer(ep)) =
-            self.ledger.with_child(idx, |r| r.result_mode)
+        if let Some((mt_ledger::ResultMode::Transfer(ep), pid)) =
+            self.ledger.with_child(idx, |r| (r.result_mode, r.pid))
         {
-            self.end_endpoint(heap, ep, &outcome);
+            self.end_endpoint(heap, ep, &outcome, pid);
         }
         let ledger = Arc::clone(&self.ledger);
         let sched = Arc::clone(&self.sched);
@@ -405,34 +405,34 @@ impl Interpreter {
         ledger.settle_child(
             idx,
             outcome,
-            |handle, outcome| interp.publish_outcome(heap, handle, outcome),
+            |handle, outcome, origin| interp.publish_outcome(heap, handle, outcome, origin),
             |waiters| sched.wake_all(waiters),
         )
     }
 
     /// The endpoint side of a transfer-mode request settled without publishing (ADR-017 D.1;
     /// allocation-free): a failed or cancelled producer flips a still-pending endpoint to
-    /// `Failed`/`Cancelled` with the description as its `RESULT` and wakes the claimers
-    /// (§4.19.3, §4.20.3); a terminal endpoint's record is freed now that its producer settled
-    /// (§4.20.4). The executor's `settle_endpoint` does the same for a turn that ran.
-    pub fn end_endpoint(&mut self, heap: &mut Heap, ep: mt_core::EndpointIdx, settled: &Settled) {
+    /// `Failed`/`Cancelled` with the description as its `RESULT` — and the origin of a packed
+    /// record as `ORIGIN`, `producer` being that of a packed cancellation (ADR-018 A.1) — and
+    /// wakes the claimers (§4.19.3, §4.20.3); a terminal endpoint's record is freed now that its
+    /// producer settled (§4.20.4). The executor's `settle_endpoint` does the same for a turn that
+    /// ran.
+    pub fn end_endpoint(
+        &mut self,
+        heap: &mut Heap,
+        ep: mt_core::EndpointIdx,
+        settled: &Settled,
+        producer: Pid,
+    ) {
         let ledger = Arc::clone(&self.ledger);
         let symbols = self.outcome_symbols;
         let nil = self.nil;
         let or_nil = |oop: Oop| if oop.is_null() { nil } else { oop };
+        let (payload, origin) = self.packed_outcome(settled, producer);
         let transition = match settled {
             Settled::Succeeded(_) => None,
-            Settled::Failed(description, minimal) => Some((
-                mt_ledger::EndpointState::Failed,
-                if description.is_null() {
-                    Oop::small_integer(minimal.pack()).unwrap_or(nil)
-                } else {
-                    *description
-                },
-            )),
-            Settled::Cancelled(description) => {
-                Some((mt_ledger::EndpointState::Cancelled, or_nil(*description)))
-            }
+            Settled::Failed(..) => Some((mt_ledger::EndpointState::Failed, payload)),
+            Settled::Cancelled(_) => Some((mt_ledger::EndpointState::Cancelled, payload)),
         };
         let mut waiters = None;
         let terminal = ledger
@@ -451,6 +451,7 @@ impl Interpreter {
                             or_nil(symbols.endpoint_state(state)),
                         );
                         let _ = rt_set_slot(heap, r.handle, transfer_receiver::RESULT, payload);
+                        let _ = rt_set_slot(heap, r.handle, transfer_receiver::ORIGIN, origin);
                     }
                     waiters = Some(std::mem::take(&mut r.waiters));
                 }
@@ -527,7 +528,9 @@ impl Interpreter {
         else {
             return Ok(fallback);
         };
-        let tag = self.alloc_tag(process);
+        let Ok(tag) = self.alloc_tag(process) else {
+            return Ok(fallback);
+        };
         let request = AllocRequest::pointers(class, cancellation_description::SLOT_COUNT)
             .with_tag(tag)
             .in_class(AllocationClass::Reporting);
@@ -546,7 +549,7 @@ impl Interpreter {
             heap,
             description,
             cancellation_description::ORIGIN,
-            small(i64::from(origin.0)),
+            small(origin.as_small()),
         )?;
         heap.set_tag(description, Tag::VALUE);
         Ok(description)
@@ -680,7 +683,7 @@ impl Interpreter {
                 }
             };
             let name = self.ledger.with_actor(aid, |r| r.name).unwrap_or(Oop::NULL);
-            rt_set_slot(heap, object, process_object::PID, small(i64::from(pid.0)))?;
+            rt_set_slot(heap, object, process_object::PID, small(pid.as_small()))?;
             if name.is_reference() {
                 rt_set_slot(heap, object, process_object::NAME, name)?;
             }
@@ -1087,7 +1090,10 @@ impl Interpreter {
         let Some((pool, band)) = ledger.with_actor(aid, |r| (r.pool, r.band)) else {
             return Ok(Err(Undelivered::Unavailable));
         };
-        let pid = Pid(self.sched.next_pid());
+        // The pid space spent (48 bits, ADR-018 A.1) refuses the delivery like exhaustion.
+        let Some(pid) = self.sched.next_pid().map(Pid) else {
+            return Ok(Err(Undelivered::Exhausted));
+        };
         let init = ChildInit {
             pid,
             handle: Oop::NULL,
@@ -1340,6 +1346,11 @@ pub fn prim_spawn(
             "the admission ledger has no child record left",
         );
     };
+    // The init message's pid, drawn before acceptance: the 48-bit space spent (ADR-018 A.1) is a
+    // resource failure, never a wrap.
+    let Some(pid) = interp.sched.next_pid().map(Pid) else {
+        return interp.actor_exhausted(heap, process, call, mark, "the pid space is exhausted");
+    };
     interp.ensure_outcome_symbols(heap, process)?;
     interp.ensure_actor_symbols(heap, process)?;
     // The objects, before acceptance (a failure here leaves nothing behind).
@@ -1411,14 +1422,13 @@ pub fn prim_spawn(
         heap,
         control,
         actor_control::PRINCIPAL,
-        small(i64::from(spawner.0)),
+        small(spawner.as_small()),
     )?;
     rt_set_slot(heap, control, actor_control::REFERENCE, reference)?;
     let region = interp
         .authority
         .create_region(mt_authority::Domain::Actor(aid));
     ledger.add_actor_region(aid, region.0);
-    let pid = Pid(interp.sched.next_pid());
     let init = ChildInit {
         pid,
         handle: Oop::NULL,
@@ -1662,8 +1672,17 @@ pub fn prim_send(
         };
         // The handle is filled in where the acceptance holds (inside the stop with envelopes,
         // whose start may wait for another worker's collection; the A4.7 review).
+        let Some(pid) = interp.sched.next_pid().map(Pid) else {
+            return interp.refuse_send(
+                heap,
+                process,
+                call,
+                mark,
+                Refusal::Exhausted("the pid space is exhausted"),
+            );
+        };
         let init = ChildInit {
-            pid: Pid(interp.sched.next_pid()),
+            pid,
             handle: Oop::NULL,
             requested: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             hash: 0,
@@ -1810,7 +1829,8 @@ impl Interpreter {
         process: &Process,
         receiver: Oop,
     ) -> Result<mt_core::EndpointIdx, Refusal> {
-        if rt_int(heap, receiver, transfer_receiver::RECIPIENT).ok() != Some(i64::from(process.pid))
+        if rt_int(heap, receiver, transfer_receiver::RECIPIENT).ok()
+            != Some(Pid(process.pid).as_small())
         {
             return Err(Refusal::WellKnown(
                 well_known_classes::OWNERSHIP_ERROR,
@@ -2224,7 +2244,7 @@ pub fn prim_current_control(
         heap,
         control,
         actor_control::PRINCIPAL,
-        small(i64::from(process.pid)),
+        small(Pid(process.pid).as_small()),
     )?;
     rt_set_slot(heap, control, actor_control::REFERENCE, reference)?;
     Ok(PrimResult::Return(control))
@@ -2269,7 +2289,7 @@ impl Interpreter {
             return None;
         }
         let aid = read_actor_id(heap, oop, actor_control::ACTOR)?;
-        let principal = Pid(u32::try_from(rt_int(heap, oop, actor_control::PRINCIPAL).ok()?).ok()?);
+        let principal = Pid::from_small(rt_int(heap, oop, actor_control::PRINCIPAL).ok()?)?;
         Some((aid, principal))
     }
 

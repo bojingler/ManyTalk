@@ -474,7 +474,7 @@ pub fn processes_snapshot(
             None => interp.nil,
         };
         let row = interp.scratch.pop().expect("pushed above");
-        rt_set_slot(heap, row, 0, small(i64::from(info.pid.0)))?;
+        rt_set_slot(heap, row, 0, small(info.pid.as_small()))?;
         rt_set_slot(heap, row, 1, interp.scratch[mark + i])?;
         rt_set_slot(heap, row, 2, small(i64::from(info.band)))?;
         rt_set_slot(heap, row, 4, wait)?;
@@ -674,7 +674,7 @@ pub fn child_create(
         {
             return Ok(PrimResult::Fail);
         }
-        if rt_int(heap, transfer, transfer_receiver::RECIPIENT)? != i64::from(process.pid) {
+        if rt_int(heap, transfer, transfer_receiver::RECIPIENT)? != Pid(process.pid).as_small() {
             return interp.signal_well_known_from_primitive(
                 heap,
                 process,
@@ -738,7 +738,16 @@ pub fn child_create(
     // 1. The capture plan (D.1) and the boundary-validated one-shot template (D.2) through the
     //    engine safe callables use, with `Recipient::Child` and a lexical `^` admitted. Nothing
     //    is allocated before every validation has passed, so a rejection leaves no handle.
-    let child_pid = Pid(interp.sched.next_pid());
+    // The pid space spent (48 bits, ADR-018 A.1) is a resource failure before any effect.
+    let Some(child_pid) = interp.sched.next_pid().map(Pid) else {
+        return interp.signal_well_known_from_primitive(
+            heap,
+            process,
+            call,
+            well_known_classes::RESOURCE_EXHAUSTED,
+            "the pid space is exhausted",
+        );
+    };
     let plan = match capture::resolve_plan(interp, heap, closure, call.arg(process, 0))? {
         Ok(plan) => plan,
         Err(PlanError::Borrowing | PlanError::Allocating) => {
@@ -898,7 +907,7 @@ pub fn child_create(
         ledger.settle_child(
             idx,
             failed,
-            |handle, outcome| interp_ref.publish_outcome(heap, handle, outcome),
+            |handle, outcome, origin| interp_ref.publish_outcome(heap, handle, outcome, origin),
             |waiters| sched.wake_all(waiters),
         );
         let answer = interp.scratch[if controlled { mark + 2 } else { mark + 1 }];
@@ -943,7 +952,7 @@ impl Interpreter {
                 mt_heap::AllocRequest::pointers(class, process_object::SLOT_COUNT).with_tag(tag);
             let mut roots: [&mut dyn Roots; 2] = [creator, &mut child];
             let object = self.alloc_rooted(heap, &mut roots, request)?;
-            rt_set_slot(heap, object, process_object::PID, small(i64::from(pid.0)))?;
+            rt_set_slot(heap, object, process_object::PID, small(pid.as_small()))?;
             rt_set_slot(
                 heap,
                 object,
@@ -976,7 +985,7 @@ impl Interpreter {
 // --- the control handle (C.4 `taskObservation`, `taskCancel`) ---
 
 fn task_principal_ok(heap: &Heap, task: Oop, process: &Process) -> bool {
-    rt_int(heap, task, task_object::PRINCIPAL).is_ok_and(|p| p == i64::from(process.pid))
+    rt_int(heap, task, task_object::PRINCIPAL).is_ok_and(|p| p == Pid(process.pid).as_small())
 }
 
 /// `Task >> observation` (principal only).

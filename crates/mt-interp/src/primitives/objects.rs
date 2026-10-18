@@ -354,7 +354,7 @@ pub fn shallow_copy(
     let len = interp.logical_len(heap, receiver);
     let request = AllocRequest::new(heap.class_index(receiver), heap.format(receiver), len)
         .in_branch(heap.branch(receiver))
-        .with_tag(interp.alloc_tag(process));
+        .with_tag(interp.alloc_tag(process)?);
     let copy = interp.alloc(heap, process, request)?;
     let receiver = call.receiver(process);
     match heap.format(receiver) {
@@ -426,7 +426,7 @@ fn new_instance(
     {
         return Ok(PrimResult::Fail);
     }
-    let tag = interp.alloc_tag(process);
+    let tag = interp.alloc_tag(process)?;
     if interp.authority.is_sealed(tag) {
         return Ok(PrimResult::Fail);
     }
@@ -1064,7 +1064,7 @@ pub fn value_from_fields(
     if let Err(f) = read_arguments(interp, heap, process, fields, expected) {
         return Ok(fault(interp, heap, process, call, f));
     }
-    let tag = interp.alloc_tag(process);
+    let tag = interp.alloc_tag(process)?;
     let object = interp.alloc_instance(heap, process, index, 0, tag)?;
     let fields = call.arg(process, 0);
     for i in 0..expected {

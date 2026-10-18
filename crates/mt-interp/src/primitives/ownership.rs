@@ -80,7 +80,7 @@ pub fn region_create(
     if let Some(actor) = principal.actor {
         interp.ledger.add_actor_region(actor, region.0);
     }
-    let tag = interp.alloc_tag(process);
+    let tag = interp.alloc_tag(process)?;
     let mark = interp.scratch.len();
     let descriptor = interp.alloc_instance(heap, process, descriptor_class, 0, tag)?;
     if heap.len(descriptor) < region_descriptor_object::PLACEHOLDER_REGION_ID + 1 {
@@ -250,10 +250,7 @@ pub fn allocation_domain_select(
     if !Principal::of(&process.authority).holds(record.domain) || record.sealed.is_some() {
         return Ok(PrimResult::Fail);
     }
-    let selection = Selection {
-        region,
-        subdivision: SubdivisionId(interp.authority.root_tag(region).0),
-    };
+    let selection = Selection::region(region, SubdivisionId(interp.authority.root_tag(region).0));
     process.authority.set_selection(Some(selection));
     match process.alloc_authorities.last_mut() {
         Some(top) => *top = authority,
@@ -411,7 +408,7 @@ fn new_descriptor(
     let descriptor = interp.alloc(
         heap,
         process,
-        AllocRequest::pointers(class, fd::PLACEHOLDER_NAMED_SLOTS + 1).with_tag(Tag::RUNTIME),
+        AllocRequest::pointers(class, fd::PLACEHOLDER_SLOT_COUNT).with_tag(Tag::RUNTIME),
     )?;
     let (control, target, parts, kind) = (
         interp.scratch[mark],
@@ -454,6 +451,8 @@ fn new_descriptor(
         fd::PLACEHOLDER_FOOTPRINT_ID,
         small(i64::from(spec.id.0)),
     )?;
+    // A registration has no issuing lease (ADR-018 A.2; temporary footprints are WS-A8's).
+    rt_set_slot(heap, descriptor, fd::PLACEHOLDER_LEASE, nil)?;
     // Immutable-content identity object (the corpus accessors are plain slot reads).
     heap.set_tag(descriptor, Tag::VALUE);
     Ok(descriptor)
@@ -1003,4 +1002,74 @@ pub fn basic_resize(
         }
     }
     Ok(PrimResult::Return(receiver))
+}
+
+// --- Leases, footprints and grants of structured execution (ADR-018 B, C, K; slice M4.0) ---
+//
+// Registered by `mt_facilities::structured` (ADR-018 J) and failing into their method bodies
+// until WS-A6 (borrows, returns, whole-region and shared-storage footprints, grants) and WS-A8
+// (allocation leases, temporary footprints) fill them; the corpus already sends them.
+
+/// `BorrowLease >> return`, `AllocationLease >> return` (`leaseReturn`, ADR-018 B.6): the
+/// holder's explicit return, after every lease issued beneath it. Fails into its body until
+/// WS-A6.
+pub fn lease_return(_: &mut Interpreter, _: &mut Heap, _: &mut Process, _: &PrimCall) -> Out {
+    Ok(PrimResult::Fail)
+}
+
+/// `isReturned`, `footprint`, `destination`, `remainingRedelegationDepth` of a lease
+/// (`leaseState`, ADR-018 B.2, C.5). Fails into its body until WS-A6 and WS-A8.
+pub fn lease_state(_: &mut Interpreter, _: &mut Heap, _: &mut Process, _: &PrimCall) -> Out {
+    Ok(PrimResult::Fail)
+}
+
+/// `AllocationLease >> temporaryDisjointRangesOf:specifications:`, `temporarySlotsOf:indices:`
+/// (`leaseTemporaryFootprints`, ADR-018 C.7). Fails into its body until WS-A8.
+pub fn lease_temporary_footprints(
+    _: &mut Interpreter,
+    _: &mut Heap,
+    _: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    Ok(PrimResult::Fail)
+}
+
+/// `FootprintDescriptor >> release` (`footprintRelease`, ADR-018 C.7). Fails into its body
+/// until WS-A8.
+pub fn footprint_release(_: &mut Interpreter, _: &mut Heap, _: &mut Process, _: &PrimCall) -> Out {
+    Ok(PrimResult::Fail)
+}
+
+/// `RegionControl >> wholeRegionFootprint` (`regionWholeFootprint`, ADR-018 B.3). Fails into
+/// its body until WS-A6.
+pub fn region_whole_footprint(
+    _: &mut Interpreter,
+    _: &mut Heap,
+    _: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    Ok(PrimResult::Fail)
+}
+
+/// `SharedStorageControl >> footprint` (`sharedStorageFootprint`, ADR-018 B.5). Fails into its
+/// body until WS-A6.
+pub fn shared_storage_footprint(
+    _: &mut Interpreter,
+    _: &mut Heap,
+    _: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    Ok(PrimResult::Fail)
+}
+
+/// `RuntimeDiagnostics class >> leases` (`leasesSnapshot`, ADR-018 K). Fails into its body
+/// until WS-A6.
+pub fn leases_snapshot(_: &mut Interpreter, _: &mut Heap, _: &mut Process, _: &PrimCall) -> Out {
+    Ok(PrimResult::Fail)
+}
+
+/// `OwnedRegion >> grants` (`regionGrants`, ADR-018 K: ordinary authority inspection, §4.16.7).
+/// Fails into its body until WS-A6.
+pub fn region_grants(_: &mut Interpreter, _: &mut Heap, _: &mut Process, _: &PrimCall) -> Out {
+    Ok(PrimResult::Fail)
 }

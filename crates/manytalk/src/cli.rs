@@ -67,6 +67,11 @@ Runtime options (before or after the command; ADR-011 A):
   --ledger-actors <n>       admission-ledger capacity for actor records: the actors that
                             exist at once (default 4096; a terminated actor's record is
                             reclaimed once nothing refers to it, ADR-017)
+  --ledger-leases <n>       admission-ledger capacity for lease records: the borrows and
+                            allocation leases alive at once (default 16384, ADR-018 A.5)
+  --ledger-aggregates <n>   admission-ledger capacity for scope records with their
+                            aggregates: the task scopes, parallel collections and reductions
+                            alive at once (default 4096, ADR-018 A.5)
   --secondary-pool <n>      configure the secondary pool (§6.6; `Task execute:on: #secondary`):
                             under the parallel executor <n> worker threads of its own beside
                             the default pool's; the reference executor's one worker serves both
@@ -327,6 +332,16 @@ fn parse_runtime_flag(
             runtime.capacities.actors =
                 u32::try_from(parse_u64(&value(args, i, "--ledger-actors")?)?)
                     .map_err(|_| "--ledger-actors is too large".to_string())?;
+        }
+        "--ledger-leases" => {
+            runtime.capacities.leases =
+                u32::try_from(parse_u64(&value(args, i, "--ledger-leases")?)?)
+                    .map_err(|_| "--ledger-leases is too large".to_string())?;
+        }
+        "--ledger-aggregates" => {
+            runtime.capacities.aggregates =
+                u32::try_from(parse_u64(&value(args, i, "--ledger-aggregates")?)?)
+                    .map_err(|_| "--ledger-aggregates is too large".to_string())?;
         }
         "--secondary-pool" => {
             let text = value(args, i, "--secondary-pool")?;
@@ -1090,6 +1105,10 @@ mod tests {
             "10",
             "--ledger-actors",
             "12",
+            "--ledger-leases",
+            "14",
+            "--ledger-aggregates",
+            "16",
             "--secondary-pool",
             "2",
         ]))
@@ -1109,6 +1128,8 @@ mod tests {
         assert_eq!(test.runtime.capacities.children, 100);
         assert_eq!(test.runtime.capacities.endpoints, 10);
         assert_eq!(test.runtime.capacities.actors, 12);
+        assert_eq!(test.runtime.capacities.leases, 14);
+        assert_eq!(test.runtime.capacities.aggregates, 16);
         let command = parse(&args(&["run", "--seed", "9", "--eval", "x"])).unwrap();
         assert!(matches!(command, Command::Run(ref r) if r.runtime.seed == 9));
         let command = parse(&args(&["serve", "--seed", "3"])).unwrap();

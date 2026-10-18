@@ -48,6 +48,21 @@
 //! result must be admissible for *repeated* sharing (§9.4) and a child cannot own anything
 //! before it exists. The engine allocates nothing on the heap, so the oops it holds stay valid
 //! for the whole walk.
+//!
+//! **A retired tag classifies as its region did** (ADR-018 G.3): an object whose tag lies below
+//! the tables' high-water mark without a record answers `ActorOwned` when its region belonged to
+//! an actor and `ProcessOwned` (`Indeterminate` for an assessment) otherwise, as an unknown tag
+//! always has, so retirement is never observable here.
+//!
+//! **Structured execution** (ADR-018 A.7, B.4; slice M4.0) adds three entry points whose
+//! callers never change while WS-A6 and WS-A8 complete them: [`Recipient::Owner`], the store
+//! validation under a lease — immediates, values, shared and protocol objects and identity
+//! objects of that very domain pass, the last without the walk descending —; [`validate_result`],
+//! the result of a structured child judged for its invoker — interim: the verdicts of
+//! [`Recipient::Child`] plus the invoker's own domain; WS-A6 adds the invoker's borrow coverage,
+//! WS-A8 the fresh-storage ancestry —; and [`validate_structured`], a structured child's
+//! captures, arguments and bindings — interim: the verdicts of [`Recipient::Child`]; WS-A6 lets a
+//! reference into a footprint the accepted plan grants the child pass and stop the walk.
 
 use std::collections::HashSet;
 
@@ -55,7 +70,7 @@ use mt_core::layout::{IMAGE_SHARED_TAG, well_known_classes as w};
 use mt_core::{ActorId, ClassIndex, Oop, Pid, Tag};
 use mt_heap::Heap;
 
-use crate::tables::{AuthorityTables, Domain, RegionId};
+use crate::tables::{AuthorityTables, Domain, FootprintId, Principal, RegionId, RetiredKind};
 
 /// The deepest nesting of value representations the walk follows before answering
 /// [`Violation::TooDeep`].
@@ -93,6 +108,15 @@ pub enum Recipient {
         /// The assessing process.
         by: Pid,
     },
+    /// A store under a lease into storage of this domain (ADR-018 B.4 step 5, C.3): borrowed
+    /// storage of the domain's owner, or fresh storage of an allocation lease whose destination
+    /// the domain owns. What a lease installs belongs to the destination's graph, so the test is
+    /// of the stored reference's domain: immediates, values whose identity references pass,
+    /// shared and protocol objects, and identity objects of that very domain pass — the last
+    /// without the walk descending, which is sound because every reference that ever enters such
+    /// storage is validated so; a reference into the writer's own private region or any other
+    /// domain fails before the store (§4.21.7; F-34.3-092, F-34.3-096).
+    Owner(Domain),
 }
 
 /// The admissibility mode (§7.5).
@@ -217,6 +241,14 @@ impl BoundaryKinds {
                 w::SHARED_STORAGE_CONTROL,
                 w::OWNED_REGION,
                 w::ACTOR_CONTROL,
+                // ADR-018 A.2: a task-scope handle is owner-bound (§8.11.2), and so are its
+                // results and the authority handles of structured children; a lease is usable
+                // only by its designated execution (§7.5).
+                w::TASK_SCOPE,
+                w::SCOPED_RESULT,
+                w::CHILD_AUTHORITY,
+                w::BORROW_LEASE,
+                w::ALLOCATION_LEASE,
             ]),
             // An accepted message never leaves the runtime (ADR-017 A.1).
             reject: collect(&[w::SHARED_STORAGE, w::ACTOR_MESSAGE]),
@@ -325,6 +357,14 @@ fn classify(
     // 5. The owning domain decides.
     let region = tables.region_of_tag(tag);
     let domain = region.and_then(|r| tables.region(r)).map(|r| r.domain);
+    // A store under a lease (ADR-018 B.4 step 5): an identity object of the destination's very
+    // domain passes and stops the walk.
+    if let (Recipient::Owner(owner), Some(d)) = (recipient, domain)
+        && owner == d
+        && matches!(d, Domain::Process(_) | Domain::Actor(_))
+    {
+        return Ok(Next::Stop);
+    }
     match domain {
         Some(Domain::Shared) => Ok(Next::Stop),
         Some(Domain::Process(owner)) => {
@@ -360,9 +400,14 @@ fn classify(
             Some(class) => Violation::Runtime(class),
             None => Violation::Indeterminate,
         }),
-        None => match recipient {
-            Recipient::Assessment { .. } => Err(Violation::Indeterminate),
-            _ => Err(Violation::ProcessOwned { tag }),
+        // An unknown or retired tag (ADR-018 G.3): a retired actor tag classifies as its region
+        // did, actor-owned; anything else as an unknown tag always has.
+        None => match tables.retired_tag_kind(tag) {
+            Some(RetiredKind::Actor) => Err(Violation::ActorOwned),
+            Some(RetiredKind::Process) | None => match recipient {
+                Recipient::Assessment { .. } => Err(Violation::Indeterminate),
+                _ => Err(Violation::ProcessOwned { tag }),
+            },
         },
     }
 }
@@ -441,6 +486,71 @@ pub fn validate_in(
         }
     }
     Ok(())
+}
+
+/// One footprint an accepted plan grants a structured child (ADR-018 B.4, A.7), as
+/// [`validate_structured`] reads it: the registration, the target of a range (identity-confirmed,
+/// B.2: an identity hash alone is not unique; `Oop::NULL` for any other footprint) and whether
+/// the grant is read-only — a read-only footprint granted to every invocation covers each of
+/// them. Built before acceptance from the plan's requests.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CoveredFootprint {
+    /// The registered footprint.
+    pub footprint: FootprintId,
+    /// The target object of a range footprint, or `Oop::NULL`.
+    pub target: Oop,
+    /// Whether the grant is read-only.
+    pub read_only: bool,
+}
+
+/// Validates the result of a structured child for its `invoker` (ADR-018 B.4, E.7, F.4): judged
+/// by the invoker's authority as it will be once the child's grants are returned. Values,
+/// shareable and protocol objects pass, and so does an identity object whose storage the invoker
+/// may then access.
+///
+/// **Interim verdict of slice M4.0** (A.7): the verdicts of [`Recipient::Child`] plus the
+/// invoker's own domain — its process's, or its actor's during a turn — whose identity objects
+/// pass without the walk descending. WS-A6 (A6.2) adds the storage the invoker's borrow leases
+/// cover and WS-A8 the fresh storage whose subdivision descends from a lease the invoker holds
+/// (the ancestry walk); callers never change.
+pub fn validate_result(
+    heap: &Heap,
+    tables: &crate::shared_tables::SharedTables,
+    root: Oop,
+    invoker: Principal,
+) -> Result<(), Violation> {
+    validate(
+        heap,
+        tables,
+        root,
+        Recipient::Owner(invoker.domain()),
+        Mode::RepeatedSharing,
+    )
+}
+
+/// Validates a structured child's captures, arguments and dynamic bindings (ADR-018 B.4, F.2,
+/// E.9): the verdicts of [`Recipient::Child`], except that a reference whose storage lies in a
+/// footprint of `coverage` — what the accepted plan grants that child, read-only footprints
+/// granted to every invocation included — passes and stops the walk (§6.8.7, §7.2 "scoped
+/// borrow").
+///
+/// **Interim verdict of slice M4.0** (A.7): the verdicts of [`Recipient::Child`]; `coverage` is
+/// not consulted until WS-A6 (A6.2) adds grant coverage. Callers never change.
+pub fn validate_structured(
+    heap: &Heap,
+    tables: &crate::shared_tables::SharedTables,
+    root: Oop,
+    child: Pid,
+    coverage: &[CoveredFootprint],
+) -> Result<(), Violation> {
+    let _ = coverage;
+    validate(
+        heap,
+        tables,
+        root,
+        Recipient::Child(child),
+        Mode::RepeatedSharing,
+    )
 }
 
 /// Pushes the fields of `oop` that the walk must judge. A reference-free part is admissible as
@@ -951,5 +1061,186 @@ mod tests {
                 .contains("asSafeCallable or asSafeCallableUnder:")
         );
         assert_eq!(w.tag_a(), Tag(FIRST_DYNAMIC_TAG));
+    }
+
+    #[test]
+    fn stores_under_a_lease_admit_the_destination_domain_only() {
+        // ADR-018 B.4 step 5, A.7: Recipient::Owner tests the stored reference's domain; an
+        // identity object of that very domain passes without the walk descending.
+        let mut w = World::new();
+        let (tag_a, tag_b) = (w.tag_a(), w.tag_b());
+        let in_b = w.object(THING, tag_b, &[]);
+        let in_a = w.object(THING, tag_a, &[in_b]);
+        let owner_a = Recipient::Owner(Domain::Process(1));
+        let check = |w: &World, root| w.check(root, owner_a, Mode::RepeatedSharing);
+        assert_eq!(check(&w, Oop::small_integer(7).unwrap()), Ok(()));
+        assert_eq!(
+            check(&w, in_a),
+            Ok(()),
+            "the destination's own object stops"
+        );
+        assert_eq!(
+            check(&w, in_b),
+            Err(Violation::ProcessOwned { tag: tag_b }),
+            "a private object of another process, the writer's own included"
+        );
+        let leaking_value = w.value(&[in_b]);
+        assert_eq!(
+            check(&w, leaking_value),
+            Err(Violation::ProcessOwned { tag: tag_b })
+        );
+        let value = w.value(&[in_a]);
+        assert_eq!(
+            check(&w, value),
+            Ok(()),
+            "a value of the destination's objects"
+        );
+        let future = w.object(FUTURE, Tag::RUNTIME, &[]);
+        assert_eq!(check(&w, future), Ok(()), "a protocol object");
+        let task = w.object(TASK, Tag::RUNTIME, &[]);
+        assert_eq!(check(&w, task), Err(Violation::OwnerBound(class(TASK))));
+        let shared = w.object(THING, Tag(IMAGE_SHARED_TAG), &[in_b]);
+        assert_eq!(check(&w, shared), Ok(()), "shared storage stops the walk");
+        let (old, new) = (ActorId::new(3, 0), ActorId::new(3, 1));
+        let actor = w.tables.create_region(Domain::Actor(old));
+        let in_actor = w.object(THING, w.tables.root_tag(actor), &[in_b]);
+        assert_eq!(
+            w.check(
+                in_actor,
+                Recipient::Owner(Domain::Actor(old)),
+                Mode::RepeatedSharing
+            ),
+            Ok(()),
+            "a turn's lease into its actor's region"
+        );
+        for other in [Domain::Actor(new), Domain::Process(1)] {
+            assert_eq!(
+                w.check(in_actor, Recipient::Owner(other), Mode::RepeatedSharing),
+                Err(Violation::ActorOwned)
+            );
+        }
+        let escrow = w.tables.create_region(Domain::Escrow);
+        let in_escrow = w.object(THING, w.tables.root_tag(escrow), &[]);
+        assert_eq!(
+            w.check(
+                in_escrow,
+                Recipient::Owner(Domain::Escrow),
+                Mode::RepeatedSharing
+            ),
+            Err(Violation::Escrowed),
+            "only a process or actor domain is ever a destination"
+        );
+    }
+
+    #[test]
+    fn retired_tags_classify_as_their_regions_did() {
+        // ADR-018 G.3: retirement keeps one kind bit per tag, so every recipient but the gone
+        // owner itself gets the verdict it got before.
+        let mut w = World::new();
+        let actor = w.tables.create_region(Domain::Actor(ActorId::new(5, 0)));
+        let in_actor = w.object(THING, w.tables.root_tag(actor), &[]);
+        let in_b = w.object(THING, w.tag_b(), &[]);
+        let recipients = [
+            (Recipient::Shared, Mode::RepeatedSharing),
+            (Recipient::Repeated, Mode::RepeatedSharing),
+            (Recipient::Child(Pid(9)), Mode::RepeatedSharing),
+            (Recipient::Actor(ActorId::new(1, 0)), Mode::RepeatedSharing),
+            (Recipient::Owner(Domain::Process(1)), Mode::RepeatedSharing),
+            (Recipient::Assessment { by: Pid(1) }, Mode::RepeatedSharing),
+            (Recipient::Assessment { by: Pid(1) }, Mode::Transfer),
+        ];
+        let verdicts = |w: &World| {
+            recipients.map(|(recipient, mode)| {
+                (
+                    w.check(in_actor, recipient, mode),
+                    w.check(in_b, recipient, mode),
+                )
+            })
+        };
+        let before = verdicts(&w);
+        assert!(w.tables.retire_region(actor) && w.tables.retire_region(w.b));
+        assert_eq!(verdicts(&w), before);
+    }
+
+    #[test]
+    fn structured_entry_points_answer_their_interim_verdicts() {
+        // ADR-018 A.7: validate_result is Recipient::Child plus the invoker's own domain;
+        // validate_structured is Recipient::Child, its coverage not yet consulted.
+        let mut w = World::new();
+        let (tag_a, tag_b) = (w.tag_a(), w.tag_b());
+        let in_a = w.object(THING, tag_a, &[]);
+        let in_b = w.object(THING, tag_b, &[]);
+        let value_a = w.value(&[in_a]);
+        let closure = w.object(CLOSURE, tag_a, &[]);
+        let actor = w.tables.create_region(Domain::Actor(ActorId::new(2, 0)));
+        let in_actor = w.object(THING, w.tables.root_tag(actor), &[]);
+        let child_verdicts = [in_a, in_b, value_a, closure, in_actor]
+            .map(|root| w.check(root, Recipient::Child(Pid(9)), Mode::RepeatedSharing));
+        let World {
+            heap,
+            mut tables,
+            kinds,
+            ..
+        } = w;
+        tables.set_boundary_kinds(kinds);
+        let tables = crate::shared_tables::SharedTables::from_tables(tables);
+        let invoker = Principal::process(1);
+        assert_eq!(validate_result(&heap, &tables, in_a, invoker), Ok(()));
+        assert_eq!(validate_result(&heap, &tables, value_a, invoker), Ok(()));
+        assert_eq!(
+            validate_result(&heap, &tables, in_b, invoker),
+            Err(Violation::ProcessOwned { tag: tag_b }),
+            "a child-private result"
+        );
+        assert_eq!(
+            validate_result(&heap, &tables, closure, invoker),
+            Err(Violation::OrdinaryClosure)
+        );
+        let turn = Principal {
+            pid: 4,
+            actor: Some(ActorId::new(2, 0)),
+        };
+        assert_eq!(validate_result(&heap, &tables, in_actor, turn), Ok(()));
+        assert_eq!(
+            validate_result(&heap, &tables, in_a, turn),
+            Err(Violation::ProcessOwned { tag: tag_a })
+        );
+        let coverage = [CoveredFootprint {
+            footprint: FootprintId(0),
+            target: in_a,
+            read_only: true,
+        }];
+        let structured = [in_a, in_b, value_a, closure, in_actor]
+            .map(|root| validate_structured(&heap, &tables, root, Pid(9), &coverage));
+        assert_eq!(structured, child_verdicts);
+        assert_eq!(
+            validate_structured(&heap, &tables, Oop::small_integer(1).unwrap(), Pid(9), &[]),
+            Ok(())
+        );
+    }
+
+    #[test]
+    fn structured_handles_are_owner_bound() {
+        // ADR-018 A.2: TaskScope, ScopedResult, ChildAuthority, BorrowLease and AllocationLease.
+        let positions = [
+            w::TASK_SCOPE,
+            w::SCOPED_RESULT,
+            w::CHILD_AUTHORITY,
+            w::BORROW_LEASE,
+            w::ALLOCATION_LEASE,
+        ];
+        let lookup = |position: usize| -> Option<ClassIndex> {
+            positions
+                .iter()
+                .position(|&p| p == position)
+                .map(|i| class(i + 20))
+        };
+        let kinds = BoundaryKinds::from_well_known(&lookup);
+        assert_eq!(
+            kinds.owner_bound,
+            (20..25).map(class).collect::<Vec<_>>(),
+            "every one of them, and nothing else"
+        );
+        assert!(kinds.pass.is_empty() && kinds.reject.is_empty());
     }
 }

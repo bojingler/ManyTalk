@@ -23,8 +23,9 @@
 //!   (`future_object`); [`Ledger::settle_child`] publishes the outcome into the handle through
 //!   a caller-supplied writer, drains the waiters through a caller-supplied waker and frees the
 //!   record, all inside a [`NoAllocZone`].
-//! - [`MinimalFailure`] packs into 56 bits, so a handle's `OUTCOME` can carry it as a
-//!   SmallInteger when nothing can be allocated (§27.6.4).
+//! - [`MinimalFailure`] packs into 24 bits — category, reason, flags — so a handle's `OUTCOME`
+//!   can carry it as a SmallInteger when nothing can be allocated (§27.6.4); its origin, a 48-bit
+//!   pid since M4.0, travels unpacked in the handle's `ORIGIN` slot (ADR-018 A.1).
 //! - The fault hook of ADR-011 G: [`check`] with the explicit `(point, class, operation)` at
 //!   every allocation site; [`Ledger::check`] additionally logs the attempt
 //!   ([`Ledger::attempts`]) so a test can assert what was *not* attempted after an injected
@@ -43,6 +44,13 @@
 //!   machinery above. A terminated actor's record is reclaimed once nothing holds it, and its
 //!   slot is reused under the next generation, so an [`mt_core::ActorId`] is a slot and a
 //!   generation like a [`ChildIdx`] (ADR-017 amendment "M4 slice 0").
+//! - The vocabulary of structured execution (ADR-018 A.5, slice M4.0; declarations only):
+//!   [`LeaseRecord`] with its [`LeaseKind`], [`GrantClass`], [`LeaseState`], [`Holder`] and
+//!   [`Issuer`] (module `leases`, B.2), [`ScopeRecord`] with its inline [`Aggregate`] (module
+//!   `scopes`, E.2, D.5), the capacities [`Capacities::leases`] and [`Capacities::aggregates`]
+//!   (`--ledger-leases`, `--ledger-aggregates`) and the widened [`Plan`], whose lease and scope
+//!   counts [`Ledger::reserve`] commits against them. WS-A6 and WS-A8 add the lease slab, WS-F3
+//!   the scope slab; nothing accepts a lease or a scope record yet.
 //!
 //! # Invariants maintained
 //!
@@ -61,6 +69,8 @@
 //!   (the executor) supplies, which keeps the layering of `docs/development.md`.
 
 mod actors;
+mod leases;
+mod scopes;
 
 use std::cell::Cell;
 use std::fmt;
@@ -70,12 +80,19 @@ use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU32, AtomicU64, AtomicUsize,
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use mt_core::{ActorId, ChildIdx, EndpointIdx, ErrorCategory, ObjectId, Oop, Pid, PoolId};
-pub use mt_core::{AllocationClass, FaultOperation, InjectionPoint, NoAllocZone};
+pub use mt_core::{
+    AllocationClass, FaultOperation, InjectionPoint, LeaseIdx, NoAllocZone, ScopeIdx,
+};
 
 use actors::ActorTable;
 pub use actors::{
     Accepted, ActorInit, ActorRecord, ActorReservation, ActorState, Admission, Close, MessageKind,
     PendingAdmission, Queued, Refused, TurnEnd,
+};
+pub use leases::{GrantClass, Holder, Issuer, LeaseKind, LeaseRecord, LeaseState};
+pub use scopes::{
+    AGGREGATE_ENTRIES, Aggregate, CancelInfo, FailureEntry, PositionState, RecordedOutcome,
+    ScopeKind, ScopeRecord, ScopeState,
 };
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -481,10 +498,15 @@ pub mod flags {
     pub const MORE_FAILURES: u8 = 4;
 }
 
-/// The no-allocation failure record of §27.6.4 (ADR-011 C.3): 16 bytes, no references.
-/// [`pack`](Self::pack) fits category, reason, flags and origin into 56 bits — a non-negative
-/// SmallInteger — for the `OUTCOME` slot of a handle when no description could be allocated;
-/// `position` is a per-aggregate detail (M4) that the packed form drops.
+/// The no-allocation failure record of §27.6.4 (ADR-011 C.3): 24 bytes, no references.
+/// [`pack`](Self::pack) fits category, reason and flags into 24 bits — a non-negative
+/// SmallInteger — for the `OUTCOME` slot of a handle when no description could be allocated.
+/// Neither the `origin` nor the `position` is packed (ADR-018 A.1, the second review): the origin
+/// is a 48-bit pid since M4.0, which with the origin at bit 24 would need 72 bits where a
+/// SmallInteger holds 62, so every handle whose outcome slot can hold a packed record carries the
+/// origin in an `ORIGIN` slot beside it, written by settlement with the outcome; the position is
+/// a per-aggregate detail (D.5). Repacking all 62 bits would fit but leave no spare bit for
+/// M5–M8.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 #[repr(C)]
 pub struct MinimalFailure {
@@ -496,18 +518,18 @@ pub struct MinimalFailure {
     pub flags: u8,
     /// Padding.
     pub _pad: u8,
-    /// Where the failure arose: an opaque origin code (the pid in M2).
-    pub origin: u32,
-    /// Position within an aggregate (M4), not packed.
+    /// Where the failure arose: the pid of the failing process (a [`Pid`]'s 48 bits), not packed.
+    pub origin: u64,
+    /// Position within an aggregate (ADR-018 D.5), not packed.
     pub position: u64,
 }
 
 impl MinimalFailure {
-    /// Bits of the packed form.
-    pub const PACKED_BITS: u32 = 56;
+    /// Bits of the packed form: category, reason and flags (ADR-018 A.1).
+    pub const PACKED_BITS: u32 = 24;
 
-    /// A failure of `reason` arising at `origin`, in the `ResourceFailure` category.
-    pub fn new(reason: Reason, origin: u32) -> MinimalFailure {
+    /// A failure of `reason` arising at `origin` (a pid), in the `ResourceFailure` category.
+    pub fn new(reason: Reason, origin: u64) -> MinimalFailure {
         MinimalFailure {
             category: ErrorCategory::ALL
                 .iter()
@@ -537,16 +559,21 @@ impl MinimalFailure {
         ErrorCategory::ALL.get(self.category as usize).copied()
     }
 
-    /// The 56-bit SmallInteger payload: `category | reason << 8 | flags << 16 | origin << 24`.
-    pub const fn pack(self) -> i64 {
-        (self.category as i64)
-            | ((self.reason as i64) << 8)
-            | ((self.flags as i64) << 16)
-            | ((self.origin as i64) << 24)
+    /// The same failure arising at `origin`.
+    pub const fn with_origin(mut self, origin: u64) -> MinimalFailure {
+        self.origin = origin;
+        self
     }
 
-    /// The failure a payload written by [`pack`](Self::pack) denotes (`position` 0), or `None`
-    /// for a value outside the 56 bits.
+    /// The 24-bit SmallInteger payload: `category | reason << 8 | flags << 16` (ADR-018 A.1; the
+    /// origin goes into the handle's `ORIGIN` slot).
+    pub const fn pack(self) -> i64 {
+        (self.category as i64) | ((self.reason as i64) << 8) | ((self.flags as i64) << 16)
+    }
+
+    /// The failure a payload written by [`pack`](Self::pack) denotes, with `origin` and
+    /// `position` 0 (the caller reads the origin from the handle's `ORIGIN` slot, see
+    /// [`with_origin`](Self::with_origin)), or `None` for a value outside the 24 bits.
     pub const fn unpack(packed: i64) -> Option<MinimalFailure> {
         if packed < 0 || packed >= (1_i64 << Self::PACKED_BITS) {
             return None;
@@ -556,7 +583,7 @@ impl MinimalFailure {
             reason: ((packed >> 8) & 0xFF) as u8,
             flags: ((packed >> 16) & 0xFF) as u8,
             _pad: 0,
-            origin: ((packed >> 24) & 0xFFFF_FFFF) as u32,
+            origin: 0,
             position: 0,
         })
     }
@@ -662,11 +689,17 @@ impl Settled {
 /// (Release) and read after it (Acquire), so a reader that sees a non-pending kind sees the
 /// payload. Plain atomics only: a `Mutex` would allocate its lock lazily on first use, which on
 /// this path is settlement (§27.6.8).
+///
+/// A failure's minimal record is kept whole: the packed 24 bits, and beside them the origin and
+/// the position, which the packed form does not carry since M4.0 (ADR-018 A.1; the integrator's
+/// note on `OutcomeSlot`). Settlement publishes the outcome it was given and never reads the
+/// slot back, so this only keeps [`read`](Self::read) faithful.
 #[derive(Debug)]
 pub struct OutcomeSlot {
     kind: AtomicU8,
     payload: AtomicU64,
     minimal: AtomicU64,
+    origin: AtomicU64,
     position: AtomicU64,
 }
 
@@ -683,6 +716,7 @@ impl OutcomeSlot {
             kind: AtomicU8::new(OutcomeKind::Pending as u8),
             payload: AtomicU64::new(Oop::NULL.raw()),
             minimal: AtomicU64::new(0),
+            origin: AtomicU64::new(0),
             position: AtomicU64::new(0),
         }
     }
@@ -703,6 +737,7 @@ impl OutcomeSlot {
             .store(outcome.payload().raw(), Ordering::Release);
         if let Settled::Failed(_, minimal) = outcome {
             self.minimal.store(minimal.pack() as u64, Ordering::Release);
+            self.origin.store(minimal.origin, Ordering::Release);
             self.position.store(minimal.position, Ordering::Release);
         }
         self.kind
@@ -722,6 +757,7 @@ impl OutcomeSlot {
     fn minimal(&self) -> MinimalFailure {
         let mut minimal =
             MinimalFailure::unpack(self.minimal.load(Ordering::Acquire) as i64).unwrap_or_default();
+        minimal.origin = self.origin.load(Ordering::Acquire);
         minimal.position = self.position.load(Ordering::Acquire);
         minimal
     }
@@ -762,10 +798,6 @@ pub enum ResultMode {
     Transfer(EndpointIdx),
 }
 
-/// A task-scope index (M4 placeholder).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct ScopeIdx(pub u32);
-
 /// The obligation of an independent child from acceptance to settlement (ADR-011 C.3).
 #[derive(Debug)]
 pub struct ChildRecord {
@@ -801,9 +833,9 @@ pub struct ChildRecord {
     pub result_mode: ResultMode,
     /// The creating child, if the creator is itself a child (M4 scopes).
     pub parent: Option<ChildIdx>,
-    /// The task scope (M4).
+    /// The task scope whose fork this record is (ADR-018 E.2; `mt_core::ScopeIdx` since M4.0).
     pub scope: Option<ScopeIdx>,
-    /// The next record of a settlement chain (M4).
+    /// The next record of a scope's fork chain (ADR-018 E.2).
     pub settle_next: Option<ChildIdx>,
     /// The actor this record is a message of (ADR-017 A.2): the init message, a one-way send
     /// or a request; `None` for an independent child.
@@ -1118,7 +1150,7 @@ impl<T> Slab<T> {
 // ---------------------------------------------------------------------------------------------
 
 /// Published capacities (ADR-003 defaults; VM flags `--ledger-children`, `--ledger-endpoints`,
-/// `--ledger-actors`).
+/// `--ledger-actors`, `--ledger-leases`, `--ledger-aggregates`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Capacities {
     /// Child records.
@@ -1128,6 +1160,11 @@ pub struct Capacities {
     /// Actor records (ADR-017 A.2): the actors that exist at once, accepting, closing or
     /// terminated and not yet reclaimed (ADR-017 amendment "M4 slice 0").
     pub actors: u32,
+    /// Lease records (ADR-018 A.5, D.1): the live leases, borrows and allocation leases alike.
+    pub leases: u32,
+    /// Scope records, each carrying its operation's aggregate inline (ADR-018 A.5, D.1): the
+    /// structured operations — task scopes, parallel collections, reductions — alive at once.
+    pub aggregates: u32,
 }
 
 impl Default for Capacities {
@@ -1136,17 +1173,25 @@ impl Default for Capacities {
             children: 65_536,
             endpoints: 16_384,
             actors: 4_096,
+            leases: 16_384,
+            aggregates: 4_096,
         }
     }
 }
 
-/// What a compound acceptance will establish (§27.6.2).
+/// What a compound acceptance will establish (§27.6.2). Widened in M4.0 (ADR-018 A.5): M2's
+/// `u16` counts cannot describe a bulk plan, so children, endpoints and leases are `u32`; a
+/// structured operation takes one scope record.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Plan {
     /// Child records to accept.
-    pub children: u16,
+    pub children: u32,
     /// Endpoint records to accept.
-    pub endpoints: u16,
+    pub endpoints: u32,
+    /// Lease records to accept (ADR-018 B.2, D.2).
+    pub leases: u32,
+    /// Scope records to accept, each with its aggregate (ADR-018 E.2, D.2).
+    pub scopes: u16,
 }
 
 impl Plan {
@@ -1154,11 +1199,15 @@ impl Plan {
     pub const ONE_CHILD: Plan = Plan {
         children: 1,
         endpoints: 0,
+        leases: 0,
+        scopes: 0,
     };
     /// One endpoint, nothing else.
     pub const ONE_ENDPOINT: Plan = Plan {
         children: 0,
         endpoints: 1,
+        leases: 0,
+        scopes: 0,
     };
 }
 
@@ -1166,10 +1215,10 @@ impl Plan {
 /// failure path (`ResourceExhausted`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct AdmissionExhausted {
-    /// `"children"` or `"endpoints"`.
+    /// `"children"`, `"endpoints"`, `"leases"` or `"scopes"`.
     pub kind: &'static str,
     /// Records requested.
-    pub requested: u16,
+    pub requested: u32,
     /// Records still available.
     pub available: u32,
 }
@@ -1190,21 +1239,37 @@ impl std::error::Error for AdmissionExhausted {}
 #[derive(Debug)]
 pub struct Reservation<'l> {
     ledger: &'l Ledger,
-    children: u16,
-    endpoints: u16,
+    children: u32,
+    endpoints: u32,
+    /// Lease capacity committed against [`Capacities::leases`] (ADR-018 A.5); the lease slab
+    /// that accepts it arrives with WS-A6.
+    leases: u32,
+    /// Scope capacity committed against [`Capacities::aggregates`] (ADR-018 A.5); the scope
+    /// slab that accepts it arrives with WS-F3.
+    scopes: u16,
     /// The child shard the reserved children are accepted into.
     shard: usize,
 }
 
 impl Reservation<'_> {
     /// Child records still reserved.
-    pub fn children(&self) -> u16 {
+    pub fn children(&self) -> u32 {
         self.children
     }
 
     /// Endpoint records still reserved.
-    pub fn endpoints(&self) -> u16 {
+    pub fn endpoints(&self) -> u32 {
         self.endpoints
+    }
+
+    /// Lease records still reserved (ADR-018 A.5).
+    pub fn leases(&self) -> u32 {
+        self.leases
+    }
+
+    /// Scope records still reserved (ADR-018 A.5).
+    pub fn scopes(&self) -> u16 {
+        self.scopes
     }
 }
 
@@ -1213,19 +1278,29 @@ impl Drop for Reservation<'_> {
         let ledger = self.ledger;
         if self.children > 0 {
             let mut shard = lock(&ledger.children[self.shard]);
-            shard.reserved = shard.reserved.saturating_sub(u32::from(self.children));
+            shard.reserved = shard.reserved.saturating_sub(self.children);
             drop(shard);
             ledger
                 .committed_children
-                .fetch_sub(u32::from(self.children), Ordering::AcqRel);
+                .fetch_sub(self.children, Ordering::AcqRel);
         }
         if self.endpoints > 0 {
             let mut endpoints = lock(&ledger.endpoints);
-            endpoints.reserved = endpoints.reserved.saturating_sub(u32::from(self.endpoints));
+            endpoints.reserved = endpoints.reserved.saturating_sub(self.endpoints);
             drop(endpoints);
             ledger
                 .committed_endpoints
-                .fetch_sub(u32::from(self.endpoints), Ordering::AcqRel);
+                .fetch_sub(self.endpoints, Ordering::AcqRel);
+        }
+        if self.leases > 0 {
+            ledger
+                .committed_leases
+                .fetch_sub(self.leases, Ordering::AcqRel);
+        }
+        if self.scopes > 0 {
+            ledger
+                .committed_scopes
+                .fetch_sub(u32::from(self.scopes), Ordering::AcqRel);
         }
     }
 }
@@ -1361,6 +1436,10 @@ pub struct Ledger {
     committed_children: AtomicU32,
     /// Endpoints live or reserved.
     committed_endpoints: AtomicU32,
+    /// Leases reserved (ADR-018 A.5; live ones from WS-A6).
+    committed_leases: AtomicU32,
+    /// Scope records reserved (ADR-018 A.5; live ones from WS-F3).
+    committed_scopes: AtomicU32,
     attempts: Mutex<AttemptLog>,
     /// Whether [`Ledger::check`] logs attempts (the `fault-injection` build, or a test).
     attempt_logging: AtomicBool,
@@ -1394,6 +1473,8 @@ impl Ledger {
             capacities,
             committed_children: AtomicU32::new(0),
             committed_endpoints: AtomicU32::new(0),
+            committed_leases: AtomicU32::new(0),
+            committed_scopes: AtomicU32::new(0),
             attempts: Mutex::new(AttemptLog {
                 entries: Vec::with_capacity(ATTEMPT_LOG_LIMIT),
                 next: 0,
@@ -1511,10 +1592,14 @@ impl Ledger {
 
     /// Secures capacity for `plan` (§27.6.2–27.6.3): the counts are committed against the
     /// capacities without a lock, then the slab the records will be accepted into grows here,
-    /// outside acceptance, under its own shard's lock.
+    /// outside acceptance, under its own shard's lock. Lease and scope counts are committed
+    /// against [`Capacities::leases`] and [`Capacities::aggregates`] (ADR-018 A.5, D.2); their
+    /// records are accepted by the streams that add their slabs. All or none: a count that does
+    /// not fit releases the ones committed before it.
     pub fn reserve(&self, plan: Plan) -> Result<Reservation<'_>, AdmissionExhausted> {
-        let children = u32::from(plan.children);
-        let endpoints = u32::from(plan.endpoints);
+        let children = plan.children;
+        let endpoints = plan.endpoints;
+        let scopes = u32::from(plan.scopes);
         Self::commit(&self.committed_children, children, self.capacities.children).map_err(
             |available| AdmissionExhausted {
                 kind: "children",
@@ -1535,6 +1620,34 @@ impl Ledger {
                 available,
             });
         }
+        if let Err(available) =
+            Self::commit(&self.committed_leases, plan.leases, self.capacities.leases)
+        {
+            self.committed_children
+                .fetch_sub(children, Ordering::AcqRel);
+            self.committed_endpoints
+                .fetch_sub(endpoints, Ordering::AcqRel);
+            return Err(AdmissionExhausted {
+                kind: "leases",
+                requested: plan.leases,
+                available,
+            });
+        }
+        if let Err(available) =
+            Self::commit(&self.committed_scopes, scopes, self.capacities.aggregates)
+        {
+            self.committed_children
+                .fetch_sub(children, Ordering::AcqRel);
+            self.committed_endpoints
+                .fetch_sub(endpoints, Ordering::AcqRel);
+            self.committed_leases
+                .fetch_sub(plan.leases, Ordering::AcqRel);
+            return Err(AdmissionExhausted {
+                kind: "scopes",
+                requested: scopes,
+                available,
+            });
+        }
         let shard = next_child_shard();
         if children > 0 {
             let mut child_shard = lock(&self.children[shard]);
@@ -1552,6 +1665,8 @@ impl Ledger {
             ledger: self,
             children: plan.children,
             endpoints: plan.endpoints,
+            leases: plan.leases,
+            scopes: plan.scopes,
             shard,
         })
     }
@@ -1715,15 +1830,17 @@ impl Ledger {
         self.with_child(idx, |r| r.pid)
     }
 
-    /// Settlement (ADR-011 C.3, §27.6.8): writes the outcome once, hands the handle and the
-    /// outcome to `publish` (which writes `STATE`/`OUTCOME` into the handle), drains the waiters
-    /// through `wake`, frees the record. Allocation-free: the whole call runs inside a
-    /// [`NoAllocZone`]. Answers `false` for a stale index (already settled).
+    /// Settlement (ADR-011 C.3, §27.6.8): writes the outcome once, hands the handle, the
+    /// outcome and the record's pid to `publish` (which writes `STATE`, `OUTCOME` and, for a
+    /// packed minimal record, `ORIGIN` into the handle — the pid is the origin of a packed
+    /// cancellation, ADR-018 A.1), drains the waiters through `wake`, frees the record.
+    /// Allocation-free: the whole call runs inside a [`NoAllocZone`]. Answers `false` for a stale
+    /// index (already settled).
     pub fn settle_child(
         &self,
         idx: ChildIdx,
         outcome: Settled,
-        publish: impl FnOnce(Oop, &Settled),
+        publish: impl FnOnce(Oop, &Settled, Pid),
         wake: impl FnOnce(&mut WaitList),
     ) -> bool {
         let _zone = NoAllocZone::enter();
@@ -1735,7 +1852,7 @@ impl Ledger {
             .state
             .store(ChildState::Settling as u8, Ordering::Release);
         record.outcome.write(&outcome);
-        publish(record.handle, &outcome);
+        publish(record.handle, &outcome, record.pid);
         let mut waiters = std::mem::take(&mut record.waiters);
         record
             .state
@@ -1923,7 +2040,7 @@ impl Ledger {
 mod tests {
     use super::*;
 
-    fn init(pid: u32, handle: i64) -> ChildInit {
+    fn init(pid: u64, handle: i64) -> ChildInit {
         ChildInit {
             pid: Pid(pid),
             handle: Oop::small_integer(handle).unwrap(),
@@ -2068,25 +2185,42 @@ mod tests {
     }
 
     #[test]
-    fn minimal_failures_pack_into_fifty_six_bits() {
-        let failure = MinimalFailure::new(Reason::EncodingExhaustion, 0xDEAD_BEEF)
+    fn minimal_failures_pack_into_twenty_four_bits_with_an_unpacked_origin() {
+        // ADR-018 A.1: the origin is a 48-bit pid and travels in the handle's ORIGIN slot; the
+        // packed SmallInteger keeps category, reason and flags.
+        let origin = Pid::LIMIT - 1;
+        let failure = MinimalFailure::new(Reason::EncodingExhaustion, origin)
             .with_flag(flags::DETAIL_OMITTED)
             .with_flag(flags::MORE_FAILURES);
+        assert_eq!(failure.origin, origin, "the record keeps the whole pid");
         let packed = failure.pack();
-        assert!((0..(1_i64 << 56)).contains(&packed));
+        assert!((0..(1_i64 << 24)).contains(&packed));
         assert!(
             Oop::small_integer(packed).is_some(),
             "a SmallInteger payload"
         );
         let back = MinimalFailure::unpack(packed).unwrap();
-        assert_eq!(back, failure);
+        assert_eq!(back.origin, 0, "the packed form drops the origin");
+        assert_eq!(
+            back.with_origin(origin),
+            failure,
+            "the ORIGIN slot restores it"
+        );
         assert_eq!(back.reason(), Some(Reason::EncodingExhaustion));
         assert_eq!(back.category(), Some(ErrorCategory::ResourceFailure));
         assert_eq!(back.flags, flags::DETAIL_OMITTED | flags::MORE_FAILURES);
-        assert_eq!(back.origin, 0xDEAD_BEEF);
         assert_eq!(MinimalFailure::unpack(-1), None);
-        assert_eq!(MinimalFailure::unpack(1 << 56), None);
-        assert_eq!(std::mem::size_of::<MinimalFailure>(), 16);
+        assert_eq!(MinimalFailure::unpack(1 << 24), None);
+        assert_eq!(
+            std::mem::size_of::<MinimalFailure>(),
+            24,
+            "16 bytes before M4.0"
+        );
+        assert_eq!(
+            MinimalFailure::new(Reason::VmFault, 1).pack(),
+            MinimalFailure::new(Reason::VmFault, 2).pack(),
+            "two origins, one packed value"
+        );
         for reason in Reason::ALL {
             assert_eq!(Reason::from_u8(reason as u8), Some(reason));
             assert!(!reason.symbol().is_empty());
@@ -2150,7 +2284,7 @@ mod tests {
         let err = ledger
             .reserve(Plan {
                 children: 3,
-                endpoints: 0,
+                ..Plan::default()
             })
             .unwrap_err();
         assert_eq!(
@@ -2174,6 +2308,7 @@ mod tests {
             .reserve(Plan {
                 children: 2,
                 endpoints: 1,
+                ..Plan::default()
             })
             .unwrap();
         assert_eq!((r.children(), r.endpoints()), (2, 1));
@@ -2242,7 +2377,12 @@ mod tests {
         let settled = ledger.settle_child(
             idx,
             Settled::Succeeded(result),
-            |handle, outcome| {
+            |handle, outcome, pid| {
+                assert_eq!(
+                    pid,
+                    Pid(3),
+                    "the record's pid, the origin of a packed outcome"
+                );
                 published = Some((handle, *outcome));
             },
             |waiters| {
@@ -2260,7 +2400,7 @@ mod tests {
         assert_eq!(woken, [Pid(8), Pid(9)]);
         assert_eq!(ledger.child(idx), None, "the record is freed");
         assert!(!ledger.push_waiter(idx, Pid(1)), "a stale index");
-        assert!(!ledger.settle_child(idx, Settled::Cancelled(Oop::NULL), |_, _| {}, |_| {}));
+        assert!(!ledger.settle_child(idx, Settled::Cancelled(Oop::NULL), |_, _, _| {}, |_| {}));
         assert_eq!(ledger.request_cancel(idx), CancelOutcome::NoOpTerminal);
         assert_eq!(ledger.counts().children, 0);
         // The slot is reused under a new generation by the next acceptance in its shard (a
@@ -2295,9 +2435,11 @@ mod tests {
         let slot = OutcomeSlot::new();
         assert_eq!(slot.kind(), OutcomeKind::Pending);
         assert_eq!(slot.read(), None);
+        // The origin is a 48-bit pid that the packed form no longer carries (ADR-018 A.1): the
+        // slot keeps it beside the packed bits, so the record reads back whole.
         let minimal = MinimalFailure {
             position: 42,
-            ..MinimalFailure::new(Reason::VmFault, 3)
+            ..MinimalFailure::new(Reason::VmFault, (1 << 40) + 3)
         };
         assert!(slot.write(&Settled::Failed(Oop::NULL, minimal)));
         assert!(!slot.write(&Settled::Succeeded(Oop::small_integer(1).unwrap())));
@@ -2341,8 +2483,8 @@ mod tests {
         let ledger = Ledger::default();
         let mut r = ledger
             .reserve(Plan {
-                children: 0,
                 endpoints: 3,
+                ..Plan::default()
             })
             .unwrap();
         let handle = Oop::small_integer(1).unwrap();
@@ -2438,6 +2580,85 @@ mod tests {
             visited, 3,
             "root, failure and handle of the remaining endpoint"
         );
+    }
+
+    #[test]
+    fn lease_and_scope_capacities_are_reserved_all_or_none() {
+        // ADR-018 A.5: the widened plan commits leases and scopes against their capacities; a
+        // count that does not fit releases everything committed before it.
+        let ledger = Ledger::new(Capacities {
+            leases: 3,
+            aggregates: 1,
+            ..Capacities::default()
+        });
+        assert_eq!(
+            (
+                Capacities::default().leases,
+                Capacities::default().aggregates
+            ),
+            (16_384, 4_096),
+            "ADR-003's published defaults"
+        );
+        let before = ledger.counts();
+        let bulk = Plan {
+            children: 70_000,
+            ..Plan::default()
+        };
+        assert_eq!(
+            ledger.reserve(bulk).unwrap_err().requested,
+            70_000,
+            "a bulk count beyond u16"
+        );
+        let r = ledger
+            .reserve(Plan {
+                children: 1,
+                leases: 2,
+                scopes: 1,
+                ..Plan::default()
+            })
+            .unwrap();
+        assert_eq!((r.children(), r.leases(), r.scopes()), (1, 2, 1));
+        assert_eq!(
+            ledger
+                .reserve(Plan {
+                    children: 1,
+                    leases: 2,
+                    ..Plan::default()
+                })
+                .unwrap_err(),
+            AdmissionExhausted {
+                kind: "leases",
+                requested: 2,
+                available: 1
+            }
+        );
+        assert_eq!(
+            ledger
+                .reserve(Plan {
+                    endpoints: 1,
+                    leases: 1,
+                    scopes: 1,
+                    ..Plan::default()
+                })
+                .unwrap_err()
+                .kind,
+            "scopes"
+        );
+        assert_eq!(
+            ledger.counts().reserved_children,
+            1,
+            "the refused reservations released their children"
+        );
+        drop(r);
+        assert_eq!(ledger.counts(), before);
+        let again = ledger
+            .reserve(Plan {
+                leases: 3,
+                scopes: 1,
+                ..Plan::default()
+            })
+            .unwrap();
+        assert_eq!((again.leases(), again.scopes()), (3, 1), "released on drop");
     }
 
     #[test]

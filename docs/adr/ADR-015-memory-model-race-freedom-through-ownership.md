@@ -208,6 +208,17 @@ H5 is built (ADR-017 B–E; the slices A4.1–A4.6). In the terms of this record
   new generation in every id, so nothing it can reach was written by the reclaimed actor, whose
   regions keep their own domain.
 
+## Amendment (ADR-018 B.3, B.6, M.3: H3, 2026-10-18)
+
+ADR-018 (M4's runtime interfaces, Proposed) builds H3 for grants (WS-A6): a grant is accepted
+under the authority tables' write lock with the affected principal's — the issuer's — caches
+flushed and the child handed over through H1; a grant over shared storage is accepted inside a
+world stop; a return runs under the ledger's and the tables' locks with the owner's wake ordering
+the borrower's writes before the owner's next access. `HandOverTest` gains the legs of §6 (a borrow
+and its return checked word by word on both sides, a fresh graph read after consolidation). Slice
+M4.0 (2026-10-18) declares the lease record and the lease wait (`WaitReason::Lease`); nothing is
+lent before WS-A6.
+
 ## Open questions
 
 - Whether the authority probe can be hoisted out of loops over one owned object before static

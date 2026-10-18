@@ -2712,6 +2712,21 @@ The owner accepted the integrator's recommendations on the five questions of the
 5. **`Task execute:on:under:` keeps its keyword order.** The plan comes last, as in
    `execute:transferTo:under:` and `futureTransferTo:under:` (ADR-013).
 
+## Amendment (ADR-018, 2026-10-18)
+
+ADR-018 (M4's runtime interfaces, Proposed) amends this record: **cheaper futures** are delivered
+by its G (runtime-protected `Process` objects, lazy and retired regions, drivers); the question of
+a **cache of boundary verdicts** assigned to M4 is answered by its G.4 (not built unless the exit
+profile shows the walk above 5 %); **independent children take a snapshot of the creator's dynamic
+bindings** like structured ones (E.9, the inheritable bindings: those whose values may cross).
+Built in slice M4.0 (2026-10-18): the ledger's `ScopeIdx` placeholder is replaced by
+`mt_core::ScopeIdx` (A.1); and **C.3's packed minimal failure record drops its origin**, which
+moves to an `ORIGIN` slot beside each handle's outcome slot (`future_object`, `transfer_receiver`,
+`scoped_result`): settlement writes it with the outcome, before the state's release store, without
+allocating, and the first observation's materialisation reads it, because a 48-bit pid at bit 24
+would need 72 bits where a SmallInteger holds 62. `FailureDescription of:` answers the 24-bit form,
+its origin being the caller.
+
 ## Open questions
 
 - **Transcript fan-out through the host device** (H.5) is an interim until the M3 actor; the

@@ -1679,6 +1679,20 @@ checkpoint trace included; `manytalk verify`, `lint corpus` (no finding) and `co
 3. **Class growth in the soak** (above): accept the remainder — about 200 s of a 1000-seed soak,
    extrapolated — or let the run-time value-class tests share their classes across seeds?
 
+## Amendment (ADR-018, 2026-10-18)
+
+ADR-018 (M4's runtime interfaces, Proposed) amends this record: the **`#actorClosed` checkpoint**
+right after `Closing` is linearized, the queue drained and the waiting senders woken, and
+**occurrence-qualified roles** for scripts (`ScheduleScript >> checkpoint:for:occurrence:`) —
+WS-D3's notes, built by WS-D4 (ADR-018 I); **structured work in turns** (H): a turn owns scopes and
+collections like any process, its structured descendants settle before the turn does — a fatal end
+of the turn's process included, which keeps the turn active until ADR-018 D.6's structured
+settlement ends — so E.2's step 6 holds by construction; **WS-A5's owner question 2** is answered:
+a reclaimed actor's unsealed regions are retired without changing a verdict, one kind bit per tag
+(ADR-018 G.3); and **a spawn reserves its home region's tag** with its record (G.3, WS-A7). Slice
+M4.0 (2026-10-18) built the tables' storage for that retirement — regions held by id, retired tags
+with their kind bits — and the 48-bit pids a turn's process takes; nothing retires before WS-A7.
+
 ## Open questions (answered at the acceptance review, 2026-10-18)
 
 1. **Admission behaviour per send?** Default: declared per mailbox (`ActorSpec admission:`,

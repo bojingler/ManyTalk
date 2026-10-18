@@ -123,3 +123,12 @@ be the superclass of both an identity collection and a value sequence.
   `SelectStream`); `PositionableStream` keeps positioning (`position:`, `reset`, `setToEnd`,
   two-way `skip:`, the non-moving `contents`, `isEmpty`), and `ReadStream` keeps its copy-based
   `upToEnd`, `upTo:` and `next:`.
+
+## Amendment (ADR-018 F.1, 2026-10-18)
+
+The parallel protocols of M4 — `parallelCollect:`, `parallelDo:`, `parallelCollectTransfer:`,
+`parallelFold:initial:`, `parallelReduceFixed:initial:`, `parallelReduce:initial:` and their
+`under:` forms — are defined on `Collection` and on `ValueSequence` (so `(1 to: n)
+parallelCollect:` works), not on `Iterable`: a stream has no positions to snapshot at admission
+(ADR-018 F.1, F.2). Slice M4.0 added them as extensions in `Kernel-Structured` whose primitives
+fail into their bodies until WS-F3.

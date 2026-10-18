@@ -248,6 +248,11 @@ impl Interpreter {
                 process.stack.push(answer);
                 Step::Continue
             }
+            // ADR-018 E.5–E.6 (vocabulary of slice M4.0): nothing pushes a scope's exit frame or
+            // a structured join before WS-F3 builds the machinery that steps them.
+            NativeKind::ScopeExit { .. } | NativeKind::StructuredJoin { .. } => Step::Error(
+                VmError::Layout("a structured-execution frame before its machinery"),
+            ),
         }
     }
 
@@ -637,7 +642,7 @@ impl Interpreter {
         let text = self.new_string(heap, process, message)?;
         let mark = self.scratch.len();
         self.scratch.push(text);
-        let tag = self.alloc_tag(process);
+        let tag = self.alloc_tag(process)?;
         let exception = self.alloc_instance(heap, process, class, 0, tag)?;
         let text = self.scratch[mark];
         self.scratch.truncate(mark);

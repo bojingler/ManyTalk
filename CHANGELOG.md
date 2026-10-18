@@ -700,6 +700,30 @@ once 0.1.0 is cut at milestone M7.
   48-bit pids fit, validates results written into fresh result collections for their
   destination, allocates a transfer collection's result in the invoker's home region, and frees a
   fatal owner's scope records.
+- M4 slice M4.0, the vocabulary of structured execution (ADR-018 A, N; "Implementation notes
+  (M4.0)"; amendments in ADR-001, -002, -003, -005, -006, -008, -010, -011, -013, -015 and
+  -017): logical process ids are 48 bits (`mt_core::Pid(u64)`, never wrapping: a spent space is a
+  resource failure at admission); `LeaseIdx` and `ScopeIdx`; runtime layout version 5 with the
+  well-known classes 60–73, the layouts of task scopes, scoped results, child authorities, leases,
+  requests and structured failures, an `ORIGIN` slot beside every outcome slot that can hold a
+  packed minimal failure — whose packed form keeps category, reason and flags in 24 bits — and a
+  footprint descriptor's `LEASE` slot; nine `FaultOperation`s of structured execution;
+  `WaitReason::Scope`, `Process.invocation`, sticky cancellation words, the scope boundary marker
+  and the structured native frames; the ledger's lease and scope records with the inline
+  aggregate (types only), `--ledger-leases` (16384) and `--ledger-aggregates` (4096), and `Plan`
+  widened to bulk counts; the authority tables hold regions, subdivisions and footprints by id
+  in maps, with retired tags, one kind bit per retired tag, one validity bit per freed footprint
+  and the tag budget's counters; `Recipient::Owner`, `validate_result` and `validate_structured`
+  with interim verdicts; a fallible allocation path (`Interpreter::alloc_tag`) dispatching to a
+  `home_tag` hook and a lease branch; `Interpreter::return_all`, which settlement calls, as a stub;
+  the 19 primitive rows of ADR-018 J registered failing into their method bodies
+  (`mt_facilities::structured`); `Kernel-Structured` (`TaskScope`, `ScopedResult`,
+  `ChildAuthority`, `StructuredFailure` and its three subclasses, `NoResult`, `ScopeStateError`,
+  the parallel operations of `Collection` and `ValueSequence`) and in `Kernel-Ownership`
+  `BorrowRequest`, `AllocationRequest`, `BorrowLease`, `AllocationLease` and
+  `AllocationDelegationDepthExceeded`, as skeletons; `tools/stage_plan.py` `STAGES[4]` with an
+  empty `conformance/stage4-plan.toml`. No structured operation runs yet; the suite's counts are
+  unchanged.
 
 ### Changed
 
@@ -871,6 +895,13 @@ once 0.1.0 is cut at milestone M7.
   `TranscriptServiceTest` over 64 seeds costs at most four times a seed over 4: 1.4 times now,
   9.3 times with the previous corpus), `Kernel-Tests` `StringTest` and `OrderedCollectionTest` (3
   tests each), and unit tests of the `stringAt` helpers against `String::from_utf8_lossy`.
+- `Future >> awaitOutcome` kept the state Symbol it had read before materialising a packed
+  minimal failure or cancellation, which allocates: after a moving collection at that allocation
+  the `Outcome`'s `VARIANT` could refer into the inactive semispace (a debug build stops at the
+  heap's assertion). Found in slice M4.0 by `MANYTALK_GC_STRESS` over the fault-injection build's
+  `ConformanceExhaustionTest` (F-34.3-027), on 04fccdd as well; the variant is now the
+  interpreter's Symbol, read after the allocation, and the unit test of the packed record's 48-bit
+  origin observes under collector stress.
 
 ### Specification
 

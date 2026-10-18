@@ -21,7 +21,8 @@ mt-interp              interpreter loop, method cache, closures, primitives
 mt-sched               workers, pools, waits, helping, schedule injection   (implements Quiescer)
 mt-process             Process, segmented stacks, frames, cancellation, checkpoints
 mt-authority           domains, regions, footprints, leases, escrow, access barrier (consumes Quiescer)
-mt-ledger              admission records, minimal failure representation, settlement walkers
+mt-ledger              admission records (children, endpoints, actors; lease and scope types from M4.0),
+                       minimal failure representation, settlement walkers
 mt-values              descriptors, equality domains, completion, semantic =/hash
 mt-heap                shared heap, worker handles + TLABs, chunks, moving GC, safepoint handshake, IdTable, image I/O
 mt-core                Oop tagging, header layout, IDs, error categories
@@ -79,9 +80,15 @@ reference. Runtime-protected structures reference each other by id, never by add
 - `Domain = Process(pid) | Actor(aid) | Shared | Escrow | Discarded | Runtime` (an `aid` is an
   actor table slot and its generation, M4 slice 0)
 - `Region { domain, root_sub, sealed, escrow, grant_tree, range_grants }`
-- `Subdivision { region, parent, children, kind: Registered | Fresh(LeaseId) }` — a fresh-storage
+- `Subdivision { region, parent, children, kind: Registered | Fresh(LeaseIdx) }` — a fresh-storage
   footprint is one subdivision per allocation lease; allocating under the lease writes its id into
-  H1, so the footprint grows only by fresh allocation; return re-parents the subdivision (O(1)).
+  H1, so the footprint grows only by fresh allocation; it is parented under the issuing lease's
+  at creation, so a return consolidates by ending (ADR-018 C.4).
+- The tables hold regions, subdivisions and footprints by id in maps, each with a high-water mark
+  (ADR-018 A.7, M4.0): a tag below the mark without a record is retired, belongs to no region and
+  keeps one bit, the kind of its former owner, so retirement changes no verdict; a freed footprint
+  keeps one validity bit; the tag budget counts the tags issued and the tag credits admissions
+  hold (an image lineage issues at most 2³² − 3 tags).
 - `Footprint = Sub(id) | Range { obj, first, len, layout_ver } | Union(..)`
 - `Lease { kind: Exclusive | ReadOnly | Alloc { dest, depth, quota, fresh_sub }, footprint,
   principal, issuer, lifetime, state, grant_class: Ordinary | TransactionLocal(attempt), ledger links, wait_queue }`
@@ -316,6 +323,19 @@ actors are retired, one kind bit per tag keeping every verdict unchanged. Tags s
 never reissued, so the tag space bounds a long-running image: admission secures a tag credit for
 every child, so exhausting it is a `ResourceExhausted`, and reissuing retired tags that a full
 collection proves absent is left to M7.
+
+**Slice M4.0 (ADR-018 A, built 2026-10-18).** The vocabulary every M4 stream compiles against:
+48-bit pids, `LeaseIdx` and `ScopeIdx` (`mt-core`); runtime layout version 5 with the structured
+layouts and an `ORIGIN` slot beside every outcome slot that can hold a packed minimal failure —
+settlement writes the origin there, because the packed SmallInteger keeps category, reason and
+flags only; `WaitReason::Scope`, `Process.invocation`, sticky cancellation words,
+`Marker::ScopeBoundary` and the `ScopeExit` and `StructuredJoin` native frames (`mt-process`); the
+lease and scope record types with the inline aggregate and their capacities (`mt-ledger`); the
+tables' map storage with retired tags and the tag budget, `Recipient::Owner`, `validate_result`
+and `validate_structured` (`mt-authority`); the fallible allocation path
+`Interpreter::alloc_tag` with its `home_tag` hook and lease branch, and `Interpreter::return_all`,
+which settlement calls, as a stub (`mt-interp`); the structured primitive rows registered failing
+(`mt_interp::structured`, `mt_facilities::structured`); the `Kernel-Structured` skeleton.
 
 ## 5. Transactions (ADR-006)
 

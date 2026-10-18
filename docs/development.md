@@ -22,7 +22,7 @@
 | `python3 tools/conformance_sync.py [--sync\|--check\|--report]` | Link `<conforms: 'ID'>` pragmas in `corpus/` to matrix rows; `--sync` flips missing → planned |
 | `python3 tools/conformance_results.py RESULTS.json... [--stage N] [--require-mode reference\|parallel\|reference,parallel] [--require-soak N] [--dry-run]` | Record a test run (results schema in `docs/conformance.md`) as passing/failing; `--stage N` is the milestone gate; `--require-mode` fails unless every file declares that `run.mode`, and `reference,parallel` requires both executors to be present, so the worst outcome over both decides each row (the stage-2 gate); several files are ingested together (the stage-2 gate takes the plain build's, the fault-injection build's and the Rust rows' files, and the parallel soak's); `--require-soak N` demands a soak entry with `seeds_run >= N`; a `skipped` test never flips a row |
 | `MT_RESULTS=build/rust.json cargo test -p mt-conformance --test ledger_rows` | Run the Rust-harness conformance rows and write their results-schema entries (`mt-conformance::<module>::<test>`) into the file, merged into an existing one; the matrix links those names by hand |
-| `python3 tools/stage_plan.py --stage N [--check]` | Report the stage-N conformance plan (`conformance/stageN-plan.toml`; stages 2 and 3) per form, package, facility, stream and runtime checkpoint; `--check` fails when it disagrees with the matrix or with the stage's vocabulary; `tools/stage2_plan.py` is `--stage 2` under its original name |
+| `python3 tools/stage_plan.py --stage N [--check]` | Report the stage-N conformance plan (`conformance/stageN-plan.toml`; stages 2, 3 and 4 — the stage-4 plan is empty until WS-D4 fills it, so `--stage 4` reports its 75 rows as unplanned) per form, package, facility, stream and runtime checkpoint; `--check` fails when it disagrees with the matrix or with the stage's vocabulary; `tools/stage2_plan.py` is `--stage 2` under its original name |
 | `python3 -B -m unittest discover -s tools/tests` | Tests of the Python tools (gate in `scripts/check.sh`) |
 | `python3 tools/browser_check.py [--two-tabs \| --actor-cycle] <url> <screenshot.png>` | Drive the served tool page in headless Chrome over DevTools: connection, main menu, evaluation, transcript, the processes tool's Actors section, the system browser down to a method source, console problems, screenshot; `--two-tabs` evaluates in two tabs at once and checks the processes tool lists both connection tasks; `--actor-cycle` creates an actor request cycle from the workspace and checks the Actors section highlights it (a throw-away server only: the actors stay deadlocked) (`docs/web-tools.md`) |
 | `python3 web/embed.py [--check]` | Regenerate (or verify) `corpus/Web-Assets/WebAssets.class.st` from `web/` |
@@ -64,8 +64,8 @@ spikes/          throwaway experiments with their own Cargo workspaces; results 
 | `mt-core` | Oop tagging, header layout, IDs, error categories; no logic | §1–2, §4.11.4 |
 | `mt-heap` | the shared heap of atomic words with per-worker handles (`SharedHeap`, `Heap`), TLABs and per-attempt chunks, object formats, value completion with the reference-free mark (ADR-016 §2), the safepoint handshake (`handshake`: attention word, per-slot acknowledgement, lent roots), stop-the-world moving GC, IdTable, image save/restore | §2, §3.2–3.3, §29 |
 | `mt-values` | value descriptors, nominal and exceptional equality domains, completion, semantic `=`/`hash` | §1.2–1.10 |
-| `mt-ledger` | admission slabs and records, minimal failure representation, settlement walkers, fault injection | §27.6 |
-| `mt-authority` | ownership domains, regions, subdivisions, footprints, leases, grant table, transfer/escrow, shared storage, access barrier, boundary validation; consumes `Quiescer` | §4, §7 |
+| `mt-ledger` | admission slabs and records, minimal failure representation (24 packed bits, the origin in the handle's `ORIGIN` slot), settlement walkers, fault injection; the lease and scope record types with the inline aggregate (ADR-018 A.5) | §27.6 |
+| `mt-authority` | ownership domains, regions, subdivisions and footprints held by id (retired tags, the tag budget; ADR-018 A.7), leases, grant table, transfer/escrow, shared storage, access barrier, boundary validation (`Recipient::Owner`, `validate_result`, `validate_structured`); consumes `Quiescer` | §4, §7 |
 | `mt-process` | `Process`, segmented stacks, frames with epochs, contexts, unwinding, cancellation state, dynamic bindings, checkpoints | §5–6, §8, §17.1 |
 | `mt-sched` | the scheduler: process slots and bands, park/wake, the seeded decisions of reference mode, checkpoints and schedule scripts (`mt_sched::schedule`), services and timers, deadlock detection; per-worker deques with batch stealing, spawning into spinning idle workers and the per-pool injection queues of parallel mode, the band-change protocol of `Task priority:`, a secondary pool with workers of its own; implements `Quiescer` (M2 slices 1–2, M2 exit) | §27 |
 | `mt-bytecode` | opcode definitions and verifier | ADR-005 |
@@ -141,7 +141,9 @@ Cross-stream interfaces are fixed by ADRs before parallel work starts on both si
   `--ledger-actors N` the actor table's (default 4096, ADR-017 A.2): the actors that exist at
   once, since a terminated actor's record is reclaimed once nothing refers to it (ADR-017
   amendment "M4 slice 0"); `manytalk test` closes the actors a test leaves idle when it ends, so
-  their records are reclaimed too;
+  their records are reclaimed too; `--ledger-leases N` and `--ledger-aggregates N` set the
+  capacities of lease records (default 16384) and of scope records with their aggregates (default
+  4096; ADR-018 A.5), which bound the leases and the structured operations alive at once;
   `--timeout S` bounds one test by the wall clock (no limit by default in reference mode: a
   parked test is reported as `deadlock: parked at #x waiting for #y` at once and a runaway one
   exhausts the step budget).

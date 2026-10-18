@@ -46,11 +46,40 @@ class CommittedStage3PlanTests(unittest.TestCase):
 
     def test_default_plan_paths_and_known_stages(self):
         self.assertEqual(stage_plan.plan_path(3), REPO / "conformance" / "stage3-plan.toml")
-        self.assertEqual(sorted(stage_plan.STAGES), [2, 3])
+        self.assertEqual(sorted(stage_plan.STAGES), [2, 3, 4])
         self.assertEqual(stage_plan.vocabulary(2).checkpoints, ())
         self.assertIn("actorClosing", STAGE3.checkpoints)
         with self.assertRaises(KeyError):
             stage_plan.vocabulary(9)
+
+
+class CommittedStage4PlanTests(unittest.TestCase):
+    """ADR-018 N, M.4: slice M4.0 adds the stage-4 vocabulary and commits an empty plan, which
+    WS-D4 fills; until then every stage-4 row of the matrix is reported as unplanned."""
+
+    def test_the_committed_plan_is_empty_and_every_stage4_row_unplanned(self):
+        rows = stage_plan.load_plan(REPO / "conformance" / "stage4-plan.toml")
+        self.assertEqual(rows, [])
+        reqs = stage_plan.load_matrix(REPO / "conformance" / "matrix.toml")
+        stage_ids = [r.id for r in reqs if r.stage == 4]
+        self.assertEqual(len(stage_ids), 75)
+        problems = stage_plan.check_plan(rows, stage_ids, stage_plan.vocabulary(4))
+        self.assertEqual(problems, [f"{rid}: stage-4 row without a plan entry" for rid in stage_ids])
+        code, _, err = ToolCase.run_main(stage_plan.main, ["--stage", "4", "--check"])
+        self.assertEqual(code, 1)
+        self.assertIn("stage_plan: 75 problem(s)", err)
+
+    def test_the_stage4_vocabulary(self):
+        stage4 = stage_plan.vocabulary(4)
+        self.assertIn("allocation-leases", stage4.facilities)
+        self.assertIn("Conformance-Structured", stage4.packages)
+        self.assertEqual(stage4.streams[0], "WS-A6")
+        self.assertIn("leaseReturned", stage4.checkpoints)
+        row = entry("F-34.3-019", form="interleaving", package="Conformance-Borrowing",
+                    facility="borrowing", streams=["WS-A6", "WS-D4"],
+                    checkpoints=["scopeForkAccepted", "leaseReturned"])
+        self.assertEqual(stage_plan.check_row(row, stage4), [])
+        self.assertTrue(stage_plan.check_row(row, STAGE3))
 
 
 class Stage3PlanCase(ToolCase):

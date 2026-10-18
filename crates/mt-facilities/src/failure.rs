@@ -115,11 +115,13 @@ impl Default for Limits {
 
 /// The §27.6.4 reasons and the no-allocation failure record (ADR-011 C.3) are the ledger's:
 /// one definition serves settlement, publication and the encoder's fallback. `pack`/`unpack`
-/// carry a record in a SmallInteger (56 bits).
+/// carry a record's category, reason and flags in a SmallInteger (24 bits); its origin, a 48-bit
+/// pid, travels in the handle's `ORIGIN` slot (ADR-018 A.1), so `FailureDescription of:`
+/// answering the packed form leaves the origin implicit: the caller.
 pub use mt_ledger::{MinimalFailure, Reason};
 
-/// The encoder's fallback record (§27.6.4): `reason` at `origin`, detail omitted.
-pub fn minimal_failure(reason: Reason, origin: u32) -> MinimalFailure {
+/// The encoder's fallback record (§27.6.4): `reason` at `origin` (a pid), detail omitted.
+pub fn minimal_failure(reason: Reason, origin: u64) -> MinimalFailure {
     MinimalFailure::new(reason, origin).with_flag(mt_ledger::flags::DETAIL_OMITTED)
 }
 
@@ -392,7 +394,7 @@ pub(crate) fn reporting_array(
     len: usize,
 ) -> Attempt<Oop> {
     let class = array_class(interp)?;
-    let tag = interp.alloc_tag(process);
+    let tag = interp.alloc_tag(process)?;
     match interp.alloc(
         heap,
         process,
@@ -757,7 +759,7 @@ fn build_description(
         if draft.typed { "typed" } else { "descriptive" },
     )?;
     let delivery_h = pins.hold(interp, delivery);
-    let tag = interp.alloc_tag(process);
+    let tag = interp.alloc_tag(process)?;
     let description = match interp.alloc(
         heap,
         process,
@@ -801,7 +803,12 @@ fn build_description(
         interp.boolean(draft.truncated),
     )?;
     rt_set_slot(heap, description, fd::REASON, nil)?;
-    rt_set_slot(heap, description, fd::ORIGIN, small(i64::from(process.pid)))?;
+    rt_set_slot(
+        heap,
+        description,
+        fd::ORIGIN,
+        small(mt_core::Pid(process.pid).as_small()),
+    )?;
     Ok(Ok(description))
 }
 
@@ -831,7 +838,7 @@ pub fn reconstruct(
     let pins = Pins::open(interp);
     let description_h = pins.hold(interp, description);
     let class_h = pins.hold(interp, class);
-    let tag = interp.alloc_tag(process);
+    let tag = interp.alloc_tag(process)?;
     // Raw allocation in the observer's region: no `new`, no `initialize` (§19.11.8).
     let allocated = interp.alloc_instance(heap, process, class_index, 0, tag);
     let description = pins.get(interp, description_h);
@@ -949,10 +956,12 @@ mod tests {
 
     #[test]
     fn minimal_failure_packs_into_a_small_integer() {
-        let m = minimal_failure(Reason::EncodingExhaustion, 0xDEAD_BEEF);
+        // ADR-018 A.1: 24 packed bits; the 48-bit origin travels in the handle's ORIGIN slot.
+        let origin = mt_core::Pid::LIMIT - 1;
+        let m = minimal_failure(Reason::EncodingExhaustion, origin);
         let word = m.pack();
         assert!(Oop::small_integer(word).is_some());
-        assert_eq!(word >> 56, 0, "56 bits");
+        assert_eq!(word >> 24, 0, "24 bits");
         let back = MinimalFailure::unpack(word).unwrap();
         assert_eq!(
             back.category(),
@@ -960,9 +969,10 @@ mod tests {
         );
         assert_eq!(back.reason(), Some(Reason::EncodingExhaustion));
         assert_eq!(back.flags, mt_ledger::flags::DETAIL_OMITTED);
-        assert_eq!(back.origin, 0xDEAD_BEEF);
+        assert_eq!(back.origin, 0, "not packed");
+        assert_eq!(back.with_origin(origin), m);
         assert_eq!(MinimalFailure::unpack(-1), None);
-        assert_eq!(MinimalFailure::unpack(1 << 56), None);
+        assert_eq!(MinimalFailure::unpack(1 << 24), None);
         assert_eq!(Reason::from_u8(9), None);
         for reason in [
             Reason::ApplicationExhaustion,

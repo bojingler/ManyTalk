@@ -40,14 +40,24 @@
 //!   ([`Process::take_last_wait`]). Diagnostics report the reason's kind only, never a record
 //!   index or a worker. The park itself is a `Resend` native frame ([`NativeKind::Resend`],
 //!   ADR-011 B.2): no Rust frame lives across the suspension.
+//! - **Structured execution** (ADR-018 A.4, slice M4.0; declarations only): a scope's owner
+//!   waits on [`WaitReason::Scope`], a lease's returner on [`WaitReason::Lease`] (both named by
+//!   their `mt_core` indices); a callback invocation carries its operation and position in
+//!   [`Process::invocation`]; a structured child polls its scope's cancellation word as its own,
+//!   sticky ([`Cancellation::sticky`], E.4); the scope boundary is [`Marker::ScopeBoundary`] on a
+//!   [`NativeKind::ScopeExit`] frame (E.6), and collections and reductions join in a
+//!   [`NativeKind::StructuredJoin`] frame (E.5). Nothing creates them before WS-F3.
 
 mod frame;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use mt_authority::{AuthorityContext, LeaseId};
-use mt_core::{ActorId, AttemptId, CheckpointId, ChildIdx, Deadline, EndpointIdx, Oop, ServiceId};
+use mt_authority::AuthorityContext;
+use mt_core::{
+    ActorId, AttemptId, CheckpointId, ChildIdx, Deadline, EndpointIdx, LeaseIdx, Oop, ScopeIdx,
+    ServiceId,
+};
 use mt_heap::Roots;
 
 pub use frame::{
@@ -84,8 +94,12 @@ pub enum WaitReason {
     Future(ChildIdx),
     /// A `TransferReceiver` claim on a `Pending` endpoint.
     Claim(EndpointIdx),
-    /// A lease return (M4).
-    Lease(LeaseId),
+    /// A lease return waiting for the leases issued beneath it (ADR-018 B.6): a managed wait
+    /// with the mask raised, kind `#lease`.
+    Lease(LeaseIdx),
+    /// An owner waiting for its structured operation to settle — a join, a scope's exit, a
+    /// collection or reduction (ADR-018 A.1, E.5–E.6), kind `#scope`.
+    Scope(ScopeIdx),
     /// Waiting for mailbox admission (M3, Companion §3).
     Mailbox(ActorId),
     /// Holding at a scripted checkpoint whose predecessors have not been arrived at (A.1).
@@ -98,12 +112,13 @@ pub enum WaitReason {
 
 impl WaitReason {
     /// The logical kind of the wait, as `diag.processes` reports it ("waiting on a future"):
-    /// `future`, `claim`, `lease`, `mailbox`, `checkpoint`, `service` or `sleep`.
+    /// `future`, `claim`, `lease`, `scope`, `mailbox`, `checkpoint`, `service` or `sleep`.
     pub const fn kind(self) -> &'static str {
         match self {
             WaitReason::Future(_) => "future",
             WaitReason::Claim(_) => "claim",
             WaitReason::Lease(_) => "lease",
+            WaitReason::Scope(_) => "scope",
             WaitReason::Mailbox(_) => "mailbox",
             WaitReason::Checkpoint(_) => "checkpoint",
             WaitReason::Service(_) => "service",
@@ -125,11 +140,21 @@ pub enum ProcessState {
 
 /// External cancellation state (§8.1–8.4, ADR-003): the request word is shared with capability
 /// holders; delivery happens at the process's own safepoints when unmasked.
+///
+/// A structured child's word is its scope's (ADR-018 E.4): every member polls the one word the
+/// runtime sets when a child fails or is cancelled, when the owner's cancellation is accepted, at
+/// body failure and on an operation-level failure. Such a word is **sticky**
+/// ([`Cancellation::sticky`]): delivery records that this process accepted it instead of
+/// clearing the shared word, which the other members must still see.
 #[derive(Debug)]
 pub struct Cancellation {
     requested: Arc<AtomicBool>,
     /// Delivery is deferred while this is non-zero (§8.4); only the runtime raises it.
     pub mask_depth: u32,
+    /// Whether the word is shared by the members of a structured operation (E.4).
+    sticky: bool,
+    /// For a sticky word: whether this process has accepted the request already.
+    accepted: bool,
 }
 
 impl Cancellation {
@@ -145,7 +170,24 @@ impl Cancellation {
         Cancellation {
             requested,
             mask_depth: 0,
+            sticky: false,
+            accepted: false,
         }
+    }
+
+    /// Unmasked cancellation state over a structured operation's word (ADR-018 E.4): the scope
+    /// record holds the same `Arc`, and so does a fork's `ChildRecord.requested`. Delivery never
+    /// clears it.
+    pub fn sticky(word: Arc<AtomicBool>) -> Cancellation {
+        Cancellation {
+            sticky: true,
+            ..Cancellation::with_handle(word)
+        }
+    }
+
+    /// Whether the word is a structured operation's, shared and never cleared by delivery.
+    pub fn is_sticky(&self) -> bool {
+        self.sticky
     }
 
     /// The shared request word (a capability holder's handle).
@@ -153,24 +195,29 @@ impl Cancellation {
         self.requested.clone()
     }
 
-    /// Records a request (§8.1 stage 1).
+    /// Records a request (§8.1 stage 1). On a sticky word it reaches every member.
     pub fn request(&self) {
         self.requested.store(true, Ordering::Relaxed);
     }
 
-    /// Whether a request is recorded.
+    /// Whether a request is recorded and not yet accepted by this process.
     pub fn is_requested(&self) -> bool {
-        self.requested.load(Ordering::Relaxed)
+        self.requested.load(Ordering::Relaxed) && !(self.sticky && self.accepted)
     }
 
-    /// Accepts delivery at a cancellation point: `true` (and the request is consumed) iff a
-    /// request is recorded and delivery is not masked.
+    /// Accepts delivery at a cancellation point: `true` iff a request is recorded, delivery is
+    /// not masked and this process has not accepted it yet. A plain word is consumed; a sticky
+    /// one stays set for the other members, and this process records that it accepted it.
     pub fn accept(&mut self) -> bool {
-        if self.mask_depth == 0 && self.requested.load(Ordering::Relaxed) {
-            self.requested.store(false, Ordering::Relaxed);
-            return true;
+        if self.mask_depth != 0 || !self.is_requested() {
+            return false;
         }
-        false
+        if self.sticky {
+            self.accepted = true;
+        } else {
+            self.requested.store(false, Ordering::Relaxed);
+        }
+        true
     }
 }
 
@@ -196,8 +243,8 @@ pub struct HandlerActivation {
 /// §5.2.
 #[derive(Debug)]
 pub struct Process {
-    /// The logical process id.
-    pub pid: u32,
+    /// The logical process id (48 bits, `mt_core::Pid`; ADR-018 A.1).
+    pub pid: u64,
     /// The application-visible `Process` object (layout `mt_core::layout::process_object`), or
     /// `Oop::NULL` before one exists.
     pub object: Oop,
@@ -254,12 +301,16 @@ pub struct Process {
     /// The actor turn this process runs (ADR-017 C), fixed when the turn starts; `None` for
     /// every other process.
     pub turn: Option<Turn>,
+    /// The structured operation and position this process is the callback invocation of
+    /// (ADR-018 A.4, F.3), fixed when the invocation materialises; `None` for every other
+    /// process. A fork keeps [`child`](Self::child) instead, and its record names the scope.
+    pub invocation: Option<(ScopeIdx, u32)>,
     generation: u64,
 }
 
 impl Process {
     /// A runnable process with an empty stack.
-    pub fn new(pid: u32, object: Oop, authority: AuthorityContext) -> Process {
+    pub fn new(pid: u64, object: Oop, authority: AuthorityContext) -> Process {
         Process {
             pid,
             object,
@@ -283,6 +334,7 @@ impl Process {
             marked_running: false,
             transfer_endpoint: None,
             turn: None,
+            invocation: None,
             generation: 0,
         }
     }
@@ -753,7 +805,8 @@ mod tests {
         let kinds: Vec<&str> = [
             WaitReason::Future(ChildIdx::new(0, 0)),
             WaitReason::Claim(EndpointIdx::new(0, 0)),
-            WaitReason::Lease(LeaseId(0)),
+            WaitReason::Lease(LeaseIdx::new(0, 0)),
+            WaitReason::Scope(ScopeIdx::new(0, 0)),
             WaitReason::Mailbox(ActorId::new(0, 0)),
             WaitReason::Checkpoint(CheckpointId(0)),
             WaitReason::Service(ServiceId(0)),
@@ -768,6 +821,7 @@ mod tests {
                 "future",
                 "claim",
                 "lease",
+                "scope",
                 "mailbox",
                 "checkpoint",
                 "service",
@@ -832,5 +886,28 @@ mod tests {
             "and accepting consumes it there too"
         );
         assert_eq!(p.child, None);
+        assert_eq!(p.invocation, None);
+    }
+
+    #[test]
+    fn a_sticky_word_is_accepted_once_per_member_and_never_cleared() {
+        // ADR-018 E.4: the members of a structured operation poll one word; delivery records the
+        // acceptance per process and leaves the word set for the others.
+        let word = Arc::new(AtomicBool::new(false));
+        let mut first = Cancellation::sticky(Arc::clone(&word));
+        let mut second = Cancellation::sticky(Arc::clone(&word));
+        assert!(first.is_sticky() && !Cancellation::new().is_sticky());
+        assert!(!first.accept(), "nothing requested");
+        first.request();
+        assert!(second.is_requested(), "a request reaches every member");
+        second.mask_depth = 1;
+        assert!(!second.accept(), "masked: deferred, not lost");
+        assert!(first.accept());
+        assert!(!first.accept() && !first.is_requested(), "accepted once");
+        assert!(word.load(Ordering::Relaxed), "the shared word stays set");
+        second.mask_depth = 0;
+        assert!(second.accept(), "the other member still receives it");
+        let mut late = Cancellation::sticky(word);
+        assert!(late.accept(), "a member that polls later sees the request");
     }
 }

@@ -249,6 +249,41 @@ The two open questions below are answered:
 - **`Process.turn`** (`mt_process::Turn { actor, kind }`): the actor and the message kind of a
   turn process, read by settlement; the authority is the context's `actor`, not this record.
 
+## Amendment (ADR-018: structured obligations, 2026-10-18)
+
+ADR-018 (M4's runtime interfaces, Proposed) amends this record. Decided there: **lease records**
+and **scope records** with the operation's aggregate inline (B.2, E.2, D.1, D.5; K = 16 retained
+failures by position), the published capacities `--ledger-leases` (16384) and
+`--ledger-aggregates` (4096), and the lock order actor → scope → child shard → lease → endpoint;
+**collection invocations are compact positions with lazy processes** (F.3), which revisits for
+callbacks only the closed question of eager `Process` objects (forks and independent children keep
+them), started by **drivers**, scheduler entries that are not processes (G.1); an owner waits on
+`WaitReason::Scope`; **no process with structured obligations settles abruptly**: one that ends in
+a fatal error cancels and settles its structured children first, then frees its scope records,
+returns its leases and settles `Failed` (D.6); region records are freed with forgotten processes
+and reclaimed actors (G.3, WS-A5's finding), and admission reserves tag credits (D.2).
+
+*Built in slice M4.0 (2026-10-18; ADR-018 A.1, A.4, A.5, "Implementation notes (M4.0)"):*
+
+- **`Pid` is 48 bits** (`mt_core::Pid(u64)` below 2⁴⁸), never reused and never wrapping:
+  `Scheduler::next_pid` answers `None` once the space is spent, which every admission turns into a
+  resource failure before acceptance. The scheduler's slot table and the world's pid-keyed tables
+  follow.
+- **The ledger's types and capacities**: `LeaseRecord` with `LeaseKind`, `GrantClass`,
+  `LeaseState`, `Holder` and `Issuer`; `ScopeRecord` with `ScopeState`, `ScopeKind`,
+  `PositionState`, `RecordedOutcome` and its inline `Aggregate`; `Capacities { leases,
+  aggregates }`; `Plan { children: u32, endpoints: u32, leases: u32, scopes: u16 }`, whose lease and
+  scope counts `reserve` commits against their capacities, all or none. No slab accepts a lease or
+  a scope record before WS-A6 and WS-F3.
+- **The minimal failure record keeps its origin unpacked** (ADR-011 C.3 as amended): 24 bytes,
+  the packed SmallInteger 24 bits (category, reason, flags), the origin written by settlement into
+  the handle's `ORIGIN` slot; `settle_child` hands the publisher the record's pid. `OutcomeSlot`
+  keeps the origin beside the packed bits.
+- **Processes**: `WaitReason::Scope(ScopeIdx)` (kind `#scope`) and `WaitReason::Lease(LeaseIdx)`;
+  `Process.invocation`; the sticky cancellation word of a structured child
+  (`Cancellation::sticky`); `Marker::ScopeBoundary`, `NativeKind::ScopeExit` and
+  `NativeKind::StructuredJoin`, declared and not yet pushed.
+
 ## Evidence
 
 `spikes/flat-loop` (2026-10-17; `RESULTS.md` there has the details). A throwaway flat interpreter

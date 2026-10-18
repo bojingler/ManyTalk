@@ -38,7 +38,17 @@ use crate::Format;
 /// accepting actors only, each named by its reference's id rather than by its position; and
 /// persisted root 2 is `{ regionCount. nextTag. actorSlots }` ([`session_marks`]), present
 /// whenever the session ever had an actor.
-pub const RUNTIME_LAYOUT_VERSION: u16 = 4;
+///
+/// 5 since slice M4.0, the vocabulary of structured execution (ADR-018 A.1–A.2; ADR-005 notes
+/// "runtime layout version 5"): the well-known classes 60–73 ([`well_known_classes::TASK_SCOPE`]
+/// to [`well_known_classes::ALLOCATION_DELEGATION_DEPTH_EXCEEDED`]); the layouts [`task_scope`],
+/// [`scoped_result`], [`child_authority`], [`borrow_lease`], [`allocation_lease`],
+/// [`borrow_request`], [`allocation_request`] and [`structured_failure`]; an `ORIGIN` slot beside
+/// every outcome slot that can hold a packed minimal failure — [`future_object::ORIGIN`] (its
+/// `KIND` moves to slot 4), [`scoped_result::ORIGIN`], [`transfer_receiver::ORIGIN`] — because
+/// the packed record no longer carries the 48-bit pid of its origin (ADR-018 A.1); and the hidden
+/// [`footprint_descriptor_object::LEASE`] slot of a footprint descriptor.
+pub const RUNTIME_LAYOUT_VERSION: u16 = 5;
 
 /// Ownership tags (H1 LEAF_SUBDIVISION, ADR-002) of the objects an image contains. `0` is
 /// runtime-protected and `1` a completed value (`crate::Tag`); this is the first ordinary
@@ -207,8 +217,37 @@ pub mod well_known_classes {
     pub const ACTOR_TERMINATED: usize = 58;
     /// `ActorSpec`: the value describing an actor to spawn.
     pub const ACTOR_SPEC: usize = 59;
+    /// `TaskScope` (ADR-018 A.2, E; positions 60–73 are M4's, layout version 5): the owner-bound
+    /// handle of a task scope (§10, §8.11.2).
+    pub const TASK_SCOPE: usize = 60;
+    /// `ScopedResult`: the owner-bound result handle of one fork of a scope (§10.3).
+    pub const SCOPED_RESULT: usize = 61;
+    /// `ChildAuthority`: the holder-bound view of the leases a structured child was granted.
+    pub const CHILD_AUTHORITY: usize = 62;
+    /// `BorrowRequest`: the value describing a borrow (§4.15.1), read by position.
+    pub const BORROW_REQUEST: usize = 63;
+    /// `AllocationRequest`: the value describing an allocation lease (§4.21.2, §4.22.2).
+    pub const ALLOCATION_REQUEST: usize = 64;
+    /// `BorrowLease`: the holder-bound handle of an accepted borrow (§4.15–4.16, §7.5).
+    pub const BORROW_LEASE: usize = 65;
+    /// `AllocationLease`: the holder-bound handle of an accepted allocation lease (§4.21–4.23).
+    pub const ALLOCATION_LEASE: usize = 66;
+    /// `StructuredFailure`: the abstract aggregate failure of a structured operation (§27.6.6).
+    pub const STRUCTURED_FAILURE: usize = 67;
+    /// `ScopeFailure` (§10.5, §10.8), instantiated by the runtime at delivery.
+    pub const SCOPE_FAILURE: usize = 68;
+    /// `CollectionFailure` (§11.6), instantiated by the runtime at delivery.
+    pub const COLLECTION_FAILURE: usize = 69;
+    /// `ReductionFailure` (§12.7), instantiated by the runtime at delivery.
+    pub const REDUCTION_FAILURE: usize = 70;
+    /// `NoResult`: a scoped result observed after its child failed or was cancelled (§10.3).
+    pub const NO_RESULT: usize = 71;
+    /// `ScopeStateError`: a control operation on a scope in the wrong state (§10.9).
+    pub const SCOPE_STATE_ERROR: usize = 72;
+    /// `AllocationDelegationDepthExceeded` (§4.22.12.4).
+    pub const ALLOCATION_DELEGATION_DEPTH_EXCEEDED: usize = 73;
     /// Number of well-known classes.
-    pub const COUNT: usize = 60;
+    pub const COUNT: usize = 74;
 
     /// Corpus class name at each position.
     pub const NAMES: [&str; COUNT] = [
@@ -272,6 +311,20 @@ pub mod well_known_classes {
         "ActorUnavailable",
         "ActorTerminated",
         "ActorSpec",
+        "TaskScope",
+        "ScopedResult",
+        "ChildAuthority",
+        "BorrowRequest",
+        "AllocationRequest",
+        "BorrowLease",
+        "AllocationLease",
+        "StructuredFailure",
+        "ScopeFailure",
+        "CollectionFailure",
+        "ReductionFailure",
+        "NoResult",
+        "ScopeStateError",
+        "AllocationDelegationDepthExceeded",
     ];
 }
 
@@ -700,8 +753,9 @@ pub mod safe_callable_template {
 }
 
 /// `FootprintDescriptor` instances (§4.13): the corpus `#instVars : [ 'kind', 'region', 'target',
-/// 'first', 'length', 'parts' ]` plus one hidden indexed slot holding the runtime footprint id.
-/// Read-only identity objects (tag 1) once filled.
+/// 'first', 'length', 'parts' ]` plus two hidden indexed slots, the runtime footprint id and,
+/// since layout version 5 (ADR-018 A.2, C.7), the issuing allocation lease of a temporary
+/// footprint. Read-only identity objects (tag 1) once filled.
 pub mod footprint_descriptor_object {
     /// Symbol: `#range`, `#subregion` or `#union`.
     pub const KIND: usize = 0;
@@ -719,6 +773,14 @@ pub mod footprint_descriptor_object {
     pub const NAMED_SLOTS: usize = 6;
     /// Indexed slot 0 (absolute slot 6): SmallInteger runtime `FootprintId`.
     pub const FOOTPRINT_ID: usize = 6;
+    /// Indexed slot 1 (absolute slot 7; layout version 5, ADR-018 A.2): the packed `LeaseIdx` of
+    /// the allocation lease that issued a temporary footprint (§4.23, C.7), or `nil` for a
+    /// registration. A packed index rather than the `AllocationLease` handle, which is
+    /// holder-bound (§7.5): the descriptor stays a read-only identity object that grants nothing
+    /// and crosses boundaries (§4.11.2). Every descriptor before WS-A8 holds `nil`.
+    pub const LEASE: usize = 7;
+    /// Number of slots the runtime gives a descriptor: the named ones and the two hidden ones.
+    pub const SLOT_COUNT: usize = 8;
 }
 
 /// `StringBuilder` instances: `#instVars : [ 'buffer', 'byteCount', 'characterCount' ]`.
@@ -777,8 +839,8 @@ pub mod value_representation {
 /// A `Future` (ADR-011 C.2; §8.11.3, §9): the observation handle of an independent child.
 /// Runtime-protected; the corpus declares no instance variables and reaches the slots through
 /// the `future*` primitives. While the child is pending, [`future_object::CHILD`] indexes its
-/// ledger record; settlement copies the terminal outcome into [`future_object::STATE`] and
-/// [`future_object::OUTCOME`] and frees the record,
+/// ledger record; settlement copies the terminal outcome into [`future_object::STATE`],
+/// [`future_object::OUTCOME`] and [`future_object::ORIGIN`] and frees the record,
 /// so a settled handle needs no record and settlement allocates nothing (§27.6.8). A `Future`
 /// passes every boundary (ADR-011 C.5: a protocol object, repeatedly shareable).
 pub mod future_object {
@@ -788,12 +850,185 @@ pub mod future_object {
     /// Symbol: `#pending`, `#completed`, `#failed` or `#cancelled`.
     pub const STATE: usize = 1;
     /// The result oop (completed), a `FailureDescription` or a SmallInteger-encoded minimal
-    /// failure (failed), or a `CancellationDescription` (cancelled); `nil` while pending.
+    /// failure (failed), or a `CancellationDescription` or a SmallInteger-encoded minimal record
+    /// (cancelled); `nil` while pending.
     pub const OUTCOME: usize = 2;
-    /// Symbol: `#future` or `#task`, the handle kind the child was created with.
-    pub const KIND: usize = 3;
+    /// SmallInteger: the pid where the packed minimal record in [`OUTCOME`] arose, or `nil` when
+    /// the outcome is no packed record (layout version 5, ADR-018 A.1). The packed SmallInteger
+    /// of §27.6.4 keeps category, reason and flags only (24 bits), so settlement writes the
+    /// origin here with the outcome, before the state's release store, without allocating, and
+    /// the first observation's materialisation reads it.
+    pub const ORIGIN: usize = 3;
+    /// Symbol: `#future` or `#task`, the handle kind the child was created with (slot 3 before
+    /// layout version 5).
+    pub const KIND: usize = 4;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 5;
+}
+
+/// A `TaskScope` (ADR-018 A.2, E; §10, §8.11.2): the owner-bound handle of one task scope.
+/// Runtime-protected (the corpus declares no instance variables); every control operation checks
+/// [`task_scope::OWNER`] against the active process before inspecting anything (§10.9,
+/// F-34.3-076), and a boundary rejects it. While the scope's record lives,
+/// [`task_scope::SCOPE`] indexes it; at exit the recorded outcome is copied here, so repeated
+/// joins and owner inspection read the handle alone (§10.7, §10.9).
+pub mod task_scope {
+    /// SmallInteger: the packed `ScopeIdx` of the scope's ledger record, or `nil` after exit.
+    pub const SCOPE: usize = 0;
+    /// SmallInteger: the pid of the owner.
+    pub const OWNER: usize = 1;
+    /// Symbol: `#open`, `#settling`, `#settled` or `#exited`.
+    pub const STATE: usize = 2;
+    /// Symbol: the recorded child settlement outcome `#successful`, `#failed` or `#cancelled`,
+    /// or `nil` before the scope has settled.
+    pub const RECORDED: usize = 3;
+    /// The recorded failure Array, kept for repeated joins (F-34.3-074), or `nil`.
+    pub const FAILURES: usize = 4;
+    /// Boolean: whether the recorded outcome has been delivered (§10.8, F-34.3-073).
+    pub const DELIVERED: usize = 5;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 6;
+}
+
+/// A `ScopedResult` (ADR-018 A.2, E.7; §10.3): the owner-bound result handle of one fork. Its
+/// first four slots are those of a [`future_object`], so the settlement's publication
+/// (`Interpreter::publish_outcome`) serves both; runtime-protected, owner only.
+pub mod scoped_result {
+    /// SmallInteger: the packed `ChildIdx` of the pending fork's record, or `nil` once terminal.
+    pub const CHILD: usize = 0;
+    /// Symbol: `#pending`, `#completed`, `#failed` or `#cancelled`.
+    pub const STATE: usize = 1;
+    /// The result, a `FailureDescription`, a `CancellationDescription` or a SmallInteger-encoded
+    /// minimal record; `nil` while pending.
+    pub const OUTCOME: usize = 2;
+    /// SmallInteger: the origin pid of a packed minimal record in [`OUTCOME`], or `nil`.
+    pub const ORIGIN: usize = 3;
+    /// The [`super::task_scope`] the fork belongs to.
+    pub const SCOPE: usize = 4;
+    /// SmallInteger: the fork's position in its scope (aggregation order, §27.6.6).
+    pub const POSITION: usize = 5;
+    /// SmallInteger: the pid of the scope's owner.
+    pub const OWNER: usize = 6;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 7;
+}
+
+/// A `ChildAuthority` (ADR-018 A.2, E.1, F.1): the holder-bound view a structured child (a fork
+/// or a callback invocation) has of the leases its plan granted it, answered as its block's
+/// optional argument. Runtime-protected; a boundary rejects it.
+pub mod child_authority {
+    /// SmallInteger: the pid of the holder.
+    pub const HOLDER: usize = 0;
+    /// Array of [`super::borrow_lease`] handles in request order, or `nil`.
+    pub const BORROWS: usize = 1;
+    /// Array of [`super::allocation_lease`] handles in request order, or `nil`.
+    pub const ALLOCATIONS: usize = 2;
+    /// Array of the allocation names (Symbols), parallel to [`ALLOCATIONS`], or `nil`.
+    pub const NAMES: usize = 3;
     /// Number of slots.
     pub const SLOT_COUNT: usize = 4;
+}
+
+/// A `BorrowLease` (ADR-018 A.2, B.2, B.6; §4.15–4.16): the holder-bound handle of an accepted
+/// exclusive or read-only borrow. Runtime-protected; usable only by its designated execution
+/// (§7.5), so a boundary rejects it.
+pub mod borrow_lease {
+    /// SmallInteger: the packed `LeaseIdx` (`mt_core::LeaseIdx`), or `nil` once returned.
+    pub const LEASE: usize = 0;
+    /// SmallInteger: the pid of the holder.
+    pub const HOLDER: usize = 1;
+    /// The `FootprintDescriptor` the lease covers.
+    pub const FOOTPRINT: usize = 2;
+    /// Symbol: `#exclusive` or `#readOnly`.
+    pub const MODE: usize = 3;
+    /// Symbol: `#active` or `#returned`.
+    pub const STATE: usize = 4;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 5;
+}
+
+/// An `AllocationLease` (ADR-018 A.2, C; §4.21–4.23): the holder-bound handle of an accepted
+/// allocation lease. Runtime-protected; a boundary rejects it (§7.5).
+pub mod allocation_lease {
+    /// SmallInteger: the packed `LeaseIdx`, or `nil` once returned.
+    pub const LEASE: usize = 0;
+    /// SmallInteger: the pid of the holder.
+    pub const HOLDER: usize = 1;
+    /// The `RegionDescriptor` of the destination region.
+    pub const DESTINATION: usize = 2;
+    /// Symbol: the name the plan gave the lease.
+    pub const NAME: usize = 3;
+    /// SmallInteger: the accepted remaining redelegation depth (§4.22.12.3).
+    pub const DEPTH: usize = 4;
+    /// Symbol: `#active` or `#returned`.
+    pub const STATE: usize = 5;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 6;
+}
+
+/// `BorrowRequest` values (ADR-018 A.2, B.1; §4.15.1): the corpus `#fields : [ #mode,
+/// #footprint, #delegation, #assignment ]` of a value class whose fields the plan resolver reads
+/// by position, as it reads a `CapturePlan`'s. Descriptive only (§7.5): creating one grants
+/// nothing.
+pub mod borrow_request {
+    /// Symbol: `#exclusive` or `#readOnly`.
+    pub const MODE: usize = 0;
+    /// The `FootprintDescriptor`, or for `exclusiveEach:` an Array of them.
+    pub const FOOTPRINT: usize = 1;
+    /// Symbol: `#none`, `#readOnly` or `#partition` (§4.15.2).
+    pub const DELEGATION: usize = 2;
+    /// Symbol: `#single`, `#each` or `#sequential` (ADR-018 B.7).
+    pub const ASSIGNMENT: usize = 3;
+    /// Number of fields.
+    pub const SLOT_COUNT: usize = 4;
+}
+
+/// `AllocationRequest` values (ADR-018 A.2, B.1; §4.21.2, §4.22.2–4.22.3): the corpus `#fields :
+/// [ #destination, #name, #depth, #quota, #source ]`, read by position by the plan resolver.
+pub mod allocation_request {
+    /// The destination's `RegionDescriptor`, or `nil` for a `fromLease:` request.
+    pub const DESTINATION: usize = 0;
+    /// Symbol: the lease's name in the plan.
+    pub const NAME: usize = 1;
+    /// SmallInteger: the requested redelegation depth, or `nil` for the default.
+    pub const DEPTH: usize = 2;
+    /// SmallInteger: the quota in words of fresh storage (C.6), or `nil` for none.
+    pub const QUOTA: usize = 3;
+    /// The source `AllocationLease` of a `fromLease:` request, or `nil`.
+    pub const SOURCE: usize = 4;
+    /// Number of fields.
+    pub const SLOT_COUNT: usize = 5;
+}
+
+/// `StructuredFailure` instances (ADR-018 A.2, D.5; §27.6.4–27.6.6) and its subclasses
+/// `ScopeFailure`, `CollectionFailure` and `ReductionFailure`: the [`exception_object`] prefix,
+/// then the aggregate the runtime fills at delivery (Reporting class, row 7 of §27.6.10).
+pub mod structured_failure {
+    /// `messageText` (the [`super::exception_object`] prefix).
+    pub const MESSAGE_TEXT: usize = super::exception_object::MESSAGE_TEXT;
+    /// `signalContext`.
+    pub const SIGNAL_CONTEXT: usize = super::exception_object::SIGNAL_CONTEXT;
+    /// `cause`: the body's error of a scope failure at exit (§10.8), or `nil`.
+    pub const CAUSE: usize = super::exception_object::CAUSE;
+    /// Symbol: the operation kind (`#scope`, `#collect`, `#do`, `#collectTransfer`, `#fold`,
+    /// `#fixedTree`, `#associative`).
+    pub const KIND: usize = 3;
+    /// Array of the retained child failures (`FailureDescription`s or packed minimal records),
+    /// ordered by position, at most K = 16 (§27.6.6), or `nil`.
+    pub const FAILURES: usize = 4;
+    /// Array of SmallIntegers parallel to [`FAILURES`]: each failure's position, or `nil`.
+    pub const POSITIONS: usize = 5;
+    /// Array of the operation-level failures, kept apart from child failures (Companion §4.5),
+    /// or `nil`.
+    pub const OPERATION_FAILURES: usize = 6;
+    /// SmallInteger: the child failures beyond K that were not retained.
+    pub const OMITTED: usize = 7;
+    /// Boolean: the aggregate is explicitly truncated (row 7's fallback, §27.6.10).
+    pub const TRUNCATED: usize = 8;
+    /// The incorporated cancellation information (a `CancellationDescription`), or `nil`.
+    pub const CANCELLATION: usize = 9;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 10;
 }
 
 /// A `Task` (ADR-011 C.2; §8.11.3, §8.11.5–8.11.6): the owner-bound control handle of an
@@ -1009,8 +1244,8 @@ pub mod transfer_result {
 
 /// A `TransferReceiver` (ADR-011 C.2, C.5; §4.18–4.20): the single-recipient endpoint through
 /// which an exclusive result moves. Runtime-protected; while the endpoint record lives,
-/// [`transfer_receiver::ENDPOINT`] indexes it, and the terminal state and result are copied here
-/// at settlement. `state` is open to any holder (§4.18.4); `claim` and `abandon` check
+/// [`transfer_receiver::ENDPOINT`] indexes it, and the terminal state, the result and the origin
+/// of a packed result are copied here at settlement. `state` is open to any holder (§4.18.4); `claim` and `abandon` check
 /// [`transfer_receiver::RECIPIENT`] against the
 /// active process before inspecting anything (§8.11.8). The reference passes a boundary as a
 /// non-authorising reference, like a `Process` reference.
@@ -1021,11 +1256,14 @@ pub mod transfer_receiver {
     pub const RECIPIENT: usize = 1;
     /// Symbol: `#pending`, `#ready`, `#claimed`, `#abandoned`, `#failed` or `#cancelled`.
     pub const STATE: usize = 2;
-    /// The root oop after a claim, a `FailureDescription`, a `CancellationDescription`, or
-    /// `nil`.
+    /// The root oop after a claim, a `FailureDescription`, a `CancellationDescription`, a
+    /// SmallInteger-encoded minimal record, or `nil`.
     pub const RESULT: usize = 3;
+    /// SmallInteger: the origin pid of a packed minimal record in [`RESULT`], or `nil` (layout
+    /// version 5, ADR-018 A.1; see [`super::future_object::ORIGIN`]).
+    pub const ORIGIN: usize = 4;
     /// Number of slots.
-    pub const SLOT_COUNT: usize = 4;
+    pub const SLOT_COUNT: usize = 5;
 }
 
 /// An `ActorReference` (ADR-017 A.1; §13, §15.8): the shareable identity of one actor. Every
@@ -1156,7 +1394,10 @@ pub mod actor_table_entry {
 /// actor): a runtime-protected Array of SmallIntegers that the restore retires, so that no
 /// region id, tag or actor id a saved object may carry is ever issued again.
 pub mod session_marks {
-    /// The number of regions the saving session had (region ids below it are retired).
+    /// The region high-water mark of the saving session: one past the highest region id it
+    /// issued (region ids below it are retired). Since layout version 5 the tables hold regions
+    /// by id and may retire some (ADR-018 A.7, G.3), so this is the mark, not a count of live
+    /// regions.
     pub const REGION_COUNT: usize = 0;
     /// The next subdivision tag the saving session would have issued (tags below it are
     /// retired).
@@ -1226,7 +1467,16 @@ mod tests {
         assert_eq!(NAMES[ACTOR_REFERENCE], "ActorReference");
         assert_eq!(NAMES[ACTOR_SPEC], "ActorSpec");
         assert_eq!(NAMES[MAILBOX_FULL], "MailboxFull");
-        assert_eq!(COUNT, 60);
+        // Layout version 5 appended ADR-018's fourteen after the actor classes.
+        assert_eq!(TASK_SCOPE, 60);
+        assert_eq!(NAMES[TASK_SCOPE], "TaskScope");
+        assert_eq!(NAMES[BORROW_LEASE], "BorrowLease");
+        assert_eq!(NAMES[STRUCTURED_FAILURE], "StructuredFailure");
+        assert_eq!(
+            NAMES[ALLOCATION_DELEGATION_DEPTH_EXCEEDED],
+            "AllocationDelegationDepthExceeded"
+        );
+        assert_eq!(COUNT, 74);
         let mut sorted = NAMES.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
@@ -1315,6 +1565,7 @@ mod tests {
                 future_object::CHILD,
                 future_object::STATE,
                 future_object::OUTCOME,
+                future_object::ORIGIN,
                 future_object::KIND,
             ],
             future_object::SLOT_COUNT,
@@ -1398,6 +1649,7 @@ mod tests {
                 transfer_receiver::RECIPIENT,
                 transfer_receiver::STATE,
                 transfer_receiver::RESULT,
+                transfer_receiver::ORIGIN,
             ],
             transfer_receiver::SLOT_COUNT,
         );
@@ -1508,17 +1760,159 @@ mod tests {
     #[test]
     fn layout_version_3_adds_the_actors() {
         const { assert!(RUNTIME_LAYOUT_VERSION >= 3) };
-        assert_eq!(well_known_classes::COUNT, 60);
+        assert_eq!(well_known_classes::ACTOR_SPEC, 59);
     }
 
     #[test]
     fn layout_version_4_frees_actor_records() {
         // ADR-017 amendment "M4 slice 0": the reference keeps its id and its name only, and the
         // session marks carry the actor table's slots.
-        assert_eq!(RUNTIME_LAYOUT_VERSION, 4);
+        const { assert!(RUNTIME_LAYOUT_VERSION >= 4) };
         assert_eq!(actor_reference::SLOT_COUNT, 2);
         assert_eq!(session_marks::ACTOR_SLOTS, 2);
         assert_eq!(actor_table_entry::SLOT_COUNT, 11);
+    }
+
+    #[test]
+    fn layout_version_5_adds_structured_execution() {
+        // ADR-018 A.1–A.2 (slice M4.0): the origin of a packed outcome moves into an ORIGIN slot
+        // beside every outcome slot that can hold one, and the scoped result shares the
+        // future's first four slots so that settlement's publication serves both.
+        assert_eq!(RUNTIME_LAYOUT_VERSION, 5);
+        assert_eq!(well_known_classes::COUNT, 74);
+        assert_eq!(
+            (future_object::ORIGIN, future_object::KIND),
+            (3, 4),
+            "KIND moves to slot 4"
+        );
+        assert_eq!(
+            [
+                scoped_result::CHILD,
+                scoped_result::STATE,
+                scoped_result::OUTCOME,
+                scoped_result::ORIGIN
+            ],
+            [
+                future_object::CHILD,
+                future_object::STATE,
+                future_object::OUTCOME,
+                future_object::ORIGIN
+            ]
+        );
+        assert_eq!(transfer_receiver::ORIGIN, transfer_receiver::RESULT + 1);
+        assert_eq!(
+            footprint_descriptor_object::LEASE,
+            footprint_descriptor_object::FOOTPRINT_ID + 1
+        );
+        assert_eq!(
+            footprint_descriptor_object::SLOT_COUNT,
+            footprint_descriptor_object::NAMED_SLOTS + 2
+        );
+        assert_eq!(
+            [
+                structured_failure::MESSAGE_TEXT,
+                structured_failure::SIGNAL_CONTEXT,
+                structured_failure::CAUSE
+            ],
+            [
+                exception_object::MESSAGE_TEXT,
+                exception_object::SIGNAL_CONTEXT,
+                exception_object::CAUSE
+            ],
+            "the exception prefix"
+        );
+    }
+
+    #[test]
+    fn structured_layouts_are_dense() {
+        use structured_failure as sf;
+        distinct(
+            &[
+                task_scope::SCOPE,
+                task_scope::OWNER,
+                task_scope::STATE,
+                task_scope::RECORDED,
+                task_scope::FAILURES,
+                task_scope::DELIVERED,
+            ],
+            task_scope::SLOT_COUNT,
+        );
+        distinct(
+            &[
+                scoped_result::CHILD,
+                scoped_result::STATE,
+                scoped_result::OUTCOME,
+                scoped_result::ORIGIN,
+                scoped_result::SCOPE,
+                scoped_result::POSITION,
+                scoped_result::OWNER,
+            ],
+            scoped_result::SLOT_COUNT,
+        );
+        distinct(
+            &[
+                child_authority::HOLDER,
+                child_authority::BORROWS,
+                child_authority::ALLOCATIONS,
+                child_authority::NAMES,
+            ],
+            child_authority::SLOT_COUNT,
+        );
+        distinct(
+            &[
+                borrow_lease::LEASE,
+                borrow_lease::HOLDER,
+                borrow_lease::FOOTPRINT,
+                borrow_lease::MODE,
+                borrow_lease::STATE,
+            ],
+            borrow_lease::SLOT_COUNT,
+        );
+        distinct(
+            &[
+                allocation_lease::LEASE,
+                allocation_lease::HOLDER,
+                allocation_lease::DESTINATION,
+                allocation_lease::NAME,
+                allocation_lease::DEPTH,
+                allocation_lease::STATE,
+            ],
+            allocation_lease::SLOT_COUNT,
+        );
+        distinct(
+            &[
+                borrow_request::MODE,
+                borrow_request::FOOTPRINT,
+                borrow_request::DELEGATION,
+                borrow_request::ASSIGNMENT,
+            ],
+            borrow_request::SLOT_COUNT,
+        );
+        distinct(
+            &[
+                allocation_request::DESTINATION,
+                allocation_request::NAME,
+                allocation_request::DEPTH,
+                allocation_request::QUOTA,
+                allocation_request::SOURCE,
+            ],
+            allocation_request::SLOT_COUNT,
+        );
+        distinct(
+            &[
+                sf::MESSAGE_TEXT,
+                sf::SIGNAL_CONTEXT,
+                sf::CAUSE,
+                sf::KIND,
+                sf::FAILURES,
+                sf::POSITIONS,
+                sf::OPERATION_FAILURES,
+                sf::OMITTED,
+                sf::TRUNCATED,
+                sf::CANCELLATION,
+            ],
+            sf::SLOT_COUNT,
+        );
     }
 
     #[test]

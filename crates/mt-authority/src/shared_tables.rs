@@ -18,7 +18,7 @@ use crate::boundary::BoundaryKinds;
 use crate::context::{Access, AuthorityContext};
 use crate::tables::{
     AuthorityTables, Domain, EndpointId, FootprintId, FootprintRecord, Principal, Region, RegionId,
-    RestoreError, Subdivision, SubdivisionId, UnitId,
+    RestoreError, RetiredKind, Subdivision, SubdivisionId, TagBudget, TagSpaceExhausted, UnitId,
 };
 
 /// The authority tables behind a reader-writer lock; see the module documentation.
@@ -238,6 +238,41 @@ impl SharedTables {
         self.read().next_tag()
     }
 
+    /// [`AuthorityTables::next_region_id`].
+    pub fn next_region_id(&self) -> u32 {
+        self.read().next_region_id()
+    }
+
+    /// [`AuthorityTables::retired_tag_kind`].
+    pub fn retired_tag_kind(&self, tag: Tag) -> Option<RetiredKind> {
+        self.read().retired_tag_kind(tag)
+    }
+
+    /// [`AuthorityTables::retire_region`].
+    pub fn retire_region(&self, region: RegionId) -> bool {
+        self.write().retire_region(region)
+    }
+
+    /// [`AuthorityTables::free_footprint`].
+    pub fn free_footprint(&self, id: FootprintId) -> bool {
+        self.write().free_footprint(id)
+    }
+
+    /// [`AuthorityTables::tag_budget`].
+    pub fn tag_budget(&self) -> TagBudget {
+        self.read().tag_budget()
+    }
+
+    /// [`AuthorityTables::reserve_tag_credits`] under the read lock.
+    pub fn reserve_tag_credits(&self, n: u32) -> Result<(), TagSpaceExhausted> {
+        self.read().reserve_tag_credits(n)
+    }
+
+    /// [`AuthorityTables::return_tag_credits`] under the read lock (allocation-free).
+    pub fn return_tag_credits(&self, n: u32) {
+        self.read().return_tag_credits(n);
+    }
+
     /// [`AuthorityTables::persistable_region`].
     pub fn persistable_region(&self, region: RegionId) -> Result<Tag, &'static str> {
         self.read().persistable_region(region)
@@ -306,5 +341,17 @@ mod tests {
         assert_eq!(t.footprint(FootprintId(99)), None);
         assert!(format!("{t:?}").contains("SharedTables"));
         assert_eq!(SharedTables::default().region_count(), 1);
+        // The M4.0 storage through the lock (ADR-018 A.7, G.3).
+        assert_eq!(t.next_region_id(), 2);
+        assert_eq!(t.retired_tag_kind(Tag(FIRST_DYNAMIC_TAG)), None);
+        assert_eq!(t.reserve_tag_credits(2), Ok(()));
+        assert_eq!(t.tag_budget().credits, 2);
+        t.return_tag_credits(2);
+        assert_eq!(t.tag_budget().credits, 0);
+        assert!(!t.free_footprint(FootprintId(99)));
+        let b = t.create_region(Domain::Actor(mt_core::ActorId::new(0, 0)));
+        let tag = t.root_tag(b);
+        assert!(t.retire_region(b));
+        assert_eq!(t.retired_tag_kind(tag), Some(RetiredKind::Actor));
     }
 }
