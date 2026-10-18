@@ -131,7 +131,7 @@ CapturePlan build: [ :plan | plan snapshot: #total ].   "the cascade form"
 ```
 
 The plan is inert data; futures, tasks, generators and safe callables take snapshot entries only
-(borrow and allocation requests are for the structured operations of M4). `manytalk lint corpus`
+(borrow and allocation requests are for the structured operations of M4, section 8). `manytalk lint corpus`
 lists plan entries that are redundant (an immutable binding, or an empty plan: write `future`) or
 unknown to the block, and `--fix` also rewrites the keyword-per-facet selectors of the
 specification's examples (`futureSnapshotting: #(total)` → `futureUnder: #(total)`).
@@ -258,14 +258,102 @@ $ target/release/manytalk run --eval "| t | t := SystemClock monotonicMillis. Sy
 true
 ```
 
-## 8. Not yet available
+## 8. Structured concurrency
 
-- Structured scopes, parallel collections and transactions arrive with milestones M4–M6; see
-  [roadmap.md](roadmap.md). The web server's listener and the system services (`Transcript`,
-  `SystemChangeNotifier`) are actors since M3, the connections stay tasks; the browser is
-  view-only (editing, the inspector and the debugger arrive with M7).
+A *structured* child cannot outlive the operation that created it (milestone M4, ADR-018): a task
+scope's forks, a parallel collection's callbacks and a reduction's combining steps have settled —
+their cleanups run, their leases returned — before the operation answers, and one outcome is
+delivered: the result, a failure aggregating the children's, or cancellation (§8.9). Save each
+snippet below in a file and run it with `target/release/manytalk run --eval "$(cat snippet.st)"`.
 
-## 9. Where to look next
+**A task scope with forks.** `TaskScope run:` evaluates its block with a scope owned by the
+current process; `fork:` admits a child and answers its `ScopedResult`, whose `value` is the
+child's result once the scope has settled; `join` waits for every child (§10):
+
+```smalltalk
+TaskScope run: [ :scope |
+    | first second |
+    first := scope fork: [ (1 to: 1000) inject: 0 into: [ :a :b | a + b ] ].
+    second := scope fork: [ 6 * 7 ].
+    scope join.
+    first value + second value ]
+"500542"
+```
+
+A failing child cancels its unfinished siblings, and the join signals a `ScopeFailure` whose
+`failures` describe the children's failures by fork position — safe descriptions, never the
+child's exception object. The child's own unhandled-exception report goes to stderr:
+
+```smalltalk
+[ TaskScope run: [ :scope |
+    scope fork: [ 1 / 0 ].
+    scope fork: [ 42 ].
+    scope join ] ]
+    on: ScopeFailure
+    do: [ :failure | failure return: failure failures first className ]
+"#ZeroDivide"
+```
+
+**A parallel collection with a read-only borrow.** `parallelCollect:` runs one callback per
+element, each a logical process of its own, and answers the results in input order (§11). A
+callback may not capture an object its invoker owns — it would be a race — unless the operation's
+one `under:` plan lends it (ADR-013). Lendable storage lives in an explicit region; lending the
+whole region read-only lets every callback read it, while nobody writes it:
+
+```smalltalk
+| region rates footprint |
+region := OwnedRegion create.
+rates := region allocateDuring: [ Array with: 2 with: 3 ].
+footprint := region control wholeRegionFootprint.
+#(10 20 30)
+    parallelCollect: [ :price | price * (rates at: 1) ]
+    under: (BorrowRequest readOnly: footprint)
+"#(20 40 60)"
+```
+
+Without the plan the same collection is refused before any callback runs, with `BoundaryViolation:
+a process-owned object cannot cross the boundary`. Values, read-only literals, safe callables and
+shared storage cross without a plan: `#(3 1 2) parallelSort` sorts read-only slices in parallel
+callbacks under the sort block converted to a safe callable (ADR-018 F.7).
+
+**An allocation lease.** A borrow authorizes access to existing storage; to grow the owner's graph
+a child also needs an allocation lease, under which the objects it allocates belong to the owner's
+region from the start (§4.21). The plan composes both requests with `,`:
+
+```smalltalk
+| region parent slot |
+region := OwnedRegion create.
+parent := region allocateDuring: [ Array new: 1 ].
+slot := region registerRangeOf: parent from: 1 length: 1.
+TaskScope run: [ :scope |
+    scope
+        fork: [ :authority |
+            (authority allocationNamed: #growth) allocateDuring: [
+                parent at: 1 put: (Array with: #grown) ] ]
+        under: (BorrowRequest exclusive: slot) , (AllocationRequest into: region named: #growth).
+    scope join ].
+parent
+"#(#(#grown))"
+```
+
+The child finds its leases in its `ChildAuthority`; the borrow and the lease return when it
+settles, and the owner reads what it installed. Allocated outside `allocateDuring:`, the new Array
+would be the child's own and the store into the owner's slot would fail with `BoundaryViolation`.
+The specification writes such plans as keyword facets (`fork:snapshotting:borrowing:allocating:`,
+`parallelCollect:allocatingFrom:named:`); `manytalk lint --fix` rewrites them into the `under:`
+form. The programming-model examples 1–3, 8, 12–14, 23 and 27–29
+([programming-model/](programming-model/README.md)) build graphs with leases, recursive builders
+with bounded redelegation and partitioned initialization with temporary footprints;
+`Kernel-Tests/TaskScopeTest` and `ParallelCollectionTest` cover the protocol.
+
+## 9. Not yet available
+
+- Transactions arrive with milestones M5–M6; see [roadmap.md](roadmap.md). The web server's
+  listener and the system services (`Transcript`, `SystemChangeNotifier`) are actors since M3,
+  the connections stay tasks; the browser is view-only (editing, the inspector and the debugger
+  arrive with M7).
+
+## 10. Where to look next
 
 - [development.md](development.md) — commands, repository map, work streams.
 - [web-tools.md](web-tools.md) — the browser tools: starting them, the protocol, adding a tool.
