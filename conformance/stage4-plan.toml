@@ -30,6 +30,8 @@
 #               leaseReturnBeforeAcceptance, leaseReturned, collectionHandoffBeforeAcceptance,
 #               collectionHandoffAccepted, actorClosed)
 #   injection   fault-injection rows only: { point = ..., class = ... }
+#   companions  rows other than rust-harness: the mt-conformance::<module>::<test> companions the
+#               matrix links by hand beside the corpus tests (X-27.6.10-05), each listed there
 #   ambiguity   rows ambiguous or only partly testable as written, and the stance taken
 
 # --- §34.3 borrow bullets: Conformance-Borrowing (ADR-018 B, M.1) ------------------------------
@@ -82,9 +84,9 @@ package = "Conformance-Borrowing"
 blocked_by = ["mandatory return at settlement, before the outcome (ADR-018 B.6, D.3)", "cancellation linkage of scopes (E.4)", "joins that accept the owner's cancellation (E.5)", "the aggregate and arbitration (D.5, section 8.9)", "runtime-internal checkpoints of lease returns (I)"]
 streams = ["WS-A6", "WS-F3", "WS-D4"]
 orders = ["cancelWhileBorrowing", "cleanupFailsDuringReturn"]
-checkpoints = ["leaseReturnBeforeAcceptance", "leaseReturned"]
-assertion = "Order 1: a borrower cancelled because a sibling fails passes #leaseReturnBeforeAcceptance and #leaseReturned; when the join answers (ScopeFailure: the sibling's failure, cancellation incorporated) no lease is left, the borrower has no result (NoResult isCancelled) and the owner reaches its storage. Order 2: an owner task cancelled while joining; its borrower's cleanup fails; the lease returns all the same, the join's ScopeFailure carries the cleanup failure exactly once with the cancellation, the owner holds no lease, writes its storage and ends normally."
-ambiguity = "Section 4.16.1 places the cleanup failure's report after the authority return; the test observes it as the order of #leaseReturned before the owner's step after the join, and through the lease count at the join's answer. That the owner task ends normally after catching the join's failure follows section 8.9 (an incorporated cancellation is not delivered again) and ADR-018 E.5."
+checkpoints = ["leaseReturnBeforeAcceptance", "leaseReturned", "scopeJoinParked"]
+assertion = "Order 1: a borrower cancelled because a sibling fails passes #leaseReturnBeforeAcceptance and #leaseReturned; when the join answers (ScopeFailure: the sibling's failure, cancellation incorporated) no lease is left, the borrower has no result (NoResult isCancelled) and the owner reaches its storage. Order 2: an owner task cancelled while joining - once it passed #scopeJoinParked and waits in the join -; its borrower's cleanup fails; the lease returns all the same, the join's ScopeFailure carries the cleanup failure exactly once with the cancellation, the owner holds no lease, writes its storage and ends normally."
+ambiguity = "Section 4.16.1 places the cleanup failure's report after the authority return; the test observes it as the order of #leaseReturned before the owner's step after the join, and through the lease count at the join's answer. That the owner task ends normally after catching the join's failure follows section 8.9 (an incorporated cancellation is not delivered again) and ADR-018 E.5. Order 2 cancels the owner only once it waits in its join (round 2): a request delivered in the body before the join is the body's accepted cancellation, which the failed child turns into a ScopeFailure signalled out of TaskScope run: (section 10.8) - another order, which seed 265 of the reference executor took."
 
 [[row]]
 id = "F-34.3-023"
@@ -650,8 +652,8 @@ package = "Conformance-Exhaustion"
 blocked_by = ["allocation leases with bounded redelegation and consolidation (ADR-018 C.1, C.4)", "allocation-free nested return with its probe (B.6, D.4 row 5)", "task scopes with fork:under: (E.3)"]
 streams = ["WS-A8", "WS-F3", "WS-D4"]
 injection = { point = "duringNestedLeaseReturn", class = "admission" }
-assertion = "A child with a depth-1 allocation lease redelegates to a grandchild; the probe of the nested return fires and changes nothing: the grandchild's lease returns first and consolidates (the child reads its node), the child's returns into the destination (the owner reads both nodes, identity unchanged), no lease is left; the governor fired. The Rust companion mt-conformance::lease_rows::nested_return_allocates_nothing (WS-A8) proves the return allocates nothing."
-ambiguity = "tools/stage_plan.py lets only rust-harness rows list mt-conformance:: tests, so the Rust companion cannot be linked to this fault-injection row in the matrix as ADR-018 M.1 says; round 2 either admits companions on such rows or keeps the companion out of the matrix's tests, named here and run by the gate's step 2."
+companions = ["mt-conformance::lease_rows::nested_return_allocates_nothing"]
+assertion = "A child with a depth-1 allocation lease redelegates to a grandchild; the probe of the nested return fires and changes nothing: the grandchild's lease returns first and consolidates (the child reads its node), the child's returns into the destination (the owner reads both nodes, identity unchanged), no lease is left; the governor fired. The Rust companion mt-conformance::lease_rows::nested_return_allocates_nothing (WS-A8), linked by hand beside the corpus test, proves under the debug allocator guard that the nested return allocates nothing (section 27.6.8)."
 
 [[row]]
 id = "X-27.6.10-07"

@@ -114,7 +114,9 @@ fn holding(pid: u64, leases: &[LeaseIdx]) -> AuthorityContext {
 // fault-injection feature, the probe at each step of the nested return fires and changes nothing.
 #[test]
 fn nested_return_allocates_nothing() {
-    RowTest::new(MODULE, "nested_return_allocates_nothing").run(|| {
+    // `run_seeds(1, ..)`: one deterministic scenario, repeated `MT_SOAK_SEEDS` times in a soak so
+    // the stage-4 gate's `--require-soak` sees its `seeds_run`, as the ledger rows do (WS-D4).
+    RowTest::new(MODULE, "nested_return_allocates_nothing").run_seeds(1, |_| {
         let heap = Heap::new(HeapConfig::default());
         let interp = Interpreter::new(&heap);
         let scope = collection_of_five(&interp);
