@@ -74,6 +74,7 @@
 //! drives processes through [`executor::Executor`]; a process a host steps itself outside the
 //! scheduler is rooted with [`Interpreter::park`]; host handles live in [`Interpreter::pinned`].
 
+pub mod actor_diagnostics;
 pub mod actors;
 pub mod blocks;
 pub mod capture;

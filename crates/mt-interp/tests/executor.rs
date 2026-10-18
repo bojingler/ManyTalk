@@ -632,3 +632,43 @@ fn the_host_sends_one_way_messages_to_an_actor() {
     );
     assert_eq!(executor.interp.ledger.counts().children, 0);
 }
+
+/// ADR-017 F.2 (slice A4.5, F-34.3-117): a deadlock whose wait chain involves actors is reported
+/// in actor terms — the request cycle of §15.9.1, A's turn waiting for a request to B whose turn
+/// waits for a request queued behind A's turn, reached from the evaluating process — and marked
+/// as a cycle; the scheduler's own report comes first, unchanged.
+#[test]
+fn an_actor_request_cycle_is_reported_in_actor_terms() {
+    let mut s = Session::open(1, None);
+    let (run, pid) = s.eval(
+        "| a b | a := (Actor spawn: ActorTestRecorder with: (ActorSpec named: 'A')) reference. \
+         b := (Actor spawn: ActorTestRecorder with: (ActorSpec named: 'B')) reference. \
+         (a request: #relayTo: with: b) value",
+    );
+    let Run::Deadlock(report) = run else {
+        panic!("{run:?}");
+    };
+    assert!(report.starts_with("deadlock: process "), "{report}");
+    let chains = format!(
+        "; wait chains: process {} waits for #relayTo: to 'A' (active, turn ",
+        pid.0
+    );
+    assert!(report.contains(&chains), "{report}");
+    assert!(
+        report.contains("waits for #ask: to 'B' (active, turn "),
+        "{report}"
+    );
+    assert!(
+        report.contains("waits for #yourself to 'A' (queued behind turn "),
+        "{report}"
+    );
+    assert!(report.ends_with(" (cycle)"), "{report}");
+    let chains = mt_interp::actor_diagnostics::wait_chains(&s.interp.ledger, &s.sched, &s.heap);
+    let cycle = chains
+        .iter()
+        .find(|c| c.edges.first().is_some_and(|e| e.pid == pid))
+        .expect("the evaluating process heads a chain");
+    assert!(cycle.cycle);
+    assert_eq!(cycle.edges.len(), 3);
+    assert!(cycle.edges.iter().all(|e| e.known));
+}

@@ -4,7 +4,9 @@ The behaviours are ActorTestRecorder actors that log what their turns do into a 
 (cell 1 the count), so a test reads the order of turns without asking the actor. The rows of
 the stage-3 plan are WS-D3's Conformance-Actors (round 2); the tests here are the first versions
 of F-34.3-007, F-34.3-113 and F-34.3-115 and run under both executors (manytalk test and manytalk
-test --parallel): a test that must see a turn waiting polls RuntimeDiagnostics processes."
+test --parallel): a test that must see a turn waiting polls RuntimeDiagnostics processes. The
+diagnostics of section 31.1 — RuntimeDiagnostics actors and waitChains — are checked where the
+waits arise (F-34.3-117's first version)."
 Class {
 	#name : #ActorTest,
 	#superclass : #TestCase,
@@ -102,7 +104,7 @@ ActorTest >> testWaitingTurnKeepsExclusion [
 ActorTest >> testTurnParkedOnARequestKeepsExclusion [
 	"F-34.3-113 (first version): a turn parked on a request to another actor keeps its actor's
 	exclusion until the request completes and the turn ends."
-	| log flag asker busy |
+	| log flag asker busy row edge |
 	log := self newLog.
 	flag := SharedStorage size: 1 initial: 0.
 	asker := self recorderOn: log named: 'asker'.
@@ -112,6 +114,18 @@ ActorTest >> testTurnParkedOnARequestKeepsExclusion [
 	asker send: #note: with: #later.
 	self waitUntil: [ self isProcessNamed: 'asker' waitingOn: #future ].
 	self deny: ((self entriesOf: log) includes: #later).
+	"Section 31.1: the waiting actor keeps its turn — its active turn is the waiting process, the
+	later message queued — and its request to busy is queued behind busy's active turn."
+	row := self actorRowNamed: 'asker'.
+	self assert: (row at: 3) notNil.
+	self assert: 1 equals: (row at: 4).
+	edge := self edgeOf: 'asker' in: (self waitChainOf: 'asker').
+	self assert: (row at: 3) equals: (edge at: 1).
+	self assert: #future equals: (edge at: 3).
+	self assert: #queued equals: (edge at: 4).
+	self assert: 'busy' equals: (edge at: 5).
+	self assert: ((self actorRowNamed: 'busy') at: 3) equals: (edge at: 6).
+	self assert: (edge at: 7).
 	flag at: 1 put: 1.
 	(asker request: #yourself) value.
 	self assert: #(#askStarted #askEnded #later) equals: (self entriesOf: log) asArray
@@ -326,6 +340,128 @@ ActorTest >> testRequestCycleIsBrokenOnlyByCancellation [
 	self assert: #accepting equals: a state
 ]
 
+{ #category : #support }
+ActorTest >> actorRowNamed: aString [
+	"The newest RuntimeDiagnostics actors record of the actor named aString: { name. state.
+	activeTurn. queued. capacity. pendingSenders. turns. failures. referenceHash }."
+	^ (RuntimeDiagnostics actors select: [ :row | (row at: 1) = aString ]) last
+]
+
+{ #category : #support }
+ActorTest >> waitChainOf: aString [
+	"The RuntimeDiagnostics waitChains chain { edges. cycle } with an edge of a turn of the actor
+	named aString, or nil."
+	^ RuntimeDiagnostics waitChains
+		detect: [ :chain | (chain at: 1) anySatisfy: [ :edge | (edge at: 2) = aString ] ]
+		ifNone: [ nil ]
+]
+
+{ #category : #support }
+ActorTest >> edgeOf: aString in: aChain [
+	"The edge { pid. actor. waitKind. request. target. targetPid. known } of aChain whose waiting
+	process is a turn of the actor named aString."
+	^ (aChain at: 1) detect: [ :edge | (edge at: 2) = aString ]
+]
+
+{ #category : #tests }
+ActorTest >> testActorsSnapshotReportsCountsNotContents [
+	"Section 31.1, ADR-017 F.1: RuntimeDiagnostics actors answers one read-only record per actor
+	— name, state, active turn, queue length, capacity, waiting senders, turn and failure counts
+	and the identity hash of its reference — counts and pids, nothing of the behaviour's state."
+	| log flag recorder row after |
+	log := self newLog.
+	flag := SharedStorage size: 1 initial: 0.
+	recorder := (self recorderOn: log named: 'snapshotted' capacity: 4 admission: #reject reporter: nil) reference.
+	recorder send: #holdUntil: with: flag.
+	recorder send: #note: with: #first.
+	recorder send: #note: with: #second.
+	self waitUntil: [ (self entriesOf: log) includes: #holdStarted ].
+	row := self actorRowNamed: 'snapshotted'.
+	self assert: 9 equals: row size.
+	self assert: row isReadOnly.
+	self assert: #accepting equals: (row at: 2).
+	self assert: (row at: 3) isInteger.
+	self assert: #(2 4 0 1 0) equals: (row copyFrom: 4 to: 8).
+	self assert: recorder identityHash equals: (row at: 9).
+	self assert: (RuntimeDiagnostics actors allSatisfy: [ :each | each isReadOnly and: [ each size = 9 ] ]).
+	flag at: 1 put: 1.
+	self settle: recorder.
+	self waitUntil: [ ((self actorRowNamed: 'snapshotted') at: 3) isNil ].
+	after := self actorRowNamed: 'snapshotted'.
+	self assert: #(0 4 0 6 0) equals: (after copyFrom: 4 to: 8)
+]
+
+{ #category : #tests }
+ActorTest >> testWaitChainsIdentifyTheRequestCycle [
+	"F-34.3-117 (first version), section 31.1: the cycle of section 15.9.1 — A's turn waits for a
+	request to B whose active turn waits for a request queued behind A's turn — is one wait chain
+	marked as a cycle. Each edge names the waiting turn's pid and actor, the logical wait, the
+	destination actor, whether the request is #active or #queued and the turn it depends on, as
+	known edges; A keeps its exclusion (its active turn is the waiting one, B's request queued).
+	Inspection answers nothing of the actors' contents and resolves nothing: cancelling the
+	request that keeps A's turn waiting breaks the cycle."
+	| a b task chain edgeA edgeB row |
+	a := self recorderOn: self newLog named: 'chainA'.
+	b := self recorderOn: self newLog named: 'chainB'.
+	task := a request: #relayTo: with: b.
+	self waitUntil: [ (self isProcessNamed: 'chainA' waitingOn: #future) and: [ self isProcessNamed: 'chainB' waitingOn: #future ] ].
+	chain := self waitChainOf: 'chainA'.
+	self assert: chain isReadOnly.
+	self assert: (chain at: 2).
+	self assert: 2 equals: (chain at: 1) size.
+	edgeA := self edgeOf: 'chainA' in: chain.
+	edgeB := self edgeOf: 'chainB' in: chain.
+	self assert: #future equals: (edgeA at: 3).
+	self assert: #active equals: (edgeA at: 4).
+	self assert: 'chainB' equals: (edgeA at: 5).
+	self assert: (edgeB at: 1) equals: (edgeA at: 6).
+	self assert: #future equals: (edgeB at: 3).
+	self assert: #queued equals: (edgeB at: 4).
+	self assert: 'chainA' equals: (edgeB at: 5).
+	self assert: (edgeA at: 1) equals: (edgeB at: 6).
+	self assert: ((edgeA at: 7) and: [ edgeB at: 7 ]).
+	row := self actorRowNamed: 'chainA'.
+	self assert: (edgeA at: 1) equals: (row at: 3).
+	self assert: 1 equals: (row at: 4).
+	task cancel.
+	self assert: task awaitOutcome isCancelled.
+	self settle: b.
+	self assert: (self waitChainOf: 'chainA') isNil.
+	self assert: (self waitChainOf: 'chainB') isNil
+]
+
+{ #category : #tests }
+ActorTest >> testWaitChainsStopAtAnUnknownEdge [
+	"F-34.3-117, section 31.1: a turn waiting on an independent task's future is a known edge to
+	the task's process; the task holding at a checkpoint waits on something the runtime does not
+	follow — an unknown edge, where the chain ends, no cycle."
+	| log waiter task chain first second |
+	log := self newLog.
+	waiter := self recorderOn: log named: 'chainWaiter'.
+	task := Task execute: [ Processor activeProcess name: 'chainTask'. Checkpoint await: #waitChainsGo. #released ].
+	waiter send: #waitOn: with: task observation.
+	self waitUntil: [ (self isProcessNamed: 'chainWaiter' waitingOn: #future) and: [ self isProcessNamed: 'chainTask' waitingOn: #checkpoint ] ].
+	chain := self waitChainOf: 'chainWaiter'.
+	self deny: (chain at: 2).
+	self assert: 2 equals: (chain at: 1) size.
+	first := (chain at: 1) at: 1.
+	second := (chain at: 1) at: 2.
+	self assert: 'chainWaiter' equals: (first at: 2).
+	self assert: #future equals: (first at: 3).
+	self assert: (first at: 4) isNil.
+	self assert: (first at: 5) isNil.
+	self assert: (second at: 1) equals: (first at: 6).
+	self assert: (first at: 7).
+	self assert: (second at: 2) isNil.
+	self assert: #checkpoint equals: (second at: 3).
+	self assert: (second at: 6) isNil.
+	self deny: (second at: 7).
+	Checkpoint reach: #waitChainsGo.
+	self assert: #released equals: task value.
+	self settle: waiter.
+	self assert: #(#waitStarted #waitEnded) equals: (self entriesOf: log) asArray
+]
+
 { #category : #tests }
 ActorTest >> testIndependentWorkGetsNoTurnAuthority [
 	"F-34.3-116, §14.3: a future created in a turn cannot capture the behaviour or an
@@ -393,7 +529,7 @@ ActorTest >> testWaitingSendersAreAdmittedInOrder [
 	"Companion §3.3–3.6, ADR-017 B.5: senders to a full waiting mailbox wait without holding a
 	worker or a record and are admitted in the order they began to wait, each through a slot
 	handed to it."
-	| log flag recorder first second |
+	| log flag recorder first second row chains |
 	log := self newLog.
 	flag := SharedStorage size: 1 initial: 0.
 	recorder := (self recorderOn: log named: 'waiting' capacity: 1 admission: #wait reporter: nil) reference.
@@ -404,6 +540,19 @@ ActorTest >> testWaitingSendersAreAdmittedInOrder [
 	self waitUntil: [ self isProcessNamed: 'firstSender' waitingOn: #mailbox ].
 	second := Task execute: [ Processor activeProcess name: 'secondSender'. recorder send: #note: with: #second. #sent ].
 	self waitUntil: [ self isProcessNamed: 'secondSender' waitingOn: #mailbox ].
+	"Section 31.1: both senders are counted and each waits on a known #pending edge to the
+	actor's active turn."
+	row := self actorRowNamed: 'waiting'.
+	self assert: 1 equals: (row at: 4).
+	self assert: 2 equals: (row at: 6).
+	chains := RuntimeDiagnostics waitChains select: [ :chain | (((chain at: 1) at: 1) at: 5) = 'waiting' ].
+	self assert: 2 equals: chains size.
+	chains do: [ :chain | | edge |
+		edge := (chain at: 1) at: 1.
+		self assert: #mailbox equals: (edge at: 3).
+		self assert: #pending equals: (edge at: 4).
+		self assert: (row at: 3) equals: (edge at: 6).
+		self assert: (edge at: 7) ].
 	flag at: 1 put: 1.
 	self assert: #sent equals: first value.
 	self assert: #sent equals: second value.

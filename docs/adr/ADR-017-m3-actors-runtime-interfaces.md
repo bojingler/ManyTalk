@@ -908,6 +908,47 @@ Departures:
   convention of `Task execute:transferTo:` (ADR-011 notes, WS-D) — and the result moves through
   the receiver's one-shot claim.
 
+### A4.5 diagnostics
+
+- **`mt_interp::actor_diagnostics`** holds the diagnostics of F: `Scheduler::wait_edges` answers
+  every parked process's `WaitReason` and turn actor (pid order); `wait_chains(ledger, sched,
+  heap)` turns each into a `WaitEdge` — a `Future` or a `Claim` whose producer is an actor's
+  message (`Ledger::actor_of`) is a request edge (`#active` when it is the actor's active turn,
+  `#queued` when it waits in the queue, `targetPid` the active turn either way), a `Future` or a
+  `Claim` of an ordinary child points at its producer, `Mailbox(b)` is `#pending` on b's active
+  turn, every other wait is unknown — and walks the chains from every process nobody waits on,
+  then through every remaining cycle, each process on one chain. Allocation-free, so it runs
+  inside a world stop (`waitChainsSnapshot`) or the executor's quiescence.
+- **`actorsSnapshot`** reads each record under its own lock after its row is allocated;
+  `waitChainsSnapshot` interns the kind and request Symbols first and builds afterwards, the
+  names re-read from the records after every allocation.
+- **The deadlock report** (both executors) appends `; wait chains: ` and the F.2 phrases of every
+  chain that involves an actor to the scheduler's report, e.g. "process 1 waits for #relayTo: to
+  'A' (active, turn 4); actor 'A' (turn 4) waits for #ask: to 'B' (active, turn 5); actor 'B'
+  (turn 5) waits for #yourself to 'A' (queued behind turn 4) (cycle)".
+- **Tests**: `ActorTest` gains three — the actors snapshot (counts, capacity, the reference's
+  identity hash, read-only rows), F-34.3-117's request cycle (one chain, a cycle, `#active` and
+  `#queued` edges, the waiting actor keeping its active turn; cancelling the request breaks it),
+  and an unknown edge (a turn waiting on a task held at a checkpoint) — and the exclusion and
+  waiting-senders tests check the snapshot and their `#queued` and `#pending` edges; an executor
+  test checks the deadlock text. 36 tests, green over 100 reference and 100 parallel seeds and
+  under `MANYTALK_GC_STRESS` in both executors.
+
+Departures:
+
+- **A claim is a known edge**: F.2 lists futures and mailboxes; a `TransferReceiver` claim waits
+  for its endpoint's producer — a child, or an actor's request turn for a transfer reply — and is
+  followed the same way.
+- **`targetPid` of a queued request or a waiting sender is the target's active turn** (the turn
+  the wait is behind), nil when the actor has none.
+- **The deadlock report keeps the scheduler's part** and appends the actor terms after `wait
+  chains:`, so a report without actors is unchanged (the stage-2 traces and their checks).
+- **Unnamed actors**: `actor` and `target` are nil for an actor spawned without a name (F names
+  only names, and no table index is exposed); the deadlock text says "an unnamed actor (identity
+  hash N)".
+- **Terminated actors stay in `actors`**: the records live for the session (open question 4), so
+  the snapshot lists them with state `#terminated`.
+
 ## Open questions (defaults apply until the owner decides)
 
 1. **Admission behaviour per send?** Default: declared per mailbox (`ActorSpec admission:`,

@@ -583,6 +583,12 @@ once 0.1.0 is cut at milestone M7.
     sender's retained aliases fault afterwards. `request:withArguments:transferTo:` publishes
     the turn's `TransferResult` into escrow for the requester's receiver. `ActorTest` covers
     the transfer legs of C-6-007 to C-6-009 and F-34.3-116's retained alias (33 tests).
+  - *A4.5 diagnostics.* `RuntimeDiagnostics actors` answers one read-only record per actor
+    (counts, pids, the reference's identity hash) and `RuntimeDiagnostics waitChains` the wait
+    chains of the parked processes — request edges `#active` or `#queued`, waiting senders
+    `#pending`, unknown edges marked — with cycles identified (§31.1, F-34.3-117's first version);
+    the deadlock report names actor cycles ("actor 'A' (turn 4) waits for #ask: to 'B' (active,
+    turn 5); …"). 36 `ActorTest` tests.
 
 ### Changed
 

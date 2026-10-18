@@ -3,11 +3,11 @@
 //! actor diagnostics of §31.1.
 //!
 //! The implementations live in `mt_interp::actors` beside the machinery they share with the
-//! executor — turn start, turn end, runtime-side sends — which is below this crate; this module
-//! is the table's view of them. A primitive not implemented yet fails into its method body.
+//! executor — turn start, turn end, runtime-side sends — and the diagnostics in
+//! `mt_interp::actor_diagnostics` beside the executor's deadlock report, both below this crate;
+//! this module is the table's view of them.
 
-use mt_interp::actors;
-use mt_interp::primitives::not_implemented;
+use mt_interp::{actor_diagnostics, actors};
 
 use crate::PrimFn;
 
@@ -30,7 +30,7 @@ pub(crate) const CURRENT: PrimFn = actors::prim_current;
 pub(crate) const CURRENT_CONTROL: PrimFn = actors::prim_current_control;
 /// `ActorMessage >> privateRunOn:` (the entry send of a turn, ADR-017 C.5).
 pub(crate) const MESSAGE_RUN: PrimFn = actors::prim_message_run;
-/// `RuntimeDiagnostics class >> actors` (ADR-017 F.1; slice A4.5).
-pub(crate) const SNAPSHOT: PrimFn = not_implemented;
-/// `RuntimeDiagnostics class >> waitChains` (ADR-017 F.2; slice A4.5).
-pub(crate) const WAIT_CHAINS: PrimFn = not_implemented;
+/// `RuntimeDiagnostics class >> actors` (ADR-017 F.1).
+pub(crate) const SNAPSHOT: PrimFn = actor_diagnostics::prim_actors_snapshot;
+/// `RuntimeDiagnostics class >> waitChains` (ADR-017 F.2).
+pub(crate) const WAIT_CHAINS: PrimFn = actor_diagnostics::prim_wait_chains;

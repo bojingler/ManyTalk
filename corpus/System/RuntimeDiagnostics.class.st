@@ -59,9 +59,10 @@ RuntimeDiagnostics class >> waitChains [
 	"An Array of the known wait chains, each { edges. cycle } with edges an Array of { pid. actor.
 	waitKind. request. target. targetPid. known } (§31.1; ADR-017 F.2): which process — the turn
 	of which actor — waits on what, a request's destination actor and whether that request is
-	#queued or #active, and whether the chain returns to a process or actor already on it.
-	Edges the runtime cannot follow (services, sleeps, checkpoints) are marked known: false.
-	Diagnostics only: it grants no access to actor contents and resolves nothing."
+	#queued or #active (#pending: a sender waiting for mailbox capacity), the process the wait
+	depends on, and whether the chain returns to a process or actor already on it. Edges the
+	runtime cannot follow (services, sleeps, checkpoints, leases) are marked known: false and end
+	their chain. Diagnostics only: it grants no access to actor contents and resolves nothing."
 	<primitive: #waitChainsSnapshot>
 	self primitiveFailed
 ]

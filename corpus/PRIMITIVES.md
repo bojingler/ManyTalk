@@ -285,8 +285,8 @@ Since A4.1 `actorSpawn`, `actorSend` (one-way sends and requests), `actorState`,
 `actorControlReference`, `actorCurrent`, `actorCurrentControl` and `actorMessageRun` are
 implemented (in `mt_interp::actors`, registered by `mt-facilities`), since A4.3 bounded mailboxes
 (rejecting and waiting admission) and `actorClose`, since A4.4 transfer envelopes and requests in
-transfer mode; `actorsSnapshot` and `waitChainsSnapshot` arrive with A4.5 and until then fail into
-their bodies. A `TransferResult` argument is a transfer envelope: its unit must seal, outside
+transfer mode, since A4.5 `actorsSnapshot` and `waitChainsSnapshot` (in
+`mt_interp::actor_diagnostics`). A `TransferResult` argument is a transfer envelope: its unit must seal, outside
 escrow, a region the sender owns (`OwnershipError`, `TransferStateError` before acceptance), and
 the acceptance — revalidation, the unit's outgoing references checked for the actor, the region
 moved into the actor's domain, still sealed — runs inside a world stop, all envelopes of a message
@@ -308,4 +308,4 @@ the stand-in for the `Transcript` service until WS-E4.
 | `actorCurrentControl` | `Actor class >> currentControl` | A fresh `ActorControl` of the running turn's actor whose principal is the turn (ADR-017 E.2). | outside a turn → body signals `OwnershipError` | authority |
 | `actorMessageRun` | `ActorMessage >> privateRunOn: aTarget` | The entry send of a turn (ADR-017 C.5): a flat re-dispatch of the message's selector with its runtime-protected arguments to `aTarget` (the behaviour, or the behaviour class for the init message), like `performWithArguments`. | not an `ActorMessage` | (that of the method) |
 | `actorsSnapshot` | `RuntimeDiagnostics class >> actors` | One read-only record per actor `{ name. state. activeTurn. queued. capacity. pendingSenders. turns. failures. referenceHash }` (§31.1; ADR-017 F.1): counts and pids, never contents. | never | diagnostics |
-| `waitChainsSnapshot` | `RuntimeDiagnostics class >> waitChains` | The known wait chains `{ edges. cycle }`, each edge `{ pid. actor. waitKind. request. target. targetPid. known }` (§31.1; ADR-017 F.2); taken with the world stopped under the parallel executor. | never | diagnostics |
+| `waitChainsSnapshot` | `RuntimeDiagnostics class >> waitChains` | The wait chains of the parked processes `{ edges. cycle }`, each edge `{ pid. actor. waitKind. request. target. targetPid. known }` (§31.1; ADR-017 F.2): `actor` and `target` are actor names (nil for none or an unnamed actor), `request` `#active`, `#queued` or `#pending` (a sender waiting for capacity), `targetPid` the process the wait depends on (the target actor's active turn, an independent child, a transfer producer); a request, a child's future, a claim and mailbox capacity are known edges, a checkpoint, service, sleep or lease an unknown one that ends its chain; `cycle` when the chain returns to a process or an actor already on it. Computed inside a world stop, then built. | never | diagnostics |

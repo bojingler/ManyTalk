@@ -234,7 +234,10 @@ package `Kernel-Actors`. Turns (A4.1) live in `mt_interp::actors`: a message acc
 actor is idle starts at once in its sender's primitive (`start_turn`), a turn's settlement ends
 with `finish_turn` on the settling worker, which reports a failed one-way turn and starts the next
 queued message there; the actor primitives are implemented beside that machinery and registered
-by `mt-facilities`.
+by `mt-facilities`. The diagnostics of §31.1 (A4.5) are `mt_interp::actor_diagnostics`: the wait
+chains are computed from `Scheduler::wait_edges` and the ledger without allocating — inside a world
+stop for `RuntimeDiagnostics waitChains`, inside the executor's quiescence for the deadlock
+report, which names actor cycles.
 
 ## 5. Transactions (ADR-006)
 

@@ -250,18 +250,30 @@ impl<'vm> Executor<'vm> {
     /// state cannot change under the check; with several, a suspected deadlock is confirmed with
     /// the world stopped (every other worker parked or idle, so no wake or park is half done:
     /// a process between publishing `Waiting` and taking a wake that arrived meanwhile would
-    /// otherwise look parked for good).
+    /// otherwise look parked for good). When a wait chain involves an actor, the report goes on
+    /// in the terms of ADR-017 F.2 ("actor 'A' (turn 12) waits for #ping to 'B' (active, turn
+    /// 15); …").
     fn deadlock(&mut self) -> Option<String> {
         self.sched.deadlock_report()?;
-        if matches!(self.sched.mode(), mt_sched::Mode::Reference { .. }) {
-            return self.sched.deadlock_report();
-        }
         let sched = Arc::clone(&self.sched);
+        let ledger = Arc::clone(&self.interp.ledger);
+        let full = |heap: &Heap| {
+            let mut report = sched.deadlock_report()?;
+            if let Some(actors) =
+                crate::actor_diagnostics::describe_actor_waits(&ledger, &sched, heap)
+            {
+                report.push_str("; wait chains: ");
+                report.push_str(&actors);
+            }
+            Some(report)
+        };
+        if matches!(self.sched.mode(), mt_sched::Mode::Reference { .. }) {
+            return full(self.heap);
+        }
         let mut report = None;
         let interp: &mut Interpreter = self.interp;
         let mut roots: [&mut dyn Roots; 1] = [interp];
-        self.heap
-            .quiesce(&mut roots, |_, _| report = sched.deadlock_report());
+        self.heap.quiesce(&mut roots, |heap, _| report = full(heap));
         report
     }
 

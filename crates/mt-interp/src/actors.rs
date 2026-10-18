@@ -200,7 +200,7 @@ impl Interpreter {
 
     /// A resolved actor Symbol, looked up afresh when this interpreter has not resolved it (a
     /// sibling created before another worker interned it); `nil` when the image lacks it.
-    fn actor_symbol(&mut self, heap: &Heap, pick: impl Fn(&ActorSymbols) -> Oop) -> Oop {
+    pub(crate) fn actor_symbol(&mut self, heap: &Heap, pick: impl Fn(&ActorSymbols) -> Oop) -> Oop {
         if pick(&self.actor_symbols).is_null() {
             let mut symbols = self.actor_symbols;
             symbols.resolve(heap, self);

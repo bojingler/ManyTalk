@@ -272,7 +272,8 @@ and cooperative cancellation (F-34.3-114, F-34.3-116 without its transfer leg); 
 mailboxes, waiting admission with its hand-off, closing and termination (C-6-007 to C-6-009
 without transfers). Round 2 may branch from A4.3. A4.4 transfer envelopes accepted inside a
 world stop and transfer replies (the transfer legs of C-6-007 to C-6-009, F-34.3-116's retained
-alias).
+alias). A4.5 `RuntimeDiagnostics actors` and `waitChains` with cycles, and actor terms in the
+deadlock report (F-34.3-117's first version).
 
 Exit: "actor waits with active-turn exclusion" and the six "Actors" bullets; §34.1 isolation;
 Companion §6 mailbox bullets.
