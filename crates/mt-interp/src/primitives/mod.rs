@@ -464,6 +464,11 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ImmutableRead,
         objects::escape_schema_for,
     ),
+    entry(
+        "exportProjectionFor",
+        E::ImmutableRead,
+        objects::export_projection_for,
+    ),
     // Ownership
     entry("regionCreate", E::Authority, ownership::region_create),
     entry(
@@ -611,6 +616,11 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         "classTableIncludes",
         E::Diagnostics,
         objects::class_table_includes,
+    ),
+    entry(
+        "valueIsReferenceFree",
+        E::Diagnostics,
+        objects::value_is_reference_free,
     ),
     entry("faultInject", E::Diagnostics, concurrency::fault_inject),
     entry(
@@ -769,10 +779,10 @@ mod tests {
         assert_eq!(sorted.len(), names.len(), "duplicate primitive names");
         // The kernel table of `corpus/PRIMITIVES.md` (`transcriptTake` included, the
         // `bindingsSeal` and `codeModificationState` of ADR-014, the `collectGarbage` of M2
-        // slice 2 for the H2 hand-over tests of ADR-015 and the `classTableIncludes` of M2's
-        // exit), the twelve `Web-*` host primitives and the twelve concurrency primitives of M2
-        // slice 1.
-        assert_eq!(PRIMITIVES.len(), 128 + 12 + 12);
+        // slice 2 for the H2 hand-over tests of ADR-015, the `classTableIncludes` of M2's
+        // exit, and ADR-016's `exportProjectionFor` and `valueIsReferenceFree`), the twelve
+        // `Web-*` host primitives and the twelve concurrency primitives of M2 slice 1.
+        assert_eq!(PRIMITIVES.len(), 130 + 12 + 12);
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();
         assert_eq!(registry.len(), PRIMITIVES.len());

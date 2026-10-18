@@ -973,6 +973,136 @@ fn value_completion_sets_hash_and_tag_and_survives_relocation() {
     }
 }
 
+/// ADR-016 §2 and the ADR-001 amendment: completion computes the reference-free mark (FORMAT
+/// bit 14) from the slots' marks in one pass, byte and word values always qualify, an identity
+/// reference anywhere below a value leaves it clear, the collector and the image keep it, and
+/// the loader rejects a mark that a value's slots do not support.
+#[test]
+fn reference_free_marks_follow_completion_and_survive_collection_and_images() {
+    let mut heap = heap(23, 1);
+    let mut roots = RootSet::new();
+    let value = |heap: &mut Heap, roots: &mut RootSet, slots: &[Oop]| -> Oop {
+        let v = heap
+            .alloc(
+                W0,
+                roots,
+                AllocRequest::pointers(class(9), slots.len()).in_branch(Branch::Value),
+            )
+            .unwrap();
+        for (k, &s) in slots.iter().enumerate() {
+            heap.set_slot(v, k, s);
+        }
+        heap.complete_value(v, 7).unwrap();
+        roots.push(v);
+        v
+    };
+    // Root 0: a value over an identity object (the first object copied into the image).
+    let identity = heap
+        .alloc(W0, &mut roots, AllocRequest::pointers(class(8), 0))
+        .unwrap();
+    roots.push(identity);
+    let over_identity = value(&mut heap, &mut roots, &[identity]);
+    roots.oops.swap(0, 1);
+    assert!(!heap.is_reference_free(over_identity));
+    // nil (an identity object in this heap) counts as reference-free by definition.
+    let nil = heap
+        .alloc(W0, &mut roots, AllocRequest::pointers(class(8), 0))
+        .unwrap();
+    roots.push(nil);
+    heap.set_nil(nil);
+    let one = Oop::small_integer(1).unwrap();
+    let a = Oop::character(97).unwrap();
+    let flat = value(&mut heap, &mut roots, &[one, a, nil]);
+    assert!(heap.is_reference_free(flat));
+    assert!(heap.header0(flat).completed() && heap.header0(flat).reference_free());
+    // Byte and word values qualify at once; construction storage never carries the mark.
+    let text = heap
+        .alloc(
+            W0,
+            &mut roots,
+            AllocRequest::bytes(class(10), 5000).in_branch(Branch::Value),
+        )
+        .unwrap();
+    roots.push(text);
+    assert!(
+        !heap.is_reference_free(text),
+        "construction storage is unmarked"
+    );
+    heap.complete_value(text, 3).unwrap();
+    let words = heap
+        .alloc(
+            W0,
+            &mut roots,
+            AllocRequest::new(class(11), Format::Words, 1).in_branch(Branch::Value),
+        )
+        .unwrap();
+    roots.push(words);
+    heap.complete_value(words, 4).unwrap();
+    assert!(heap.is_reference_free(text) && heap.is_reference_free(words));
+    // A deep chain of values: each completion reads only its own slots' marks.
+    let mut chain = flat;
+    for _ in 0..1000 {
+        chain = value(&mut heap, &mut roots, &[chain, text]);
+    }
+    assert!(heap.is_reference_free(chain));
+    // One identity reference anywhere below poisons every value above it.
+    let mut poisoned = over_identity;
+    for _ in 0..10 {
+        poisoned = value(&mut heap, &mut roots, &[flat, poisoned]);
+        assert!(!heap.is_reference_free(poisoned));
+    }
+    // Identity objects never carry the mark, even read-only ones.
+    let literal = heap
+        .alloc(
+            W0,
+            &mut roots,
+            AllocRequest::pointers(class(8), 1).with_tag(Tag::VALUE),
+        )
+        .unwrap();
+    roots.push(literal);
+    assert!(!heap.is_reference_free(literal));
+    assert!(heap.keeps_reference_free(one) && heap.keeps_reference_free(nil));
+    assert!(!heap.keeps_reference_free(literal) && !heap.keeps_reference_free(Oop::NULL));
+    let expected: Vec<bool> = roots
+        .oops
+        .iter()
+        .map(|&o| heap.is_reference_free(o))
+        .collect();
+    assert!(expected.iter().filter(|&&m| m).count() > 1000);
+    // The collector copies the mark with the header; the image saves and restores it.
+    heap.collect(&mut [&mut roots]);
+    let after_gc: Vec<bool> = roots
+        .oops
+        .iter()
+        .map(|&o| heap.is_reference_free(o))
+        .collect();
+    assert_eq!(after_gc, expected);
+    let image = heap.save(&mut [&mut roots], &ImageMeta::default()).unwrap();
+    let loaded = Heap::load_with(&image, BASE_B, 1 << 22).unwrap();
+    let restored: Vec<bool> = loaded
+        .roots
+        .iter()
+        .map(|&o| loaded.heap.is_reference_free(o))
+        .collect();
+    assert_eq!(restored, expected);
+    // A mark the slots do not support is a corrupt image: set it on the first object copied,
+    // the value over an identity object.
+    let heap_segment =
+        u64::from_le_bytes(image[80 + 24 + 8..80 + 24 + 16].try_into().unwrap()) as usize;
+    let first_header = heap_segment
+        + 8
+        + 16 * u64::from_le_bytes(image[heap_segment..heap_segment + 8].try_into().unwrap())
+            as usize;
+    let mut forged = image.clone();
+    forged[first_header + 1] |= 1 << 6;
+    assert_eq!(
+        Heap::load_with(&forged, BASE_B, 1 << 22).err(),
+        Some(ImageError::Corrupt(
+            "reference-free mark on an object that is not a reference-free value"
+        ))
+    );
+}
+
 #[test]
 fn byte_word_and_overflow_length_objects() {
     let mut heap = heap(4, 1);

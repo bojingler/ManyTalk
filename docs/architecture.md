@@ -270,6 +270,18 @@ and unreadable marks that never preserves identity or aliasing — so identity g
 trees and reports can cross as data. Application describers are an optional, off-by-default
 extension outside conformance that runs in the failing execution, contained, before the encoder.
 
+§2–3 are implemented (2026-10-18, runtime layout version 3). Completion (`mt_heap::SharedHeap::
+complete_value`) writes the reference-free mark from the slots' marks; the boundary engine admits
+a marked value before taking the authority tables' lock and never walks into one, and the image
+loader refuses a mark the slots do not support. `#exportProjection : { #fields : { … }, #limits :
+{ … } }` is validated completely when the class is established — by the boot plan, or by
+`ValueClass named:fields:equalityKey:constraints:exportProjection:` at run time — into a
+read-only `ExportProjection` in the class object's sixteenth slot; the kernel collections and
+streams have built-in ones (`mt_boot::KERNEL_PROJECTIONS`). The encoder's projection module
+(`mt-facilities`) reads with the producer's authority, describes recursively within the
+projection's limits capped by the export's, allocates only `Reporting` storage after the fault
+hook and falls back to the minimal failure on exhaustion.
+
 ## 6. Syntax, sources, image (ADR-004, ADR-005, ADR-012, ADR-013, ADR-014)
 
 Standard Smalltalk-80/ANSI syntax first (decision D6): every extension is a shortcut defined by

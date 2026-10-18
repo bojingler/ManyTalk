@@ -19,7 +19,13 @@ use crate::Format;
 /// 2 since milestone M2 slice 0 (ADR-011 C.1–C.2, ADR-005 amendment): the well-known classes
 /// 32–49, the facility layouts ([`future_object`] to [`transfer_receiver`]),
 /// [`process_object::BAND`] and [`exception_object::CAUSE`].
-pub const RUNTIME_LAYOUT_VERSION: u16 = 2;
+///
+/// 3 since ADR-016 §2–3 (ADR-005 note "runtime layout version 3"): FORMAT bit 14 of H0 is the
+/// reference-free mark (`crate::Header0::REFERENCE_FREE`), the class object gained
+/// [`class_object::EXPORT_PROJECTION`] (16 runtime slots), the descriptor
+/// [`export_projection`] and the value [`projected_description`] are new layouts, and the
+/// well-known classes 50–51 are `ExportProjection` and `ProjectedDescription`.
+pub const RUNTIME_LAYOUT_VERSION: u16 = 3;
 
 /// Ownership tags (H1 LEAF_SUBDIVISION, ADR-002) of the objects an image contains. `0` is
 /// runtime-protected and `1` a completed value (`crate::Tag`); this is the first ordinary
@@ -165,8 +171,14 @@ pub mod well_known_classes {
     pub const ALREADY_CLAIMED: usize = 48;
     /// `InvalidCapture` (§6.9.9).
     pub const INVALID_CAPTURE: usize = 49;
+    /// `ExportProjection`: the established export-projection descriptor (ADR-016 §3; layout
+    /// version 3).
+    pub const EXPORT_PROJECTION: usize = 50;
+    /// `ProjectedDescription`: the value the trusted encoder produces through a projection
+    /// (ADR-016 §3; layout version 3).
+    pub const PROJECTED_DESCRIPTION: usize = 51;
     /// Number of well-known classes.
-    pub const COUNT: usize = 50;
+    pub const COUNT: usize = 52;
 
     /// Corpus class name at each position.
     pub const NAMES: [&str; COUNT] = [
@@ -220,6 +232,8 @@ pub mod well_known_classes {
         "TransferStateError",
         "AlreadyClaimed",
         "InvalidCapture",
+        "ExportProjection",
+        "ProjectedDescription",
     ];
 }
 
@@ -274,8 +288,15 @@ pub mod class_object {
     pub const PACKAGE: usize = 13;
     /// Symbol naming the privileged equality domain (`#numeric`, `#text`, ...), or `nil`.
     pub const DOMAIN: usize = 14;
+    /// The class's own established export projection (ADR-016 §3): an `ExportProjection`
+    /// descriptor ([`super::export_projection`]) lowered from the class header's
+    /// `#exportProjection`, or the built-in one of a kernel collection or stream, or `nil`.
+    /// Never inherited in the slot: the encoder looks along the superclass chain and marks a
+    /// description through a superclass's projection `#inherited`. A metaclass holds `nil`.
+    /// Runtime layout version 3; a class object of an older image has no such slot.
+    pub const EXPORT_PROJECTION: usize = 15;
     /// Number of slots of a class object.
-    pub const SLOT_COUNT: usize = 15;
+    pub const SLOT_COUNT: usize = 16;
 
     /// Identity class.
     pub const KIND_IDENTITY: i64 = 0;
@@ -464,6 +485,98 @@ pub mod exception_escape_schema {
     pub const CAUSAL_LIMIT: usize = 6;
     /// Number of slots.
     pub const SLOT_COUNT: usize = 7;
+    /// The representation kinds a schema field or a projection field may declare: the
+    /// vocabulary of §19.11.4 and ADR-011 F.2, then `projection` (describe the object through
+    /// its class's export projection) and `described` (an application describer when describers
+    /// are enabled; ADR-016 §4 is not built, so it encodes exactly as `projection`).
+    pub const REPRESENTATION_KINDS: [&str; 9] = [
+        "scalar",
+        "immutableText",
+        "immutableBytes",
+        "completedValue",
+        "survivingReference",
+        "optional",
+        "boundedSequence",
+        "projection",
+        "described",
+    ];
+}
+
+/// `ExportProjection` instances (ADR-016 §3; `corpus/Kernel-Exceptions/ExportProjection.class.st`):
+/// the corpus `#instVars : [ 'projectedClass', 'version', 'fields', 'kernel', 'depthLimit',
+/// 'nodeLimit', 'byteLimit', 'sequenceLimit' ]`. Established when the class is (the image
+/// builder lowers a header's `#exportProjection` after validating it completely, and gives each
+/// kernel collection and stream class its built-in one), read-only (tag
+/// [`crate::Tag::VALUE`]), held in [`class_object::EXPORT_PROJECTION`]; its identity is the
+/// projection's fresh nominal tag. The trusted encoder reads it by position.
+pub mod export_projection {
+    /// The class object that established the projection.
+    pub const PROJECTED_CLASS: usize = 0;
+    /// SmallInteger: the projection version (1).
+    pub const VERSION: usize = 1;
+    /// Read-only Array of 2-slot read-only Arrays `[field Symbol, representation-kind Symbol]`
+    /// in header order; empty for a kernel projection.
+    pub const FIELDS: usize = 2;
+    /// Symbol naming the built-in extraction of a kernel projection ([`KERNEL_KINDS`]), or
+    /// `nil` for a declared one.
+    pub const KERNEL: usize = 3;
+    /// SmallInteger: the declared `#depth` limit, or `nil` (the export's applies).
+    pub const DEPTH_LIMIT: usize = 4;
+    /// SmallInteger: the declared `#nodes` limit, or `nil`.
+    pub const NODE_LIMIT: usize = 5;
+    /// SmallInteger: the declared `#bytes` limit, or `nil`.
+    pub const BYTE_LIMIT: usize = 6;
+    /// SmallInteger: the declared `#sequenceLength` limit, or `nil`.
+    pub const SEQUENCE_LIMIT: usize = 7;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 8;
+    /// The built-in extractions of the kernel projections, by the layout they read: an indexed
+    /// `Array`, an `OrderedCollection`, the elements of a hashed `Set`, the associations of a
+    /// hashed `Dictionary`, the text of a `StringBuilder`, the bytes of a `ByteBuffer`, a
+    /// positionable stream.
+    pub const KERNEL_KINDS: [&str; 7] = [
+        "indexed",
+        "ordered",
+        "set",
+        "dictionary",
+        "text",
+        "bytes",
+        "stream",
+    ];
+}
+
+/// `ProjectedDescription` values (ADR-016 §3; `corpus/Kernel-Concurrency/ProjectedDescription.class.st`):
+/// the corpus `#fields : [ #projection, #className, #fieldNames, #fieldValues, #marks,
+/// #truncation ]` of a value class. The trusted encoder fills a fresh instance and completes it
+/// through the value semantics: a description, never the described object (§19.5).
+pub mod projected_description {
+    /// The `ExportProjection` that produced the fields (its identity is the projection tag), or
+    /// `nil` for a description that lists no fields.
+    pub const PROJECTION: usize = 0;
+    /// Symbol: the safe class name of the described object.
+    pub const CLASS_NAME: usize = 1;
+    /// Read-only Array of the described field names (Symbols), or `nil` for none.
+    pub const FIELD_NAMES: usize = 2;
+    /// Read-only Array of the encoded field values, parallel to [`FIELD_NAMES`], or `nil`.
+    pub const FIELD_VALUES: usize = 3;
+    /// SmallInteger: the marks as bits ([`MARK_TRUNCATED`] ...).
+    pub const MARKS: usize = 4;
+    /// Symbol: why the description was cut (`#depth`, `#nodes`, `#bytes`, `#sequenceLength`),
+    /// or `nil`.
+    pub const TRUNCATION: usize = 5;
+    /// Number of slots.
+    pub const SLOT_COUNT: usize = 6;
+    /// Mark `#truncated`: something was cut; [`TRUNCATION`] names the limit.
+    pub const MARK_TRUNCATED: i64 = 1;
+    /// Mark `#cycle`: a reference back to an object on the current path, not described again.
+    pub const MARK_CYCLE: i64 = 2;
+    /// Mark `#unreadable`: the failing execution may not read the object (§19.11.5).
+    pub const MARK_UNREADABLE: i64 = 4;
+    /// Mark `#noProjection`: the object's class (and its superclasses) declare none.
+    pub const MARK_NO_PROJECTION: i64 = 8;
+    /// Mark `#inherited`: described through a superclass's projection; the subclass's own
+    /// additional fields were not read.
+    pub const MARK_INHERITED: i64 = 16;
 }
 
 /// `Message` instances (`doesNotUnderstand:` argument): `#instVars : [ 'selector', 'arguments' ]`.
@@ -925,7 +1038,10 @@ mod tests {
         assert_eq!(FUTURE, 32);
         assert_eq!(NAMES[FUTURE], "Future");
         assert_eq!(NAMES[INVALID_CAPTURE], "InvalidCapture");
-        assert_eq!(COUNT, 50);
+        // Layout version 3 appended ADR-016's two after them.
+        assert_eq!(NAMES[EXPORT_PROJECTION], "ExportProjection");
+        assert_eq!(NAMES[PROJECTED_DESCRIPTION], "ProjectedDescription");
+        assert_eq!(COUNT, 52);
         let mut sorted = NAMES.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
@@ -952,9 +1068,48 @@ mod tests {
                 SUBCLASSES,
                 PACKAGE,
                 DOMAIN,
+                EXPORT_PROJECTION,
             ],
             SLOT_COUNT,
         );
+    }
+
+    #[test]
+    fn export_projection_and_projected_description_layouts_are_dense() {
+        use export_projection as ep;
+        use projected_description as pd;
+        distinct(
+            &[
+                ep::PROJECTED_CLASS,
+                ep::VERSION,
+                ep::FIELDS,
+                ep::KERNEL,
+                ep::DEPTH_LIMIT,
+                ep::NODE_LIMIT,
+                ep::BYTE_LIMIT,
+                ep::SEQUENCE_LIMIT,
+            ],
+            ep::SLOT_COUNT,
+        );
+        distinct(
+            &[
+                pd::PROJECTION,
+                pd::CLASS_NAME,
+                pd::FIELD_NAMES,
+                pd::FIELD_VALUES,
+                pd::MARKS,
+                pd::TRUNCATION,
+            ],
+            pd::SLOT_COUNT,
+        );
+        let marks = [
+            pd::MARK_TRUNCATED,
+            pd::MARK_CYCLE,
+            pd::MARK_UNREADABLE,
+            pd::MARK_NO_PROJECTION,
+            pd::MARK_INHERITED,
+        ];
+        assert_eq!(marks.iter().fold(0, |all, m| all | m), 31, "one bit each");
     }
 
     #[test]
@@ -1095,13 +1250,17 @@ mod tests {
     }
 
     #[test]
-    fn layout_version_2_adds_cause_and_band() {
-        assert_eq!(RUNTIME_LAYOUT_VERSION, 2);
+    fn layout_version_3_adds_the_export_projection_slot() {
+        assert_eq!(RUNTIME_LAYOUT_VERSION, 3);
+        // Version 2: the cause and the band.
         assert_eq!(
             exception_object::CAUSE,
             exception_object::SIGNAL_CONTEXT + 1
         );
         assert_eq!(process_object::BAND, 2);
+        // Version 3 (ADR-016): the projection slot is appended after the fifteen of version 2.
+        assert_eq!(class_object::EXPORT_PROJECTION, class_object::DOMAIN + 1);
+        assert_eq!(class_object::SLOT_COUNT, 16);
     }
 
     #[test]

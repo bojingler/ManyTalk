@@ -322,3 +322,304 @@ fn the_encoder_fallback_leaves_a_minimal_record_the_observer_materialises() {
     );
     assert_eq!(shape, 1);
 }
+
+// ----- ADR-016 §3: export projections in the trusted encoder ------------------------------
+
+use mt_authority::boundary::Recipient;
+use mt_core::layout::{failure_description as fd, projected_description as pd};
+use mt_facilities::failure::{Encoded, Limits, encode};
+use mt_process::Process;
+
+/// The graph of `ExportProjectionTest >> report`, signalled through `#projection`.
+const REPORT_FAILURE: &str = "ProjectionFailureFixture report: (ProjectionReportFixture \
+     source: 'x := 1 +' \
+     errors: (OrderedCollection new add: 'missing argument'; add: #expectedExpression; yourself) \
+     tree: (ProjectionNodeFixture chainOf: 3))";
+
+impl Session {
+    /// Runs the doit `source` in `process` — outside the scheduler, which a doit that never
+    /// waits does not need — so that what it allocates belongs to that process's region, and
+    /// pins the answer; answers its pin index.
+    fn build_in(&mut self, process: &mut Process, source: &str) -> usize {
+        let method = self.compile(source);
+        let nil = self.interp.nil();
+        self.interp
+            .continue_with(&self.heap, process, nil, method, &[])
+            .expect("the doit activates");
+        match self.interp.run(&mut self.heap, process) {
+            mt_interp::Step::Done(value) => {
+                self.interp.pinned().push(value);
+                self.interp.pinned_roots().len() - 1
+            }
+            other => panic!("{source}: {other:?}"),
+        }
+    }
+
+    fn pin(&self, handle: usize) -> Oop {
+        self.interp.pinned_roots()[handle]
+    }
+
+    /// The trusted encoder on the pinned exception, for `process` (the failing execution, whose
+    /// read authority the projection uses) with `limits`.
+    fn encode_pinned(
+        &mut self,
+        process: &mut Process,
+        exception: usize,
+        limits: &Limits,
+    ) -> Encoded {
+        let exception = self.pin(exception);
+        encode(
+            &mut self.interp,
+            &mut self.heap,
+            process,
+            exception,
+            Recipient::Repeated,
+            limits,
+        )
+        .expect("the layouts are intact")
+    }
+
+    /// The `#report` field of the description `encoded`.
+    fn report_of(&self, encoded: Encoded) -> Oop {
+        let Encoded::Description(description) = encoded else {
+            panic!("a minimal failure where a description was expected");
+        };
+        self.field_of_description(description, "report")
+            .expect("the report field is encoded")
+    }
+
+    fn text(&self, symbol: Oop) -> String {
+        String::from_utf8(self.heap.bytes(symbol).to_vec()).expect("UTF-8")
+    }
+
+    /// A field of a `FailureDescription` (its `FIELDS` pairs) by name.
+    fn field_of_description(&self, description: Oop, name: &str) -> Option<Oop> {
+        let fields = self.heap.slot(description, fd::FIELDS);
+        (0..self.heap.len(fields)).find_map(|i| {
+            let pair = self.heap.slot(fields, i);
+            (self.text(self.heap.slot(pair, 0)) == name).then(|| self.heap.slot(pair, 1))
+        })
+    }
+
+    /// The class name of a `ProjectedDescription`.
+    fn described_class(&self, description: Oop) -> String {
+        self.text(self.heap.slot(description, pd::CLASS_NAME))
+    }
+
+    fn marks(&self, description: Oop) -> i64 {
+        self.heap
+            .slot(description, pd::MARKS)
+            .small_integer_value()
+            .expect("the marks are a SmallInteger")
+    }
+
+    fn truncation(&self, description: Oop) -> Option<String> {
+        let reason = self.heap.slot(description, pd::TRUNCATION);
+        (reason != self.interp.nil()).then(|| self.text(reason))
+    }
+
+    /// The field names of a `ProjectedDescription`, empty for a marks-only one.
+    fn described_fields(&self, description: Oop) -> Vec<String> {
+        let names = self.heap.slot(description, pd::FIELD_NAMES);
+        if names == self.interp.nil() {
+            return Vec::new();
+        }
+        (0..self.heap.len(names))
+            .map(|i| self.text(self.heap.slot(names, i)))
+            .collect()
+    }
+
+    /// A described field's encoded value.
+    fn described(&self, description: Oop, name: &str) -> Oop {
+        let names = self.heap.slot(description, pd::FIELD_NAMES);
+        let values = self.heap.slot(description, pd::FIELD_VALUES);
+        let index = self
+            .described_fields(description)
+            .iter()
+            .position(|n| n == name)
+            .unwrap_or_else(|| {
+                panic!(
+                    "no field {name} in {:?}",
+                    self.described_fields(description)
+                )
+            });
+        assert_eq!(self.heap.len(names), self.heap.len(values));
+        self.heap.slot(values, index)
+    }
+
+    /// The `#elements` of a kernel collection's description.
+    fn elements(&self, description: Oop) -> Vec<Oop> {
+        let elements = self.described(description, "elements");
+        (0..self.heap.len(elements))
+            .map(|i| self.heap.slot(elements, i))
+            .collect()
+    }
+}
+
+#[test]
+fn projections_describe_with_raw_reads_explicit_marks_and_the_failing_executions_authority() {
+    // ADR-016 §3 through `failure::encode`: the graph is built in `owner`; encoded for `owner`
+    // it is described, for `other` it is unreadable (§19.11.5: the failing execution's read
+    // authority).
+    let mut s = Session::open(31);
+    let mut owner = s.interp.new_process(&mut s.heap).expect("a process");
+    let mut other = s.interp.new_process(&mut s.heap).expect("a process");
+    let failure = s.build_in(&mut owner, REPORT_FAILURE);
+    let defaults = Limits::default();
+
+    let encoded = s.encode_pinned(&mut owner, failure, &defaults);
+    let report = s.report_of(encoded);
+    assert_eq!(s.described_class(report), "ProjectionReportFixture");
+    assert_eq!(s.marks(report), 0);
+    assert_eq!(s.described_fields(report), ["source", "errors", "tree"]);
+    assert!(s.heap.is_completed(report) && s.heap.branch(report) == mt_core::Branch::Value);
+    assert!(
+        !s.heap.is_reference_free(report),
+        "the projection and the field arrays are identity references"
+    );
+    assert_eq!(s.text(s.described(report, "source")), "x := 1 +");
+    let errors = s.described(report, "errors");
+    assert_eq!(s.described_class(errors), "OrderedCollection");
+    assert_eq!(s.described_fields(errors), ["size", "elements"]);
+    assert_eq!(s.described(errors, "size").small_integer_value(), Some(2));
+    let elements = s.elements(errors);
+    assert_eq!(s.text(elements[0]), "missing argument");
+    assert_eq!(s.text(elements[1]), "expectedExpression");
+    let tree = s.described(report, "tree");
+    assert_eq!(s.text(s.described(tree, "label")), "n1");
+    assert_eq!(s.described(tree, "parent"), s.interp.nil());
+    let child = s.elements(s.described(tree, "children"))[0];
+    assert_eq!(s.text(s.described(child, "label")), "n2");
+    // The back-reference to an object on the current path: cut, class name only.
+    let back = s.described(child, "parent");
+    assert_eq!(s.marks(back), pd::MARK_CYCLE);
+    assert_eq!(s.described_class(back), "ProjectionNodeFixture");
+    assert!(s.described_fields(back).is_empty());
+    assert!(
+        s.heap.is_reference_free(back),
+        "a marks-only description holds no identity reference"
+    );
+
+    // Another execution may not read the report: its class name, marked, nothing else.
+    let encoded = s.encode_pinned(&mut other, failure, &defaults);
+    let unreadable = s.report_of(encoded);
+    assert_eq!(s.marks(unreadable), pd::MARK_UNREADABLE);
+    assert_eq!(s.described_class(unreadable), "ProjectionReportFixture");
+    assert!(s.described_fields(unreadable).is_empty());
+    assert_eq!(s.heap.slot(unreadable, pd::PROJECTION), s.interp.nil());
+
+    // Inherited: described through the superclass's projection, the subclass's field unread.
+    let special = s.build_in(
+        &mut owner,
+        "ProjectionFailureFixture report: ((ProjectionSpecialReportFixture source: 'special' errors: nil tree: nil) secret: [ :x | x ]; yourself)",
+    );
+    let encoded = s.encode_pinned(&mut owner, special, &defaults);
+    let inherited = s.report_of(encoded);
+    assert_eq!(s.marks(inherited), pd::MARK_INHERITED);
+    assert_eq!(
+        s.described_class(inherited),
+        "ProjectionSpecialReportFixture"
+    );
+    assert_eq!(s.described_fields(inherited), ["source", "errors", "tree"]);
+
+    // No projection along the class chain: the class name only.
+    let opaque = s.build_in(
+        &mut owner,
+        "ProjectionFailureFixture report: (ProjectionOpaqueFixture holding: OrderedCollection new)",
+    );
+    let encoded = s.encode_pinned(&mut owner, opaque, &defaults);
+    let none = s.report_of(encoded);
+    assert_eq!(s.marks(none), pd::MARK_NO_PROJECTION);
+    assert_eq!(s.described_class(none), "ProjectionOpaqueFixture");
+    assert!(s.described_fields(none).is_empty());
+}
+
+#[test]
+fn projections_are_bounded_by_the_exports_limits() {
+    // The projection's own limits (#depth 32, #nodes 20000, #bytes 1 MiB) are capped by the
+    // export's (§19.8): each cap cuts the description where it says, explicitly.
+    let mut s = Session::open(37);
+    let mut owner = s.interp.new_process(&mut s.heap).expect("a process");
+    let failure = s.build_in(&mut owner, REPORT_FAILURE);
+    let limited = |change: &dyn Fn(&mut Limits)| {
+        let mut limits = Limits::default();
+        change(&mut limits);
+        limits
+    };
+
+    // Depth 2: the report is level 1, the tree level 2, the tree's children level 3.
+    let encoded = s.encode_pinned(&mut owner, failure, &limited(&|l| l.projection_depth = 2));
+    let report = s.report_of(encoded);
+    let tree = s.described(report, "tree");
+    assert_eq!(s.marks(tree), 0);
+    let children = s.described(tree, "children");
+    assert_eq!(s.marks(children), pd::MARK_TRUNCATED);
+    assert_eq!(s.truncation(children).as_deref(), Some("depth"));
+    assert!(s.described_fields(children).is_empty());
+
+    // Nodes 4: the report (1), its source (2), its errors field (3) and the collection's
+    // description (4); no element fits, nor the tree field.
+    let encoded = s.encode_pinned(&mut owner, failure, &limited(&|l| l.projection_nodes = 4));
+    let report = s.report_of(encoded);
+    assert_eq!(s.truncation(report).as_deref(), Some("nodes"));
+    assert_eq!(s.described_fields(report), ["source", "errors"]);
+    let errors = s.described(report, "errors");
+    assert_eq!(s.truncation(errors).as_deref(), Some("nodes"));
+    assert_eq!(s.described(errors, "size").small_integer_value(), Some(2));
+    assert!(s.elements(errors).is_empty());
+
+    // Bytes 3: the source text is cut to three bytes.
+    let encoded = s.encode_pinned(&mut owner, failure, &limited(&|l| l.projection_bytes = 3));
+    let report = s.report_of(encoded);
+    assert_eq!(s.text(s.described(report, "source")), "x :");
+    assert_eq!(s.truncation(report).as_deref(), Some("bytes"));
+
+    // Sequence length 1: one element of two, and the size.
+    let encoded = s.encode_pinned(&mut owner, failure, &limited(&|l| l.sequence_len = 1));
+    let report = s.report_of(encoded);
+    let errors = s.described(report, "errors");
+    assert_eq!(s.elements(errors).len(), 1);
+    assert_eq!(s.described(errors, "size").small_integer_value(), Some(2));
+    assert_eq!(s.truncation(errors).as_deref(), Some("sequenceLength"));
+    assert_eq!(s.marks(report), 0, "the report itself was not cut");
+}
+
+#[test]
+fn projection_exhaustion_at_every_reporting_allocation_ends_in_the_minimal_failure() {
+    // ADR-016 §3: every allocation of the projection is AllocationClass::Reporting, and a
+    // failure at any of them makes the whole export the minimal failure (§27.6.4) — never a
+    // partial description. The allocator-level injection fails the k-th Reporting allocation
+    // for every k until the export completes.
+    let mut s = Session::open(41);
+    let mut owner = s.interp.new_process(&mut s.heap).expect("a process");
+    let failure = s.build_in(&mut owner, REPORT_FAILURE);
+    let mut minimal = 0u64;
+    loop {
+        s.heap
+            .inject_allocation_failure(mt_core::AllocationClass::Reporting, minimal);
+        match s.encode_pinned(&mut owner, failure, &Limits::default()) {
+            Encoded::Minimal(record) => {
+                assert_eq!(
+                    record.reason(),
+                    Some(mt_facilities::failure::Reason::EncodingExhaustion)
+                );
+                minimal += 1;
+            }
+            Encoded::Description(description) => {
+                let report = s
+                    .field_of_description(description, "report")
+                    .expect("complete once nothing failed");
+                assert_eq!(s.described_class(report), "ProjectionReportFixture");
+                break;
+            }
+        }
+        assert!(minimal < 10_000, "the export never completed");
+    }
+    // Disarm: a Settlement allocation never happens.
+    s.heap
+        .inject_allocation_failure(mt_core::AllocationClass::Settlement, u64::MAX);
+    assert!(
+        minimal > 20,
+        "every description, field array, copy and the FailureDescription itself is a Reporting allocation ({minimal})"
+    );
+}

@@ -19,7 +19,9 @@ impl Values {
     /// a reduced ratio of Integers with denominator above one. Byte and word values go through
     /// [`Values::complete_bytes`]. Then the semantic hash is computed from the descriptor's
     /// domain and key (or the privileged domain's canonical key) and `Heap::complete_value`
-    /// sets COMPLETED, the hash and the value tag. On any error the object is untouched.
+    /// sets COMPLETED with the reference-free mark of ADR-016 §2 (FORMAT bit 14, computed from
+    /// the fields' marks in O(fields)), the hash and the value tag. On any error the object is
+    /// untouched.
     pub fn complete(&self, heap: &mut Heap, oop: Oop) -> Result<(), CompletionError> {
         self.ctx().complete(heap, oop)
     }

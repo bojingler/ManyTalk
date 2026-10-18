@@ -6,7 +6,8 @@ variants, Task class >> execute:): its captures are boundary validated, the obli
 the admission ledger from acceptance to settlement, and the handles carry the terminal outcome
 afterwards, so settlement allocates nothing (§27.6.8). A child's unhandled exception is published
 through the trusted encoder as a FailureDescription (§9.7, §19.11): value re-delivers it as a
-typed reconstruction or as IndependentFailure, awaitOutcome answers it as data (§9.8).
+typed reconstruction or as IndependentFailure, awaitOutcome answers it as data (§9.8). A field
+declared #projection crosses as a ProjectedDescription value (ADR-016 §3).
 futureTransferTo: and Task class >> execute:transferTo: create a child in transfer-result mode
 whose exclusive result moves through a Kernel-Transfer TransferReceiver (§4.18, §9.5).
 Processor fork: and Process terminate are not provided (ADR-009 P9). The pool designator of

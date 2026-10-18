@@ -1984,6 +1984,16 @@ minimal failure on exhaustion). F.3: typed reconstruction installs that descript
 field. An optional describer (ADR-016 §4, off by default and outside conformance) runs in the
 failing child before publication, never inside the encoder.
 
+*Implemented 2026-10-18 (WS-V; ADR-016 implementation notes):* D — `boundary::validate` admits a
+marked root before it takes the tables' read lock and `validate_in` before classifying it; the
+walk skips marked parts without pushing or counting them, so `MAX_DEPTH`/`MAX_NODES` bound only
+identity-bearing values. F.2 — `Encoder::admissible` and `#completedValue` answer a marked value
+at once; `Kind::Projection` (`#projection`, `#described`) is encoded by `mt-facilities`'
+projection module into a fresh `ProjectedDescription` value, read with the producer's authority,
+bounded by the new `Limits::projection_depth`, `projection_nodes`, `projection_bytes` and
+`sequence_len`, every allocation Reporting and preceded by the fault hook; it never violates,
+so a typed schema stays typed. F.3 — reconstruction installs the description unchanged.
+
 ## Implementation notes (slice 2, WS-A2, 2026-10-17)
 
 Slice 2 landed the parallel executor of A.2 on a shared heap: `manytalk run|test --parallel`

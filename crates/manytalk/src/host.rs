@@ -40,8 +40,11 @@
 //! `define_value_class` (`valueClassDeclare`) creates the class through
 //! `mt_boot::define_value_class`: `fields` and `equality_key` are Arrays of Symbols
 //! (`equality_key` `nil` = every field), `constraints` `nil`, a corpus `Dictionary` (its
-//! `array` of Associations) or a sequence of 2-slot `(field, constraint)` pairs; a rejected
-//! declaration makes the primitive fail, and the corpus signals `InvalidDeclaration`.
+//! `array` of Associations) or a sequence of 2-slot `(field, constraint)` pairs; the export
+//! projection (ADR-016 §3) `nil`, or the same shapes holding a `#fields` entry (field → kind)
+//! and an optional `#limits` entry (limit → SmallInteger), any other key reported to the
+//! validation; a rejected declaration makes the primitive fail, and the corpus signals
+//! `InvalidDeclaration`.
 //!
 //! # The transcript device
 //!
@@ -472,6 +475,7 @@ impl Host for CliHost {
         fields: Oop,
         equality_key: Oop,
         constraints: Oop,
+        export_projection: Oop,
     ) -> Result<Oop, HostError> {
         let nil = heap.nil();
         let elements = |oop: Oop| -> Result<Vec<Oop>, HostError> {
@@ -481,34 +485,56 @@ impl Host for CliHost {
                 Err(HostError::Unsupported)
             }
         };
-        let fields = elements(fields)?;
-        let key = if equality_key == nil {
-            None
-        } else {
-            Some(elements(equality_key)?)
-        };
-        // Constraints: nil, a corpus Dictionary (a HashedCollection whose `array` holds
-        // Associations and nils), or a sequence of 2-slot pairs `(field, constraint)`.
-        let pairs = if constraints == nil {
-            Vec::new()
-        } else {
-            let entries = match hashed_collection_array(heap, constraints) {
+        // Pairs: nil, a corpus Dictionary (a HashedCollection whose `array` holds Associations
+        // and nils), or a sequence of Associations or 2-slot `(key, value)` pairs.
+        let pairs_of = |oop: Oop| -> Result<Vec<(Oop, Oop)>, HostError> {
+            if oop == nil {
+                return Ok(Vec::new());
+            }
+            let entries = match hashed_collection_array(heap, oop) {
                 Some(array) => elements(array)?
                     .into_iter()
                     .filter(|e| *e != nil && e.is_reference())
                     .collect(),
-                None => elements(constraints)?,
+                None => elements(oop)?,
             };
             entries
                 .into_iter()
                 .map(|pair| {
                     let slots = elements(pair)?;
                     match slots.as_slice() {
-                        [field, constraint] => Ok((*field, *constraint)),
+                        [key, value] => Ok((*key, *value)),
                         _ => Err(HostError::Unsupported),
                     }
                 })
-                .collect::<Result<Vec<(Oop, Oop)>, HostError>>()?
+                .collect()
+        };
+        let fields = elements(fields)?;
+        let key = if equality_key == nil {
+            None
+        } else {
+            Some(elements(equality_key)?)
+        };
+        let pairs = pairs_of(constraints)?;
+        // ADR-016 §3: `{ #fields -> { #f -> #kind ... }. #limits -> { #depth -> 4 ... } }`.
+        let projection = if export_projection == nil {
+            None
+        } else {
+            let view = ImageView::new(heap).map_err(|_| HostError::Unsupported)?;
+            let mut projection = mt_boot::LiveProjection::default();
+            for (entry, value) in pairs_of(export_projection)? {
+                match view.text(entry).as_deref() {
+                    Some("fields") => projection.fields = pairs_of(value)?,
+                    Some("limits") => {
+                        projection.limits = pairs_of(value)?
+                            .into_iter()
+                            .map(|(limit, value)| Ok((limit, integer(value)?)))
+                            .collect::<Result<_, HostError>>()?;
+                    }
+                    other => projection.unknown.push(other.unwrap_or("?").to_string()),
+                }
+            }
+            Some(projection)
         };
         define_value_class(
             heap,
@@ -519,6 +545,7 @@ impl Host for CliHost {
             &fields,
             key.as_deref(),
             &pairs,
+            projection.as_ref(),
         )
         .map_err(|e| HostError::Compilation(e.to_string()))
     }

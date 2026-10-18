@@ -506,6 +506,33 @@ once 0.1.0 is cut at milestone M7.
   (read authority only, pure effects, budget, fallback). Implementation: §2–3 in a slice beside
   M3; describers not before M5a. Amendments to ADR-001, ADR-004, ADR-006 and ADR-011; roadmap
   D15; glossary.
+- **ADR-016 §2–3 implemented (WS-V, 2026-10-18; runtime layout version 3).** Reference-free
+  values: `Header0::REFERENCE_FREE` (H0 bit 14, `FORMAT_MASK` `0x3F`), written by
+  `SharedHeap::complete_value` from the slots' marks in O(slots) for every completion path,
+  copied by the collector, saved with the image and validated by its loader; the boundary engine
+  admits a marked value before taking the authority tables' lock and never walks into one, so
+  `MAX_DEPTH`/`MAX_NODES` bound only values with identity references; `#completedValue` export
+  is O(1) for marked values; the §31 diagnostic `RuntimeDiagnostics isReferenceFree:`
+  (`valueIsReferenceFree`). Completion costs nothing measurable; a 61-level value's shared-cell
+  write went from 2.6 µs to 0.37 µs and a 1000-level value now crosses at all. Declarative
+  export projections: the class-header key `#exportProjection` (`mt-syntax`
+  `ExportProjectionDecl`), validated completely by the boot plan (`BootErrorKind::Projection`;
+  escape-schema kinds are now validated too) or by the run-time façade `ValueClass
+  named:fields:equalityKey:constraints:exportProjection:`, established as a read-only
+  `ExportProjection` (well-known class 50, `corpus/Kernel-Exceptions`) in the new class-object
+  slot `EXPORT_PROJECTION` (16 runtime slots; `ExportProjection for:`/`describing:`, primitive
+  `exportProjectionFor`); built-in projections of `Array`, `OrderedCollection`, `Set`,
+  `IdentitySet`, `Dictionary`, `IdentityDictionary`, `StringBuilder`, `ByteBuffer` and the three
+  positionable streams; the field kinds `#projection` and `#described` encoded by the trusted
+  encoder (`mt-facilities` projection module) into fresh `ProjectedDescription` values
+  (well-known class 51, `corpus/Kernel-Concurrency`) with raw slot reads under the producer's
+  read authority, explicit `#truncated` (`#depth`, `#nodes`, `#bytes`, `#sequenceLength`),
+  `#cycle`, `#unreadable`, `#noProjection` and `#inherited` marks, the projection's limits capped
+  by the export's (`Limits::projection_depth`, `projection_nodes`, `projection_bytes`), every
+  allocation Reporting after the fault hook and exhaustion ending in the minimal failure. Tests:
+  Rust in `mt-core`, `mt-heap`, `mt-authority`, `mt-syntax`, `mt-boot` and `mt-facilities`;
+  `ReferenceFreeValueTest` and `ExportProjectionTest` in `Kernel-Tests` (both executors, the
+  soak). The completion benchmark `completion_cost_benchmark` (`mt-values`, ignored by default).
 - **Milestone M2 complete (2026-10-18)**: spec stage 2 under both executors — the seeded
   reference executor and the parallel executor over one shared heap, futures and tasks with
   cancellation, priority and pools, shared storage, transfer endpoints and failure publication;

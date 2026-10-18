@@ -2,8 +2,10 @@
 its protected type tag and tag name, the schema version, the delivery mode (#typed
 reconstruction or #descriptive conversion), the payload fields with their representation kinds
 (§19.11.4: #scalar, #immutableText, #immutableBytes, #completedValue, #survivingReference,
-#optional, #boundedSequence), the explicit omissions with their reconstruction defaults, and the
-causal limit. Schemas are declared as data in the exception class header (#escapeSchema) and
+#optional, #boundedSequence; and ADR-016 §3's #projection, which sends the field's object
+through its class's ExportProjection into a ProjectedDescription, and #described, which encodes
+the same while describers do not exist), the explicit omissions with their reconstruction
+defaults, and the causal limit. The image builder rejects any other kind. Schemas are declared as data in the exception class header (#escapeSchema) and
 validated and installed by the runtime when the class is loaded; I only describe the result and
 can neither create nor change a schema. ExceptionEscapeSchema for: anExceptionClass answers the
 description or nil. I am an immutable-content identity object."

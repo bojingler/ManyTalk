@@ -2,7 +2,8 @@
 
 Status: Accepted (owner approval 2026-10-18: "ADR-016 and the amendment to ADR-001 approved",
 after the owner's proposal of an optional trusted-serializer extension that keeps the baseline
-strictly declarative)
+strictly declarative); §2–3 implemented 2026-10-18 (WS-V, runtime layout version 3; see the
+implementation notes), §4 not built
 Date: 2026-10-18
 Spec: §19.1–19.11 (failure export; in particular §19.3 value encoding, §19.5 discarded
 allocations, §19.7 schemas, §19.8 reporting limits, §19.11.3–19.11.12 declarative escape
@@ -227,10 +228,169 @@ code could not have computed itself before signaling. It is the owner's verified
 - Describers, when built, add a restricted execution mode and weaken §19.11.12 for their callees;
   they stay outside conformance and off by default.
 
+## Implementation notes (§2–3, WS-V, 2026-10-18)
+
+The slice of §5 built §2 and §3; §4 (describers) is not built. Runtime layout version 3 (ADR-005
+note). Where the code departs from the record, the departure and its reason are given at the end.
+
+**§2 Reference-free values.**
+
+- *The bit.* `mt_core::Header0::REFERENCE_FREE` is H0 bit 14; `FORMAT_MASK` narrowed from `0x7F`
+  to `0x3F` (kinds 5–63 stay unassigned and read as a corrupt header); `reference_free()` and
+  `with_reference_free()` are the accessors. The collector clears only its own bits, so the mark
+  moves with every copy.
+- *Where completion computes it.* In `mt_heap::SharedHeap::complete_value`, not in `mt-values`:
+  every path that completes a value — `mt-values` for the corpus, the boot's completer, the
+  interpreter's stub semantics, run-time value classes — reaches that one function, so the heap
+  alone guarantees "mark ⇒ no identity reference at any depth". It writes the mark with COMPLETED
+  after one pass over the slots: an immediate, the heap's `nil` (by definition; in an image `nil`
+  is itself a marked zero-field value) or a marked referent; byte and word values always;
+  compiled-code and weak shapes never. The pass reads the headers the validation of `mt-values`
+  has just read. `SharedHeap::is_reference_free` and `keeps_reference_free` are the readers.
+- *Images.* Saved verbatim; the loader validates every mark — a mark on an object that is not a
+  completed value whose slots keep it reference-free is `ImageError::Corrupt` — so a hand-made or
+  damaged image cannot make the boundary engine skip a walk over an identity reference.
+- *The boundary engine.* `boundary::validate` answers a marked root before it takes the
+  authority tables' read lock, `validate_in` before its first classification, and the walk
+  neither pushes, visits nor counts a marked part; `MAX_DEPTH` and `MAX_NODES` therefore bound
+  only values with identity references (`deep_and_wide_values_with_identity_references_hit_the_limits`,
+  `reference_free_values_pass_without_the_walk`).
+- *The encoder.* `Encoder::admissible` and `#completedValue` answer a marked value at once.
+- *Not observable to applications.* Equality, hashing, the barrier and reflection never read the
+  bit. The §31 diagnostic `RuntimeDiagnostics isReferenceFree:` (primitive
+  `valueIsReferenceFree`, effect diagnostics) exists for the tests.
+
+*Measured* (Apple M4 Max, release; the benchmark `completion_cost_benchmark` in
+`crates/mt-values/tests/values.rs`, median of 5 rounds, run three times before and after):
+
+| Load | Before | After |
+|---|---|---|
+| completion of a two-field value over SmallIntegers | 294–302 ns | 292–296 ns |
+| completion of a two-field value over two completed values | 88.4–90.8 ns | 89.8–92.0 ns |
+| completion of a 4096-byte String | 1926–2020 ns | 1923–1935 ns |
+| 500 000 `Association key:value:` in the image | 470–481 ms | 470–480 ms |
+| 20 000 4097-byte Strings built with a `StringBuilder` | 1271–1292 ms | 1279–1292 ms |
+| 100 000 shared-cell writes of a 61-level `Association` chain | 260–270 ms | 36–38 ms |
+| 10 000 futures capturing and answering that chain | 247–250 ms | 193–204 ms |
+
+The mark costs nothing measurable at completion; admission of a deep value becomes O(1)
+(7× for the shared-cell write, where the walk dominated, and the two walks of a future's capture
+and result, about 5 µs, gone). A chain 1000 levels deep — rejected with `TooDeep` before — now
+crosses every boundary (`ReferenceFreeValueTest`).
+
+**§3 Declarative export projections.**
+
+- *Declaration.* `mt-syntax` reads `#exportProjection` into `ExportProjectionDecl` (`#fields` a
+  dictionary of kinds, `#limits` a dictionary of integers, other keys kept for the validator).
+  `mt_boot::projection::validate_projection` validates it completely while the class is planned
+  (`BootErrorKind::Projection`): no key besides `#fields` and `#limits`; every field an instance
+  variable of the class (inherited ones included) named once; every kind in
+  `REPRESENTATION_KINDS` (the vocabulary of §19.11.4 plus `#projection` and `#described`); every
+  limit one of `#depth` 1..64, `#nodes` 1..2^20, `#bytes` 1..2^30, `#sequenceLength` 1..2^20,
+  named once; no declaration on a kernel class. The same validator checks the kinds of every
+  escape schema now (§19.11.4: "unsupported representation kinds are rejected at schema
+  establishment"); every schema of the corpus already used known kinds.
+- *Descriptor.* `ExportProjection` (`corpus/Kernel-Exceptions`, well-known class 50) with the
+  layout `mt_core::layout::export_projection`: `projectedClass version fields kernel depthLimit
+  nodeLimit byteLimit sequenceLimit`, read-only, its identity the nominal tag (`tagIdentity`
+  answers it). It lives in the new class-object slot `class_object::EXPORT_PROJECTION` (15; the
+  class object has 16 runtime slots, so class-instance variables start at 16), is retained by
+  its class and saved with the image, and no method replacement reaches it. `ExportProjection
+  for: aClass` (primitive `exportProjectionFor`) answers the class's own, `describing:` the one
+  along the superclass chain. Run-time definitions establish one through
+  `ValueClass named:fields:equalityKey:constraints:exportProjection:` (`valueClassDeclare` by
+  arity; `mt_boot::define_value_class` validates it with the same validator before anything is
+  created) — value classes are the only classes defined at run time.
+- *Kernel projections* (the first open question, decided): `Array` (`#indexed`),
+  `OrderedCollection` (`#ordered`), `Set`, `IdentitySet` (`#set`), `Dictionary`,
+  `IdentityDictionary` (`#dictionary`), `StringBuilder` (`#text`), `ByteBuffer` (`#bytes`),
+  `ReadStream`, `WriteStream`, `ReadWriteStream` (`#stream`) — real `ExportProjection`s with the
+  `kernel` slot naming the extraction, so `for:` answers them and an application subclass is
+  described through them, marked `#inherited`. They list `#size` and `#elements` (the logical
+  elements, the internal array by instance-variable name), `#size` and `#associations` (fresh
+  `Association`s of encoded keys and values, or the association itself when it crosses as a
+  value), `#size` and `#contents` (a fresh String or ByteArray within the byte budget), or
+  `#position`, `#readLimit` and `#collection`. `Interval` needs none: it is a reference-free value
+  and crosses as itself. `CollectStream` and `SelectStream` have none (their state is a source
+  stream and a block), nor do the shared facades (`SharedQueue`, `SharedDictionary`: their
+  contents are shared storage, reached through primitives).
+- *`ProjectedDescription`* (`corpus/Kernel-Concurrency`, well-known class 51) is a value class:
+  `projection className fieldNames fieldValues marks truncation`, completed by the encoder through
+  the value semantics (`Interpreter::complete_value`). `className` is the class record's name
+  Symbol, never the class. The marks are a SmallInteger bit set (`marks` answers the Symbols);
+  `truncation` keeps the first reason.
+- *Encoding.* In a projected position a value crosses as itself when it is admissible as a value
+  for the recipient (immediates, `nil`, booleans, reference-free values in O(1), completed values
+  whose identity references pass); anything else is described through the projection of its
+  class: its own, a superclass's (`#inherited`), a kernel one — or, with the class name only,
+  `#noProjection`, `#cycle` (an object on the current path), `#truncated` `#depth` or `#nodes`,
+  `#unreadable`. Such a marks-only description carries no projection and no field arrays, so it
+  is itself reference-free. The fields are read with `rt_slot` by instance-variable name; no
+  message is sent to the object (`testEncoderSendsNoMessageToTheDescribedObject`), and before an
+  object's slots are read the producer's authority context must grant the read
+  (`mt_authority::resolve`, `Access::Read`): another owner's object, or a runtime-protected one,
+  is `#unreadable`. A shared subobject is described at each occurrence.
+- *Bounds.* `Limits` gained `projection_depth` (32), `projection_nodes` (65 536) and
+  `projection_bytes` (1 MiB); `sequence_len` (1024) caps sequences. A projection's declared
+  limits narrow the caps for the subtree it describes: `#depth` levels from its object, `#nodes`
+  and `#bytes` from the counts at its object, `#sequenceLength` per sequence. A node is a
+  description or an encoded field or element value; the bytes are those of text and bytes the
+  descriptions carry (`#immutableText`, `#immutableBytes`, a builder's contents) — a value in a
+  projected position crosses whole, by reference, and is not counted. The encoder recurses
+  natively, bounded by the depth cap (64 at most).
+- *Allocation.* Every allocation — description, field arrays, cut copies, `Association`s — is
+  `AllocationClass::Reporting` and follows the fault hook (`DuringFailureEncoding`,
+  `FailureEncode`), so `RuntimeFaultInjection failAt: #duringFailureEncoding ... nth: k` reaches
+  the middle of a projection; any failure makes the whole export the minimal failure
+  (`projection_exhaustion_at_every_reporting_allocation_ends_in_the_minimal_failure` fails each
+  Reporting allocation of a full export in turn; `testExhaustionEndsInTheMinimalFailure` in the
+  fault-injection build).
+- *Delivery.* `#projection` never violates its kind, so a typed schema stays typed: typed
+  reconstruction installs the very description the outcome carries, descriptive delivery lists
+  it (`testParseReportGraphCrossesTyped`, `testDescribedFieldIsListedByDescriptiveDelivery`).
+- *Transactions.* Nothing to do before M5: projection reads will join the failing attempt's
+  witness there (ADR-006 amendment).
+
+*Tests.* Rust: `mt-core` (the bit and the layouts), `mt-heap` (completion, collection, image
+round trip, a forged mark refused), `mt-authority` (admission without the walk, the walk still
+bounding identity-bearing values), `mt-syntax` (the header key), `mt-boot` (validation,
+lowering and the image round trip of projections and marks), `mt-facilities` (encoding with
+explicit marks, the failing execution's authority, every export cap, exhaustion at every
+Reporting allocation). SUnit, `Kernel-Tests`, both executors and the soak: `ReferenceFreeValueTest`
+(6) and `ExportProjectionTest` (13, one of them needs the fault-injection build). The suite has
+564 tests, 556 passing and 8 skipped under each executor.
+
+**Departures from the record, with reasons.**
+
+1. *A `ProjectedDescription` is reference-free only when it lists no fields.* Its fields sit in
+   two read-only identity Arrays and the projection is an identity object: the value model has
+   no variable-size pointer value. A description re-crossing a boundary is therefore walked — a
+   level of description costs two to four levels of walk, so the default depth cap of 32 keeps
+   ordinary descriptions within `MAX_DEPTH`. Marks-only descriptions cross in O(1).
+2. *A value that is not of its declared kind* (an `#immutableText` field holding a
+   `StringBuilder`) is described through its own class's projection instead of making the
+   export descriptive as a schema violation does (§19.11.6): a projection only describes, and
+   the substitution is explicit — a `ProjectedDescription` where the declaration promised text.
+3. *Marks-only descriptions carry no projection*, only the class name, as the record says for
+   `#unreadable` and `#noProjection`; for `#cycle` and the early truncations the projection
+   would only tell which projection did not run.
+4. *The fourth limit is named `#sequenceLength`*, after the truncation reason; the record's
+   example shows `#depth`, `#nodes` and `#bytes` only.
+5. *Kernel projections are descriptors*, not a table inside the encoder, so they have tag
+   identities like declared ones and are inherited like them; a kernel class may not declare its
+   own.
+
 ## Open questions
 
-- The exact set of kernel projections (which streams, which views) is decided with the slice.
+- ~~The exact set of kernel projections (which streams, which views) is decided with the
+  slice.~~ *Decided:* see the implementation notes.
 - Whether DAG sharing deserves an explicit non-identifying `#seen` mark instead of describing a
   shared subobject again; revisit with real diagnostics.
 - Whether reporting limits should be adjustable per observation site (an `awaitOutcome` option,
   a transaction option) rather than only per projection and per export.
+- A `ProjectedDescription` holding another description that is no longer admissible as a value
+  (a re-crossing beyond `MAX_DEPTH`) is described `#noProjection`; a built-in projection for
+  descriptions, or a value-sequence representation that makes every description reference-free,
+  would keep its content.
+- An exception inside a projected graph has a schema but no projection and is described by its
+  class name only; describing it through its schema is a possible extension.

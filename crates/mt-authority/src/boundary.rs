@@ -7,6 +7,11 @@
 //! value fails with [`Violation::TooDeep`] instead of exhausting the native stack. The rules,
 //! in the order they are applied to a reference (immediates always pass):
 //!
+//! 0. **A reference-free completed value** (FORMAT bit 14, written by completion: ADR-016 §2,
+//!    the ADR-001 amendment) holds no identity reference at any depth, so it passes at once for
+//!    every recipient and mode — as the root, in O(1) whatever its size and depth, and as a part,
+//!    without being visited, pushed or counted. The bounds therefore apply only to values that
+//!    embed identity references.
 //! 1. **Class rules that hold whatever the tag says** ([`BoundaryKinds`], the table of ADR-011
 //!    C.5): a protocol object (`Future`, `CancellationCapability`, `Process`,
 //!    `TransferReceiver`, `SharedReference`, `SafeCallable`, compiled code, descriptors,
@@ -348,6 +353,10 @@ pub fn validate(
     recipient: Recipient,
     mode: Mode,
 ) -> Result<(), Violation> {
+    // A reference-free value (ADR-016 §2) needs no table: admitted before the read lock.
+    if heap.is_reference_free(root) {
+        return Ok(());
+    }
     let tables = tables.read();
     validate_in(
         heap,
@@ -369,6 +378,12 @@ pub fn validate_in(
     mode: Mode,
 ) -> Result<(), Violation> {
     if !root.is_reference() {
+        return Ok(());
+    }
+    // A reference-free completed value (ADR-016 §2, FORMAT bit 14) holds no identity reference
+    // at any depth: admissible at once for every recipient and mode, whatever its size and
+    // depth, without the walk and without allocating its stack.
+    if heap.is_reference_free(root) {
         return Ok(());
     }
     // The common cases — a shared object, a protocol object, an owned object — need no stack.
@@ -404,10 +419,13 @@ pub fn validate_in(
     Ok(())
 }
 
+/// Pushes the fields of `oop` that the walk must judge. A reference-free part is admissible as
+/// a whole and costs the bounds nothing: it is never pushed, visited or counted, so `MAX_DEPTH`
+/// and `MAX_NODES` bound only the values that embed identity references (ADR-016 §2).
 fn push_fields(heap: &Heap, oop: Oop, depth: u32, stack: &mut Vec<(Oop, u32)>) {
     for i in 0..heap.len(oop) {
         let field = heap.slot(oop, i);
-        if field.is_reference() {
+        if field.is_reference() && !heap.is_reference_free(field) {
             stack.push((field, depth));
         }
     }
@@ -449,9 +467,15 @@ mod tests {
 
     impl World {
         fn new() -> World {
+            World::with_words(1 << 14, 1 << 18)
+        }
+
+        /// A world whose heap collects only above `initial_words` (the tests that build large
+        /// graphs keep their oops in locals, so they size the heap to never collect).
+        fn with_words(initial_words: usize, max_words: usize) -> World {
             let mut heap = Heap::new(HeapConfig {
-                initial_words: 1 << 14,
-                max_words: 1 << 18,
+                initial_words,
+                max_words,
                 ..HeapConfig::default()
             });
             let mut roots = RootSet::new();
@@ -767,21 +791,25 @@ mod tests {
     }
 
     #[test]
-    fn deep_and_wide_values_hit_the_limits() {
-        let mut w = World::new();
-        let one = Oop::small_integer(1).unwrap();
-        let mut chain = w.value(&[one]);
+    fn deep_and_wide_values_with_identity_references_hit_the_limits() {
+        // Each chain embeds an identity reference (an object of the shared domain, admissible)
+        // at its bottom, so no value of it is reference-free and the walk bounds it (ADR-016 §2:
+        // `MAX_DEPTH` and `MAX_NODES` keep bounding values with identity references).
+        let mut w = World::with_words(1 << 22, 1 << 23);
+        let shared = w.object(THING, Tag(IMAGE_SHARED_TAG), &[]);
+        let mut chain = w.value(&[shared]);
         for _ in 0..(MAX_DEPTH + 2) {
             chain = w.value(&[chain]);
         }
+        assert!(!w.heap.is_reference_free(chain));
         assert_eq!(w.shared(chain), Err(Violation::TooDeep));
-        let mut shallow = w.value(&[one]);
+        let mut shallow = w.value(&[shared]);
         for _ in 0..(MAX_DEPTH / 2) {
             shallow = w.value(&[shallow]);
         }
         assert_eq!(w.shared(shallow), Ok(()));
         // Sharing is visited once: a DAG of values is cheap and never TooDeep by node count.
-        let leaf = w.value(&[one]);
+        let leaf = w.value(&[shared]);
         let mut level = vec![leaf; 8];
         for _ in 0..10 {
             let next: Vec<Oop> = (0..8).map(|_| w.value(&level)).collect();
@@ -789,6 +817,83 @@ mod tests {
         }
         let root = w.value(&level);
         assert_eq!(w.shared(root), Ok(()));
+        // More distinct identity-bearing values than MAX_NODES: TooDeep by node count.
+        let wide: Vec<Oop> = (0..MAX_NODES / 1000 + 1)
+            .map(|_| {
+                let row: Vec<Oop> = (0..1000).map(|_| w.value(&[shared])).collect();
+                w.value(&row)
+            })
+            .collect();
+        let root = w.value(&wide);
+        assert_eq!(w.shared(root), Err(Violation::TooDeep));
+    }
+
+    #[test]
+    fn reference_free_values_pass_without_the_walk() {
+        // ADR-016 §2: a completed value marked reference-free (FORMAT bit 14) is admitted at
+        // once for every recipient and mode, however deep or wide it is.
+        let mut w = World::with_words(1 << 22, 1 << 23);
+        let one = Oop::small_integer(1).unwrap();
+        let nil = w.heap.nil();
+        let mut deep = w.value(&[one, nil]);
+        for _ in 0..(MAX_DEPTH as usize * 100) {
+            deep = w.value(&[deep, one]);
+        }
+        assert!(
+            w.heap.is_reference_free(deep),
+            "completion marked every link"
+        );
+        let mut wide_parts = Vec::new();
+        for _ in 0..(MAX_NODES / 1000 + 1) {
+            let row: Vec<Oop> = (0..1000)
+                .map(|i| w.value(&[Oop::small_integer(i).unwrap()]))
+                .collect();
+            wide_parts.push(w.value(&row));
+        }
+        let wide = w.value(&wide_parts);
+        assert!(w.heap.is_reference_free(wide));
+        let unit = w.a;
+        for root in [deep, wide] {
+            for (recipient, mode) in [
+                (Recipient::Shared, Mode::RepeatedSharing),
+                (Recipient::Child(Pid(1)), Mode::RepeatedSharing),
+                (Recipient::Repeated, Mode::RepeatedSharing),
+                (Recipient::Assessment { by: Pid(1) }, Mode::RepeatedSharing),
+                (Recipient::Assessment { by: Pid(1) }, Mode::Transfer),
+                (
+                    Recipient::Transfer {
+                        unit,
+                        recipient: Domain::Process(2),
+                    },
+                    Mode::Transfer,
+                ),
+            ] {
+                assert_eq!(w.check(root, recipient, mode), Ok(()), "{recipient:?}");
+            }
+        }
+        // As a part of a value with identity references, a reference-free value is neither
+        // walked nor counted: the shallow identity-bearing root passes, its reference-free
+        // parts far beyond both bounds.
+        let shared = w.object(THING, Tag(IMAGE_SHARED_TAG), &[]);
+        let mixed = w.value(&[shared, deep, wide]);
+        assert!(!w.heap.is_reference_free(mixed));
+        assert_eq!(w.shared(mixed), Ok(()));
+        // The walk still judges every identity reference beside them.
+        let owned = w.object(THING, w.tag_a(), &[]);
+        let leaking = w.value(&[deep, owned]);
+        assert!(!w.heap.is_reference_free(leaking));
+        assert_eq!(
+            w.shared(leaking),
+            Err(Violation::ProcessOwned { tag: w.tag_a() })
+        );
+        // Read-only identity objects are identity references: never marked, always walked.
+        let literal = w.object(ARRAY, Tag::VALUE, &[one, owned]);
+        let over_literal = w.value(&[literal]);
+        assert!(!w.heap.is_reference_free(over_literal));
+        assert_eq!(
+            w.shared(over_literal),
+            Err(Violation::ProcessOwned { tag: w.tag_a() })
+        );
     }
 
     #[test]

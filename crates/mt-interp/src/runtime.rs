@@ -320,6 +320,25 @@ impl Interpreter {
         position: usize,
         bytes: &[u8],
     ) -> Result<Oop, VmError> {
+        self.new_byte_value_in(
+            heap,
+            process,
+            position,
+            bytes,
+            mt_core::AllocationClass::Application,
+        )
+    }
+
+    /// As [`Interpreter::new_byte_value`], allocated with the class of the obligation it serves
+    /// (ADR-011 G: the failure encoder's copies are `AllocationClass::Reporting`).
+    pub fn new_byte_value_in(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        position: usize,
+        bytes: &[u8],
+        alloc_class: mt_core::AllocationClass,
+    ) -> Result<Oop, VmError> {
         let class = self.require_class(position)?;
         let tag = self.alloc_tag(process);
         let oop = self.alloc(
@@ -327,13 +346,26 @@ impl Interpreter {
             process,
             AllocRequest::bytes(class, bytes.len())
                 .in_branch(Branch::Value)
-                .with_tag(tag),
+                .with_tag(tag)
+                .in_class(alloc_class),
         )?;
         heap.set_bytes(oop, bytes);
         self.values
             .complete_bytes(heap, oop)
             .map_err(|_| VmError::Layout("completion of a fresh byte value"))?;
         Ok(oop)
+    }
+
+    /// Completes construction storage the runtime filled — an instance of a corpus value class
+    /// such as `ProjectedDescription` or `Association` — through the value semantics (§1.3,
+    /// §1.9.1): the descriptor's checks, the semantic hash, COMPLETED with the reference-free
+    /// mark (ADR-016 §2) and `Tag::VALUE`. Allocates nothing.
+    pub fn complete_value(
+        &self,
+        heap: &mut Heap,
+        value: Oop,
+    ) -> Result<(), crate::CompletionFailure> {
+        self.values.complete(heap, value)
     }
 
     /// A completed String.

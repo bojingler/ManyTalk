@@ -52,7 +52,9 @@
 //!   `#integer`, `#text`, `#value`, `#identity`), `#domain` (a privileged equality domain
 //!   whose descriptor comes from the runtime: `#numeric`, `#text`, `#symbol`, `#bytes` or
 //!   `#character`; `#fields` then names only the compiler-visible slots) for value classes,
-//!   `#escapeSchema` (exception classes) and `#comment`. Every name list
+//!   `#escapeSchema` (exception classes), `#exportProjection` (any class: `{ #fields : { … },
+//!   #limits : { … } }`, ADR-016 §3, read into [`ExportProjectionDecl`]) and `#comment`. Every
+//!   name list
 //!   accepts symbols and strings alike. Unknown keys are kept in [`ClassDef::extra`].
 //! - `Extension` keys: `#name` (required).
 //! - A method is an optional metadata dictionary (`{ #category : #accessing }`), then
@@ -446,6 +448,22 @@ pub struct EscapeSchema {
     pub extra: Vec<(String, StonValue)>,
 }
 
+/// A declarative export projection (ADR-016 §3; ADR-004 amendment): `#exportProjection : {
+/// #fields : { #source : #immutableText, #errors : #projection }, #limits : { #depth : 32 } }`.
+/// The reader checks the shape; the image builder validates it completely when it establishes
+/// the class (the fields resolve, the kinds and limit names are known, the limits are valid,
+/// no other key is present).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ExportProjectionDecl {
+    /// `#fields`: described field → representation kind, in header order.
+    pub fields: Vec<(String, String)>,
+    /// `#limits`: limit name (`#depth`, `#nodes`, `#bytes`, `#sequenceLength`) → value, in
+    /// header order.
+    pub limits: Vec<(String, i64)>,
+    /// Keys this reader does not interpret (the image builder rejects them).
+    pub extra: Vec<(String, StonValue)>,
+}
+
 /// One method definition.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MethodDef {
@@ -499,6 +517,8 @@ pub struct ClassDef {
     pub domain: Option<String>,
     /// `#escapeSchema`
     pub escape_schema: Option<EscapeSchema>,
+    /// `#exportProjection` (ADR-016 §3)
+    pub export_projection: Option<ExportProjectionDecl>,
     /// The leading comment or `#comment`.
     pub comment: Option<String>,
     /// `#category`
@@ -1383,7 +1403,7 @@ fn global_decls(header: &Header<'_>) -> Result<Vec<GlobalDecl>> {
     }
 }
 
-const CLASS_KEYS: [&str; 14] = [
+const CLASS_KEYS: [&str; 15] = [
     "name",
     "superclass",
     "category",
@@ -1397,6 +1417,7 @@ const CLASS_KEYS: [&str; 14] = [
     "constraints",
     "domain",
     "escapeSchema",
+    "exportProjection",
     "comment",
 ];
 
@@ -1510,6 +1531,10 @@ fn class_header(
         None | Some(StonValue::Nil) => None,
         Some(value) => Some(escape_schema(&header, value)?),
     };
+    let export_projection = match header.get("exportProjection") {
+        None | Some(StonValue::Nil) => None,
+        Some(value) => Some(export_projection(&header, value)?),
+    };
 
     Ok(ClassDef {
         name,
@@ -1525,6 +1550,7 @@ fn class_header(
         constraints,
         domain,
         escape_schema,
+        export_projection,
         comment: header.comment(comment)?,
         category: header.optional_name("category")?,
         extra: header.unknown(&CLASS_KEYS),
@@ -1564,6 +1590,32 @@ fn escape_schema(outer: &Header<'_>, value: &StonValue) -> Result<EscapeSchema> 
         omitting: schema.pair_list("omitting")?,
         causal_limit,
         extra: schema.unknown(&SCHEMA_KEYS),
+    })
+}
+
+const PROJECTION_KEYS: [&str; 2] = ["fields", "limits"];
+
+fn export_projection(outer: &Header<'_>, value: &StonValue) -> Result<ExportProjectionDecl> {
+    let projection = Header::new(outer.path, outer.text, outer.pos, value.clone())
+        .or_else(|_| outer.error("#exportProjection must be a dictionary"))?;
+    if projection.get("fields").is_none() {
+        return projection.error("missing #fields in #exportProjection");
+    }
+    let limits = projection
+        .pair_list("limits")?
+        .into_iter()
+        .map(|(name, value)| match value {
+            StonValue::Integer(limit) => Ok((name, limit)),
+            other => projection.error(format!(
+                "#limits values must be integers, found {} for #{name}",
+                other.describe()
+            )),
+        })
+        .collect::<Result<Vec<_>>>()?;
+    Ok(ExportProjectionDecl {
+        fields: projection.name_pairs("fields")?,
+        limits,
+        extra: projection.unknown(&PROJECTION_KEYS),
     })
 }
 
@@ -2084,6 +2136,42 @@ Registry >> count [ ^ count ]
             schema.extra,
             [("note".to_string(), StonValue::String("kept".into()))]
         );
+        assert_eq!(exception.export_projection, None);
+
+        // ADR-016 §3: an export projection, on any class.
+        let report = class(
+            r#"Class {
+	#name : #ParseReport,
+	#superclass : #Object,
+	#instVars : [ 'source', 'errors', 'tree', 'scratch' ],
+	#exportProjection : { #fields : { #source : #immutableText, #errors : #projection, #tree : #projection }, #limits : { #depth : 32, #nodes : 20000, #bytes : 1048576 } },
+	#category : 'Compiler-Diagnostics'
+}"#,
+        );
+        let projection = report.export_projection.expect("projection");
+        assert_eq!(
+            projection.fields,
+            [
+                ("source".to_string(), "immutableText".to_string()),
+                ("errors".to_string(), "projection".to_string()),
+                ("tree".to_string(), "projection".to_string())
+            ]
+        );
+        assert_eq!(
+            projection.limits,
+            [
+                ("depth".to_string(), 32),
+                ("nodes".to_string(), 20000),
+                ("bytes".to_string(), 1_048_576)
+            ]
+        );
+        assert!(projection.extra.is_empty() && report.extra.is_empty());
+        let bare = class(
+            "Class { #name : #P, #superclass : nil, #exportProjection : { #fields : { }, #sealed : true } }",
+        );
+        let bare = bare.export_projection.expect("projection");
+        assert!(bare.fields.is_empty() && bare.limits.is_empty());
+        assert_eq!(bare.extra, [("sealed".to_string(), StonValue::True)]);
     }
 
     #[test]
@@ -2472,7 +2560,7 @@ Registry >> count [ ^ count ]
 
     #[test]
     fn header_errors_name_file_line_and_column() {
-        let cases: [(&str, &str); 22] = [
+        let cases: [(&str, &str); 27] = [
             ("Class { #superclass : nil }", "missing header key #name"),
             ("Class { #name : #A }", "missing header key #superclass"),
             (
@@ -2554,6 +2642,26 @@ Registry >> count [ ^ count ]
             (
                 "Class { #name : #A, #superclass : nil, #escapeSchema : { #tag : #T, #causalLimit : #x } }",
                 "#causalLimit must be an integer",
+            ),
+            (
+                "Class { #name : #A, #superclass : nil, #exportProjection : 3 }",
+                "#exportProjection must be a dictionary",
+            ),
+            (
+                "Class { #name : #A, #superclass : nil, #exportProjection : { #limits : { } } }",
+                "missing #fields in #exportProjection",
+            ),
+            (
+                "Class { #name : #A, #superclass : nil, #exportProjection : { #fields : { #a : 3 } } }",
+                "#fields values must be symbols",
+            ),
+            (
+                "Class { #name : #A, #superclass : nil, #exportProjection : { #fields : { }, #limits : { #depth : #deep } } }",
+                "#limits values must be integers",
+            ),
+            (
+                "Class { #name : #A, #superclass : nil, #exportProjection : { #fields : { }, #limits : [ 1 ] } }",
+                "#limits must be a dictionary",
             ),
         ];
         for (text, expected) in cases {

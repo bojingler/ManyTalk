@@ -1244,3 +1244,214 @@ fn declaration_errors_are_reported() {
     );
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+/// ADR-016's classes: the `ExportProjection` descriptor (its layout is fixed by
+/// `mt_core::layout::export_projection`), a kernel collection with a built-in projection and a
+/// class that declares one.
+const PROJECTION_CLASSES: &[(&str, &str)] = &[
+    (
+        "ExportProjection",
+        "Class { #name : #ExportProjection, #superclass : #IdentityObject, #instVars : [ 'projectedClass', 'version', 'fields', 'kernel', 'depthLimit', 'nodeLimit', 'byteLimit', 'sequenceLimit' ] }",
+    ),
+    (
+        "OrderedCollection",
+        "Class { #name : #OrderedCollection, #superclass : #IdentityObject, #instVars : [ 'array', 'firstIndex', 'lastIndex' ] }",
+    ),
+    (
+        "Report",
+        "Class { #name : #Report, #superclass : #IdentityObject, #instVars : [ 'source', 'items', 'scratch' ], #exportProjection : { #fields : { #source : #immutableText, #items : #projection }, #limits : { #depth : 4, #sequenceLength : 10 } } }\nReport >> literals [ ^ #(#nested 2) ]",
+    ),
+    (
+        "SpecialReport",
+        "Class { #name : #SpecialReport, #superclass : #Report, #instVars : [ 'secret' ] }",
+    ),
+];
+
+#[test]
+fn export_projections_and_reference_free_marks_survive_the_image() {
+    // ADR-016 §2–3, ADR-005 note "runtime layout version 3": the class object's sixteenth slot
+    // holds the class's own established projection, a fresh read-only descriptor saved with
+    // the image; the reference-free marks completion wrote come back with the headers.
+    let plan = plan_kernel("projections", PROJECTION_CLASSES, GLOBALS);
+    assert!(plan.is_ok(), "{:#?}", plan.errors);
+    let (bytes, report) = build_image_bytes(
+        &plan,
+        &BootOptions::default(),
+        Box::new(ValuesCompleter::new()),
+    )
+    .unwrap();
+    assert_eq!(
+        report.stats.export_projections, 3,
+        "Report's and the kernel ones of Array and OrderedCollection"
+    );
+    let loaded = Heap::load(&bytes, 0x6000_0000).unwrap();
+    let heap = &loaded.heap;
+    let view = ImageView::new(heap).unwrap();
+    let nil = heap.nil();
+    let class = |name: &str| view.class_named(name).unwrap();
+    let projection_class = class("ExportProjection");
+    let projection_of = |name: &str| {
+        view.slot(class(name), class_object::EXPORT_PROJECTION)
+            .unwrap()
+    };
+    use mt_core::layout::export_projection as ep;
+
+    let declared = projection_of("Report");
+    assert_eq!(class_of(&view, declared), projection_class);
+    assert_eq!(heap.tag(declared), Tag::VALUE, "read-only");
+    assert_eq!(
+        heap.branch(declared),
+        Branch::Identity,
+        "its identity is the tag"
+    );
+    assert_eq!(heap.len(declared), ep::SLOT_COUNT);
+    assert_eq!(
+        view.slot(declared, ep::PROJECTED_CLASS),
+        Some(class("Report"))
+    );
+    assert_eq!(
+        view.integer(view.slot(declared, ep::VERSION).unwrap()),
+        Some(1)
+    );
+    assert_eq!(view.slot(declared, ep::KERNEL), Some(nil));
+    let fields = view.slot(declared, ep::FIELDS).unwrap();
+    assert_eq!(heap.tag(fields), Tag::VALUE);
+    let pairs: Vec<(String, String)> = view
+        .slots(fields)
+        .into_iter()
+        .map(|pair| {
+            assert_eq!(heap.tag(pair), Tag::VALUE);
+            (
+                view.text(view.slot(pair, 0).unwrap()).unwrap(),
+                view.text(view.slot(pair, 1).unwrap()).unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        pairs,
+        [
+            ("source".to_string(), "immutableText".to_string()),
+            ("items".to_string(), "projection".to_string())
+        ]
+    );
+    assert_eq!(
+        view.integer(view.slot(declared, ep::DEPTH_LIMIT).unwrap()),
+        Some(4)
+    );
+    assert_eq!(view.slot(declared, ep::NODE_LIMIT), Some(nil));
+    assert_eq!(view.slot(declared, ep::BYTE_LIMIT), Some(nil));
+    assert_eq!(
+        view.integer(view.slot(declared, ep::SEQUENCE_LIMIT).unwrap()),
+        Some(10)
+    );
+    // The kernel projection names its extraction; a class without a projection, a subclass
+    // (projections are found along the chain by the encoder, never copied) and every metaclass
+    // hold nil.
+    let kernel = projection_of("OrderedCollection");
+    assert_eq!(class_of(&view, kernel), projection_class);
+    assert_eq!(
+        view.text(view.slot(kernel, ep::KERNEL).unwrap()).as_deref(),
+        Some("ordered")
+    );
+    assert!(
+        view.slots(view.slot(kernel, ep::FIELDS).unwrap())
+            .is_empty()
+    );
+    assert_eq!(projection_of("SpecialReport"), nil);
+    assert_eq!(projection_of("Object"), nil);
+    assert_eq!(
+        view.slot(
+            class_of(&view, class("Report")),
+            class_object::EXPORT_PROJECTION
+        ),
+        Some(nil)
+    );
+
+    // Reference-free marks after save and load: nil, true, false and every Symbol and String
+    // value carry them; identity objects, read-only ones included, never do.
+    for special in [
+        special_objects::NIL,
+        special_objects::TRUE,
+        special_objects::FALSE,
+    ] {
+        assert!(heap.is_reference_free(view.special(special)));
+    }
+    let name = view.slot(class("Report"), class_object::NAME).unwrap();
+    assert!(heap.is_reference_free(name), "a Symbol");
+    assert!(!heap.is_reference_free(class("Report")));
+    assert!(!heap.is_reference_free(declared));
+    let method = view.method_at(class("Report"), "literals").unwrap();
+    let literal = view.slot(method, method::LITERALS_START).unwrap();
+    assert_eq!(heap.tag(literal), Tag::VALUE);
+    assert!(
+        !heap.is_reference_free(literal),
+        "a read-only identity Array"
+    );
+    // Every marked object of the image is a completed value whose slots keep it reference-free.
+    let mut marked = 0;
+    for chunk in heap.chunks() {
+        let mut i = chunk.start;
+        while i < chunk.top {
+            let oop = Oop::from_address(heap.base() + 8 * i as u64);
+            i += heap.object_words(oop);
+            if heap.is_reference_free(oop) {
+                marked += 1;
+                assert!(heap.is_completed(oop) && heap.branch(oop) == Branch::Value);
+                if heap.format(oop) == Format::Pointers {
+                    for slot in view.slots(oop) {
+                        assert!(heap.keeps_reference_free(slot), "{oop:?}");
+                    }
+                }
+            }
+        }
+    }
+    assert!(marked > 100, "{marked}");
+
+    // Declarations are validated completely by the plan (BootErrorKind::Projection).
+    let bad = plan_kernel(
+        "bad-projections",
+        &[
+            PROJECTION_CLASSES[0],
+            PROJECTION_CLASSES[1],
+            (
+                "Broken",
+                "Class { #name : #Broken, #superclass : #IdentityObject, #instVars : [ 'a' ], #exportProjection : { #fields : { #a : #serializer, #ghost : #projection }, #limits : { #depth : 65 }, #sealed : true } }",
+            ),
+            (
+                "Set",
+                "Class { #name : #Set, #superclass : #IdentityObject, #exportProjection : { #fields : { } } }",
+            ),
+        ],
+        GLOBALS,
+    );
+    let projection_errors: Vec<String> = bad
+        .errors
+        .iter()
+        .filter(|e| e.kind == mt_boot::BootErrorKind::Projection)
+        .map(ToString::to_string)
+        .collect();
+    for expected in [
+        "unsupported kind #serializer",
+        "names the field ghost, which is not an instance variable",
+        "limits #depth to 65, outside 1..64",
+        "unknown key #sealed",
+        "Set has a built-in kernel projection",
+    ] {
+        assert!(
+            projection_errors.iter().any(|e| e.contains(expected)),
+            "{expected:?} missing from {projection_errors:#?}"
+        );
+    }
+    assert_eq!(projection_errors.len(), 5, "{projection_errors:#?}");
+    // Without the descriptor class, a declared projection cannot be established.
+    let missing = plan_kernel("no-projection-class", &PROJECTION_CLASSES[2..3], GLOBALS);
+    assert!(missing.is_ok(), "{:#?}", missing.errors);
+    let error = build_image_bytes(
+        &missing,
+        &BootOptions::default(),
+        Box::new(ValuesCompleter::new()),
+    )
+    .err()
+    .unwrap();
+    assert!(error.to_string().contains("ExportProjection"), "{error}");
+}
