@@ -2560,7 +2560,10 @@ interpreter and primitive work beyond M2's exit (owner question).
   the back: the queue its slot's `queue_at` names, or the one queue in reference mode. A
   waiting process is queued in the new band when woken; a running one when it next yields or
   parks. A push that read the old band meanwhile relocates the process itself. A batch steal
-  places each stolen process by its slot's current band. Base priority affects latency only:
+  places each stolen process by its slot's current band, and a steal or a help records the new
+  queue before it reads the band, so a change made while the process is in transit is relocated
+  at once rather than at the process's next push (integrator review). Base priority affects
+  latency only:
   the weighted round-robin serves every band (§27.2), and settlement waits for no band.
 - `Process >> priority` answers the band the scheduler holds. A child's `Process` object keeps
   the band it was created with in `BAND`, since the principal never writes another process's

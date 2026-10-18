@@ -1253,11 +1253,15 @@ impl Scheduler {
             let mut queue = self.deques[me].queue.lock();
             for &pid in buffer.iter() {
                 let slot = self.slot(pid);
-                let band = slot.as_ref().map_or(DEFAULT_BAND, |s| s.band());
-                queue.bands[band.min(2) as usize].push_back(pid);
-                if let Some(slot) = slot {
+                // The new queue is recorded before the band is read (both sequentially
+                // consistent): a concurrent `set_band` either stored its band before this read,
+                // or reads this queue afterwards and relocates the process once this lock is
+                // released.
+                if let Some(slot) = &slot {
                     slot.queue_at.store(me as u32, Ordering::SeqCst);
                 }
+                let band = slot.as_ref().map_or(DEFAULT_BAND, |s| s.band());
+                queue.bands[band.min(2) as usize].push_back(pid);
             }
         });
         STEAL_BUFFER.with(|buffer| buffer.borrow_mut().clear());
@@ -1544,9 +1548,12 @@ impl Scheduler {
         if !queue.lock().remove(pid) {
             return false;
         }
-        let band = slot.band().min(2) as usize;
-        self.deques[me].queue.lock().bands[band].push_front(pid);
+        // As in `adopt_buffer`: the queue is recorded before the band is read, under this
+        // worker's lock, so a concurrent band change is never left behind in transit.
+        let mut own = self.deques[me].queue.lock();
         slot.queue_at.store(me as u32, Ordering::SeqCst);
+        let band = slot.band().min(2) as usize;
+        own.bands[band].push_front(pid);
         true
     }
 
