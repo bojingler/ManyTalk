@@ -206,7 +206,6 @@ ConformanceClosuresTest >> testCollectionCallbacksGetPrivateCellsFromOneSnapshot
 	at admission. Every callback assigns its own cell twice and answers it, starting from the
 	snapshot 100 whatever its siblings did — 102, 104, 106 rather than a running sum —, and the
 	source cell is unchanged. A later operation snapshots the cell's later contents."
-	self skip: 'needs WS-F3.3 (ADR-018 N)'.
 	base := 100.
 	results := #(1 2 3)
 		parallelCollect: [ :each |

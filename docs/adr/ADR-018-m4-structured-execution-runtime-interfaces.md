@@ -2543,6 +2543,14 @@ in the invoker's allocation domain — in fresh storage, charged to the quota, u
 lease — before they become values; C.2 would put them in the home region (`new_runtime_array`,
 `runtime_tag`).
 
+**The merge of main's 4395f96 (WS-F3's round 1).** An invocation's pid is now read from its
+operation's scope record (`Ledger::invocation_pid`) rather than from a lease it holds, so the
+mandatory return of an invocation's leases needs the record: row 5's Rust companion names its
+holders as the positions of a real collection record of five (pid block 10–14, no member driven)
+instead of an invented scope index. `ledgerCounts` keeps WS-F3's `scopes` and WS-A8's
+`temporaryFootprints`. X-27.6.10-05's corpus test stays a skeleton until WS-F3.6 accepts
+allocation plans in `fork:under:`.
+
 ## Implementation notes (WS-D4, round 1, 2026-10-18)
 
 WS-D4 branched from M4.0 (e26a62b) and builds the harness side of I and M: occurrence-qualified
@@ -2835,15 +2843,17 @@ allows was taken:
   `Outcome` in its `outcome` slot.
 
 **Delivery (D.5, row 7).** The delivered failure is allocated by the owner (Reporting class), its
-`failures` holding `FailureDescription`s or the packed SmallInteger of a minimal record (the
-layout allows both), its `positions` parallel, its `operationFailures` apart, `omitted`, and a fresh
-`CancellationDescription` (origin the owner) when C was incorporated. `isTruncated` is true for row
-7's stand-in and also when failures were omitted (§27.6.6: an explicit truncation indicator). A
-task scope's failures Array is built at its first delivery and kept in the `TaskScope`'s `FAILURES`
-slot, so repeated joins share it (F-34.3-074). Row 7 — and a heap that cannot allocate the failure
-(`VmError::Allocation`) — signals the minimal failure preallocated at admission with its kind,
-`isTruncated` and the total count as `omitted`; every later delivery of the outcome signals it
-again.
+`failures` holding `FailureDescription`s — a minimal record as a `#minimal` one, materialised at
+delivery (after the round; round 1 delivered the packed SmallInteger, see "WS-D4's questions"
+below) —, its `positions` parallel and 1-based, its `operationFailures` apart, `omitted`, and a
+fresh `CancellationDescription` (origin the owner) when C was incorporated. `isTruncated` is true
+for row 7's stand-in and also when failures were omitted (§27.6.6: an explicit truncation
+indicator). A task scope's failures Array is built at its first delivery and kept in the
+`TaskScope`'s `FAILURES` slot, so repeated joins share it (F-34.3-074). Row 7 — and a heap that
+cannot allocate the failure (`VmError::Allocation`) — signals the minimal failure preallocated at
+admission with its kind, `isTruncated`, the total count as `omitted` and, when C was incorporated,
+the `CancellationDescription` preallocated beside it; every later delivery of the outcome signals
+it again.
 
 **D.6.** `Executor::settle_from` asks `Interpreter::settle_owned_operations` before it assembles a
 process that ended in `Step::Error`: the scopes the process owns (a walk over the slab by owner
@@ -2853,14 +2863,15 @@ transfer collections disposed of first — and the process settles `Failed(VmFau
 
 **Tag credits (D.2).** Forks, invocations and independent children reserve their credits at
 admission (`reserve_tag_credits`, `ResourceExhausted` when the space cannot cover them) and hand
-them back on every refusal. Since M4.0's `home_tag` still creates the home region at
-materialisation, which takes a tag of its own, `Interpreter::credit_materialised` hands the credit
-back at once — the one place WS-A7 changes to keep it (`Process::tag_credit`, which settlement hands
-back when unspent, D.3). A collection's credits for positions that never materialised are counted in
-its record and handed back when the record is freed.
+them back on every refusal. Since M4.0's `home_tag` still created the home region at
+materialisation, which takes a tag of its own, `Interpreter::credit_materialised` handed the credit
+back at once in round 1 — the one place WS-A7 changes to keep it: since main's 12b2e57 it marks the
+credit held (`Process::tag_credit`), `home_tag` spends it at the child's first allocation, and
+settlement hands back an unspent one (D.3). A collection's credits for positions that never
+materialised are counted in its record and handed back when the record is freed.
 
 **Diagnostics.** `RuntimeDiagnostics scopes` answers read-only rows `{ kind. state. ownerPid.
-positions. unsettled. cancelled }`. `ledgerCounts` keeps its ten elements in round 1 (WS-A6 appends
+positions. unsettled. cancelled }`. `ledgerCounts` kept its ten elements in round 1 (WS-A6 appends
 the lease counts too; the five elements of J are appended once at the merge).
 
 **Collections (F.1–F.4, G.1's interim; F3.3).**
@@ -2879,7 +2890,8 @@ the lease counts too; the five elements of J are appended once at the merge).
   and materialises each). The materialisation takes a `creator` process to keep rooted — the owner
   at admission, the settled member at readiness —, which a driver, having no process, will replace.
   Until G.1, the owner materialises every ready position at admission and the worker whose
-  settlement made a reduction position ready materialises it after settlement proper. A
+  settlement made a reduction position ready materialises it after settlement proper; since
+  main's 12b2e57 WS-A7's drivers do both (`materialise_ready` requests them, A7.2). A
   materialisation the runtime cannot complete is an operation-level failure (Companion §4.5): the
   word is set and the claimed position settles cancelled with the others that never started.
 - **`#callbackStarted`** is arrived at by the corpus entry methods `SafeCallable >>
@@ -2891,6 +2903,127 @@ the lease counts too; the five elements of J are appended once at the merge).
 - Results: a `parallelCollect:` callback's result is judged with `validate_result` for the invoker
   and written into the result Array at settlement proper; a `parallelDo:` callback's is discarded
   unjudged. The empty operation's cancellation point is `Process::accept_cancellation`.
+
+**Reductions (F.6; F3.4).** `reductionRun` is `collectionRun`'s admission over the fold's or the
+fixed tree's `Topology` (`#associative` selects the fixed tree), its input Array holding `initial`
+and then the elements, its node results in a runtime-protected Array. A node's intermediate result
+is judged with `validate_structured` for the pid of the node that consumes it (§12.6) — a refusal
+fails the producing node —, the root's with `validate_result` for the invoker, and the delivery
+answers the root's result. A settlement that brings a consumer its last operand makes it ready and
+the settling worker materialises it after settlement proper (since main's 12b2e57 it requests a
+driver when none is live); a failed or cancelled node sets the
+word, so its dependents settle cancelled without running and nothing substitutes an operand
+(F-34.3-070). Empty input answers `initial` after the operation's cancellation point.
+
+**Transfer collections (F.5, row 4; F3.5).** One endpoint record per position (`Plan.endpoints`), the
+recipient the invoking domain, no `TransferReceiver` handle. A callback publishes into escrow
+through the existing `assemble_transfer` (its result mode is now taken from
+`Process.transfer_endpoint` alone, which only invocations hold without a child record). The handoff
+runs in the join: row 4's hook, the result Array allocated with `home_tag` (the home region,
+whatever is selected), `#collectionHandoffBeforeAcceptance`, then one world stop in which every
+endpoint is checked `Ready` before any unit moves, every unit is claimed into the invoking domain
+and every root installed; then the caches are flushed, the records freed, and the collection kept in
+the record (`handed_off`) so that a hold at `#collectionHandoffAccepted` re-steps into the accepted
+handoff. Any other outcome — and a handoff that cannot be prepared, recorded as an operation-level
+`#resultAssemblyExhaustion` that turns the recorded outcome into a failure before anyone observed it
+— abandons every endpoint and discards every escrowed unit first. A fatal owner's transfer
+collection is disposed of the same way in D.6.
+
+**Tests and verification (round 1).** `Kernel-Tests` gains `TaskScopeTest` (28),
+`ParallelCollectionTest` (23) and `ReductionTest` (9) with the fixture `StructuredTestFixture` —
+54 passing in the plain build, the 6 injection tests too in the fault-injection build; `mt-ledger`
+tests the aggregate's retention under any arrival order, arbitration, the topologies, the slab and
+`fail_operation`'s absence of effect after delivery; `mt-process` the join's acceptance under its
+own mask and the frames' drop hooks; `mt-sched` the pid block; `mt-interp/tests/structured.rs`
+runs structured settlement under the debug allocation guards, D.6 with an injected fatal error,
+and the operations under collector stress. The whole suite counts 736 tests (721 passing, 15
+skipped) under each executor; the seed-7 `Scheduler` trace is unchanged; every new test passes
+over 300 reference and 300 parallel seeds (and 1000 parallel seeds before the slices were
+carved), in the fault-injection build over 100 parallel seeds, and under `MANYTALK_GC_STRESS` in
+debug builds (each slice's tests at every allocation under the reference executor, every third
+under the parallel executor over seeds 1–3, and in the fault-injection build).
+
+**WS-D4's questions (after the round, 2026-10-18).** WS-D4's skeletons assumed three answers of
+WS-F3 (WS-D4's notes below); WS-F3 gives them here, in its code and in its tests.
+
+- *Failure positions are 1-based.* `StructuredFailure >> positions` names the n-th fork of the
+  scope, input position n, the fold step of input n or the n-th node in left-to-right postorder as
+  n — as `at:` reads the receiver and the result. The ledger keeps positions 0-based (F.2's pids
+  `base + i`, `MinimalFailure.position`); the delivery adds one. WS-F3's own tests, which read
+  them 0-based in round 1, changed with it.
+- *A scope's exit is a cancellation point, empty or not.* The exit waits as a join does (E.5):
+  when the owner was unmasked as the exit began, a pending request is accepted as C before the
+  wait — also when the scope settled at close because it has no child — and §8.9 delivers the
+  cancellation over the success; a request pending when the exit began masked (inside a cleanup)
+  stays pending and the scope completes. An empty collection or reduction has its own point before
+  its empty answer (F.2). F-34.3-079's two legs pass.
+- *A request held at a transfer collection's handoff is accepted by the join, not delivered at
+  the hold.* The join frame is masked from its push to its pop; released, it re-steps and accepts
+  the request as C when the invoker was unmasked as the join began. Held at
+  `#collectionHandoffBeforeAcceptance` nothing is claimed yet: every endpoint is abandoned, every
+  unit discarded, and the cancellation delivered. Held at `#collectionHandoffAccepted` the handoff
+  stands, nothing is discarded, and the cancellation follows it (F-34.3-046's two orders).
+
+Two departures of round 1 changed with them, since WS-D4's skeletons read the delivered failure
+as the specification describes it:
+
+- *A minimal record is delivered as a `#minimal` `FailureDescription`.* A child failure that
+  could not be described and every operation-level failure (`#applicationExhaustion`,
+  `#resultAssemblyExhaustion`) reach `failures` and `operationFailures` as descriptions answering
+  `reason` and `origin`, materialised by the delivering owner in the Reporting class as a
+  `Future`'s observation materialises one (§9.8.4); the packed SmallInteger stays the ledger's
+  form. A delivery that cannot allocate them falls back to row 7's stand-in.
+- *Row 7's stand-in keeps an incorporated cancellation.* The minimal failure preallocated at
+  admission has a `CancellationDescription` (origin the owner) preallocated beside it
+  (`ScopeRecord::minimal_cancellation`, a ledger root): a fallback delivery that incorporates a
+  cancellation carries it in `cancellation`, one that does not carries `nil` (§8.9: failure over
+  cancellation, the cancellation retained; X-27.6.10-07). One more small object per admission.
+
+**WS-D4's skeletons that run.** 25 of the 84 skeleton tests pass and no longer skip:
+`ConformanceScopeTest`'s F-34.3-071 to -075 and -076's boundary leg (6), every
+`ConformanceCollectionTest` (9) and `ConformanceTransferCollectionTest` (5) test,
+`ConformanceClosuresTest`'s F-34.3-039, and `ConformanceStructuredExhaustionTest`'s C-6-011 (2) and
+X-27.6.10-07 (2), which run in the fault-injection build. Five needed one of three changes of the
+test, not of the runtime: the three injection tests that open a scope skip before it opens
+(`requireFaultInjection`), since a skip inside a scope's body ends the body with an unhandled
+exception, which the exit delivers as a `ScopeFailure` (§10.8); F-34.3-071's failer fails only once
+the sleeper runs inside its protected block (a flag) — under the reference executor's seed 1 the
+scope cancelled the sleeper at its first send, before its `ensure:` existed, and the script
+deadlocked; F-34.3-070's tree test logs the node (2, 3) apart from the other nodes, since two
+callbacks appending to one `SharedStorage` log at once lose an entry (an append is three cell
+accesses). C-6-013, C-6-014 and X-27.6.10-04 pass but for `ledgerCounts`' elements 11 to 15, which
+arrive with WS-A6's merge; the rest wait for WS-A6, WS-A8 and F3.6. Verification: the whole suite
+827 tests (749 passing, 78 skipped) under each executor; the 25 and WS-F3's 60 over 300 reference
+and 300 parallel seeds, in the fault-injection build over 100 parallel seeds, and under
+`MANYTALK_GC_STRESS` in debug builds (every allocation under the reference executor, 183 s; every
+third under the parallel executor over seeds 1–3, 240 s; the fault-injection build at every
+allocation, 201 s).
+
+**Main's 12b2e57 merged (WS-A6, WS-A7).** `ledgerCounts`' element 13 counts the live scope records —
+task scopes, collections and reductions (`LedgerCounts::scopes`) —, which WS-A6's fifteen elements
+left 0, so C-6-013, C-6-014 and X-27.6.10-04, which compare elements 1, 11 and 13 before and after
+an operation, run in the fault-injection build. An invocation's pid as a lease holder comes from its
+operation's pid block in the scope record (`Ledger::invocation_pid`, `base + position`), which
+`Interpreter::holder_pid` reads instead of the sweep of the lease slab WS-A6 used until the scope
+slab existed. Reductions and transfer collections run on WS-A7's drivers: `materialise_ready`, whose
+signature A7.2 kept, requests them at admission and at a reduction's readiness, so nothing of F3.4
+or F3.5 materialises outside a driver. *The mandatory return's checkpoints* (WS-D4's third question;
+WS-A6's proposal in its notes above): WS-F3 adopts the proposal. A settling child or invocation that
+holds a lease (`Interpreter::holds_leases`) arrives at `#leaseReturnBeforeAcceptance` once during
+its result assembly, where a hold parks the settlement as the escrow checkpoints do, and records
+`#leaseReturned` once after settlement proper without holding, under its own name — once per
+settling holder, not once per lease, so a script binds a role's first pass. No structured child the
+corpus makes holds a lease in round 1 (forks and invocations take plans with requests with F3.6), so
+both arrivals land with F3.6, together with the record of a pass that cannot hold, which I describes
+and `Scheduler::reach` does not offer yet; `Executor::settle_from` calls `return_all(holder)` once
+per settling child or invocation before its outcome is published (D.3), as before. Verification: the
+whole suite 839 tests (761 passing, 78 skipped) under each executor; the seed-7 `Scheduler` trace
+unchanged; WS-F3's tests and the skeletons it runs (106) over 300 reference and 300 parallel seeds,
+in the fault-injection build over 100 parallel seeds (99 passing, the 7 others waiting for F3.6, one
+also for WS-A8), and under `MANYTALK_GC_STRESS` in debug builds (every allocation under the
+reference executor, 187 s; every third under the parallel executor over seeds 1–3, 278 s; the
+fault-injection build at every allocation, 210 s), and the scope, collection and reduction tests
+over 1000 reference and 1000 parallel seeds.
 
 ## Implementation notes (WS-A7, slice A7.2, 2026-10-18)
 

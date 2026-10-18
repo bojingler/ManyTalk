@@ -9,7 +9,9 @@ as the Symbol of its class, so a child logs a refusal without handing an excepti
 pidOfProcessNamed:, waitForFlag:, spinUntilCancelled (a loop whose every turn is a cancellation
 point, §8.2), waitForReadyEndpoints:, emptyOperation: and describeEmptyResult:. Values, Symbols,
 Associations of values, Process references and protocol objects cross into a log; owned objects
-— a fresh Array included — do not.
+— a fresh Array included — do not. A log takes one writer at a time: an append is three cell
+accesses, and a compound operation over several cells is not atomic until M5 (SharedStorage), so
+children that may run at once log into logs of their own.
 
 Owners and cancellation. An owner whose cancellation a test needs is a Task the test controls
 (task cancel), so its scope or collection runs in another process and the test observes the

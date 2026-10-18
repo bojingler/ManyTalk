@@ -527,6 +527,22 @@ WS-A7's drivers take over (`Ledger::claim_positions`, `Interpreter::materialise_
 deliver the results in input order, a `CollectionFailure` by position or cancellation without a
 partial result, and treat an invocation that cannot start as an operation-level failure
 (`ParallelCollectionTest`, 18 tests).
+F3.4, reductions: done. `parallelFold:initial:`, `parallelReduceFixed:initial:` and
+`parallelReduce:initial:` (over the fixed tree) start each combining node when its operands are
+there, judge intermediates for the node that consumes them, and leave the dependents of a failed or
+cancelled node unrun (`ReductionTest`, 9 tests).
+F3.5, transfer collections: done. `parallelCollectTransfer:` hands every unit to the invoker
+in one world stop once every callback succeeded, and otherwise — row 4 of §27.6.10 included —
+discards every escrowed unit before the outcome is delivered (five more `ParallelCollectionTest`
+tests). WS-F3's round 1 is complete: 60 new SUnit tests (54 passing, 6 needing the
+fault-injection build, where all 60 pass); 736 tests (721 passing, 15 skipped) under each
+executor. Round 2 (WS-F3.6) brings plans with requests, `ChildAuthority`'s leases, sequential
+lending and structured work in turns. After the round WS-F3 answered WS-D4's questions —
+failure positions are 1-based, a scope's exit is a cancellation point, a request held at a
+transfer collection's handoff is accepted by the join — and 25 of WS-D4's skeleton tests run
+(827 tests, 749 passing and 78 skipped). With WS-A6 merged, `ledgerCounts` counts the live scope
+records, three more skeleton tests run (C-6-013, C-6-014, X-27.6.10-04) and reductions and transfer
+collections start on WS-A7's drivers; the suite counts 839 tests (761 passing, 78 skipped).
 
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;

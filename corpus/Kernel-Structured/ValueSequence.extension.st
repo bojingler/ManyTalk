@@ -87,5 +87,8 @@ ValueSequence >> privateParallel: aBlock kind: aSymbol plan: aPlanOrNil [
 ValueSequence >> privateReduce: aBlock initial: anObject structure: aSymbol plan: aPlanOrNil [
 	"The reductionRun primitive (ADR-018 F.6), as for Collection."
 	<primitive: #reductionRun>
-	^ self error: 'parallel reductions are not available yet (primitive #reductionRun, ADR-018 F.6)'
+	| array |
+	array := self asArray.
+	array == self ifTrue: [ ^ self primitiveFailed ].
+	^ array privateReduce: aBlock initial: anObject structure: aSymbol plan: aPlanOrNil
 ]

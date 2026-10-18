@@ -416,7 +416,9 @@ helps one of its drivers (`helper_hint` for `WaitReason::Scope`).
 record in the ledger (`mt_ledger::scopes`): its owner, the cancellation word every member polls
 as its own, sticky (`Cancellation::sticky`), its members by position, the unsettled count, the
 inline aggregate — the earliest 16 failures by position whatever their arrival order, the rest
-counted, operation-level failures apart —, the recorded outcome of §8.9 and the owner's waiters.
+counted, operation-level failures apart —, the recorded outcome of §8.9 and the owner's waiters;
+a delivered failure names them by 1-based position and presents a minimal record as a `#minimal`
+`FailureDescription`.
 A task scope's forks are child records that name the scope and their position; each fork's
 settlement (`Executor::settle_from`, D.3) returns its leases, hands back an unspent tag credit,
 publishes its outcome into its `ScopedResult` and then records it in the scope, a failure or a
@@ -433,10 +435,18 @@ A parallel collection is one scope record admitted at once (Companion §4.4): a 
 input snapshot, a result Array, a pid block and per position a state byte and the operands its
 invocation takes (`mt_ledger::Topology`). An invocation has no child record: its process is
 materialised when its position is claimed (`Ledger::claim_positions`,
-`Interpreter::materialise_invocation`; until WS-A7's drivers, at admission), carries
+`Interpreter::materialise_invocation`, by the operation's drivers), carries
 `Process.invocation`, enters at `SafeCallable >> privateCallback:` and settles into its position:
 its result judged for the invoker and written into the result Array, its failure into the
 aggregate. The invoker joins in the same `StructuredJoin` frame as a task scope's owner.
+A reduction is the same operation with readiness: a fold's position takes the previous position's
+result, a fixed tree's node its two operands' (leaves from the input snapshot, `initial` first),
+and the settlement that brings a node its last operand pushes it onto the record's ready stack
+and requests a driver when none is live.
+A transfer collection gives each position a private endpoint received by the invoking domain;
+its callbacks publish into escrow at their settlement, and the join hands every unit to the
+invoker in one world stop, all or none, or discards every escrowed unit before it delivers a
+failure or a cancellation (§11.9).
 
 ## 5. Transactions (ADR-006)
 

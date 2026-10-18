@@ -44,9 +44,8 @@ pub(crate) const SCOPED_RESULT_VALUE: PrimFn = scoped_result_value;
 pub(crate) const SCOPED_RESULT_OUTCOME: PrimFn = scoped_result_outcome;
 /// `privateParallel:kind:plan:` of `Collection` and `ValueSequence` (F.2–F.5).
 pub(crate) const COLLECTION_RUN: PrimFn = structured::prim_collection_run;
-/// `privateReduce:initial:structure:plan:` of `Collection` and `ValueSequence` (F.6): fails into
-/// its body until WS-F3.4 registers `structured::prim_reduction_run`.
-pub(crate) const REDUCTION_RUN: PrimFn = primitives::not_implemented;
+/// `privateReduce:initial:structure:plan:` of `Collection` and `ValueSequence` (F.6).
+pub(crate) const REDUCTION_RUN: PrimFn = structured::prim_reduction_run;
 /// `ChildAuthority >> allocationNamed:`, `allocations`, `leases` (E.1).
 pub(crate) const CHILD_AUTHORITY_AT: PrimFn = structured::prim_child_authority_at;
 /// `BorrowLease >> return`, `AllocationLease >> return` (B.6).

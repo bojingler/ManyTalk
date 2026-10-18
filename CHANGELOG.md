@@ -928,6 +928,43 @@ once 0.1.0 is cut at milestone M7.
   by input position (operation-level failures apart: an invocation that cannot start, row 2), or
   cancellation without a partial result; empty input answers after the operation's cancellation
   point. `ParallelCollectionTest` (18 tests, 2 of them under the fault-injection build).
+- M4 WS-F3.4, reductions (ADR-018 F.6; §12): `parallelFold:initial:`, `parallelReduceFixed:initial:`
+  and `parallelReduce:initial:` (the fixed tree in M4) admit their combining nodes like a
+  collection — a fold's invocation i + 1 ready once i succeeded, a fixed tree's node once both
+  operands are there (pairs left to right, an unpaired last element promoted, nodes in
+  left-to-right postorder) —, materialise each node as it becomes ready on the worker whose
+  settlement made it so, judge intermediates for the node that consumes them and the root for the
+  invoker, make the dependents of a failed or cancelled node unrunnable with nothing substituted,
+  and deliver the final accumulator or root, a `ReductionFailure` in fold position or postorder,
+  or cancellation; empty input answers `initial`. `ReductionTest` (9 tests).
+- M4 WS-F3.5, transfer collections (ADR-018 F.5; §11.9): `parallelCollectTransfer:` gives each
+  position a private endpoint received by the invoking domain; each callback publishes its
+  `TransferResult` into escrow at its settlement, and once every callback succeeded the join
+  performs the handoff — the result collection allocated in the invoker's home region, then in one
+  world stop every unit claimed into the invoking domain and every root installed in input order,
+  all or none (`#collectionHandoffBeforeAcceptance`, `#collectionHandoffAccepted`). A failure, a
+  cancellation or a handoff that cannot be prepared (row 4 of §27.6.10: the operation-level failure
+  `#resultAssemblyExhaustion`) abandons every endpoint and discards every escrowed unit before the
+  outcome is delivered; a fatal owner's transfer collection is disposed of the same way. Five
+  more `ParallelCollectionTest` tests (one under the fault-injection build).
+- M4 WS-F3, WS-D4's questions answered (ADR-018 "Implementation notes (WS-F3)"): a
+  `StructuredFailure` names its retained failures by 1-based position (the n-th fork, input n,
+  the fold step of input n, the n-th node in postorder), presents a minimal record — a child
+  failure that could not be described, an operation-level failure — as a `#minimal`
+  `FailureDescription` answering `reason` and `origin`, and row 7's preallocated stand-in carries
+  an incorporated cancellation in `cancellation`. A scope's exit is a cancellation point, empty or
+  not; a request held at a transfer collection's handoff is accepted by the join when released.
+  25 of WS-D4's skeleton tests run (`Conformance-Structured`, `-Exhaustion`, `-Closures`), five
+  of them with a change of the test: a skip before the scope opens, a start flag, one writer per
+  log. The suite: 827 tests, 749 passing and 78 skipped.
+- M4 WS-F3 after merging main's 12b2e57 (WS-A6, WS-A7; ADR-018 "Implementation notes
+  (WS-F3)"): `RuntimeDiagnostics ledgerCounts`' `scopes` (element 13) counts the live task
+  scopes, collections and reductions; an invocation's pid as a lease holder comes from its scope
+  record (`Ledger::invocation_pid`); reductions and transfer collections start on WS-A7's
+  drivers; C-6-013, C-6-014 and X-27.6.10-04 run in the fault-injection build. WS-F3 adopts
+  WS-A6's proposal for the mandatory return's checkpoints — once per settling holder, under its
+  name —, built with F3.6, when structured children first hold leases. The suite: 839 tests, 761
+  passing and 78 skipped.
 
 ### Changed
 

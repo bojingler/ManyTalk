@@ -1497,11 +1497,13 @@ impl Interpreter {
     }
 
     /// The pid of a lease holder (ADR-018 B.2): a child's from its record, which lives until
-    /// its settlement finishes; an invocation's from a lease it holds.
+    /// its settlement finishes; an invocation's from its operation's pid block in the scope
+    /// record (`Ledger::invocation_pid`, WS-F3), which lives until the operation's outcome is
+    /// delivered.
     fn holder_pid(&self, holder: Holder) -> Option<Pid> {
         match holder {
             Holder::Child(idx) => self.ledger.producer_of(idx),
-            Holder::Invocation(..) => self.ledger.lease_holder_pid(holder),
+            Holder::Invocation(scope, position) => self.ledger.invocation_pid(scope, position),
         }
     }
 

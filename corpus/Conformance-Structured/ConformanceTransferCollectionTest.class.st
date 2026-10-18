@@ -60,7 +60,6 @@ ConformanceTransferCollectionTest >> testHandoffClaimsEveryUnitInInputOrder [
 	(OwnershipError), the invoker reads its root, unseals it through the logged descriptor and
 	writes it. No endpoint record is left — pending, ready or abandoned — and no unit was
 	discarded."
-	self skip: 'needs WS-F3.5 (ADR-018 N)'.
 	units := SharedStorage size: 3 initial: nil.
 	before := self ledgerFootprint.
 	roots := #(10 20 30) parallelCollectTransfer: [ :each |
@@ -95,7 +94,6 @@ ConformanceTransferCollectionTest >> testAFailedCallbackDiscardsEverySuccessfulU
 	nothing and signals a CollectionFailure of kind #collectTransfer whose one retained failure is
 	position 2's, with no operation-level failure; both escrowed units went to managed discard and
 	every endpoint record is gone."
-	self skip: 'needs WS-F3.2 and WS-F3.5 (ADR-018 N)'.
 	before := self ledgerFootprint.
 	target := (self readyEndpointsOf: before) + 2.
 	failure := [ #(1 2 3) parallelCollectTransfer: [ :each |
@@ -129,7 +127,6 @@ ConformanceTransferCollectionTest >> testCancellationRightBeforeTheHandoffDiscar
 	holds it until the test has cancelled it. The handoff never happens: no unit is claimed, both
 	escrowed units are discarded, no endpoint record is left, the invoker's outcome is a
 	cancellation and its continuation after the operation never runs."
-	self skip: 'needs WS-F3.5 (ADR-018 N)'.
 	log := self newLog.
 	before := self ledgerFootprint.
 	script := ScheduleScript named: #cancelBeforeHandoff.
@@ -162,7 +159,6 @@ ConformanceTransferCollectionTest >> testCancellationRightAfterTheHandoffLeavesT
 	unit is discarded, no endpoint abandoned, every endpoint record was claimed and freed; the
 	cancellation is delivered from the established receiving continuation, so the invoker's
 	outcome is a cancellation."
-	self skip: 'needs WS-F3.5 (ADR-018 N)'.
 	log := self newLog.
 	before := self ledgerFootprint.
 	script := ScheduleScript named: #cancelAfterHandoff.
@@ -193,7 +189,6 @@ ConformanceTransferCollectionTest >> testACancelledCallbackDiscardsEverySuccessf
 	observes a cancelled future and is cancelled by it. The operation claims nothing, discards both
 	escrowed units and delivers cancellation — not a failure — to its invoker, which neither logs
 	a result nor sees an Error."
-	self skip: 'needs WS-F3.5 (ADR-018 N)'.
 	log := self newLog.
 	cancelled := self cancelledFuture.
 	before := self ledgerFootprint.

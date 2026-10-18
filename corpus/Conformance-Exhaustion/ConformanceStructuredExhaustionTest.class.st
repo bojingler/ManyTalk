@@ -45,6 +45,15 @@ ConformanceStructuredExhaustionTest >> failAt: pointSymbol class: classSymbol op
 	^ self failAt: pointSymbol class: classSymbol operation: operationSymbol nth: 1 during: aBlock
 ]
 
+{ #category : #injecting }
+ConformanceStructuredExhaustionTest >> requireFaultInjection [
+	"Skip the test before any scope opens in an image without the fault hook: a skip inside a
+	scope's body ends the body with an unhandled exception, which the scope's exit delivers as a
+	ScopeFailure (§10.8; ADR-018 E.6), not as a skip."
+	(RuntimeFaultInjection failAt: #beforeCompoundAcceptance class: #admission operation: #scopeRun nth: 1 during: [ nil ]) == #notAvailable
+		ifTrue: [ self skip: 'needs feature fault-injection' ]
+]
+
 { #category : #fixture }
 ConformanceStructuredExhaustionTest >> footprint [
 	"RuntimeDiagnostics ledgerCounts: { children. childrenCapacity. endpoints.
@@ -70,7 +79,7 @@ ConformanceStructuredExhaustionTest >> testCaughtForkAdmissionFailureLeavesEarli
 	synchronously to the owner and creates no child — its block never runs, the ledger counts
 	are unchanged — and is no failed child; the first child keeps running, the scope stays
 	open, a third fork is accepted, and the join succeeds with the two accepted children."
-	self skip: 'needs WS-F3.1 (ADR-018 N)'.
+	self requireFaultInjection.
 	log := SharedStorage size: 3 initial: nil.
 	flag := SharedStorage size: 1 initial: 0.
 	TaskScope run: [ :scope |
@@ -104,7 +113,7 @@ ConformanceStructuredExhaustionTest >> testCaughtForkHandleFailureLeavesEarlierC
 	1, the #application class; ADR-018 B.3 step 2: the reservation made before it is released):
 	the fork signals ResourceExhausted, no child exists, the ledger counts are unchanged, the
 	earlier child runs on and the scope accepts the next fork."
-	self skip: 'needs WS-F3.1 (ADR-018 N)'.
+	self requireFaultInjection.
 	log := SharedStorage size: 3 initial: nil.
 	flag := SharedStorage size: 1 initial: 0.
 	TaskScope run: [ :scope |
@@ -213,7 +222,6 @@ ConformanceStructuredExhaustionTest >> testPostAdmissionFailureSettlesUnstartedI
 	the unfinished invocations incorporated; the invocation that could not materialise never ran,
 	those started are cancelled, those not started settle cancelled without running, no partial
 	result is answered, and the operation's records are gone."
-	self skip: 'needs WS-F3.3 and WS-F3.2 (ADR-018 N)'.
 	started := SharedStorage size: 8 initial: nil.
 	before := self footprint.
 	self failAt: #afterChildAcceptance class: #application operation: #collectionInvoke nth: 2 during: [
@@ -247,7 +255,6 @@ ConformanceStructuredExhaustionTest >> testPostAdmissionFailureDisposesOfEveryTr
 	had published was discarded — the ready, pending and live endpoint counts are those before
 	the operation and at most one unit per published invocation was discarded —, and its records
 	are gone."
-	self skip: 'needs WS-F3.5 (ADR-018 N)'.
 	published := SharedStorage size: 4 initial: nil.
 	before := self footprint.
 	self failAt: #afterChildAcceptance class: #application operation: #collectionInvoke nth: 3 during: [
@@ -279,7 +286,6 @@ ConformanceStructuredExhaustionTest >> testHandoffAssemblyFailureClaimsNothingAn
 	outcome is delivered: a CollectionFailure whose one operation-level failure has the reason
 	resultAssemblyExhaustion, with no child failure. The same operation succeeds afterwards and
 	answers the roots in input order, the invoker's to write."
-	self skip: 'needs WS-F3.5 (ADR-018 N)'.
 	before := self footprint.
 	self failAt: #duringTransferCollectionAssembly class: #application operation: #collectionHandoff during: [
 		outcome := [ (1 to: 3) parallelCollectTransfer: [ :i | TransferResult build: [ Array with: i ] ] ]
@@ -356,7 +362,7 @@ ConformanceStructuredExhaustionTest >> testScopeAggregateExhaustionDeliversTheTr
 	minimal ScopeFailure the scope preallocated at admission: explicitly truncated, a failure and
 	not cancellation, the cancellation incorporated. A repeated join, outside the governor,
 	signals that same preallocated failure again (D.5)."
-	self skip: 'needs WS-F3.2 (ADR-018 N)'.
+	self requireFaultInjection.
 	TaskScope run: [ :scope |
 		scope fork: [ Error signal: 'the first fork fails' ].
 		scope fork: [ Error signal: 'the second fork fails' ].
@@ -380,7 +386,6 @@ ConformanceStructuredExhaustionTest >> testCollectionAggregateExhaustionDelivers
 	parallelCollect: fails; with the allocation of the delivered CollectionFailure failing, the
 	operation delivers its preallocated minimal CollectionFailure, explicitly truncated — a
 	failure, never a result or a cancellation."
-	self skip: 'needs WS-F3.3 and WS-F3.2 (ADR-018 N)'.
 	self failAt: #duringAggregateConstruction class: #reporting operation: #aggregateBuild during: [
 		outcome := [ (1 to: 3) parallelCollect: [ :i | Error signal: 'callback ', i printString, ' fails' ] ]
 			on: CollectionFailure do: [ :e | e return: e ] ].

@@ -166,7 +166,7 @@ ConformanceScopeTest >> testOwnerCancelledWhileJoiningSettlesTheChildrenFirst [
 { #category : #tests }
 ConformanceScopeTest >> testFailureEstablishedBeforeTheOwnersCancellationIsDelivered [
 	<conforms: 'F-34.3-071'>
-	| log script var owner |
+	| log started script var owner |
 	"§34.3 'established child failure taking precedence over enclosing cancellation' (§8.9 F with
 	or without C: failure, the failure representation retaining the cancellation information,
 	and a cancellation incorporated into the arbitration not delivered a second time when the
@@ -176,9 +176,11 @@ ConformanceScopeTest >> testFailureEstablishedBeforeTheOwnersCancellationIsDeliv
 	then releases the sleeper. The join accepted the cancellation and kept waiting; after the
 	sleeper settled it delivers a ScopeFailure — kind #scope, the failer's one failure, the
 	cancellation incorporated — which the owner handles; the owner continues, its cancellation
-	not delivered again, and its task completes with the body's value."
-	self skip: 'needs WS-F3.1 and WS-F3.2 (ADR-018 N)'.
+	not delivered again, and its task completes with the body's value. The failer fails once
+	the sleeper runs inside its protected block (the flag started): a sleeper the scope cancelled
+	at its first send would never have armed its cleanup."
 	log := self newLog.
+	started := self newFlag.
 	script := ScheduleScript named: #failureThenOwnerCancelled.
 	script checkpoint: #sleeperCleanup for: 'sleeper071'.
 	script checkpoint: #ownerCancelled.
@@ -187,10 +189,14 @@ ConformanceScopeTest >> testFailureEstablishedBeforeTheOwnersCancellationIsDeliv
 		owner := Task execute: [
 			Processor activeProcess name: 'owner071'.
 			TaskScope run: [ :scope |
-				scope fork: [ Processor activeProcess name: 'failer071'. Error signal: 'the established failure' ].
+				scope fork: [
+					Processor activeProcess name: 'failer071'.
+					ConformanceStructuredCase waitForFlag: started.
+					Error signal: 'the established failure' ].
 				scope fork: [
 					Processor activeProcess name: 'sleeper071'.
-					[ ConformanceStructuredCase spinUntilCancelled ]
+					[ started at: 1 put: 1.
+					  ConformanceStructuredCase spinUntilCancelled ]
 						ensure: [
 							ConformanceStructuredCase logEntry: #sleeperCancelled in: log.
 							Checkpoint reach: #sleeperCleanup ] ].
@@ -228,7 +234,6 @@ ConformanceScopeTest >> testCleanupFailingDuringCancellationSettlementIsDelivere
 	it, so the child fails. The join delivers a ScopeFailure — the child's one failure, the
 	cancellation incorporated — rather than cancellation; the owner handles it and continues, and
 	its task completes."
-	self skip: 'needs WS-F3.1 and WS-F3.2 (ADR-018 N)'.
 	log := self newLog.
 	script := ScheduleScript named: #cleanupFailsAfterCancellation.
 	script checkpoint: #childStarted for: 'child072'.
@@ -276,7 +281,6 @@ ConformanceScopeTest >> testCaughtJoinFailureIsNotSignalledAgainAtExit [
 	does not cause the same child failures to be signalled again; ADR-018 E.5–E.6): the body
 	catches the join's ScopeFailure and answers #caught; TaskScope run: answers #caught and
 	signals nothing, the scope has exited, and a join after exit is a ScopeStateError."
-	self skip: 'needs WS-F3.1 and WS-F3.2 (ADR-018 N)'.
 	answer := [ TaskScope run: [ :scope |
 			theScope := scope.
 			scope fork: [ Error signal: 'the child fails' ].
@@ -300,7 +304,6 @@ ConformanceScopeTest >> testRepeatedJoinsReobserveTheRecordedOutcome [
 	the schedule, the second being cancelled when the first failure is established first. Three
 	joins deliver three distinct ScopeFailures over the identical failures Array and equal
 	positions, ascending; each child ran at most once, and nothing ran again."
-	self skip: 'needs WS-F3.1 and WS-F3.2 (ADR-018 N)'.
 	log := self newLog.
 	TaskScope run: [ :scope | | first second third entries |
 		scope fork: [ ConformanceStructuredCase logEntry: #childOneRan in: log. Error signal: 'child one fails' ].
@@ -334,7 +337,6 @@ ConformanceScopeTest >> testNewBodyFailureAfterACaughtJoinFailureRepeatsNoChildF
 	not cross the scope boundary — the handler outside TaskScope run: never sees it —; what
 	arrives is a ScopeFailure whose cause is that ZeroDivide and which carries no child failure
 	and no operation failure."
-	self skip: 'needs WS-F3.1 and WS-F3.2 (ADR-018 N)'.
 	failure := [ [ TaskScope run: [ :scope |
 				scope fork: [ Error signal: 'the child fails' ].
 				[ scope join ] on: ScopeFailure do: [ :caught | caught return: nil ].
@@ -361,7 +363,6 @@ ConformanceScopeTest >> testTheScopeAndItsResultsNeverCrossABoundary [
 	either, a fork capturing either and a shared cell storing either are BoundaryViolation before
 	any effect. The refused forks are no children (Companion §4.2): the scope stays open, its one
 	child's result is answered after join, and the shared cell is unchanged."
-	self skip: 'needs WS-F3.1 (ADR-018 N)'.
 	shared := SharedStorage size: 1 initial: nil.
 	TaskScope run: [ :scope | | result |
 		result := scope fork: [ 42 ].

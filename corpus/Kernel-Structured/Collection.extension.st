@@ -104,7 +104,11 @@ Collection >> privateParallel: aBlock kind: aSymbol plan: aPlanOrNil [
 { #category : #'*Kernel-Structured' }
 Collection >> privateReduce: aBlock initial: anObject structure: aSymbol plan: aPlanOrNil [
 	"The reductionRun primitive (ADR-018 F.6): the admission of collectionRun with readiness;
-	aSymbol is #fold, #fixedTree or #associative. Forbidden in a transaction."
+	aSymbol is #fold, #fixedTree or #associative. Forbidden in a transaction. The primitive
+	takes an Array: any other receiver is snapshot into one first, in its do: order."
 	<primitive: #reductionRun>
-	^ self error: 'parallel reductions are not available yet (primitive #reductionRun, ADR-018 F.6)'
+	| array |
+	array := self asArray.
+	array == self ifTrue: [ ^ self primitiveFailed ].
+	^ array privateReduce: aBlock initial: anObject structure: aSymbol plan: aPlanOrNil
 ]

@@ -17,17 +17,50 @@ use mt_authority::{
     NAMED_SLOTS, RegionId, SubdivisionId,
 };
 use mt_conformance::RowTest;
-use mt_core::{LeaseIdx, Oop, Pid, ScopeIdx};
+use mt_core::{LeaseIdx, Oop, Pid, PoolId, ScopeIdx};
 use mt_heap::{Heap, HeapConfig};
 use mt_interp::Interpreter;
-use mt_ledger::{GrantClass, Holder, LeaseKind, Plan};
+use mt_ledger::{GrantClass, Holder, LeaseKind, Plan, ScopeInit, ScopeKind, Topology};
+use std::sync::Arc;
+use std::sync::atomic::AtomicBool;
 
 const MODULE: &str = "lease_rows";
 
-/// The holder of position `n` of one structured operation (an invocation: its pid is read from
-/// the leases it holds, so no child record is needed).
-fn invocation(n: u32) -> Holder {
-    Holder::Invocation(ScopeIdx::new(0, 0), n)
+/// The structured operation whose invocations hold the leases: a parallel collection of five
+/// positions owned by pid 1, its pid block starting at 10, so position `n` is pid `10 + n` — an
+/// invocation's pid is read from its operation's scope record (`Ledger::invocation_pid`, WS-F3).
+/// The test drives no member: the record only names the holders.
+fn collection_of_five(interp: &Interpreter) -> ScopeIdx {
+    let mut reservation = interp
+        .ledger
+        .reserve(Plan {
+            scopes: 1,
+            ..Plan::default()
+        })
+        .unwrap();
+    interp.ledger.accept_scope(
+        &mut reservation,
+        ScopeInit {
+            kind: ScopeKind::Collect,
+            owner: Pid(1),
+            owner_actor: None,
+            band: 1,
+            pool: PoolId::DEFAULT,
+            cancel: Arc::new(AtomicBool::new(false)),
+            base_pid: Pid(10),
+            topology: Topology::collection(5),
+            credits: 0,
+            endpoints: Vec::new(),
+            handle: Oop::NULL,
+            results: Oop::NULL,
+            inputs: Oop::NULL,
+            minimal_failure: Oop::NULL,
+            minimal_cancellation: Oop::NULL,
+            callable: Oop::NULL,
+            bindings: Oop::NULL,
+            receiver: Oop::NULL,
+        },
+    )
 }
 
 /// Accepts `requests` issued by `issuer` for the invocation holders `holders` (one each, in
@@ -84,6 +117,8 @@ fn nested_return_allocates_nothing() {
     RowTest::new(MODULE, "nested_return_allocates_nothing").run(|| {
         let heap = Heap::new(HeapConfig::default());
         let interp = Interpreter::new(&heap);
+        let scope = collection_of_five(&interp);
+        let invocation = |n: u32| Holder::Invocation(scope, n);
         let region = interp.authority.create_region(Domain::Process(1));
         let root = SubdivisionId(interp.authority.root_tag(region).0);
         let mut owner = AuthorityContext::new(1, region, root);

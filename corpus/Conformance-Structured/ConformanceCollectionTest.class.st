@@ -47,7 +47,6 @@ ConformanceCollectionTest >> testEveryPositionIsADistinctLogicalProcess [
 	them holding the same object, answer four distinct Process references, none of them the
 	invoker's — under the reference executor, which runs them on its one worker, as under the
 	parallel one."
-	self skip: 'needs WS-F3.3 (ADR-018 N)'.
 	invoker := Processor activeProcess.
 	processes := #(#same #same #other #same) parallelCollect: [ :each | Processor activeProcess ].
 	self assert: 4 equals: processes size.
@@ -66,7 +65,6 @@ ConformanceCollectionTest >> testACallbacksIdentityAndPidAreStableAcrossAPark [
 	acceptance on, never reused): each callback names itself, reads its pid from
 	RuntimeDiagnostics processes, parks in a sleep and looks again — the same Process and the same
 	pid —; the four pids are pairwise distinct and none is the invoker's."
-	self skip: 'needs WS-F3.3 (ADR-018 N)'.
 	Processor activeProcess name: 'invoker005'.
 	invokerPid := ConformanceStructuredCase pidOfProcessNamed: 'invoker005'.
 	pids := (1 to: 4) parallelCollect: [ :i |
@@ -98,7 +96,6 @@ ConformanceCollectionTest >> testACallbackObservingACancelledFutureCancelsTheOpe
 	cleanups if they had started; the operation delivers cancellation to its invoker — a task the
 	test never cancels — which never reaches the statement after the operation. Its outcome is a
 	cancellation, not a failure."
-	self skip: 'needs WS-F3.3 (ADR-018 N)'.
 	log := self newLog.
 	cancelled := self cancelledFuture.
 	invoker := Task execute: [
@@ -129,7 +126,6 @@ ConformanceCollectionTest >> testCancellationOnlyCollectAnswersNothingAndSignals
 	and 3 answer 10 and 30, position 2 observes a cancelled future. The invoker's parallelCollect:
 	answers nothing — neither #(10 nil 30) nor any other Array — and signals nothing its Error
 	handler would see; it delivers cancellation, which unwinds the invoker."
-	self skip: 'needs WS-F3.3 (ADR-018 N)'.
 	log := self newLog.
 	cancelled := self cancelledFuture.
 	invoker := Task execute: [
@@ -158,7 +154,6 @@ ConformanceCollectionTest >> testCancellationOnlyDoNeverReportsSuccess [
 	it deliver cancellation; ADR-018 F.1, F.4): position 2 of a parallelDo: observes a cancelled
 	future. The operation never answers its receiver — the corpus's successful completion value —
 	and signals no failure; it delivers cancellation to the invoker."
-	self skip: 'needs WS-F3.3 (ADR-018 N)'.
 	log := self newLog.
 	cancelled := self cancelledFuture.
 	invoker := Task execute: [
@@ -188,7 +183,6 @@ ConformanceCollectionTest >> testACancelledFoldNodeSubstitutesNothing [
 	delivers cancellation; the nodes that ran received exactly the recurrence's arguments — 0 and
 	1, then 1 and 2 — and the nodes of inputs 3 and 4, which depended on the cancelled one, never
 	ran: nothing received the initial value again or a substitute accumulator."
-	self skip: 'needs WS-F3.4 (ADR-018 N)'.
 	log := self newLog.
 	cancelled := self cancelledFuture.
 	invoker := Task execute: [
@@ -206,7 +200,7 @@ ConformanceCollectionTest >> testACancelledFoldNodeSubstitutesNothing [
 { #category : #tests }
 ConformanceCollectionTest >> testACancelledTreeNodeSubstitutesNothing [
 	<conforms: 'F-34.3-070'>
-	| fixedLog associativeLog cancelled fixed associative |
+	| fixedLog fixedNodeLog associativeLog associativeNodeLog cancelled fixed associative |
 	"§34.3 'cancellation of a required reduction node without substituting an identity or
 	operand' (§12.3: the leaves are initial, then the inputs, paired left to right, an unpaired
 	last one promoted; §12.4: the associative contract selects such a tree in M4; §12.7; ADR-018
@@ -215,22 +209,24 @@ ConformanceCollectionTest >> testACancelledTreeNodeSubstitutesNothing [
 	reduction deliver cancellation, and every node that ran received two leaves as its operands:
 	(2, 3), and (0, 1) if it ran before it was cancelled. No node received the initial value in
 	place of the missing result, and no dependent node — the one pairing 1 with 5, the root —
-	ran."
-	self skip: 'needs WS-F3.4 (ADR-018 N)'.
+	ran. The node (2, 3) logs into a log of its own and every other node into another, so that
+	no two nodes that can run at once append to one log (an append is three cell accesses)."
 	fixedLog := self newLog.
+	fixedNodeLog := self newLog.
 	associativeLog := self newLog.
+	associativeNodeLog := self newLog.
 	cancelled := self cancelledFuture.
 	fixed := Task execute: [
 		#(1 2 3 4)
 			parallelReduceFixed: [ :left :right |
-				ConformanceStructuredCase logEntry: left -> right in: fixedLog.
+				ConformanceStructuredCase logEntry: left -> right in: (left = 2 ifTrue: [ fixedNodeLog ] ifFalse: [ fixedLog ]).
 				left = 2 ifTrue: [ cancelled value ].
 				left + right ]
 			initial: 0 ].
 	associative := Task execute: [
 		#(1 2 3 4)
 			parallelReduce: [ :left :right |
-				ConformanceStructuredCase logEntry: left -> right in: associativeLog.
+				ConformanceStructuredCase logEntry: left -> right in: (left = 2 ifTrue: [ associativeNodeLog ] ifFalse: [ associativeLog ]).
 				left = 2 ifTrue: [ cancelled value ].
 				left + right ]
 			initial: 0 ].
@@ -238,9 +234,9 @@ ConformanceCollectionTest >> testACancelledTreeNodeSubstitutesNothing [
 	self settle: associative observation.
 	self assert: fixed observation isCancelled.
 	self assert: associative observation isCancelled.
+	{ fixedNodeLog. associativeNodeLog } do: [ :log | self assert: { 2 -> 3 } equals: (self entriesOf: log) ].
 	{ fixedLog. associativeLog } do: [ :log |
-		self assert: ((self entriesOf: log) includes: 2 -> 3).
-		self assert: ((self entriesOf: log) allSatisfy: [ :each | each = (0 -> 1) or: [ each = (2 -> 3) ] ]) ]
+		self assert: ((self entriesOf: log) allSatisfy: [ :each | each = (0 -> 1) ]) ]
 ]
 
 { #category : #tests }
@@ -256,7 +252,6 @@ ConformanceCollectionTest >> testEmptyOperationsSucceedWhileARequestIsMasked [
 	cleanup every empty structured operation succeeds: parallelCollect: and
 	parallelCollectTransfer: answer an empty Array, parallelDo: its receiver, the three reductions
 	their initial value 7, a scope without forks its body's value. The request stays pending."
-	self skip: 'needs WS-F3.1, WS-F3.3, WS-F3.4 and WS-F3.5 (ADR-018 N)'.
 	log := self newLog.
 	flag := self newFlag.
 	task := Task execute: [
@@ -292,7 +287,6 @@ ConformanceCollectionTest >> testEmptyOperationsDeliverADeliverableRequest [
 	(the safepoint poll at sends, §8.2), so this leg cannot tell the operation's own point from
 	the send before it; what it pins is that no empty operation answers once a request is
 	deliverable, while the masked leg pins that a pending request does not defeat success."
-	self skip: 'needs WS-F3.1, WS-F3.3, WS-F3.4 and WS-F3.5 (ADR-018 N)'.
 	ConformanceStructuredCase emptyOperationKinds do: [ :entry | | handoff task |
 		handoff := SharedStorage size: 2 initial: nil.
 		task := Task execute: [
