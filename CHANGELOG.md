@@ -660,6 +660,12 @@ once 0.1.0 is cut at milestone M7.
     `HttpServerTest`, the subscription, the inspector and `server.stop` in `ToolSessionTest`;
     `serve.rs` stops the server three ways and checks `/dev/null` stops nothing; 665 corpus
     tests (656 passing, 9 skipped).
+- **Milestone M3 complete (2026-10-18)**: spec stage 3 under both executors — actors with turn
+  authority and non-reentrant exclusion, requests, bounded mailboxes with waiting admission,
+  transfer envelopes, the §15.7 lifecycle, wait-chain diagnostics, idle actors in the image, the
+  system services and the web listener as actors with a clean stop and an actor inspector; every
+  stage-1 to stage-3 conformance row passing in reference mode and over a 1000-seed parallel
+  soak (ADR-017, "Verification at M3's close"). `manytalk serve --help` describes the clean stop.
 
 ### Changed
 

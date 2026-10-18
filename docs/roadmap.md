@@ -32,7 +32,7 @@ and the production VM must agree on every row.
 | [M0 Foundation](#m0-foundation) | — | S | done (2026-10-17) |
 | [M1 Executable reference core](#m1-executable-reference-core) | 1 | XL | done (2026-10-17) |
 | [M2 Scheduler and independent concurrency](#m2-scheduler-and-independent-concurrency) | 2 | L | done (2026-10-18) |
-| [M3 Actors](#m3-actors) | 3 | M | in progress (started 2026-10-18) |
+| [M3 Actors](#m3-actors) | 3 | M | done (2026-10-18) |
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | planned |
 | [M5 Transactions](#m5-transactions) | 5 | L | planned |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | planned |
@@ -317,6 +317,17 @@ pipe or socket; never `/dev/null`) and the `server.stop` operation, exit 0; the 
 (`diag.actors`, `diag.waitChains`, the Actors section of the processes tool with cycles
 highlighted, `tools/browser_check.py --actor-cycle`); `transcriptTake` retired; `SharedDictionary`'s
 single writer documented beside the actor-owned dictionary as the multi-writer pattern. 665 tests: 656 passed, 9 skipped.
+
+Status: **done 2026-10-18.** Every stage-1 to stage-3 row (98) passes under both executors, and
+the stage-3 gate (`--stage 3 --require-mode reference,parallel --require-soak 1000`) passed on
+main after the merges of WS-A4, WS-D3, WS-K1 and WS-E4: the whole suite is 665 tests, 656
+passing and 9 skipped, under each executor; the soak selection of 297 tests passed 1000 parallel
+seeds in 51 minutes (1.25 GB peak; actor records live for the session, ADR-017 open question 4);
+the fault-injection build's 65 tests passed 1000 seeds; `cargo test -p manytalk --test serve`
+(7), the browser checks (single tab, two tabs, an actor cycle highlighted in the Actors section)
+and the seed-7 scheduler trace are unchanged or green (`docs/conformance.md`, "At M3's close").
+ADR-017 stays Proposed until the owner's acceptance review; its open questions' defaults apply,
+and the streams' owner questions are collected in its "Verification at M3's close".
 
 Exit: "actor waits with active-turn exclusion" and the six "Actors" bullets; §34.1 isolation;
 Companion §6 mailbox bullets.

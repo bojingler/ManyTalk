@@ -169,9 +169,12 @@ Usage: manytalk serve [--image <image>] [--port <n>] [--assets-dir <dir>]
 Loads the image (default build/kernel.mtimage, built from corpus/ when it does not exist),
 starts the image's web server (WebTools, ADR-008) on 127.0.0.1 with a fresh session token,
 prints one line `serving http://127.0.0.1:<port>/?token=<token>` — the URL to open in a browser;
-the token is shown nowhere else — and serves the browser, workspace, transcript and processes tools until the
-process is ended with Ctrl-C. The server never binds any other address. Transcript output is
-shown in the browser, not on the terminal.
+the token is shown nowhere else — and serves the browser, workspace, transcript and processes tools
+until it is stopped. A clean stop (exit status 0) comes from a line `stop` or the end of standard
+input when standard input is a terminal, a pipe or a socket (never /dev/null or a file, so a server
+started in the background with `< /dev/null` keeps running), or from the page's Stop server button
+(the `server.stop` operation); Ctrl-C ends the process at once. The server never binds any other
+address. Transcript output is shown in the browser, not on the terminal.
 
 Options:
   --image <image>            the image to load

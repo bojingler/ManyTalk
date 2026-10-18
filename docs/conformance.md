@@ -960,9 +960,11 @@ MT_RESULTS=build/rust.json cargo test -p mt-conformance --test ledger_rows
     --filter HandOverTest --filter SharedCellLitmusTest --filter TaskSchedulingTest \
     --filter RuntimeTablesTest --filter ReferenceFreeValueTest --filter ExportProjectionTest \
     --filter Conformance-Actors --filter ActorTest --filter PrimitiveBarrierTest \
+    --filter TranscriptServiceTest --filter SystemChangeNotifierTest \
     --coverage -o build/results-soak.json
-./target/fi/release/manytalk test --parallel --seeds 1..1000 --filter ConformanceExhaustionTest \
-    --filter ExportProjectionTest --coverage -o build/results-fi-soak.json
+./target/fi/release/manytalk test --parallel --seeds 1..1000 --ledger-actors 200000 \
+    --filter ConformanceExhaustionTest --filter ExportProjectionTest --filter ActorTest \
+    --coverage -o build/results-fi-soak.json
 MT_RESULTS=build/results-soak.json MT_SOAK_SEEDS=1000 cargo test -p mt-conformance --test ledger_rows
 # 4. The gate: both executors, every row of stages 1 to 3, every test over 1000 seeds
 python3 tools/conformance_results.py build/results.json build/results-fi.json build/rust.json \
@@ -998,6 +1000,17 @@ and WS-D3 (2026-10-18), the whole suite is 634 tests, 625 passing and 9 skipped,
 executor; the extended selection — 274 tests with A4.7's `ActorTest` (45) — took 161 s for 200
 seeds, the gate passing at `--require-soak 200` (98 and 87 rows); C-6-008's acceptance-first order
 passes 40 parallel seeds under `MANYTALK_GC_STRESS` 3 and 7 each.
+
+**At M3's close** (integrator, 2026-10-18; main after the merges of WS-A4, WS-D3, WS-K1 and
+WS-E4). The whole suite is 665 tests, 656 passing and the 9 fault-injection tests skipped, under
+each executor (86 s each). The soak selection above — 297 tests, with WS-K1's
+`PrimitiveBarrierTest` and the services' `TranscriptServiceTest` and `SystemChangeNotifierTest` —
+passed 1000 parallel seeds under 15 workers in 3056 s (288 passing, 9 skipped) with a peak
+resident size of 1.25 GB; both figures grow with the actor records the session keeps (ADR-017
+open question 4; M2's 182-test soak took 533 s and 333 MB). The fault-injection build's 65 tests,
+`ActorTest` among them, passed 1000 seeds in 325 s; the Rust rows passed with
+`MT_SOAK_SEEDS=1000`; the gate passed with all 98 rows of stages 1 to 3 at `--require-soak 1000`,
+and the 87 of stage 2.
 
 `PrimitiveBarrierTest` (WS-K1; ADR-002, the note on primitives) joined the extended selection. Its
 9 tests check that the primitives receiving application storage — value completion, the

@@ -1292,6 +1292,37 @@ documentation. The suite grows to 665 tests, 656 passed and 9 skipped under each
 3. Should the default reporter also cover actors spawned before the `Transcript` service, which
    needs a runtime-side default (a registered reporter, resolved at report time)?
 
+## Verification at M3's close (integrator, 2026-10-18)
+
+Main after the merges of WS-A4 (a4ed8c1), WS-D3 (c8124a0), WS-K1 (d09646b) and WS-E4 (3cd688f):
+`scripts/check.sh` green; the whole suite 665 tests, 656 passing, 9 skipped, under `manytalk test`
+and `manytalk test --parallel --timeout 120`; the seed-7 scheduler trace unchanged; `cargo test -p
+manytalk --test serve` 7 of 7; the fault-injection build's `ConformanceExhaustionTest` 7 of 7 and
+`ActorTest` 45 of 45; the Rust rows; `tools/browser_check.py` single, `--two-tabs` (the second tab
+answered in 47 ms while the first evaluated for 3.5 s) and `--actor-cycle` (both actors and the
+cycle highlighted) against a server of its own; the soak selection of `docs/conformance.md` (297
+tests) over 1000 parallel seeds in 3056 s with a 1.25 GB peak, the fault-injection build's 65
+tests over 1000 seeds, and the stage-3 gate at `--require-soak 1000`: 98 of 98 rows (stage 2: 87
+of 87). The image carries three idle actors (`Transcript`, `SystemChangeNotifier` and
+`Kernel-Tests`' `'persisted'`).
+
+The owner questions the streams raised, beside the open questions below (defaults apply):
+
+- **Actor records** (open question 4; WS-A4, WS-D3, WS-E4): records are never freed, so a session
+  spawns at most `--ledger-actors` actors (4096 by default), `RuntimeDiagnostics actors` grows
+  with the session — the stage-3 soak is quadratic in its seeds and needs `--ledger-actors
+  200000` — and a long-running server keeps every actor spawned from its workspace.
+- **Persisting more regions** (WS-A4): sealed, escrowed and `OwnedRegion create` regions refuse the
+  save; keeping region ids and units in the image would admit them.
+- **Closing a restored actor** (WS-A4): only its own turns may; a restore grants nothing else.
+- **The deadlock report's wording** (WS-A4): the scheduler's text followed by `; wait chains: …`.
+- **The `'persisted'` test actor in the kernel image** (WS-A4).
+- **The unused `actor_reference::STATE` slot** (WS-A4): remove at the next layout bump.
+- **An `#actorClosed` checkpoint** after the transition, and per-turn roles for scripts (WS-D3).
+- **A flag for a terminal standard input** instead of `< /dev/null`, **the listener's 250 ms
+  slices** (four turns a second when idle), and **a runtime default reporter** for actors spawned
+  before the `Transcript` service (WS-E4).
+
 ## Open questions (defaults apply until the owner decides)
 
 1. **Admission behaviour per send?** Default: declared per mailbox (`ActorSpec admission:`,
