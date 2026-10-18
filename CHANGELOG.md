@@ -513,6 +513,13 @@ once 0.1.0 is cut at milestone M7.
   parallel soak. The owner accepted the futures criterion as met for bodies of 100 µs and more
   and for 10 µs bodies created in parallel; making a future cheaper moves to M4's parallel
   collections (ADR-011, "Owner decisions at M2's close").
+- M3 design round (2026-10-18): ADR-017 (Proposed) fixes the actor runtime interfaces —
+  the actor table and home regions in `Domain::Actor`, `ActorReference`, `ActorControl`, turn
+  authority in the `AuthorityContext`, messages as child records whose turn processes start
+  lazily (structural exclusion), acceptance per §15.2 with transfer envelopes, rejecting and
+  waiting admission, requests answering a `Task`, the lifecycle of §15.7, wait-chain diagnostics
+  (§31.1), idle actors in the image (layout version 3), the services as actors, the clean stop of
+  the web server, the stage-3 gate and the work streams of M3.
 
 ### Changed
 

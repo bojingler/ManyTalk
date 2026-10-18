@@ -32,7 +32,7 @@ and the production VM must agree on every row.
 | [M0 Foundation](#m0-foundation) | — | S | done (2026-10-17) |
 | [M1 Executable reference core](#m1-executable-reference-core) | 1 | XL | done (2026-10-17) |
 | [M2 Scheduler and independent concurrency](#m2-scheduler-and-independent-concurrency) | 2 | L | done (2026-10-18) |
-| [M3 Actors](#m3-actors) | 3 | M | planned |
+| [M3 Actors](#m3-actors) | 3 | M | in progress (started 2026-10-18) |
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | planned |
 | [M5 Transactions](#m5-transactions) | 5 | L | planned |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | planned |
@@ -238,6 +238,22 @@ by the boundary engine and exported as `#completedValue` without a walk) and dec
 projections (`#exportProjection`, the field kind `#projection`, the kernel collections' built-in
 projections, `ProjectedDescription`), tested under both executors. ADR-016's describers wait for
 M5a's enforced effect classes and are built only on request.
+
+Progress (2026-10-18): started with a design round. ADR-017 (Proposed) fixes the actor runtime
+interfaces: an actor is a ledger record with a home region in `Domain::Actor`, a shareable
+`ActorReference` and an owner-bound `ActorControl`; every accepted message is a child record whose
+turn process materialises only when the turn starts, so exclusion is structural (a queued
+message has no process to help or inline); acceptance follows §15.2 under the actor's lock, inside
+a world stop when the message carries transfer envelopes; mailboxes declare a capacity and
+rejecting (`MailboxFull`) or waiting admission with a FIFO hand-off; requests answer a `Task`
+(withdrawal before turn start, cooperative cancellation after); lifecycle `Accepting` →
+`Closing` → `Terminated` in the seven steps of §15.7; `RuntimeDiagnostics actors` and
+`waitChains` present known edges and cycles (§31.1); idle actors are saved in the image (runtime
+layout version 3). Round 1: WS-A4 (the actor core, slices A4.0–A4.7) beside WS-V (ADR-016 §2–3);
+round 2: WS-D3 (stage-3 conformance, example 6) and WS-E4 (`Transcript`,
+`SystemChangeNotifier` and the web listener as actors, the clean stop, the actor inspector);
+round 3: the soak and the stage-3 gate (`--stage 3 --require-mode reference,parallel
+--require-soak 1000`).
 
 Exit: "actor waits with active-turn exclusion" and the six "Actors" bullets; §34.1 isolation;
 Companion §6 mailbox bullets.

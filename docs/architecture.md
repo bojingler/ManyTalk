@@ -215,6 +215,19 @@ through `TransferReceiver` (`claim_escrow`), abandoned into managed discard (`di
 abandoned with its unit discarded when the recipient terminates; the cancellation capability is
 a bearer handle over the child record. Settlement proper still allocates nothing. The corpus protocol of H landed with WS-C the same day: `SharedQueue`, `SharedDictionary`, `Generator` over a producer task, `TestRunner isolated`, `TransferResult build:` and `Context >> tempNames`.
 
+**M3 interfaces (ADR-017, Proposed).** The design round of milestone M3 fixes the actor runtime:
+an actor is a ledger record (the actor table) with a home region in `Domain::Actor`, one shareable
+`ActorReference` object (its identity) and an owner-bound `ActorControl`; turn authority is an
+`actor` field of the turn's `AuthorityContext`, admitted by the slow path of the barrier; every
+accepted message is a child record whose turn process materialises when the turn starts, so a
+queued message has no process and no scheduling decision can start it early (§13.1); acceptance
+follows §15.2 under the actor's lock, inside a world stop when transfer envelopes move regions into
+the actor; mailboxes reject (`MailboxFull`) or let senders wait with a FIFO hand-off (Companion
+§3); requests answer a `Task`; closing runs the seven steps of §15.7; `RuntimeDiagnostics actors`
+and `waitChains` present known wait edges and cycles (§31.1); idle actors travel in the image as a
+persisted root under their original region tags. `Transcript`, `SystemChangeNotifier` and the web
+listener become actors (ADR-014 §5), the listener with a clean stop.
+
 ## 5. Transactions (ADR-006)
 
 Instrumentation follows authority: only storage that two executions can hold authority over at
