@@ -2426,9 +2426,9 @@ allows was taken:
   visits per forgotten process, sixteen per reclaimed actor —, asked at the top of
   `Executor::run_one` (a few relaxed loads while nothing is due; `settle_from` is untouched), and
   is forced whenever a host forgets a process (`Executor::forget`), so `manytalk test` retires at
-  every test's end. *For the integrator:* WS-A6.1's guard that a region a live grant names does
-  not retire (`region_has_grants` in `retire_region`) moves into `AuthorityTables::retirable`,
-  which every batch consults.
+  every test's end. WS-A6's guard that a region a live grant names does not retire
+  (`region_has_grants`, in `retire_region` on its branch) lives in `AuthorityTables::retirable`
+  since main's 29d7707 was merged into WS-A7, so every batch consults it.
 - **Descriptors answer as before.** `regionIsSealed` answers `false` for a region id below the
   mark without a record (only unsealed regions retire). A `FootprintDescriptor` never leaves its
   owner's domain — a range holds its target, a subregion its members, a union its parts, all
