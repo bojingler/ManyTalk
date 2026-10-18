@@ -1419,15 +1419,33 @@ impl Interpreter {
 // (allocation leases, temporary footprints) fill them; the corpus already sends them.
 
 /// `BorrowLease >> return`, `AllocationLease >> return` (`leaseReturn`, ADR-018 B.6): the
-/// holder's explicit return, after every lease issued beneath it. Fails into its body until
+/// holder's explicit return, after every lease issued beneath it. An `AllocationLease`'s is
+/// WS-A8's (`crate::allocation::lease_return`); a `BorrowLease`'s fails into its body until
 /// WS-A6.
-pub fn lease_return(_: &mut Interpreter, _: &mut Heap, _: &mut Process, _: &PrimCall) -> Out {
+pub fn lease_return(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    if let Some(handle) = interp.allocation_lease_of(heap, call.receiver(process)) {
+        return crate::allocation::lease_return(interp, heap, process, call, handle);
+    }
     Ok(PrimResult::Fail)
 }
 
 /// `isReturned`, `footprint`, `destination`, `remainingRedelegationDepth` of a lease
-/// (`leaseState`, ADR-018 B.2, C.5). Fails into its body until WS-A6 and WS-A8.
-pub fn lease_state(_: &mut Interpreter, _: &mut Heap, _: &mut Process, _: &PrimCall) -> Out {
+/// (`leaseState`, ADR-018 B.2, C.5). An `AllocationLease`'s is WS-A8's
+/// (`crate::allocation::lease_state`); a `BorrowLease`'s fails into its body until WS-A6.
+pub fn lease_state(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    if let Some(handle) = interp.allocation_lease_of(heap, call.receiver(process)) {
+        return crate::allocation::lease_state(interp, heap, process, call, handle);
+    }
     Ok(PrimResult::Fail)
 }
 

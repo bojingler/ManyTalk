@@ -255,6 +255,10 @@ impl Session {
 struct Holding {
     pid: Pid,
     leases: Vec<LeaseIdx>,
+    /// The pin of the holder's receiver Array `[handles..., extra pins...]`.
+    receiver: usize,
+    /// The pins of the allocation leases' handles.
+    handles: Vec<usize>,
 }
 
 /// Accepts a plan for the not-yet-admitted `child` issued by the process `issuer_pid` (parked in
@@ -317,8 +321,11 @@ fn grant_and_admit(
         pins.push(s.interp.pinned().len());
         s.interp.pinned().push(handle);
     }
+    let handles = pins.clone();
     pins.extend_from_slice(extra_pins);
     let receiver = s.array_for(&mut child, &pins);
+    let receiver_pin = s.interp.pinned().len();
+    s.interp.pinned().push(receiver);
     let method = s.interp.pinned()[method_pin];
     s.interp
         .continue_with(&s.heap, &mut child, receiver, method, &[])
@@ -341,7 +348,55 @@ fn grant_and_admit(
     Holding {
         pid: child_pid,
         leases,
+        receiver: receiver_pin,
+        handles,
     }
+}
+
+/// Admits a process without leases running the method pinned at `method_pin` on an Array of the
+/// pinned `pins`, and answers its pid.
+fn admit_plain(s: &mut Session, method_pin: usize, pins: &[usize]) -> Pid {
+    let mut process = s.interp.new_process(&mut s.heap).unwrap();
+    let receiver = s.array_for(&mut process, pins);
+    let method = s.interp.pinned()[method_pin];
+    s.interp
+        .continue_with(&s.heap, &mut process, receiver, method, &[])
+        .unwrap();
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    executor.admit(process).unwrap()
+}
+
+/// Pins `oop` and answers its pin.
+fn pin(s: &mut Session, oop: Oop) -> usize {
+    s.interp.pinned().push(oop);
+    s.interp.pinned().len() - 1
+}
+
+/// Runs the executor until `pid` settles or every process waits.
+fn run(s: &mut Session, pid: Pid) -> Run {
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    executor.run_until(pid, Some(50_000_000), None)
+}
+
+/// Releases the processes awaiting the checkpoint `name`.
+fn release(s: &mut Session, name: &str) {
+    assert_eq!(s.int(&format!("Checkpoint reach: #{name}. 0")), 0);
+}
+
+/// Whether `ctx` may read objects tagged `tag` (the slow path's verdict).
+fn reads(s: &Session, ctx: &AuthorityContext, tag: Tag) -> bool {
+    s.interp
+        .authority
+        .read()
+        .verdict(ctx, tag, Access::Read)
+        .is_ok()
+}
+
+/// The authority context of the process `pid`, waiting in the scheduler.
+fn context_of(s: &Session, pid: Pid) -> AuthorityContext {
+    s.sched
+        .with_process(pid, |p| p.authority.clone())
+        .expect("the process waits in the scheduler")
 }
 
 /// The checks of a Smalltalk Array of Booleans as a bit string, first element highest.
@@ -550,4 +605,376 @@ fn allocation_lease_scenario(stress: Option<u32>) {
         s.transcript()
     );
     let _ = SubdivisionId(0);
+}
+
+#[test]
+fn a_returned_descendant_consolidates_into_its_issuer() {
+    consolidation_scenario(None);
+}
+
+#[test]
+fn consolidation_survives_collector_stress() {
+    consolidation_scenario(Some(1));
+}
+
+/// ADR-018 C.1, C.4, B.4 (slice A8.2; §4.22.3–4.22.7, F-34.3-162 to F-34.3-165): the owner grants
+/// a builder a lease of depth 1, the builder (parked) issues a descendant lease to a grandchild,
+/// which allocates a node under it. While the descendant lease lives only the grandchild reaches
+/// the node — not the builder, not the owner —; the node is nevertheless an admissible result for
+/// the builder, which holds the lease it descends from (`validate_result`'s ancestry), and for the
+/// owner. When the grandchild settles its lease returns and the node consolidates into the
+/// builder's lease: the builder writes it, the owner is still excluded; when the builder settles,
+/// the owner reaches the whole surviving graph.
+fn consolidation_scenario(stress: Option<u32>) {
+    let mut s = Session::open(stress);
+    let (run0, owner_pid) = s.eval(&format!(
+        "| r m | \
+         r := OwnedRegion create. \
+         m := r allocateDuring: [ Array new: 1 ]. \
+         r registerRangeOf: m from: 1 length: 1. \
+         Checkpoint await: #owner. \
+         {{ ((m at: 1) at: 1) = 8. ((m at: 1) at: 1 put: 9; at: 1) = 9 }} {FOLD}"
+    ));
+    assert!(matches!(run0, Run::Deadlock(_)), "{run0:?}");
+    let region = s.owned_regions(owner_pid)[0];
+    let nil = s.interp.nil();
+    let nil_pin = pin(&mut s, nil);
+    // The builder: `self` is { its lease. the node, once handed over }.
+    let builder_method = s.compile(&format!(
+        "| lease checks | \
+         lease := self at: 1. \
+         checks := OrderedCollection new. \
+         checks add: lease remainingRedelegationDepth = 1. \
+         Checkpoint await: #b1. \
+         checks add: ([ (self at: 2) at: 1 ] on: OwnershipError do: [ :e | e return: #fault ]) == #fault. \
+         Checkpoint await: #b2. \
+         checks add: ((self at: 2) at: 1) = 7. \
+         checks add: (((self at: 2) at: 1 put: 8; at: 1) = 8). \
+         checks {FOLD}"
+    ));
+    let builder_pin = pin(&mut s, builder_method);
+    let builder = s.interp.new_process(&mut s.heap).unwrap();
+    let builder_pid = Pid(builder.pid);
+    let destination = s.region_descriptor(region);
+    let b = grant_and_admit(
+        &mut s,
+        owner_pid,
+        builder,
+        vec![],
+        vec![AllocationGrantRequest::into(builder_pid, region).with_depth(1)],
+        destination,
+        builder_pin,
+        &[nil_pin],
+    );
+    let l1 = b.leases[0];
+    assert!(matches!(run(&mut s, builder_pid), Run::Deadlock(_)));
+    // The grandchild, under a lease the parked builder redelegates (default depth 0).
+    let grandchild_method = s.compile(
+        "| lease node | \
+         lease := self at: 1. \
+         node := lease allocateDuring: [ Array new: 1 ]. \
+         node at: 1 put: 7. \
+         self at: 2 put: node. \
+         Checkpoint await: #g. \
+         lease remainingRedelegationDepth",
+    );
+    let grandchild_pin = pin(&mut s, grandchild_method);
+    let grandchild = s.interp.new_process(&mut s.heap).unwrap();
+    let grandchild_pid = Pid(grandchild.pid);
+    let destination = s.region_descriptor(region);
+    let g = grant_and_admit(
+        &mut s,
+        builder_pid,
+        grandchild,
+        vec![],
+        vec![AllocationGrantRequest::from_lease(grandchild_pid, l1)],
+        destination,
+        grandchild_pin,
+        &[nil_pin],
+    );
+    let l2 = g.leases[0];
+    assert_eq!(
+        s.interp.ledger.lease(l2).unwrap().parent,
+        Some(l1),
+        "the lease tree"
+    );
+    assert!(matches!(run(&mut s, grandchild_pid), Run::Deadlock(_)));
+    // The node, handed to the builder and to the owner as structured results would be.
+    let t = Trusted::primitive();
+    let receiver = s.interp.pinned()[g.receiver];
+    let node = read_slot_trusted(&s.heap, receiver, 1, t).unwrap();
+    let node_tag = s.heap.tag(node);
+    let fresh2 = s
+        .interp
+        .authority
+        .read()
+        .allocation_lease(l2)
+        .unwrap()
+        .fresh;
+    assert_eq!(node_tag, fresh2.tag());
+    let (owner_ctx, builder_ctx, grandchild_ctx) = (
+        context_of(&s, owner_pid),
+        context_of(&s, builder_pid),
+        context_of(&s, grandchild_pid),
+    );
+    assert!(reads(&s, &grandchild_ctx, node_tag));
+    assert!(!reads(&s, &builder_ctx, node_tag), "F-34.3-162");
+    assert!(!reads(&s, &owner_ctx, node_tag));
+    let principal = |pid: Pid| mt_authority::Principal::process(pid.0);
+    assert_eq!(
+        mt_authority::validate_result(&s.heap, &s.interp.authority, node, principal(builder_pid)),
+        Ok(()),
+        "fresh storage descending from a lease the invoker holds (B.4, E.7)"
+    );
+    assert_eq!(
+        mt_authority::validate_result(&s.heap, &s.interp.authority, node, principal(owner_pid)),
+        Ok(()),
+        "the destination's own domain"
+    );
+    assert!(
+        mt_authority::validate_result(&s.heap, &s.interp.authority, node, principal(Pid(1 << 40)))
+            .is_err(),
+        "anyone else"
+    );
+    let builder_receiver = s.interp.pinned()[b.receiver];
+    write_slot_trusted(&mut s.heap, builder_receiver, 1, node, t).unwrap();
+    let mailbox = match s
+        .interp
+        .footprint_coverage(&s.heap, s.registration(region, 0))
+        .unwrap()
+        .coverage
+    {
+        Coverage::Range { target, .. } => target,
+        ref other => panic!("{other:?}"),
+    };
+    write_slot_trusted(&mut s.heap, mailbox, 0, node, t).unwrap();
+    // The builder faults on the node; the grandchild settles and its lease returns.
+    release(&mut s, "b1");
+    assert!(matches!(run(&mut s, builder_pid), Run::Deadlock(_)));
+    release(&mut s, "g");
+    assert_eq!(
+        run(&mut s, grandchild_pid),
+        Run::Done(Oop::small_integer(0).unwrap())
+    );
+    assert_eq!(s.interp.ledger.counts().leases, 1);
+    assert!(s.interp.authority.read().allocation_lease(l2).is_none());
+    assert!(
+        reads(&s, &builder_ctx, node_tag),
+        "consolidated (F-34.3-164)"
+    );
+    assert!(
+        !reads(&s, &owner_ctx, node_tag),
+        "until the outermost return (F-34.3-165)"
+    );
+    // The builder writes the consolidated node and settles: the owner reaches everything.
+    release(&mut s, "b2");
+    assert_eq!(
+        run(&mut s, builder_pid),
+        Run::Done(Oop::small_integer(0b1111).unwrap()),
+        "every builder check\n{}",
+        s.transcript()
+    );
+    assert_eq!(s.interp.ledger.counts().leases, 0);
+    assert!(reads(&s, &owner_ctx, node_tag));
+    release(&mut s, "owner");
+    assert_eq!(
+        run(&mut s, owner_pid),
+        Run::Done(Oop::small_integer(0b11).unwrap()),
+        "every owner check\n{}",
+        s.transcript()
+    );
+}
+
+#[test]
+fn an_explicit_return_waits_for_the_leases_issued_beneath_it() {
+    explicit_return_scenario(None);
+}
+
+#[test]
+fn an_explicit_return_survives_collector_stress() {
+    explicit_return_scenario(Some(1));
+}
+
+/// ADR-018 B.6, C.4 (slice A8.2; §4.16.1, §4.22.6): a builder returns its lease while a lease it
+/// redelegated lives. The return parks on `WaitReason::Lease` with cancellation masked; a
+/// cancellation requested meanwhile wakes it, is not delivered and does not abandon the return;
+/// once the grandchild has settled the return completes, and only then is the cancellation
+/// delivered — the builder's `ensure:` block finds the lease returned.
+fn explicit_return_scenario(stress: Option<u32>) {
+    let mut s = Session::open(stress);
+    let (run0, owner_pid) = s.eval("| r | r := OwnedRegion create. Checkpoint await: #owner. 0");
+    assert!(matches!(run0, Run::Deadlock(_)), "{run0:?}");
+    let region = s.owned_regions(owner_pid)[0];
+    let nil = s.interp.nil();
+    let nil_pin = pin(&mut s, nil);
+    let builder_method = s.compile(
+        "| lease | \
+         lease := self at: 1. \
+         Checkpoint await: #b1. \
+         [ lease return. self at: 2 put: #completed ] ensure: [ self at: 3 put: lease isReturned ]. \
+         #notCancelled",
+    );
+    let builder_pin = pin(&mut s, builder_method);
+    let builder = s.interp.new_process(&mut s.heap).unwrap();
+    let builder_pid = Pid(builder.pid);
+    let destination = s.region_descriptor(region);
+    let b = grant_and_admit(
+        &mut s,
+        owner_pid,
+        builder,
+        vec![],
+        vec![AllocationGrantRequest::into(builder_pid, region).with_depth(1)],
+        destination,
+        builder_pin,
+        &[nil_pin, nil_pin],
+    );
+    let l1 = b.leases[0];
+    assert!(matches!(run(&mut s, builder_pid), Run::Deadlock(_)));
+    let grandchild_method = s.compile(
+        "| node | node := (self at: 1) allocateDuring: [ Array new: 1 ]. Checkpoint await: #g. 0",
+    );
+    let grandchild_pin = pin(&mut s, grandchild_method);
+    let grandchild = s.interp.new_process(&mut s.heap).unwrap();
+    let grandchild_pid = Pid(grandchild.pid);
+    let destination = s.region_descriptor(region);
+    grant_and_admit(
+        &mut s,
+        builder_pid,
+        grandchild,
+        vec![],
+        vec![AllocationGrantRequest::from_lease(grandchild_pid, l1)],
+        destination,
+        grandchild_pin,
+        &[],
+    );
+    assert!(matches!(run(&mut s, grandchild_pid), Run::Deadlock(_)));
+    // The builder starts its return and waits for the grandchild's lease, masked.
+    release(&mut s, "b1");
+    assert!(matches!(run(&mut s, builder_pid), Run::Deadlock(_)));
+    let waiting = |s: &Session| {
+        s.sched
+            .with_process(builder_pid, |p| (p.wait_edge, p.cancel.mask_depth))
+            .unwrap()
+    };
+    assert_eq!(
+        waiting(&s),
+        (Some(mt_process::WaitReason::Lease(l1)), 1),
+        "parked on its own lease, cancellation masked (§4.16.1)"
+    );
+    assert_eq!(
+        s.interp.ledger.lease(l1).unwrap().state,
+        mt_ledger::LeaseState::Returning
+    );
+    // A cancellation request wakes it; the re-executed return parks again, undelivered.
+    s.sched
+        .with_process(builder_pid, |p| p.cancel.request())
+        .unwrap();
+    s.sched.wake(builder_pid);
+    assert!(matches!(run(&mut s, builder_pid), Run::Deadlock(_)));
+    assert_eq!(waiting(&s), (Some(mt_process::WaitReason::Lease(l1)), 1));
+    // The grandchild settles: its lease returns, the builder's return completes, and then the
+    // pending cancellation is delivered.
+    release(&mut s, "g");
+    assert_eq!(
+        run(&mut s, grandchild_pid),
+        Run::Done(Oop::small_integer(0).unwrap())
+    );
+    assert_eq!(
+        run(&mut s, builder_pid),
+        Run::Terminated(mt_process::Termination::Cancelled),
+        "the request stayed pending through the return (§4.16.1)\n{}",
+        s.transcript()
+    );
+    let t = Trusted::primitive();
+    let receiver = s.interp.pinned()[b.receiver];
+    assert_eq!(
+        read_slot_trusted(&s.heap, receiver, 2, t).unwrap(),
+        s.interp.true_object(),
+        "the cleanup ran after the return completed"
+    );
+    assert_eq!(s.interp.ledger.counts().leases, 0);
+    assert!(s.interp.authority.read().allocation_lease(l1).is_none());
+}
+
+#[test]
+fn an_allocation_lease_is_its_holders_alone() {
+    holder_scenario(None);
+}
+
+#[test]
+fn an_allocation_lease_is_its_holders_alone_under_collector_stress() {
+    holder_scenario(Some(1));
+}
+
+/// ADR-018 B.6, C.2, C.5 (slice A8.2; §4.16.1, §4.21.4, §4.22.3, §4.22.12.3; F-34.3-160): another
+/// process holding a copy of the handle can neither select, return nor inspect the lease; its
+/// holder inspects it, cannot return it while it is selected (`BorrowConflict`), returns it
+/// explicitly — after which its retained alias into its fresh storage faults, the storage being
+/// the destination owner's —, and returns it again as a no-op.
+fn holder_scenario(stress: Option<u32>) {
+    let mut s = Session::open(stress);
+    let (run0, owner_pid) = s.eval("| r | r := OwnedRegion create. Checkpoint await: #owner. 0");
+    assert!(matches!(run0, Run::Deadlock(_)), "{run0:?}");
+    let region = s.owned_regions(owner_pid)[0];
+    let destination = s.region_descriptor(region);
+    let destination_pin = pin(&mut s, destination);
+    let holder_method = s.compile(&format!(
+        "| lease node checks | \
+         lease := self at: 1. \
+         Checkpoint await: #holder. \
+         node := lease allocateDuring: [ Array new: 1 ]. \
+         checks := {{ \
+           lease isReturned not. \
+           lease remainingRedelegationDepth = 0. \
+           lease destination == (self at: 2). \
+           (lease allocateDuring: [ [ lease return. false ] on: BorrowConflict do: [ :e | e return: true ] ]). \
+           lease isReturned not. \
+           lease return == lease. \
+           lease isReturned. \
+           ([ node at: 1 ] on: OwnershipError do: [ :e | e return: #fault ]) == #fault. \
+           ([ lease allocateDuring: [ Array new: 1 ] ] on: OwnershipError do: [ :e | e return: #fault ]) == #fault. \
+           ([ lease remainingRedelegationDepth ] on: OwnershipError do: [ :e | e return: #fault ]) == #fault. \
+           lease return == lease. \
+           lease destination == (self at: 2) }}. \
+         checks {FOLD}"
+    ));
+    let holder_pin = pin(&mut s, holder_method);
+    let holder = s.interp.new_process(&mut s.heap).unwrap();
+    let holder_pid = Pid(holder.pid);
+    let destination = s.interp.pinned()[destination_pin];
+    let h = grant_and_admit(
+        &mut s,
+        owner_pid,
+        holder,
+        vec![],
+        vec![AllocationGrantRequest::into(holder_pid, region)],
+        destination,
+        holder_pin,
+        &[destination_pin],
+    );
+    // A copy of the handle in another process's hands (F-34.3-160): unusable.
+    let stranger_method = s.compile(&format!(
+        "| lease | lease := self at: 1. \
+         {{ ([ lease allocateDuring: [ Array new: 1 ] ] on: OwnershipError do: [ :e | e return: #fault ]) == #fault. \
+            ([ lease return ] on: OwnershipError do: [ :e | e return: #fault ]) == #fault. \
+            ([ lease isReturned ] on: OwnershipError do: [ :e | e return: #fault ]) == #fault. \
+            ([ lease remainingRedelegationDepth ] on: OwnershipError do: [ :e | e return: #fault ]) == #fault }} {FOLD}"
+    ));
+    let stranger_pin = pin(&mut s, stranger_method);
+    let stranger = admit_plain(&mut s, stranger_pin, &[h.handles[0]]);
+    assert_eq!(
+        run(&mut s, stranger),
+        Run::Done(Oop::small_integer(0b1111).unwrap()),
+        "every stranger check\n{}",
+        s.transcript()
+    );
+    assert_eq!(s.interp.ledger.counts().leases, 1, "the lease is untouched");
+    release(&mut s, "holder");
+    assert_eq!(
+        run(&mut s, h.pid),
+        Run::Done(Oop::small_integer(0b1111_1111_1111).unwrap()),
+        "every holder check (bit 11 first)\n{}",
+        s.transcript()
+    );
+    assert_eq!(s.interp.ledger.counts().leases, 0);
 }

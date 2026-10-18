@@ -773,6 +773,15 @@ once 0.1.0 is cut at milestone M7.
   primitives filling storage they allocate under a lease validate each stored reference
   (`shallowCopy`, array copies, `methodPragmas`), a refusal signalled as `BoundaryViolation`; a
   lease's holder completes a value it constructed in its fresh storage. `AllocationLeaseTest`.
+- M4 WS-A8 slice A8.2, redelegation and consolidation (ADR-018 C.1, C.4–C.5, B.6): a
+  `fromLease:` request is accepted from its source's holder only, at most at the source's depth
+  less one (`AllocationDelegationDepthExceeded` before acceptance), its fresh subdivision under the
+  source's and its record in the source's lease tree; a returned descendant's storage
+  consolidates into its issuer's lease, the outermost lease's into the destination and its
+  owner, and `validate_result` admits a descendant's nodes for the builder at any depth.
+  `AllocationLease >> return` (the holder only; `BorrowConflict` while selected; waiting for the
+  leases issued beneath it with cancellation masked until the return ends), `isReturned`,
+  `destination` and `remainingRedelegationDepth` work.
 
 - Occurrence-qualified schedule-script bindings (WS-D4, M4; ADR-018 I, D17):
   `ScheduleScript >> checkpoint:for:occurrence:` binds the *n*-th arrival of a role at a

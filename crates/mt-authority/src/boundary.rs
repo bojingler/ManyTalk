@@ -590,9 +590,11 @@ pub struct CoveredFootprint {
 /// shareable and protocol objects pass, and so does an identity object whose storage the invoker
 /// may then access: one of its own domain — its process's, or its actor's during a turn — or
 /// one whose storage a live grant the invoker holds covers (a subtree containing its
-/// subdivision, or a range of it; WS-A6), each without the walk descending. A child-private
-/// object fails. WS-A8 adds the fresh storage whose subdivision descends from a lease the
-/// invoker holds (the ancestry walk); callers never change.
+/// subdivision, or a range of it; WS-A6), each without the walk descending. That covers fresh
+/// storage too (WS-A8): an allocation lease's grant covers its fresh subdivision with everything
+/// beneath it, and a descendant lease's fresh subdivision hangs under its issuer's (C.1), so the
+/// ancestry walk over subdivision parents admits the nodes a redelegated descendant built — live
+/// or consolidated — for the builder at any depth (§4.22.7, §11.4). A child-private object fails.
 pub fn validate_result(
     heap: &Heap,
     tables: &crate::shared_tables::SharedTables,

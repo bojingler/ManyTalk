@@ -2141,6 +2141,56 @@ departures are listed per slice.
   the settlement returned both leases. `AllocationLeaseTest` (`Kernel-Tests`) covers the request
   values and the refusal of anything but a control or a lease as an allocation domain.
 
+**Slice A8.2 (2026-10-18): redelegation, consolidation, the explicit return and the ancestry
+walk.**
+
+- *Redelegation* (C.1, §4.22.2–4.22.4) is the `fromLease:` arm of `validate_allocations`: the
+  source must live and be held by the issuer, in its context (`OwnershipError` otherwise — a
+  copied or retained handle grants nothing, F-34.3-160); the default depth is the source's less
+  one, and a depth-0 source or a larger request is `DepthExceeded` before acceptance (the corpus
+  signals `AllocationDelegationDepthExceeded`, never memory exhaustion; §4.22.12.4); a quota on a
+  redelegation is `InvalidArgument`, the tree's quota being the owner's (§4.22.2). The destination
+  is inherited, the fresh subdivision hangs under the source's, and the ledger record, issued by
+  `Issuer::Lease(source)`, is the source's child in the lease tree, so returns are
+  descendant-first. Siblings do not decrease a depth (F-34.3-140).
+- *Consolidation* needed no code beyond A8.1's removal: the Rust tests and an executor scenario
+  walk a tree of depth 2 — the issuer excluded from a live descendant's storage, a descendant from
+  its issuer's, siblings from each other; a returned descendant's storage reachable by its issuer
+  but not by the owner; everything the owner's after the outermost return (F-34.3-161 to
+  F-34.3-165). Nothing is re-parented; every fresh subdivision stays where its acceptance put it.
+- *The ancestry walk of `validate_result`* needed none either: the allocation grant the invoker
+  holds covers its fresh subdivision and everything beneath it (WS-A6's `covers_sub`), and its
+  descendants' fresh subdivisions hang beneath it, so a builder at any depth receives the nodes
+  its descendants built, live or consolidated (§4.22.7, §11.4); the executor scenario checks the
+  builder, the owner and a stranger against a grandchild's node.
+- *The explicit return and the lease's state* (`leaseReturn`, `leaseState`, B.6, C.5) for an
+  `AllocationLease`; the primitives dispatch on the receiver's class and leave the `BorrowLease`
+  halves to WS-A6. The holder only (`OwnershipError`); `BorrowConflict` while the lease is
+  selected as the allocation domain. The return arrives at `#leaseReturnBeforeAcceptance` as it
+  begins and at `#leaseReturned` after it; while a lease issued beneath it lives it parks on
+  `WaitReason::Lease` of the returning lease (registered with `push_lease_waiter`, woken by the
+  last sub-lease's return). **Cancellation is masked from the moment the return begins until it
+  ends** (§4.16.1): the execution that moves the record to `Returning` raises the mask, and the
+  one that completes the return — a re-executed send finds the record `Returning` — lowers it; a
+  request arriving meanwhile wakes the process, is not delivered, and is delivered once the
+  return has ended. The holder's caches are flushed, the lease leaves its context, and the handle
+  reads returned (`LEASE` nil, `STATE` `#returned`); a second return is a no-op. `isReturned`
+  answers whether the grant is gone — a `Returning` lease has not returned yet —, and a returned
+  lease has no remaining depth to answer (`OwnershipError`: "a live allocation lease provides",
+  §4.22.12.3).
+- *WS-D4's questions* (stage4-plan, "Implementation notes (WS-D4)"): an ineligible destination
+  is `OwnershipError`, growth refused by a live grant `BorrowConflict`, a sealed destination
+  `RegionSealed`, a duplicate name `InvalidArgument` (the caller's check: the tables hold no
+  names) — as WS-D4 assumed; the others are answered with A8.3 and A8.4.
+- *Verification.* Rust tests: redelegation's depth, holder and quota rules and the
+  consolidation of a tree of depth 2 (`mt-authority`), an allocation lease tree's depths and its
+  leaf-first return (`mt-ledger`); executor scenarios, each also under collector stress at every
+  allocation: the consolidation chain owner → builder → grandchild with the result check; an
+  explicit return that waits for a descendant's lease, masked against a cancellation requested
+  meanwhile, whose `ensure:` block finds the lease returned before the cancellation is delivered;
+  a copied handle unusable by another process, and the holder's inspection, `BorrowConflict`
+  while selected, explicit return, faulting alias and second return.
+
 ## Implementation notes (WS-D4, round 1, 2026-10-18)
 
 WS-D4 branched from M4.0 (e26a62b) and builds the harness side of I and M: occurrence-qualified

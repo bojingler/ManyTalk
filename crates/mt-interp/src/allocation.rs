@@ -467,3 +467,147 @@ impl Interpreter {
         }
     }
 }
+
+/// The `leaseState` primitive for an `AllocationLease` (ADR-018 B.2, C.5; §4.22.12.3), by
+/// selector: `isReturned` — whether the lease's grant is gone —, `destination` — the destination
+/// region's `RegionDescriptor` —, `remainingRedelegationDepth` — the accepted remaining depth of a
+/// live lease. The designated holder only (`OwnershipError`, §7.5); a returned lease has no depth
+/// to answer (`OwnershipError`).
+pub(crate) fn lease_state(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &crate::PrimCall,
+    handle: LeaseHandle,
+) -> Result<crate::PrimResult, VmError> {
+    use crate::runtime::symbol_is;
+    if handle.holder.0 != process.pid {
+        return interp.signal_well_known_from_primitive(
+            heap,
+            process,
+            call,
+            well_known_classes::OWNERSHIP_ERROR,
+            "only the designated holder may use an allocation lease (§7.5)",
+        );
+    }
+    let depth = handle.lease.and_then(|lease| {
+        interp
+            .authority
+            .read()
+            .allocation_lease(lease)
+            .map(|record| record.depth)
+    });
+    let selector = call.selector(interp);
+    if symbol_is(heap, selector, b"isReturned") {
+        return Ok(crate::PrimResult::Return(interp.boolean(depth.is_none())));
+    }
+    if symbol_is(heap, selector, b"destination") {
+        return Ok(crate::PrimResult::Return(rt_slot(
+            heap,
+            call.receiver(process),
+            al::DESTINATION,
+        )?));
+    }
+    if symbol_is(heap, selector, b"remainingRedelegationDepth") {
+        return match depth {
+            Some(depth) => Ok(crate::PrimResult::Return(small(i64::from(depth)))),
+            None => interp.signal_well_known_from_primitive(
+                heap,
+                process,
+                call,
+                well_known_classes::OWNERSHIP_ERROR,
+                "the allocation lease has returned: it has no remaining depth (§4.22.12.3)",
+            ),
+        };
+    }
+    Ok(crate::PrimResult::Fail)
+}
+
+/// The `leaseReturn` primitive for an `AllocationLease` (ADR-018 B.6; §4.16.1, §4.21.9): the
+/// designated holder's explicit return (`OwnershipError` for anyone else). A lease the caller has
+/// selected as its allocation domain is `BorrowConflict` — the binding ends first. The return
+/// arrives at `#leaseReturnBeforeAcceptance`, makes the ledger record `Returning` (no new
+/// redelegation) and, while a lease issued beneath it lives, waits for it (`WaitReason::Lease`)
+/// with cancellation masked from the moment the return began until it ends (§4.16.1: "once return
+/// begins, cancellation cannot abandon it"); then the grant goes and the lease consolidates into
+/// its issuer's, or into the destination (C.4), allocation-free. The holder's caches are flushed,
+/// the lease leaves its context and the handle reads returned (`LEASE` nil, `STATE`
+/// `#returned`); the return arrives at `#leaseReturned`. A second return is a no-op.
+pub(crate) fn lease_return(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &crate::PrimCall,
+    handle: LeaseHandle,
+) -> Result<crate::PrimResult, VmError> {
+    use crate::LeaseReturn;
+    use crate::placeholders::global_names;
+    if handle.holder.0 != process.pid {
+        return interp.signal_well_known_from_primitive(
+            heap,
+            process,
+            call,
+            well_known_classes::OWNERSHIP_ERROR,
+            "only the designated holder may return an allocation lease (§4.16.1)",
+        );
+    }
+    let receiver = call.receiver(process);
+    let Some(lease) = handle.lease else {
+        return Ok(crate::PrimResult::Return(receiver));
+    };
+    if process
+        .authority
+        .alloc_stack
+        .iter()
+        .any(|s| s.lease == Some(lease))
+    {
+        return interp.signal_from_primitive(
+            heap,
+            process,
+            call,
+            global_names::BORROW_CONFLICT,
+            "an allocation lease selected as the allocation domain cannot return: the binding ends first (ADR-018 B.6)",
+        );
+    }
+    let state = interp.ledger.lease(lease).map(|info| info.state);
+    let resuming = state == Some(mt_ledger::LeaseState::Returning);
+    if state == Some(mt_ledger::LeaseState::Active)
+        && let Some(out) =
+            interp.runtime_checkpoint(heap, process, call, "leaseReturnBeforeAcceptance", true)
+    {
+        return out;
+    }
+    // A step answers Wait while a lease issued beneath this one lives, Returned (or
+    // AlreadyReturned, for a return another step completed) once it is done.
+    while let LeaseReturn::Wait(_) = interp.return_lease(lease) {
+        if !resuming {
+            // Once the return began it cannot be abandoned (§4.16.1): the mask stays raised
+            // across the wait and every re-execution until the return ends.
+            process.cancel.mask_depth += 1;
+        }
+        if interp.ledger.push_lease_waiter(lease, Pid(process.pid)) {
+            return Ok(crate::PrimResult::Park(mt_process::WaitReason::Lease(
+                lease,
+            )));
+        }
+        // Nothing lives beneath it any more: try again at once.
+        if !resuming {
+            process.cancel.mask_depth = process.cancel.mask_depth.saturating_sub(1);
+        }
+    }
+    if resuming {
+        process.cancel.mask_depth = process.cancel.mask_depth.saturating_sub(1);
+    }
+    // The holder's verdicts end with the lease (B.6: the returning holder flushes its caches).
+    process.authority.flush();
+    process.authority.leases.retain(|&l| l != lease);
+    let receiver = call.receiver(process);
+    rt_set_slot(heap, receiver, al::LEASE, interp.nil)?;
+    if let Some(returned) = interp.symbol_named(heap, "returned") {
+        rt_set_slot(heap, receiver, al::STATE, returned)?;
+    }
+    if let Some(out) = interp.runtime_checkpoint(heap, process, call, "leaseReturned", true) {
+        return out;
+    }
+    Ok(crate::PrimResult::Return(call.receiver(process)))
+}

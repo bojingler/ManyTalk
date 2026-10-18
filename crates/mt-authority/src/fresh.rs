@@ -945,4 +945,209 @@ mod tests {
         mt_heap::Roots::trace(&mut w.t, &mut |oop: &mut Oop| seen.push(*oop));
         assert!(seen.iter().all(|o| o.is_null()), "{seen:?}");
     }
+
+    /// The kind of `requests`' refusal when `issuer` asks for them.
+    fn refused(
+        w: &World,
+        issuer: &AuthorityContext,
+        mut requests: Vec<AllocationGrantRequest>,
+    ) -> AllocationRefusalKind {
+        w.t.validate_allocations(issuer, &mut requests, &[])
+            .unwrap_err()
+            .kind
+    }
+
+    #[test]
+    fn redelegation_is_bounded_by_the_source_depth_and_its_holder() {
+        // C.1, C.5 (§4.22.2–4.22.4, §4.22.12): a descendant's default depth is its source's less
+        // one and hangs its fresh subdivision under its source's; depth zero redelegates nothing
+        // (F-34.3-158), a larger request is refused before acceptance, siblings do not decrease
+        // a depth (F-34.3-140), and only the source's designated holder may redelegate it — a
+        // copied index is unusable (F-34.3-160). A quota belongs to the owner's request.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let (l1, f1) = w
+            .accept(
+                &owner,
+                vec![AllocationGrantRequest::into(Pid(7), w.region).with_depth(2)],
+                0,
+            )
+            .unwrap()[0];
+        let b = holder(7, &[l1]);
+        let (l2, f2) = w
+            .accept(&b, vec![AllocationGrantRequest::from_lease(Pid(8), l1)], 1)
+            .unwrap()[0];
+        let record = w.t.allocation_lease(l2).unwrap().clone();
+        assert_eq!(
+            (record.depth, record.parent, record.region),
+            (1, Some(l1), w.region)
+        );
+        assert_eq!(w.t.subdivision(f2.tag()).unwrap().parent, Some(f1));
+        // A sibling of l2 at the same default depth: siblings decrease nothing.
+        let (l2b, _) = w
+            .accept(&b, vec![AllocationGrantRequest::from_lease(Pid(9), l1)], 2)
+            .unwrap()[0];
+        assert_eq!(w.t.allocation_lease(l2b).unwrap().depth, 1);
+        assert_eq!(w.t.allocation_lease(l1).unwrap().depth, 2);
+        // Depth 0 below l2, then nothing below that.
+        let g = holder(8, &[l2]);
+        let (l3, f3) = w
+            .accept(
+                &g,
+                vec![AllocationGrantRequest::from_lease(Pid(10), l2).with_depth(0)],
+                3,
+            )
+            .unwrap()[0];
+        assert_eq!(w.t.subdivision(f3.tag()).unwrap().parent, Some(f2));
+        assert_eq!(
+            refused(
+                &w,
+                &holder(10, &[l3]),
+                vec![AllocationGrantRequest::from_lease(Pid(11), l3)]
+            ),
+            AllocationRefusalKind::DepthExceeded
+        );
+        assert_eq!(
+            refused(
+                &w,
+                &b,
+                vec![AllocationGrantRequest::from_lease(Pid(11), l1).with_depth(2)]
+            ),
+            AllocationRefusalKind::DepthExceeded,
+            "at most the source's depth less one"
+        );
+        assert_eq!(
+            refused(
+                &w,
+                &holder(99, &[l1]),
+                vec![AllocationGrantRequest::from_lease(Pid(11), l1)]
+            ),
+            AllocationRefusalKind::Category(ErrorCategory::OwnershipError),
+            "a copied lease index is not its holder's authority"
+        );
+        assert_eq!(
+            refused(
+                &w,
+                &holder(7, &[]),
+                vec![AllocationGrantRequest::from_lease(Pid(11), l1)]
+            ),
+            AllocationRefusalKind::Category(ErrorCategory::OwnershipError),
+            "the holder's pid without the lease in its context"
+        );
+        assert_eq!(
+            refused(
+                &w,
+                &b,
+                vec![AllocationGrantRequest::from_lease(Pid(11), l1).with_quota(10)]
+            ),
+            AllocationRefusalKind::InvalidArgument
+        );
+        assert_eq!(
+            refused(
+                &w,
+                &owner,
+                vec![AllocationGrantRequest::from_lease(Pid(11), l1)]
+            ),
+            AllocationRefusalKind::Category(ErrorCategory::OwnershipError),
+            "the destination's owner holds no lease to redelegate"
+        );
+        // A returned source redelegates nothing.
+        w.t.remove_grant(l3).unwrap();
+        assert_eq!(
+            refused(
+                &w,
+                &holder(10, &[l3]),
+                vec![AllocationGrantRequest::from_lease(Pid(11), l3).with_depth(0)]
+            ),
+            AllocationRefusalKind::Category(ErrorCategory::OwnershipError)
+        );
+    }
+
+    #[test]
+    fn fresh_storage_consolidates_into_the_issuing_lease_then_into_the_region() {
+        // C.4, §4.22.5–4.22.6 (F-34.3-161 to F-34.3-165): while a lease tree lives every fresh
+        // subdivision admits its own holder alone — the issuer is excluded from its descendants'
+        // storage, a descendant from its issuer's and a sibling from a sibling's —; a returned
+        // descendant's storage consolidates into its issuer's, and only the outermost return gives
+        // the destination owner the whole surviving footprint.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let (l1, f1) = w
+            .accept(
+                &owner,
+                vec![AllocationGrantRequest::into(Pid(7), w.region).with_depth(1)],
+                0,
+            )
+            .unwrap()[0];
+        let b = holder(7, &[l1]);
+        let tree = w
+            .accept(
+                &b,
+                vec![
+                    AllocationGrantRequest::from_lease(Pid(8), l1),
+                    AllocationGrantRequest::from_lease(Pid(9), l1),
+                ],
+                1,
+            )
+            .unwrap();
+        let ((l2, f2), (l3, f3)) = (tree[0], tree[1]);
+        let (g, s) = (holder(8, &[l2]), holder(9, &[l3]));
+        let admits = |w: &World, ctx: &AuthorityContext, f: SubdivisionId| {
+            [Access::Read, Access::Write]
+                .iter()
+                .all(|&op| w.t.verdict(ctx, f.tag(), op).is_ok())
+        };
+        let excluded = |w: &World, ctx: &AuthorityContext, f: SubdivisionId| {
+            [Access::Read, Access::Write]
+                .iter()
+                .all(|&op| w.t.verdict(ctx, f.tag(), op) == Err(AccessFault::Ownership))
+        };
+        assert!(admits(&w, &b, f1) && admits(&w, &g, f2) && admits(&w, &s, f3));
+        assert!(
+            excluded(&w, &b, f2),
+            "the issuer is excluded from a live descendant's storage"
+        );
+        assert!(
+            excluded(&w, &g, f1),
+            "a descendant gets nothing of its issuer's (§4.22.5)"
+        );
+        assert!(
+            excluded(&w, &s, f2) && excluded(&w, &g, f3),
+            "siblings exclude each other"
+        );
+        for f in [f1, f2, f3] {
+            assert!(excluded(&w, &owner, f));
+        }
+        // The descendant returns: its storage consolidates into its issuer's lease.
+        {
+            let _zone = mt_core::NoAllocZone::enter();
+            w.t.remove_grant(l2).unwrap();
+        }
+        assert!(
+            admits(&w, &b, f2),
+            "consolidated into the issuing lease (F-34.3-164)"
+        );
+        assert!(excluded(&w, &g, f2) && excluded(&w, &s, f2));
+        assert!(
+            excluded(&w, &owner, f2),
+            "the owner waits for the outermost return"
+        );
+        assert_eq!(w.t.fresh_storage_of(f2.tag()).map(|(l, _)| l), Some(l1));
+        // The other descendant, then the outermost lease.
+        w.t.remove_grant(l3).unwrap();
+        assert!(admits(&w, &b, f3));
+        w.t.remove_grant(l1).unwrap();
+        for f in [f1, f2, f3] {
+            assert!(
+                admits(&w, &owner, f),
+                "the whole surviving footprint (F-34.3-165)"
+            );
+            assert!(excluded(&w, &b, f));
+            assert_eq!(w.t.fresh_storage_of(f.tag()), None);
+        }
+        // Nothing moved: every fresh subdivision still hangs where its acceptance put it.
+        assert_eq!(w.t.subdivision(f2.tag()).unwrap().parent, Some(f1));
+        assert_eq!(w.t.subdivision(f1.tag()).unwrap().parent, Some(w.root));
+        assert_eq!(w.t.allocation_lease_count(), 0);
+    }
 }

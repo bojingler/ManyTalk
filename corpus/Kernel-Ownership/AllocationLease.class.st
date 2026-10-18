@@ -45,31 +45,35 @@ AllocationLease >> allocateDuring: aBlock [
 
 { #category : #returning }
 AllocationLease >> return [
-	"Return the lease once every lease issued beneath it has returned (§4.16.1, §4.22.6); the
-	holder only. Returning a lease selected as the allocation domain is BorrowConflict."
+	"Return the lease once every lease issued beneath it has returned (§4.16.1, §4.22.6): the
+	holder only (OwnershipError), waiting for the descendants with cancellation deferred until the
+	return ends; the storage it allocated consolidates into the issuing lease, or into the
+	destination and its owner. Returning a lease selected as the allocation domain is
+	BorrowConflict: the binding ends first. A second return is a no-op."
 	<primitive: #leaseReturn>
-	^ self error: 'AllocationLease return is not available yet (primitive #leaseReturn, ADR-018 B.6)'
+	^ self primitiveFailed
 ]
 
 { #category : #testing }
 AllocationLease >> isReturned [
-	"Whether the lease has returned."
+	"Whether the lease has returned (the holder only, as every message here)."
 	<primitive: #leaseState>
-	^ self error: 'AllocationLease isReturned is not available yet (primitive #leaseState, ADR-018 C)'
+	^ self primitiveFailed
 ]
 
 { #category : #accessing }
 AllocationLease >> destination [
 	"The RegionDescriptor of the destination region."
 	<primitive: #leaseState>
-	^ self error: 'AllocationLease destination is not available yet (primitive #leaseState, ADR-018 C)'
+	^ self primitiveFailed
 ]
 
 { #category : #accessing }
 AllocationLease >> remainingRedelegationDepth [
-	"The accepted remaining redelegation depth (§4.22.12.3), for the holder only."
+	"The accepted remaining redelegation depth (§4.22.12.3), for the holder only and while the
+	lease lives (OwnershipError otherwise). Creating siblings does not decrease it."
 	<primitive: #leaseState>
-	^ self error: 'AllocationLease remainingRedelegationDepth is not available yet (primitive #leaseState, ADR-018 C.5)'
+	^ self primitiveFailed
 ]
 
 { #category : #'temporary footprints' }

@@ -905,4 +905,59 @@ mod tests {
         assert_eq!(ledger.live_leases()[0].0, idx);
         assert_eq!(ledger.live_leases()[0].1.handle, handle);
     }
+
+    #[test]
+    fn allocation_lease_trees_keep_their_depths_and_return_leaves_first() {
+        // ADR-018 C.1, C.4–C.5 (WS-A8): an owner-issued allocation lease of depth 2, a
+        // redelegation of depth 1 beneath it and one of depth 0 beneath that, plus a sibling at
+        // the middle level. Each record keeps its accepted depth and its issuer; a nested return
+        // reaches the deepest leaf through first children, without a traversal stack, and every
+        // lease waits until nothing lives beneath it (§4.22.6).
+        let ledger = Ledger::default();
+        let mut r = ledger.reserve(plan(4)).unwrap();
+        let allocation = |holder: u64, parent: Option<LeaseIdx>, depth: u8| LeaseInit {
+            kind: LeaseKind::Allocation,
+            depth,
+            ..init(holder, parent)
+        };
+        let root = ledger.accept_lease(&mut r, allocation(60, None, 2));
+        let middle = ledger.accept_lease(&mut r, allocation(61, Some(root), 1));
+        let sibling = ledger.accept_lease(&mut r, allocation(62, Some(root), 1));
+        let leaf = ledger.accept_lease(&mut r, allocation(63, Some(middle), 0));
+        drop(r);
+        let info = |idx| ledger.lease(idx).unwrap();
+        assert_eq!(
+            (info(root).kind, info(root).depth, info(root).issuer),
+            (
+                LeaseKind::Allocation,
+                2,
+                Issuer::Owner {
+                    pid: Pid(1),
+                    actor: None
+                }
+            )
+        );
+        assert_eq!(
+            (info(leaf).depth, info(leaf).issuer, info(leaf).parent),
+            (0, Issuer::Lease(middle), Some(middle))
+        );
+        assert_eq!(ledger.lease_depth(leaf), Some(2));
+        // The order a descendant-first return takes from the root: sibling (the newest first
+        // child), then leaf, then middle, then the root itself.
+        let mut order = Vec::new();
+        {
+            let _zone = NoAllocZone::enter();
+            loop {
+                let next = ledger.deepest_first_descendant(root);
+                assert_eq!(ledger.begin_lease_return(next), ReturnStep::Ready);
+                assert!(ledger.finish_lease_return(next, |_| {}));
+                order.push(next);
+                if next == root {
+                    break;
+                }
+            }
+        }
+        assert_eq!(order, vec![sibling, leaf, middle, root]);
+        assert_eq!(ledger.counts().leases, 0);
+    }
 }
