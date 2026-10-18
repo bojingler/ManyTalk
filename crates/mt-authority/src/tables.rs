@@ -34,6 +34,65 @@ pub enum Domain {
     Runtime,
 }
 
+/// Who exercises authority in a structural operation (seal, registration, escrow publication;
+/// ADR-017 A.3): a logical process and, for a turn, the actor whose turn it runs. A principal
+/// holds a `Process(pid)` region it owns and, during a turn, every region of its actor's domain,
+/// so a turn may seal an actor-owned region for a transfer out (§14.3). A bare pid converts into
+/// the process principal.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct Principal {
+    /// The process.
+    pub pid: u32,
+    /// The actor whose turn the process runs, if any.
+    pub actor: Option<u32>,
+}
+
+impl Principal {
+    /// The principal of a process that runs no turn.
+    pub const fn process(pid: u32) -> Principal {
+        Principal { pid, actor: None }
+    }
+
+    /// The principal of an authority context (its process and its turn's actor).
+    pub fn of(ctx: &AuthorityContext) -> Principal {
+        Principal {
+            pid: ctx.pid,
+            actor: ctx.actor,
+        }
+    }
+
+    /// The domain fresh regions of this principal belong to: its actor's during a turn
+    /// (ADR-017 A.3: `OwnedRegion create` inside a turn creates an actor-owned region), its
+    /// process's otherwise.
+    pub fn domain(&self) -> Domain {
+        match self.actor {
+            Some(actor) => Domain::Actor(actor),
+            None => Domain::Process(self.pid),
+        }
+    }
+
+    /// Whether this principal holds authority over a region of `domain`.
+    pub fn holds(&self, domain: Domain) -> bool {
+        match domain {
+            Domain::Process(pid) => pid == self.pid,
+            Domain::Actor(actor) => self.actor == Some(actor),
+            _ => false,
+        }
+    }
+}
+
+impl From<u32> for Principal {
+    fn from(pid: u32) -> Principal {
+        Principal::process(pid)
+    }
+}
+
+impl From<&AuthorityContext> for Principal {
+    fn from(ctx: &AuthorityContext) -> Principal {
+        Principal::of(ctx)
+    }
+}
+
 /// Identifier of a region.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct RegionId(pub u32);
@@ -349,11 +408,13 @@ impl AuthorityTables {
             .is_some_and(|r| r.sealed.is_some())
     }
 
-    /// Whether the process `pid` owns `region` (§4.2: a process-owned region's baseline
-    /// authority is its owner).
-    pub fn owns(&self, pid: u32, region: RegionId) -> bool {
+    /// Whether `principal` owns `region` (§4.2: a process-owned region's baseline authority is
+    /// its owner; §14.1: an actor-owned region's is the actor's active turn). A bare pid is the
+    /// process principal.
+    pub fn owns(&self, principal: impl Into<Principal>, region: RegionId) -> bool {
+        let principal = principal.into();
         self.region(region)
-            .is_some_and(|r| r.domain == Domain::Process(pid))
+            .is_some_and(|r| principal.holds(r.domain))
     }
 
     /// Records the `RegionControl` object of `region` (a GC root of the tables).
@@ -387,6 +448,10 @@ impl AuthorityTables {
         let region = &self.regions[sub.region.0 as usize];
         match region.domain {
             Domain::Process(pid) if pid == ctx.pid => Ok(()),
+            // Turn authority (§14.1; ADR-017 A.3): only a context built by `for_turn` carries an
+            // actor, and it admits that actor's regions; a reference to the actor grants
+            // nothing.
+            Domain::Actor(actor) if ctx.actor == Some(actor) => Ok(()),
             Domain::Shared => Ok(()),
             // An alias into an escrowed or discarded unit fails before touching contents
             // (§4.19, §4.20.1; F-34.3-033; ADR-011 E.3): the quiescence handshake at escrow and
@@ -396,7 +461,11 @@ impl AuthorityTables {
         }
     }
 
-    fn structural_check(&self, principal: u32, region: RegionId) -> Result<(), ErrorCategory> {
+    fn structural_check(
+        &self,
+        principal: Principal,
+        region: RegionId,
+    ) -> Result<(), ErrorCategory> {
         if !self.owns(principal, region) {
             return Err(ErrorCategory::OwnershipError);
         }
@@ -420,9 +489,10 @@ impl AuthorityTables {
     /// quiescence handshake) together with the footprint record.
     pub fn register_subregion(
         &mut self,
-        principal: u32,
+        principal: impl Into<Principal>,
         parent: SubdivisionId,
     ) -> Result<(SubdivisionId, FootprintId), ErrorCategory> {
+        let principal = principal.into();
         let Some(parent_sub) = self.subdivision(parent.tag()) else {
             return Err(ErrorCategory::InvalidFootprint);
         };
@@ -442,13 +512,14 @@ impl AuthorityTables {
     /// holds the objects.
     pub fn register_range(
         &mut self,
-        principal: u32,
+        principal: impl Into<Principal>,
         region: RegionId,
         object_hash: u32,
         object_len: u32,
         first: u32,
         len: u32,
     ) -> Result<FootprintId, ErrorCategory> {
+        let principal = principal.into();
         if self.region(region).is_none() {
             return Err(ErrorCategory::InvalidFootprint);
         }
@@ -517,7 +588,12 @@ impl AuthorityTables {
 
     /// Unregisters `id` on behalf of `principal` (§4.13.5): `OwnershipError` for a non-owner,
     /// `InvalidFootprint` for an unknown, already invalid or union footprint.
-    pub fn unregister(&mut self, principal: u32, id: FootprintId) -> Result<(), ErrorCategory> {
+    pub fn unregister(
+        &mut self,
+        principal: impl Into<Principal>,
+        id: FootprintId,
+    ) -> Result<(), ErrorCategory> {
+        let principal = principal.into();
         let Some(record) = self.footprint(id) else {
             return Err(ErrorCategory::InvalidFootprint);
         };
@@ -534,7 +610,11 @@ impl AuthorityTables {
 
     /// Seals `region` for a transfer unit (§4.17.1): `OwnershipError` for a non-owner,
     /// `RegionSealed` when already sealed.
-    pub fn seal(&mut self, principal: u32, region: RegionId) -> Result<UnitId, ErrorCategory> {
+    pub fn seal(
+        &mut self,
+        principal: impl Into<Principal>,
+        region: RegionId,
+    ) -> Result<UnitId, ErrorCategory> {
         if !self.owns(principal, region) {
             return Err(ErrorCategory::OwnershipError);
         }
@@ -598,7 +678,7 @@ impl AuthorityTables {
         &mut self,
         region: RegionId,
         unit: UnitId,
-        principal: u32,
+        principal: impl Into<Principal>,
         endpoint: EndpointId,
     ) -> Result<(), ErrorCategory> {
         if !self.owns(principal, region) {

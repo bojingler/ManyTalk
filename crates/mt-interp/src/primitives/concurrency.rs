@@ -826,6 +826,7 @@ pub fn child_create(
             control_principal: Pid(process.pid),
             result_mode: endpoint.map_or(ResultMode::Repeated, ResultMode::Transfer),
             parent: process.child,
+            actor: None,
         },
     );
     drop(reservation);

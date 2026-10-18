@@ -6,7 +6,8 @@ given injection point (#beforeCompoundAcceptance, #afterChildAcceptance, #during
 #duringTransferCollectionAssembly, #duringNestedLeaseReturn, #afterLevel0EffectPublished,
 #duringAggregateConstruction) during the given operation (#childCreate, #endpointCreate,
 #escrowPublish, #claim, #abandon, #regionCreate, #sharedStorageCreate, #safeCallableCreate,
-#failureEncode, or #any) — evaluates the block and answers whether the governor fired, so an
+#failureEncode, the actor operations #actorSpawn, #actorSend and #actorTurn of ADR-017, or
+#any) — evaluates the block and answers whether the governor fired, so an
 injection test can never pass vacuously; the governor is removed on every exit of the block,
 exception or non-local return included. failAt:class:nth:during: is the form with operation #any.
 An unknown symbol or a non-positive nth signals InvalidArgument before any effect.

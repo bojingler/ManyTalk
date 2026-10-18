@@ -262,6 +262,26 @@ ownership domain, never a root set.
 - **Managed discard needs no enumeration** (§4.20): the region entry becomes `Discarded`, the
   endpoint record releases the root, and the collector reclaims what nothing reaches.
 
+## Amendment (ADR-017: turn authority, 2026-10-18)
+
+M3 slice A4.0 implements ADR-017 A.3 in this record's terms:
+
+- **`AuthorityContext.actor`** (`Option<u32>`, an `ActorId`) is set only by
+  `AuthorityContext::for_turn`; every other constructor leaves it `None`. The slow path
+  (`AuthorityTables::check`) gains one arm, `Domain::Actor(a) if ctx.actor == Some(a)`, before the
+  denials; the fast path and the dispatch order are unchanged, and a turn's caches start empty
+  because each turn is a fresh process (§13.2), so no verdict outlives a turn.
+- **`Principal`** (`mt_authority::tables`) is who exercises authority in a structural operation:
+  a pid and, during a turn, the actor. `owns`, `seal`, `register_subregion`, `register_range`,
+  `unregister` and `publish_escrow` take `impl Into<Principal>` (a bare pid is the process
+  principal, an `&AuthorityContext` carries its actor), so a turn seals and registers in its
+  actor's regions (§14.3, a transfer out). `Principal::domain` is the domain of a principal's new
+  regions: `OwnedRegion create` inside a turn creates a `Domain::Actor` region, which the actor
+  table records; a claim inside a turn moves the unit into the actor's domain.
+- The boundary engine's `Recipient::Actor(ActorId)` has the verdicts of `Recipient::Child`;
+  `ActorReference` is a protocol object (passes, stops the walk), `ActorControl` owner-bound and
+  `ActorMessage` never crosses.
+
 ## Open questions
 
 At the acceptance review (2026-10-18):

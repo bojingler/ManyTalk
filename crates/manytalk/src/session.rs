@@ -26,8 +26,8 @@
 //!
 //! The scheduler runs in `Mode::Reference { seed }` (`--seed N`, default 1): the quantum, the
 //! band, the wake order and the yield at an unscripted checkpoint are drawn from the seed, so
-//! a run replays from it; `--band-weights`, `--ledger-children` and `--ledger-endpoints`
-//! configure the scheduler and the ledger ([`RuntimeOptions`]).
+//! a run replays from it; `--band-weights`, `--ledger-children`, `--ledger-endpoints` and
+//! `--ledger-actors` configure the scheduler and the ledger ([`RuntimeOptions`]).
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -103,7 +103,7 @@ pub struct RuntimeOptions {
     pub timeout: Option<Duration>,
     /// `--band-weights a,b,c`: weighted round-robin weights of the three bands.
     pub band_weights: [u32; 3],
-    /// `--ledger-children N`, `--ledger-endpoints N`.
+    /// `--ledger-children N`, `--ledger-endpoints N`, `--ledger-actors N`.
     pub capacities: Capacities,
     /// The largest quantum reference mode draws.
     pub quantum: u32,

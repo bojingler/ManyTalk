@@ -299,6 +299,25 @@ WS-B3: `Context >> tempAt:put:` had refused argument slots only and now reads th
 - **Primitives.** The kernel table has 128 + 12 + 12 entries — `classTableIncludes`, a §31
   diagnostic, joins it — and the facilities' table 27, with `taskPriority` and `taskSetPriority`.
 
+## Implementation notes (runtime layout version 3: M3 slice A4.0, 2026-10-18; ADR-017 amendment)
+
+`mt_core::layout::RUNTIME_LAYOUT_VERSION` is **3** (ADR-017 A.1, H). The bytecode version stays
+2. ADR-016's FORMAT bit 14 (WS-V, the same round) bumps to 3 as well; the integrator merges the
+two into one version 3, as ADR-017 H provides. What changed:
+
+- **Well-known classes 50–57**, appended after the 50 of version 2 so that no position moves:
+  `ActorReference`, `ActorControl`, `ActorMessage`, `ActorFailureReport`, `MailboxFull`,
+  `ActorUnavailable`, `ActorTerminated`, `ActorSpec` (the corpus package `Kernel-Actors`);
+  `inspect` reports `well-known classes: 58 of 58 present`.
+- **Runtime layouts** in `mt_core::layout`: `actor_reference` (`ACTOR`, `NAME`, `STATE`),
+  `actor_control` (`ACTOR`, `PRINCIPAL`, `REFERENCE`), `actor_message` (`SELECTOR`, `ARGUMENTS`,
+  `KIND`, `SENDER`) — all runtime-protected without corpus instance variables —,
+  `actor_failure_report` (a read-only identity object declared with `#instVars` in layout order,
+  like `Outcome`), `actor_spec` (the fields of the `ActorSpec` value in declaration order) and
+  `actor_table_entry`, the per-actor entry of persisted root 1 (filled from slice A4.6).
+- Images of version 2 are refused by `verify` (layout version mismatch) and rebuilt by `manytalk
+  build`.
+
 ## Consequences
 
 - The verifier makes "no store into an argument" and "every store is a barrier" structural

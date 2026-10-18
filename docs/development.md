@@ -137,7 +137,8 @@ Cross-stream interfaces are fixed by ADRs before parallel work starts on both si
   checkpoint no script declares — so a failing run replays from its seed. `--seeds A..B` runs each
   selected test once per seed and reports the worst outcome; `--band-weights a,b,c` sets the
   weighted round-robin of the three bands (default `1,4,16`); `--ledger-children N` and
-  `--ledger-endpoints N` set the admission-ledger capacities (defaults 65536 and 16384);
+  `--ledger-endpoints N` set the admission-ledger capacities (defaults 65536 and 16384), and
+  `--ledger-actors N` the actor table's (default 4096, ADR-017 A.2);
   `--timeout S` bounds one test by the wall clock (no limit by default in reference mode: a
   parked test is reported as `deadlock: parked at #x waiting for #y` at once and a runaway one
   exhausts the step budget).

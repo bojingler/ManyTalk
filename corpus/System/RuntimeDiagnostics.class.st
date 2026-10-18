@@ -44,6 +44,28 @@ RuntimeDiagnostics class >> processes [
 	self primitiveFailed
 ]
 
+{ #category : #actors }
+RuntimeDiagnostics class >> actors [
+	"An Array of read-only records { name. state. activeTurn. queued. capacity. pendingSenders.
+	turns. failures. referenceHash }, one per actor (§31.1; ADR-017 F.1): counts and pids only,
+	never actor contents; activeTurn is the active turn's pid or nil, referenceHash the identity
+	hash of the actor's reference (no table index is exposed)."
+	<primitive: #actorsSnapshot>
+	self primitiveFailed
+]
+
+{ #category : #actors }
+RuntimeDiagnostics class >> waitChains [
+	"An Array of the known wait chains, each { edges. cycle } with edges an Array of { pid. actor.
+	waitKind. request. target. targetPid. known } (§31.1; ADR-017 F.2): which process — the turn
+	of which actor — waits on what, a request's destination actor and whether that request is
+	#queued or #active, and whether the chain returns to a process or actor already on it.
+	Edges the runtime cannot follow (services, sleeps, checkpoints) are marked known: false.
+	Diagnostics only: it grants no access to actor contents and resolves nothing."
+	<primitive: #waitChainsSnapshot>
+	self primitiveFailed
+]
+
 { #category : #ledger }
 RuntimeDiagnostics class >> ledgerCounts [
 	"The footprint snapshot of the admission ledger: { children. childrenCapacity. endpoints.

@@ -64,6 +64,8 @@ Runtime options (before or after the command; ADR-011 A):
                             (default 1,4,16)
   --ledger-children <n>     admission-ledger capacity for child records (default 65536)
   --ledger-endpoints <n>    admission-ledger capacity for endpoint records (default 16384)
+  --ledger-actors <n>       admission-ledger capacity for actor records (default 4096; the
+                            records of terminated actors are kept for the session, ADR-017)
   --secondary-pool <n>      configure the secondary pool (§6.6; `Task execute:on: #secondary`):
                             under the parallel executor <n> worker threads of its own beside
                             the default pool's; the reference executor's one worker serves both
@@ -314,6 +316,11 @@ fn parse_runtime_flag(
             runtime.capacities.endpoints =
                 u32::try_from(parse_u64(&value(args, i, "--ledger-endpoints")?)?)
                     .map_err(|_| "--ledger-endpoints is too large".to_string())?;
+        }
+        "--ledger-actors" => {
+            runtime.capacities.actors =
+                u32::try_from(parse_u64(&value(args, i, "--ledger-actors")?)?)
+                    .map_err(|_| "--ledger-actors is too large".to_string())?;
         }
         "--secondary-pool" => {
             let text = value(args, i, "--secondary-pool")?;
@@ -1075,6 +1082,8 @@ mod tests {
             "100",
             "--ledger-endpoints",
             "10",
+            "--ledger-actors",
+            "12",
             "--secondary-pool",
             "2",
         ]))
@@ -1093,6 +1102,7 @@ mod tests {
         assert_eq!(test.runtime.band_weights, [1, 2, 3]);
         assert_eq!(test.runtime.capacities.children, 100);
         assert_eq!(test.runtime.capacities.endpoints, 10);
+        assert_eq!(test.runtime.capacities.actors, 12);
         let command = parse(&args(&["run", "--seed", "9", "--eval", "x"])).unwrap();
         assert!(matches!(command, Command::Run(ref r) if r.runtime.seed == 9));
         let command = parse(&args(&["serve", "--seed", "3"])).unwrap();

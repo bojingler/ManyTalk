@@ -679,6 +679,60 @@ over both executors, the browser checks, and M3's close in README, roadmap and C
 - Images may now carry idle actors; the save path checks quiescence and the loader recreates the
   actor regions under their original tags.
 
+## Implementation notes (WS-A4, round 1, 2026-10-18)
+
+The actor core lands slice by slice on the WS-A4 branch. Each slice records what it built and
+every departure from the sections above, with its reason.
+
+### A4.0 vocabulary
+
+- **`mt-core`**: `RUNTIME_LAYOUT_VERSION` 3; the well-known classes 50–57; the layouts
+  `actor_reference`, `actor_control`, `actor_message`, `actor_failure_report`, `actor_spec` and
+  `actor_table_entry` (persisted root 1, H); the `FaultOperation`s `ActorSpawn`, `ActorSend`,
+  `ActorTurn` (the corpus symbols `#actorSpawn`, `#actorSend`, `#actorTurn`).
+- **`mt-ledger`** (`actors` module): the actor table of A.2 with its unit tests — acceptance
+  order behind one active turn, rejecting capacity, the FIFO hand-off, withdrawal, closing, the
+  allocation-free settlement of drained records, tracing. `ChildRecord.actor`,
+  `Capacities::actors` (default 4096, `--ledger-actors`).
+- **`mt-authority`**: `AuthorityContext.actor` and `for_turn`, the `check` arm, `Principal` for
+  the structural checks (ADR-002 amendment), `Recipient::Actor`, the boundary kinds of the actor
+  classes. The interpreter's region primitives, `transferUnitDefine`, `transferResultCreate` and
+  the claim use the principal, so a turn's regions and claims are its actor's.
+- **`mt-process`**: `Process.turn`.
+- **Corpus**: the package `Kernel-Actors` with the classes of I (`ActorReference`,
+  `ActorControl`, `Actor`, `ActorSpec` with `ActorSpecBuilder`, `ActorMessage`,
+  `ActorFailureReport`, `MailboxFull`, `ActorUnavailable`, `ActorTerminated`, `Object class >>
+  newActorBehaviour:`) and `RuntimeDiagnostics class >> actors`, `waitChains`; every primitive of
+  G registered in `mt_facilities::PRIMITIVES` (38 entries) as a primitive that fails into its
+  method body, documented in `corpus/PRIMITIVES.md`.
+
+Departures:
+
+- **`ActorInit` has no `region`.** The home region's domain names the actor id, which exists only
+  once the actor is accepted; `accept_actor` answers the id and the spawner creates the region and
+  records it (`Ledger::add_actor_region`) before the reference leaves the primitive, so nobody can
+  observe the actor without its region.
+- **`accept_message` takes the message kind and the sender** instead of `waited: bool`: a sender
+  holds a hand-off when the record lists its pid (`ActorRecord.handed`), which also covers a woken
+  sender that holds at `#actorSendBeforeAcceptance` before it re-executes; `Queued` carries the
+  kind so that closing tells drained requests from one-way messages without a record lookup.
+  `register_pending` and `release_sender` complete B.5: a sender that gives up — refused,
+  cancelled while it waited, or settled — returns its hand-off, which passes to the next pending
+  sender (a small pid → actor index makes the check one atomic load when nobody waits).
+- **`ActorRecord.active` holds the whole `Queued` message**, not `(ChildIdx, Pid)`: the message
+  object stays a ledger root from acceptance until the turn ends, so turn start needs no extra
+  rooting.
+- **One more primitive, `actorMessageRun`** (`ActorMessage >> privateRunOn:`): the entry method
+  `runOn:` of C.5 performs the message, whose selector and arguments are runtime-protected; the
+  primitive is the flat re-dispatch of `performWithArguments` over them.
+- **`#actorTurnStarted` and `#actorTurnEnded` are arrived at by the turn process itself**, in
+  `ActorMessage >> runOn:` (the latter in an `ensure:` block after the method and its cleanups),
+  rather than inside `start_turn` and after the turn end: a hold there must park the turn's
+  process, which `start_turn` is still creating and which no longer exists after its settlement
+  — the same reason `#childAccepted` is reached from the façade (ADR-011 A.1 rule 5). The pass
+  order shows exclusion all the same: a later turn's `#actorTurnStarted` follows the earlier
+  turn's `#actorTurnEnded`.
+
 ## Open questions (defaults apply until the owner decides)
 
 1. **Admission behaviour per send?** Default: declared per mailbox (`ActorSpec admission:`,

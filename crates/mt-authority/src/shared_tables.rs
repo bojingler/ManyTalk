@@ -17,7 +17,7 @@ use crate::barrier::AccessFault;
 use crate::boundary::BoundaryKinds;
 use crate::context::{Access, AuthorityContext};
 use crate::tables::{
-    AuthorityTables, Domain, EndpointId, FootprintId, FootprintRecord, Region, RegionId,
+    AuthorityTables, Domain, EndpointId, FootprintId, FootprintRecord, Principal, Region, RegionId,
     Subdivision, SubdivisionId, UnitId,
 };
 
@@ -106,8 +106,8 @@ impl SharedTables {
     }
 
     /// [`AuthorityTables::owns`].
-    pub fn owns(&self, pid: u32, region: RegionId) -> bool {
-        self.read().owns(pid, region)
+    pub fn owns(&self, principal: impl Into<Principal>, region: RegionId) -> bool {
+        self.read().owns(principal, region)
     }
 
     /// [`AuthorityTables::set_region_control`].
@@ -128,7 +128,7 @@ impl SharedTables {
     /// [`AuthorityTables::register_subregion`].
     pub fn register_subregion(
         &self,
-        principal: u32,
+        principal: impl Into<Principal>,
         parent: SubdivisionId,
     ) -> Result<(SubdivisionId, FootprintId), ErrorCategory> {
         self.write().register_subregion(principal, parent)
@@ -137,7 +137,7 @@ impl SharedTables {
     /// [`AuthorityTables::register_range`].
     pub fn register_range(
         &self,
-        principal: u32,
+        principal: impl Into<Principal>,
         region: RegionId,
         object_hash: u32,
         object_len: u32,
@@ -173,12 +173,20 @@ impl SharedTables {
     }
 
     /// [`AuthorityTables::unregister`].
-    pub fn unregister(&self, principal: u32, id: FootprintId) -> Result<(), ErrorCategory> {
+    pub fn unregister(
+        &self,
+        principal: impl Into<Principal>,
+        id: FootprintId,
+    ) -> Result<(), ErrorCategory> {
         self.write().unregister(principal, id)
     }
 
     /// [`AuthorityTables::seal`].
-    pub fn seal(&self, principal: u32, region: RegionId) -> Result<UnitId, ErrorCategory> {
+    pub fn seal(
+        &self,
+        principal: impl Into<Principal>,
+        region: RegionId,
+    ) -> Result<UnitId, ErrorCategory> {
         self.write().seal(principal, region)
     }
 
@@ -192,7 +200,7 @@ impl SharedTables {
         &self,
         region: RegionId,
         unit: UnitId,
-        principal: u32,
+        principal: impl Into<Principal>,
         endpoint: EndpointId,
     ) -> Result<(), ErrorCategory> {
         self.write()

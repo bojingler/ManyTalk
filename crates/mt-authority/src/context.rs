@@ -37,10 +37,19 @@ impl Selection {
 /// The authority a logical process executes with (ADR-002 `AuthorityContext`). Leases arrive
 /// with M4; the two caches are flushed by the quiescence handshake (M2) and may be flushed at
 /// any time without affecting correctness: a flush only costs slow-path refills.
+///
+/// A turn of an actor carries **turn authority** (§14.1; ADR-017 A.3): [`actor`](Self::actor)
+/// names the actor whose regions the slow path admits, set by
+/// [`AuthorityContext::for_turn`] and by no other constructor, so the authority belongs to the
+/// turn's own context and never to a reference. Each turn is a fresh process with a fresh
+/// context and empty caches (§13.2), so no verdict survives a turn.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AuthorityContext {
     /// The owning process.
     pub pid: u32,
+    /// The actor whose turn this process runs (`ActorId` as a raw id), or `None` outside a turn
+    /// (ADR-017 A.3).
+    pub actor: Option<u32>,
     /// The process's own region and root subdivision (§4.3 default allocation).
     pub home: Selection,
     /// Selected allocation domains, innermost last (`allocateDuring:`, §4.12.2).
@@ -61,6 +70,7 @@ impl AuthorityContext {
     pub fn new(pid: u32, region: RegionId, subdivision: SubdivisionId) -> AuthorityContext {
         AuthorityContext {
             pid,
+            actor: None,
             home: Selection {
                 region,
                 subdivision,
@@ -68,6 +78,22 @@ impl AuthorityContext {
             alloc_stack: Vec::new(),
             cache_rd: [EMPTY; CACHE_WAYS],
             cache_wr: [EMPTY; CACHE_WAYS],
+        }
+    }
+
+    /// The context of a turn of actor `actor` (§14.1; ADR-017 A.3, C.1): the turn process `pid`
+    /// allocates in the actor's home region (`region`, root subdivision `subdivision`) and the
+    /// slow path admits every region of `Domain::Actor(actor)`. The only constructor that sets
+    /// [`actor`](Self::actor). Both caches start empty.
+    pub fn for_turn(
+        pid: u32,
+        region: RegionId,
+        subdivision: SubdivisionId,
+        actor: u32,
+    ) -> AuthorityContext {
+        AuthorityContext {
+            actor: Some(actor),
+            ..AuthorityContext::new(pid, region, subdivision)
         }
     }
 
@@ -170,6 +196,19 @@ mod tests {
         assert!(!c.permits(Tag(19), Access::Read) && !c.permits(Tag(19), Access::Write));
         // The empty marker never matches a reserved tag.
         assert!(!c.permits(Tag::RUNTIME, Access::Read) && !c.permits(Tag::VALUE, Access::Read));
+    }
+
+    #[test]
+    fn only_for_turn_sets_the_actor() {
+        let plain = AuthorityContext::new(7, RegionId(1), SubdivisionId(3));
+        assert_eq!(plain.actor, None);
+        let turn = AuthorityContext::for_turn(8, RegionId(2), SubdivisionId(4), 5);
+        assert_eq!(turn.actor, Some(5));
+        assert_eq!((turn.pid, turn.home_tag()), (8, Tag(4)));
+        assert!(
+            !turn.permits(Tag(4), Access::Read),
+            "a turn starts with empty caches"
+        );
     }
 
     #[test]

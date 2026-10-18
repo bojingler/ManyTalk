@@ -317,6 +317,7 @@ impl<'vm> Executor<'vm> {
                 control_principal: pid,
                 result_mode: ResultMode::Repeated,
                 parent: None,
+                actor: None,
             },
         );
         self.interp.bind_handle_child(self.heap, handle, idx)?;

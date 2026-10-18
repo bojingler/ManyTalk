@@ -255,6 +255,9 @@ round 2: WS-D3 (stage-3 conformance, example 6) and WS-E4 (`Transcript`,
 round 3: the soak and the stage-3 gate (`--stage 3 --require-mode reference,parallel
 --require-soak 1000`).
 
+WS-A4 progress (ADR-017, "Implementation notes (WS-A4)"): A4.0 vocabulary — layout version 3,
+the actor table, turn authority, the `Kernel-Actors` skeleton with its primitives registered.
+
 Exit: "actor waits with active-turn exclusion" and the six "Actors" bullets; §34.1 isolation;
 Companion §6 mailbox bullets.
 

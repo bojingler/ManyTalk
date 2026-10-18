@@ -520,6 +520,15 @@ once 0.1.0 is cut at milestone M7.
   waiting admission, requests answering a `Task`, the lifecycle of §15.7, wait-chain diagnostics
   (§31.1), idle actors in the image (layout version 3), the services as actors, the clean stop of
   the web server, the stage-3 gate and the work streams of M3.
+- M3 WS-A4, the actor core (ADR-017 M), slice by slice:
+  - *A4.0 vocabulary.* Runtime layout version 3: the well-known classes 50–57 and the actor
+    layouts (`mt_core::layout::actor_reference` … `actor_table_entry`); the ledger's actor table
+    (FIFO mailbox, one active turn, waiting senders with a FIFO hand-off, closing) with unit tests,
+    `ChildRecord.actor`, `--ledger-actors`; turn authority (`AuthorityContext.actor`,
+    `for_turn`, the slow path's actor arm, `Principal` for the structural checks) and
+    `Recipient::Actor`; the `FaultOperation`s `actorSpawn`, `actorSend`, `actorTurn`; the corpus
+    package `Kernel-Actors` and `RuntimeDiagnostics actors`/`waitChains`, with the eleven actor
+    primitives registered and failing until their slices.
 
 ### Changed
 

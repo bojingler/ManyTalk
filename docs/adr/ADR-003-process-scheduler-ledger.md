@@ -228,6 +228,23 @@ The two open questions below are answered:
   worker; quiescence is led through `Interpreter::quiesce`, which runs `Heap::quiesce` and then
   the scheduler's `Quiescer::quiesce`, which flushes the parked processes' caches.
 
+## Implementation notes (M3 WS-A4, 2026-10-18; ADR-017 A.2)
+
+- **`ChildRecord.actor`** (and `ChildInit.actor`): every accepted message of an actor — the init
+  message, a one-way send, a request — is a child record naming its actor, so admission,
+  cancellation, waiters and settlement are the M2 machinery; `Ledger::actor_of(idx)` answers the
+  actor (wait chains).
+- **The actor table** (`mt_ledger::actors`): one `ActorRecord` per actor behind its own mutex,
+  reached through a read-locked table of `Arc`s; the FIFO mailbox of `Queued { idx, pid, message,
+  kind }`, the one `active` turn, the `pending` senders and the `handed` hand-offs of a waiting
+  mailbox, counters for diagnostics. Records are never freed in M3, so an `ActorId` is the dense
+  table index; the published capacity is `Capacities::actors` (default 4096, `--ledger-actors`).
+  Lock order: actor → child shard → endpoints. The operations are those of ADR-017 A.2
+  (`reserve_actor`, `accept_actor`, `with_actor`, `accept_message`, `turn_ended`, `withdraw`,
+  `close_actor`, `actor_of`) plus `register_pending` and `release_sender` for waiting admission.
+- **`Process.turn`** (`mt_process::Turn { actor, kind }`): the actor and the message kind of a
+  turn process, read by settlement; the authority is the context's `actor`, not this record.
+
 ## Evidence
 
 `spikes/flat-loop` (2026-10-17; `RESULTS.md` there has the details). A throwaway flat interpreter

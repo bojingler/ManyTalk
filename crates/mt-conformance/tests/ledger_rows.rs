@@ -30,6 +30,7 @@ fn ledger() -> Ledger {
     Ledger::new(Capacities {
         children: 8,
         endpoints: 8,
+        ..Capacities::default()
     })
 }
 
@@ -382,6 +383,7 @@ fn unreachable_unclaimed_endpoint_is_abandoned_at_recipient_termination() {
                 control_principal: recipient,
                 result_mode: ResultMode::Transfer(endpoint),
                 parent: None,
+                actor: None,
             },
         );
         ledger.with_endpoint_mut(endpoint, |record| record.producer = Some(producer));

@@ -309,13 +309,19 @@ pub enum FaultOperation {
     SafeCallableCreate,
     /// Failure encoding by the trusted encoder (ADR-011 F.2).
     FailureEncode,
+    /// Actor spawning (`actorSpawn`, ADR-017 E.1): the actor record, the init message.
+    ActorSpawn,
+    /// Message acceptance (`actorSend`, ADR-017 B.2 step 4): the message's record and objects.
+    ActorSend,
+    /// Turn start (ADR-017 C.1): the materialisation of the turn's process after acceptance.
+    ActorTurn,
     /// Every operation (filter), or no specific operation (call site).
     Any,
 }
 
 impl FaultOperation {
     /// Every operation, `Any` last.
-    pub const ALL: [FaultOperation; 10] = [
+    pub const ALL: [FaultOperation; 13] = [
         FaultOperation::ChildCreate,
         FaultOperation::EndpointCreate,
         FaultOperation::EscrowPublish,
@@ -325,6 +331,9 @@ impl FaultOperation {
         FaultOperation::SharedStorageCreate,
         FaultOperation::SafeCallableCreate,
         FaultOperation::FailureEncode,
+        FaultOperation::ActorSpawn,
+        FaultOperation::ActorSend,
+        FaultOperation::ActorTurn,
         FaultOperation::Any,
     ];
 
@@ -341,6 +350,9 @@ impl FaultOperation {
             FaultOperation::SharedStorageCreate => "sharedStorageCreate",
             FaultOperation::SafeCallableCreate => "safeCallableCreate",
             FaultOperation::FailureEncode => "failureEncode",
+            FaultOperation::ActorSpawn => "actorSpawn",
+            FaultOperation::ActorSend => "actorSend",
+            FaultOperation::ActorTurn => "actorTurn",
             FaultOperation::Any => "any",
         }
     }

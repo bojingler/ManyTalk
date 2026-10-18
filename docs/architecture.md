@@ -227,6 +227,10 @@ the actor; mailboxes reject (`MailboxFull`) or let senders wait with a FIFO hand
 and `waitChains` present known wait edges and cycles (§31.1); idle actors travel in the image as a
 persisted root under their original region tags. `Transcript`, `SystemChangeNotifier` and the web
 listener become actors (ADR-014 §5), the listener with a clean stop.
+WS-A4 builds the actor core slice by slice: the vocabulary (A4.0) is `mt_ledger::actors` (the
+actor table beside the child records), `AuthorityContext.actor` with `Principal` in
+`mt-authority`, `Process.turn`, the actor layouts of runtime layout version 3 and the corpus
+package `Kernel-Actors`.
 
 ## 5. Transactions (ADR-006)
 
