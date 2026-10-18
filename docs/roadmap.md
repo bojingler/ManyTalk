@@ -432,6 +432,29 @@ build found a stale reference in `Future >> awaitOutcome` that predates the slic
 unchanged, and the stage-3 gate at `--require-soak 100` (98 rows). Round 1 (WS-A6, WS-A8 from
 A6.2, WS-F3, WS-A7, WS-D4) starts from here.
 
+WS-A6 progress (grants and borrows; ADR-018 "Implementation notes (WS-A6)"): slice A6.1 done
+(2026-10-18) — the ledger's lease slab with indices pre-assigned at reservation, holder chains,
+the lease tree and allocation-free returns; the grant table and the barrier's slow path with
+subtree grants (owners suspended, holders admitted, sub-leases suspending their lender, writes
+under a lease validated and never cached); the acceptance and return API WS-F3 consumes, and
+`Interpreter::return_all` filled. Rust tests and an executor test over the kernel image (also
+under collector stress) cover it; no corpus operation grants before WS-F3's round 2. Slice A6.2
+done (2026-10-18): range grants decided per object and slot and confirmed by identity,
+range-aware resolution in every primitive that resolves before a bulk access, the structural
+refusals of C.8 (`BorrowConflict` for resizes, completion, registration, unregistration and
+transfer-unit definition of lent storage), and the borrow and plan coverage of `validate_result`
+and `validate_structured`; WS-A8 starts from this slice. Slice A6.3 done (2026-10-18):
+shared-storage borrows — the manager's `#sharedStorage` footprint and the owner's `#region`
+footprint, grants over shared cells accepted inside a world stop and returned without one, the
+shared primitives refusing what a grant suspends — and `BorrowTest`. Slice A6.4 done
+(2026-10-18): plans resolved for their operation and validated whole (disjoint plans), sequential
+lending through one reused record, delegation end to end, `BorrowLease` handles with the explicit
+return's masked wait, the grants inspection and the lease diagnostics, and plans holding equal
+requests equal. Slice A6.5 done (2026-10-18): H3 under the parallel executor (eight holders in a
+pool of four workers, also under collector stress), borrowed bindings `InvalidCapture` (B.9),
+requests as one-element plans, and the ADR-002 and ADR-015 notes; WS-A6's round 1 is complete,
+its acceptance and return API waiting for WS-F3's structured operations.
+
 WS-D4 progress (round 1, 2026-10-18; ADR-018 "Implementation notes (WS-D4)"):
 `TestCase >> assert:equals:` builds its failure description only when it fails (ADR-017 WS-K2
 owner question 2), and printing large operands had been most of the suite's time: the suite runs

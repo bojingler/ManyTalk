@@ -219,6 +219,32 @@ and its return checked word by word on both sides, a fresh graph read after cons
 M4.0 (2026-10-18) declares the lease record and the lease wait (`WaitReason::Lease`); nothing is
 lent before WS-A6.
 
+## Implementation notes (M4 WS-A6: H3, 2026-10-18)
+
+H3 for borrows is built (ADR-018 "Implementation notes (WS-A6)"):
+
+- **Acceptance.** The compound acceptance installs the grants under the authority tables' write
+  lock (the acceptance point) and the issuer flushes its caches; the holder materialises after
+  that and reaches the storage through H1, its context carrying the lease. Under ownership no
+  other principal holds a verdict the grant suspends, so no handshake round is needed. A grant
+  over shared storage is accepted inside a world stop (H2), which orders every earlier cell
+  access before the marks.
+- **Use.** A holder's reads are cached like an owner's; its writes are never cached — each takes
+  the slow path, under the tables' read lock, and is validated for the target's domain — and an
+  object with lent ranges is decided per access. The owner's retained aliases fault through the
+  slow path.
+- **Return.** A return removes the grant under the tables' write lock and frees the ledger record
+  under the lease lock; a holder's mandatory return runs in its settlement. The borrower's writes
+  are therefore ordered before the owner's next access by the tables' lock (the owner's slow
+  path takes it before its first access after the return) and by the owner's wake, which H1
+  hands over.
+- **The visibility test** (§6's H3 leg): `mt-interp`'s executor test
+  `borrows_hand_storage_over_between_workers_word_by_word` lends eight subregions in one
+  acceptance to eight holders running in a pool of four workers, each rewriting its Array word
+  by word, and checks every word from the owner after the returns — also under collector
+  stress. The corpus leg in `HandOverTest` follows once `TaskScope fork:under:` accepts plans
+  (ADR-018 N, round 2).
+
 ## Open questions
 
 - Whether the authority probe can be hoisted out of loops over one owned object before static

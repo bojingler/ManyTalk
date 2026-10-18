@@ -104,7 +104,10 @@ use mt_sched::{Mode, Scheduler};
 use mt_values::{KnownClasses, Values};
 
 pub use executor::{Executor, Run};
-pub use primitives::{PrimCall, PrimResult, PrimitiveEntry, PrimitiveRegistry, primitive_table};
+pub use primitives::{
+    BorrowAssignment, BorrowPlan, BorrowRefusal, FootprintCoverage, GrantSet, LeaseReturn,
+    PrimCall, PrimResult, PrimitiveEntry, PrimitiveRegistry, SequentialLending, primitive_table,
+};
 pub use runtime::{AllocFault, KnownSelectors};
 pub use send::MethodCache;
 pub use traits::{
@@ -446,6 +449,10 @@ pub struct Interpreter {
     pub ledger: Arc<Ledger>,
     /// The state shared by every interpreter of the session (ADR-011 A.2).
     pub world: Arc<World>,
+    /// The object memory, for the steps that write runtime-protected words without a worker's
+    /// handle: a lease's return restores a shared storage's marks inside a settlement (ADR-018
+    /// B.5, B.6), which receives no heap. Never used to allocate.
+    pub(crate) shared_heap: Arc<mt_heap::SharedHeap>,
     /// The Symbols settlement writes.
     pub(crate) outcome_symbols: OutcomeSymbols,
     /// The Symbols and selectors of the actor machinery (ADR-017; `actors`).
@@ -580,6 +587,7 @@ impl Interpreter {
             sched,
             ledger,
             world,
+            shared_heap: Arc::clone(heap.shared()),
             outcome_symbols: OutcomeSymbols::default(),
             actor_symbols: actors::ActorSymbols::default(),
             failure_encoder,
@@ -1138,16 +1146,14 @@ impl Interpreter {
 
     /// Returns every lease `holder` still holds (ADR-018 B.6, D.3; §4.16.2): the mandatory
     /// return of a structured child's or an invocation's leases at its settlement — its
-    /// `holder_next` chain, descendant-first by structure, allocation-free, with no world stop —,
-    /// which settlement calls before the outcome becomes visible (authority returns first,
-    /// §4.22.7, §10.3), so no exit of a holder escapes it. Answers how many leases it returned.
-    ///
-    /// **Stub of slice M4.0** (A.7): no lease exists before WS-A6, which fills this entry
-    /// point; the executor's settlement already calls it for every child it settles, so neither
-    /// stream changes the other's code.
+    /// `holder_next` chain, each lease with the leases delegated beneath it, descendant-first,
+    /// allocation-free, with no world stop —, which settlement calls before the outcome becomes
+    /// visible (authority returns first, §4.22.7, §10.3), so no exit of a holder escapes it.
+    /// Answers how many leases it returned. One atomic load while no lease lives anywhere, so
+    /// the settlement of every child of a plan without requests takes no lock (B.3). The
+    /// implementation is `primitives`' ownership module's (WS-A6, slice A6.1).
     pub fn return_all(&self, holder: mt_ledger::Holder) -> usize {
-        let _ = holder;
-        0
+        self.return_all_leases(holder)
     }
 
     /// Removes and answers the parked process with `pid`.

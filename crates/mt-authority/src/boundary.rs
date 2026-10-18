@@ -70,7 +70,9 @@ use mt_core::layout::{IMAGE_SHARED_TAG, well_known_classes as w};
 use mt_core::{ActorId, ClassIndex, Oop, Pid, Tag};
 use mt_heap::Heap;
 
-use crate::tables::{AuthorityTables, Domain, FootprintId, Principal, RegionId, RetiredKind};
+use crate::tables::{
+    AuthorityTables, Domain, FootprintId, FootprintKind, Principal, RegionId, RetiredKind,
+};
 
 /// The deepest nesting of value representations the walk follows before answering
 /// [`Violation::TooDeep`].
@@ -294,6 +296,70 @@ impl BoundaryKinds {
     }
 }
 
+/// What a structured validation admits beyond its recipient's verdicts (ADR-018 B.4).
+#[derive(Clone, Copy)]
+enum Extra<'a> {
+    /// Nothing more.
+    None,
+    /// [`validate_result`]: storage a live grant held by this pid covers.
+    Borrowed(u64),
+    /// [`validate_structured`]: storage in a footprint of the accepted plan.
+    Plan(&'a [CoveredFootprint]),
+}
+
+/// Whether `extra` admits the identity object `oop` (tagged `tag`): its storage lies in what the
+/// invoker borrows, or in a footprint the plan grants the child. Such an object passes and the
+/// walk stops there, as for an identity object of [`Recipient::Owner`]'s domain: what enters
+/// borrowed storage is validated for its owner's graph (B.4 step 5).
+fn extra_admits(
+    heap: &Heap,
+    tables: &AuthorityTables,
+    oop: Oop,
+    tag: Tag,
+    extra: Extra<'_>,
+) -> bool {
+    match extra {
+        Extra::None => false,
+        Extra::Borrowed(pid) => {
+            let hash = heap.ident_hash(oop);
+            tables
+                .grants_held_by(pid)
+                .any(|g| tables.grant_covers_object(g, tag, oop, hash))
+        }
+        Extra::Plan(coverage) => coverage.iter().any(|covered| {
+            footprint_holds(heap, tables, covered.footprint, covered.target, oop, tag)
+        }),
+    }
+}
+
+/// Whether the storage of `oop` (tagged `tag`) lies in footprint `id` (§4.13.1): a subregion or a
+/// whole region containing its subdivision, a range of it — `target` confirming the range's
+/// object by identity (B.2) — or a part of a union.
+fn footprint_holds(
+    heap: &Heap,
+    tables: &AuthorityTables,
+    id: FootprintId,
+    target: Oop,
+    oop: Oop,
+    tag: Tag,
+) -> bool {
+    let Some(record) = tables.footprint(id) else {
+        return false;
+    };
+    let sub = crate::tables::SubdivisionId(tag.0);
+    match &record.kind {
+        FootprintKind::Subregion(s) | FootprintKind::WholeRegion(s) => tables.sub_within(sub, *s),
+        FootprintKind::Range { object_hash, .. } => {
+            oop == target && heap.ident_hash(oop) == *object_hash
+        }
+        FootprintKind::Union(parts) => parts
+            .iter()
+            .any(|&part| footprint_holds(heap, tables, part, target, oop, tag)),
+        // A shared storage's cells are no identity object's storage.
+        FootprintKind::SharedStorage { .. } => false,
+    }
+}
+
 /// What the classification of one reference tells the walk to do next.
 enum Next {
     /// Admissible as a whole; do not look inside.
@@ -309,6 +375,7 @@ fn classify(
     oop: Oop,
     recipient: Recipient,
     mode: Mode,
+    extra: Extra<'_>,
 ) -> Result<Next, Violation> {
     let class = heap.class_index_of(oop);
     // 1. Class rules independent of the tag.
@@ -352,6 +419,10 @@ fn classify(
     }
     // 4. The image's shared domain.
     if tag.0 == IMAGE_SHARED_TAG {
+        return Ok(Next::Stop);
+    }
+    // A structured validation's coverage (ADR-018 B.4): borrowed storage, plan footprints.
+    if extra_admits(heap, tables, oop, tag, extra) {
         return Ok(Next::Stop);
     }
     // 5. The owning domain decides.
@@ -446,6 +517,19 @@ pub fn validate_in(
     recipient: Recipient,
     mode: Mode,
 ) -> Result<(), Violation> {
+    walk(heap, tables, kinds, root, recipient, mode, Extra::None)
+}
+
+/// The walk of [`validate_in`] with a structured validation's coverage.
+fn walk(
+    heap: &Heap,
+    tables: &AuthorityTables,
+    kinds: &BoundaryKinds,
+    root: Oop,
+    recipient: Recipient,
+    mode: Mode,
+    extra: Extra<'_>,
+) -> Result<(), Violation> {
     if !root.is_reference() {
         return Ok(());
     }
@@ -456,7 +540,7 @@ pub fn validate_in(
         return Ok(());
     }
     // The common cases — a shared object, a protocol object, an owned object — need no stack.
-    match classify(heap, tables, kinds, root, recipient, mode)? {
+    match classify(heap, tables, kinds, root, recipient, mode, extra)? {
         Next::Stop => return Ok(()),
         Next::Descend => {}
     }
@@ -476,7 +560,7 @@ pub fn validate_in(
         if depth > MAX_DEPTH || nodes > MAX_NODES {
             return Err(Violation::TooDeep);
         }
-        match classify(heap, tables, kinds, oop, recipient, mode)? {
+        match classify(heap, tables, kinds, oop, recipient, mode, extra)? {
             Next::Stop => {}
             Next::Descend => {
                 if heap.format(oop).holds_oops() {
@@ -506,36 +590,40 @@ pub struct CoveredFootprint {
 /// Validates the result of a structured child for its `invoker` (ADR-018 B.4, E.7, F.4): judged
 /// by the invoker's authority as it will be once the child's grants are returned. Values,
 /// shareable and protocol objects pass, and so does an identity object whose storage the invoker
-/// may then access.
-///
-/// **Interim verdict of slice M4.0** (A.7): the verdicts of [`Recipient::Child`] plus the
-/// invoker's own domain — its process's, or its actor's during a turn — whose identity objects
-/// pass without the walk descending. WS-A6 (A6.2) adds the storage the invoker's borrow leases
-/// cover and WS-A8 the fresh storage whose subdivision descends from a lease the invoker holds
-/// (the ancestry walk); callers never change.
+/// may then access: one of its own domain — its process's, or its actor's during a turn — or
+/// one whose storage a live grant the invoker holds covers (a subtree containing its
+/// subdivision, or a range of it; WS-A6), each without the walk descending. A child-private
+/// object fails. WS-A8 adds the fresh storage whose subdivision descends from a lease the
+/// invoker holds (the ancestry walk); callers never change.
 pub fn validate_result(
     heap: &Heap,
     tables: &crate::shared_tables::SharedTables,
     root: Oop,
     invoker: Principal,
 ) -> Result<(), Violation> {
-    validate(
+    if heap.is_reference_free(root) {
+        return Ok(());
+    }
+    let tables = tables.read();
+    walk(
         heap,
-        tables,
+        &tables,
+        tables.boundary_kinds(),
         root,
         Recipient::Owner(invoker.domain()),
         Mode::RepeatedSharing,
+        Extra::Borrowed(invoker.pid),
     )
 }
 
 /// Validates a structured child's captures, arguments and dynamic bindings (ADR-018 B.4, F.2,
 /// E.9): the verdicts of [`Recipient::Child`], except that a reference whose storage lies in a
 /// footprint of `coverage` — what the accepted plan grants that child, read-only footprints
-/// granted to every invocation included — passes and stops the walk (§6.8.7, §7.2 "scoped
-/// borrow").
-///
-/// **Interim verdict of slice M4.0** (A.7): the verdicts of [`Recipient::Child`]; `coverage` is
-/// not consulted until WS-A6 (A6.2) adds grant coverage. Callers never change.
+/// granted to every invocation included — passes and stops the walk (§6.8.7: "an accepted
+/// authority plan may authorize captures of storage within its borrowed footprints"; §7.2
+/// "scoped borrow"). A range footprint's object is confirmed by the entry's `target`; a union's
+/// range parts by the same `target`, so a union of ranges over several objects is passed as one
+/// entry per part.
 pub fn validate_structured(
     heap: &Heap,
     tables: &crate::shared_tables::SharedTables,
@@ -543,13 +631,18 @@ pub fn validate_structured(
     child: Pid,
     coverage: &[CoveredFootprint],
 ) -> Result<(), Violation> {
-    let _ = coverage;
-    validate(
+    if heap.is_reference_free(root) {
+        return Ok(());
+    }
+    let tables = tables.read();
+    walk(
         heap,
-        tables,
+        &tables,
+        tables.boundary_kinds(),
         root,
         Recipient::Child(child),
         Mode::RepeatedSharing,
+        Extra::Plan(coverage),
     )
 }
 
@@ -1163,9 +1256,10 @@ mod tests {
     }
 
     #[test]
-    fn structured_entry_points_answer_their_interim_verdicts() {
-        // ADR-018 A.7: validate_result is Recipient::Child plus the invoker's own domain;
-        // validate_structured is Recipient::Child, its coverage not yet consulted.
+    fn structured_entry_points_without_coverage_answer_the_child_verdicts() {
+        // ADR-018 A.7, B.4: without grants validate_result is Recipient::Child plus the
+        // invoker's own domain; validate_structured is Recipient::Child when no footprint of its
+        // coverage holds the object (here a footprint id the tables never issued).
         let mut w = World::new();
         let (tag_a, tag_b) = (w.tag_a(), w.tag_b());
         let in_a = w.object(THING, tag_a, &[]);
@@ -1242,5 +1336,171 @@ mod tests {
             "every one of them, and nothing else"
         );
         assert!(kinds.pass.is_empty() && kinds.reject.is_empty());
+    }
+
+    #[test]
+    fn results_pass_through_what_the_invoker_borrows() {
+        // ADR-018 B.4, E.7: a structured child's result is judged by its invoker's authority —
+        // its own domain and the storage its borrow leases cover (a subtree, or a range of an
+        // object), the walk stopping there; anything else of the lender's stays refused.
+        use crate::grants::{Coverage, Delegation, GrantRequest};
+        use mt_core::LeaseIdx;
+        use mt_ledger::{GrantClass, LeaseKind};
+        let mut w = World::new();
+        let (tag_a, tag_b) = (w.tag_a(), w.tag_b());
+        let root_b = crate::tables::SubdivisionId(tag_b.0);
+        let (lent_sub, lent_fp) = w.tables.register_subregion(2, root_b).unwrap();
+        let in_lent = w.object(THING, lent_sub.tag(), &[]);
+        let ranged = w.object(ARRAY, tag_b, &[Oop::NULL, Oop::NULL]);
+        let other_b = w.object(THING, tag_b, &[]);
+        let hash = w.heap.ident_hash(ranged);
+        let range_fp = w.tables.register_range(2, w.b, hash, 2, 0, 1).unwrap();
+        let in_a = w.object(THING, tag_a, &[in_lent]);
+        let invoker = Principal::process(1);
+        let lender = crate::AuthorityContext::new(2, w.b, root_b);
+        let mut requests = vec![
+            GrantRequest {
+                kind: LeaseKind::Exclusive,
+                class: GrantClass::Ordinary,
+                delegation: Delegation::None,
+                footprint: lent_fp,
+                region: Some(w.b),
+                coverage: Coverage::Subtree(lent_sub),
+                holder: Pid(1),
+                parent: None,
+                manager: false,
+            },
+            GrantRequest {
+                kind: LeaseKind::ReadOnly,
+                class: GrantClass::Ordinary,
+                delegation: Delegation::None,
+                footprint: range_fp,
+                region: Some(w.b),
+                coverage: Coverage::Range {
+                    target: ranged,
+                    hash,
+                    first: 0,
+                    len: 1,
+                    layout: 0,
+                    sub: root_b,
+                },
+                holder: Pid(1),
+                parent: None,
+                manager: false,
+            },
+        ];
+        w.tables.reserve_grants(&requests);
+        w.tables
+            .install_grants(
+                &lender,
+                &mut requests,
+                &[LeaseIdx::new(0, 0), LeaseIdx::new(1, 0)],
+            )
+            .unwrap();
+        let World {
+            heap,
+            mut tables,
+            kinds,
+            ..
+        } = w;
+        tables.set_boundary_kinds(kinds);
+        let tables = crate::shared_tables::SharedTables::from_tables(tables);
+        let result = |root| validate_result(&heap, &tables, root, invoker);
+        assert_eq!(
+            result(in_a),
+            Ok(()),
+            "the invoker's own object stops the walk"
+        );
+        assert_eq!(result(in_lent), Ok(()), "a subregion the invoker borrows");
+        assert_eq!(
+            result(ranged),
+            Ok(()),
+            "an object a range of which it borrows"
+        );
+        assert_eq!(
+            result(other_b),
+            Err(Violation::ProcessOwned { tag: tag_b }),
+            "the lender's other storage"
+        );
+        assert_eq!(
+            validate_result(&heap, &tables, in_lent, Principal::process(3)),
+            Err(Violation::ProcessOwned {
+                tag: lent_sub.tag()
+            }),
+            "for nobody else"
+        );
+        // The return ends the coverage.
+        tables.write().remove_grant(LeaseIdx::new(0, 0));
+        assert_eq!(
+            result(in_lent),
+            Err(Violation::ProcessOwned {
+                tag: lent_sub.tag()
+            })
+        );
+    }
+
+    #[test]
+    fn structured_captures_pass_inside_the_plans_footprints() {
+        // ADR-018 B.4, F.2; §6.8.7: a reference into a footprint the accepted plan grants the
+        // child passes and stops the walk — a subregion, the whole region, a range's object
+        // confirmed by identity, a union's part — and nothing else of the owner's does.
+        let mut w = World::new();
+        let tag_a = w.tag_a();
+        let root_a = crate::tables::SubdivisionId(tag_a.0);
+        let (sub, sub_fp) = w.tables.register_subregion(1, root_a).unwrap();
+        let in_sub = w.object(THING, sub.tag(), &[]);
+        let target = w.object(ARRAY, tag_a, &[Oop::NULL, Oop::NULL]);
+        let twin = w.object(ARRAY, tag_a, &[Oop::NULL, Oop::NULL]);
+        let range_fp = w
+            .tables
+            .register_range(1, w.a, w.heap.ident_hash(target), 2, 1, 1)
+            .unwrap();
+        let union = w.tables.create_union(w.a, &[sub_fp, range_fp]).unwrap();
+        let whole = w.tables.whole_region_footprint(1, w.a).unwrap();
+        let plain = w.object(THING, tag_a, &[]);
+        let wrapped = w.value(&[in_sub]);
+        let World {
+            heap,
+            mut tables,
+            kinds,
+            ..
+        } = w;
+        tables.set_boundary_kinds(kinds);
+        let tables = crate::shared_tables::SharedTables::from_tables(tables);
+        let covered = |footprint, target| CoveredFootprint {
+            footprint,
+            target,
+            read_only: false,
+        };
+        let check = |root, coverage: &[CoveredFootprint]| {
+            validate_structured(&heap, &tables, root, Pid(9), coverage)
+        };
+        let refused = Err(Violation::ProcessOwned { tag: tag_a });
+        assert_eq!(check(in_sub, &[covered(sub_fp, Oop::NULL)]), Ok(()));
+        assert_eq!(
+            check(wrapped, &[covered(sub_fp, Oop::NULL)]),
+            Ok(()),
+            "inside a value"
+        );
+        assert_eq!(check(plain, &[covered(sub_fp, Oop::NULL)]), refused);
+        assert_eq!(check(target, &[covered(range_fp, target)]), Ok(()));
+        assert_eq!(
+            check(twin, &[covered(range_fp, target)]),
+            refused,
+            "another object is not the range's"
+        );
+        assert_eq!(
+            check(target, &[covered(range_fp, twin)]),
+            refused,
+            "confirmed by identity"
+        );
+        assert_eq!(check(in_sub, &[covered(union, target)]), Ok(()));
+        assert_eq!(check(target, &[covered(union, target)]), Ok(()));
+        assert_eq!(
+            check(plain, &[covered(whole, Oop::NULL)]),
+            Ok(()),
+            "the whole region"
+        );
+        assert_eq!(check(plain, &[]), refused);
     }
 }

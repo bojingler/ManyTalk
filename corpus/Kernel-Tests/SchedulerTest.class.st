@@ -349,10 +349,14 @@ SchedulerTest >> testProcessesSnapshotListsTheRunningProcess [
 SchedulerTest >> testLedgerCountsReportTheFootprint [
 	| counts |
 	counts := RuntimeDiagnostics ledgerCounts.
-	self assert: 10 equals: counts size.
+	self assert: 15 equals: counts size.
 	self assert: (counts at: 1) >= 1.
 	self assert: (counts at: 2) >= (counts at: 1).
-	self assert: (counts at: 9) >= 1
+	self assert: (counts at: 9) >= 1.
+	"ADR-018 J: the leases and their capacity, the scopes and the aggregates' capacity, the
+	temporary footprints."
+	self assert: (counts at: 12) >= (counts at: 11).
+	self assert: (counts at: 14) >= (counts at: 13)
 ]
 
 { #category : #tests }

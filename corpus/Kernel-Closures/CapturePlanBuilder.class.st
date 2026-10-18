@@ -7,19 +7,78 @@ entry for the var cell aSymbol names (§6.8.5), snapshotAll: anArray one for eac
 a name already present is not added again (the compatible repeated policy of §6.8.6), so the
 plan keeps the first occurrence as , does. A name that is not a Symbol is InvalidArgument at
 once. Snapshot names given here are resolved at boundary setup, not at compile time (ADR-013,
-Consequences). The borrow and allocation messages arrive with BorrowRequest and
-AllocationRequest in M4."
+Consequences). The borrow messages (exclusive:, readOnly:, exclusiveEach:, sequential: and
+borrow: for any BorrowRequest) and the allocation messages (allocate:into:, allocate:fromLease:
+and request: for any AllocationRequest) add requests in order (ADR-018 B.1), so ADR-013's §2
+example holds as written: CapturePlan build: [ :plan | plan snapshot: #total; exclusive: part;
+allocate: #growth into: region ]."
 Class {
 	#name : #CapturePlanBuilder,
 	#superclass : #IdentityObject,
-	#instVars : [ 'names', 'closed' ],
+	#instVars : [ 'names', 'borrows', 'allocations', 'closed' ],
 	#category : 'Kernel-Closures'
 }
 
 { #category : #initialization }
 CapturePlanBuilder >> initialize [
 	names := OrderedCollection new.
+	borrows := OrderedCollection new.
+	allocations := OrderedCollection new.
 	closed := false
+]
+
+{ #category : #borrowing }
+CapturePlanBuilder >> borrow: aBorrowRequest [
+	"Add a borrow request (ADR-018 B.1)."
+	self checkOpen.
+	(aBorrowRequest isKindOf: BorrowRequest) ifFalse: [ ^ InvalidArgument signal: 'borrow: takes a BorrowRequest, not ', aBorrowRequest printString ].
+	borrows add: aBorrowRequest
+]
+
+{ #category : #borrowing }
+CapturePlanBuilder >> exclusive: aFootprint [
+	"Borrow aFootprint exclusively (BorrowRequest exclusive:, §4.15.4)."
+	self borrow: (BorrowRequest exclusive: aFootprint)
+]
+
+{ #category : #borrowing }
+CapturePlanBuilder >> readOnly: aFootprint [
+	"Borrow aFootprint read-only (BorrowRequest readOnly:, §4.15.5)."
+	self borrow: (BorrowRequest readOnly: aFootprint)
+]
+
+{ #category : #borrowing }
+CapturePlanBuilder >> exclusiveEach: footprints [
+	"Lend footprint i to child or invocation i (BorrowRequest exclusiveEach:, §4.16.3)."
+	self borrow: (BorrowRequest exclusiveEach: footprints)
+]
+
+{ #category : #borrowing }
+CapturePlanBuilder >> sequential: aFootprint [
+	"Lend aFootprint to the invocations in input order (BorrowRequest sequential:, §4.16.4)."
+	self borrow: (BorrowRequest sequential: aFootprint)
+]
+
+{ #category : #allocating }
+CapturePlanBuilder >> request: anAllocationRequest [
+	"Add an allocation request (ADR-018 B.1, C)."
+	self checkOpen.
+	(anAllocationRequest isKindOf: AllocationRequest) ifFalse: [ ^ InvalidArgument signal: 'request: takes an AllocationRequest, not ', anAllocationRequest printString ].
+	allocations add: anAllocationRequest
+]
+
+{ #category : #allocating }
+CapturePlanBuilder >> allocate: aSymbol into: aRegion [
+	"Request an allocation lease named aSymbol into aRegion (AllocationRequest
+	into:named:, §4.21.2)."
+	self request: (AllocationRequest into: aRegion named: aSymbol)
+]
+
+{ #category : #allocating }
+CapturePlanBuilder >> allocate: aSymbol fromLease: anAllocationLease [
+	"Request an allocation lease named aSymbol redelegated from anAllocationLease
+	(AllocationRequest fromLease:named:, §4.22.3)."
+	self request: (AllocationRequest fromLease: anAllocationLease named: aSymbol)
 ]
 
 { #category : #building }
@@ -44,7 +103,7 @@ CapturePlanBuilder >> plan [
 	build:)."
 	self checkOpen.
 	closed := true.
-	^ CapturePlan snapshotting: names asArray
+	^ CapturePlan snapshotting: names asArray borrowing: borrows asArray allocating: allocations asArray
 ]
 
 { #category : #testing }

@@ -48,9 +48,11 @@ impl Selection {
     }
 }
 
-/// The authority a logical process executes with (ADR-002 `AuthorityContext`). Leases arrive
-/// with M4; the two caches are flushed by the quiescence handshake (M2) and may be flushed at
-/// any time without affecting correctness: a flush only costs slow-path refills.
+/// The authority a logical process executes with (ADR-002 `AuthorityContext`): its home, its
+/// allocation selections, the leases it holds (ADR-018 B.2) and the two per-operation caches,
+/// which the quiescence handshake (M2), a grant's acceptance by this process as issuer and a
+/// lease's return by this process as holder flush (ADR-018 B.3, B.6). A flush is always safe:
+/// it only costs slow-path refills.
 ///
 /// A turn of an actor carries **turn authority** (§14.1; ADR-017 A.3): [`actor`](Self::actor)
 /// names the actor whose regions the slow path admits, set by
@@ -70,6 +72,11 @@ pub struct AuthorityContext {
     pub home: Selection,
     /// Selected allocation domains, innermost last (`allocateDuring:`, §4.12.2).
     pub alloc_stack: Vec<Selection>,
+    /// The leases the process holds (ADR-018 B.2): borrows and allocation leases its accepted
+    /// plans granted it, filled when the process materialises and shrunk when one returns. The
+    /// barrier's slow path admits a non-owner through the grant of one of them; an index whose
+    /// lease has returned names no grant and admits nothing.
+    pub leases: Vec<LeaseIdx>,
     /// Tags that may be read: a hit at `tag & 15` equal to `tag` means "read allowed".
     pub cache_rd: [u32; CACHE_WAYS],
     /// Tags that may be written.
@@ -89,6 +96,7 @@ impl AuthorityContext {
             actor: None,
             home: Selection::region(region, subdivision),
             alloc_stack: Vec::new(),
+            leases: Vec::new(),
             cache_rd: [EMPTY; CACHE_WAYS],
             cache_wr: [EMPTY; CACHE_WAYS],
         }

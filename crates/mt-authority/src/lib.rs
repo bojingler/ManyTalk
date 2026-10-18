@@ -1,6 +1,6 @@
 //! Ownership domains, regions, subdivisions, footprints, the per-process authority context and
-//! the access barrier; typed stubs for leases, grants, transfer, escrow and shared storage;
-//! consumer of the `Quiescer` trait.
+//! the access barrier, the grant table of borrows (ADR-018 B), transfer, escrow and shared
+//! storage; consumer of the `Quiescer` trait.
 //!
 //! Specification: §4.1 (possession of a reference and authority to access protected state are
 //! separate; every protected access is justified by the current logical execution's authority),
@@ -44,9 +44,8 @@
 //! Milestone M2 adds [`boundary`] (the validation engine of §7, ADR-011 D.2) and [`shared`] (the
 //! versioned-cell protocol of shared-storage cells, ADR-006 hook 1, ADR-011 E.2); slice 2 puts
 //! the tables behind [`SharedTables`], the reader-writer lock every worker shares (the barrier's
-//! fast path never touches it), and gives the cell protocol its real compare-and-swap. Borrows,
-//! leases, grants and escrow endpoints are typed stubs in [`tables`] that answer the error
-//! category their failure contract names; they arrive with the ledger (M2) and M4.
+//! fast path never touches it), and gives the cell protocol its real compare-and-swap. Transfer
+//! and escrow endpoints arrived with the ledger (M2); grants with M4 (below).
 //!
 //! Slice M4.0 (ADR-018 A.7) lands the shared signatures and storage of milestone M4 so that its
 //! streams start apart: the tables hold regions, subdivisions and footprints by id in maps, with
@@ -56,33 +55,45 @@
 //! structured children and [`validate_structured`] for their captures, arguments and bindings,
 //! the last two with interim verdicts that WS-A6 and WS-A8 extend without changing a caller.
 //!
+//! WS-A6 (ADR-018 B) adds [`grants`]: the grant table beside the regions — what an accepted
+//! borrow covers, its mode, delegation, holder and parent lease —, the compound acceptance's
+//! validation and installation, the allocation-free removal at return, and the barrier's slow
+//! path with grants ([`AuthorityTables::verdict`], [`Verdict`]): an owner suspended by a
+//! covering grant, a holder admitted by a lease of its context, writes under a lease validated
+//! against the target's domain and never cached, bulk accesses resolved per object
+//! ([`resolve_object`], [`Resolution`]).
+//!
 //! WS-A7 (ADR-018 G.3) adds the run-time creation and retirement calls over that storage:
 //! creation counted against the tag budget ([`AuthorityTables::try_create_region`], a subregion's
 //! registration) or spending a tag credit an admission secured
 //! ([`SharedTables::create_region_from_credit`]: a child's lazy home region; [`TagCredit`]: an
-//! actor's home region), and batched retirement of the regions of forgotten processes and reclaimed
-//! actors
-//! ([`SharedTables::retire_owners`]) with no verdict or descriptor answer changing.
+//! actor's home region), and batched retirement of the regions of forgotten processes and
+//! reclaimed actors ([`SharedTables::retire_owners`]) with no verdict or descriptor answer
+//! changing.
 
 mod barrier;
 pub mod boundary;
 mod context;
+pub mod grants;
 mod quiesce;
 pub mod shared;
 mod shared_tables;
 pub mod tables;
 
 pub use barrier::{
-    AccessFault, Denied, Trusted, bytes_trusted, publish_slot_once_trusted, read_byte,
+    AccessFault, Denied, Resolution, Trusted, bytes_trusted, publish_slot_once_trusted, read_byte,
     read_byte_trusted, read_bytes, read_slot, read_slot_resolving, read_slot_trusted, read_word,
-    read_word_trusted, resolve, shared_store_check, write_byte, write_byte_trusted, write_slot,
-    write_slot_resolving, write_slot_trusted, write_word, write_word_trusted,
+    read_word_trusted, resolve, resolve_object, shared_store_check, validate_store, write_byte,
+    write_byte_trusted, write_slot, write_slot_resolving, write_slot_trusted, write_word,
+    write_word_trusted,
 };
 pub use boundary::{
     BoundaryKinds, CoveredFootprint, Mode, Recipient, Violation, validate_result,
     validate_structured,
 };
 pub use context::{Access, AuthorityContext, CACHE_WAYS, Selection};
+pub use grants::{Coverage, Delegation, Grant, GrantRefusal, GrantRequest, SlotProbe, Verdict};
+pub use mt_ledger::GrantClass;
 pub use quiesce::{Quiescer, SingleWorker};
 pub use shared_tables::{SharedTables, TagCredit};
 pub use tables::{
