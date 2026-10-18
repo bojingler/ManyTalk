@@ -2048,3 +2048,13 @@ the lease counts too; the five elements of J are appended once at the merge).
 - Results: a `parallelCollect:` callback's result is judged with `validate_result` for the invoker
   and written into the result Array at settlement proper; a `parallelDo:` callback's is discarded
   unjudged. The empty operation's cancellation point is `Process::accept_cancellation`.
+
+**Reductions (F.6; F3.4).** `reductionRun` is `collectionRun`'s admission over the fold's or the
+fixed tree's `Topology` (`#associative` selects the fixed tree), its input Array holding `initial`
+and then the elements, its node results in a runtime-protected Array. A node's intermediate result
+is judged with `validate_structured` for the pid of the node that consumes it (§12.6) — a refusal
+fails the producing node —, the root's with `validate_result` for the invoker, and the delivery
+answers the root's result. A settlement that brings a consumer its last operand makes it ready and
+the settling worker materialises it after settlement proper; a failed or cancelled node sets the
+word, so its dependents settle cancelled without running and nothing substitutes an operand
+(F-34.3-070). Empty input answers `initial` after the operation's cancellation point.

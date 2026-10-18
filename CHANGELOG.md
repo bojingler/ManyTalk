@@ -767,6 +767,15 @@ once 0.1.0 is cut at milestone M7.
   by input position (operation-level failures apart: an invocation that cannot start, row 2), or
   cancellation without a partial result; empty input answers after the operation's cancellation
   point. `ParallelCollectionTest` (18 tests, 2 of them under the fault-injection build).
+- M4 WS-F3.4, reductions (ADR-018 F.6; §12): `parallelFold:initial:`, `parallelReduceFixed:initial:`
+  and `parallelReduce:initial:` (the fixed tree in M4) admit their combining nodes like a
+  collection — a fold's invocation i + 1 ready once i succeeded, a fixed tree's node once both
+  operands are there (pairs left to right, an unpaired last element promoted, nodes in
+  left-to-right postorder) —, materialise each node as it becomes ready on the worker whose
+  settlement made it so, judge intermediates for the node that consumes them and the root for the
+  invoker, make the dependents of a failed or cancelled node unrunnable with nothing substituted,
+  and deliver the final accumulator or root, a `ReductionFailure` in fold position or postorder,
+  or cancellation; empty input answers `initial`. `ReductionTest` (9 tests).
 
 ### Changed
 

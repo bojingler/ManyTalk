@@ -448,6 +448,10 @@ WS-A7's drivers take over (`Ledger::claim_positions`, `Interpreter::materialise_
 deliver the results in input order, a `CollectionFailure` by position or cancellation without a
 partial result, and treat an invocation that cannot start as an operation-level failure
 (`ParallelCollectionTest`, 18 tests).
+F3.4, reductions: done. `parallelFold:initial:`, `parallelReduceFixed:initial:` and
+`parallelReduce:initial:` (over the fixed tree) start each combining node when its operands are
+there, judge intermediates for the node that consumes them, and leave the dependents of a failed or
+cancelled node unrun (`ReductionTest`, 9 tests).
 
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;

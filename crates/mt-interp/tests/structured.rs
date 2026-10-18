@@ -222,6 +222,10 @@ fn collections_settle_their_invocations_into_the_result_array() {
         s.int("[ (1 to: 6) parallelCollect: [ :i | i = 4 ifTrue: [ 1 / 0 ]. i ] ] on: CollectionFailure do: [ :f | f return: f positions first ]"),
         3
     );
+    assert_eq!(
+        s.int("(1 to: 33) parallelReduceFixed: [ :a :b | a + b ] initial: 0"),
+        561
+    );
     let counts = s.interp.ledger.counts();
     assert_eq!((counts.children, counts.scopes), (0, 0));
     assert_eq!(s.interp.authority.read().tag_budget().credits, 0);
@@ -275,5 +279,9 @@ fn structured_operations_survive_collector_stress() {
     assert_eq!(
         s.int("[ TaskScope run: [ :scope | scope fork: [ 1 / 0 ]. scope join ] ] on: ScopeFailure do: [ :f | f return: f failures size ]"),
         1
+    );
+    assert_eq!(
+        s.int("(1 to: 6) parallelFold: [ :a :b | a * 2 + b ] initial: 1"),
+        184, // ((((((1·2 + 1)·2 + 2)·2 + 3)·2 + 4)·2 + 5)·2 + 6
     );
 }
