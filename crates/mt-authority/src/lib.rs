@@ -63,6 +63,15 @@
 //! against the target's domain and never cached, bulk accesses resolved per object
 //! ([`resolve_object`], [`Resolution`]).
 //!
+//! WS-A8 (ADR-018 C) adds [`fresh`]: allocation leases beside the borrows — each accepted lease a
+//! fresh subdivision of its destination region, under the destination's root or under the
+//! issuing lease's fresh subdivision, with its grant ([`Coverage::Fresh`]) and its record
+//! ([`AllocationLeaseRecord`]: holder, accepted depth, quota lease) —, their validation and
+//! allocation-free installation ([`AllocationGrantRequest`], `validate_allocations`,
+//! `reserve_allocations`, `install_allocations`), and the slow path's fresh arm: the nearest live
+//! `Fresh` subdivision admits its lease's holder alone, and a returned lease consolidates into its
+//! issuer's, or into the region, by ending.
+//!
 //! WS-A7 (ADR-018 G.3) adds the run-time creation and retirement calls over that storage:
 //! creation counted against the tag budget ([`AuthorityTables::try_create_region`], a subregion's
 //! registration) or spending a tag credit an admission secured
@@ -74,6 +83,7 @@
 mod barrier;
 pub mod boundary;
 mod context;
+pub mod fresh;
 pub mod grants;
 mod quiesce;
 pub mod shared;
@@ -92,6 +102,10 @@ pub use boundary::{
     validate_structured,
 };
 pub use context::{Access, AuthorityContext, CACHE_WAYS, Selection};
+pub use fresh::{
+    AllocationGrantRequest, AllocationLeaseRecord, AllocationRefusal, AllocationRefusalKind,
+    MAX_REDELEGATION_DEPTH, NAMED_SLOTS, NO_FOOTPRINT,
+};
 pub use grants::{Coverage, Delegation, Grant, GrantRefusal, GrantRequest, SlotProbe, Verdict};
 pub use mt_ledger::GrantClass;
 pub use quiesce::{Quiescer, SingleWorker};

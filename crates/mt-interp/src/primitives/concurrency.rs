@@ -508,8 +508,8 @@ pub fn processes_snapshot(
 /// readyEndpoints. abandonedEndpoints. discardedUnits. regions. sharedStorages. leases.
 /// leasesCapacity. scopes. aggregatesCapacity. temporaryFootprints }` (ADR-018 J: the last five
 /// appended in M4, so earlier indices keep their meaning; `scopes` counts the live scope records
-/// — task scopes, collections and reductions —, `temporaryFootprints` is WS-A8's to count, 0
-/// until its slab exists).
+/// — task scopes, collections and reductions —, `temporaryFootprints` the live temporary
+/// footprints of every allocation lease, WS-A8).
 pub fn ledger_counts(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -533,7 +533,8 @@ pub fn ledger_counts(
         counts.leases_capacity,
         counts.scopes,
         interp.ledger.capacities().aggregates,
-        0,
+        // The live temporary footprints (ADR-018 C.7, J; WS-A8).
+        interp.authority.read().temporary_footprint_count() as u32,
     ];
     let array = interp.new_array(heap, process, values.len())?;
     for (i, v) in values.iter().enumerate() {

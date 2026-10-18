@@ -455,6 +455,25 @@ pool of four workers, also under collector stress), borrowed bindings `InvalidCa
 requests as one-element plans, and the ADR-002 and ADR-015 notes; WS-A6's round 1 is complete,
 its acceptance and return API waiting for WS-F3's structured operations.
 
+WS-A8 progress (allocation leases; ADR-018 "Implementation notes (WS-A8)"): slice A8.1 done
+(2026-10-18) — allocation leases as fresh subdivisions with their grants and records, accepted
+with a plan's borrows all or none (`install_plan`), the slow path's fresh arm (the holder alone,
+its writes validated for the destination), selection by `allocateDuring:`, the objects the
+runtime creates kept in the home region under any selection, and the fill audit of C.3
+(`shallowCopy` and the array copies validated, a refused fill signalled as `BoundaryViolation`).
+Rust tests and an executor test over the kernel image (also under collector stress) cover it;
+`AllocationLeaseTest` the request values. Slice A8.2 done (2026-10-18): redelegation bounded by
+the source's depth and holder, consolidation into the issuing lease and, at the outermost return,
+into the region, `validate_result` admitting a descendant's nodes for the builder, and the
+explicit return of an allocation lease, waiting for its descendants with cancellation masked.
+Slice A8.3 done (2026-10-18): a quota per lease tree charged at every allocation under any of its
+leases, and exhaustion under a lease — quota or heap — signalled as `ResourceExhausted` in the
+allocating process, with a reserved instance for the heap's refusal. Slice A8.4 done
+(2026-10-18): temporary footprints over ranges and named slots of a lease's fresh storage,
+established all or none, lent by the builder through the borrow plans, released while unused and
+invalidated with their lease; row 5's probe with its Rust companion. WS-A8's round 1 is complete;
+its acceptance API waits for WS-F3.6's plans in structured operations.
+
 WS-D4 progress (round 1, 2026-10-18; ADR-018 "Implementation notes (WS-D4)"):
 `TestCase >> assert:equals:` builds its failure description only when it fails (ADR-017 WS-K2
 owner question 2), and printing large operands had been most of the suite's time: the suite runs

@@ -36,6 +36,8 @@ contents, subscriptions, the default reporter) and SystemChangeNotifierTest (the
 of addSelector:withMethod:, removeSelector:, Smalltalk at:put: and ValueClass named:...) with the
 fixtures ServiceSubscriberFixture and SystemChangeFixture. M4 adds BorrowTest (ADR-018 B:
 footprints to lend, borrow requests and plans holding them, the lease handles and the
-diagnostics of grants). Kernel packages never require SUnit;
+diagnostics of grants) and AllocationLeaseTest (ADR-018 C: allocation requests as values, leases
+made by acceptance only; the runtime side of allocation leases runs over the kernel image in
+mt-interp's tests). Kernel packages never require SUnit;
 this package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

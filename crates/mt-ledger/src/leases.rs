@@ -697,6 +697,56 @@ impl Ledger {
         Some(next)
     }
 
+    /// Records the quota of allocation lease `idx` (ADR-018 C.6; WS-A8): the lease carrying its
+    /// tree's counter (`quota`, the lease itself for an owner-issued request with a quota, its
+    /// source's root for a redelegation) and, for that root, the words of fresh storage the whole
+    /// tree may allocate. Called by the acceptance right after `accept_lease`, before the holder
+    /// can allocate; `false` for a stale index. Allocates nothing.
+    pub fn set_lease_quota(&self, idx: LeaseIdx, quota: Option<LeaseIdx>, words: u64) -> bool {
+        self.with_lease_mut(idx, |r| {
+            r.quota = quota;
+            if quota == Some(idx) {
+                r.quota_words.store(words, Ordering::Release);
+            }
+        })
+        .is_some()
+    }
+
+    /// Charges `words` to the quota counter of the root lease `root` (ADR-018 C.6: every lease of
+    /// the tree charges the one counter, so redelegation never multiplies the quota, §4.22.2):
+    /// `true` when the counter covered them and was decreased, `false` — nothing charged — when it
+    /// does not, or when `root` no longer lives. The count is of allocations, not of live memory.
+    /// One lock of the lease table; allocates nothing.
+    pub fn charge_quota(&self, root: LeaseIdx, words: u64) -> bool {
+        self.with_lease(root, |r| {
+            r.quota_words
+                .try_update(Ordering::AcqRel, Ordering::Acquire, |left| {
+                    left.checked_sub(words)
+                })
+                .is_ok()
+        })
+        .unwrap_or(false)
+    }
+
+    /// Gives `words` back to the quota counter of `root` (an allocation the counter covered but
+    /// the heap then refused: a refused allocation charges nothing, ADR-018 C.6).
+    pub fn refund_quota(&self, root: LeaseIdx, words: u64) {
+        self.with_lease(root, |r| {
+            r.quota_words.fetch_add(words, Ordering::AcqRel);
+        });
+    }
+
+    /// The words of fresh storage the tree whose quota `root` carries may still allocate, or
+    /// `None` for a stale index (diagnostics and tests).
+    pub fn quota_remaining(&self, root: LeaseIdx) -> Option<u64> {
+        self.with_lease(root, |r| r.quota_words.load(Ordering::Acquire))
+    }
+
+    /// The lease carrying `idx`'s tree quota, if the tree has one; `None` for a stale index too.
+    pub fn quota_lease(&self, idx: LeaseIdx) -> Option<LeaseIdx> {
+        self.with_lease(idx, |r| r.quota).flatten()
+    }
+
     /// Frees a kept `Returned` lease record (a sequential-lending operation's, when it ends;
     /// ADR-018 B.7); `false` for a stale index or a record still in use. Allocates nothing.
     pub fn free_lease(&self, idx: LeaseIdx) -> bool {
@@ -965,5 +1015,108 @@ mod tests {
         assert_eq!(ledger.live_leases().len(), 1);
         assert_eq!(ledger.live_leases()[0].0, idx);
         assert_eq!(ledger.live_leases()[0].1.handle, handle);
+    }
+
+    #[test]
+    fn allocation_lease_trees_keep_their_depths_and_return_leaves_first() {
+        // ADR-018 C.1, C.4–C.5 (WS-A8): an owner-issued allocation lease of depth 2, a
+        // redelegation of depth 1 beneath it and one of depth 0 beneath that, plus a sibling at
+        // the middle level. Each record keeps its accepted depth and its issuer; a nested return
+        // reaches the deepest leaf through first children, without a traversal stack, and every
+        // lease waits until nothing lives beneath it (§4.22.6).
+        let ledger = Ledger::default();
+        let mut r = ledger.reserve(plan(4)).unwrap();
+        let allocation = |holder: u64, parent: Option<LeaseIdx>, depth: u8| LeaseInit {
+            kind: LeaseKind::Allocation,
+            depth,
+            ..init(holder, parent)
+        };
+        let root = ledger.accept_lease(&mut r, allocation(60, None, 2));
+        let middle = ledger.accept_lease(&mut r, allocation(61, Some(root), 1));
+        let sibling = ledger.accept_lease(&mut r, allocation(62, Some(root), 1));
+        let leaf = ledger.accept_lease(&mut r, allocation(63, Some(middle), 0));
+        drop(r);
+        let info = |idx| ledger.lease(idx).unwrap();
+        assert_eq!(
+            (info(root).kind, info(root).depth, info(root).issuer),
+            (
+                LeaseKind::Allocation,
+                2,
+                Issuer::Owner {
+                    pid: Pid(1),
+                    actor: None
+                }
+            )
+        );
+        assert_eq!(
+            (info(leaf).depth, info(leaf).issuer, info(leaf).parent),
+            (0, Issuer::Lease(middle), Some(middle))
+        );
+        assert_eq!(ledger.lease_depth(leaf), Some(2));
+        // The order a descendant-first return takes from the root: sibling (the newest first
+        // child), then leaf, then middle, then the root itself.
+        let mut order = Vec::new();
+        {
+            let _zone = NoAllocZone::enter();
+            loop {
+                let next = ledger.deepest_first_descendant(root);
+                assert_eq!(ledger.begin_lease_return(next), ReturnStep::Ready);
+                assert!(ledger.finish_lease_return(next, |_| {}));
+                order.push(next);
+                if next == root {
+                    break;
+                }
+            }
+        }
+        assert_eq!(order, vec![sibling, leaf, middle, root]);
+        assert_eq!(ledger.counts().leases, 0);
+    }
+
+    #[test]
+    fn one_quota_counter_serves_a_whole_lease_tree() {
+        // ADR-018 C.6, §4.22.2 (F-34.3-171): the root lease carries the counter and its
+        // descendants charge it, so redelegation never multiplies the quota; a charge the counter
+        // cannot cover takes nothing, and a refund gives back what the heap then refused.
+        let ledger = Ledger::default();
+        let mut r = ledger.reserve(plan(2)).unwrap();
+        let root = ledger.accept_lease(
+            &mut r,
+            LeaseInit {
+                kind: LeaseKind::Allocation,
+                ..init(70, None)
+            },
+        );
+        let child = ledger.accept_lease(
+            &mut r,
+            LeaseInit {
+                kind: LeaseKind::Allocation,
+                ..init(71, Some(root))
+            },
+        );
+        drop(r);
+        assert!(ledger.set_lease_quota(root, Some(root), 100));
+        assert!(ledger.set_lease_quota(child, Some(root), 0));
+        assert_eq!(ledger.quota_lease(child), Some(root));
+        assert_eq!(
+            ledger.quota_remaining(child),
+            Some(0),
+            "the child keeps no counter"
+        );
+        {
+            let _zone = NoAllocZone::enter();
+            assert!(ledger.charge_quota(root, 60));
+            assert!(
+                !ledger.charge_quota(root, 41),
+                "beyond what is left: nothing charged"
+            );
+            assert!(ledger.charge_quota(root, 40));
+        }
+        assert_eq!(ledger.quota_remaining(root), Some(0));
+        ledger.refund_quota(root, 30);
+        assert_eq!(ledger.quota_remaining(root), Some(30));
+        assert!(
+            !ledger.charge_quota(LeaseIdx::new(99, 0), 1),
+            "a stale root"
+        );
     }
 }

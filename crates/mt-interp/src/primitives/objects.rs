@@ -331,7 +331,12 @@ pub fn basic_size(
 }
 
 /// `Object >> shallowCopy`: a writable copy in the current allocation domain; values and
-/// immediates answer themselves.
+/// immediates answer themselves. Under a selected allocation lease the copy is fresh storage the
+/// destination owns from allocation on, so each reference copied into it must pass
+/// `Recipient::Owner` of the destination's domain (ADR-018 C.3): a child-private object, or any
+/// other the destination's graph may not hold, ends the copy with `BoundaryViolation` before the
+/// store (§4.21.7; F-34.3-096) — otherwise the copy would launder it into fresh storage, which
+/// store validation then admits unwalked.
 pub fn shallow_copy(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -354,6 +359,7 @@ pub fn shallow_copy(
         return Ok(fault(interp, heap, process, call, f));
     }
     let len = interp.logical_len(heap, receiver);
+    let rule = interp.fill_rule(process);
     let request = AllocRequest::new(heap.class_index(receiver), heap.format(receiver), len)
         .in_branch(heap.branch(receiver))
         .with_tag(interp.alloc_tag(process)?);
@@ -373,7 +379,7 @@ pub fn shallow_copy(
         _ => {
             for i in 0..len {
                 let v = rt_slot(heap, receiver, i)?;
-                rt_set_slot(heap, copy, i, v)?;
+                interp.fill_slot(heap, rule, copy, i, v)?;
             }
         }
     }
@@ -428,7 +434,7 @@ fn new_instance(
     {
         return Ok(PrimResult::Fail);
     }
-    let tag = interp.alloc_tag(process)?;
+    let tag = interp.instance_tag(heap, process, class)?;
     if interp.authority.is_sealed(tag) {
         return Ok(PrimResult::Fail);
     }
@@ -985,9 +991,18 @@ pub fn value_complete(
         return Ok(PrimResult::Fail);
     }
     // Completion relabels the storage as a value: a layout change no grant over it permits
-    // (ADR-018 C.8, §4.13.4) — BorrowConflict for whoever may touch it.
-    if let Some(out) =
-        super::ownership::lent_storage_conflict(interp, heap, process, call, receiver)
+    // (ADR-018 C.8, §4.13.4) — BorrowConflict for whoever may touch it — except the holder of
+    // the allocation lease whose fresh storage it is (§4.21.4: the lease does not change
+    // value-construction semantics; WS-A8).
+    let own_fresh = interp.authority.read().completes_in_own_fresh_storage(
+        &process.authority,
+        heap.tag(receiver),
+        receiver,
+        heap.ident_hash(receiver),
+    );
+    if !own_fresh
+        && let Some(out) =
+            super::ownership::lent_storage_conflict(interp, heap, process, call, receiver)
     {
         return Ok(out);
     }
@@ -1074,7 +1089,8 @@ pub fn value_from_fields(
     if let Err(f) = read_arguments(interp, heap, process, fields, expected) {
         return Ok(fault(interp, heap, process, call, f));
     }
-    let tag = interp.alloc_tag(process)?;
+    // Completed at once: a value, never fresh storage (ADR-018 C.2, C.3).
+    let tag = interp.runtime_tag(process)?;
     let object = interp.alloc_instance(heap, process, index, 0, tag)?;
     let fields = call.arg(process, 0);
     for i in 0..expected {

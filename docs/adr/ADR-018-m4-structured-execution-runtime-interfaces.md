@@ -2260,6 +2260,297 @@ the lease primitives.**
    as B.6 describes: a stale handle reads as returned through the slot's next generation, and
    `ledgerCounts` counts live leases only. Confirm, or keep returned records until settlement?
 
+## Implementation notes (WS-A8)
+
+WS-A8 builds allocation leases (C, N) in four slices on A6.2. Where the record left a choice or
+the code showed it imprecise, the smallest choice the specification allows was taken; the
+departures are listed per slice.
+
+**Slice A8.1 (2026-10-18): leases, fresh storage and the primitive-fill audit.**
+
+- *An allocation lease in the tables* (`mt_authority::fresh`) is a record — fresh subdivision,
+  destination, holder, accepted depth, the lease carrying its tree's quota, parent —
+  (`AllocationLeaseRecord`) beside a grant in WS-A6's table: kind `Allocation`, coverage
+  `Coverage::Fresh(subdivision)`, no footprint (`NO_FOOTPRINT`, an id never issued). The grant
+  machinery therefore serves both kinds unchanged: a region a lease names neither retires nor
+  becomes a transfer unit (`region_has_grants`, C.8), a structural operation on a fresh object
+  answers `BorrowConflict` to its owner and to the holder, which has no structural authority
+  (`storage_is_lent`), a whole-region borrow that would overlap a live lease is refused
+  (`compatible_with_live`), and `validate_result` sees the invoker's leases through
+  `grants_held_by`.
+- *Acceptance* (B.3, C.1). `validate_allocations` checks, in order, the destination's
+  eligibility and the issuer's authority, a redelegation's source lease and depth, and the growth
+  against whole-region grants, live and in the same plan; `reserve_allocations` secures a tag
+  credit per lease and the tables' capacity; `install_allocations` creates each fresh subdivision
+  from its credit — under the destination's root, or under the source's fresh subdivision — and
+  allocates nothing (the Rust tests install under the debug guard). Categories the record does
+  not name: an unknown or ineligible destination (shared, escrowed, discarded, runtime) is
+  `OwnershipError`, since the issuer holds no allocation authority over it (§4.21.2); a sealed one
+  `RegionSealed` — which J does not list for `scopeFork` and `collectionRun` (WS-D4's question);
+  a live whole-region grant `BorrowConflict`, a whole-region borrow of the same plan
+  `InvalidFootprint` (the plan-internal category of §4.16.3); a depth above 255 (the ledger's
+  byte) `InvalidArgument`. Names, unique within a plan (`InvalidArgument`), are the caller's
+  check: the tables hold no oops. The interpreter's `install_plan` is a whole plan's acceptance
+  point: under one write lock the allocation requests are validated once more, the borrows
+  installed (`install_grants`, which validates them once more) and then the leases, so a plan is
+  established all or none; a refusal hands the tag credits back. The reservation's lease indices
+  take the borrows first, then the allocation requests, and `accept_allocations` fills their
+  ledger records after `accept_borrows`.
+- *The fresh arm* (B.4 step 2) is a three-line hook in WS-A6's `subtree_verdict`, before the
+  ownership rules: the nearest live `Fresh` subdivision admits its lease's holder — a lease
+  verdict of the destination's domain, so its writes are validated (step 5) — and refuses
+  everyone else; one map lookup while no lease lives. A lease ends in `remove_grant` (C.4): its
+  record leaves, the walk passes its fresh subdivision. Nothing is re-parented or relabelled.
+- *Selection* (C.2). `allocationDomainSelect` takes an `AllocationLease` for its designated
+  holder while it lives and signals `OwnershipError` (another process, a returned lease) or
+  `RegionSealed` itself; the lease branch of `alloc_tag` answers the fresh tag in one branch (the
+  quota charge is A8.3's). `Interpreter::allocation_lease_handle` materialises the handle
+  (`Tag::RUNTIME`, the ledger record's root); WS-F3.6 calls it for a `ChildAuthority`.
+- *Runtime objects in the home region* (C.2) through `Interpreter::runtime_tag`, which is
+  WS-A7's `home_tag` hook: closures, the exceptions the runtime signals, the `Message` and
+  arguments of `doesNotUnderstand:`, capture templates, the descriptor and handle of `OwnedRegion
+  create`, the results of `registerDisjointRanges:` and `registeredFootprints` and the parts of
+  `registerSubregionContaining:` and `unionOf:` (so that a registration under a lease cannot fail
+  after its effect), the `TransferUnit define:` and `TransferResult root:unit:` descriptors
+  (`mt-facilities`, one line each), and values the runtime completes at once (byte values, large
+  integers, `fromFields:`). As C.2 says, this holds under any selection, an `OwnedRegion
+  allocateDuring:` included; no test of earlier stages depended on it. **Departure**: every
+  *exception* the program instantiates while a lease is selected also takes the home region
+  (`Interpreter::instance_tag`, used by `basicNew` and `basicNew:`). Signalling records the
+  signalling `Context` in the exception (§19.11.1), which WS-A6's `exceptionSignal` refuses for
+  storage under a lease (a `Context` never enters the destination's graph), so an exception
+  created inside `allocateDuring:` could not otherwise be signalled; an exception holds
+  process-private state exactly as the runtime's own do, which is C.2's reason.
+- *Completion in one's own fresh storage*. WS-A6's C.8 refuses `complete` of storage a live grant
+  covers, and fresh storage is covered by its lease's grant, so a value constructed under a lease
+  (`Association key:value:` inside `allocateDuring:`) could not complete. The lease's holder
+  completes such storage like any value (`completes_in_own_fresh_storage`; §4.21.4: the binding
+  "does not change value-construction semantics") unless a range of the object is lent (a
+  temporary footprint's borrow, §4.23.7); everyone else still meets C.8.
+- *The fill audit* (C.3). Every primitive that allocates with the current allocation tag and
+  stores references with the trusted accessors was classified:
+
+  | Primitives | What the fill stores | Disposition |
+  |---|---|---|
+  | `shallowCopy` | the receiver's slots | each reference validated (`Interpreter::fill_slot`) |
+  | `copy_array` (`Behavior` names, a safe callable's capture names, `SystemDictionary keys`), `methodPragmas` | Symbols, completed `Association`s | validated (they pass) |
+  | `doesNotUnderstand:`, capture templates, `OwnedRegion create`, registration results and parts, transfer descriptors, `fromFields:`, large integers, byte values | arguments, captured values, descriptors, fields | moved to the home region (above) |
+  | diagnostics rows (`processesSnapshot`, `actorsSnapshot`, wait chains, `ledgerCounts`) | SmallIntegers, Symbols | safe: no identity reference |
+  | `StringBuilder` growth | bytes | safe: no reference |
+  | `Future` outcome and description materialisation, the failure encoder, export projections (`mt-facilities`) | results admissible for repeated sharing, encoder values, Symbols | safe: `Recipient::Owner` admits whatever repeated sharing admits |
+  | the cancellation descriptions of settlement (`executor.rs`, `actors.rs`) | `nil`, SmallIntegers | safe; any fault falls back to the packed record |
+
+  A refused fill ends the primitive with `VmError::FillRefused`, which the send signals as
+  `BoundaryViolation` (`Interpreter::primitive_error`: receiver and arguments dropped, the
+  resumption value the send's value; an error after the primitive pushed frames stays fatal) —
+  the path A8.3 extends to allocation faults.
+- *Verification.* Rust tests: fresh verdicts for the holder, the owner, a sibling and a stranger,
+  consolidation into the region at removal, the acceptance's refusals in order, whole-region
+  grants live and in the plan, a turn issuing into its actor's region, the tag credit spent per
+  lease, a fresh grant holding no oops (`mt-authority`); an executor test over the kernel image
+  (`mt-interp/tests/allocation_leases.rs`, also under collector stress at every allocation) in
+  which an owner lends a slot and grants a lease into its region in one plan, and the holder —
+  fifteen checks — allocates fresh objects, constructors and their internal storage included, keeps
+  its other allocations and its closures in its home region, has a child-private reference
+  refused by a bytecode store, a constructor and `shallowCopy`, completes a value, sends
+  `doesNotUnderstand:`, signals an `Error`, creates a safe callable, a region, registrations and
+  a transfer unit inside `allocateDuring:`, installs a fresh node into the lent slot; the owner
+  is excluded from the fresh storage while the lease lives and reads the installed graph after
+  the settlement returned both leases. `AllocationLeaseTest` (`Kernel-Tests`) covers the request
+  values and the refusal of anything but a control or a lease as an allocation domain.
+
+**Slice A8.2 (2026-10-18): redelegation, consolidation, the explicit return and the ancestry
+walk.**
+
+- *Redelegation* (C.1, §4.22.2–4.22.4) is the `fromLease:` arm of `validate_allocations`: the
+  source must live and be held by the issuer, in its context (`OwnershipError` otherwise — a
+  copied or retained handle grants nothing, F-34.3-160); the default depth is the source's less
+  one, and a depth-0 source or a larger request is `DepthExceeded` before acceptance (the corpus
+  signals `AllocationDelegationDepthExceeded`, never memory exhaustion; §4.22.12.4); a quota on a
+  redelegation is `InvalidArgument`, the tree's quota being the owner's (§4.22.2). The destination
+  is inherited, the fresh subdivision hangs under the source's, and the ledger record, issued by
+  `Issuer::Lease(source)`, is the source's child in the lease tree, so returns are
+  descendant-first. Siblings do not decrease a depth (F-34.3-140).
+- *Consolidation* needed no code beyond A8.1's removal: the Rust tests and an executor scenario
+  walk a tree of depth 2 — the issuer excluded from a live descendant's storage, a descendant from
+  its issuer's, siblings from each other; a returned descendant's storage reachable by its issuer
+  but not by the owner; everything the owner's after the outermost return (F-34.3-161 to
+  F-34.3-165). Nothing is re-parented; every fresh subdivision stays where its acceptance put it.
+- *The ancestry walk of `validate_result`* needed none either: the allocation grant the invoker
+  holds covers its fresh subdivision and everything beneath it (WS-A6's `covers_sub`), and its
+  descendants' fresh subdivisions hang beneath it, so a builder at any depth receives the nodes
+  its descendants built, live or consolidated (§4.22.7, §11.4); the executor scenario checks the
+  builder, the owner and a stranger against a grandchild's node.
+- *The explicit return and the lease's state* (`leaseReturn`, `leaseState`, B.6, C.5) for an
+  `AllocationLease`; the primitives dispatch on the receiver's class and leave the `BorrowLease`
+  halves to WS-A6. The holder only (`OwnershipError`); `BorrowConflict` while the lease is
+  selected as the allocation domain. The return arrives at `#leaseReturnBeforeAcceptance` as it
+  begins and at `#leaseReturned` after it; while a lease issued beneath it lives it parks on
+  `WaitReason::Lease` of the returning lease (registered with `push_lease_waiter`, woken by the
+  last sub-lease's return). **Cancellation is masked from the moment the return begins until it
+  ends** (§4.16.1): the execution that moves the record to `Returning` raises the mask, and the
+  one that completes the return — a re-executed send finds the record `Returning` — lowers it; a
+  request arriving meanwhile wakes the process, is not delivered, and is delivered once the
+  return has ended. The holder's caches are flushed, the lease leaves its context, and the handle
+  reads returned (`LEASE` nil, `STATE` `#returned`); a second return is a no-op. `isReturned`
+  answers whether the grant is gone — a `Returning` lease has not returned yet —, and a returned
+  lease has no remaining depth to answer (`OwnershipError`: "a live allocation lease provides",
+  §4.22.12.3).
+- *WS-D4's questions* (stage4-plan, "Implementation notes (WS-D4)"): an ineligible destination
+  is `OwnershipError`, growth refused by a live grant `BorrowConflict`, a sealed destination
+  `RegionSealed`, a duplicate name `InvalidArgument` (the caller's check: the tables hold no
+  names) — as WS-D4 assumed; the others are answered with A8.3 and A8.4.
+- *Verification.* Rust tests: redelegation's depth, holder and quota rules and the
+  consolidation of a tree of depth 2 (`mt-authority`), an allocation lease tree's depths and its
+  leaf-first return (`mt-ledger`); executor scenarios, each also under collector stress at every
+  allocation: the consolidation chain owner → builder → grandchild with the result check; an
+  explicit return that waits for a descendant's lease, masked against a cancellation requested
+  meanwhile, whose `ensure:` block finds the lease returned before the cancellation is delivered;
+  a copied handle unusable by another process, and the holder's inspection, `BorrowConflict`
+  while selected, explicit return, faulting alias and second return.
+
+**Slice A8.3 (2026-10-18): quotas and exhaustion as an exception.**
+
+- *The quota* (C.6). The counter is the root lease's ledger record's `quota_words` (M4.0); every
+  lease of a tree records the root as its quota lease (`Ledger::set_lease_quota` at acceptance),
+  and a selection carries it (`Selection.quota`, a field added to WS-A6's context), so an
+  unquoted allocation pays one branch. The charge is made in `Interpreter::alloc`, where the size
+  is known — `alloc_tag` cannot know it —, for a request that carries the selected lease's fresh
+  tag (`alloc_under_lease`): the object's header and body words (`Ledger::charge_quota`, one lock
+  of the lease table, check and subtract in one atomic step). **A refused allocation charges
+  nothing** (WS-D4's question): the counter is not touched when it cannot cover a request, and a
+  charge the heap then refuses is refunded. The lock per quoted allocation is the simplest
+  counter M4.0's record admits; a tree with many parallel invocations contending on it would
+  move the counter beside the tables' read lock — taken only if a measurement asks for it.
+  Values the runtime completes at once and the objects it creates for the execution are never
+  charged: they take the home region's tag (A8.1).
+- *Exhaustion is an exception* (C.6, §27.6.1). `AllocFault` gains `HeapExhausted`, the heap's
+  refusal of a lease allocation (out of memory, a length beyond the heap's limit, an injected
+  failure; a missing class stays the fatal error it is). `Interpreter::primitive_error` signals
+  every `AllocFault` at the send as `ResourceExhausted` — receiver and arguments dropped, the
+  resumption value the send's value — so every primitive's allocation fault, M4.0's call sites
+  included, reaches the send through `?` and the allocating process unwinds and settles as for
+  any failure. The allocations outside primitives are the runtime's own (closures, contexts,
+  signalled exceptions, settlement's descriptions with their fallback), which take the home
+  region and are never a lease's, so the instruction loop needs no such path; an allocation the
+  runtime needs for itself stays fatal (D.6). **The reserved
+  instance** (§27.6.5) is `Process.reserved_exhaustion` (a field added to `mt-process`, traced
+  with the process): allocated in the home region when the process selects a lease, signalled
+  with `signal_existing` — no allocation of the exception — when the heap refuses, and
+  replenished at the next selection or after the next successful lease allocation (the new object
+  rooted meanwhile). Signalling still materialises the signalling `Context`, so a heap that cannot
+  hold even that ends the process through D.6; a refused large request, the common case, leaves
+  room for it. A quota failure leaves the heap free and allocates its exception in the home
+  region.
+- *Resolving a corpus request* for WS-F3.6: `Interpreter::resolve_allocation_request` reads an
+  `AllocationRequest` by position (B.1) into the tables' request — a destination from its
+  `RegionDescriptor`, a source lease from its handle, the depth and the quota — and its name; a
+  malformed one is `InvalidArgument`, a source whose holder returned it `OwnershipError`.
+- *Verification.* Rust tests: one counter for a tree, a charge it cannot cover taking nothing, a
+  refund (`mt-ledger`); executor scenarios, each also under collector stress: a request built in
+  Smalltalk with `withQuota: 100` and resolved for the acceptance, a builder and a grandchild under
+  a redelegated lease charging the one counter (68, then 36 words left), refused allocations
+  caught as `ResourceExhausted` and charging nothing, allocations outside the lease uncharged; a
+  heap refusal under an unquoted lease signalling exactly the instance reserved at selection, a
+  second refusal a fresh one, and the same request outside a lease ending the process as before.
+
+**Slice A8.4 (2026-10-18): temporary footprints, row 5's probe and its Rust companion.**
+
+- *Temporary footprints* (C.7, §4.23) are range footprint records of the destination region —
+  over the object's identity hash, layout version 0 — listed by their lease's record and mapped
+  to it, in no registration list; `unregister:` refuses them (`InvalidFootprint`).
+  Establishment (`check_temporaries`, `establish_temporaries`) needs the holder of a live lease
+  (`OwnershipError`), an object of the lease's *current* fresh storage — the nearest live `Fresh`
+  ancestor of its subdivision is the lease, so storage consolidated from returned descendants
+  counts and a live descendant's does not (§4.23.3) —, pairwise disjoint slots and no live grant
+  over one of them (`BorrowConflict`). An object outside the fresh storage is `InvalidFootprint`
+  (WS-D4 accepted either category). The primitive checks the specifications against the object's
+  layout, runs row 1's hook at `(BeforeCompoundAcceptance, Admission | Application,
+  TemporaryFootprint)`, allocates the descriptors and the answer, and only then establishes under
+  the write lock, all or none; the descriptors are read-only and their hidden `LEASE` slot holds
+  the packed lease index (M4.0's layout).
+- *Named slots* (§4.23.3 "ordinary managed reference slots"; WS-D4's question):
+  `temporarySlotsOf:indices:` takes 1-based named-slot positions — the `instVarAt:` index — and
+  answers `#slot` descriptors (`first` the index, `length` 1); indexed slots stay
+  `temporaryDisjointRangesOf:specifications:`'s. A range's slot numbers gain a named space, named
+  slot k being `NAMED_SLOTS` (2³¹) + k, through two one-line hooks in WS-A6's code: the barrier's
+  probe numbers a named slot so (it was `(0, 0, named)`, which no range covered), and
+  `range_overlaps` lets an access to the whole object overlap every named range, so a builder's
+  bulk access to a node one of whose slots is lent is suspended. Indexed ranges never reach the
+  named space, so WS-A6's verdicts are unchanged wherever no named range exists.
+- *Lending them* is WS-A6's borrow machinery with one hook in `issuer_authority`: the holder of
+  an allocation lease lends the temporary footprints it issued, exclusively or read-only, the
+  borrows becoming children of the allocation lease in the lease tree, so it returns only after
+  them (§4.23.6 steps 2–3). The builder is suspended on the lent slots through every alias and
+  keeps the rest (B.4 step 4, F-34.3-136); the destination's owner, though it owns the region,
+  cannot lend them while the lease lives (`BorrowConflict` against the allocation grant), and
+  afterwards they are invalid.
+- *Release and invalidation* (§4.23.6): `release` by the holder of the issuing lease
+  (`OwnershipError` otherwise), refused while lent (`BorrowConflict`) and for a registration or an
+  invalid footprint (`InvalidFootprint`); the lease's end, inside the return's settlement zone,
+  invalidates and frees each of its temporaries, their ids answering invalid — nothing migrates to
+  an ancestor (F-34.3-137). `FootprintDescriptor >> isTemporary` reads the hidden `LEASE` slot
+  (`basicAt: 2`; no new primitive), `isSlot` the kind; `ledgerCounts`' fifteenth element counts the
+  live temporary footprints, which WS-D4's tests read.
+- *Row 5's probe* (D.4) is `(DuringNestedLeaseReturn, Admission, LeaseReturn)` at each step of
+  WS-A6's `return_lease_tree`, through the governor-only `mt_ledger::check` — the ledger's attempt
+  log would allocate inside the settlement zone. Its Rust companion,
+  `mt-conformance::lease_rows::nested_return_allocates_nothing`
+  (`crates/mt-conformance/tests/lease_rows.rs`), builds a lease tree of depth 2 with a temporary
+  footprint lent beneath its root and returns it through `Interpreter::return_all` under the
+  debug allocator guard: every lease returns descendant-first, the temporaries are freed, every
+  fresh subdivision consolidates into the region; with the `fault-injection` feature the governor
+  fires and changes nothing. The test was checked to fail on an allocation planted in the walk.
+  `tools/stage_plan.py` admits `mt-conformance::` tests on `rust-harness` rows only, so listing it
+  beside the `fault-injection` row is round 2's (WS-D4's note).
+- *Plans* (B.1, C.1): `AllocationRequest >> asCapturePlan` (left to WS-A8 by WS-A6) answers the
+  one-element plan, and `CapturePlan >> asStructuredPlanFor:` refuses an allocation entry that is
+  not an `AllocationRequest` and duplicate lease names (`InvalidArgument`, before any effect).
+- *The merge of WS-A6's A6.3–A6.5* (29d7707, between A8.3 and A8.4) brought WS-A6's own
+  `leaseReturn` and `leaseState` for both lease kinds, equivalent to A8.2's for an allocation
+  lease — the holder only, `BorrowConflict` while selected, the mask raised across the wait (the
+  re-executed send lowers it from `last_wait`, where A8.2 read the record's `Returning` state),
+  the handle marked returned and the holder's caches flushed. WS-A6's is kept; WS-A8's
+  `leaseState` now answers `destination` and `remainingRedelegationDepth` only, and A8.2's
+  executor scenarios pass unchanged on the merged primitive.
+- *Verification.* Rust tests: establishment all or none over own and consolidated fresh storage
+  and refused elsewhere, invalidation and freeing at the lease's end, a lent range and a lent named
+  slot suspending the builder there only and admitting each borrower to its own slots, release
+  refused while lent or for another process (`mt-authority`); an executor scenario, also under
+  collector stress at every allocation: bad batches establishing nothing (`ledgerCounts`
+  unchanged), ranges and named slots established, one range lent by the builder to a worker
+  through the acceptance API, the builder's alias faulting there and writing elsewhere, a lent
+  descriptor unreleasable and an unused one released, the worker confined to its range, its writes
+  read back after its settlement, nothing left after the builder's; the Rust companion of row 5,
+  with and without the `fault-injection` feature; `AllocationLeaseTest` (`asCapturePlan`, plan
+  names, a registration that is no temporary footprint).
+
+**The merge of main's 12b2e57 (WS-A7, WS-F3's F3.1–F3.3; after A8.4).** `home_tag` is WS-A7's
+hook on WS-A8's allocation path: `runtime_tag` delegates to it, so the objects the runtime creates
+under a selected lease (C.2) — closures, exceptions, handles, the reserved `ResourceExhausted` of
+A8.3 — create a child's lazy home region at the first need, from its admission's tag credit; a
+spent budget for a process without a credit (`AllocFault::TagSpaceExhausted`) reaches the send
+as every `AllocFault` does, as `ResourceExhausted`. `Process` carries both `tag_credit` (WS-A7)
+and `reserved_exhaustion` (WS-A8). A fresh subdivision's tag comes from a credit as WS-A7's
+`create_region_from_credit` takes one (the credit returned, the tag issued under the write lock).
+`unregister:` frees a registration's record (WS-A7) and still refuses a temporary footprint; a
+temporary footprint freed at its lease's end is invalidated before WS-A7's `free_footprint`, so its
+freed-validity bit is clear and the return's settlement zone allocates nothing (row 5's companion
+passes on the merged tree). A region a live allocation grant names never retires
+(`AuthorityTables::retirable`), so a lease's fresh subdivisions and temporaries outlive no region.
+For WS-F3.6: a scope's failure Arrays and cancellation descriptions (`structured.rs`) are allocated
+in the invoker's allocation domain — in fresh storage, charged to the quota, under a selected
+lease — before they become values; C.2 would put them in the home region (`new_runtime_array`,
+`runtime_tag`).
+
+**The merge of main's 4395f96 (WS-F3's round 1).** An invocation's pid is now read from its
+operation's scope record (`Ledger::invocation_pid`) rather than from a lease it holds, so the
+mandatory return of an invocation's leases needs the record: row 5's Rust companion names its
+holders as the positions of a real collection record of five (pid block 10–14, no member driven)
+instead of an invented scope index. `ledgerCounts` keeps WS-F3's `scopes` and WS-A8's
+`temporaryFootprints`. X-27.6.10-05's corpus test stays a skeleton until WS-F3.6 accepts
+allocation plans in `fork:under:`.
+
 ## Implementation notes (WS-D4, round 1, 2026-10-18)
 
 WS-D4 branched from M4.0 (e26a62b) and builds the harness side of I and M: occurrence-qualified

@@ -8,7 +8,15 @@ authority. A structural mutation that cannot preserve a registration invalidates
 atomically; using an invalid descriptor fails with InvalidFootprint (§4.13.4), and isValid
 reports the current state. I am an immutable-content identity object created by the runtime (or,
 for a union, by unionOf:); I grant nothing (§4.11.2), so I cross boundaries, and a BorrowRequest
-over me is what an operation's plan lends."
+over me is what an operation's plan lends.
+
+An allocation lease's holder describes slots of an object in its fresh storage with temporary
+footprints (spec §4.23; ADR-018 C.7; AllocationLease >> temporaryDisjointRangesOf:specifications:
+and temporarySlotsOf:indices:): #range descriptors for indexed slots and #slot descriptors for a
+named reference slot (first is its 1-based instVarAt: index, length 1). They are isTemporary,
+lent through the ordinary borrow plans, never registrations (unregister: refuses them), released
+with release while unused, and invalid once their lease returns — they never migrate to an
+ancestor (§4.23.6)."
 Class {
 	#name : #FootprintDescriptor,
 	#superclass : #IdentityObject,
@@ -91,18 +99,32 @@ FootprintDescriptor >> isSharedStorage [
 	^ kind == #sharedStorage
 ]
 
+{ #category : #testing }
+FootprintDescriptor >> isSlot [
+	"Whether I describe one named reference slot of an object (a temporary footprint, §4.23.3)."
+	^ kind == #slot
+]
+
+{ #category : #testing }
+FootprintDescriptor >> isTemporary [
+	"Whether an allocation lease issued me (ADR-018 C.7): my second hidden slot names the issuing
+	lease, nil for a registration (mt_core::layout::footprint_descriptor_object, LEASE)."
+	^ (self basicAt: 2) notNil
+]
+
 { #category : #printing }
 FootprintDescriptor >> printOn: aStream [
 	aStream nextPutAll: 'a FootprintDescriptor('; print: kind.
-	kind == #range ifTrue: [ aStream space; print: first; nextPut: $/; print: length ].
+	(kind == #range or: [ kind == #slot ]) ifTrue: [ aStream space; print: first; nextPut: $/; print: length ].
 	aStream nextPut: $)
 ]
 
 { #category : #'temporary footprints' }
 FootprintDescriptor >> release [
-	"Invalidate an unused temporary footprint (spec §4.23; ADR-018 C.7): its record is freed and
-	its id answers invalid from then on. BorrowConflict while it is lent, InvalidFootprint for a
-	registration or an invalid footprint. Not available before WS-A8."
+	"Invalidate an unused temporary footprint (spec §4.23.6; ADR-018 C.7): its record is freed and
+	its id answers invalid from then on. The holder of the issuing lease only (OwnershipError);
+	BorrowConflict while it is lent — a release never revokes an active borrow —, InvalidFootprint
+	for a registration or an invalid footprint."
 	<primitive: #footprintRelease>
-	^ self error: 'FootprintDescriptor release is not available yet (primitive #footprintRelease, ADR-018 C.7)'
+	^ self primitiveFailed
 ]

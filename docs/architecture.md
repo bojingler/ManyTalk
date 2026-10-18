@@ -358,6 +358,24 @@ requests are resolved for the operation that carries them (`Interpreter::resolve
 assignments) and validated whole; a sequential lending reuses one ledger record; a borrowing
 entry that names a lexical cell is `InvalidCapture` (B.9).
 
+**Allocation leases (WS-A8, ADR-018 C).** An allocation lease is a fresh subdivision of its
+destination region, created at acceptance under the destination's root — or under the issuing
+lease's fresh subdivision for a redelegation — from a tag credit its reservation secured, with a
+record (`mt_authority::fresh`: holder, accepted depth, quota lease) beside its grant
+(`Coverage::Fresh`) in the grant table; one `install_plan` accepts a plan's borrows and leases
+under one write lock. Selected with `allocateDuring:`, the lease makes every allocation the
+program asks for carry the fresh tag, while the objects the runtime creates for the execution
+(closures, exceptions, reflective messages, templates, descriptors, completed values) stay in the
+home region (`Interpreter::runtime_tag`). The slow path's first rule for such a tag is the nearest
+live fresh subdivision: its holder alone is admitted, with every write validated for the
+destination's domain, as is every reference a primitive copies into storage it allocated there.
+A lease ends by removal: its subdivision then names a dead lease, so the walk passes on to the
+issuing lease's, or to the region and its owner — consolidation without relabelling an object.
+A tree's quota is one counter in its root lease, charged in `Interpreter::alloc`; exhaustion under
+a lease is `ResourceExhausted` in the allocating process. Temporary footprints are range records
+over slots of a lease's fresh storage — named slots numbered from `NAMED_SLOTS` — that its holder
+lends through the borrow plans and that end with the lease.
+
 **The stage-4 harness (WS-D4; ADR-018 I and M).** A schedule script binds a checkpoint to a role
 and, since M4, to the role's *n*-th arrival there (`checkpoint:for:occurrence:`): the scheduler
 asks the installed `ScheduleProgress` to count the arrivals of the matching processes per name and

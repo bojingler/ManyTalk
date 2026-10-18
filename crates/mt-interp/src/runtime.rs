@@ -18,15 +18,23 @@ use crate::{Interpreter, VmError};
 /// The trusted token the interpreter's runtime paths use.
 pub(crate) const T: Trusted = Trusted::primitive();
 
-/// Why the allocation path refused a tag ([`Interpreter::alloc_tag`]; ADR-018 A.7, C.6, G.3).
-/// Only a process without a tag credit whose region does not exist yet can meet one before
-/// WS-A8 (a child holds a credit, a host's process and a turn have their regions); WS-A8 turns a
-/// refusal into `ResourceExhausted` signalled in the allocating process at every allocation site
-/// (C.6), and until then a call site converts it into the fatal [`VmError::AllocFault`].
+/// Why the allocation path refused an allocation ([`Interpreter::alloc_tag`],
+/// [`Interpreter::alloc`]; ADR-018 A.7, C.6, G.3): a lease tree's spent quota, the heap's
+/// refusal under a lease, or a spent tag budget, which only a process without a tag credit whose
+/// region does not exist yet can meet (a child holds a credit, a host's process and a turn have
+/// their regions; WS-A7). It reaches the allocating primitive's caller as
+/// [`VmError::AllocFault`], which the send signals as `ResourceExhausted` in the allocating
+/// process (`Interpreter::primitive_error`, WS-A8) — an exception, never a fatal error.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AllocFault {
-    /// The selected allocation lease's tree has spent its quota (C.6, WS-A8).
+    /// The selected allocation lease's tree has spent its quota (C.6, WS-A8): nothing was
+    /// charged and nothing allocated.
     QuotaExceeded,
+    /// The heap refused an allocation the program made under a selected allocation lease (C.6,
+    /// WS-A8): out of memory, a length beyond the heap's limit, or an injected failure. The
+    /// holder's reserved `ResourceExhausted` is signalled, so signalling needs no allocation of
+    /// its exception (§27.6.5).
+    HeapExhausted,
     /// The home region of a process without a tag credit could not be created: the tag space is
     /// exhausted (G.3, WS-A7; an admitted child's credit makes this impossible for it).
     TagSpaceExhausted,
@@ -36,6 +44,7 @@ impl std::fmt::Display for AllocFault {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             AllocFault::QuotaExceeded => "the allocation lease's quota is spent",
+            AllocFault::HeapExhausted => "the heap refused an allocation under an allocation lease",
             AllocFault::TagSpaceExhausted => "the tag space is exhausted",
         })
     }
@@ -312,10 +321,9 @@ impl Interpreter {
 
     /// The tag fresh application allocations of `process` receive right now (ADR-018 A.7): a
     /// dispatch on the current selection — the default domain to [`home_tag`](Self::home_tag),
-    /// an explicit region to its subdivision's tag, an allocation lease to the lease branch.
-    /// WS-A8 owns the path past this dispatch (the lease branch with its quota charge, C.6);
-    /// `home_tag` creates a child's region lazily (G.3, WS-A7). The lease branch keeps M3's
-    /// behaviour until WS-A8.
+    /// which creates a child's region lazily (G.3, WS-A7), an explicit region to its
+    /// subdivision's tag, an allocation lease to the lease branch, the fresh subdivision's tag,
+    /// whose quota [`alloc`](Self::alloc) charges (C.2, C.6, WS-A8).
     pub fn alloc_tag(&self, process: &mut Process) -> Result<Tag, AllocFault> {
         match process.authority.alloc_stack.last().copied() {
             None => self.home_tag(process),
@@ -335,9 +343,10 @@ impl Interpreter {
     /// allocates under a lease never takes the authority tables' write lock. The region is
     /// created from the tag credit the child's admission secured (`Process::tag_credit`, D.2),
     /// so the creation cannot fail; a process without a credit takes a tag from what the budget
-    /// has left and answers [`AllocFault::TagSpaceExhausted`] when nothing is (fatal until WS-A8
-    /// signals it, C.6). C.2 allocates the objects the runtime creates for the execution itself
-    /// here under any selection (WS-A8's allocation path).
+    /// has left and answers [`AllocFault::TagSpaceExhausted`] when nothing is, which an
+    /// allocating primitive's send signals as `ResourceExhausted` (C.6, WS-A8). C.2 allocates the
+    /// objects the runtime creates for the execution itself here under any selection
+    /// ([`Interpreter::runtime_tag`], WS-A8).
     #[inline]
     pub fn home_tag(&self, process: &mut Process) -> Result<Tag, AllocFault> {
         if process.authority.has_home() {
@@ -365,8 +374,9 @@ impl Interpreter {
     }
 
     /// The lease branch of the allocation path (ADR-018 C.2, C.6): the fresh subdivision's tag
-    /// of the selected allocation lease, after the quota charge. **Interim body of slice M4.0**:
-    /// no lease is ever selected before WS-A8, which fills it; it answers the selection's tag.
+    /// of the selected allocation lease — one branch, the selection being validated when it was
+    /// made (`AllocationDomain select:during:`; a selected lease cannot return, B.6). The quota is
+    /// charged where the size is known, in [`Interpreter::alloc`].
     fn lease_alloc_tag(
         &self,
         process: &mut Process,
@@ -405,6 +415,36 @@ impl Interpreter {
         self.new_object(heap, process, well_known_classes::ARRAY, len)
     }
 
+    /// As [`new_object`](Self::new_object) for an object the runtime creates for the execution
+    /// itself (ADR-018 C.2): in the process's home region whatever allocation domain is selected
+    /// ([`Interpreter::runtime_tag`]).
+    pub fn new_runtime_object(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        position: usize,
+        len: usize,
+    ) -> Result<Oop, VmError> {
+        let class = self.require_class(position)?;
+        let tag = self.runtime_tag(process)?;
+        self.alloc(
+            heap,
+            process,
+            AllocRequest::pointers(class, len).with_tag(tag),
+        )
+    }
+
+    /// A fresh `Array` of `len` nils the runtime creates for the execution itself (ADR-018 C.2):
+    /// in the home region whatever allocation domain is selected.
+    pub fn new_runtime_array(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        len: usize,
+    ) -> Result<Oop, VmError> {
+        self.new_runtime_object(heap, process, well_known_classes::ARRAY, len)
+    }
+
     /// A completed byte value (String, Symbol, ByteArray) of well-known class `position`.
     pub fn new_byte_value(
         &mut self,
@@ -423,7 +463,10 @@ impl Interpreter {
     }
 
     /// As [`Interpreter::new_byte_value`], allocated with the class of the obligation it serves
-    /// (ADR-011 G: the failure encoder's copies are `AllocationClass::Reporting`).
+    /// (ADR-011 G: the failure encoder's copies are `AllocationClass::Reporting`). The value is
+    /// completed at once, so it is never fresh storage: it takes the home region's tag
+    /// ([`Interpreter::runtime_tag`], ADR-018 C.2) whatever is selected and is charged to no
+    /// lease's quota.
     pub fn new_byte_value_in(
         &mut self,
         heap: &mut Heap,
@@ -433,7 +476,7 @@ impl Interpreter {
         alloc_class: mt_core::AllocationClass,
     ) -> Result<Oop, VmError> {
         let class = self.require_class(position)?;
-        let tag = self.alloc_tag(process)?;
+        let tag = self.runtime_tag(process)?;
         let oop = self.alloc(
             heap,
             process,
@@ -566,7 +609,9 @@ impl Interpreter {
         Ok(grown)
     }
 
-    /// Copies `array`'s first `len` slots into a fresh application `Array`.
+    /// Copies `array`'s first `len` slots into a fresh application `Array` in the process's
+    /// allocation domain; under a selected allocation lease each copied reference is validated for
+    /// the destination (ADR-018 C.3, [`Interpreter::fill_slot`]).
     pub fn copy_array(
         &mut self,
         heap: &mut Heap,
@@ -574,9 +619,33 @@ impl Interpreter {
         array: Oop,
         len: usize,
     ) -> Result<Oop, VmError> {
+        let rule = self.fill_rule(process);
         self.scratch.push(array);
-        let copy = self.new_array(heap, process, len)?;
+        let copy = self.new_array(heap, process, len);
         let array = self.scratch.pop().expect("pushed above");
+        let copy = copy?;
+        for i in 0..len {
+            let v = rt_slot(heap, array, i)?;
+            self.fill_slot(heap, rule, copy, i, v)?;
+        }
+        Ok(copy)
+    }
+
+    /// As [`copy_array`](Self::copy_array) for a copy the runtime makes for its own protocol —
+    /// the parts of a registration's descriptor (ADR-018 C.2) —: in the process's home region
+    /// whatever allocation domain is selected, so a registration made under a lease cannot fail
+    /// after its effect.
+    pub fn copy_runtime_array(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        array: Oop,
+        len: usize,
+    ) -> Result<Oop, VmError> {
+        self.scratch.push(array);
+        let copy = self.new_runtime_array(heap, process, len);
+        let array = self.scratch.pop().expect("pushed above");
+        let copy = copy?;
         for i in 0..len {
             let v = rt_slot(heap, array, i)?;
             rt_set_slot(heap, copy, i, v)?;

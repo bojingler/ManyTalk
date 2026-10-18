@@ -252,13 +252,16 @@ impl Interpreter {
                     base,
                     arity,
                 };
+                let frames = process.frames.len();
                 let result = (entry.fun)(self, heap, process, &call);
                 let method = self.scratch[mark];
                 let result = match result {
                     Ok(r) => r,
                     Err(e) => {
                         self.scratch.truncate(mark);
-                        return Step::Error(e);
+                        // An exhaustion under a lease or a refused fill of fresh storage is an
+                        // exception of this process, not a fatal error (ADR-018 C.3, C.6).
+                        return self.primitive_error(heap, process, base, frames, e);
                     }
                 };
                 if !matches!(result, PrimResult::Park(_)) {
@@ -328,14 +331,17 @@ impl Interpreter {
         }
         let mark = self.scratch.len();
         self.scratch.push(selector);
+        // The Message and its arguments are objects the runtime creates for the execution itself
+        // (ADR-018 C.2): in the home region, so their trusted fill never places a child-private
+        // argument into fresh storage under a selected allocation lease (C.3).
         let built = (|| -> Result<Oop, VmError> {
-            let arguments = self.new_array(heap, process, arity)?;
+            let arguments = self.new_runtime_array(heap, process, arity)?;
             let base = process.stack.len() - arity;
             for i in 0..arity {
                 rt_set_slot(heap, arguments, i, process.stack[base + i])?;
             }
             self.scratch.push(arguments);
-            let message = self.new_object(
+            let message = self.new_runtime_object(
                 heap,
                 process,
                 well_known_classes::MESSAGE,

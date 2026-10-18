@@ -7,5 +7,7 @@ operation's one under: plan asks for — values that read no protected contents 
 handles that return explicitly or at the child's settlement; AllocationDelegationDepthExceeded
 bounds redelegation. Slice M4.0 added them as skeletons whose primitives fail into their bodies,
 with FootprintDescriptor >> release, RegionControl >> wholeRegionFootprint and OwnedRegion >>
-grants, until WS-A6 and WS-A8."
+grants, until WS-A6 and WS-A8. Since WS-A8 an AllocationLease selects its fresh storage
+(allocateDuring:): the program's allocations there belong to the destination region and only the
+holder reaches them until the lease returns."
 Package { #name : #'Kernel-Ownership', #requires : [ #'Kernel-Processes' ] }

@@ -111,9 +111,10 @@ pub fn integer_arithmetic(
     if !is_integer(interp, heap, a) || !is_integer(interp, heap, b) {
         return Ok(PrimResult::Fail);
     }
+    // A large integer is a value completed at once, never fresh storage (ADR-018 C.2).
     let alloc = AllocContext {
         worker: interp.worker,
-        tag: interp.alloc_tag(process)?,
+        tag: interp.runtime_tag(process)?,
     };
     // Hand the interpreter's own roots to the implementation as well: take the box out so that
     // `interp` can be a root while it runs.

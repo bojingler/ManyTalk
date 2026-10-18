@@ -145,7 +145,10 @@ impl Interpreter {
 
     /// Creates a closure over block literal `literal` of frame `index`'s code: materialises the
     /// frame and allocates `BlockClosure { COMPILED_BLOCK, OUTER_CONTEXT, RECEIVER }` in the
-    /// process's allocation domain. Nothing is copied.
+    /// process's home region whatever allocation domain is selected — a closure is an object the
+    /// runtime creates for the execution itself (ADR-018 C.2), so under an allocation lease it
+    /// stays child-private and a store of it into fresh storage is refused (§6.8.11). Nothing is
+    /// copied.
     pub fn create_block(
         &mut self,
         heap: &mut Heap,
@@ -155,7 +158,7 @@ impl Interpreter {
     ) -> Result<Oop, VmError> {
         self.materialise(heap, process, index)?;
         let class = self.require_class(well_known_classes::BLOCK_CLOSURE)?;
-        let tag = self.alloc_tag(process)?;
+        let tag = self.runtime_tag(process)?;
         let closure = self.alloc(
             heap,
             process,

@@ -26,9 +26,13 @@ pub struct Selection {
     /// The subdivision whose tag fresh objects receive.
     pub subdivision: SubdivisionId,
     /// The allocation lease selected through `AllocationDomain select:during:` (ADR-018 C.2,
-    /// A.7): `Interpreter::alloc_tag` dispatches such a selection to the lease branch, whose
-    /// quota charge and liveness check are WS-A8's; `None` for an explicit region.
+    /// A.7): `Interpreter::alloc_tag` dispatches such a selection to the lease branch; `None` for
+    /// an explicit region.
     pub lease: Option<LeaseIdx>,
+    /// The lease carrying the selected lease tree's quota (ADR-018 C.6), whose counter every
+    /// allocation under the selection charges; `None` for an unquoted tree and for a region, so
+    /// an unquoted allocation pays one branch.
+    pub quota: Option<LeaseIdx>,
 }
 
 impl Selection {
@@ -39,6 +43,7 @@ impl Selection {
             region,
             subdivision,
             lease: None,
+            quota: None,
         }
     }
 

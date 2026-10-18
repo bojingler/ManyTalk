@@ -783,6 +783,51 @@ once 0.1.0 is cut at milestone M7.
   `BorrowRefusal::InvalidCapture`); `BorrowRequest >> asCapturePlan`; the implementation notes
   of ADR-002 and ADR-015 for grants and borrows; the diagnostics primitives take one lock at a
   time.
+- M4 WS-A8 slice A8.1, allocation leases and fresh storage (ADR-018 C.1–C.3; "Implementation
+  notes (WS-A8)"): an accepted allocation lease is a fresh subdivision of its destination region
+  with a record and a grant in the authority tables (`mt_authority::fresh`:
+  `AllocationGrantRequest`, `validate_allocations`, `reserve_allocations` with a tag credit per
+  lease, `install_allocations`, allocation-free); the barrier's slow path admits the lease's holder
+  alone to its fresh storage — the destination's owner, siblings and every other alias excluded —
+  and validates its writes for the destination's domain; a returned lease consolidates by ending.
+  The interpreter's plan acceptance (`install_plan`, borrows and leases all or none;
+  `accept_allocations`; `allocation_lease_handle`) for WS-F3's round 2;
+  `AllocationDomain select: aLease during:` (`allocationDomainSelect`) for the lease's holder.
+  The objects the runtime creates for the execution — closures, runtime-raised exceptions and
+  every exception created under a lease, `doesNotUnderstand:` messages, capture templates,
+  regions' capability objects, registration results, transfer descriptors, values completed at
+  once — are allocated in the home region under any selection (`Interpreter::runtime_tag`);
+  primitives filling storage they allocate under a lease validate each stored reference
+  (`shallowCopy`, array copies, `methodPragmas`), a refusal signalled as `BoundaryViolation`; a
+  lease's holder completes a value it constructed in its fresh storage. `AllocationLeaseTest`.
+- M4 WS-A8 slice A8.2, redelegation and consolidation (ADR-018 C.1, C.4–C.5, B.6): a
+  `fromLease:` request is accepted from its source's holder only, at most at the source's depth
+  less one (`AllocationDelegationDepthExceeded` before acceptance), its fresh subdivision under the
+  source's and its record in the source's lease tree; a returned descendant's storage
+  consolidates into its issuer's lease, the outermost lease's into the destination and its
+  owner, and `validate_result` admits a descendant's nodes for the builder at any depth.
+  `AllocationLease >> return` (the holder only; `BorrowConflict` while selected; waiting for the
+  leases issued beneath it with cancellation masked until the return ends), `isReturned`,
+  `destination` and `remainingRedelegationDepth` work.
+- M4 WS-A8 slice A8.3, quotas and exhaustion as an exception (ADR-018 C.6): `withQuota:` bounds
+  the words a whole lease tree allocates, one counter in the root lease that every descendant
+  charges (`Ledger::charge_quota`, `Selection.quota`); an allocation under a lease that the quota
+  cannot cover — charging nothing — or that the heap refuses (`AllocFault::HeapExhausted`)
+  signals `ResourceExhausted` in the allocating process at the send, never a fatal error; a lease
+  holder keeps one `ResourceExhausted` reserved in its home region (`Process.reserved_exhaustion`)
+  for the heap's refusal, replenished after use. `Interpreter::resolve_allocation_request` reads a
+  corpus `AllocationRequest` for WS-F3.6.
+- M4 WS-A8 slice A8.4, temporary footprints (ADR-018 C.7; §4.23): `AllocationLease >>
+  temporaryDisjointRangesOf:specifications:` and `temporarySlotsOf:indices:` (1-based named
+  slots, `NAMED_SLOTS` in a range's slot numbers) establish temporary footprints over an object of
+  the lease's current fresh storage, all or none, as read-only descriptors (`isTemporary`,
+  `isSlot`) that the lease's holder lends through the ordinary borrow plans — the builder
+  suspended on the lent slots through every alias —, that `release` invalidates while unused and
+  that the lease's end invalidates and frees, never migrating to an ancestor; `ledgerCounts`
+  counts them. Row 5's probe `(DuringNestedLeaseReturn, Admission, LeaseReturn)` at each step of
+  a nested return, and its Rust companion `mt-conformance::lease_rows::
+  nested_return_allocates_nothing`; `AllocationRequest >> asCapturePlan`; plans refuse duplicate
+  lease names.
 - Occurrence-qualified schedule-script bindings (WS-D4, M4; ADR-018 I, D17):
   `ScheduleScript >> checkpoint:for:occurrence:` binds the *n*-th arrival of a role at a
   checkpoint — of any process with a `nil` role — and lets the role's other arrivals pass

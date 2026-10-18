@@ -288,6 +288,34 @@ impl GrantTable {
         self.by_lease.is_empty()
     }
 
+    /// Secures room for `n` more grants of `holder` over `region` (an allocation lease's grant,
+    /// ADR-018 C.1; WS-A8), so that [`insert`](Self::insert) allocates nothing.
+    pub(crate) fn reserve_entries(&mut self, n: usize, region: Option<RegionId>, holder: Pid) {
+        self.by_lease.reserve(n);
+        if let Some(region) = region {
+            self.by_region.entry(region.0).or_default().reserve(n);
+        }
+        self.by_holder.entry(holder.0).or_default().reserve(n);
+    }
+
+    /// Installs a grant that covers no range (an allocation lease's fresh storage, ADR-018 C.1;
+    /// WS-A8) under its lease, region and holder. Allocates nothing after
+    /// [`reserve_entries`](Self::reserve_entries).
+    pub(crate) fn insert(&mut self, grant: Grant) {
+        debug_assert!(!grant.coverage.has_ranges(), "ranges are install_grants'");
+        if let Some(region) = grant.region {
+            self.by_region
+                .entry(region.0)
+                .or_default()
+                .push(grant.lease);
+        }
+        self.by_holder
+            .entry(grant.holder.0)
+            .or_default()
+            .push(grant.lease);
+        self.by_lease.insert(grant.lease, grant);
+    }
+
     /// Visits every oop the grants hold.
     pub(crate) fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
         for grant in self.by_lease.values_mut() {
@@ -331,9 +359,12 @@ fn range_overlaps(coverage: &Coverage, probe: &SlotProbe) -> bool {
         } = part
             && *target == probe.target
             && *len > 0
-            && probe.len > 0
-            && u64::from(*first) < u64::from(probe.first) + u64::from(probe.len)
-            && u64::from(probe.first) < u64::from(*first) + u64::from(*len)
+            && ((probe.len > 0
+                && u64::from(*first) < u64::from(probe.first) + u64::from(probe.len)
+                && u64::from(probe.first) < u64::from(*first) + u64::from(*len))
+                // An access to the whole object touches every named slot, which a temporary
+                // footprint over named slots covers from `NAMED_SLOTS` on (C.7; WS-A8).
+                || (probe.named && *first >= crate::fresh::NAMED_SLOTS))
         {
             found = true;
         }
@@ -611,6 +642,11 @@ impl AuthorityTables {
                 continue;
             }
             let permitted = match (g.delegation, g.kind, request.kind) {
+                // The holder of an allocation lease lends the temporary footprints it issued
+                // (C.7, §4.23.2; WS-A8), exclusively or read-only.
+                (_, LeaseKind::Allocation, _) => {
+                    self.temporary_lease_of(request.footprint) == Some(lease)
+                }
                 (Delegation::None, _, _) => false,
                 (_, _, LeaseKind::ReadOnly) => true,
                 (Delegation::Partition, LeaseKind::Exclusive, LeaseKind::Exclusive) => true,
@@ -804,6 +840,10 @@ impl AuthorityTables {
                 }
             }
         });
+        // An allocation lease ends with its grant: its fresh storage consolidates (C.4; WS-A8).
+        if grant.kind == LeaseKind::Allocation {
+            self.end_allocation_lease(lease);
+        }
         Some(grant)
     }
 
@@ -1027,6 +1067,10 @@ impl AuthorityTables {
             // (§4.19, §4.20.1; F-34.3-033; ADR-011 E.3).
             Domain::Escrow | Domain::Discarded | Domain::Runtime => return Err(Ownership),
             Domain::Process(_) | Domain::Actor(_) => {}
+        }
+        // Fresh storage (B.4 step 2; WS-A8): a live allocation lease's holder alone.
+        if let Some(verdict) = self.fresh_verdict(ctx, sub_id, region.domain) {
+            return verdict;
         }
         let grants: &[LeaseIdx] = if self.grants.is_empty() {
             &[]

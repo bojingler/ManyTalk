@@ -417,13 +417,15 @@ fn build_judged(
     let mark = interp.scratch.len();
     interp.scratch.push(closure);
     interp.scratch.push(receiver);
-    let template = interp.new_array(
+    // Runtime structures of the callable or child (ADR-018 C.2): in the home region whatever
+    // allocation domain is selected.
+    let template = interp.new_runtime_array(
         heap,
         process,
         plan.entries.len() * safe_callable_template::STRIDE,
     )?;
     interp.scratch.push(template);
-    let names = interp.new_array(heap, process, plan.entries.len())?;
+    let names = interp.new_runtime_array(heap, process, plan.entries.len())?;
     interp.scratch.push(names);
     // Nothing allocates below: the oops read from scratch stay current. The name Symbols of
     // `plan.entries` were read before the allocations, so they are re-read from the manifest
