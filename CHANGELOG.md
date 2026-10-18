@@ -724,6 +724,17 @@ once 0.1.0 is cut at milestone M7.
   `AllocationDelegationDepthExceeded`, as skeletons; `tools/stage_plan.py` `STAGES[4]` with an
   empty `conformance/stage4-plan.toml`. No structured operation runs yet; the suite's counts are
   unchanged.
+- Occurrence-qualified schedule-script bindings (WS-D4, M4; ADR-018 I, D17):
+  `ScheduleScript >> checkpoint:for:occurrence:` binds the *n*-th arrival of a role at a
+  checkpoint — of any process with a `nil` role — and lets the role's other arrivals pass
+  unconstrained, so a script can hold the third turn of an actor (every turn runs under the
+  actor's name) or the second callback of a collection without relabelling a process.
+  `mt_sched::schedule` counts the arrivals per name (`Checkpoint::occurrence`,
+  `ScheduleScript::checkpoint_for_occurrence`, `ScheduleProgress::count_arrival`), the scheduler
+  constrains only the bound one and does not count a holder's re-arrival, and `scheduleInstall`
+  reads an optional fourth element of each checkpoint entry; a non-positive occurrence is
+  `InvalidArgument` at declaration. `Kernel-Tests` `SchedulerTest` gains four tests and
+  `mt-sched` two.
 
 ### Changed
 

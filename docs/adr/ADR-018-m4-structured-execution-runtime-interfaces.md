@@ -1910,3 +1910,37 @@ skipped, in 605 s and 630 s), and the fault-injection build's `ConformanceExhaus
 `ExportProjectionTest` and `SchedulerTest`, which publish packed records (44 tests, all passing,
 in 150 s and 157 s); `manytalk lint corpus` (no finding) and `manytalk convert corpus` (nothing to
 change).
+
+## Implementation notes (WS-D4, round 1, 2026-10-18)
+
+WS-D4 branched from M4.0 (e26a62b) and builds the harness side of I and M: occurrence-qualified
+bindings, the `#actorClosed` checkpoint, the stage-4 plan and the test skeletons of the rows.
+Where the record left a choice, the smallest one the specification allows was taken:
+
+**Occurrence-qualified bindings (I).** `mt_sched::schedule::Checkpoint` gains an optional
+`occurrence` (a `NonZeroU32`); `ScheduleScript::checkpoint_for_occurrence` declares one and
+`checkpoint_full`, the form `scheduleInstall` uses, takes it as a fourth argument.
+`ScheduleProgress::count_arrival` counts the arrivals at a declared name of the processes its
+role matches — per (role, name), since a name is still declared once — and answers whether this
+one is the bound arrival; `Scheduler::reach` calls it after the role and before the holder logic.
+
+- A binding without an occurrence keeps M2's meaning: the role's first arrival binds and another
+  process of the role at the consumed name is `AlreadyReached`. `occurrence: 1` binds the first
+  arrival and lets the role's later ones pass unconstrained.
+- The holding process's re-arrival (its re-executed primitive) is recognised before counting. Once
+  the bound arrival has passed — at once, or released after a hold — the binding is spent: the
+  holder entry is dropped, so the same process's later arrivals at the name are new ones, counted
+  and unconstrained (a seeded decision point in reference mode). A plain binding keeps its holder,
+  whose later arrivals pass as re-arrivals, as before.
+- A `nil` role counts every process, which is how the unnamed invocations of a collection are
+  bound (`checkpoint: #callbackStarted for: nil occurrence: 2`).
+- The corpus checks the occurrence at declaration (`ScheduleScript >> checkpoint:in:for:occurrence:`
+  signals `InvalidArgument` unless it is a positive integer); the primitive reads an optional
+  fourth element of each checkpoint entry and fails on anything but `nil` or a SmallInteger in
+  1..2³² − 1, as it fails on other malformed entries. The change is in
+  `mt_interp::primitives::concurrency::schedule_install`, a file WS-F3 also edits (`child_create`
+  for binding snapshots): another function, no shared lines.
+
+**Eager failure texts** (ADR-017, WS-K2 owner question 2; slice D4.0, a commit of its own).
+`TestCase >> assert:equals:` builds its description only when it fails; printing large operands
+had been most of the suite's time (12.6 s → 1.6 s under each executor).

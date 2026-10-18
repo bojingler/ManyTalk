@@ -168,7 +168,9 @@ Cross-stream interfaces are fixed by ADRs before parallel work starts on both si
 - **Checkpoints and scripts.** `Checkpoint reach: #name` is arrive-and-hold; a `ScheduleScript`
   (`corpus/System`) installed through `TestCase >> runSchedule:during:` forces an order; names
   bound to a role (`checkpoint:for:`, `thread:sequence:`) constrain only the process whose name
-  is the role. `RuntimeDiagnostics checkpointTrace` is the pass trace of the current test, the
+  is the role, and `checkpoint:for:occurrence:` only the role's *n*-th arrival there (any
+  process's with a `nil` role; ADR-018 I), so a script can hold the third turn of an actor or the
+  second callback of a collection. `RuntimeDiagnostics checkpointTrace` is the pass trace of the current test, the
   oracle two runs of one seed must agree on; `RuntimeDiagnostics processes` and `ledgerCounts`
   are the §31 diagnostics.
 - **Debug guards.** `mt_core::no_alloc::NoAllocZone` is armed by the ledger during settlement;

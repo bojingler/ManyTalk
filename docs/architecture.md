@@ -337,6 +337,12 @@ and `validate_structured` (`mt-authority`); the fallible allocation path
 which settlement calls, as a stub (`mt-interp`); the structured primitive rows registered failing
 (`mt_interp::structured`, `mt_facilities::structured`); the `Kernel-Structured` skeleton.
 
+**The stage-4 harness (WS-D4; ADR-018 I and M).** A schedule script binds a checkpoint to a role
+and, since M4, to the role's *n*-th arrival there (`checkpoint:for:occurrence:`): the scheduler
+asks the installed `ScheduleProgress` to count the arrivals of the matching processes per name and
+constrains only the bound one, so the turns of one actor, which share its name, and the unnamed
+invocations of a collection can be ordered one by one.
+
 ## 5. Transactions (ADR-006)
 
 Instrumentation follows authority: only storage that two executions can hold authority over at

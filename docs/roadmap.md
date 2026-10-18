@@ -432,10 +432,14 @@ build found a stale reference in `Future >> awaitOutcome` that predates the slic
 unchanged, and the stage-3 gate at `--require-soak 100` (98 rows). Round 1 (WS-A6, WS-A8 from
 A6.2, WS-F3, WS-A7, WS-D4) starts from here.
 
-WS-D4 progress (round 1, 2026-10-18):
+WS-D4 progress (round 1, 2026-10-18; ADR-018 "Implementation notes (WS-D4)"):
 `TestCase >> assert:equals:` builds its failure description only when it fails (ADR-017 WS-K2
-owner question 2), and printing large operands had been most of the suite's time: 677 SUnit
-tests (668 passing, 9 skipped) in 1.6 s instead of 12.6 s under each executor.
+owner question 2), and printing large operands had been most of the suite's time: the suite runs
+in 1.6 s instead of 12.6 s under each executor. Schedule scripts bind occurrences
+(`ScheduleScript >> checkpoint:for:occurrence:`, ADR-018 I): the *n*-th arrival of a role at a
+checkpoint — of any process with a `nil` role — while the role's other arrivals pass, so a script
+can hold one turn of an actor or one callback of a collection. 681 SUnit tests (672 passing, 9
+skipped) under each executor.
 
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;

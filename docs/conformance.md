@@ -588,6 +588,19 @@ is the Smalltalk form of `mt_conformance::schedule::ScheduleScript`: `checkpoint
 carries only `<conforms:>` pragmas; nothing about the script is declared through pragmas, so
 `conformance_sync.py` is unchanged.
 
+**Roles and occurrences.** `checkpoint:for:` and `thread:sequence:` bind a name to a process
+role, the arriving process's name (`Process >> name:`): other processes pass the name
+unconstrained, and the role's first arrival consumes it — a second process of the role arriving
+there fails the run (`already reached`). `checkpoint:for:occurrence:` (ADR-018 I, since M4)
+binds the role's *n*-th arrival at the name instead, counted from the install, and lets the
+role's other arrivals pass unconstrained before and after it; with a `nil` role it counts every
+process. Every turn of an actor runs under the actor's name, so the third turn of `'A'` is
+`checkpoint: #actorTurnStarted for: 'A' occurrence: 3` without relabelling the turn, and the
+unnamed invocations of a parallel collection are `checkpoint: #callbackStarted for: nil
+occurrence: 2`. A process held at a bound occurrence re-arrives once released without being
+counted again (its primitive re-executes); after it has passed, its own later arrivals are new
+ones. A name is declared once, with at most one occurrence.
+
 **Checkpoints.** `Checkpoint reach: #name` in application code is a managed wait: the process
 parks until every declared predecessor of `#name` has been reached, then records the reach and
 continues. Parking is a cancellation point when the process is unmasked, exactly as every other
