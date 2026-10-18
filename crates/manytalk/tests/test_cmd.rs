@@ -1,5 +1,6 @@
 //! `manytalk test` on the built binary: a filtered run of the image's SUnit tests and the
-//! results file it writes, validated with `tools/conformance_results.py --dry-run`.
+//! results file it writes, validated with `tools/conformance_results.py --dry-run`; and the cost
+//! of a seed staying the same however many seeds ran before it (WS-K2).
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
@@ -230,5 +231,61 @@ fn seeds_replay_and_soak_runs_aggregate() {
     let json = std::fs::read_to_string(&single).unwrap();
     assert!(json.contains("\"seed\": 4,\n"), "{json}");
     assert!(json.contains("\"seed\": 4, \"orders\""), "{json}");
+    let _ = std::fs::remove_dir_all(image.parent().unwrap());
+}
+
+/// The seconds the runner reports for its tests, from its summary line `N tests: … (S s, …)`.
+fn reported_seconds(out: &str) -> f64 {
+    let line = out
+        .lines()
+        .find(|l| l.contains(" tests: "))
+        .unwrap_or_else(|| panic!("no summary line:\n{out}"));
+    let open = line.rfind('(').expect("the summary names its duration");
+    line[open + 1..]
+        .split(" s")
+        .next()
+        .and_then(|s| s.parse().ok())
+        .unwrap_or_else(|| panic!("no duration in {line}"))
+}
+
+#[test]
+fn a_seed_of_the_transcript_service_tests_costs_the_same_however_many_ran_before() {
+    // WS-K2 (ADR-017 J): `TranscriptServiceTest >> testContentsKeepsTheRecentOutput` searches
+    // the service's recent output, which every earlier run of the session adds to (up to
+    // `TranscriptService bufferLimit`, 16384 characters). With a `String >> at:` that copied
+    // and decoded the whole string at every call and an `indexOfSubstring:` that copied the
+    // candidate at every position, a seed cost more than the one before it: 64 seeds took 168
+    // times as long as 4 (release build, fd163e2), and the stage-3 soak grew from 76 s for 40
+    // seeds to 540 s for 200. Now the search is linear in the bounded buffer: the cost per seed
+    // over 64 seeds stays within four times the cost per seed over 4 (about 1.4 times).
+    let Some(image) = kernel("per-seed") else {
+        return;
+    };
+    let seconds = |seeds: &str| {
+        let output = manytalk(&[
+            "test",
+            "--image",
+            image.to_str().unwrap(),
+            "--seeds",
+            seeds,
+            "--filter",
+            "TranscriptServiceTest",
+        ]);
+        let out = stdout(&output);
+        assert!(
+            output.status.success(),
+            "exit {:?}\n{out}\n{}",
+            output.status.code(),
+            stderr(&output)
+        );
+        reported_seconds(&out)
+    };
+    let few = seconds("1..4") / 4.0;
+    let many = seconds("1..64") / 64.0;
+    assert!(
+        many < 4.0 * few,
+        "{many:.4} s per seed over 64 seeds against {few:.4} s over 4: the cost of a seed grows \
+         with the seeds that ran before it"
+    );
     let _ = std::fs::remove_dir_all(image.parent().unwrap());
 }

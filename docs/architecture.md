@@ -57,6 +57,12 @@ deferred (reserved). FORMAT bits 8–13 hold the kind, bit 14 marks a completed 
 reference-free (no identity reference at any depth; set at completion, ADR-016 §2) and bit 15
 flags an overflow length word.
 
+A String is a byte value holding UTF-8; `at:` and `size` count characters. The primitives read
+the bytes in place: `at:` answers the byte at the index when the bytes before it are ASCII
+(checked a word at a time) and decodes up to the index otherwise, and `size` of an ASCII string is
+its byte count — O(index) and O(length) with a small constant, never a copy (WS-K2; before, every
+call copied and decoded the whole string, so every character loop was quadratic).
+
 **Object IDs** (§2.1) are separate from hashes. A 64-bit ID is a 48-bit counter value in the low
 bits plus 16 high bits reserved for future use (zero today, preserved verbatim, never
 interpreted). Counter values are assigned lazily, on first numeric observation, ledger use or
@@ -260,7 +266,10 @@ host device (`transcriptWrite`) and offer each piece to their subscribers — ac
 `SharedQueue`s, never blocks (`ServiceSubscribers`) —, so output is asynchronous and ordered per
 sender, `Transcript flush` is a request, and the CLI drains the service before it reads the
 device (`Session::drain_transcript`: `run` before the result, `test` after every test). The
-service is the default reporter of actor failures (`Actor defaultReporter`). The code-modification
+service keeps a bounded buffer of recent output (`contents`, `TranscriptService bufferLimit`
+characters) in an `OrderedCollection` used as a queue, whose Array stays within four times its
+largest size (WS-K2). The service is the default reporter of actor failures (`Actor
+defaultReporter`). The code-modification
 methods announce immutable `SystemChange` values to the notifier after their primitive succeeded.
 The web server's `HttpServer` is the behaviour of a listener actor: each turn is one serving slice
 ending with a message to itself (§15.9.4), so `#stop` — from `manytalk serve`, which drives the

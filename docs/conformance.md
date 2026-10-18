@@ -1036,6 +1036,29 @@ of stages 1 to 3 (87 for stage 2). The whole suite is 670 tests, 661 passing and
 each executor; `Kernel-Tests` `ActorReclamationTest` is not in the soak selection (its first test
 spawns twice the table's capacity of actors).
 
+**A linear soak** (WS-K2, 2026-10-18; ADR-017, "Fix notes (WS-K2, M4)"). The selection still grew
+faster than its seeds — 7.3 s for 10 parallel seeds, 76.2 s for 40 and 540.0 s for 200 on fd163e2
+— and 421 s of the 540 were one test: `TranscriptServiceTest >> testContentsKeepsTheRecentOutput`
+searched `Transcript contents`, which holds the session's output up to 16384 characters, with a
+`String >> at:` that copied and decoded the whole string at every call and an `indexOfSubstring:`
+that copied the candidate at every position, so each seed searched further than the one before at
+about 100 µs a character. With both reading in place, the selection's 297 tests (288 passing, 9
+skipped) take 5.1 s, 20.6 s and 112.7 s for 10, 40 and 200 parallel seeds under 15 workers —
+0.51, 0.52 and 0.56 s per seed — with a 183 MB peak at 200. What remains above linear is four
+tests, 14.4 s of the 112.7: the contents search, which grows with the buffer until it is full
+(1.7 s for 200 seeds), and three that grow with the run-time value classes the selection declares
+at every seed and never removes, about 17 per seed — `RuntimeTablesTest`'s two definition tests,
+which look their classes up in `ValueObject subclasses` (3.7 s and 3.4 s), and `HandOverTest >>
+testOwnedWordsSurviveCollectionsLedElsewhere`, whose collections copy them (5.6 s); the other 293
+tests scale by 5.0 from 40 to 200 seeds. The fault-injection build's 65 tests passed 200 seeds in
+16.4 s and 1000 in 84.4 s, and the gate passed at `--require-soak 200` with all 98 rows of stages 1
+to 3 (87 for stage 2). `ActorMailboxTest >> testClosingWhileSendersAwaitCapacity` failed about once
+in 1600 parallel seeds since M3 (5 of 8000 on fd163e2: closing could cancel a turn before its first
+send); it now waits for that turn and passed 8000. The whole suite is 676 tests, 667 passing and 9
+skipped, under each executor, in 12.5 s instead of 88 s, and `--parallel` no longer needs
+`--timeout 120`: `WebSocketFrameTest >> testSixtyFourBitLength` and `HttpServerTest >>
+testServesScriptsAndStylesWithoutAToken` had spent their time indexing long strings.
+
 ## Adding a requirement test
 
 1. Find the identifier in `conformance/matrix.toml` (or run the generator if the bullet is new).

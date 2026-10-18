@@ -1,6 +1,9 @@
 "I am a growable sequence of objects, kept in an Array with free room at both ends so that
-addFirst: and addLast: are cheap. I am an owned identity object; growing replaces my internal
-Array with a larger one in the same allocation domain."
+addFirst: and addLast: are cheap. I am an owned identity object; making room replaces my internal
+Array with a fresh one in the same allocation domain: of the same size while my elements fill at
+most half of it, twice as large otherwise. So a collection used as a queue (addLast: and
+removeFirst, as the Transcript service's buffer of recent output) keeps an array of at most four
+times its largest size (capacity), however many elements have passed through it."
 Class {
 	#name : #OrderedCollection,
 	#superclass : #SequenceableCollection,
@@ -28,6 +31,13 @@ OrderedCollection >> setCapacity: capacity [
 { #category : #accessing }
 OrderedCollection >> size [
 	^ lastIndex - firstIndex + 1
+]
+
+{ #category : #accessing }
+OrderedCollection >> capacity [
+	"How many elements my internal Array holds, used and free: the room I have before I must
+	make more (see the class comment)."
+	^ array size
 ]
 
 { #category : #accessing }
@@ -159,9 +169,10 @@ OrderedCollection >> asOrderedCollection [
 
 { #category : #private }
 OrderedCollection >> makeRoomAtLast [
+	"The array is used up at its end: move the elements to the front of a fresh one (roomFor:)."
 	| newArray size |
 	size := self size.
-	newArray := Array new: (array size * 2 max: 8).
+	newArray := Array new: (self roomFor: size).
 	newArray replaceFrom: 1 to: size with: array startingAt: firstIndex.
 	array := newArray.
 	firstIndex := 1.
@@ -170,12 +181,25 @@ OrderedCollection >> makeRoomAtLast [
 
 { #category : #private }
 OrderedCollection >> makeRoomAtFirst [
+	"The array is used up at its front: move the elements to the middle of a fresh one (roomFor:)."
 	| newArray size offset |
 	size := self size.
-	newArray := Array new: (array size * 2 max: 8).
+	newArray := Array new: (self roomFor: size).
 	offset := newArray size - size // 2.
 	newArray replaceFrom: offset + 1 to: offset + size with: array startingAt: firstIndex.
 	array := newArray.
 	firstIndex := offset + 1.
 	lastIndex := offset + size
+]
+
+{ #category : #private }
+OrderedCollection >> roomFor: size [
+	"The size of the Array that replaces a used-up one holding size elements: the same while they
+	fill at most half of it — the free half is at the other end, freed by removeFirst or
+	removeLast — and twice as large otherwise, at least 8. Doubling whenever an end was reached
+	made a queue's array grow with every element that ever passed through it. Either way the
+	free room after the copy is at least half the elements, so the copying stays amortized
+	constant per addition."
+	size * 2 <= array size ifTrue: [ ^ array size max: 8 ].
+	^ array size * 2 max: 8
 ]

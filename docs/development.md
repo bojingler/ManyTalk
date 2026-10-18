@@ -156,7 +156,7 @@ Cross-stream interfaces are fixed by ADRs before parallel work starts on both si
   test --parallel --seeds 1..5000 --filter Class>>testSelector`. The 1000-seed soaks of the
   stage-2 and stage-3 gates are in `docs/conformance.md` (the stage-3 selection adds the actor
   suites; since M4 slice 0 it runs at the default `--ledger-actors`, the records of terminated
-  actors being reclaimed); the futures
+  actors being reclaimed, and since WS-K2 its time is linear in the seeds); the futures
   benchmark of ADR-011 Evidence ("M2 exit measurements") measures scaling.
 - **GC stress.** `MANYTALK_GC_STRESS=N manytalk test ...` collects at every N-th allocation of
   each worker, in either mode, with a full world stop each time (`N=1`: at every allocation). In
