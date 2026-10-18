@@ -232,6 +232,13 @@ ActorTestRecorder >> receive: firstEnvelope and: secondEnvelope [
 ]
 
 { #category : #transfer }
+ActorTestRecorder >> answerFrom: anEnvelope [
+	"A request carrying an envelope (ADR-017 B.4): the turn reads the moved unit's root and
+	answers its first element, a value."
+	^ anEnvelope root at: 1
+]
+
+{ #category : #transfer }
 ActorTestRecorder >> buildReply [
 	"A request in transfer mode (ADR-017 D.1): the turn builds a unit in a region of its actor
 	and answers its TransferResult, which escrow carries to the requester's receiver."

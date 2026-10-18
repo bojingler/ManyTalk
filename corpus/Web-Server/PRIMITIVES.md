@@ -20,9 +20,9 @@ semantics, failure, effect category (§30.1).
   describes the operation, not the operating-system reason.
 - **Authority**: the host reads the bytes of `netWrite` and the path of `fileRead` without an
   authority context of its own, so the primitive authorizes the read first, under the calling
-  process's authority (ADR-002, WS-K1 note; §4.1). A byte object the process may not read
-  (another principal's, through a retained alias) signals `OwnershipError` before anything is
-  read, sent or submitted.
+  process's authority (ADR-002, the note on primitives; §4.1). A byte object the process may
+  not read (another principal's, through a retained alias) signals `OwnershipError` before
+  anything is read, sent or submitted.
 - **Suspension**: `netAccept`, `netRead`, `netWrite` and
   `clockSleepMillis` block in the operating system; the interpreter submits them to the
   bounded blocking-service pool (§27.1) and parks the invoking logical process until the

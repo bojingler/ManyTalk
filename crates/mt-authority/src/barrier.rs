@@ -18,9 +18,10 @@ use crate::shared_tables::SharedTables;
 /// a `Tag::RUNTIME` object is unreachable from bytecodes and reflection.
 ///
 /// The accessors that take the token skip the ownership check, so their use follows one rule
-/// (ADR-002, WS-K1 implementation note). A primitive that receives application storage reads
-/// and writes it through the barrier: [`read_slot_resolving`], [`write_slot_resolving`],
-/// [`read_bytes`], or [`resolve`] for the object's tag and the operation before a bulk access.
+/// (ADR-002, the note on primitives in its ADR-017 amendment). A primitive that receives
+/// application storage reads and writes it through the barrier: [`read_slot_resolving`],
+/// [`write_slot_resolving`], [`read_bytes`], or [`resolve`] for the object's tag and the
+/// operation before a bulk access.
 /// It does so under the calling process's authority and before its first effect. Application
 /// storage is anything but a runtime-protected object or a completed value, whether it is the
 /// receiver, an argument, or an object reached through them (§4.4). The trusted accessors serve

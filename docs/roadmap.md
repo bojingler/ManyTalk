@@ -275,16 +275,34 @@ world stop and transfer replies (the transfer legs of C-6-007 to C-6-009, F-34.3
 alias). A4.5 `RuntimeDiagnostics actors` and `waitChains` with cycles, and actor terms in the
 deadlock report (F-34.3-117's first version). A4.6 idle actors in the image: the build's drain
 to quiescence, persisted roots 1 and 2, the restore by region tag, the save refusals, `manytalk
-inspect`.
+inspect`. A4.7 ADR-015's H5 hand-over with its visibility test, the actor tests under both
+executors and `MANYTALK_GC_STRESS`, a 200-seed soak of the stage-2 selection with `ActorTest`
+(the stage-2 gate 87 of 87), and the fixes of an independent review (ADR-017 notes: a stale
+handle across the envelope stop, a stale Symbol in closing, a denied init turn, argument Arrays
+read without the barrier in five primitives, bindings inside the acceptance, the senders' index
+under the actor's lock, the reference's state cache dropped).
 
-WS-K1 (fix stream, 2026-10-18; ADR-002 "Implementation notes (WS-K1)"): an audit of the trusted
-accessors found primitives that read or wrote application storage without the barrier, so a
-retained alias into a unit sent to an actor reached the unit through them. The primitives are
-value completion, the `StringBuilder` appends, `Exception >> signal`, `Error >> defaultAction`,
-the host primitives (`netWrite`, `fileRead`, `valueClassDeclare`) and the schedule-script and
-checkpoint names. All of
-them now refuse with `OwnershipError` before any effect, which is part of §34.1 isolation
-through retained aliases and native interfaces. `PrimitiveBarrierTest` joined the soak
+WS-D3 progress (round 2, branched from A4.5; ADR-017, "Implementation notes (WS-D3)"): the ten
+stage-3 rows have their tests in `corpus/Conformance-Actors` (21 tests; the interleavings
+scripted over `#actorSendBeforeAcceptance`, `#actorAccepted`, `#actorTurnStarted`,
+`#actorTurnEnded` and `#actorClosing`, one method per order) and example 6 in
+`Examples-ProgrammingModel` (E-33.6-06, three tests, narrative
+`docs/programming-model/06-actor-wait-cycle.md`); all pass under both executors, over 300
+reference seeds and in a 200-seed parallel soak. `conformance/stage3-plan.toml` and
+`tools/stage_plan.py --stage 3` keep the plan in step with the matrix; `docs/conformance.md`
+states the stage-3 gate and the extended soak selection. Under `MANYTALK_GC_STRESS` with
+`--parallel` the tests found one A4.4 defect — a request carrying a transfer envelope, accepted
+while another worker collects, leaves a stale reply handle in the ledger — reported to WS-A4 with
+its evidence and fix (ADR-017, WS-D3 notes). The 1000-seed gate run is round 3's.
+
+WS-K1 (fix stream, 2026-10-18; ADR-002, the note on primitives in its ADR-017 amendment): an
+audit of the trusted accessors found more primitives than A4.7's five that read or wrote
+application storage without the barrier, so a retained alias into a unit sent to an actor
+reached the unit through them. The primitives are value completion, the `StringBuilder`
+appends, `Exception >> signal`, `Error >> defaultAction`, the host primitives (`netWrite`,
+`fileRead`, `valueClassDeclare`) and the schedule-script and checkpoint names. All of them now
+refuse with `OwnershipError` before any effect, which is part of §34.1 isolation through
+retained aliases and native interfaces. `PrimitiveBarrierTest` joined the stage-3 soak
 selection.
 
 Exit: "actor waits with active-turn exclusion" and the six "Actors" bullets; §34.1 isolation;

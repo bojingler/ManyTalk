@@ -2,7 +2,7 @@
 §4.1: every protected access, reflection and managed native interfaces included, is justified by
 the current execution's authority, and an unauthorized read or write is rejected before it
 touches contents. §4.2: an actor's storage belongs to its active turn. §4.11.4: the refusal is
-OwnershipError. ADR-002 states the rule for primitives in its WS-K1 implementation note.
+OwnershipError. ADR-002 states the rule in its note on primitives (WS-K1).
 
 Each test makes storage foreign the way an actor transfer does (§34.1: actor-private isolation
 must hold through retained aliases, reflection and native interfaces). It builds an object in a

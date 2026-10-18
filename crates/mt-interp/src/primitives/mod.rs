@@ -834,6 +834,32 @@ pub(crate) fn authorize_reads(
     }
 }
 
+/// The first `n` elements of `array`, a caller-supplied Array that a primitive spreads into a
+/// send, an activation, an actor message or a new value, read through the barrier with
+/// `process`'s authority (ADR-002, §4.2, §14.1): an Array the process may not read — say a
+/// retained alias into a unit an envelope moved into an actor — faults with `OwnershipError`
+/// before the primitive has any effect, where a trusted read would have copied the foreign
+/// contents (the A4.7 review). Allocates nothing.
+pub(crate) fn read_arguments(
+    interp: &Interpreter,
+    heap: &Heap,
+    process: &mut Process,
+    array: Oop,
+    n: usize,
+) -> Result<Vec<Oop>, AccessFault> {
+    (0..n)
+        .map(|i| {
+            mt_authority::read_slot_resolving(
+                &interp.authority,
+                &mut process.authority,
+                heap,
+                array,
+                i,
+            )
+        })
+        .collect()
+}
+
 /// A SmallInteger argument, or `None` (the primitive fails).
 pub(crate) fn int_arg(call: &PrimCall, process: &Process, i: usize) -> Option<i64> {
     call.arg(process, i).small_integer_value()

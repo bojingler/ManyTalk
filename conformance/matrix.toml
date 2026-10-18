@@ -62,8 +62,8 @@ group = "general"
 text = "actor waits with active-turn exclusion"
 source = "spec/foundation_specification.md:8140"
 stage = 3
-tests = []
-status = "missing"
+tests = ["Conformance-Actors.ActorExclusionTest>>testTurnWaitingOnAFutureKeepsExclusion"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-008"
@@ -1016,8 +1016,8 @@ group = "Actors"
 text = "a waiting turn continuing to exclude later turns"
 source = "spec/foundation_specification.md:8263"
 stage = 3
-tests = []
-status = "missing"
+tests = ["Conformance-Actors.ActorExclusionTest>>testTurnParkedOnARequestExcludesLaterTurnsUntilItEnds"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-114"
@@ -1025,8 +1025,8 @@ group = "Actors"
 text = "helping and inlining not introducing reentrancy"
 source = "spec/foundation_specification.md:8264"
 stage = 3
-tests = []
-status = "missing"
+tests = ["Conformance-Actors.ActorExclusionTest>>testRequestCycleNeitherReentersNorRunsOnTheWaitingProcess", "Conformance-Actors.ActorExclusionTest>>testWaiterOnAQueuedRequestIsNeverHelpedIntoIt"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-115"
@@ -1034,8 +1034,8 @@ group = "Actors"
 text = "later-message continuations receiving fresh process and handler state"
 source = "spec/foundation_specification.md:8265"
 stage = 3
-tests = []
-status = "missing"
+tests = ["Conformance-Actors.ActorCompositionTest>>testContinuationDoesNotInheritTheEarlierTurnsCancellation", "Conformance-Actors.ActorCompositionTest>>testLaterMessageRunsInAFreshTurn"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-116"
@@ -1043,8 +1043,8 @@ group = "Actors"
 text = "independent coordinators receiving no actor-exclusive authority"
 source = "spec/foundation_specification.md:8266"
 stage = 3
-tests = []
-status = "missing"
+tests = ["Conformance-Actors.ActorIsolationTest>>testCoordinatorCompletesThroughALaterMessage", "Conformance-Actors.ActorIsolationTest>>testCoordinatorKeepsNoAuthorityOverWhatItSent", "Conformance-Actors.ActorIsolationTest>>testIndependentWorkCannotCaptureActorOwnedState", "Conformance-Actors.ActorIsolationTest>>testTransferOutOfTheActorRevokesItsAuthority"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-117"
@@ -1052,8 +1052,8 @@ group = "Actors"
 text = "known actor wait cycles being presented by diagnostics"
 source = "spec/foundation_specification.md:8267"
 stage = 3
-tests = []
-status = "missing"
+tests = ["Conformance-Actors.ActorDiagnosticsTest>>testChainLeadingIntoACycleIsMarkedAsACycle", "Conformance-Actors.ActorDiagnosticsTest>>testKnownAndUnknownEdgesAreDistinguished", "Conformance-Actors.ActorDiagnosticsTest>>testRequestCycleIsPresentedAsACycle"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-118"
@@ -1061,8 +1061,8 @@ group = "Actors"
 text = "completion-message handling revalidating actor state after intervening turns"
 source = "spec/foundation_specification.md:8268"
 stage = 3
-tests = []
-status = "missing"
+tests = ["Conformance-Actors.ActorCompositionTest>>testCompletionAfterAnInterveningTurnIsRevalidated", "Conformance-Actors.ActorCompositionTest>>testCompletionRevalidatesTheCorrelationIdentifier"]
+status = "passing"
 
 [[requirement]]
 id = "F-34.3-119"
@@ -1313,7 +1313,7 @@ group = "Safe callables"
 text = "owned, borrowed, and actor-exclusive captures being rejected"
 source = "spec/foundation_specification.md:8329"
 stage = 2
-tests = ["Conformance-SafeCallables.SafeCallableTest>>testOwnedAndOwnerBoundCapturesAreRejected", "Conformance-Transfer.ConformanceTransferTest>>testTransferReceiverCaptureGrantsObservationOnly"]
+tests = ["Conformance-Actors.ActorIsolationTest>>testSafeCallablesCannotCaptureActorExclusiveStorage", "Conformance-SafeCallables.SafeCallableTest>>testOwnedAndOwnerBoundCapturesAreRejected", "Conformance-Transfer.ConformanceTransferTest>>testTransferReceiverCaptureGrantsObservationOnly"]
 status = "passing"
 
 [[requirement]]
@@ -1754,8 +1754,8 @@ group = "companion"
 text = "mailbox-full rejection without transfer"
 source = "spec/companion.md:538"
 stage = 3
-tests = []
-status = "missing"
+tests = ["Conformance-Actors.ActorMailboxTest>>testFullRejectingMailboxRefusesAnEnvelopeWithoutTransfer"]
+status = "passing"
 
 [[requirement]]
 id = "C-6-008"
@@ -1763,8 +1763,8 @@ group = "companion"
 text = "cancellation racing with waiting-send acceptance"
 source = "spec/companion.md:539"
 stage = 3
-tests = []
-status = "missing"
+tests = ["Conformance-Actors.ActorMailboxTest>>testAcceptanceBeforeCancellationKeepsTheAcceptedMessage", "Conformance-Actors.ActorMailboxTest>>testCancellationBeforeAcceptanceLeavesTheWaitingSendUnaccepted"]
+status = "passing"
 
 [[requirement]]
 id = "C-6-009"
@@ -1772,8 +1772,8 @@ group = "companion"
 text = "actor closing while senders await capacity"
 source = "spec/companion.md:540"
 stage = 3
-tests = []
-status = "missing"
+tests = ["Conformance-Actors.ActorMailboxTest>>testActorClosingItselfAnswersEveryWaitingSender", "Conformance-Actors.ActorMailboxTest>>testClosingWhileSendersAwaitCapacity"]
+status = "passing"
 
 [[requirement]]
 id = "C-6-010"
@@ -1952,8 +1952,8 @@ group = "programming-model"
 text = "An actor wait cycle and at least one non-reentrant asynchronous composition avoiding it"
 source = "spec/foundation_specification.md:8045"
 stage = 3
-tests = []
-status = "missing"
+tests = ["Examples-ProgrammingModel.Example06ActorWaitCycle>>testCompletionRevalidatesStateChangedByAnInterveningTurn", "Examples-ProgrammingModel.Example06ActorWaitCycle>>testCorrelationIdentifierCompositionAvoidsTheCycle", "Examples-ProgrammingModel.Example06ActorWaitCycle>>testWaitCycleIsShownByDiagnosticsAndBrokenByCancellation"]
+status = "passing"
 
 [[requirement]]
 id = "E-33.6-07"

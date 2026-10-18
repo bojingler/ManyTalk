@@ -51,7 +51,8 @@ layout. Every tool answers `--help`.
 | `python3 tools/conformance_sync.py --check` | Fail when a selector in the matrix is not defined in the corpus, a pragma names an unknown ID, a pragma is malformed, a selector is defined twice, or `--sync` would change the matrix; hand-linked Rust test names (`mt-conformance::<module>::<test>`) are kept by `--sync` and exempt from the corpus lookup |
 | `python3 tools/conformance_sync.py --report` | Per-stage counts of rows with and without tests and their statuses |
 | `python3 tools/conformance_results.py RESULTS.json [...]` | Set `passing`/`failing` from one or more results files (schema below); a `skipped` test is listed with its reason and never counts as passing; `--stage N` additionally fails unless every row of stage 1..N is passing; `--require-mode reference\|parallel` fails unless every file declares that `run.mode`, and the comma list `reference,parallel` admits either mode and requires each to be present (both executors ran; the worst outcome over both decides every row); `--require-soak N` fails unless every test of the gated stages passed with `seeds_run >= N` or is skipped with a message; `--dry-run` reports without writing |
-| `python3 tools/stage2_plan.py [--check]` | Report the stage-2 plan (`conformance/stage2-plan.toml`, section "Stage 2 plan" below) per test form, package, facility and stream; `--check` fails when the plan and the stage-2 rows of the matrix disagree or an entry is malformed (covered by the tools' tests) |
+| `python3 tools/stage_plan.py --stage N [--check]` | Report the stage-N plan (`conformance/stageN-plan.toml`, sections "Stage 2 plan" and "Stage 3 plan" below) per test form, package, facility, stream and — for stage 3 — runtime checkpoint; `--check` fails when the plan and the stage-N rows of the matrix disagree, an entry is malformed against the stage's vocabulary (`STAGES` in the tool), or an `interleaving` row lists fewer matrix tests than orders (covered by the tools' tests) |
+| `python3 tools/stage2_plan.py [--check]` | The same for stage 2 under the tool's original name (`stage_plan.py --stage 2`) |
 | `python3 -B -m unittest discover -s tools/tests` | The tools' own tests (fixtures with small corpus trees and matrices; gate in `scripts/check.sh`) |
 
 `--corpus`, `--matrix` and `--coverage` override the repository paths; the tests use them.
@@ -436,7 +437,7 @@ orders of an interleaving row (one test method each).
 | ID | Facility | Form | Blocked by | Sketch |
 |---|---|---|---|---|
 | F-34.3-143 | safe-callables | sunit | futures, capture plans, boundary validation of closures | Snapshotted ordinary block rejected before acceptance; `asSafeCallable` version accepted; block inside a result fails publication |
-| F-34.3-146 | safe-callables | sunit | task control (fixture), transfer receiver (fixture) | Owned collection, region control, task control handle and receiver all `InvalidCapture`; borrowed (M4) and actor (M3) legs appended later |
+| F-34.3-146 | safe-callables | sunit | task control (fixture), transfer receiver (fixture) | Owned collection, region control, task control handle and receiver all `InvalidCapture`; the actor leg appended in M3 (`Conformance-Actors`, "Stage 3 plan"), the borrowed leg in M4 |
 | F-34.3-147 | safe-callables | sunit | SharedStorage, futures | Read-only capture rejects writes before touching the slot, reads work, read-write capture writes; same inside a future |
 | F-34.3-157 | safe-callables | sunit | futures, boundary validation of results | Callable answering an owned collection: fine locally, safe boundary failure as a future's result, `size` variant answers 0 |
 
@@ -513,7 +514,9 @@ data, `value` for the control-delivering reconstruction, §19.11.10)
   below).
 - **F-34.3-146 owned, borrowed and actor-exclusive captures.** Only the owned leg and the
   owner-bound capabilities exist in stage 2; the borrowed (M4) and actor-exclusive (M3) legs are
-  appended to the row later. The same applies to the transaction leg of **R-33.5-01** (M5).
+  appended to the row later — the actor-exclusive leg since M3 (WS-D3,
+  `ActorIsolationTest>>testSafeCallablesCannotCaptureActorExclusiveStorage`). The same applies to
+  the transaction leg of **R-33.5-01** (M5).
 - **F-34.3-183 bounded causal encoding.** The corpus `Exception` has no cause protocol yet; the
   design round must fix how a cause is attached before the chain and the cycle can be built.
 - **F-34.3-186 schema-changing edits.** No runtime class-definition protocol for identity classes
@@ -679,7 +682,7 @@ python3 tools/conformance_results.py build/results.json build/results-fi.json bu
     --filter Examples-ProgrammingModel --filter SchedulerTest --filter ConcurrencyFacilitiesTest \
     --filter HandOverTest --filter SharedCellLitmusTest --filter TaskSchedulingTest \
     --filter RuntimeTablesTest --filter ReferenceFreeValueTest --filter ExportProjectionTest \
-    --filter PrimitiveBarrierTest --coverage -o build/results-soak.json
+    --coverage -o build/results-soak.json
 ./target/fi/release/manytalk test --parallel --seeds 1..1000 --filter ConformanceExhaustionTest \
     --filter ExportProjectionTest --coverage -o build/results-fi-soak.json
 MT_RESULTS=build/results-soak.json MT_SOAK_SEEDS=1000 cargo test -p mt-conformance --test ledger_rows
@@ -705,7 +708,7 @@ reference failure.
 
 **Why a selection.** The soak runs the packages that hold every test a stage-1 or stage-2 row
 lists — `Conformance-*` (the fault-injection tests skip in the plain build and run in the
-fault-injection build's soak) and `Examples-ProgrammingModel`. It adds nine classes of
+fault-injection build's soak) and `Examples-ProgrammingModel`. It adds eight classes of
 `Kernel-Tests`:
 
 - `SchedulerTest` and `ConcurrencyFacilitiesTest`, the executor's and the facilities' own suites;
@@ -722,21 +725,19 @@ fault-injection build's soak) and `Examples-ProgrammingModel`. It adds nine clas
   admitted without the walk across futures and shared cells, and failures carrying identity
   graphs through `#projection` as `ProjectedDescription`s, typed and descriptive, with their
   marks and bounds. `ExportProjectionTest >> testExhaustionEndsInTheMinimalFailure` skips in the
-  plain build and runs in the fault-injection build's soak;
-- `PrimitiveBarrierTest`, the WS-K1 note of ADR-002: primitives that receive application storage
-  (value completion, the `StringBuilder` appends, `Exception >> signal`, `Error >> defaultAction`,
-  the host primitives, the schedule-script and checkpoint names) refuse a retained alias into a
-  unit an actor owns
-  now with `OwnershipError` before any effect. No row lists these tests; they are in the soak
-  because the barrier is what every row's isolation rests on.
+  plain build and runs in the fault-injection build's soak.
 
 The 182 tests take 533 s over 1000 seeds under 15 workers, about 0.5 s per seed, with a peak
 resident size of 333 MB (load average 3.9–5.5; 170 tests and 519 s before M2's exit, 168 tests
 and 524 s before the merge with ADR-012 to ADR-014). ADR-016's two classes bring the selection
 to 201 tests: 200 seeds took 86 s under 15 workers (193 passing, the 8 fault-injection tests
 skipped), and the fault-injection build's 20 tests (`ConformanceExhaustionTest` and
-`ExportProjectionTest`) 5 s (WS-V, 2026-10-18). `PrimitiveBarrierTest` adds 9 tests, about 1 s
-over 100 seeds under 15 workers (WS-K1, 2026-10-18). The whole suite takes 82 s per seed in
+`ExportProjectionTest`) 5 s (WS-V, 2026-10-18). WS-A4's H5 test
+(`HandOverTest >> testActorTurnsHandOverTheBehaviour`, ADR-015 notes) brings the selection to
+202 tests; with `ActorTest` beside it (45 tests, which ADR-017 L adds to the stage-3 soak), 247
+tests took 107 s over 200 seeds under 15 workers (238 passing, 9 skipped), with
+`--ledger-actors 100000` because actor records are never freed (ADR-017 open question 4; WS-A4,
+2026-10-18). The whole suite takes 82 s per seed in
 parallel mode, because a few Kernel and Web-Server tests run for seconds, so 1000 seeds of it
 would take a day.
 The full suite runs once under each executor instead: `manytalk test --parallel --timeout 120`
@@ -838,6 +839,174 @@ The stage-2 tests of `corpus/Conformance-Concurrency`, `-Transfer`, `-Closures`,
     `ExceptionEscapeSchema` (F-34.3-173).
 12. A decision on whether a global binding may hold a process-owned reference (C-6-001).
 13. The `cargo test` adapter emitting the results schema for the three Rust rows.
+
+## Stage 3 plan
+
+Milestone M3 (`docs/roadmap.md`) turns the 11 stage-3 rows green: F-34.3-007 ("actor waits with
+active-turn exclusion"), the six "Actors" bullets of §34.3 (F-34.3-113 to F-34.3-118), the three
+mailbox bullets of Companion §6 (C-6-007 to C-6-009) and example 6 of §33.6 (E-33.6-06), every
+stage-1 and stage-2 row staying green, under both executors and over the 1000-seed soak (ADR-017
+L). `conformance/stage3-plan.toml` is the machine-readable plan — one `[[row]]` per row with its
+full assertion sketch — and `python3 tools/stage_plan.py --stage 3 --check` keeps it in step with
+the matrix. The rows' tests are WS-D3's `corpus/Conformance-Actors`; example 6 is
+`Examples-ProgrammingModel.Example06ActorWaitCycle` with its narrative in
+`docs/programming-model/06-actor-wait-cycle.md`. The first versions of the row tests that WS-A4
+wrote in `Kernel-Tests.ActorTest` carry no `<conforms:>` pragma and stay there as runtime tests,
+so each row is proven once.
+
+### Vocabulary
+
+Facilities: `actor-exclusion` (§13.1, §15.9.1), `turn-initialization` (§13.2–13.3, §15.9.4),
+`actor-isolation` (§14.1, §14.3, §34.1), `actor-composition` (§15.9.2–15.9.5),
+`actor-diagnostics` (§31.1), `mailbox-admission` (Companion §3.1–3.5) and `actor-lifecycle`
+(§15.7–15.8, Companion §3.7). The forms are stage 2's; an `interleaving` row of stage 3 also names
+the runtime-internal checkpoints of ADR-017 G its scripts bind (`checkpoints`:
+`actorSendBeforeAcceptance`, `actorAccepted`, `actorTurnStarted`, `actorTurnEnded`,
+`actorClosing`), and an `interleaving` row of any stage lists at least one matrix test per order.
+Streams: `WS-A4` (the actor core, whose code makes every row pass) and `WS-D3` (the tests).
+
+Counts: 6 `sunit`, 5 `interleaving`; Conformance-Actors 10, Examples-ProgrammingModel 1.
+
+### Rows
+
+| ID | Facility | Form (orders; checkpoints) | Tests | Sketch |
+|---|---|---|---|---|
+| F-34.3-007 | actor-exclusion | interleaving (`waitingTurnKeepsExclusion`; `#actorTurnStarted`, `#actorTurnEnded`) | `ActorExclusionTest` (1) | A turn waits on a future, a message accepted meanwhile stays queued; held at `#actorTurnEnded` in its cleanup the turn is still active and the message not started; then the later turn starts |
+| F-34.3-113 | actor-exclusion | interleaving (`parkedTurnExcludesLaterTurns`; `#actorTurnStarted`, `#actorTurnEnded`) | `ActorExclusionTest` (1) | A turn parked on a request to an actor whose turn is held at `#actorTurnStarted`: `RuntimeDiagnostics actors` shows it active with the later message queued, its edge `#future`/`#active`; held at `#actorTurnEnded` it still excludes the later turn |
+| F-34.3-114 | actor-exclusion | sunit | `ActorExclusionTest` (2) | A requester on a request queued behind a busy turn is not helped into it (edge `#queued`; served later by a turn Process that is not the requester's); the A→B→A cycle starts no second turn of A and never runs B's request on A's process; cancelling the client's request breaks it |
+| F-34.3-115 | turn-initialization | sunit | `ActorCompositionTest` (2) | A continuation runs after the earlier turn's `ensure:`, in another Process with another pid, with the default process-local value and no binding of the earlier turn; its `ZeroDivide` escapes the earlier turn's handler to the reporter; the earlier request's cancellation does not reach it |
+| F-34.3-116 | actor-isolation | sunit | `ActorIsolationTest` (4) | Futures and tasks made in a turn cannot capture actor-owned state, the behaviour or a transfer descriptor (`BoundaryViolation`), nor a planless cell (`InvalidCapture`); transferred storage moves authority both ways (the retained aliases fault with `OwnershipError`); the §15.9.3 coordinator outlives its turn and reports outcomes as data by a later message |
+| F-34.3-117 | actor-diagnostics | sunit | `ActorDiagnosticsTest` (3) | The A↔B cycle is one chain with `cycle` true, `#active` and `#queued` known edges and retained exclusion; a chain leading into the cycle is marked too; a checkpoint wait is an unknown edge, a waiting sender a `#pending` one; read-only diagnostic data; inspection resolves nothing |
+| F-34.3-118 | actor-composition | interleaving (`completionAfterAnInterveningTurn`; `#actorSendBeforeAcceptance`) | `ActorCompositionTest` (2) | §15.9.2: B's completion held before acceptance while an intervening turn of A changes the version; the completion is not applied; a duplicate and an unknown identifier are refused (sunit companion) |
+| C-6-007 | mailbox-admission | sunit | `ActorMailboxTest` (1) | A full rejecting mailbox refuses an envelope one-way and as a request (`MailboxFull`); ledger and record unchanged; the sender keeps, unseals and writes its unit |
+| C-6-008 | mailbox-admission | interleaving (`cancelBeforeWaitingSendAcceptance`, `acceptWaitingSendBeforeCancellation`; `#actorSendBeforeAcceptance`, `#actorAccepted`) | `ActorMailboxTest` (2) | A woken waiting sender cancelled before acceptance accepts and transfers nothing and releases its slot; cancelled after acceptance, its message runs and its unit stays moved |
+| C-6-009 | actor-lifecycle | interleaving (`closeWhileSendersAwaitCapacity`; `#actorSendBeforeAcceptance`, `#actorClosing`) | `ActorMailboxTest` (2) | Closing while one sender holds a handed slot and another waits: both get `ActorUnavailable` and keep their units, the queued request fails `ActorTerminated`, the queued note is reported `#discarded`; companion: the actor closes itself |
+| E-33.6-06 | actor-composition | sunit | `Example06ActorWaitCycle` (3) | The warehouse/pricer cycle shown by `waitChains` and broken by cancellation; the correlation-identifier composition with §15.9.5's three notifications; a stale quote after an intervening restock |
+
+M2 rows with an actor leg (ADR-017 L): F-34.3-146 gains the actor-exclusive leg the stage-2 plan
+left to M3 (`ActorIsolationTest>>testSafeCallablesCannotCaptureActorExclusiveStorage`: safe
+callables made in a turn cannot capture actor-owned storage, `InvalidCapture`), so the stage-2
+gate runs it too. F-34.3-030's optional in-image claim/abandon race across actor turns is not
+written: the turns of one actor never overlap, so a claim and an abandonment issued by two turns
+are the two sequential orders `Conformance-Transfer` already has, and the race stays the Rust
+row's.
+
+### Rows ambiguous or only partly testable as written
+
+- **F-34.3-114 helping and inlining.** Helping is an executor policy the image cannot watch. A
+  queued message has a record and a pid but no process (ADR-017 C.2), so the tests assert the
+  consequences: the wait edge stays `#queued`, no second turn of the actor exists, and the message
+  runs later in a turn Process distinct from the waiting one.
+- **F-34.3-116 retained aliases.** Captures are refused at creation, so independent work never
+  holds an alias into actor storage through them. The retained-alias legs are the transfers in
+  which an alias legitimately exists and must fault: storage transferred out of the actor to a
+  coordinator (§14.3, the actor's alias faults) and a coordinator's own unit transferred into an
+  actor (the coordinator's alias faults).
+- **C-6-008 "the Task is established".** The sender is cancelled inside the send façade (held at
+  `#actorAccepted`), so the request's `Task` never reaches it; the establishment is observed
+  through acceptance's other effects — the unit moved, the message ran, nothing is left behind.
+- **C-6-009 the release point.** The script releases the woken sender after `close` returned (a
+  checkpoint `#closed` the test reaches), not at `#actorClosing`: the checkpoint precedes the
+  transition, so a release there lets the sender race the closing under the parallel executor, and
+  an acceptance before the transition — its message then drained — is a legal outcome of §15.7
+  that this order does not assert.
+
+### The actor harness
+
+The tests share `ConformanceActorCase` (no tests of its own) and the behaviours
+`ConformanceActorProbe`, `ConformanceCorrelatingActor` and `ConformanceCorrelationWorker`:
+
+- **Observation channel.** A behaviour logs into a `SharedStorage` given as its spawn arguments
+  (cell 1 counts the entries): Symbols, Integers, actor references, `Process` references. A
+  reply that is an Array would be actor-owned and fail the request (§15.5), so verdicts are
+  logged, not answered.
+- **Names.** Every actor has a name of its own: its turns' processes carry it, the scripts bind
+  roles to it, and `RuntimeDiagnostics actors` — which lists every actor of the session,
+  terminated ones included (ADR-017 A4.5) — is searched for the newest record with that name and
+  the identity hash of the reference (`rowOf:`).
+- **One turn, one role.** A turn passes `#actorTurnStarted` under its actor's name and may
+  relabel itself (`Process >> name:`) before it waits, so a script binds `#actorTurnEnded`,
+  `#actorSendBeforeAcceptance` or `#actorAccepted` of that one turn; a declared name is consumed
+  by one arrival, and a second turn arriving under the same role would be a script error
+  (`InvalidSchedule`). A test settles every actor its script names (two request round trips)
+  before it installs the script, so no init turn arrives at a declared checkpoint.
+- **Holds and inspections.** The test waits for a process to park at the held checkpoint
+  (`RuntimeDiagnostics processes`), inspects (`actors`, `waitChains`, the log), then reaches the
+  predecessor the script declared. Busy turns poll a flag cell with `Processor yield`, a
+  cancellation point, so closing and request cancellation end them cooperatively.
+- **Leftovers.** No test leaves a turn running or a sender waiting; a test that counts ledger
+  records waits until the count returns to its value before the scenario.
+
+### The stage-3 gate
+
+The stage-2 gate with `--stage 3` and the extended soak selection (ADR-017 L):
+
+```sh
+# 1. The reference run: the whole suite in the plain build (the fault-injection tests skip) and
+#    the fault-injection build's injection tests
+cargo build --release -p manytalk
+./target/release/manytalk build corpus -o build/kernel.mtimage
+./target/release/manytalk test --coverage -o build/results.json
+cargo build --release --features fault-injection -p manytalk --target-dir target/fi
+./target/fi/release/manytalk test --filter ConformanceExhaustionTest --coverage -o build/results-fi.json
+# 2. The Rust rows
+MT_RESULTS=build/rust.json cargo test -p mt-conformance --test ledger_rows
+# 3. The soak (parallel executor): the stage-2 selection plus the actor suites (Conformance- already
+#    matches Conformance-Actors; ActorTest is new). Actor records live for the session (ADR-017
+#    open question 4) and the selection spawns about 90 actors per seed, so the actor table's
+#    capacity is raised.
+./target/release/manytalk test --parallel --seeds 1..1000 --ledger-actors 200000 --filter Conformance- \
+    --filter Examples-ProgrammingModel --filter SchedulerTest --filter ConcurrencyFacilitiesTest \
+    --filter HandOverTest --filter SharedCellLitmusTest --filter TaskSchedulingTest \
+    --filter RuntimeTablesTest --filter ReferenceFreeValueTest --filter ExportProjectionTest \
+    --filter Conformance-Actors --filter ActorTest --filter PrimitiveBarrierTest \
+    --coverage -o build/results-soak.json
+./target/fi/release/manytalk test --parallel --seeds 1..1000 --filter ConformanceExhaustionTest \
+    --filter ExportProjectionTest --coverage -o build/results-fi-soak.json
+MT_RESULTS=build/results-soak.json MT_SOAK_SEEDS=1000 cargo test -p mt-conformance --test ledger_rows
+# 4. The gate: both executors, every row of stages 1 to 3, every test over 1000 seeds
+python3 tools/conformance_results.py build/results.json build/results-fi.json build/rust.json \
+    build/results-soak.json build/results-fi-soak.json --stage 3 --require-mode reference,parallel \
+    --require-soak 1000
+python3 tools/stage_plan.py --stage 3 --check
+python3 tools/stage_plan.py --stage 2 --check
+python3 tools/conformance_sync.py --check
+```
+
+`--stage 3` requires every row of stages 1 to 3 `passing` (98 rows); the stage-2 gate (`--stage
+2`, 87 rows) runs from the same files. The interleaving tests of stage 3 also run over reference
+seeds (`manytalk test --filter Conformance-Actors --seeds 1..300`): their scripts hold under every
+seed.
+
+**Figures** (WS-D3, 2026-10-18; 16-core Apple Silicon, other streams building meanwhile). The
+whole suite is 624 tests, 616 passing and the 8 fault-injection tests skipped, under each
+executor (`manytalk test`, 84 s for seed 1; `manytalk test --parallel --timeout 120`, 84 s). The
+extended selection — the stage-2 selection's 201 tests plus `ActorTest` (36),
+`Conformance-Actors` (21) and `Example06ActorWaitCycle` (3), 261 tests — took 143 s for 200 seeds
+under 15 workers (253 passing, the 8 fault-injection tests skipped; the stage-2 selection alone
+took 86 s), the fault-injection build's 20 tests 5 s, and the gate over those files passed with
+`--require-soak 200`: all 98 rows of stages 1 to 3, and the 87 of the stage-2 gate. The actor
+suites do not scale linearly with the seeds: actor records live for the session (ADR-017 open
+question 4), so every `RuntimeDiagnostics actors` snapshot grows with the actors spawned so far —
+the 60 actor tests took 21 s for 100 seeds and 121 s for 300, while the actor tests that take no
+snapshot scale linearly. Extrapolated, 1000 seeds of the extended selection take about half an
+hour, two thirds of it in the actor suites. Under `MANYTALK_GC_STRESS=3` the 24 new tests pass
+over 20 reference seeds; under `--parallel` 23 pass over 40 seeds, and C-6-008's acceptance-first
+order exposed a runtime defect of the request-with-envelope path (ADR-017, "Implementation notes
+(WS-D3)"), fixed in A4.7. The gate's soak runs without stress. After the merge of the actor core
+and WS-D3 (2026-10-18), the whole suite is 634 tests, 625 passing and 9 skipped, under each
+executor; the extended selection — 274 tests with A4.7's `ActorTest` (45) — took 161 s for 200
+seeds, the gate passing at `--require-soak 200` (98 and 87 rows); C-6-008's acceptance-first order
+passes 40 parallel seeds under `MANYTALK_GC_STRESS` 3 and 7 each.
+
+`PrimitiveBarrierTest` (WS-K1; ADR-002, the note on primitives) joined the extended selection. Its
+9 tests check that the primitives receiving application storage — value completion, the
+`StringBuilder` appends, `Exception >> signal`, `Error >> defaultAction`, the host primitives, the
+schedule-script and checkpoint names — refuse a retained alias into a unit an actor owns now, with
+`OwnershipError` before any effect. No row lists them; they are in the soak because every row's
+isolation rests on the barrier. Each test spawns one keeper actor, 9 per seed, which the raised
+`--ledger-actors` covers: at the default capacity of 4096 records, 1000 seeds exhaust the table.
+1000 seeds of the 9 tests took 6.3 s under 15 workers (2026-10-18).
 
 ## Adding a requirement test
 

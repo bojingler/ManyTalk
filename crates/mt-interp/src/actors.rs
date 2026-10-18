@@ -324,6 +324,56 @@ impl Interpreter {
         fault.map_or(Ok(()), Err)
     }
 
+    /// Starts the init turn of a fresh actor in its spawner's primitive (E.1). A start the
+    /// runtime denies is an init failure (the A4.7 review): the init message settles with a
+    /// minimal failure, the failure is reported `#failed` and the actor closes, its turn end
+    /// establishing `Terminated` — exactly as when `newActorBehaviour:` fails — so a spawn never
+    /// leaves an actor accepting with its class as the behaviour. `process` (the spawner) is the
+    /// allocation context of the report and of the closing.
+    fn start_init_turn(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        aid: ActorId,
+        queued: Queued,
+    ) -> Result<(), VmError> {
+        let started = {
+            let mut roots: [&mut dyn Roots; 1] = [&mut *process];
+            self.materialise_turn(heap, &mut roots, aid, queued)
+        };
+        let (reason, fault) = match started {
+            Ok(true) => return Ok(()),
+            Ok(false) => (Reason::ApplicationExhaustion, Ok(())),
+            Err(error) => (Reason::VmFault, Err(error)),
+        };
+        let failed = Settled::Failed(
+            Oop::NULL,
+            MinimalFailure::new(reason, queued.pid.0).with_flag(failure_flags::DETAIL_OMITTED),
+        );
+        self.settle_record(heap, queued.idx, failed);
+        self.ledger.with_actor(aid, |r| r.failures += 1);
+        // The message is still the active turn: its selector is read from the record (the
+        // materialisation allocated, a GC point).
+        let selector = self
+            .ledger
+            .with_actor(aid, |r| r.active.map(|a| a.message))
+            .flatten()
+            .and_then(|m| rt_slot(heap, m, actor_message::SELECTOR).ok())
+            .unwrap_or(self.nil);
+        let kind = self.actor_symbol(heap, |s| s.failed);
+        let reported = {
+            let mut roots: [&mut dyn Roots; 1] = [&mut *process];
+            self.report(heap, &mut roots, aid, queued.pid, selector, kind, Oop::NULL)
+        };
+        let closed = self.close_actor(heap, process, aid);
+        let ended = self.ledger.turn_ended(aid, queued.idx);
+        debug_assert!(
+            matches!(ended, TurnEnd::Terminated),
+            "a closing actor with nothing queued terminates at its turn end"
+        );
+        fault.and(reported).and(closed)
+    }
+
     /// Settles a message's record without a process (a denied turn start, a withdrawn or
     /// drained message): the outcome is published into the handle and the waiters are woken,
     /// inside the ledger's `NoAllocZone`. A request in transfer mode (D.1) fails or cancels its
@@ -546,12 +596,16 @@ impl Interpreter {
         aid: ActorId,
         queued: Queued,
     ) -> Result<bool, VmError> {
-        let Some((home, pool, band)) = self
-            .ledger
-            .with_actor(aid, |r| (r.regions.first().copied(), r.pool, r.band))
-        else {
+        let Some((home, pool, band, initialized)) = self.ledger.with_actor(aid, |r| {
+            (r.regions.first().copied(), r.pool, r.band, r.initialized)
+        }) else {
             return Ok(false);
         };
+        // Only the init turn runs before the behaviour exists: no other turn ever runs on the
+        // behaviour's class (the A4.7 review; unreachable while a failed init closes the actor).
+        if !initialized && queued.kind != MessageKind::Init {
+            return Ok(false);
+        }
         let Some(home) = home.map(RegionId) else {
             return Ok(false);
         };
@@ -695,11 +749,7 @@ impl Interpreter {
                 let started = self.start_turn(heap, &mut roots, aid, next);
                 fault.and(started)
             }
-            TurnEnd::Terminated => {
-                self.write_actor_state(heap, aid, ActorState::Terminated);
-                fault
-            }
-            TurnEnd::Idle | TurnEnd::Stale => fault,
+            TurnEnd::Idle | TurnEnd::Stale | TurnEnd::Terminated => fault,
         }
     }
 
@@ -752,12 +802,6 @@ impl Interpreter {
         // is allocated.
         let mark = self.scratch.len();
         self.scratch.extend(drained.iter().map(|q| q.message));
-        let state = if close.terminated {
-            ActorState::Terminated
-        } else {
-            ActorState::Closing
-        };
-        self.write_actor_state(heap, aid, state);
         for sender in &close.wake {
             self.sched.wake(*sender);
         }
@@ -774,11 +818,12 @@ impl Interpreter {
                 self.settle_record(heap, queued.idx, outcome);
             }
         }
-        let discarded = self.actor_symbol(heap, |s| s.discarded);
         for (i, queued) in drained.iter().enumerate() {
             if queued.kind == MessageKind::Request {
                 continue;
             }
+            // Looked up afresh: the report before allocated, a GC point (the A4.7 review).
+            let discarded = self.actor_symbol(heap, |s| s.discarded);
             // A one-way message settled without execution (§15.3): nobody observes its
             // record, whose outcome is a cancellation.
             self.settle_record(heap, queued.idx, Settled::Cancelled(Oop::NULL));
@@ -804,16 +849,6 @@ impl Interpreter {
             self.sched.wake(pid);
         }
         fault
-    }
-
-    /// Writes the `STATE` cache of the actor's reference (the record is authoritative).
-    pub fn write_actor_state(&mut self, heap: &mut Heap, aid: ActorId, state: ActorState) {
-        let symbol = self.actor_symbol(heap, |s| s.state(state));
-        if let Some(reference) = self.ledger.with_actor(aid, |r| r.reference)
-            && reference.is_reference()
-        {
-            let _ = rt_set_slot(heap, reference, actor_reference::STATE, symbol);
-        }
     }
 
     /// Reports a failed (`kind` `#failed`) or discarded (`#discarded`) one-way message of actor
@@ -1342,7 +1377,6 @@ pub fn prim_spawn(
             spawner,
         },
     );
-    let accepting = interp.actor_symbol(heap, |s| s.accepting);
     rt_set_slot(
         heap,
         reference,
@@ -1350,7 +1384,6 @@ pub fn prim_spawn(
         small(i64::from(aid.0)),
     )?;
     rt_set_slot(heap, reference, actor_reference::NAME, name)?;
-    rt_set_slot(heap, reference, actor_reference::STATE, accepting)?;
     rt_set_slot(heap, control, actor_control::ACTOR, small(i64::from(aid.0)))?;
     rt_set_slot(
         heap,
@@ -1393,11 +1426,9 @@ pub fn prim_spawn(
     };
     drop(reservation);
     interp.scratch.push(control);
-    {
-        let mut roots: [&mut dyn Roots; 1] = [process];
-        interp.start_turn(heap, &mut roots, aid, queued)?;
-    }
+    let started = interp.start_init_turn(heap, process, aid, queued);
     let control = interp.scratch.pop().expect("pushed above");
+    started?;
     Ok(PrimResult::Return(control))
 }
 
@@ -1475,9 +1506,14 @@ pub fn prim_send(
     // 2. The arguments (§15.1, §34.1): admissible for the actor, or transfer envelopes whose
     //    units the sender owns sealed (B.2; their outgoing references are validated inside the
     //    acceptance stop).
+    //    The Array is read through the barrier with the sender's authority (the A4.7 review):
+    //    one the sender may not read faults with OwnershipError before any effect.
+    let values = match crate::primitives::read_arguments(interp, heap, process, arguments, count) {
+        Ok(values) => values,
+        Err(fault) => return interp.refuse_send(heap, process, call, mark, Refusal::Fault(fault)),
+    };
     let mut envelopes: Vec<Envelope> = Vec::new();
-    for i in 0..count {
-        let argument = rt_slot(heap, arguments, i)?;
+    for (i, argument) in values.into_iter().enumerate() {
         if interp.is_instance_of_well_known(heap, argument, well_known_classes::TRANSFER_RESULT) {
             match interp.check_envelope(heap, process, argument, i) {
                 Ok(envelope) if envelopes.iter().all(|e| e.region != envelope.region) => {
@@ -1549,7 +1585,9 @@ pub fn prim_send(
     };
     interp.ensure_outcome_symbols(heap, process)?;
     interp.ensure_actor_symbols(heap, process)?;
-    // 5. The message and, for a request, its handles (Admission allocations).
+    // 5. The message and, for a request, its handles (Admission allocations). The Array is
+    //    re-read trusted here (step 4 interned Symbols, a GC point): step 2 checked the sender
+    //    may read it, and only the sender's own principal could move it since.
     interp.scratch.push(call.arg(process, 0));
     let arguments = call.arg(process, 1);
     for i in 0..count {
@@ -1594,14 +1632,16 @@ pub fn prim_send(
     //    slot handed to this sender is consumed. With envelopes it runs inside a world stop
     //    (B.4): the envelopes are revalidated, the message accepted, and every unit's region
     //    moved into the actor — all or none.
-    let (idx, accepted) = loop {
+    let (_, accepted) = loop {
         let Some((pool, band)) = ledger.with_actor(aid, |r| (r.pool, r.band)) else {
             interp.scratch.truncate(mark);
             return Ok(PrimResult::Fail);
         };
+        // The handle is filled in where the acceptance holds (inside the stop with envelopes,
+        // whose start may wait for another worker's collection; the A4.7 review).
         let init = ChildInit {
             pid: Pid(interp.sched.next_pid()),
-            handle: handle.map_or(Oop::NULL, |slot| interp.scratch[slot]),
+            handle: Oop::NULL,
             requested: Arc::new(std::sync::atomic::AtomicBool::new(false)),
             hash: 0,
             id: None,
@@ -1612,21 +1652,26 @@ pub fn prim_send(
             parent: None,
             actor: None,
         };
+        let binding = Binding {
+            message: mark,
+            handle,
+            task,
+            endpoint,
+        };
         let outcome = if envelopes.is_empty() {
-            let message = interp.scratch[mark];
-            ledger
-                .accept_message(aid, &mut reservation, init, message, kind, sender)
+            interp
+                .accept_bound(heap, aid, &mut reservation, init, kind, sender, binding)
                 .map_err(EnvelopeRefusal::Refused)
         } else {
             interp.accept_with_envelopes(
                 heap,
                 process,
                 aid,
-                mark,
                 &envelopes,
                 &mut reservation,
                 init,
                 kind,
+                binding,
             )
         };
         match outcome {
@@ -1648,18 +1693,8 @@ pub fn prim_send(
         }
     };
     drop(reservation);
-    // 8. After acceptance: the handles point at the record, a transfer reply's endpoint at its
-    //    producer, an idle actor's turn starts.
-    if let (Some(handle), Some(task)) = (handle, task) {
-        let (handle, task) = (interp.scratch[handle], interp.scratch[task]);
-        interp.bind_handle_child(heap, handle, idx)?;
-        interp.bind_handle_child(heap, task, idx)?;
-    }
-    if let Some(ep) = endpoint {
-        // Checked bindable at step 0; only the recipient — this process — binds a producer.
-        let bound = ledger.bind_producer(ep, idx);
-        debug_assert!(bound, "the endpoint was pending and unbound a moment ago");
-    }
+    // 8. The handles and a transfer reply's endpoint were bound inside the acceptance
+    //    (`accept_bound`); an idle actor's turn starts.
     if let Accepted::Start(queued, woken) = accepted {
         if let Some(next) = woken {
             interp.sched.wake(next);
@@ -1673,6 +1708,16 @@ pub fn prim_send(
     };
     interp.scratch.truncate(mark);
     Ok(PrimResult::Return(answer))
+}
+
+/// What a request binds inside its acceptance (ADR-017 B.2 step 8): the scratch slots of the
+/// message, of its reply handle and `Task`, and a transfer reply's endpoint.
+#[derive(Clone, Copy, Debug)]
+struct Binding {
+    message: usize,
+    handle: Option<usize>,
+    task: Option<usize>,
+    endpoint: Option<mt_core::EndpointIdx>,
 }
 
 /// One transfer envelope of a message (ADR-017 B.2, B.4): the argument position and the unit.
@@ -1770,27 +1815,29 @@ impl Interpreter {
     /// sender still owns the region, the unit still seals it, the unit's outgoing references
     /// pass `Recipient::Transfer` to the actor, Companion §3.5), the message is accepted, and
     /// every unit's region moves into the actor's domain, staying sealed (§4.17.3): all or
-    /// none, nothing allocated inside the stop. The message is at `self.scratch[mark]`.
+    /// none, nothing allocated inside the stop. The message, the reply handle and the `Task`
+    /// are read from the scratch holder inside the stop (`binding`, `accept_bound`),
+    /// since leading it may wait through another worker's collection.
     #[allow(clippy::too_many_arguments)]
     fn accept_with_envelopes(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
         aid: ActorId,
-        mark: usize,
         envelopes: &[Envelope],
         reservation: &mut mt_ledger::Reservation<'_>,
         init: ChildInit,
         kind: MessageKind,
+        binding: Binding,
     ) -> Result<(ChildIdx, Accepted), EnvelopeRefusal> {
         let principal = Principal::of(&process.authority);
         let sender = Pid(process.pid);
         let ledger = Arc::clone(&self.ledger);
         let authority = Arc::clone(&self.authority);
         let outcome = {
-            let stop = self.stop_world(heap, process);
-            let heap: &Heap = &stop;
-            let message = self.scratch[mark];
+            let mut stop = self.stop_world(heap, process);
+            let heap: &mut Heap = &mut stop;
+            let message = self.scratch[binding.message];
             let arguments = rt_slot(heap, message, actor_message::ARGUMENTS).unwrap_or(Oop::NULL);
             let mut checked = Ok(());
             for envelope in envelopes {
@@ -1839,7 +1886,7 @@ impl Interpreter {
             match checked {
                 Err(refusal) => Err(EnvelopeRefusal::Envelope(refusal)),
                 Ok(()) => {
-                    match ledger.accept_message(aid, reservation, init, message, kind, sender) {
+                    match self.accept_bound(heap, aid, reservation, init, kind, sender, binding) {
                         Err(refused) => Err(EnvelopeRefusal::Refused(refused)),
                         Ok(accepted) => {
                             for envelope in envelopes {
@@ -1865,6 +1912,41 @@ impl Interpreter {
         mt_authority::Quiescer::quiesce(&*self.sched, &[Domain::Actor(aid.0)]);
         outcome
     }
+
+    /// The acceptance of step 7 with step 8's bindings in its critical section (the A4.7
+    /// review): the reply handle is filled into `init` and read with the message and the `Task`
+    /// from the scratch holder here, where nothing moves until the acceptance answers (no
+    /// allocation follows; with envelopes the world is stopped); inside the actor's lock the
+    /// handles name the record and a transfer reply's endpoint its producer, before any worker
+    /// can start, withdraw, drain or settle the message.
+    #[allow(clippy::too_many_arguments)]
+    fn accept_bound(
+        &self,
+        heap: &mut Heap,
+        aid: ActorId,
+        reservation: &mut mt_ledger::Reservation<'_>,
+        mut init: ChildInit,
+        kind: MessageKind,
+        sender: Pid,
+        binding: Binding,
+    ) -> Result<(ChildIdx, Accepted), Refused> {
+        let message = self.scratch[binding.message];
+        let handle = binding.handle.map_or(Oop::NULL, |slot| self.scratch[slot]);
+        let task = binding.task.map_or(Oop::NULL, |slot| self.scratch[slot]);
+        init.handle = handle;
+        let ledger = Arc::clone(&self.ledger);
+        ledger.accept_message_with(aid, reservation, init, message, kind, sender, |idx| {
+            // Layouts were checked when the handles were made: a failure here is a broken
+            // image, and the record still settles through `init.handle`.
+            let _ = self.bind_handle_child(heap, handle, idx);
+            let _ = self.bind_handle_child(heap, task, idx);
+            if let Some(ep) = binding.endpoint {
+                // Checked bindable at step 0; only the recipient — this process — binds one.
+                let bound = ledger.bind_producer(ep, idx);
+                debug_assert!(bound, "the endpoint was pending and unbound a moment ago");
+            }
+        })
+    }
 }
 
 /// Why `actorSend` refuses a message before acceptance (ADR-017 B.2).
@@ -1879,6 +1961,8 @@ enum Refusal {
     WellKnown(usize, &'static str),
     /// A global exception class by name with a message.
     Named(&'static str, &'static str),
+    /// A barrier fault reading the arguments (step 2): `OwnershipError`.
+    Fault(mt_authority::AccessFault),
 }
 
 impl Interpreter {
@@ -1925,6 +2009,7 @@ impl Interpreter {
             Refusal::Named(name, message) => {
                 self.signal_from_primitive(heap, process, call, name, message)
             }
+            Refusal::Fault(fault) => Ok(crate::primitives::fault(self, heap, process, call, fault)),
         }
     }
 

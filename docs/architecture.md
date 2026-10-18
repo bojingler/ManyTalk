@@ -96,12 +96,16 @@ versioned-cell protocol of §5 below; private region → tag-set probe (two load
 then direct access. A miss refills the sets in one cold call and re-executes the bytecode; the
 slow path walks subdivision → region → grant tree → the process's leases and fails with
 `OwnershipError` before touching contents. Measured cost of the barrier: 2.2–2.4 % in
-dispatch-bound interpreter code (ADR-002 Evidence). Primitives meet the same barrier. A primitive
-that receives application storage, as its receiver, as an argument or through them, authorizes
-each read and write under the calling process's authority before its first effect. The trusted
-accessors serve runtime-protected objects and completed values, and storage that is fresh or
-already authorized. The host has no authority context, so a host primitive authorizes what the
-host will read (ADR-002, WS-K1 note).
+dispatch-bound interpreter code (ADR-002 Evidence). A primitive reads a caller-supplied object
+through the barrier too: the argument Arrays that `perform:withArguments:`, both
+`valueWithArguments:`, `fromFields:` and an actor send spread are read with the process's
+authority (`primitives::read_arguments`), so a retained alias cannot launder contents through a
+trusted read (ADR-002 notes, ADR-017 review fixes).
+More generally, a primitive that receives application storage, as its receiver, as an
+argument or through them, authorizes each read and write under the calling process's
+authority before its first effect. The trusted accessors serve runtime-protected objects and
+completed values, and storage that is fresh or already authorized. The host has no authority
+context, so a host primitive authorizes what the host will read (ADR-002, WS-K1).
 
 Suspending authority through retained aliases (§4.15.6) uses a **quiescence handshake**: the
 grant is marked pending, every worker executing an affected principal flushes its authority

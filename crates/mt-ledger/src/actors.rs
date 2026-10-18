@@ -38,9 +38,10 @@
 //! # Locks
 //!
 //! One mutex per actor record, reached through a read-locked table of `Arc`s. Order: actor lock
-//! → child shard lock → endpoint lock; the senders' index lock is taken alone. Nothing here
-//! allocates on the heap; the queues and wait lists grow only at acceptance and registration,
-//! never inside a settlement.
+//! → child shard lock → endpoint lock, and actor lock → senders' index lock: the index follows
+//! `pending` and `handed`, so it changes only under the lock of the actor it names (a peek
+//! takes the index lock alone). Nothing here allocates on the heap; the queues and wait lists
+//! grow only at acceptance and registration, never inside a settlement.
 
 use std::collections::{HashMap, VecDeque};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
@@ -396,6 +397,15 @@ impl ActorTable {
         }
     }
 
+    /// The actor `pid` waits at or holds a hand-off from, if any (a peek: the entry may change
+    /// until that actor's lock is taken).
+    fn sender_actor(&self, pid: Pid) -> Option<ActorId> {
+        if self.sender_count.load(Ordering::Acquire) == 0 {
+            return None;
+        }
+        lock(&self.senders).get(&pid.0).copied()
+    }
+
     fn forget_sender(&self, pid: Pid) -> Option<ActorId> {
         if self.sender_count.load(Ordering::Acquire) == 0 {
             return None;
@@ -548,10 +558,30 @@ impl Ledger {
         &self,
         aid: ActorId,
         reservation: &mut Reservation<'_>,
+        init: ChildInit,
+        message: Oop,
+        kind: MessageKind,
+        sender: Pid,
+    ) -> Result<(ChildIdx, Accepted), Refused> {
+        self.accept_message_with(aid, reservation, init, message, kind, sender, |_| {})
+    }
+
+    /// [`accept_message`](Self::accept_message) with `bind` run in the same critical section,
+    /// once the message's record exists and before the actor's lock is released — so before any
+    /// worker can start, withdraw, drain or settle the message: a request binds its handles to
+    /// the record there, and a transfer reply's endpoint to its producer (ADR-017 B.2 step 8;
+    /// the A4.7 review). `bind` allocates nothing on the heap; it may take the child and
+    /// endpoint locks, which come after the actor's.
+    #[allow(clippy::too_many_arguments)]
+    pub fn accept_message_with(
+        &self,
+        aid: ActorId,
+        reservation: &mut Reservation<'_>,
         mut init: ChildInit,
         message: Oop,
         kind: MessageKind,
         sender: Pid,
+        bind: impl FnOnce(ChildIdx),
     ) -> Result<(ChildIdx, Accepted), Refused> {
         let Some(record) = self.actors.record(aid) else {
             return Err(Refused::Unavailable);
@@ -573,6 +603,7 @@ impl Ledger {
         let pid = init.pid;
         init.actor = Some(aid);
         let idx = self.accept_child(reservation, init);
+        bind(idx);
         let queued = Queued {
             idx,
             pid,
@@ -586,13 +617,14 @@ impl Ledger {
             actor.queue.push_back(queued);
             Accepted::Queued
         };
-        drop(actor);
+        // The senders' index follows `pending` and `handed`, under the same lock.
         if held.is_some() || was_pending {
             self.actors.forget_sender(sender);
         }
         if let Accepted::Start(_, Some(woken)) = accepted {
             self.actors.note_sender(woken, aid);
         }
+        drop(actor);
         Ok((idx, accepted))
     }
 
@@ -622,8 +654,8 @@ impl Ledger {
         if !actor.pending.as_slice().contains(&sender) {
             actor.pending.push(sender);
         }
-        drop(actor);
         self.actors.note_sender(sender, aid);
+        drop(actor);
         PendingAdmission::Registered
     }
 
@@ -632,18 +664,27 @@ impl Ledger {
     /// (ADR-017 B.5). Answers the sender to wake. Cheap when no sender waits anywhere (one
     /// atomic load), so every settlement may call it.
     pub fn release_sender(&self, sender: Pid) -> Option<Pid> {
-        let aid = self.actors.forget_sender(sender)?;
-        self.with_actor(aid, |actor| {
+        loop {
+            let aid = self.actors.sender_actor(sender)?;
+            let record = self.actors.record(aid)?;
+            let mut actor = lock(&record);
+            // The entry changes only under the lock of the actor it names: confirm it here.
+            if self.actors.sender_actor(sender) != Some(aid) {
+                continue;
+            }
+            self.actors.forget_sender(sender);
             actor.pending.remove(sender);
             let held = actor.handed.iter().position(|p| *p == sender)?;
             actor.handed.swap_remove(held);
             if actor.state != ActorState::Accepting {
                 return None;
             }
-            actor.hand_off()
-        })
-        .flatten()
-        .inspect(|woken| self.actors.note_sender(*woken, aid))
+            let woken = actor.hand_off();
+            if let Some(pid) = woken {
+                self.actors.note_sender(pid, aid);
+            }
+            return woken;
+        }
     }
 
     /// After a turn's settlement (ADR-017 C.4): clears `active`, makes the next queued message
@@ -662,10 +703,10 @@ impl Ledger {
         if let Some(next) = actor.queue.pop_front() {
             actor.active = Some(next);
             let wake = actor.hand_off();
-            drop(actor);
             if let Some(pid) = wake {
                 self.actors.note_sender(pid, aid);
             }
+            drop(actor);
             return TurnEnd::Next { next, wake };
         }
         if actor.state == ActorState::Closing {
@@ -685,10 +726,10 @@ impl Ledger {
         let at = actor.queue.iter().position(|q| q.idx == idx)?;
         let queued = actor.queue.remove(at)?;
         let wake = actor.hand_off();
-        drop(actor);
         if let Some(pid) = wake {
             self.actors.note_sender(pid, aid);
         }
+        drop(actor);
         Some((queued, wake))
     }
 
@@ -718,10 +759,10 @@ impl Ledger {
         if terminated {
             actor.state = ActorState::Terminated;
         }
-        drop(actor);
         for pid in &wake {
             self.actors.forget_sender(*pid);
         }
+        drop(actor);
         Close {
             active,
             wake,
@@ -1085,6 +1126,69 @@ mod tests {
         }
         settle(&ledger, active);
         assert_eq!(ledger.turn_ended(aid, active), TurnEnd::Terminated);
+    }
+
+    #[test]
+    fn the_senders_index_follows_the_actor_a_sender_waits_at() {
+        // The A4.7 review's interleaving, made sequential: a sender handed a slot at A takes it,
+        // then waits at B; releasing it (a cancellation) must leave B's pending list, whatever
+        // A did meanwhile, so B's capacity never shrinks for good.
+        let ledger = ledger();
+        let a = spawn(&ledger, Some(1), Admission::Wait);
+        let b = spawn(&ledger, Some(1), Admission::Wait);
+        let (busy_a, _) = send(&ledger, a, 10, 2).unwrap();
+        send(&ledger, a, 11, 2).unwrap();
+        assert_eq!(
+            ledger.register_pending(a, Pid(7)),
+            PendingAdmission::Registered
+        );
+        // A's busy turn ends: the queued message starts, its slot is handed to sender 7.
+        settle(&ledger, busy_a);
+        assert!(matches!(
+            ledger.turn_ended(a, busy_a),
+            TurnEnd::Next {
+                wake: Some(Pid(7)),
+                ..
+            }
+        ));
+        assert_eq!(ledger.actors.sender_actor(Pid(7)), Some(a));
+        // Sender 7 uses the hand-off at A, then waits at B.
+        send(&ledger, a, 12, 7).unwrap();
+        assert_eq!(ledger.actors.sender_actor(Pid(7)), None);
+        send(&ledger, b, 20, 3).unwrap();
+        send(&ledger, b, 21, 3).unwrap();
+        assert_eq!(
+            ledger.register_pending(b, Pid(7)),
+            PendingAdmission::Registered
+        );
+        assert_eq!(ledger.actors.sender_actor(Pid(7)), Some(b));
+        // Cancelled: it leaves B's list, and B's next free slot goes to nobody stale.
+        assert_eq!(ledger.release_sender(Pid(7)), None);
+        assert_eq!(ledger.with_actor(b, |r| r.pending.len()), Some(0));
+        assert_eq!(ledger.actors.sender_actor(Pid(7)), None);
+    }
+
+    #[test]
+    fn bind_runs_inside_the_acceptance() {
+        // ADR-017 B.2 step 8 (the A4.7 review): the record exists when `bind` runs, before the
+        // acceptance answers, so a handle or a producer is bound before any turn can start.
+        let ledger = ledger();
+        let aid = spawn(&ledger, None, Admission::Reject);
+        let mut reservation = ledger.reserve(Plan::ONE_CHILD).unwrap();
+        let mut seen = None;
+        let (idx, accepted) = ledger
+            .accept_message_with(
+                aid,
+                &mut reservation,
+                init(30),
+                Oop::small_integer(30).unwrap(),
+                MessageKind::Request,
+                Pid(2),
+                |idx| seen = ledger.with_child(idx, |r| r.actor),
+            )
+            .unwrap();
+        assert_eq!(seen, Some(Some(aid)));
+        assert!(matches!(accepted, Accepted::Start(q, _) if q.idx == idx));
     }
 
     #[test]

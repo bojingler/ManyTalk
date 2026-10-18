@@ -667,6 +667,50 @@ ActorTest >> testClosingWakesWaitingSendersAndDrainsTheMailbox [
 ]
 
 { #category : #tests }
+ActorTest >> testClosingReportsEveryDiscardedMessage [
+	"Section 15.7 step 5, ADR-017 C.6 (A4.7 review fix): every one-way message closing discards
+	is reported #discarded to the reporter actor with its selector. Each report allocates, so
+	the Symbol is looked up afresh for every message (MANYTALK_GC_STRESS)."
+	| log reports flag collector control actor |
+	log := self newLog.
+	reports := self newLog.
+	flag := SharedStorage size: 1 initial: 0.
+	collector := self recorderOn: reports named: 'discardReports'.
+	control := self recorderOn: log named: 'discarding' capacity: 8 admission: #reject reporter: collector.
+	actor := control reference.
+	actor send: #holdUntil: with: flag.
+	self waitUntil: [ (self entriesOf: log) includes: #holdStarted ].
+	actor send: #note: with: #first.
+	actor send: #note: with: #second.
+	actor send: #yourself.
+	control close.
+	flag at: 1 put: 1.
+	self waitUntil: [ actor isTerminated ].
+	(collector request: #yourself) value.
+	self assert: #(#discarded #note: #discarded #note: #discarded #yourself) equals: (self entriesOf: reports) asArray
+]
+
+{ #category : #tests }
+ActorTest >> testDeniedInitTurnClosesTheActor [
+	"ADR-017 E.1, X-27.6.10-02 (A4.7 review fix): when the runtime denies the start of the init
+	turn, the init failure closes the actor and is reported; the actor never stays accepting
+	with its class as the behaviour. Runs in the fault-injection build and skips elsewhere."
+	| reports collector fired var control |
+	reports := self newLog.
+	collector := self recorderOn: reports named: 'initReports'.
+	(collector request: #yourself) value.
+	fired := RuntimeFaultInjection failAt: #afterChildAcceptance class: #application operation: #actorTurn nth: 1 during: [
+		control := Actor spawn: ActorTestRecorder with: (ActorSpec build: [ :spec |
+			spec name: 'deniedInit'; reporter: collector ]) ].
+	fired == #notAvailable ifTrue: [ ^ self skip: 'needs feature fault-injection' ].
+	self assert: fired == true.
+	self assert: #terminated equals: control state.
+	self should: [ control reference send: #note: with: #late ] raise: ActorUnavailable.
+	(collector request: #yourself) value.
+	self assert: #(#failed #newActorBehaviour:) equals: (self entriesOf: reports) asArray
+]
+
+{ #category : #tests }
 ActorTest >> testATurnClosesItsOwnActor [
 	"§15.7, ADR-017 E.2: a turn closes its own actor through Actor currentControl; the closing
 	turn's own cancellation is requested with the transition, so it ends at its next
@@ -683,11 +727,14 @@ ActorTest >> testATurnClosesItsOwnActor [
 { #category : #tests }
 ActorTest >> testClosingAnIdleActorTerminatesAtOnce [
 	"§15.7 step 7: with no active turn, termination is established at the transition; the
-	identity stays valid (§15.8)."
+	identity stays valid (§15.8). The reply settles after the turn's cleanup (§15.5), but the
+	turn's end may follow it on another worker, so the test waits until the record shows no
+	active turn before it closes."
 	| control actor |
 	control := Actor spawn: ActorTestRecorder with: (ActorSpec named: 'idle').
 	actor := control reference.
 	(actor request: #yourself) value.
+	self waitUntil: [ ((self actorRowNamed: 'idle') at: 3) isNil ].
 	control close.
 	self assert: #terminated equals: actor state.
 	self assert: actor == control reference.
@@ -717,6 +764,94 @@ ActorTest >> testEnvelopeMovesItsUnitIntoTheActor [
 	self assert: #(#payload #changedByTheActor) equals: (self entriesOf: log) asArray.
 	self should: [ root at: 1 ] raise: OwnershipError.
 	self should: [ envelope unit unseal ] raise: TransferStateError
+]
+
+{ #category : #support }
+ActorTest >> foreignRoot [
+	"A retained alias the current process may no longer read (sections 4.2, 14.1): the root —
+	an Array of two elements — of a unit an envelope moved into an actor (ADR-017 B.4)."
+	| actor envelope root |
+	actor := self recorderOn: nil named: 'owningTheUnit'.
+	envelope := TransferResult build: [ Array with: #secret with: #private ].
+	root := envelope root.
+	actor send: #receive: with: envelope.
+	self settle: actor.
+	^ root
+]
+
+{ #category : #tests }
+ActorTest >> testSendArgumentsAreReadWithTheSendersAuthority [
+	"send:withArguments: and request:withArguments: (A4.7 review fix): the arguments Array is
+	read through the barrier with the sender's authority, so a retained alias into another
+	actor's unit faults with OwnershipError before acceptance and nothing of its contents
+	reaches the receiving actor."
+	| log other root |
+	log := self newLog.
+	other := self recorderOn: log named: 'neverReading'.
+	root := self foreignRoot.
+	self should: [ other send: #receive:and: withArguments: root ] raise: OwnershipError.
+	self should: [ other request: #receive:and: withArguments: root ] raise: OwnershipError.
+	self settle: other.
+	self assert: (self entriesOf: log) isEmpty
+]
+
+{ #category : #tests }
+ActorTest >> testPerformArgumentsAreReadWithTheCallersAuthority [
+	"Object >> perform:withArguments: (A4.7 review fix): the arguments come through the barrier,
+	OwnershipError before the send."
+	| root |
+	root := self foreignRoot.
+	self should: [ Array perform: #with:with: withArguments: root ] raise: OwnershipError.
+	self assert: 2 equals: (Array perform: #with:with: withArguments: #(1 2)) size
+]
+
+{ #category : #tests }
+ActorTest >> testBlockArgumentsAreReadWithTheCallersAuthority [
+	"BlockClosure >> valueWithArguments: (A4.7 review fix): OwnershipError before the
+	activation."
+	| root |
+	root := self foreignRoot.
+	self should: [ [ :a :b | a ] valueWithArguments: root ] raise: OwnershipError.
+	self assert: 1 equals: ([ :a :b | a ] valueWithArguments: #(1 2))
+]
+
+{ #category : #tests }
+ActorTest >> testSafeCallableArgumentsAreReadWithTheCallersAuthority [
+	"SafeCallable >> valueWithArguments: (A4.7 review fix): OwnershipError before the
+	invocation."
+	| root callable |
+	root := self foreignRoot.
+	callable := [ :a :b | a ] asSafeCallable.
+	self should: [ callable valueWithArguments: root ] raise: OwnershipError.
+	self assert: 1 equals: (callable valueWithArguments: #(1 2))
+]
+
+{ #category : #tests }
+ActorTest >> testValueFieldsAreReadWithTheCallersAuthority [
+	"ValueObject class >> fromFields: (A4.7 review fix): the fields come through the barrier, so
+	no value is made of another actor's contents — OwnershipError before the allocation."
+	| root |
+	root := self foreignRoot.
+	self should: [ Association fromFields: root ] raise: OwnershipError.
+	self assert: 2 equals: (Association fromFields: #(1 2)) value
+]
+
+{ #category : #tests }
+ActorTest >> testRequestsWithEnvelopesWhileOthersAllocate [
+	"ADR-017 B.4 (A4.7 review fix): a request carrying an envelope is accepted inside a world
+	stop, and leading the stop may wait for another worker's collection: the reply handle is
+	read once the stop holds, so the message's record never keeps a moved handle
+	(manytalk test --parallel with MANYTALK_GC_STRESS)."
+	| actor busy results |
+	actor := self recorderOn: nil named: 'envelopeRequests'.
+	busy := (1 to: 4) collect: [ :i |
+		[ | var sum |
+		  sum := 0.
+		  1 to: 2000 do: [ :k | sum := sum + (Array new: 8) size ].
+		  sum ] future ].
+	results := (1 to: 8) collect: [ :i | (actor request: #answerFrom: with: (self newEnvelope: i)) value ].
+	self assert: (1 to: 8) asArray equals: results asArray.
+	busy do: [ :each | self assert: 16000 equals: each value ]
 ]
 
 { #category : #tests }

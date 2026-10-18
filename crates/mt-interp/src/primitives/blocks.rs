@@ -8,7 +8,7 @@ use mt_core::{Oop, Tag};
 use mt_heap::{AllocRequest, Heap, Roots};
 use mt_process::{Frame, FrameKind, Process};
 
-use super::{PrimCall, PrimResult};
+use super::{PrimCall, PrimResult, fault, read_arguments};
 use crate::capture;
 use crate::placeholders::safe_callable_object;
 use crate::placeholders::{
@@ -62,11 +62,13 @@ pub fn block_value_with_arguments(
     if interp.block_arity(heap, closure) != Some(n) {
         return Ok(PrimResult::Fail);
     }
+    // Through the barrier with the caller's authority, before the activation.
+    let arguments = match read_arguments(interp, heap, process, array, n) {
+        Ok(arguments) => arguments,
+        Err(f) => return Ok(fault(interp, heap, process, call, f)),
+    };
     process.stack.truncate(call.base);
-    for i in 0..n {
-        let v = rt_slot(heap, array, i)?;
-        process.stack.push(v);
-    }
+    process.stack.extend(arguments);
     interp.activate_block(heap, process, closure, n)?;
     Ok(PrimResult::Pushed)
 }
@@ -316,11 +318,13 @@ pub fn safe_callable_value_with_arguments(
     if rt_int(heap, callable, safe_callable::ARITY)? != n as i64 {
         return Ok(PrimResult::Fail);
     }
+    // Through the barrier with the caller's authority, before the invocation.
+    let arguments = match read_arguments(interp, heap, process, array, n) {
+        Ok(arguments) => arguments,
+        Err(f) => return Ok(fault(interp, heap, process, call, f)),
+    };
     process.stack.truncate(call.base);
-    for i in 0..n {
-        let v = rt_slot(heap, array, i)?;
-        process.stack.push(v);
-    }
+    process.stack.extend(arguments);
     activate_safe_callable(interp, heap, process, n)?;
     Ok(PrimResult::Pushed)
 }

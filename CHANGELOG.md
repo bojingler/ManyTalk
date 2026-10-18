@@ -596,6 +596,37 @@ once 0.1.0 is cut at milestone M7.
     tag; `manytalk inspect` lists them. `Kernel-Tests` spawns one actor at boot, which every
     session finds idle with its behaviour (37 `ActorTest` tests). A restored actor has no
     spawner, so a saved `ActorControl` authorizes nothing.
+  - *A4.7 parallel.* ADR-015's H5 hand-over (the actor's lock at enqueue, dequeue and turn end)
+    is documented and tested: `HandOverTest >> testActorTurnsHandOverTheBehaviour` checks every
+    word forty turns hand over. The actor tests ran under both executors, under
+    `MANYTALK_GC_STRESS`, and with the stage-2 selection over 200 seeds of the parallel executor
+    (247 tests; the stage-2 gate 87 of 87). The review's fixes are listed under Fixed.
+- M3 WS-D3, the stage-3 conformance rows (ADR-017 L): `corpus/Conformance-Actors` proves each of
+  the ten rows once, under both executors — `ActorExclusionTest` (F-34.3-007, F-34.3-113,
+  F-34.3-114: a waiting turn held by a script at `#actorTurnEnded` or parked on a request whose
+  turn is held at `#actorTurnStarted` keeps its actor's exclusion, as `RuntimeDiagnostics actors`
+  shows; no helping or inlining into a queued message, the A→B→A cycle broken by cancellation),
+  `ActorCompositionTest` (F-34.3-115 later-message continuations in fresh turns — another Process
+  and pid, no handler, process-local value, binding or cancellation of the earlier turn;
+  F-34.3-118 the §15.9.2 completion revalidating its identifier and the state an intervening turn
+  changed, the completion held at `#actorSendBeforeAcceptance`), `ActorIsolationTest` (F-34.3-116
+  captures refused in a turn, transferred storage moving authority out of and into actors, the
+  §15.9.3 coordinator; F-34.3-146's actor-exclusive leg), `ActorDiagnosticsTest` (F-34.3-117
+  cycles, chains leading into them, known and unknown edges) and `ActorMailboxTest` (C-6-007,
+  C-6-008 in both orders at `#actorSendBeforeAcceptance` and `#actorAccepted`, C-6-009 at
+  `#actorClosing`, all with transfer envelopes), with the harness `ConformanceActorCase` and the
+  behaviours `ConformanceActorProbe`, `ConformanceCorrelatingActor`,
+  `ConformanceCorrelationWorker`. Example 6 of §33.6 (E-33.6-06):
+  `Example06ActorWaitCycle` (a warehouse/pricer wait cycle shown by `waitChains` and broken by
+  cancellation, the correlation-identifier composition avoiding it with §15.9.5's three
+  notifications, a stale quote after an intervening turn) and
+  `docs/programming-model/06-actor-wait-cycle.md`. `conformance/stage3-plan.toml` and
+  `tools/stage_plan.py --stage N` (the stage-2 tool generalised: per-stage vocabularies, runtime
+  checkpoints for interleaving rows, one matrix test per order; `stage2_plan.py` delegates to it;
+  10 tool tests). `docs/conformance.md` "Stage 3 plan": rows, ambiguities, the actor harness, the
+  stage-3 gate with the extended soak selection (`--filter Conformance-Actors --filter
+  ActorTest --ledger-actors 200000`). The `ActorTest` methods that were first versions of these
+  rows carry no `<conforms:>` pragma and stay runtime tests.
 
 ### Changed
 
@@ -659,11 +690,20 @@ once 0.1.0 is cut at milestone M7.
 - Every allocation of slice 2 read the heap's worker-slot `RwLock` (the TLAB size), a shared
   lock on the allocation fast path; the count is an atomic and the size is computed only when a
   TLAB is refilled.
-- Primitives that touched application storage without the access barrier (WS-K1, M3; ADR-002
-  "Implementation notes (WS-K1)"). An object sent to an actor in a transfer envelope faulted
-  on a plain `at:` through the sender's retained alias, but these primitives still read or
-  wrote it through the same alias. Each now signals `OwnershipError` before any effect (§4.1,
-  §4.11.4):
+- The review of the actor core (WS-A4, A4.7; ADR-017 notes "Review fixes"): a request's reply
+  handle read before the envelope stop could go stale (parallel); closing kept the `#discarded`
+  Symbol across the reports' allocations; a denied init turn left the actor accepting with its
+  class as the behaviour (it now closes and reports, E.1); the reply handles and a transfer
+  reply's producer are bound inside the acceptance's critical section; the senders' index
+  changes only under the actor's lock; the reference's state cache is dropped. Five primitives
+  read a caller-supplied argument Array without the barrier — `actorSend`,
+  `perform:withArguments:`, both `valueWithArguments:` and `fromFields:` — so a retained alias
+  into an actor-owned unit delivered its contents; they now signal `OwnershipError` first.
+- More primitives that touched application storage without the access barrier, the same defect
+  as the argument Arrays above (WS-K1, M3; ADR-002, the note on primitives in its ADR-017
+  amendment). An object sent to an actor in a transfer envelope faulted on a plain `at:`
+  through the sender's retained alias, but these primitives still read or wrote it through the
+  same alias. Each now signals `OwnershipError` before any effect (§4.1, §4.11.4):
   - `ValueObject >> complete`, which completed the foreign storage and so made it a value that
     every execution could read;
   - `StringBuilder >> nextPut:` and `nextPutAll:`, which wrote into, or on growth copied out
@@ -674,8 +714,8 @@ once 0.1.0 is cut at milestone M7.
     report;
   - the host primitives `netWrite`, `fileRead` and `valueClassDeclare`, whose arguments the host
     read without an authority context, so the primitive now authorizes what the host reads;
-  - `scheduleInstall`, `checkpointReach`, `checkpointAwait` and `faultInject`, which read the
-    names and Arrays they were given.
+  - `scheduleInstall` (its Arrays now read with A4.7's `read_arguments`), `checkpointReach`,
+    `checkpointAwait` and `faultInject`, which read the names and Arrays they were given.
 
   A `StringBuilder` in region 0 now refuses a process-owned buffer (`BoundaryViolation`). A
   byte count planted beyond the buffer with `instVarAt:put:` makes the primitive fail; before,
@@ -683,8 +723,8 @@ once 0.1.0 is cut at milestone M7.
   reads and writes the application storage it receives through the barrier, and the trusted
   accessors serve runtime-protected objects, completed values and storage already authorized —
   is stated on `mt_authority::Trusted`. `Kernel-Tests` `PrimitiveBarrierTest` (9 tests, in the
-  parallel soak) holds one regression test per primitive and one for the byte count; each
-  fails on the previous build.
+  stage-3 soak selection) holds one regression test per primitive and one for the byte count;
+  each fails on the previous build.
 
 ### Specification
 

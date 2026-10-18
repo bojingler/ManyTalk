@@ -990,6 +990,194 @@ Departures:
   image (it names its spawner's pid, which a later process may reuse) authorizes nothing; the
   actor's own turns may still close it.
 
+### A4.7 parallel and the round's verification
+
+- **Every new test runs under both executors**: `ActorTest` (45 tests, eight of them the
+  review's regressions below) and `HandOverTest >> testActorTurnsHandOverTheBehaviour` under
+  `manytalk test` and `manytalk test --parallel` (15 workers); the fault-injection build runs
+  all 45 (`testDeniedInitTurnClosesTheActor` skips elsewhere).
+- **H5** is described in ADR-015's notes; its visibility test is the one above: forty turns of an
+  actor, each a fresh process on any worker, each checking every word and byte its predecessor
+  wrote into the behaviour's Array before refilling it.
+- **`MANYTALK_GC_STRESS`** in a debug build: `ActorTest` and the H5 test at every allocation
+  (reference executor) and at every third (parallel executor, seeds 1–3); in the release build
+  the envelope tests (`testRequestsWithEnvelopesWhileOthersAllocate`,
+  `testTransferReplyMovesThroughTheReceiver`, `testEnvelopeMovesItsUnitIntoTheActor`) at every
+  third and every seventh allocation over 36 parallel seeds each; the image builds under stress
+  too.
+- **Soaks**: the stage-2 selection plus `ActorTest` — 247 tests — over 200 seeds under the
+  parallel executor (238 passed, the 9 fault-injection tests skipped; 107 s), the
+  fault-injection build's 20 tests and the Rust rows over 200 seeds, and the stage-2 gate with
+  `--require-mode reference,parallel --require-soak 200`: 87 of 87 rows. `ActorTest` and
+  `HandOverTest` also ran over 300 seeds of the reference executor (49 passed, 1 skipped).
+
+Finding: **a long session needs `--ledger-actors`** (open question 4). Actor records are never
+freed and one `ActorTest` run spawns about forty actors, so a session running many seeds
+exhausts the default 4096 records; the soaks pass `--ledger-actors 100000`, and the stage-3 soak
+will need the same until terminated actors are reclaimed.
+
+### Review fixes (A4.7; an independent review of A4.0–A4.5 at 981d9ec)
+
+Four defects the reviewer confirmed with throwaway tests, three plausible ones, and three more
+primitives with the pattern of finding 4 (the integrator's audit). Each fix carries a regression
+test; the confirmed ones fail on the binary before the fix.
+
+1. **A request's handle went stale across the envelope stop** (parallel only): `ChildInit` was
+   built with the reply handle before `accept_with_envelopes` stopped the world, and leading the
+   stop may park through another worker's collection. The handle is now read where the
+   acceptance holds (`accept_bound`, inside the stop). Regression: `ActorTest >>
+   testRequestsWithEnvelopesWhileOthersAllocate` under `--workers 6` and `MANYTALK_GC_STRESS=1`
+   (it panicked in `mt-heap` and hung before the fix), and under `--parallel` with
+   `MANYTALK_GC_STRESS` 3 and 7 over 36 seeds each (WS-D3 met the same panic independently).
+2. **`close_actor` held the `#discarded` Symbol across allocations**: every report to a reporter
+   actor allocates. The Symbol is looked up for each drained message. Regression: `ActorTest >>
+   testClosingReportsEveryDiscardedMessage` under `MANYTALK_GC_STRESS=1` (a deterministic panic
+   before).
+3. **A denied init turn left the actor `#accepting` with its class as the behaviour**: the
+   denial branch of `start_turn` settled the init message and went on. `prim_spawn` now starts
+   the init turn through `start_init_turn`, which treats a denied start as an init failure
+   (E.1): the message settles with a minimal failure, the failure is reported `#failed` and the
+   actor closes and terminates. `materialise_turn` also refuses any non-init turn of an actor
+   whose behaviour does not exist yet. Regression: `ActorTest >>
+   testDeniedInitTurnClosesTheActor` (fault-injection build).
+4. **Arguments Arrays were read without the barrier**: `actorSend` (step 2 and the copy at step
+   5), `perform:withArguments:`, `BlockClosure >> valueWithArguments:`, `SafeCallable >>
+   valueWithArguments:` and `ValueObject class >> fromFields:` read a caller-supplied Array with
+   trusted reads, so a retained alias into a unit an envelope had moved into an actor still
+   delivered the actor-owned contents (§4.2, §14.1). One helper, `primitives::read_arguments`,
+   reads the elements through the barrier with the process's authority and the primitive
+   signals `OwnershipError` before any effect. Regressions, one per selector: `ActorTest >>
+   testSendArgumentsAreReadWithTheSendersAuthority`, `testPerformArgumentsAreReadWithTheCallersAuthority`,
+   `testBlockArgumentsAreReadWithTheCallersAuthority`,
+   `testSafeCallableArgumentsAreReadWithTheCallersAuthority`,
+   `testValueFieldsAreReadWithTheCallersAuthority`.
+5. **A transfer reply's producer was bound after the actor's lock was released** (plausible):
+   a request queued behind a busy turn could start, fail and settle its endpoint on another
+   worker first. `Ledger::accept_message_with` runs a `bind` closure inside the acceptance's
+   critical section; the reply handles and the endpoint's producer are bound there.
+   Regression: `mt-ledger`'s `bind_runs_inside_the_acceptance`.
+6. **The reference's state cache could end wrong** (plausible): written after the actor's lock
+   was released, `#closing` could overwrite `#terminated`. Nothing read it (`actorState` reads
+   the record), so the cache is dropped: `actor_reference::STATE` stays `nil` (a departure from
+   A.1's layout description). Regression: the executor's `idle_actors_travel_in_the_image`
+   checks the slot after closing and restoring.
+7. **The senders' index changed outside the actor's lock** (plausible): a late `note_sender`
+   could overwrite a newer entry, and a cancelled sender then stayed in another actor's pending
+   list for good. The index now changes only under the lock of the actor it names
+   (`release_sender` peeks, locks that actor and confirms). Regression: `mt-ledger`'s
+   `the_senders_index_follows_the_actor_a_sender_waits_at` (the property, made sequential).
+
+The reviewer found sound: exclusion, FIFO acceptance and hand-off, wake-ups, envelope
+all-or-none in one stop, exactly-once settlement, lifecycle linearization, turn authority, the
+H5 hand-overs, the diagnostics' allocation-free stop and the tracing of the records.
+
+## Implementation notes (WS-D3, round 2, 2026-10-18)
+
+The stage-3 conformance stream branched from A4.5 (981d9ec). It wrote L's rows against the
+protocol of sections B to G as landed and changed no runtime code. Every row passes as the
+specification demands; under `MANYTALK_GC_STRESS` the parallel executor shows one defect of
+A4.4 (the stale reply handle below, reported to WS-A4, not fixed here).
+
+- **Tests.** `corpus/Conformance-Actors` proves each of the ten rows once: `ActorExclusionTest`
+  (F-34.3-007, F-34.3-113, F-34.3-114), `ActorCompositionTest` (F-34.3-115, F-34.3-118),
+  `ActorIsolationTest` (F-34.3-116 and the actor-exclusive leg of F-34.3-146),
+  `ActorDiagnosticsTest` (F-34.3-117) and `ActorMailboxTest` (C-6-007 to C-6-009), 21 tests on the
+  harness `ConformanceActorCase` and the behaviours `ConformanceActorProbe`,
+  `ConformanceCorrelatingActor` and `ConformanceCorrelationWorker`; E-33.6-06 is
+  `Example06ActorWaitCycle` (three tests) with `docs/programming-model/06-actor-wait-cycle.md`.
+  The scripts bind all five checkpoints of G. `conformance/stage3-plan.toml` and
+  `tools/stage_plan.py --stage 3` keep the plan in step with the matrix; `docs/conformance.md`
+  "Stage 3 plan" has the rows, the harness and the gate. `ActorTest` carried no `<conforms:>`
+  pragma at A4.5, so its first versions of the rows stay runtime tests, untouched.
+- **Results.** Every row passes under both executors: the whole suite (624 tests, 616 passing,
+  the 8 fault-injection tests skipped) under `manytalk test` and `manytalk test --parallel
+  --timeout 120`; the 24 new tests over 300 reference seeds and seed 7; a 200-seed parallel soak
+  of the extended selection (261 tests, 143 s); the stage-3 gate at `--require-soak 200` (98
+  rows) and the stage-2 gate (87 rows) over the same files.
+
+Departures from L:
+
+- **F-34.3-007 and F-34.3-118 are scripted** (L: SUnit). F-34.3-007's script holds the waiting
+  turn at `#actorTurnEnded`, in its cleanup, while the test checks that it is still the active
+  turn and the later message has not started (§13.1: "the turn remains active while running
+  cleanup"); F-34.3-118's holds B's completion send at `#actorSendBeforeAcceptance` while A runs
+  the intervening turn, which makes the order deterministic under both executors; an unscripted
+  companion covers the identifier checks.
+- **The checkpoint log is the behaviours' log.** L's "checkpoint log in a `SharedStorage`" is the
+  log a behaviour writes into a shared cell. `RuntimeDiagnostics checkpointTrace` records names
+  only, every turn's `#actorTurnStarted`/`#actorTurnEnded` and every shared write's
+  `#sharedWriteBeforeAcceptance` among them, so the tests read order from the log and from the
+  checkpoints the scripts hold, not from the trace.
+- **C-6-009 releases the woken sender after `close` returned**, through a checkpoint `#closed`
+  the test reaches, not at `#actorClosing`: G places `#actorClosing` before the transition, and a
+  held sender released at its arrival races the transition under the parallel executor —
+  acceptance first, the message then drained, is a legal outcome of §15.7 that this order does
+  not assert. A checkpoint after the transition (`#actorClosed`) would let a script order a send
+  after the closing without a checkpoint of the test's own.
+- **C-6-008's "the `Task` is established"** is observed through acceptance's other effects: the
+  sender is cancelled at `#actorAccepted`, inside the façade, so the `Task` never reaches it; the
+  envelope's unit has moved (the sender's alias faults), the message runs, no record is left.
+- **F-34.3-116's retained aliases** are the transfers: captures are refused at creation, so the
+  legs where an alias legitimately exists and must fault are storage transferred out of the actor
+  to a coordinator (§14.3; the actor's alias faults) and a coordinator's own unit transferred into
+  an actor (the coordinator's alias faults).
+- **M2 legs.** F-34.3-146 gains its actor-exclusive leg; F-34.3-030's optional race is not
+  written: two turns of one actor never overlap, so their claim and abandonment are the two
+  sequential orders `Conformance-Transfer` has.
+
+Findings for the runtime:
+
+- **A request carrying a transfer envelope can leave a stale reply handle in the ledger
+  (parallel executor; a defect of A4.4).** `prim_send` builds the `ChildInit` with the request's
+  `Future` (`handle: interp.scratch[slot]`) before it calls `accept_with_envelopes`, whose
+  `Interpreter::stop_world` may park the worker for another worker's collection
+  (`Heap::stop_world` → `park_if_requested` lends the process and the interpreter, not the
+  `ChildInit`). The record accepted inside the stop then keeps the handle's address from before
+  that collection, and the next collection that traces the ledger panics in `Ledger::trace_roots`
+  (`mt-heap/src/space.rs`: "Oop(ref …) lies above the allocated part of the space", or "is not a
+  reference into the space"); without the assertion the reply would be published to a dead
+  address. Evidence: with `MANYTALK_GC_STRESS=3` (and 7) under `--parallel`,
+  `ActorMailboxTest>>testAcceptanceBeforeCancellationKeepsTheAcceptedMessage` — C-6-008's
+  acceptance-first order, the only test that accepts a request with an envelope — panics within
+  two seconds; one-way envelope acceptances (`ActorTest>>testEnvelopeMovesItsUnitIntoTheActor`
+  over 200 seeds, `ActorIsolationTest>>testCoordinatorKeepsNoAuthorityOverWhatItSent` over 40)
+  and the reference executor (one worker, so no collection can intervene; 20 seeds) do not, and
+  without stress the test passes under both executors. The fix belongs in `prim_send`: read the
+  handle from the scratch holder inside the stop, as `accept_with_envelopes` already does for the
+  message. The test stays as the specification demands.
+  *Integrator (merge of round 2):* fixed in A4.7 (review fix 1 above, `accept_bound` reads the
+  handle inside the stop); after the merge, `ActorMailboxTest >>
+  testAcceptanceBeforeCancellationKeepsTheAcceptedMessage` passes 40 parallel seeds under
+  `MANYTALK_GC_STRESS` 3 and 7 each.
+- **`RuntimeDiagnostics actors` grows with the session.** Records are never freed (open question
+  4), so the snapshot is O(actors spawned so far) and a soak that inspects actors is quadratic in
+  its seeds: the 60 actor tests (`ActorTest`, `Conformance-Actors`, example 6) took 21 s for
+  100 parallel seeds and 121 s for 300, while the actor tests that take no snapshot scale
+  linearly; extrapolated, the actor suites take about 18 of the about 28 minutes of the 1000-seed
+  soak. The soak also needs the table's capacity raised (about 90 actors per seed in the stage-3
+  selection: `--ledger-actors 200000` for 1000 seeds). Reclaiming terminated or unreachable
+  actors, or a per-reference diagnostic (`RuntimeDiagnostics actorRecordOf:`), would make it
+  linear.
+- **One role per actor.** A script consumes a declared name once per role, and every turn of an
+  actor passes `#actorTurnStarted` under the actor's name: a script binds that checkpoint to one
+  turn per actor, installed after the actor's earlier turns passed it, and binds a turn's later
+  checkpoints only after the turn relabelled itself (`Process >> name:`). The tests do both; a
+  per-turn role chosen by the sender would make actor scripts simpler.
+- **A collection a turn builds cannot be a reply** (§15.5; C.5's rule covers only the behaviour
+  itself): the request fails with `BoundaryViolation`. The probes log their observations into
+  shared storage instead.
+
+### Integrator notes (merge of rounds 1 and 2, 2026-10-18)
+
+- **A reply can precede its turn's end.** §15.5 settles a request after the turn's cleanup and
+  structured settlement, and the executor ends the turn (`finish_turn`) after that settlement,
+  possibly on another worker; a requester woken by the reply may therefore still find the turn
+  active for a moment. `ActorTest >> testClosingAnIdleActorTerminatesAtOnce` closed the actor
+  right after a reply and failed 2 of 200 seeds of the merged soak under the parallel executor
+  (`#closing` instead of `#terminated`); it now waits until the actor's record shows no active
+  turn, as `testActorsSnapshot` already did (400 parallel seeds of `ActorTest` pass). The runtime
+  is unchanged: the specification orders the reply after cleanup, not after the turn's end.
+
 ## Open questions (defaults apply until the owner decides)
 
 1. **Admission behaviour per send?** Default: declared per mailbox (`ActorSpec admission:`,

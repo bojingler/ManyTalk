@@ -10,7 +10,7 @@ use mt_core::{Branch, Format, Oop, Tag};
 use mt_heap::{AllocRequest, Heap};
 use mt_process::{FaultCompletion, Marker, NativeKind, Process};
 
-use super::{PrimCall, PrimResult, fault, int_arg};
+use super::{PrimCall, PrimResult, fault, int_arg, read_arguments};
 use crate::placeholders::global_names;
 use crate::runtime::{rt_int, rt_set_slot, rt_slot, small, symbol_is};
 use crate::{Interpreter, VmError};
@@ -122,11 +122,13 @@ pub fn perform_with_arguments(
     if heap.len(array) != arity {
         return Ok(PrimResult::Fail);
     }
+    // Through the barrier with the caller's authority, before anything is sent.
+    let arguments = match read_arguments(interp, heap, process, array, arity) {
+        Ok(arguments) => arguments,
+        Err(f) => return Ok(fault(interp, heap, process, call, f)),
+    };
     process.stack.truncate(call.base);
-    for i in 0..arity {
-        let v = rt_slot(heap, array, i)?;
-        process.stack.push(v);
-    }
+    process.stack.extend(arguments);
     Ok(PrimResult::Control(
         interp.send(heap, process, selector, arity, None),
     ))
@@ -1055,6 +1057,12 @@ pub fn value_from_fields(
         .map_or(record.instance_size as usize, |d| d.field_names.len());
     if record.format != Format::Pointers || heap.len(fields) != expected {
         return Ok(PrimResult::Fail);
+    }
+    // The fields are read through the barrier with the caller's authority before anything is
+    // allocated (the A4.7 review); the copy after the allocation (a GC point) re-reads them
+    // trusted, which the check covers: only the caller's own principal could move the Array.
+    if let Err(f) = read_arguments(interp, heap, process, fields, expected) {
+        return Ok(fault(interp, heap, process, call, f));
     }
     let tag = interp.alloc_tag(process);
     let object = interp.alloc_instance(heap, process, index, 0, tag)?;

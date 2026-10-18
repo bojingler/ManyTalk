@@ -1,0 +1,160 @@
+"""Tests for tools/stage_plan.py: a stage's plan against the matrix (stage 3 here; stage 2
+through tools/stage2_plan.py in test_stage2_plan.py)."""
+
+from __future__ import annotations
+
+import unittest
+
+from helpers import REPO, ToolCase, req
+from test_stage2_plan import entry, render_plan
+
+import stage_plan
+
+STAGE3 = stage_plan.vocabulary(3)
+
+
+def actor_entry(id_: str, form: str = "sunit", **overrides) -> dict:
+    """A well-formed stage-3 entry."""
+    row = entry(id_, form=form, package="Conformance-Actors", facility="actor-exclusion",
+                streams=["WS-A4", "WS-D3"])
+    if form == "interleaving":
+        row["checkpoints"] = ["actorTurnEnded"]
+    row.update(overrides)
+    return row
+
+
+class CommittedStage3PlanTests(unittest.TestCase):
+    def test_committed_plan_matches_the_committed_matrix(self):
+        rows = stage_plan.load_plan(REPO / "conformance" / "stage3-plan.toml")
+        reqs = stage_plan.load_matrix(REPO / "conformance" / "matrix.toml")
+        stage_ids = [r.id for r in reqs if r.stage == 3]
+        tests = {r.id: list(r.tests) for r in reqs if r.stage == 3}
+        self.assertEqual(stage_plan.check_plan(rows, stage_ids, STAGE3, tests), [])
+        self.assertEqual(len(rows), 11)
+        report = stage_plan.render_report(rows, STAGE3)
+        self.assertIn("11 stage-3 rows planned", report)
+        self.assertIn("Conformance-Actors", report)
+        self.assertIn("By runtime checkpoint", report)
+
+    def test_committed_plans_pass_check_through_main(self):
+        code, out, err = ToolCase.run_main(stage_plan.main, ["--stage", "3", "--check"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("11 plan entries match the 11 stage-3 rows", out)
+        code, out, err = ToolCase.run_main(stage_plan.main, ["--stage", "2", "--check"])
+        self.assertEqual(code, 0, err)
+        self.assertIn("59 plan entries match the 59 stage-2 rows", out)
+
+    def test_default_plan_paths_and_known_stages(self):
+        self.assertEqual(stage_plan.plan_path(3), REPO / "conformance" / "stage3-plan.toml")
+        self.assertEqual(sorted(stage_plan.STAGES), [2, 3])
+        self.assertEqual(stage_plan.vocabulary(2).checkpoints, ())
+        self.assertIn("actorClosing", STAGE3.checkpoints)
+        with self.assertRaises(KeyError):
+            stage_plan.vocabulary(9)
+
+
+class Stage3PlanCase(ToolCase):
+    def setUp(self):
+        super().setUp()
+        self.reqs = [req("F-34.3-007", stage=3), req("C-6-008", stage=3), req("E-33.6-06", stage=3),
+                     req("F-34.3-006", stage=2)]
+        self.write_matrix(self.reqs)
+        self.plan_path = self.root / "conformance" / "stage3-plan.toml"
+        self.good = [
+            actor_entry("F-34.3-007"),
+            actor_entry("C-6-008", form="interleaving", facility="mailbox-admission",
+                        checkpoints=["actorSendBeforeAcceptance", "actorAccepted"]),
+            actor_entry("E-33.6-06", package="Examples-ProgrammingModel", facility="actor-composition",
+                        ambiguity="an example"),
+        ]
+
+    def write_plan(self, rows: list[dict]) -> None:
+        self.plan_path.parent.mkdir(parents=True, exist_ok=True)
+        self.plan_path.write_text(render_plan(rows), encoding="utf-8")
+
+    def run_plan(self, *extra: str):
+        return self.run_main(stage_plan.main, ["--stage", "3", *extra, "--matrix", str(self.matrix_path),
+                                               "--plan", str(self.plan_path)])
+
+
+class Stage3CheckTests(Stage3PlanCase):
+    def test_well_formed_plan_passes_and_reports(self):
+        self.write_plan(self.good)
+        code, out, err = self.run_plan("--check")
+        self.assertEqual(code, 0, err)
+        self.assertIn("3 plan entries match the 3 stage-3 rows", out)
+        code, out, _ = self.run_plan()
+        self.assertEqual(code, 0)
+        self.assertIn("3 stage-3 rows planned", out)
+        self.assertIn("  Conformance-Actors             2", out)
+        self.assertIn("  WS-A4                          3 (3)", out)
+        self.assertIn("  actorSendBeforeAcceptance      1", out)
+        self.assertIn("  actorClosing                   0", out)
+        self.assertIn("Ambiguous or partly testable as written: 1", out)
+
+    def test_stage_rows_are_matched_by_stage(self):
+        rows = self.good + [actor_entry("F-34.3-006")]
+        problems = stage_plan.check_plan(rows, ["F-34.3-007", "C-6-008", "E-33.6-06"], STAGE3)
+        self.assertEqual(problems, ["F-34.3-006: planned but not a stage-3 row of the matrix"])
+        problems = stage_plan.check_plan(self.good[:1], ["F-34.3-007", "C-6-008"], STAGE3)
+        self.assertEqual(problems, ["C-6-008: stage-3 row without a plan entry"])
+
+    def test_stage_vocabulary_is_enforced(self):
+        stage2_row = entry("F-34.3-007")
+        problems = stage_plan.check_row(stage2_row, STAGE3)
+        self.assertTrue(any("facility 'futures-tasks'" in p for p in problems))
+        self.assertTrue(any("package 'Conformance-Concurrency'" in p for p in problems))
+        self.assertTrue(any("streams must be a non-empty array drawn from WS-A4" in p for p in problems))
+        self.assertEqual(stage_plan.check_row(actor_entry("F-34.3-007"), STAGE3), [])
+        self.assertIn("F-34.3-007: facility 'actor-exclusion' is not one of " + ", ".join(stage_plan.vocabulary(2).facilities),
+                      stage_plan.check_row(actor_entry("F-34.3-007"), stage_plan.vocabulary(2)))
+
+    def test_runtime_checkpoints(self):
+        self.assertIn("F-34.3-007: only interleaving rows declare runtime checkpoints",
+                      stage_plan.check_row(actor_entry("F-34.3-007", checkpoints=["actorClosing"]), STAGE3))
+        bad = actor_entry("C-6-008", form="interleaving", checkpoints=["actorTurnEnded", "beforeLunch"])
+        self.assertIn("C-6-008: checkpoints must be distinct names drawn from " + ", ".join(STAGE3.checkpoints),
+                      stage_plan.check_row(bad, STAGE3))
+        twice = actor_entry("C-6-008", form="interleaving", checkpoints=["actorTurnEnded", "actorTurnEnded"])
+        self.assertTrue(stage_plan.check_row(twice, STAGE3))
+        self.assertEqual(stage_plan.check_row(actor_entry("C-6-008", form="interleaving"), STAGE3), [])
+        without = actor_entry("C-6-008", form="interleaving")
+        del without["checkpoints"]
+        self.assertEqual(stage_plan.check_row(without, STAGE3), [])
+        stage2 = entry("F-34.3-028", form="interleaving", package="Conformance-Transfer", checkpoints=["claimAccepted"])
+        self.assertIn("F-34.3-028: stage 2 names no runtime checkpoints",
+                      stage_plan.check_row(stage2, stage_plan.vocabulary(2)))
+
+    def test_one_test_method_per_order(self):
+        ids = ["F-34.3-007", "C-6-008", "E-33.6-06"]
+        tests = {"C-6-008": ["P.C>>testFirstOrder"]}
+        self.assertEqual(stage_plan.check_plan(self.good, ids, STAGE3, tests),
+                         ["C-6-008: 2 orders but 1 test(s); one test method per order"])
+        tests["C-6-008"].append("P.C>>testSecondOrder")
+        self.assertEqual(stage_plan.check_plan(self.good, ids, STAGE3, tests), [])
+        # A row without tests yet (planned before its tests exist) is not held to the count.
+        self.assertEqual(stage_plan.check_plan(self.good, ids, STAGE3, {"C-6-008": []}), [])
+        # Through main, against a matrix whose interleaving row lists one test for two orders.
+        self.reqs[1].tests = ["P.C>>testFirstOrder"]
+        self.reqs[1].status = "planned"
+        self.write_matrix(self.reqs)
+        self.write_plan(self.good)
+        code, _, err = self.run_plan("--check")
+        self.assertEqual(code, 1)
+        self.assertIn("C-6-008: 2 orders but 1 test(s); one test method per order", err)
+        self.assertIn("stage_plan: 1 problem(s)", err)
+
+    def test_stage_is_required_and_known(self):
+        with self.assertRaises(SystemExit):
+            self.run_main(stage_plan.main, ["--check"])
+        with self.assertRaises(SystemExit):
+            self.run_main(stage_plan.main, ["--stage", "9", "--check"])
+
+    def test_unreadable_plan(self):
+        code, _, err = self.run_plan("--check")
+        self.assertEqual(code, 2)
+        self.assertIn("stage_plan: cannot read plan", err)
+
+
+if __name__ == "__main__":
+    unittest.main()
