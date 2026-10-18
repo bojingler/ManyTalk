@@ -106,16 +106,19 @@ this tab — `connection <handle>`, the socket handle `mt-net` handed out — an
 priority, from `lifecycle.self`: the only lifecycle facts the session holds authority for
 (§8.11.7); nothing about another process is answered there. **Processes of the scheduler**
 (badge *diagnostics*) is the table `diag.processes` answers from `RuntimeDiagnostics
-processes` (§31; ADR-011 A.1, H.10): pid, name, band, state (`runnable`, `running`, `waiting`,
-`terminal`), the logical kind of a wait (`service` for a socket read or accept, `future`,
-`checkpoint`, `sleep`, …) and the interpreter steps so far — one row per process the scheduler
+processes` (§31; ADR-011 A.1, H.10): pid, name, band, pool (`default`, or `secondary` for a
+task created with `Task execute:on: #secondary` when the image runs with `--secondary-pool N`;
+§6.6), state (`runnable`, `running`, `waiting`, `terminal`), the logical kind of a wait
+(`service` for a socket read or accept, `future`, `checkpoint`, `sleep`, …) and the interpreter
+steps so far — one row per process the scheduler
 knows: the acceptor `web server`, one `connection <n>` per connection (served asset requests
 included), and whatever the evaluations spawned. The row of this connection's own task is
 marked. **Admission ledger** (badge *diagnostics*) lists the ten counts of `RuntimeDiagnostics
 ledgerCounts`. The toolbar has **Refresh**, **Auto-refresh every second** (while the view is
-shown and the connection is up) and **Show ended processes**: the scheduler keeps a settled
-process in its slot (ADR-011 A.1), so every served request leaves a `terminal` row, hidden by
-default. The badges are the §31 distinction made visible: diagnostics are implementation
+shown and the connection is up) and **Show ended processes**: a host's process stays in its
+slot once it has settled, so that the host can read its outcome, and its `terminal` row is
+hidden by default; a settled child — a connection's task included — leaves no row, because the
+scheduler forgets it (ADR-011 A.2). The badges are the §31 distinction made visible: diagnostics are implementation
 observations outside the logical lifecycle APIs and outside the Level 0 guarantee, and the
 operation exposes no worker identity, record index or other process's priority.
 
@@ -157,9 +160,9 @@ The processes tool (one logical, one diagnostic operation):
 { "id": 11, "result": { "name": "connection 7", "priority": 1 } }
 
 { "id": 12, "op": "diag.processes", "args": {} }
-{ "id": 12, "result": { "processes": [ { "pid": 1, "name": "web server", "band": 1, "state": "waiting", "waitKind": "service", "steps": 92734 },
-                                       { "pid": 7, "name": "connection 7", "band": 1, "state": "running", "waitKind": null, "steps": 4120 },
-                                       { "pid": 9, "name": "connection 9", "band": 1, "state": "runnable", "waitKind": null, "steps": 1510325 } ],
+{ "id": 12, "result": { "processes": [ { "pid": 1, "name": "web server", "band": 1, "pool": "default", "state": "waiting", "waitKind": "service", "steps": 92734 },
+                                       { "pid": 7, "name": "connection 7", "band": 1, "pool": "default", "state": "running", "waitKind": null, "steps": 4120 },
+                                       { "pid": 9, "name": "connection 9", "band": 1, "pool": "default", "state": "runnable", "waitKind": null, "steps": 1510325 } ],
                         "ledger": { "children": 3, "childrenCapacity": 65536, "endpoints": 0, "endpointsCapacity": 16384,
                                     "pendingEndpoints": 0, "readyEndpoints": 0, "abandonedEndpoints": 0, "discardedUnits": 0,
                                     "regions": 12, "sharedStorages": 20 } } }
@@ -167,9 +170,9 @@ The processes tool (one logical, one diagnostic operation):
 
 `lifecycle.self` answers `{ name, priority }` of the session's own process (`name` is `null`
 for an unnamed process); `diag.processes` answers `{ processes, ledger }` — `processes` the
-records of `RuntimeDiagnostics processes` as `[{ pid, name, band, state, waitKind, steps }]`
-(`state` one of `runnable`, `running`, `waiting`, `terminal`; `waitKind` a wait's logical kind
-or `null`), `ledger` the ten counts of `RuntimeDiagnostics ledgerCounts` under their names.
+records of `RuntimeDiagnostics processes` as `[{ pid, name, band, pool, state, waitKind, steps }]`
+(`pool` `default` or `secondary`; `state` one of `runnable`, `running`, `waiting`, `terminal`;
+`waitKind` a wait's logical kind or `null`), `ledger` the ten counts of `RuntimeDiagnostics ledgerCounts` under their names.
 
 The browser's read operations (`code.*`, all read-only):
 
@@ -319,8 +322,9 @@ What follows from this:
   more than three idle connections queue behind each other for a slice; the latency grows by
   about 20 ms per three tabs. A peer that stalls inside a request or a frame is bounded by the
   ten-second head and frame timeouts of its own task.
-- Every served request leaves a `terminal` process in the scheduler's snapshot (the scheduler
-  keeps a settled process in its slot, ADR-011 A.1); the processes tool hides them by default.
+- A served request leaves no process behind: its connection task is a child, and the scheduler
+  forgets a settled child (ADR-011 A.2). Only a host's process, such as the `web server`
+  acceptor, keeps a `terminal` row once it ends; the processes tool hides such rows by default.
 
 Milestone M3 makes the listener and the sessions actors and `Transcript` an actor whose
 `show:` is an asynchronous send (ADR-009, P1), replacing the device round trip; ADR-008 records
@@ -388,7 +392,8 @@ while the first is connected, checks that nothing but the URL and the hint reach
 output, serves a modified `style.css` from `--assets-dir`, and — the exit criterion of ADR-011
 I for the web stream — runs a long evaluation on one WebSocket while a short one on a second is
 answered at once, asks `diag.processes` from the second and finds both `connection <n>` tasks
-and the `web server` acceptor listed. `manytalk test --filter Web` runs the SUnit suites of
+and the `web server` acceptor listed. `tools/browser_check.py --two-tabs` does the same through
+the page and also checks that every row is in the `default` pool. `manytalk test --filter Web` runs the SUnit suites of
 `Web-Server` and `Web-Tools` inside the image (use the release binary; the SHA-1 and asset
 tests are slow under a debug interpreter): among them the `ConnectionTask` over a
 `MemorySocket`, a real `Task` spawned by `HttpServer accepted:` for a handle no socket answers

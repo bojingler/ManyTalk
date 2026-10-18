@@ -26,8 +26,8 @@ server, starts a long evaluation in the first through the workspace (a busy loop
 seconds, not awaited), evaluates `6 * 7` in the second while the first is still busy, opens the
 Processes view in the second with real clicks on the menu item and on "Refresh", reads the table
 and checks that both connection tasks (`connection <handle>` rows, one of them marked as this
-connection) and the acceptor (`web server`) are listed, then waits for the long evaluation to
-finish. The summary's `two_tabs.ok` is true when every one of those checks held; the screenshot
+connection) and the acceptor (`web server`) are listed, every row in the `default` pool, then
+waits for the long evaluation to finish. The summary's `two_tabs.ok` is true when every one of those checks held; the screenshot
 shows the Processes view of the second tab.
 
 Chrome is expected at CHROME; the DevTools port is PORT; a throw-away profile is used.
@@ -408,6 +408,8 @@ def two_tabs(page_url, shot_path):
         result["connection_rows"] = len(connection_rows)
         result["self_row_marked"] = any(row["self"] for row in connection_rows)
         result["acceptor_listed"] = any(row["name"] == "web server" for row in rows)
+        # every process of a server started without --secondary-pool is in the default pool (§6.6)
+        result["pools"] = sorted({row.get("pool") for row in rows}, key=str)
         result["kinds_labelled"] = json.loads(second.evaluate(
             "JSON.stringify([...document.querySelectorAll('mt-processes .mt-kind')].map(k => k.dataset.kind))"))
         result["ledger_keys"] = json.loads(second.evaluate(
@@ -418,7 +420,8 @@ def two_tabs(page_url, shot_path):
         result["first_answered_after_s"] = round(time.time() - started, 3) if finished else None
         result["ok"] = (result["second_doIt"]["kind"] == "result" and result["second_doIt"]["result"] == "42"
                         and result["first_still_busy"] and result["connection_rows"] >= 2 and result["self_row_marked"]
-                        and result["acceptor_listed"] and result["first_doIt"]["kind"] == "result"
+                        and result["acceptor_listed"] and result["pools"] == ["default"]
+                        and result["first_doIt"]["kind"] == "result"
                         and result["first_doIt"]["result"] == "'long done'")
     except Exception as e:  # keep going: the screenshot and the log are the diagnosis
         result["error"] = str(e)

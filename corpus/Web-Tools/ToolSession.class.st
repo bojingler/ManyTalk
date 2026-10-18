@@ -475,11 +475,12 @@ ToolSession >> processesDiagnostics [
 
 { #category : #'operations - diagnostics' }
 ToolSession >> describeProcessRow: anArray [
-	"One record of RuntimeDiagnostics processes ({ pid. name. band. state. waitKind. steps. pool }) as { pid, name, band, state, waitKind, steps }: the name a String or null, state runnable, running, waiting or terminal, waitKind the logical kind of the wait or null; the pool is not shown."
+	"One record of RuntimeDiagnostics processes ({ pid. name. band. state. waitKind. steps. pool }) as { pid, name, band, pool, state, waitKind, steps }: the name a String or null, pool default or secondary (the pool the process is eligible for, section 6.6), state runnable, running, waiting or terminal, waitKind the logical kind of the wait or null."
 	^ Dictionary new
 		at: 'pid' put: (anArray at: 1);
 		at: 'name' put: (anArray at: 2);
 		at: 'band' put: (anArray at: 3);
+		at: 'pool' put: (anArray at: 7) asString;
 		at: 'state' put: (anArray at: 4) asString;
 		at: 'waitKind' put: ((anArray at: 5) isNil ifTrue: [ nil ] ifFalse: [ (anArray at: 5) asString ]);
 		at: 'steps' put: (anArray at: 6);

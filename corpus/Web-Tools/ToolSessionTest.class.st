@@ -135,7 +135,7 @@ ToolSessionTest >> testDropsQueuedOutputOnceUnsubscribed [
 
 { #category : #tests }
 ToolSessionTest >> testListsProcessesAsDiagnostics [
-	"diag.processes answers what RuntimeDiagnostics answers, as the page expects it: one row per process with the six keys, the running one being this test's process, and the ten ledger counts under their names (section 31; ADR-011 H.10)."
+	"diag.processes answers what RuntimeDiagnostics answers, as the page expects it: one row per process with the seven keys, the running one being this test's process in the default pool, and the ten ledger counts under their names (section 31; ADR-011 H.10)."
 	| result rows mine ledger |
 	result := (self replyTo: '{"id": 1, "op": "diag.processes", "args": {}}') at: 'result'.
 	rows := result at: 'processes'.
@@ -146,7 +146,9 @@ ToolSessionTest >> testListsProcessesAsDiagnostics [
 	self assert: (mine at: 'steps') > 0.
 	self assert: (mine at: 'waitKind') isNil.
 	self assert: (mine at: 'band') isInteger.
+	self assert: 'default' equals: (mine at: 'pool').
 	self assert: (mine includesKey: 'name').
+	self assert: 7 equals: mine size.
 	ledger := result at: 'ledger'.
 	self assert: ledger size equals: 10.
 	self assert: (ledger at: 'children') >= 1.

@@ -506,6 +506,13 @@ once 0.1.0 is cut at milestone M7.
   (read authority only, pure effects, budget, fallback). Implementation: §2–3 in a slice beside
   M3; describers not before M5a. Amendments to ADR-001, ADR-004, ADR-006 and ADR-011; roadmap
   D15; glossary.
+- **Milestone M2 complete (2026-10-18)**: spec stage 2 under both executors — the seeded
+  reference executor and the parallel executor over one shared heap, futures and tasks with
+  cancellation, priority and pools, shared storage, transfer endpoints and failure publication;
+  every stage-1 and stage-2 conformance row passing in reference mode and over a 1000-seed
+  parallel soak. The owner accepted the futures criterion as met for bodies of 100 µs and more
+  and for 10 µs bodies created in parallel; making a future cheaper moves to M4's parallel
+  collections (ADR-011, "Owner decisions at M2's close").
 
 ### Changed
 
@@ -533,6 +540,10 @@ once 0.1.0 is cut at milestone M7.
   did.
 - The symbol table's lock moved from the interpreter's `World` to `SharedHeap::symbols_lock`,
   shared by the interpreter and the live compiler (`mt-boot`).
+- The processes tool shows each process's pool: `diag.processes` rows carry `pool` (`default`,
+  or `secondary` under `--secondary-pool N`; §6.6) and `<mt-processes>` has a Pool column. The
+  `manytalk test` summary reports a secondary pool's workers apart ("3 workers + 2 in the
+  secondary pool" instead of "5 workers").
 
 ### Fixed
 

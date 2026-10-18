@@ -30,7 +30,7 @@ and the production VM must agree on every row.
 |---|---|---|---|
 | [M0 Foundation](#m0-foundation) | — | S | done (2026-10-17) |
 | [M1 Executable reference core](#m1-executable-reference-core) | 1 | XL | done (2026-10-17) |
-| [M2 Scheduler and independent concurrency](#m2-scheduler-and-independent-concurrency) | 2 | L | in progress (started 2026-10-17) |
+| [M2 Scheduler and independent concurrency](#m2-scheduler-and-independent-concurrency) | 2 | L | done (2026-10-18) |
 | [M3 Actors](#m3-actors) | 3 | M | planned |
 | [M4 Structured execution](#m4-structured-execution) | 4 | XL | planned |
 | [M5 Transactions](#m5-transactions) | 5 | L | planned |
@@ -181,8 +181,10 @@ protocol under both executors; `Task execute:on:` with a secondary pool (`--seco
 and parallel-safe symbol interning (one lock for the interpreter and the live compiler) and
 run-time value-class definition (published as a code modification). Suite 545 tests, 538
 passing, 7 skipped under each executor; the 1000-seed soak of 182 tests and the one-command
-gate pass. Remaining for M2: the owner's decision on the exit criterion for short futures
-created by a single producer (below).
+gate pass. **M2 closed 2026-10-18** on the owner's decisions (ADR-011, "Owner decisions at M2's
+close"): the futures criterion is met as restated below and cheaper futures move to M4; the
+secondary pool keeps workers of its own; a task's priority range stays all three bands; the
+processes tool shows each process's pool; `Task execute:on:under:` keeps its keyword order.
 
 Parallel executor measurements (WS-A2, 2026-10-17; ADR-011 Evidence has the details):
 the parallel executor (slice 2) passes the whole suite with the reference counts (504 tests,
@@ -212,12 +214,14 @@ program and machine, before and after:
 - The exit criterion "futures scale on 16 cores" therefore holds for bodies of 100 µs and more
   and for 10 µs bodies created in parallel. It does not hold for 10 µs bodies created by one
   producer, which that producer bounds, nor for 1 µs bodies, which a future's own overhead of
-  about 3.9 µs bounds — neither is the scheduler. The owner decides whether that meets the exit.
+  about 3.9 µs bounds — neither is the scheduler. The owner accepted this as M2's exit
+  (2026-10-18); making a future cheaper moves to M4.
 
 Exit: every stage-2 matrix row green — the §34.3 groups for futures, transfers, closures, safe
 callables, outcome observation, endpoints and handles, plus the escape-schema bullets that do not
 involve transactions; Companion §6 termination and shareability bullets; injection rows 1–2; 100%
-in reference mode, then a 1000-seed parallel soak; futures scale on 16 cores.
+in reference mode, then a 1000-seed parallel soak; futures scale on 16 cores (met as restated
+at the close: bodies of 100 µs and more, and 10 µs bodies created in parallel).
 
 ### M3 Actors
 
@@ -243,11 +247,16 @@ suspended authority through aliases, allocation-free mandatory return, task scop
 collections incl. `parallelCollectTransfer:`, reductions, bounded aggregates, fault-injection
 governor, required corpus patterns, region/lease inspector.
 Every structured operation takes its capture and authority plan with one `under:` keyword (`scope fork: aBlock under: aPlan`, `items parallelCollect: aBlock under: aPlan`; ADR-013).
+Cheaper futures, moved from M2's exit (2026-10-18; ADR-011, "Owner decisions at M2's close"):
+children created in bulk inside `parallelCollect:` and `parallelDo:`, and a cheaper `childCreate`
+— its capture and boundary work, the per-child ledger reservation, the authority tables' lock —
+so that bodies of about 10 µs scale with the worker count.
 
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;
 Companion §6 structured-admission bullets; §33.6 examples 1–3, 8, 12–14, 23, 27–29;
-`parallelCollect:` scales on 16 cores.
+`parallelCollect:` scales on 16 cores, down to bodies of about 10 µs (the granularity that M2's
+futures created by one process did not reach).
 
 ### M5 Transactions
 

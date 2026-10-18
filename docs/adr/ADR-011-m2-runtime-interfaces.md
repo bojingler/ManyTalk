@@ -2,7 +2,8 @@
 
 Status: Proposed (design round of milestone M2, 2026-10-17; defaults apply until the owner
 decides otherwise; the four implementation streams start from this record; slice 1 (WS-A)
-implemented 2026-10-17, see "Implementation notes")
+implemented 2026-10-17, see "Implementation notes"; M2 closed 2026-10-18, see "Owner decisions
+at M2's close")
 Date: 2026-10-17
 Spec: §4.9 (globals are shared managed storage), §4.14 (minimum shared-storage protocol),
 §4.17–4.20 (transfer units, endpoints, claim, abandonment), §5.3 (physical workers), §6.1–6.2
@@ -1140,7 +1141,8 @@ Adjustments to A.2 these numbers imply (applied above where they change a senten
   copy, not the handshake; 15 workers idle during 65 ms);
 - **batch stealing** (half the victim's queue) and **bulk spawn** into the stealers' deques or the
   injector before promising scaling for ~1 µs futures; the M2 exit criterion states the task
-  granularity (≥ 10 µs, or ≥ 1 µs with batch stealing);
+  granularity (≥ 10 µs, or ≥ 1 µs with batch stealing; restated at M2's close, see "Owner
+  decisions at M2's close");
 - the A.2 step list stays; step 3 becomes `WorkerHeap { Arc<Heap>, slot, state, tlab }` replacing
   `&mut Heap`/`Allocator<'h>`, and step 6 adopts the per-slot state protocol.
 
@@ -2662,6 +2664,31 @@ reference,parallel --require-soak 1000` 87 of 87 rows, `stage2_plan --check` and
 change; both browser checks pass on a private server (the second tab answered in 7 ms while the
 first evaluated for 3.5 s).
 
+## Owner decisions at M2's close (2026-10-18)
+
+The owner accepted the integrator's recommendations on the five questions of the M2 exit notes.
+
+1. **The exit criterion for futures** is met as restated: futures scale on 16 cores for bodies of
+   100 µs and more (10.3× and 12.0× on 15 workers) and for 10 µs bodies created by several
+   processes (6.1× with 20 producers). Short futures that one process creates one at a time are
+   bounded by the cost of a future — about 3.9 µs of overhead, and about 5 µs of the creator's
+   own time per future on 15 workers — not by the scheduler. Making futures cheaper moves to M4,
+   whose parallel collections create many children in one step: bulk creation inside
+   `parallelCollect:` and `parallelDo:`, and a cheaper `childCreate` (its capture and boundary
+   work, the per-child ledger reservation, the authority tables' lock). M4's exit demo takes
+   over the 10 µs granularity. M2 is closed.
+2. **The secondary pool keeps workers of its own.** `--secondary-pool N` adds N threads beside
+   the default pool's; nothing is taken from the default pool.
+3. **A `Task`'s priority range stays all three bands.** §8.11.6 asks only that the handle
+   records an accepted range and checks it. Base priority affects latency only (§27.2); whether
+   a band is reserved for system services is revisited with M3's service actors.
+4. **The processes tool shows each process's pool** (`pool` in the rows of `diag.processes`,
+   `ToolSession >> describeProcessRow:`, a Pool column in `<mt-processes>`; ADR-008 note), and
+   the `manytalk test` summary reports a secondary pool's workers apart from the default
+   pool's ("3 workers + 2 in the secondary pool").
+5. **`Task execute:on:under:` keeps its keyword order.** The plan comes last, as in
+   `execute:transferTo:under:` and `futureTransferTo:under:` (ADR-013).
+
 ## Open questions
 
 - **Transcript fan-out through the host device** (H.5) is an interim until the M3 actor; the
@@ -2676,9 +2703,10 @@ first evaluated for 3.5 s).
 - **Pools in M2**: one default pool plus a flag-configured second pool is the minimum that lets
   `Task execute:on:` exist; a `Pool` class with creation protocol is deferred to M4's task scopes.
   M2's exit implements it with `--secondary-pool N` starting N workers of its own beside the
-  default pool's (notes "M2 exit"). Owner question: should the secondary pool's workers instead
-  be carved out of the default pool's cores − 1, so that the two pools never oversubscribe the
-  cores?
+  default pool's (notes "M2 exit"). ~~Owner question: should the secondary pool's workers
+  instead be carved out of the default pool's cores − 1, so that the two pools never
+  oversubscribe the cores?~~ Decided at M2's close: workers of their own ("Owner decisions at
+  M2's close", item 2).
 - **`SharedDictionary` single-writer discipline** is convention, not enforcement; an
   owner-bound write path (`SharedStorageControl` as the only writer) would enforce it at the cost
   of making the control a non-bearer argument of every `at:put:`. Decide with WS-C's first use.
@@ -2691,10 +2719,12 @@ first evaluated for 3.5 s).
   fits a SmallInteger; M5's per-boundary `TransactionFailure` reservation stays open.
 - **Deterministic service completions in reference mode**: external I/O is non-deterministic by
   nature; a recorded-completion replay (`--replay`) is M10's replay contract (§32), not M2.
-- **Short futures from one producer** (M2 exit; owner question). The scheduler no longer limits
+- ~~**Short futures from one producer** (M2 exit; owner question).~~ Decided at M2's close: the
+  criterion is met as restated and cheaper futures move to M4 ("Owner decisions at M2's close",
+  item 1); the levers below are M4's starting points. The scheduler no longer limits
   them; the cost of a future does: about 3.9 µs of overhead on one worker and about 5 µs of the
   producer's own time per future on 15 workers. The levers, with their share of the samples on
   15 workers: the work of creation itself (`childCreate`'s capture and boundary work, 13 %),
   parallel copying by the parked workers (the collection, 7 %), the ledger's child shards (3 %;
   more shards or a per-worker reservation) and the authority tables' lock taken by every
-  child's region (2 %). Whether M2's exit waits for any of them is the owner's decision.
+  child's region (2 %).

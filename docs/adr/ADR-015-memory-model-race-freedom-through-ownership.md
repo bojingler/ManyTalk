@@ -132,9 +132,10 @@ broader Level 0 (stage 8) tracks private storage inside the speculative attempt 
 
 ## Implementation
 
-- Slice 2 of M2 (the parallel executor, ADR-011 A.2, in progress) implements §1's heap rule and
-  H1, H2, H7 and H8, and records in its implementation notes the concrete code and ordering of each
-  hand-over; the visibility tests of §6 for H1–H4 and the shared-cell litmus tests join its soak.
+- Slice 2 of M2 (the parallel executor, ADR-011 A.2; merged 2026-10-18, M2 closed the same day)
+  implements §1's heap rule and H1, H2, H7 and H8, and records in its implementation notes the
+  concrete code and ordering of each hand-over; the visibility tests of §6 for H1–H4 and the
+  shared-cell litmus tests run in its soak.
 - H3 and H4 exist since round 2 of the facilities (the ledger locks, the quiescence round,
   settlement wakes); their visibility tests come with slice 2.
 - H5 arrives with actors in M3; the attempt-mode switch of §4 with transactions in M5.

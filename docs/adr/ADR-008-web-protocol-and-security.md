@@ -215,6 +215,9 @@ M2; where the code departs from H.5, the departure and its reason:
   default: the scheduler keeps a settled process in its slot (ADR-011 A.1), so every served
   asset request leaves one, and a long-running server accumulates them (an open point for the
   scheduler: releasing a child's slot after settlement, since the handle carries the outcome).
+  *Since M2's close (2026-10-18):* the scheduler forgets a settled child (ADR-011 A.2), so served
+  requests no longer accumulate, and every row also carries the process's pool (`pool`, §6.6;
+  `default`, or `secondary` under `--secondary-pool N`), at the owner's request.
 - **Verification.** `HttpServerTest` (16 tests: routing, whole connections, the
   `ConnectionTask` over a `MemorySocket`, a real `Task` spawned for a handle no socket answers
   to, the device's take protocol, the fan-out records), `ToolSessionTest` (the fan-out driven

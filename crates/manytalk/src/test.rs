@@ -558,12 +558,18 @@ pub fn run(args: &TestArgs) -> ExitCode {
         println!("{}", String::from_utf8_lossy(&transcript).trim_end());
     }
     drop(transcript);
-    let seeds_summary = match (args.runtime.is_parallel(), args.runtime.seeds) {
-        (true, Some((a, b))) => format!(
-            ", parallel, {} workers, seeds {a}..{b}",
-            session.workers.len() + 1
+    // The default pool's workers, and a secondary pool's apart (`--secondary-pool N` adds
+    // worker threads of its own, ADR-011 H.1).
+    let workers = match session.sched.worker_threads() - session.sched.workers() {
+        0 => format!("{} workers", session.sched.workers()),
+        secondary => format!(
+            "{} workers + {secondary} in the secondary pool",
+            session.sched.workers()
         ),
-        (true, None) => format!(", parallel, {} workers", session.workers.len() + 1),
+    };
+    let seeds_summary = match (args.runtime.is_parallel(), args.runtime.seeds) {
+        (true, Some((a, b))) => format!(", parallel, {workers}, seeds {a}..{b}"),
+        (true, None) => format!(", parallel, {workers}"),
         (false, Some((a, b))) => format!(", seeds {a}..{b}"),
         (false, None) => format!(", seed {}", args.runtime.seed),
     };

@@ -1208,12 +1208,12 @@ customElements.define(''mt-browser'', MtBrowser);
 
 { #category : #assets }
 WebAssets class >> mtProcessesJs [
-	"web/mt-processes.js, 13073 bytes."
+	"web/mt-processes.js, 13422 bytes."
 	^ '// <mt-processes>: the processes tool (ADR-008, ADR-011 H.10; docs/web-tools.md). Two kinds of
 // facts, labelled as such in the page:
 //   lifecycle.self   {}  → { name, priority }            the session''s own task: logical lifecycle
 //                                                        state it holds authority for (§8.11.7)
-//   diag.processes   {}  → { processes: [{ pid, name, band, state, waitKind, steps }],
+//   diag.processes   {}  → { processes: [{ pid, name, band, pool, state, waitKind, steps }],
 //                            ledger: { children, childrenCapacity, ... } }
 //                                                        RuntimeDiagnostics processes / ledgerCounts:
 //                                                        implementation observations (§31), not
@@ -1221,9 +1221,11 @@ WebAssets class >> mtProcessesJs [
 // The view refreshes on demand ("Refresh") and, when the checkbox is on, every second while the
 // view is shown and the connection is up. The row of this connection''s own task (the name
 // lifecycle.self answers) is marked, so two tabs show each other as "connection <n>" rows.
-// Processes in the state "terminal" (the scheduler keeps a settled process in its slot, ADR-011
-// A.1; every served request leaves one) are hidden unless "Show ended processes" is on; they
-// stay in the table''s DOM, so `processes` reports them.
+// Processes in the state "terminal" (a host''s settled process stays in its slot for the host to
+// read; a settled child, a connection''s task included, is forgotten, ADR-011 A.2) are hidden
+// unless "Show ended processes" is on; they stay in the table''s DOM, so `processes` reports them.
+// The pool column names the pool a process is eligible for (§6.6: "default", or "secondary" when
+// the image runs with `--secondary-pool N`; a logical association, never a worker).
 //
 // Light DOM only (the strict Content-Security-Policy forbids inline styles): classes live in
 // style.css under .mt-processes-* and .mt-table*. No method of this class carries a DOM method
@@ -1235,6 +1237,7 @@ const COLUMNS = [
   [''pid'', ''Pid''],
   [''name'', ''Name''],
   [''band'', ''Band''],
+  [''pool'', ''Pool''],
   [''state'', ''State''],
   [''waitKind'', ''Wait''],
   [''steps'', ''Steps''],
@@ -1332,6 +1335,7 @@ class MtProcesses extends HTMLElement {
       pid: Number(tr.dataset.pid),
       name: tr.dataset.name === '''' ? null : tr.dataset.name,
       state: tr.dataset.state,
+      pool: tr.dataset.pool === '''' ? null : tr.dataset.pool,
       self: tr.dataset.self === ''true'',
     }));
   }
@@ -1411,6 +1415,7 @@ class MtProcesses extends HTMLElement {
       tr.dataset.pid = String(row.pid ?? '''');
       tr.dataset.name = row.name ?? '''';
       tr.dataset.state = row.state ?? '''';
+      tr.dataset.pool = row.pool ?? '''';
       tr.dataset.self = String(isSelf);
       if (isSelf) {
         tr.title = ''This connection'';
@@ -1488,7 +1493,7 @@ class MtProcesses extends HTMLElement {
       ''Ask again every second while this view is shown'', () => this.#schedule());
     this.#autoBox = autoBox;
     const [endedLabel, endedBox] = this.#checkbox(''Show ended processes'',
-      ''Include processes in the state terminal: the scheduler keeps a settled process in its slot, so every served request leaves one'',
+      ''Include processes in the state terminal: a host process stays in its slot once settled; a settled task is forgotten'',
       () => this.#applyEnded());
     this.#endedBox = endedBox;
     bar.append(refreshButton, autoLabel, endedLabel);
@@ -1521,7 +1526,7 @@ class MtProcesses extends HTMLElement {
     tableHeading.append('' '', this.#kindBadge());
     const note = document.createElement(''p'');
     note.className = ''mt-processes-note'';
-    note.textContent = ''Diagnostics (§31): what RuntimeDiagnostics processes answers — pids, bands, scheduler states, wait kinds and step counts are implementation observations outside the logical lifecycle APIs, not facts to decide on. Every connection runs in its own task named connection <handle>; ended processes (state terminal) are hidden unless shown.'';
+    note.textContent = ''Diagnostics (§31): what RuntimeDiagnostics processes answers — pids, bands, pools, scheduler states, wait kinds and step counts are implementation observations outside the logical lifecycle APIs, not facts to decide on. Every connection runs in its own task named connection <handle>; ended processes (state terminal) are hidden unless shown.'';
     const table = document.createElement(''table'');
     table.className = ''mt-table'';
     const thead = document.createElement(''thead'');
