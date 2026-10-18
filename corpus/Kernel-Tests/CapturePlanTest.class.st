@@ -128,19 +128,65 @@ CapturePlanTest >> testPrintOnListsTheElements [
 { #category : #tests }
 CapturePlanTest >> testPlansAreInertValues [
 	"Creating, composing and holding a plan reads, grants and creates nothing (§6.8.6). A plan
-	over a literal Array of Symbols holds read-only data only and may cross a boundary; a composed
-	plan holds an Array its creating process owns, which its accessors never hand out."
-	| literal composed names |
+	over a literal Array of Symbols holds read-only data only and may cross a boundary; since
+	ADR-018 F.7 a composed or built plan holds read-only Arrays too (Array >> asReadOnlyCopy;
+	ADR-013 open question 4), so a plan of names is a shareable constant however it was made,
+	and no caller can change a facet under it."
+	| literal composed built |
 	literal := #(counter) asCapturePlan.
 	self assert: literal isReadOnly.
 	self assert: literal snapshotting isReadOnly.
 	self assert: #admissible equals: (literal boundaryAssessmentFor: #child mode: #repeatedSharing).
 	self assert: literal equals: [ literal ] future value.
 	composed := literal , #(total).
-	self assert: #inadmissible equals: (composed boundaryAssessmentFor: #child mode: #repeatedSharing).
-	names := composed snapshotting.
-	names at: 1 put: #other.
-	self assert: #(counter total) equals: composed snapshotting
+	self assert: composed snapshotting isReadOnly.
+	self assert: #admissible equals: (composed boundaryAssessmentFor: #child mode: #repeatedSharing).
+	self assert: composed equals: [ composed ] future value.
+	self should: [ composed snapshotting at: 1 put: #other ] raise: ImmutableError.
+	self assert: #(counter total) equals: composed snapshotting.
+	built := CapturePlan build: [ :plan | plan snapshot: #counter; snapshot: #total ].
+	self assert: #admissible equals: (built boundaryAssessmentFor: #child mode: #repeatedSharing).
+	self assert: (CapturePlan snapshotting: #() borrowing: (OrderedCollection with: #cell) allocating: nil) borrowing isReadOnly
+]
+
+{ #category : #tests }
+CapturePlanTest >> testPlansComposedUnderASelectedLease [
+	"WS-C5 (the integrator's decision on WS-F3.6's question 3; ADR-018 C.2): a plan is made in
+	the creating process's own region whatever allocation domain is selected, as its requests
+	are, so a holder of an allocation lease composes the plan of its descendants while it
+	allocates under the lease (§4.22.11, §4.23.9) — with , from a request, with , from a plan, with
+	CapturePlan build: — and the composed plan carries a collection's leases and borrows. A brace
+	Array the program allocates under the lease is fresh storage of the destination, which may not
+	hold a request from a lease: that store is refused with a BoundaryViolation saying to assemble
+	the plan outside the lease selection."
+	| region log |
+	region := OwnedRegion create.
+	log := SharedStorage size: 8 initial: nil.
+	TaskScope run: [ :scope |
+		scope
+			fork: [ :authority |
+				| growth buffer ranges |
+				growth := authority allocationNamed: #growth.
+				buffer := growth allocateDuring: [ Array new: 4 ].
+				ranges := growth temporaryDisjointRangesOf: buffer specifications: #(#(1 2) #(3 2)).
+				growth allocateDuring: [
+					| composed built answers |
+					composed := (BorrowRequest exclusiveEach: ranges) , (AllocationRequest fromLease: growth named: #growth).
+					built := CapturePlan build: [ :plan | plan exclusiveEach: ranges; allocate: #growth fromLease: growth ].
+					log at: 1 put: composed = built.
+					log at: 2 put: (#() asCapturePlan , (AllocationRequest fromLease: growth named: #growth)) allocating size.
+					answers := #(1 2)
+						parallelCollect: [ :i :each | (each allocationNamed: #growth) allocateDuring: [ buffer at: i * 2 put: i. i ] ]
+						under: composed.
+					log at: 3 put: answers = #(1 2).
+					log at: 4 put: ([ { AllocationRequest fromLease: growth named: #growth }. #assembled ]
+						on: BoundaryViolation
+						do: [ :e | e return: (e messageText includesSubstring: 'outside the lease selection') ]) ].
+				log at: 5 put: buffer = #(nil 1 nil 2).
+				#done ]
+			under: (AllocationRequest into: region named: #growth redelegationDepth: 1).
+		scope join ].
+	self assert: #(true 1 true true true) equals: ((1 to: 5) collect: [ :i | log at: i ]) asArray
 ]
 
 { #category : #tests }

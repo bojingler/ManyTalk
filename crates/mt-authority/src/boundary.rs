@@ -159,6 +159,15 @@ pub enum Violation {
     TooDeep,
     /// An assessment that would need another process's authority (`#requiresValidation`).
     Indeterminate,
+    /// A store under a lease ([`Recipient::Owner`]) of a plan or one of its requests
+    /// (`CapturePlan`, `BorrowRequest`, `AllocationRequest`) that the destination's graph may not
+    /// hold — a request from a lease names a holder-bound handle, a disjoint plan an Array of the
+    /// issuer's: the root's own violation, reported so that it says what to do instead (WS-C5;
+    /// the integrator's decision on WS-F3.6's question 3). A plan is the runtime's input to its
+    /// operation and the kernel makes it in the issuing process's own region whatever allocation
+    /// domain is selected; only a container the program allocates itself under a lease (a brace
+    /// Array, a collection) meets this refusal.
+    PlanUnderLease,
 }
 
 impl Violation {
@@ -184,6 +193,9 @@ impl Violation {
             Violation::Discarded => "a reference into a discarded unit cannot cross the boundary",
             Violation::TooDeep => "the value is too deeply nested to validate",
             Violation::Indeterminate => "the assessment needs another process's authority",
+            Violation::PlanUnderLease => {
+                "a plan's requests name the issuer's leases and storage, which a lease's destination may not hold: assemble the plan outside the lease selection — compose it with , or CapturePlan build:, which make it in the process's own region — instead of in a container allocated under the lease"
+            }
         }
     }
 }
@@ -209,6 +221,9 @@ pub struct BoundaryKinds {
     /// `Metaclass`: the class of every class object's class, so that class objects are
     /// recognised structurally.
     metaclass: Option<ClassIndex>,
+    /// The plan classes — `BorrowRequest`, `AllocationRequest`, and `CapturePlan` added by name:
+    /// a store under a lease refused for one of them reports [`Violation::PlanUnderLease`].
+    plan_elements: Vec<ClassIndex>,
 }
 
 impl BoundaryKinds {
@@ -258,6 +273,7 @@ impl BoundaryKinds {
             context: lookup(w::CONTEXT),
             transfer_result: lookup(w::TRANSFER_RESULT),
             metaclass: lookup(w::METACLASS),
+            plan_elements: collect(&[w::BORROW_REQUEST, w::ALLOCATION_REQUEST]),
         }
     }
 
@@ -280,6 +296,22 @@ impl BoundaryKinds {
         if !self.reject.contains(&class) {
             self.reject.push(class);
         }
+    }
+
+    /// Adds a plan class (`CapturePlan`, which is not well known): a refused store of one of its
+    /// instances under a lease reports [`Violation::PlanUnderLease`].
+    pub fn add_plan_element(&mut self, class: ClassIndex) {
+        if !self.plan_elements.contains(&class) {
+            self.plan_elements.push(class);
+        }
+    }
+
+    /// Whether `oop` is a plan or a request (an instance of a class of `plan_elements`).
+    fn is_plan_element(&self, heap: &Heap, oop: Oop) -> bool {
+        oop.is_reference()
+            && heap
+                .class_index_of(oop)
+                .is_some_and(|class| self.plan_elements.contains(&class))
     }
 
     /// Whether `oop` is a class object: an instance of a metaclass.
@@ -508,7 +540,11 @@ pub fn validate(
     )
 }
 
-/// [`validate`] over plain tables and an explicit class table (the engine proper).
+/// [`validate`] over plain tables and an explicit class table (the engine proper). A store
+/// under a lease ([`Recipient::Owner`]) of a plan or a request that fails answers
+/// [`Violation::PlanUnderLease`] in place of the violation the walk found, so that the
+/// `BoundaryViolation` says to assemble the plan outside the lease selection; the verdict is the
+/// same.
 pub fn validate_in(
     heap: &Heap,
     tables: &AuthorityTables,
@@ -517,7 +553,12 @@ pub fn validate_in(
     recipient: Recipient,
     mode: Mode,
 ) -> Result<(), Violation> {
-    walk(heap, tables, kinds, root, recipient, mode, Extra::None)
+    walk(heap, tables, kinds, root, recipient, mode, Extra::None).map_err(|violation| {
+        match recipient {
+            Recipient::Owner(_) if kinds.is_plan_element(heap, root) => Violation::PlanUnderLease,
+            _ => violation,
+        }
+    })
 }
 
 /// The walk of [`validate_in`] with a structured validation's coverage.
@@ -1224,6 +1265,50 @@ mod tests {
             ),
             Err(Violation::Escrowed),
             "only a process or actor domain is ever a destination"
+        );
+    }
+
+    #[test]
+    fn a_refused_plan_under_a_lease_says_where_to_assemble_it() {
+        // WS-C5 (the integrator's decision on WS-F3.6's question 3): a request or a plan that a
+        // lease's destination may not hold is refused as before, with a violation that says to
+        // assemble the plan outside the lease selection; an admissible one is stored, and the
+        // other recipients keep their violations.
+        let mut w = World::new();
+        w.kinds.add_plan_element(class(ARRAY));
+        w.kinds.add_plan_element(class(ARRAY));
+        assert_eq!(w.kinds.plan_elements, vec![class(ARRAY)]);
+        let task = w.object(TASK, Tag::RUNTIME, &[]);
+        let in_b = w.object(THING, w.tag_b(), &[]);
+        let in_a = w.object(THING, w.tag_a(), &[]);
+        let owner_a = Recipient::Owner(Domain::Process(1));
+        // A request holding an owner-bound handle (a lease), and one holding another domain's
+        // private object (an Array of the issuer's), are refused for the destination.
+        for held in [task, in_b] {
+            let request = w.object(ARRAY, Tag::VALUE, &[held]);
+            assert_eq!(
+                w.check(request, owner_a, Mode::RepeatedSharing),
+                Err(Violation::PlanUnderLease)
+            );
+            assert_ne!(
+                w.check(request, Recipient::Child(Pid(3)), Mode::RepeatedSharing),
+                Err(Violation::PlanUnderLease),
+                "only a store under a lease reports it"
+            );
+        }
+        // A request of the destination's own objects is stored; a non-plan root keeps its
+        // own violation.
+        let admissible = w.object(ARRAY, Tag::VALUE, &[in_a]);
+        assert_eq!(w.check(admissible, owner_a, Mode::RepeatedSharing), Ok(()));
+        let thing = w.object(THING, Tag::VALUE, &[task]);
+        assert_eq!(
+            w.check(thing, owner_a, Mode::RepeatedSharing),
+            Err(Violation::OwnerBound(class(TASK)))
+        );
+        assert!(
+            Violation::PlanUnderLease
+                .describe()
+                .contains("assemble the plan outside the lease selection")
         );
     }
 

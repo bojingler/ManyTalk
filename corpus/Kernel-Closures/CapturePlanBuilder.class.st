@@ -11,7 +11,9 @@ Consequences). The borrow messages (exclusive:, readOnly:, exclusiveEach:, seque
 borrow: for any BorrowRequest) and the allocation messages (allocate:into:, allocate:fromLease:
 and request: for any AllocationRequest) add requests in order (ADR-018 B.1), so ADR-013's §2
 example holds as written: CapturePlan build: [ :plan | plan snapshot: #total; exclusive: part;
-allocate: #growth into: region ]."
+allocate: #growth into: region ]. What I collect, and the plan I answer, are made in the
+process's own region whatever allocation domain is selected (inOwnRegion:), as a CapturePlan
+is: a builder that allocates under its lease describes its descendants' plans with me (WS-C5)."
 Class {
 	#name : #CapturePlanBuilder,
 	#superclass : #IdentityObject,
@@ -32,7 +34,7 @@ CapturePlanBuilder >> borrow: aBorrowRequest [
 	"Add a borrow request (ADR-018 B.1)."
 	self checkOpen.
 	(aBorrowRequest isKindOf: BorrowRequest) ifFalse: [ ^ InvalidArgument signal: 'borrow: takes a BorrowRequest, not ', aBorrowRequest printString ].
-	borrows add: aBorrowRequest
+	self inOwnRegion: [ borrows add: aBorrowRequest ]
 ]
 
 { #category : #borrowing }
@@ -64,7 +66,7 @@ CapturePlanBuilder >> request: anAllocationRequest [
 	"Add an allocation request (ADR-018 B.1, C)."
 	self checkOpen.
 	(anAllocationRequest isKindOf: AllocationRequest) ifFalse: [ ^ InvalidArgument signal: 'request: takes an AllocationRequest, not ', anAllocationRequest printString ].
-	allocations add: anAllocationRequest
+	self inOwnRegion: [ allocations add: anAllocationRequest ]
 ]
 
 { #category : #allocating }
@@ -86,7 +88,7 @@ CapturePlanBuilder >> snapshot: aSymbol [
 	"Add a snapshot entry for the mutable cell named aSymbol."
 	self checkOpen.
 	aSymbol isSymbol ifFalse: [ ^ InvalidArgument signal: 'a capture plan names its cells with Symbols, not ', aSymbol printString ].
-	(names includes: aSymbol) ifFalse: [ names add: aSymbol ]
+	(names includes: aSymbol) ifFalse: [ self inOwnRegion: [ names add: aSymbol ] ]
 ]
 
 { #category : #building }
@@ -103,12 +105,21 @@ CapturePlanBuilder >> plan [
 	build:)."
 	self checkOpen.
 	closed := true.
-	^ CapturePlan snapshotting: names asArray borrowing: borrows asArray allocating: allocations asArray
+	^ self inOwnRegion: [ CapturePlan snapshotting: names asArray borrowing: borrows asArray allocating: allocations asArray ]
 ]
 
 { #category : #testing }
 CapturePlanBuilder >> isClosed [
 	^ closed
+]
+
+{ #category : #private }
+CapturePlanBuilder >> inOwnRegion: aBlock [
+	"Evaluate aBlock — a change of what I collect, or the making of the plan — with the
+	process's own region as the allocation domain (ADR-018 C.2), so a request is never stored
+	into storage of a selected lease's destination."
+	AllocationDomain current isNil ifTrue: [ ^ aBlock value ].
+	^ AllocationDomain select: nil during: aBlock
 ]
 
 { #category : #private }

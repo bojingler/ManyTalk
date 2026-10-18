@@ -709,12 +709,16 @@ impl Interpreter {
             host,
         );
         // The class table of the boundary engine (ADR-011 D.2, C.5): the well-known classes plus
-        // the owner-bound `RegionControl`, which is not well known.
+        // the owner-bound `RegionControl` and the plan class `CapturePlan`, which are not well
+        // known (a refused store of a plan under a lease says what to do instead; WS-C5).
         let mut kinds = mt_authority::BoundaryKinds::from_well_known(&|position| {
             interp.well_known_class(position)
         });
         if let Some(control) = interp.global_class(heap, "RegionControl") {
             kinds.add_owner_bound(control);
+        }
+        if let Some(plan) = interp.global_class(heap, "CapturePlan") {
+            kinds.add_plan_element(plan);
         }
         interp.authority.set_boundary_kinds(kinds);
         interp.traces_shared = true;
