@@ -34,7 +34,7 @@ and the production VM must agree on every row.
 | [M1 Executable reference core](#m1-executable-reference-core) | 1 | XL | done (2026-10-17) |
 | [M2 Scheduler and independent concurrency](#m2-scheduler-and-independent-concurrency) | 2 | L | done (2026-10-18) |
 | [M3 Actors](#m3-actors) | 3 | M | done (2026-10-18) |
-| [M4 Structured execution](#m4-structured-execution) | 4 | XL | planned |
+| [M4 Structured execution](#m4-structured-execution) | 4 | XL | in progress (started 2026-10-18) |
 | [M5 Transactions](#m5-transactions) | 5 | L | planned |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | planned |
 | [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | M | planned |
@@ -352,6 +352,28 @@ actors — so the soak stays linear in its seeds and needs no `--ledger-actors`,
 server keeps no terminated actor. M4's design round also adds an `#actorClosed` checkpoint after
 the closing transition and considers per-turn roles for scripts (ADR-017, WS-D3); the next runtime
 layout bump removes the unused `actor_reference::STATE` slot.
+
+Progress (2026-10-18): started with a design round. ADR-018 (Proposed) fixes the runtime
+interfaces: borrow and allocation requests as values (`BorrowRequest exclusive:`, `readOnly:`,
+`exclusiveEach:`, `sequential:`; `AllocationRequest into:named:`, `fromLease:named:`) passed in
+the one `under:` plan; a grant table in the authority tables beside lease records in the ledger,
+accepted with the child under the tables' lock and the issuer's cache flush (a world stop only for
+shared storage) and returned allocation-free without one; per-access range grants and
+store validation for writes under a lease; fresh subdivisions per allocation lease, consolidated
+by the lease's end, with bounded redelegation, a tree-wide quota and temporary footprints;
+`TaskScope` with forks, joins that accept the owner's cancellation without abandoning settlement,
+a scope boundary for body failures and scoped result handles; parallel collections, transfer
+collections and the three reductions as compact operations whose invocations materialise lazily,
+started by scheduler drivers; one aggregate with the K = 16 retention rule and §8.9's arbitration
+for all of them; `Process` objects runtime-protected and regions created lazily and retired with
+their process; the `#actorClosed` checkpoint and occurrence-qualified roles; a region and lease
+inspector; the stage-4 gate. Slice M4.0 (the vocabulary, runtime layout bump) follows WS-A5;
+round 1: WS-A6 (grants and borrows), WS-A8 (allocation leases), WS-F3 (scopes, collections,
+reductions), WS-A7 (cheaper children and drivers), WS-D4 (the harness and the row skeletons);
+round 2: plans in structured operations, the exit measurement, the rows green, WS-C5 (examples,
+kernel adoption, lint) and WS-E5 (the inspector); round 3: the soak and the stage-4 gate
+(`--stage 4 --require-mode reference,parallel --require-soak 1000`). The record proposes moving
+the in-image compiler's adoption of `parallelCollect:` to M7, where that compiler appears.
 
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;

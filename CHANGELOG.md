@@ -666,6 +666,13 @@ once 0.1.0 is cut at milestone M7.
   system services and the web listener as actors with a clean stop and an actor inspector; every
   stage-1 to stage-3 conformance row passing in reference mode and over a 1000-seed parallel
   soak (ADR-017, "Verification at M3's close"). `manytalk serve --help` describes the clean stop.
+- M4 design round (2026-10-18): ADR-018 (Proposed) fixes the runtime interfaces of structured
+  execution — borrow and allocation requests as plan values, the grant table and lease records,
+  compound acceptance and allocation-free return, fresh storage with bounded redelegation, quotas
+  and temporary footprints, `TaskScope` with its scope boundary, parallel and transfer collections
+  and reductions as compact operations with lazy invocations and scheduler drivers, one aggregate
+  (K = 16) and arbitration, cheaper children, the `#actorClosed` checkpoint and occurrence-qualified
+  roles, a region and lease inspector, the stage-4 gate and the work streams of M4.
 
 ### Changed
 

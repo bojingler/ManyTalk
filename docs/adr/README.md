@@ -24,6 +24,7 @@ Decision, Consequences and, where a spike produced numbers, Evidence.
 | [ADR-015](ADR-015-memory-model-race-freedom-through-ownership.md) | Memory model: data-race freedom through ownership (plain access for owned and immutable data, sequentially consistent access only for shared cells, synchronizing hand-overs) | Accepted (2026-10-17) |
 | [ADR-016](ADR-016-failure-export-projections-and-describers.md) | Failure export beyond the fixed vocabulary: reference-free values crossing without a walk, declarative export projections, optional contained describers outside the baseline | Accepted (2026-10-18) |
 | [ADR-017](ADR-017-m3-actors-runtime-interfaces.md) | M3 runtime interfaces — actors: identity and regions, acceptance, turns, mailboxes, requests, lifecycle, wait-chain diagnostics, system services | Accepted (2026-10-18) |
+| [ADR-018](ADR-018-m4-structured-execution-runtime-interfaces.md) | M4 runtime interfaces — structured execution: grants and borrows, allocation leases, compound acceptance, task scopes, parallel collections and reductions, cheaper children | Proposed (design round of M4, 2026-10-18) |
 
 Template:
 

@@ -269,6 +269,20 @@ served between slices; connection tasks stay `Task`s, kept across turns by their
 cancellation capability. The processes tool shows `RuntimeDiagnostics actors` and `waitChains`
 (`diag.actors`, `diag.waitChains`) with cycles highlighted.
 
+**M4 interfaces (ADR-018, Proposed).** The design round of milestone M4 fixes structured
+execution. Borrow and allocation requests are values in the one `under:` plan of a fork or a
+collection; an accepted request is a lease record in the ledger and a grant in the authority
+tables, which the barrier's slow path consults (subtree grants are cached like ownership, range
+grants are checked per access, writes under a lease are boundary validated against the target's
+domain), accepted under the tables' lock with the issuer's caches flushed and returned without a
+world stop or an allocation. An allocation lease owns a fresh subdivision of its destination region,
+parented under its issuing lease, so a return consolidates by ending. `TaskScope` forks are child
+records of a scope record whose inline aggregate keeps K = 16 failures in aggregation order;
+parallel collections and reductions are compact operations whose invocations materialise lazily
+on the workers that run them, started by scheduler drivers. Every structured child polls its
+scope's sticky cancellation word, settles its leases before its outcome, and every join accepts
+the owner's cancellation without abandoning settlement (§8.9, §10.7).
+
 ## 5. Transactions (ADR-006)
 
 Instrumentation follows authority: only storage that two executions can hold authority over at
