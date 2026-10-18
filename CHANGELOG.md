@@ -1015,6 +1015,30 @@ once 0.1.0 is cut at milestone M7.
   in a soak; the stage-4 soak selection adds `StructuredPlanTest`. Over 100 seeds the stage-4
   gate passes 159 of 173 rows — WS-C5's 13 examples and patterns and F-34.3-137 (A8.5) remain —
   and its soak gate passes; the results are ingested: 61 stage-4 rows `passing`.
+- M4 WS-C5, the stage-4 examples, the kernel's use of structured execution and the plan lint
+  (ADR-018 F.7, M.1, N; "Implementation notes (WS-C5)"): the §33.6 examples 1–3, 8, 12–14, 23 and
+  27–29 and the corpus patterns R-4.22.12.5-01 (`TreeBuilder`, §4.22.11, §4.22.12.5) and
+  R-4.23.9-01 (§4.23.9's partitioned initialization) as `Examples-ProgrammingModel` classes —
+  a child-private node refused by a borrowed slot, graph growth under an allocation lease, a failed
+  child keeping its insertion, a safe callable as a callback's data, recursive construction with
+  bounded redelegation, depth exhaustion accepting nothing, partial progress of a failed builder,
+  temporary footprints lent to callbacks with an out-of-range write refused, the known-depth and
+  parallelism-budget policies, the local fallback with five observable differences, and the
+  minimal failure delivered under quota and reporting exhaustion — with narratives in
+  `docs/programming-model/`; `Array >> asReadOnlyCopy` (the primitive `arrayAsReadOnlyCopy`: a
+  tag-1 copy that crosses boundaries with its elements validated); `SequenceableCollection >>
+  parallelSort:` and `parallelSort` (read-only slices sorted in `parallelCollect:` callbacks under
+  the sort block as a safe callable, a stable merge in the invoker); `SafeCallable >>
+  asSafeCallable`; `BorrowRequest >> ,` and `AllocationRequest >> ,` (ADR-013 §2's plan as
+  written); `manytalk lint`'s `plan-selector` for the specification's M4 forms
+  (`fork:borrowing:`, `fork:snapshotting:borrowing:allocating:`,
+  `parallelCollect:allocatingFrom:named:`, `parallelDo:snapshotting:borrowingDisjoint:` and their
+  kin), rewritten by `--fix` into one `under:` plan (compatibility row 31);
+  `docs/getting-started.md` "Structured concurrency". Tests: the 14 example tests, `ParallelSortTest`
+  (6), `TestRunnerTest` (+2) with `TestRunnerScopeFixture`, `CapturePlanTest` (+1), the lint's unit
+  and CLI tests, a boundary unit test. The suite: 892 tests, 864 passing and 28 skipped under each
+  executor (example 29 the new skip without `--features fault-injection`), all 892 passing in the
+  fault-injection build.
 
 ### Changed
 
@@ -1094,6 +1118,23 @@ once 0.1.0 is cut at milestone M7.
   (`WebSocketFrameTest` 5.0 s → 0.4 s). `Kernel-Tests` `TestRunnerTest >>
   testAssertEqualsDescribesOnlyAFailure` with `AssertionOperandFixture`, an operand that refuses
   to be printed, pins both sides.
+- `TestRunner isolated` runs each test as the single fork of a `TaskScope` of its own, owned by a
+  `Task` whose outcome the runner awaits as data (WS-C5, M4; ADR-018 F.7): the scope settles the
+  test's structured descendants before the outcome is recorded, and a test that ends cancelled —
+  which a scope delivers to its owner as outcome-mediated cancellation — is recorded as an error
+  while the run goes on. `TestCase >> runCase` reports a `ScopeFailure` whose cause is a
+  `TestFailure` or a `TestSkipped` (an assertion or a skip inside a scope the test opens, §10.8)
+  as that failure or skip, in every runner and under `manytalk test`. SUnit requires
+  Kernel-Structured.
+- Every `CapturePlan` is made in the creating process's own region whatever allocation domain is
+  selected — its constructors, `,`, `build:` with its builder, a request's `asCapturePlan` — and
+  its facets are read-only Arrays (WS-C5, M4; ADR-018 "Implementation notes (WS-C5)", ADR-013
+  amended, answering its open question 4): a builder composes its descendants' plans while it
+  allocates under its lease, a plan of names is a shareable constant however it was made, and the
+  accessors hand the facets out as they are. A request stored into a container the program
+  allocates under a lease is still refused — the destination's graph may not hold a lease handle —
+  now with a `BoundaryViolation` that says to assemble the plan outside the lease selection
+  (`Violation::PlanUnderLease`, ADR-011 amended).
 
 ### Removed
 

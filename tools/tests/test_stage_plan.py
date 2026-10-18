@@ -78,9 +78,10 @@ class CommittedStage4PlanTests(unittest.TestCase):
                          {"Conformance-Allocation": 29, "Conformance-Structured": 17,
                           "Examples-ProgrammingModel": 13, "Conformance-Exhaustion": 7,
                           "Conformance-Borrowing": 7, "Conformance-Closures": 2})
-        # The conformance packages' rows have their skeletons linked; the examples are WS-C5's.
+        # Every row has its tests linked: the conformance packages' since WS-D4's round 1, the
+        # examples and patterns since WS-C5's round 2.
         unlinked = sorted(r["id"] for r in rows if not tests[r["id"]])
-        self.assertEqual(unlinked, sorted(r["id"] for r in rows if r["package"] == "Examples-ProgrammingModel"))
+        self.assertEqual(unlinked, [])
         report = stage_plan.render_report(rows, stage4)
         self.assertIn("75 stage-4 rows planned", report)
         self.assertIn("By runtime checkpoint", report)

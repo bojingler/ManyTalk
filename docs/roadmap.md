@@ -593,6 +593,22 @@ rows, the 14 left being WS-C5's 13 examples and patterns and F-34.3-137; its soa
 and the matrix records the 61 rows `passing`. 866 tests (838 passing, 28 skipped) under each
 executor.
 
+WS-C5 progress (round 2, 2026-10-18; ADR-018 "Implementation notes (WS-C5)"): the 13 example and
+pattern rows have their tests — `Example01…` to `Example29…` in `Examples-ProgrammingModel`
+(examples 1–3, 8, 12–14, 23, 27–29 of §33.6, with `TreeBuilder` for R-4.22.12.5-01 and §4.23.9's
+required example for R-4.23.9-01) and their narratives in `docs/programming-model/`, linked by
+`conformance_sync` (missing → planned); every one passes over 100 reference and 100 parallel
+seeds, example 29 in the fault-injection build. Kernel adoption: `Array >> asReadOnlyCopy`,
+`SequenceableCollection >> parallelSort:`, `TestRunner isolated` over task scopes (a `Task` owns
+each test's scope, so a cancelled test is recorded and the run goes on) with `TestCase >> runCase`
+reporting a failure or skip inside a scope as such, and `DynamicBinding`'s comment on inheritable
+bindings. `manytalk lint` reports and rewrites the specification's M4 plan selectors. Plans are
+composed under a selected lease (made in the process's own region, read-only facets; a container
+the program allocates under the lease is still refused, now saying to assemble the plan outside
+the lease selection — the integrator's `under:` reading was unsound, the refusal being at the
+container's store). `docs/getting-started.md` gains a structured-concurrency section. 892 tests
+(864 passing, 28 skipped) under each executor, every one passing in the fault-injection build.
+
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;
 Companion §6 structured-admission bullets; §33.6 examples 1–3, 8, 12–14, 23, 27–29;
@@ -654,7 +670,7 @@ with the facilities of work streams A and F in the same milestone.
 | M1 | `Smalltalk bootstrap`: `#globals` instances and class-side `initialize` run in the shared boot process during `manytalk build`; value classes for all immutable kernel data; escape schemas on every exception |
 | M2 | `Future`/`Task` facilities; `TestRunner` runs each test in its own `Task` and records outcomes through `awaitOutcome` (safe descriptions, not exceptions); one task per web connection; `SharedStorage`-backed `SharedDictionary` for the web session table (single writer) and `SharedQueue` for transcript fan-out (ADR-011 H.5 — the listener registry in shared storage is dropped: a multi-writer registry cannot be built safely from M2's facilities); sort blocks and predicates offered to other processes as `SafeCallable`s — delivered 2026-10-17: `SharedQueue`/`SharedDictionary` (façades owned, only the `SharedReference` crosses; waits are `Processor yield` polling until a shared-cell wait primitive), `Generator` over a producer `Task`, `TestRunner isolated` (the CLI keeps its host driver), `TransferResult build:`; the web session table stayed process-owned (a `Task` is owner-bound and cannot enter shared storage) — the per-connection shared state is one `SharedQueue` and two control cells, fed by `transcriptTake` |
 | M3 | `Transcript` as an actor (`show:` asynchronous, `flush` a request; subscribers are actors or `SharedQueue`s, `addListener:` stays a synchronous registry of `SafeCallable`s); `SystemChangeNotifier` announcing code modifications; the web server's listener as an actor (sessions stay tasks: a connection's work is not a mailbox's) — delivered 2026-10-18 by WS-E4; wait-chain diagnostics in `RuntimeDiagnostics` and the actor inspector of the processes tool |
-| M4 | `Collection` parallel protocols (`parallelCollect:`, `parallelDo:`, `parallelFold:`, `parallelReduceFixed:`, `parallelCollectTransfer:`) with authority plans, used by the kernel (`parallelSort:` via safe callables); `TestRunner` under a `TaskScope`; allocation leases and temporary footprints in the graph-building examples as kernel patterns; the in-image compiler compiles packages with `parallelCollect:` |
+| M4 | `Collection` parallel protocols (`parallelCollect:`, `parallelDo:`, `parallelFold:`, `parallelReduceFixed:`, `parallelCollectTransfer:`) with authority plans, used by the kernel (`parallelSort:` via safe callables); `TestRunner` under a `TaskScope`; allocation leases and temporary footprints in the graph-building examples as kernel patterns; the in-image compiler compiles packages with `parallelCollect:` — delivered 2026-10-18 by WS-C5 but the last (moved to M7, ADR-018 F.7, owner's question 5): `parallelSort:` over read-only slices (`Array >> asReadOnlyCopy`) sorted in `parallelCollect:` callbacks under the sort block as a safe callable, merged in the invoker, creating no region; `TestRunner isolated` runs each test as the single fork of a `TaskScope` a `Task` owns; `TreeBuilder` and the partitioned initialization of §4.23.9 in `Examples-ProgrammingModel`; plans of every kind composed under a selected lease, their facets read-only |
 | M5–M6 | `atomic:` for compound updates of `SharedDictionary` and of data globals; transactional collection operations in the examples |
 | M7 | Tools classify class-header edits through the §28.6 value-evolution workflow; `Smalltalk bootstrap` compiles the corpus with the in-image compiler (fixpoint) |
 | M10 | Parcels loaded as transfer units (§4.17–4.20); the compatibility parcel (`docs/compatibility-plan.md`) |
