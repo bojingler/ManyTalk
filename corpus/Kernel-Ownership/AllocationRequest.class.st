@@ -10,7 +10,10 @@ resolver reads by position (mt_core::layout::allocation_request).
 - depth: the redelegation depth the lease may pass on (§4.22.12): 0 for into:named:, nil for
   fromLease:named: (one less than the source lease's), or the depth given;
 - quota: the words of fresh storage the whole lease tree may allocate (withQuota:; ADR-018 C.6,
-  a corpus choice), or nil;
+  a corpus choice): every allocation under any lease of the tree charges the one counter of the
+  root lease — its header and body words —, an allocation it cannot cover signals
+  ResourceExhausted in the allocating process and charges nothing; nil for no quota. Only the
+  owner's request carries one (a fromLease: request with a quota is InvalidArgument);
 - source: the AllocationLease a fromLease: request redelegates (§4.22.3), or nil. A lease is
   holder-bound, so such a request is used by its creator (§7.5).
 
@@ -81,7 +84,8 @@ AllocationRequest >> setDestination: aDescriptorOrNil name: aSymbol depth: aDept
 { #category : #copying }
 AllocationRequest >> withQuota: words [
 	"The same request with a quota of words of fresh storage for the whole lease tree (ADR-018
-	C.6): descendants charge the root's counter, so a quota is never multiplied (§4.22.2)."
+	C.6): descendants charge the root's counter, so a quota is never multiplied (§4.22.2); an
+	allocation the counter cannot cover is ResourceExhausted and charges nothing."
 	^ self class destination: destination name: name depth: depth quota: words source: source
 ]
 

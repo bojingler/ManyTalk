@@ -18,14 +18,20 @@ use crate::{Interpreter, VmError};
 /// The trusted token the interpreter's runtime paths use.
 pub(crate) const T: Trusted = Trusted::primitive();
 
-/// Why the allocation path refused a tag ([`Interpreter::alloc_tag`]; ADR-018 A.7, C.6, G.3).
-/// The interim bodies of slice M4.0 never answer one; WS-A8 turns a refusal into
-/// `ResourceExhausted` signalled in the allocating process at every allocation site (C.6), and
-/// until then a call site converts it into the fatal [`VmError::AllocFault`].
+/// Why the allocation path refused an allocation ([`Interpreter::alloc_tag`],
+/// [`Interpreter::alloc`]; ADR-018 A.7, C.6, G.3). It reaches the allocating primitive's caller as
+/// [`VmError::AllocFault`], which the send signals as `ResourceExhausted` in the allocating
+/// process (`Interpreter::primitive_error`, WS-A8) — an exception, never a fatal error.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum AllocFault {
-    /// The selected allocation lease's tree has spent its quota (C.6, WS-A8).
+    /// The selected allocation lease's tree has spent its quota (C.6, WS-A8): nothing was
+    /// charged and nothing allocated.
     QuotaExceeded,
+    /// The heap refused an allocation the program made under a selected allocation lease (C.6,
+    /// WS-A8): out of memory, a length beyond the heap's limit, or an injected failure. The
+    /// holder's reserved `ResourceExhausted` is signalled, so signalling needs no allocation of
+    /// its exception (§27.6.5).
+    HeapExhausted,
     /// The home region of a process without a tag credit could not be created: the tag space is
     /// exhausted (G.3, WS-A7; an admitted child's credit makes this impossible for it).
     TagSpaceExhausted,
@@ -35,6 +41,7 @@ impl std::fmt::Display for AllocFault {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.write_str(match self {
             AllocFault::QuotaExceeded => "the allocation lease's quota is spent",
+            AllocFault::HeapExhausted => "the heap refused an allocation under an allocation lease",
             AllocFault::TagSpaceExhausted => "the tag space is exhausted",
         })
     }
@@ -337,8 +344,9 @@ impl Interpreter {
     }
 
     /// The lease branch of the allocation path (ADR-018 C.2, C.6): the fresh subdivision's tag
-    /// of the selected allocation lease, after the quota charge. **Interim body of slice M4.0**:
-    /// no lease is ever selected before WS-A8, which fills it; it answers the selection's tag.
+    /// of the selected allocation lease — one branch, the selection being validated when it was
+    /// made (`AllocationDomain select:during:`; a selected lease cannot return, B.6). The quota is
+    /// charged where the size is known, in [`Interpreter::alloc`].
     fn lease_alloc_tag(
         &self,
         process: &mut Process,

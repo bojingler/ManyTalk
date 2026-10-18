@@ -456,6 +456,9 @@ Rust tests and an executor test over the kernel image (also under collector stre
 the source's depth and holder, consolidation into the issuing lease and, at the outermost return,
 into the region, `validate_result` admitting a descendant's nodes for the builder, and the
 explicit return of an allocation lease, waiting for its descendants with cancellation masked.
+Slice A8.3 done (2026-10-18): a quota per lease tree charged at every allocation under any of its
+leases, and exhaustion under a lease — quota or heap — signalled as `ResourceExhausted` in the
+allocating process, with a reserved instance for the heap's refusal.
 
 WS-D4 progress (round 1, 2026-10-18; ADR-018 "Implementation notes (WS-D4)"):
 `TestCase >> assert:equals:` builds its failure description only when it fails (ADR-017 WS-K2

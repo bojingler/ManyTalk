@@ -782,6 +782,14 @@ once 0.1.0 is cut at milestone M7.
   `AllocationLease >> return` (the holder only; `BorrowConflict` while selected; waiting for the
   leases issued beneath it with cancellation masked until the return ends), `isReturned`,
   `destination` and `remainingRedelegationDepth` work.
+- M4 WS-A8 slice A8.3, quotas and exhaustion as an exception (ADR-018 C.6): `withQuota:` bounds
+  the words a whole lease tree allocates, one counter in the root lease that every descendant
+  charges (`Ledger::charge_quota`, `Selection.quota`); an allocation under a lease that the quota
+  cannot cover — charging nothing — or that the heap refuses (`AllocFault::HeapExhausted`)
+  signals `ResourceExhausted` in the allocating process at the send, never a fatal error; a lease
+  holder keeps one `ResourceExhausted` reserved in its home region (`Process.reserved_exhaustion`)
+  for the heap's refusal, replenished after use. `Interpreter::resolve_allocation_request` reads a
+  corpus `AllocationRequest` for WS-F3.6.
 
 - Occurrence-qualified schedule-script bindings (WS-D4, M4; ADR-018 I, D17):
   `ScheduleScript >> checkpoint:for:occurrence:` binds the *n*-th arrival of a role at a

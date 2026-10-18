@@ -978,3 +978,209 @@ fn holder_scenario(stress: Option<u32>) {
     );
     assert_eq!(s.interp.ledger.counts().leases, 0);
 }
+
+#[test]
+fn a_quota_bounds_a_whole_lease_tree_and_exhaustion_is_an_exception() {
+    quota_scenario(None);
+}
+
+#[test]
+fn a_quota_survives_collector_stress() {
+    quota_scenario(Some(1));
+}
+
+/// ADR-018 C.6 (slice A8.3; §4.22.2, §27.6.1, §27.6.5; F-34.3-171): the owner builds `(AllocationRequest
+/// into: r named: #growth redelegationDepth: 1) withQuota: 100` in Smalltalk, and the acceptance
+/// resolves it (`resolve_allocation_request`). The builder and a grandchild under a redelegated
+/// lease charge the one counter of the root lease, so the quota is not multiplied; an allocation
+/// beyond what is left signals `ResourceExhausted` in the allocating process — caught like any
+/// exception — and charges nothing; allocations outside the lease are not charged.
+fn quota_scenario(stress: Option<u32>) {
+    let mut s = Session::open(stress);
+    let (run0, owner_pid) = s.eval(
+        "| r m | \
+         r := OwnedRegion create. \
+         m := r allocateDuring: [ Array new: 1 ]. \
+         r registerRangeOf: m from: 1 length: 1. \
+         m at: 1 put: ((AllocationRequest into: r named: #growth redelegationDepth: 1) withQuota: 100). \
+         Checkpoint await: #owner. \
+         0",
+    );
+    assert!(matches!(run0, Run::Deadlock(_)), "{run0:?}");
+    let region = s.owned_regions(owner_pid)[0];
+    let builder_method = s.compile(&format!(
+        "| lease checks a b | \
+         lease := self at: 1. \
+         checks := OrderedCollection new. \
+         a := lease allocateDuring: [ Array new: 30 ]. \
+         Checkpoint await: #b1. \
+         checks add: ([ lease allocateDuring: [ Array new: 40 ] ] on: ResourceExhausted do: [ :e | e return: #exhausted ]) == #exhausted. \
+         b := lease allocateDuring: [ Array new: 30 ]. \
+         checks add: b size = 30. \
+         checks add: ([ lease allocateDuring: [ Array new: 3 ] ] on: ResourceExhausted do: [ :e | e return: #exhausted ]) == #exhausted. \
+         checks add: (lease allocateDuring: [ Array new: 2 ]) size = 2. \
+         checks add: ([ lease allocateDuring: [ Array new: 0 ] ] on: ResourceExhausted do: [ :e | e return: #exhausted ]) == #exhausted. \
+         checks add: (Array new: 1000) size = 1000. \
+         checks {FOLD}"
+    ));
+    let builder_pin = pin(&mut s, builder_method);
+    let builder = s.interp.new_process(&mut s.heap).unwrap();
+    let builder_pid = Pid(builder.pid);
+    // The owner's request, resolved for the builder after the last allocation before acceptance.
+    let mailbox = match s
+        .interp
+        .footprint_coverage(&s.heap, s.registration(region, 0))
+        .unwrap()
+        .coverage
+    {
+        Coverage::Range { target, .. } => target,
+        ref other => panic!("{other:?}"),
+    };
+    let request = read_slot_trusted(&s.heap, mailbox, 0, Trusted::primitive()).unwrap();
+    let (resolved, name) = s
+        .interp
+        .resolve_allocation_request(&s.heap, builder_pid, request)
+        .unwrap();
+    assert_eq!(
+        (resolved.destination, resolved.depth, resolved.quota),
+        (Some(region), Some(1), Some(100))
+    );
+    assert_eq!(name, s.interp.symbol_named(&s.heap, "growth").unwrap());
+    let destination = s.region_descriptor(region);
+    let b = grant_and_admit(
+        &mut s,
+        owner_pid,
+        builder,
+        vec![],
+        vec![resolved],
+        destination,
+        builder_pin,
+        &[],
+    );
+    let l1 = b.leases[0];
+    assert_eq!(s.interp.ledger.quota_lease(l1), Some(l1));
+    assert!(matches!(run(&mut s, builder_pid), Run::Deadlock(_)));
+    assert_eq!(
+        s.interp.ledger.quota_remaining(l1),
+        Some(68),
+        "32 words charged"
+    );
+    // A grandchild under a redelegated lease charges the same counter.
+    let grandchild_method = s.compile(&format!(
+        "| lease | lease := self at: 1. \
+         {{ (lease allocateDuring: [ Array new: 30 ]) size = 30. \
+            ([ lease allocateDuring: [ Array new: 40 ] ] on: ResourceExhausted do: [ :e | e return: #exhausted ]) == #exhausted }} {FOLD}"
+    ));
+    let grandchild_pin = pin(&mut s, grandchild_method);
+    let grandchild = s.interp.new_process(&mut s.heap).unwrap();
+    let grandchild_pid = Pid(grandchild.pid);
+    let destination = s.region_descriptor(region);
+    let g = grant_and_admit(
+        &mut s,
+        builder_pid,
+        grandchild,
+        vec![],
+        vec![AllocationGrantRequest::from_lease(grandchild_pid, l1)],
+        destination,
+        grandchild_pin,
+        &[],
+    );
+    assert_eq!(s.interp.ledger.quota_lease(g.leases[0]), Some(l1));
+    assert_eq!(
+        run(&mut s, grandchild_pid),
+        Run::Done(Oop::small_integer(0b11).unwrap()),
+        "every grandchild check\n{}",
+        s.transcript()
+    );
+    assert_eq!(
+        s.interp.ledger.quota_remaining(l1),
+        Some(36),
+        "one counter for the tree; the refused allocation charged nothing"
+    );
+    release(&mut s, "b1");
+    assert_eq!(
+        run(&mut s, builder_pid),
+        Run::Done(Oop::small_integer(0b11_1111).unwrap()),
+        "every builder check\n{}",
+        s.transcript()
+    );
+    assert_eq!(s.interp.ledger.counts().leases, 0);
+}
+
+#[test]
+fn a_heap_refusal_under_a_lease_signals_the_reserved_exception() {
+    heap_refusal_scenario(None);
+}
+
+#[test]
+fn a_heap_refusal_survives_collector_stress() {
+    heap_refusal_scenario(Some(1));
+}
+
+/// ADR-018 C.6 (slice A8.3; §27.6.5): the heap refuses an allocation under an unquoted lease (a
+/// length beyond its limit). The holder's reserved `ResourceExhausted` — allocated in its home
+/// region when it selected the lease — is signalled without allocating it; the next selection
+/// reserves another, so a second refusal signals a different instance; the holder goes on
+/// allocating. The same allocation outside any lease stays the fatal error it was (D.6).
+fn heap_refusal_scenario(stress: Option<u32>) {
+    let mut s = Session::open(stress);
+    let (run0, owner_pid) = s.eval("| r | r := OwnedRegion create. Checkpoint await: #owner. 0");
+    assert!(matches!(run0, Run::Deadlock(_)), "{run0:?}");
+    let region = s.owned_regions(owner_pid)[0];
+    let holder_method = s.compile(&format!(
+        "| lease e1 e2 | \
+         lease := self at: 1. \
+         lease allocateDuring: [ nil ]. \
+         Checkpoint await: #armed. \
+         e1 := [ lease allocateDuring: [ Array new: (1 bitShift: 41) ] ] on: ResourceExhausted do: [ :e | e return: e ]. \
+         self at: 2 put: e1. \
+         e2 := [ lease allocateDuring: [ Array new: (1 bitShift: 41) ] ] on: ResourceExhausted do: [ :e | e return: e ]. \
+         {{ e1 class == ResourceExhausted. \
+            e2 class == ResourceExhausted. \
+            e1 ~~ e2. \
+            (e1 messageText includesSubstring: 'heap refused'). \
+            (lease allocateDuring: [ Array new: 2 ]) size = 2 }} {FOLD}"
+    ));
+    let holder_pin = pin(&mut s, holder_method);
+    let nil = s.interp.nil();
+    let nil_pin = pin(&mut s, nil);
+    let holder = s.interp.new_process(&mut s.heap).unwrap();
+    let holder_pid = Pid(holder.pid);
+    let destination = s.region_descriptor(region);
+    let h = grant_and_admit(
+        &mut s,
+        owner_pid,
+        holder,
+        vec![],
+        vec![AllocationGrantRequest::into(holder_pid, region)],
+        destination,
+        holder_pin,
+        &[nil_pin],
+    );
+    // The selection reserved an instance in the holder's home region.
+    assert!(matches!(run(&mut s, h.pid), Run::Deadlock(_)));
+    let reserved = s
+        .sched
+        .with_process(h.pid, |p| p.reserved_exhaustion)
+        .unwrap();
+    assert!(!reserved.is_null());
+    let home = s.sched.with_process(h.pid, |p| p.authority.home_tag());
+    assert_eq!(Some(s.heap.tag(reserved)), home);
+    let reserved_pin = pin(&mut s, reserved);
+    release(&mut s, "armed");
+    assert_eq!(
+        run(&mut s, h.pid),
+        Run::Done(Oop::small_integer(0b1_1111).unwrap()),
+        "every holder check\n{}",
+        s.transcript()
+    );
+    let receiver = s.interp.pinned()[h.receiver];
+    assert_eq!(
+        read_slot_trusted(&s.heap, receiver, 1, Trusted::primitive()).unwrap(),
+        s.interp.pinned()[reserved_pin],
+        "the first refusal signalled the reserved instance"
+    );
+    // Outside a lease the heap's refusal is the runtime's own failure, as before (D.6).
+    let (outside, _) = s.eval("Array new: (1 bitShift: 41)");
+    assert!(matches!(outside, Run::Error(_)), "{outside:?}");
+}

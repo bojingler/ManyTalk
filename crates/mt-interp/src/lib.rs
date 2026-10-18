@@ -960,7 +960,11 @@ impl Interpreter {
         exec::step(self, heap, process)
     }
 
-    /// Allocates with the process and the interpreter as roots (a GC point).
+    /// Allocates with the process and the interpreter as roots (a GC point). An allocation the
+    /// program makes under a selected allocation lease — its request carries the lease's fresh
+    /// tag — is charged to the lease tree's quota and a refusal of it is
+    /// [`AllocFault`], an exception of the allocating process (ADR-018 C.6;
+    /// `allocation::alloc_under_lease`); every other allocation costs one more comparison.
     pub fn alloc(
         &mut self,
         heap: &mut Heap,
@@ -968,6 +972,12 @@ impl Interpreter {
         request: mt_heap::AllocRequest,
     ) -> Result<Oop, VmError> {
         debug_assert!(!self.settling, "settlement must never allocate (§27.6.8)");
+        if let Some(selection) = process.authority.alloc_stack.last().copied()
+            && selection.lease.is_some()
+            && request.tag == selection.tag()
+        {
+            return self.alloc_under_lease(heap, process, request, selection);
+        }
         let worker = self.worker;
         let mut roots: [&mut dyn Roots; 2] = [process, self];
         Ok(heap.allocator(worker, &mut roots).alloc(request)?)

@@ -2191,6 +2191,51 @@ walk.**
   a copied handle unusable by another process, and the holder's inspection, `BorrowConflict`
   while selected, explicit return, faulting alias and second return.
 
+**Slice A8.3 (2026-10-18): quotas and exhaustion as an exception.**
+
+- *The quota* (C.6). The counter is the root lease's ledger record's `quota_words` (M4.0); every
+  lease of a tree records the root as its quota lease (`Ledger::set_lease_quota` at acceptance),
+  and a selection carries it (`Selection.quota`, a field added to WS-A6's context), so an
+  unquoted allocation pays one branch. The charge is made in `Interpreter::alloc`, where the size
+  is known — `alloc_tag` cannot know it —, for a request that carries the selected lease's fresh
+  tag (`alloc_under_lease`): the object's header and body words (`Ledger::charge_quota`, one lock
+  of the lease table, check and subtract in one atomic step). **A refused allocation charges
+  nothing** (WS-D4's question): the counter is not touched when it cannot cover a request, and a
+  charge the heap then refuses is refunded. The lock per quoted allocation is the simplest
+  counter M4.0's record admits; a tree with many parallel invocations contending on it would
+  move the counter beside the tables' read lock — taken only if a measurement asks for it.
+  Values the runtime completes at once and the objects it creates for the execution are never
+  charged: they take the home region's tag (A8.1).
+- *Exhaustion is an exception* (C.6, §27.6.1). `AllocFault` gains `HeapExhausted`, the heap's
+  refusal of a lease allocation (out of memory, a length beyond the heap's limit, an injected
+  failure; a missing class stays the fatal error it is). `Interpreter::primitive_error` signals
+  every `AllocFault` at the send as `ResourceExhausted` — receiver and arguments dropped, the
+  resumption value the send's value — so every primitive's allocation fault, M4.0's call sites
+  included, reaches the send through `?` and the allocating process unwinds and settles as for
+  any failure. The allocations outside primitives are the runtime's own (closures, contexts,
+  signalled exceptions, settlement's descriptions with their fallback), which take the home
+  region and are never a lease's, so the instruction loop needs no such path; an allocation the
+  runtime needs for itself stays fatal (D.6). **The reserved
+  instance** (§27.6.5) is `Process.reserved_exhaustion` (a field added to `mt-process`, traced
+  with the process): allocated in the home region when the process selects a lease, signalled
+  with `signal_existing` — no allocation of the exception — when the heap refuses, and
+  replenished at the next selection or after the next successful lease allocation (the new object
+  rooted meanwhile). Signalling still materialises the signalling `Context`, so a heap that cannot
+  hold even that ends the process through D.6; a refused large request, the common case, leaves
+  room for it. A quota failure leaves the heap free and allocates its exception in the home
+  region.
+- *Resolving a corpus request* for WS-F3.6: `Interpreter::resolve_allocation_request` reads an
+  `AllocationRequest` by position (B.1) into the tables' request — a destination from its
+  `RegionDescriptor`, a source lease from its handle, the depth and the quota — and its name; a
+  malformed one is `InvalidArgument`, a source whose holder returned it `OwnershipError`.
+- *Verification.* Rust tests: one counter for a tree, a charge it cannot cover taking nothing, a
+  refund (`mt-ledger`); executor scenarios, each also under collector stress: a request built in
+  Smalltalk with `withQuota: 100` and resolved for the acceptance, a builder and a grandchild under
+  a redelegated lease charging the one counter (68, then 36 words left), refused allocations
+  caught as `ResourceExhausted` and charging nothing, allocations outside the lease uncharged; a
+  heap refusal under an unquoted lease signalling exactly the instance reserved at selection, a
+  second refusal a fresh one, and the same request outside a lease ending the process as before.
+
 ## Implementation notes (WS-D4, round 1, 2026-10-18)
 
 WS-D4 branched from M4.0 (e26a62b) and builds the harness side of I and M: occurrence-qualified

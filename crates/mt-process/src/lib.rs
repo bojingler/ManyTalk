@@ -305,6 +305,11 @@ pub struct Process {
     /// (ADR-018 A.4, F.3), fixed when the invocation materialises; `None` for every other
     /// process. A fork keeps [`child`](Self::child) instead, and its record names the scope.
     pub invocation: Option<(ScopeIdx, u32)>,
+    /// The `ResourceExhausted` an allocation lease's holder keeps reserved for the heap's refusal
+    /// of an allocation under the lease (ADR-018 C.6, §27.6.5): allocated in the home region when
+    /// the process selects a lease, signalled without allocating it when the heap refuses, and
+    /// replenished after use; `Oop::NULL` when none is held.
+    pub reserved_exhaustion: Oop,
     generation: u64,
 }
 
@@ -335,6 +340,7 @@ impl Process {
             transfer_endpoint: None,
             turn: None,
             invocation: None,
+            reserved_exhaustion: Oop::NULL,
             generation: 0,
         }
     }
@@ -626,6 +632,9 @@ impl Roots for Process {
         for h in &mut self.handlers {
             visitor(&mut h.exception);
         }
+        if !self.reserved_exhaustion.is_null() {
+            visitor(&mut self.reserved_exhaustion);
+        }
         if let ProcessState::Finished(v) = &mut self.state {
             visitor(v);
         }
@@ -909,5 +918,20 @@ mod tests {
         assert!(second.accept(), "the other member still receives it");
         let mut late = Cancellation::sticky(word);
         assert!(late.accept(), "a member that polls later sees the request");
+    }
+
+    #[test]
+    fn a_reserved_exhaustion_is_a_root_while_held() {
+        // ADR-018 C.6 (WS-A8): the ResourceExhausted a lease holder keeps reserved is traced
+        // with the process while it is held, and nothing is visited for it otherwise.
+        let mut p = process();
+        let mut seen = Vec::new();
+        p.trace(&mut |o| seen.push(*o));
+        let without = seen.len();
+        p.reserved_exhaustion = Oop::small_integer(42).unwrap();
+        seen.clear();
+        p.trace(&mut |o| seen.push(*o));
+        assert_eq!(seen.len(), without + 1);
+        assert!(seen.contains(&Oop::small_integer(42).unwrap()));
     }
 }

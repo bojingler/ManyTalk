@@ -174,6 +174,9 @@ impl Interpreter {
                     sequential: false,
                 },
             );
+            // The tree's quota (C.6): the counter in the root, a reference to it in the others.
+            self.ledger
+                .set_lease_quota(lease, request.quota_root, request.quota.unwrap_or(0));
             set.leases.push((lease, request.holder));
         }
         set
@@ -235,6 +238,80 @@ impl Interpreter {
         Ok(handle)
     }
 
+    /// Resolves the corpus `AllocationRequest` value `request` (`mt_core::layout::
+    /// allocation_request`, read by position as the plan resolver reads a `CapturePlan`; ADR-018
+    /// B.1) for the designated holder `holder`: the tables' request — a destination region from
+    /// its `RegionDescriptor`, or a source lease from its `AllocationLease` handle, with the
+    /// requested depth and quota — and the Symbol naming the lease in the plan, which the caller
+    /// keeps rooted (names are unique within a plan, C.1: the caller's check). A malformed request
+    /// is `InvalidArgument`; a source handle whose lease its holder returned is `OwnershipError`.
+    /// Reads only the request's own fields (a value) and the handle's runtime slots; validates
+    /// nothing about authority, which acceptance does (C.1).
+    pub fn resolve_allocation_request(
+        &self,
+        heap: &Heap,
+        holder: Pid,
+        request: Oop,
+    ) -> Result<(AllocationGrantRequest, Oop), AllocationRefusal> {
+        use mt_authority::AllocationRefusalKind as K;
+        use mt_core::layout::{allocation_request as ar, region_descriptor_object as rd};
+        let malformed = |reason| AllocationRefusal {
+            kind: K::InvalidArgument,
+            request: 0,
+            reason,
+        };
+        if !self.is_instance_of_well_known(heap, request, well_known_classes::ALLOCATION_REQUEST)
+            || heap.len(request) < ar::SLOT_COUNT
+        {
+            return Err(malformed(
+                "an allocation plan entry is an AllocationRequest",
+            ));
+        }
+        let field = |i| rt_slot(heap, request, i).unwrap_or(Oop::NULL);
+        let nil = self.nil;
+        let name = field(ar::NAME);
+        if !self.is_instance_of_well_known(heap, name, well_known_classes::SYMBOL) {
+            return Err(malformed("an allocation request is named by a Symbol"));
+        }
+        let number = |oop: Oop| -> Result<Option<i64>, AllocationRefusal> {
+            if oop == nil || oop.is_null() {
+                return Ok(None);
+            }
+            match oop.small_integer_value() {
+                Some(n) if n >= 0 => Ok(Some(n)),
+                _ => Err(malformed(
+                    "a depth or a quota is a non-negative Integer or nil",
+                )),
+            }
+        };
+        let depth = number(field(ar::DEPTH))?;
+        let quota = number(field(ar::QUOTA))?;
+        let destination = field(ar::DESTINATION);
+        let source = field(ar::SOURCE);
+        let mut resolved = if destination != nil && !destination.is_null() {
+            let id = (heap.len(destination) > rd::REGION_ID)
+                .then(|| rt_slot(heap, destination, rd::REGION_ID).ok())
+                .flatten()
+                .and_then(|id| id.small_integer_value())
+                .and_then(|id| u32::try_from(id).ok())
+                .ok_or(malformed("the destination is a RegionDescriptor"))?;
+            AllocationGrantRequest::into(holder, mt_authority::RegionId(id))
+        } else {
+            let handle = self.allocation_lease_of(heap, source).ok_or(malformed(
+                "a request names a destination or a source AllocationLease",
+            ))?;
+            let lease = handle.lease.ok_or(AllocationRefusal {
+                kind: K::Category(mt_core::ErrorCategory::OwnershipError),
+                request: 0,
+                reason: "the source allocation lease has returned (§4.22.3)",
+            })?;
+            AllocationGrantRequest::from_lease(holder, lease)
+        };
+        resolved.depth = depth.map(|d| u32::try_from(d).unwrap_or(u32::MAX));
+        resolved.quota = quota.map(|q| q as u64);
+        Ok((resolved, name))
+    }
+
     /// What `oop` names as an `AllocationLease` handle, or `None` when it is not one.
     pub fn allocation_lease_of(&self, heap: &Heap, oop: Oop) -> Option<LeaseHandle> {
         if !oop.is_reference()
@@ -287,6 +364,7 @@ impl Interpreter {
             region: record.region,
             subdivision: record.fresh,
             lease: Some(lease),
+            quota: record.quota,
         })
     }
 
@@ -423,6 +501,10 @@ pub(crate) fn select_lease(
             );
         }
     };
+    // The holder keeps a ResourceExhausted reserved while it allocates under a lease (C.6): one
+    // allocation now, in its home region, before anything it allocates can fail. A heap too full
+    // for it does not refuse the selection: the reserve is retried after the next allocation.
+    let _ = interp.reserve_exhaustion(heap, process);
     process.authority.set_selection(Some(selection));
     let authority = call.arg(process, 0);
     match process.alloc_authorities.last_mut() {
@@ -431,6 +513,16 @@ pub(crate) fn select_lease(
     }
     interp.epoch_store_hook(0);
     Ok(crate::PrimResult::Return(call.receiver(process)))
+}
+
+/// The words an allocation takes in the heap — its header and its body — which a lease's quota
+/// counts (ADR-018 C.6).
+fn request_words(request: &AllocRequest) -> u64 {
+    let body = match request.format {
+        mt_core::Format::Bytes => request.len.div_ceil(8),
+        _ => request.len,
+    };
+    (mt_heap::HEADER_WORDS + body) as u64
 }
 
 impl Interpreter {
@@ -463,8 +555,117 @@ impl Interpreter {
                     mt_process::FaultCompletion::PushValue,
                 )
             }
+            // C.6: exhaustion under a lease is an exception of the allocating process, which
+            // unwinds, runs its cleanups and settles as for any failure (§27.6.1).
+            VmError::AllocFault(fault) => {
+                process.stack.truncate(base - 1);
+                let reserved = match fault {
+                    AllocFault::HeapExhausted => {
+                        std::mem::replace(&mut process.reserved_exhaustion, Oop::NULL)
+                    }
+                    AllocFault::QuotaExceeded | AllocFault::TagSpaceExhausted => Oop::NULL,
+                };
+                if reserved.is_null() {
+                    // A quota leaves the heap free: the exception is allocated in the home
+                    // region (C.2), which the runtime's exceptions always are.
+                    let message = match fault {
+                        AllocFault::QuotaExceeded => {
+                            "the allocation lease tree's quota is spent (ADR-018 C.6)"
+                        }
+                        AllocFault::HeapExhausted => {
+                            "the heap refused an allocation under an allocation lease (ADR-018 C.6)"
+                        }
+                        AllocFault::TagSpaceExhausted => "the tag space is exhausted (ADR-018 G.3)",
+                    };
+                    return self.signal_well_known(
+                        heap,
+                        process,
+                        well_known_classes::RESOURCE_EXHAUSTED,
+                        message,
+                        mt_process::FaultCompletion::PushValue,
+                    );
+                }
+                self.signal_existing(
+                    heap,
+                    process,
+                    reserved,
+                    mt_process::FaultCompletion::PushValue,
+                )
+            }
             other => crate::Step::Error(other),
         }
+    }
+
+    /// The lease branch of [`Interpreter::alloc`] (ADR-018 C.6): an allocation the program makes
+    /// under the selected allocation lease `selection`. Its words — header and body — are charged
+    /// to the tree's quota first, when the tree has one (`QuotaExceeded`, nothing charged and
+    /// nothing allocated, when the counter cannot cover them); a refusal by the heap gives the
+    /// charge back and is `HeapExhausted`. Both are exceptions of the allocating process
+    /// ([`primitive_error`](Self::primitive_error)), never fatal. After a successful allocation a
+    /// holder that has used its reserved `ResourceExhausted` gets a new one (C.6: "replenished
+    /// after use"), allocated in the home region with the new object rooted meanwhile.
+    pub(crate) fn alloc_under_lease(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        request: AllocRequest,
+        selection: Selection,
+    ) -> Result<Oop, VmError> {
+        let words = request_words(&request);
+        if let Some(root) = selection.quota
+            && !self.ledger.charge_quota(root, words)
+        {
+            return Err(AllocFault::QuotaExceeded.into());
+        }
+        let worker = self.worker;
+        let allocated = {
+            let mut roots: [&mut dyn mt_heap::Roots; 2] = [process, self];
+            heap.allocator(worker, &mut roots).alloc(request)
+        };
+        let object = match allocated {
+            Ok(object) => object,
+            Err(mt_heap::AllocError::NoSuchClass(class)) => {
+                return Err(mt_heap::AllocError::NoSuchClass(class).into());
+            }
+            Err(_) => {
+                if let Some(root) = selection.quota {
+                    self.ledger.refund_quota(root, words);
+                }
+                return Err(AllocFault::HeapExhausted.into());
+            }
+        };
+        if process.reserved_exhaustion.is_null() {
+            let mark = self.scratch.len();
+            self.scratch.push(object);
+            // A failure to replenish leaves the holder without a reserved instance until a
+            // later allocation succeeds; the exception is then allocated when it is signalled.
+            let _ = self.reserve_exhaustion(heap, process);
+            let object = self.scratch[mark];
+            self.scratch.truncate(mark);
+            return Ok(object);
+        }
+        Ok(object)
+    }
+
+    /// Gives `process` its reserved `ResourceExhausted` when it holds none (ADR-018 C.6,
+    /// §27.6.5): allocated in its home region, before it can need it.
+    pub fn reserve_exhaustion(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+    ) -> Result<(), VmError> {
+        if !process.reserved_exhaustion.is_null() {
+            return Ok(());
+        }
+        let class = self.require_class(well_known_classes::RESOURCE_EXHAUSTED)?;
+        let exception = self.new_exception(
+            heap,
+            process,
+            class,
+            "the heap refused an allocation under an allocation lease (ADR-018 C.6)",
+        )?;
+        process.reserved_exhaustion = exception;
+        Ok(())
     }
 }
 

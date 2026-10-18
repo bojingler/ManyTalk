@@ -12,6 +12,11 @@ doesNotUnderstand: message, the capability objects of a region created there, th
 completes at once — stay in my holder's own region (ADR-018 C.2), so nothing that holds the
 holder's private state becomes destination-owned.
 
+An allocation in allocateDuring: that the tree's quota cannot cover, or that the heap refuses,
+signals ResourceExhausted in the allocating process — an exception like any other, which a
+handler may catch and after which cleanups run as usual (ADR-018 C.6); for the heap's refusal the
+holder keeps one instance reserved, allocated when it selects me.
+
 I may be redelegated as deep as remainingRedelegationDepth says (AllocationRequest fromLease:,
 §4.22): the leases issued beneath me return first, and when one returns its fresh objects
 consolidate into mine, the outermost into the destination and its owner (§4.22.6), without
