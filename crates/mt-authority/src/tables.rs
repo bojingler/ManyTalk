@@ -762,6 +762,36 @@ mod tests {
     }
 
     #[test]
+    fn turn_authority_admits_the_turns_actor_only() {
+        // ADR-017 A.3, §14.1: a turn's context admits its actor's regions; no other context
+        // does, and a reference grants nothing (the tables never see one).
+        let mut t = AuthorityTables::new();
+        let home = t.create_region(Domain::Actor(4));
+        let other = t.create_region(Domain::Actor(5));
+        let owned = t.create_region(Domain::Process(9));
+        let (home_tag, other_tag) = (t.root_tag(home), t.root_tag(other));
+        let turn = AuthorityContext::for_turn(9, home, SubdivisionId(home_tag.0), 4);
+        assert_eq!(t.check(&turn, home_tag, Access::Write), Ok(()));
+        assert_eq!(
+            t.check(&turn, other_tag, Access::Read),
+            Err(AccessFault::Ownership),
+            "another actor's region"
+        );
+        let plain = AuthorityContext::new(9, owned, SubdivisionId(t.root_tag(owned).0));
+        assert_eq!(
+            t.check(&plain, home_tag, Access::Read),
+            Err(AccessFault::Ownership),
+            "a process outside the turn, even with the turn's pid"
+        );
+        // Structural operations follow the principal (§14.3: a turn seals for a transfer out).
+        assert!(t.owns(&turn, home) && !t.owns(&turn, other) && !t.owns(9, home));
+        assert_eq!(t.seal(9, home), Err(ErrorCategory::OwnershipError));
+        assert!(t.seal(&turn, home).is_ok());
+        assert_eq!(Principal::of(&turn).domain(), Domain::Actor(4));
+        assert_eq!(Principal::process(9).domain(), Domain::Process(9));
+    }
+
+    #[test]
     fn process_regions_take_dynamic_tags_in_order() {
         let mut t = AuthorityTables::new();
         let a = t.create_region(Domain::Process(1));

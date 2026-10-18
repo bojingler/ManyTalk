@@ -1,0 +1,226 @@
+"The actor protocol of Kernel-Actors (ADR-017 I, L; spec §13–15): spawning, one-way sends in
+acceptance order, a fresh process per turn, exclusion that survives waits, requests, reporting.
+The behaviours are ActorTestRecorder actors that log what their turns do into a SharedStorage
+(cell 1 the count), so a test reads the order of turns without asking the actor. The rows of
+the stage-3 plan are WS-D3's Conformance-Actors (round 2); the tests here are the first versions
+of F-34.3-007, F-34.3-113 and F-34.3-115 and run under both executors (manytalk test and manytalk
+test --parallel): a test that must see a turn waiting polls RuntimeDiagnostics processes."
+Class {
+	#name : #ActorTest,
+	#superclass : #TestCase,
+	#category : 'Kernel-Tests'
+}
+
+{ #category : #support }
+ActorTest >> newLog [
+	"A log for ActorTestRecorder: cell 1 counts the entries that follow it."
+	^ SharedStorage size: 64 initial: 0
+]
+
+{ #category : #support }
+ActorTest >> entriesOf: aLog [
+	"The logged entries, oldest first."
+	| count |
+	count := aLog at: 1.
+	^ (2 to: count + 1) collect: [ :i | aLog at: i ]
+]
+
+{ #category : #support }
+ActorTest >> recorderOn: aLog named: aString [
+	"A recorder actor logging into aLog; answers its reference."
+	^ (Actor spawn: ActorTestRecorder with: (ActorSpec build: [ :spec | spec name: aString; arguments: aLog ])) reference
+]
+
+{ #category : #support }
+ActorTest >> waitUntil: aBlock [
+	"Yield until aBlock answers true (another worker or process makes progress meanwhile)."
+	1 to: 200000 do: [ :i |
+		aBlock value ifTrue: [ ^ self ].
+		Processor yield ].
+	self fail: 'the awaited condition never held'
+]
+
+{ #category : #support }
+ActorTest >> isProcessNamed: aString waitingOn: aKind [
+	"Whether a process named aString — an actor's turn carries the actor's name — is parked on
+	a wait of aKind (RuntimeDiagnostics processes rows: { pid. name. band. state. waitKind.
+	steps. pool })."
+	^ RuntimeDiagnostics processes anySatisfy: [ :row |
+		(row at: 2) = aString and: [ (row at: 4) == #waiting and: [ (row at: 5) == aKind ] ] ]
+]
+
+{ #category : #tests }
+ActorTest >> testSpawnAnswersAControlAndASharedReference [
+	| control reference |
+	control := Actor spawn: ActorTestRecorder with: (ActorSpec named: 'spawned').
+	reference := control reference.
+	self assert: (control isKindOf: ActorControl).
+	self assert: (reference isKindOf: ActorReference).
+	self assert: control reference == reference.
+	self assert: #accepting equals: reference state.
+	self assert: #accepting equals: control state.
+	self assert: reference isAccepting.
+	self assert: 'spawned' equals: reference name.
+	self assert: (Actor spawn: ActorTestRecorder) reference name isNil.
+	"The reference crosses boundaries; the owner-bound control does not (ADR-011 C.5)."
+	self assert: reference == ([ reference ] future value).
+	self should: [ [ control ] future ] raise: BoundaryViolation
+]
+
+{ #category : #tests }
+ActorTest >> testSendsRunInAcceptanceOrder [
+	"§15.3: the sends of one process to one actor keep its program order."
+	| log recorder |
+	log := self newLog.
+	recorder := self recorderOn: log named: 'ordered'.
+	self assert: recorder == (recorder send: #note: with: #one).
+	recorder send: #note: with: #two.
+	recorder send: #note: with: #three.
+	(recorder request: #yourself) value.
+	self assert: #(#one #two #three) equals: (self entriesOf: log) asArray
+]
+
+{ #category : #tests }
+ActorTest >> testWaitingTurnKeepsExclusion [
+	"F-34.3-007: a turn that waits on a future keeps the actor's exclusion — a message accepted
+	meanwhile starts only after the waiting turn ended (§13.1)."
+	| log flag recorder gate |
+	log := self newLog.
+	flag := SharedStorage size: 1 initial: 0.
+	recorder := self recorderOn: log named: 'waiter'.
+	gate := [ [ (flag at: 1) = 0 ] whileTrue: [ Processor yield ]. #open ] future.
+	recorder send: #waitOn: with: gate.
+	recorder send: #note: with: #second.
+	self waitUntil: [ self isProcessNamed: 'waiter' waitingOn: #future ].
+	self deny: ((self entriesOf: log) includes: #second).
+	flag at: 1 put: 1.
+	(recorder request: #yourself) value.
+	self assert: #(#waitStarted #waitEnded #second) equals: (self entriesOf: log) asArray
+]
+
+{ #category : #tests }
+ActorTest >> testTurnParkedOnARequestKeepsExclusion [
+	"F-34.3-113 (first version): a turn parked on a request to another actor keeps its actor's
+	exclusion until the request completes and the turn ends."
+	| log flag asker busy |
+	log := self newLog.
+	flag := SharedStorage size: 1 initial: 0.
+	asker := self recorderOn: log named: 'asker'.
+	busy := self recorderOn: nil named: 'busy'.
+	busy send: #holdUntil: with: flag.
+	asker send: #ask: with: busy.
+	asker send: #note: with: #later.
+	self waitUntil: [ self isProcessNamed: 'asker' waitingOn: #future ].
+	self deny: ((self entriesOf: log) includes: #later).
+	flag at: 1 put: 1.
+	(asker request: #yourself) value.
+	self assert: #(#askStarted #askEnded #later) equals: (self entriesOf: log) asArray
+]
+
+{ #category : #tests }
+ActorTest >> testLaterMessageRunsInAFreshProcess [
+	"F-34.3-115: a later-message continuation runs in a fresh process — other pid and Process
+	identity, no handler of the earlier turn, the process-local default, no dynamic binding of
+	the earlier turn (§13.2–13.3, §15.9.4)."
+	| log recorder first second |
+	log := self newLog.
+	recorder := self recorderOn: log named: 'continuing'.
+	first := (recorder request: #process) value.
+	second := (recorder request: #process) value.
+	self deny: first == second.
+	self deny: first isActiveProcess.
+	recorder send: #catchAroundLater.
+	self settle: recorder.
+	recorder send: #setLocalThenLater.
+	self settle: recorder.
+	recorder send: #bindThenLater.
+	self settle: recorder.
+	self assert: #(#handlerTurnEnded #laterStarted #default #unbound) equals: (self entriesOf: log) asArray
+]
+
+{ #category : #support }
+ActorTest >> settle: anActorReference [
+	"Two request round trips: after the first, every message sent before it has ended its
+	turn; after the second, so has every message those turns sent to the actor."
+	(anActorReference request: #yourself) value.
+	(anActorReference request: #yourself) value
+]
+
+{ #category : #tests }
+ActorTest >> testCurrentActorInsideAndOutsideATurn [
+	| recorder |
+	recorder := self recorderOn: nil named: 'current'.
+	self assert: Actor current isNil.
+	self should: [ Actor currentControl ] raise: OwnershipError.
+	self assert: recorder == (recorder request: #currentActor) value.
+	self assert: (recorder request: #controlMatches) value.
+	"A method that answers self answers the actor's reference (ADR-017 C.5)."
+	self assert: recorder == (recorder request: #yourself) value
+]
+
+{ #category : #tests }
+ActorTest >> testArgumentsMustBeAdmissible [
+	"§15.1, §34.1: a message carries deeply shareable values, actor references and protocol
+	objects; a process-owned object or an ordinary block is refused before acceptance."
+	| log recorder |
+	log := self newLog.
+	recorder := self recorderOn: log named: 'strict'.
+	self should: [ recorder send: #note: with: (Array new: 2) ] raise: BoundaryViolation.
+	self should: [ recorder send: #note: with: [ 3 ] ] raise: BoundaryViolation.
+	self should: [ recorder send: #note: with: (OrderedCollection new) ] raise: BoundaryViolation.
+	self should: [ recorder send: #note:with: with: 1 ] raise: InvalidArgument.
+	recorder send: #note: with: #accepted.
+	recorder send: #note: with: recorder.
+	(recorder request: #yourself) value.
+	self assert: 2 equals: (self entriesOf: log) size.
+	self assert: recorder == ((self entriesOf: log) at: 2)
+]
+
+{ #category : #tests }
+ActorTest >> testSpecIsValidated [
+	self should: [ Actor spawn: ActorTestRecorder with: (ActorSpec build: [ :spec | spec capacity: 0 ]) ] raise: InvalidArgument.
+	self should: [ Actor spawn: ActorTestRecorder with: (ActorSpec build: [ :spec | spec admission: #maybe ]) ] raise: InvalidArgument.
+	self should: [ Actor spawn: ActorTestRecorder with: (ActorSpec build: [ :spec | spec priority: 7 ]) ] raise: InvalidArgument.
+	self should: [ Actor spawn: ActorTestRecorder with: (ActorSpec build: [ :spec | spec reporter: 3 ]) ] raise: InvalidArgument.
+	self should: [ Actor spawn: ActorTestRecorder with: (ActorSpec build: [ :spec | spec arguments: (Array new: 1) ]) ] raise: BoundaryViolation.
+	self should: [ Actor spawn: ActorTestRecorder with: 3 ] raise: InvalidArgument
+]
+
+{ #category : #tests }
+ActorTest >> testOneWayFailureGoesToTheReporter [
+	"§15.4: a failed one-way turn is reported to the actor's reporter, never to the sender; the
+	actor stays available (no supervision, ADR-017 open question 3)."
+	| reports collector failing |
+	reports := self newLog.
+	collector := self recorderOn: reports named: 'collector'.
+	failing := (Actor spawn: ActorTestRecorder with: (ActorSpec build: [ :spec | spec name: 'failing'; reporter: collector ])) reference.
+	failing send: #fail.
+	self assert: failing == (failing request: #yourself) value.
+	(collector request: #yourself) value.
+	self assert: #(#failed #fail) equals: (self entriesOf: reports) asArray.
+	self assert: #accepting equals: failing state
+]
+
+{ #category : #tests }
+ActorTest >> testRequestsAnswerReplies [
+	"§15.5: a request answers a Task whose observation is the reply future."
+	| log recorder task |
+	log := self newLog.
+	recorder := self recorderOn: log named: 'replying'.
+	task := recorder request: #note: with: #asked.
+	self assert: (task isKindOf: Task).
+	self assert: recorder == task value.
+	self assert: task observation isCompleted.
+	self should: [ (recorder request: #fail) value ] raise: Error.
+	self assert: (recorder request: #fail) awaitOutcome isFailed
+]
+
+{ #category : #tests }
+ActorTest >> testInitFailureTerminatesTheActor [
+	"ADR-017 E.1: an init failure closes the actor; it terminates and later sends fail before
+	acceptance (§15.8)."
+	| actor |
+	actor := (Actor spawn: ActorTestFailingInit) reference.
+	self waitUntil: [ actor isTerminated ].
+	self should: [ actor send: #yourself ] raise: ActorUnavailable
+]

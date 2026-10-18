@@ -562,3 +562,73 @@ fn a_queued_task_moves_into_its_new_band() {
         21
     );
 }
+
+/// ADR-017 C (slice A4.1): messages to an actor run as turns in acceptance order, one at a time,
+/// each settling like a child — the debug guards of settlement are armed here too — and a
+/// request's reply is published into its future. Every message record is freed once its turn
+/// settled; the actor stays, idle. The trace shows the turns' entry and exit checkpoints in
+/// order.
+#[test]
+fn actor_turns_run_in_acceptance_order_and_free_their_records() {
+    let mut s = Session::open(1, None);
+    assert_eq!(
+        s.int(
+            "| a | a := (Actor spawn: OrderedCollection) reference. a send: #add: with: 3. \
+             a send: #add: with: 4. ((a request: #size) value * 10) + (a request: #first) value"
+        ),
+        23
+    );
+    assert_eq!(s.interp.ledger.counts().children, 0);
+    assert_eq!(s.interp.ledger.actor_count(), 1);
+    let trace = s.trace();
+    let started = trace.iter().filter(|n| *n == "actorTurnStarted").count();
+    let ended = trace.iter().filter(|n| *n == "actorTurnEnded").count();
+    assert_eq!((started, ended), (5, 5), "{trace:?}");
+    let first_end = trace.iter().position(|n| n == "actorTurnEnded").unwrap();
+    let second_start = trace
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| *n == "actorTurnStarted")
+        .nth(1)
+        .unwrap()
+        .0;
+    assert!(first_end < second_start, "one turn at a time: {trace:?}");
+}
+
+/// The host-side send of ADR-017 J (`Executor::send_to_actor`): accepted like a one-way send,
+/// the turn runs under the executor's loop; a wrong arity accepts nothing.
+#[test]
+fn the_host_sends_one_way_messages_to_an_actor() {
+    let mut s = Session::open(1, None);
+    let (run, _) = s.eval("(Actor spawn: OrderedCollection) reference");
+    let Run::Done(reference) = run else {
+        panic!("{run:?}");
+    };
+    s.interp.pinned().push(reference);
+    let five = Oop::small_integer(5).unwrap();
+    let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+    assert_eq!(
+        executor.send_to_actor(reference, "add:", &[five]),
+        Ok(Ok(()))
+    );
+    assert_eq!(
+        executor.send_to_actor(reference, "add:", &[]),
+        Ok(Err(mt_interp::actors::Undelivered::Inadmissible))
+    );
+    let nil = executor.interp.nil();
+    assert_eq!(executor.run_all(Some(10_000_000)), Run::Done(nil));
+    let reference = executor.interp.pinned_roots()[0];
+    let aid = executor
+        .interp
+        .actor_of_reference(executor.heap, reference)
+        .expect("an actor");
+    assert_eq!(
+        executor
+            .interp
+            .ledger
+            .with_actor(aid, |r| (r.turns, r.is_idle())),
+        Some((2, true)),
+        "the init turn and the host's message ran"
+    );
+    assert_eq!(executor.interp.ledger.counts().children, 0);
+}

@@ -529,6 +529,13 @@ once 0.1.0 is cut at milestone M7.
     `Recipient::Actor`; the `FaultOperation`s `actorSpawn`, `actorSend`, `actorTurn`; the corpus
     package `Kernel-Actors` and `RuntimeDiagnostics actors`/`waitChains`, with the eleven actor
     primitives registered and failing until their slices.
+  - *A4.1 spawn, one-way sends and turns.* `Actor spawn:`/`spawn:with:` (home region, init turn
+    creating the behaviour), `send:` and `request:` with their variants (arguments validated for
+    the actor, accepted under the actor's lock, FIFO), a fresh turn process per message with turn
+    authority over the actor's regions and the actor's name, exclusion that survives every wait,
+    `Actor current`/`currentControl`, failure reports to the actor's reporter
+    (`ActorFailureReport`), `Executor::send_to_actor`; `ActorTest` (11) and Rust tests for turn
+    order, host-side sends and turn authority.
 
 ### Changed
 

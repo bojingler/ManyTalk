@@ -230,7 +230,11 @@ listener become actors (ADR-014 §5), the listener with a clean stop.
 WS-A4 builds the actor core slice by slice: the vocabulary (A4.0) is `mt_ledger::actors` (the
 actor table beside the child records), `AuthorityContext.actor` with `Principal` in
 `mt-authority`, `Process.turn`, the actor layouts of runtime layout version 3 and the corpus
-package `Kernel-Actors`.
+package `Kernel-Actors`. Turns (A4.1) live in `mt_interp::actors`: a message accepted while its
+actor is idle starts at once in its sender's primitive (`start_turn`), a turn's settlement ends
+with `finish_turn` on the settling worker, which reports a failed one-way turn and starts the next
+queued message there; the actor primitives are implemented beside that machinery and registered
+by `mt-facilities`.
 
 ## 5. Transactions (ADR-006)
 

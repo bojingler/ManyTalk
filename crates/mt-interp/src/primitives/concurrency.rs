@@ -63,7 +63,7 @@ impl Interpreter {
     /// Signals an instance of the global class `name` (or fails when the image lacks it) after
     /// dropping the primitive's receiver and arguments; the resumption value, if any, becomes
     /// the value of the send.
-    fn signal_from_primitive(
+    pub(crate) fn signal_from_primitive(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,

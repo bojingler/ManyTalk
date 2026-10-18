@@ -46,6 +46,15 @@
 //! `RESULT`, the child record settles into the handle, and the terminated process's own
 //! endpoints are abandoned (§4.20.4) — a `Ready` unit goes to managed discard through
 //! `AuthorityTables::discard` — with their records freed once their producers have settled.
+//!
+//! # Turns (ADR-017 C.4)
+//!
+//! A turn of an actor settles exactly as a child, with two rules at result assembly: the init
+//! turn's result becomes the actor's behaviour, and a one-way turn's result is dropped without
+//! validation (nobody observes it); a request's reply is validated like a future's. After
+//! settlement proper and the slot's release, `Interpreter::finish_turn` reports a failed one-way
+//! turn, closes the actor after a failed init turn, and starts the next queued message on this
+//! worker (`mt_interp::actors`).
 
 use std::sync::Arc;
 use std::sync::atomic::Ordering;
@@ -63,8 +72,8 @@ use mt_core::{
 };
 use mt_heap::{AllocRequest, Heap, Roots};
 use mt_ledger::{
-    ChildInit, EndpointState, MinimalFailure, Plan, Reason, Recipient as EndpointRecipient,
-    ResultMode, Settled, WaitList, flags as failure_flags,
+    ChildInit, EndpointState, MessageKind, MinimalFailure, Plan, Reason,
+    Recipient as EndpointRecipient, ResultMode, Settled, WaitList, flags as failure_flags,
 };
 use mt_process::{Process, Termination, WaitReason};
 use mt_sched::{Reach, Scheduler, SlotState};
@@ -329,6 +338,30 @@ impl<'vm> Executor<'vm> {
         self.interp.world_outcomes().remove(&pid.0);
         self.sched.spawn(process, band, PoolId::DEFAULT);
         Ok(pid)
+    }
+
+    /// A one-way send from the host to the actor `reference` names (ADR-017 J: `manytalk serve`
+    /// stops the web listener with `#stop`): the admission sequence of B.2 with the host as the
+    /// sender, `args` admissible for the actor and as many as `selector` takes. A full mailbox
+    /// refuses (the host never waits); an idle actor's turn starts at once and runs under this
+    /// executor's loop. Answers why nothing was accepted, if nothing was.
+    pub fn send_to_actor(
+        &mut self,
+        reference: Oop,
+        selector: &str,
+        args: &[Oop],
+    ) -> Result<Result<(), crate::actors::Undelivered>, VmError> {
+        let Some(aid) = self.interp.actor_of_reference(self.heap, reference) else {
+            return Ok(Err(crate::actors::Undelivered::Unavailable));
+        };
+        let Some(selector) = self.interp.symbol_named(self.heap, selector) else {
+            return Err(VmError::MissingSelector("the selector of a host-side send"));
+        };
+        if self.interp.selector_arity(self.heap, selector)? != args.len() {
+            return Ok(Err(crate::actors::Undelivered::Inadmissible));
+        }
+        self.interp
+            .deliver_actor_message(self.heap, &mut [], aid, selector, args, Pid(0))
     }
 
     /// Takes a settled process out of its slot so the host can re-arm it
@@ -604,6 +637,7 @@ impl<'vm> Executor<'vm> {
         let settled = with_payload(settled, self.interp.scratch[mark]);
         let raw = with_raw_oop(raw, self.interp.scratch[mark + 1]);
         self.interp.scratch.truncate(mark);
+        let turn = process.turn.zip(process.child);
         if let Some(idx) = process.child {
             if let Some(ep) = process.transfer_endpoint {
                 self.settle_endpoint(ep, &settled);
@@ -632,6 +666,23 @@ impl<'vm> Executor<'vm> {
         } else {
             // A child: its handle carries the outcome; the process and its slot go.
             drop(process);
+            // The turn end (ADR-017 C.4), outside every zone: a failure is reported, the next
+            // queued message starts on this worker. Nothing allocated since the outcome was
+            // assembled, so its description is still valid here. It runs before the slot is
+            // forgotten: the slot still reads `Running` while the next turn is materialised, so
+            // a deadlock check that stops the world at one of these allocations sees progress
+            // instead of an actor whose next turn exists nowhere yet (ADR-011 A.2).
+            if let Some((turn, idx)) = turn {
+                let failure = match settled {
+                    Settled::Failed(description, _) => Some(description),
+                    Settled::Succeeded(_) | Settled::Cancelled(_) => None,
+                };
+                if let Err(error) = self.interp.finish_turn(self.heap, pid, turn, idx, failure) {
+                    self.interp
+                        .host_mut()
+                        .report_unhandled(&format!("actor turn end failed: {error}"));
+                }
+            }
             self.sched.forget_settled(pid);
         }
     }
@@ -639,6 +690,24 @@ impl<'vm> Executor<'vm> {
     /// Result assembly (C.3, F): the outcome to settle, or a checkpoint hold.
     fn assemble(&mut self, pid: Pid, process: &mut Process, raw: &Step) -> Assembled {
         let origin = pid.0;
+        // ADR-017 C.4: the init turn's result is the behaviour, a one-way turn's result is
+        // observed by nobody; a request's reply is validated below like a future's result.
+        if let (Some(turn), Step::Done(v)) = (process.turn, raw) {
+            match turn.kind {
+                MessageKind::Init => {
+                    let behaviour = *v;
+                    self.interp.ledger.with_actor(turn.actor, |r| {
+                        r.behaviour = behaviour;
+                        r.initialized = true;
+                    });
+                    return Assembled::Settled(Settled::Succeeded(self.interp.nil));
+                }
+                MessageKind::Send => {
+                    return Assembled::Settled(Settled::Succeeded(self.interp.nil));
+                }
+                MessageKind::Request => {}
+            }
+        }
         let result_mode = match (process.child, process.transfer_endpoint) {
             (Some(_), Some(ep)) => ResultMode::Transfer(ep),
             _ => ResultMode::Repeated,

@@ -733,6 +733,54 @@ Departures:
   order shows exclusion all the same: a later turn's `#actorTurnStarted` follows the earlier
   turn's `#actorTurnEnded`.
 
+### A4.1 spawn, one-way sends and turns
+
+- **`mt_interp::actors`** holds the machinery the executor and the primitives share: the
+  `ActorSymbols` (resolved from the image, interned before an acceptance when missing), the
+  message objects, `start_turn` (C.1), `finish_turn` (C.4), `close_actor` (E.2, completed in
+  A4.3), `report` (C.6) and `deliver_actor_message`, the runtime-side one-way send that reports
+  and host-side sends use. `Executor::settle` applies the turn rules at result assembly (the init
+  turn's result becomes the behaviour, a one-way turn's result is not validated) and calls
+  `finish_turn` after settlement proper.
+- **Primitives**: `actorSpawn`, `actorSend` (one-way and request), `actorState`, `actorName`,
+  `actorControlReference`, `actorCurrent`, `actorCurrentControl`, `actorMessageRun`.
+- **`Executor::send_to_actor`** (J's host-side send) is in: cheap on top of
+  `deliver_actor_message`, so WS-E4's clean stop of `manytalk serve` has its entry point.
+- **Tests**: `Kernel-Tests.ActorTest` (11 tests: spawn and reference identity, acceptance order,
+  F-34.3-007's waiting turn, F-34.3-113's turn parked on another actor (without the diagnostics
+  leg, A4.5), F-34.3-115's later-message continuation, `Actor current`, argument admissibility,
+  spec validation, reporting, request replies, init failure), green over 200 reference seeds and
+  100 parallel seeds and under `MANYTALK_GC_STRESS` in both executors; `mt-interp`'s executor
+  tests for turn order and `send_to_actor`; `mt-authority`'s turn-authority test.
+
+Departures:
+
+- **The primitives are implemented in `mt_interp::actors`** and only registered by
+  `mt-facilities::actors` (G placed them there): turn start and turn end are the executor's,
+  which is below the facilities crate, and the primitives share the message construction and the
+  interpreter's rooting helpers with them.
+- **Requests already work in A4.1** (the reply `Future` and its `Task`, whose `PERMISSIONS` is 0
+  so `priority:` is refused): the request path differs from a one-way send only in its handles.
+  Cancellation and withdrawal are A4.2's.
+- **A turn's process is named after its actor**, and its `Process` object is allocated in the
+  actor's home region: `RuntimeDiagnostics processes` shows the turns of an actor under its name,
+  and a script may bind a checkpoint to an actor's turns as a role (ADR-011 A.1).
+- **The default reporter is the transcript device.** The `Transcript` service actor is WS-E4's;
+  until it exists, a report of an actor without a reporter is one line written to the host's
+  transcript device (`actor 'name': #selector failed: Tag: text`), which is where that service
+  writes. A reporter that is the failing actor itself drops the report and counts it.
+- **The turn end runs before the settled turn's slot is forgotten.** Materialising the next turn
+  allocates, which may park the worker at a world stop; a deadlock check confirmed in that stop
+  (parallel mode) found only the waiting requester — the finished turn's slot already forgotten,
+  the next one not yet spawned — and reported a false deadlock, which `MANYTALK_GC_STRESS=3`
+  under `--parallel` reproduced within forty seeds. With the slot still `Running` the check sees
+  progress.
+- **A turn that cannot be materialised because of a broken layout** settles its message with a
+  minimal `VmFault` failure and the actor goes on with the next message, as for a denied
+  allocation (X-27.6.10-02); an actor never keeps an active turn that exists nowhere.
+- **`actorSpawn` validates the name and the arguments** with `Recipient::Actor` of a placeholder
+  id: the id exists only at acceptance, and the verdicts do not depend on it.
+
 ## Open questions (defaults apply until the owner decides)
 
 1. **Admission behaviour per send?** Default: declared per mailbox (`ActorSpec admission:`,
