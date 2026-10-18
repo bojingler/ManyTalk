@@ -155,7 +155,7 @@ impl Session {
     }
 
     fn domains(&self) -> Vec<Domain> {
-        (0..self.interp.authority.region_count() as u32)
+        (0..self.interp.authority.next_region_id())
             .filter_map(|id| self.interp.authority.region(mt_authority::RegionId(id)))
             .map(|r| r.domain)
             .collect()
@@ -204,6 +204,112 @@ fn a_published_failure_is_a_description_delivered_typed_or_wrapped() {
         2
     );
     assert_eq!(s.interp.ledger.counts().children, 0);
+}
+
+#[test]
+fn a_packed_outcome_keeps_its_48_bit_origin_in_the_handles_origin_slot() {
+    // ADR-018 A.1 (slice M4.0): the packed minimal record keeps category, reason and flags in 24
+    // bits; settlement writes the origin — a pid beyond 32 bits here — into the handle's ORIGIN
+    // slot with the outcome, and the first observation materialises the description with it.
+    // The observation runs under GC stress: `awaitOutcome` (§9.8) must not keep the state Symbol
+    // it read before the materialisation allocates (a stale reference fixed in slice M4.0).
+    use mt_core::layout::future_object;
+    use mt_ledger::{MinimalFailure, Reason, Settled, flags};
+    let mut s = Session::open(5);
+    // Resolves the Symbols settlement writes (`ensure_outcome_symbols` runs at admission).
+    assert_eq!(s.int("3 + 4"), 7);
+    let origin = mt_core::Pid((1 << 40) + 3);
+    let minimal =
+        MinimalFailure::new(Reason::EncodingExhaustion, origin.0).with_flag(flags::DETAIL_OMITTED);
+    let cancelled = Oop::small_integer(minimal.with_flag(flags::CANCEL_INCORPORATED).pack())
+        .expect("a packed record is a SmallInteger");
+    for (settled, source) in [
+        (
+            Settled::Failed(Oop::NULL, minimal),
+            "self awaitOutcome failureDescription origin",
+        ),
+        (
+            Settled::Cancelled(cancelled),
+            "self awaitOutcome cancellationDescription origin",
+        ),
+    ] {
+        let handle = s
+            .interp
+            .new_future_handle(&mut s.heap, &mut [], false)
+            .expect("a Future");
+        s.interp
+            .publish_outcome(&mut s.heap, handle, &settled, origin);
+        assert_eq!(
+            s.heap.slot(handle, future_object::ORIGIN),
+            Oop::small_integer(origin.as_small()).unwrap(),
+            "the ORIGIN slot beside the packed outcome"
+        );
+        assert_eq!(
+            s.heap
+                .slot(handle, future_object::OUTCOME)
+                .small_integer_value()
+                .map(|v| v >> 24),
+            Some(0),
+            "24 packed bits"
+        );
+        // The doit observes the handle as its receiver; compiling it may move the handle.
+        s.interp.pinned().push(handle);
+        let method = s.compile(source);
+        let handle = s.interp.pinned().pop().expect("pinned above");
+        let process = s
+            .interp
+            .spawn(&mut s.heap, handle, method, &[])
+            .expect("spawn");
+        s.heap.set_gc_stress(true);
+        let mut executor = Executor::new(&mut s.interp, &mut s.heap);
+        let pid = executor.admit(process).expect("admitted");
+        let run = executor.run_until(pid, Some(1_000_000), None);
+        drop(executor);
+        s.heap.set_gc_stress(false);
+        assert_eq!(
+            run,
+            Run::Done(Oop::small_integer(origin.as_small()).unwrap()),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn the_allocation_path_dispatches_on_the_current_selection() {
+    // ADR-018 A.7 (slice M4.0): the default domain goes to the home_tag hook, an explicit region
+    // and an allocation lease to their branches; the interim bodies keep M3's tags and never
+    // fail, and the return_all stub returns nothing.
+    use mt_authority::{Selection, SubdivisionId};
+    let mut s = Session::open(6);
+    let mut process = s.interp.new_process(&mut s.heap).expect("a process");
+    let home = process.authority.home_tag();
+    assert_eq!(s.interp.alloc_tag(&mut process), Ok(home));
+    assert_eq!(s.interp.home_tag(&mut process), Ok(home));
+    let region = s
+        .interp
+        .authority
+        .create_region(Domain::Process(process.pid));
+    let sub = SubdivisionId(s.interp.authority.root_tag(region).0);
+    process
+        .authority
+        .push_selection(Selection::region(region, sub));
+    assert_eq!(s.interp.alloc_tag(&mut process), Ok(sub.tag()));
+    process.authority.push_selection(Selection {
+        lease: Some(mt_core::LeaseIdx::new(0, 0)),
+        ..Selection::region(region, sub)
+    });
+    assert_eq!(
+        s.interp.alloc_tag(&mut process),
+        Ok(sub.tag()),
+        "the lease branch answers the selection's tag until WS-A8"
+    );
+    process.authority.restore_selection_depth(0);
+    assert_eq!(s.interp.alloc_tag(&mut process), Ok(home));
+    assert_eq!(
+        s.interp
+            .return_all(mt_ledger::Holder::Child(mt_core::ChildIdx::new(0, 0))),
+        0
+    );
 }
 
 #[test]

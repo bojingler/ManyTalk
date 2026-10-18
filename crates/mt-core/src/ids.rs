@@ -1,7 +1,9 @@
 //! Object IDs (§2.1, decision D5) and the small identifier newtypes shared by the runtime crates:
 //! attempts and workers (ADR-006, ADR-001), the M2 scheduler and ledger ids of ADR-011 A.1
-//! (`Pid`, `ChildIdx`, `EndpointIdx`, `PoolId`, `CheckpointId`, `ServiceId`, `Deadline`) and the
-//! actor id of ADR-017 (`ActorId`: a slot and its generation, like the ledger's record indices).
+//! (`Pid`, `ChildIdx`, `EndpointIdx`, `PoolId`, `CheckpointId`, `ServiceId`, `Deadline`), the
+//! actor id of ADR-017 (`ActorId`: a slot and its generation, like the ledger's record indices)
+//! and the structured-execution ids of ADR-018 A.1 (`LeaseIdx`, `ScopeIdx`), packed the same way;
+//! a pid is 48 bits wide since M4.0 (ADR-018 A.1).
 
 use std::fmt;
 
@@ -91,11 +93,42 @@ pub struct AttemptId(pub u64);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct WorkerId(pub u32);
 
-/// A logical process id (ADR-011 A.1): the index of the scheduler's `ProcessSlot`, stable for
-/// the life of the process. Diagnostics may show it (§31); it never stands for a worker
-/// (ADR-006 hook 10).
+/// A logical process id (ADR-011 A.1): the key of the scheduler's `ProcessSlot`, stable for the
+/// life of the process and never reused. Diagnostics may show it (§31); it never stands for a
+/// worker (ADR-006 hook 10).
+///
+/// **48 bits since M4.0** (ADR-018 A.1, the integrator's decision at the review): below
+/// [`Pid::LIMIT`] = 2⁴⁸, the width of the object-ID counter (D5). Bulk operations draw a pid per
+/// invocation and pids are never reused, so 32 bits would be reachable in a long run; 48 bits are
+/// not (about nine years at 10⁶ pids per second). Every layout holds a pid in a SmallInteger
+/// ([`Pid::as_small`]), and exhausting the space is a resource failure at admission, never a
+/// wrap (`Scheduler::next_pid` answers `None` from the limit on).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Pid(pub u32);
+pub struct Pid(pub u64);
+
+impl Pid {
+    /// Number of bits a pid uses: 48 (ADR-018 A.1).
+    pub const BITS: u32 = 48;
+    /// One past the largest pid: 2⁴⁸.
+    pub const LIMIT: u64 = 1 << Self::BITS;
+
+    /// The SmallInteger payload a layout slot holds for this pid (`process_object::PID`, the
+    /// `PRINCIPAL` and `RECIPIENT` slots of the handles, a handle's `ORIGIN`): the pid itself,
+    /// which fits because it is below 2⁴⁸.
+    pub const fn as_small(self) -> i64 {
+        self.0 as i64
+    }
+
+    /// The pid a SmallInteger slot denotes; `None` for a negative value or one at or above
+    /// [`Pid::LIMIT`].
+    pub const fn from_small(value: i64) -> Option<Pid> {
+        if value >= 0 && (value as u64) < Self::LIMIT {
+            Some(Pid(value as u64))
+        } else {
+            None
+        }
+    }
+}
 
 /// Number of bits of each half (slot, generation) of a packed record index.
 pub const INDEX_HALF_BITS: u32 = 31;
@@ -249,6 +282,76 @@ impl ActorId {
     }
 }
 
+/// Index of a lease (ADR-018 A.1, B.2): the slot of the ledger's lease records plus the slot's
+/// generation, with the shape and packing of [`ChildIdx`]. It replaces M1's
+/// `mt_authority::LeaseId`: the ledger's `LeaseRecord` (the admission and settlement obligation)
+/// and the authority tables' grant entry (what the barrier consults) share it, and the `LEASE`
+/// slot of a `borrow_lease` or `allocation_lease` handle holds it packed. A returned lease's
+/// slot is reused under the next generation, so a stale index reads as returned; the record a
+/// sequential-lending operation reuses advances its generation at every grant (B.7).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct LeaseIdx {
+    /// The slab slot.
+    pub slot: u32,
+    /// The slot's generation when the lease was accepted (or last re-granted).
+    pub generation: u32,
+}
+
+impl LeaseIdx {
+    /// The index of `slot` under generation `generation`.
+    pub const fn new(slot: u32, generation: u32) -> LeaseIdx {
+        LeaseIdx { slot, generation }
+    }
+
+    /// The SmallInteger payload, or `None` when a half exceeds [`INDEX_HALF_MAX`].
+    pub const fn pack(self) -> Option<i64> {
+        pack_index(self.slot, self.generation)
+    }
+
+    /// The index a payload written by [`pack`](Self::pack) denotes; `None` for a negative or
+    /// oversized value.
+    pub const fn unpack(packed: i64) -> Option<LeaseIdx> {
+        match unpack_index(packed) {
+            Some((slot, generation)) => Some(LeaseIdx { slot, generation }),
+            None => None,
+        }
+    }
+}
+
+/// Index of a structured operation's scope record (ADR-018 A.1, E.2): a task scope, a parallel
+/// collection or a reduction — the slot of the ledger's scope records plus its generation, with
+/// the shape and packing of [`ChildIdx`]. It replaces the ledger's M2 placeholder
+/// (`mt_ledger::ScopeIdx(u32)`); the `SCOPE` slot of a `task_scope` holds it packed until the
+/// scope exits, and `WaitReason::Scope` and a callback's `Process.invocation` carry it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub struct ScopeIdx {
+    /// The slab slot.
+    pub slot: u32,
+    /// The slot's generation when the operation was admitted.
+    pub generation: u32,
+}
+
+impl ScopeIdx {
+    /// The index of `slot` under generation `generation`.
+    pub const fn new(slot: u32, generation: u32) -> ScopeIdx {
+        ScopeIdx { slot, generation }
+    }
+
+    /// The SmallInteger payload, or `None` when a half exceeds [`INDEX_HALF_MAX`].
+    pub const fn pack(self) -> Option<i64> {
+        pack_index(self.slot, self.generation)
+    }
+
+    /// The index a payload written by [`pack`](Self::pack) denotes; `None` for a negative or
+    /// oversized value.
+    pub const fn unpack(packed: i64) -> Option<ScopeIdx> {
+        match unpack_index(packed) {
+            Some((slot, generation)) => Some(ScopeIdx { slot, generation }),
+            None => None,
+        }
+    }
+}
+
 /// A timer deadline in milliseconds on the executor's clock (ADR-011 B.3): the monotonic clock
 /// in parallel mode, a virtual clock that jumps to the earliest deadline when nothing is
 /// runnable in reference mode. Ordered so that the executor's timer heap pops the earliest.
@@ -288,7 +391,29 @@ mod tests {
             let actor = ActorId::new(slot, generation);
             assert_eq!(actor.pack(), Some(packed), "actor ids pack the same way");
             assert_eq!(ActorId::unpack(packed), Some(actor));
+            // ADR-018 A.1: lease and scope indices too.
+            let lease = LeaseIdx::new(slot, generation);
+            assert_eq!(
+                lease.pack(),
+                Some(packed),
+                "lease indices pack the same way"
+            );
+            assert_eq!(LeaseIdx::unpack(packed), Some(lease));
+            let scope = ScopeIdx::new(slot, generation);
+            assert_eq!(
+                scope.pack(),
+                Some(packed),
+                "scope indices pack the same way"
+            );
+            assert_eq!(ScopeIdx::unpack(packed), Some(scope));
         }
+        assert_eq!(LeaseIdx::new(INDEX_HALF_MAX + 1, 0).pack(), None);
+        assert_eq!(ScopeIdx::unpack(-1), None);
+        assert_ne!(
+            LeaseIdx::new(2, 0),
+            LeaseIdx::new(2, 1),
+            "a re-grant reads as new"
+        );
         // A reused slot's id differs from the stale one by its generation only.
         assert_ne!(ActorId::new(4, 0), ActorId::new(4, 1));
         assert_eq!(
@@ -320,6 +445,28 @@ mod tests {
                 Pid(4)
             ),
             "CheckpointId(1) ServiceId(2) ActorId { slot: 3, generation: 5 } Pid(4)"
+        );
+    }
+
+    #[test]
+    fn pids_are_48_bits_and_fit_a_small_integer() {
+        use crate::Oop;
+        // ADR-018 A.1: a pid is below 2^48, so every layout slot holds it as a SmallInteger.
+        assert_eq!(
+            Pid::LIMIT,
+            ObjectId::COUNTER_LIMIT,
+            "the width of the object-ID counter"
+        );
+        let largest = Pid(Pid::LIMIT - 1);
+        assert!(Oop::small_integer(largest.as_small()).is_some());
+        assert_eq!(Pid::from_small(largest.as_small()), Some(largest));
+        assert_eq!(Pid::from_small(0), Some(Pid(0)));
+        assert_eq!(Pid::from_small(-1), None);
+        assert_eq!(Pid::from_small(1 << 48), None, "never beyond the limit");
+        assert_eq!(
+            Pid(u64::from(u32::MAX) + 1).as_small(),
+            1 << 32,
+            "past 32 bits"
         );
     }
 

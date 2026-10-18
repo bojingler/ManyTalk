@@ -3,11 +3,13 @@
 
 use std::sync::Arc;
 
-use mt_authority::{AccessFault, Trusted, bytes_trusted, read_slot_trusted, write_slot_trusted};
+use mt_authority::{
+    AccessFault, Selection, Trusted, bytes_trusted, read_slot_trusted, write_slot_trusted,
+};
 use mt_core::layout::{
     class_object, globals_table, special_objects, symbol_table, well_known_classes,
 };
-use mt_core::{Branch, ClassIndex, Oop, Tag};
+use mt_core::{Branch, ClassIndex, LeaseIdx, Oop, Tag};
 use mt_heap::{AllocRequest, Heap};
 use mt_process::Process;
 
@@ -15,6 +17,28 @@ use crate::{Interpreter, VmError};
 
 /// The trusted token the interpreter's runtime paths use.
 pub(crate) const T: Trusted = Trusted::primitive();
+
+/// Why the allocation path refused a tag ([`Interpreter::alloc_tag`]; ADR-018 A.7, C.6, G.3).
+/// The interim bodies of slice M4.0 never answer one; WS-A8 turns a refusal into
+/// `ResourceExhausted` signalled in the allocating process at every allocation site (C.6), and
+/// until then a call site converts it into the fatal [`VmError::AllocFault`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum AllocFault {
+    /// The selected allocation lease's tree has spent its quota (C.6, WS-A8).
+    QuotaExceeded,
+    /// The home region of a process without a tag credit could not be created: the tag space is
+    /// exhausted (G.3, WS-A7; an admitted child's credit makes this impossible for it).
+    TagSpaceExhausted,
+}
+
+impl std::fmt::Display for AllocFault {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            AllocFault::QuotaExceeded => "the allocation lease's quota is spent",
+            AllocFault::TagSpaceExhausted => "the tag space is exhausted",
+        })
+    }
+}
 
 /// Trusted slot read of a runtime structure; a wrong format or index is a layout error.
 ///
@@ -285,9 +309,44 @@ impl Interpreter {
         self.class_index_of_class(heap, class).ok()
     }
 
-    /// The tag fresh application allocations of `process` receive right now.
-    pub fn alloc_tag(&self, process: &Process) -> Tag {
-        process.authority.alloc_tag()
+    /// The tag fresh application allocations of `process` receive right now (ADR-018 A.7): a
+    /// dispatch on the current selection — the default domain to [`home_tag`](Self::home_tag),
+    /// an explicit region to its subdivision's tag, an allocation lease to the lease branch.
+    /// WS-A8 owns the path past this dispatch (the lease branch with its quota charge, C.6) and
+    /// WS-A7 fills `home_tag` (G.3); the interim bodies of slice M4.0 keep M3's behaviour and
+    /// never fail.
+    pub fn alloc_tag(&self, process: &mut Process) -> Result<Tag, AllocFault> {
+        match process.authority.alloc_stack.last().copied() {
+            None => self.home_tag(process),
+            Some(selection @ Selection { lease: None, .. }) => Ok(selection.tag()),
+            Some(
+                selection @ Selection {
+                    lease: Some(lease), ..
+                },
+            ) => self.lease_alloc_tag(process, selection, lease),
+        }
+    }
+
+    /// The tag of `process`'s own region, its default allocation domain (§4.3; ADR-018 A.7,
+    /// G.3): the hook through which WS-A7 creates a child's home region lazily, at its first
+    /// allocation in its default domain, from the tag credit its admission secured. **Interim
+    /// body of slice M4.0**: the region is created eagerly at materialisation, as since M2, and
+    /// this answers its tag.
+    pub fn home_tag(&self, process: &mut Process) -> Result<Tag, AllocFault> {
+        Ok(process.authority.home_tag())
+    }
+
+    /// The lease branch of the allocation path (ADR-018 C.2, C.6): the fresh subdivision's tag
+    /// of the selected allocation lease, after the quota charge. **Interim body of slice M4.0**:
+    /// no lease is ever selected before WS-A8, which fills it; it answers the selection's tag.
+    fn lease_alloc_tag(
+        &self,
+        process: &mut Process,
+        selection: Selection,
+        lease: LeaseIdx,
+    ) -> Result<Tag, AllocFault> {
+        let _ = (process, lease);
+        Ok(selection.tag())
     }
 
     /// Allocates a pointer object of well-known class `position` with `len` slots in the
@@ -300,7 +359,7 @@ impl Interpreter {
         len: usize,
     ) -> Result<Oop, VmError> {
         let class = self.require_class(position)?;
-        let tag = self.alloc_tag(process);
+        let tag = self.alloc_tag(process)?;
         self.alloc(
             heap,
             process,
@@ -346,7 +405,7 @@ impl Interpreter {
         alloc_class: mt_core::AllocationClass,
     ) -> Result<Oop, VmError> {
         let class = self.require_class(position)?;
-        let tag = self.alloc_tag(process);
+        let tag = self.alloc_tag(process)?;
         let oop = self.alloc(
             heap,
             process,

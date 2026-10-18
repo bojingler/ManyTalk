@@ -2,7 +2,7 @@
 //! continuation frames of primitives, markers, and the pending control transfer an unwind
 //! carries.
 
-use mt_core::Oop;
+use mt_core::{Oop, ScopeIdx};
 
 /// One incarnation of one frame slot of one process: the `ContextRef` of ADR-003 without the
 /// pid (a reference never leaves its process except inside a heap `Context`, which records the
@@ -30,7 +30,8 @@ pub enum FrameKind {
 /// Frame markers (ADR-003). `Unwind` and `Handler` are set on the activations of methods whose
 /// primitive is `unwindMarker` / `handlerMarker` (`ensure:`, `ifCurtailed:`, `on:do:`);
 /// `RuntimeCleanup` marks native frames with a bounded, non-allocating hook that runs when the
-/// frame is discarded; `AbortBoundary` makes handler search interceptable (§18.2, M5).
+/// frame is discarded; `AbortBoundary` makes handler search interceptable (§18.2, M5);
+/// `ScopeBoundary` marks a task scope's exit frame (ADR-018 E.6).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Marker {
     /// No marker.
@@ -51,6 +52,12 @@ pub enum Marker {
     RuntimeCleanup,
     /// A transaction abort boundary (M5); handler search stops here.
     AbortBoundary,
+    /// A task scope's boundary (ADR-018 E.6, A.4): the [`NativeKind::ScopeExit`] frame below a
+    /// `TaskScope run:` block. The unwinder stops here as at an `ensure:` activation — never
+    /// discarding the frame with a bounded hook, because the exit waits and may allocate — and
+    /// hands it the pending transfer; handler search for an `Error` does not continue below it.
+    /// Nothing pushes it before WS-F3.
+    ScopeBoundary,
 }
 
 /// What a runtime-raised fault completion does with the value a resumed exception answers.
@@ -169,6 +176,21 @@ pub enum NativeKind {
     /// installed governor on every exit (ADR-011 G), and its normal completion answers whether
     /// the governor fired.
     FaultScope,
+    /// A task scope's exit (ADR-018 E.6, A.4), marked [`Marker::ScopeBoundary`]: `TaskScope
+    /// run:` activates its block above it; on every exit of the block the frame closes the scope,
+    /// waits for its children (`WaitReason::Scope`) and delivers or replaces the pending transfer.
+    /// Nothing pushes it before WS-F3.
+    ScopeExit {
+        /// The scope.
+        scope: ScopeIdx,
+    },
+    /// The join of a parallel collection or reduction (ADR-018 E.5, A.4): parks on
+    /// `WaitReason::Scope`, is stepped again on every wake and delivers the outcome once the
+    /// operation has settled. Nothing pushes it before WS-F3.
+    StructuredJoin {
+        /// The operation's scope record.
+        scope: ScopeIdx,
+    },
 }
 
 /// A frame record. Temporaries and operands live in the process's value stack from `base`
@@ -283,7 +305,9 @@ impl NativeKind {
             }
             NativeKind::AfterFault(_)
             | NativeKind::AllocateDuring { .. }
-            | NativeKind::FaultScope => {}
+            | NativeKind::FaultScope
+            | NativeKind::ScopeExit { .. }
+            | NativeKind::StructuredJoin { .. } => {}
         }
     }
 }

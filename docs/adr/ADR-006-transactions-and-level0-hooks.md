@@ -174,6 +174,16 @@ and immutable data are accessed plainly, shared cells sequentially consistently.
 M8–M9) switch a process's store and read handlers on entry and exit, so the day-one epoch hook
 never becomes a per-access test of ordinary execution.
 
+## Amendment (ADR-018, 2026-10-18)
+
+ADR-018 (M4's runtime interfaces, Proposed) delivers hook 6 and reuses hook 3. **Hook 6**: grant
+classes with `TransactionLocal(attempt)` declared and unused before M5 (`mt_ledger::GrantClass`,
+built in slice M4.0), the `Granted` orec used by exclusive shared-storage grants, which restore
+`Unlocked(saved_version + 1)` at return so versions only grow and TL2 validation sees the change,
+and lease wait queues as managed waits (`WaitReason::Lease`, declared in M4.0; B.2, B.5, B.6).
+**Hook 3**: handler search stops at a task scope's boundary (`Marker::ScopeBoundary`, declared in
+M4.0; E.6) as it will at an abort boundary; M5's abort boundary reuses the mechanism.
+
 ## Consequences
 
 - Shared-storage and global accesses pay an orec check even outside transactions; the budget is

@@ -559,12 +559,13 @@ impl Hasher for PidHasher {
         }
     }
 
-    fn write_u32(&mut self, n: u32) {
-        self.0 = (u64::from(n) ^ self.0).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    fn write_u64(&mut self, n: u64) {
+        self.0 = (n ^ self.0).wrapping_mul(0x9E37_79B9_7F4A_7C15);
     }
 }
 
-type PidMap<V> = HashMap<u32, V, BuildHasherDefault<PidHasher>>;
+/// Process slots by pid (48 bits since M4.0, ADR-018 A.1).
+type PidMap<V> = HashMap<u64, V, BuildHasherDefault<PidHasher>>;
 
 /// The process slots by pid, sharded: a lookup read-locks one of [`SLOT_SHARDS`] shards, so
 /// the workers of slice 2 do not all touch one lock word, and a forgotten slot leaves no entry
@@ -586,11 +587,11 @@ impl SlotTable {
         table
     }
 
-    fn shard(&self, pid: u32) -> &RwLock<PidMap<Arc<ProcessSlot>>> {
+    fn shard(&self, pid: u64) -> &RwLock<PidMap<Arc<ProcessSlot>>> {
         &self.shards[pid as usize % SLOT_SHARDS]
     }
 
-    fn get(&self, pid: u32) -> Option<Arc<ProcessSlot>> {
+    fn get(&self, pid: u64) -> Option<Arc<ProcessSlot>> {
         self.shard(pid)
             .read()
             .unwrap_or_else(PoisonError::into_inner)
@@ -718,7 +719,7 @@ pub struct Scheduler {
     timer_count: AtomicUsize,
     clock: AtomicU64,
     origin: Instant,
-    next_pid: AtomicU32,
+    next_pid: AtomicU64,
     live: AtomicUsize,
     picks: AtomicU64,
     steals: AtomicU64,
@@ -777,7 +778,7 @@ impl Scheduler {
             timer_count: AtomicUsize::new(0),
             clock: AtomicU64::new(0),
             origin: Instant::now(),
-            next_pid: AtomicU32::new(1),
+            next_pid: AtomicU64::new(1),
             live: AtomicUsize::new(0),
             picks: AtomicU64::new(0),
             steals: AtomicU64::new(0),
@@ -939,9 +940,12 @@ impl Scheduler {
         self.current_worker().map(|w| &self.deques[w])
     }
 
-    /// A fresh pid: the index of the slot the process will occupy.
-    pub fn next_pid(&self) -> u32 {
-        self.next_pid.fetch_add(1, Ordering::Relaxed)
+    /// A fresh pid: the key of the slot the process will occupy, never reused; `None` once the
+    /// 48-bit space is spent (ADR-018 A.1: exhausting it is a resource failure at admission,
+    /// never a wrap — about nine years at 10⁶ pids per second).
+    pub fn next_pid(&self) -> Option<u64> {
+        let pid = self.next_pid.fetch_add(1, Ordering::Relaxed);
+        (pid < Pid::LIMIT).then_some(pid)
     }
 
     /// The slot of `pid`, if the process exists.
@@ -2439,7 +2443,7 @@ mod tests {
     use crate::schedule::ScheduleScript;
     use mt_authority::{AuthorityContext, RegionId, SubdivisionId};
 
-    fn process(pid: u32) -> Box<Process> {
+    fn process(pid: u64) -> Box<Process> {
         Box::new(Process::new(
             pid,
             Oop::NULL,
@@ -2454,14 +2458,14 @@ mod tests {
     fn spawn_n(sched: &Scheduler, n: u32, band: u8) -> Vec<Pid> {
         (0..n)
             .map(|_| {
-                let pid = sched.next_pid();
+                let pid = sched.next_pid().expect("a pid");
                 sched.spawn(process(pid), band, PoolId::DEFAULT)
             })
             .collect()
     }
 
     /// Picks, "runs" and requeues `rounds` times; answers the pick sequence and the quanta.
-    fn run_rounds(sched: &Scheduler, rounds: usize) -> (Vec<u32>, Vec<u32>) {
+    fn run_rounds(sched: &Scheduler, rounds: usize) -> (Vec<u64>, Vec<u32>) {
         let mut picks = Vec::new();
         let mut quanta = Vec::new();
         for _ in 0..rounds {
@@ -2995,7 +2999,7 @@ mod tests {
         assert!(sched.has_pool(PoolId::SECONDARY));
         assert_eq!(sched.pool_of_worker(WorkerId(2)), PoolId::SECONDARY);
         assert_eq!(sched.pool_of_worker(WorkerId(1)), PoolId::DEFAULT);
-        let pid = sched.next_pid();
+        let pid = sched.next_pid().expect("a pid");
         sched.spawn(process(pid), 1, PoolId::SECONDARY);
         let pid = Pid(pid);
         // The default pool's workers never see it (§6.6: pool eligibility constrains execution).
@@ -3014,7 +3018,7 @@ mod tests {
         let reference = reference(1).with_secondary_pool(4);
         assert!(reference.has_pool(PoolId::SECONDARY));
         assert_eq!(reference.worker_threads(), 1);
-        let pid = reference.next_pid();
+        let pid = reference.next_pid().expect("a pid");
         reference.spawn(process(pid), 1, PoolId::SECONDARY);
         assert_eq!(reference.pick(WorkerId(0)), Some(Pid(pid)));
         assert!(!reference_has_no_secondary());
@@ -3038,7 +3042,7 @@ mod tests {
             })
         };
         std::thread::sleep(Duration::from_millis(30));
-        let pid = sched.next_pid();
+        let pid = sched.next_pid().expect("a pid");
         sched.spawn(process(pid), 1, PoolId::DEFAULT);
         let (found, waited) = waiter.join().unwrap();
         assert!(found, "the push is seen");
@@ -3056,7 +3060,7 @@ mod tests {
                 let p = sched2.take(pid).unwrap();
                 sched2.terminal(pid, Some(p));
             });
-            let pid = sched.next_pid();
+            let pid = sched.next_pid().expect("a pid");
             sched.spawn(process(pid), 1, PoolId::DEFAULT);
             waiter.join().unwrap();
         }

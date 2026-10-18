@@ -35,3 +35,13 @@ Array >> printOn: aStream [
 	aStream nextPut: $#.
 	self printElementsOn: aStream
 ]
+
+{ #category : #copying }
+Array >> asReadOnlyCopy [
+	"A fresh read-only identity Array (tag 1, like a literal array) holding the receiver's
+	elements (ADR-018 F.7): it crosses boundaries with its elements validated one by one, so a
+	parallelSort: slice or a composed CapturePlan can hold one (ADR-013 open question 4). Not
+	available before ADR-018's round 2."
+	<primitive: #arrayAsReadOnlyCopy>
+	^ self error: 'Array asReadOnlyCopy is not available yet (primitive #arrayAsReadOnlyCopy, ADR-018 F.7)'
+]

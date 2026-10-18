@@ -155,7 +155,7 @@ impl Interpreter {
     ) -> Result<Oop, VmError> {
         self.materialise(heap, process, index)?;
         let class = self.require_class(well_known_classes::BLOCK_CLOSURE)?;
-        let tag = self.alloc_tag(process);
+        let tag = self.alloc_tag(process)?;
         let closure = self.alloc(
             heap,
             process,

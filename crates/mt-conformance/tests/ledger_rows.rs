@@ -359,6 +359,7 @@ fn unreachable_unclaimed_endpoint_is_abandoned_at_recipient_termination() {
             .reserve(Plan {
                 children: 1,
                 endpoints: 1,
+                ..Plan::default()
             })
             .unwrap();
         // The receiver object is dropped right after creation: the record's handle is the only
@@ -436,7 +437,7 @@ fn unreachable_unclaimed_endpoint_is_abandoned_at_recipient_termination() {
         assert!(ledger.settle_child(
             producer,
             Settled::Succeeded(Oop::NULL),
-            |handle, outcome| published = Some((handle, outcome.kind())),
+            |handle, outcome, _| published = Some((handle, outcome.kind())),
             |waiters| assert!(waiters.is_empty()),
         ));
         assert_eq!(

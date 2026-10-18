@@ -46,7 +46,8 @@ fn is_task(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
 }
 
 fn task_principal_ok(heap: &Heap, task: Oop, process: &Process) -> bool {
-    rt_int(heap, task, task_object::PRINCIPAL).is_ok_and(|p| p == i64::from(process.pid))
+    rt_int(heap, task, task_object::PRINCIPAL)
+        .is_ok_and(|p| p == mt_core::Pid(process.pid).as_small())
 }
 
 fn is_capability(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {

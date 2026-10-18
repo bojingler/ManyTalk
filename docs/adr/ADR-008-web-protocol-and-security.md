@@ -325,6 +325,18 @@ fan-out through the `Transcript` service. What landed, with the decisions the st
   `diag.actors`), `tools/browser_check.py` (the Actors section; `--actor-cycle` creates the
   request cycle of F-34.3-114 from the workspace and checks it highlighted).
 
+## Amendment (ADR-018 K: the region and lease inspector, 2026-10-18)
+
+ADR-018 (M4's runtime interfaces, Proposed; K) adds two labelled parts to the tools, built by
+WS-E5: **ordinary authority state** (`lifecycle.regions`: the session task's own regions, their
+registrations and the ordinary grants lent from them, through `OwnedRegion >> grants`, owner only,
+§4.16.7's second treatment) and **diagnostics** (`diag.grants`: `RuntimeDiagnostics leases` and
+`scopes` and the ledger counts, counts and pids only, bounded like `diag.actors`), shown by a
+Regions item of the main menu. The sentence above that sessions live in `SharedStorage` from stage 4
+is superseded by M3's listener actor, which owns the connection table; M4 does not move the
+sessions. *Slice M4.0* registered the primitives behind those operations (`regionGrants`,
+`leasesSnapshot`, `scopesSnapshot`) failing into their method bodies.
+
 ## Open questions
 
 At the acceptance review (2026-10-18):

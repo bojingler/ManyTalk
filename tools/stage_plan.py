@@ -4,8 +4,9 @@
 ``conformance/stage<N>-plan.toml`` has one ``[[row]]`` per stage-N requirement of
 ``conformance/matrix.toml``: the facility the row exercises, the test form, the corpus package,
 what blocks it, the streams that unblock it (primary first) and a sketch of the assertion
-(docs/conformance.md, "Stage 2 plan" and "Stage 3 plan"). This tool checks that the two files
-agree and that every entry is well formed against the stage's vocabulary (``STAGES``)::
+(docs/conformance.md, "Stage 2 plan" and "Stage 3 plan"; stage 4's from ADR-018 M). This tool
+checks that the two files agree and that every entry is well formed against the stage's
+vocabulary (``STAGES``)::
 
     tools/stage_plan.py --stage 3            report counts per form, package, facility, stream
                                              and runtime checkpoint
@@ -17,7 +18,9 @@ one matrix test per order (one test method per order); only ``interleaving`` row
 and runtime checkpoints, only ``fault-injection`` rows an injection; a ``rust-harness`` row with
 tests must be linked by hand to an ``mt-conformance::<module>::<test>`` in the matrix, and no
 other row may list one. A stage that names runtime-internal checkpoints (stage 3: the actor
-checkpoints of ADR-017 G) accepts only those in ``checkpoints``.
+checkpoints of ADR-017 G; stage 4: those of ADR-018 I) accepts only those in ``checkpoints``.
+The stage-4 plan is committed empty by slice M4.0 (ADR-018 N); WS-D4 fills it, so until then
+``--stage 4`` reports every stage-4 row as unplanned.
 
 ``--matrix`` and ``--plan`` override the repository paths (the plan defaults to
 ``conformance/stage<N>-plan.toml``). ``tools/stage2_plan.py`` is this tool with ``--stage 2``.
@@ -88,6 +91,28 @@ STAGES: dict[int, Vocabulary] = {
         checkpoints=(
             "actorSendBeforeAcceptance", "actorAccepted", "actorTurnStarted", "actorTurnEnded",
             "actorClosing",
+        ),
+    ),
+    # ADR-018 M.4: the structured-execution rows of M4, the work streams of its rounds (N), and
+    # the runtime-internal checkpoints of ADR-018 I (with the actor checkpoint it adds).
+    4: Vocabulary(
+        stage=4,
+        facilities=(
+            "borrowing", "disjoint-plans", "capture-boundary", "allocation-leases",
+            "temporary-footprints", "redelegation", "task-scopes", "parallel-collections",
+            "transfer-collections", "reductions", "structured-admission", "exhaustion",
+        ),
+        packages=(
+            "Conformance-Borrowing", "Conformance-Allocation", "Conformance-Structured",
+            "Conformance-Closures", "Conformance-Exhaustion", "Examples-ProgrammingModel",
+            RUST_PACKAGE,
+        ),
+        streams=("WS-A6", "WS-A7", "WS-A8", "WS-C5", "WS-D4", "WS-E5", "WS-F3"),
+        checkpoints=(
+            "scopeForkBeforeAcceptance", "scopeForkAccepted", "scopeJoinParked",
+            "collectionBeforeAdmission", "collectionAdmitted", "callbackStarted", "leaseGranted",
+            "leaseReturnBeforeAcceptance", "leaseReturned", "collectionHandoffBeforeAcceptance",
+            "collectionHandoffAccepted", "actorClosed",
         ),
     ),
 }

@@ -47,6 +47,14 @@
 //! fast path never touches it), and gives the cell protocol its real compare-and-swap. Borrows,
 //! leases, grants and escrow endpoints are typed stubs in [`tables`] that answer the error
 //! category their failure contract names; they arrive with the ledger (M2) and M4.
+//!
+//! Slice M4.0 (ADR-018 A.7) lands the shared signatures and storage of milestone M4 so that its
+//! streams start apart: the tables hold regions, subdivisions and footprints by id in maps, with
+//! retired tags, one kind bit per retired tag, one validity bit per freed footprint id and the
+//! tag budget ([`TagBudget`]); leases are named by `mt_core::LeaseIdx`; the boundary engine has
+//! [`Recipient::Owner`] for stores under a lease, [`validate_result`] for the results of
+//! structured children and [`validate_structured`] for their captures, arguments and bindings,
+//! the last two with interim verdicts that WS-A6 and WS-A8 extend without changing a caller.
 
 mod barrier;
 pub mod boundary;
@@ -62,13 +70,16 @@ pub use barrier::{
     read_word_trusted, resolve, shared_store_check, write_byte, write_byte_trusted, write_slot,
     write_slot_resolving, write_slot_trusted, write_word, write_word_trusted,
 };
-pub use boundary::{BoundaryKinds, Mode, Recipient, Violation};
+pub use boundary::{
+    BoundaryKinds, CoveredFootprint, Mode, Recipient, Violation, validate_result,
+    validate_structured,
+};
 pub use context::{Access, AuthorityContext, CACHE_WAYS, Selection};
 pub use quiesce::{Quiescer, SingleWorker};
 pub use shared_tables::SharedTables;
 pub use tables::{
     AuthorityTables, Domain, Endpoint, EndpointId, EndpointState, FootprintId, FootprintKind,
-    FootprintRecord, Lease, LeaseId, LeaseKind, NO_REGION, Principal, Region, RegionId,
-    RestoreError, SharedMode, SharedRef, Subdivision, SubdivisionId, SubdivisionKind, TransferUnit,
-    UnitId,
+    FootprintRecord, LeaseKind, NO_REGION, Principal, Region, RegionId, RestoreError, RetiredKind,
+    SharedMode, SharedRef, Subdivision, SubdivisionId, SubdivisionKind, TAG_LIMIT, TagBudget,
+    TagSpaceExhausted, TransferUnit, UnitId,
 };

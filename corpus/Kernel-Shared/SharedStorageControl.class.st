@@ -34,3 +34,13 @@ SharedStorageControl >> readOnly [
 SharedStorageControl >> printOn: aStream [
 	aStream nextPutAll: 'a SharedStorageControl'
 ]
+
+{ #category : #borrowing }
+SharedStorageControl >> footprint [
+	"A FootprintDescriptor of kind #sharedStorage covering every cell (spec §4.14.1, §4.15.2;
+	ADR-018 B.5): only the manager may lend it. While a read-only borrow of it lives, every write
+	through any SharedReference fails with OwnershipError; while an exclusive one lives, only its
+	holder reaches the cells. The principal only. Not available before WS-A6."
+	<primitive: #sharedStorageFootprint>
+	^ self error: 'SharedStorageControl footprint is not available yet (primitive #sharedStorageFootprint, ADR-018 B.5)'
+]

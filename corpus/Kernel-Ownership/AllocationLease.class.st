@@ -1,0 +1,82 @@
+"I am an accepted allocation lease (spec §4.21–4.23; ADR-018 C): the handle a structured child
+holds for an AllocationRequest its plan carried, reached through its ChildAuthority. I own a
+fresh subdivision of my destination region: every object allocated in allocateDuring: — the
+program's objects, constructors included — carries its tag and belongs to the destination from
+allocation onward (§4.21.4–4.21.5), while only my holder reaches it, through every alias, until I
+return (§4.21.6). A reference stored into fresh or borrowed storage is validated for the
+destination's domain before the store (§4.21.7).
+
+I may be redelegated as deep as remainingRedelegationDepth says (AllocationRequest fromLease:,
+§4.22): the leases issued beneath me return first, and when one returns its fresh objects
+consolidate into mine, the outermost into the destination and its owner (§4.22.6), without
+relabelling an object. temporaryDisjointRangesOf:specifications: and temporarySlotsOf:indices:
+establish temporary footprints over an object of my fresh storage, all or none, borrowable by my
+children and invalid once I return (§4.23).
+
+return gives the lease back after its descendants returned; it is mandatory at my holder's
+settlement (§4.16.2). I am runtime-protected (mt_core::layout::allocation_lease) and
+holder-bound: only my designated execution may use me (§7.5), and no boundary passes me. Not
+available before ADR-018's round 1 (WS-A8): the primitives fail into their method bodies."
+Class {
+	#name : #AllocationLease,
+	#superclass : #IdentityObject,
+	#category : 'Kernel-Ownership'
+}
+
+{ #category : #'instance creation' }
+AllocationLease class >> new [
+	"Leases are created by the acceptance of a structured operation's plan, never directly."
+	^ self shouldNotImplement
+]
+
+{ #category : #allocating }
+AllocationLease >> allocateDuring: aBlock [
+	"Evaluate aBlock with the receiver as the default allocation domain (§4.21.4): the holder
+	only, while the lease lives."
+	^ AllocationDomain select: self during: aBlock
+]
+
+{ #category : #returning }
+AllocationLease >> return [
+	"Return the lease once every lease issued beneath it has returned (§4.16.1, §4.22.6); the
+	holder only. Returning a lease selected as the allocation domain is BorrowConflict."
+	<primitive: #leaseReturn>
+	^ self error: 'AllocationLease return is not available yet (primitive #leaseReturn, ADR-018 B.6)'
+]
+
+{ #category : #testing }
+AllocationLease >> isReturned [
+	"Whether the lease has returned."
+	<primitive: #leaseState>
+	^ self error: 'AllocationLease isReturned is not available yet (primitive #leaseState, ADR-018 C)'
+]
+
+{ #category : #accessing }
+AllocationLease >> destination [
+	"The RegionDescriptor of the destination region."
+	<primitive: #leaseState>
+	^ self error: 'AllocationLease destination is not available yet (primitive #leaseState, ADR-018 C)'
+]
+
+{ #category : #accessing }
+AllocationLease >> remainingRedelegationDepth [
+	"The accepted remaining redelegation depth (§4.22.12.3), for the holder only."
+	<primitive: #leaseState>
+	^ self error: 'AllocationLease remainingRedelegationDepth is not available yet (primitive #leaseState, ADR-018 C.5)'
+]
+
+{ #category : #'temporary footprints' }
+AllocationLease >> temporaryDisjointRangesOf: anObject specifications: specifications [
+	"Establish temporary range footprints over anObject, an object of the lease's fresh storage,
+	one per { first. count } specification (1-based), all or none; answers their
+	FootprintDescriptors (§4.23.4)."
+	<primitive: #leaseTemporaryFootprints>
+	^ self error: 'temporary footprints are not available yet (primitive #leaseTemporaryFootprints, ADR-018 C.7)'
+]
+
+{ #category : #'temporary footprints' }
+AllocationLease >> temporarySlotsOf: anObject indices: indices [
+	"Establish one temporary footprint per slot index of anObject, all or none (§4.23.4)."
+	<primitive: #leaseTemporaryFootprints>
+	^ self error: 'temporary footprints are not available yet (primitive #leaseTemporaryFootprints, ADR-018 C.7)'
+]

@@ -8,10 +8,30 @@
 //! registrations; it is traced through [`Roots`], never dereferenced here. The tables are owned
 //! by the single interpreter of M1 (one worker); M2 moves them behind the quiescence handshake
 //! of [`crate::Quiescer`].
+//!
+//! # Storage (ADR-018 A.7, G.3; slice M4.0)
+//!
+//! Regions, subdivisions and footprints are held **by id in maps** rather than vectors, each
+//! with a high-water mark: ids and tags are issued in ascending order and never reissued. A tag
+//! below the mark without a subdivision record is **retired** and belongs to no region — the
+//! `NO_REGION` semantics of ADR-017 H, now without a record per tag — and one bit per retired
+//! tag records the kind of its former owner, process or actor ([`RetiredKind`]), so the boundary
+//! engine classifies an object of a retired region exactly as before. A freed footprint record
+//! leaves one bit, its validity at that moment, so `FootprintDescriptor isValid` answers as it
+//! did. [`AuthorityTables::retire_region`] and [`AuthorityTables::free_footprint`] are the
+//! storage operations; when they run — a forgotten process, a reclaimed actor, a returned lease —
+//! is WS-A7's and WS-A8's (G.3, C.7). The **tag budget** ([`TagBudget`]) counts the tags issued
+//! and the tag credits admissions hold (D.2): an image lineage issues at most
+//! [`TagBudget::limit`] tags.
+
+use std::collections::HashMap;
+use std::hash::{BuildHasherDefault, Hasher};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use mt_core::layout::IMAGE_SHARED_TAG;
-use mt_core::{ActorId, ErrorCategory, Oop, Tag};
+use mt_core::{ActorId, ErrorCategory, LeaseIdx, Oop, Tag};
 use mt_heap::Roots;
+pub use mt_ledger::LeaseKind;
 
 use crate::barrier::AccessFault;
 use crate::boundary::BoundaryKinds;
@@ -20,8 +40,8 @@ use crate::context::{Access, AuthorityContext};
 /// The ownership domain of a region (§4.2, ADR-002).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Domain {
-    /// Owned by a logical process.
-    Process(u32),
+    /// Owned by a logical process (its 48-bit pid since M4.0, ADR-018 A.1).
+    Process(u64),
     /// Owned by an actor (its turns act under actor authority, §14.1). The id carries its
     /// slot's generation (ADR-017 amendment "M4 slice 0"): a reclaimed actor's regions keep its
     /// id, which no later actor ever has, so they stay in its domain with nobody holding turn
@@ -45,15 +65,15 @@ pub enum Domain {
 /// the process principal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Principal {
-    /// The process.
-    pub pid: u32,
+    /// The process (a 48-bit pid, ADR-018 A.1).
+    pub pid: u64,
     /// The actor whose turn the process runs, if any.
     pub actor: Option<ActorId>,
 }
 
 impl Principal {
     /// The principal of a process that runs no turn.
-    pub const fn process(pid: u32) -> Principal {
+    pub const fn process(pid: u64) -> Principal {
         Principal { pid, actor: None }
     }
 
@@ -85,8 +105,8 @@ impl Principal {
     }
 }
 
-impl From<u32> for Principal {
-    fn from(pid: u32) -> Principal {
+impl From<u64> for Principal {
+    fn from(pid: u64) -> Principal {
         Principal::process(pid)
     }
 }
@@ -120,10 +140,6 @@ pub struct UnitId(pub u32);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct EndpointId(pub u32);
 
-/// Identifier of a lease (§4.15, §4.21).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct LeaseId(pub u32);
-
 /// Identifier of a registered footprint (§4.13); a `FootprintDescriptor` object carries it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct FootprintId(pub u32);
@@ -133,8 +149,9 @@ pub struct FootprintId(pub u32);
 pub enum SubdivisionKind {
     /// Registered by the owner (§4.13.2) or the root subdivision of a region.
     Registered,
-    /// The fresh-storage footprint of an allocation lease (§4.21.5).
-    Fresh(LeaseId),
+    /// The fresh-storage footprint of an allocation lease (§4.21.5; ADR-018 C.1), under the
+    /// [`LeaseIdx`] the ledger's record and the grant entry share (A.1).
+    Fresh(LeaseIdx),
 }
 
 /// A subdivision of a region: the unit of ownership tagging.
@@ -158,8 +175,75 @@ pub struct Subdivision {
 
 /// The region a retired subdivision belongs to: none (ADR-017 H). A tag of a saved image that no
 /// restored region carries again maps to it, and every access to an object carrying such a tag
-/// fails with `OwnershipError`.
+/// fails with `OwnershipError`. Since M4.0 a retired tag has no subdivision record at all (it is
+/// a tag below [`AuthorityTables::next_tag`] that the map does not hold, ADR-018 A.7); the
+/// constant names the meaning, and no region ever takes its id.
 pub const NO_REGION: RegionId = RegionId(u32::MAX);
+
+/// The kind of owner the region of a retired tag had (ADR-018 G.3): one bit per retired tag,
+/// so that retirement changes no verdict — the boundary engine classifies an object carrying a
+/// retired tag `ProcessOwned` or `ActorOwned` exactly as before, and the barrier answers
+/// `OwnershipError`. A tag of a saved image that no restored region carries reads as
+/// [`RetiredKind::Process`], as an unknown tag always has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum RetiredKind {
+    /// The region belonged to a process (or its kind is unknown).
+    Process,
+    /// The region belonged to an actor.
+    Actor,
+}
+
+/// The exclusive upper bound of subdivision tags: `u32::MAX` is the empty marker of the
+/// per-operation caches (`AuthorityContext`, ADR-002), so no subdivision ever carries it.
+pub const TAG_LIMIT: u32 = u32::MAX;
+
+/// The tag budget of an image lineage (ADR-018 G.3, D.2): tags are 32-bit (H1, ADR-001) and
+/// never reissued — the high-water mark travels with a saved image — so the tag space, not the
+/// pid space, bounds a long-running image. Admission secures a tag credit for every child and
+/// invocation (the tag of the home region it creates should it ever allocate) and a tag for
+/// every allocation lease, so an admission the space cannot cover fails with `ResourceExhausted`
+/// before acceptance, never later.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TagBudget {
+    /// Subdivision tags issued so far by this image lineage (the high-water mark less the two
+    /// reserved tags).
+    pub issued: u32,
+    /// Tag credits held by admissions, not yet turned into tags or handed back.
+    pub credits: u32,
+    /// The subdivision tags a lineage can ever issue: tags 2 to 2³² − 2, that is 2³² − 3.
+    pub limit: u32,
+}
+
+impl TagBudget {
+    /// The tags still available to new credits or creations.
+    pub const fn available(self) -> u32 {
+        self.limit
+            .saturating_sub(self.issued)
+            .saturating_sub(self.credits)
+    }
+}
+
+/// The tag space cannot cover a request (ADR-018 G.3): reported as `ResourceExhausted` before
+/// any effect.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct TagSpaceExhausted {
+    /// Tags requested.
+    pub requested: u32,
+    /// Tags still available.
+    pub available: u32,
+}
+
+impl std::fmt::Display for TagSpaceExhausted {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "the tag space is exhausted: {} tag(s) requested, {} available",
+            self.requested, self.available
+        )
+    }
+}
+
+impl std::error::Error for TagSpaceExhausted {}
 
 /// Why a region of a saved image could not be restored (ADR-017 H).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -225,31 +309,6 @@ pub struct FootprintRecord {
     pub valid: bool,
 }
 
-/// The kind of a lease (ADR-002); leases arrive with M4.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum LeaseKind {
-    /// Exclusive borrow.
-    Exclusive,
-    /// Read-only borrow.
-    ReadOnly,
-    /// Allocation lease into a destination region.
-    Alloc {
-        /// Destination region.
-        dest: RegionId,
-    },
-}
-
-/// A lease record (typed stub; no lease is ever established in M1).
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Lease {
-    /// The kind.
-    pub kind: LeaseKind,
-    /// The footprint it covers.
-    pub footprint: FootprintId,
-    /// The principal process.
-    pub principal: u32,
-}
-
 /// Read-write or read-only sharing (§4.14).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum SharedMode {
@@ -303,18 +362,92 @@ pub struct Endpoint {
     pub unit: UnitId,
 }
 
-/// The authority tables: regions, subdivisions and footprints, indexed by id.
+/// A hasher for the dense `u32` ids of the tables (the multiplicative hash of a counter; std
+/// only, ADR-007): the barrier's slow path looks a tag up on every cache miss.
+#[derive(Default)]
+struct IdHasher(u64);
+
+impl Hasher for IdHasher {
+    fn finish(&self) -> u64 {
+        self.0
+    }
+
+    fn write(&mut self, bytes: &[u8]) {
+        for &b in bytes {
+            self.0 = (self.0.rotate_left(8) ^ u64::from(b)).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+        }
+    }
+
+    fn write_u32(&mut self, n: u32) {
+        self.0 = (u64::from(n) ^ self.0).wrapping_mul(0x9E37_79B9_7F4A_7C15);
+    }
+}
+
+/// A map keyed by a table id.
+type IdMap<V> = HashMap<u32, V, BuildHasherDefault<IdHasher>>;
+
+/// One bit per id, growing on demand: an id beyond the words reads as clear.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct Bits(Vec<u64>);
+
+impl Bits {
+    fn get(&self, id: u32) -> bool {
+        self.0
+            .get((id / 64) as usize)
+            .is_some_and(|word| (word >> (id % 64)) & 1 == 1)
+    }
+
+    fn set(&mut self, id: u32, value: bool) {
+        let word = (id / 64) as usize;
+        if word >= self.0.len() {
+            if !value {
+                return;
+            }
+            self.0.resize(word + 1, 0);
+        }
+        if value {
+            self.0[word] |= 1 << (id % 64);
+        } else {
+            self.0[word] &= !(1 << (id % 64));
+        }
+    }
+}
+
+/// A live region with its `RegionControl` object (`Oop::NULL` when none exists), a GC root.
+#[derive(Debug)]
+struct RegionEntry {
+    region: Region,
+    control: Oop,
+}
+
+/// The authority tables: regions, subdivisions and footprints, held by id in maps (ADR-018
+/// A.7; see the module documentation).
 ///
 /// Subdivision ids start at [`Tag::FIRST_SUBDIVISION`]; the table is created with the `Shared`
 /// region whose root subdivision carries [`IMAGE_SHARED_TAG`], so the first region created at
 /// run time receives [`mt_core::layout::FIRST_DYNAMIC_TAG`].
 #[derive(Debug)]
 pub struct AuthorityTables {
-    regions: Vec<Region>,
-    subdivisions: Vec<Subdivision>,
-    footprints: Vec<FootprintRecord>,
-    /// The `RegionControl` object of each region (`Oop::NULL` when none exists), a GC root.
-    controls: Vec<Oop>,
+    /// The live regions by id, each with its control.
+    regions: IdMap<RegionEntry>,
+    /// One past the highest region id issued; ids are never reissued.
+    next_region: u32,
+    /// The live subdivisions by tag.
+    subdivisions: IdMap<Subdivision>,
+    /// One past the highest tag issued (the high-water mark an image save records, ADR-017 H);
+    /// a tag below it without a record is retired.
+    next_tag: u32,
+    /// The retired tags whose region belonged to an actor (G.3); every other retired tag's
+    /// belonged to a process, or to no known owner.
+    actor_tags: Bits,
+    /// The live footprint records by id.
+    footprints: IdMap<FootprintRecord>,
+    /// One past the highest footprint id issued; ids are never reissued.
+    next_footprint: u32,
+    /// The freed footprint ids that were valid when their record was freed (G.3).
+    valid_freed: Bits,
+    /// Tag credits held by admissions (D.2, G.3).
+    tag_credits: AtomicU32,
     next_unit: u32,
     /// The class table of the boundary engine (ADR-011 D.2), installed at start-up from the
     /// well-known classes; the barrier's shared branch (E.3) validates every region-0 store
@@ -332,10 +465,15 @@ impl AuthorityTables {
     /// Tables holding only the boot-created `Shared` region (tag [`IMAGE_SHARED_TAG`]).
     pub fn new() -> AuthorityTables {
         let mut tables = AuthorityTables {
-            regions: Vec::new(),
-            subdivisions: Vec::new(),
-            footprints: Vec::new(),
-            controls: Vec::new(),
+            regions: IdMap::default(),
+            next_region: 0,
+            subdivisions: IdMap::default(),
+            next_tag: Tag::FIRST_SUBDIVISION,
+            actor_tags: Bits::default(),
+            footprints: IdMap::default(),
+            next_footprint: 0,
+            valid_freed: Bits::default(),
+            tag_credits: AtomicU32::new(0),
             next_unit: 1,
             boundary_kinds: BoundaryKinds::default(),
         };
@@ -363,15 +501,21 @@ impl AuthorityTables {
     /// Establishes a fresh, empty region owned by `domain` with one root subdivision (§4.12.1,
     /// `OwnedRegion create`; also the process-owned region of every new process, §4.3).
     pub fn create_region(&mut self, domain: Domain) -> RegionId {
-        let region = RegionId(self.regions.len() as u32);
+        let region = RegionId(self.next_region);
+        self.next_region += 1;
         let sub = self.new_subdivision(region, None, SubdivisionKind::Registered);
-        self.regions.push(Region {
-            domain,
-            root_sub: sub,
-            sealed: None,
-            escrow: None,
-        });
-        self.controls.push(Oop::NULL);
+        self.regions.insert(
+            region.0,
+            RegionEntry {
+                region: Region {
+                    domain,
+                    root_sub: sub,
+                    sealed: None,
+                    escrow: None,
+                },
+                control: Oop::NULL,
+            },
+        );
         region
     }
 
@@ -381,15 +525,22 @@ impl AuthorityTables {
         parent: Option<SubdivisionId>,
         kind: SubdivisionKind,
     ) -> SubdivisionId {
-        let id = SubdivisionId(self.subdivisions.len() as u32 + Tag::FIRST_SUBDIVISION);
-        self.subdivisions.push(Subdivision {
-            region,
-            parent,
-            children: Vec::new(),
-            kind,
-            range_grants: 0,
-            valid: true,
-        });
+        // The tag budget (G.3): creation refusing a spent budget with `ResourceExhausted`
+        // before any effect is WS-A7's; until then the space is asserted, never wrapped.
+        debug_assert!(self.next_tag < TAG_LIMIT, "the tag space is exhausted");
+        let id = SubdivisionId(self.next_tag);
+        self.next_tag += 1;
+        self.subdivisions.insert(
+            id.0,
+            Subdivision {
+                region,
+                parent,
+                children: Vec::new(),
+                kind,
+                range_grants: 0,
+                valid: true,
+            },
+        );
         if let Some(p) = parent {
             self.subdivision_mut(p).children.push(id);
         }
@@ -398,41 +549,174 @@ impl AuthorityTables {
 
     /// The region record.
     pub fn region(&self, id: RegionId) -> Option<&Region> {
-        self.regions.get(id.0 as usize)
+        self.regions.get(&id.0).map(|entry| &entry.region)
     }
 
-    /// Number of regions, the shared region included.
+    /// Number of live regions, the shared region included (`ledgerCounts`' `regions`, ADR-018
+    /// G.3: retired regions are not counted).
     pub fn region_count(&self) -> usize {
         self.regions.len()
     }
 
-    /// The subdivision carrying `tag`, `None` for the reserved tags and unknown tags.
+    /// One past the highest region id issued (the region high-water mark an image save
+    /// records, ADR-017 H); ids are never reissued.
+    pub fn next_region_id(&self) -> u32 {
+        self.next_region
+    }
+
+    /// The subdivision carrying `tag`, `None` for the reserved tags, unknown tags and retired
+    /// tags.
     pub fn subdivision(&self, tag: Tag) -> Option<&Subdivision> {
-        let index = tag.subdivision_index()? - Tag::FIRST_SUBDIVISION;
-        self.subdivisions.get(index as usize)
+        self.subdivisions.get(&tag.subdivision_index()?)
     }
 
     fn subdivision_mut(&mut self, id: SubdivisionId) -> &mut Subdivision {
-        &mut self.subdivisions[(id.0 - Tag::FIRST_SUBDIVISION) as usize]
+        self.subdivisions
+            .get_mut(&id.0)
+            .expect("a live subdivision")
     }
 
     /// The tag of a region's root subdivision: what ordinary members and fresh allocations
     /// into the region carry in H1.
     pub fn root_tag(&self, region: RegionId) -> Tag {
-        self.regions[region.0 as usize].root_sub.tag()
+        self.regions[&region.0].region.root_sub.tag()
     }
 
-    /// The region owning the objects tagged `tag` (`None` for a retired tag, ADR-017 H).
+    /// The region owning the objects tagged `tag` (`None` for a retired tag, ADR-017 H, ADR-018
+    /// G.3).
     pub fn region_of_tag(&self, tag: Tag) -> Option<RegionId> {
         self.subdivision(tag)
             .map(|s| s.region)
-            .filter(|r| (r.0 as usize) < self.regions.len())
+            .filter(|r| self.regions.contains_key(&r.0))
     }
 
     /// The next tag a subdivision would receive: one past the highest tag issued (the
     /// high-water mark an image save records, ADR-017 H).
     pub fn next_tag(&self) -> u32 {
-        self.subdivisions.len() as u32 + Tag::FIRST_SUBDIVISION
+        self.next_tag
+    }
+
+    /// The kind of owner of a retired tag (ADR-018 G.3): `Some` for a tag below the high-water
+    /// mark that has no subdivision record — retired by [`retire_region`](Self::retire_region)
+    /// or by a restore ([`retire_tags`](Self::retire_tags)) —, `None` for a live, reserved or
+    /// never-issued tag.
+    pub fn retired_tag_kind(&self, tag: Tag) -> Option<RetiredKind> {
+        let index = tag.subdivision_index()?;
+        if index >= self.next_tag || self.subdivisions.contains_key(&index) {
+            return None;
+        }
+        Some(if self.actor_tags.get(index) {
+            RetiredKind::Actor
+        } else {
+            RetiredKind::Process
+        })
+    }
+
+    /// Retires `region` (ADR-018 G.3): its record, its subdivisions and its footprint records
+    /// leave the tables; each tag keeps one bit, the kind of the region's owner, and each
+    /// footprint id one bit, its validity now, so no verdict, classification or descriptor answer
+    /// changes, and none of the ids or tags is ever issued again. Only an unsealed region of a
+    /// process or actor domain outside escrow retires (shared, escrowed, discarded, transferred
+    /// and sealed regions are untouched, so a unit's descriptor keeps answering as before);
+    /// `false` and nothing changes otherwise. Which regions retire and when — a forgotten
+    /// process, a reclaimed actor — is WS-A7's; a region a live grant names never retires
+    /// (WS-A6). Runs outside every settlement: it allocates (the footprint ids it frees).
+    pub fn retire_region(&mut self, region: RegionId) -> bool {
+        let Some(entry) = self.regions.get(&region.0) else {
+            return false;
+        };
+        let r = &entry.region;
+        let actor = match r.domain {
+            Domain::Process(_) => false,
+            Domain::Actor(_) => true,
+            _ => return false,
+        };
+        if r.sealed.is_some() || r.escrow.is_some() {
+            return false;
+        }
+        let root = r.root_sub;
+        // The footprints first: a union's validity reads its parts, so every answer is taken
+        // before any record goes.
+        let freed: Vec<(u32, bool)> = self
+            .footprints
+            .iter()
+            .filter(|(_, f)| f.region == region)
+            .map(|(&id, _)| (id, self.footprint_is_valid(FootprintId(id))))
+            .collect();
+        for (id, valid) in freed {
+            self.footprints.remove(&id);
+            self.valid_freed.set(id, valid);
+        }
+        let mut stack = vec![root];
+        while let Some(sub) = stack.pop() {
+            if let Some(s) = self.subdivisions.remove(&sub.0) {
+                stack.extend(s.children);
+                self.actor_tags.set(sub.0, actor);
+            }
+        }
+        self.regions.remove(&region.0);
+        true
+    }
+
+    /// Frees the record of footprint `id` (ADR-018 G.3, C.7: an unregistered footprint, or a
+    /// temporary one when its lease returns), keeping its validity at this moment as one bit:
+    /// the id answers that validity from now on and is never issued again. `false` for an id
+    /// without a record.
+    pub fn free_footprint(&mut self, id: FootprintId) -> bool {
+        if !self.footprints.contains_key(&id.0) {
+            return false;
+        }
+        let valid = self.footprint_is_valid(id);
+        self.footprints.remove(&id.0);
+        self.valid_freed.set(id.0, valid);
+        true
+    }
+
+    /// The tag budget: tags issued, credits held, the lineage's limit (ADR-018 G.3).
+    pub fn tag_budget(&self) -> TagBudget {
+        TagBudget {
+            issued: self.next_tag - Tag::FIRST_SUBDIVISION,
+            credits: self.tag_credits.load(Ordering::Acquire),
+            limit: TAG_LIMIT - Tag::FIRST_SUBDIVISION,
+        }
+    }
+
+    /// Secures `n` tag credits for an admission (ADR-018 D.2) under the read lock: `Err` when the
+    /// tags issued and the credits held leave fewer than `n`, and nothing changes. The tags
+    /// issued are stable meanwhile (creation holds the write lock), so concurrent admissions
+    /// only race each other, on the one counter.
+    pub fn reserve_tag_credits(&self, n: u32) -> Result<(), TagSpaceExhausted> {
+        let budget = self.tag_budget();
+        let mut credits = budget.credits;
+        loop {
+            let available = TagBudget { credits, ..budget }.available();
+            if n > available {
+                return Err(TagSpaceExhausted {
+                    requested: n,
+                    available,
+                });
+            }
+            match self.tag_credits.compare_exchange_weak(
+                credits,
+                credits + n,
+                Ordering::AcqRel,
+                Ordering::Acquire,
+            ) {
+                Ok(_) => return Ok(()),
+                Err(actual) => credits = actual,
+            }
+        }
+    }
+
+    /// Hands `n` tag credits back (an admission refused after securing them, or a child that
+    /// settled without allocating: one atomic decrement, allocation-free, D.3). Saturates at
+    /// zero.
+    pub fn return_tag_credits(&self, n: u32) {
+        let _ = self
+            .tag_credits
+            .try_update(Ordering::AcqRel, Ordering::Acquire, |credits| {
+                Some(credits.saturating_sub(n))
+            });
     }
 
     /// Whether `region` can travel in an image and be restored by its root tag (ADR-017 H): a
@@ -455,7 +739,7 @@ impl AuthorityTables {
             || root.range_grants > 0
             || self
                 .footprints
-                .iter()
+                .values()
                 .any(|f| f.region == region && f.valid)
         {
             return Err("registered subregions or ranges");
@@ -469,31 +753,30 @@ impl AuthorityTables {
     /// before [`restore_region`](Self::restore_region); a retired region has no subdivision of
     /// its own (its root is the runtime tag, which no allocation selects).
     pub fn retire_regions(&mut self, regions: u32) {
-        while (self.regions.len() as u32) < regions {
-            self.regions.push(Region {
-                domain: Domain::Discarded,
-                root_sub: SubdivisionId(0),
-                sealed: None,
-                escrow: None,
-            });
-            self.controls.push(Oop::NULL);
+        while self.next_region < regions {
+            self.regions.insert(
+                self.next_region,
+                RegionEntry {
+                    region: Region {
+                        domain: Domain::Discarded,
+                        root_sub: SubdivisionId(0),
+                        sealed: None,
+                        escrow: None,
+                    },
+                    control: Oop::NULL,
+                },
+            );
+            self.next_region += 1;
         }
     }
 
-    /// Retires every tag below `next` the tables have not issued (ADR-017 H): a subdivision of
-    /// no region ([`NO_REGION`]), so an object of a saved image carrying such a tag stays
-    /// inaccessible and a tag is never issued twice.
+    /// Retires every tag below `next` the tables have not issued (ADR-017 H): the high-water
+    /// mark rises to `next`, and the tags below it without a record belong to no region
+    /// ([`NO_REGION`]; ADR-018 A.7: no record per tag), so an object of a saved image carrying
+    /// such a tag stays inaccessible and a tag is never issued twice. Their kind is unknown:
+    /// they read as [`RetiredKind::Process`].
     pub fn retire_tags(&mut self, next: u32) {
-        while self.next_tag() < next {
-            self.subdivisions.push(Subdivision {
-                region: NO_REGION,
-                parent: None,
-                children: Vec::new(),
-                kind: SubdivisionKind::Registered,
-                range_grants: 0,
-                valid: false,
-            });
-        }
+        self.next_tag = self.next_tag.max(next);
     }
 
     /// Restores a region of a saved image (ADR-017 H): a fresh region owned by `domain` whose
@@ -533,17 +816,16 @@ impl AuthorityTables {
 
     /// Records the `RegionControl` object of `region` (a GC root of the tables).
     pub fn set_region_control(&mut self, region: RegionId, control: Oop) {
-        if let Some(slot) = self.controls.get_mut(region.0 as usize) {
-            *slot = control;
+        if let Some(entry) = self.regions.get_mut(&region.0) {
+            entry.control = control;
         }
     }
 
     /// The `RegionControl` object of `region`, or `Oop::NULL`.
     pub fn region_control(&self, region: RegionId) -> Oop {
-        self.controls
-            .get(region.0 as usize)
-            .copied()
-            .unwrap_or(Oop::NULL)
+        self.regions
+            .get(&region.0)
+            .map_or(Oop::NULL, |entry| entry.control)
     }
 
     /// The slow path of the barrier (ADR-002 `authority::check`): subdivision → region →
@@ -559,8 +841,8 @@ impl AuthorityTables {
         if sub.range_grants > 0 {
             return Err(AccessFault::Ownership);
         }
-        // A retired tag of a saved image belongs to no region (ADR-017 H).
-        let Some(region) = self.regions.get(sub.region.0 as usize) else {
+        // A retired tag belongs to no region (ADR-017 H, ADR-018 G.3).
+        let Some(region) = self.region(sub.region) else {
             return Err(AccessFault::Ownership);
         };
         match region.domain {
@@ -586,19 +868,24 @@ impl AuthorityTables {
         if !self.owns(principal, region) {
             return Err(ErrorCategory::OwnershipError);
         }
-        if self.regions[region.0 as usize].sealed.is_some() {
+        if self.region(region).is_some_and(|r| r.sealed.is_some()) {
             return Err(ErrorCategory::RegionSealed);
         }
         Ok(())
     }
 
     fn add_footprint(&mut self, region: RegionId, kind: FootprintKind) -> FootprintId {
-        self.footprints.push(FootprintRecord {
-            region,
-            kind,
-            valid: true,
-        });
-        FootprintId(self.footprints.len() as u32 - 1)
+        let id = FootprintId(self.next_footprint);
+        self.next_footprint += 1;
+        self.footprints.insert(
+            id.0,
+            FootprintRecord {
+                region,
+                kind,
+                valid: true,
+            },
+        );
+        id
     }
 
     /// Registers a child subregion under `parent` for the owner `principal` (§4.13.2) and
@@ -674,20 +961,27 @@ impl AuthorityTables {
         Ok(self.add_footprint(region, FootprintKind::Union(parts.to_vec())))
     }
 
-    /// The footprint record of `id`.
+    /// The footprint record of `id` (`None` for a freed or never-issued id).
     pub fn footprint(&self, id: FootprintId) -> Option<&FootprintRecord> {
-        self.footprints.get(id.0 as usize)
+        self.footprints.get(&id.0)
+    }
+
+    /// One past the highest footprint id issued; ids are never reissued (ADR-018 G.3).
+    pub fn next_footprint_id(&self) -> u32 {
+        self.next_footprint
     }
 
     /// Whether the registration `id` is established: its record is valid and, for a union,
-    /// every part is (§4.13.4).
+    /// every part is (§4.13.4). A freed record answers the validity it had when it was freed
+    /// (ADR-018 G.3); an id never issued is invalid.
     pub fn footprint_is_valid(&self, id: FootprintId) -> bool {
         match self.footprint(id) {
             Some(record) if record.valid => match &record.kind {
                 FootprintKind::Union(parts) => parts.iter().all(|&p| self.footprint_is_valid(p)),
                 _ => true,
             },
-            _ => false,
+            Some(_) => false,
+            None => id.0 < self.next_footprint && self.valid_freed.get(id.0),
         }
     }
 
@@ -695,10 +989,12 @@ impl AuthorityTables {
     /// cannot survive, §4.13.4). A subregion's members keep their tag, which from now on grants
     /// nothing narrower than the parent.
     pub fn invalidate(&mut self, id: FootprintId) {
-        if let Some(record) = self.footprints.get_mut(id.0 as usize) {
+        if let Some(record) = self.footprints.get_mut(&id.0) {
             record.valid = false;
-            if let FootprintKind::Subregion(sub) = record.kind {
-                self.subdivision_mut(sub).valid = false;
+            if let FootprintKind::Subregion(sub) = record.kind
+                && let Some(s) = self.subdivisions.get_mut(&sub.0)
+            {
+                s.valid = false;
             }
         }
     }
@@ -735,7 +1031,10 @@ impl AuthorityTables {
         if !self.owns(principal, region) {
             return Err(ErrorCategory::OwnershipError);
         }
-        let r = &mut self.regions[region.0 as usize];
+        let Some(entry) = self.regions.get_mut(&region.0) else {
+            return Err(ErrorCategory::OwnershipError);
+        };
+        let r = &mut entry.region;
         if r.sealed.is_some() {
             return Err(ErrorCategory::RegionSealed);
         }
@@ -747,7 +1046,7 @@ impl AuthorityTables {
 
     /// Removes the seal `unit` from its region (a transfer that was abandoned before escrow).
     pub fn unseal(&mut self, region: RegionId, unit: UnitId) -> Result<(), ErrorCategory> {
-        let Some(r) = self.regions.get_mut(region.0 as usize) else {
+        let Some(r) = self.regions.get_mut(&region.0).map(|e| &mut e.region) else {
             return Err(ErrorCategory::TransferStateError);
         };
         if r.sealed != Some(unit) {
@@ -757,19 +1056,21 @@ impl AuthorityTables {
         Ok(())
     }
 
-    /// Exclusive or read-only borrow (§4.15): not available before M4; a borrow request
-    /// therefore reports the incompatible-grant category.
+    /// Exclusive or read-only borrow (§4.15): not available before WS-A6 (ADR-018 B.3, whose
+    /// `validate_grants` and `install_grants` replace it); a borrow request therefore reports
+    /// the incompatible-grant category.
     pub fn lease(
         &mut self,
-        _principal: u32,
+        _principal: u64,
         _kind: LeaseKind,
         _footprint: FootprintId,
-    ) -> Result<LeaseId, ErrorCategory> {
+    ) -> Result<LeaseIdx, ErrorCategory> {
         Err(ErrorCategory::BorrowConflict)
     }
 
-    /// Return of a lease (§4.15.7, §4.22.6): no lease exists, so the footprint is invalid.
-    pub fn return_lease(&mut self, _lease: LeaseId) -> Result<(), ErrorCategory> {
+    /// Return of a lease (§4.15.7, §4.22.6): no lease exists before WS-A6 (ADR-018 B.6), so the
+    /// footprint is invalid.
+    pub fn return_lease(&mut self, _lease: LeaseIdx) -> Result<(), ErrorCategory> {
         Err(ErrorCategory::InvalidFootprint)
     }
 
@@ -801,7 +1102,9 @@ impl AuthorityTables {
         if !self.owns(principal, region) {
             return Err(ErrorCategory::OwnershipError);
         }
-        let r = &mut self.regions[region.0 as usize];
+        let Some(r) = self.regions.get_mut(&region.0).map(|e| &mut e.region) else {
+            return Err(ErrorCategory::OwnershipError);
+        };
         if r.sealed != Some(unit) || r.escrow.is_some() {
             return Err(ErrorCategory::TransferStateError);
         }
@@ -819,7 +1122,7 @@ impl AuthorityTables {
         unit: UnitId,
         recipient: Domain,
     ) -> Result<(), ErrorCategory> {
-        let Some(r) = self.regions.get_mut(region.0 as usize) else {
+        let Some(r) = self.regions.get_mut(&region.0).map(|e| &mut e.region) else {
             return Err(ErrorCategory::TransferStateError);
         };
         if r.domain != Domain::Escrow || r.sealed != Some(unit) {
@@ -847,7 +1150,9 @@ impl AuthorityTables {
         if !self.owns(principal, region) {
             return Err(ErrorCategory::OwnershipError);
         }
-        let r = &mut self.regions[region.0 as usize];
+        let Some(r) = self.regions.get_mut(&region.0).map(|e| &mut e.region) else {
+            return Err(ErrorCategory::OwnershipError);
+        };
         if r.sealed != Some(unit) || r.escrow.is_some() {
             return Err(ErrorCategory::TransferStateError);
         }
@@ -861,7 +1166,7 @@ impl AuthorityTables {
     /// abandoned endpoint, §4.20.2). `TransferStateError` unless `unit` seals the region or the
     /// region is already discarded.
     pub fn discard(&mut self, region: RegionId, unit: UnitId) -> Result<(), ErrorCategory> {
-        let Some(r) = self.regions.get_mut(region.0 as usize) else {
+        let Some(r) = self.regions.get_mut(&region.0).map(|e| &mut e.region) else {
             return Err(ErrorCategory::TransferStateError);
         };
         if r.domain == Domain::Discarded {
@@ -878,7 +1183,9 @@ impl AuthorityTables {
 
 impl Roots for AuthorityTables {
     fn trace(&mut self, visitor: &mut dyn FnMut(&mut Oop)) {
-        self.controls.iter_mut().for_each(visitor);
+        for entry in self.regions.values_mut() {
+            visitor(&mut entry.control);
+        }
     }
 }
 
@@ -887,7 +1194,7 @@ mod tests {
     use super::*;
     use mt_core::layout::FIRST_DYNAMIC_TAG;
 
-    fn ctx(pid: u32, home: Tag) -> AuthorityContext {
+    fn ctx(pid: u64, home: Tag) -> AuthorityContext {
         AuthorityContext::new(pid, RegionId(1), SubdivisionId(home.0))
     }
 
@@ -1249,6 +1556,135 @@ mod tests {
     }
 
     #[test]
+    fn retired_tags_keep_their_verdicts_and_freed_footprints_their_validity() {
+        // ADR-018 A.7, G.3: retirement removes the records and keeps one bit per tag (the kind of
+        // its former owner) and one per footprint id (its validity), so no verdict and no
+        // descriptor answer changes, and nothing is issued twice.
+        let mut t = AuthorityTables::new();
+        let process = t.create_region(Domain::Process(7));
+        let actor_region = t.create_region(Domain::Actor(actor(3)));
+        let (ptag, atag) = (t.root_tag(process), t.root_tag(actor_region));
+        let root = SubdivisionId(ptag.0);
+        let (child, child_fp) = t.register_subregion(7, root).unwrap();
+        let range = t.register_range(7, process, 0xAB, 4, 0, 2).unwrap();
+        let gone = t.register_range(7, process, 0xAB, 4, 2, 2).unwrap();
+        t.unregister(7, gone).unwrap();
+        let union = t.create_union(process, &[child_fp, range]).unwrap();
+        let owner = ctx(7, ptag);
+        let turn = AuthorityContext::for_turn(8, actor_region, SubdivisionId(atag.0), actor(3));
+        let before = |t: &AuthorityTables| {
+            [ptag, child.tag(), atag].map(|tag| {
+                (
+                    t.check(&owner, tag, Access::Read),
+                    t.check(&turn, tag, Access::Read),
+                    t.is_sealed(tag),
+                )
+            })
+        };
+        let verdicts = before(&t);
+        let validity = [child_fp, range, gone, union].map(|f| t.footprint_is_valid(f));
+        assert_eq!(validity, [true, true, false, true]);
+        let (regions, tags, footprints) = (t.next_region_id(), t.next_tag(), t.next_footprint_id());
+        assert_eq!(t.retired_tag_kind(ptag), None, "a live tag is not retired");
+        assert!(t.retire_region(process) && t.retire_region(actor_region));
+        assert!(!t.retire_region(process), "once");
+        assert!(
+            !t.retire_region(t.shared_region()),
+            "only process and actor regions retire"
+        );
+        // The verdicts the owner had are gone with it; nobody else's change.
+        assert_eq!(
+            t.check(&owner, ptag, Access::Read),
+            Err(AccessFault::Ownership)
+        );
+        assert_eq!(before(&t)[1].1, verdicts[1].1);
+        assert_eq!(before(&t).map(|v| v.2), verdicts.map(|v| v.2), "isSealed");
+        assert_eq!(
+            [child_fp, range, gone, union].map(|f| t.footprint_is_valid(f)),
+            validity,
+            "every footprint answers as before"
+        );
+        assert_eq!(t.footprint(range), None, "the record is freed");
+        assert_eq!(t.retired_tag_kind(ptag), Some(RetiredKind::Process));
+        assert_eq!(t.retired_tag_kind(child.tag()), Some(RetiredKind::Process));
+        assert_eq!(t.retired_tag_kind(atag), Some(RetiredKind::Actor));
+        assert_eq!(t.region_of_tag(ptag), None);
+        assert_eq!(t.region(process), None);
+        assert_eq!(t.region_count(), 1, "the live regions: the shared one");
+        assert_eq!(
+            (t.next_region_id(), t.next_tag(), t.next_footprint_id()),
+            (regions, tags, footprints),
+            "the marks stay"
+        );
+        let fresh = t.create_region(Domain::Process(9));
+        assert!(
+            fresh.0 >= regions && t.root_tag(fresh).0 >= tags,
+            "never reissued"
+        );
+        // A freed footprint keeps its validity; an id never issued is invalid.
+        let mut u = AuthorityTables::new();
+        let r = u.create_region(Domain::Process(1));
+        let kept = u.register_range(1, r, 1, 3, 0, 1).unwrap();
+        assert!(u.free_footprint(kept) && !u.free_footprint(kept));
+        assert!(u.footprint_is_valid(kept));
+        assert!(!u.footprint_is_valid(FootprintId(u.next_footprint_id())));
+        // A restored image's retired tags have no record and read as a process's (ADR-017 H).
+        let mut restored = AuthorityTables::new();
+        restored.retire_tags(40);
+        assert_eq!(restored.next_tag(), 40);
+        assert_eq!(restored.subdivision(Tag(30)), None);
+        assert_eq!(
+            restored.retired_tag_kind(Tag(30)),
+            Some(RetiredKind::Process)
+        );
+        assert_eq!(restored.retired_tag_kind(Tag(40)), None, "not issued yet");
+        assert_eq!(restored.retired_tag_kind(Tag::VALUE), None, "reserved");
+    }
+
+    #[test]
+    fn the_tag_budget_counts_tags_issued_and_credits_held() {
+        // ADR-018 G.3, D.2: 2^32 - 3 tags per image lineage (u32::MAX is the caches' empty
+        // marker); admissions secure credits against what is left.
+        let mut t = AuthorityTables::new();
+        let budget = t.tag_budget();
+        assert_eq!(budget.limit, u32::MAX - 2);
+        assert_eq!(
+            (budget.issued, budget.credits),
+            (1, 0),
+            "the shared region's tag"
+        );
+        t.create_region(Domain::Process(1));
+        assert_eq!(t.tag_budget().issued, 2);
+        assert_eq!(t.reserve_tag_credits(5), Ok(()));
+        assert_eq!(t.tag_budget().credits, 5);
+        assert_eq!(t.tag_budget().available(), budget.limit - 2 - 5);
+        t.return_tag_credits(2);
+        t.return_tag_credits(10);
+        assert_eq!(t.tag_budget().credits, 0, "saturates");
+        // A lineage near its end refuses before any effect.
+        t.retire_tags(TAG_LIMIT - 3);
+        assert_eq!(t.tag_budget().available(), 3);
+        assert_eq!(
+            t.reserve_tag_credits(4),
+            Err(TagSpaceExhausted {
+                requested: 4,
+                available: 3
+            })
+        );
+        assert_eq!(t.tag_budget().credits, 0);
+        assert_eq!(t.reserve_tag_credits(3), Ok(()));
+        assert_eq!(t.tag_budget().available(), 0);
+        assert!(
+            TagSpaceExhausted {
+                requested: 1,
+                available: 0
+            }
+            .to_string()
+            .contains("exhausted")
+        );
+    }
+
+    #[test]
     fn later_slice_stubs_answer_their_failure_categories() {
         let mut t = AuthorityTables::new();
         let a = t.create_region(Domain::Process(1));
@@ -1257,7 +1693,7 @@ mod tests {
             Err(ErrorCategory::BorrowConflict)
         );
         assert_eq!(
-            t.return_lease(LeaseId(0)),
+            t.return_lease(LeaseIdx::new(0, 0)),
             Err(ErrorCategory::InvalidFootprint)
         );
         assert_eq!(
@@ -1281,12 +1717,6 @@ mod tests {
             t.discard(a, UnitId(1)),
             Err(ErrorCategory::TransferStateError)
         );
-        let lease = Lease {
-            kind: LeaseKind::Alloc { dest: a },
-            footprint: FootprintId(0),
-            principal: 1,
-        };
-        assert_eq!(lease.principal, 1);
         let endpoint = Endpoint {
             state: EndpointState::Pending,
             recipient: Domain::Escrow,

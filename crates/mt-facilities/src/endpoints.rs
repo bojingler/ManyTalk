@@ -57,7 +57,7 @@ fn is_receiver(interp: &Interpreter, heap: &Heap, oop: Oop) -> bool {
 }
 
 fn is_recipient(heap: &Heap, receiver: Oop, process: &Process) -> bool {
-    rt_int(heap, receiver, tr::RECIPIENT).is_ok_and(|p| p == i64::from(process.pid))
+    rt_int(heap, receiver, tr::RECIPIENT).is_ok_and(|p| p == mt_core::Pid(process.pid).as_small())
 }
 
 /// The endpoint record index of a receiver while its record lives.
@@ -145,9 +145,15 @@ pub fn receiver_create(
     let symbols = interp.outcome_symbols();
     let nil = interp.nil();
     rt_set_slot(heap, handle, tr::ENDPOINT, nil)?;
-    rt_set_slot(heap, handle, tr::RECIPIENT, small(i64::from(process.pid)))?;
+    rt_set_slot(
+        heap,
+        handle,
+        tr::RECIPIENT,
+        small(mt_core::Pid(process.pid).as_small()),
+    )?;
     rt_set_slot(heap, handle, tr::STATE, or_nil(interp, symbols.pending))?;
     rt_set_slot(heap, handle, tr::RESULT, nil)?;
+    rt_set_slot(heap, handle, tr::ORIGIN, nil)?;
     // Acceptance: the record exists from here and the handle points at it.
     let idx = ledger.accept_endpoint(
         &mut reservation,
@@ -267,7 +273,7 @@ pub fn claim(
         );
     }
     if state == symbols.failed {
-        let description = failure_payload(interp, heap, process, receiver, tr::RESULT)?;
+        let description = failure_payload(interp, heap, process, receiver, tr::RESULT, tr::ORIGIN)?;
         return deliver_failure(interp, heap, process, call, description);
     }
     if state == symbols.cancelled {
@@ -480,7 +486,7 @@ pub fn result_create(
         );
     }
     let class = interp.require_class(w::TRANSFER_RESULT)?;
-    let tag = interp.alloc_tag(process);
+    let tag = interp.alloc_tag(process)?;
     let result = interp.alloc_instance(heap, process, class, 0, tag)?;
     if heap.len(result) < transfer_result::SLOT_COUNT {
         return Err(VmError::Layout("TransferResult slots"));

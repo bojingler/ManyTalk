@@ -65,7 +65,8 @@ use std::time::{Duration, Instant};
 use mt_authority::boundary::{Mode, Recipient, validate};
 use mt_authority::{Domain, EndpointId, RegionId, UnitId};
 use mt_core::layout::{
-    cancellation_description, future_object, task_object, transfer_receiver, well_known_classes,
+    cancellation_description, future_object, scoped_result, task_object, transfer_receiver,
+    well_known_classes,
 };
 use mt_core::{
     AllocationClass, CheckpointId, ChildIdx, EndpointIdx, ErrorCategory, FaultOperation,
@@ -671,8 +672,11 @@ impl<'vm> Executor<'vm> {
         self.interp.scratch.truncate(mark);
         let turn = process.turn.zip(process.child);
         if let Some(idx) = process.child {
+            // Authority returns before the outcome becomes visible (ADR-018 D.3, B.6; §4.22.7):
+            // every lease the child still holds, allocation-free. WS-A6 fills the entry point.
+            self.interp.return_all(mt_ledger::Holder::Child(idx));
             if let Some(ep) = process.transfer_endpoint {
-                self.settle_endpoint(ep, &settled);
+                self.settle_endpoint(ep, &settled, pid);
             }
             let interp: &Interpreter = self.interp;
             let heap: &mut Heap = self.heap;
@@ -680,7 +684,7 @@ impl<'vm> Executor<'vm> {
             ledger.settle_child(
                 idx,
                 settled,
-                |handle, outcome| interp.publish_outcome(heap, handle, outcome),
+                |handle, outcome, origin| interp.publish_outcome(heap, handle, outcome, origin),
                 |waiters| sched.wake_all(waiters),
             );
         }
@@ -875,7 +879,9 @@ impl<'vm> Executor<'vm> {
         else {
             return Settled::Cancelled(fallback);
         };
-        let tag = self.interp.alloc_tag(process);
+        let Ok(tag) = self.interp.alloc_tag(process) else {
+            return Settled::Cancelled(fallback);
+        };
         let request = AllocRequest::pointers(class, cancellation_description::SLOT_COUNT)
             .with_tag(tag)
             .in_class(AllocationClass::Reporting);
@@ -893,7 +899,7 @@ impl<'vm> Executor<'vm> {
                     self.heap,
                     description,
                     cancellation_description::ORIGIN,
-                    small(i64::from(origin)),
+                    small(Pid(origin).as_small()),
                 );
                 self.heap.set_tag(description, Tag::VALUE);
                 Settled::Cancelled(description)
@@ -1113,28 +1119,20 @@ impl<'vm> Executor<'vm> {
 
     /// The endpoint side of a transfer-mode child's settlement (allocation-free): a failed or
     /// cancelled producer flips a still-pending endpoint to `Failed`/`Cancelled` with the
-    /// description as its `RESULT` and wakes the claimers (§4.19.3, §4.20.3); a terminal
-    /// endpoint's record is freed now that its producer has settled (§4.20.4). A `Ready`
-    /// endpoint keeps its record for the claim.
-    fn settle_endpoint(&mut self, ep: EndpointIdx, settled: &Settled) {
+    /// description as its `RESULT` — and, for a packed minimal record, its origin as `ORIGIN`
+    /// (ADR-018 A.1; `producer` is the origin of a packed cancellation) — and wakes the claimers
+    /// (§4.19.3, §4.20.3); a terminal endpoint's record is freed now that its producer has
+    /// settled (§4.20.4). A `Ready` endpoint keeps its record for the claim.
+    fn settle_endpoint(&mut self, ep: EndpointIdx, settled: &Settled, producer: Pid) {
         let ledger = Arc::clone(&self.interp.ledger);
         let symbols = self.interp.outcome_symbols;
         let nil = self.interp.nil;
         let heap: &mut Heap = self.heap;
-        let or_nil = |oop: Oop| if oop.is_null() { nil } else { oop };
+        let (payload, origin) = self.interp.packed_outcome(settled, producer);
         let transition = match settled {
             Settled::Succeeded(_) => None,
-            Settled::Failed(description, minimal) => Some((
-                EndpointState::Failed,
-                if description.is_null() {
-                    Oop::small_integer(minimal.pack()).unwrap_or(nil)
-                } else {
-                    *description
-                },
-            )),
-            Settled::Cancelled(description) => {
-                Some((EndpointState::Cancelled, or_nil(*description)))
-            }
+            Settled::Failed(..) => Some((EndpointState::Failed, payload)),
+            Settled::Cancelled(_) => Some((EndpointState::Cancelled, payload)),
         };
         let mut waiters = None;
         let terminal = ledger
@@ -1145,13 +1143,11 @@ impl<'vm> Executor<'vm> {
                     r.state.store(state as u8, Ordering::Release);
                     r.failure = payload;
                     if r.handle.is_reference() {
-                        let _ = rt_set_slot(
-                            heap,
-                            r.handle,
-                            transfer_receiver::STATE,
-                            or_nil(symbols.endpoint_state(state)),
-                        );
+                        let state = symbols.endpoint_state(state);
+                        let state = if state.is_null() { nil } else { state };
+                        let _ = rt_set_slot(heap, r.handle, transfer_receiver::STATE, state);
                         let _ = rt_set_slot(heap, r.handle, transfer_receiver::RESULT, payload);
+                        let _ = rt_set_slot(heap, r.handle, transfer_receiver::ORIGIN, origin);
                     }
                     waiters = Some(std::mem::take(&mut r.waiters));
                 }
@@ -1289,6 +1285,7 @@ impl Interpreter {
         rt_set_slot(heap, handle, future_object::CHILD, nil)?;
         rt_set_slot(heap, handle, future_object::STATE, or_nil(symbols.pending))?;
         rt_set_slot(heap, handle, future_object::OUTCOME, nil)?;
+        rt_set_slot(heap, handle, future_object::ORIGIN, nil)?;
         let kind = if kind_task {
             symbols.task
         } else {
@@ -1334,7 +1331,7 @@ impl Interpreter {
             heap,
             task,
             task_object::PRINCIPAL,
-            small(i64::from(principal.0)),
+            small(principal.as_small()),
         )?;
         rt_set_slot(heap, task, task_object::OBSERVATION, future)?;
         rt_set_slot(
@@ -1370,32 +1367,57 @@ impl Interpreter {
         rt_set_slot(heap, handle, future_object::CHILD, small(packed))
     }
 
-    /// Settlement's publication (ADR-011 C.3): writes `STATE`, `OUTCOME` and `CHILD := nil`
-    /// into the handle. Allocates nothing; a failure without a payload carries its
-    /// [`MinimalFailure`] as a SmallInteger (§27.6.4).
-    pub fn publish_outcome(&self, heap: &mut Heap, handle: Oop, outcome: &Settled) {
+    /// The payload an outcome slot holds for `outcome` and the `ORIGIN` beside it (ADR-018
+    /// A.1): a failure without a description carries its [`MinimalFailure`] packed into a
+    /// SmallInteger (§27.6.4) and its origin, which the packed form no longer carries, as a
+    /// SmallInteger pid; a packed cancellation record carries `origin`, the cancelled process's
+    /// pid; every other outcome its payload (`nil` for none) and `nil` as its origin.
+    /// Allocation-free.
+    pub(crate) fn packed_outcome(&self, outcome: &Settled, origin: Pid) -> (Oop, Oop) {
+        let nil = self.nil;
+        let pid = |pid: Pid| Oop::small_integer(pid.as_small()).unwrap_or(nil);
+        match outcome {
+            Settled::Failed(oop, minimal) if oop.is_null() => (
+                Oop::small_integer(minimal.pack()).unwrap_or(nil),
+                pid(Pid(minimal.origin)),
+            ),
+            Settled::Cancelled(oop) if oop.small_integer_value().is_some() => (*oop, pid(origin)),
+            other => {
+                let oop = other.payload();
+                (if oop.is_null() { nil } else { oop }, nil)
+            }
+        }
+    }
+
+    /// Settlement's publication (ADR-011 C.3): writes `STATE`, `OUTCOME`, `ORIGIN` and `CHILD :=
+    /// nil` into the handle — a `future_object`, or a `scoped_result`, whose first four slots are
+    /// the same (ADR-018 A.2). Allocates nothing; a failure without a payload carries its
+    /// [`MinimalFailure`] as a SmallInteger (§27.6.4) and its origin in `ORIGIN` (ADR-018 A.1),
+    /// `origin` being the record's pid, the origin of a packed cancellation.
+    pub fn publish_outcome(&self, heap: &mut Heap, handle: Oop, outcome: &Settled, origin: Pid) {
         if handle.is_null() || !handle.is_reference() {
             return;
         }
+        const {
+            assert!(
+                future_object::OUTCOME == scoped_result::OUTCOME
+                    && future_object::ORIGIN == scoped_result::ORIGIN
+                    && future_object::CHILD == scoped_result::CHILD
+                    && future_object::STATE == scoped_result::STATE
+            )
+        };
         let nil = self.nil;
         let state = self.outcome_symbols.state(outcome.kind());
         let state = if state.is_null() { nil } else { state };
-        let payload = match outcome {
-            Settled::Failed(oop, minimal) if oop.is_null() => {
-                Oop::small_integer(minimal.pack()).unwrap_or(nil)
-            }
-            other => {
-                let oop = other.payload();
-                if oop.is_null() { nil } else { oop }
-            }
-        };
+        let (payload, origin) = self.packed_outcome(outcome, origin);
         // Trusted writes into a runtime-protected object; a layout error here would be a bug
         // in the handle's construction, and settlement cannot report it: the slots stay as
         // they were. `STATE` goes last, behind a release fence: an observer on another worker
         // that reads a terminal `STATE` (with an acquire fence, `mt-facilities` `futures`)
-        // also sees the outcome and everything the producer wrote before settling (ADR-011
-        // A.2; the single-word stores themselves are `Relaxed`, §3.2).
+        // also sees the outcome, its origin and everything the producer wrote before settling
+        // (ADR-011 A.2; the single-word stores themselves are `Relaxed`, §3.2).
         let _ = rt_set_slot(heap, handle, future_object::OUTCOME, payload);
+        let _ = rt_set_slot(heap, handle, future_object::ORIGIN, origin);
         let _ = rt_set_slot(heap, handle, future_object::CHILD, nil);
         std::sync::atomic::fence(std::sync::atomic::Ordering::Release);
         let _ = rt_set_slot(heap, handle, future_object::STATE, state);

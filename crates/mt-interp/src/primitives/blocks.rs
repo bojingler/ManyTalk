@@ -256,7 +256,7 @@ pub fn method_pragmas(
     let mark = interp.scratch.len();
     interp.scratch.push(result);
     for i in 0..count {
-        let tag = interp.alloc_tag(process);
+        let tag = interp.alloc_tag(process)?;
         let pair = interp.alloc_instance(heap, process, association, 0, tag)?;
         let pragmas = rt_slot(heap, call.receiver(process), method::PRAGMAS)?;
         let pragma = rt_slot(heap, pragmas, i)?;

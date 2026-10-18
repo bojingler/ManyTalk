@@ -31,6 +31,14 @@ use mt_process::{FaultCompletion, Process, WaitReason};
 
 use crate::{Interpreter, Step, VmError};
 
+/// The lease, footprint and grant primitives of structured execution (ADR-018 J), implemented
+/// beside the ownership primitives and registered by `mt_facilities::structured`; each fails
+/// into its method body until its stream (WS-A6, WS-A8) fills it.
+pub use ownership::{
+    footprint_release, lease_return, lease_state, lease_temporary_footprints, leases_snapshot,
+    region_grants, region_whole_footprint, shared_storage_footprint,
+};
+
 /// How a primitive ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum PrimResult {

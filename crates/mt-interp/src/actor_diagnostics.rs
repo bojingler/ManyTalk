@@ -115,7 +115,9 @@ fn wait_edge(
                 .flatten();
             edge.known = true;
         }
+        // A lease return and a scope's join are followed from WS-A6 and WS-F3 on (ADR-018 J).
         WaitReason::Lease(_)
+        | WaitReason::Scope(_)
         | WaitReason::Checkpoint(_)
         | WaitReason::Service(_)
         | WaitReason::Sleep(_) => {}
@@ -175,18 +177,18 @@ pub fn wait_chains(ledger: &Ledger, sched: &Scheduler, heap: &Heap) -> Vec<WaitC
         .into_iter()
         .map(|(pid, reason, actor)| wait_edge(ledger, heap, pid, reason, actor))
         .collect();
-    let by_pid: HashMap<u32, usize> = edges
+    let by_pid: HashMap<u64, usize> = edges
         .iter()
         .enumerate()
         .map(|(i, e)| (e.pid.0, i))
         .collect();
-    let targeted: HashSet<u32> = edges
+    let targeted: HashSet<u64> = edges
         .iter()
         .filter(|e| e.known)
         .filter_map(|e| e.target_pid)
         .map(|p| p.0)
         .collect();
-    let walk = |start: usize, covered: &mut HashSet<u32>| -> WaitChain {
+    let walk = |start: usize, covered: &mut HashSet<u64>| -> WaitChain {
         let mut chain: Vec<WaitEdge> = Vec::new();
         let mut cycle = false;
         let mut at = Some(start);
@@ -222,7 +224,7 @@ pub fn wait_chains(ledger: &Ledger, sched: &Scheduler, heap: &Heap) -> Vec<WaitC
             cycle,
         }
     };
-    let mut covered: HashSet<u32> = HashSet::new();
+    let mut covered: HashSet<u64> = HashSet::new();
     let mut chains = Vec::new();
     for (i, edge) in edges.iter().enumerate() {
         if !targeted.contains(&edge.pid.0) && !covered.contains(&edge.pid.0) {
@@ -365,7 +367,7 @@ pub fn prim_actors_snapshot(
         let nil = interp.nil;
         rt_set_slot(heap, row, 0, if name.is_null() { nil } else { name })?;
         rt_set_slot(heap, row, 1, state)?;
-        rt_set_slot(heap, row, 2, active.map_or(nil, |p| small(i64::from(p.0))))?;
+        rt_set_slot(heap, row, 2, active.map_or(nil, |p| small(p.as_small())))?;
         rt_set_slot(heap, row, 3, count(queued))?;
         rt_set_slot(heap, row, 4, capacity.map_or(nil, |c| small(i64::from(c))))?;
         rt_set_slot(heap, row, 5, count(pending))?;
@@ -463,7 +465,7 @@ pub fn prim_wait_chains(
                     .filter(|n| !n.is_null())
                     .unwrap_or(nil)
             };
-            rt_set_slot(heap, row, 0, small(i64::from(edge.pid.0)))?;
+            rt_set_slot(heap, row, 0, small(edge.pid.as_small()))?;
             rt_set_slot(heap, row, 1, name_of(edge.actor))?;
             rt_set_slot(heap, row, 2, interp.scratch[symbols[edge.kind]])?;
             let request = edge
@@ -471,7 +473,7 @@ pub fn prim_wait_chains(
                 .map_or(nil, |r| interp.scratch[symbols[r.symbol()]]);
             rt_set_slot(heap, row, 3, request)?;
             rt_set_slot(heap, row, 4, name_of(edge.target))?;
-            let target_pid = edge.target_pid.map_or(nil, |p| small(i64::from(p.0)));
+            let target_pid = edge.target_pid.map_or(nil, |p| small(p.as_small()));
             rt_set_slot(heap, row, 5, target_pid)?;
             rt_set_slot(heap, row, 6, interp.boolean(edge.known))?;
             heap.set_tag(row, Tag::VALUE);

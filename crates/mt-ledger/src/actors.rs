@@ -461,7 +461,7 @@ pub(crate) struct ActorTable {
     reclaimed: AtomicU64,
     /// The actor each waiting or handed sender is registered with (one at a time), so that a
     /// sender that settles returns what it holds without a scan.
-    senders: Mutex<HashMap<u32, ActorId>>,
+    senders: Mutex<HashMap<u64, ActorId>>,
     /// Entries of `senders`: settlement asks with one atomic load.
     sender_count: AtomicUsize,
 }
@@ -1173,7 +1173,7 @@ mod tests {
         aid
     }
 
-    fn init(pid: u32) -> ChildInit {
+    fn init(pid: u64) -> ChildInit {
         ChildInit {
             pid: Pid(pid),
             handle: Oop::NULL,
@@ -1192,22 +1192,22 @@ mod tests {
     fn send(
         ledger: &Ledger,
         aid: ActorId,
-        pid: u32,
-        sender: u32,
+        pid: u64,
+        sender: u64,
     ) -> Result<(ChildIdx, Accepted), Refused> {
         let mut reservation = ledger.reserve(Plan::ONE_CHILD).unwrap();
         ledger.accept_message(
             aid,
             &mut reservation,
             init(pid),
-            Oop::small_integer(i64::from(pid)).unwrap(),
+            Oop::small_integer(pid as i64).unwrap(),
             MessageKind::Send,
             Pid(sender),
         )
     }
 
     fn settle(ledger: &Ledger, idx: ChildIdx) {
-        assert!(ledger.settle_child(idx, Settled::Succeeded(Oop::NULL), |_, _| {}, |_| {}));
+        assert!(ledger.settle_child(idx, Settled::Succeeded(Oop::NULL), |_, _, _| {}, |_| {}));
     }
 
     #[test]
@@ -1636,7 +1636,7 @@ mod tests {
             assert!(ledger.settle_child(
                 queued.idx,
                 Settled::Failed(Oop::NULL, crate::MinimalFailure::default()),
-                |_, _| assert!(mt_core::no_alloc::is_active()),
+                |_, _, _| assert!(mt_core::no_alloc::is_active()),
                 |_| {},
             ));
         }

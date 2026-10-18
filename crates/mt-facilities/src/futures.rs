@@ -17,10 +17,11 @@
 //!   F-34.3-107); forbidden in a transaction (§9.8.5).
 //!
 //! The no-allocation reporting path of settlement (§27.6.4) leaves a SmallInteger-packed
-//! `MinimalFailure` in the handle; the first observation materialises the `#minimal`
-//! `FailureDescription` (or the `CancellationDescription`) lazily in the observer's context and
-//! writes it back, so later observations share one identity (§9.8.4 "lazily materialize safe
-//! description wrappers").
+//! `MinimalFailure` in the handle and its origin in the handle's `ORIGIN` slot (ADR-018 A.1:
+//! the packed 24 bits carry no 48-bit pid); the first observation materialises the `#minimal`
+//! `FailureDescription` (or the `CancellationDescription`) lazily in the observer's context —
+//! its `origin` read from `ORIGIN` — and writes it back, so later observations share one
+//! identity (§9.8.4 "lazily materialize safe description wrappers").
 
 use std::sync::atomic::{Ordering, fence};
 
@@ -114,7 +115,7 @@ fn materialize_minimal(
     let reason_h = pins.hold(interp, reason_symbol);
     let delivery = sym(interp, heap, process, "minimal")?;
     let delivery_h = pins.hold(interp, delivery);
-    let tag = interp.alloc_tag(process);
+    let tag = interp.alloc_tag(process)?;
     let request = AllocRequest::pointers(class, fd::SLOT_COUNT)
         .with_tag(tag)
         .in_class(AllocationClass::Reporting);
@@ -137,7 +138,7 @@ fn materialize_minimal(
         (fd::OMITTED, omitted),
         (fd::TRUNCATED, truncated),
         (fd::REASON, reason_symbol),
-        (fd::ORIGIN, small(i64::from(minimal.origin))),
+        (fd::ORIGIN, small(Pid(minimal.origin).as_small())),
     ] {
         rt_set_slot(heap, description, slot, value)?;
     }
@@ -145,14 +146,25 @@ fn materialize_minimal(
     Ok(description)
 }
 
+/// The origin settlement wrote into `handle`'s `origin_slot` beside a packed record (ADR-018
+/// A.1): the pid, or 0 when the slot holds none.
+fn packed_origin(heap: &Heap, handle: Oop, origin_slot: usize) -> Result<u64, VmError> {
+    Ok(rt_slot(heap, handle, origin_slot)?
+        .small_integer_value()
+        .and_then(Pid::from_small)
+        .map_or(0, |pid| pid.0))
+}
+
 /// The failed payload of `handle`'s slot `slot` as a `FailureDescription`, materialising a
-/// packed minimal record once and writing it back (F-34.3-110: one identity per outcome).
+/// packed minimal record once — its origin read from `origin_slot` (ADR-018 A.1) — and writing
+/// it back (F-34.3-110: one identity per outcome).
 pub(crate) fn failure_payload(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     handle: Oop,
     slot: usize,
+    origin_slot: usize,
 ) -> Result<Oop, VmError> {
     let payload = rt_slot(heap, handle, slot)?;
     let Some(minimal) = payload
@@ -161,6 +173,7 @@ pub(crate) fn failure_payload(
     else {
         return Ok(payload);
     };
+    let minimal = minimal.with_origin(packed_origin(heap, handle, origin_slot)?);
     let pins = Pins::open(interp);
     let handle_h = pins.hold(interp, handle);
     let description = materialize_minimal(interp, heap, process, minimal);
@@ -174,13 +187,14 @@ pub(crate) fn failure_payload(
 
 /// The cancelled payload of `handle`'s slot `slot` as a `CancellationDescription`,
 /// materialising a packed minimal record (the description could not be allocated at
-/// settlement) once and writing it back.
+/// settlement) once — its origin read from `origin_slot` (ADR-018 A.1) — and writing it back.
 pub(crate) fn cancellation_payload(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     handle: Oop,
     slot: usize,
+    origin_slot: usize,
 ) -> Result<Oop, VmError> {
     let payload = rt_slot(heap, handle, slot)?;
     let Some(minimal) = payload
@@ -189,10 +203,11 @@ pub(crate) fn cancellation_payload(
     else {
         return Ok(payload);
     };
+    let minimal = minimal.with_origin(packed_origin(heap, handle, origin_slot)?);
     let class = interp.require_class(w::CANCELLATION_DESCRIPTION)?;
     let pins = Pins::open(interp);
     let handle_h = pins.hold(interp, handle);
-    let tag = interp.alloc_tag(process);
+    let tag = interp.alloc_tag(process)?;
     let request = AllocRequest::pointers(class, cd::SLOT_COUNT)
         .with_tag(tag)
         .in_class(AllocationClass::Reporting);
@@ -206,7 +221,7 @@ pub(crate) fn cancellation_payload(
         heap,
         description,
         cd::ORIGIN,
-        small(i64::from(minimal.origin)),
+        small(Pid(minimal.origin).as_small()),
     )?;
     heap.set_tag(description, Tag::VALUE);
     rt_publish_once(heap, handle, slot, payload, description)
@@ -331,7 +346,7 @@ pub fn future_value(
         return deliver_cancellation(interp, heap, process, call);
     }
     if state == symbols.failed {
-        let description = failure_payload(interp, heap, process, future, fo::OUTCOME)?;
+        let description = failure_payload(interp, heap, process, future, fo::OUTCOME, fo::ORIGIN)?;
         return deliver_failure(interp, heap, process, call, description);
     }
     fail()
@@ -362,7 +377,7 @@ pub fn future_exception(
         return deliver_cancellation(interp, heap, process, call);
     }
     if state == symbols.failed {
-        let description = failure_payload(interp, heap, process, future, fo::OUTCOME)?;
+        let description = failure_payload(interp, heap, process, future, fo::OUTCOME, fo::ORIGIN)?;
         return match failure::reconstruct(interp, heap, process, description)? {
             Reconstructed::Typed(exception) => ret(exception),
             Reconstructed::Descriptive(description) => ret(description),
@@ -391,34 +406,35 @@ pub fn future_await_outcome(
     }
     let symbols = interp.outcome_symbols();
     let state = handle_state(heap, future)?;
+    // Interning `#succeeded` and materialising a packed record allocate, and an allocation may
+    // move every object: neither `future` nor `state` is read after one. The variant is the
+    // interpreter's Symbol (a root) read afterwards, the result read through the receiver.
     let (variant, payload) = if state == symbols.completed {
-        (
-            if symbols.succeeded.is_null() {
-                sym(interp, heap, process, "succeeded")?
-            } else {
-                symbols.succeeded
-            },
-            rt_slot(heap, future, fo::OUTCOME)?,
-        )
+        let variant = if symbols.succeeded.is_null() {
+            sym(interp, heap, process, "succeeded")?
+        } else {
+            symbols.succeeded
+        };
+        (variant, rt_slot(heap, call.receiver(process), fo::OUTCOME)?)
     } else if state == symbols.failed {
-        (
-            state,
-            failure_payload(interp, heap, process, future, fo::OUTCOME)?,
-        )
+        let payload = failure_payload(interp, heap, process, future, fo::OUTCOME, fo::ORIGIN)?;
+        (interp.outcome_symbols().failed, payload)
     } else if state == symbols.cancelled {
-        (
-            state,
-            cancellation_payload(interp, heap, process, future, fo::OUTCOME)?,
-        )
+        let payload = cancellation_payload(interp, heap, process, future, fo::OUTCOME, fo::ORIGIN)?;
+        (interp.outcome_symbols().cancelled, payload)
     } else {
         return fail();
     };
-    debug_assert!(symbol_is(heap, variant, b"succeeded") || variant == state);
+    debug_assert!(
+        [b"succeeded".as_slice(), b"failed", b"cancelled"]
+            .into_iter()
+            .any(|name| symbol_is(heap, variant, name))
+    );
     let class = interp.require_class(w::OUTCOME)?;
     let pins = Pins::open(interp);
     let variant_h = pins.hold(interp, variant);
     let payload_h = pins.hold(interp, payload);
-    let tag = interp.alloc_tag(process);
+    let tag = interp.alloc_tag(process)?;
     let allocated = interp.alloc(
         heap,
         process,

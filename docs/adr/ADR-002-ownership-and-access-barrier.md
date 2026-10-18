@@ -355,6 +355,47 @@ unchanged; its actor ids are generation-qualified:
   depends on when the record's last hold went, which would make reclamation observable; with
   generation-qualified ids nothing in the region table changes at reclamation.
 
+## Amendment (ADR-018: grants, leases and the tables' storage, 2026-10-18)
+
+ADR-018 (M4's runtime interfaces, Proposed) amends this record for structured execution. Decided
+there, built by its streams: the **grant table** beside the regions (B.2) — grants by lease, the
+active grants per region, range grants per target confirmed by the target's identity, the
+context's lease list — and the **slow path of B.4**: fresh storage first, then ownership
+suspended by a covering grant or admitted by a lease, per-object range checks never cached, and
+**store validation** of every write admitted by a lease with `Recipient::Owner` of the target's
+domain. A grant's acceptance runs under the tables' write lock with the issuer's own cache flush
+— a world stop only for a shared-storage grant — and a return needs neither (B.3, B.6); fresh
+subdivisions are parented under the issuing lease at creation, so consolidation re-parents nothing
+(C.4); `resolve` is range-aware, and `basicResize:`, `unregister:` and layout changes of borrowed
+storage are refused with `BorrowConflict` (B.4, C.8). The **trusted-write rule** above is amended:
+a primitive's fill of storage under a live `Fresh` subdivision validates each stored reference
+(C.3), and runtime-created objects (closures, contexts, `Process` objects, signalled exceptions)
+are allocated in the home region under any selection (C.2). Results written into a fresh result
+collection are validated for its destination (F.4); `Process` objects become runtime-protected
+(G.2); the default region is created lazily from a tag credit, regions are retired with forgotten
+processes and reclaimed actors, and the issuer's authority over a footprint's region is checked
+before the footprint's validity (B.3, G.3); the tag budget bounds creation (D.2, G.3).
+
+*Built in slice M4.0 (2026-10-18; ADR-018 A.7, "Implementation notes (M4.0)"):*
+
+- **The tables hold regions, subdivisions and footprints by id in maps**, each with a high-water
+  mark; ids and tags are never reissued. A tag below the mark without a subdivision record is
+  retired and belongs to no region — `NO_REGION`'s meaning without a record per tag — and keeps
+  one bit, the kind of its former owner, so the boundary engine still classifies its objects
+  `ProcessOwned` or `ActorOwned` and the barrier answers `OwnershipError`. A freed footprint
+  record keeps one validity bit. `retire_region` and `free_footprint` are the storage operations
+  (called from WS-A7 and WS-A8 on); the tag budget counts tags issued and tag credits held.
+- **Leases are named by `mt_core::LeaseIdx`** (`SubdivisionKind::Fresh(LeaseIdx)`); the M1 stubs
+  `LeaseId`, `Lease` and the authority's own `LeaseKind` are gone (`mt_authority::LeaseKind` is
+  the ledger's). A `Selection` records the allocation lease it runs under (`Selection.lease`).
+- **The boundary signatures with interim verdicts**: `Recipient::Owner(domain)` with its final
+  verdict; `validate_result(heap, tables, root, invoker)` — `Recipient::Child`'s verdicts plus the
+  invoker's own domain, until WS-A6 adds borrow coverage and WS-A8 the fresh-storage ancestry —
+  and `validate_structured(heap, tables, root, child, coverage)` — `Recipient::Child`'s, until
+  WS-A6 adds the plan's coverage. `TaskScope`, `ScopedResult`, `ChildAuthority`, `BorrowLease`
+  and `AllocationLease` are owner-bound classes of the engine.
+- `AuthorityContext.pid`, `Principal.pid` and `Domain::Process` carry 48-bit pids (A.1).
+
 ## Open questions
 
 At the acceptance review (2026-10-18):

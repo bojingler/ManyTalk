@@ -1,7 +1,8 @@
 # Kernel primitives
 
-This file is the contract between the corpus and the interpreter (the stage-1 kernel of M1c and
-the concurrency, scheduling and facility primitives of M2, ADR-011): every `<primitive: #name>`
+This file is the contract between the corpus and the interpreter (the stage-1 kernel of M1c, the
+concurrency, scheduling and facility primitives of M2, ADR-011, the actor primitives of M3,
+ADR-017, and the structured-execution rows of M4, ADR-018 J): every `<primitive: #name>`
 pragma in `corpus/` (outside the `Web-*` packages, which document their own) names a row here, and
 every row is used. `crates/mt-syntax/tests/corpus_syntax.rs` checks both directions.
 
@@ -333,3 +334,45 @@ the host's transcript device.
 | `actorsSnapshot` | `RuntimeDiagnostics class >> actors` | One read-only record per actor whose record exists — accepting, closing, or terminated and not yet reclaimed — in spawn order, `{ name. state. activeTurn. queued. capacity. pendingSenders. turns. failures. referenceHash }` (§31.1; ADR-017 F.1): counts and pids, never contents. Reclaimed actors are not listed (`actorCounts` counts them). | never | diagnostics |
 | `actorCounts` | `RuntimeDiagnostics class >> actorCounts` | A read-only `{ existing. reclaimed. capacity }` (ADR-017 F.1 as amended in M4 slice 0): the actor records that exist, those reclaimed in this session, and the actor table's capacity (`--ledger-actors`, the actors that may exist at once). | never | diagnostics |
 | `waitChainsSnapshot` | `RuntimeDiagnostics class >> waitChains` | The wait chains of the parked processes `{ edges. cycle }`, each edge `{ pid. actor. waitKind. request. target. targetPid. known }` (§31.1; ADR-017 F.2): `actor` and `target` are actor names (nil for none or an unnamed actor), `request` `#active`, `#queued` or `#pending` (a sender waiting for capacity), `targetPid` the process the wait depends on (the target actor's active turn, an independent child, a transfer producer); a request, a child's future, a claim and mailbox capacity are known edges, a checkpoint, service, sleep or lease an unknown one that ends its chain; `cycle` when the chain returns to a process or an actor already on it. Computed inside a world stop, then built. | never | diagnostics |
+
+## Structured execution (M4, ADR-018 J; `mt-facilities`)
+
+Task scopes, scoped results and child authorities (§10), parallel collections and reductions
+(§11–12), leases and their footprints (§4.15–4.23) and the diagnostics of K. The implementations
+live beside the machinery they share — `mt_interp::structured` for scopes, collections and
+reductions, beside the executor's settlement of structured children; `mt_interp::primitives`'
+ownership module for leases, footprints and grants, beside the barrier — and are registered by
+`mt_facilities::structured` after the kernel table, like the actors above. §30.1 has no category
+for structured creation: creation and grants are classified *authority*, an operation that parks
+its invoker *suspension*; both are Level 0 barriers. "Signals" means before any effect.
+
+**Slice M4.0 registers every row failing into its method body** (ADR-018 A.6, N): the bodies of
+`Kernel-Structured` and of the new `Kernel-Ownership` methods signal that structured execution is
+not available yet, and the façades (`TaskScope run:`, `fork:under:`, `parallelCollect:` and the
+rest, `BorrowRequest` and `AllocationRequest`) already send the private selectors below, so no
+row and no corpus selector changes when the streams fill the implementations: WS-F3 the scope,
+collection, reduction and scoped-result rows, WS-A6 the borrow, return, footprint and grant rows,
+WS-A8 the allocation-lease and temporary-footprint rows, WS-C5 `arrayAsReadOnlyCopy`.
+`allocationDomainSelect` (above) accepts an `AllocationLease` from WS-A8 on.
+
+| Name | Receiver / arguments | Semantics | Failure | Effect |
+|---|---|---|---|---|
+| `scopeRun` | `TaskScope class >> privateRun: aBlock` (the façade of `run:`) | Admits a scope with its aggregate (`FaultOperation::ScopeRun`; ADR-018 E.2), activates `aBlock` with the `TaskScope` above a `NativeKind::ScopeExit` frame marked `Marker::ScopeBoundary` and answers the block's value after the exit protocol of §10.8 (E.6): the children settled and the outcome delivered. Signals `TransactionEffectError` (§10.6) and `ResourceExhausted`. | until WS-F3: always | authority |
+| `scopeFork` | `TaskScope >> privateFork: aBlock plan: aPlanOrNil` (the façades `fork:`, `fork:under:`), `privateForkAll: blocks plan: aPlanOrNil` (`forkAll:`, `forkAll:under:`) | E.3: the owner only, an open scope, outside a transaction; the plan resolved for the structured recipient (B.4), then one compound acceptance (B.3) of the child's record, its grants and leases and its `ScopedResult` (`FaultOperation::ScopeFork`); `#scopeForkBeforeAcceptance` before it. `forkAll:` accepts every child or none (§4.16.3). Signals `OwnershipError`, `ScopeStateError`, `InvalidCapture`, `BoundaryViolation`, `InvalidFootprint`, `BorrowConflict`, `AllocationDelegationDepthExceeded`, `InvalidArgument`, `ResourceExhausted`, `TransactionEffectError`. | until WS-F3: always | authority |
+| `scopeJoin` | `TaskScope >> join` | E.5: closes the scope (`#settling`), waits on `WaitReason::Scope` with the mask raised until every child has settled (`#scopeJoinParked`), accepting an unmasked owner's cancellation as C without abandoning the wait, then delivers the recorded outcome — the scope, a `ScopeFailure`, or outcome-mediated cancellation (§8.8, §8.9, §10.5, §10.7). Signals `OwnershipError`, `ScopeStateError`. | until WS-F3: always | suspension |
+| `scopeState` | `TaskScope >> state` | `#open`, `#settling`, `#settled` or `#exited` (E.2, §10.9). Signals `OwnershipError`. | until WS-F3: always | process state |
+| `scopedResultValue` | `ScopedResult >> value` | E.7: the fork's result once the scope has settled; `ScopeStateError` before, `NoResult` for a failed or cancelled fork. Signals `OwnershipError`. | until WS-F3: always | process state |
+| `scopedResultOutcome` | `ScopedResult >> outcome` | E.7: the fork's `Outcome` as data once the scope has settled; `ScopeStateError` before. Signals `OwnershipError`. | until WS-F3: always | process state |
+| `collectionRun` | `Collection >> privateParallel: aBlock kind: aSymbol plan: aPlanOrNil`, the same in `ValueSequence` (the façades `parallelCollect:`, `parallelDo:`, `parallelCollectTransfer:` and their `under:` forms; `aSymbol` is `#collect`, `#do` or `#collectTransfer`) | F.2–F.5: one admission (`FaultOperation::CollectionAdmit`, `#collectionBeforeAdmission`) of every position — the receiver's `do:` order snapshot, the common captures validated once, each position's arguments validated with `validate_structured`, the plan's grants, the result Array, the pid block — then the invocations, materialised lazily (`FaultOperation::CollectionInvoke`), each starting at `#callbackStarted`, and the structured join (`NativeKind::StructuredJoin`). Answers the results in input order, the receiver, or the claimed roots of a transfer collection, handed off all or none (`FaultOperation::CollectionHandoff`); empty input invokes nothing. Signals as `scopeFork`, plus `TransferStateError`. | until WS-F3: always | suspension |
+| `reductionRun` | `Collection >> privateReduce: aBlock initial: anObject structure: aSymbol plan: aPlanOrNil`, the same in `ValueSequence` (`parallelFold:initial:`, `parallelReduceFixed:initial:`, `parallelReduce:initial:` and their `under:` forms; `#fold`, `#fixedTree`, `#associative`) | F.6: the admission of `collectionRun` with readiness — a fold's invocation i + 1 after i, a tree node after its operands (pairs left to right, an unpaired last element promoted); a failed or cancelled node makes its dependents unrunnable. Signals as `collectionRun`. | until WS-F3: always | suspension |
+| `childAuthorityAt` | `ChildAuthority >> allocationNamed: aSymbol`, `allocations`, `leases` | E.1: the leases of a structured child's plan, by name or all; the child only. Signals `OwnershipError`, `KeyNotFound`. | until WS-F3.6: always | process state |
+| `leaseReturn` | `BorrowLease >> return`, `AllocationLease >> return` | B.6: the holder only; waits (`WaitReason::Lease`, masked) until every lease issued beneath it has returned, then returns it without allocating and without a world stop (`FaultOperation::LeaseReturn`; `#leaseReturnBeforeAcceptance`, `#leaseReturned`); a second return is a no-op. Signals `OwnershipError`, `BorrowConflict` (an allocation lease selected as the allocation domain). | until WS-A6: always | authority |
+| `leaseState` | `BorrowLease >> isReturned`, `footprint`; `AllocationLease >> isReturned`, `destination`, `remainingRedelegationDepth` | B.2, C.5: the lease's state, its `FootprintDescriptor`, its destination's `RegionDescriptor`, its accepted remaining redelegation depth (holder only). Signals `OwnershipError`. | until WS-A6, WS-A8: always | process state |
+| `leaseTemporaryFootprints` | `AllocationLease >> temporaryDisjointRangesOf: anObject specifications: specs`, `temporarySlotsOf: anObject indices: anArray` | C.7: temporary range footprints over an object of the lease's fresh storage, all or none (`FaultOperation::TemporaryFootprint`), invalid once the lease returns. Signals `OwnershipError`, `InvalidFootprint`, `ResourceExhausted`. | until WS-A8: always | authority |
+| `footprintRelease` | `FootprintDescriptor >> release` | C.7: invalidates an unused temporary footprint and frees its record. Signals `BorrowConflict` (lent), `InvalidFootprint`. | until WS-A8: always | authority |
+| `regionWholeFootprint` | `RegionControl >> wholeRegionFootprint` | B.3: a `FootprintDescriptor` of the whole region (§4.13.4 whole-region grants), owner only. Signals `OwnershipError`. | until WS-A6: always | authority |
+| `sharedStorageFootprint` | `SharedStorageControl >> footprint` | B.5: a `FootprintDescriptor` of kind `#sharedStorage` covering every cell, the manager only. Signals `OwnershipError`. | until WS-A6: always | authority |
+| `leasesSnapshot` | `RuntimeDiagnostics class >> leases` | K: live leases by kind and grant class, range-granted subdivisions, temporary footprints, lease-tree depths — counts and pids, never contents. | until WS-A6: always | diagnostics |
+| `scopesSnapshot` | `RuntimeDiagnostics class >> scopes` | K: scopes, collections and reductions by kind and state with their unsettled counts and owner pids. | until WS-F3: always | diagnostics |
+| `regionGrants` | `OwnedRegion >> grants` | K: the ordinary grants currently lent from the region (mode, footprint kind, holder pid, state), for its owner only (§4.16.7's ordinary inspection). Signals `OwnershipError`. | until WS-A6: always | process state |
+| `arrayAsReadOnlyCopy` | `Array >> asReadOnlyCopy` | F.7: a fresh read-only identity Array (tag 1, like a literal array) with the receiver's elements, read through the barrier; it crosses boundaries with its elements validated one by one. Signals `OwnershipError`, `ResourceExhausted`. | until ADR-018's round 2: always | managed write |

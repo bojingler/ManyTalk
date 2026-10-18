@@ -1737,3 +1737,176 @@ and no new must-fix issue. One spot for M4.0 to name: the ledger's `OutcomeSlot`
 loses the origin once it moves to the handles' `ORIGIN` slot. That is harmless, because
 `settle_child` publishes the outcome it was given and never reads the slot back, but the ledger's
 unit test of the packed value will flag the change.
+
+## Implementation notes (M4.0, integrator, 2026-10-18)
+
+Slice M4.0 builds the vocabulary of N on top of the WS-K2 merge (04fccdd): A.1–A.7 in
+`mt-core`, `mt-process`, `mt-ledger`, `mt-authority`, `mt-interp` and `mt-facilities`, the
+primitive rows of J registered failing, the `Kernel-Structured` package and the new
+`Kernel-Ownership` classes as skeletons, `corpus/PRIMITIVES.md`, `STAGES[4]` with an empty
+`conformance/stage4-plan.toml`, the amendments of the list above in each record, and the flags
+`--ledger-leases` and `--ledger-aggregates`. Nothing of B–L's machinery runs yet: no lease, grant,
+scope or invocation exists, and every new primitive fails into its method body, which signals that
+structured execution is not available yet. Where the record left a choice or the code showed it
+imprecise, the smallest choice the specification allows was taken:
+
+**Ids, pids and the packed record (A.1).**
+
+- `LeaseIdx` and `ScopeIdx` (`mt_core`) name their halves `slot` and `generation`, as `ChildIdx`
+  and `ActorId` do (the record writes `gen`); both pack like them.
+- `Pid(pub u64)` below `Pid::LIMIT` = 2⁴⁸, with `as_small`/`from_small` for the SmallInteger slots.
+  `Process.pid`, `AuthorityContext.pid`, `Principal.pid` and `Domain::Process` widened to `u64`;
+  the scheduler's slot table, its pid hasher and the world's pid-keyed tables follow.
+  `Scheduler::next_pid` answers `Option<u64>`, `None` from the limit on, never wrapping: a
+  `childCreate` signals `ResourceExhausted`, `actorSpawn` signals it too — the init message's pid is
+  now drawn before the actor's acceptance (it was drawn just after, which could not fail then), an
+  `actorSend` refuses with `ResourceExhausted`, a runtime-side delivery answers `Exhausted`, a
+  host's process is `VmError::AdmissionExhausted`. On every path that succeeds the pids are those
+  of M3 (no draw changed its order relative to another).
+- `MinimalFailure.origin` is a `u64` and the record 24 bytes; `pack` keeps category, reason and
+  flags in 24 bits (`PACKED_BITS`), `unpack` answers origin 0 and `with_origin` restores it.
+- **The `ORIGIN` slot holds the origin of a packed record only**, `nil` beside any other outcome:
+  the origin of a packed failure is its record's `origin`, that of a packed cancellation — whose
+  payload is a SmallInteger with no room for it — the settled record's pid. `Ledger::settle_child`
+  therefore hands the publisher the record's pid (`publish: FnOnce(Oop, &Settled, Pid)`), and
+  `Interpreter::publish_outcome(heap, handle, outcome, origin)` writes `OUTCOME`, `ORIGIN`, `CHILD`
+  and, behind the release fence, `STATE`, for a `future_object` or a `scoped_result` alike (a
+  compile-time assertion keeps their four slots equal). The endpoint side (`settle_endpoint`,
+  `end_endpoint`) writes `transfer_receiver::ORIGIN` the same way, taking the producer's pid.
+  Materialisation (`failure_payload`, `cancellation_payload` in `mt-facilities`) takes the origin
+  slot beside the outcome slot.
+- **`OutcomeSlot`** (the integrator's note) keeps the origin in an atomic of its own beside the
+  packed bits and the position, so `read` answers the whole record; its unit test now writes a
+  41-bit origin. Settlement still never reads the slot back.
+- **A stale reference fixed on the way.** `Future >> awaitOutcome` used the state Symbol it had
+  read before materialising a packed record — which allocates — as the `Outcome`'s variant, so a
+  moving collection at that allocation left `VARIANT` referring into the inactive semispace.
+  `MANYTALK_GC_STRESS` over the fault-injection build's `ConformanceExhaustionTest`
+  (F-34.3-027) stopped there, on 04fccdd as well. The variant is now the interpreter's Symbol (a
+  root) read after the allocation, and the unit test of the 48-bit origin observes both packed
+  outcomes under collector stress (without the fix it stops at the heap's assertion).
+
+**Layouts (A.2).** `footprint_descriptor_object::LEASE` is a second hidden slot after
+`FOOTPRINT_ID` (absolute slot 7; `SLOT_COUNT` 8), not a corpus instance variable, and holds the
+**packed `LeaseIdx`** of the issuing allocation lease rather than the `AllocationLease` handle: the
+handle is holder-bound (§7.5), and a descriptor holding it could no longer cross a boundary or be
+named by a value request, while a descriptor must stay a read-only identity object that grants
+nothing (§4.11.2). Every descriptor holds `nil` there until WS-A8. `session_marks::REGION_COUNT` is
+documented as the region high-water mark, which the save now writes (`next_region_id`), since a
+retired region leaves a gap in the live count.
+
+**Ledger (A.5).** `Ledger::reserve` commits a plan's leases and scopes against
+`Capacities::leases` (16384) and `Capacities::aggregates` (4096), all or none, and a dropped
+`Reservation` releases them; nothing accepts them before WS-A6 and WS-F3 add their slabs.
+`LeaseRecord` gains `quota_words`, C.6's counter in the root lease, which B.2's sketch omits; the
+scope record carries `positions`, `position_leases`, `first_fork`, `forks`, `base_pid` and `count`
+as E.2 lists them, its aggregate as D.5 (`AGGREGATE_ENTRIES` 16).
+
+**Authority tables (A.7, G.3).**
+
+- Regions (with their control), subdivisions and footprints are `HashMap`s keyed by id under a
+  multiplicative hasher (std only), each with its high-water mark. `retire_tags` (a restore) now
+  only raises the tag mark; `retire_regions` keeps a `Discarded` record per retired region id of
+  a saved image, as before, so the tables' tests are unchanged except for the lease stubs below.
+  `region_count` counts live regions; `next_region_id` is the mark.
+- `retire_region` and `free_footprint` are the storage operations of G.3 and C.7 — removing the
+  records, setting one kind bit per tag (`RetiredKind`) and one validity bit per footprint id —
+  which WS-A7 and WS-A8 call; nothing calls them yet. Only an unsealed region of a process or
+  actor domain outside escrow retires. The test that retires a process region and an actor
+  region checks every other principal's verdicts, `isSealed` and every footprint's validity
+  before and after.
+- A retired actor tag classifies `ActorOwned` for every recipient, an assessment included, as its
+  live region did; a retired process tag as an unknown tag always has.
+- **The tag budget's limit is 2³² − 3 tags** (2 to 2³² − 2), not 2³² − 2: `u32::MAX` is the empty
+  marker of the per-operation caches, so no subdivision may carry it (`TAG_LIMIT`). The counters
+  are the tag high-water mark and an atomic credit count, reserved under the read lock
+  (`reserve_tag_credits`, all or none) and returned with one atomic decrement
+  (`return_tag_credits`); creation does not check the budget yet (a debug assertion, WS-A7).
+- `LeaseIdx` replaces `LeaseId` in `SubdivisionKind::Fresh` and the `lease`/`return_lease` stubs;
+  the `Lease` stub and the authority's own `LeaseKind` are gone, `mt_authority::LeaseKind` being
+  the ledger's (B.2), so `later_slice_stubs_answer_their_failure_categories` lost its stub lines.
+  `Selection` gains `lease: Option<LeaseIdx>` (and `Selection::region`), which marks the lease
+  branch of the allocation path.
+
+**Boundary (A.7).** `Recipient::Owner(domain)` stops the walk at an identity object of that very
+domain only when the domain is a process's or an actor's (nothing else is ever a destination).
+`validate_result(heap, tables, root, invoker: Principal)` is, in the interim, exactly the verdicts
+of `Recipient::Owner(invoker.domain())` in `RepeatedSharing` mode — those of `Recipient::Child`
+plus the invoker's own domain. `validate_structured(heap, tables, root, child: Pid, coverage:
+&[CoveredFootprint])` takes the plan's footprints with the target of a range, identity-confirmed
+(B.2), and a read-only flag; the interim ignores them. The five structured handles join the
+owner-bound classes of `BoundaryKinds`.
+
+**Processes (A.4).** `Cancellation::sticky(word)` shares a scope's word: `accept` records per
+process that it accepted the request and leaves the word set, and `is_requested` answers false for
+that process afterwards. `Process.invocation`, `Marker::ScopeBoundary`, `NativeKind::ScopeExit` and
+`NativeKind::StructuredJoin` are declared; stepping either native frame is a `VmError::Layout`,
+since nothing pushes one before WS-F3. `WaitReason::Scope` and `Lease` are unknown edges in wait
+chains until their streams follow them (J).
+
+**Interpreter (A.7).** `alloc_tag(&self, process: &mut Process) -> Result<Tag, AllocFault>` takes
+the process mutably so that WS-A7's lazy home region can bind `authority.home` without changing a
+caller; 21 of its 23 call sites propagate the fault as the fatal `VmError::AllocFault`, and the
+two reporting allocations of a cancellation description fall back to the packed record.
+`AllocFault` has `QuotaExceeded` (C.6) and `TagSpaceExhausted` (G.3); the interim bodies of
+`home_tag` and the lease branch never answer one. `return_all(holder: mt_ledger::Holder) ->
+usize` is the stub WS-A6 fills, and the executor's settlement already calls it for every settled
+child, before its endpoint and its outcome (D.3), so WS-A6 does not touch `settle_from`.
+
+**Primitives (J).** The 19 new rows are registered by `mt_facilities::structured`: the scope,
+collection, reduction, scoped-result, child-authority and scope-diagnostics rows over
+`mt_interp::structured`, the lease, footprint, grant and lease-diagnostics rows over
+`mt_interp::primitives`' ownership module (re-exported), and `arrayAsReadOnlyCopy` over
+`mt_interp::structured`. Each is a named function answering `Fail`, so a stream replaces a body
+without touching the table. `ledgerCounts` keeps its ten elements until the streams append
+theirs; `processesSnapshot` reports `#scope` and `#lease` through `WaitReason::kind`.
+
+**Corpus (A.6).** The façades of E.1, F.1, B.1 and C exist and send the private selectors the
+primitives back (`privateRun:`, `privateFork:plan:`, `privateForkAll:plan:`,
+`privateParallel:kind:plan:`, `privateReduce:initial:structure:plan:`); plans are passed through
+unconverted until WS-A6 and WS-F3 add `asCapturePlan` and `asStructuredPlanFor:`. Failing bodies
+signal an `Error` naming the primitive and the section. Corpus choices: a request's
+`assignment` is `#single`, `#each` or `#sequential`; `exclusiveEach:` keeps an Array copy of the
+footprints; `AllocationRequest into:` keeps an `OwnedRegion`'s descriptor; `NoResult` holds the
+child's `Outcome` (`outcome`) and answers `isFailed`, `isCancelled`, `failureDescription` and
+`cancellationDescription` from it; `StructuredFailure`'s instance variables follow the layout;
+`AllocationDelegationDepthExceeded` is an `Error` of `Kernel-Ownership`, whose requirements are
+unchanged because superclasses resolve across the corpus. `FootprintDescriptor >> release`,
+`RegionControl >> wholeRegionFootprint`, `OwnedRegion >> grants`, `SharedStorageControl >>
+footprint`, `RuntimeDiagnostics class >> leases` and `scopes` and `Array >> asReadOnlyCopy` carry
+the remaining rows. No SUnit test was added, so the suite's counts are unchanged.
+
+**Tools (M.4).** `STAGES[4]` has the facilities, packages, streams and checkpoints of M.4 — the
+checkpoints of I with `actorClosed`; the committed `stage4-plan.toml` holds the fields' comments
+and no row, so `stage_plan.py --stage 4 --check` reports the 75 stage-4 rows as unplanned until
+WS-D4 fills it (a tool test pins this).
+
+**Tests and verification** (2026-10-18, 16-core Apple Silicon, other agents building meanwhile).
+New Rust tests pin the vocabulary: the packing of the indices and the 48-bit pid (`mt-core`), the
+layouts of version 5, the fault operations, the 24-bit packed record with its unpacked origin and
+`OutcomeSlot`'s whole record, the lease and scope reservations all or none, the lease and scope
+records (`mt-ledger`), retirement with unchanged verdicts, footprint validity and kind bits, the
+tag budget, `Recipient::Owner`, the interim `validate_result` and `validate_structured`, the
+owner-bound structured handles (`mt-authority`), the sticky word (`mt-process`), the 19 rows
+failing into their bodies, a packed failure's and a packed cancellation's 48-bit origin carried
+by the `ORIGIN` slot to Smalltalk's `origin` under collector stress, and the allocation path's
+dispatch (`mt-facilities`). On the final tree: `scripts/check.sh` green; the whole suite 676
+tests — 667 passing, the 9 fault-injection tests skipped — under `manytalk test` and under
+`manytalk test --parallel`, as on 04fccdd; the seed-7 `--filter Scheduler` checkpoint trace
+identical to 04fccdd's; the image rebuilt at layout version 5, `manytalk verify` ok, and
+`manytalk inspect` different from 04fccdd's only in the layout version (and the layout byte of
+the flags) and in the counts the new classes add (309 classes, 2904 methods, 211 primitives used,
+74 of 74 well-known classes); the stage-3 soak selection of `docs/conformance.md` over 100
+parallel seeds (297 tests, 288 passing, 9 skipped; 86.7 s beside the collector-stress runs, a
+199 MB peak), the fault-injection build's soak over 100 seeds (65 tests, all passing; 16.7 s), the
+Rust rows, and the gate `--stage 3 --require-mode reference,parallel --require-soak 100` with all
+98 rows of stages 1 to 3 (87 for stage 2); `MANYTALK_GC_STRESS` in debug builds over the suites
+around the moved origin, at every allocation under the reference executor and at every third
+under the parallel executor over seeds 1–3: `Conformance-Transfer`, `Conformance-Concurrency`,
+`Conformance-Schemas`, `SchedulerTest`, `ConcurrencyFacilitiesTest` and `ExportProjectionTest`
+(110 tests, 109 passing and the fault-injection one skipped, in 404 s and 435 s), the actor
+endpoints' `Conformance-Actors` and `ActorTest` (66 tests, 65 passing and the fault-injection one
+skipped, in 605 s and 630 s), and the fault-injection build's `ConformanceExhaustionTest`,
+`ExportProjectionTest` and `SchedulerTest`, which publish packed records (44 tests, all passing,
+in 150 s and 157 s); `manytalk lint corpus` (no finding) and `manytalk convert corpus` (nothing to
+change).

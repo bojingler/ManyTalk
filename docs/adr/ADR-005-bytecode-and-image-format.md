@@ -383,6 +383,36 @@ what an image carries:
   three idle actors as before; the reference of a fourth, which the boot phase spawns and closes
   (`ActorTestRecorder retired`), travels in a sealed class variable while its record does not.
 
+## Implementation notes (runtime layout version 5: M4 slice M4.0, 2026-10-18; ADR-018 amendment)
+
+`mt_core::layout::RUNTIME_LAYOUT_VERSION` is **5**; the bytecode version stays 2 and the image
+format version 1. The vocabulary of structured execution (ADR-018 A.1–A.2) changes what the
+runtime reads:
+
+- **Well-known classes 60–73** after `ActorSpec`: `TaskScope`, `ScopedResult`, `ChildAuthority`,
+  `BorrowRequest`, `AllocationRequest`, `BorrowLease`, `AllocationLease`, `StructuredFailure`,
+  `ScopeFailure`, `CollectionFailure`, `ReductionFailure`, `NoResult`, `ScopeStateError`,
+  `AllocationDelegationDepthExceeded` (74 in all; `manytalk inspect` prints "74 of 74 present").
+- **New layouts**: `task_scope`, `scoped_result`, `child_authority`, `borrow_lease`,
+  `allocation_lease` (runtime-protected handles), `borrow_request` and `allocation_request` (the
+  fields of two value classes read by position) and `structured_failure` (the exception prefix,
+  then the aggregate).
+- **An `ORIGIN` slot beside every outcome slot that can hold a packed minimal failure**:
+  `future_object::ORIGIN` is slot 3 and `KIND` moves to 4 (five slots); `scoped_result` shares the
+  future's first four slots; `transfer_receiver::ORIGIN` follows `RESULT` (five slots). The packed
+  SmallInteger keeps category, reason and flags only (24 bits), because the origin is a 48-bit pid.
+- **`footprint_descriptor_object::LEASE`**, a second hidden slot after `FOOTPRINT_ID` (8 slots):
+  the packed `LeaseIdx` of a temporary footprint's issuing allocation lease, `nil` for a
+  registration.
+- `session_marks::REGION_COUNT` holds the region high-water mark (the same number as before while
+  no region retires).
+
+The image carries the new classes (the `Kernel-Structured` package and the new `Kernel-Ownership`
+classes, 309 classes in all) but no instance of a structured handle; `manytalk verify` refuses an
+image of layout 4 and `manytalk build` rebuilds it. Apart from the version, the layout byte of the
+flags and the counts the new classes and methods add, `manytalk inspect` reports the kernel image
+as before.
+
 ## Consequences
 
 - The verifier makes "no store into an argument" and "every store is a barrier" structural

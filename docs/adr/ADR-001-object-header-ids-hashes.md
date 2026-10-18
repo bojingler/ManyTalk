@@ -190,3 +190,18 @@ alone guarantees it (`nil` counts by definition, compiled-code and weak shapes n
 the image loader rejects a mark that the object's slots do not support, so a hand-made image
 cannot claim one. Runtime layout version 3 (ADR-005 note). No measurable cost at completion
 (ADR-016's table).
+
+## Amendment (ADR-018: the tag space and 48-bit pids, 2026-10-18)
+
+ADR-018 (M4's runtime interfaces, Proposed; G.3, A.1) keeps H1's ownership tag at 32 bits and
+names its consequence: tags are never reissued and the high-water mark travels with a saved image,
+so the tag space — not the pid space, nor the object-ID counter — is the long-run limit of an image
+lineage. M7 may reissue retired tags that a full collection proves absent (ADR-018 open question
+6, the owner's); reissuing earlier would let a retained alias gain a new owner's authority, and
+widening the tag is a header change of this record.
+
+*Built in slice M4.0 (2026-10-18; ADR-018 "Implementation notes (M4.0)"):* the tag budget of the
+authority tables counts the tags issued and the tag credits admissions hold. A lineage issues at
+most 2³² − 3 tags (2 to 2³² − 2): `u32::MAX` is the empty marker of the per-operation caches of
+ADR-002, so no subdivision carries it. Logical process ids are 48 bits wide, the width of the
+object-ID counter (D5), and like object IDs never reissued; the header is unchanged.

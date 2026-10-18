@@ -869,7 +869,7 @@ impl Encoder<'_> {
             if let Err(e) = reporting_check() {
                 return Ok(Err(e));
             }
-            let tag = interp.alloc_tag(process);
+            let tag = interp.alloc_tag(process)?;
             let fresh = attempt!(reporting(
                 interp.alloc(
                     heap,
@@ -931,7 +931,7 @@ impl Encoder<'_> {
         if let Err(e) = reporting_check() {
             return Ok(Err(e));
         }
-        let tag = interp.alloc_tag(process);
+        let tag = interp.alloc_tag(process)?;
         let description = attempt!(reporting(
             interp.alloc(
                 heap,

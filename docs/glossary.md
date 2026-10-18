@@ -64,6 +64,7 @@ The specification uses a precise vocabulary. Section references are to
 | Reference-free value | A completed value with no identity reference at any depth, marked at completion (FORMAT bit 14) and admitted across boundaries without a walk (ADR-016 §2) | §1.3, §7 |
 | Reference language / executor | ManyTalk with Level 0 disabled; the oracle against which speculation is judged | §21.1, §34.2 |
 | Region | A logical ownership domain: every object carries its region's subdivision tag from allocation; liveness stays ordinary reachability, so unreachable members are reclaimable at any time (ADR-002 amendment); may contain registered subregions and ranges | §4.2, §4.12 |
+| Retired tag | A subdivision tag below the authority tables' high-water mark that no region holds any more: never reissued, it keeps one bit, the kind of its former owner (process or actor), so every verdict and classification stays what it was (ADR-018 G.3; storage since slice M4.0) | §4.2, §15.8 |
 | Safe callable | A runtime-protected, repeatedly shareable handle to code plus an immutable capture template, invoked synchronously in the caller's process | §6.9 |
 | Sealed binding | A class-side or global binding that ordinary execution can no longer rebind: sealed after its class's initialisation (the boot phase for the corpus); only code modification rebinds it (ADR-014) | §4.9, §28.3 |
 | Sequential lending | One footprint lent to an ordered sequence of invocations, one exclusive lease at a time | §4.16.4 |
@@ -72,9 +73,10 @@ The specification uses a precise vocabulary. Section references are to
 | Snapshot capture | Copying a cell's current contents into a fresh invocation-private binding; requested for a `var` cell through a capture plan (`under: #(name)`, ADR-013) | §6.8.5 |
 | Structured child | A child whose lifetime is bounded by a task scope or collection operation | §6.2, §10–12 |
 | System service | The single owner of system state with several writers or with effects (`Transcript`, change notification, packages); globals hold only a sealed reference to it; an actor from M3 (ADR-014) | §4.9, §13 |
+| Tag budget | The 32-bit tag space of an image lineage (2³² − 3 subdivision tags, never reissued) with the tags issued and the tag credits admissions hold against it; exhausting it is a resource failure at admission or region creation (ADR-018 G.3, D.2) | §27.6.2 |
 | Transfer unit | A sealed, explicitly created owned region that moves between owners as a whole | §4.17 |
 | Transfer-result endpoint | The single-recipient endpoint (Pending/Ready/Claimed/Abandoned/Failed/Cancelled) through which exclusive results move | §4.18–4.20 |
 | Turn | One execution of an actor message in a fresh logical process holding actor authority; at most one active per actor | §13 |
 | Value descriptor | The immutable, runtime-protected description of a value class's fields, equality key, domain and constraints | §1.7.1 |
-| Wait edge | What a parked process waits for (a future, a claim, a lease, a mailbox, a checkpoint, a service completion, a deadline), recorded by the scheduler at park and reported by diagnostics as a kind, never as a record index or a worker | §31.1, ADR-011 B.1 |
+| Wait edge | What a parked process waits for (a future, a claim, a lease, a structured operation's scope, a mailbox, a checkpoint, a service completion, a deadline), recorded by the scheduler at park and reported by diagnostics as a kind, never as a record index or a worker | §31.1, ADR-011 B.1, ADR-018 A.1 |
 | Witness (execution) | Evidence that a recorded execution is a permitted execution from its claimed entry state | §16.7.6 |

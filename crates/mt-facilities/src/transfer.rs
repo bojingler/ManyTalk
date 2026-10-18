@@ -65,7 +65,7 @@ pub fn unit_define(
     };
     let pins = Pins::open(interp);
     let descriptor = pins.hold(interp, descriptor);
-    let tag = interp.alloc_tag(process);
+    let tag = interp.alloc_tag(process)?;
     let allocated = interp.alloc_instance(heap, process, unit_class, 0, tag);
     let descriptor = pins.get(interp, descriptor);
     pins.release(interp);

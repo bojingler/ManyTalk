@@ -113,7 +113,7 @@ pub fn integer_arithmetic(
     }
     let alloc = AllocContext {
         worker: interp.worker,
-        tag: interp.alloc_tag(process),
+        tag: interp.alloc_tag(process)?,
     };
     // Hand the interpreter's own roots to the implementation as well: take the box out so that
     // `interp` can be a root while it runs.

@@ -87,8 +87,9 @@ pub mod region_control_object {
 }
 
 /// `FootprintDescriptor` instances (`corpus/Kernel-Ownership/FootprintDescriptor.class.st`:
-/// `#instVars : [ 'kind', 'region', 'target', 'first', 'length', 'parts' ]`), plus one
-/// runtime-protected indexed slot holding the footprint id. **Interface request.**
+/// `#instVars : [ 'kind', 'region', 'target', 'first', 'length', 'parts' ]`), plus two hidden
+/// indexed slots: the footprint id and, since layout version 5, the issuing allocation lease of
+/// a temporary footprint (ADR-018 A.2). **Interface request.**
 pub mod footprint_descriptor_object {
     /// Symbol `#range`, `#subregion` or `#union`.
     pub const PLACEHOLDER_KIND: usize = super::layout::footprint_descriptor_object::KIND;
@@ -108,6 +109,11 @@ pub mod footprint_descriptor_object {
     /// Indexed slot 0: SmallInteger `FootprintId`.
     pub const PLACEHOLDER_FOOTPRINT_ID: usize =
         super::layout::footprint_descriptor_object::FOOTPRINT_ID;
+    /// Indexed slot 1: the packed `LeaseIdx` of a temporary footprint's issuing lease, or `nil`.
+    pub const PLACEHOLDER_LEASE: usize = super::layout::footprint_descriptor_object::LEASE;
+    /// Number of slots the runtime gives a descriptor.
+    pub const PLACEHOLDER_SLOT_COUNT: usize =
+        super::layout::footprint_descriptor_object::SLOT_COUNT;
 }
 
 /// `StringBuilder` instances (`corpus/Kernel-Text/StringBuilder.class.st`: `#instVars : [

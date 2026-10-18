@@ -195,7 +195,9 @@ impl Interpreter {
         self.scratch.push(slots);
         let session = self.alloc_rooted(heap, &mut [], runtime_array(session_marks::SLOT_COUNT))?;
         let slots = self.scratch.pop().expect("pushed above");
-        let regions = i64::try_from(self.authority.region_count()).unwrap_or(i64::MAX >> 2);
+        // The region high-water mark, not the live regions: ids are never reissued, and since
+        // M4.0 the tables hold regions by id (ADR-018 A.7, G.3), so a retired region leaves a gap.
+        let regions = i64::from(self.authority.next_region_id());
         rt_set_slot(heap, session, session_marks::REGION_COUNT, small(regions))?;
         rt_set_slot(
             heap,

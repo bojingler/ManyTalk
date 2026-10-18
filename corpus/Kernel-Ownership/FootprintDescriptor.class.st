@@ -81,3 +81,12 @@ FootprintDescriptor >> printOn: aStream [
 	kind == #range ifTrue: [ aStream space; print: first; nextPut: $/; print: length ].
 	aStream nextPut: $)
 ]
+
+{ #category : #'temporary footprints' }
+FootprintDescriptor >> release [
+	"Invalidate an unused temporary footprint (spec §4.23; ADR-018 C.7): its record is freed and
+	its id answers invalid from then on. BorrowConflict while it is lent, InvalidFootprint for a
+	registration or an invalid footprint. Not available before WS-A8."
+	<primitive: #footprintRelease>
+	^ self error: 'FootprintDescriptor release is not available yet (primitive #footprintRelease, ADR-018 C.7)'
+]

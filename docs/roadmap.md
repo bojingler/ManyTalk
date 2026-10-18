@@ -414,6 +414,24 @@ wrote; JSON of long strings in the web tools is no longer quadratic; a pre-exist
 `ActorMailboxTest` (C-6-009, one parallel seed in 1600) is closed. 676 SUnit tests (667 passing,
 9 skipped) under each executor, in 12.5 s instead of 88 s.
 
+Slice M4.0 progress (integrator, 2026-10-18; ADR-018 "Implementation notes (M4.0)"): done. The
+shared vocabulary of the streams is in place — 48-bit pids (`mt_core::Pid`), `LeaseIdx` and
+`ScopeIdx`, runtime layout version 5 (the well-known classes 60–73, the structured layouts, an
+`ORIGIN` slot beside every outcome slot that can hold a packed minimal failure, whose packed form
+is 24 bits), the fault operations of structured execution, `WaitReason::Scope`, sticky
+cancellation words and the structured frames; the ledger's lease and scope record types with the
+inline aggregate and the capacities `--ledger-leases` and `--ledger-aggregates`; the authority
+tables held by id in maps with retired tags, kind and validity bits and the tag budget;
+`Recipient::Owner`, `validate_result` and `validate_structured` with interim verdicts; the
+fallible allocation path with its `home_tag` hook and lease branch and the `return_all` stub that
+settlement already calls; the 19 primitive rows of ADR-018 J failing into their bodies; the
+`Kernel-Structured` package and the new `Kernel-Ownership` classes as skeletons; `STAGES[4]` with
+an empty stage-4 plan. Nothing structured runs yet. Collector stress over the fault-injection
+build found a stale reference in `Future >> awaitOutcome` that predates the slice; it is fixed.
+676 SUnit tests (667 passing, 9 skipped) under each executor, the seed-7 scheduler trace
+unchanged, and the stage-3 gate at `--require-soak 100` (98 rows). Round 1 (WS-A6, WS-A8 from
+A6.2, WS-F3, WS-A7, WS-D4) starts from here.
+
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;
 Companion §6 structured-admission bullets; §33.6 examples 1–3, 8, 12–14, 23, 27–29;

@@ -1,0 +1,31 @@
+# Stage-4 conformance plan: one [[row]] per stage-4 requirement of conformance/matrix.toml.
+# Committed empty by slice M4.0 (ADR-018 N); hand-maintained by work stream D (WS-D4, ADR-018 M),
+# which adds every row with its test skeleton. The rows, their forms, packages, streams and
+# assertions are ADR-018 M.1; the narrative becomes docs/conformance.md "Stage 4 plan".
+# tools/stage_plan.py --stage 4 --check keeps this file and the matrix in step; until WS-D4 fills
+# it, it reports the 75 stage-4 rows as unplanned.
+#
+# Fields (as in stage3-plan.toml; the stage-4 vocabulary is tools/stage_plan.py STAGES[4])
+#   id          matrix row (stage = 4)
+#   facility    borrowing | disjoint-plans | capture-boundary | allocation-leases |
+#               temporary-footprints | redelegation | task-scopes | parallel-collections |
+#               transfer-collections | reductions | structured-admission | exhaustion
+#   form        sunit            in-image SUnit test, several processes, no forced order
+#               interleaving     SUnit test declaring a ScheduleScript; one test method per order
+#               rust-harness     mt-conformance test for what the image cannot observe
+#               fault-injection  Governor script over the seven InjectionPoints
+#   package     Conformance-Borrowing | Conformance-Allocation | Conformance-Structured |
+#               Conformance-Closures | Conformance-Exhaustion | Examples-ProgrammingModel |
+#               mt-conformance
+#   blocked_by  the ADR-018 facilities the tests need, by facility (never a primitive name)
+#   streams     the stream whose code makes the row pass first (WS-A6, WS-A8, WS-F3, WS-C5), then
+#               WS-D4 (the tests); WS-A7 and WS-E5 where they contribute
+#   assertion   one-line sketch of what the tests assert (ADR-018 M.1)
+#   orders      interleaving rows only: the scripted orders (ScheduleScript names), one method each
+#   checkpoints interleaving rows only: the runtime-internal checkpoints of ADR-018 I the scripts
+#               bind (scopeForkBeforeAcceptance, scopeForkAccepted, scopeJoinParked,
+#               collectionBeforeAdmission, collectionAdmitted, callbackStarted, leaseGranted,
+#               leaseReturnBeforeAcceptance, leaseReturned, collectionHandoffBeforeAcceptance,
+#               collectionHandoffAccepted, actorClosed)
+#   injection   fault-injection rows only: { point = ..., class = ... }
+#   ambiguity   rows ambiguous or only partly testable as written, and the stance taken
