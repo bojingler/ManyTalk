@@ -1449,6 +1449,15 @@ impl Interpreter {
     fn return_lease_tree(&self, lease: LeaseIdx) -> usize {
         let mut returned = 0;
         loop {
+            // Row 5 of §27.6.10 (ADR-018 D.4; WS-A8): the probe at each step of a nested return,
+            // where a naive return would allocate a traversal stack. A governor fires here, so
+            // an injection test never passes vacuously, and a fired probe changes nothing: the
+            // walk below follows first children through the records and allocates nothing.
+            let _ = mt_ledger::check(
+                mt_core::InjectionPoint::DuringNestedLeaseReturn,
+                mt_core::AllocationClass::Admission,
+                mt_core::FaultOperation::LeaseReturn,
+            );
             let leaf = self.ledger.deepest_first_descendant(lease);
             match self.return_lease(leaf) {
                 LeaseReturn::Returned => returned += 1,
@@ -2076,20 +2085,30 @@ pub fn lease_state(
 }
 
 /// `AllocationLease >> temporaryDisjointRangesOf:specifications:`, `temporarySlotsOf:indices:`
-/// (`leaseTemporaryFootprints`, ADR-018 C.7). Fails into its body until WS-A8.
+/// (`leaseTemporaryFootprints`, ADR-018 C.7): WS-A8's `crate::allocation::temporary_footprints`.
 pub fn lease_temporary_footprints(
-    _: &mut Interpreter,
-    _: &mut Heap,
-    _: &mut Process,
-    _: &PrimCall,
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
 ) -> Out {
-    Ok(PrimResult::Fail)
+    match interp.allocation_lease_of(heap, call.receiver(process)) {
+        Some(handle) => {
+            crate::allocation::temporary_footprints(interp, heap, process, call, handle)
+        }
+        None => Ok(PrimResult::Fail),
+    }
 }
 
-/// `FootprintDescriptor >> release` (`footprintRelease`, ADR-018 C.7). Fails into its body
-/// until WS-A8.
-pub fn footprint_release(_: &mut Interpreter, _: &mut Heap, _: &mut Process, _: &PrimCall) -> Out {
-    Ok(PrimResult::Fail)
+/// `FootprintDescriptor >> release` (`footprintRelease`, ADR-018 C.7): WS-A8's
+/// `crate::allocation::footprint_release`.
+pub fn footprint_release(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    crate::allocation::footprint_release(interp, heap, process, call)
 }
 
 /// `RegionControl >> wholeRegionFootprint` (`regionWholeFootprint`, ADR-018 B.3; §4.13.4

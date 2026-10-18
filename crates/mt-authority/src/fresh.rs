@@ -55,6 +55,15 @@ pub const NO_FOOTPRINT: FootprintId = FootprintId(u32::MAX);
 /// B.2): far beyond any finite parallelism budget (§4.22.12.2).
 pub const MAX_REDELEGATION_DEPTH: u32 = u8::MAX as u32;
 
+/// Where named slots begin in the slot numbers of a range coverage (ADR-018 C.7, B.4 step 4;
+/// WS-A8): a range covers logical indexed slots `0..n` of its object, and named slot `k`
+/// (0-based, the `instVarAt:` numbering less one) is slot `NAMED_SLOTS + k`, so a temporary
+/// footprint over "ordinary managed reference slots" (§4.23.3) is a range like any other. Indexed
+/// ranges never reach it (an object's indexed slots stay below 2³¹ in a range), so the two spaces
+/// never meet; the barrier's probe numbers a named slot so (`At::probe`), and an access to a whole
+/// object touches every named slot.
+pub const NAMED_SLOTS: u32 = 1 << 31;
+
 /// What the tables know of one live allocation lease (ADR-018 C.1, C.5–C.7).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct AllocationLeaseRecord {
@@ -71,6 +80,8 @@ pub struct AllocationLeaseRecord {
     pub quota: Option<LeaseIdx>,
     /// The lease it was redelegated from, `None` for an owner-issued lease.
     pub parent: Option<LeaseIdx>,
+    /// The live temporary footprints the lease issued (C.7), invalidated and freed when it ends.
+    pub temporaries: Vec<FootprintId>,
 }
 
 /// The allocation leases of the authority tables (ADR-018 C), beside the grant table: one record
@@ -78,6 +89,8 @@ pub struct AllocationLeaseRecord {
 #[derive(Debug, Default)]
 pub(crate) struct FreshTable {
     leases: HashMap<LeaseIdx, AllocationLeaseRecord, BuildHasherDefault<IdHasher>>,
+    /// The issuing lease of each live temporary footprint, by footprint id (C.7).
+    temporaries: HashMap<u32, LeaseIdx, BuildHasherDefault<IdHasher>>,
 }
 
 /// One allocation request of a plan, resolved for acceptance (ADR-018 C.1, B.3 step 1): its
@@ -544,6 +557,7 @@ impl AuthorityTables {
                     depth: request.accepted_depth,
                     quota,
                     parent: request.source,
+                    temporaries: Vec::new(),
                 },
             );
             self.grants.insert(Grant {
@@ -563,12 +577,174 @@ impl AuthorityTables {
         }
     }
 
-    /// Ends the allocation lease `lease` in the tables (ADR-018 B.6, C.4), called by
-    /// [`remove_grant`](Self::remove_grant) once its grant is gone: the record leaves, so its fresh
-    /// subdivision names a dead lease and consolidates into the issuing lease's — or, for the
-    /// outermost lease, into the destination region. Allocates nothing.
+    /// Ends the allocation lease `lease` in the tables (ADR-018 B.6, C.4, C.7), called by
+    /// [`remove_grant`](Self::remove_grant) once its grant is gone: its temporary footprints are
+    /// invalidated and their records freed — they never migrate to an ancestor (§4.23.6), and
+    /// their borrows returned before it could (they are its children in the lease tree) —, and
+    /// the record leaves, so its fresh subdivision names a dead lease and consolidates into the
+    /// issuing lease's or, for the outermost lease, into the destination region. Allocates
+    /// nothing: a freed footprint's validity bit is clear, which needs no room.
     pub(crate) fn end_allocation_lease(&mut self, lease: LeaseIdx) {
-        self.fresh.leases.remove(&lease);
+        let Some(record) = self.fresh.leases.remove(&lease) else {
+            return;
+        };
+        for id in record.temporaries {
+            self.fresh.temporaries.remove(&id.0);
+            self.invalidate(id);
+            self.free_footprint(id);
+        }
+    }
+
+    /// The issuing allocation lease of the live temporary footprint `id` (C.7), `None` for a
+    /// registration, a freed footprint or an unknown id.
+    pub fn temporary_lease_of(&self, id: FootprintId) -> Option<LeaseIdx> {
+        self.fresh.temporaries.get(&id.0).copied()
+    }
+
+    /// How many temporary footprints live (`ledgerCounts`' fifteenth element, ADR-018 J).
+    pub fn temporary_footprint_count(&self) -> usize {
+        self.fresh.temporaries.len()
+    }
+
+    /// The validation of a temporary-footprint establishment without effect (C.7, §4.23.4): the
+    /// lease lives and `ctx` is its designated holder (`OwnershipError`); `object` — tagged
+    /// `tag`, identity hash `hash` — lies in the lease's current fresh storage, its own or what a
+    /// returned descendant consolidated into it, but not a live descendant's, a sibling's, the
+    /// destination's pre-existing members or anything private (`InvalidFootprint`, §4.23.3); the
+    /// requested slot intervals (`first`, `len`; indexed slots, or [`NAMED_SLOTS`] + k for named
+    /// slot k) are pairwise disjoint (`InvalidFootprint`); no live grant over the object overlaps
+    /// one of them (`BorrowConflict`). The caller checks the slots exist. Answers the
+    /// destination region.
+    pub fn check_temporaries(
+        &self,
+        ctx: &AuthorityContext,
+        lease: LeaseIdx,
+        object: mt_core::Oop,
+        tag: Tag,
+        hash: u32,
+        spans: &[(u32, u32)],
+    ) -> Result<RegionId, ErrorCategory> {
+        let Some(record) = self.fresh.leases.get(&lease) else {
+            return Err(ErrorCategory::OwnershipError);
+        };
+        if record.holder.0 != ctx.pid || !ctx.leases.contains(&lease) {
+            return Err(ErrorCategory::OwnershipError);
+        }
+        if self.live_fresh_lease(SubdivisionId(tag.0)) != Some(lease) {
+            return Err(ErrorCategory::InvalidFootprint);
+        }
+        let meet = |(f1, l1): (u32, u32), (f2, l2): (u32, u32)| {
+            l1 > 0
+                && l2 > 0
+                && u64::from(f1) < u64::from(f2) + u64::from(l2)
+                && u64::from(f2) < u64::from(f1) + u64::from(l1)
+        };
+        for (i, &a) in spans.iter().enumerate() {
+            if spans[..i].iter().any(|&b| meet(a, b)) {
+                return Err(ErrorCategory::InvalidFootprint);
+            }
+        }
+        for &l in self.grants.ranges_of(hash) {
+            let Some(g) = self.grants.get(l) else {
+                continue;
+            };
+            let mut lent = false;
+            for_each_range_of(&g.coverage, object, &mut |first, len| {
+                lent |= spans.iter().any(|&span| meet(span, (first, len)));
+            });
+            if lent {
+                return Err(ErrorCategory::BorrowConflict);
+            }
+        }
+        Ok(record.region)
+    }
+
+    /// Establishes temporary footprints over `object` for the allocation lease `lease`, all or
+    /// none (C.7, §4.23.4): validated once more ([`check_temporaries`](Self::check_temporaries)),
+    /// then one range footprint record per span in the destination region, chained from the
+    /// lease, outside every registration list — never unregistered, released only by
+    /// [`release_temporary`](Self::release_temporary) or the lease's end. Answers their ids in
+    /// order.
+    pub fn establish_temporaries(
+        &mut self,
+        ctx: &AuthorityContext,
+        lease: LeaseIdx,
+        object: mt_core::Oop,
+        tag: Tag,
+        hash: u32,
+        spans: &[(u32, u32)],
+    ) -> Result<Vec<FootprintId>, ErrorCategory> {
+        let region = self.check_temporaries(ctx, lease, object, tag, hash, spans)?;
+        let ids: Vec<FootprintId> = spans
+            .iter()
+            .map(|&(first, len)| {
+                self.add_footprint(
+                    region,
+                    crate::tables::FootprintKind::Range {
+                        object_hash: hash,
+                        first,
+                        len,
+                        layout_ver: 0,
+                    },
+                )
+            })
+            .collect();
+        for id in &ids {
+            self.fresh.temporaries.insert(id.0, lease);
+        }
+        if let Some(record) = self.fresh.leases.get_mut(&lease) {
+            record.temporaries.extend_from_slice(&ids);
+        }
+        Ok(ids)
+    }
+
+    /// Releases the unused temporary footprint `id` for `ctx` (C.7, §4.23.6: "an explicit
+    /// descriptor-release operation may invalidate an unused descriptor"): `InvalidFootprint` for
+    /// a registration, an unknown or an invalid footprint, `OwnershipError` unless `ctx` holds its
+    /// issuing lease, `BorrowConflict` while it is lent — a release cannot revoke an active
+    /// borrow. Invalidates it and frees its record; its id answers invalid from then on.
+    pub fn release_temporary(
+        &mut self,
+        ctx: &AuthorityContext,
+        id: FootprintId,
+    ) -> Result<(), ErrorCategory> {
+        let Some(lease) = self.temporary_lease_of(id) else {
+            return Err(ErrorCategory::InvalidFootprint);
+        };
+        if !self.footprint_is_valid(id) {
+            return Err(ErrorCategory::InvalidFootprint);
+        }
+        let held = self
+            .fresh
+            .leases
+            .get(&lease)
+            .is_some_and(|r| r.holder.0 == ctx.pid)
+            && ctx.leases.contains(&lease);
+        if !held {
+            return Err(ErrorCategory::OwnershipError);
+        }
+        if self.footprint_is_lent(id) {
+            return Err(ErrorCategory::BorrowConflict);
+        }
+        self.fresh.temporaries.remove(&id.0);
+        if let Some(record) = self.fresh.leases.get_mut(&lease) {
+            record.temporaries.retain(|&t| t != id);
+        }
+        self.invalidate(id);
+        self.free_footprint(id);
+        Ok(())
+    }
+}
+
+/// Calls `f` with `(first, len)` of every range part of `coverage` over `object` (confirmed by
+/// identity, B.2).
+fn for_each_range_of(coverage: &Coverage, object: mt_core::Oop, f: &mut dyn FnMut(u32, u32)) {
+    match coverage {
+        Coverage::Range {
+            target, first, len, ..
+        } if *target == object => f(*first, *len),
+        Coverage::Union(parts) => parts.iter().for_each(|p| for_each_range_of(p, object, f)),
+        _ => {}
     }
 }
 
@@ -576,7 +752,7 @@ impl AuthorityTables {
 mod tests {
     use super::*;
     use crate::context::Access;
-    use crate::grants::GrantRefusal;
+    use crate::grants::{GrantRefusal, SlotProbe};
     use mt_core::{ActorId, Oop};
 
     struct World {
@@ -1150,5 +1326,242 @@ mod tests {
         assert_eq!(w.t.subdivision(f2.tag()).unwrap().parent, Some(f1));
         assert_eq!(w.t.subdivision(f1.tag()).unwrap().parent, Some(w.root));
         assert_eq!(w.t.allocation_lease_count(), 0);
+    }
+
+    #[test]
+    fn temporary_footprints_cover_the_lease_s_current_fresh_storage_all_or_none() {
+        // C.7, §4.23.2–4.23.4, §4.23.6 (F-34.3-134, F-34.3-137): the holder alone establishes
+        // temporary footprints, over its lease's current fresh storage only — consolidated
+        // storage included, the region's members and a live descendant's storage excluded —,
+        // pairwise disjoint, all or none; they are no registrations, and they die with the lease
+        // without migrating to its issuer.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let (l1, f1) = w
+            .accept(
+                &owner,
+                vec![AllocationGrantRequest::into(Pid(7), w.region).with_depth(1)],
+                0,
+            )
+            .unwrap()[0];
+        let b = holder(7, &[l1]);
+        let (l2, f2) = w
+            .accept(&b, vec![AllocationGrantRequest::from_lease(Pid(8), l1)], 1)
+            .unwrap()[0];
+        let (buffer, hash) = (Oop::small_integer(500).unwrap(), 0x50);
+        let check = |w: &World, ctx: &AuthorityContext, tag: Tag| {
+            w.t.check_temporaries(ctx, l1, buffer, tag, hash, &[(0, 4)])
+        };
+        assert_eq!(
+            check(&w, &holder(9, &[l1]), f1.tag()),
+            Err(ErrorCategory::OwnershipError),
+            "the holder only"
+        );
+        assert_eq!(
+            check(&w, &b, w.root.tag()),
+            Err(ErrorCategory::InvalidFootprint),
+            "pre-existing destination storage is not fresh storage (§4.23.2)"
+        );
+        assert_eq!(
+            check(&w, &b, f2.tag()),
+            Err(ErrorCategory::InvalidFootprint),
+            "a live descendant's storage is its own (§4.23.3)"
+        );
+        assert_eq!(
+            w.t.establish_temporaries(&b, l1, buffer, f1.tag(), hash, &[(0, 4), (3, 4)]),
+            Err(ErrorCategory::InvalidFootprint),
+            "overlapping ranges"
+        );
+        assert_eq!(w.t.temporary_footprint_count(), 0, "nothing established");
+        let ids =
+            w.t.establish_temporaries(
+                &b,
+                l1,
+                buffer,
+                f1.tag(),
+                hash,
+                &[(0, 4), (4, 4), (NAMED_SLOTS, 1)],
+            )
+            .unwrap();
+        assert_eq!(ids.len(), 3);
+        assert_eq!(w.t.temporary_footprint_count(), 3);
+        for &id in &ids {
+            assert_eq!(w.t.temporary_lease_of(id), Some(l1));
+            assert!(w.t.footprint_is_valid(id));
+            assert_eq!(
+                w.t.unregister(1, id),
+                Err(ErrorCategory::InvalidFootprint),
+                "never a registration"
+            );
+        }
+        // A returned descendant's storage is the issuer's current fresh storage (§4.23.3).
+        w.t.remove_grant(l2).unwrap();
+        assert_eq!(check(&w, &b, f2.tag()), Ok(w.region));
+        // The lease's end invalidates and frees its temporaries; nothing migrates (§4.23.6).
+        {
+            let _zone = mt_core::NoAllocZone::enter();
+            w.t.remove_grant(l1).unwrap();
+        }
+        for &id in &ids {
+            assert!(!w.t.footprint_is_valid(id));
+            assert_eq!(w.t.temporary_lease_of(id), None);
+            assert!(w.t.footprint(id).is_none(), "the record is freed");
+        }
+        assert_eq!(w.t.temporary_footprint_count(), 0);
+    }
+
+    #[test]
+    fn a_lent_temporary_footprint_suspends_the_builder_there_only() {
+        // C.7, B.4 step 4, §4.23.5 (F-34.3-136): the builder lends a range of a fresh buffer and
+        // a named slot of a fresh node to two workers, under its allocation lease (the parent of
+        // their leases). Each worker reaches its slots only; the builder is suspended on the lent
+        // slots — and on a whole-object access touching one — and keeps the rest; a lent
+        // footprint cannot be released, an unlent one can; once the borrows return, the lease's
+        // end frees what is left.
+        let mut w = world();
+        let owner = w.owner.clone();
+        let (l1, f1) = w
+            .accept(
+                &owner,
+                vec![AllocationGrantRequest::into(Pid(7), w.region)],
+                0,
+            )
+            .unwrap()[0];
+        let b = holder(7, &[l1]);
+        let (buffer, hash) = (Oop::small_integer(600).unwrap(), 0x60);
+        let (node, node_hash) = (Oop::small_integer(601).unwrap(), 0x61);
+        let ranges =
+            w.t.establish_temporaries(&b, l1, buffer, f1.tag(), hash, &[(0, 3), (3, 3)])
+                .unwrap();
+        let slots =
+            w.t.establish_temporaries(&b, l1, node, f1.tag(), node_hash, &[(NAMED_SLOTS + 1, 1)])
+                .unwrap();
+        let lend = |footprint, target, hash, first, len, to| GrantRequest {
+            kind: LeaseKind::Exclusive,
+            class: GrantClass::Ordinary,
+            delegation: Delegation::None,
+            footprint,
+            region: Some(w.region),
+            coverage: Coverage::Range {
+                target,
+                hash,
+                first,
+                len,
+                layout: 0,
+                sub: f1,
+            },
+            holder: Pid(to),
+            parent: None,
+            manager: false,
+        };
+        let mut requests = vec![
+            lend(ranges[0], buffer, hash, 0, 3, 8),
+            lend(slots[0], node, node_hash, NAMED_SLOTS + 1, 1, 9),
+        ];
+        assert_eq!(
+            w.t.validate_grants(&holder(99, &[l1]), &mut requests.clone()),
+            Err(GrantRefusal {
+                category: ErrorCategory::OwnershipError,
+                request: 0,
+                reason: "only the owner of the footprint's region, the manager of the shared storage or the holder of a lease that may delegate it can lend it",
+            }),
+            "a temporary footprint is lent by its lease's holder"
+        );
+        w.t.validate_grants(&b, &mut requests).unwrap();
+        assert_eq!(
+            requests[0].parent,
+            Some(l1),
+            "a child of the allocation lease"
+        );
+        w.t.reserve_grants(&requests);
+        w.t.install_grants(&b, &mut requests, &[lease(10), lease(11)])
+            .unwrap();
+        let (worker8, worker9) = (holder(8, &[lease(10)]), holder(9, &[lease(11)]));
+        let at = |w: &World, ctx: &AuthorityContext, target, hash, first, len, named, op| {
+            w.t.verdict_at(ctx, f1.tag(), op, || {
+                Some(SlotProbe {
+                    target,
+                    hash,
+                    first,
+                    len,
+                    named,
+                })
+            })
+            .is_ok()
+        };
+        for op in [Access::Read, Access::Write] {
+            // The buffer: slots 0-2 lent to worker 8.
+            assert!(
+                !at(&w, &b, buffer, hash, 1, 1, false, op),
+                "the builder's alias"
+            );
+            assert!(
+                at(&w, &b, buffer, hash, 4, 1, false, op),
+                "outside the lent range"
+            );
+            assert!(
+                !at(&w, &b, buffer, hash, 0, 6, false, op),
+                "a bulk access over it"
+            );
+            assert!(at(&w, &worker8, buffer, hash, 0, 3, false, op));
+            assert!(
+                !at(&w, &worker8, buffer, hash, 3, 1, false, op),
+                "its range only"
+            );
+            // The node: named slot 1 lent to worker 9.
+            assert!(!at(&w, &b, node, node_hash, NAMED_SLOTS + 1, 1, false, op));
+            assert!(at(&w, &b, node, node_hash, NAMED_SLOTS, 1, false, op));
+            assert!(
+                !at(&w, &b, node, node_hash, 0, 0, true, op),
+                "a whole-node access touches the lent slot"
+            );
+            assert!(at(
+                &w,
+                &worker9,
+                node,
+                node_hash,
+                NAMED_SLOTS + 1,
+                1,
+                false,
+                op
+            ));
+            assert!(!at(
+                &w,
+                &worker9,
+                node,
+                node_hash,
+                NAMED_SLOTS,
+                1,
+                false,
+                op
+            ));
+            assert!(
+                !at(&w, &worker9, buffer, hash, 0, 1, false, op),
+                "nor the other"
+            );
+        }
+        // Release: never while lent, nor by another process; an unlent one goes.
+        assert_eq!(
+            w.t.release_temporary(&b, ranges[0]),
+            Err(ErrorCategory::BorrowConflict)
+        );
+        assert_eq!(
+            w.t.release_temporary(&holder(99, &[l1]), ranges[1]),
+            Err(ErrorCategory::OwnershipError)
+        );
+        assert_eq!(w.t.release_temporary(&b, ranges[1]), Ok(()));
+        assert!(!w.t.footprint_is_valid(ranges[1]));
+        assert_eq!(
+            w.t.release_temporary(&b, ranges[1]),
+            Err(ErrorCategory::InvalidFootprint),
+            "once"
+        );
+        // The borrows return first (they are the lease's children), then the lease itself.
+        w.t.remove_grant(lease(10)).unwrap();
+        w.t.remove_grant(lease(11)).unwrap();
+        assert!(at(&w, &b, buffer, hash, 1, 1, false, Access::Write));
+        w.t.remove_grant(l1).unwrap();
+        assert_eq!(w.t.temporary_footprint_count(), 0);
+        assert!(!w.t.footprint_is_valid(ranges[0]) && !w.t.footprint_is_valid(slots[0]));
     }
 }

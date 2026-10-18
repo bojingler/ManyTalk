@@ -532,7 +532,8 @@ pub fn ledger_counts(
         counts.leases_capacity,
         0,
         interp.ledger.capacities().aggregates,
-        0,
+        // The live temporary footprints (ADR-018 C.7, J; WS-A8).
+        interp.authority.read().temporary_footprint_count() as u32,
     ];
     let array = interp.new_array(heap, process, values.len())?;
     for (i, v) in values.iter().enumerate() {

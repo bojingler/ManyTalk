@@ -65,3 +65,49 @@ AllocationLeaseTest >> testOnlyAControlOrALeaseSelectsAnAllocationDomain [
 	self should: [ AllocationDomain select: (Array new: 1) during: [ 3 ] ] raise: OwnershipError.
 	self assert: AllocationDomain current isNil
 ]
+
+{ #category : #tests }
+AllocationLeaseTest >> testARequestIsAOneElementPlan [
+	"ADR-013 §2: a request answers the plan holding it, which composes with others; plans holding
+	equal requests are equal (CapturePlan requestKey)."
+	| region request plan |
+	region := OwnedRegion create.
+	request := AllocationRequest into: region named: #growth.
+	plan := request asCapturePlan.
+	self assert: (plan isKindOf: CapturePlan).
+	self assert: plan hasRequests.
+	self assert: plan borrowing isEmpty.
+	self assert: plan allocating size equals: 1.
+	self assert: plan allocating first equals: request.
+	self assert: plan equals: (AllocationRequest into: region named: #growth) asCapturePlan.
+	self assert: (#(total) asCapturePlan , request) allocating size equals: 1
+]
+
+{ #category : #tests }
+AllocationLeaseTest >> testAStructuredPlanNamesItsLeasesOnce [
+	"ADR-018 C.1: a child finds its leases by name, so the allocation requests of one plan have
+	distinct names; anything but an AllocationRequest is no allocation entry. InvalidArgument
+	before any effect; independent operations refuse every request (InvalidCapture)."
+	| region a b |
+	region := OwnedRegion create.
+	a := AllocationRequest into: region named: #growth.
+	b := AllocationRequest into: region named: #other.
+	self assert: ((a asCapturePlan , b) asStructuredPlanFor: #fork) allocating size equals: 2.
+	self should: [ (a asCapturePlan , a) asStructuredPlanFor: #fork ] raise: InvalidArgument.
+	self should: [ (CapturePlan snapshotting: nil borrowing: nil allocating: #(3)) asStructuredPlanFor: #collection ] raise: InvalidArgument.
+	self should: [ a asCapturePlan asIndependentPlan ] raise: InvalidCapture
+]
+
+{ #category : #tests }
+AllocationLeaseTest >> testARegistrationIsNoTemporaryFootprint [
+	"ADR-018 C.7: only an allocation lease's holder establishes temporary footprints; a
+	registration is not one and is not released (InvalidFootprint)."
+	| region array registration |
+	region := OwnedRegion create.
+	array := region allocateDuring: [ Array new: 4 ].
+	registration := region registerRangeOf: array from: 1 length: 2.
+	self deny: registration isTemporary.
+	self deny: registration isSlot.
+	self should: [ registration release ] raise: InvalidFootprint.
+	self assert: registration isValid
+]

@@ -919,7 +919,7 @@ impl AuthorityTables {
         Ok(())
     }
 
-    fn add_footprint(&mut self, region: RegionId, kind: FootprintKind) -> FootprintId {
+    pub(crate) fn add_footprint(&mut self, region: RegionId, kind: FootprintKind) -> FootprintId {
         let id = FootprintId(self.next_footprint);
         self.next_footprint += 1;
         self.footprints.insert(
@@ -1068,6 +1068,8 @@ impl AuthorityTables {
                     | FootprintKind::WholeRegion(_)
                     | FootprintKind::SharedStorage { .. }
             )
+            // A temporary footprint is its lease's, never a registration (ADR-018 C.7; WS-A8).
+            || self.temporary_lease_of(id).is_some()
         {
             return Err(ErrorCategory::InvalidFootprint);
         }

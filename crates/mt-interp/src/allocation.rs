@@ -711,3 +711,329 @@ pub(crate) fn lease_state(
     }
     Ok(crate::PrimResult::Fail)
 }
+
+/// Signals the exception of `category` from a primitive (receiver and arguments dropped, the
+/// resumption value the send's value).
+fn signal_category(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &crate::PrimCall,
+    category: mt_core::ErrorCategory,
+    message: &str,
+) -> Result<crate::PrimResult, VmError> {
+    use mt_core::ErrorCategory as C;
+    match category {
+        C::OwnershipError => interp.signal_well_known_from_primitive(
+            heap,
+            process,
+            call,
+            well_known_classes::OWNERSHIP_ERROR,
+            message,
+        ),
+        C::ResourceFailure => interp.signal_well_known_from_primitive(
+            heap,
+            process,
+            call,
+            well_known_classes::RESOURCE_EXHAUSTED,
+            message,
+        ),
+        other => interp.signal_from_primitive(heap, process, call, other.name(), message),
+    }
+}
+
+/// One parsed temporary-footprint specification: the first slot and the length in the grant
+/// table's numbering (a named slot from `NAMED_SLOTS`), then the descriptor's 1-based `first` and
+/// its `length`.
+type TemporarySpan = (u32, u32, i64, i64);
+
+/// A refused specification: the category signalled and the exception's reason.
+type SpecificationRefusal = (mt_core::ErrorCategory, &'static str);
+
+/// `AllocationLease >> temporaryDisjointRangesOf: anObject specifications: specs` and
+/// `temporarySlotsOf: anObject indices: anArray` (`leaseTemporaryFootprints`, ADR-018 C.7;
+/// §4.23.2–4.23.4): temporary footprints over an object of the lease's current fresh storage,
+/// established all or none and answered as read-only `FootprintDescriptor`s — `#range`
+/// descriptors for `{ first. count }` specifications (1-based indexed slots), `#slot`
+/// descriptors for named reference slots (1-based, the `instVarAt:` numbering) — whose hidden
+/// `LEASE` slot names the issuing lease. The holder only, while the lease lives
+/// (`OwnershipError`); a malformed or out-of-range specification, overlapping ones, or an object
+/// outside the lease's current fresh storage are `InvalidFootprint` (§4.23.3: a live descendant's
+/// storage, a sibling's, the destination's members and private objects included); a live grant
+/// over a requested slot `BorrowConflict`; exhaustion before establishment `ResourceExhausted`
+/// (`(BeforeCompoundAcceptance, Admission | Application, TemporaryFootprint)`, row 1 of §27.6.10).
+/// Creating descriptors lends nothing and suspends nothing (§4.23.4).
+pub(crate) fn temporary_footprints(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &crate::PrimCall,
+    handle: LeaseHandle,
+) -> Result<crate::PrimResult, VmError> {
+    use crate::placeholders::{footprint_descriptor_object as fd, global_names};
+    use mt_core::ErrorCategory as C;
+    use mt_core::{AllocationClass, FaultOperation, InjectionPoint};
+    if handle.holder.0 != process.pid {
+        return signal_category(
+            interp,
+            heap,
+            process,
+            call,
+            C::OwnershipError,
+            "only the designated holder of an allocation lease describes its fresh storage (§4.23.2)",
+        );
+    }
+    let Some(lease) = handle.lease else {
+        return signal_category(
+            interp,
+            heap,
+            process,
+            call,
+            C::OwnershipError,
+            "the allocation lease has returned (§4.23.6)",
+        );
+    };
+    let ranges = crate::runtime::symbol_is(
+        heap,
+        call.selector(interp),
+        b"temporaryDisjointRangesOf:specifications:",
+    );
+    let object = call.arg(process, 0);
+    let specs = call.arg(process, 1);
+    let invalid = |reason: &'static str| (C::InvalidFootprint, reason);
+    let parsed: Result<Vec<TemporarySpan>, SpecificationRefusal> = (|| {
+        if !object.is_reference() || !heap.format(object).holds_oops() {
+            return Err(invalid(
+                "a temporary footprint describes reference slots of an object (§4.23.3)",
+            ));
+        }
+        if !specs.is_reference() || !heap.format(specs).holds_oops() {
+            return Err(invalid("the specifications are an Array"));
+        }
+        let fixed = heap
+            .class_index_of(object)
+            .and_then(|c| heap.classes().get(c))
+            .map_or(0, |r| r.instance_size as usize);
+        let indexed = interp.logical_len(heap, object).saturating_sub(fixed);
+        let n = interp.logical_len(heap, specs);
+        let elements = crate::primitives::read_arguments(interp, heap, process, specs, n)
+            .map_err(|_| (C::OwnershipError, "the specifications cannot be read"))?;
+        let mut spans = Vec::with_capacity(n);
+        for element in elements {
+            if ranges {
+                if !element.is_reference() || !heap.format(element).holds_oops() {
+                    return Err(invalid("a range specification is { first. count }"));
+                }
+                let pair = crate::primitives::read_arguments(interp, heap, process, element, 2)
+                    .map_err(|_| invalid("a range specification is { first. count }"))?;
+                let (Some(first), Some(count)) =
+                    (pair[0].small_integer_value(), pair[1].small_integer_value())
+                else {
+                    return Err(invalid("a range specification is { first. count }"));
+                };
+                if first < 1 || count < 0 || (first - 1 + count) as usize > indexed {
+                    return Err(invalid(
+                        "a range lies outside the object's indexed slots (§4.23.4)",
+                    ));
+                }
+                spans.push(((first - 1) as u32, count as u32, first, count));
+            } else {
+                let Some(k) = element.small_integer_value() else {
+                    return Err(invalid("a slot is named by its Integer index"));
+                };
+                if k < 1 || k as usize > fixed {
+                    return Err(invalid(
+                        "no such named slot (§4.23.4: every location exists)",
+                    ));
+                }
+                spans.push((NAMED_SLOTS_U32 + (k - 1) as u32, 1, k, 1));
+            }
+        }
+        Ok(spans)
+    })();
+    let parsed = match parsed {
+        Ok(parsed) => parsed,
+        Err((category, reason)) => {
+            return signal_category(interp, heap, process, call, category, reason);
+        }
+    };
+    let spans: Vec<(u32, u32)> = parsed.iter().map(|&(f, l, _, _)| (f, l)).collect();
+    let (tag, hash) = (heap.tag(object), heap.ident_hash(object));
+    let checked = interp.authority.read().check_temporaries(
+        &process.authority,
+        lease,
+        object,
+        tag,
+        hash,
+        &spans,
+    );
+    if let Err(category) = checked {
+        let reason = match category {
+            C::InvalidFootprint => {
+                "the object or the slots lie outside the lease's current fresh storage, or the slots overlap (§4.23.3-4.23.4)"
+            }
+            C::BorrowConflict => "a live grant covers a requested slot (§4.23.4)",
+            _ => {
+                "only the designated holder of a live allocation lease describes its fresh storage"
+            }
+        };
+        return signal_category(interp, heap, process, call, category, reason);
+    }
+    // Row 1 of §27.6.10: nothing is established when the bookkeeping or the descriptors cannot be
+    // secured.
+    for class in [AllocationClass::Admission, AllocationClass::Application] {
+        if interp
+            .ledger
+            .check(
+                InjectionPoint::BeforeCompoundAcceptance,
+                class,
+                FaultOperation::TemporaryFootprint,
+            )
+            .is_err()
+        {
+            return signal_category(
+                interp,
+                heap,
+                process,
+                call,
+                C::ResourceFailure,
+                "temporary footprint bookkeeping could not be allocated",
+            );
+        }
+    }
+    // The descriptors and the answer first — establishment cannot fail for want of them —,
+    // rooted in the scratch holder across the allocations.
+    let class = interp
+        .global_class(heap, global_names::FOOTPRINT_DESCRIPTOR)
+        .ok_or(VmError::MissingClass("FootprintDescriptor"))?;
+    let rule = interp.fill_rule(process);
+    let mark = interp.scratch.len();
+    let built = (|| -> Result<(), VmError> {
+        let kind = interp.intern(heap, process, if ranges { b"range" } else { b"slot" })?;
+        interp.scratch.push(kind);
+        let answer = interp.new_array(heap, process, parsed.len())?;
+        interp.scratch.push(answer);
+        for _ in 0..parsed.len() {
+            let descriptor = interp.alloc(
+                heap,
+                process,
+                AllocRequest::pointers(class, fd::PLACEHOLDER_SLOT_COUNT).with_tag(Tag::RUNTIME),
+            )?;
+            interp.scratch.push(descriptor);
+        }
+        Ok(())
+    })();
+    if let Err(e) = built {
+        interp.scratch.truncate(mark);
+        return Err(e);
+    }
+    // The acceptance point (§4.23.4): every descriptor established together, or none.
+    let object = call.arg(process, 0);
+    let established = interp.authority.write().establish_temporaries(
+        &process.authority,
+        lease,
+        object,
+        tag,
+        hash,
+        &spans,
+    );
+    let ids = match established {
+        Ok(ids) => ids,
+        Err(category) => {
+            interp.scratch.truncate(mark);
+            return signal_category(
+                interp,
+                heap,
+                process,
+                call,
+                category,
+                "the temporary footprints could not be established (§4.23.4)",
+            );
+        }
+    };
+    let packed = small(
+        lease
+            .pack()
+            .ok_or(VmError::Layout("a packable lease index"))?,
+    );
+    let region = rt_slot(heap, call.receiver(process), al::DESTINATION)?;
+    let nil = interp.nil;
+    let (kind, answer) = (interp.scratch[mark], interp.scratch[mark + 1]);
+    for (i, (&(_, _, first, length), id)) in parsed.iter().zip(&ids).enumerate() {
+        let descriptor = interp.scratch[mark + 2 + i];
+        rt_set_slot(heap, descriptor, fd::PLACEHOLDER_KIND, kind)?;
+        rt_set_slot(heap, descriptor, fd::PLACEHOLDER_REGION, region)?;
+        rt_set_slot(heap, descriptor, fd::PLACEHOLDER_TARGET, object)?;
+        rt_set_slot(heap, descriptor, fd::PLACEHOLDER_FIRST, small(first))?;
+        rt_set_slot(heap, descriptor, fd::PLACEHOLDER_LENGTH, small(length))?;
+        rt_set_slot(heap, descriptor, fd::PLACEHOLDER_PARTS, nil)?;
+        rt_set_slot(
+            heap,
+            descriptor,
+            fd::PLACEHOLDER_FOOTPRINT_ID,
+            small(i64::from(id.0)),
+        )?;
+        rt_set_slot(heap, descriptor, fd::PLACEHOLDER_LEASE, packed)?;
+        // A read-only identity object that grants nothing (§4.11.2, §4.23.4).
+        heap.set_tag(descriptor, Tag::VALUE);
+        if let Err(e) = interp.fill_slot(heap, rule, answer, i, descriptor) {
+            interp.scratch.truncate(mark);
+            return Err(e);
+        }
+    }
+    interp.scratch.truncate(mark);
+    Ok(crate::PrimResult::Return(answer))
+}
+
+/// `FootprintDescriptor >> release` (`footprintRelease`, ADR-018 C.7; §4.23.6): invalidates an
+/// unused temporary footprint and frees its record, for the holder of its issuing lease.
+/// `InvalidFootprint` for a registration or an invalid footprint, `OwnershipError` for anyone but
+/// the holder, `BorrowConflict` while it is lent — a release never revokes an active borrow.
+/// Answers the receiver.
+pub(crate) fn footprint_release(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &crate::PrimCall,
+) -> Result<crate::PrimResult, VmError> {
+    use crate::placeholders::{footprint_descriptor_object as fd, global_names};
+    let descriptor = call.receiver(process);
+    if !descriptor.is_reference()
+        || interp.global_class(heap, global_names::FOOTPRINT_DESCRIPTOR)
+            != heap.class_index_of(descriptor)
+        || heap.len(descriptor) < fd::PLACEHOLDER_SLOT_COUNT
+    {
+        return Ok(crate::PrimResult::Fail);
+    }
+    let Some(id) = rt_slot(heap, descriptor, fd::PLACEHOLDER_FOOTPRINT_ID)?
+        .small_integer_value()
+        .and_then(|id| u32::try_from(id).ok())
+        .map(mt_authority::FootprintId)
+    else {
+        return Ok(crate::PrimResult::Fail);
+    };
+    let released = interp
+        .authority
+        .write()
+        .release_temporary(&process.authority, id);
+    match released {
+        Ok(()) => Ok(crate::PrimResult::Return(call.receiver(process))),
+        Err(category) => {
+            let reason = match category {
+                mt_core::ErrorCategory::BorrowConflict => {
+                    "a lent temporary footprint cannot be released: a release never revokes an active borrow (§4.23.6)"
+                }
+                mt_core::ErrorCategory::OwnershipError => {
+                    "only the holder of the issuing allocation lease releases a temporary footprint"
+                }
+                _ => {
+                    "only a valid temporary footprint is released; a registration is unregistered (§4.23.6)"
+                }
+            };
+            signal_category(interp, heap, process, call, category, reason)
+        }
+    }
+}
+
+/// [`mt_authority::NAMED_SLOTS`]: where named slots begin in a range's slot numbers.
+const NAMED_SLOTS_U32: u32 = mt_authority::NAMED_SLOTS;

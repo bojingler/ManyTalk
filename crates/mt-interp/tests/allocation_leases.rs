@@ -1184,3 +1184,137 @@ fn heap_refusal_scenario(stress: Option<u32>) {
     let (outside, _) = s.eval("Array new: (1 bitShift: 41)");
     assert!(matches!(outside, Run::Error(_)), "{outside:?}");
 }
+
+#[test]
+fn temporary_footprints_are_established_all_or_none_and_lent_by_the_builder() {
+    temporary_footprint_scenario(None);
+}
+
+#[test]
+fn temporary_footprints_survive_collector_stress() {
+    temporary_footprint_scenario(Some(1));
+}
+
+/// ADR-018 C.7, B.4 step 4 (slice A8.4; §4.23.2–4.23.6, F-34.3-134, F-34.3-136): a builder holding
+/// an allocation lease describes ranges of a fresh buffer and named slots of a fresh node; bad
+/// batches establish nothing (`ledgerCounts` element 15 unchanged). It lends one range to a worker
+/// through the acceptance API, as `exclusiveEach:` would; while the worker holds it the builder's
+/// alias faults there and works elsewhere, a lent descriptor cannot be released and an unused one
+/// can; the worker reaches its range only. After the worker settles the builder reads its writes;
+/// after the builder settles its temporaries are gone.
+fn temporary_footprint_scenario(stress: Option<u32>) {
+    let mut s = Session::open(stress);
+    let (run0, owner_pid) = s.eval("| r | r := OwnedRegion create. Checkpoint await: #owner. 0");
+    assert!(matches!(run0, Run::Deadlock(_)), "{run0:?}");
+    let region = s.owned_regions(owner_pid)[0];
+    let nil = s.interp.nil();
+    let nil_pin = pin(&mut s, nil);
+    let builder_method = s.compile(&format!(
+        "| lease buffer node private before ranges slots checks | \
+         lease := self at: 1. \
+         buffer := lease allocateDuring: [ Array new: 6 ]. \
+         node := lease allocateDuring: [ ConformanceGraphNode payload: #node ]. \
+         private := Array new: 6. \
+         before := RuntimeDiagnostics ledgerCounts at: 15. \
+         checks := OrderedCollection new. \
+         checks add: ([ lease temporaryDisjointRangesOf: buffer specifications: #(#(1 4) #(3 4)) ] on: InvalidFootprint do: [ :e | e return: #invalid ]) == #invalid. \
+         checks add: ([ lease temporaryDisjointRangesOf: buffer specifications: #(#(5 3)) ] on: InvalidFootprint do: [ :e | e return: #invalid ]) == #invalid. \
+         checks add: ([ lease temporaryDisjointRangesOf: private specifications: #(#(1 2)) ] on: InvalidFootprint do: [ :e | e return: #invalid ]) == #invalid. \
+         checks add: ([ lease temporarySlotsOf: node indices: #(1 4) ] on: InvalidFootprint do: [ :e | e return: #invalid ]) == #invalid. \
+         checks add: (RuntimeDiagnostics ledgerCounts at: 15) = before. \
+         ranges := lease temporaryDisjointRangesOf: buffer specifications: #(#(1 3) #(4 3)). \
+         slots := lease temporarySlotsOf: node indices: #(1 3). \
+         checks add: ((ranges , slots) allSatisfy: [ :each | each isTemporary and: [ each isValid ] ]). \
+         checks add: (ranges first isRange and: [ slots first isSlot ]). \
+         checks add: (RuntimeDiagnostics ledgerCounts at: 15) = (before + 4). \
+         self at: 2 put: ranges. \
+         self at: 3 put: buffer. \
+         Checkpoint await: #lent. \
+         checks add: ([ buffer at: 2 ] on: OwnershipError do: [ :e | e return: #fault ]) == #fault. \
+         checks add: (buffer at: 5 put: #builder) == #builder. \
+         checks add: ([ ranges first release ] on: BorrowConflict do: [ :e | e return: #conflict ]) == #conflict. \
+         checks add: slots last release isTemporary. \
+         checks add: slots last isValid not. \
+         Checkpoint await: #returned. \
+         checks add: (buffer at: 2) == #w. \
+         checks {FOLD}"
+    ));
+    let builder_pin = pin(&mut s, builder_method);
+    let builder = s.interp.new_process(&mut s.heap).unwrap();
+    let builder_pid = Pid(builder.pid);
+    let destination = s.region_descriptor(region);
+    let b = grant_and_admit(
+        &mut s,
+        owner_pid,
+        builder,
+        vec![],
+        vec![AllocationGrantRequest::into(builder_pid, region)],
+        destination,
+        builder_pin,
+        &[nil_pin, nil_pin],
+    );
+    assert!(matches!(run(&mut s, builder_pid), Run::Deadlock(_)));
+    // The worker: `self` is { the buffer }, lent its first range by the parked builder.
+    let worker_method = s.compile(&format!(
+        "| buffer | buffer := self at: 1. \
+         1 to: 3 do: [ :i | buffer at: i put: #w ]. \
+         {{ ([ buffer at: 4 ] on: OwnershipError do: [ :e | e return: #fault ]) == #fault. \
+            ([ buffer at: 4 put: 0 ] on: OwnershipError do: [ :e | e return: #fault ]) == #fault }} {FOLD}"
+    ));
+    let worker_pin = pin(&mut s, worker_method);
+    let worker = s.interp.new_process(&mut s.heap).unwrap();
+    let worker_pid = Pid(worker.pid);
+    let t = Trusted::primitive();
+    let receiver = s.interp.pinned()[b.receiver];
+    let buffer = read_slot_trusted(&s.heap, receiver, 2, t).unwrap();
+    let buffer_pin = pin(&mut s, buffer);
+    let receiver = s.interp.pinned()[b.receiver];
+    let ranges = read_slot_trusted(&s.heap, receiver, 1, t).unwrap();
+    let first = read_slot_trusted(&s.heap, ranges, 0, t).unwrap();
+    let resolved = s.interp.footprint_coverage(&s.heap, first).unwrap();
+    assert_eq!(resolved.region, Some(region));
+    let borrows = vec![GrantRequest {
+        kind: LeaseKind::Exclusive,
+        class: GrantClass::Ordinary,
+        delegation: Delegation::None,
+        footprint: resolved.footprint,
+        region: resolved.region,
+        coverage: resolved.coverage,
+        holder: worker_pid,
+        parent: None,
+        manager: false,
+    }];
+    let destination = s.region_descriptor(region);
+    let w = grant_and_admit(
+        &mut s,
+        builder_pid,
+        worker,
+        borrows,
+        vec![],
+        destination,
+        worker_pin,
+        &[buffer_pin],
+    );
+    assert_eq!(
+        s.interp.ledger.lease(w.leases[0]).unwrap().parent,
+        Some(b.leases[0]),
+        "the borrow is a child of the allocation lease"
+    );
+    release(&mut s, "lent");
+    assert!(matches!(run(&mut s, builder_pid), Run::Deadlock(_)));
+    assert_eq!(
+        run(&mut s, worker_pid),
+        Run::Done(Oop::small_integer(0b11).unwrap()),
+        "every worker check\n{}",
+        s.transcript()
+    );
+    release(&mut s, "returned");
+    assert_eq!(
+        run(&mut s, builder_pid),
+        Run::Done(Oop::small_integer(0b11_1111_1111_1111).unwrap()),
+        "every builder check (bit 13 first)\n{}",
+        s.transcript()
+    );
+    assert_eq!(s.interp.ledger.counts().leases, 0);
+    assert_eq!(s.int("RuntimeDiagnostics ledgerCounts at: 15"), 0);
+}

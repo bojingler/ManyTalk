@@ -96,7 +96,7 @@ pub use boundary::{
 pub use context::{Access, AuthorityContext, CACHE_WAYS, Selection};
 pub use fresh::{
     AllocationGrantRequest, AllocationLeaseRecord, AllocationRefusal, AllocationRefusalKind,
-    MAX_REDELEGATION_DEPTH, NO_FOOTPRINT,
+    MAX_REDELEGATION_DEPTH, NAMED_SLOTS, NO_FOOTPRINT,
 };
 pub use grants::{Coverage, Delegation, Grant, GrantRefusal, GrantRequest, SlotProbe, Verdict};
 pub use mt_ledger::GrantClass;

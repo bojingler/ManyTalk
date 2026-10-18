@@ -468,7 +468,11 @@ into the region, `validate_result` admitting a descendant's nodes for the builde
 explicit return of an allocation lease, waiting for its descendants with cancellation masked.
 Slice A8.3 done (2026-10-18): a quota per lease tree charged at every allocation under any of its
 leases, and exhaustion under a lease — quota or heap — signalled as `ResourceExhausted` in the
-allocating process, with a reserved instance for the heap's refusal.
+allocating process, with a reserved instance for the heap's refusal. Slice A8.4 done
+(2026-10-18): temporary footprints over ranges and named slots of a lease's fresh storage,
+established all or none, lent by the builder through the borrow plans, released while unused and
+invalidated with their lease; row 5's probe with its Rust companion. WS-A8's round 1 is complete;
+its acceptance API waits for WS-F3.6's plans in structured operations.
 
 WS-D4 progress (round 1, 2026-10-18; ADR-018 "Implementation notes (WS-D4)"):
 `TestCase >> assert:equals:` builds its failure description only when it fails (ADR-017 WS-K2

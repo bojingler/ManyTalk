@@ -817,6 +817,17 @@ once 0.1.0 is cut at milestone M7.
   holder keeps one `ResourceExhausted` reserved in its home region (`Process.reserved_exhaustion`)
   for the heap's refusal, replenished after use. `Interpreter::resolve_allocation_request` reads a
   corpus `AllocationRequest` for WS-F3.6.
+- M4 WS-A8 slice A8.4, temporary footprints (ADR-018 C.7; §4.23): `AllocationLease >>
+  temporaryDisjointRangesOf:specifications:` and `temporarySlotsOf:indices:` (1-based named
+  slots, `NAMED_SLOTS` in a range's slot numbers) establish temporary footprints over an object of
+  the lease's current fresh storage, all or none, as read-only descriptors (`isTemporary`,
+  `isSlot`) that the lease's holder lends through the ordinary borrow plans — the builder
+  suspended on the lent slots through every alias —, that `release` invalidates while unused and
+  that the lease's end invalidates and frees, never migrating to an ancestor; `ledgerCounts`
+  counts them. Row 5's probe `(DuringNestedLeaseReturn, Admission, LeaseReturn)` at each step of
+  a nested return, and its Rust companion `mt-conformance::lease_rows::
+  nested_return_allocates_nothing`; `AllocationRequest >> asCapturePlan`; plans refuse duplicate
+  lease names.
 - Occurrence-qualified schedule-script bindings (WS-D4, M4; ADR-018 I, D17):
   `ScheduleScript >> checkpoint:for:occurrence:` binds the *n*-th arrival of a role at a
   checkpoint — of any process with a `nil` role — and lets the role's other arrivals pass

@@ -83,16 +83,21 @@ AllocationLease >> remainingRedelegationDepth [
 
 { #category : #'temporary footprints' }
 AllocationLease >> temporaryDisjointRangesOf: anObject specifications: specifications [
-	"Establish temporary range footprints over anObject, an object of the lease's fresh storage,
-	one per { first. count } specification (1-based), all or none; answers their
-	FootprintDescriptors (§4.23.4)."
+	"Establish temporary range footprints over anObject, an object of the lease's current fresh
+	storage (consolidated storage included, a live descendant's excluded), one per { first. count }
+	specification of 1-based indexed slots, all or none; answers their FootprintDescriptors
+	(§4.23.4). The holder only (OwnershipError); InvalidFootprint for an object outside the fresh
+	storage or malformed, out-of-range or overlapping specifications; BorrowConflict where a live
+	grant covers a slot. Describing lends nothing: borrow the descriptors through a plan."
 	<primitive: #leaseTemporaryFootprints>
-	^ self error: 'temporary footprints are not available yet (primitive #leaseTemporaryFootprints, ADR-018 C.7)'
+	^ self primitiveFailed
 ]
 
 { #category : #'temporary footprints' }
 AllocationLease >> temporarySlotsOf: anObject indices: indices [
-	"Establish one temporary footprint per slot index of anObject, all or none (§4.23.4)."
+	"Establish one temporary footprint per named reference slot of anObject — 1-based, the
+	instVarAt: index — all or none (§4.23.3-4.23.4), as temporaryDisjointRangesOf:specifications:
+	does for ranges; each a #slot FootprintDescriptor."
 	<primitive: #leaseTemporaryFootprints>
-	^ self error: 'temporary footprints are not available yet (primitive #leaseTemporaryFootprints, ADR-018 C.7)'
+	^ self primitiveFailed
 ]

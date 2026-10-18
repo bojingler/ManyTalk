@@ -108,7 +108,9 @@ impl At<'_> {
         };
         let len = heap.len(self.oop);
         let (first, count, named) = match self.index {
-            Some(i) if i < fixed => (0, 0, true),
+            // A named slot k is range slot NAMED_SLOTS + k: only a temporary footprint over named
+            // slots covers it (ADR-018 C.7; WS-A8), every indexed range stays below.
+            Some(i) if i < fixed => (crate::fresh::NAMED_SLOTS as usize + i, 1, false),
             Some(i) => (i - fixed, 1, false),
             None => (0, len.saturating_sub(fixed), fixed > 0),
         };

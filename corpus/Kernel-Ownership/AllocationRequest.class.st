@@ -118,6 +118,14 @@ AllocationRequest >> source [
 	^ source
 ]
 
+{ #category : #converting }
+AllocationRequest >> asCapturePlan [
+	"The plan that allocates as I describe and requests nothing else (ADR-013 §2), so an operation
+	takes me as its under: argument and a composition as an element:
+	(BorrowRequest exclusive: slots) , (AllocationRequest into: region named: #growth)."
+	^ CapturePlan snapshotting: nil borrowing: nil allocating: { self }
+]
+
 { #category : #printing }
 AllocationRequest >> printOn: aStream [
 	aStream nextPutAll: 'an AllocationRequest('; print: name; nextPut: $)

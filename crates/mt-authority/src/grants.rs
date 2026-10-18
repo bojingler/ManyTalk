@@ -359,9 +359,12 @@ fn range_overlaps(coverage: &Coverage, probe: &SlotProbe) -> bool {
         } = part
             && *target == probe.target
             && *len > 0
-            && probe.len > 0
-            && u64::from(*first) < u64::from(probe.first) + u64::from(probe.len)
-            && u64::from(probe.first) < u64::from(*first) + u64::from(*len)
+            && ((probe.len > 0
+                && u64::from(*first) < u64::from(probe.first) + u64::from(probe.len)
+                && u64::from(probe.first) < u64::from(*first) + u64::from(*len))
+                // An access to the whole object touches every named slot, which a temporary
+                // footprint over named slots covers from `NAMED_SLOTS` on (C.7; WS-A8).
+                || (probe.named && *first >= crate::fresh::NAMED_SLOTS))
         {
             found = true;
         }
@@ -639,6 +642,11 @@ impl AuthorityTables {
                 continue;
             }
             let permitted = match (g.delegation, g.kind, request.kind) {
+                // The holder of an allocation lease lends the temporary footprints it issued
+                // (C.7, §4.23.2; WS-A8), exclusively or read-only.
+                (_, LeaseKind::Allocation, _) => {
+                    self.temporary_lease_of(request.footprint) == Some(lease)
+                }
                 (Delegation::None, _, _) => false,
                 (_, _, LeaseKind::ReadOnly) => true,
                 (Delegation::Partition, LeaseKind::Exclusive, LeaseKind::Exclusive) => true,

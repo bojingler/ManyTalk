@@ -241,6 +241,13 @@ CapturePlan >> asStructuredPlanFor: anOperation [
 	(anOperation ~~ #collection and: [ sequentials notEmpty ]) ifTrue: [
 		^ InvalidArgument signal: 'sequential: lends to the invocations of a parallel collection or reduction in input order' ].
 	sequentials size > 1 ifTrue: [ ^ InvalidArgument signal: 'a plan lends sequentially at most once' ].
+	"Its allocation requests (ADR-018 C.1; WS-A8): AllocationRequests, under names unique in the
+	plan, since a child finds its leases by name (ChildAuthority >> allocationNamed:)."
+	allocating do: [ :each |
+		(each isKindOf: AllocationRequest) ifFalse: [
+			^ InvalidArgument signal: 'a plan allocates with AllocationRequests, not ', each printString ] ].
+	(allocating collect: [ :each | each name ]) asSet size = allocating size ifFalse: [
+		^ InvalidArgument signal: 'the allocation requests of a plan have distinct names (ADR-018 C.1)' ].
 	^ self
 ]
 

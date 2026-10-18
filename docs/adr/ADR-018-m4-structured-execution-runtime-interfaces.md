@@ -2391,6 +2391,77 @@ walk.**
   heap refusal under an unquoted lease signalling exactly the instance reserved at selection, a
   second refusal a fresh one, and the same request outside a lease ending the process as before.
 
+**Slice A8.4 (2026-10-18): temporary footprints, row 5's probe and its Rust companion.**
+
+- *Temporary footprints* (C.7, §4.23) are range footprint records of the destination region —
+  over the object's identity hash, layout version 0 — listed by their lease's record and mapped
+  to it, in no registration list; `unregister:` refuses them (`InvalidFootprint`).
+  Establishment (`check_temporaries`, `establish_temporaries`) needs the holder of a live lease
+  (`OwnershipError`), an object of the lease's *current* fresh storage — the nearest live `Fresh`
+  ancestor of its subdivision is the lease, so storage consolidated from returned descendants
+  counts and a live descendant's does not (§4.23.3) —, pairwise disjoint slots and no live grant
+  over one of them (`BorrowConflict`). An object outside the fresh storage is `InvalidFootprint`
+  (WS-D4 accepted either category). The primitive checks the specifications against the object's
+  layout, runs row 1's hook at `(BeforeCompoundAcceptance, Admission | Application,
+  TemporaryFootprint)`, allocates the descriptors and the answer, and only then establishes under
+  the write lock, all or none; the descriptors are read-only and their hidden `LEASE` slot holds
+  the packed lease index (M4.0's layout).
+- *Named slots* (§4.23.3 "ordinary managed reference slots"; WS-D4's question):
+  `temporarySlotsOf:indices:` takes 1-based named-slot positions — the `instVarAt:` index — and
+  answers `#slot` descriptors (`first` the index, `length` 1); indexed slots stay
+  `temporaryDisjointRangesOf:specifications:`'s. A range's slot numbers gain a named space, named
+  slot k being `NAMED_SLOTS` (2³¹) + k, through two one-line hooks in WS-A6's code: the barrier's
+  probe numbers a named slot so (it was `(0, 0, named)`, which no range covered), and
+  `range_overlaps` lets an access to the whole object overlap every named range, so a builder's
+  bulk access to a node one of whose slots is lent is suspended. Indexed ranges never reach the
+  named space, so WS-A6's verdicts are unchanged wherever no named range exists.
+- *Lending them* is WS-A6's borrow machinery with one hook in `issuer_authority`: the holder of
+  an allocation lease lends the temporary footprints it issued, exclusively or read-only, the
+  borrows becoming children of the allocation lease in the lease tree, so it returns only after
+  them (§4.23.6 steps 2–3). The builder is suspended on the lent slots through every alias and
+  keeps the rest (B.4 step 4, F-34.3-136); the destination's owner, though it owns the region,
+  cannot lend them while the lease lives (`BorrowConflict` against the allocation grant), and
+  afterwards they are invalid.
+- *Release and invalidation* (§4.23.6): `release` by the holder of the issuing lease
+  (`OwnershipError` otherwise), refused while lent (`BorrowConflict`) and for a registration or an
+  invalid footprint (`InvalidFootprint`); the lease's end, inside the return's settlement zone,
+  invalidates and frees each of its temporaries, their ids answering invalid — nothing migrates to
+  an ancestor (F-34.3-137). `FootprintDescriptor >> isTemporary` reads the hidden `LEASE` slot
+  (`basicAt: 2`; no new primitive), `isSlot` the kind; `ledgerCounts`' fifteenth element counts the
+  live temporary footprints, which WS-D4's tests read.
+- *Row 5's probe* (D.4) is `(DuringNestedLeaseReturn, Admission, LeaseReturn)` at each step of
+  WS-A6's `return_lease_tree`, through the governor-only `mt_ledger::check` — the ledger's attempt
+  log would allocate inside the settlement zone. Its Rust companion,
+  `mt-conformance::lease_rows::nested_return_allocates_nothing`
+  (`crates/mt-conformance/tests/lease_rows.rs`), builds a lease tree of depth 2 with a temporary
+  footprint lent beneath its root and returns it through `Interpreter::return_all` under the
+  debug allocator guard: every lease returns descendant-first, the temporaries are freed, every
+  fresh subdivision consolidates into the region; with the `fault-injection` feature the governor
+  fires and changes nothing. The test was checked to fail on an allocation planted in the walk.
+  `tools/stage_plan.py` admits `mt-conformance::` tests on `rust-harness` rows only, so listing it
+  beside the `fault-injection` row is round 2's (WS-D4's note).
+- *Plans* (B.1, C.1): `AllocationRequest >> asCapturePlan` (left to WS-A8 by WS-A6) answers the
+  one-element plan, and `CapturePlan >> asStructuredPlanFor:` refuses an allocation entry that is
+  not an `AllocationRequest` and duplicate lease names (`InvalidArgument`, before any effect).
+- *The merge of WS-A6's A6.3–A6.5* (29d7707, between A8.3 and A8.4) brought WS-A6's own
+  `leaseReturn` and `leaseState` for both lease kinds, equivalent to A8.2's for an allocation
+  lease — the holder only, `BorrowConflict` while selected, the mask raised across the wait (the
+  re-executed send lowers it from `last_wait`, where A8.2 read the record's `Returning` state),
+  the handle marked returned and the holder's caches flushed. WS-A6's is kept; WS-A8's
+  `leaseState` now answers `destination` and `remainingRedelegationDepth` only, and A8.2's
+  executor scenarios pass unchanged on the merged primitive.
+- *Verification.* Rust tests: establishment all or none over own and consolidated fresh storage
+  and refused elsewhere, invalidation and freeing at the lease's end, a lent range and a lent named
+  slot suspending the builder there only and admitting each borrower to its own slots, release
+  refused while lent or for another process (`mt-authority`); an executor scenario, also under
+  collector stress at every allocation: bad batches establishing nothing (`ledgerCounts`
+  unchanged), ranges and named slots established, one range lent by the builder to a worker
+  through the acceptance API, the builder's alias faulting there and writing elsewhere, a lent
+  descriptor unreleasable and an unused one released, the worker confined to its range, its writes
+  read back after its settlement, nothing left after the builder's; the Rust companion of row 5,
+  with and without the `fault-injection` feature; `AllocationLeaseTest` (`asCapturePlan`, plan
+  names, a registration that is no temporary footprint).
+
 ## Implementation notes (WS-D4, round 1, 2026-10-18)
 
 WS-D4 branched from M4.0 (e26a62b) and builds the harness side of I and M: occurrence-qualified
