@@ -679,7 +679,7 @@ python3 tools/conformance_results.py build/results.json build/results-fi.json bu
     --filter Examples-ProgrammingModel --filter SchedulerTest --filter ConcurrencyFacilitiesTest \
     --filter HandOverTest --filter SharedCellLitmusTest --filter TaskSchedulingTest \
     --filter RuntimeTablesTest --filter ReferenceFreeValueTest --filter ExportProjectionTest \
-    --coverage -o build/results-soak.json
+    --filter PrimitiveBarrierTest --coverage -o build/results-soak.json
 ./target/fi/release/manytalk test --parallel --seeds 1..1000 --filter ConformanceExhaustionTest \
     --filter ExportProjectionTest --coverage -o build/results-fi-soak.json
 MT_RESULTS=build/results-soak.json MT_SOAK_SEEDS=1000 cargo test -p mt-conformance --test ledger_rows
@@ -705,7 +705,7 @@ reference failure.
 
 **Why a selection.** The soak runs the packages that hold every test a stage-1 or stage-2 row
 lists — `Conformance-*` (the fault-injection tests skip in the plain build and run in the
-fault-injection build's soak) and `Examples-ProgrammingModel`. It adds eight classes of
+fault-injection build's soak) and `Examples-ProgrammingModel`. It adds nine classes of
 `Kernel-Tests`:
 
 - `SchedulerTest` and `ConcurrencyFacilitiesTest`, the executor's and the facilities' own suites;
@@ -722,14 +722,21 @@ fault-injection build's soak) and `Examples-ProgrammingModel`. It adds eight cla
   admitted without the walk across futures and shared cells, and failures carrying identity
   graphs through `#projection` as `ProjectedDescription`s, typed and descriptive, with their
   marks and bounds. `ExportProjectionTest >> testExhaustionEndsInTheMinimalFailure` skips in the
-  plain build and runs in the fault-injection build's soak.
+  plain build and runs in the fault-injection build's soak;
+- `PrimitiveBarrierTest`, the WS-K1 note of ADR-002: primitives that receive application storage
+  (value completion, the `StringBuilder` appends, `Exception >> signal`, `Error >> defaultAction`,
+  the host primitives, the schedule-script and checkpoint names) refuse a retained alias into a
+  unit an actor owns
+  now with `OwnershipError` before any effect. No row lists these tests; they are in the soak
+  because the barrier is what every row's isolation rests on.
 
 The 182 tests take 533 s over 1000 seeds under 15 workers, about 0.5 s per seed, with a peak
 resident size of 333 MB (load average 3.9–5.5; 170 tests and 519 s before M2's exit, 168 tests
 and 524 s before the merge with ADR-012 to ADR-014). ADR-016's two classes bring the selection
 to 201 tests: 200 seeds took 86 s under 15 workers (193 passing, the 8 fault-injection tests
 skipped), and the fault-injection build's 20 tests (`ConformanceExhaustionTest` and
-`ExportProjectionTest`) 5 s (WS-V, 2026-10-18). The whole suite takes 82 s per seed in
+`ExportProjectionTest`) 5 s (WS-V, 2026-10-18). `PrimitiveBarrierTest` adds 9 tests, about 1 s
+over 100 seeds under 15 workers (WS-K1, 2026-10-18). The whole suite takes 82 s per seed in
 parallel mode, because a few Kernel and Web-Server tests run for seconds, so 1000 seeds of it
 would take a day.
 The full suite runs once under each executor instead: `manytalk test --parallel --timeout 120`

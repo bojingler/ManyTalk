@@ -277,6 +277,16 @@ deadlock report (F-34.3-117's first version). A4.6 idle actors in the image: the
 to quiescence, persisted roots 1 and 2, the restore by region tag, the save refusals, `manytalk
 inspect`.
 
+WS-K1 (fix stream, 2026-10-18; ADR-002 "Implementation notes (WS-K1)"): an audit of the trusted
+accessors found primitives that read or wrote application storage without the barrier, so a
+retained alias into a unit sent to an actor reached the unit through them. The primitives are
+value completion, the `StringBuilder` appends, `Exception >> signal`, `Error >> defaultAction`,
+the host primitives (`netWrite`, `fileRead`, `valueClassDeclare`) and the schedule-script and
+checkpoint names. All of
+them now refuse with `OwnershipError` before any effect, which is part of §34.1 isolation
+through retained aliases and native interfaces. `PrimitiveBarrierTest` joined the soak
+selection.
+
 Exit: "actor waits with active-turn exclusion" and the six "Actors" bullets; §34.1 isolation;
 Companion §6 mailbox bullets.
 

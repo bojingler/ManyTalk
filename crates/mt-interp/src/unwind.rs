@@ -356,12 +356,36 @@ impl Interpreter {
 
     /// `exceptionSignal`: records the signal context, pushes the handler search over the
     /// `signal` send.
+    ///
+    /// Recording the signal context writes the exception, so signalling needs Write authority
+    /// over it (§4.1). Another principal's exception, reached through a retained alias, signals
+    /// `OwnershipError` at the `signal` send (§4.11.4, §5.1) before any effect: no context is
+    /// recorded and no handler is searched for it. Once authorized, the context is stored with
+    /// the trusted accessor, as a runtime-handled field (§19.11.1). That matters for region 0,
+    /// where the barrier admits the write but validates the stored value, and a `Context` fails
+    /// that validation. Region 0 holds the shared boot process's own exceptions (ADR-009), so a
+    /// validated store would make every signal in that process fail, including the signal of
+    /// the resulting `BoundaryViolation`.
     pub(crate) fn begin_signal(
         &mut self,
         heap: &mut Heap,
         process: &mut Process,
         call: &PrimCall,
     ) -> PrimResult {
+        let exception = call.receiver(process);
+        let records_context = exception.is_reference()
+            && heap.format(exception).holds_oops()
+            && heap.len(exception) > exception_object::PLACEHOLDER_SIGNAL_CONTEXT;
+        if records_context
+            && let Err(f) = mt_authority::resolve(
+                &self.authority,
+                &mut process.authority,
+                heap.tag(exception),
+                mt_authority::Access::Write,
+            )
+        {
+            return crate::primitives::fault(self, heap, process, call, f);
+        }
         // The signalling activation is the nearest Smalltalk frame: a runtime-raised exception
         // sits above an `AfterFault` continuation.
         let Some(top) = (0..process.frames.len())
@@ -374,10 +398,9 @@ impl Interpreter {
             Ok(c) => c,
             Err(e) => return PrimResult::Control(Step::Error(e)),
         };
+        // Materialising allocated (a GC point): re-read the receiver.
         let exception = call.receiver(process);
-        if exception.is_reference()
-            && heap.format(exception).holds_oops()
-            && heap.len(exception) > exception_object::PLACEHOLDER_SIGNAL_CONTEXT
+        if records_context
             && let Err(e) = rt_set_slot(
                 heap,
                 exception,

@@ -38,7 +38,7 @@ use mt_process::{FaultCompletion, Marker, NativeKind, Pending, Process, Terminat
 use mt_sched::{FrameContext, Reach, ScheduleScript};
 
 use super::blocks::{activate_safe_callable_for, allocate_safe_callable};
-use super::{PrimCall, PrimResult, int_arg};
+use super::{PrimCall, PrimResult, authorize_reads, int_arg};
 use crate::capture::{self, PlanError, TemplateError};
 use crate::placeholders::global_names;
 use crate::runtime::{rt_bytes, rt_int, rt_set_slot, rt_slot, small, symbol_is};
@@ -173,7 +173,8 @@ impl Interpreter {
     }
 }
 
-/// The text of a Symbol or String argument, or `None`.
+/// The text of a Symbol or String argument, or `None`. It reads the bytes without the barrier:
+/// the callers authorize their name arguments first (`authorize_reads`, §4.1, ADR-002).
 fn text_arg(heap: &Heap, oop: Oop) -> Option<String> {
     if oop.is_reference() && heap.format(oop) == mt_core::Format::Bytes {
         Some(String::from_utf8_lossy(heap.bytes(oop)).into_owned())
@@ -196,6 +197,10 @@ pub fn checkpoint_reach(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    let argument = call.arg(process, 0);
+    if let Some(refused) = authorize_reads(interp, heap, process, call, &[argument], 0) {
+        return Ok(refused);
+    }
     let Some(name) = text_arg(heap, call.arg(process, 0)) else {
         return Ok(PrimResult::Fail);
     };
@@ -231,6 +236,10 @@ pub fn checkpoint_await(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    let argument = call.arg(process, 0);
+    if let Some(refused) = authorize_reads(interp, heap, process, call, &[argument], 0) {
+        return Ok(refused);
+    }
     let Some(name) = text_arg(heap, call.arg(process, 0)) else {
         return Ok(PrimResult::Fail);
     };
@@ -251,13 +260,24 @@ pub fn checkpoint_await(
 
 /// `ScheduleScript >> primInstall: name checkpoints: anArray orders: anArray`: the
 /// checkpoints are 3-element Arrays `{ name. contextOrNil. roleOrNil }`, the orders 2-element
-/// Arrays `{ first. then }`; validation and installation errors signal `InvalidSchedule`.
+/// Arrays `{ first. then }`; validation and installation errors signal `InvalidSchedule`. The
+/// name, the two Arrays, their entries and the entries' names are read without the barrier
+/// below, so they are authorized first (`authorize_reads` to step 2, §4.1): storage the
+/// process may not read fails with `OwnershipError` and installs nothing.
 pub fn schedule_install(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    let arguments = [
+        call.arg(process, 0),
+        call.arg(process, 1),
+        call.arg(process, 2),
+    ];
+    if let Some(refused) = authorize_reads(interp, heap, process, call, &arguments, 2) {
+        return Ok(refused);
+    }
     let nil = interp.nil;
     let name = text_arg(heap, call.arg(process, 0)).unwrap_or_else(|| "script".to_owned());
     let elements = |oop: Oop| -> Result<Vec<Oop>, VmError> {
@@ -520,6 +540,14 @@ pub fn fault_inject(
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    let names = [
+        call.arg(process, 0),
+        call.arg(process, 1),
+        call.arg(process, 2),
+    ];
+    if let Some(refused) = authorize_reads(interp, heap, process, call, &names, 0) {
+        return Ok(refused);
+    }
     let (point, class, operation, nth, block) = (
         text_arg(heap, call.arg(process, 0)),
         text_arg(heap, call.arg(process, 1)),

@@ -961,7 +961,12 @@ pub fn metaclass_sole_instance(
     )?)
 }
 
-/// `ValueObject >> complete` (§1.9.1).
+/// `ValueObject >> complete` (§1.9.1). Completion reads the construction storage's fields and
+/// rewrites its header (COMPLETED, the semantic hash, the value tag), so it writes the storage
+/// and needs Write authority over it. Another principal's storage, reached through a retained
+/// alias, fails with `OwnershipError` before a field is read, and the storage stays
+/// construction storage (§4.1, §4.11.4; ADR-002). Without the check, completion would also
+/// relabel the foreign storage as a value that every execution may read.
 pub fn value_complete(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -974,6 +979,14 @@ pub fn value_complete(
     }
     if !receiver.is_reference() || heap.branch(receiver) != Branch::Value {
         return Ok(PrimResult::Fail);
+    }
+    if let Err(f) = mt_authority::resolve(
+        &interp.authority,
+        &mut process.authority,
+        heap.tag(receiver),
+        mt_authority::Access::Write,
+    ) {
+        return Ok(fault(interp, heap, process, call, f));
     }
     let result = if heap.format(receiver).holds_oops() {
         interp.values.complete(heap, receiver)
@@ -1056,12 +1069,22 @@ pub fn value_from_fields(
     }
 }
 
+/// How deep the host reads a declaration's arguments ([`value_class_declare`]): a projection
+/// Dictionary (step 0), its `array` (1), an Association `#fields -> …` (2), the field
+/// Dictionary (3), its `array` (4), an Association `#label -> #immutableText` (5) and its
+/// Symbols (6).
+const DECLARATION_DEPTH: usize = 6;
+
 /// `ValueClass class >> named:fields:equalityKey:constraints:` and
 /// `named:fields:equalityKey:constraints:exportProjection:` (§1.7; ADR-016 §3, by arity): the
 /// host creates the class and establishes its projection, if any (it needs the image builder),
 /// then the primitive publishes it as a code modification ([`publish_new_class`]); the argument
 /// kinds are validated first, and the primitive fails into `InvalidDeclaration` when the host
-/// declines — a projection that is not complete and sound creates nothing.
+/// declines — a projection that is not complete and sound creates nothing. The host reads the
+/// declaration's Arrays, Dictionaries, Associations and Symbols without an authority context,
+/// so the primitive authorizes the whole argument graph first ([`super::authorize_graph_read`]
+/// to [`DECLARATION_DEPTH`]): storage the process may not read fails with `OwnershipError`
+/// before the host runs (§4.1, ADR-002).
 pub fn value_class_declare(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -1084,6 +1107,16 @@ pub fn value_class_declare(
         || process.txn.is_some()
     {
         return Ok(PrimResult::Fail);
+    }
+    if let Some(refused) = super::authorize_reads(
+        interp,
+        heap,
+        process,
+        call,
+        &[fields, key, constraints, projection],
+        DECLARATION_DEPTH,
+    ) {
+        return Ok(refused);
     }
     let superclass = interp
         .global(heap, global_names::VALUE_OBJECT)

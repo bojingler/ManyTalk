@@ -18,6 +18,11 @@ semantics, failure, effect category (§30.1).
   classifies every failure (`mt_net::NetErrorKind`: invalid handle, connection closed, refused
   remote binding, …); in M1 the kind is not passed to the image, so the Smalltalk message text
   describes the operation, not the operating-system reason.
+- **Authority**: the host reads the bytes of `netWrite` and the path of `fileRead` without an
+  authority context of its own, so the primitive authorizes the read first, under the calling
+  process's authority (ADR-002, WS-K1 note; §4.1). A byte object the process may not read
+  (another principal's, through a retained alias) signals `OwnershipError` before anything is
+  read, sent or submitted.
 - **Suspension**: `netAccept`, `netRead`, `netWrite` and
   `clockSleepMillis` block in the operating system; the interpreter submits them to the
   bounded blocking-service pool (§27.1) and parks the invoking logical process until the
@@ -39,14 +44,14 @@ semantics, failure, effect category (§30.1).
 | `netLocalPort` | `listener` | Answers the port the listener is bound to (needed after `netListen` with port 0). | Not an open listener → `NetError`. | external effect |
 | `netAccept` | `listener`, `ms` or `nil` | Waits for a connection and answers its connection handle; answers `nil` when the timeout passes first. | Listener closed meanwhile → `NetError`. | external effect (suspends) |
 | `netRead` | `connection`, `max` (1–1 048 576), `ms` or `nil` | Answers a `ByteArray` of 1 to `max` bytes as soon as any arrive; an empty `ByteArray` at end of file; `nil` when the timeout passes first. | Closed handle, reset connection, `max` out of range → `NetError`. | external effect (suspends) |
-| `netWrite` | `connection`, `ByteArray`, `ms` or `nil` | Sends the bytes and answers how many were sent; fewer than the size only when the timeout passes. | Peer gone, closed handle → `NetError`. | external effect (suspends) |
+| `netWrite` | `connection`, `ByteArray`, `ms` or `nil` | Sends the bytes and answers how many were sent; fewer than the size only when the timeout passes. Bytes the process may not read signal `OwnershipError` first. | Peer gone, closed handle → `NetError`. | external effect (suspends) |
 | `netShutdown` | `connection` | Closes the sending direction; the peer reads end of file. | Closed handle → `NetError`. | external effect |
 | `netClose` | `handle` | Releases a listener or connection and wakes any operation blocked on it (which then fails). | Unknown handle → `NetError`. | external effect |
 | `clockMonotonicMillis` | — | Milliseconds on a monotonic clock with an arbitrary origin; never decreases. | Unavailable → `Error`. | external effect |
 | `clockWallMillis` | — | Milliseconds since 1970-01-01T00:00:00Z; may jump. | Unavailable → `Error`. | external effect |
 | `clockSleepMillis` | `ms` | Suspends the calling process for `ms` milliseconds; answers `nil`. | Unavailable → `Error`. | suspension |
 | `entropyBytes` | `count` (0–65 536) | Answers a `ByteArray` of `count` operating-system random bytes (§30.4: external entropy, not the process-local generator). | No source on this platform, `count` too large → `Error`. | external effect |
-| `fileRead` | `path` (a `String`) | Answers a `ByteArray` with the whole contents of the file at `path` (at most 16 MiB), as the host resolves it. The host decides which files an image may read: `manytalk serve --assets-dir <dir>` grants the files inside `<dir>` (the path is canonicalised and must stay under it), every other command refuses every read. | Refused path, missing or unreadable file, directory, file too large → `Error`. | external effect |
+| `fileRead` | `path` (a `String`) | Answers a `ByteArray` with the whole contents of the file at `path` (at most 16 MiB), as the host resolves it. The host decides which files an image may read: `manytalk serve --assets-dir <dir>` grants the files inside `<dir>` (the path is canonicalised and must stay under it), every other command refuses every read. A path the process may not read signals `OwnershipError` first. | Refused path, missing or unreadable file, directory, file too large → `Error`. | external effect |
 
 ## Who calls what
 

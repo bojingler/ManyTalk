@@ -75,11 +75,17 @@ pub(crate) fn or_nil(interp: &Interpreter, oop: Oop) -> Oop {
 }
 
 /// Trusted slot read of a runtime structure; a wrong format or index is a layout error.
+///
+/// No ownership check. It serves runtime-protected objects and completed values, storage the
+/// primitive has just allocated, and storage the barrier has admitted for this access. A
+/// primitive that receives application storage reads it through the barrier instead
+/// ([`mt_authority::Trusted`], ADR-002).
 pub(crate) fn rt_slot(heap: &Heap, oop: Oop, index: usize) -> Result<Oop, VmError> {
     read_slot_trusted(heap, oop, index, T).map_err(|_| VmError::Layout("slot read"))
 }
 
-/// Trusted slot write of a runtime structure under construction.
+/// Trusted slot write of a runtime structure under construction, under the rule of
+/// [`rt_slot`]: no ownership check and no region-0 store validation.
 pub(crate) fn rt_set_slot(
     heap: &mut Heap,
     oop: Oop,

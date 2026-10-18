@@ -570,14 +570,44 @@ pub fn compiler_evaluate(
     Ok(PrimResult::Pushed)
 }
 
+/// Authorizes a Read of every byte-object argument of a host operation under the process's
+/// authority, before the host runs. The bytes of `netWrite` and the path of `fileRead` are the
+/// only argument contents a host operation reads ([`crate::traits::Host::net_operation`]), and
+/// the host has no authority context, so the primitive is their barrier (§4.1, ADR-002): an
+/// argument another principal owns fails with `OwnershipError` before anything is read or
+/// submitted.
+fn authorize_host_arguments(
+    interp: &Interpreter,
+    heap: &Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Result<(), AccessFault> {
+    for i in 0..call.arity {
+        let arg = call.arg(process, i);
+        if arg.is_reference() && heap.format(arg) == Format::Bytes {
+            mt_authority::resolve(
+                &interp.authority,
+                &mut process.authority,
+                heap.tag(arg),
+                mt_authority::Access::Read,
+            )?;
+        }
+    }
+    Ok(())
+}
+
 /// The synchronous `Web-*` host primitives: forwarded to `Host::net_operation` by name; a
-/// declined operation fails into the method body.
+/// declined operation fails into the method body. A byte-object argument the process may not
+/// read fails with `OwnershipError` first ([`authorize_host_arguments`]).
 pub fn host_operation(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
+    if let Err(f) = authorize_host_arguments(interp, heap, process, call) {
+        return Ok(fault(interp, heap, process, call, f));
+    }
     let args: Vec<Oop> = (0..=call.arity)
         .map(|i| process.stack[call.base - 1 + i])
         .collect();
@@ -596,7 +626,9 @@ pub fn host_operation(
 /// the service against the process and parks on `WaitReason::Service`; the re-executed send
 /// finds `last_wait == Service(id)`, takes the completion and answers. A host without a pool
 /// (`submit` unsupported) and a process outside the scheduler fall back to the synchronous
-/// `net_operation`.
+/// `net_operation`. The arguments are authorized before the first submission
+/// ([`authorize_host_arguments`]); the host copies what it needs into the operation then, so
+/// the re-executed send reads no argument.
 pub fn host_service(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -620,6 +652,9 @@ pub fn host_service(
         });
     }
     process.last_wait = None;
+    if let Err(f) = authorize_host_arguments(interp, heap, process, call) {
+        return Ok(fault(interp, heap, process, call, f));
+    }
     let args: Vec<Oop> = (0..=call.arity)
         .map(|i| process.stack[call.base - 1 + i])
         .collect();

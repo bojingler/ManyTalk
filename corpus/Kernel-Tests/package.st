@@ -23,6 +23,8 @@ execute:on:) and RuntimeTablesTest (the symbol table and run-time value-class de
 by several processes at once: symbol identity, subclasses and the class table). ADR-016 §2–3
 added ReferenceFreeValueTest (reference-free values across futures, shared cells and the
 encoder) and ExportProjectionTest (export projections and ProjectedDescriptions) with their
-fixtures. Kernel packages never require SUnit; this package does, so it loads after the kernel
-and the system."
+fixtures. PrimitiveBarrierTest, with its keeper actor PrimitiveBarrierTestKeeper, checks that
+primitives receiving application storage meet the access barrier: a retained alias into a unit
+an actor now owns is refused with OwnershipError before any effect (ADR-002, WS-K1). Kernel
+packages never require SUnit; this package does, so it loads after the kernel and the system."
 Package { #name : #'Kernel-Tests', #requires : [ #SUnit, #'Kernel-Text' ] }

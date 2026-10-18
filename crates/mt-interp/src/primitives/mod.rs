@@ -761,6 +761,79 @@ pub(crate) fn fault(
     PrimResult::Control(interp.raise_fault(heap, process, fault, FaultCompletion::PushValue))
 }
 
+/// The most objects [`authorize_graph_read`] visits before it refuses a graph.
+pub(crate) const GRAPH_READ_NODES: usize = 1 << 16;
+
+/// Authorizes a Read of every heap object reachable from `roots` within `depth` pointer steps
+/// (the roots are at step 0) under the process's authority. A primitive calls it before it
+/// hands an argument graph to code that reads the graph without the barrier, such as the host
+/// (§4.1: unauthorized reads are rejected before contents are touched; ADR-002). Completed
+/// values pass without a check but are still walked, because their fields may embed identity
+/// references (§1.4, §1.6). A runtime-protected object, or one another principal owns, answers
+/// its fault (`OwnershipError`). The walk is breadth-first, visits each object once at its
+/// shallowest step, allocates nothing on the heap, and stops at [`GRAPH_READ_NODES`] objects:
+/// a larger graph answers [`AccessFault::NoSuchSlot`], and the primitive then fails.
+pub(crate) fn authorize_graph_read(
+    interp: &Interpreter,
+    heap: &Heap,
+    process: &mut Process,
+    roots: &[Oop],
+    depth: usize,
+) -> Result<(), AccessFault> {
+    let mut readable = |oop: Oop| {
+        let tag = heap.tag(oop);
+        if tag == mt_core::Tag::VALUE {
+            return Ok(());
+        }
+        mt_authority::resolve(
+            &interp.authority,
+            &mut process.authority,
+            tag,
+            mt_authority::Access::Read,
+        )
+    };
+    if depth == 0 {
+        return roots
+            .iter()
+            .filter(|oop| oop.is_reference())
+            .try_for_each(|&oop| readable(oop));
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut queue: std::collections::VecDeque<(Oop, usize)> =
+        roots.iter().map(|&root| (root, 0)).collect();
+    while let Some((oop, step)) = queue.pop_front() {
+        if !oop.is_reference() || !seen.insert(oop) {
+            continue;
+        }
+        if seen.len() > GRAPH_READ_NODES {
+            return Err(AccessFault::NoSuchSlot);
+        }
+        readable(oop)?;
+        if step < depth && heap.format(oop).holds_oops() {
+            queue.extend((0..heap.len(oop)).map(|i| (heap.slot(oop, i), step + 1)));
+        }
+    }
+    Ok(())
+}
+
+/// [`authorize_graph_read`] for a primitive: `None` when the graph may be read, otherwise how
+/// the primitive ends — the fault signalled at the send, or a failure for a graph beyond
+/// [`GRAPH_READ_NODES`].
+pub(crate) fn authorize_reads(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    roots: &[Oop],
+    depth: usize,
+) -> Option<PrimResult> {
+    match authorize_graph_read(interp, heap, process, roots, depth) {
+        Ok(()) => None,
+        Err(AccessFault::NoSuchSlot) => Some(PrimResult::Fail),
+        Err(f) => Some(fault(interp, heap, process, call, f)),
+    }
+}
+
 /// A SmallInteger argument, or `None` (the primitive fails).
 pub(crate) fn int_arg(call: &PrimCall, process: &Process, i: usize) -> Option<i64> {
     call.arg(process, i).small_integer_value()

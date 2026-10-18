@@ -293,6 +293,59 @@ M3 slice A4.0 implements ADR-017 A.3 in this record's terms:
   `check` denies such a tag, `region_of_tag` answers `None`. `persistable_region` says whether a
   region can travel (plain: unsealed, outside escrow, no `RegionControl`, no subregion or range).
 
+## Implementation notes (WS-K1: primitives and the barrier, 2026-10-18)
+
+An audit of every trusted read and write (`rt_slot`, `rt_set_slot`, `rt_bytes`, the `*_trusted`
+accessors and raw heap reads) found primitives that touched application storage without the
+barrier. The audit made storage foreign by sending it to an actor in a transfer envelope
+(ADR-017 B.4). A plain `at:` on the sender's retained alias faulted, but these primitives read
+or wrote through the alias. Primitives now follow this rule:
+
+- **A primitive that receives application storage reads and writes it through the barrier.**
+  Application storage is any object that is neither runtime-protected (tag 0) nor a completed
+  value. A primitive receives it as its receiver, as an argument, or through an object it reached
+  that way: authority over an object does not extend to what it references (§4.4). The primitive
+  uses `read_slot_resolving`, `write_slot_resolving` or `read_bytes`, or, before a bulk access,
+  `resolve` for the object's tag and the operation. It authorizes before its first effect, so a
+  refusal (`OwnershipError`, §4.11.4) leaves everything unchanged.
+- **The trusted accessors** (`read_slot_trusted` and the other `*_trusted` functions, and
+  `rt_slot`, `rt_set_slot`, `rt_bytes` over them) serve runtime-protected objects and completed
+  values. They also serve storage the primitive has just allocated, and storage it has
+  authorized as above for the same access. Receiving an object is never authority to touch it
+  (§4.1).
+- **Host primitives.** The host (`mt_interp::traits::Host`) has no authority context, so the
+  primitive that calls it is the barrier for what the host reads. `host_operation` and
+  `host_service` authorize a Read of every byte-object argument (`netWrite`'s bytes, `fileRead`'s
+  path). `valueClassDeclare` authorizes the whole declaration graph to the six steps the host
+  reads (`authorize_graph_read`: Arrays, Dictionaries, the Associations of constraints and
+  projections, their Symbols), and a graph beyond 65,536 objects fails into
+  `InvalidDeclaration`.
+
+The fixes:
+
+- `valueComplete` needs Write on the construction storage. Without the check, completion also
+  relabelled the foreign storage as a value that every execution could read.
+- `stringBuilderNextPut` and `stringBuilderNextPutAll` authorize the `ByteBuffer` apart from the
+  builder: Read for the growth copy, Write for an append in place. They store the builder's slots
+  through the barrier, so a builder in region 0 refuses a process-owned buffer
+  (`BoundaryViolation`). A byte count beyond the buffer fails instead of panicking.
+- `exceptionSignal` needs Write on the exception before it records the signal context: a
+  foreign exception signals `OwnershipError` at the `signal` send, and no handler is searched
+  for it (§5.1). The context itself is still stored with the trusted accessor, because it is a
+  runtime-handled field (§19.11.1). Region 0 holds the boot process's own exceptions (ADR-009),
+  and a validated store would refuse the `Context` there, so that no exception could be
+  signalled in that process, not even the resulting `BoundaryViolation`.
+- The host primitives above, and `unhandledException` (`Error >> defaultAction`), whose report
+  hands the exception's `messageText` to the host: it needs Read on the exception, and a
+  foreign one signals `OwnershipError` before anything is reported or terminated.
+- `scheduleInstall`, `checkpointReach`, `checkpointAwait` and `faultInject`, which read names
+  and Arrays.
+
+`Kernel-Tests` `PrimitiveBarrierTest` holds one regression test per fixed primitive, under both
+executors. The argument Arrays that `send:withArguments:`, `request:withArguments:`,
+`perform:withArguments:`, `valueWithArguments:` and `fromFields:` read are fixed separately by
+WS-A4's shared helper.
+
 ## Open questions
 
 At the acceptance review (2026-10-18):

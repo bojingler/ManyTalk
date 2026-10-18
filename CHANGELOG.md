@@ -659,6 +659,32 @@ once 0.1.0 is cut at milestone M7.
 - Every allocation of slice 2 read the heap's worker-slot `RwLock` (the TLAB size), a shared
   lock on the allocation fast path; the count is an atomic and the size is computed only when a
   TLAB is refilled.
+- Primitives that touched application storage without the access barrier (WS-K1, M3; ADR-002
+  "Implementation notes (WS-K1)"). An object sent to an actor in a transfer envelope faulted
+  on a plain `at:` through the sender's retained alias, but these primitives still read or
+  wrote it through the same alias. Each now signals `OwnershipError` before any effect (§4.1,
+  §4.11.4):
+  - `ValueObject >> complete`, which completed the foreign storage and so made it a value that
+    every execution could read;
+  - `StringBuilder >> nextPut:` and `nextPutAll:`, which wrote into, or on growth copied out
+    of, a `ByteBuffer` that a reflective store had made foreign;
+  - `Exception >> signal`, which recorded its context in a foreign exception and ran that
+    exception's handlers;
+  - `Error >> defaultAction`, which handed a foreign exception's `messageText` to the host's
+    report;
+  - the host primitives `netWrite`, `fileRead` and `valueClassDeclare`, whose arguments the host
+    read without an authority context, so the primitive now authorizes what the host reads;
+  - `scheduleInstall`, `checkpointReach`, `checkpointAwait` and `faultInject`, which read the
+    names and Arrays they were given.
+
+  A `StringBuilder` in region 0 now refuses a process-owned buffer (`BoundaryViolation`). A
+  byte count planted beyond the buffer with `instVarAt:put:` makes the primitive fail; before,
+  it read past the buffer and stopped the runtime with a Rust panic. The rule — a primitive
+  reads and writes the application storage it receives through the barrier, and the trusted
+  accessors serve runtime-protected objects, completed values and storage already authorized —
+  is stated on `mt_authority::Trusted`. `Kernel-Tests` `PrimitiveBarrierTest` (9 tests, in the
+  parallel soak) holds one regression test per primitive and one for the byte count; each
+  fails on the previous build.
 
 ### Specification
 
