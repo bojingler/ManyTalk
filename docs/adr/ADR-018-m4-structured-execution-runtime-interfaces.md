@@ -1,7 +1,9 @@
 # ADR-018: M4 runtime interfaces — structured execution: grants and borrows, allocation leases, compound acceptance, task scopes, parallel collections and reductions, cheaper children
 
-Status: Proposed. Written as the design round of milestone M4 (2026-10-18); defaults apply until
-the owner decides. The questions that are genuinely the owner's are marked in "Open questions".
+Status: Proposed. Written as the design round of milestone M4 (2026-10-18) and revised the same
+day after an independent review of the specification and the code ("Review and revision" at the
+end); defaults apply until the owner decides. The questions that are genuinely the owner's are
+marked in "Open questions".
 Date: 2026-10-18
 Spec: §4.7–4.8 and §4.11 (borrowing and the minimum protocol), §4.13.4 (disjointness),
 §4.15–4.16 (ordinary grants: requests, establishment, exclusive and read-only borrows,
@@ -20,11 +22,12 @@ ADR-006 (the day-one hooks), ADR-011, ADR-013, ADR-015 (H3), ADR-016, ADR-017
 ## Context
 
 Milestone M4 is spec stage 4: "task scopes, collections, borrowing, settlement, and reduction
-contracts" (§34). Its exit is the 77 stage-4 rows of `conformance/matrix.toml`, with every row of
+contracts" (§34). Its exit is the 75 stage-4 rows of `conformance/matrix.toml`, with every row of
 stages 1 to 3 (98) staying green, under both executors and over the 1000-seed soak, and the
 criterion that M2's close moved here: `parallelCollect:` scales on 16 cores down to bodies of
 about 10 µs, the granularity that futures created by one process did not reach (ADR-011,
-"Owner decisions at M2's close", item 1). The 77 rows are:
+"Owner decisions at M2's close", item 1). The design round found 77 rows staged 4; the review
+re-staged two whose text needs later stages (M.1), leaving these 75:
 
 - the borrow bullets of §34.3: F-34.3-018 to F-34.3-024 (read-only capabilities versus read-only
   borrows, exclusive and read-only borrows through retained aliases, establishment without a
@@ -33,22 +36,25 @@ about 10 µs, the granularity that futures created by one process did not reach 
 - the §6.8 and §11.9 bullets: F-34.3-005, F-34.3-039, F-34.3-040, F-34.3-044 to F-34.3-046;
 - the structured-outcome bullets: F-34.3-012, F-34.3-067 to F-34.3-077, F-34.3-079;
 - "Delegated allocation" (F-34.3-092 to F-34.3-101, F-34.3-104), the stage-4 part of "Required
-  illustrative outcome" (F-34.3-134, F-34.3-136, F-34.3-137, F-34.3-140 to F-34.3-142) and
+  illustrative outcome" (F-34.3-134, F-34.3-136, F-34.3-137, F-34.3-140, F-34.3-141) and
   "Recursive allocation delegation" (F-34.3-158 to F-34.3-167, F-34.3-170 to F-34.3-172);
 - Companion §6's structured-admission bullets C-6-011 to C-6-014;
 - §27.6.10 rows 4, 5 and 7 (X-27.6.10-04, -05, -07);
-- the §33.6 examples 1–3, 8, 12–14, 23, 27–29 (E-33.6-…) and the three corpus patterns
-  R-4.22.11-01, R-4.22.12.5-01 and R-4.23.9-01.
+- the §33.6 examples 1–3, 8, 12–14, 23, 27–29 (E-33.6-…) and the corpus patterns R-4.22.12.5-01
+  and R-4.23.9-01.
 
 The roadmap adds the fault-injection rows, a region and lease inspector, and two items of D17:
 an `#actorClosed` checkpoint after the closing transition and per-turn roles for schedule
 scripts (ADR-017, WS-D3 notes). **Slice 0 of M4 is WS-A5** (D17; ADR-017 open question 4),
-running in another worktree as this record is written: a terminated actor's record slot is
-reused, references check a generation number, and `RuntimeDiagnostics actors` lists live actors.
-It lands before the streams below start; this record relies on it and does not redesign the actor
-table.
+done and merged (fd163e2; ADR-017 "Amendment (M4 slice 0, D17)"): `ActorId { slot, generation }`
+packed in one SmallInteger, `Domain::Actor` carrying the whole id, runtime layout version 4 with
+`actor_reference::STATE` removed, `RuntimeDiagnostics actorCounts`, and `manytalk test` closing
+the idle actors a test leaves. This record builds on it and does not redesign the actor table.
+WS-A5 also found that region and subdivision records are never freed — one per spawned actor or
+process (its owner question 2) —, which G.3 takes on.
 
-What already exists and is reused, verified in the code on fef329d:
+What already exists and is reused, verified in the code on fef329d (WS-A5 changed the actor ids,
+the layout version and the actor table only; the revision is based on fd163e2):
 
 - **The lease vocabulary, unused.** `mt_authority::tables` declares `LeaseId(u32)`, `LeaseKind {
   Exclusive, ReadOnly, Alloc { dest } }` and a typed `Lease` stub; `AuthorityTables::lease`
@@ -92,6 +98,13 @@ What already exists and is reused, verified in the code on fef329d:
   `AuthorityTables` keeps every region and subdivision in a `Vec` for the life of the session.
   `Process::snapshot_bindings` exists, but `child_create` never calls it, so children start
   without dynamic bindings.
+- **Abrupt ends.** A failed heap allocation is `VmError::Allocation`, so any `alloc(...)?` on an
+  interpreter or primitive path ends its process with `Step::Error`, which `Executor::assemble`
+  settles `Failed(VmFault)` without unwinding: no frame of the process runs again.
+- **Trusted fills.** Primitives that build objects (for example `shallowCopy` in
+  `mt_interp::primitives::objects`) allocate with the process's current allocation tag and fill
+  the new object with trusted writes (`rt_set_slot`), the rule of ADR-002 for storage "the
+  primitive has just allocated"; bulk primitives authorize a tag once.
 - **Scheduling.** `Scheduler::next_pid` is a monotonic `u32` counter; `Scheduler::helper_hint`
   answers only for `WaitReason::Future`; `Scheduler::flush_parked_caches` flushes every process
   that is not running (waiting or queued); `Interpreter::stop_world` and `Interpreter::quiesce`
@@ -138,11 +151,15 @@ it as its one `under:` argument (ADR-013).
 SmallInteger): `LeaseIdx { slot, gen }` replaces `mt_authority::LeaseId` (the ledger record and
 the grant entry share it), `ScopeIdx { slot, gen }` replaces the ledger's placeholder.
 `WaitReason::Lease(LeaseIdx)` keeps its kind `#lease`; `WaitReason::Scope(ScopeIdx)` (kind
-`#scope`) is new: an owner waiting for its structured operation to settle.
+`#scope`) is new: an owner waiting for its structured operation to settle. **`Pid` widens to 48
+bits** (`Pid(pub u64)`, below 2⁴⁸, the width of the object-ID counter, D5; the integrator's
+decision at the review): bulk operations draw a pid per invocation, and pids are never reused, so
+`u32` would be reachable in a long run. The layouts already hold pids in SmallIntegers;
+`Domain::Process`, `AuthorityContext.pid`, `Principal.pid`, the scheduler's slots and the ledger's
+records follow, and exhausting the space is a resource failure at admission, never a wrap.
 
 **A.2 Layouts** (`mt_core::layout`, runtime-protected unless stated). `RUNTIME_LAYOUT_VERSION`
-advances by one — to 4, or to 5 if WS-A5 bumped it for the reference generation — and the bump
-removes `actor_reference::STATE` unless WS-A5 already did (D17).
+advances from WS-A5's 4 to 5; `actor_reference::STATE` is already gone (WS-A5, D17).
 
 ```text
 task_scope         SCOPE (packed ScopeIdx; nil after exit), OWNER (SmallInteger pid),
@@ -197,6 +214,25 @@ scopes: u16 }` — M2's `u16` cannot describe a bulk plan.
 #'Kernel-Ownership', #'Kernel-Collections' ]`) with the classes of E and F, the new classes of
 `Kernel-Ownership` (B, C), every new primitive registered as failing into its method body, and
 `corpus/PRIMITIVES.md`; `tools/stage_plan.py` gains `STAGES[4]` (M.4).
+
+**A.7 Shared signatures and storage, so that the streams start apart** (the review's build-order
+finding). M4.0 also lands what three streams would otherwise each rewrite:
+
+- **The boundary signatures with interim verdicts** (`mt_authority::boundary`):
+  `Recipient::Owner(Domain)` for stores under a lease (B.4) — values, shared and protocol objects
+  and identity objects of that domain —, `validate_result(heap, tables, root, invoker)` for the
+  results of structured children (B.4) — interim: the verdicts of `Recipient::Child` plus the
+  invoker's own domain —, and `validate_structured(heap, tables, root, child, coverage)` for their
+  captures, arguments and bindings — interim: the verdicts of `Recipient::Child`. WS-A6 (A6.2) adds
+  grant coverage to both, WS-A8 the fresh-storage ancestry of the result check; callers never
+  change.
+- **The authority tables' storage**: regions and subdivisions held by id in maps instead of
+  vectors, a tag below the high-water mark without a record meaning "retired, no region" (A4.6's
+  `NO_REGION` semantics, now without a record per tag), and one bit per retired tag recording the
+  kind of its former owner, process or actor (G.3). WS-A6 owns `check` and the grants, WS-A7 the
+  creation and retirement calls, WS-A8 the fresh subdivisions; none rewrites the storage.
+- **The `Pid` widening** of A.1 and the lease-return entry point `Interpreter::return_all(holder)`
+  as a stub that WS-A6 fills, which settlement calls (N: WS-F3 owns settlement).
 
 ### B. Grants and borrows (§4.15–4.16)
 
@@ -296,7 +332,8 @@ records do.
 #### B.3 Establishment: one compound acceptance (§4.15.3, §4.21.3)
 
 Every operation whose plan carries requests — a fork, `forkAll:`, a collection or reduction
-admission, a sequential-lending grant — accepts in these steps (§4.15.3, §4.21.3, §4.22.4):
+admission — accepts in these steps (§4.15.3, §4.21.3, §4.22.4); a later sequential-lending grant
+repeats step 4 alone on what admission secured (B.7):
 
 1. **Validate, no effect** (`AuthorityTables::validate_grants`, read lock): every footprint is a
    valid registration of a region the issuer owns (the owner, the active turn of its actor, or the
@@ -349,6 +386,12 @@ which the barrier now passes on a miss:
 4. **Range grants** (`range_grants > 0`): the same rules per `(target, index)`, the target
    confirmed by identity; the verdict is never cached, so every access to that subdivision is
    checked per object and index while any range of it is lent (ADR-002's `RangeChecked`).
+   `mt_authority::resolve`, which primitives call once per tag before a bulk access, becomes
+   range-aware: on such a subdivision it answers for an object and a slot interval, and a bulk
+   access is admitted only when the whole interval is covered. A structural operation that the
+   grant forbids — `basicResize:` of an object with a lent range, `unregister:` of a registration a
+   live lease depends on, any layout change of borrowed storage — fails with `BorrowConflict`
+   before effect (§4.13.4, §4.13.5).
 5. **Store validation under a lease.** A write admitted by a lease rather than by ownership — into
    borrowed storage or fresh storage — validates the stored value against the domain that owns
    the target (`boundary::validate` with the new `Recipient::Owner(domain)`): immediates, values
@@ -356,18 +399,34 @@ which the barrier now passes on a miss:
    domain pass without the walk descending; a reference into the writer's own private region or
    any other domain fails with `BoundaryViolation` before the store (§4.21.7; F-34.3-092,
    F-34.3-096). Such write verdicts are not cached: every write under a lease takes the slow
-   path. Writes under ownership stay unvalidated: an owner obtains no reference into another
-   domain's private storage to store (every passage to it is validated), so the rule closes the
-   one path a lease opens.
+   path, and a bulk primitive's `resolve` answers "validate each stored reference against this
+   domain", which the primitive honours per reference. Admitting an identity object of the target
+   domain without descending is sound only because every reference that ever enters fresh or
+   borrowed storage is validated: bytecode stores here, primitive fills by C.3's amendment of the
+   trusted-write rule, and runtime-internal objects never under a lease (C.2). Writes under
+   ownership stay unvalidated: an owner obtains no reference into another domain's private storage
+   to store (every passage to it is validated), so the rule closes the one path a lease opens.
 
 Verdicts of steps 2 and 3 are cached as today; a grant's acceptance and a lease's return flush as
-B.3 and B.6 say. `boundary` gains `Recipient::Owner(Domain)` (stores under leases, B.4; the results
-of structured children, E.7, F.4) and `validate_structured(heap, tables, root, child, coverage)`
-for a structured child's captures, arguments and dynamic bindings: the verdicts of
-`Recipient::Child`, except that a reference whose storage lies in a footprint the accepted plan
-grants to that child — or in a read-only footprint granted to every invocation — passes and stops
-the walk (§6.8.7: "an accepted authority plan may authorize captures of storage within its
-borrowed footprints"; §7.2: "scoped borrow" is a boundary protocol).
+B.3 and B.6 say. `boundary` gains (with M4.0's interim verdicts, A.7):
+
+- `Recipient::Owner(Domain)` for stores under a lease (step 5): a test of the stored reference's
+  domain, right for stores, because what a lease installs belongs to the destination's graph.
+- `validate_result(heap, tables, root, invoker)` for the result of a structured child (E.7, F.4),
+  judged by the **invoker's authority as it will be once the child's grants are returned**, not by
+  a domain: values, shareable and protocol objects pass; so does an identity object whose storage
+  the invoker may then access — its own domain, storage a borrow lease of the invoker covers, and
+  storage whose subdivision descends from a `Fresh(l)` whose lease `l` the invoker holds (an
+  ancestry walk over subdivision parents). A builder at depth *k* of a recursive construction is a
+  lease holder whose descendants' nodes live in the root owner's region, a different domain from
+  its own; the ancestry arm admits them (§11.4: "references returned through bounded allocation
+  redelegation are admissible"; §4.22.7), which a domain test would refuse.
+- `validate_structured(heap, tables, root, child, coverage)` for a structured child's captures,
+  arguments and dynamic bindings: the verdicts of `Recipient::Child`, except that a reference whose
+  storage lies in a footprint the accepted plan grants to that child — or in a read-only footprint
+  granted to every invocation — passes and stops the walk (§6.8.7: "an accepted authority plan may
+  authorize captures of storage within its borrowed footprints"; §7.2: "scoped borrow" is a
+  boundary protocol).
 
 #### B.5 Shared-storage borrows (§4.14.1, §4.15.2)
 
@@ -394,9 +453,10 @@ transaction-local grants reuse the encoding and the `PENDING_EXTERNAL` bit for t
   that the caller has selected as its allocation domain fails with `BorrowConflict` (the binding
   ends first).
 - **Mandatory**: settlement of a structured child returns every lease it still holds (its
-  `holder_next` chain), and an operation's settlement returns the leases of invocations that
+  `holder_next` chain) through `Interpreter::return_all(holder)`, WS-A6's entry point that
+  settlement calls (A.7), and an operation's settlement returns the leases of invocations that
   never started (§4.16.2: "an unused lease granted to a child that is cancelled before application
-  execution is still returned").
+  execution is still returned"). No exit of a holder escapes it, a fatal one included (D.6).
 - **The steps**, each under its own lock and never nested (D.1's lock order): the ledger record
   becomes `Returning` (no new delegation), the tables remove the grant — consolidating an
   allocation lease (C.4), invalidating its temporary footprints (C.7), restoring shared-storage
@@ -419,11 +479,21 @@ Where each request assignment is accepted:
 | `AllocationRequest` | a lease for the child | a lease per child | a lease per invocation (distinct fresh footprints, §4.21.6) |
 
 A disjoint plan is accepted with its operation in one acceptance: every grant and every logical
-child at once, or none (§4.16.3; C-6-012). Sequential lending admits all invocations at the operation's
-admission, then grants each invocation's lease at its own acceptance point when it is about to
-start, after the predecessor has settled and returned (§4.16.4, Companion §4.4): the invocations
-run one after another, each grant its own acceptance of B.3, each arriving at `#leaseGranted`.
-Cancellation or failure stops further lending; the active lease still returns.
+child at once, or none (§4.16.3; C-6-012).
+
+Sequential lending is validated whole at the operation's admission, before any callback begins
+(§4.16.3, Companion §4.5): the footprint and the issuer's authority are checked, one lease record
+is reserved to be reused for every turn, and the owner's caches are flushed — the owner's access
+to the footprint stays suspended from admission until the operation ends, which costs nothing
+because the owner is parked in the operation's join meanwhile. Each grant keeps its own
+acceptance point (§4.16.4, Companion §4.4): once the predecessor has settled and returned, the
+lease is granted to the next invocation as it is about to start, by whichever worker starts it,
+and the invocation arrives at `#leaseGranted`. That worker cannot flush the parked owner's caches
+and need not: the owner's verdicts were flushed at admission and nobody else holds any. A grant
+that still fails — only the injected row 1, `(BeforeCompoundAcceptance, …, LeaseGrant)`, can,
+everything else having been secured at admission — is an operation-level failure that cancels
+the unstarted invocations. Cancellation or failure stops further lending; the active lease still
+returns.
 
 #### B.8 Delegation
 
@@ -465,11 +535,27 @@ F-34.3-093). Selecting requires the lease to be live and the caller to be its ho
 (`OwnershipError`; F-34.3-160). While the lease lives only its holder reaches the fresh storage
 (B.4 step 2): the destination owner, siblings and descendants are excluded through every alias
 (F-34.3-098, F-34.3-099, F-34.3-162, F-34.3-163). Allocations outside the block stay child-owned
-(F-34.3-095).
+(F-34.3-095). A selection applies to the objects the program allocates; the objects the runtime
+creates for the execution itself — block closures, contexts, `Process` objects, the exceptions it
+signals — are allocated in the process's own home region whatever is selected, so nothing that
+holds the process's private state is ever destination-owned (a closure stored into fresh storage
+is then child-private and refused there, as §6.8.11 wants).
 
 **C.3 Installing references.** A fresh object stored into a borrowed slot of the destination owner
 passes B.4's store validation (same domain); a child-private object does not (F-34.3-092,
 F-34.3-096). Ordinary failure rolls nothing back (§4.21.8; F-34.3-101, F-34.3-167).
+
+*Fills by primitives* (an amendment of ADR-002's trusted-write rule, from the review). Storage
+allocated under a live `Fresh` subdivision is not "storage the primitive has just allocated" in the
+sense of that rule: the destination owns it from allocation on. A primitive that fills such an
+object — a shallow copy, a fill, a bulk replace, a growing collection or stream, any object a
+primitive builds with references it read elsewhere — validates each reference it stores with
+`Recipient::Owner(destination's domain)` before the store, as B.4 step 5 validates bytecode stores;
+immediates and reference-free values pass without a walk. Otherwise `aChildPrivateObject
+shallowCopy` inside `allocateDuring:` would hand the owner a destination-owned object full of
+child-private references, which B.4 step 5 then admits unwalked (§4.21.7; F-34.3-096). WS-A8 audits
+every primitive that allocates with the current allocation tag and writes with trusted accessors,
+as WS-K1 audited the barrier, and each fix carries a regression test.
 
 **C.4 Return and consolidation.** A lease returns descendant-first (its sub-leases' holders settle
 before it can) and consolidates by ending: its fresh subdivision already hangs under the issuing
@@ -489,8 +575,18 @@ edges only — not allocations, siblings or memory (§4.22.12.1; F-34.3-140).
 owner-issued request bounds the words of fresh storage the whole lease tree may allocate. The
 counter lives in the root lease (descendants charge it, §4.22.2: "must not multiply an ancestor's
 quota"; F-34.3-171); the selection carries a reference to it, so an unquoted allocation pays one
-branch. An allocation beyond the quota fails like any allocation (`ResourceExhausted` in the
-allocating child); the count is of allocations, not of live memory.
+branch; the count is of allocations, not of live memory.
+
+*Exhaustion under a lease is an exception, never a fatal error.* An allocation under a lease that
+exceeds the quota, or that the heap refuses, signals `ResourceExhausted` in the allocating process
+at every allocation site — a primitive through its failure path, an allocation inside a bytecode
+through the `AfterFault` frame of runtime-raised exceptions — so the process unwinds, runs its
+cleanups and settles its scopes as for any failure (§27.6.1: application execution resources).
+A quota failure leaves the heap free, so its exception is allocated in the home region (C.2); for
+heap exhaustion a lease holder keeps one `ResourceExhausted` reserved, allocated when the process
+materialises with its leases and replenished after use, so signalling needs no allocation (§27.6.5).
+Before M4 such a failure was `VmError::Allocation`, a fatal `Step::Error`; with quotas it becomes
+routine, and D.6 covers what remains fatal.
 
 **C.7 Temporary footprints** (§4.23). `anAllocationLease temporaryDisjointRangesOf: anObject
 specifications: specs` (`{ first. count }` pairs, 1-based) and `temporarySlotsOf: anObject
@@ -505,8 +601,10 @@ They become invalid when their lease returns and never migrate to an ancestor (�
 F-34.3-137); `aDescriptor release` invalidates an unused one and fails with `BorrowConflict` while
 it is lent.
 
-**C.8 Structural restrictions** (§4.22.10, §4.17): `TransferUnit define:` and registration fail
-with `BorrowConflict` while a grant or an allocation lease covers the region; lease holders have no
+**C.8 Structural restrictions** (§4.22.10, §4.17, §4.13.4–4.13.5): `TransferUnit define:`,
+registration, `unregister:` of a registration a live lease depends on, `basicResize:` of an object
+with a lent range and any other layout change of borrowed storage fail with `BorrowConflict` before
+effect while a grant or an allocation lease covers the storage (B.4 step 4); lease holders have no
 structural authority; allocation into a sealed region is refused at selection (F-34.3-172).
 
 ### D. The full ledger and compound acceptance (§27.6)
@@ -524,15 +622,16 @@ child records for forks, one scope record per operation, lease records, endpoint
 transfer collection, and, for a collection or reduction, its per-position state (E.2) and its
 result and input Arrays, allocated with `AllocationClass::Admission`. A collection's invocations
 take no child records (F.3); `Plan` counts them as positions, which no capacity bounds but memory
-(a denied allocation is `ResourceExhausted` before acceptance, X-27.6.10-01) and the pid space: an
-admission that would exhaust the `u32` pids fails with `ResourceExhausted` (open question).
+(a denied allocation is `ResourceExhausted` before acceptance, X-27.6.10-01) and the pid space,
+48 bits since M4.0 (A.1): an admission that would exhaust it fails with `ResourceExhausted`.
 
 **D.3 Settlement order** of a structured child, all after result assembly and inside the ledger's
 `NoAllocZone`: return its leases (B.6, descendant-first by structure), publish its outcome (its
 record and `ScopedResult`, or its result slot and state byte), record a failure or cancellation in
 the aggregate and raise the scope's cancellation (E.4), decrement the scope's count and, at zero,
 wake the owner. Authority returns before the outcome becomes visible (§4.22.7, §10.3). Nested
-operations settle innermost first, because each is synchronous in its owner.
+operations settle innermost first, because each is synchronous in its owner; a fatal end of the
+owner keeps that order (D.6).
 
 **D.4 The seven injection points** (ADR-011 G, the operation discriminator of A.3):
 
@@ -568,11 +667,29 @@ pub struct Aggregate {
 The retention rule is the earliest entries in aggregation order (§27.6.6): failures arrive in
 completion order, are inserted by position, and a full aggregate evicts its largest position into
 `omitted` — so the retained entries are ordered by position however the failures arrive, while
-which children failed may vary with the schedule (E-33.6-25's point, M6). Operation-level and reporting failures are kept apart from child failures (Companion
-§4.5, §4.7). An entry's description is the trusted encoder's `FailureDescription`, or nothing:
-its `MinimalFailure` alone is the minimal safe record. At delivery the owner allocates the
+which children failed may vary with the schedule (E-33.6-25's point, M6). Operation-level and
+reporting failures are kept apart from child failures (Companion §4.5, §4.7). An entry's
+description is the trusted encoder's `FailureDescription`, or nothing: its `MinimalFailure` alone
+is the minimal safe record. At delivery the owner allocates the
 `StructuredFailure` (Reporting class, row 7); the operation also allocated, at admission, a minimal
-`StructuredFailure` without arrays, which row 7's fallback fills in and signals.
+`StructuredFailure` without arrays, which row 7's fallback fills in and signals. Once the fallback
+is in effect for an outcome, every delivery of that outcome — repeated joins included — signals
+that one preallocated failure, its signal context rewritten each time: the declared exception to
+E.5's "a fresh `ScopeFailure` per delivery", which would need the allocation that failed.
+
+**D.6 No abrupt exit with structured obligations** (Companion §1.1, §13.1, §4.16.2). A process that
+owns an open scope or a running collection or reduction never settles abruptly. When it ends with
+`Step::Error` — a fatal interpreter error, a broken layout, an allocation the runtime needed for
+itself (C.6 turned exhaustion under a lease into an exception) — the executor does not settle it at
+once: it sets the cancellation word of each structured operation the process owns, innermost
+first (the scope records whose owner is the process), wakes their members, and parks the
+settlement on `WaitReason::Scope` until every member has settled; the members unwind as usual, run
+their cleanups and return their leases descendant-first. Then the process's own leases return
+(B.6) and it settles `Failed` with the minimal `VmFault`. Its own continuation does not run again —
+it is not trusted after a fatal error — but no runtime obligation is skipped: children never keep
+sub-leases while their parent's leases return, G.3 never retires a region a grant still names, and
+an actor's next turn cannot start while the failed turn's descendants run (the turn stays active
+until this settlement ends). WS-F3 builds it in `settle_from`, which it owns (N).
 
 ### E. Task scopes (§10)
 
@@ -626,18 +743,25 @@ running (Companion §4.5). Nested scopes propagate level by level: a cancelled c
 exit cancels its children. Membership grants no authority to cancel (§8.6).
 
 **E.5 Join** (`scope join`, owner only): the first join closes the scope (`Settling`) and waits
-on `WaitReason::Scope` until every child has settled, with the owner's mask raised: an owner
-cancellation arriving meanwhile is *accepted as C* by the join itself — recorded, propagated
-through E.4 — and the join keeps waiting (§10.7: "does not abandon the join"); helping applies
-(`Scheduler::helper_hint` learns `WaitReason::Scope`, G.1). Settled, the scope records once its
-child settlement outcome by §10.5 and §8.9 — failure (F, with or without C) over cancellation (C)
-over success — and the join delivers it: the scope, a non-resumable `ScopeFailure`, or
-outcome-mediated cancellation (§8.8), marking it delivered. Repeated joins re-observe the record:
-a fresh `ScopeFailure` per delivery over the identical `failures` Array, in the same order, with no
-child re-run (§10.7 asks the corpus to choose; F-34.3-074). Collections and reductions run the
-same join in a `NativeKind::StructuredJoin` frame their primitive pushes: the frame parks on
-`WaitReason::Scope`, is stepped again on every wake, and delivers the outcome once the scope has
-settled.
+on `WaitReason::Scope` until every child has settled, with the owner's mask raised so that the
+generic safepoint cannot unwind it out of the wait. Whether the join accepts the owner's
+cancellation depends on the mask the owner had when the join began: unmasked, a request arriving
+meanwhile is *accepted as C* by the join itself — recorded, propagated through E.4 — and the join
+keeps waiting (§10.7: "does not abandon the join"); already masked — a join inside an `ensure:`
+cleanup — the request stays pending and is neither accepted nor counted as C (§8.4: masking defers
+delivery, not the request). Helping applies (`Scheduler::helper_hint` learns `WaitReason::Scope`,
+G.1). Settled, the scope records once its child settlement outcome by §10.5 and §8.9 — failure (F,
+with or without C) over cancellation (C) over success — and the join delivers it: the scope, a
+non-resumable `ScopeFailure`, or outcome-mediated cancellation (§8.8), marking it delivered.
+Repeated joins re-observe the record: a fresh `ScopeFailure` per delivery over the identical
+`failures` Array, in the same order, with no child re-run (§10.7 asks the corpus to choose;
+F-34.3-074; D.5 states the exception). A repeated join stays a cancellation point for a newly
+pending request (§10.7), with the same mask rule: an accepted request does not rewrite the record,
+and §8.9 arbitrates that observation — a recorded failure is delivered with the cancellation
+incorporated, a recorded success or cancellation delivers cancellation. Collections and
+reductions run the same join in a `NativeKind::StructuredJoin` frame their primitive pushes: the
+frame parks on `WaitReason::Scope`, is stepped again on every wake, and delivers the outcome once
+the scope has settled.
 
 **E.6 Scope exit and the scope boundary** (§10.8). `TaskScope run:` activates its block above a
 `NativeKind::ScopeExit` frame marked `Marker::ScopeBoundary`. The unwinder stops at that frame as
@@ -653,8 +777,9 @@ exit protocol with the mask raised, then lets the transfer continue or replaces 
   children, unwinds the body (its cleanups run), waits until every child has settled, and signals
   from below the boundary a `ScopeFailure` whose `cause` is the body's error B and whose
   `failures` are the undelivered child failures (§10.8: "signal scope failure containing B";
-  F-34.3-075: a failure already delivered by a join is not added again). Resumable exceptions that are not errors
-  (`Notification`, `Warning`) pass the boundary with their ordinary semantics (corpus choice).
+  F-34.3-075: a failure already delivered by a join is not added again). Resumable exceptions
+  that are not errors (`Notification`, `Warning`) pass the boundary with their ordinary semantics
+  (corpus choice).
 - **Accepted cancellation**: close, propagate, settle, then deliver cancellation, or the scope
   failure when a child failed (§10.8, last two rows).
 
@@ -667,10 +792,11 @@ inspection reads the recorded outcome (§10.9).
 signals `NoResult` (`isFailed`, `isCancelled`, `failureDescription`, `cancellationDescription`) —
 an observation error, never a new child failure and never the aggregate again; `outcome` answers
 the child's `Outcome` as data; owner only. A child's result is validated at its result assembly
-with `Recipient::Owner(owner's domain)`: values, shareable and protocol objects, and references
-into the owner's own storage (borrowed objects, consolidated fresh storage) pass; a child-private
-object fails the child with a typed `BoundaryViolation` (§10.3: "use after scope exit requires a
-completed, boundary-valid result"; "borrowed authority must not escape").
+with `validate_result` for the owner (B.4): values, shareable and protocol objects, and
+references into storage the owner may access once the child's grants are returned — its own
+domain, what its borrow leases cover, fresh storage descending from its allocation leases — pass;
+a child-private object fails the child with a typed `BoundaryViolation` (§10.3: "use after scope
+exit requires a completed, boundary-valid result"; "borrowed authority must not escape").
 
 **E.8 Authority** (§10.9): the scope, its results and the child authorities are owner-bound
 (A.2). A child reaching the scope through storage the owner lent it receives `OwnershipError` from
@@ -732,9 +858,11 @@ and `Process.invocation = (scope, i)`. A materialisation that fails is an operat
 (row 2). This revisits ADR-003's closed question ("Process objects of children are created
 eagerly at acceptance") for callbacks only; forks and independent children keep eager processes.
 
-**F.4 Results and outcomes** (§11.4–11.6). A result is validated with `Recipient::Owner(invoker's
-domain)` at the invocation's result assembly — a child-private result fails the invocation, a
-reference to the invoker's own or consolidated storage passes (§11.4) — and written into its slot
+**F.4 Results and outcomes** (§11.4–11.6). A result is validated with `validate_result` for the
+invoker at the invocation's result assembly (B.4) — a child-private result fails the invocation;
+a reference to the invoker's own storage, to storage its borrow leases cover, or to fresh storage
+descending from its allocation leases passes, so a builder at any depth receives its
+descendants' nodes (§11.4; R-4.22.11-01's pattern, E-33.6-12) — and written into its slot
 at settlement by the runtime: the invoker cannot read the Array before the operation returns. The
 outcome follows §11.6's table through E.5's join: a `CollectionFailure` (child failures by input
 position, operation-level failures apart, cancellation information), cancellation without a
@@ -748,12 +876,12 @@ admission; recipient the invoker's domain, the actor's for a turn) and its callb
 existing `Executor::assemble_transfer`). After every callback succeeded, the invoker allocates the
 result collection (row 4) and performs the handoff in one world stop: every unit leaves escrow for
 the receiving domain, every endpoint becomes `Claimed`, the ordered collection is installed — all
-or none (§11.9.3); `#collectionHandoffBeforeAcceptance` precedes the stop, `#collectionHandoffAccepted`
-follows it, and a cancellation delivered after acceptance leaves the handoff in place. Any failure,
-cancellation or operation-level failure before the handoff abandons every endpoint and sends every
-escrowed unit to managed discard before the outcome is delivered (§11.9.4, X-27.6.10-04,
-C-6-014; F-34.3-045, F-34.3-077). One endpoint record per position: the endpoint capacity bounds
-one transfer collection (16384 by default; open question).
+or none (§11.9.3); `#collectionHandoffBeforeAcceptance` precedes the stop,
+`#collectionHandoffAccepted` follows it, and a cancellation delivered after acceptance leaves the
+handoff in place. Any failure, cancellation or operation-level failure before the handoff abandons
+every endpoint and sends every escrowed unit to managed discard before the outcome is delivered
+(§11.9.4, X-27.6.10-04, C-6-014; F-34.3-045, F-34.3-077). One endpoint record per position: the
+endpoint capacity bounds one transfer collection (16384 by default; open question).
 
 **F.6 Reductions** (§12): the same operation with readiness. A fold's invocation *i* + 1 is ready
 when *i* settled with an admissible accumulator (§12.6: intermediates pass `validate_structured`
@@ -769,10 +897,15 @@ A mutable accumulator uses `sequential:` lending (§12.6).
 **F.7 Kernel uses** (ManyTalk-native corpus, roadmap M4 row):
 
 - `SequenceableCollection >> parallelSort: aSortBlock` (corpus choice): the comparator converted
-  with `asSafeCallable` (§6.9; ADR-011 H.6), the elements copied into an Array of a fresh owned
-  region, disjoint ranges registered and sorted in place by `parallelDo:` under
-  `BorrowRequest exclusiveEach:`, then merged; it answers a new Array. Elements must be values or
-  shareable objects (the callbacks read them); the class comment says so.
+  with `asSafeCallable` (§6.9; ADR-011 H.6); the elements cut into slices, each a read-only copy
+  (`Array >> asReadOnlyCopy`, a new primitive that answers a fresh read-only identity Array, tag 1
+  like a literal array, which crosses boundaries with its elements validated one by one); the
+  slices sorted by `parallelCollect:`, each callback answering its sorted slice as a read-only copy;
+  the sorted slices merged in the invoking process into a new Array. No region is created, so an
+  actor that sorts can still be saved (a region made by `OwnedRegion create` never travels, L).
+  Elements must be values or shareable objects (the callbacks read them); the class comment says
+  so. The same primitive lets a composed `CapturePlan` hold read-only Arrays (ADR-013 open
+  question 4).
 - `TestRunner isolated` runs each test as the single fork of its own `TaskScope`, so a test's
   structured descendants are settled before its outcome is recorded; one scope per test, not one
   per run, because a scope cancels its unfinished children when one fails (§10.5).
@@ -780,7 +913,7 @@ A mutable accumulator uses `sequential:` lending (§12.6).
   footprints.
 - The roadmap's "the in-image compiler compiles packages with `parallelCollect:`" moves to M7:
   the corpus `Compiler` only evaluates doits until M7's in-image compiler exists (owner's
-  question 6).
+  question 5).
 
 ### G. Cheaper children: M2's deferred futures (WS-A7)
 
@@ -789,13 +922,16 @@ not processes (a slot whose kind is `Driver(scope)`, invisible to logical reflec
 from `RuntimeDiagnostics processes`; §11.1: "a physical chunk is only a scheduling batch"). At
 admission the operation enqueues D drivers — the number of workers of the invoker's pool in
 parallel mode, one in reference mode — and the owner, parked on `WaitReason::Scope`, helps by
-running a driver of its own scope first (`helper_hint`). A picked driver claims the next ready
-positions (a chunk the runtime sizes, §11.8; one at a time in reference mode, so a seed decides
-every interleaving), materialises the first as a process on its own worker, requeues itself while
-ready positions remain, and settles every claimed position cancelled without materialising it
-once the cancellation word is set. Drivers are ordinary runnable entries in the bands, so
-unstarted invocations always receive service while any is ready (§27.2) and no parked or spinning
-invocation can keep a later one from starting (§27.4). A settlement that makes a position ready
+running a driver of its own scope first (`helper_hint`). A picked driver claims positions only
+to materialise them at once: it claims the next ready positions (a chunk the runtime sizes,
+§11.8; one in reference mode, so a seed decides every interleaving), materialises every one of
+them as a process runnable on its own worker, where thieves may take it, and requeues itself while
+ready positions remain. It never keeps claimed, unstarted positions while an invocation of its
+runs: a position it cannot materialise now goes back to the ready pool (§27.4). Once the
+cancellation word is set, a driver settles the positions it claims cancelled without
+materialising them. Drivers are ordinary runnable entries in the bands, so unstarted invocations
+always receive service while any is ready (§27.2) and no parked or spinning invocation can keep a
+later one from starting (§27.4). A settlement that makes a position ready
 (F.6) re-enqueues a driver if none is queued. Before G.1 lands, WS-F3 materialises every ready
 position at admission and at readiness behind the same interface (N, round 1).
 
@@ -805,18 +941,40 @@ process-owned region"): every child's `Process` object is allocated with `Tag::R
 the corpus already assumes ("My storage is runtime-protected, so the accessors are primitives").
 A child's process then needs no region of its own.
 
-**G.3 Regions: lazy and retired.** A child's default region is created at its first allocation in
-its default domain, not at materialisation (`AuthorityContext.home` unbound until then; one
-predictable branch on the allocation path); a callback that only computes, writes borrowed storage
-or allocates under a lease never takes the tables' write lock. Once a child has settled and been
-forgotten (`Scheduler::forget_settled`), the regions of its `Domain::Process(pid)` — its default
-region and any `OwnedRegion create` it still owns, sealed or not — are retired: removed from the
-tables (stored by id in maps rather than vectors), their tags never reissued, so a retained alias
-still fails (`check` denies an unknown tag) and the tables keep live regions only. A hosted
-process, which its host re-arms under the same pid (`Executor::readmit`), keeps its regions;
-escrowed, transferred, actor and shared regions are untouched. Retirement runs after settlement
-proper, batched, never inside the `NoAllocZone`. A
-`RegionDescriptor` of a retired region answers `isSealed` false and grants nothing;
+**G.3 Regions: lazy and retired** (WS-A5's finding: region and subdivision records are never
+freed, one per spawned process or actor). A child's default region is created at its first
+allocation in its default domain, not at materialisation (`AuthorityContext.home` unbound until
+then; one predictable branch on the allocation path); a callback that only computes, writes
+borrowed storage or allocates under a lease never takes the tables' write lock.
+
+*Retirement.* The unsealed regions of a domain that nobody can ever hold authority over again are
+retired: removed from the tables (held by id in maps since M4.0, A.7) with their subdivisions,
+their tags never reissued — a tag below the high-water mark without a record belongs to no region,
+A4.6's `NO_REGION` semantics, now without a record per tag. Two moments retire:
+
+- a child process once it has settled and been forgotten (`Scheduler::forget_settled`) — after
+  D.6's structured settlement when it ended fatally, so no grant names its regions: its default
+  region and any unsealed region of its `Domain::Process(pid)`; a hosted process, which its host
+  re-arms under the same pid (`Executor::readmit`), keeps its regions;
+- a reclaimed actor (`Ledger::release_actor`, WS-A5): every unsealed region of its
+  `Domain::Actor(id)` — the home region, regions its turns created, units claimed into it.
+
+Sealed, escrowed, discarded, transferred and shared regions are untouched, so a unit's
+descriptor keeps answering as before.
+
+*Verdicts do not change.* WS-A5 rejected moving a reclaimed actor's regions to
+`Domain::Discarded` because the boundary engine would then answer `Discarded` where it answered
+`ActorOwned`, making reclamation observable. Retirement therefore keeps one bit per retired tag,
+the kind of its former owner (process or actor), and a retired tag classifies exactly as before:
+`ProcessOwned` or `ActorOwned` from the boundary engine (an unknown tag already classifies
+`ProcessOwned` today), `OwnershipError` from the barrier, `isSealed` false from a descriptor of an
+unsealed region. One bit per tag replaces a region and a subdivision record ("a few dozen bytes
+per spawned actor or process", WS-A5), so a long-running server or soak keeps only its live
+regions. This answers WS-A5's owner question 2 without a collector census: what is retired is
+authority that can never return, whatever the reachability of the objects that carry the tags,
+which the collector reclaims as before.
+
+Retirement runs after settlement proper, batched, never inside the `NoAllocZone`;
 `ledgerCounts`' `regions` counts live regions, so X-27.6.10-01's test may compare the whole record
 again.
 
@@ -827,6 +985,22 @@ need rebuilding at every collection and invalidation whenever an embedded identi
 region changes domain (Companion §5.5); built only if the exit profile shows the walk above 5 %.
 Sharding the authority tables' lock, per-worker ledger reservation caches and parallel copying by
 the parked workers follow the same rule: levers taken only if the exit measurement needs them.
+Should the per-invocation overhead miss G.5's criterion, WS-A7 first takes two local levers that
+change nothing observable:
+
+- *A re-armed native process per driver.* A driver keeps one `mt_process::Process` and re-arms it
+  for the next position it claims once the previous invocation has settled, as
+  `Executor::readmit` re-arms a hosted process — with a fresh pid and invocation record each time,
+  so logical identity is per invocation as before (§11.1). An invocation that parks keeps the
+  native process; the driver requeues and materialises its next position afresh (G.1's rule
+  against holding claimed, unstarted positions is unchanged). A short body then allocates no stack
+  and frame vectors.
+- *A `Process` object created only when observed.* `mt_process::Process.object` already admits
+  `Oop::NULL` "before one exists"; an invocation's runtime-protected `Process` object (G.2) is
+  allocated at the first request that answers it — `Processor activeProcess`, the debugger, the
+  process inspector — and never for a body that only computes; listings such as
+  `RuntimeDiagnostics processes` read the native record and tolerate its absence already. The
+  allocation, and a failure of it, is the requester's (C.6, D.6).
 
 **G.5 The exit measurement** (§34.4 "explicit scheduling overhead"), on the machine of ADR-011's
 Evidence, medians of three, under the reference executor and 1, 2, 4, 8 and 15 parallel workers:
@@ -859,8 +1033,10 @@ allocation leases into actor regions (§4.21.2, §14.2). Its structured children
 contexts (`actor: None`) plus their leases — lexical nesting grants nothing — and stores under
 those leases are validated against `Domain::Actor` (B.4). Scopes and collections are synchronous
 in the turn, so the turn's structured descendants have settled and their borrows returned before
-the turn settles: §15.4's "after cleanup and structured settlement", §15.5's request settlement
-and step 6 of §15.7, which ADR-017 E.2 left to M4, hold by construction. Closing requests the
+the turn settles — a fatal end of the turn's process included, which keeps the turn active until
+D.6's structured settlement ends: §15.4's "after cleanup and structured settlement", §15.5's
+request settlement and step 6 of §15.7, which ADR-017 E.2 left to M4, hold by construction. A
+reclaimed actor's unsealed regions retire with its record (G.3). Closing requests the
 active turn's cancellation; a turn waiting in a join accepts it as C, propagates it and settles
 its children before the actor terminates. A transfer collection run by a turn delivers to the
 actor's domain (§11.9.1). Independent work in a turn is unchanged (§14.3).
@@ -887,11 +1063,11 @@ the transition with it (C-6-009's release point, ADR-017 WS-D3 notes).
 
 **Per-turn roles are occurrence-qualified bindings**: `ScheduleScript >> checkpoint: aName for:
 aRole occurrence: n` binds the *n*-th arrival of that role at that name; the role's other
-arrivals there pass unconstrained, as at an undeclared name. Every turn of an actor keeps the actor's name
-as its role, so "the third turn of 'A' at `#actorTurnStarted`" needs neither a relabelling nor a
-send form chosen by the sender, and the same binding serves collections' unnamed invocations
-(`checkpoint: #callbackStarted for: nil occurrence: 2`). `mt_sched::schedule` counts arrivals per
-(role, name); validation is unchanged.
+arrivals there pass unconstrained, as at an undeclared name. Every turn of an actor keeps the
+actor's name as its role, so "the third turn of 'A' at `#actorTurnStarted`" needs neither a
+relabelling nor a send form chosen by the sender, and the same binding serves collections'
+unnamed invocations (`checkpoint: #callbackStarted for: nil occurrence: 2`). `mt_sched::schedule`
+counts arrivals per (role, name); validation is unchanged.
 
 ### J. Primitives
 
@@ -920,6 +1096,7 @@ an operation that parks its invoker `suspension`; both are Level 0 barriers.
 | `allocationDomainSelect` | (existing) now also an `AllocationLease` | C.2 | `OwnershipError`, `RegionSealed` | authority |
 | `leasesSnapshot`, `scopesSnapshot` | `RuntimeDiagnostics class >> leases`, `scopes` | K | never | diagnostics |
 | `regionGrants` | `OwnedRegion >> grants` | K (ordinary inspection) | `OwnershipError` | process state |
+| `arrayAsReadOnlyCopy` | `Array >> asReadOnlyCopy` | F.7: a fresh read-only identity Array (tag 1) with the receiver's elements | `OwnershipError`, `ResourceExhausted` | managed write |
 
 `ledgerCounts` appends `{ leases. leasesCapacity. scopes. aggregatesCapacity. temporaryFootprints
 }` after its ten elements, so existing indices keep their meaning. `processesSnapshot` reports
@@ -948,8 +1125,9 @@ The page gains a **Regions** item in the main menu with `<mt-regions>` (`web/mt-
 showing the two parts under their badges (*lifecycle*, *diagnostics*); `tools/browser_check.py
 --regions` creates a region and registers a range from the workspace and finds them under
 *lifecycle*, then holds a lease in one tab and finds it under *diagnostics* from another (a
-throw-away server, as `--actor-cycle` uses). ADR-008's original "sessions live in `SharedStorage` from stage 4" is superseded by M3's
-listener actor, which owns the connection table; M4 does not move the sessions.
+throw-away server, as `--actor-cycle` uses). ADR-008's original "sessions live in `SharedStorage`
+from stage 4" is superseded by M3's listener actor, which owns the connection table; M4 does not
+move the sessions.
 
 ### L. Persistence
 
@@ -958,13 +1136,15 @@ invocation or temporary footprint can be live, and `persist_actors` refuses one 
 structured operation is still live"). An image holds no lease, grant or scope. A region with child
 subdivisions — registered ones (M3's rule) or the fresh subdivisions returned leases leave (C.4) —
 still does not travel, so an actor whose turns grew a graph under an allocation lease refuses the
-save;
-persisting subdivision trees waits for a use (open question). Images of the new layout version
-are rebuilt by `manytalk build` with slice M4.0.
+save; persisting subdivision trees waits for a use (open question). Region retirement (G.3)
+changes nothing here: a save records the region and tag high-water marks as before, the kind bits
+are not saved, and a restored session treats every tag it does not restore as a retired tag of
+no region, as ADR-017 H already does. Images of layout version 5 are rebuilt by `manytalk build`
+with slice M4.0.
 
 ### M. Tests and the stage-4 gate
 
-#### M.1 The 77 rows
+#### M.1 The 75 rows
 
 The tests of the conformance packages are WS-D4's, the examples and patterns WS-C5's; the
 stream named is the one whose code makes the row pass. Interleaving rows name their orders (one
@@ -1024,22 +1204,28 @@ interleavings, because each needs a holder to stay alive while another process l
 | F-34.3-165 | redelegation | `ownerExcludedUntilOutermostReturn` | the owner faults on consolidated nodes until the root lease returns |
 | F-34.3-170 | redelegation | `cancelTreeWhileDescendantsHold` | cancelling the root child returns the tree descendant-first (`#leaseReturned` order), owner access last |
 
-**Conformance-Exhaustion** (8, `fault-injection`, skipped without the cargo feature): F-34.3-142
-(rows 1, 2, 4, 5 and 7 in structured operations; row 3's transactional leg is appended in M5 and
-row 6's in M8, as F-34.3-146 gained its legs; owner's question 5), C-6-011, C-6-012, C-6-013,
-C-6-014, X-27.6.10-04 and X-27.6.10-07 (stream F3), X-27.6.10-05 (stream A8, with the Rust
-companion `mt-conformance::lease_rows::nested_return_allocates_nothing` linked by hand; D.4).
+**Conformance-Exhaustion** (7, `fault-injection`, skipped without the cargo feature): C-6-011,
+C-6-012, C-6-013, C-6-014, X-27.6.10-04 and X-27.6.10-07 (stream F3), X-27.6.10-05 (stream A8,
+with the Rust companion `mt-conformance::lease_rows::nested_return_allocates_nothing` linked by
+hand; D.4).
 
-**Examples-ProgrammingModel** (14, stream C5, each example with its narrative in
+**Examples-ProgrammingModel** (13, stream C5, each example with its narrative in
 `docs/programming-model/`): E-33.6-01, -02, -03, -08, -12, -13, -14, -23, -27, -28 and the
-patterns R-4.22.11-01 (`TreeBuilder`; its transactional-rollback leg is appended in M6, §4.22.9),
-R-4.22.12.5-01 and R-4.23.9-01 are `sunit`; E-33.6-29 needs injected reporting exhaustion and is
-`fault-injection`, skipped without the feature like `Conformance-Exhaustion`.
+patterns R-4.22.12.5-01 and R-4.23.9-01 are `sunit`; E-33.6-29 needs injected reporting
+exhaustion and is `fault-injection`, skipped without the feature like `Conformance-Exhaustion`.
 
-**Counts.** By form: 54 `sunit` (13 of them examples and patterns), 14 `interleaving`, 9
+**Re-staged rows** (the review, through the matrix's hand-maintained `stage` and `notes` fields
+and `tools/spec_matrix.py`, never by editing generated files). F-34.3-142 moves to stage 8: every
+scenario of §27.6.10 includes row 3 (transactional, stage 5) and row 6 (stage 8), so the row
+cannot pass before M8; its stage-4 rows 4, 5 and 7 are X-27.6.10-04, -05 and -07 above, rows 1
+and 2 passed at stage 2. R-4.22.11-01 moves to stage 6: the pattern includes transactional
+rollback, which needs closed parallel transactions (§4.22.9); its ordinary parts are E-33.6-12,
+-13 and -14 above. `TreeBuilder` is written in M4 all the same: R-4.22.12.5-01's pattern uses it.
+
+**Counts.** By form: 53 `sunit` (12 of them examples and patterns), 14 `interleaving`, 8
 `fault-injection`, no row in `rust-harness` form (one Rust companion). By primary stream: WS-A6
-8, WS-A8 30, WS-F3 25, WS-C5 14. By package: Allocation 29, Structured 17, Examples 14,
-Exhaustion 8, Borrowing 7, Closures 2.
+8, WS-A8 30, WS-F3 24, WS-C5 13. By package: Allocation 29, Structured 17, Examples 13,
+Exhaustion 7, Borrowing 7, Closures 2.
 
 #### M.2 Rows of earlier stages that gain legs
 
@@ -1049,7 +1235,10 @@ borrowed storage), as the stage-2 plan announced; F-34.3-033 gains an in-image r
 defines and publishes the region as a unit, the recipient abandons it, and the alias faults with
 no descriptor or `Process` reference reviving it. C-6-001's alias leg stays as built: a structured
 child cannot outlive its owner and no other legal path leaves a live process an alias into a
-terminated process's region. Every row of stages 1–3 is re-run in both executors.
+terminated process's region. That claim holds only with D.6 in place — before it, an owner ending
+in `Step::Error` settled at once while its structured children still ran — so WS-F3's D.6 lands
+before any stream's structured children can reach the soak. Every row of stages 1–3 is re-run in
+both executors.
 
 #### M.3 Runtime suites
 
@@ -1084,7 +1273,7 @@ callbacks, occurrence-qualified roles) and the gate.
     --coverage -o build/results-fi.json
 # 2. The Rust rows and companions
 MT_RESULTS=build/rust.json cargo test -p mt-conformance --test ledger_rows --test lease_rows
-# 3. The soak (parallel executor); --ledger-actors is no longer needed once WS-A5 frees records
+# 3. The soak (parallel executor); no --ledger-actors: WS-A5 frees actor records
 ./target/release/manytalk test --parallel --seeds 1..1000 --filter Conformance- \
     --filter Examples-ProgrammingModel --filter SchedulerTest --filter ConcurrencyFacilitiesTest \
     --filter HandOverTest --filter SharedCellLitmusTest --filter TaskSchedulingTest \
@@ -1098,7 +1287,7 @@ MT_RESULTS=build/rust.json cargo test -p mt-conformance --test ledger_rows --tes
     --coverage -o build/results-fi-soak.json
 MT_RESULTS=build/results-soak.json MT_SOAK_SEEDS=1000 cargo test -p mt-conformance \
     --test ledger_rows --test lease_rows
-# 4. Both executors, every row of stages 1 to 4 (175), every test over 1000 seeds
+# 4. Both executors, every row of stages 1 to 4 (173), every test over 1000 seeds
 python3 tools/conformance_results.py build/results.json build/results-fi.json build/rust.json \
     build/results-soak.json build/results-fi-soak.json --stage 4 --require-mode reference,parallel \
     --require-soak 1000
@@ -1115,17 +1304,23 @@ criterion.
 
 ### N. Streams, rounds and slices
 
-**Slice M4.0, vocabulary** (integrator, after WS-A5): A.1–A.6 in `mt-core`, `mt-process`,
-`mt-ledger` (types and capacities only), `mt-authority` (`LeaseIdx`), the primitive rows
-(failing), `corpus/Kernel-Structured` and the new `Kernel-Ownership` classes as skeletons with
-class comments, `corpus/PRIMITIVES.md`, `STAGES[4]` with an empty `stage4-plan.toml`, the
-amendments below, the flags. *Verifies*: `scripts/check.sh` green, both suites with unchanged
-counts, the image rebuilt at the new layout version, `manytalk inspect` unchanged otherwise.
+**Slice M4.0, vocabulary** (integrator, after WS-A5): A.1–A.7 in `mt-core` (the 48-bit `Pid`
+included), `mt-process`, `mt-ledger` (types and capacities only), `mt-authority` (`LeaseIdx`; the
+region and subdivision maps with retired tags; `Recipient::Owner`, `validate_result` and
+`validate_structured` with their interim verdicts), `mt-interp` (`Interpreter::return_all` as a
+stub, the callers of the widened pid), the primitive rows (failing), `corpus/Kernel-Structured`
+and the new `Kernel-Ownership` classes as skeletons with class comments, `corpus/PRIMITIVES.md`,
+`STAGES[4]` with an empty `stage4-plan.toml`, the amendments below, the flags. *Verifies*:
+`scripts/check.sh` green, both suites with unchanged counts, the authority tables' tests unchanged
+over the map storage, the image rebuilt at the new layout version, `manytalk inspect` unchanged
+otherwise.
 
-**Round 1** — five streams, four of them branching from M4.0 and WS-A8 from A6.1:
+**Round 1** — five streams, four of them branching from M4.0 and WS-A8 from A6.2 (it needs the
+store validation and the grant verdicts it extends):
 
-- **WS-A6, grants and borrows**: `mt-authority` (`grants.rs` new; `check`, `context.rs`,
-  `boundary.rs` recipients, `barrier.rs` range path and store validation, `shared.rs`),
+- **WS-A6, grants and borrows**: `mt-authority` (`grants.rs` new; `check`, which A6 alone
+  changes, `context.rs`, the grant coverage of M4.0's `boundary.rs` signatures, `barrier.rs`
+  range path, range-aware `resolve` and store validation, `shared.rs`),
   `mt-ledger` (`leases.rs`, borrow records), `mt-interp` (`primitives/ownership.rs`: borrow,
   footprint and lease primitives; the acceptance and return APIs), corpus `Kernel-Ownership`
   (`BorrowRequest`, `BorrowLease`, `RegionControl wholeRegionFootprint`), `Kernel-Shared`
@@ -1133,43 +1328,53 @@ counts, the image rebuilt at the new layout version, `manytalk inspect` unchange
   Slices: **A6.1** the grant table, subtree grants, the slow path, acceptance (B.3) and
   allocation-free return, over a Rust-level API (`establish(plan, holder) -> GrantSet`,
   `return_lease`), tested in `mt-authority` and with an executor test that grants a lease to a
-  spawned process; **A6.2** range grants with identity-confirmed targets and store validation
-  (`Recipient::Owner`, `validate_structured`); **A6.3** shared-storage borrows; **A6.4**
-  delegation, disjoint-plan validation and the sequential-lending grant API; **A6.5** parallel and
-  `MANYTALK_GC_STRESS` runs, ADR-002 and ADR-015 notes. Delivers to WS-F3 the API of B.3 and
-  B.6.
-- **WS-A8, allocation leases** (branches from A6.1): `mt-authority` (`fresh.rs`: fresh
-  subdivisions, the `Coverage::Fresh` arm of A6's verdict, consolidation, quotas, temporary
-  footprints), `mt-ledger` (allocation records in `leases.rs`, the lease tree), `mt-interp`
-  (`allocationDomainSelect` for leases, the quota on the selection, the temporary-footprint
-  primitives, row 5's probe), corpus `AllocationRequest`, `AllocationLease`,
-  `AllocationDelegationDepthExceeded`, `FootprintDescriptor` additions, `AllocationLeaseTest`, the
-  Rust companion of X-27.6.10-05. Slices A8.1 leases and fresh storage, A8.2 consolidation and
-  redelegation, A8.3 quotas, A8.4 temporary footprints.
+  spawned process; **A6.2** range grants with identity-confirmed targets, range-aware `resolve`,
+  the structural refusals of C.8 and store validation (the grant coverage of `Recipient::Owner`,
+  `validate_result` and `validate_structured`); **A6.3** shared-storage borrows; **A6.4**
+  delegation, disjoint-plan validation and the sequential-lending grant API (B.7: validation at
+  admission, one reusable lease record); **A6.5** parallel and `MANYTALK_GC_STRESS` runs, ADR-002
+  and ADR-015 notes. Delivers to WS-F3 the API of B.3 and B.6 and fills
+  `Interpreter::return_all(holder)`, which settlement calls.
+- **WS-A8, allocation leases** (branches from A6.2): `mt-authority` (`fresh.rs`: fresh
+  subdivisions, the `Coverage::Fresh` arm of A6's verdict, the ancestry walk of `validate_result`,
+  consolidation, quotas, temporary footprints), `mt-ledger` (allocation records in `leases.rs`,
+  the lease tree), `mt-interp` (`allocationDomainSelect` for leases, the quota on the selection,
+  `ResourceExhausted` at every allocation site under a lease with its reserved instance (C.6), the
+  audit of primitive fills (C.3), the temporary-footprint primitives, row 5's probe), corpus
+  `AllocationRequest`, `AllocationLease`, `AllocationDelegationDepthExceeded`,
+  `FootprintDescriptor` additions, `AllocationLeaseTest`, the Rust companion of X-27.6.10-05.
+  Slices A8.1 leases, fresh storage and the primitive-fill audit, A8.2 consolidation, redelegation
+  and the ancestry walk, A8.3 quotas and exhaustion as an exception, A8.4 temporary footprints.
 - **WS-F3, structured execution**: `mt-ledger` (`scopes.rs`: the scope record, the aggregate, the
   position states, `record_scope`'s arbitration), `mt-interp` (`structured.rs` new: scope run,
   fork, join, exit and the scope boundary in `unwind.rs`, collections, reductions, transfer
-  collections, delivery of outcomes and aggregates, structured settlement in `executor.rs`;
-  `capture.rs` structured plans; binding snapshots in `child_create` too), `mt-facilities`
+  collections, delivery of outcomes and aggregates; structured settlement in `executor.rs`, whose
+  `settle_from` and `assemble` F3 alone changes — D.6 included — calling A6's
+  `Interpreter::return_all(holder)`; `capture.rs` structured plans; binding snapshots in
+  `child_create` too), `mt-facilities`
   (`structured.rs` registration), corpus `Kernel-Structured` (`TaskScope`, `ScopedResult`,
   `ChildAuthority`, `StructuredFailure` and its three subclasses, `NoResult`, `ScopeStateError`,
   the collection and reduction extensions), `TaskScopeTest`, `ParallelCollectionTest`,
-  `ReductionTest`, `StructuredTurnTest`. Slices **F3.1** scopes and forks without plans, E.4–E.9;
+  `ReductionTest`, `StructuredTurnTest`. Slices **F3.1** scopes and forks without plans, E.4–E.9,
+  and D.6;
   **F3.2** the aggregate, arbitration, delivery, rows 2 and 7; **F3.3** collections without plans,
   invocations materialised at admission and at readiness (G.1's interim); **F3.4** reductions;
   **F3.5** transfer collections and row 4. Round 1 uses no plan with requests.
 - **WS-A7, cheaper children**: `mt-interp` (`new_child_process`: runtime-protected `Process`
-  objects, lazy default regions), `mt-authority` (region storage in maps and retirement — the
-  storage functions, not `check`), `mt-sched` (the `Driver` slot kind, drivers in the bands,
-  `helper_hint(Scope)`), and the measurement of G.5, whose program is in this record as ADR-011's
-  was. Round 1: **A7.1** G.2–G.3 with the M2 futures demo re-measured; **A7.2** drivers against
-  F3.3's interface (`Ledger::claim_positions`, `Interpreter::materialise_invocation`), merged
-  after F3.3.
-- **WS-D4, conformance harness** (branches from M4.0): `ScheduleScript >> checkpoint:for:occurrence:`
-  and its matching in `mt_sched::schedule`, `#actorClosed` in `mt_interp::actors`, the test
-  skeletons of every row with `<conforms:>` pragmas in `Conformance-Borrowing`,
-  `Conformance-Allocation`, `Conformance-Structured` and the additions to
-  `Conformance-Exhaustion`, `-Closures`, `-SafeCallables` and `-Transfer`, `stage4-plan.toml`.
+  objects, lazy default regions; driver dispatch in a function of its own in `executor.rs`, never
+  `settle_from`), `mt-authority` (the creation and retirement calls over M4.0's map storage:
+  retirement at `forget_settled` and `release_actor` with the kind bit of G.3 — not the storage,
+  not `check`), `mt-sched` (the `Driver` slot kind, drivers in the bands, `helper_hint(Scope)`),
+  and the measurement of G.5, whose program is in this record as ADR-011's was. Round 1: **A7.1**
+  G.2–G.3 with the M2 futures demo re-measured and a soak showing the region count bounded;
+  **A7.2** drivers against F3.3's interface (`Ledger::claim_positions`,
+  `Interpreter::materialise_invocation`), merged after F3.3.
+- **WS-D4, conformance harness** (branches from M4.0):
+  `ScheduleScript >> checkpoint:for:occurrence:` and its matching in `mt_sched::schedule`,
+  `#actorClosed` in `mt_interp::actors`, the test skeletons of every row with `<conforms:>`
+  pragmas in `Conformance-Borrowing`, `Conformance-Allocation`, `Conformance-Structured` and the
+  additions to `Conformance-Exhaustion`, `-Closures`, `-SafeCallables` and `-Transfer`,
+  `stage4-plan.toml`.
 
 **Round 2** — integration of plans and the rest:
 
@@ -1216,9 +1421,20 @@ CHANGELOG line and the roadmap progress, as every milestone's slices have.
   is the error (§10.8); code that relied on catching the original class outside a scope must catch
   `ScopeFailure` or handle inside the body. The boundary mechanism is the one M5's abort boundaries
   reuse.
-- Regions are freed with their processes, so a long soak or server no longer grows the authority
-  tables by one region per child; tags are still never reused.
-- The image layout version advances; images are rebuilt.
+- Region and subdivision records are freed with forgotten processes and reclaimed actors (G.3),
+  so a long soak or server no longer grows the authority tables by a region per child or actor
+  (WS-A5's finding); a retired tag costs one bit, is never reused, and no verdict changes.
+- No structured obligation ends abruptly. An owner that ends in `Step::Error` cancels and settles
+  its structured children before it settles (D.6), so it settles later than before; exhaustion
+  under a lease is a catchable `ResourceExhausted`, not a fatal error (C.6). C-6-001's alias claim
+  rests on D.6.
+- Primitives are no longer trusted to fill storage under a live fresh subdivision: each reference
+  they store there is validated (C.3), so `shallowCopy` and its kind cannot launder an
+  inadmissible reference into fresh storage. Fills outside leases keep M3's cost.
+- A structured child's result is judged by the invoker's authority — its domain, its borrow
+  coverage, and fresh storage whose subdivision descends from a lease the invoker holds (B.4) —
+  so a graph built under redelegated leases returns through every level that issued them.
+- The image layout version advances to 5; images are rebuilt.
 
 ## Evidence
 
@@ -1234,15 +1450,23 @@ Evidence does.
   context's lease list, the slow path of B.4 including store validation under leases; the
   quiescence of a grant's acceptance is the issuer's own flush, a world stop only for shared
   storage, and a return needs neither (B.3, B.6); fresh subdivisions are parented under the issuing
-  lease at creation, so consolidation re-parents nothing (C.4); `Recipient::Owner` and
-  `validate_structured`; regions stored by id and retired with their process, the default region
-  created lazily (G.3); `Process` objects runtime-protected (G.2).
+  lease at creation, so consolidation re-parents nothing (C.4); `Recipient::Owner`,
+  `validate_result` by ancestry and `validate_structured` (A.7, B.4); `resolve` range-aware and
+  `basicResize:`, `unregister:` and layout changes refused on borrowed storage (B.4, C.8); the
+  trusted-write rule amended — a primitive's fill of storage under a live `Fresh` subdivision
+  validates each stored reference (C.3) — and runtime-created objects allocated in the home region
+  under any selection (C.2); regions stored by id, retired with forgotten processes and reclaimed
+  actors, one kind bit per retired tag, the default region created lazily (G.3); `Process` objects
+  runtime-protected (G.2).
 - **ADR-003.** Lease records and scope records with the inline aggregate (D.1, D.5), the
   capacities `--ledger-leases` and `--ledger-aggregates`, `Plan` widened; collection invocations as
   compact positions with lazy processes (F.3), which revisits for callbacks only the closed
-  question of eager `Process` objects; drivers as scheduler entries (G.1); `WaitReason::Scope`.
-- **ADR-005.** The runtime layout version of A.2: the new well-known classes and layouts, the
-  removed `actor_reference::STATE`.
+  question of eager `Process` objects; drivers as scheduler entries (G.1); `WaitReason::Scope`;
+  `Pid` widened to 48 bits (A.1); no abrupt settlement of a process with structured obligations
+  (D.6); region records freed with forgotten processes and reclaimed actors (G.3, WS-A5's
+  finding).
+- **ADR-005.** Runtime layout version 5 (A.2): the new well-known classes and layouts; WS-A5's
+  version 4 already removed `actor_reference::STATE`.
 - **ADR-006.** Hook 6 delivered: grant classes with `TransactionLocal` declared, `Granted` orecs
   used by exclusive shared-storage grants, lease wait queues as managed waits (B.2, B.5, B.6); hook
   3's interceptable handler search used by the scope boundary (E.6), which M5's abort boundary
@@ -1253,13 +1477,15 @@ Evidence does.
 - **ADR-011.** Cheaper futures delivered by G; the boundary-verdict cache answered by G.4; the
   `ScopeIdx` placeholder replaced (A.1); binding snapshots for independent children (E.9).
 - **ADR-013.** The request constructors and value keys (B.1), the builder messages, the structured
-  façades' plan validation (B.7); open questions 1 and 3 answered.
+  façades' plan validation (B.7); open questions 1 and 3 answered, and 4 by `asReadOnlyCopy`
+  (F.7).
 - **ADR-015.** H3 built: acceptance under the tables' write lock with the affected principal's (the
   issuer's) caches flushed and the child handed over through H1, a world stop for shared-storage
   grants, return under the ledger and tables locks with the owner's wake; the visibility tests of
   M.3.
 - **ADR-017.** `#actorClosed` and occurrence-qualified roles (I); structured work in turns and E.2
-  step 6 (H).
+  step 6 (H), a fatal end of a turn included (D.6); WS-A5's owner question 2 answered: a reclaimed
+  actor's unsealed regions are retired without changing a verdict (G.3).
 
 ## Open questions (defaults apply until the owner decides)
 
@@ -1278,33 +1504,64 @@ The owner's questions:
    pools at run time needs dynamic worker sets in `mt-sched` whose design should follow a use
    (§27.4: an unsatisfiable configuration must be rejected). `#default` and `#secondary` stay the
    designators.
-5. **Rows with legs of later stages**: F-34.3-142 is tested at stage 4 for rows 1, 2, 4, 5 and 7,
-   with row 3's transactional leg in M5 and row 6's in M8; R-4.22.11-01's transactional rollback
-   leg comes in M6. The alternative is to re-stage the two rows.
-6. **The in-image compiler with `parallelCollect:`** moves from M4's corpus row to M7, where the
+5. **The in-image compiler with `parallelCollect:`** moves from M4's corpus row to M7, where the
    in-image compiler appears (F.7).
 
 Questions with defaults that need no decision unless a stream raises them:
 
-7. **Cell ranges of shared storage** (B.5): whole storage only; per-cell `Granted` orecs make ranges
+6. **Cell ranges of shared storage** (B.5): whole storage only; per-cell `Granted` orecs make ranges
    a registration change, not a layout change.
-8. **The pid space** (D.2): pids are `u32` and never reused; bulk operations make 4.29 × 10⁹
-   reachable in a long run. Default: admission fails with `ResourceExhausted` near the end of the
-   space; widening `Pid` is a later layout and API change.
-9. **Endpoint capacity and transfer collections** (F.5): one endpoint record per position;
+7. **Endpoint capacity and transfer collections** (F.5): one endpoint record per position;
    compacting them like invocations if a use needs more than `--ledger-endpoints`.
-10. **Persisting subdivision trees** (L): refused saves until a boot-time actor needs one.
-11. **The associative tree** (F.6): the fixed tree; regrouping within the contract when a
-    measurement shows a benefit.
-12. **Showing the accepted plan per task** (ADR-013 open question 2): not shown; the leases, which
+8. **Persisting subdivision trees** (L): refused saves until a boot-time actor needs one.
+9. **The associative tree** (F.6): the fixed tree; regrouping within the contract when a
+   measurement shows a benefit.
+10. **Showing the accepted plan per task** (ADR-013 open question 2): not shown; the leases, which
     carry the authority, are (K).
-13. **Deeply shareable composed plans** (ADR-013 open question 4): unchanged; a freeze primitive
-    or a value sequence of requests would make a composed plan a constant.
-14. **Writes under a lease take the slow path** (B.4 step 5): filling a large fresh Array costs a
-    table lookup and a store check per write. A cache whose hit admits stores of immediates and
-    reference-free values only would remove most of it; built when a corpus pattern shows the
-    cost.
-15. **Lendable storage lives in explicit regions**: a process's default region has no control, so
+11. **Writes under a lease take the slow path** (B.4 step 5, C.3): filling a large fresh Array,
+    by bytecode or by a primitive, costs a table lookup and a store check per write. A cache whose
+    hit admits stores of immediates and reference-free values only would remove most of it; built
+    when a corpus pattern shows the cost.
+12. **Lendable storage lives in explicit regions**: a process's default region has no control, so
     nothing in it can be registered or lent; the corpus teaches building lendable data in an
     `OwnedRegion` and lending `wholeRegionFootprint` read-only. A control for the default region
     would be a later addition.
+
+## Review and revision (2026-10-18)
+
+An independent review of the first draft (a04de1d) against the specification and the code found
+five defects and three underspecified points; WS-A5 (fd163e2) was merged first. What changed:
+
+1. **Fatal exits bypassed structured settlement.** New D.6: an owner that ends in `Step::Error`
+   cancels and settles its structured children, innermost scope first, before its leases return
+   and it settles `Failed`; a turn stays active through it (H). Quota and heap exhaustion under a
+   lease signal `ResourceExhausted` at every allocation site, with a reserved instance for heap
+   exhaustion (C.6).
+2. **Laundering through trusted primitive fills.** C.3 amends ADR-002's trusted-write rule: a
+   primitive that fills storage under a live `Fresh` subdivision (`shallowCopy` and its kind)
+   validates each stored reference; runtime-created objects go to the home region under any
+   selection (C.2); WS-A8 audits the primitives.
+3. **Results judged by domain.** `validate_result` judges by the invoker's authority, fresh
+   storage by subdivision ancestry up to a lease the invoker holds, so results built under
+   redelegated leases return (B.4, E.7, F.4).
+4. **Rows with later legs.** F-34.3-142 re-staged to 8 and R-4.22.11-01 to 6 through the matrix's
+   hand-maintained fields and `tools/spec_matrix.py` (M.1): 75 stage-4 rows, a gate over 173. The
+   owner's question on it is withdrawn. C-6-001's claim rests on D.6 (M.2).
+5. **Build order.** M4.0 lands the boundary signatures with interim verdicts, the authority
+   tables' map storage, the 48-bit `Pid` (decided, no longer open) and the `return_all` stub
+   (A.7); WS-A8 branches from A6.2; WS-F3 alone changes `settle_from` and `assemble`, WS-A6 fills
+   `return_all(holder)`, WS-A7 dispatches drivers in a function of its own (N).
+6. **Sequential lending** (B.7): validated and flushed at admission, one reusable lease record; a
+   later grant fails only by injection, at operation level.
+7. **Drivers** (G.1) claim only what they materialise at once and never hold claimed, unstarted
+   positions.
+8. **Joins** (E.5) do not accept a request whose owner was masked when the join began; repeated
+   joins stay cancellation points under §8.9's arbitration; row 7's fallback answers every
+   delivery (D.5).
+
+Notes taken: range-aware `resolve` and the structural refusals of borrowed storage (B.4, C.8);
+`parallelSort:` over read-only slice copies without a region (F.7, also answering ADR-013's open
+question 4); G.3 retires the regions of forgotten processes and reclaimed actors with one kind bit
+per tag, answering WS-A5's region finding without changing a verdict; G.4's levers of a re-armed
+native process per driver and a `Process` object created only when observed. The layout version
+becomes 5.

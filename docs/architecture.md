@@ -298,7 +298,12 @@ records of a scope record whose inline aggregate keeps K = 16 failures in aggreg
 parallel collections and reductions are compact operations whose invocations materialise lazily
 on the workers that run them, started by scheduler drivers. Every structured child polls its
 scope's sticky cancellation word, settles its leases before its outcome, and every join accepts
-the owner's cancellation without abandoning settlement (§8.9, §10.7).
+the owner's cancellation without abandoning settlement (§8.9, §10.7). No structured obligation
+ends abruptly: an owner that ends in a fatal error settles its structured children before it
+settles, and exhaustion under a lease is a catchable `ResourceExhausted`. Primitive fills of
+storage under a lease validate what they store, and a child's result is judged by the invoker's
+authority, fresh storage by lease ancestry. The regions of forgotten processes and reclaimed
+actors are retired, one kind bit per tag keeping every verdict unchanged.
 
 ## 5. Transactions (ADR-006)
 

@@ -1276,9 +1276,10 @@ id = "F-34.3-142"
 group = "Required illustrative outcome"
 text = "every exhaustion scenario in §27.6.10"
 source = "spec/foundation_specification.md:8322"
-stage = 4
+stage = 8
 tests = []
 status = "missing"
+notes = "Re-staged 4 -> 8 (ADR-018 review): every scenario of §27.6.10 includes row 3 (stage 5) and row 6 (stage 8). Rows 1 and 2 passed at stage 2; rows 4, 5 and 7 are stage 4 as X-27.6.10-04, -05 and -07."
 
 [[requirement]]
 id = "F-34.3-143"
@@ -2212,9 +2213,10 @@ id = "R-4.22.11-01"
 group = "normative-examples"
 text = "Required recursive corpus pattern: TreeBuilder with descendant allocation leases; depth exhaustion rejected before child acceptance; ordinary partial progress; transactional rollback"
 source = "spec/foundation_specification.md:2375"
-stage = 4
+stage = 6
 tests = []
 status = "missing"
+notes = "Re-staged 4 -> 6 (ADR-018 review): the pattern includes transactional rollback, which needs closed parallel transactions (§4.22.9). Its ordinary parts are stage 4 as E-33.6-12, -13 and -14."
 
 [[requirement]]
 id = "R-4.22.12.5-01"
