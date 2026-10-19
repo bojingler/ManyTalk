@@ -267,6 +267,7 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
     ),
     entry("floatArithmetic", E::Pure, numbers::float_arithmetic),
     entry("floatCompare", E::Pure, numbers::float_compare),
+    entry("numberCompare", E::Pure, numbers::number_compare),
     entry("floatFunction", E::Pure, numbers::float_function),
     entry("floatTruncated", E::Pure, numbers::float_truncated),
     entry("floatPrintString", E::Pure, numbers::float_print_string),
@@ -898,9 +899,10 @@ mod tests {
         // `codeModificationState` of ADR-014, the `collectGarbage` of M2 slice 2 for the H2
         // hand-over tests of ADR-015, the `classTableIncludes` of M2's exit, and ADR-016's
         // `exportProjectionFor` and `valueIsReferenceFree`; M2's `transcriptTake` was retired
-        // in M3, when the `Transcript` service actor took over the fan-out, ADR-017 J), the
-        // twelve `Web-*` host primitives and the twelve concurrency primitives of M2 slice 1.
-        assert_eq!(PRIMITIVES.len(), 129 + 12 + 12);
+        // in M3, when the `Transcript` service actor took over the fan-out, ADR-017 J; and
+        // `numberCompare`, the total numeric order of the Foundation's §1.8.4), the twelve
+        // `Web-*` host primitives and the twelve concurrency primitives of M2 slice 1.
+        assert_eq!(PRIMITIVES.len(), 130 + 12 + 12);
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();
         assert_eq!(registry.len(), PRIMITIVES.len());

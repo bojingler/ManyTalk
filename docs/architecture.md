@@ -23,7 +23,8 @@ mt-process             Process, segmented stacks, frames, cancellation, checkpoi
 mt-authority           domains, regions, footprints, leases, escrow, access barrier (consumes Quiescer)
 mt-ledger              admission records (children, endpoints, actors; lease and scope types from M4.0),
                        minimal failure representation, settlement walkers
-mt-values              descriptors, equality domains, completion, semantic =/hash
+mt-values              descriptors, equality domains, completion, semantic =/hash,
+                       == as representation identity, the numeric domain's total order
 mt-heap                shared heap, worker handles + TLABs, chunks, moving GC, safepoint handshake, IdTable, image I/O
 mt-core                Oop tagging, header layout, IDs, error categories
 mt-syntax → mt-compiler → mt-bytecode      (compiler side; mt-bytecode is shared with the runtime)

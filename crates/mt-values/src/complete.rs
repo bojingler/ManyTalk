@@ -100,7 +100,8 @@ impl Ctx {
             let den = self
                 .integer_of(heap, heap.slot(oop, 1))
                 .ok_or(CompletionError::InvalidFraction)?;
-            if den <= Integer::one() || num.gcd(&den) != Integer::one() {
+            // Lowest terms with a positive denominator; one is admitted (§1.5, §1.8.4).
+            if den < Integer::one() || num.gcd(&den) != Integer::one() {
                 return Err(CompletionError::InvalidFraction);
             }
             numeric_hash(

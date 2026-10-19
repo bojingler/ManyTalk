@@ -1090,6 +1090,21 @@ once 0.1.0 is cut at milestone M7.
 
 ### Changed
 
+- Value identity and the numeric domain follow the specification's revision of 2026-10-19
+  (ADR-001 amended). `==` on a value is representation identity
+  (`mt_values::representation_identical`): `1 == 1.0`, `0.0 == -0.0` and `1 == (Fraction
+  numerator: 1 denominator: 1)` are false, two separately built `(1/2)` or `2 raisedTo: 100`
+  are true, and so is a value and its copy across a boundary; it used to answer `=`. Every NaN is
+  stored as one canonical NaN, so `Float nan == (0.0 / 0.0)`. `Fraction numerator:denominator:`
+  keeps a denominator of 1 (`(1/1)` prints so, equals and hashes like 1, `isInteger` false), while
+  arithmetic and `Integer >> /` answer the canonical rational (`Fraction >> reduced`).
+  `< > <= >= max: min:` follow one total order for every pair of numbers, NaN above every other
+  number (`Float nan max: 1` is NaN, `Float nan <= Float nan` true); IEEE comparison is
+  `ieeeLessThan:` and `ieeeLessOrEqual:`, new beside `ieeeEquals:`, with `isNegativeZero`. New
+  primitive `numberCompare`; `floatCompare` and `integerCompare` compare any two numbers
+  exactly. `ValueEqualityTest` covers F-34.3-189, F-34.3-200 and F-34.3-201; one
+  `ReferenceFreeValueTest` assertion now expects equal values with different non-key fields not
+  to be `==`.
 - `tools/spec_matrix.py` keeps requirement identifiers stable across revisions of the
   specification (docs/conformance.md: "Identifiers never change meaning"): a bullet keeps the ID
   of the matrix row that carries its text, and a bullet a revision adds gets its family's next
@@ -1223,6 +1238,13 @@ once 0.1.0 is cut at milestone M7.
   out to its subscribers itself (ADR-008 M3 notes).
 
 ### Fixed
+
+- Mixed numeric comparisons converted their other operand to a Float, so `(1/3) >
+  0.3333333333333333` answered false although the two are not equal, `Float infinity > (2
+  raisedTo: 2000)` false, and `Float infinity negated < (2 raisedTo: 2000) negated` false; and
+  NaN compared false with everything, `Float nan <= Float nan` included, while `Float nan = Float
+  nan` is true. Comparisons are now exact for every pair and NaN has its place in the order
+  (the specification's revision of 2026-10-19, §1.8.4).
 
 - `parallelDo:` over a receiver that is not an Array — an `Interval`, an `OrderedCollection` —
   answered the snapshot Array instead of the receiver, the completion value the corpus defines
@@ -1389,3 +1411,15 @@ once 0.1.0 is cut at milestone M7.
   (stage 5), nested parallel collections in a transaction (stage 6, conditional on §3.1 item 3),
   two speculation cases (stage 7) and replay fidelity (stage 9). No requirement changed its
   identifier.
+- 2026-10-19 (second revision, drafted with the owner): value identity and the baseline numeric
+  domain. §1.1: `==` on values is representation identity — the same class with identical
+  completed representations; it implies `=`, not the converse (`1 == 1.0` and `0.0 == -0.0`
+  false). §1.2 defines identical representations by representations, never allocations, and
+  limits substitution and coalescing to them; §1.7.1 notes that values differing outside the
+  equality key are equal but not `==`. §1.5 names the IEEE protocol (`ieeeEquals:`,
+  `ieeeLessThan:`, `ieeeLessOrEqual:`, `isNaN`, `isInfinite`, `isNegativeZero`) and, in the
+  owner's words, makes `Fraction numerator: 1 denominator: 1` a Fraction of its own while
+  `Integer >> /` answers an Integer when exact. The new §1.8.4 states the numeric domain: exact
+  rational equality, `-0.0 = 0.0 = 0`, NaN equal to every NaN, hashes from the exact value, one
+  canonical NaN, and one total order consistent with `=` with NaN above every number. §34.3 gained
+  F-34.3-200 (representation identity) and F-34.3-201 (the total numeric order), both stage 1.

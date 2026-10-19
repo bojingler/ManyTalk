@@ -220,7 +220,7 @@ pub enum CompletionError {
     InvalidLargeInteger,
     /// A Float is not exactly one word.
     InvalidFloat,
-    /// A Fraction is not a reduced ratio of Integers with denominator above one.
+    /// A Fraction is not a ratio of Integers in lowest terms with a positive denominator.
     InvalidFraction,
 }
 
@@ -268,9 +268,9 @@ impl fmt::Display for CompletionError {
                 f.write_str("not a minimal LargeInteger encoding outside the SmallInteger range")
             }
             CompletionError::InvalidFloat => f.write_str("a Float is exactly one word"),
-            CompletionError::InvalidFraction => {
-                f.write_str("not a reduced Fraction of Integers with denominator above one")
-            }
+            CompletionError::InvalidFraction => f.write_str(
+                "not a Fraction of Integers in lowest terms with a positive denominator",
+            ),
         }
     }
 }

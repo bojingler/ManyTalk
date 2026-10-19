@@ -88,17 +88,15 @@ a == b
 
 is true exactly when both references denote the same identity object.
 
-For value objects:
+For value objects, `==` is **representation identity**:
 
 ```smalltalk
 a == b
 ```
 
-has the same result as:
+is true exactly when `a` and `b` are instances of the same class with identical completed representations (§1.2).
 
-```smalltalk
-a = b
-```
+Representation identity implies value equality: when `a == b`, also `a = b`. The converse does not hold. Equal values may differ in class or representation: `1 = 1.0` and `0.0 = -0.0` are true, while `1 == 1.0` and `0.0 == -0.0` are false (§1.8.4).
 
 For a value object:
 
@@ -146,9 +144,18 @@ Consequently:
 
 > Value equality does not imply equal classes or interchangeable reflective representations.
 
-An optimizer must not substitute one equal value for another where class, reflective fields, or protocol behavior would change.
+Representation identity (§1.1) observes these differences. Two values have identical representations when they are instances of the same class and:
 
-Physical coalescing is permitted only when all application-visible observations are preserved.
+- each representation field of one holds either a value whose representation is identical to that of the corresponding field of the other, or the same identity object;
+- the elements of a non-pointer representation, such as the bits of a number, the characters of a string, or the bytes of a byte sequence, are equal element for element, signs and special encodings included.
+
+The direct value-to-value acyclicity rule in §1.4 makes this comparison well-founded.
+
+Representation identity is defined by representations, never by allocations. Values constructed separately with identical representations are `==`. A value and any copy the runtime makes of it, for transfer, failure export, image save and restore, or physical coalescing, are `==`. Representation identity therefore exposes no allocation identity.
+
+An optimizer must not substitute one equal value for another where class, reflective fields, protocol behavior, or representation identity would change.
+
+Physical coalescing is permitted only when all application-visible observations are preserved, and therefore only between values with identical representations.
 
 ### 1.3 Value construction
 
@@ -191,15 +198,20 @@ Embedding a reference does not:
 
 The graph formed by direct value-to-value references is acyclic. Identity references terminate this construction check.
 
-### 1.5 Floating-point values
+### 1.5 Floating-point and Fraction values
 
-Floating-point values obey the value-equality contract.
+Floating-point values obey the value-equality contract through the baseline numeric domain (§1.8.4).
 
-In particular, NaN representation and equality must not make `=` non-reflexive.
+In particular, NaN representation and equality must not make `=` non-reflexive: every NaN is `=` to every NaN.
 
-Operations requiring IEEE numerical-comparison behavior use a separate protocol.
+Operations requiring IEEE numerical-comparison behavior use a separate protocol, which does not affect `=`, `hash`, or the ordering of §1.8.4:
 
-`Magnitude` provides ordering only for values whose domains support it.
+- `ieeeEquals:`, `ieeeLessThan:`, and `ieeeLessOrEqual:` compare as IEEE 754 does: a comparison involving a NaN is false, and `-0.0` compares equal to `0.0`;
+- `isNaN`, `isInfinite`, and `isNegativeZero` classify a value.
+
+`Magnitude` provides ordering only for values whose domains support it. The baseline numeric domain orders all its values (§1.8.4).
+
+`Integer>>/` answers an `Integer` when division is exact; `Fraction numerator:denominator:` constructs a lowest-terms fraction and permits denominator 1 as a representation. The Foundation's `(1/1)` is realized as `Fraction numerator: 1 denominator: 1`. Class-sensitive operations (`class`, `isInteger`, `printString`) are unaffected by cross-representation equality.
 
 ### 1.6 Immutable representation and shareability
 
@@ -241,7 +253,7 @@ A declaration establishes a runtime-protected value descriptor containing:
 - a fresh nominal equality domain;
 - supported declarative construction constraints.
 
-The default equality key contains every representation field in declaration order. Explicitly excluding a field is permitted: equal values may have different non-key fields, subject to §1.2’s prohibition on substituting observably different representations.
+The default equality key contains every representation field in declaration order. Explicitly excluding a field is permitted: equal values may have different non-key fields, subject to §1.2’s prohibition on substituting observably different representations. Such values are equal but not `==` (§1.1).
 
 Field names must be distinct. Key entries must identify declared fields and must not be repeated.
 
@@ -341,7 +353,7 @@ The domain must provide either:
 
 Registering independently supplied pairwise comparisons is insufficient. Agreement must hold across the whole domain, including transitivity through a third representation.
 
-Numeric domain rules must explicitly address signed zero, NaNs, exactness, and any other representation distinctions relevant to equality or hashing.
+Numeric domain rules must explicitly address signed zero, NaNs, exactness, and any other representation distinctions relevant to equality or hashing. The baseline numeric domain does so in §1.8.4.
 
 #### 1.8.3 Privileged installation
 
@@ -356,6 +368,37 @@ Admission of a new representation requires the same privileged validation. It mu
 An incompatible revision requires a new domain. Existing values retain their original domain and descriptor.
 
 An implementation need not expose exceptional-domain installation to applications.
+
+#### 1.8.4 The baseline numeric domain
+
+The baseline provides one exceptional domain for numbers. It admits integers, fractions, and IEEE 754 binary64 floating-point values, and it treats signed zero, NaNs, and exactness as follows.
+
+**Representations.** Each number has one representation of each admitted kind. An integer has one integer representation, whatever its magnitude. A fraction is in lowest terms with a positive denominator. Integer division answers an integer when the division is exact, while `Fraction numerator:denominator:` may construct a fraction with denominator 1, a representation of its own (§1.5). A floating-point value is its binary64 datum, and every NaN has one canonical NaN representation.
+
+**Equality.**
+
+| Values | Rule |
+|---|---|
+| Finite numbers | `=` when their exact rational values are equal: `1 = 1.0`, `(1/2) = 0.5`, and `1 = (Fraction numerator: 1 denominator: 1)` are true; `(1/3) = 0.3333333333333333` is false |
+| Zero | `-0.0 = 0.0` and `0.0 = 0` |
+| Infinities | each infinity is `=` to itself and to no other number |
+| NaN | every NaN is `=` to every NaN and to no other number |
+
+These rules make `=` reflexive, symmetric, and transitive across all admitted representations.
+
+**Hashing.** `hash` is derived from the exact rational value of a finite number, and from the kind of a special value (positive infinity, negative infinity, or NaN), so that `=` numbers have equal hashes: `1 hash = 1.0 hash`, `(1/2) hash = 0.5 hash`, and `0 hash = -0.0 hash`.
+
+**Representation identity** (§1.1) keeps apart what equality identifies across kinds and signs: `1 == 1.0`, `1 == (Fraction numerator: 1 denominator: 1)`, and `0.0 == -0.0` are false; `1 == 1`, `(1/2) == (1/2)`, and `Float nan == Float nan` are true.
+
+**Ordering.** `<`, `<=`, `>`, `>=`, `max:`, and `min:` follow one total order of the domain that is consistent with `=`:
+
+- finite numbers are ordered by their exact rational values, so `(1/3) > 0.3333333333333333`;
+- negative infinity is below every finite number, and positive infinity above every finite number;
+- every NaN is above every other number and equal to every NaN.
+
+For any two numbers, exactly one of `a < b`, `a = b`, and `b < a` holds. `-0.0 < 0.0` is false because the two are equal.
+
+IEEE 754 comparison remains available through the protocol of §1.5.
 
 ### 1.9 Construction and completion
 
@@ -8190,6 +8233,8 @@ Conformance testing must cover combinations, including:
 - joint validation of successful contributions, retained failures, and parent recovery at outer publication.
 - cross-class value equality (`1 = 1/1`) with class-sensitive and reflective operations (non-substitution);
 - NaN reflexivity of `=` and hash consistency for `-0.0`/`0.0`;
+- representation identity of values: `1 == 1.0` and `0.0 == -0.0` false, separately constructed values with identical representations `==`, and a value `==` to its transferred or reconstructed copy;
+- the total numeric order: exact comparison of fractions and floating-point values, infinities against integers beyond the floating-point range, NaN above every number, and `max:` and `min:` consistent with it;
 - identity hash observed inside a speculative attempt, then validated at acceptance;
 - borrow revocation racing an in-flight speculative access;
 - observing a cancelled future; observing a scope handle before `join`;

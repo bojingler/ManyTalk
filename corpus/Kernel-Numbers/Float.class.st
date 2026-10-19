@@ -1,9 +1,13 @@
 "I am an IEEE 754 binary64 number, an immediate value where the tagging scheme permits and a
-boxed value otherwise; both are one representation to the #numeric domain (spec §1.8). Value
-equality and hashing follow the domain contract in Number's comment: by the exact value the
-Float denotes, with 0.0 = -0.0 and every NaN equal to every NaN so that = stays reflexive
-(§1.5). The IEEE relation is ieeeEquals:. The four arithmetic operations and the comparisons are
-primitives that fail for a non-Float argument and then coerce through adaptToFloat:andSend:.
+boxed value otherwise; both are one representation to the #numeric domain (spec §1.8.4), and
+every NaN is the one canonical NaN. Value equality and hashing follow the domain contract in
+Number's comment: by the exact value the Float denotes, with 0.0 = -0.0 and every NaN equal to
+every NaN so that = stays reflexive (§1.5); == is representation identity, so 0.0 == -0.0 is
+false. The comparisons <, >, <= and >= are the domain's total order against any number, exact
+across representations, NaN above every other number; the IEEE relations are ieeeEquals:,
+ieeeLessThan: and ieeeLessOrEqual:, with isNaN, isInfinite and isNegativeZero. The four
+arithmetic operations are primitives that fail for a non-Float argument and then coerce through
+adaptToFloat:andSend:.
 The literals 1.5, 1.0e10 and 2r1.1e2 denote Floats; infinity, negativeInfinity and nan are
 class-side constants computed from them."
 Class {
@@ -77,24 +81,32 @@ Float >> abs [
 
 { #category : #comparing }
 Float >> < aNumber [
+	"The total order of the numeric domain against any number (§1.8.4); the primitive fails for
+	anything else."
 	<primitive: #floatCompare>
 	^ aNumber adaptToFloat: self andSend: #<
 ]
 
 { #category : #comparing }
 Float >> > aNumber [
+	"The total order of the numeric domain against any number (§1.8.4); the primitive fails for
+	anything else."
 	<primitive: #floatCompare>
 	^ aNumber adaptToFloat: self andSend: #>
 ]
 
 { #category : #comparing }
 Float >> <= aNumber [
+	"The total order of the numeric domain against any number (§1.8.4); the primitive fails for
+	anything else."
 	<primitive: #floatCompare>
 	^ aNumber adaptToFloat: self andSend: #<=
 ]
 
 { #category : #comparing }
 Float >> >= aNumber [
+	"The total order of the numeric domain against any number (§1.8.4); the primitive fails for
+	anything else."
 	<primitive: #floatCompare>
 	^ aNumber adaptToFloat: self andSend: #>=
 ]
@@ -104,6 +116,20 @@ Float >> ieeeEquals: aNumber [
 	"The IEEE 754 equality relation (§1.5), separate from value equality."
 	<primitive: #floatCompare>
 	^ aNumber isNumber and: [ self ieeeEquals: aNumber asFloat ]
+]
+
+{ #category : #comparing }
+Float >> ieeeLessThan: aNumber [
+	"The IEEE 754 relation < (§1.5): false when a NaN is involved; -0.0 is not below 0.0."
+	<primitive: #floatCompare>
+	^ self ieeeLessThan: aNumber asFloat
+]
+
+{ #category : #comparing }
+Float >> ieeeLessOrEqual: aNumber [
+	"The IEEE 754 relation <= (§1.5): false when a NaN is involved."
+	<primitive: #floatCompare>
+	^ self ieeeLessOrEqual: aNumber asFloat
 ]
 
 { #category : #'mathematical functions' }
@@ -155,6 +181,12 @@ Float >> isNaN [
 { #category : #testing }
 Float >> isInfinite [
 	^ (self ieeeEquals: Float infinity) or: [ self ieeeEquals: Float negativeInfinity ]
+]
+
+{ #category : #testing }
+Float >> isNegativeZero [
+	"Whether I am -0.0 (§1.5): IEEE-equal to zero, with 1.0 divided by me negative infinity."
+	^ (self ieeeEquals: 0.0) and: [ (1.0 / self) ieeeLessThan: 0.0 ]
 ]
 
 { #category : #testing }

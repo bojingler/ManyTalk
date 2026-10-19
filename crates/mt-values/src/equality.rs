@@ -48,8 +48,45 @@ pub(crate) enum Repr {
     Undeclared,
 }
 
+/// Representation identity (`identityEqual` for a value receiver, §1.1–1.2): the same word, or
+/// two completed values of the same class whose representations are identical — byte and word
+/// representations equal element for element (a Float's bits, so `0.0` and `-0.0` differ and the
+/// canonical NaN equals itself), and pointer fields pairwise the same identity object or
+/// identical values, every field, not only the equality key. §1.4's acyclicity makes the
+/// recursion terminate. Two different immediates are never identical: an immediate's encoding is
+/// its representation. Defined by representations, never by allocations, so a value and any copy
+/// the runtime makes of it are identical. Construction storage is identical only to itself.
+pub fn representation_identical(heap: &Heap, a: Oop, b: Oop) -> bool {
+    if a == b {
+        return true;
+    }
+    if !(a.is_reference() && b.is_reference()) {
+        return false;
+    }
+    let is_value = |o: Oop| heap.branch(o) == Branch::Value && heap.is_completed(o);
+    if !is_value(a) || !is_value(b) || heap.class_index(a) != heap.class_index(b) {
+        return false;
+    }
+    let format = heap.format(a);
+    if format != heap.format(b) {
+        return false;
+    }
+    match format {
+        Format::Bytes => heap.bytes(a) == heap.bytes(b),
+        Format::Words => {
+            heap.len(a) == heap.len(b)
+                && (0..heap.len(a)).all(|i| heap.word(a, i) == heap.word(b, i))
+        }
+        _ => {
+            heap.len(a) == heap.len(b)
+                && (0..heap.len(a))
+                    .all(|i| representation_identical(heap, heap.slot(a, i), heap.slot(b, i)))
+        }
+    }
+}
+
 impl Values {
-    /// Semantic equality (`semanticEqual`, and `identityEqual` for a value receiver, §1.1):
+    /// Semantic equality (`semanticEqual` for a value receiver, §1.1):
     /// identity objects by identity; operands from different branches or domains unequal;
     /// values of the same nominal domain componentwise over the key (value components by
     /// semantic equality, identity components by identity, immediates by value); numbers by

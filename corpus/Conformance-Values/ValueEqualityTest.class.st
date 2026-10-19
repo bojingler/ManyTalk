@@ -1,9 +1,10 @@
 "Conformance tests for the value block of spec §34.3 (rows F-34.3-047 to F-34.3-054, with
-F-34.3-189 and F-34.3-190 from the specification's revision of 2026-10-19): nominal domains,
-derived hashing, identity-bearing values, replaceable behaviour versus the protected semantic
-core, descriptor immutability, completion validation and the privileged numeric domain, whose
-equal values of different classes stay distinguishable. Each test names its rows with
-<conforms: 'ID'> pragmas."
+F-34.3-189, F-34.3-190, F-34.3-200 and F-34.3-201 from the specification's revisions of
+2026-10-19): nominal domains, derived hashing, identity-bearing values, replaceable behaviour
+versus the protected semantic core, descriptor immutability, completion validation, the
+baseline numeric domain (§1.8.4) — whose equal values of different classes stay
+distinguishable and whose order is total and exact — and representation identity (§1.1-1.2).
+Each test names its rows with <conforms: 'ID'> pragmas."
 Class {
 	#name : #ValueEqualityTest,
 	#superclass : #TestCase,
@@ -180,23 +181,103 @@ ValueEqualityTest >> testNumericRepresentationsAgree [
 { #category : #tests }
 ValueEqualityTest >> testEqualValuesOfOtherClassesAreNotSubstitutable [
 	<conforms: 'F-34.3-189'>
-	| pairs |
+	| one pairs |
 	"§34.3 'cross-class value equality (1 = 1/1) with class-sensitive and reflective operations
 	(non-substitution)' (§1.1: value equality does not imply equal classes or interchangeable
-	reflective representations; §1.8: the protected numeric domain). 1 / 1 is the integer 1 in the
-	kernel, so the cross-class pairs are an integer and the exactly equal Float, a Fraction and the
-	exactly equal Float, and a LargeInteger and its exact Float: each pair is equal and equally
-	hashed, and its class, its class tests and its printed form still tell the two apart."
-	self assert: 1 = (1 / 1).
+	reflective representations; §1.5: the specification's (1/1) is realized as Fraction
+	numerator: 1 denominator: 1, while Integer >> / answers 1; §1.8.4). Each pair is equal and
+	equally hashed, and its class, its class tests, its printed form and == still tell the two
+	apart."
+	one := Fraction numerator: 1 denominator: 1.
 	self assert: (1 / 1) class == SmallInteger.
-	pairs := Array with: 4 -> 4.0 with: (1 / 2) -> 0.5 with: (2 raisedTo: 64) -> (2 raisedTo: 64) asFloat.
+	self assert: one class == Fraction.
+	self assert: 1 isInteger.
+	self deny: one isInteger.
+	self assert: '(1/1)' equals: one printString.
+	pairs := Array
+		with: 1 -> one
+		with: 4 -> 4.0
+		with: (1 / 2) -> 0.5
+		with: (2 raisedTo: 64) -> (2 raisedTo: 64) asFloat.
 	pairs do: [ :pair |
 		self assert: pair key = pair value.
+		self assert: pair value = pair key.
 		self assert: pair key hash = pair value hash.
 		self deny: pair key class == pair value class.
+		self deny: pair key == pair value.
 		self deny: pair key printString = pair value printString ].
 	self assert: (4 isKindOf: Integer).
 	self deny: (4.0 isKindOf: Integer).
 	self assert: ((1 / 2) isKindOf: Fraction).
 	self deny: (0.5 isKindOf: Fraction)
 ]
+
+{ #category : #tests }
+ValueEqualityTest >> testRepresentationIdentityOfValues [
+	<conforms: 'F-34.3-200'>
+	| point keyed first second cell |
+	"§34.3 'representation identity of values: 1 == 1.0 and 0.0 == -0.0 false, separately
+	constructed values with identical representations ==, and a value == to its transferred or
+	reconstructed copy' (§1.1-1.2, §1.7.1, §1.8.4): for values, == compares class and
+	representation, never allocation. Values equal by a key that leaves a field out are not ==
+	when that field differs."
+	self deny: 1 == 1.0.
+	self deny: 0.0 == -0.0.
+	self deny: 1 == (Fraction numerator: 1 denominator: 1).
+	self assert: 1 == 1.
+	self assert: (2 raisedTo: 100) == (2 raisedTo: 100).
+	self assert: (1 / 2) == (1 / 2).
+	self assert: Float nan == (0.0 / 0.0).
+	self assert: 'text' , 'ual' == 'textual'.
+	point := ConformancePoint x: 1 y: 2.
+	self assert: point == (ConformancePoint x: 1 y: 2).
+	self deny: point == (ConformancePoint x: 1 y: 3).
+	keyed := ValueClass named: #ConformanceKeyed fields: #(key note) equalityKey: #(key).
+	first := keyed fromFields: #(1 #a).
+	second := keyed fromFields: #(1 #b).
+	self assert: first = second.
+	self assert: first hash = second hash.
+	self deny: first == second.
+	self assert: first == (keyed fromFields: #(1 #a)).
+	self assert: point == [ point ] future value.
+	self assert: point == [ ConformancePoint x: 1 y: 2 ] future value.
+	cell := SharedStorage size: 1 initial: nil.
+	cell at: 1 put: point.
+	self assert: point == (cell at: 1)
+]
+
+{ #category : #tests }
+ValueEqualityTest >> testTheNumericOrderIsTotalAndExact [
+	<conforms: 'F-34.3-201'>
+	| huge numbers |
+	"§34.3 'the total numeric order: exact comparison of fractions and floating-point values,
+	infinities against integers beyond the floating-point range, NaN above every number, and
+	max: and min: consistent with it' (§1.8.4). For every pair exactly one of <, = and > holds,
+	and <= is the negation of the reversed <."
+	huge := 2 raisedTo: 2000.
+	self assert: (1 / 3) > 0.3333333333333333.
+	self assert: 0.3333333333333333 < (1 / 3).
+	self assert: 0.1 > (1 / 10).
+	self assert: Float infinity > huge.
+	self assert: huge < Float infinity.
+	self assert: Float infinity negated < huge negated.
+	self assert: Float nan > Float infinity.
+	self assert: 1 < Float nan.
+	self assert: Float nan <= Float nan.
+	self deny: Float nan < Float nan.
+	self deny: -0.0 < 0.0.
+	self assert: -0.0 <= 0.
+	self assert: (Float nan max: 1) isNaN.
+	self assert: 1 equals: (Float nan min: 1).
+	self assert: (1 / 3) equals: ((1 / 3) max: 0.3333333333333333).
+	numbers := { 0. 1. -1. 1 / 3. 0.3333333333333333. 0.0. -0.0. Float nan. Float infinity.
+		Float infinity negated. huge. huge negated. Fraction numerator: 1 denominator: 1 }.
+	numbers do: [ :a |
+		numbers do: [ :b | | holding |
+			holding := (Array with: a < b with: a = b with: b < a) select: [ :each | each ].
+			self assert: 1 equals: holding size.
+			self assert: (a <= b) equals: (b < a) not.
+			self assert: (a max: b) = (b max: a).
+			self assert: (a min: b) = (b min: a) ] ]
+]
+

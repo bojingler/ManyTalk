@@ -40,7 +40,7 @@ Conventions:
 
 | Name | Receiver / arguments | Semantics | Failure | Effect |
 |---|---|---|---|---|
-| `identityEqual` | `Object >> == anObject` | true iff same identity object; for a value receiver, value equality (§1.1); false across branches. | never | pure |
+| `identityEqual` | `Object >> == anObject` | true iff same identity object; for a value receiver, representation identity (§1.1–1.2): the same class with identical completed representations, so `1 == 1.0` and `0.0 == -0.0` are false and two separately built `(1/2)` are true; false across branches. | never | pure |
 | `semanticEqual` | `Object >> = anObject` | Identity receiver: identity equality (a class may override `=` ordinarily). Value receiver: descriptor-driven equality (§1.7.3) or the privileged domain relation (§1.8), never dispatching to methods. | never | pure |
 | `semanticHash` | `Object >> hash` | Identity receiver: the identity hash. Value receiver: the definitive semantic hash cached at completion (§1.7.5). | never | pure |
 | `identityHash` | `Object >> identityHash` | The definitive identity hash (§2.2); equal to `hash` for values. | never | pure |
@@ -86,20 +86,24 @@ Conventions:
 | Name | Receiver / arguments | Semantics | Failure | Effect |
 |---|---|---|---|---|
 | `integerArithmetic` | `Integer >> + - * // \\ quo: rem: bitAnd: bitOr: bitXor: bitShift:` with an Integer argument | Exact arithmetic on any two Integers (SmallInteger or LargeInteger either side), result normalised (SmallInteger whenever it fits). `//` and `\\` floor, `quo:`/`rem:` truncate; `bitShift:` is arithmetic. Division selectors signal `ZeroDivide` for a zero argument. | argument not an Integer (body coerces) | pure |
-| `integerCompare` | `Integer >> < > <= >=` with an Integer argument | Exact ordering of two Integers. | argument not an Integer (body coerces) | pure |
+| `integerCompare` | `Integer >> < > <= >=` against any number | Exact ordering of two Integers; against a Fraction or Float the total order of the numeric domain (§1.8.4). | argument not a number | pure |
 | `integerAsFloat` | `Integer >> asFloat` | Nearest binary64, round to nearest even; ±infinity when out of range. | never | pure |
 | `smallIntegerMaxVal` | `SmallInteger class >> maxVal` | The largest immediate Integer (at least 2^60 - 1). | never | pure |
 | `floatArithmetic` | `Float >> + - * /` with a Float argument | IEEE 754 binary64 arithmetic, round to nearest even; `/` by zero answers an infinity or NaN. | argument not a Float (body coerces) | pure |
-| `floatCompare` | `Float >> < > <= >= ieeeEquals:` with a Float argument | IEEE comparisons: any comparison with a NaN is false; `ieeeEquals:` is IEEE `==` (`0.0 ieeeEquals: -0.0` true, NaN never equal). | argument not a Float (body coerces) | pure |
+| `floatCompare` | `Float >> < > <= >=` against any number; `Float >> ieeeEquals: ieeeLessThan: ieeeLessOrEqual:` with a Float argument | `< > <= >=`: the total order of the numeric domain (§1.8.4), exact across representations, every NaN above every other number and equal to every NaN. The `ieee` selectors: IEEE 754, a comparison involving a NaN false, `0.0 ieeeEquals: -0.0` true (§1.5). | `< > <= >=`: argument not a number; `ieee…`: argument not a Float (body converts it) | pure |
+| `numberCompare` | `Fraction >> < > <= >=` (any number against any number) | The total order of the numeric domain (§1.8.4), exact across representations. | an operand not a number | pure |
 | `floatFunction` | `Float >> sqrt exp ln sin cos arcTan` | The libm function named by the selector, correctly rounded where the platform provides it; NaN for domain errors. | never | pure |
 | `floatTruncated` | `Float >> truncated` | The Integer part toward zero, a LargeInteger when needed. | NaN or infinity | pure |
 | `floatPrintString` | `Float >> shortestPrintString` | Shortest decimal that round-trips (`1.0`, `0.1`, `1.0e100`, `-0.0`, `Infinity`, `-Infinity`, `NaN`), as a String. | never | pure |
 
-Domain contract implemented by `semanticEqual`/`semanticHash` for numbers (Number class comment):
-equality by exact mathematical value across SmallInteger, LargeInteger, Fraction and Float; a Float
-denotes the dyadic rational it holds; `0.0 = -0.0`; every NaN equals every NaN; infinities equal
-their own sign; hash derived from the canonical exact value (integer or reduced fraction), special
-values from their kind.
+Domain contract (§1.8.4) implemented by `semanticEqual`/`semanticHash`, the comparison primitives
+and `identityEqual` for numbers (Number class comment): equality by exact mathematical value across
+SmallInteger, LargeInteger, Fraction and Float; a Float denotes the dyadic rational it holds and
+every NaN is stored as the one canonical NaN; a Fraction is in lowest terms with a positive
+denominator, a denominator of 1 admitted (`Fraction numerator: 1 denominator: 1`, §1.5); `0.0 =
+-0.0 = 0`; every NaN equals every NaN; infinities equal their own sign; hash derived from the
+canonical exact value, special values from their kind; one total order consistent with `=`, NaN
+above every other number; `==` compares representations (`1 == 1.0` false).
 
 ## Text, symbols, bytes, characters
 

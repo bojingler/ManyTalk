@@ -211,3 +211,26 @@ run-time creation takes its tag from the budget — `OwnedRegion create`, a subr
 registration and a host's process refuse a spent budget before any effect — or from a tag credit
 an admission secured (a child's lazy home region, an actor's home region), so exhausting the
 space is a `ResourceExhausted`, never a wrapped or reissued tag.
+
+## Amendment (the Foundation's revision of 2026-10-19: representation identity, §1.8.4)
+
+The owner revised Foundation §1.1, §1.2, §1.5, §1.7.1 and added §1.8.4, the baseline numeric
+domain. No header word or format changes; what changes is what the runtime answers:
+
+- **`==` on values is representation identity** (§1.1–1.2): the same class with identical
+  completed representations — byte and word representations equal element for element, pointer
+  fields pairwise the same identity object or identical values, every field and not only the
+  equality key (`mt_values::representation_identical`, the `identityEqual` primitive). It used to
+  answer value equality. It is defined by representations, never by allocations, so a value and
+  any copy the runtime makes of it are `==`; `identityHash = hash` still holds for values, and
+  `==` implies `=`.
+- **Floats**: every NaN is stored as the one canonical quiet NaN (`canonical_float_bits`, at
+  allocation and for literals), so `Float nan == Float nan` and `==` never depends on a payload.
+  `0.0` and `-0.0` keep their bits: equal, hashing alike, not `==`.
+- **Fractions**: completion admits a denominator of 1 (`Fraction numerator: 1 denominator: 1`,
+  §1.5); its exact key is the Integer's, so it equals and hashes like it.
+- **Order**: `numeric_compare` is one total order consistent with `=` (§1.8.4), every NaN above
+  every other number. The comparison primitives answer it for any two numbers without coercing,
+  which fixed `(1/3) > 0.3333333333333333`, `Float infinity > (2 raisedTo: 2000)` and
+  `Float nan <= Float nan`.
+

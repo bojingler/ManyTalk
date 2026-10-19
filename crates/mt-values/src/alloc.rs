@@ -7,7 +7,7 @@ use mt_heap::{AllocError, AllocRequest, Heap, Roots};
 use crate::bigint::Integer;
 use crate::descriptor::CONSTRUCTION_TAG;
 use crate::error::ByteValueError;
-use crate::numeric::{Number, Rational};
+use crate::numeric::{Number, Rational, canonical_float_bits};
 use crate::{PrivilegedDomain, Values};
 
 /// Two root holders presented as one.
@@ -50,7 +50,7 @@ impl Values {
         Ok(oop)
     }
 
-    /// A completed Float holding `value`.
+    /// A completed Float holding `value`, every NaN as the canonical NaN (§1.8.4).
     pub fn alloc_float(
         &self,
         heap: &mut Heap,
@@ -66,7 +66,7 @@ impl Values {
                 .with_tag(CONSTRUCTION_TAG)
                 .in_class(AllocationClass::Application),
         )?;
-        heap.set_word(oop, 0, value.to_bits());
+        heap.set_word(oop, 0, canonical_float_bits(value));
         self.ctx()
             .complete_indexed(heap, oop)
             .expect("a one-word Float completes");

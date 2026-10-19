@@ -1851,7 +1851,9 @@ impl<'a, B: ImageBuilder> CodeLowerer<'a, B> {
             Literal::Float { value, .. } => {
                 let class = required(self.classes.float, "Float", "float literals")?;
                 self.stats.floats += 1;
-                Ok(self.b.value_words(class, &[value.to_bits()])?)
+                Ok(self
+                    .b
+                    .value_words(class, &[mt_values::canonical_float_bits(*value)])?)
             }
             Literal::ScaledDecimal { text, .. } => Err(LowerError::UnsupportedLiteral {
                 method: reference.to_string(),

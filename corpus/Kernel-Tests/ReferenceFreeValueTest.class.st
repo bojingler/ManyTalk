@@ -51,8 +51,9 @@ ReferenceFreeValueTest >> testCompletionRecordsTheMark [
 
 { #category : #tests }
 ReferenceFreeValueTest >> testEqualityAndHashingIgnoreTheMark [
-	"The equality key of the fixture is its payload: the two links are equal, hash alike and are
-	the same value (§1.1), although only one of them is reference-free."
+	"The equality key of the fixture is its payload: the two links are equal and hash alike,
+	although only one of them is reference-free. They are not == (§1.1, §1.7.1): their next fields,
+	outside the key, differ, so their representations do."
 	| marked unmarked |
 	marked := ReferenceFreeLinkFixture payload: 7 next: nil.
 	unmarked := ReferenceFreeLinkFixture payload: 7 next: (ReferenceFreeLinkFixture payload: Object next: nil).
@@ -60,7 +61,7 @@ ReferenceFreeValueTest >> testEqualityAndHashingIgnoreTheMark [
 	self deny: (RuntimeDiagnostics isReferenceFree: unmarked).
 	self assert: marked equals: unmarked.
 	self assert: marked hash equals: unmarked hash.
-	self assert: marked == unmarked
+	self deny: marked == unmarked
 ]
 
 { #category : #tests }

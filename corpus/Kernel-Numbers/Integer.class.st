@@ -31,10 +31,10 @@ Integer >> * aNumber [
 
 { #category : #arithmetic }
 Integer >> / aNumber [
-	"Exact division: an Integer when the division is exact, otherwise a reduced Fraction."
+	"Exact division: an Integer when the division is exact, otherwise a reduced Fraction (§1.5)."
 	aNumber isInteger ifFalse: [ ^ aNumber adaptToInteger: self andSend: #/ ].
 	aNumber isZero ifTrue: [ ^ (ZeroDivide dividend: self) signal ].
-	^ Fraction numerator: self denominator: aNumber
+	^ (Fraction numerator: self denominator: aNumber) reduced
 ]
 
 { #category : #arithmetic }

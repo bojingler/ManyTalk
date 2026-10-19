@@ -1,23 +1,33 @@
 "I am the abstract superclass of the numeric representations SmallInteger, LargeInteger,
-Fraction and Float. They form one privileged exceptional equality domain, #numeric (spec §1.8),
-whose contract is:
+Fraction and Float. They form the baseline numeric domain, #numeric (spec §1.8.4), whose
+contract is:
 
+- Representations: an Integer has one representation; a Fraction is in lowest terms with a
+  positive denominator, and Fraction numerator: 1 denominator: 1 is a Fraction of its own while
+  arithmetic and Integer >> / answer an Integer when exact (§1.5); a Float is its binary64
+  datum, every NaN the one canonical NaN.
 - Equality is equality of exact mathematical value across representations: 1 = 1.0, (1/2) = 0.5,
-  (2 raisedTo: 64) = (2 raisedTo: 64) asFloat, but (1/3) ~= (1/3) asFloat because the Float does
-  not denote one third exactly, and 0.1 ~= (1/10). A Float denotes the dyadic rational it holds.
-- Signed zero: 0.0 = -0.0 (same mathematical value); the sign is observable through sign and
-  printing but not through equality or hashing.
-- NaN: every NaN is equal to every NaN and to nothing else, so = is reflexive (§1.5); the IEEE
-  relation, where NaN is unequal to everything including itself, is ieeeEquals:. Infinities are
-  equal to the infinity of the same sign.
-- Hashing: derived from the canonical exact value (an integer, or a reduced fraction), so equal
-  numbers of different representations hash alike; NaN and the two infinities hash from their kind.
-- Ordering (<, >, <=, >=) is exact for finite numbers; comparisons involving NaN answer false.
+  1 = (Fraction numerator: 1 denominator: 1), (2 raisedTo: 64) = (2 raisedTo: 64) asFloat, but
+  (1/3) ~= (1/3) asFloat because the Float does not denote one third exactly, and 0.1 ~= (1/10).
+  A Float denotes the dyadic rational it holds.
+- Signed zero: 0.0 = -0.0 = 0 (same mathematical value); the sign is observable through ==,
+  isNegativeZero and printing but not through equality, hashing or the order.
+- NaN: every NaN is equal to every NaN and to nothing else, so = is reflexive (§1.5). Infinities
+  are equal to the infinity of the same sign.
+- Hashing: derived from the canonical exact value, so equal numbers of different
+  representations hash alike; NaN and the two infinities hash from their kind.
+- Representation identity (==, §1.1): 1 == 1.0 and 0.0 == -0.0 are false; 1 == 1, (1/2) ==
+  (1/2) and Float nan == Float nan are true.
+- Ordering (<, >, <=, >=, min:, max:) is one total order consistent with =: finite numbers by
+  exact value, the infinities around them, every NaN above every other number. The IEEE relations
+  — a comparison involving NaN false — are ieeeEquals:, ieeeLessThan: and ieeeLessOrEqual:, with
+  isNaN, isInfinite and isNegativeZero (§1.5).
 
 Admission of a representation to the domain is a privileged runtime operation; the corpus
 cannot add one. Arithmetic, printing and conversion are ordinary replaceable methods. Mixed
-representations coerce through adaptToInteger:andSend:, adaptToFraction:andSend: and
-adaptToFloat:andSend: (double dispatch from the failing primitive): Integer < Fraction < Float."
+arithmetic coerces through adaptToInteger:andSend:, adaptToFraction:andSend: and
+adaptToFloat:andSend: (double dispatch from the failing primitive): Integer < Fraction < Float.
+Mixed comparison does not coerce: the primitives compare exactly across representations."
 Class {
 	#name : #Number,
 	#superclass : #Magnitude,
@@ -133,6 +143,19 @@ Number >> ieeeEquals: aNumber [
 	^ aNumber isNumber and: [ self asFloat ieeeEquals: aNumber asFloat ]
 ]
 
+{ #category : #comparing }
+Number >> ieeeLessThan: aNumber [
+	"The IEEE 754 relation < over the nearest Floats (§1.5): false when a NaN is involved. A
+	separate protocol from <, which is the domain's total order."
+	^ self asFloat ieeeLessThan: aNumber asFloat
+]
+
+{ #category : #comparing }
+Number >> ieeeLessOrEqual: aNumber [
+	"The IEEE 754 relation <= over the nearest Floats (§1.5): false when a NaN is involved."
+	^ self asFloat ieeeLessOrEqual: aNumber asFloat
+]
+
 { #category : #testing }
 Number >> isNumber [
 	^ true
@@ -185,6 +208,12 @@ Number >> isNaN [
 
 { #category : #testing }
 Number >> isInfinite [
+	^ false
+]
+
+{ #category : #testing }
+Number >> isNegativeZero [
+	"Only a Float can be negative zero (§1.5)."
 	^ false
 ]
 

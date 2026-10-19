@@ -869,11 +869,16 @@ fn privileged_representations_are_validated_at_completion() {
         Err(CompletionError::InvalidFraction),
         "not reduced"
     );
-    assert_eq!(
-        fraction(&mut fx, small(2), small(1)),
-        Err(CompletionError::InvalidFraction),
-        "denominator one"
-    );
+    // A denominator of one is a representation of its own (§1.5), equal to its Integer by
+    // value and hashing alike, never identical to it (§1.1).
+    let two_over_one = fraction(&mut fx, small(2), small(1)).expect("denominator one");
+    assert!(fx.eq(two_over_one, small(2)) && fx.eq(small(2), two_over_one));
+    assert_eq!(fx.hash(two_over_one), fx.hash(small(2)));
+    assert!(!mt_values::representation_identical(
+        &fx.heap,
+        two_over_one,
+        small(2)
+    ));
     assert_eq!(
         fraction(&mut fx, small(1), small(-2)),
         Err(CompletionError::InvalidFraction),
@@ -996,18 +1001,13 @@ fn numeric_representations_agree() {
         for &b in &reps {
             assert_eq!(fx.eq(a, b), fx.eq(b, a), "symmetric {a:?} {b:?}");
             let order = numeric_compare(&number(&fx, a), &number(&fx, b));
+            // One total order consistent with equality (§1.8.4): equal numbers tie, unequal
+            // numbers — NaN included — are ordered.
             if fx.eq(a, b) {
                 assert_eq!(fx.hash(a), fx.hash(b), "{a:?} {b:?}");
-                assert!(
-                    order.is_none_or(|o| o.is_eq()),
-                    "equal numbers are not ordered {a:?} {b:?}"
-                );
+                assert!(order.is_eq(), "equal numbers tie {a:?} {b:?}");
             } else {
-                let nan = number(&fx, a).is_nan() || number(&fx, b).is_nan();
-                assert!(
-                    nan || order.is_some_and(|o| o.is_ne()),
-                    "unequal numbers are ordered {a:?} {b:?}"
-                );
+                assert!(order.is_ne(), "unequal numbers are ordered {a:?} {b:?}");
             }
             for &c in &reps {
                 if fx.eq(a, b) && fx.eq(b, c) {
@@ -1678,4 +1678,39 @@ fn completion_cost_benchmark() {
         median(nested),
         median(strings)
     );
+}
+
+#[test]
+fn representation_identity_follows_representations_not_allocations() {
+    // §1.1–1.2, §1.8.4: equal values of different classes or signs are not identical; values
+    // with identical representations are, however and wherever they were allocated.
+    let mut fx = Fx::new(8);
+    let k = fx.known;
+    let same = |fx: &Fx, a: Oop, b: Oop| mt_values::representation_identical(&fx.heap, a, b);
+    let small = |v: i64| Oop::small_integer(v).unwrap();
+    let one = fx.float(1.0);
+    assert!(
+        fx.eq(small(1), one) && !same(&fx, small(1), one),
+        "1 = 1.0, 1 ~~ 1.0"
+    );
+    let (zero, negative_zero) = (fx.float(0.0), fx.float(-0.0));
+    assert!(
+        fx.eq(zero, negative_zero) && !same(&fx, zero, negative_zero),
+        "0.0 ~~ -0.0"
+    );
+    let (half, other_half) = (fx.fraction(1, 2), fx.fraction(1, 2));
+    assert!(
+        half != other_half && same(&fx, half, other_half),
+        "two (1/2)s"
+    );
+    let (big, other_big) = (
+        fx.integer(&Integer::pow2(100)),
+        fx.integer(&Integer::pow2(100)),
+    );
+    assert!(big != other_big && same(&fx, big, other_big), "two 2^100s");
+    let (nan, other_nan) = (fx.float(f64::NAN), fx.float(-f64::NAN));
+    assert!(same(&fx, nan, other_nan), "one canonical NaN");
+    let one_over_one = fx.make(k.fraction, &[small(1), small(1)]).unwrap();
+    assert!(fx.eq(one_over_one, small(1)) && !same(&fx, one_over_one, small(1)));
+    assert!(same(&fx, small(7), small(7)) && !same(&fx, small(7), small(8)));
 }

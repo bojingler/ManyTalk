@@ -493,8 +493,8 @@ fn special_fast_path(interp: &Interpreter, s: SpecialSelector, a: Oop, b: Oop) -
     match s {
         S::Identical | S::NotIdentical => {
             // Equal words are always identical; two different immediates are always different;
-            // anything involving a heap object defers to `identityEqual` (value equality for
-            // completed values, §1.1).
+            // anything involving a heap object defers to `identityEqual` (representation
+            // identity for completed values, §1.1).
             let identical = if a == b {
                 true
             } else if a.is_immediate() && b.is_immediate() {

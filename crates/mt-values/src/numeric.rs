@@ -1,13 +1,18 @@
-//! The privileged numeric domain (§1.5, §1.8; `Number` class comment; `corpus/PRIMITIVES.md`
-//! "Numbers"): one domain-wide equality relation and hash over the four admitted
+//! The baseline numeric domain (§1.5, §1.8.4; `Number` class comment; `corpus/PRIMITIVES.md`
+//! "Numbers"): one domain-wide equality relation, hash and total order over the four admitted
 //! representations, plus the pure arithmetic the interpreter's `integerArithmetic`,
-//! `integerCompare`, `integerAsFloat`, `floatTruncated` and `floatPrintString` primitives call.
+//! `integerCompare`, `numberCompare`, `integerAsFloat`, `floatTruncated` and `floatPrintString`
+//! primitives call.
 //!
-//! # Domain contract
+//! # Domain contract (§1.8.4)
 //!
+//! - **Representations.** An Integer has one representation; a Fraction is `p/q` in lowest
+//!   terms with `q >= 1` — `Fraction numerator: 1 denominator: 1` is a Fraction of its own
+//!   (§1.5), while arithmetic answers an Integer when it is exact ([`Number::rational`]); a
+//!   Float is its binary64 datum, every NaN the one canonical NaN ([`canonical_float_bits`]).
 //! - **Exactness.** Every finite number denotes an exact rational: an Integer is `n/1`, a
-//!   Fraction is a reduced `p/q` with `q > 1`, and a Float denotes the dyadic rational its bits
-//!   hold. Equality is equality of that rational, so `1 = 1.0`, `(1/2) = 0.5`,
+//!   Fraction `p/q`, and a Float the dyadic rational its bits hold. Equality is equality of that
+//!   rational, so `1 = 1.0`, `(1/2) = 0.5`, `1 = (Fraction numerator: 1 denominator: 1)`,
 //!   `(2 raisedTo: 64) = (2 raisedTo: 64) asFloat`, but `(1/3) ~= (1/3) asFloat` and
 //!   `0.1 ~= (1/10)`.
 //! - **Signed zero.** `0.0` and `-0.0` denote the same rational: equal, same hash.
@@ -15,8 +20,9 @@
 //!   IEEE relation is [`ieee_equal`]. Each infinity equals only itself.
 //! - **Hashing.** From the canonical exact value ([`Exact`]): equal numbers of different
 //!   representations hash alike; NaN and the infinities hash from their kind.
-//! - **Ordering.** [`numeric_compare`] is exact for finite numbers and answers `None` when a
-//!   NaN is involved (every comparison with NaN is false).
+//! - **Ordering.** [`numeric_compare`] is one total order consistent with `=`: finite numbers
+//!   by exact value, the infinities below and above them, and every NaN above every other
+//!   number and equal to every NaN. The IEEE comparisons are a separate protocol (§1.5).
 //!
 //! The canonical-key construction ([`Number::exact`]) is what §1.8.2 asks of a domain: the laws
 //! (reflexivity, symmetry, transitivity, hash consistency) follow from the laws of `Exact`'s
@@ -29,7 +35,8 @@ use crate::bigint::{Integer, mul_pow2};
 use crate::domain::DomainId;
 use crate::hash::Mixer;
 
-/// A reduced fraction with denominator above one (the `Fraction` representation).
+/// A fraction in lowest terms with a positive denominator (the `Fraction` representation; a
+/// denominator of one is a representation of its own, §1.5).
 #[derive(Clone, PartialEq, Eq, Hash, Debug)]
 pub struct Rational {
     num: Integer,
@@ -37,9 +44,10 @@ pub struct Rational {
 }
 
 impl Rational {
-    /// Builds from parts already known to be reduced with `den > 1` (a completed Fraction).
+    /// Builds from parts already known to be in lowest terms with `den >= 1` (a completed
+    /// Fraction).
     pub(crate) fn from_normalized(num: Integer, den: Integer) -> Rational {
-        debug_assert!(den > Integer::one());
+        debug_assert!(den >= Integer::one());
         debug_assert!(num.gcd(&den) == Integer::one());
         Rational { num, den }
     }
@@ -49,7 +57,7 @@ impl Rational {
         &self.num
     }
 
-    /// The denominator (above one).
+    /// The denominator (positive).
     pub fn denominator(&self) -> &Integer {
         &self.den
     }
@@ -60,7 +68,7 @@ impl Rational {
 pub enum Number {
     /// A SmallInteger or LargeInteger.
     Integer(Integer),
-    /// A reduced Fraction.
+    /// A Fraction in lowest terms.
     Fraction(Rational),
     /// A Float (IEEE 754 binary64).
     Float(f64),
@@ -162,7 +170,8 @@ fn rational_to_f64(num: &Integer, den: &Integer) -> f64 {
 
 impl Number {
     /// The canonical rational `num / den` as a Number: an Integer when `den` divides `num`,
-    /// otherwise a reduced Fraction with positive denominator (Fraction normalisation).
+    /// otherwise a reduced Fraction with positive denominator — what arithmetic and
+    /// `Integer >> /` answer (§1.5).
     pub fn rational(num: Integer, den: Integer) -> Result<Number, ArithmeticError> {
         if den.is_zero() {
             return Err(ArithmeticError::ZeroDivide);
@@ -212,6 +221,16 @@ pub fn ieee_equal(a: f64, b: f64) -> bool {
     a == b
 }
 
+/// The bits a Float holds (§1.8.4): the datum's own, except that every NaN becomes the one
+/// canonical quiet NaN, so representation identity never depends on a NaN's payload.
+pub fn canonical_float_bits(f: f64) -> u64 {
+    if f.is_nan() {
+        f64::NAN.to_bits()
+    } else {
+        f.to_bits()
+    }
+}
+
 /// Nearest binary64 of an Integer, round to nearest even, ±infinity when out of range
 /// (`integerAsFloat`).
 pub fn integer_as_float(i: &Integer) -> f64 {
@@ -230,31 +249,33 @@ pub fn numeric_equal(a: &Number, b: &Number) -> bool {
         (Number::Integer(x), Number::Integer(y)) => x == y,
         (Number::Float(x), Number::Float(y)) => (x.is_nan() && y.is_nan()) || x == y,
         (Number::Fraction(x), Number::Fraction(y)) => x == y,
-        (Number::Integer(_), Number::Fraction(_)) | (Number::Fraction(_), Number::Integer(_)) => {
-            false
-        }
         (Number::Integer(i), Number::Float(f)) | (Number::Float(f), Number::Integer(i)) => {
             f.is_finite() && f.fract() == 0.0 && Integer::from_f64_trunc(*f).as_ref() == Some(i)
         }
-        (Number::Fraction(_), Number::Float(f)) | (Number::Float(f), Number::Fraction(_)) => {
-            f.is_finite() && f.fract() != 0.0 && a.exact() == b.exact()
-        }
+        // A Fraction against an Integer or a Float: by exact value, a denominator-1 Fraction
+        // equal to its Integer and to an integral Float (§1.5, §1.8.4).
+        _ => a.exact() == b.exact(),
     }
 }
 
-/// Exact ordering; `None` when either operand is NaN.
-pub fn numeric_compare(a: &Number, b: &Number) -> Option<Ordering> {
+/// The total order of the domain (§1.8.4), consistent with [`numeric_equal`]: finite numbers by
+/// exact value, `-0.0` equal to `0.0`, negative infinity below and positive infinity above every
+/// finite number, and every NaN above every other number and equal to every NaN. The IEEE
+/// comparisons (`ieeeLessThan:` and its kin, §1.5) are a separate protocol.
+pub fn numeric_compare(a: &Number, b: &Number) -> Ordering {
     match (a, b) {
-        (Number::Integer(x), Number::Integer(y)) => Some(x.cmp(y)),
-        (Number::Float(x), Number::Float(y)) => x.partial_cmp(y),
+        (Number::Integer(x), Number::Integer(y)) => x.cmp(y),
+        (Number::Float(x), Number::Float(y)) if !x.is_nan() && !y.is_nan() => {
+            x.partial_cmp(y).expect("two non-NaN floats are ordered")
+        }
         _ => match (a.exact(), b.exact()) {
-            (Exact::NaN, _) | (_, Exact::NaN) => None,
-            (Exact::Rational(p1, q1), Exact::Rational(p2, q2)) => {
-                Some((&p1 * &q2).cmp(&(&p2 * &q1)))
-            }
-            (x, y) if x == y => Some(Ordering::Equal),
-            (Exact::NegativeInfinity, _) | (_, Exact::PositiveInfinity) => Some(Ordering::Less),
-            _ => Some(Ordering::Greater),
+            (Exact::NaN, Exact::NaN) => Ordering::Equal,
+            (Exact::NaN, _) => Ordering::Greater,
+            (_, Exact::NaN) => Ordering::Less,
+            (Exact::Rational(p1, q1), Exact::Rational(p2, q2)) => (&p1 * &q2).cmp(&(&p2 * &q1)),
+            (x, y) if x == y => Ordering::Equal,
+            (Exact::NegativeInfinity, _) | (_, Exact::PositiveInfinity) => Ordering::Less,
+            _ => Ordering::Greater,
         },
     }
 }
@@ -407,6 +428,15 @@ mod tests {
         Number::Float(f)
     }
 
+    /// A Fraction kept in lowest terms with whatever denominator, `n/1` included (§1.5:
+    /// `Fraction numerator: 1 denominator: 1`).
+    fn unreduced(n: i64, d: i64) -> Number {
+        Number::Fraction(Rational::from_normalized(
+            Integer::from_i64(n),
+            Integer::from_i64(d),
+        ))
+    }
+
     #[test]
     fn exact_cross_representation_equality() {
         assert!(numeric_equal(&int(1), &fl(1.0)));
@@ -506,60 +536,93 @@ mod tests {
     }
 
     #[test]
-    fn ordering_is_exact_and_nan_is_unordered() {
-        assert_eq!(numeric_compare(&int(1), &fl(1.5)), Some(Ordering::Less));
-        // The double nearest to one third lies below it.
-        assert_eq!(
-            numeric_compare(&frac(1, 3), &fl(1.0 / 3.0)),
-            Some(Ordering::Greater)
-        );
-        // 2/3 rounds down as well; 1/10 rounds up (0.1 > 1/10).
-        assert_eq!(
-            numeric_compare(&frac(2, 3), &fl(2.0 / 3.0)),
-            Some(Ordering::Greater)
-        );
-        assert_eq!(
-            numeric_compare(&frac(1, 10), &fl(0.1)),
-            Some(Ordering::Less)
-        );
-        assert_eq!(
-            numeric_compare(&fl(0.1), &frac(1, 10)),
-            Some(Ordering::Greater)
-        );
-        assert_eq!(
-            numeric_compare(&fl(0.5), &frac(1, 2)),
-            Some(Ordering::Equal)
-        );
-        assert_eq!(numeric_compare(&fl(f64::NAN), &int(1)), None);
-        assert_eq!(numeric_compare(&int(1), &fl(f64::NAN)), None);
-        assert_eq!(
-            numeric_compare(&fl(f64::NEG_INFINITY), &int(1)),
-            Some(Ordering::Less)
-        );
-        assert_eq!(
-            numeric_compare(&fl(f64::INFINITY), &frac(1, 2)),
-            Some(Ordering::Greater)
-        );
-        assert_eq!(
-            numeric_compare(&frac(1, 2), &fl(f64::INFINITY)),
-            Some(Ordering::Less)
-        );
+    fn ordering_is_exact_total_and_puts_nan_last() {
+        use Ordering::{Equal, Greater, Less};
+        assert_eq!(numeric_compare(&int(1), &fl(1.5)), Less);
+        // The double nearest to one third lies below it; 2/3 rounds down as well; 1/10 rounds up
+        // (0.1 > 1/10).
+        assert_eq!(numeric_compare(&frac(1, 3), &fl(1.0 / 3.0)), Greater);
+        assert_eq!(numeric_compare(&frac(2, 3), &fl(2.0 / 3.0)), Greater);
+        assert_eq!(numeric_compare(&frac(1, 10), &fl(0.1)), Less);
+        assert_eq!(numeric_compare(&fl(0.1), &frac(1, 10)), Greater);
+        assert_eq!(numeric_compare(&fl(0.5), &frac(1, 2)), Equal);
+        assert_eq!(numeric_compare(&fl(-0.0), &fl(0.0)), Equal);
+        assert_eq!(numeric_compare(&fl(-0.0), &int(0)), Equal);
+        // NaN is above every other number and equal to every NaN (§1.8.4).
+        assert_eq!(numeric_compare(&fl(f64::NAN), &int(1)), Greater);
+        assert_eq!(numeric_compare(&int(1), &fl(f64::NAN)), Less);
+        assert_eq!(numeric_compare(&fl(f64::INFINITY), &fl(f64::NAN)), Less);
+        assert_eq!(numeric_compare(&fl(f64::NAN), &fl(-f64::NAN)), Equal);
+        assert_eq!(numeric_compare(&fl(f64::NEG_INFINITY), &int(1)), Less);
+        assert_eq!(numeric_compare(&fl(f64::INFINITY), &frac(1, 2)), Greater);
+        assert_eq!(numeric_compare(&frac(1, 2), &fl(f64::INFINITY)), Less);
         assert_eq!(
             numeric_compare(&fl(f64::INFINITY), &fl(f64::INFINITY)),
-            Some(Ordering::Equal)
+            Equal
         );
         assert_eq!(
             numeric_compare(&Number::Integer(Integer::pow2(64)), &fl(1e19)),
-            Some(Ordering::Greater)
+            Greater
         );
+        // Integers beyond the floating-point range stay between the infinities.
+        let huge = Number::Integer(Integer::pow2(2000));
+        assert_eq!(numeric_compare(&fl(f64::INFINITY), &huge), Greater);
+        assert_eq!(numeric_compare(&huge, &fl(f64::INFINITY)), Less);
+        assert_eq!(numeric_compare(&fl(f64::NEG_INFINITY), &huge), Less);
         assert_eq!(
             numeric_compare(&fl(f64::NEG_INFINITY), &fl(f64::NEG_INFINITY)),
-            Some(Ordering::Equal)
+            Equal
         );
         assert_eq!(
             numeric_compare(&fl(f64::NEG_INFINITY), &fl(f64::INFINITY)),
-            Some(Ordering::Less)
+            Less
         );
+        // Consistent with equality and total: exactly one of <, =, > for every pair.
+        let numbers = [
+            int(0),
+            int(1),
+            int(-1),
+            frac(1, 3),
+            fl(1.0 / 3.0),
+            fl(0.0),
+            fl(-0.0),
+            fl(f64::NAN),
+            fl(f64::INFINITY),
+            fl(f64::NEG_INFINITY),
+            huge.clone(),
+            unreduced(1, 1),
+        ];
+        for a in &numbers {
+            for b in &numbers {
+                let order = numeric_compare(a, b);
+                assert_eq!(order == Equal, numeric_equal(a, b), "{a:?} vs {b:?}");
+                assert_eq!(order.reverse(), numeric_compare(b, a), "{a:?} vs {b:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_denominator_one_fraction_is_its_integer_by_value() {
+        let one = unreduced(1, 1);
+        assert!(numeric_equal(&one, &int(1)) && numeric_equal(&int(1), &one));
+        assert!(numeric_equal(&one, &fl(1.0)) && numeric_equal(&fl(1.0), &one));
+        assert!(!numeric_equal(&one, &int(2)) && !numeric_equal(&one, &frac(1, 2)));
+        assert_eq!(numeric_hash(&one, 7), numeric_hash(&int(1), 7));
+        assert_eq!(numeric_hash(&one, 7), numeric_hash(&fl(1.0), 7));
+    }
+
+    #[test]
+    fn every_nan_has_one_representation() {
+        assert_eq!(
+            canonical_float_bits(f64::NAN),
+            canonical_float_bits(-f64::NAN)
+        );
+        assert_eq!(
+            canonical_float_bits(f64::NAN),
+            canonical_float_bits(f64::from_bits(0x7FF0_0000_0000_0001))
+        );
+        assert_ne!(canonical_float_bits(0.0), canonical_float_bits(-0.0));
+        assert_eq!(canonical_float_bits(1.5), 1.5f64.to_bits());
     }
 
     #[test]

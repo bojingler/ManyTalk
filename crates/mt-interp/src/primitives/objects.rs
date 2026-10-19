@@ -25,8 +25,24 @@ fn is_completed_value(heap: &Heap, oop: Oop) -> bool {
     oop.is_reference() && heap.branch(oop) == Branch::Value && heap.is_completed(oop)
 }
 
-/// `Object >> ==`: identity for identity objects, value equality for value receivers (§1.1).
+/// `Object >> ==`: identity for identity objects, representation identity for value receivers
+/// (§1.1–1.2): the same class with identical completed representations, so `1 == 1.0` and
+/// `0.0 == -0.0` are false while separately built `(1/2)`s are identical
+/// (`mt_values::representation_identical`).
 pub fn identity_equal(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let (a, b) = (call.receiver(process), call.arg(process, 0));
+    let identical = a == b || mt_values::representation_identical(heap, a, b);
+    ret(interp.boolean(identical))
+}
+
+/// `Object >> =`: identity equality for identity receivers, descriptor-driven equality or the
+/// numeric domain's relation for values (§1.7.3, §1.8.4).
+pub fn semantic_equal(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
@@ -37,17 +53,6 @@ pub fn identity_equal(
         || ((a.is_immediate() || is_completed_value(heap, a))
             && interp.values.semantic_equal(heap, a, b));
     ret(interp.boolean(equal))
-}
-
-/// `Object >> =`: identity equality for identity receivers, descriptor-driven equality for
-/// values (§1.7.3).
-pub fn semantic_equal(
-    interp: &mut Interpreter,
-    heap: &mut Heap,
-    process: &mut Process,
-    call: &PrimCall,
-) -> Out {
-    identity_equal(interp, heap, process, call)
 }
 
 /// `Object >> hash`: the identity hash, which is the semantic hash for completed values

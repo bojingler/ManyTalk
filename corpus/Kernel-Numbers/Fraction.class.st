@@ -1,9 +1,12 @@
-"I am an exact rational number with an Integer numerator and a positive Integer denominator
-greater than 1, in lowest terms. The class-side constructor numerator:denominator: reduces,
-normalises the sign and answers an Integer when the division is exact, so a completed Fraction
-is always canonical: the #numeric domain compares and hashes it by exact value (spec §1.8),
-and (1/2) = 0.5 while (1/3) ~= (1/3) asFloat. The two fields are my representation; the
-runtime, not the field list, defines my equality."
+"I am an exact rational number with an Integer numerator and a positive Integer denominator,
+in lowest terms. The class-side constructor numerator:denominator: reduces and normalises the
+sign, and keeps a denominator of 1 as a representation of its own: Fraction numerator: 1
+denominator: 1 is a Fraction, equal and equally hashed to 1 but not == to it, and its class,
+isInteger and printString stay a Fraction's (spec §1.5, §1.8.4). Arithmetic, and Integer >> /,
+answer the canonical rational instead: an Integer when the result is exact (reduced). The #numeric
+domain compares, hashes and orders me by exact value: (1/2) = 0.5, (1/3) ~= (1/3) asFloat and
+(1/3) > (1/3) asFloat. The two fields are my representation; the runtime, not the field list,
+defines my equality."
 Class {
 	#name : #Fraction,
 	#superclass : #Number,
@@ -15,15 +18,15 @@ Class {
 
 { #category : #'instance creation' }
 Fraction class >> numerator: n denominator: d [
-	"The canonical rational n/d: an Integer when exact, otherwise a reduced Fraction with a
-	positive denominator."
+	"The Fraction n/d in lowest terms with a positive denominator; a denominator of 1 stays a
+	Fraction (§1.5). Integer >> / and the arithmetic answer the canonical rational through
+	reduced."
 	| gcd var num var den |
 	d isZero ifTrue: [ ^ (ZeroDivide dividend: n) signal ].
 	gcd := n gcd: d.
 	num := n // gcd.
 	den := d // gcd.
 	den < 0 ifTrue: [ num := num negated. den := den negated ].
-	den = 1 ifTrue: [ ^ num ].
 	^ self basicNew setNumerator: num denominator: den; complete
 ]
 
@@ -46,49 +49,75 @@ Fraction >> setNumerator: n denominator: d [
 { #category : #arithmetic }
 Fraction >> + aNumber [
 	aNumber isFraction ifFalse: [ ^ aNumber adaptToFraction: self andSend: #+ ].
-	^ Fraction
+	^ (Fraction
 		numerator: numerator * aNumber denominator + (aNumber numerator * denominator)
-		denominator: denominator * aNumber denominator
+		denominator: denominator * aNumber denominator) reduced
 ]
 
 { #category : #arithmetic }
 Fraction >> - aNumber [
 	aNumber isFraction ifFalse: [ ^ aNumber adaptToFraction: self andSend: #- ].
-	^ Fraction
+	^ (Fraction
 		numerator: numerator * aNumber denominator - (aNumber numerator * denominator)
-		denominator: denominator * aNumber denominator
+		denominator: denominator * aNumber denominator) reduced
 ]
 
 { #category : #arithmetic }
 Fraction >> * aNumber [
 	aNumber isFraction ifFalse: [ ^ aNumber adaptToFraction: self andSend: #* ].
-	^ Fraction
+	^ (Fraction
 		numerator: numerator * aNumber numerator
-		denominator: denominator * aNumber denominator
+		denominator: denominator * aNumber denominator) reduced
 ]
 
 { #category : #arithmetic }
 Fraction >> / aNumber [
 	aNumber isFraction ifFalse: [ ^ aNumber adaptToFraction: self andSend: #/ ].
-	^ Fraction
+	^ (Fraction
 		numerator: numerator * aNumber denominator
-		denominator: denominator * aNumber numerator
+		denominator: denominator * aNumber numerator) reduced
 ]
 
 { #category : #arithmetic }
 Fraction >> negated [
-	^ Fraction numerator: numerator negated denominator: denominator
+	^ (Fraction numerator: numerator negated denominator: denominator) reduced
 ]
 
 { #category : #arithmetic }
 Fraction >> reciprocal [
-	^ Fraction numerator: denominator denominator: numerator
+	^ (Fraction numerator: denominator denominator: numerator) reduced
+]
+
+{ #category : #converting }
+Fraction >> reduced [
+	"The canonical rational I denote: the Integer when my denominator is 1, otherwise myself.
+	Arithmetic answers it (§1.5)."
+	^ denominator = 1 ifTrue: [ numerator ] ifFalse: [ self ]
 ]
 
 { #category : #comparing }
 Fraction >> < aNumber [
-	aNumber isFraction ifFalse: [ ^ aNumber adaptToFraction: self andSend: #< ].
-	^ numerator * aNumber denominator < (aNumber numerator * denominator)
+	"The total order of the numeric domain against any number (§1.8.4)."
+	<primitive: #numberCompare>
+	^ aNumber adaptToFraction: self andSend: #<
+]
+
+{ #category : #comparing }
+Fraction >> > aNumber [
+	<primitive: #numberCompare>
+	^ aNumber adaptToFraction: self andSend: #>
+]
+
+{ #category : #comparing }
+Fraction >> <= aNumber [
+	<primitive: #numberCompare>
+	^ aNumber adaptToFraction: self andSend: #<=
+]
+
+{ #category : #comparing }
+Fraction >> >= aNumber [
+	<primitive: #numberCompare>
+	^ aNumber adaptToFraction: self andSend: #>=
 ]
 
 { #category : #testing }
@@ -115,10 +144,10 @@ Fraction >> adaptToInteger: anInteger andSend: aSelector [
 	and loop)."
 	| scaled |
 	scaled := anInteger * denominator.
-	aSelector = #+ ifTrue: [ ^ Fraction numerator: scaled + numerator denominator: denominator ].
-	aSelector = #- ifTrue: [ ^ Fraction numerator: scaled - numerator denominator: denominator ].
-	aSelector = #* ifTrue: [ ^ Fraction numerator: anInteger * numerator denominator: denominator ].
-	aSelector = #/ ifTrue: [ ^ Fraction numerator: scaled denominator: numerator ].
+	aSelector = #+ ifTrue: [ ^ (Fraction numerator: scaled + numerator denominator: denominator) reduced ].
+	aSelector = #- ifTrue: [ ^ (Fraction numerator: scaled - numerator denominator: denominator) reduced ].
+	aSelector = #* ifTrue: [ ^ (Fraction numerator: anInteger * numerator denominator: denominator) reduced ].
+	aSelector = #/ ifTrue: [ ^ (Fraction numerator: scaled denominator: numerator) reduced ].
 	aSelector = #< ifTrue: [ ^ scaled < numerator ].
 	aSelector = #> ifTrue: [ ^ scaled > numerator ].
 	aSelector = #<= ifTrue: [ ^ scaled <= numerator ].
@@ -133,10 +162,10 @@ Fraction >> performWithInteger: aSelector with: anInteger [
 	"self aSelector anInteger, computed exactly (see adaptToInteger:andSend:)."
 	| scaled |
 	scaled := anInteger * denominator.
-	aSelector = #+ ifTrue: [ ^ Fraction numerator: numerator + scaled denominator: denominator ].
-	aSelector = #- ifTrue: [ ^ Fraction numerator: numerator - scaled denominator: denominator ].
-	aSelector = #* ifTrue: [ ^ Fraction numerator: numerator * anInteger denominator: denominator ].
-	aSelector = #/ ifTrue: [ ^ Fraction numerator: numerator denominator: scaled ].
+	aSelector = #+ ifTrue: [ ^ (Fraction numerator: numerator + scaled denominator: denominator) reduced ].
+	aSelector = #- ifTrue: [ ^ (Fraction numerator: numerator - scaled denominator: denominator) reduced ].
+	aSelector = #* ifTrue: [ ^ (Fraction numerator: numerator * anInteger denominator: denominator) reduced ].
+	aSelector = #/ ifTrue: [ ^ (Fraction numerator: numerator denominator: scaled) reduced ].
 	aSelector = #< ifTrue: [ ^ numerator < scaled ].
 	aSelector = #> ifTrue: [ ^ numerator > scaled ].
 	aSelector = #<= ifTrue: [ ^ numerator <= scaled ].

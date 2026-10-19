@@ -5,7 +5,8 @@ and ordinary subclass creation cannot create a third one.
 The four entry points ==, =, hash and identityHash are primitives. For a value receiver they
 are protected operations (§1.7.4): the runtime answers from the value descriptor and never
 dispatches to a replaceable method, so an ordinary override of = or hash in a value class is
-rejected before effect (§28.3). Identity classes may define additional equality within the
+rejected before effect (§28.3). For values, == is representation identity and implies =; equal
+values of different classes or representations are not == (§1.1). Identity classes may define additional equality within the
 identity branch by overriding = and hash; == and identityHash stay protected everywhere.
 
 Reflective access (instVarAt:, instVarAt:put:, basicAt:, basicAt:put:) goes through the access
@@ -25,7 +26,9 @@ Class {
 { #category : #comparing }
 Object >> == anObject [
 	"Answer whether the receiver and the argument are the same object (spec §1.1). For a value
-	receiver the primitive answers value equality; across the two branches it answers false."
+	receiver the primitive answers representation identity: the same class with identical
+	completed representations, so 1 == 1.0 and 0.0 == -0.0 are false while two separately built
+	(1/2)s are identical (§1.2). Across the two branches it answers false."
 	<primitive: #identityEqual>
 	self primitiveFailed
 ]

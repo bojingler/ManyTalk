@@ -1,7 +1,8 @@
 "I am the abstract value class of objects with a linear order: numbers, characters, and any value
 class that implements <. Everything else is derived from < (spec §1.5: ordering is provided only
-for values whose domains support it; a Float NaN compares false with everything, so comparison
-is not the same protocol as value equality)."
+for values whose domains support it). The numeric domain's order is total and consistent with =
+(§1.8.4): NaN lies above every other number and equal to every NaN, so min: and max: are
+defined for every pair; IEEE comparison is the separate ieeeLessThan: protocol."
 Class {
 	#name : #Magnitude,
 	#superclass : #ValueObject,

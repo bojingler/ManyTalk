@@ -168,25 +168,43 @@ pub fn integer_compare(
             None => PrimResult::Fail,
         });
     }
-    // A Fraction or Float argument: the exact ordering of the privileged numeric domain
-    // (§1.8) is what the body's coercion would compute; answering it here is equivalent and
-    // spares the corpus a coercion round trip. NaN compares false.
+    // A Fraction or Float argument: the total order of the numeric domain (§1.8.4).
+    domain_compare(interp, heap, op, a, b)
+}
+
+/// `a op b` in the total order of the numeric domain (§1.8.4): exact for finite numbers, the
+/// infinities around them, every NaN above every other number and equal to every NaN. Fails
+/// when either operand is no number, so the method body decides.
+fn domain_compare(interp: &Interpreter, heap: &Heap, op: CompareOp, a: Oop, b: Oop) -> Out {
     let Some(values) = interp.numeric_values(heap) else {
         return Ok(PrimResult::Fail);
     };
     let (Some(x), Some(y)) = (values.number_of(heap, a), values.number_of(heap, b)) else {
         return Ok(PrimResult::Fail);
     };
-    let r = match mt_values::numeric_compare(&x, &y) {
-        None => false,
-        Some(ordering) => match op {
-            CompareOp::Less => ordering.is_lt(),
-            CompareOp::Greater => ordering.is_gt(),
-            CompareOp::LessOrEqual => ordering.is_le(),
-            CompareOp::GreaterOrEqual => ordering.is_ge(),
-        },
+    let ordering = mt_values::numeric_compare(&x, &y);
+    let r = match op {
+        CompareOp::Less => ordering.is_lt(),
+        CompareOp::Greater => ordering.is_gt(),
+        CompareOp::LessOrEqual => ordering.is_le(),
+        CompareOp::GreaterOrEqual => ordering.is_ge(),
     };
     Ok(PrimResult::Return(interp.boolean(r)))
+}
+
+/// `Fraction >> < > <= >=` (and any number against any number): the total order of the numeric
+/// domain (§1.8.4), exact across representations.
+pub fn number_compare(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let (a, b) = (call.receiver(process), call.arg(process, 0));
+    let Some(op) = compare_op(rt_bytes(heap, call.selector(interp))?) else {
+        return Ok(PrimResult::Fail);
+    };
+    domain_compare(interp, heap, op, a, b)
 }
 
 /// `SmallInteger class >> maxVal`.
@@ -283,25 +301,28 @@ pub fn float_arithmetic(
     Ok(PrimResult::Return(alloc_float(interp, heap, process, r)?))
 }
 
-/// `Float >> < > <= >= ieeeEquals:` with a Float argument (any comparison with NaN is false).
+/// `Float >> < > <= >=` against any number: the total order of the numeric domain (§1.8.4),
+/// exact across representations, every NaN above every other number. `Float >> ieeeEquals:
+/// ieeeLessThan: ieeeLessOrEqual:` with a Float argument: IEEE 754, a comparison involving a NaN
+/// false and `-0.0` equal to `0.0` (§1.5); another argument fails, and the body converts it.
 pub fn float_compare(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
 ) -> Out {
-    let (Some(x), Some(y)) = (
-        float_of(interp, heap, call.receiver(process)),
-        float_of(interp, heap, call.arg(process, 0)),
-    ) else {
+    let (a, b) = (call.receiver(process), call.arg(process, 0));
+    let selector = rt_bytes(heap, call.selector(interp))?;
+    if let Some(op) = compare_op(selector) {
+        return domain_compare(interp, heap, op, a, b);
+    }
+    let (Some(x), Some(y)) = (float_of(interp, heap, a), float_of(interp, heap, b)) else {
         return Ok(PrimResult::Fail);
     };
-    let r = match rt_bytes(heap, call.selector(interp))? {
-        b"<" => x < y,
-        b">" => x > y,
-        b"<=" => x <= y,
-        b">=" => x >= y,
+    let r = match selector {
         b"ieeeEquals:" => mt_values::ieee_equal(x, y),
+        b"ieeeLessThan:" => x < y,
+        b"ieeeLessOrEqual:" => x <= y,
         _ => return Ok(PrimResult::Fail),
     };
     Ok(PrimResult::Return(interp.boolean(r)))
