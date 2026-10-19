@@ -2895,10 +2895,11 @@ wait yield the same way.
 
 ## Amendment (2026-10-19): observing a cancelled producer
 
-Status: Proposed, built as the integrator's slice A11 after the owner's review of cancellation
+Status: Accepted as built (owner approval 2026-10-19: "D25, D26, ADR-011-A11 and ADR-018-A12 approved"), its implementation notes part of
+the record. Built as the integrator's slice A11 after the owner's review of cancellation
 contagion (2026-10-19) and the Foundation revision drafted with it, which the owner approved
 (2026-10-19: "Foundation amendments approved"; §4.19.3, §8.8, §9.3, §9.8.1; §34.3 F-34.3-213 and
-F-34.3-214). The owner's acceptance of this amendment as built is open.
+F-34.3-214).
 
 **Context.** C.4 and F.3 delivered a cancelled producer to whoever observed it with `value`,
 `join` or `claim` as outcome-mediated cancellation (§8.8): `Pending::Terminate(Cancelled)` in the

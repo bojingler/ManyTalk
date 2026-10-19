@@ -1128,7 +1128,7 @@ once 0.1.0 is cut at milestone M7.
   fault-injection build; the stage-4 gate passes with all 182 rows of stages 1 to 4 over the
   1000-seed soak.
 - **The cancelled-producer condition, slice A11 (2026-10-19; ADR-011 amendment "observing a
-  cancelled producer", Proposed, built; the Foundation revision of 2026-10-19)**:
+  cancelled producer", accepted as built; the Foundation revision of 2026-10-19)**:
   `ProducerCancelled` (`Kernel-Concurrency`), an ordinary non-resumable `Error` carrying the
   producer's `CancellationDescription`, with a typed escape schema. Tests:
   `ConformanceConcurrencyTest` (F-34.3-213: `value`, `join`, `result`, `Task >> join` and a claim
