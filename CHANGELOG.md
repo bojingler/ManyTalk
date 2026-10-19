@@ -1088,7 +1088,7 @@ once 0.1.0 is cut at milestone M7.
   now names the live records' states: its first soak after the revision met one record left by an
   earlier test at some seed, which no rerun reproduced (docs/conformance.md).
 - **Default allocation leases, M4's follow-up slice A9 (2026-10-19; ADR-018 amendment A9,
-  Proposed, built; the Foundation revision of 2026-10-19)**: a structured child — a fork, a
+  accepted as built; the Foundation revision of 2026-10-19)**: a structured child — a fork, a
   `forkAll:` child, a collection or reduction callback — allocates without an allocation plan as
   fresh storage of the allocation domain its invoker had selected when the operation was accepted
   (§4.3): an explicit region, a delegable explicit lease (the default lease is then its descendant
@@ -1118,8 +1118,8 @@ once 0.1.0 is cut at milestone M7.
   allocating 10 µs callbacks on 15 workers: 163 ms, against 146 ms with a region per callback before
   the revision), after the default lease's end moved under the read lock and instantiation stopped
   looking up whether a live lease's fresh storage is sealed (ADR-018 A9.6; the rest goes to M7).
-- **Scoped results observed per fork, slice A10 (2026-10-19; ADR-018 E.7 as amended, Proposed,
-  built; the Foundation revision of 2026-10-19)**: `ScopedResult >> state` and `isSettled`
+- **Scoped results observed per fork, slice A10 (2026-10-19; ADR-018 E.7 as amended, accepted
+  as built; the Foundation revision of 2026-10-19)**: `ScopedResult >> state` and `isSettled`
   (primitive `scopedResultState`) tell without waiting whether a fork has settled. Tests:
   `ConformanceScopeTest` (F-34.3-210 to F-34.3-212: a result read before the join while a sibling
   runs, with a further fork over it; a result request as a cancellation point; a later sibling
@@ -1137,6 +1137,9 @@ once 0.1.0 is cut at milestone M7.
   and reissuing retired tags and the in-image compiler's `parallelCollect:` go to M7. The
   questions of M4's first slice and its fix streams are decided in ADR-017 and ADR-011, and
   ADR-011's amendment of the handshake's waits is accepted with ADR-018.
+- ADR-018's two amendments of 2026-10-19 — default allocation leases and redelegation without a
+  depth (slice A9, roadmap D20) and scoped results observed per fork (slice A10, D21) — are
+  accepted as built, with their implementation notes, by the owner on 2026-10-19.
 - Value identity and the numeric domain follow the specification's revision of 2026-10-19
   (ADR-001 amended). `==` on a value is representation identity
   (`mt_values::representation_identical`): `1 == 1.0`, `0.0 == -0.0` and `1 == (Fraction

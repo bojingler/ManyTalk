@@ -7,10 +7,11 @@ parallelCollect: in M7"). Written as the design round of milestone M4 (2026-10-1
 twice the same day after an independent review of the specification and the code and its
 re-check ("Review and revision"), implemented by its streams (see the implementation notes, whose
 departures are part of the accepted record) and closed with M4 on 2026-10-19 (see "Verification
-at M4's close", which also records the decisions on the streams' questions). Two amendments are
-Proposed: "Amendment: default allocation leases and redelegation without a depth" (2026-10-19),
-which changes C.1–C.5, C.7 and G.3, and "Amendment: scoped results observed per fork"
-(2026-10-19), which changes E.7.
+at M4's close", which also records the decisions on the streams' questions). Its two
+amendments of 2026-10-19 are accepted as built (owner approval 2026-10-19: "ADR-018 (as in file
+ADR-018-m4-structured-execution-runtime-interfaces.md) approved"): "Amendment: default allocation
+leases and redelegation without a depth", which changes C.1–C.5, C.7 and G.3, and "Amendment:
+scoped results observed per fork", which changes E.7.
 Date: 2026-10-18
 Spec: §4.7–4.8 and §4.11 (borrowing and the minimum protocol), §4.13.4 (disjointness),
 §4.15–4.16 (ordinary grants: requests, establishment, exclusive and read-only borrows,
@@ -4035,16 +4036,16 @@ tested in `ConformanceScopeTest` with the fixture `ConformanceStructuredActor`. 
 with all 177 rows of stages 1 to 4 (`docs/conformance.md`, "After the specification's revision
 of 2026-10-19", which also records a rare leaked endpoint record its first soak met).
 
-## Amendment: default allocation leases and redelegation without a depth (Proposed, 2026-10-19)
+## Amendment: default allocation leases and redelegation without a depth (Accepted, 2026-10-19)
 
-Status: Proposed, built. It follows the owner's review of the ownership facilities (2026-10-19:
-"child-private allocations not transferred are garbage by construction"; "the depth bound has a
-weak rationale") and the Foundation revision drafted with it, which the owner approved
-(2026-10-19: "Changes in Companion and Foundation approved") and which `spec/` now holds (§4.3,
-§§4.21–4.23 with §4.22.12 removed, §6.8.11, §7.5's table, §11.4, §11.9.1, §16.6, §27.6.2–27.6.3,
-§33.1, §33.6, §34.3, §35, §36; Companion §2.1). It is built as M4's follow-up slice A9 by the
-integrator ("Implementation notes (slice A9)" below); the owner's acceptance of this amendment as
-built is open.
+Status: Accepted as built (owner approval 2026-10-19, with the record as it stands). It follows the
+owner's review of the ownership facilities (2026-10-19: "child-private allocations not transferred
+are garbage by construction"; "the depth bound has a weak rationale") and the Foundation revision
+drafted with it, which the owner approved (2026-10-19: "Changes in Companion and Foundation
+approved") and which `spec/` now holds (§4.3, §§4.21–4.23 with §4.22.12 removed, §6.8.11, §7.5's
+table, §11.4, §11.9.1, §16.6, §27.6.2–27.6.3, §33.1, §33.6, §34.3, §35, §36; Companion §2.1). It is
+built as M4's follow-up slice A9 by the integrator ("Implementation notes (slice A9)" below), and
+its notes' departure and measurements are part of the accepted record.
 
 **Context.** Since M4 a structured child allocates in a region of its own, which nothing can reach
 once it ends unless a transfer carries it out, so a child that grows its owner's graph needs an
@@ -4337,12 +4338,12 @@ kernel's structured tests pass in reference mode and over 20 parallel seeds at 3
 seed-7 scheduler trace is unchanged. The first build had passed the same gate (its soak in 865 s)
 before the two fixes.
 
-## Amendment: scoped results observed per fork (Proposed, 2026-10-19)
+## Amendment: scoped results observed per fork (Accepted, 2026-10-19)
 
-Status: Proposed, built as the integrator's slice A10 after the owner's question of 2026-10-19
-and the Foundation revision drafted with it, which the owner approved (2026-10-19: "Foundation
-edits approved"; §10.2, §10.3; §34.3 F-34.3-210 to F-34.3-212). The owner's acceptance of this
-amendment as built is open.
+Status: Accepted as built (owner approval 2026-10-19, with the record as it stands). Built as the
+integrator's slice A10 after the owner's question of 2026-10-19 and the Foundation revision
+drafted with it, which the owner approved (2026-10-19: "Foundation edits approved"; §10.2, §10.3;
+§34.3 F-34.3-210 to F-34.3-212).
 
 **Context.** E.7 read §10.3's "a successful result is observed only after the scope has
 settled" as Java's rule for `Subtask.get()` before `join()`: `value` and `outcome` before the

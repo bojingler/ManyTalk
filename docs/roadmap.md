@@ -27,8 +27,8 @@ and the production VM must agree on every row.
 | D17 | The record of M3 binds: ADR-017 is accepted as built, with the departures in its implementation notes, and its open questions are answered as recommended; freeing actor records is M4's first slice; no priority band is reserved for system services (acceptance review, accepted 2026-10-18) |
 | D18 | The record of M4 binds: ADR-018 is accepted as built, with the departures in its implementation notes and the amendments made at M4's close (the test runner's clean-up, the handshake's yielding waits, the second retirement batch), and its open questions are answered as recommended; reissuing retired tags and the in-image compiler's `parallelCollect:` go to M7 (acceptance review, accepted 2026-10-19) |
 | D19 | Class-side state beyond constants: the Foundation's §4.9.1 names five forms of global and class-side bindings — constant, write-once, shared cell, process-local, dynamic — and §4.9.2 constrains a shared allocation extension; ManyTalk adds `local`, `dynamic` and `once` markers and a `SharedCache` with the main corpus work, decides their transactional questions in M5's design round, considers shared class-side allocation after M5, and makes classic packages' mutable class variables process-local in the compatibility parcel (ADR-014 amendment, Proposed; approved 2026-10-19) |
-| D20 | Default allocation leases: a structured child allocates without an allocation plan under a default allocation lease in the allocation domain its invoker selected when the child was accepted, reached by the invoker after the child settles; private allocation becomes the request `AllocationRequest private`; redelegation has no depth bound — structured lifetimes bound it — and an owner may make a lease nondelegable (the Foundation and Companion revision of 2026-10-19, approved 2026-10-19; ADR-018 amendment A9, Proposed, built as M4's follow-up slice A9) |
-| D21 | Scoped results observed per child: a fork's result is readable once that fork has settled, before or after its scope settles — a result request before waits for the fork, a cancellation point that leaves the scope open — instead of only after the scope settled; scope arbitration unchanged (Foundation §10.3 as revised, approved 2026-10-19; ADR-018 amendment of E.7, Proposed, built as slice A10) |
+| D20 | Default allocation leases: a structured child allocates without an allocation plan under a default allocation lease in the allocation domain its invoker selected when the child was accepted, reached by the invoker after the child settles; private allocation becomes the request `AllocationRequest private`; redelegation has no depth bound — structured lifetimes bound it — and an owner may make a lease nondelegable (the Foundation and Companion revision of 2026-10-19, approved 2026-10-19; ADR-018 amendment A9, built as M4's follow-up slice A9 and accepted as built on 2026-10-19) |
+| D21 | Scoped results observed per child: a fork's result is readable once that fork has settled, before or after its scope settles — a result request before waits for the fork, a cancellation point that leaves the scope open — instead of only after the scope settled; scope arbitration unchanged (Foundation §10.3 as revised, approved 2026-10-19; ADR-018 amendment of E.7, built as slice A10 and accepted as built on 2026-10-19) |
 
 ## Milestones
 
@@ -657,7 +657,7 @@ open questions and the streams' questions are answered in the record ("Open ques
 moved): the four of stages 1–4 have tests that pass under both executors over 1000 seeds, so the
 stage-4 gate passes with all 177 rows of stages 1 to 4; the others wait for stages 5, 6, 7 and 9.
 
-Follow-up slice A9 (integrator, 2026-10-19; D20, ADR-018 amendment A9, Proposed, built): after the
+Follow-up slice A9 (integrator, 2026-10-19; D20, ADR-018 amendment A9, accepted as built): after the
 owner's review of the ownership facilities, the Foundation and Companion revision of 2026-10-19
 makes a structured child allocate under a default allocation lease in its invoker's selected
 domain, which the invoker reaches once the child settles; private allocation becomes the request
@@ -674,7 +674,7 @@ worker, 10.4× on 15 workers); callbacks that allocate pay for the tables' lock 
 146 ms before the revision on 15 workers, after two contention fixes — which M7's §34.4 baseline
 takes up with the creation of fresh subdivisions outside the global write lock.
 
-Follow-up slice A10 (integrator, 2026-10-19; D21, ADR-018 amendment of E.7, Proposed, built):
+Follow-up slice A10 (integrator, 2026-10-19; D21, ADR-018 amendment of E.7, accepted as built):
 after the owner's question about observing a scoped result before `join`, the Foundation
 revision of the same day makes a fork's result readable once that fork has settled; before,
 `value` and `outcome` wait for the fork as a future's observer waits, a cancellation point that
