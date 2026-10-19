@@ -198,6 +198,7 @@ ActorTestRecorder >> newCollection [
 { #category : #isolation }
 ActorTestRecorder >> captureSelfInFuture [
 	"F-34.3-116: a future created in a turn cannot capture the behaviour (actor-owned)."
+	<expectsBoundaryRejection>
 	^ [ [ log size ] future.
 	    #accepted ] on: BoundaryViolation do: [ :e | e return: #rejected ]
 ]
@@ -214,6 +215,7 @@ ActorTestRecorder >> captureOwnedInFuture [
 { #category : #isolation }
 ActorTestRecorder >> captureCellInFuture [
 	"F-34.3-116: nor a mutable cell without a plan (InvalidCapture, F-34.3-036)."
+	<expectsBoundaryRejection>
 	| var count |
 	count := 0.
 	count := count + 1.

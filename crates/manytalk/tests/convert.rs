@@ -518,3 +518,83 @@ fn inspect_reports_the_temporaries_policy_per_package() {
         assert!(out.contains("Kernel-Objects"), "{out}");
     }
 }
+
+const BOUNDARIES: &str = "\"A boundary operation and its callers (slice A13).\"
+Class { #name : #IdentityObject, #superclass : nil }
+
+{ #category : #operations }
+IdentityObject >> spawn: aBlock [
+	<boundaryBlock: 1 kind: #independent>
+	^ aBlock
+]
+";
+
+const SAVINGS: &str = "\"Callers of a boundary operation.\"
+Class { #name : #Savings, #superclass : #IdentityObject, #instVars : [ 'balance' ] }
+
+{ #category : #examples }
+Savings >> naive [
+	^ self spawn: [ balance * 2 ]
+]
+
+{ #category : #examples }
+Savings >> counted [
+	| var count |
+	count := 1.
+	^ self spawn: [ count + 1 ]
+]
+
+{ #category : #examples }
+Savings >> bound [
+	| amount |
+	amount := balance.
+	^ self spawn: [ amount * 2 ]
+]
+
+{ #category : #examples }
+Savings >> rejected [
+	<expectsBoundaryRejection>
+	^ self spawn: [ balance ]
+]
+";
+
+#[test]
+fn build_warns_and_lint_reports_boundary_captures() {
+    let dir = temp_dir("boundaries");
+    let package = dir.join("Boundaries");
+    std::fs::create_dir_all(&package).unwrap();
+    std::fs::write(
+        package.join("package.st"),
+        "Package { #name : #Boundaries }\n",
+    )
+    .unwrap();
+    std::fs::write(package.join("IdentityObject.class.st"), BOUNDARIES).unwrap();
+    std::fs::write(package.join("Savings.class.st"), SAVINGS).unwrap();
+    let root = dir.to_str().unwrap();
+
+    let linted = manytalk(&["lint", root]);
+    assert_eq!(linted.status.code(), Some(1), "{}", stderr(&linted));
+    let report = stdout(&linted);
+    for expected in [
+        "Savings.class.st:6:16: boundary-capture: Savings >> naive: the block of #spawn: captures self (through balance); a Savings owned by a process or an actor cannot cross the boundary",
+        "Savings.class.st:13:16: boundary-capture: Savings >> counted: the block of #spawn: captures the var cell count without a snapshot",
+        "0 keyword-per-facet plan selectors, 2 boundary captures",
+    ] {
+        assert!(report.contains(expected), "{expected}\n{report}");
+    }
+    assert!(!report.contains(">> bound:"), "{report}");
+    assert!(!report.contains(">> rejected:"), "{report}");
+
+    let image = dir.join("boundaries.mtimage");
+    let built = manytalk(&["build", root, "-o", image.to_str().unwrap(), "--no-boot"]);
+    let errors = stderr(&built);
+    assert!(
+        errors.contains("warning: ") && errors.contains("Savings >> naive: the block of #spawn:"),
+        "{errors}"
+    );
+    assert!(
+        stdout(&built).contains("0 errors, 2 warnings"),
+        "{}",
+        stdout(&built)
+    );
+}

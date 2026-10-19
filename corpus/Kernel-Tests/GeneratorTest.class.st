@@ -112,6 +112,7 @@ GeneratorTest >> testProducerFailureReachesTheConsumer [
 
 { #category : #tests }
 GeneratorTest >> testConstructionIsRejectedBeforeAnyProcessExists [
+	<expectsBoundaryRejection>
 	| var counter |
 	counter := 0.
 	self should: [ Generator on: [ :yielder | yielder yield: (counter := counter + 1) ] ] raise: InvalidCapture.

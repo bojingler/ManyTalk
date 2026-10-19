@@ -187,6 +187,7 @@ StructuredPlanTest >> testAnEmptyOperationChecksWhatItsPlanDeclares [
 	sealed destination and a descendant request through a nondelegable lease (§4.22.2) answer the
 	empty result, the receiver or the initial value, over #(1) they are refused before any
 	callback runs."
+	<expectsBoundaryRejection>
 	| region data range gone sealed log before var counter |
 	region := OwnedRegion create.
 	data := region allocateDuring: [ Array new: 2 ].

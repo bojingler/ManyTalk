@@ -30,10 +30,11 @@ const TOKEN_KEY = 'manytalk.sessionToken';
 
 /** An error reported by the server or by the connection itself. */
 export class MtError extends Error {
-  constructor(tag, text) {
+  constructor(tag, text, warnings = []) {
     super(text);
     this.name = 'MtError';
     this.tag = tag;
+    this.warnings = warnings;
   }
 }
 
@@ -199,7 +200,8 @@ export class MtClient {
     }
     this.#pending.delete(message.id);
     if (message.error) {
-      pending.reject(new MtError(String(message.error.tag ?? 'error'), String(message.error.text ?? '')));
+      const warnings = Array.isArray(message.error.warnings) ? message.error.warnings.map(String) : [];
+      pending.reject(new MtError(String(message.error.tag ?? 'error'), String(message.error.text ?? ''), warnings));
     } else {
       pending.resolve(message.result);
     }

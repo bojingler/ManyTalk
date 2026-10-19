@@ -31,6 +31,10 @@ structured operations' illustrative forms (`fork:snapshotting:borrowing:allocati
 `manytalk lint --fix` rewrites into the one `under:` plan (compatibility row 31).
 They arrive with the milestone that brings their facilities (see [../roadmap.md](../roadmap.md)).
 
+Beside the numbered examples, [Work over a receiver in another process](work-over-a-receiver.md)
+documents a corpus idiom (slice A13, `ExampleWorkOverAReceiver`): why `[ self compute ] future`
+is refused, what the compiler and the runtime say about it, and the three forms to write instead.
+
 | # | Example | Stage | Milestone | Status |
 |---|---|---|---|---|
 | 1 | [Why storing a child-private allocation into a borrowed parent structure may fail](01-private-node-in-borrowed-slot.md) | 4 | M4 | executable (`Example01PrivateNodeInBorrowedSlot`, under private allocation) |

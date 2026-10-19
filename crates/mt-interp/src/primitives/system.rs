@@ -549,6 +549,60 @@ pub fn compiler_evaluate(
     Ok(PrimResult::Pushed)
 }
 
+/// `Compiler class >> warningsFor:` / `warningsFor:for:` (slice A13): the boundary-capture
+/// warnings of compiling the String as `evaluate:` / `evaluate:for:` would, as an Array of
+/// Strings (`line L:C: message`), without compiling anything into the image or running it.
+pub fn compiler_warnings(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+) -> Out {
+    let source = call.arg(process, 0);
+    if !interp.is_instance_of_well_known(heap, source, well_known_classes::STRING) {
+        return Ok(PrimResult::Fail);
+    }
+    let bytes = match string_arg(interp, heap, process, source) {
+        Ok(b) => b,
+        Err(f) => return Ok(fault(interp, heap, process, call, f)),
+    };
+    let text = String::from_utf8_lossy(&bytes).into_owned();
+    let (receiver, class) = if call.arity > 1 {
+        let receiver = call.arg(process, 1);
+        (receiver, interp.class_of(heap, receiver)?)
+    } else {
+        (interp.nil, Oop::NULL)
+    };
+    let request = CompileRequest { receiver, class };
+    let warnings = match with_host(interp, heap, process, |host, heap, _roots| {
+        host.compile_warnings(heap, &text, request)
+    }) {
+        Ok(warnings) => warnings,
+        Err(_) => return Ok(PrimResult::Fail),
+    };
+    let rule = interp.fill_rule(process);
+    let result = interp.new_array(heap, process, warnings.len())?;
+    let mark = interp.scratch.len();
+    interp.scratch.push(result);
+    for (i, warning) in warnings.iter().enumerate() {
+        let string = match interp.new_string(heap, process, warning) {
+            Ok(s) => s,
+            Err(e) => {
+                interp.scratch.truncate(mark);
+                return Err(e);
+            }
+        };
+        let result = interp.scratch[mark];
+        if let Err(e) = interp.fill_slot(heap, rule, result, i, string) {
+            interp.scratch.truncate(mark);
+            return Err(e);
+        }
+    }
+    let result = interp.scratch[mark];
+    interp.scratch.truncate(mark);
+    Ok(PrimResult::Return(result))
+}
+
 /// Authorizes a Read of every byte-object argument of a host operation under the process's
 /// authority, before the host runs. The bytes of `netWrite` and the path of `fileRead` are the
 /// only argument contents a host operation reads ([`crate::traits::Host::net_operation`]), and

@@ -27,6 +27,7 @@ SequenceableCollection >> parallelSort: aSortBlock [
 	runs (§7, §11.2). An error of the sort block in a callback is a callback failure, delivered
 	as the CollectionFailure of §11.6; a cancellation of the invoking process is delivered as
 	usual, without a partial result."
+	<boundaryBlock: 1 kind: #independent>
 	| comparator elements sliceSize slices sorted |
 	comparator := aSortBlock asSafeCallable.
 	elements := self asArray.

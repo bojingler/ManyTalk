@@ -13,6 +13,7 @@ Class {
 { #category : #tests }
 SafeCallableTest >> testImmutableBindingsDoNotBypassValidation [
 	<conforms: 'F-34.3-144'>
+	<expectsBoundaryRejection>
 	| scaled |
 	"An immutable binding is copied after validation (§6.8.4, §6.9.3): a value or a read-only
 	literal is admissible, process-owned mutable storage is not, however immutable the binding."
@@ -31,6 +32,7 @@ SafeCallableTest >> testImmutableBindingsDoNotBypassValidation [
 { #category : #tests }
 SafeCallableTest >> testMutableCapturesRequireExplicitSnapshots [
 	<conforms: 'F-34.3-145'>
+	<expectsBoundaryRejection>
 	| var counter callable |
 	counter := 5.
 	"A mutable lexical cell without a snapshot policy fails construction before any handle

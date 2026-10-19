@@ -67,6 +67,7 @@ ParallelSortTest >> testSmallAndOtherReceivers [
 ParallelSortTest >> testTheSortBlockIsASafeCallable [
 	"The sort block is converted with asSafeCallable before anything runs (§6.9.3): a block that
 	assigns a captured cell is InvalidCapture; one that only reads immutable bindings sorts."
+	<expectsBoundaryRejection>
 	| var comparisons descending |
 	comparisons := 0.
 	self should: [ (self scrambled: 300) parallelSort: [ :a :b | comparisons := comparisons + 1. a <= b ] ] raise: InvalidCapture.

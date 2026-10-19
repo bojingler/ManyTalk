@@ -102,7 +102,7 @@ use mt_process::{
 };
 use mt_sched::Reach;
 
-use crate::capture::{self, TemplateError};
+use crate::capture::{self, CaptureSite, TemplateError};
 use crate::placeholders::global_names;
 use crate::plans;
 use crate::primitives::{
@@ -804,23 +804,20 @@ fn fork_blocks(
     for (i, &pid) in pids.iter().enumerate().take(n) {
         requests.refresh(interp, roots);
         let closure = interp.scratch[mark + i];
-        let snapshot = match capture::resolve_structured_plan(
-            interp,
-            heap,
-            closure,
-            call.arg(process, 1),
-        )? {
-            Ok(snapshot) => snapshot,
-            Err(_) => {
-                return interp.signal_well_known_from_primitive(
+        let snapshot =
+            match capture::resolve_structured_plan(interp, heap, closure, call.arg(process, 1))? {
+                Ok(snapshot) => snapshot,
+                Err(error) => {
+                    let text = capture::plan_failure_text(heap, CaptureSite::Fork, error);
+                    return interp.signal_well_known_from_primitive(
                         heap,
                         process,
                         call,
                         w::INVALID_CAPTURE,
-                        "the block cannot be forked: every mutable capture needs a snapshot and every plan name must resolve to one binding",
+                        &text,
                     );
-            }
-        };
+                }
+            };
         let coverage = requests.coverage_of(Some(i as u32));
         let verdict = |interp: &Interpreter, heap: &Heap, value: Oop| {
             validate_structured(heap, &interp.authority, value, pid, &coverage)
@@ -829,13 +826,20 @@ fn fork_blocks(
             interp, heap, process, closure, &snapshot, &verdict,
         )? {
             Ok(built) => built,
-            Err(TemplateError::Boundary(violation)) => {
+            Err(TemplateError::Boundary(violation, captured)) => {
+                let text = capture::boundary_failure_text(
+                    interp,
+                    heap,
+                    CaptureSite::Fork,
+                    violation,
+                    captured,
+                );
                 return interp.signal_well_known_from_primitive(
                     heap,
                     process,
                     call,
                     w::BOUNDARY_VIOLATION,
-                    violation.describe(),
+                    &text,
                 );
             }
             Err(TemplateError::NonLocalReturn) => {
@@ -2493,9 +2497,6 @@ fn admit_operation(
     out
 }
 
-/// The `InvalidCapture` of a callback whose plan does not cover its captures (§6.8.3, B.3).
-const UNRESOLVED_CAPTURES: &str = "the callback cannot be invoked: every mutable capture needs a snapshot and every plan name must resolve to one binding";
-
 /// The checks of an operation over empty input (§11.2: the declared authority plan and the
 /// captured callback inputs are established before callbacks begin, whatever the input's size;
 /// WS-C5's question 1, round 3): what the plan *declares* fails alike over empty and non-empty
@@ -2539,13 +2540,16 @@ fn refuse_plan_without_positions(
     ) {
         Err(e) => Some(Err(e)),
         Ok(Ok(_)) => None,
-        Ok(Err(_)) => Some(interp.signal_well_known_from_primitive(
-            heap,
-            process,
-            call,
-            w::INVALID_CAPTURE,
-            UNRESOLVED_CAPTURES,
-        )),
+        Ok(Err(error)) => {
+            let text = capture::plan_failure_text(heap, CaptureSite::Callback, error);
+            Some(interp.signal_well_known_from_primitive(
+                heap,
+                process,
+                call,
+                w::INVALID_CAPTURE,
+                &text,
+            ))
+        }
     }
 }
 
@@ -2632,13 +2636,14 @@ fn admit_positions(
         call.arg(process, plan_arg),
     )? {
         Ok(plan) => plan,
-        Err(_) => {
+        Err(error) => {
+            let text = capture::plan_failure_text(heap, CaptureSite::Callback, error);
             return interp.signal_well_known_from_primitive(
                 heap,
                 process,
                 call,
                 w::INVALID_CAPTURE,
-                UNRESOLVED_CAPTURES,
+                &text,
             );
         }
     };
@@ -2665,13 +2670,20 @@ fn admit_positions(
         interp, heap, process, closure, &plan, &verdict,
     )? {
         Ok(built) => built,
-        Err(TemplateError::Boundary(violation)) => {
+        Err(TemplateError::Boundary(violation, captured)) => {
+            let text = capture::boundary_failure_text(
+                interp,
+                heap,
+                CaptureSite::Callback,
+                violation,
+                captured,
+            );
             return interp.signal_well_known_from_primitive(
                 heap,
                 process,
                 call,
                 w::BOUNDARY_VIOLATION,
-                violation.describe(),
+                &text,
             );
         }
         Err(TemplateError::NonLocalReturn) => {

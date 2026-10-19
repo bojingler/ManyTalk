@@ -24,5 +24,8 @@ TreeBuilder (§4.22.11) and the fixtures ExampleGraphNode,
 ExampleTreeNode, ExampleTreePlan and ExampleFault. Children never capture the test
 case: they report through SharedStorage cells and class-side helpers (ADR-018 B.4), and lendable
 data lives in an explicit OwnedRegion. The remaining examples arrive with the milestones that
-bring their facilities (docs/roadmap.md)."
+bring their facilities (docs/roadmap.md). Beside the numbered examples, ExampleWorkOverAReceiver
+(slice A13, with the fixture ExampleSavings) documents a corpus idiom: why [ self compute ] future
+is refused, the compile-time warning and run-time message that say so, and the forms to write
+instead — bind the values first, ask an actor, lend the receiver to structured work."
 Package { #name : #'Examples-ProgrammingModel', #requires : [ #SUnit, #'Kernel-Structured', #'Kernel-Ownership', #'Kernel-Shared', #'Kernel-Concurrency' ] }

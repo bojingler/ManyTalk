@@ -65,7 +65,9 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::Duration;
 
-use mt_boot::{ImageView, class_index_of, compile_doit_into_image, define_value_class};
+use mt_boot::{
+    ImageView, class_index_of, compile_doit_into_image, define_value_class, doit_warnings_in_image,
+};
 use mt_bytecode::EffectCategory;
 use mt_core::{Branch, ClassIndex, Format, Oop, ServiceId};
 use mt_heap::{AllocRequest, Heap, Roots};
@@ -439,6 +441,18 @@ impl Host for CliHost {
             true,
         )
         .map_err(|e| HostError::Compilation(e.to_string()))
+    }
+
+    fn compile_warnings(
+        &mut self,
+        heap: &Heap,
+        source: &str,
+        request: CompileRequest,
+    ) -> Result<Vec<String>, HostError> {
+        let class = request.class.is_reference().then_some(request.class);
+        doit_warnings_in_image(heap, source, request.receiver, class)
+            .map(|warnings| warnings.iter().map(ToString::to_string).collect())
+            .map_err(|e| HostError::Compilation(e.to_string()))
     }
 
     fn define_value_class(

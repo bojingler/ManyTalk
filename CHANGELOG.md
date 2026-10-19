@@ -8,6 +8,25 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- **Boundary-capture warnings, slice A13 (2026-10-19; ADR-013 amendment "boundary-capture
+  warnings", Proposed, built; roadmap D27)**, after the owner's review of lexical `self` and
+  futures (§6.8.4): the corpus declares its boundary operations with `<boundaryBlock: position
+  kind: #independent | #structured>` (39 methods: `future`, `Task execute:`, `Generator on:`,
+  `asSafeCallable`, `parallelSort:`, `fork:`, `forkAll:` and the parallel collection and
+  reduction operations, with their `under:` forms), and the compiler warns — never rejects —
+  about a block literal sent to one that captures a `var` cell no literal plan snapshots or
+  `self` of an identity class (written, or through an instance variable or `super`; for a
+  structured operation only without an `under:` plan). `manytalk build` prints the warnings,
+  `manytalk run --eval` a doit's, `manytalk lint` reports them as `boundary-capture` and is now a
+  gate of `scripts/check.sh`, `Compiler warningsFor:` / `warningsFor:for:` (primitive
+  `compilerWarnings`) answers them, and the web workspace lists them beside the result
+  (`eval.evaluate` replies carry `warnings`). A method that tests a rejection declares
+  `<expectsBoundaryRejection>` (14 corpus methods). The corpus idiom `ExampleWorkOverAReceiver`
+  with the fixture `ExampleSavings` and `docs/programming-model/work-over-a-receiver.md` show the
+  forms to write instead of `[ self compute ] future`: bind the values first, make the receiver an
+  actor and ask it (inside a turn, capture `Actor current`), lend it to structured work under a
+  plan. An input-transfer facility for independent futures is deferred.
+
 - Repository foundation (milestone M0): git repository, `.gitignore` excluding Claude Code
   artifacts, specification documents under `spec/`, documentation set (`README`, `LICENSE`
   placeholder, `CONTRIBUTING`, `SECURITY`, `docs/`), architecture decision records ADR-001 to
@@ -1143,6 +1162,14 @@ once 0.1.0 is cut at milestone M7.
 
 ### Changed
 
+- Capture refusals name the capture (slice A13): the `BoundaryViolation` and `InvalidCapture` of
+  futures, tasks, generators, forks, collection callbacks and safe callables say which binding or
+  `self` was refused, its class, why, and what to write instead, where they said only "a
+  process-owned object cannot cross the boundary" or "every mutable capture needs a snapshot";
+  `safeCallableCreate` signals `InvalidCapture` itself instead of failing into the body's generic
+  text. `manytalk build`'s summary counts warnings. The web workspace's failed evaluation shows the
+  exception's class name and message text (`ToolSession >> failureText:`), where it showed
+  `description` — for most errors only the class name.
 - ADR-018 is accepted as built, with the departures in its implementation notes and the
   amendments made at M4's close, after the acceptance review of 2026-10-19 (roadmap decision
   D18). Its open questions are answered as recommended: the G.5 number is met, borrowed lexical

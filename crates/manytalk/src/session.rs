@@ -47,8 +47,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use mt_boot::{
-    BootOptions, ImageView, LiveError, OpenedImage, compile_doit_into_image, image_flags,
-    open_image, plan_corpus,
+    BootOptions, ImageView, LiveError, LiveWarning, OpenedImage, compile_doit_into_image,
+    doit_warnings_in_image, image_flags, open_image, plan_corpus,
 };
 use mt_bytecode::EffectCategory;
 use mt_core::layout::special_objects;
@@ -669,6 +669,11 @@ impl Session {
     pub fn symbol(&self, name: &str) -> Option<Oop> {
         // Under the world's symbol lock: a worker may be interning on another thread.
         self.interp.symbol_named(&self.heap, name)
+    }
+
+    /// The boundary-capture warnings of `source` as a doit on `nil` (slice A13).
+    pub fn doit_warnings(&self, source: &str) -> Vec<LiveWarning> {
+        doit_warnings_in_image(&self.heap, source, self.interp.nil(), None).unwrap_or_default()
     }
 
     /// Compiles `source` as a doit on `nil` into the image.

@@ -8,6 +8,7 @@ Collection >> parallelCollect: aBlock [
 	validated once, each invocation gets private cells (§6.8.6); a callback's ^ is CannotReturn,
 	a child failure (§11.5). Any failure delivers a CollectionFailure, a cancellation delivers
 	cancellation without a partial result (§11.6)."
+	<boundaryBlock: 1 kind: #structured>
 	^ self privateParallel: aBlock kind: #collect plan: nil
 ]
 
@@ -15,6 +16,7 @@ Collection >> parallelCollect: aBlock [
 Collection >> parallelCollect: aBlock under: aPlan [
 	"parallelCollect: under one plan (ADR-013): snapshots, a borrow or allocation request for
 	every invocation, or a disjoint plan giving footprint i to position i (§4.16.3)."
+	<boundaryBlock: 1 kind: #structured>
 	^ self privateParallel: aBlock kind: #collect plan: (TaskScope plan: aPlan for: #collection)
 ]
 
@@ -22,12 +24,14 @@ Collection >> parallelCollect: aBlock under: aPlan [
 Collection >> parallelDo: aBlock [
 	"Evaluate aBlock once per element in parallel structured children and answer the receiver
 	once every invocation has succeeded (§11.6; ADR-018 F.1)."
+	<boundaryBlock: 1 kind: #structured>
 	^ self privateParallel: aBlock kind: #do plan: nil
 ]
 
 { #category : #'*Kernel-Structured' }
 Collection >> parallelDo: aBlock under: aPlan [
 	"parallelDo: under one plan (ADR-013)."
+	<boundaryBlock: 1 kind: #structured>
 	^ self privateParallel: aBlock kind: #do plan: (TaskScope plan: aPlan for: #collection)
 ]
 
@@ -37,12 +41,14 @@ Collection >> parallelCollectTransfer: aBlock [
 	the claimed roots in input order: after every callback succeeded, every unit leaves escrow
 	for the invoker's domain at once, all or none (§11.9; ADR-018 F.5). Forbidden in a
 	transaction (§11.9.6)."
+	<boundaryBlock: 1 kind: #structured>
 	^ self privateParallel: aBlock kind: #collectTransfer plan: nil
 ]
 
 { #category : #'*Kernel-Structured' }
 Collection >> parallelCollectTransfer: aBlock under: aPlan [
 	"parallelCollectTransfer: under one plan (ADR-013)."
+	<boundaryBlock: 1 kind: #structured>
 	^ self privateParallel: aBlock kind: #collectTransfer plan: (TaskScope plan: aPlan for: #collection)
 ]
 
@@ -51,12 +57,14 @@ Collection >> parallelReduceFixed: aBlock initial: anObject [
 	"Reduce the leaves anObject, then the elements in order, pairwise left to right — an
 	unpaired last element promoted — over a tree independent of the worker count, and answer
 	its root (§12.3; ADR-018 F.6)."
+	<boundaryBlock: 1 kind: #structured>
 	^ self privateReduce: aBlock initial: anObject structure: #fixedTree plan: nil
 ]
 
 { #category : #'*Kernel-Structured' }
 Collection >> parallelReduceFixed: aBlock initial: anObject under: aPlan [
 	"parallelReduceFixed:initial: under one plan (ADR-013)."
+	<boundaryBlock: 1 kind: #structured>
 	^ self privateReduce: aBlock initial: anObject structure: #fixedTree plan: (TaskScope plan: aPlan for: #collection)
 ]
 
@@ -64,12 +72,14 @@ Collection >> parallelReduceFixed: aBlock initial: anObject under: aPlan [
 Collection >> parallelReduce: aBlock initial: anObject [
 	"Reduce under the associative contract (§12.4): aBlock must be associative, and the runtime
 	chooses a tree that preserves leaf order — the fixed tree in M4 (ADR-018 F.6)."
+	<boundaryBlock: 1 kind: #structured>
 	^ self privateReduce: aBlock initial: anObject structure: #associative plan: nil
 ]
 
 { #category : #'*Kernel-Structured' }
 Collection >> parallelReduce: aBlock initial: anObject under: aPlan [
 	"parallelReduce:initial: under one plan (ADR-013)."
+	<boundaryBlock: 1 kind: #structured>
 	^ self privateReduce: aBlock initial: anObject structure: #associative plan: (TaskScope plan: aPlan for: #collection)
 ]
 

@@ -222,6 +222,7 @@ ConformanceActorProbe >> noteCaptureVerdicts [
 	transfer descriptor are refused with BoundaryViolation; a mutable cell without a plan with
 	InvalidCapture; a future given a deeply shareable value derived from actor state is accepted,
 	and the turn may join it — joining grants the future nothing."
+	<expectsBoundaryRejection>
 	| notes envelope count var cell var box |
 	notes := OrderedCollection with: #actorOwned.
 	envelope := TransferResult build: [ Array with: #actorOwnedUnit ].
@@ -244,6 +245,7 @@ ConformanceActorProbe >> noteSafeCallableVerdicts [
 	capture actor-owned storage — a binding naming an actor-owned object, the behaviour, a
 	snapshotted cell holding one: InvalidCapture each — and invokes one over deeply shareable
 	values."
+	<expectsBoundaryRejection>
 	| notes var box |
 	notes := OrderedCollection with: #actorOwned.
 	box := OrderedCollection new.

@@ -34,7 +34,11 @@ updates the test that carries its `<conforms: 'ID'>` pragma and flips the matrix
 - `cargo test --workspace`
 - `cargo clippy --workspace --all-targets -- -D warnings`
 - `cargo doc --workspace --no-deps` with `RUSTDOCFLAGS="-D warnings"`
+- `manytalk lint corpus` (no capture-plan findings and no boundary captures: a block literal sent
+  to a boundary operation that captures a `var` cell no plan snapshots or a process-owned `self`;
+  a test of the rejection itself declares `<expectsBoundaryRejection>`)
 - `tools/spec_matrix.py --check` (no orphaned or missing conformance IDs)
+- `python3 -B -m unittest discover -s tools/tests` (the Python tools' tests)
 
 ## Conventions
 

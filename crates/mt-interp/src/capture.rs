@@ -89,8 +89,144 @@ pub enum PlanError {
 pub enum TemplateError {
     /// `reject_nlr` was asked and the block has a lexical non-local return (§6.9.6).
     NonLocalReturn,
-    /// A captured binding (or the receiver) may not cross to the recipient (§7).
-    Boundary(Violation),
+    /// A captured binding (or the receiver) may not cross to the recipient (§7): the violation
+    /// and the capture that met it, for the message ([`boundary_failure_text`]).
+    Boundary(Violation, Captured),
+}
+
+/// The capture a boundary refused. The oops are **not rooted**: the message is formatted
+/// before anything is allocated.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Captured {
+    /// Lexical `self` — written, or reached through an instance variable or `super` — and the
+    /// receiver it names.
+    Receiver(Oop),
+    /// An immutable binding: its name Symbol and its value.
+    Binding {
+        /// The binding's name Symbol.
+        name: Oop,
+        /// The value the binding holds.
+        value: Oop,
+    },
+}
+
+/// The operation a capture failure is reported for: what the message starts with and which
+/// remedy it names (slice A13).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CaptureSite {
+    /// A future, a task or a generator (`childCreate`).
+    Spawn,
+    /// A task-scope fork.
+    Fork,
+    /// A collection or reduction callback.
+    Callback,
+    /// A safe callable (`safeCallableCreate`).
+    SafeCallable,
+}
+
+impl CaptureSite {
+    fn prefix(self) -> &'static str {
+        match self {
+            CaptureSite::Spawn => "the block cannot be spawned",
+            CaptureSite::Fork => "the block cannot be forked",
+            CaptureSite::Callback => "the callback cannot be invoked",
+            CaptureSite::SafeCallable => "the block cannot become a safe callable",
+        }
+    }
+
+    /// Whether the operation's plan may lend storage (§6.8.7).
+    fn lends(self) -> bool {
+        matches!(self, CaptureSite::Fork | CaptureSite::Callback)
+    }
+}
+
+fn symbol_text(heap: &Heap, symbol: Oop) -> String {
+    crate::runtime::rt_bytes(heap, symbol)
+        .map(|b| String::from_utf8_lossy(b).into_owned())
+        .unwrap_or_else(|_| "?".to_string())
+}
+
+fn article(name: &str) -> &'static str {
+    if name.starts_with(['A', 'E', 'I', 'O', 'U']) {
+        "an"
+    } else {
+        "a"
+    }
+}
+
+/// The `InvalidCapture` text of a plan that does not resolve, naming the cell or plan name and
+/// the fix (slice A13).
+pub fn plan_failure_text(heap: &Heap, site: CaptureSite, error: PlanError) -> String {
+    let prefix = site.prefix();
+    match error {
+        PlanError::MutableWithoutPolicy(name) => {
+            let name = symbol_text(heap, name);
+            format!(
+                "{prefix}: it captures the var cell {name} without a snapshot; name it in the \
+                 operation's under: plan (#({name})), or bind its value to a temporary before the \
+                 block"
+            )
+        }
+        PlanError::UnknownName(name) => format!(
+            "{prefix}: the plan names {}, which the block does not capture",
+            symbol_text(heap, name)
+        ),
+        PlanError::Conflicting(name) => format!(
+            "{prefix}: the plan name {} resolves to more than one binding",
+            symbol_text(heap, name)
+        ),
+        PlanError::Borrowing | PlanError::Allocating => {
+            format!("{prefix}: borrow and allocation requests are for structured operations")
+        }
+        PlanError::NotAPlan => {
+            format!("{prefix}: the plan is neither nil, an Array of Symbols nor a CapturePlan")
+        }
+    }
+}
+
+/// The `BoundaryViolation` (or, for a safe callable, `InvalidCapture`) text of a capture that
+/// may not cross: which capture, its class, why, and — for owned storage — what to write
+/// instead (slice A13).
+pub fn boundary_failure_text(
+    interp: &Interpreter,
+    heap: &Heap,
+    site: CaptureSite,
+    violation: Violation,
+    captured: Captured,
+) -> String {
+    let (subject, value, receiver) = match captured {
+        Captured::Receiver(r) => ("self".to_string(), r, true),
+        Captured::Binding { name, value } => (symbol_text(heap, name), value, false),
+    };
+    let class = interp.class_name_of(heap, value);
+    let owned = matches!(
+        violation,
+        Violation::ProcessOwned { .. } | Violation::ActorOwned
+    );
+    let hint = match (owned, receiver, site.lends()) {
+        (false, _, _) => String::new(),
+        (true, true, false) => format!(
+            "; bind the values the block needs to temporaries before it, or make {class} an \
+             actor and send it requests (inside a turn, capture Actor current rather than self)"
+        ),
+        (true, true, true) => "; bind the values the block needs to temporaries before the \
+                               operation, or lend the receiver's state with an under: plan"
+            .to_string(),
+        (true, false, false) => {
+            "; capture a value instead (a value object, a read-only copy)".to_string()
+        }
+        (true, false, true) => {
+            "; capture a value instead (a value object, a read-only copy), or lend it with an \
+             under: plan"
+                .to_string()
+        }
+    };
+    format!(
+        "{}: it captures {subject} ({} {class}): {}{hint}",
+        site.prefix(),
+        article(&class),
+        violation.describe()
+    )
 }
 
 /// What [`build_template`] produced. The three oops are fresh or re-read and **not rooted**: the
@@ -428,16 +564,19 @@ fn build_judged(
     let receiver = if plan.references_self {
         let r = rt_slot(heap, closure, block_closure::RECEIVER)?;
         if let Err(v) = judged(interp, heap, r, judge) {
-            return Ok(Err(TemplateError::Boundary(v)));
+            return Ok(Err(TemplateError::Boundary(v, Captured::Receiver(r))));
         }
         r
     } else {
         interp.nil
     };
-    for &(_, level, index, _) in &plan.entries {
+    for &(name, level, index, _) in &plan.entries {
         let value = captured_value(interp, heap, closure, level, index)?;
         if let Err(v) = judged(interp, heap, value, judge) {
-            return Ok(Err(TemplateError::Boundary(v)));
+            return Ok(Err(TemplateError::Boundary(
+                v,
+                Captured::Binding { name, value },
+            )));
         }
     }
     let mark = interp.scratch.len();

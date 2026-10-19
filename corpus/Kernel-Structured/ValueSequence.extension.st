@@ -4,60 +4,70 @@ Extension { #name : #ValueSequence }
 ValueSequence >> parallelCollect: aBlock [
 	"As Collection >> parallelCollect: (spec §11.4; ADR-018 F.1): an immutable sequence, such as
 	(1 to: n), is a receiver too."
+	<boundaryBlock: 1 kind: #structured>
 	^ self privateParallel: aBlock kind: #collect plan: nil
 ]
 
 { #category : #'*Kernel-Structured' }
 ValueSequence >> parallelCollect: aBlock under: aPlan [
 	"As Collection >> parallelCollect:under:."
+	<boundaryBlock: 1 kind: #structured>
 	^ self privateParallel: aBlock kind: #collect plan: (TaskScope plan: aPlan for: #collection)
 ]
 
 { #category : #'*Kernel-Structured' }
 ValueSequence >> parallelDo: aBlock [
 	"As Collection >> parallelDo:."
+	<boundaryBlock: 1 kind: #structured>
 	^ self privateParallel: aBlock kind: #do plan: nil
 ]
 
 { #category : #'*Kernel-Structured' }
 ValueSequence >> parallelDo: aBlock under: aPlan [
 	"As Collection >> parallelDo:under:."
+	<boundaryBlock: 1 kind: #structured>
 	^ self privateParallel: aBlock kind: #do plan: (TaskScope plan: aPlan for: #collection)
 ]
 
 { #category : #'*Kernel-Structured' }
 ValueSequence >> parallelCollectTransfer: aBlock [
 	"As Collection >> parallelCollectTransfer:."
+	<boundaryBlock: 1 kind: #structured>
 	^ self privateParallel: aBlock kind: #collectTransfer plan: nil
 ]
 
 { #category : #'*Kernel-Structured' }
 ValueSequence >> parallelCollectTransfer: aBlock under: aPlan [
 	"As Collection >> parallelCollectTransfer:under:."
+	<boundaryBlock: 1 kind: #structured>
 	^ self privateParallel: aBlock kind: #collectTransfer plan: (TaskScope plan: aPlan for: #collection)
 ]
 
 { #category : #'*Kernel-Structured' }
 ValueSequence >> parallelReduceFixed: aBlock initial: anObject [
 	"As Collection >> parallelReduceFixed:initial:."
+	<boundaryBlock: 1 kind: #structured>
 	^ self privateReduce: aBlock initial: anObject structure: #fixedTree plan: nil
 ]
 
 { #category : #'*Kernel-Structured' }
 ValueSequence >> parallelReduceFixed: aBlock initial: anObject under: aPlan [
 	"As Collection >> parallelReduceFixed:initial:under:."
+	<boundaryBlock: 1 kind: #structured>
 	^ self privateReduce: aBlock initial: anObject structure: #fixedTree plan: (TaskScope plan: aPlan for: #collection)
 ]
 
 { #category : #'*Kernel-Structured' }
 ValueSequence >> parallelReduce: aBlock initial: anObject [
 	"As Collection >> parallelReduce:initial:."
+	<boundaryBlock: 1 kind: #structured>
 	^ self privateReduce: aBlock initial: anObject structure: #associative plan: nil
 ]
 
 { #category : #'*Kernel-Structured' }
 ValueSequence >> parallelReduce: aBlock initial: anObject under: aPlan [
 	"As Collection >> parallelReduce:initial:under:."
+	<boundaryBlock: 1 kind: #structured>
 	^ self privateReduce: aBlock initial: anObject structure: #associative plan: (TaskScope plan: aPlan for: #collection)
 ]
 

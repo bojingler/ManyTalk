@@ -401,15 +401,41 @@ fn registration(w: &mut World) {
 
 fn callables(w: &mut World) {
     let c = "BlockClosure";
+    // The primitive signals InvalidCapture itself, naming the refused capture (slice A13); the
+    // fallback answers the marker only for a receiver that is not a block.
     w.install(
         c,
         false,
         &fails(
             c,
-            "asSafeCallableSnapshotting:",
+            "privateSafeCallableUnder:",
             &["names"],
             "safeCallableCreate",
             "invalidCapture",
+        ),
+    );
+    // asSafeCallableSnapshotting: names
+    //     ^ [ self privateSafeCallableUnder: names ] on: InvalidCapture do: [ :e | #invalidCapture ]
+    w.install(
+        c,
+        false,
+        &method(
+            c,
+            "asSafeCallableSnapshotting:",
+            &["names"],
+            &[],
+            vec![
+                block(
+                    &[],
+                    &[],
+                    vec![sym("privateSafeCallableUnder:")],
+                    &[ps(), pot(1, 0), send(0, 1), retb()],
+                ),
+                glob("InvalidCapture"),
+                block(&["e"], &[], vec![sym("invalidCapture")], &[pl(0), retb()]),
+                sym("on:do:"),
+            ],
+            &[blk(0), pg(1), blk(2), send(3, 2), ret()],
         ),
     );
     w.install(

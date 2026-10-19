@@ -37,6 +37,7 @@ Class {
 Generator class >> on: aBlock [
 	"A generator over aBlock, a one-argument block receiving the yielder; the block must capture
 	no mutable cell (name them in the plan of on:under:)."
+	<boundaryBlock: 1 kind: #independent>
 	^ self on: aBlock under: #()
 ]
 
@@ -48,6 +49,7 @@ Generator class >> on: aBlock under: aPlan [
 	The block is converted to a SafeCallable here (asSafeCallableUnder:), so a capture the
 	boundary rejects, an unnamed mutable cell or a plan with borrow or allocation requests fails
 	now with InvalidCapture, before any process exists (§6.9.9, §4.21.2)."
+	<boundaryBlock: 1 kind: #independent>
 	aBlock numArgs = 1 ifFalse: [ ^ InvalidArgument signal: 'a generator block takes the yielder as its one argument' ].
 	^ [ :producer | self basicNew setSource: producer channel: producer ]
 		value: (GeneratorChannel callable: (aBlock asSafeCallableUnder: aPlan) capacity: 16)

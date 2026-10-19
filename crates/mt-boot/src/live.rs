@@ -28,6 +28,9 @@ use std::collections::BTreeMap;
 use std::fmt;
 
 use mt_bytecode::EffectCategory;
+use mt_compiler::boundaries::{
+    BoundaryContext, BoundaryKind, BoundarySpec, BoundaryTable, ReceiverKind, doit_warnings,
+};
 use mt_compiler::{ClassContext, ClassVariable, GlobalNames, compile_doit};
 use mt_core::layout::{
     class_object, global_binding, method_dictionary, special_objects, symbol_table,
@@ -767,6 +770,127 @@ pub fn compile_doit_into_image(
         code.lower_method(&method, owner, keep_source.then_some(source), None)?
     };
     live.oop(handle).map_err(|e| LiveError::Lower(e.into()))
+}
+
+/// One boundary-capture warning of a doit (slice A13): its position in the source and the
+/// text of [`mt_compiler::boundaries::BoundaryWarning::message`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LiveWarning {
+    /// One-based line of the block literal.
+    pub line: usize,
+    /// One-based column of the block literal.
+    pub column: usize,
+    /// What is captured, why it fails and what to write instead.
+    pub message: String,
+}
+
+impl fmt::Display for LiveWarning {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "line {}:{}: {}", self.line, self.column, self.message)
+    }
+}
+
+/// The boundary operations an image declares: every method, instance or class side, whose
+/// pragmas include `<boundaryBlock:kind:>` (slice A13; the same table `manytalk build` takes
+/// from the sources).
+pub fn boundary_table(view: &ImageView<'_>) -> BoundaryTable {
+    let mut table = BoundaryTable::new();
+    let mut classes = view.class_table();
+    let metaclasses: Vec<Oop> = classes.iter().filter_map(|&c| view.class_of(c)).collect();
+    classes.extend(metaclasses);
+    classes.sort_by_key(|c| c.raw());
+    classes.dedup();
+    for class in classes {
+        for (selector, method) in view.methods(class) {
+            let Some(pragmas) = view.slot(method, mt_bytecode::layout::method::PRAGMAS) else {
+                continue;
+            };
+            for pragma in view.slots(pragmas) {
+                let name = view
+                    .slot(pragma, mt_core::layout::pragma_object::SELECTOR)
+                    .and_then(|s| view.text(s));
+                if name.as_deref() != Some(mt_compiler::boundaries::BOUNDARY_PRAGMA) {
+                    continue;
+                }
+                let arguments = view
+                    .slot(pragma, mt_core::layout::pragma_object::ARGUMENTS)
+                    .map(|a| view.slots(a))
+                    .unwrap_or_default();
+                let position = arguments.first().and_then(|&a| view.integer(a));
+                let kind = arguments
+                    .get(1)
+                    .and_then(|&k| view.text(k))
+                    .and_then(|k| BoundaryKind::named(&k));
+                if let (Some(position), Some(kind), Some(selector)) =
+                    (position, kind, view.text(selector))
+                    && let Ok(position) = usize::try_from(position)
+                {
+                    table.declare(selector, BoundarySpec { position, kind });
+                }
+            }
+        }
+    }
+    table
+}
+
+/// The boundary-capture warnings of `source` compiled as a doit on `receiver` (in the scope of
+/// `class`, or of the receiver's class for `None`), without lowering anything into the image:
+/// what [`compile_doit_into_image`] would compile, checked against the image's
+/// [`boundary_table`] (slice A13). A doit that does not compile has no warnings — its errors
+/// are [`compile_doit_into_image`]'s to report.
+pub fn doit_warnings_in_image(
+    heap: &Heap,
+    source: &str,
+    receiver: Oop,
+    class: Option<Oop>,
+) -> Result<Vec<LiveWarning>, LiveError> {
+    let view = ImageView::new(heap).map_err(|e| LiveError::Layout(e.to_string()))?;
+    let owner = match class {
+        Some(c) if c.is_reference() => c,
+        _ => view
+            .class_of(receiver)
+            .ok_or_else(|| LiveError::Layout("the receiver has no class object".into()))?,
+    };
+    let context = class_context(&view, owner)?;
+    let table = boundary_table(&view);
+    if table.is_empty() {
+        return Ok(Vec::new());
+    }
+    let chain: Vec<String> = view
+        .superclass_chain(owner)
+        .into_iter()
+        .rev()
+        .filter_map(|c| view.class_name(c))
+        .collect();
+    let receiver_kind = ReceiverKind::of_chain(context.is_meta, chain.iter().map(String::as_str));
+    let scope = GlobalNames::new(view.global_names());
+    let Ok(node) = mt_syntax::parse_doit(source) else {
+        return Ok(Vec::new());
+    };
+    let Ok(method) = compile_doit(&node, &context, &scope) else {
+        return Ok(Vec::new());
+    };
+    let found = doit_warnings(
+        &node,
+        &method,
+        &BoundaryContext {
+            table: &table,
+            receiver: receiver_kind,
+            class_name: &context.class_name,
+            instance_variables: &context.instance_variables,
+        },
+    );
+    Ok(found
+        .into_iter()
+        .map(|w| {
+            let (line, column) = w.span.line_column(source);
+            LiveWarning {
+                line,
+                column,
+                message: w.message,
+            }
+        })
+        .collect())
 }
 
 /// Creates a concrete value class and its metaclass in a loaded image (`valueClassDeclare`,

@@ -136,6 +136,38 @@ lists plan entries that are redundant (an immutable binding, or an empty plan: w
 unknown to the block, and `--fix` also rewrites the keyword-per-facet selectors of the
 specification's examples (`futureSnapshotting: #(total)` → `futureUnder: #(total)`).
 
+**Work over a receiver.** The first thing a Smalltalk programmer types, `[ self compute ] future`,
+fails for nearly every receiver: lexical `self` is an immutable binding with no boundary
+exemption (§6.8.4), and an identity object is owned by the process or actor that made it. The
+compiler warns about it — in `manytalk build`, in `manytalk run --eval` and beside the result in
+the web workspace — whenever a block literal sent to a boundary operation (`future`, `Task
+execute:`, `Generator on:`, `asSafeCallable`, `fork:`, `parallelCollect:` and the other methods
+declaring `<boundaryBlock:kind:>`) captures `self` of an identity class, written or through an
+instance variable, or a `var` cell its plan does not snapshot; the run-time failure names the
+capture and the fix as well. The intended forms (`ExampleWorkOverAReceiver`):
+
+```smalltalk
+"Rejected: warning at compile time, BoundaryViolation at run time."
+[ balance * rate ] future.
+
+"1. Bind the values first: assign-once temporaries cross by copy."
+| amount percent |
+amount := balance.
+percent := rate.
+[ amount * percent // 100 ] future.
+
+"2. Make the receiver an actor and ask it; inside a turn, capture Actor current, never self."
+(savings request: #interestFor: with: 2) value.
+
+"3. Lend it to structured work: allocated in an explicit region, borrowed by the plan."
+#(1 2 3) parallelCollect: [ :years | self interestFor: years ]
+    under: (BorrowRequest readOnly: region control wholeRegionFootprint).
+```
+
+`Compiler warningsFor: aString` answers the warnings without running anything. Transferring
+owned inputs into an independent future needs an input-transfer facility (§6.8.7) that ManyTalk
+does not have yet.
+
 Class-side state is constants (ADR-014). A class variable (`#classVars : [ 'Limit' ]`) or a
 class-side instance variable (`#classInstVars`) is bound by the class-side `initialize`, which the
 boot phase runs, and sealed afterwards: an assignment anywhere else — a method, a doit,
@@ -317,7 +349,8 @@ footprint := region control wholeRegionFootprint.
 ```
 
 Without the plan the same collection is refused before any callback runs, with `BoundaryViolation:
-a process-owned object cannot cross the boundary`. Values, read-only literals, safe callables and
+the callback cannot be invoked: it captures rates (an Array): a process-owned object cannot cross
+the boundary …`, which names the capture and the fix. Values, read-only literals, safe callables and
 shared storage cross without a plan: `#(3 1 2) parallelSort` sorts read-only slices in parallel
 callbacks under the sort block converted to a safe callable (ADR-018 F.7).
 

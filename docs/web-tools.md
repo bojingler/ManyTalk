@@ -105,7 +105,7 @@ Restarting `serve` rotates the token; an old URL then answers `403`.
 |---|---|---|---|---|
 | Browser (view-only) | `<mt-browser>` | `web/mt-browser.js` | `code.packages`, `code.classes`, `code.class`, `code.protocols`, `code.source` | logical reflection (§28.1), read-only: `Smalltalk allClasses`, `Behavior`/`ClassDescription` accessors, `CompiledMethod` protocol and source, value descriptors and escape schemas; nothing is compiled or installed |
 | Transcript | `<mt-transcript>` | `web/mt-transcript.js` | `transcript.subscribe`, `transcript.unsubscribe`; receives `transcript.output` events | logical: program output through the public `Transcript` protocol, offered by the `Transcript` service actor to the session's subscribed `SharedQueue` (§4.14; ADR-014 §5, ADR-017 J) |
-| Workspace | `<mt-workspace>` | `web/mt-workspace.js` | `eval.evaluate` | logical reflection (§28.1): `Compiler evaluate:` in the connection's own task (§9), with the task's authority and allocation domain |
+| Workspace | `<mt-workspace>` | `web/mt-workspace.js` | `eval.evaluate` | logical reflection (§28.1): `Compiler evaluate:` in the connection's own task (§9), with the task's authority and allocation domain; the compiler's boundary-capture warnings (`Compiler warningsFor:`, slice A13) listed below the status line |
 | Processes | `<mt-processes>` | `web/mt-processes.js` | `lifecycle.self`, `diag.processes`, `diag.actors`, `diag.waitChains`, `server.stop` | two kinds, labelled on the page: *lifecycle* — the session's own task name and priority, facts it holds authority for (§8.11.7); *diagnostics* — `RuntimeDiagnostics processes`, `ledgerCounts`, `actors` and `waitChains` (§31, §31.1): implementation observations, never lifecycle APIs; `server.stop` is a control operation of the server (ADR-008) |
 | Regions (the region and lease inspector) | `<mt-regions>` | `web/mt-regions.js` | `lifecycle.self`, `lifecycle.regions`, `diag.grants` | two kinds, labelled on the page (ADR-018 K): *lifecycle* — the ordinary authority state of the `OwnedRegion`s this session's task created and kept, as their owner inspects it (`registeredFootprints`, `OwnedRegion >> grants`; §4.16.7's second treatment: the ordinary state, without claiming that an access is available now); *diagnostics* — `RuntimeDiagnostics leases`, `scopes` and `ledgerCounts` across the image (§31): kinds, states, counts and pids, never contents |
 | Main menu, connection status and token form | (page glue) | `web/app.js` | `session.ping` | session housekeeping, neither lifecycle nor diagnostic |
@@ -228,6 +228,18 @@ numbers its requests; the server answers each by id and pushes events without an
 
 { "id": 4, "op": "session.ping", "args": {} }
 { "id": 4, "result": "pong" }
+```
+
+An `evaluationFailed` error's text is the exception's class name and message text
+(`ToolSession >> failureText:`; its description when it has no message of its own). Both an
+`eval.evaluate` result and its `evaluationFailed` error carry `"warnings"`, an Array of
+Strings, when the compiler warns about the source (slice A13): a block literal sent to a boundary
+operation that captures a `var` cell without a snapshot or a process-owned `self`. The workspace
+lists them below the status line; the evaluation runs regardless.
+
+```text
+{ "id": 4, "op": "eval.evaluate", "args": { "source": "| var n | n := 1. [ n + 1 ] future value" } }
+← { "id": 4, "error": { "tag": "evaluationFailed", "text": "InvalidCapture: the block cannot be spawned: it captures the var cell n without a snapshot; …", "warnings": [ "line 1:19: the block of #future captures the var cell n without a snapshot (InvalidCapture at run time): …" ] } }
 ```
 
 The reply comes from the connection's task at once; the transcript event follows a little

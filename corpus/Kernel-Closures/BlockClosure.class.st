@@ -113,6 +113,7 @@ BlockClosure >> asSafeCallable [
 	it captures is an immutable binding (ADR-012), copied after validation for repeated
 	sharing; a mutable cell needs asSafeCallableUnder:. InvalidCapture otherwise, before any
 	handle exists."
+	<boundaryBlock: 0 kind: #independent>
 	^ self privateSafeCallableUnder: #()
 ]
 
@@ -127,6 +128,7 @@ BlockClosure >> asSafeCallableUnder: aPlan [
 	not have. A safe callable is not a structured child: a plan with borrow or allocation
 	requests is InvalidCapture before construction (CapturePlan >> asIndependentPlan,
 	§4.21.2). The handle is established as one operation or not at all."
+	<boundaryBlock: 0 kind: #independent>
 	^ self privateSafeCallableUnder: aPlan asCapturePlan asIndependentPlan
 ]
 

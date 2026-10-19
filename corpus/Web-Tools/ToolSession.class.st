@@ -6,7 +6,7 @@ Operations. eval.evaluate with args source evaluates Smalltalk source in this se
 
 The region and lease inspector (ADR-018 K; two kinds, labelled apart on the page). lifecycle.regions answers the ordinary authority state of this session's own regions (section 4.16.7's second treatment: the ordinary state, without claiming that an access is available now): the session keeps every OwnedRegion an evaluation answers — the regions its task created and handed to the tool, at most keptRegionsLimit, the oldest dropped — and answers { kept, limit, regions: [{ id, sealed, owner, registrations: [{ kind, valid, first, length, target, parts }], grants: [{ mode, footprintKind, holderPid, state }] }] }, newest first, the registrations as registeredFootprints and the grants as OwnedRegion >> grants answer them to the owner (owner false, and no registrations or grants, for a region that belongs to another domain now). A connection task is an independent child, which no plan with requests reaches, so it holds no lease of its own; every lease is in diag.grants. diag.grants { limit } answers the diagnostics of grants, leases and structured operations across the image (section 31; RuntimeDiagnostics leases, scopes and ledgerCounts): { leases: { total, byKind, byClass, byState, byCoverage, byDepth, maxDepth, records: [{ kind, class, state, holderPid, holderName, depth, coverage }] }, scopes: { total, byKind, byState, unsettled, records: [{ kind, state, ownerPid, ownerName, positions, unsettled, cancelled }] }, ledger: { regions, leases, leasesCapacity, scopes, aggregatesCapacity, temporaryFootprints } } — counts, kinds, states and pids with the process names diag.processes shows, never contents; at most limit records of each kind (50 by default, 1 to 1000), the active leases and the open scopes first. Both read diagnostic records generically: an element a later runtime appends to a record appears under field<n> (count<n> in the ledger), and a value that is not nil, a Boolean, a number, a String, a Symbol or an Array of those appears as its class name only (describeRecord:named:, jsonValue:).
 
-Errors. Unknown operations get the error tag unknownOperation, unreadable requests and missing or mistyped arguments badRequest, failed evaluations evaluationFailed with the exception description, an unknown package, class or selector notFound, server.stop without a listener unavailable."
+Errors. Unknown operations get the error tag unknownOperation, unreadable requests and missing or mistyped arguments badRequest, failed evaluations evaluationFailed with the exception's class name and message text (failureText:), an unknown package, class or selector notFound, server.stop without a listener unavailable."
 Class {
 	#name : #ToolSession,
 	#superclass : #Object,
@@ -198,13 +198,36 @@ ToolSession >> dispatch: op args: args id: id [
 
 { #category : #operations }
 ToolSession >> evaluate: args id: id [
-	| source result |
+	"The result's printString and class name, or the failure's description; either way with the
+	compiler's boundary-capture warnings under 'warnings' when there are any (slice A13)."
+	| source warnings result |
 	source := args at: 'source' ifAbsent: [ nil ].
 	(source isKindOf: String) ifFalse: [ ^ self replyError: id tag: 'badRequest' text: 'eval.evaluate needs a source string' ].
+	warnings := self warningsFor: source.
 	result := [ self describe: (self keepIfRegion: (self evaluateSource: source)) ]
 		on: Error
-		do: [:ex | ^ self replyError: id tag: 'evaluationFailed' text: ex description ].
+		do: [:ex | ^ self replyError: id tag: 'evaluationFailed' text: (self failureText: ex) warnings: warnings ].
+	warnings isEmpty ifFalse: [ result at: 'warnings' put: warnings ].
 	self reply: id result: result
+]
+
+{ #category : #operations }
+ToolSession >> failureText: anException [
+	"The exception's class name and its message text, which names what failed and what to do
+	(slice A13: a capture refusal says which binding and the fix); its description when it has
+	no message of its own."
+	| text |
+	text := anException messageText.
+	^ text = anException description
+		ifTrue: [ text asString ]
+		ifFalse: [ anException class name , ': ' , text ]
+]
+
+{ #category : #operations }
+ToolSession >> warningsFor: aString [
+	"The compiler's boundary-capture warnings of evaluating aString (Compiler warningsFor:), or
+	none when they cannot be had."
+	^ [ Compiler warningsFor: aString ] on: Error do: [ :ex | ex return: #() ]
 ]
 
 { #category : #'operations - lifecycle' }
@@ -497,8 +520,14 @@ ToolSession >> reply: id result: anObject [
 
 { #category : #replying }
 ToolSession >> replyError: id tag: aTag text: aText [
+	self replyError: id tag: aTag text: aText warnings: #()
+]
+
+{ #category : #replying }
+ToolSession >> replyError: id tag: aTag text: aText warnings: someWarnings [
 	| error |
 	error := Dictionary new at: 'tag' put: aTag; at: 'text' put: aText; yourself.
+	someWarnings isEmpty ifFalse: [ error at: 'warnings' put: someWarnings ].
 	self send: (Dictionary new at: 'id' put: id; at: 'error' put: error; yourself)
 ]
 

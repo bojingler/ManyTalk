@@ -92,6 +92,7 @@ TaskScope class >> privateRun: aBlock [
 TaskScope >> fork: aBlock [
 	"Admit one child running aBlock (no argument, or its ChildAuthority) and answer its
 	ScopedResult (§10.2, §10.3)."
+	<boundaryBlock: 1 kind: #structured>
 	^ self accepted: (self privateFork: aBlock plan: nil)
 ]
 
@@ -100,6 +101,7 @@ TaskScope >> fork: aBlock under: aPlan [
 	"Admit one child running aBlock under aPlan — one CapturePlan, BorrowRequest or
 	AllocationRequest (ADR-013) — and answer its ScopedResult; the plan's grants and leases are
 	accepted with the child, all or none (§4.15.3)."
+	<boundaryBlock: 1 kind: #structured>
 	^ self accepted: (self privateFork: aBlock plan: (TaskScope plan: aPlan for: #fork))
 ]
 
@@ -107,6 +109,7 @@ TaskScope >> fork: aBlock under: aPlan [
 TaskScope >> forkAll: blocks [
 	"Admit one child per block of the Array blocks atomically, all or none, and answer an Array
 	of their ScopedResults in order (§4.16.3)."
+	<boundaryBlock: 1 kind: #structured>
 	^ self accepted: (self privateForkAll: blocks plan: nil)
 ]
 
@@ -114,6 +117,7 @@ TaskScope >> forkAll: blocks [
 TaskScope >> forkAll: blocks under: aPlan [
 	"forkAll: with one plan for the whole operation (a disjoint plan gives footprint i to block i,
 	§4.16.3)."
+	<boundaryBlock: 1 kind: #structured>
 	^ self accepted: (self privateForkAll: blocks plan: (TaskScope plan: aPlan for: #forkAll))
 ]
 

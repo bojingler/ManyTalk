@@ -580,6 +580,11 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::ReflectiveModification,
         system::compiler_evaluate,
     ),
+    entry(
+        "compilerWarnings",
+        E::Diagnostics,
+        system::compiler_warnings,
+    ),
     // Web-* host primitives (corpus/Web-Server/PRIMITIVES.md), served by `Host::net_operation`.
     entry("clockMonotonicMillis", E::External, system::host_operation),
     entry("clockSleepMillis", E::Suspension, system::clock_sleep),
@@ -905,10 +910,10 @@ mod tests {
         // hand-over tests of ADR-015, the `classTableIncludes` of M2's exit, and ADR-016's
         // `exportProjectionFor` and `valueIsReferenceFree`; M2's `transcriptTake` was retired
         // in M3, when the `Transcript` service actor took over the fan-out, ADR-017 J; and
-        // `numberCompare`, the total numeric order of the Foundation's §1.8.4, and
-        // `allocationDomainDefaultLease` of ADR-018 A9.4), the twelve `Web-*` host primitives and
-        // the twelve concurrency primitives of M2 slice 1.
-        assert_eq!(PRIMITIVES.len(), 131 + 12 + 12);
+        // `numberCompare`, the total numeric order of the Foundation's §1.8.4,
+        // `allocationDomainDefaultLease` of ADR-018 A9.4 and `compilerWarnings` of slice A13),
+        // the twelve `Web-*` host primitives and the twelve concurrency primitives of M2 slice 1.
+        assert_eq!(PRIMITIVES.len(), 132 + 12 + 12);
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();
         assert_eq!(registry.len(), PRIMITIVES.len());

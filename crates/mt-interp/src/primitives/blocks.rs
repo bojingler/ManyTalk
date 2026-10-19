@@ -9,7 +9,7 @@ use mt_heap::{AllocRequest, Heap, Roots};
 use mt_process::{Frame, FrameKind, Process};
 
 use super::{PrimCall, PrimResult, fault, read_arguments};
-use crate::capture;
+use crate::capture::{self, CaptureSite, TemplateError};
 use crate::placeholders::safe_callable_object;
 use crate::placeholders::{
     association_object, global_names, pragma_object, primitive_declaration, safe_callable_template,
@@ -469,10 +469,22 @@ pub fn safe_callable_create(
     if !is_block(interp, heap, closure) {
         return Ok(PrimResult::Fail);
     }
-    let Ok(plan) = capture::resolve_plan(interp, heap, closure, plan)? else {
-        return Ok(PrimResult::Fail);
+    // Every rejection is `InvalidCapture` (§6.9.9), its text naming the capture and the fix
+    // (slice A13).
+    let plan = match capture::resolve_plan(interp, heap, closure, plan)? {
+        Ok(plan) => plan,
+        Err(error) => {
+            let text = capture::plan_failure_text(heap, CaptureSite::SafeCallable, error);
+            return interp.signal_well_known_from_primitive(
+                heap,
+                process,
+                call,
+                well_known_classes::INVALID_CAPTURE,
+                &text,
+            );
+        }
     };
-    let Ok(built) = capture::build_template(
+    let built = match capture::build_template(
         interp,
         heap,
         process,
@@ -480,9 +492,33 @@ pub fn safe_callable_create(
         &plan,
         Recipient::Repeated,
         true,
-    )?
-    else {
-        return Ok(PrimResult::Fail);
+    )? {
+        Ok(built) => built,
+        Err(TemplateError::Boundary(violation, captured)) => {
+            let text = capture::boundary_failure_text(
+                interp,
+                heap,
+                CaptureSite::SafeCallable,
+                violation,
+                captured,
+            );
+            return interp.signal_well_known_from_primitive(
+                heap,
+                process,
+                call,
+                well_known_classes::INVALID_CAPTURE,
+                &text,
+            );
+        }
+        Err(TemplateError::NonLocalReturn) => {
+            return interp.signal_well_known_from_primitive(
+                heap,
+                process,
+                call,
+                well_known_classes::INVALID_CAPTURE,
+                "the block cannot become a safe callable: it contains a non-local return (§6.9.6)",
+            );
+        }
     };
     ret(allocate_safe_callable(interp, heap, process, call, built)?)
 }

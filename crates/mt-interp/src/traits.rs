@@ -253,6 +253,18 @@ pub trait Host {
         source: &str,
         request: CompileRequest,
     ) -> Result<Oop, HostError>;
+    /// `compilerWarnings`: the boundary-capture warnings of compiling `source` as the doit of
+    /// `request` (slice A13; `mt_compiler::boundaries`), each as `line L:C: message`; a source
+    /// that does not compile has none. Reads the heap only. A host without a compiler answers
+    /// none.
+    fn compile_warnings(
+        &mut self,
+        _heap: &Heap,
+        _source: &str,
+        _request: CompileRequest,
+    ) -> Result<Vec<String>, HostError> {
+        Ok(Vec::new())
+    }
     /// `valueClassDeclare`: creates a concrete value class `name` (a Symbol) under `superclass`
     /// (`nil` for `ValueObject`) with `fields` (Array of Symbols), `equality_key` (Array of
     /// Symbols, or `nil` for all fields) and `constraints` (a Dictionary or `nil`), establishes

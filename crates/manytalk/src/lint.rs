@@ -14,6 +14,12 @@
 //!   `fork:snapshotting:borrowing:allocating:`, `parallelCollect:allocatingFrom:named:`,
 //!   `parallelDo:snapshotting:borrowingDisjoint:` and their kin), which ADR-013 replaces by one
 //!   `under:` argument; the rewrite is the import bridge of compatibility row 31.
+//! - `boundary-capture`: a block literal sent to a boundary operation (declared with
+//!   `<boundaryBlock:kind:>`) that captures a `var` cell no literal plan names or a process- or
+//!   actor-owned `self` (slice A13, [`mt_compiler::boundaries`]): the warnings `manytalk build`
+//!   prints, reported here as findings; no fix is offered. `scripts/check.sh` runs the lint, so
+//!   the corpus stays free of them (a test of the rejection declares
+//!   `<expectsBoundaryRejection>`).
 //!
 //! `--fix` applies the combined fix of every finding: redundant names leave the literal array, a
 //! keyword-per-facet selector becomes the `under:` form — the facets of M4 become the request
@@ -33,7 +39,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
-use mt_boot::{BootOptions, BootPlan};
+use mt_boot::{BootError, BootOptions, BootPlan};
 use mt_compiler::convert::{TextEdit, apply_edits};
 use mt_compiler::plans::{PlanCheck, PlanFinding, plan_findings};
 use mt_syntax::tonel::read_corpus;
@@ -54,6 +60,11 @@ findings of ADR-012 and ADR-013:
                        changes nothing
   unknown-snapshot     a name of a literal plan that the block does not capture; InvalidCapture
                        at run time
+  boundary-capture     a block literal sent to a boundary operation (future, Task execute:,
+                       fork:, parallelCollect:, ...; <boundaryBlock:kind:>) that captures a var
+                       cell no literal plan names, or self of an identity class (independent
+                       operations; structured ones without an under: plan); the warnings of
+                       manytalk build; no fix
   plan-selector        a keyword-per-facet plan selector (futureSnapshotting:,
                        execute:snapshotting:transferTo:, on:snapshotting:capacity:, and the
                        specification's M4 forms of fork:, forkAll:, parallelCollect:,
@@ -127,9 +138,29 @@ struct FileFindings {
 struct Analysis {
     methods: usize,
     files: Vec<FileFindings>,
+    /// The plan's boundary-capture warnings (check `boundary-capture`).
+    boundary: Vec<BootError>,
 }
 
 impl Analysis {
+    /// Every finding: the plan findings and the boundary captures.
+    fn total(&self) -> usize {
+        self.findings().count() + self.boundary.len()
+    }
+
+    /// The report lines of the boundary captures.
+    fn boundary_lines(&self) -> impl Iterator<Item = String> {
+        self.boundary.iter().map(|warning| {
+            format!(
+                "{}:{}:{}: boundary-capture: {}",
+                warning.path.display(),
+                warning.line,
+                warning.column,
+                warning.message
+            )
+        })
+    }
+
     fn findings(&self) -> impl Iterator<Item = (&FileFindings, usize, &PlanFinding)> {
         self.files.iter().flat_map(|file| {
             file.findings
@@ -205,6 +236,7 @@ fn analyse(corpus: &Path) -> Result<Analysis, ExitCode> {
     Ok(Analysis {
         methods: plan.methods.len(),
         files,
+        boundary: plan.warnings.clone(),
     })
 }
 
@@ -333,20 +365,25 @@ pub fn run(args: &LintArgs) -> ExitCode {
             println!("{line}");
         }
     }
+    for line in analysis.boundary_lines() {
+        println!("{line}");
+    }
     let summary = |analysis: &Analysis| {
         let redundant = analysis.count(PlanCheck::RedundantSnapshot);
         let unknown = analysis.count(PlanCheck::UnknownSnapshot);
         let selectors = analysis.count(PlanCheck::PlanSelector);
+        let captures = analysis.boundary.len();
         format!(
-            "{} methods checked: {redundant} redundant snapshot plan{}, {unknown} plan{} with unknown names, {selectors} keyword-per-facet plan selector{}",
+            "{} methods checked: {redundant} redundant snapshot plan{}, {unknown} plan{} with unknown names, {selectors} keyword-per-facet plan selector{}, {captures} boundary capture{}",
             analysis.methods,
             if redundant == 1 { "" } else { "s" },
             if unknown == 1 { "" } else { "s" },
             if selectors == 1 { "" } else { "s" },
+            if captures == 1 { "" } else { "s" },
         )
     };
     println!("{}", summary(&analysis));
-    let total = analysis.findings().count();
+    let total = analysis.total();
     if !args.fix {
         return if total > 0 {
             ExitCode::from(1)
@@ -379,13 +416,16 @@ pub fn run(args: &LintArgs) -> ExitCode {
         Ok(analysis) => analysis,
         Err(code) => return code,
     };
-    let remaining = after.findings().count();
+    let remaining = after.total();
     if remaining > 0 {
         println!("{remaining} finding(s) remain for a rewrite by hand:");
         for (file, offset, finding) in after.findings() {
             for line in report(file, offset, finding) {
                 println!("  {line}");
             }
+        }
+        for line in after.boundary_lines() {
+            println!("  {line}");
         }
         return ExitCode::from(1);
     }

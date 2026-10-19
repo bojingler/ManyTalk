@@ -67,6 +67,7 @@ ConformanceClosuresTest >> testOwnedReceiverIsRejectedAtCreation [
 	"§34.3 'process-owned self rejected at independent closure acceptance' (ADR-011 D.1): self
 	is an immutable binding to a process-owned receiver and fails validation at creation; a value
 	receiver passes. The safe-callable leg is SafeCallableTest >> testImmutableBindingsDoNotBypassValidation."
+	<expectsBoundaryRejection>
 	self should: [ [ self helper ] future ] raise: BoundaryViolation.
 	self should: [ [ self ] future ] raise: BoundaryViolation.
 	self assert: ([ :x | [ x size ] future value ] value: 'abc') equals: 3
@@ -75,6 +76,7 @@ ConformanceClosuresTest >> testOwnedReceiverIsRejectedAtCreation [
 { #category : #tests }
 ConformanceClosuresTest >> testMutableCellNeedsASnapshotPolicy [
 	<conforms: 'F-34.3-036'>
+	<expectsBoundaryRejection>
 	| var counter unknown := #(counter nope) |
 	counter := 0.
 	"A mutable cell the block (or a nested block) uses must be named by the plan; otherwise
@@ -100,6 +102,7 @@ ConformanceClosuresTest >> testMutableCellNeedsASnapshotPolicyForFuture [
 	<conforms: 'F-34.3-036'>
 	"§34.3 'mutable captures requiring an explicit plan': an unnamed mutable cell is
 	InvalidCapture before acceptance; the plan of futureUnder: names it (ADR-011 D.1, ADR-013)."
+	<expectsBoundaryRejection>
 	| var counter |
 	counter := 0.
 	self should: [ [ counter + 1 ] future ] raise: InvalidCapture.

@@ -445,6 +445,24 @@ impl<'h> ImageView<'h> {
         .collect()
     }
 
+    /// The class's own methods as `(selector Symbol, CompiledMethod)` pairs, in dictionary
+    /// order.
+    pub fn methods(&self, class: Oop) -> Vec<(Oop, Oop)> {
+        let Some(dictionary) = self.slot(class, class_object::METHOD_DICTIONARY) else {
+            return Vec::new();
+        };
+        let selectors = self.table_entries(
+            dictionary,
+            method_dictionary::SELECTORS,
+            method_dictionary::SIZE,
+        );
+        let methods = self
+            .slot(dictionary, method_dictionary::METHODS)
+            .map(|m| self.slots(m))
+            .unwrap_or_default();
+        selectors.into_iter().zip(methods).collect()
+    }
+
     /// The class's own method for `selector`, by Symbol identity.
     pub fn method_at(&self, class: Oop, selector: &str) -> Option<Oop> {
         let symbol = self.find_symbol(selector)?;

@@ -270,6 +270,21 @@ body {
   color: var(--mt-error);
 }
 
+.mt-workspace-warnings {
+  margin: 0;
+  padding: 6px 12px 8px;
+  list-style: none;
+  border-top: 1px solid var(--mt-border);
+  font: 13px/1.4 var(--mt-mono);
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--mt-warn);
+}
+
+.mt-workspace-warnings[hidden] {
+  display: none;
+}
+
 .mt-transcript-output {
   flex: 1;
   min-height: 12em;

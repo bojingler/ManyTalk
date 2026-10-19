@@ -643,6 +643,10 @@ fn build(args: &BuildArgs) -> ExitCode {
         }
     };
     println!("{}", plan.summary);
+    // Boundary-capture warnings (slice A13): reported, never fatal.
+    for warning in &plan.warnings {
+        eprintln!("warning: {warning}");
+    }
     if !plan.is_ok() {
         for error in &plan.errors {
             eprintln!("{error}");

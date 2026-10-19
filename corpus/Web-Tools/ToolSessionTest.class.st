@@ -42,6 +42,28 @@ ToolSessionTest >> testReportsFailedEvaluations [
 ]
 
 { #category : #tests }
+ToolSessionTest >> testReportsBoundaryCaptureWarnings [
+	"Slice A13: a var cell captured by a future without a snapshot is warned about beside the
+	result, and beside the failure the evaluation then meets; a clean evaluation has no
+	warnings."
+	| replies warnings |
+	connection queue: '{"id": 1, "op": "eval.evaluate", "args": {"source": "| var n | n := 1. [ n + 1 ] futureUnder: #(n). n"}}'.
+	connection queue: '{"id": 2, "op": "eval.evaluate", "args": {"source": "| var n | n := 1. [ n + 1 ] future value"}}'.
+	connection queue: '{"id": 3, "op": "eval.evaluate", "args": {"source": "[ 3 + 4 ] future value"}}'.
+	replies := self runSession.
+	self assert: replies size equals: 3.
+	self assert: (((replies at: 1) at: 'result') at: 'printString') equals: '1'.
+	self deny: (((replies at: 1) at: 'result') includesKey: 'warnings').
+	warnings := ((replies at: 2) at: 'error') at: 'warnings'.
+	self assert: warnings size equals: 1.
+	self assert: ((warnings at: 1) includesSubstring: 'captures the var cell n without a snapshot').
+	self assert: (((replies at: 2) at: 'error') at: 'tag') equals: 'evaluationFailed'.
+	self assert: ((((replies at: 2) at: 'error') at: 'text') includesSubstring: 'InvalidCapture: the block cannot be spawned: it captures the var cell n').
+	self assert: (((replies at: 3) at: 'result') at: 'printString') equals: '7'.
+	self deny: (((replies at: 3) at: 'result') includesKey: 'warnings')
+]
+
+{ #category : #tests }
 ToolSessionTest >> testReportsUnknownOperationsAndBadRequests [
 	| replies |
 	connection queue: '{"id": 3, "op": "nope.nothing", "args": {}}'.

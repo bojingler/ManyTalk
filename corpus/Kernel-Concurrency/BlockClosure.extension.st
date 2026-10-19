@@ -9,6 +9,7 @@ BlockClosure >> future [
 	validated for repeated sharing at settlement (§9.4): a process-owned result fails the
 	future. The runtime-internal checkpoint #childAccepted follows the acceptance (ADR-011 A.1),
 	reached here so that a hold there can never re-execute the creation."
+	<boundaryBlock: 0 kind: #independent>
 	| future |
 	future := self privateSpawnUnder: #() transferTo: nil on: nil controlled: false.
 	Checkpoint reach: #childAccepted.
@@ -22,6 +23,7 @@ BlockClosure >> futureUnder: aPlan [
 	child's private environment at boundary setup (§6.8.5–6.8.6). An independent child takes
 	snapshot entries only: a plan with borrow or allocation requests is InvalidCapture before
 	acceptance (§4.21.2, §6.8.7)."
+	<boundaryBlock: 0 kind: #independent>
 	| future |
 	future := self privateSpawnUnder: aPlan asCapturePlan asIndependentPlan transferTo: nil on: nil controlled: false.
 	Checkpoint reach: #childAccepted.
@@ -38,6 +40,7 @@ BlockClosure >> futureTransferTo: aTransferReceiver [
 	(TransferStateError otherwise). Answers the receiver (§8.11.3: transfer-result creation
 	returns the designated transfer receiver, not an ordinary result-observation handle). The
 	transfer receiver is part of the operation, not of the plan (ADR-013 §1)."
+	<boundaryBlock: 0 kind: #independent>
 	self privateSpawnUnder: #() transferTo: aTransferReceiver on: nil controlled: false.
 	Checkpoint reach: #childAccepted.
 	^ aTransferReceiver
@@ -46,6 +49,7 @@ BlockClosure >> futureTransferTo: aTransferReceiver [
 { #category : #'*Kernel-Concurrency' }
 BlockClosure >> futureTransferTo: aTransferReceiver under: aPlan [
 	"As futureTransferTo:, under aPlan (see futureUnder:)."
+	<boundaryBlock: 0 kind: #independent>
 	self privateSpawnUnder: aPlan asCapturePlan asIndependentPlan transferTo: aTransferReceiver on: nil controlled: false.
 	Checkpoint reach: #childAccepted.
 	^ aTransferReceiver

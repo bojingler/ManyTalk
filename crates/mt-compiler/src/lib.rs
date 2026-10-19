@@ -25,6 +25,9 @@
 //!   variables assigned outside a class-side `initialize`) and [`plans`] the capture-plan checks
 //!   behind `manytalk lint` (redundant and unknown snapshot names, keyword-per-facet selectors and
 //!   their rewrite into the `under:` forms of ADR-013).
+//! - [`boundaries`] warns about a block literal sent to a boundary operation that captures a
+//!   `var` cell without a snapshot or a process-owned `self` (slice A13; the operations are
+//!   declared in the corpus with `<boundaryBlock:kind:>`). Compilation never fails for it.
 //!
 //! Every result has passed [`mt_bytecode::verify_method`]; a verifier rejection is
 //! reported as [`CompileErrorKind::Verifier`] and indicates a compiler defect.
@@ -90,6 +93,7 @@
 //!   `#classic` the output is that of the pre-ADR-012 compiler.
 
 pub mod bindings;
+pub mod boundaries;
 pub mod class_side;
 pub mod codegen;
 pub mod convert;

@@ -57,6 +57,11 @@ pub fn run(args: &RunArgs) -> ExitCode {
     };
     session.warn_if_pre_boot("run");
     let nil = session.interp.nil();
+    if let Some(source) = &args.eval {
+        for warning in session.doit_warnings(source) {
+            eprintln!("warning: {warning}");
+        }
+    }
     let method = match &args.eval {
         Some(source) => match session.compile(source) {
             Ok(method) => method,

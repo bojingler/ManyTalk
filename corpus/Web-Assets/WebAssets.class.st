@@ -147,7 +147,7 @@ WebAssets class >> indexHtml [
 
 { #category : #assets }
 WebAssets class >> appJs [
-	"web/app.js, 11138 bytes."
+	"web/app.js, 11297 bytes."
 	^ '// ManyTalk web tools: the WebSocket client and the page glue (ADR-008).
 //
 // Protocol, one WebSocket per tab:
@@ -180,10 +180,11 @@ const TOKEN_KEY = ''manytalk.sessionToken'';
 
 /** An error reported by the server or by the connection itself. */
 export class MtError extends Error {
-  constructor(tag, text) {
+  constructor(tag, text, warnings = []) {
     super(text);
     this.name = ''MtError'';
     this.tag = tag;
+    this.warnings = warnings;
   }
 }
 
@@ -349,7 +350,8 @@ export class MtClient {
     }
     this.#pending.delete(message.id);
     if (message.error) {
-      pending.reject(new MtError(String(message.error.tag ?? ''error''), String(message.error.text ?? '''')));
+      const warnings = Array.isArray(message.error.warnings) ? message.error.warnings.map(String) : [];
+      pending.reject(new MtError(String(message.error.tag ?? ''error''), String(message.error.text ?? ''''), warnings));
     } else {
       pending.resolve(message.result);
     }
@@ -618,17 +620,21 @@ customElements.define(''mt-transcript'', MtTranscript);
 
 { #category : #assets }
 WebAssets class >> mtWorkspaceJs [
-	"web/mt-workspace.js, 4106 bytes."
+	"web/mt-workspace.js, 5085 bytes."
 	^ '// <mt-workspace>: a textarea whose selection (or current line) is evaluated by the image.
 // "Do it" (Ctrl/Cmd-D) shows the result''s printString in the status line; "Print it"
 // (Ctrl/Cmd-P) inserts it after the selection, selected, as Smalltalk workspaces do.
 // Request: eval.evaluate { "source": "..." } → { "printString": "...", "className": "..." }.
+// Both the result and an evaluationFailed error may carry "warnings": the compiler''s
+// boundary-capture warnings (a block sent to future, fork:, parallelCollect: ... that captures a
+// var cell without a snapshot or a process-owned self), shown below the status line.
 
 import { client } from ''./app.js'';
 
 class MtWorkspace extends HTMLElement {
   #textarea = null;
   #status = null;
+  #warnings = null;
 
   connectedCallback() {
     if (this.#textarea === null) {
@@ -678,14 +684,26 @@ class MtWorkspace extends HTMLElement {
 
   async #evaluate(source) {
     this.#setStatus(''Evaluating'', ''busy'');
+    this.#setWarnings([]);
     try {
       const result = await client.request(''eval.evaluate'', { source });
       this.#setStatus('''', ''idle'');
+      this.#setWarnings(result && Array.isArray(result.warnings) ? result.warnings : []);
       return result && typeof result.printString === ''string'' ? result : { printString: String(result) };
     } catch (error) {
       this.#setStatus(error.message || String(error), ''error'');
+      this.#setWarnings(Array.isArray(error.warnings) ? error.warnings : []);
       return null;
     }
+  }
+
+  #setWarnings(warnings) {
+    this.#warnings.replaceChildren(...warnings.map((text) => {
+      const item = document.createElement(''li'');
+      item.textContent = `warning: ${text}`;
+      return item;
+    }));
+    this.#warnings.hidden = warnings.length === 0;
   }
 
   #setStatus(text, kind) {
@@ -729,7 +747,12 @@ class MtWorkspace extends HTMLElement {
     this.#status.setAttribute(''role'', ''status'');
     this.#status.dataset.kind = ''idle'';
 
-    this.append(bar, this.#textarea, this.#status);
+    this.#warnings = document.createElement(''ul'');
+    this.#warnings.className = ''mt-workspace-warnings'';
+    this.#warnings.setAttribute(''aria-label'', ''Compiler warnings'');
+    this.#warnings.hidden = true;
+
+    this.append(bar, this.#textarea, this.#status, this.#warnings);
   }
 
   #button(label, title, onClick) {
@@ -2492,7 +2515,7 @@ customElements.define(''mt-regions'', MtRegions);
 
 { #category : #assets }
 WebAssets class >> styleCss [
-	"web/style.css, 12220 bytes."
+	"web/style.css, 12510 bytes."
 	^ '/* ManyTalk web tools. Light and dark follow the system; no external fonts or resources. */
 
 :root {
@@ -2763,6 +2786,21 @@ body {
 
 .mt-workspace-status[data-kind="error"] {
   color: var(--mt-error);
+}
+
+.mt-workspace-warnings {
+  margin: 0;
+  padding: 6px 12px 8px;
+  list-style: none;
+  border-top: 1px solid var(--mt-border);
+  font: 13px/1.4 var(--mt-mono);
+  white-space: pre-wrap;
+  word-break: break-word;
+  color: var(--mt-warn);
+}
+
+.mt-workspace-warnings[hidden] {
+  display: none;
 }
 
 .mt-transcript-output {

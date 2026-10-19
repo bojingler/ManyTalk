@@ -33,6 +33,7 @@ and the production VM must agree on every row.
 | D23 | Suspended and waiting shared-storage access: an access whose authority a live ordinary grant suspends signals `AccessSuspended`, a refinement of `OwnershipError`; `awaitAt:` and `awaitAt:put:` wait instead — a cancellation point, in waiting order, revalidated, at once `AccessSuspended` when the grant is held by the waiter or a structured ancestor, with no progress promise against ordinary grants — while transaction-local conflicts keep §4.16.6 (Foundation §4.11.3, §4.11.4, §4.14.2, §4.15.6, §31 as revised, approved 2026-10-19; built in M5 beside §4.16.6's transparent suspension) |
 | D24 | Synchronous closed child transactions: `atomicNested:` is a closed child of the enclosing attempt in the invoking process — merged on success, discarded and exported on an escaping exception (resumption `TransactionBoundaryError`), cancellation continuing outward, invalidation retrying at least the outer attempt, `atomic:` outside a transaction; `atomic:` stays flattened (Foundation §18.1, §20.1, §20.14 as revised, approved 2026-10-19; built in M6a beside the serial closed children) |
 | D25 | Shared regions of ordinary objects: `SharedRegion create` makes an empty shared region filled only by allocation under `allocateDuring:` — no conversion of existing objects —; every execution may read and write its objects' slots, each access a shared access, unless a borrow suspends it; slots hold only repeatedly shareable data and shared-region references, anything else `BoundaryViolation` before the store; compound updates atomic only in a transaction; lending through the owner-bound management capability; class-side shared objects become a use of it (Foundation §4.5, §4.9.2, §4.14.1, §4.14.5, §6.8.7, §6.9, §7.5 as revised, approved 2026-10-19; built in M5 with the shared-access protocol of transactions) |
+| D27 | Boundary-capture warnings: the corpus declares its boundary operations with `<boundaryBlock:kind:>`; the compiler warns — never rejects, since whether `self` crosses depends on the receiver — about a block literal sent to one that captures a `var` cell no literal plan snapshots or `self` of an identity class, in `manytalk build`, `run --eval`, `lint` (a `check.sh` gate) and the web workspace; run-time capture failures name the capture and the fix; the corpus shows the idioms (bind the values first, ask an actor, lend to structured work); input transfer into independent futures deferred (after the owner's review of lexical `self` and futures, §6.8.4, 2026-10-19; ADR-013 amendment, Proposed, built as slice A13) |
 | D26 | No parallel sequential fold: `parallelFold:initial:` leaves the baseline — a fold whose every step depends on its predecessor's result has no parallelism, so it is `inject:into:` in the invoking process, on which Level 0 may speculate; the fixed-tree and associative reductions stay (Foundation §12.2, §12.5, §12.7 as revised, approved 2026-10-19; ADR-018 amendment, built as slice A12 and accepted as built on 2026-10-19) |
 
 ## Milestones
@@ -705,6 +706,14 @@ speculate on instead. `parallelFold:initial:` and its `under:` form, the reducti
 `#fold` and the ledger's fold topology are removed; the fold's tests that were about reductions
 in general use the fixed tree. No row changed. 907 tests (879 passing, 28 skipped) under each
 executor; the stage-4 gate passes with all 184 rows of stages 1 to 4 over the 1000-seed soak.
+
+Follow-up slice A13 (integrator, 2026-10-19; D27, ADR-013 amendment, Proposed, built): after the
+owner's review of lexical `self` and futures — `[ self compute ] future` fails for nearly every
+receiver —, the compiler warns about a block literal sent to a boundary operation (declared in the
+corpus with `<boundaryBlock:kind:>`) that captures a `var` cell without a snapshot or a
+process-owned `self`, in `manytalk build`, `run --eval`, `lint` (now a `check.sh` gate) and the web
+workspace; the run-time refusals name the capture and the fix; `ExampleWorkOverAReceiver` shows
+the idioms. No row changed. 912 tests (884 passing, 28 skipped) under each executor.
 
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;

@@ -44,6 +44,7 @@ Task class >> execute: aBlock [
 	Every capture must be an admissible immutable binding (a mutable cell needs a snapshot
 	entry in the plan of execute:under:). The runtime-internal checkpoint #childAccepted follows
 	the acceptance (ADR-011 A.1)."
+	<boundaryBlock: 1 kind: #independent>
 	| task |
 	task := aBlock privateSpawnUnder: #() transferTo: nil on: nil controlled: true.
 	Checkpoint reach: #childAccepted.
@@ -56,6 +57,7 @@ Task class >> execute: aBlock under: aPlan [
 	shorthand #(total) naming var cells, snapshotted at boundary setup, §6.8.5–6.8.6). An
 	independent task takes snapshot entries only: a plan with borrow or allocation requests is
 	InvalidCapture before acceptance (§4.21.2, §6.8.7)."
+	<boundaryBlock: 1 kind: #independent>
 	| task |
 	task := aBlock privateSpawnUnder: aPlan asCapturePlan asIndependentPlan transferTo: nil on: nil controlled: true.
 	Checkpoint reach: #childAccepted.
@@ -68,6 +70,7 @@ Task class >> execute: aBlock on: aPoolDesignator [
 	#secondary when the VM configures that pool (ADR-011 H.1); anything else, or a pool without
 	workers, is InvalidArgument before acceptance (§27.4). Scheduling placement is a parameter of
 	the operation, not of the plan (ADR-013 §1)."
+	<boundaryBlock: 1 kind: #independent>
 	| task |
 	task := aBlock privateSpawnUnder: #() transferTo: nil on: aPoolDesignator controlled: true.
 	Checkpoint reach: #childAccepted.
@@ -77,6 +80,7 @@ Task class >> execute: aBlock on: aPoolDesignator [
 { #category : #'instance creation' }
 Task class >> execute: aBlock on: aPoolDesignator under: aPlan [
 	"As execute:on:, under aPlan (see execute:under:)."
+	<boundaryBlock: 1 kind: #independent>
 	| task |
 	task := aBlock privateSpawnUnder: aPlan asCapturePlan asIndependentPlan transferTo: nil on: aPoolDesignator controlled: true.
 	Checkpoint reach: #childAccepted.
@@ -90,6 +94,7 @@ Task class >> execute: aBlock transferTo: aTransferReceiver [
 	is bound to no other producer. Answers the Task (the control handle, §8.11.3); the result
 	moves through the receiver's one-shot claim, and the observation Future completes with nil.
 	The transfer receiver is part of the operation, not of the plan (ADR-013 §1)."
+	<boundaryBlock: 1 kind: #independent>
 	| task |
 	task := aBlock privateSpawnUnder: #() transferTo: aTransferReceiver on: nil controlled: true.
 	Checkpoint reach: #childAccepted.
@@ -99,6 +104,7 @@ Task class >> execute: aBlock transferTo: aTransferReceiver [
 { #category : #'instance creation' }
 Task class >> execute: aBlock transferTo: aTransferReceiver under: aPlan [
 	"As execute:transferTo:, under aPlan (see execute:under:)."
+	<boundaryBlock: 1 kind: #independent>
 	| task |
 	task := aBlock privateSpawnUnder: aPlan asCapturePlan asIndependentPlan transferTo: aTransferReceiver on: nil controlled: true.
 	Checkpoint reach: #childAccepted.

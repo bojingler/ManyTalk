@@ -347,13 +347,13 @@ enum Shape {
 }
 
 /// What the literal plan of a message names.
-struct Names {
+pub(crate) struct Names {
     /// The literal Symbol array.
-    span: Span,
+    pub(crate) span: Span,
     /// Whether it is the argument of `CapturePlan snapshotting:` rather than the plan itself.
-    wrapped: bool,
+    pub(crate) wrapped: bool,
     /// The names in order.
-    names: Vec<String>,
+    pub(crate) names: Vec<String>,
 }
 
 /// One part of the plan a keyword-per-facet selector becomes, in plan order: the snapshot
@@ -1023,7 +1023,7 @@ fn unknown_facet(index: usize, keyword: &str) -> bool {
 
 /// The index of the plan argument of an `under:` form: the last keyword `under:`, or the one
 /// keyword `<operation>Under:` (`futureUnder:`). Private selectors are not operations.
-fn under_index(keywords: &[&str]) -> Option<usize> {
+pub(crate) fn under_index(keywords: &[&str]) -> Option<usize> {
     if keywords[0].starts_with("private") {
         return None;
     }
@@ -1037,7 +1037,7 @@ fn under_index(keywords: &[&str]) -> Option<usize> {
 
 /// The names of a literal plan: a Symbol array, or `CapturePlan snapshotting:` with one (the
 /// latter for `under:` forms; a keyword-per-facet selector takes the names themselves).
-fn literal_names(argument: &Expression, legacy: bool) -> Option<Names> {
+pub(crate) fn literal_names(argument: &Expression, legacy: bool) -> Option<Names> {
     let (array, wrapped) = match argument {
         Expression::Send {
             receiver,

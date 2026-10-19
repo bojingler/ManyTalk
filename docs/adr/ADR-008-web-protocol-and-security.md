@@ -419,3 +419,14 @@ At the acceptance review (2026-10-18):
   above):* the listener is an actor; a `stop` line or the end of a watched standard input (a
   terminal, a pipe or a socket — never `/dev/null`) and the `server.stop` operation send it
   `#stop`, which runs `shutDown`; `manytalk serve` exits 0.
+
+## Note (2026-10-19): compiler warnings in `eval.evaluate` (slice A13)
+
+An `eval.evaluate` result and its `evaluationFailed` error carry `"warnings"`, an Array of
+Strings, when the compiler warns about the source (ADR-013 amendment "boundary-capture warnings"):
+`ToolSession` asks `Compiler warningsFor:` before it evaluates, and `MtError` carries the
+warnings of an error reply. Absent when there are none; no other operation changes, and no new
+data leaves the image beyond the compiler's own messages about the client's source. The
+`evaluationFailed` text is now the exception's class name and message text
+(`ToolSession >> failureText:`) rather than `description`, which for most exceptions is the class
+name alone.

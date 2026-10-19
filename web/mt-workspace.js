@@ -2,12 +2,16 @@
 // "Do it" (Ctrl/Cmd-D) shows the result's printString in the status line; "Print it"
 // (Ctrl/Cmd-P) inserts it after the selection, selected, as Smalltalk workspaces do.
 // Request: eval.evaluate { "source": "..." } → { "printString": "...", "className": "..." }.
+// Both the result and an evaluationFailed error may carry "warnings": the compiler's
+// boundary-capture warnings (a block sent to future, fork:, parallelCollect: ... that captures a
+// var cell without a snapshot or a process-owned self), shown below the status line.
 
 import { client } from './app.js';
 
 class MtWorkspace extends HTMLElement {
   #textarea = null;
   #status = null;
+  #warnings = null;
 
   connectedCallback() {
     if (this.#textarea === null) {
@@ -57,14 +61,26 @@ class MtWorkspace extends HTMLElement {
 
   async #evaluate(source) {
     this.#setStatus('Evaluating', 'busy');
+    this.#setWarnings([]);
     try {
       const result = await client.request('eval.evaluate', { source });
       this.#setStatus('', 'idle');
+      this.#setWarnings(result && Array.isArray(result.warnings) ? result.warnings : []);
       return result && typeof result.printString === 'string' ? result : { printString: String(result) };
     } catch (error) {
       this.#setStatus(error.message || String(error), 'error');
+      this.#setWarnings(Array.isArray(error.warnings) ? error.warnings : []);
       return null;
     }
+  }
+
+  #setWarnings(warnings) {
+    this.#warnings.replaceChildren(...warnings.map((text) => {
+      const item = document.createElement('li');
+      item.textContent = `warning: ${text}`;
+      return item;
+    }));
+    this.#warnings.hidden = warnings.length === 0;
   }
 
   #setStatus(text, kind) {
@@ -108,7 +124,12 @@ class MtWorkspace extends HTMLElement {
     this.#status.setAttribute('role', 'status');
     this.#status.dataset.kind = 'idle';
 
-    this.append(bar, this.#textarea, this.#status);
+    this.#warnings = document.createElement('ul');
+    this.#warnings.className = 'mt-workspace-warnings';
+    this.#warnings.setAttribute('aria-label', 'Compiler warnings');
+    this.#warnings.hidden = true;
+
+    this.append(bar, this.#textarea, this.#status, this.#warnings);
   }
 
   #button(label, title, onClick) {

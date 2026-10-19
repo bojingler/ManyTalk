@@ -371,6 +371,90 @@ acceptance. Two plan elements change that:
 depth; the request's fields are `destination`, `name`, `mode`, `quota` and `source`, its equality
 key unchanged in kind.
 
+## Amendment: boundary-capture warnings (slice A13, 2026-10-19) — Proposed, built
+
+Status: Proposed, built as the integrator's slice A13 after the owner's review of lexical `self`
+and futures (§6.8.4) on 2026-10-19 ("I follow your recommendations and leave transfer for later":
+warnings rather than errors, slice A13 before M5's design round, input transfer deferred; roadmap
+D27). No specification change: the Foundation decides admissibility at boundary setup and says
+nothing about compile-time diagnostics.
+
+**Context.** `[ self compute ] future` is the first thing a Smalltalk programmer types, and it fails
+for nearly every receiver: `self` is an immutable binding with no boundary exemption (§6.8.4), and
+an identity object is process- or actor-owned (§6.8.7). The runtime refused it correctly but said
+only "a process-owned object cannot cross the boundary", and a `var` cell only "every mutable
+capture needs a snapshot". The compiler holds the capture manifest the runtime will resolve, and
+the corpus had no example of the intended forms.
+
+**Decision.**
+
+1. *Boundary operations are declared in the corpus*, standard Smalltalk (D6):
+   `<boundaryBlock: position kind: #independent>` or `#structured` on the method, position 0 for
+   the receiver and *n* for the *n*-th argument (a brace array of blocks, `forkAll:`, has each
+   literal block checked). The corpus declares `future`, `futureUnder:`, `futureTransferTo:[under:]`,
+   `asSafeCallable[Under:]`, `Generator on:[under:]`, `Task execute:[on:][transferTo:][under:]` and
+   `parallelSort:` independent, `fork:[under:]`, `forkAll:[under:]` and the parallel collection
+   and reduction operations of `Collection` and `ValueSequence` structured — 39 methods.
+2. *The compiler warns and never rejects* (`mt_compiler::boundaries`): for a block literal sent to
+   a declared selector, from its compiled manifest (nested blocks included, §6.8.3), a `var` cell
+   no literal `under:` plan names (a non-literal plan is not judged), and `self` — written or
+   through an instance variable or `super` — when the method's class is below `IdentityObject`
+   but not below `Behavior` and the method is instance-side: always for independent operations
+   (snapshotting `self` does not help, §6.8.5), for structured ones only without an `under:` plan
+   (a borrow may lend it, §6.8.7). Whether `self` crosses depends on the receiver — a value, a class,
+   an object of a shared region — so a rejection would refuse programs the specification accepts.
+   Each warning names the capture, the run-time failure and the forms to write instead. A method
+   declaring `<expectsBoundaryRejection>` (a test of the rejection) is not checked.
+3. *Where the warnings appear.* `manytalk build` prints them (`BootPlan::warnings`, kind
+   `BoundaryCapture`; never fatal); `manytalk lint` reports them as the check `boundary-capture`,
+   and `scripts/check.sh` runs the lint over the corpus, which therefore stays free of them;
+   `manytalk run --eval` prints a doit's before it runs; `Compiler warningsFor:` and
+   `warningsFor:for:` (primitive `compilerWarnings`, effect diagnostics) answer them as Strings,
+   computed against the image's own method pragmas (`mt_boot::boundary_table`), and the web
+   workspace lists them (ADR-008 note).
+4. *Run-time messages name the capture.* The capture engine's refusal carries the refused capture
+   (`capture::TemplateError::Boundary(violation, Captured::Receiver | Binding)`); `BoundaryViolation`
+   and `InvalidCapture` texts of `childCreate`, forks, collection callbacks and `safeCallableCreate`
+   name the binding or `self`, its class and the fix (`capture::boundary_failure_text`,
+   `plan_failure_text`). `safeCallableCreate` signals `InvalidCapture` itself instead of failing
+   into the body's generic text.
+5. *The corpus shows the idioms* (`ExampleWorkOverAReceiver`, fixture `ExampleSavings`,
+   `docs/programming-model/work-over-a-receiver.md`, getting-started): bind the values first; make
+   the receiver an actor and ask it — inside a turn, capture `Actor current`, never `self`; lend it to
+   structured work under a plan borrowing its explicit region.
+6. *Deferred:* an input-transfer facility for independent futures and tasks (§6.8.7 permits one;
+   all-or-none with the invocation's acceptance), after M5 or when a program needs it.
+
+**Consequences.** The rejection is visible where the code is written, and every failure says what
+to do. Matching is by selector, as the receiver's class is unknown statically: a program's own
+selector that happens to equal a declared one is checked too (a warning, never a failure). A
+block held in a variable, a non-literal plan and an immutable binding to owned storage are left to
+the run-time message. A class whose instances are protocol objects (an `ActorReference`, say)
+would be warned about if a method of it captured `self` in a future; no such method exists.
+
+### Implementation notes (slice A13, integrator, 2026-10-19)
+
+- **`mt-compiler`.** `boundaries` (the table, `ReceiverKind::of_chain`, `method_warnings`,
+  `doit_warnings`, nine unit tests); `plans::literal_names` and `under_index` shared.
+- **`mt-boot`.** The planner collects the table from every method's pragmas before compiling and
+  records the warnings; `BootSummary` counts them; `ImageView::methods`, `boundary_table`,
+  `doit_warnings_in_image`, `LiveWarning`.
+- **`mt-interp`.** `Host::compile_warnings` (default none), the primitive `compilerWarnings`,
+  `capture::{Captured, CaptureSite, boundary_failure_text, plan_failure_text}` at the five refusal
+  sites.
+- **`manytalk`.** `build` prints the warnings, `run --eval` a doit's, `lint` the
+  `boundary-capture` check with `file:line:column`; the host implements `compile_warnings`.
+- **Corpus.** The 39 pragmas; `<expectsBoundaryRejection>` on the 14 methods that test a rejection
+  (`ConformanceClosuresTest`, `SafeCallableTest`, `ConformanceActorProbe`, `ActorTestRecorder`,
+  `GeneratorTest`, `ParallelSortTest`, `StructuredPlanTest`, examples 10 and 11);
+  `Compiler class >> warningsFor:[for:]`; `ToolSession` replies with `warnings` and reports a
+  failed evaluation by class name and message text (`failureText:`), so the workspace shows the
+  new run-time messages;
+  `ExampleWorkOverAReceiver` and `ExampleSavings`. The web workspace lists the warnings
+  (`web/mt-workspace.js`, `app.js`, `style.css`, re-embedded).
+- **Tests.** The compiler's unit tests; `manytalk`'s `build_warns_and_lint_reports_boundary_captures`;
+  `ToolSessionTest >> testReportsBoundaryCaptureWarnings`; the example's four tests.
+
 ## Open questions
 
 - The read-only borrow constructor's name and the allocation limits' names (M4's record).

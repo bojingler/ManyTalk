@@ -20,6 +20,9 @@ cargo clippy --workspace --all-targets --quiet -- -D warnings
 step "cargo doc (warnings are errors)"
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --quiet
 
+step "manytalk lint corpus (capture plans and boundary captures)"
+./target/debug/manytalk lint corpus
+
 step "conformance matrix check"
 python3 tools/spec_matrix.py --check
 

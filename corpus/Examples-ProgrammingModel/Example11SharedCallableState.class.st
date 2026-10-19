@@ -28,6 +28,7 @@ Class {
 { #category : #examples }
 Example11SharedCallableState >> testSharedStateThroughAnExplicitSharedCapability [
 	<conforms: 'E-33.6-11'>
+	<expectsBoundaryRejection>
 	| shared tally left right var counter bump readOnly reader writer |
 	shared := SharedStorage size: 2 initial: 0.
 	"The shared reference is the explicit capability: admissible as a capture (F-34.3-147),

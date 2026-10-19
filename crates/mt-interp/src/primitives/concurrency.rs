@@ -39,7 +39,7 @@ use mt_sched::{FrameContext, Reach, ScheduleScript};
 
 use super::blocks::{activate_safe_callable_for, allocate_safe_callable};
 use super::{PrimCall, PrimResult, authorize_reads, fault, int_arg, read_arguments};
-use crate::capture::{self, PlanError, TemplateError};
+use crate::capture::{self, CaptureSite, PlanError, TemplateError};
 use crate::placeholders::global_names;
 use crate::runtime::{rt_bytes, rt_int, rt_set_slot, rt_slot, small, symbol_is};
 use crate::{Interpreter, VmError};
@@ -794,13 +794,14 @@ pub fn child_create(
                 "borrowing and allocating capture plans arrive with structured execution",
             );
         }
-        Err(_) => {
+        Err(error) => {
+            let text = capture::plan_failure_text(heap, CaptureSite::Spawn, error);
             return interp.signal_well_known_from_primitive(
                 heap,
                 process,
                 call,
                 well_known_classes::INVALID_CAPTURE,
-                "the block cannot be spawned: every mutable capture needs a snapshot and every plan name must resolve to one binding",
+                &text,
             );
         }
     };
@@ -814,13 +815,20 @@ pub fn child_create(
         false,
     )? {
         Ok(built) => built,
-        Err(TemplateError::Boundary(violation)) => {
+        Err(TemplateError::Boundary(violation, captured)) => {
+            let text = capture::boundary_failure_text(
+                interp,
+                heap,
+                CaptureSite::Spawn,
+                violation,
+                captured,
+            );
             return interp.signal_well_known_from_primitive(
                 heap,
                 process,
                 call,
                 well_known_classes::BOUNDARY_VIOLATION,
-                violation.describe(),
+                &text,
             );
         }
         Err(TemplateError::NonLocalReturn) => {

@@ -4,7 +4,13 @@ String as a doit in the global scope and evaluates it in the current process, an
 value. Syntax and scope errors signal CompilationError, whose description names the position
 and the problem; runtime errors are the ordinary exceptions of the evaluated code. Evaluation
 is an ordinary send: the code runs with the caller's authority, allocation domain and handlers.
-The in-image compiler of a later milestone replaces the primitive behind the same message."
+Compiler warningsFor: 'expression' answers, without compiling anything into the image or running
+it, the warnings evaluate: would have: a block literal sent to a boundary operation (future,
+Task execute:, fork:, parallelCollect: and the other methods declaring <boundaryBlock:kind:>)
+that captures a var cell its plan does not snapshot, or self of an identity object — each a
+String naming the line, the column and the fix (slice A13); the web workspace shows them beside
+the result. The in-image compiler of a later milestone replaces the primitives behind the same
+messages."
 Class {
 	#name : #Compiler,
 	#superclass : #IdentityObject,
@@ -28,4 +34,19 @@ Compiler class >> evaluate: aString for: anObject [
 	"Compile aString as a doit with anObject as self, in the scope of its class."
 	<primitive: #compilerEvaluate>
 	^ CompilationError signal: 'cannot compile: ', aString
+]
+
+{ #category : #checking }
+Compiler class >> warningsFor: aString [
+	"The boundary-capture warnings of evaluate: aString, as an Array of Strings (line:column and
+	the fix); empty when there are none or aString does not compile."
+	<primitive: #compilerWarnings>
+	^ CompilationError signal: 'cannot check: ', aString
+]
+
+{ #category : #checking }
+Compiler class >> warningsFor: aString for: anObject [
+	"The boundary-capture warnings of evaluate: aString for: anObject."
+	<primitive: #compilerWarnings>
+	^ CompilationError signal: 'cannot check: ', aString
 ]

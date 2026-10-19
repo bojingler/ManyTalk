@@ -33,7 +33,10 @@
 //!    inspect`.
 //! 4. [`live`] compiles and lowers code into a loaded image at run time
 //!    ([`compile_doit_into_image`]) through the same [`CodeLowerer`] as the boot, so
-//!    `Compiler evaluate:` and `manytalk run --eval` produce methods of the image's layouts.
+//!    `Compiler evaluate:` and `manytalk run --eval` produce methods of the image's layouts;
+//!    [`doit_warnings_in_image`] gives the boundary-capture warnings of such a doit against the
+//!    image's own `<boundaryBlock:kind:>` declarations ([`boundary_table`]; slice A13), as the
+//!    planner records them for the corpus in [`BootPlan::warnings`].
 //!
 //! # Invariants
 //!
@@ -74,7 +77,8 @@ pub use inspect::{
     persisted_values_state, read_header, restore_values,
 };
 pub use live::{
-    LiveBindings, LiveError, LiveHeap, LiveProjection, compile_doit_into_image, define_value_class,
+    LiveBindings, LiveError, LiveHeap, LiveProjection, LiveWarning, boundary_table,
+    compile_doit_into_image, define_value_class, doit_warnings_in_image,
 };
 pub use lower::{
     Bindings, CodeClasses, CodeLowerer, ESCAPE_SCHEMA_SLOTS, ESCAPE_SCHEMA_VERSION,

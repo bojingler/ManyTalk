@@ -15,6 +15,7 @@ The specification uses a precise vocabulary. Section references are to
 | Barrier (Level 0) | An operation at which speculation must settle before proceeding (observation, control, publication, transaction entry) | §22.3–22.6 |
 | Base view / cut | The committed state at one serialization position from which a transaction reads | §16.7.2 |
 | Binding block | `[:x \| ...] value: expr`, inlined by the compiler: the standard-Smalltalk form of an immutable local, to which `\| x \|` and `\| x := expr \|` desugar (ADR-004, ADR-012) | §6.8.4 |
+| Boundary operation | A method that runs a block in another logical process or makes it a safe callable, declared in the corpus with `<boundaryBlock: position kind: #independent \| #structured>`; the compiler warns about a block literal sent to one that captures a `var` cell without a snapshot or a process-owned `self` (ADR-013 amendment, slice A13) | §6.8.2 |
 | Boundary invocation | Executing a block as input for another logical process through a fresh environment built from its capture manifest | §6.8.2 |
 | Boundary validation | Recipient-relative check that crossing data reaches a defined boundary protocol | §7 |
 | Candidate outcome | A proposed result, failure or cancellation under unresolved assumptions; not application-visible | §16.7.8, §20.5 |

@@ -565,6 +565,20 @@ unless the observer's own cancellation is pending, which wins. Structured joins 
 cancellation-only settlement keep delivering cancellation as control: a structured child is
 cancelled only through its operation's propagation, so that cancellation is the invoker's own.
 
+**Boundary-capture warnings, slice A13 (ADR-013 amendment).** Admissibility of a capture is
+decided at boundary setup (§6.8.5, §6.8.7), but the compiler already holds the capture manifest
+the runtime will resolve. The corpus declares its boundary operations with
+`<boundaryBlock: position kind: #independent | #structured>`; `mt_compiler::boundaries` checks
+every block literal sent to one of them and warns — never rejects, since whether `self` crosses
+depends on the receiver — about a `var` cell no literal plan snapshots and about `self` of an
+identity class (independent operations always, structured ones without an `under:` plan). The boot
+planner records the warnings in `BootPlan::warnings` (`manytalk build` prints them, `manytalk lint`
+reports them as `boundary-capture`, a gate of `scripts/check.sh`); live doits take the table from
+the image's method pragmas (`mt_boot::doit_warnings_in_image`, `Compiler warningsFor:`, the
+workspace). The capture engine's refusals carry the refused capture
+(`capture::TemplateError::Boundary(violation, captured)`), so the run-time `BoundaryViolation` and
+`InvalidCapture` name the binding or `self`, its class and the fix.
+
 **No parallel sequential fold, slice A12 (ADR-018 amendment; Foundation §12.2 as revised on
 2026-10-19).** A fold whose every step depends on its predecessor's result has no parallelism:
 run as a reduction, it made one logical process per element and ran them one at a time. The

@@ -6,6 +6,7 @@ use std::fmt;
 use std::path::{Path, PathBuf};
 
 use mt_bytecode::{CompiledMethod, EffectCategory, Literal};
+use mt_compiler::boundaries::{BoundaryContext, BoundaryTable, ReceiverKind, method_warnings};
 use mt_compiler::{
     ClassContext, ClassVariable, CompileErrorKind, CompileOptions, GlobalNames, compile_method_with,
 };
@@ -195,6 +196,10 @@ pub enum BootErrorKind {
     Projection,
     /// A method that does not compile.
     Compile(CompileErrorKind),
+    /// A warning, not an error: a block literal sent to a boundary operation captures a `var`
+    /// cell without a snapshot or a process-owned `self` (slice A13,
+    /// [`mt_compiler::boundaries`]).
+    BoundaryCapture,
 }
 
 /// The runtime exception-control fields of `Exception` (§19.11.1; `mt_core::layout::
@@ -261,13 +266,15 @@ pub struct BootSummary {
     pub globals: usize,
     /// Errors found.
     pub errors: usize,
+    /// Warnings found ([`BootPlan::warnings`]).
+    pub warnings: usize,
 }
 
 impl fmt::Display for BootSummary {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         write!(
             f,
-            "{} packages, {} classes ({} value classes), {} methods ({} class-side, {} extensions), {} blocks, {} literals, {} bytecode bytes, {} symbols, {} globals, {} errors",
+            "{} packages, {} classes ({} value classes), {} methods ({} class-side, {} extensions), {} blocks, {} literals, {} bytecode bytes, {} symbols, {} globals, {} errors, {} warnings",
             self.packages,
             self.classes,
             self.value_classes,
@@ -279,7 +286,8 @@ impl fmt::Display for BootSummary {
             self.bytecode_bytes,
             self.symbols,
             self.globals,
-            self.errors
+            self.errors,
+            self.warnings
         )
     }
 }
@@ -307,6 +315,8 @@ pub struct BootPlan {
     pub corpus_hash: [u8; 32],
     /// Problems found; an image is built only from a plan without errors.
     pub errors: Vec<BootError>,
+    /// Warnings (kind [`BootErrorKind::BoundaryCapture`]): reported, never fatal.
+    pub warnings: Vec<BootError>,
     /// Counts.
     pub summary: BootSummary,
 }
@@ -394,6 +404,9 @@ struct Planner<'a> {
     class_side_layouts: BTreeMap<&'a str, Vec<String>>,
     class_variables: BTreeMap<&'a str, Vec<ClassVariable>>,
     errors: Vec<BootError>,
+    warnings: Vec<BootError>,
+    /// The boundary operations the corpus declares (`<boundaryBlock:kind:>`, slice A13).
+    boundaries: BoundaryTable,
 }
 
 impl<'a> Planner<'a> {
@@ -407,6 +420,8 @@ impl<'a> Planner<'a> {
             class_side_layouts: BTreeMap::new(),
             class_variables: BTreeMap::new(),
             errors: Vec::new(),
+            warnings: Vec::new(),
+            boundaries: BoundaryTable::new(),
         }
     }
 
@@ -471,6 +486,7 @@ impl<'a> Planner<'a> {
         summary.symbols = symbols.len();
         summary.globals = globals.len();
         summary.errors = self.errors.len();
+        summary.warnings = self.warnings.len();
         let global_instances = self
             .packages
             .iter()
@@ -486,6 +502,7 @@ impl<'a> Planner<'a> {
             global_instances,
             corpus_hash: BootPlan::corpus_hash(self.packages),
             errors: self.errors,
+            warnings: self.warnings,
             summary,
         }
     }
@@ -820,6 +837,14 @@ impl<'a> Planner<'a> {
         }
         let mut methods = Vec::new();
         let mut seen: BTreeMap<(String, bool, String), PathBuf> = BTreeMap::new();
+        self.boundaries = BoundaryTable::from_pragmas(self.packages.iter().flat_map(|package| {
+            package
+                .classes
+                .iter()
+                .flat_map(|class| class.methods.iter())
+                .chain(package.extensions.iter().flat_map(|e| e.methods.iter()))
+                .map(|def| (def.selector.as_str(), def.node.pragmas.as_slice()))
+        }));
         for package in self.packages {
             for class in &package.classes {
                 if !self
@@ -915,18 +940,21 @@ impl<'a> Planner<'a> {
         };
         let options = CompileOptions::with_temporaries(package.temporaries);
         match compile_method_with(&def.node, &context, scope, options) {
-            Ok(method) => methods.push(PlannedMethod {
-                class_name: class_name.to_string(),
-                class_side: def.class_side,
-                selector: def.selector.clone(),
-                category: def.category.clone(),
-                package: package.name.clone(),
-                extension,
-                source: def.source.clone(),
-                path,
-                line: def.line,
-                method,
-            }),
+            Ok(method) => {
+                self.boundary_warnings(class_name, def, &path, &context, &method);
+                methods.push(PlannedMethod {
+                    class_name: class_name.to_string(),
+                    class_side: def.class_side,
+                    selector: def.selector.clone(),
+                    category: def.category.clone(),
+                    package: package.name.clone(),
+                    extension,
+                    source: def.source.clone(),
+                    path,
+                    line: def.line,
+                    method,
+                })
+            }
             Err(error) => {
                 let (line, column) = method_position(def, error.span);
                 let side = if def.class_side { " class" } else { "" };
@@ -938,6 +966,58 @@ impl<'a> Planner<'a> {
                     message: format!("{class_name}{side} >> {}: {}", def.selector, error.message),
                 });
             }
+        }
+    }
+}
+
+impl<'a> Planner<'a> {
+    /// The class names from `name` up its valid superclass chain.
+    fn chain(&self, name: &'a str) -> Vec<&'a str> {
+        let mut chain = vec![name];
+        let mut current = name;
+        while let Some(superclass) = self.valid_superclass(current) {
+            if chain.contains(&superclass) {
+                break;
+            }
+            chain.push(superclass);
+            current = superclass;
+        }
+        chain
+    }
+
+    /// Records the boundary-capture warnings of a compiled method (slice A13).
+    fn boundary_warnings(
+        &mut self,
+        class_name: &'a str,
+        def: &MethodDef,
+        path: &Path,
+        context: &ClassContext,
+        method: &CompiledMethod,
+    ) {
+        let receiver = ReceiverKind::of_chain(def.class_side, self.chain(class_name));
+        let found = method_warnings(
+            &def.node,
+            method,
+            &BoundaryContext {
+                table: &self.boundaries,
+                receiver,
+                class_name,
+                instance_variables: &context.instance_variables,
+            },
+        );
+        let side = if def.class_side { " class" } else { "" };
+        for warning in found {
+            let (line, column) = method_position(def, warning.span);
+            self.warnings.push(BootError {
+                kind: BootErrorKind::BoundaryCapture,
+                path: path.to_path_buf(),
+                line,
+                column,
+                message: format!(
+                    "{class_name}{side} >> {}: {}",
+                    def.selector, warning.message
+                ),
+            });
         }
     }
 }
@@ -1601,7 +1681,7 @@ Fixture class >> hit [ Hits := Hits + 1. visits := visits + 1 ]";
         assert_eq!(plan.corpus_hash, crate::sha256::sha256(b""));
         assert_eq!(
             plan.summary.to_string(),
-            "0 packages, 0 classes (0 value classes), 0 methods (0 class-side, 0 extensions), 0 blocks, 0 literals, 0 bytecode bytes, 0 symbols, 0 globals, 0 errors"
+            "0 packages, 0 classes (0 value classes), 0 methods (0 class-side, 0 extensions), 0 blocks, 0 literals, 0 bytecode bytes, 0 symbols, 0 globals, 0 errors, 0 warnings"
         );
     }
 
