@@ -31,6 +31,7 @@ and the production VM must agree on every row.
 | D21 | Scoped results observed per child: a fork's result is readable once that fork has settled, before or after its scope settles — a result request before waits for the fork, a cancellation point that leaves the scope open — instead of only after the scope settled; scope arbitration unchanged (Foundation §10.3 as revised, approved 2026-10-19; ADR-018 amendment of E.7, built as slice A10 and accepted as built on 2026-10-19) |
 | D22 | Observing a cancelled producer: `value`, `join`, a request future's observation and a transfer claim on a cancelled independent producer signal the cancelled-producer condition (`ProducerCancelled`), an ordinary failure of the observer, instead of cancelling it; the observer's own pending cancellation is delivered first; outcome-mediated cancellation stays for structured observation only (Foundation §8.8, §9.3, §4.19.3 as revised, approved 2026-10-19; ADR-011 amendment, Proposed, built as slice A11) |
 | D23 | Suspended and waiting shared-storage access: an access whose authority a live ordinary grant suspends signals `AccessSuspended`, a refinement of `OwnershipError`; `awaitAt:` and `awaitAt:put:` wait instead — a cancellation point, in waiting order, revalidated, at once `AccessSuspended` when the grant is held by the waiter or a structured ancestor, with no progress promise against ordinary grants — while transaction-local conflicts keep §4.16.6 (Foundation §4.11.3, §4.11.4, §4.14.2, §4.15.6, §31 as revised, approved 2026-10-19; built in M5 beside §4.16.6's transparent suspension) |
+| D24 | Synchronous closed child transactions: `atomicNested:` is a closed child of the enclosing attempt in the invoking process — merged on success, discarded and exported on an escaping exception (resumption `TransactionBoundaryError`), cancellation continuing outward, invalidation retrying at least the outer attempt, `atomic:` outside a transaction; `atomic:` stays flattened (Foundation §18.1, §20.1, §20.14 as revised, approved 2026-10-19; built in M6a beside the serial closed children) |
 
 ## Milestones
 
@@ -723,7 +724,8 @@ tests; reference and production agree.
 
 Scope: §12.5, §16.3–16.4, §16.7, §20 incl. §20.11 and §20.13, Companion §2.3–2.6 and §4.6.
 M6a serial children (ordered establishment, witnesses, aggregation, parent recovery, derived
-cancellation, whole-outer-attempt retry); M6b parallel children under forced schedules.
+cancellation, whole-outer-attempt retry) and their synchronous single-child form `atomicNested:`
+(D24, §20.14; F-34.3-219 to F-34.3-223); M6b parallel children under forced schedules.
 
 Exit: every stage-6 matrix row green — §20.13.2 counterexample verbatim; §20.11 under a forced
 C1-before-C0 schedule; the §34.3 witness-model group; transactional delegated-allocation and

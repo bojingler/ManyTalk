@@ -1593,3 +1593,12 @@ once 0.1.0 is cut at milestone M7.
   ordinary grants, which the runtime does not preempt; §4.11.3 admits that wait. §31 presents a
   waiting access as a known wait dependency. §34.3 gained F-34.3-215 to F-34.3-218 (stage 5,
   built in M5; roadmap D23).
+- 2026-10-19 (eighth revision, drafted with the owner after their review of nested `atomic:`
+  flattening, approved by them): synchronous closed child transactions. §18.1 and §20.1 keep
+  synchronous nested `atomic:` flattened and say what that means for a handled inner exception —
+  the inner block's preceding writes are committed with the outer transaction — and introduce
+  `atomicNested:`, whose new §20.14 makes it a closed child of the enclosing attempt in the
+  invoking process: merged on success, discarded and exported on an escaping exception (resumption
+  across it `TransactionBoundaryError`), cancellation continuing outward, invalidation recovered
+  at least by retrying the outer attempt, `atomic:` outside a transaction. §34.3 gained F-34.3-219
+  to F-34.3-223 (stage 6, built in M6a; roadmap D24).

@@ -254,6 +254,11 @@ and M6's; this record's transaction design takes them up when it is completed:
   grant suspends, and `awaitAt:` / `awaitAt:put:`, which wait on the suspending grants with the
   wait queue, wake-up and revalidation that §4.16.6's transparent suspension of external
   operations needs — one mechanism for both.
+- **Synchronous closed child transactions** (§18.1, §20.1, §20.14; roadmap D24, F-34.3-219 to
+  F-34.3-223, stage 6): `atomicNested:`, a closed child of the enclosing attempt in the invoking
+  process, built with M6a's serial children — a nested undo segment and redo layer merged on
+  success and discarded on an escaping exception, whose failure crosses the child's abort
+  boundary as §18.2 exports it. Flattened `atomic:` (§18.1) is unchanged.
 
 ## Open questions (decision queue items 6–8, plus the commit clock)
 

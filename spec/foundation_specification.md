@@ -5784,7 +5784,9 @@ A handler within a transaction may handle or resume an exception according to or
 
 Handling does not automatically abort the transaction.
 
-Synchronous nested `atomic:` blocks are flattened and do not create separate abort boundaries.
+Synchronous nested `atomic:` blocks are flattened and do not create separate abort boundaries. A handler inside the outer transaction that handles an exception escaping a flattened inner block therefore keeps that block’s preceding writes, which the outer transaction commits.
+
+A synchronous `atomicNested:` block creates a separate abort boundary: a synchronous closed child transaction (§20.14).
 
 ### 18.2 Crossing a boundary
 
@@ -6273,7 +6275,7 @@ The runtime retains schema descriptors while required by reachable exceptions, s
 
 ### 20.1 Nesting
 
-Synchronous nested transactions are flattened.
+Synchronous nested `atomic:` blocks are flattened. A synchronous `atomicNested:` block is a closed child transaction of the enclosing attempt (§20.14).
 
 Parallel collections inside a transaction use closed child transactions.
 
@@ -6662,6 +6664,41 @@ Under a different permitted execution, a grant might already have returned befor
 The counterexample establishes that earlier transaction position is not sufficient authority. It does not require an authority error after the conflicting grant has validly ended.
 
 Programs requiring unrestricted sequential access must use an appropriate authority plan, such as explicit sequential lending, rather than relying on child transaction order.
+
+### 20.14 Synchronous closed child transactions
+
+Conceptually:
+
+```smalltalk
+atomic: [
+    ledger debit: amount.
+    [ atomicNested: [
+        audit record: amount.
+        audit validate ] ]
+        on: AuditFailure
+        do: [ :failure | ledger noteUnaudited: amount ]
+].
+```
+
+`atomicNested:` evaluates its block as a closed child transaction of the enclosing attempt.
+
+The child runs synchronously in the invoking logical process. It does not create a logical process, and it keeps the invoking execution’s dynamic bindings, process-local state, and handlers. Handlers established inside the block are in scope under §18.1; handlers outside it are across the child’s abort boundary.
+
+**Success:** Normal completion of the block, including a valid non-local return out of it, merges the child’s shared-memory changes, execution-state changes (§§17.2–17.3), and allocations into the enclosing attempt before the result or the transfer becomes visible. Nothing the child did is published before the outer transaction commits.
+
+**Failure:** An exception escaping the block is intercepted under §18.2. In-scope unwinding completes, the child’s entire contribution is discarded as for a failed child (§20.4), and the failure is exported and reconstructed in the enclosing attempt, where its handlers may recover and commit (§20.8). The reconstructed failure is non-resumable; attempted resumption across the boundary signals `TransactionBoundaryError` (§18.3).
+
+**Cancellation:** Cancellation delivered within the block aborts the child’s changes (§20.7) and continues through the enclosing transaction under §8.7. The child boundary does not stop it.
+
+**Invalidation:** An invalidated read of the child is recovered at least by retrying the entire outer attempt (§20.6). An implementation may instead retry only the child when the child’s reads alone are invalid and the retry is indistinguishable from it.
+
+**Effects:** The child is subject to the enclosing transaction’s effect restrictions (§16.6).
+
+**Outside a transaction:** `atomicNested:` behaves as `atomic:`.
+
+The child has no logical predecessors other than the enclosing attempt’s preceding tentative state. Its establishment therefore needs no hypothetical predecessor summary (§16.7.5).
+
+Flattened nesting under `atomic:` remains the default. Exceptions crossing a flattened block keep their identity and resumability, while exceptions crossing a closed child boundary are reconstructed.
 
 
 ---
@@ -8218,7 +8255,12 @@ Conformance testing must cover combinations, including:
 - invalidation of later child outcomes dependent on an invalidated earlier outcome;
 - disappearance of stale candidate failure without aggregation or sibling cancellation;
 - removal of attempt-local derived cancellation on retry while preserving external cancellation requests;
-- joint validation of successful contributions, retained failures, and parent recovery at outer publication.
+- joint validation of successful contributions, retained failures, and parent recovery at outer publication;
+- an exception escaping `atomicNested:` discarding the child’s writes, execution-state changes, and allocations while a parent handler recovers and the outer transaction commits;
+- the same scenario with a flattened inner `atomic:` committing the handled inner block’s preceding writes;
+- a successful `atomicNested:` child remaining unpublished until the outer commit, and discarded by the outer attempt’s abort;
+- resumption of a reconstructed failure across an `atomicNested:` boundary signaling `TransactionBoundaryError`;
+- `atomicNested:` outside a transaction behaving as `atomic:`.
 - cross-class value equality (`1 = 1/1`) with class-sensitive and reflective operations (non-substitution);
 - NaN reflexivity of `=` and hash consistency for `-0.0`/`0.0`;
 - representation identity of values: `1 == 1.0` and `0.0 == -0.0` false, separately constructed values with identical representations `==`, and a value `==` to its transferred or reconstructed copy;
