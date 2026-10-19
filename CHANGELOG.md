@@ -1430,3 +1430,11 @@ once 0.1.0 is cut at milestone M7.
   rational equality, `-0.0 = 0.0 = 0`, NaN equal to every NaN, hashes from the exact value, one
   canonical NaN, and one total order consistent with `=` with NaN above every number. §34.3 gained
   F-34.3-200 (representation identity) and F-34.3-201 (the total numeric order), both stage 1.
+- 2026-10-19 (third revision, drafted with the owner): §4.9.1 names five forms of global and
+  class-side bindings — constant (no shared-access protocol, no transactional tracking),
+  write-once (the first store wins, an optional initialization rule, read as a constant once
+  bound), shared cell, process-local (per-process state that may hold owned objects), and dynamic
+  — with typical uses for defaults, caches, settings, context and registries; §4.9.2 constrains
+  an extension that allocates class-side objects as shared managed storage. ADR-014 is amended
+  (Proposed) with the plan: `local`, `dynamic` and `once` markers and a `SharedCache` with the
+  main corpus work, the transactional questions in M5's design round (roadmap D19).

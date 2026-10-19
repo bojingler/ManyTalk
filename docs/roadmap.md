@@ -26,6 +26,7 @@ and the production VM must agree on every row.
 | D16 | The records of M0–M2 bind: ADR-001 to ADR-005, ADR-007, ADR-008 and ADR-011 are accepted, and ADR-006 in part (its instrumentation rule and day-one hooks; the transaction design stays Proposed until M5). Every open question of these records is answered or assigned to the milestone that decides it (acceptance review, accepted 2026-10-18) |
 | D17 | The record of M3 binds: ADR-017 is accepted as built, with the departures in its implementation notes, and its open questions are answered as recommended; freeing actor records is M4's first slice; no priority band is reserved for system services (acceptance review, accepted 2026-10-18) |
 | D18 | The record of M4 binds: ADR-018 is accepted as built, with the departures in its implementation notes and the amendments made at M4's close (the test runner's clean-up, the handshake's yielding waits, the second retirement batch), and its open questions are answered as recommended; reissuing retired tags and the in-image compiler's `parallelCollect:` go to M7 (acceptance review, accepted 2026-10-19) |
+| D19 | Class-side state beyond constants: the Foundation's §4.9.1 names five forms of global and class-side bindings — constant, write-once, shared cell, process-local, dynamic — and §4.9.2 constrains a shared allocation extension; ManyTalk adds `local`, `dynamic` and `once` markers and a `SharedCache` with the main corpus work, decides their transactional questions in M5's design round, considers shared class-side allocation after M5, and makes classic packages' mutable class variables process-local in the compatibility parcel (ADR-014 amendment, Proposed; approved 2026-10-19) |
 
 ## Milestones
 
@@ -669,7 +670,8 @@ with transparent external coordination). M5's design round decides what the ADR 
 left to it (2026-10-18): ADR-006's transaction design and its four open questions (the §4.16.6
 conflict default, whole-outer-attempt retry, transactional `var` class variables, the commit
 clock), the reserved failure pool (ADR-011), and the region-0 orecs and handler interception of
-ADR-006's hooks 1 and 3.
+ADR-006's hooks 1 and 3, and (D19) how the first store of a `once` binding and the fills of a
+`SharedCache` behave inside a transaction.
 
 Exit: every stage-5 matrix row green — §17.2 example; §34.3 transactional-state and
 transaction-local-grant groups and the "Required illustrative outcome"; the remaining escape-schema
@@ -694,7 +696,9 @@ in-image compiler at the bootstrap fixpoint; packaging; release documentation (R
 verified on a clean machine, CHANGELOG 0.1.0, getting-started walkthrough, web-tools guide). The
 §34.4 baseline also decides the access barrier's cache placement and a per-method home-tag flag
 (ADR-002, assigned at the ADR acceptance review), and constant-time indexing of long strings
-(D18). From M4 (D18): reissuing retired tags that a full collection proves absent (ADR-018 G.3,
+(D18). With the main corpus work (D19): the `local`, `dynamic` and `once` class-side markers and
+`SharedCache` (ADR-014 amendment; Foundation §4.9.1); shared allocation for class-side objects
+(§4.9.2) only after M5 and a measurement. From M4 (D18): reissuing retired tags that a full collection proves absent (ADR-018 G.3,
 open question 6), the in-image compiler's `parallelCollect:` (F.7), and a look at the report a
 callback's unhandled error prints, with the debugger.
 

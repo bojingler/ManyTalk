@@ -809,6 +809,44 @@ Class, method, scheduler, and process metadata are runtime-protected. Their publ
 
 Reflection does not bypass these protections.
 
+#### 4.9.1 Forms of global and class-side bindings
+
+Smalltalk programs keep defaults, caches, registries, and settings in global and class-side bindings. Such a binding is reachable from every process, so a mutable binding is shared managed storage under §3.3–3.4 and may hold only data admissible for repeated sharing. The following forms give each use a binding whose sharing and access cost match it.
+
+Every global binding, class variable, and class-side instance variable has exactly one form. A binding declared without a form is a constant.
+
+**Constant.** Bound when its class is initialized, or when the global is defined, and immutable afterwards. Ordinary execution never stores into it; code modification may rebind it (§28.3). Because it does not change during execution, reading it requires neither the shared-access protocol nor transactional tracking.
+
+**Write-once.** Unbound until its first store. The first store wins; every later store fails before effect, as a store into a completed value does (§1.3). A write-once binding may declare an initialization rule that computes its value when the binding is read while unbound. The reading process evaluates the rule; if another first store is accepted meanwhile, the process discards its own result and answers the accepted value. The rule is an application callback with the effect and failure contract of §6.4: if it fails, the binding stays unbound and the reading process receives the failure. While unbound, the binding is shared managed storage, so a first store inside a transaction is published with the transaction. Once bound, the binding is read as a constant.
+
+**Shared cell.** A mutable binding. Each read and each store is one shared access (§3.3–3.4) with the semantics of §4.14.2: linearizable outside a transaction and part of the transaction's coherent view inside one. Compound updates are atomic only inside a transaction or through another specified synchronization protocol.
+
+**Process-local.** One value per logical process, established by an initialization rule of §6.4. A store affects only the storing process. A process-local binding is per-process state, not shared managed storage: it may hold anything its process may hold, and its accesses need no shared-access protocol. Inside a transaction its stores obey §17.3.
+
+**Dynamic.** A dynamic binding (§6.3). A read answers the innermost binding in the reading process's dynamic extent, otherwise the declared default.
+
+Constant, write-once, and shared-cell bindings hold only data admissible for repeated sharing (§7, §7.5): deeply shareable values, shared and read-only references, actor references, and handles whose protocols admit sharing. A store of anything else fails with `BoundaryViolation` before effect.
+
+What a child process inherits from process-local and dynamic bindings follows §6.2–6.4.
+
+A constant binding that holds a process-local facility, a dynamic binding, or a handle to a service realizes the corresponding form. A declaration of the form is a convenience for that arrangement, not a separate mechanism.
+
+Typical uses are:
+
+- values computed once, such as defaults: constants, or write-once bindings when they are computed lazily;
+- per-process caches and settings: process-local bindings;
+- context passed to children: dynamic bindings;
+- caches shared across processes: shared cells holding values, or a service;
+- registries with several writers: a service, that is, an actor (§13) owning the registry, reached through a constant binding to its reference.
+
+#### 4.9.2 Shared allocation for class-side objects
+
+This minimum protocol does not convert ordinary objects into shared managed storage (§4.14.1). An extension that lets a class allocate the objects of its class-side state as shared managed storage must:
+
+- make every access to such an object a shared access (§3.3–3.4);
+- admit into such an object only data admissible for repeated sharing;
+- make compound updates atomic only inside a transaction or through another specified synchronization protocol.
+
 ### 4.10 Runtime enforcement and optimization
 
 The baseline semantics are dynamically enforceable.

@@ -335,6 +335,70 @@ What the record left to the stream, the choices made and what the implementation
 
 - ~~Where the sealed state of class-side instance variables lives (header bit or metadata).~~
   Answered by the implementation (above): the H1 tag of the metaclass's declarations record.
-- A first-writer-wins once cell for lazily computed shared values.
+- ~~A first-writer-wins once cell for lazily computed shared values.~~ Answered by the
+  Foundation's §4.9.1 (write-once bindings, 2026-10-19); the implementation is planned in the
+  amendment below.
 - Whether some service protocols may join a transaction in M5 (deferred effects) or all stay
   refused.
+
+## Amendment (the Foundation's §4.9.1–4.9.2, 2026-10-19): forms of class-side bindings — Proposed
+
+Status of this amendment: Proposed (owner approval of the Foundation text and of the plan,
+2026-10-19, roadmap D19; built with the main corpus work). The decisions above stay accepted.
+
+Classic Smalltalk keeps caches, registries and default instances in class-side bindings. Under
+§4.9 a mutable binding is shared managed storage — every access a shared access, nothing
+exclusively owned in it — so most of those idioms were illegal with no replacement named. The
+owner's revision of §4.9 names five forms of global and class-side bindings and a constrained
+extension:
+
+| Form (§4.9.1) | ManyTalk today | Planned |
+|---|---|---|
+| Constant | a sealed binding (decision 1): a plain load, no instrumentation | — |
+| Write-once | — | `once` bindings (2 below) |
+| Shared cell | a `var` binding (decision 2) | — |
+| Process-local | a sealed binding holding a `ProcessLocal` (`Local := ProcessLocal default: #default`) | the `local` marker (1) |
+| Dynamic | a sealed binding holding a `DynamicBinding` | the `dynamic` marker (1) |
+| Shared allocation for class-side objects (§4.9.2, an extension) | — | after M5, measured (4) |
+
+1. **Markers `local` and `dynamic`**, beside ADR-012's `var`: `#classVars : [ 'local Cache',
+   'dynamic Current' ]`, and in the classic definition string. Standard Smalltalk first (D6):
+   the standard form is a sealed binding holding the facility, initialised in class-side
+   `initialize`; the marker is a shortcut that desugars to it:
+
+   ```smalltalk
+   "declared"                          "standard form"
+   #classVars : [ 'local Cache' ]      #classVars : [ 'Cache' ]
+                                       Cache := ProcessLocal fresh: [ Dictionary new ]  "in initialize"
+   Cache at: key                       Cache value at: key
+   Cache := aDictionary                Cache value: aDictionary
+   ```
+
+   The initialisation rule of a `local` binding is declared with it (`'local Cache := [
+   Dictionary new ]'`, a fresh child-specific value, §6.4); without one the default is nil.
+   `dynamic` desugars to `DynamicBinding default:` and `value`/`value:during:` in the same
+   way. Nothing new in the runtime; a per-process slot index for `local` bindings is an
+   optimisation for later.
+2. **`once` bindings** (`'once Default := [ self new ]'`): unbound until the first store, which
+   wins by one compare-and-swap; a read while unbound evaluates the declared rule in the reading
+   process, publishes its result unless another first store won, and answers the published
+   value; a later store fails before effect with `ImmutableError`; reads once bound are plain
+   loads. Stored data is boundary-validated (ADR-011 E.3). Inside a transaction the first store
+   publishes with the transaction (§4.9.1) — M5's design round fixes how.
+3. **`SharedCache`** (`Kernel-Shared`): a cache of values over shared storage with any number
+   of writers, where a fill may be lost under contention but never leaves a bucket inconsistent
+   (one linearizable write per bucket, as `SharedDictionary` does). Whether its fills join a
+   transaction's read and write sets — they are recomputable — is M5's design round's question.
+4. **Shared allocation for class-side objects** (§4.9.2): ordinary objects allocated in a
+   class's shared region, every access a shared access, compound updates under `atomic:`.
+   Considered only after M5, with a measurement of the access cost against items 1–3.
+5. **Classic packages** (compatibility row 32): a `#classVariables : #classic` package's mutable
+   class variables become process-local by default in the compatibility parcel, so
+   single-process classic code runs unchanged and code that communicated between processes
+   through class variables fails visibly; `manytalk convert` keeps marking `var` where a binding
+   is meant to be shared.
+
+Timing: M5's design round decides the transactional questions of items 2 and 3; items 1–3 are
+built with the main corpus work (roadmap M7); item 4 follows M5 if its measurement pays; item 5
+comes with the compatibility parcel (M10).
+
