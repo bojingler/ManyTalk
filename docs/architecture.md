@@ -220,7 +220,9 @@ levers that short futures need:
   run time (its superclass's `SUBCLASSES` and the class table) and the sealing of bindings.
 
 The **admission ledger** (§27.6) holds fixed-capacity slabs of `ChildRecord`, `LeaseRecord`,
-`EndpointRecord` and `AggregateRecord`, reserved at VM start and grown only outside acceptance.
+`EndpointRecord` and `AggregateRecord`, reserved at VM start and grown only outside acceptance;
+a live bitmap per slab keeps every walk of the records — the collector's root trace among them —
+proportional to the live records rather than to the slab's peak (slice A15, Foundation §29.1).
 `ledger.reserve(plan)` precedes every compound acceptance; acceptance flips the reserved records;
 settlement walks their intrusive links without allocating. Every allocation carries an
 `AllocationClass` (Application, Admission, Settlement, Reporting) for fault injection.

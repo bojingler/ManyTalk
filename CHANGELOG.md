@@ -1170,6 +1170,11 @@ once 0.1.0 is cut at milestone M7.
 
 ### Changed
 
+- The admission ledger's slabs keep a live bitmap (slice A15, 2026-10-20; Foundation §29.1,
+  roadmap D31): every walk of their records — sweeps, snapshots and the collector's root trace —
+  touches only the live records, so a burst no longer slows every later collection. After a burst
+  of 65 536 children with three live, the ledger's root trace takes 0.42 µs instead of 34.5 µs; a
+  full slab is unchanged (106 µs against 108.8 µs).
 - An actor spawned without a capacity declaration — `Actor spawn:`, a spec without `capacity:` —
   has a mailbox of 1024 queued messages that rejects a send beyond it with `MailboxFull`
   (slice A14), where it used to be unbounded and let one flooded actor take the child records of

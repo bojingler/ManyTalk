@@ -13,7 +13,9 @@
 //! - [`Slab`]: a vector with an intrusive free list and a generation per slot; an index
 //!   ([`ChildIdx`], [`EndpointIdx`]) carries the generation, so a stale index means "terminal,
 //!   read the handle". Slabs grow only in [`Ledger::reserve`] (outside acceptance); accepting
-//!   and settling never allocate.
+//!   and settling never allocate. A live bitmap per slab lets every walk — sweeps, snapshots,
+//!   the collector's [`Ledger::trace_roots`] — touch only the live records however far a burst
+//!   grew the slab (slice A15, Foundation §29.1).
 //! - [`Ledger::reserve`] secures capacity for a [`Plan`] against the [`Capacities`] (VM flags,
 //!   ADR-003 defaults) and answers a [`Reservation`] that releases what was not accepted when
 //!   dropped; [`Ledger::accept_child`] / [`Ledger::accept_endpoint`] flip reserved capacity into
@@ -1040,9 +1042,18 @@ struct Entry<T> {
 /// A fixed-capacity vector with an intrusive free list and a generation per slot (ADR-011
 /// C.3). Growth happens only through [`Slab::ensure_capacity`], which the ledger calls at
 /// reservation time; inserting and removing never allocate.
+///
+/// A bitmap marks the slots that hold a record (slice A15, Foundation §29.1): every walk over
+/// the live records — [`iter`](Self::iter), [`iter_mut`](Self::iter_mut),
+/// [`sweep`](Self::sweep), and with them the collector's root trace of the ledger — reads one
+/// word per 64 slots and touches only the entries of live records, so a slab that grew to a
+/// burst's peak costs a collection its live records, not its peak.
 #[derive(Debug)]
 pub struct Slab<T> {
     entries: Vec<Entry<T>>,
+    /// Bit `i % 64` of word `i / 64` is set while slot `i` holds a record; sized with
+    /// `entries` by [`ensure_capacity`](Self::ensure_capacity) only.
+    live_bits: Vec<u64>,
     free_head: Option<u32>,
     live: u32,
 }
@@ -1058,9 +1069,35 @@ impl<T> Slab<T> {
     pub const fn new() -> Slab<T> {
         Slab {
             entries: Vec::new(),
+            live_bits: Vec::new(),
             free_head: None,
             live: 0,
         }
+    }
+
+    /// Marks `slot` as holding a record or not.
+    fn mark(&mut self, slot: u32, live: bool) {
+        let (word, bit) = (slot as usize / 64, slot % 64);
+        if live {
+            self.live_bits[word] |= 1 << bit;
+        } else {
+            self.live_bits[word] &= !(1 << bit);
+        }
+    }
+
+    /// The slots that hold a record, in slot order: one read per 64 slots plus one step per
+    /// live record.
+    pub fn live_slots(&self) -> impl Iterator<Item = u32> + '_ {
+        self.live_bits
+            .iter()
+            .enumerate()
+            .filter(|(_, word)| **word != 0)
+            .flat_map(|(index, &word)| {
+                let base = index as u32 * 64;
+                (0..64u32)
+                    .filter(move |bit| word >> bit & 1 == 1)
+                    .map(move |bit| base + bit)
+            })
     }
 
     /// Number of live records.
@@ -1089,6 +1126,7 @@ impl<T> Slab<T> {
             });
             self.free_head = Some(index);
         }
+        self.live_bits.resize(self.entries.len().div_ceil(64), 0);
     }
 
     /// Stores `value` in a free slot and answers `(slot, generation)`; `None` when the slab
@@ -1098,8 +1136,10 @@ impl<T> Slab<T> {
         let entry = &mut self.entries[index as usize];
         self.free_head = entry.next_free.take();
         entry.value = Some(value);
+        let generation = entry.generation;
         self.live += 1;
-        Some((index, entry.generation))
+        self.mark(index, true);
+        Some((index, generation))
     }
 
     /// The generation and record at `slot`, if it holds a live record (a walk over the slots).
@@ -1137,6 +1177,7 @@ impl<T> Slab<T> {
         entry.next_free = self.free_head;
         self.free_head = Some(slot);
         self.live -= 1;
+        self.mark(slot, false);
         Some(value)
     }
 
@@ -1144,14 +1185,22 @@ impl<T> Slab<T> {
     /// for which `f` answers `true` (the slot's generation advances as in [`Slab::remove`]).
     /// Allocates nothing.
     pub fn sweep(&mut self, mut f: impl FnMut(u32, u32, &mut T) -> bool) {
-        for slot in 0..self.entries.len() {
-            let generation = self.entries[slot].generation;
-            let remove = match self.entries[slot].value.as_mut() {
-                Some(value) => f(slot as u32, generation, value),
-                None => false,
-            };
-            if remove {
-                self.remove(slot as u32, generation);
+        for word_index in 0..self.live_bits.len() {
+            // A copy: removing a record clears its bit, never another's.
+            let word = self.live_bits[word_index];
+            if word == 0 {
+                continue;
+            }
+            for bit in (0..64u32).filter(|bit| word >> bit & 1 == 1) {
+                let slot = word_index as u32 * 64 + bit;
+                let generation = self.entries[slot as usize].generation;
+                let remove = match self.entries[slot as usize].value.as_mut() {
+                    Some(value) => f(slot, generation, value),
+                    None => false,
+                };
+                if remove {
+                    self.remove(slot, generation);
+                }
             }
         }
     }
@@ -1179,6 +1228,7 @@ impl<T> Slab<T> {
         }
         entry.value = Some(value);
         self.live += 1;
+        self.mark(slot, true);
         true
     }
 
@@ -1207,14 +1257,26 @@ impl<T> Slab<T> {
         Some(entry.generation)
     }
 
-    /// Every live record, mutably, in slot order.
+    /// Every live record, mutably, in slot order: the 64-slot runs whose bitmap word is zero are
+    /// skipped without touching their entries.
     pub fn iter_mut(&mut self) -> impl Iterator<Item = &mut T> {
-        self.entries.iter_mut().filter_map(|e| e.value.as_mut())
+        self.entries
+            .chunks_mut(64)
+            .zip(self.live_bits.iter())
+            .filter(|(_, word)| **word != 0)
+            .flat_map(|(chunk, &word)| {
+                chunk
+                    .iter_mut()
+                    .enumerate()
+                    .filter(move |(bit, _)| word >> bit & 1 == 1)
+                    .filter_map(|(_, entry)| entry.value.as_mut())
+            })
     }
 
-    /// Every live record in slot order.
+    /// Every live record in slot order (see [`iter_mut`](Self::iter_mut)).
     pub fn iter(&self) -> impl Iterator<Item = &T> {
-        self.entries.iter().filter_map(|e| e.value.as_ref())
+        self.live_slots()
+            .filter_map(|slot| self.entries[slot as usize].value.as_ref())
     }
 }
 
@@ -2447,6 +2509,82 @@ mod tests {
         assert_eq!(slab.get(99, 0), None);
         slab.ensure_capacity(1);
         assert_eq!(slab.capacity(), 2, "never shrinks, grows only when asked");
+    }
+
+    #[test]
+    fn the_live_bitmap_follows_every_insertion_and_removal() {
+        // Slice A15: the walks read the bitmap, so it must name exactly the slots that hold a
+        // record, through every path that fills or empties one.
+        let mut slab: Slab<u32> = Slab::new();
+        slab.ensure_capacity(200);
+        let held: Vec<(u32, u32)> = (0..200).map(|v| slab.insert(v).unwrap()).collect();
+        for (i, &(slot, generation)) in held.iter().enumerate() {
+            if i % 50 != 0 {
+                assert!(slab.remove(slot, generation).is_some());
+            }
+        }
+        let mut live: Vec<u32> = held.iter().step_by(50).map(|&(slot, _)| slot).collect();
+        live.sort_unstable();
+        assert_eq!(slab.live_slots().collect::<Vec<_>>(), live);
+        assert_eq!(slab.len(), 4);
+        let in_order: Vec<u32> = live
+            .iter()
+            .map(|&slot| *slab.entry_at(slot).unwrap().1)
+            .collect();
+        assert_eq!(slab.iter().copied().collect::<Vec<_>>(), in_order);
+        assert_eq!(slab.iter_mut().count(), 4);
+        // A sweep removes through the bitmap and clears the bit.
+        let gone = in_order[1];
+        slab.sweep(|_, _, value| *value == gone);
+        assert_eq!(slab.len(), 3);
+        assert!(!slab.iter().any(|v| *v == gone));
+        assert_eq!(slab.live_slots().count(), 3);
+        // A taken slot is not live until it is filled; one handed back stays free.
+        let (taken, generation) = slab.take_free().unwrap();
+        assert!(!slab.live_slots().any(|s| s == taken));
+        assert!(slab.insert_taken(taken, generation, 7));
+        assert!(slab.live_slots().any(|s| s == taken));
+        let (returned, _) = slab.take_free().unwrap();
+        slab.put_free(returned);
+        assert!(!slab.live_slots().any(|s| s == returned));
+        // A generation bump keeps the record live; growth keeps every bit.
+        let (slot, generation) = (taken, generation);
+        assert!(slab.bump_generation(slot, generation).is_some());
+        let before: Vec<u32> = slab.live_slots().collect();
+        slab.ensure_capacity(1000);
+        assert_eq!(slab.live_slots().collect::<Vec<_>>(), before);
+        assert_eq!(slab.iter().count(), slab.len());
+    }
+
+    #[test]
+    fn a_root_trace_after_a_burst_visits_only_the_live_records() {
+        // Slice A15, Foundation §29.1: after 10 000 children were accepted and all but three
+        // settled, the root trace visits what three live records hold, as on a ledger that
+        // never grew.
+        let roots = |ledger: &Ledger| {
+            let mut visited = 0usize;
+            ledger.trace_roots(&mut |_| visited += 1);
+            visited
+        };
+        let small = Ledger::default();
+        for i in 0..3 {
+            let mut r = small.reserve(Plan::ONE_CHILD).unwrap();
+            small.accept_child(&mut r, init(10 + i, i as i64));
+        }
+        let burst = Ledger::default();
+        let accepted: Vec<ChildIdx> = (0..10_000u64)
+            .map(|i| {
+                let mut r = burst.reserve(Plan::ONE_CHILD).unwrap();
+                burst.accept_child(&mut r, init(10 + i, i as i64))
+            })
+            .collect();
+        let result = Oop::small_integer(1).unwrap();
+        for &idx in &accepted[3..] {
+            assert!(burst.settle_child(idx, Settled::Succeeded(result), |_, _, _| {}, |_| {}));
+        }
+        assert_eq!(burst.counts().children, 3);
+        assert!(roots(&small) > 0);
+        assert_eq!(roots(&burst), roots(&small));
     }
 
     #[test]
