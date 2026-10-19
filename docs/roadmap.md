@@ -34,7 +34,7 @@ and the production VM must agree on every row.
 | [M1 Executable reference core](#m1-executable-reference-core) | 1 | XL | done (2026-10-17) |
 | [M2 Scheduler and independent concurrency](#m2-scheduler-and-independent-concurrency) | 2 | L | done (2026-10-18) |
 | [M3 Actors](#m3-actors) | 3 | M | done (2026-10-18) |
-| [M4 Structured execution](#m4-structured-execution) | 4 | XL | in progress (started 2026-10-18) |
+| [M4 Structured execution](#m4-structured-execution) | 4 | XL | done (2026-10-19) |
 | [M5 Transactions](#m5-transactions) | 5 | L | planned |
 | [M6 Closed parallel transactions](#m6-closed-parallel-transactions) | 6 | L | planned |
 | [M7 First outcome](#m7-first-outcome-manytalk-01-for-macos) | — | M | planned |
@@ -625,6 +625,30 @@ the program allocates under the lease is still refused, now saying to assemble t
 the lease selection — the integrator's `under:` reading was unsound, the refusal being at the
 container's store). `docs/getting-started.md` gains a structured-concurrency section. 892 tests
 (864 passing, 28 skipped) under each executor, every one passing in the fault-injection build.
+
+Round 3 (integrator, 2026-10-18 and 19; ADR-018 "Implementation notes (integrator, round 3)" and
+"(integrator, M4 close)"): WS-C5 and WS-A7's round 2 merged; an empty parallel operation checks
+what its plan declares (§11.2). The 1000-seed gate run on a machine loaded by two concurrent
+reproductions failed one test outside the matrix, and the reproductions found four more problems,
+all fixed: `manytalk test` cancels what a test that did not settle leaves running, the safepoint
+handshake's waits yield after spinning (ADR-011 amended), a second retirement batch may run beside
+one whose worker was descheduled (G.3 amended), and a mailbox test raced its own message.
+`RuntimeTablesTest >> testDefinitionsAndInterningInterleave`'s failure (3 of 1000 seeds on the
+loaded machine) is unexplained; it passed every seed of the closing soak.
+
+Status: **done 2026-10-19.** Every stage-1 to stage-4 row (173) passes under both executors, and
+the stage-4 gate (`--stage 4 --require-mode reference,parallel --require-soak 1000`) passed on
+main 49d9a9a: the whole suite is 897 tests, 869 passing and 28 skipped, under each executor, all
+897 passing in the fault-injection build; the soak selection of 500 tests passed 1000 parallel
+seeds in 818 s (233 MB peak); the fault-injection build's 78 tests passed 1000 seeds in 47 s; the
+Rust rows and companions passed with `MT_SOAK_SEEDS=1000`. G.5's exit measurement on a quiet
+machine: 10 µs callbacks of one `parallelCollect:` reach 10.2× on 15 workers (`parallelDo:`
+10.3×), with 0.60 µs (0.67 µs) of overhead per invocation on one worker. The browser checks — one
+tab, two tabs (the second answering in 22 ms while the first evaluated for 3.4 s), an actor
+cycle, the region and lease inspector — pass, and the seed-7 scheduler trace is unchanged
+(`docs/conformance.md`, "At M4's close"). ADR-018 stays Proposed until the owner's acceptance
+review; its open questions' defaults apply, and the streams' owner questions are collected in its
+"Verification at M4's close".
 
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;

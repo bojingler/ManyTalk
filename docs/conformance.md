@@ -1389,6 +1389,22 @@ reference,parallel --require-soak 100`): 61 stage-4 rows `passing`, F-34.3-137 `
 fault-injection build's 18, the soaks' 499 and 78 — reported `stage gate 4 passed: all 173 row(s)
 passing` and `soak gate passed`; nothing was ingested (ADR-018 "Implementation notes (WS-C5)").
 
+**At M4's close** (integrator, 2026-10-19; main 49d9a9a on a quiet machine). The whole suite is
+897 tests, 869 passing and 28 skipped, under each executor (2 s each), all 897 passing in the
+fault-injection build. The gate above: the reference runs' 897 tests and the fault-injection
+build's 18; the Rust rows and the companion; the soak selection — 500 tests, 472 passing and 28
+skipped — over 1000 parallel seeds under 15 workers in 818 s with a peak resident size of 233 MB;
+the fault-injection build's 78 tests over 1000 seeds in 47 s; the Rust rows again with
+`MT_SOAK_SEEDS=1000`. The gate passed with all 173 rows of stages 1 to 4 at `--require-soak 1000`
+and was ingested: 14 rows went from `planned` to `passing` (F-34.3-137, the eleven examples and
+the two corpus patterns). A first run on 2026-10-18, on a machine loaded by two concurrent
+reproductions, failed one test outside the matrix — `RuntimeTablesTest >>
+testDefinitionsAndInterningInterleave` at 3 of 1000 seeds — and those reproductions found four
+more problems, fixed before this run (ADR-018 "Implementation notes (integrator, M4 close)"):
+`manytalk test` now cancels what a test that did not settle leaves running ("Preemption and
+deadlock" above), the handshake's waits yield after spinning, a second retirement batch may run
+beside one whose worker was descheduled, and one mailbox test raced its own message.
+
 ## Adding a requirement test
 
 1. Find the identifier in `conformance/matrix.toml` (or run the generator if the bullet is new).

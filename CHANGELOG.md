@@ -1068,6 +1068,14 @@ once 0.1.0 is cut at milestone M7.
   and CLI tests, a boundary unit test. The suite: 892 tests, 864 passing and 28 skipped under each
   executor (example 29 the new skip without `--features fault-injection`), all 892 passing in the
   fault-injection build.
+- **Milestone M4 complete (2026-10-19)**: spec stage 4 under both executors — grants and borrows
+  with retained aliases suspended, allocation leases with bounded redelegation and temporary
+  footprints, compound acceptance over the full admission ledger, task scopes, parallel
+  collections, reductions and transfer collections under one `under:` plan, bounded aggregates and
+  the fault-injection rows, structured work in actor turns, cheaper children (10 µs callbacks of
+  one `parallelCollect:` 10.2× on 15 workers), the region and lease inspector, and the §33.6
+  examples and corpus patterns of stage 4; every stage-1 to stage-4 conformance row passing in
+  reference mode and over a 1000-seed parallel soak (ADR-018, "Verification at M4's close").
 
 ### Changed
 

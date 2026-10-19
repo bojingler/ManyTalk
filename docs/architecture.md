@@ -196,6 +196,8 @@ levers that short futures need:
   safepoint handshake (`mt_heap::handshake`). The leader sets every other worker's attention
   word and waits until each slot is `PARKED` (or takes an `IDLE` slot to `HELD`). It then copies
   the live graph, tracing the roots the parked workers *lent* in place, and releases the round.
+  Every wait of a round spins 256 looks and then yields its thread between looks, never sleeping,
+  so a worker the system has descheduled gets a core back (ADR-011 amendment at M4's close).
   The threshold doubles when the survivors fill half of it and, with several workers, when
   collections forced by a full space come less than eight pauses apart (up to 8 MB per worker
   by default). Authority quiescence and image save are the same round without a copy. A code
@@ -244,32 +246,31 @@ through `TransferReceiver` (`claim_escrow`), abandoned into managed discard (`di
 abandoned with its unit discarded when the recipient terminates; the cancellation capability is
 a bearer handle over the child record. Settlement proper still allocates nothing. The corpus protocol of H landed with WS-C the same day: `SharedQueue`, `SharedDictionary`, `Generator` over a producer task, `TestRunner isolated`, `TransferResult build:` and `Context >> tempNames`.
 
-**M3 interfaces (ADR-017, Proposed).** The design round of milestone M3 fixes the actor runtime:
-an actor is a ledger record (the actor table) with a home region in `Domain::Actor`, one shareable
-`ActorReference` object (its identity) and an owner-bound `ActorControl`; turn authority is an
-`actor` field of the turn's `AuthorityContext`, admitted by the slow path of the barrier; every
-accepted message is a child record whose turn process materialises when the turn starts, so a
+**M3 interfaces (ADR-017, accepted 2026-10-18).** The design round of milestone M3 fixes the actor
+runtime: an actor is a ledger record (the actor table) with a home region in `Domain::Actor`, one
+shareable `ActorReference` object (its identity) and an owner-bound `ActorControl`; turn authority
+is an `actor` field of the turn's `AuthorityContext`, admitted by the slow path of the barrier;
+every accepted message is a child record whose turn process materialises when the turn starts, so a
 queued message has no process and no scheduling decision can start it early (§13.1); acceptance
 follows §15.2 under the actor's lock, inside a world stop when transfer envelopes move regions into
-the actor; mailboxes reject (`MailboxFull`) or let senders wait with a FIFO hand-off (Companion
-§3); requests answer a `Task`; closing runs the seven steps of §15.7; `RuntimeDiagnostics actors`
-and `waitChains` present known wait edges and cycles (§31.1); idle actors travel in the image as a
+the actor; mailboxes reject (`MailboxFull`) or let senders wait with a FIFO hand-off (Companion §3);
+requests answer a `Task`; closing runs the seven steps of §15.7; `RuntimeDiagnostics actors` and
+`waitChains` present known wait edges and cycles (§31.1); idle actors travel in the image as a
 persisted root under their original region tags. `Transcript`, `SystemChangeNotifier` and the web
-listener become actors (ADR-014 §5), the listener with a clean stop.
-WS-A4 builds the actor core slice by slice: the vocabulary (A4.0) is `mt_ledger::actors` (the
-actor table beside the child records), `AuthorityContext.actor` with `Principal` in
-`mt-authority`, `Process.turn`, the actor layouts of runtime layout version 3 and the corpus
-package `Kernel-Actors`. Turns (A4.1) live in `mt_interp::actors`: a message accepted while its
-actor is idle starts at once in its sender's primitive (`start_turn`), a turn's settlement ends
-with `finish_turn` on the settling worker, which reports a failed one-way turn and starts the next
-queued message there; the actor primitives are implemented beside that machinery and registered
-by `mt-facilities`. The diagnostics of §31.1 (A4.5) are `mt_interp::actor_diagnostics`: the wait
-chains are computed from `Scheduler::wait_edges` and the ledger without allocating — inside a world
-stop for `RuntimeDiagnostics waitChains`, inside the executor's quiescence for the deadlock
-report, which names actor cycles. Idle actors travel in the image (A4.6,
-`mt_interp::actor_persistence`): the build drains the boot phase, saves the actor table and the
-authority marks as persisted roots 1 and 2, and opening the image retires every saved region id
-and tag except the actor regions' tags, which are restored.
+listener become actors (ADR-014 §5), the listener with a clean stop. WS-A4 builds the actor core
+slice by slice: the vocabulary (A4.0) is `mt_ledger::actors` (the actor table beside the child
+records), `AuthorityContext.actor` with `Principal` in `mt-authority`, `Process.turn`, the actor
+layouts of runtime layout version 3 and the corpus package `Kernel-Actors`. Turns (A4.1) live in
+`mt_interp::actors`: a message accepted while its actor is idle starts at once in its sender's
+primitive (`start_turn`), a turn's settlement ends with `finish_turn` on the settling worker, which
+reports a failed one-way turn and starts the next queued message there; the actor primitives are
+implemented beside that machinery and registered by `mt-facilities`. The diagnostics of §31.1 (A4.5)
+are `mt_interp::actor_diagnostics`: the wait chains are computed from `Scheduler::wait_edges` and
+the ledger without allocating — inside a world stop for `RuntimeDiagnostics waitChains`, inside the
+executor's quiescence for the deadlock report, which names actor cycles. Idle actors travel in the
+image (A4.6, `mt_interp::actor_persistence`): the build drains the boot phase, saves the actor table
+and the authority marks as persisted roots 1 and 2, and opening the image retires every saved region
+id and tag except the actor regions' tags, which are restored.
 
 **System services and the web listener as actors (ADR-017 J, WS-E4).** The boot phase spawns the
 `Transcript` service (`TranscriptService`) and the `SystemChangeNotifier`, binds their references
@@ -308,27 +309,27 @@ generation its next actor takes, so a saved reference to a terminated or reclaim
 terminated. Idle actors nobody can reach are not reclaimed (that needs weak references); `manytalk
 test` closes the idle actors a finished test leaves behind.
 
-**M4 interfaces (ADR-018, Proposed).** The design round of milestone M4 fixes structured
-execution. Borrow and allocation requests are values in the one `under:` plan of a fork or a
-collection; an accepted request is a lease record in the ledger and a grant in the authority
-tables, which the barrier's slow path consults (subtree grants are cached like ownership, range
-grants are checked per access, writes under a lease are boundary validated against the target's
-domain), accepted under the tables' lock with the issuer's caches flushed and returned without a
-world stop or an allocation. An allocation lease owns a fresh subdivision of its destination region,
-parented under its issuing lease, so a return consolidates by ending. `TaskScope` forks are child
-records of a scope record whose inline aggregate keeps K = 16 failures in aggregation order;
-parallel collections and reductions are compact operations whose invocations materialise lazily
-on the workers that run them, started by scheduler drivers. Every structured child polls its
-scope's sticky cancellation word, settles its leases before its outcome, and every join accepts
-the owner's cancellation without abandoning settlement (§8.9, §10.7). No structured obligation
-ends abruptly: an owner that ends in a fatal error settles its structured children before it
-settles, and exhaustion under a lease is a catchable `ResourceExhausted`. Primitive fills of
+**M4 interfaces (ADR-018, Proposed; built and verified at M4's close, 2026-10-19).** The design
+round of milestone M4 fixes structured execution. Borrow and allocation requests are values in the
+one `under:` plan of a fork or a collection; an accepted request is a lease record in the ledger and
+a grant in the authority tables, which the barrier's slow path consults (subtree grants are cached
+like ownership, range grants are checked per access, writes under a lease are boundary validated
+against the target's domain), accepted under the tables' lock with the issuer's caches flushed and
+returned without a world stop or an allocation. An allocation lease owns a fresh subdivision of its
+destination region, parented under its issuing lease, so a return consolidates by ending.
+`TaskScope` forks are child records of a scope record whose inline aggregate keeps K = 16 failures
+in aggregation order; parallel collections and reductions are compact operations whose invocations
+materialise lazily on the workers that run them, started by scheduler drivers. Every structured
+child polls its scope's sticky cancellation word, settles its leases before its outcome, and every
+join accepts the owner's cancellation without abandoning settlement (§8.9, §10.7). No structured
+obligation ends abruptly: an owner that ends in a fatal error settles its structured children before
+it settles, and exhaustion under a lease is a catchable `ResourceExhausted`. Primitive fills of
 storage under a lease validate what they store, and a child's result is judged by the invoker's
-authority, fresh storage by lease ancestry. The regions of forgotten processes and reclaimed
-actors are retired, one kind bit per tag keeping every verdict unchanged. Tags stay 32-bit and are
-never reissued, so the tag space bounds a long-running image: admission secures a tag credit for
-every child, so exhausting it is a `ResourceExhausted`, and reissuing retired tags that a full
-collection proves absent is left to M7.
+authority, fresh storage by lease ancestry. The regions of forgotten processes and reclaimed actors
+are retired, one kind bit per tag keeping every verdict unchanged. Tags stay 32-bit and are never
+reissued, so the tag space bounds a long-running image: admission secures a tag credit for every
+child, so exhausting it is a `ResourceExhausted`, and reissuing retired tags that a full collection
+proves absent is left to M7.
 
 **Slice M4.0 (ADR-018 A, built 2026-10-18).** The vocabulary every M4 stream compiles against:
 48-bit pids, `LeaseIdx` and `ScopeIdx` (`mt-core`); runtime layout version 5 with the structured
@@ -406,7 +407,9 @@ reserved with its record. Retirement is batched: `Scheduler::forget_settled` rec
 slot shard, the ledger counts reclaimed actors, and `Interpreter::retire_settled` — asked at every
 scheduling decision, forced when a host forgets a process — scans the live regions once and retires
 those of forgotten processes and of actors whose record is gone, freeing their footprint records in
-one pass (`mt_interp::retirement`).
+one pass (`mt_interp::retirement`). One batch runs at a time, and one more per threshold the
+pending pids pass beyond the first, so a batch whose worker the system deschedules holds the next
+back by a threshold at most (G.3 as amended at M4's close); a forced batch runs alone.
 
 **Drivers, slice A7.2 (ADR-018 G.1, built 2026-10-18).** A collection's or reduction's invocations
 are started by drivers: scheduler entries of kind `SlotKind::Driver(scope)` without a process, whose
@@ -423,19 +426,19 @@ helps one of its drivers (`helper_hint` for `WaitReason::Scope`).
 **The per-invocation path, slice A7.3 (ADR-018 G.4–G.5, built 2026-10-18).** Each worker's
 interpreter caches the operations it serves (`mt_interp::invocations`): their `OperationView` —
 kind, owner, band, pool, cancellation word, pid block, the per-position operands, consumers,
-endpoints and plan leases the record shares as `Arc` slices, the operation's oops — read once
-under the scope slab's lock and emptied at every collection, the entry selectors interned once,
-and up to 32 settled invocations' native processes, re-armed for the next ones. A collection's
-successful invocation settles by one compare-and-swap of its position and one decrement of the
-unsettled count (`MemberStates`, `Ledger::settle_succeeded`); the last one takes the lock to
-record the outcome. Under the parallel executor a driver runs the positions it claims on its own
-worker, each for one quantum in a slot `Running` from the start (`Executor::run_claimed`,
-`Scheduler::install_running`); one that yields or parks becomes an ordinary scheduled process and
-the rest of the claim is spawned on the driver's worker (`Scheduler::spawn_local`). The admission
-enumerates an `Interval` of small integers itself. The scheduler keeps per-invocation state per
-worker: re-used slots, local spawns, the forgotten count published in steps, one retirement batch
-at a time, padded counters, and unscripted checkpoint passes that touch no shared reference count;
-the lease table answers a pid that holds no lease without its lock (`HolderFilter`).
+endpoints and plan leases the record shares as `Arc` slices, the operation's oops — read once under
+the scope slab's lock and emptied at every collection, the entry selectors interned once, and up to
+32 settled invocations' native processes, re-armed for the next ones. A collection's successful
+invocation settles by one compare-and-swap of its position and one decrement of the unsettled count
+(`MemberStates`, `Ledger::settle_succeeded`); the last one takes the lock to record the outcome.
+Under the parallel executor a driver runs the positions it claims on its own worker, each for one
+quantum in a slot `Running` from the start (`Executor::run_claimed`, `Scheduler::install_running`);
+one that yields or parks becomes an ordinary scheduled process and the rest of the claim is spawned
+on the driver's worker (`Scheduler::spawn_local`). The admission enumerates an `Interval` of small
+integers itself. The scheduler keeps per-invocation state per worker: re-used slots, local spawns,
+the forgotten count published in steps, one retirement batch at a time while the backlog allows,
+padded counters, and unscripted checkpoint passes that touch no shared reference count; the lease
+table answers a pid that holds no lease without its lock (`HolderFilter`).
 
 **Retirement of what a soak kept, slice A7.4 (ADR-018 G.3 as amended, built 2026-10-18).** A
 retirement batch also takes a forgotten owner's sealed regions — only the owner could unseal

@@ -3,7 +3,9 @@
 Status: Proposed. Written as the design round of milestone M4 (2026-10-18) and revised twice the
 same day after an independent review of the specification and the code and its re-check ("Review
 and revision" at the end); defaults apply until the owner decides. The questions that are
-genuinely the owner's are marked in "Open questions".
+genuinely the owner's are marked in "Open questions". Built by the M4 streams and verified at M4's
+close on 2026-10-19 ("Verification at M4's close", at the end, collects the streams' owner
+questions for the acceptance review).
 Date: 2026-10-18
 Spec: §4.7–4.8 and §4.11 (borrowing and the minimum protocol), §4.13.4 (disjointness),
 §4.15–4.16 (ordinary grants: requests, establishment, exclusive and read-only borrows,
@@ -3930,4 +3932,59 @@ never reached it (16,000 filtered seeds and 200 instrumented suite runs passed),
 exercises — interning under the world's symbol lock, class publication with the world stopped,
 the class table — was re-read without finding a fault. Its assertions now say what they saw, so
 a recurrence names the check; the gate re-run at M4's close records whether it recurs.
+
+## Verification at M4's close (integrator, 2026-10-19)
+
+Main 49d9a9a, after the merges of WS-A5, M4.0, WS-K2, WS-A6, WS-D4 (rounds 1 and 2), WS-A7
+(A7.1–A7.4), WS-F3 (F3.1–F3.6), WS-A8 (A8.1–A8.5), WS-E5, WS-K3 and WS-C5 and the integrator's
+round 3, on a quiet 16-core Apple Silicon machine: `scripts/check.sh` green; the whole suite 897
+tests, 869 passing and 28 skipped (the fault-injection tests), under `manytalk test` and under
+`manytalk test --parallel`, all 897 passing in the fault-injection build; the seed-7 scheduler
+trace unchanged; the stage-4 gate of `docs/conformance.md` at `--require-soak 1000` — the soak
+selection of 500 tests over 1000 parallel seeds in 818 s with a 233 MB peak, the fault-injection
+build's 78 tests over 1000 seeds in 47 s, the Rust rows and the companion with `MT_SOAK_SEEDS=1000`
+— passing all 173 rows of stages 1 to 4, ingested (14 rows `planned → passing`); `stage_plan.py
+--check` for stages 2 to 4 and `conformance_sync.py --check` agree; `tools/browser_check.py`
+single, `--two-tabs` (the second tab answered in 22 ms while the first evaluated for 3.4 s),
+`--actor-cycle` and `--regions` against a server of its own. G.5's exit measurement, the criterion
+case of open question 1 (10 µs bodies, 100 000 invocations of 50 additions each, medians of three
+at a load of 2.5–3): one `parallelCollect:` 10.2× on 15 workers and 0.60 µs of overhead per
+invocation on one worker; `parallelDo:` 10.3× and 0.67 µs. The first gate run, on a machine loaded
+by two concurrent reproductions, and what those reproductions found are in "Implementation notes
+(integrator, M4 close)".
+
+The owner questions, beside the open questions above (defaults apply):
+
+- **The six open questions** — the G.5 number (met: 10.2× and 0.6 µs against 8× and 1 µs),
+  borrowed lexical cells rejected (B.9), the inheritance rule of dynamic bindings (E.9), `Pool`
+  deferred again, the in-image compiler's `parallelCollect:` in M7, reissuing retired tags in M7.
+- **The empty operation** (round 3; WS-C5's question 1): it checks what its plan declares;
+  should it also judge what the plan would lend or issue? Default no — §4.22.11's builders depend
+  on it at their leaves.
+- **`TestRunner isolated`** (WS-C5's question 2): a `Task` owns each test's scope, so a cancelled
+  test is recorded and the run goes on; the runner's process could own the scope instead.
+- **Plans assembled under a lease** (WS-C5's question 3, WS-F3.6's question 3): the kernel makes
+  every plan in the process's own region; a container the program allocates under the lease stays
+  refused, with `Violation::PlanUnderLease`'s message. Accepted by the integrator.
+- **Lease records** (WS-A6's question 2): a returned lease's record is freed at its return, not at
+  its holder's settlement. As built. Its question 1 — one read-only grant per collection — was
+  built in F3.6.
+- **A callback's unhandled exception** (WS-C5's observation 2) prints its report to standard error
+  before the collection's failure is delivered, as every structured example shows in `manytalk
+  test`'s output: keep, or report only the failure the invoker receives?
+- **The test runner's clean-up** (M4 close): a test that does not settle has its process and every
+  independent child started after it cancelled before the next seed, and its remaining seeds are
+  skipped if some outlive the cancellation by the time limit.
+- **The handshake's waits yield after 256 spins** (M4 close; ADR-011 amended): nobody sleeps, and
+  quiet-machine timings are unchanged.
+- **A second retirement batch** may start beside one whose worker was descheduled (M4 close; G.3
+  amended); the two retirement tests allow for one batch held back.
+- **`RuntimeTablesTest >> testDefinitionsAndInterningInterleave`** failed at 3 of 1000 seeds on the
+  loaded machine and passed all 1000 of the closing soak; its cause is not known, and its
+  assertions now describe what they see.
+- From earlier records, still open: WS-A5's (ADR-017 "Amendment (M4 slice 0)": the runner closing
+  idle test actors, endpoint holds, `actorCounts` beside `ledgerCounts`; its region records are
+  answered by G.3), WS-K2's (ADR-017 "Fix notes (WS-K2)": constant-time `at:` on long ASCII
+  strings; the value classes a soak defines per seed) and WS-K3's (ADR-011 "Fix notes (WS-K3)":
+  a cancelled sleep dropping its timer; a virtual-clock flag for `manytalk run`).
 
