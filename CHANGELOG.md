@@ -8,6 +8,19 @@ once 0.1.0 is cut at milestone M7.
 
 ### Added
 
+- M5 design round (2026-10-20): ADR-019 (Proposed) fixes the runtime interfaces of transactions —
+  `Transaction atomic:` with flattened nesting, the attempt record and its abort boundary (commit
+  on every valid exit, internal retry without `ensure:` blocks, final abort through tentative
+  in-scope unwinding), mode-specialised dispatch with an undo log for owner-only storage and TL2
+  for shared storage (a lazy clock, older-wins commits, a striped orec table that makes region 0
+  fully transactional), one TM in both executors, per-attempt chunks that follow the process, one
+  effect gate with `afterCommit:` as the only deferred effect, failure export through the abort
+  boundary with `TransactionFailure`, `TransactionBoundaryError` and a reserved failure per
+  boundary, D23's `AccessSuspended` and `awaitAt:`, D25's shared regions of ordinary objects, D19's
+  transactional rules for `once` bindings and `SharedCache`, the stage-5 gate and the streams of
+  M5; it proposes re-staging the twelve transaction-local-grant rows that need closed children to
+  stage 6 (the owner's question).
+
 - **Default-bounded mailboxes, slice A14 (2026-10-19; ADR-017 amendment "default-bounded
   mailboxes", accepted as built; roadmap D30)**: the published default mailbox capacity
   (`Capacities::mailbox_default`, 1024, VM flag `--mailbox-capacity N`), read in the image as

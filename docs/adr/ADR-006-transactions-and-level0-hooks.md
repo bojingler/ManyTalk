@@ -276,6 +276,19 @@ and M6's; this record's transaction design takes them up when it is completed:
   shared region is forbidden in a transaction and allocating into one is tentative (§17, §29).
   The orec layout for such objects (a word per slot or per object) is M5's design question.
 
+## Note (2026-10-20): ADR-019 completes the transaction design — Proposed
+
+M5's design round, ADR-019 (Proposed; defaults apply until the owner decides), completes this
+record's Proposed sections "TL2-hybrid transactional memory" and "Failure export" and answers the
+four open questions below as recommended: wait on the grant, with `pending_external` blocking
+re-grants (ADR-019 F.3); whole-outer-attempt retry, the only recovery in M5 (B.6); globals and
+class-side state fully transactional (D.7); one clock ticking at writing commits until M5's
+measurement decides (D.8). It amends the design in three places: every shared location but a
+`SharedStorage` cell takes its orec from a striped table keyed by identity hash instead of a word
+of its own (D.1); a commit releases `Unlocked(max(wv, v + 1))` (D.5); and one TM runs in both
+executors instead of a global-mutex reference TM (E). Hook 4 becomes the mode-specialised dispatch
+of ADR-015 §4 (ADR-019 C.1). "Closed children" stays M6's and "Level 0 staging" M8's.
+
 ## Open questions (decision queue items 6–8, plus the commit clock)
 
 *Assigned to M5's design round (acceptance review, 2026-10-18); the defaults below apply until
