@@ -557,6 +557,15 @@ settlement — authority returned first — wakes it. The scope stays open meanw
 arbitration unchanged, so an owner consumes results while siblings run and forks more children
 with them; `state` and `isSettled` answer without waiting.
 
+**Observing a cancelled producer, slice A11 (ADR-011 amendment; Foundation §8.8, §9.3 as
+revised on 2026-10-19).** A process's own cancellation — a request against it, or its enclosing
+structure's propagation — is a non-resumable control transfer; observing that some other,
+independent activity was cancelled is not. `value`, `join` and `claim` on a cancelled producer
+signal `ProducerCancelled`, an ordinary failure carrying the producer's cancellation description,
+unless the observer's own cancellation is pending, which wins. Structured joins and
+cancellation-only settlement keep delivering cancellation as control: a structured child is
+cancelled only through its operation's propagation, so that cancellation is the invoker's own.
+
 ## 5. Transactions (ADR-006)
 
 Instrumentation follows authority: only storage that two executions can hold authority over at

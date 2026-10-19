@@ -196,6 +196,11 @@ fn test_methods(session: &Session) -> Vec<TestMethod> {
 fn run_test(session: &mut Session, test: &TestMethod, seed: u64) -> SeedResult {
     // The actors the test spawns are those accepted after this mark.
     let actors = session.interp.ledger.next_actor_serial();
+    // `MANYTALK_LEDGER_WATCH`: name the test after which an endpoint record stays live (a
+    // diagnostic for leak hunts; docs/development.md).
+    let watched = std::env::var_os("MANYTALK_LEDGER_WATCH")
+        .is_some()
+        .then(|| session.interp.ledger.counts().endpoints);
     let (status, message, leftovers) = run_test_once(session, test);
     // A test that left a script installed (it ended inside `runSchedule:during:` without the
     // ensure block running) must not constrain the next one; neither must a fault governor whose
@@ -233,6 +238,19 @@ fn run_test(session: &mut Session, test: &TestMethod, seed: u64) -> SeedResult {
     // actors. An idle actor's closing drains, wakes, reports and cancels nothing (§15.7); a busy
     // one is left as it is.
     session.interp.ledger.close_idle_actors_since(actors);
+    if let Some(before) = watched {
+        let after = session.interp.ledger.counts();
+        if after.endpoints > before {
+            eprintln!(
+                "ledger watch: {} [seed {seed}] left {} endpoint record(s) live (pending {}, ready {}, abandoned {})",
+                test.name,
+                after.endpoints - before,
+                after.pending_endpoints,
+                after.ready_endpoints,
+                after.abandoned_endpoints
+            );
+        }
+    }
     SeedResult {
         seed,
         status,

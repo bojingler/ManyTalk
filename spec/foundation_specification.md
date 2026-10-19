@@ -1882,7 +1882,7 @@ For a `Ready` endpoint, the runtime establishes destination authority and any re
 - `Claimed`: signal `AlreadyClaimed`.
 - `Abandoned`: signal the defined abandoned-result condition.
 - `Failed`: deliver the safe producer failure.
-- `Cancelled`: deliver the defined cancellation outcome.
+- `Cancelled`: signal the defined cancelled-producer condition (§9.3).
 
 These observations do not change ownership.
 
@@ -3692,17 +3692,20 @@ Invalidation and internal retry are not cancellation and do not run application 
 Cancellation may be delivered through either:
 
 1. Acceptance of a cancellation request at a cancellation point; or
-2. Observation of a facility outcome whose contract delivers cancellation.
+2. Observation of a structured facility outcome whose contract delivers cancellation.
 
 The second form is **outcome-mediated cancellation**.
 
 Examples include:
 
-- observing a cancelled future;
-- joining a cancelled independent task;
-- observing cancellation-only settlement of a structured operation.
+- joining a task scope whose child settlement outcome is cancelled;
+- observing cancellation-only settlement of a parallel collection, reduction, or transfer collection.
 
 Outcome-mediated cancellation does not require a previously recorded cancellation request against the observing process. It does not grant the producer authority to cancel that process through any other interface.
+
+The cancellation it delivers belongs to the observing execution’s own cancellation domain. In the baseline, structured cancellation-only settlement arises from cancellation accepted for the enclosing operation or propagated by the owning facility (§8.6, §8.10); observing the cancellation of an independent producer is not among its sources.
+
+Observing the cancellation of an independent producer — a future, an independent task, an actor-request future, or a transfer-result endpoint — is not outcome-mediated cancellation. The observer’s cancellation domain is independent of the producer’s (§8.6), so the observation signals the defined cancelled-producer condition of §9.3, an ordinary failure in the observer.
 
 Once delivered, it initiates the same non-resumable cancellation control transfer specified in §8.3. Required cleanup and structured settlement occur before the receiving activity establishes its terminal outcome.
 
@@ -3959,7 +3962,7 @@ Cancellation is requested through a separately granted cancellation capability. 
 
 - returns a permitted result;
 - signals the defined failure condition;
-- or delivers cancellation.
+- or signals the defined cancelled-producer condition.
 
 Failure is delivered at observation, not as though the computation executed synchronously at creation.
 
@@ -3973,7 +3976,13 @@ The following table applies to ordinary future `value`, independent-task `join`,
 |---|---|
 | Completed with a boundary-valid result | Return that result |
 | Failed | Signal the facility’s defined safe failure |
-| Cancelled | Deliver outcome-mediated cancellation |
+| Cancelled | Signal the defined cancelled-producer condition |
+
+The **cancelled-producer condition** is an ordinary, non-resumable failure of the observing execution. It carries a safe description of the producer’s cancellation, as `awaitOutcome` would return it (§9.8.2), and grants no cancellation authority. Ordinary exception handlers may handle it. Left unhandled, it ends the observer with a failure, not with cancellation.
+
+An observation that answers the producer’s failure without signaling it answers the cancelled-producer condition for a cancelled producer, likewise without signaling it.
+
+The observation wait is a cancellation point for the observer. If cancellation directed at the observer is pending when it observes a cancelled producer, that cancellation is delivered under §8.3 instead of the condition.
 
 Repeated observations do not restart the producer or change its terminal outcome. Each observation delivers the established outcome again.
 
@@ -4077,7 +4086,7 @@ outcome := future awaitOutcome.
 
 It waits for a terminal producer outcome and returns a boundary-safe description.
 
-It does not signal the producer’s failure or deliver the producer’s cancellation.
+It does not signal the producer’s failure or the cancelled-producer condition.
 
 This operation complements:
 
@@ -8272,7 +8281,9 @@ Conformance testing must additionally cover:
 - cancelling an outcome wait not cancelling the producer;
 - repeated observations preserving result identity relationships;
 - transactional rejection even for an already-terminal producer;
-- no implicit claim of transfer-result storage.
+- no implicit claim of transfer-result storage;
+- `value`, `join`, and a transfer claim on a cancelled independent producer signaling the cancelled-producer condition, which a handler may handle and which otherwise fails the observer without cancelling it or its own observers;
+- cancellation directed at an observer, pending when it observes a cancelled producer, being delivered as the observer’s own cancellation.
 
 ### Actors
 

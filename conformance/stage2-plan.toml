@@ -267,6 +267,26 @@ assertion = "On a Ready transfer receiver, value and awaitOutcome are rejected (
 # --- Required illustrative outcome: handles ----------------------------------------------------------
 
 [[row]]
+id = "F-34.3-213"
+facility = "outcome-observation"
+form = "sunit"
+package = "Conformance-Concurrency"
+blocked_by = ["the cancelled-producer condition (ProducerCancelled; Foundation §9.3 as revised on 2026-10-19, ADR-011 F.3 as amended)", "controlled futures and transfer-result mode", "awaitOutcome"]
+streams = ["WS-F", "WS-A"]
+assertion = "A cancelled task's observation signals ProducerCancelled at value, join and result and through Task >> join, carrying the very CancellationDescription awaitOutcome answers; exception answers the condition unsignalled. An observer that does not handle it ends failed (failure className #ProducerCancelled), not cancelled, and an observer of that observer meets the typed ProducerCancelled, never a cancellation. A claim of a cancelled transfer producer's endpoint signals the condition too."
+ambiguity = "Added by the Foundation revision of 2026-10-19 (observing a cancelled producer) with its test, by the integrator; it reverses the expectation of observing a cancelled future that F-34.3-067 and F-34.3-193 had."
+
+[[row]]
+id = "F-34.3-214"
+facility = "outcome-observation"
+form = "sunit"
+package = "Conformance-Concurrency"
+blocked_by = ["the cancelled-producer condition (§9.3 as revised)", "cancellation delivery at managed waits and at the observation (§8.3)"]
+streams = ["WS-F", "WS-A"]
+assertion = "The producer is cancelled; an observer that has started is cancelled while it waits for a flag the test sets afterwards and then asks the producer for its value: it never reaches the statement after value, its ensure: block runs, and it ends cancelled, not failed."
+ambiguity = "Whether the observer's own cancellation is delivered at its wait or at the observation itself (where §9.3 prefers it to the condition) depends on scheduling; the test asserts the outcome both paths share."
+
+[[row]]
 id = "F-34.3-131"
 facility = "handles"
 form = "sunit"

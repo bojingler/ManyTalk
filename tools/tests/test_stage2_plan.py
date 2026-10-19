@@ -45,16 +45,16 @@ class CommittedPlanTests(unittest.TestCase):
         reqs = stage2_plan.load_matrix(REPO / "conformance" / "matrix.toml")
         stage_ids = [r.id for r in reqs if r.stage == 2]
         self.assertEqual(stage2_plan.check_plan(rows, stage_ids), [])
-        self.assertEqual(len(rows), 59)
+        self.assertEqual(len(rows), 61)
         report = stage2_plan.render_report(rows)
-        self.assertIn("59 stage-2 rows planned", report)
+        self.assertIn("61 stage-2 rows planned", report)
         self.assertIn("By form:", report)
         self.assertIn("mt-conformance", report)
 
     def test_committed_plan_passes_check_through_main(self):
         code, out, err = ToolCase.run_main(stage2_plan.main, ["--check"])
         self.assertEqual(code, 0, err)
-        self.assertIn("59 plan entries match the 59 stage-2 rows", out)
+        self.assertIn("61 plan entries match the 61 stage-2 rows", out)
 
 
 class PlanCase(ToolCase):

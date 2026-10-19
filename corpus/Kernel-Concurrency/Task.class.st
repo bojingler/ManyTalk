@@ -148,7 +148,7 @@ Task >> cancellation [
 { #category : #observing }
 Task >> join [
 	"The child's result through the observation handle (§9.6): the result, the failure as
-	control or the cancellation delivered to the observer."
+	control, or ProducerCancelled for a cancelled child (§9.3)."
 	^ self observation value
 ]
 

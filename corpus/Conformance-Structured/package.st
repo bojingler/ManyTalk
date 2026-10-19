@@ -9,8 +9,8 @@ after a caught join failure (F-34.3-075), scope operations refused to everyone b
 (F-34.3-076), a cancelled future and a scoped result observed before the join (F-34.3-193), and
 closing an actor whose turn lends actor storage to a child while a transfer is pending, with
 the fixture ConformanceStructuredActor (F-34.3-197). ConformanceCollectionTest covers the parallel collections and reductions — one
-distinct, stable logical process per callback (F-34.3-005), outcome-mediated cancellation from
-a callback (F-34.3-067), cancellation-only parallelCollect: and parallelDo: (F-34.3-068,
+distinct, stable logical process per callback (F-34.3-005), a callback observing a cancelled
+future failing its operation, not cancelling it (F-34.3-067, §9.3 as revised on 2026-10-19), cancellation-only parallelCollect: and parallelDo: (F-34.3-068,
 F-34.3-069), cancelled reduction nodes substituting nothing (F-34.3-070) and empty operations
 against masked and deliverable requests (F-34.3-079). ConformanceTransferCollectionTest covers
 parallelCollectTransfer: — the all-or-none handoff (F-34.3-044), failure and cancellation

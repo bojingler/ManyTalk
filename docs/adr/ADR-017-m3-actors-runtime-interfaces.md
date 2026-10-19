@@ -1723,6 +1723,14 @@ the tests. Nothing in J changes: the listener's slices, `#stop` and the clean st
 After a stop, a task an evaluation left sleeping is abandoned when the grace period (5 s) ends
 instead of finishing at once.
 
+## Note (2026-10-19): cancelled requests observed
+
+An actor-request future whose request was cancelled is observed like any cancelled future since
+the Foundation revision of 2026-10-19 (§9.3): `value` signals `ProducerCancelled`, an ordinary
+failure of the requester, instead of cancelling it (ADR-011, "Amendment (2026-10-19): observing a
+cancelled producer"). Withdrawal before the turn starts and cooperative delivery after it
+(§15.6) are unchanged.
+
 ## Open questions (answered at the acceptance review, 2026-10-18)
 
 1. **Admission behaviour per send?** Default: declared per mailbox (`ActorSpec admission:`,

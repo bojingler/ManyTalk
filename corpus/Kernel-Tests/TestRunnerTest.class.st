@@ -99,11 +99,11 @@ TestRunnerTest >> testFailuresAndSkipsInsideAScopeAreReportedAsSuch [
 ]
 
 { #category : #tests }
-TestRunnerTest >> testIsolatedRunnerRecordsACancelledTestAndGoesOn [
-	"ADR-018 F.7, spec §10.7, §8.8: a scope delivers its child's cancellation to its owner, so the
-	isolated runner gives each test's scope a Task of its own and awaits that task's outcome as
-	data: a test that ends cancelled — it observed a cancelled Task with value — is recorded as an
-	error, and the runner goes on with the next test."
+TestRunnerTest >> testIsolatedRunnerRecordsACancelledObservationAndGoesOn [
+	"ADR-018 F.7, spec §10.7, §9.3 as revised on 2026-10-19: the isolated runner gives each test's
+	scope a Task of its own and awaits that task's outcome as data; a test that observed a
+	cancelled Task with value fails with ProducerCancelled, is recorded as an error, and the
+	runner goes on with the next test."
 	| runner result |
 	TestRunnerFixture arm.
 	runner := TestRunner isolated.
@@ -112,6 +112,21 @@ TestRunnerTest >> testIsolatedRunnerRecordsACancelledTestAndGoesOn [
 	self assert: 1 equals: result failureCount.
 	self assert: 1 equals: result skippedCount.
 	self assert: 1 equals: result errorCount.
-	self assert: #testEndsCancelledWhenArmed equals: result errors first key selector.
+	self assert: #testObservesACancelledTaskWhenArmed equals: result errors first key selector.
+	self assert: 'the producer was cancelled' equals: result errors first value
+]
+
+{ #category : #tests }
+TestRunnerTest >> testResultRecordsACancelledOutcomeAsAnError [
+	"TestResult >> recordOutcome:for: (ADR-011 H.4): a test whose own Task ended cancelled is an
+	error saying so; the Outcome is a cancelled task's, as awaitOutcome answers it."
+	| task outcome result |
+	task := Task execute: [ [ true ] whileTrue: [ Processor yield ] ].
+	task cancel.
+	outcome := task observation awaitOutcome.
+	self assert: outcome isCancelled.
+	result := TestResult new.
+	result recordOutcome: outcome for: self.
+	self assert: 1 equals: result errorCount.
 	self assert: 'the test was cancelled' equals: result errors first value
 ]

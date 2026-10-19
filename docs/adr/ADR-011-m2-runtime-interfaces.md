@@ -544,7 +544,7 @@ transaction (`process.txn.is_some()`), as `regionCreate` does today.
 |---|---|---|---|---|
 | `childCreate` | `BlockClosure >> privateSpawnSnapshotting: names transferTo: receiverOrNil on: poolOrNil controlled: aBoolean` | Independent creation (§6.1): resolve the manifest and plan (D), snapshot, validate (`Recipient::Child`), `ledger.reserve`, create the child region and `Process`, build the one-shot environment template, accept; answers a `Future` (observation handle, §8.11.3) or, with `controlled`, a `Task` (owner-bound control handle whose `observation` is the Future). With a `TransferReceiver` the result mode is transfer and the receiver's endpoint is bound to this child (one producer per endpoint). | boundary → `BoundaryViolation`; plan → `InvalidCapture`; admission → `ResourceExhausted`; bound receiver → `TransferStateError` | independent creation |
 | `futureState` | `Future >> state` | `#pending`, `#completed`, `#failed` or `#cancelled` (a Level 0 observation barrier). | never | process state |
-| `futureValue` | `Future >> value`, `Future >> join`, `Future >> result` | Parks while pending (`WaitReason::Future`); then: completed → the result; failed → signals the typed reconstruction (F) or `IndependentFailure` carrying the description; cancelled → outcome-mediated cancellation (`Pending::Terminate(Cancelled)`, §8.8). Repeated observation re-delivers (§9.3). | — | suspension |
+| `futureValue` | `Future >> value`, `Future >> join`, `Future >> result` | Parks while pending (`WaitReason::Future`); then: completed → the result; failed → signals the typed reconstruction (F) or `IndependentFailure` carrying the description; cancelled → outcome-mediated cancellation (`Pending::Terminate(Cancelled)`, §8.8; *amended 2026-10-19*: `ProducerCancelled`, see "Amendment (2026-10-19): observing a cancelled producer"). Repeated observation re-delivers (§9.3). | — | suspension |
 | `futureException` | `Future >> exception` | Parks while pending; `nil` when completed; a fresh typed reconstruction or the `FailureDescription` when failed; delivers cancellation when cancelled. | — | suspension |
 | `futureAwaitOutcome` | `Future >> awaitOutcome` | Parks while pending; answers an `Outcome` (fresh read-only wrapper, same payload identity, §9.8.4); never signals the producer's failure or delivers its cancellation. Forbidden in a transaction even for a terminal producer. | transaction → `TransactionEffectError` | suspension |
 | `taskObservation` | `Task >> observation` | The attenuated `Future` (§8.11.5). Principal only. | not the principal → `OwnershipError` | process state |
@@ -564,7 +564,7 @@ transaction (`process.txn.is_some()`), as `regionCreate` does today.
 | `transferUnitUnseal` | `TransferUnit >> unseal` | §4.17.3: not in escrow, no acceptance in progress → `tables.unseal`. | `TransferStateError`, `OwnershipError` | authority |
 | `transferReceiverCreate` | `TransferReceiver class >> new` | An endpoint record `Pending` bound to the current process domain; answers the receiver (§4.18.1: the minimum receiver is bound to one domain). | admission → `ResourceExhausted` | authority |
 | `transferState` | `TransferReceiver >> state` | The endpoint state Symbol (§4.18.4); an ordinary lifecycle observation open to **any holder** (harness requirement 3). | never | process state |
-| `transferClaim` | `TransferReceiver >> claim` | Recipient domain only (`RECIPIENT == pid`, else `OwnershipError` before inspection). Pending → park (`WaitReason::Claim`); Ready → `#claimBeforeAcceptance`, claim acceptance (§4.19.2: `region.domain := Process(recipient)`, quiesce, Claimed, root written into `RESULT`), `#claimAccepted`, answers the root; Claimed → `AlreadyClaimed`; Abandoned → `TransferAbandoned`; Failed → the safe failure (F.3); Cancelled → cancellation. | as listed; `OwnershipError`; `TransactionEffectError` | suspension |
+| `transferClaim` | `TransferReceiver >> claim` | Recipient domain only (`RECIPIENT == pid`, else `OwnershipError` before inspection). Pending → park (`WaitReason::Claim`); Ready → `#claimBeforeAcceptance`, claim acceptance (§4.19.2: `region.domain := Process(recipient)`, quiesce, Claimed, root written into `RESULT`), `#claimAccepted`, answers the root; Claimed → `AlreadyClaimed`; Abandoned → `TransferAbandoned`; Failed → the safe failure (F.3); Cancelled → cancellation (*amended 2026-10-19*: `ProducerCancelled`). | as listed; `OwnershipError`; `TransactionEffectError` | suspension |
 | `transferAbandon` | `TransferReceiver >> abandon` | Recipient domain only. `#abandonBeforeAcceptance`; Ready → Abandoned and managed discard (`region.domain := Discarded`, quiesce); Pending → Abandoned and `request_cancel(producer)`; Abandoned → no-op; Claimed → `TransferStateError`; Failed/Cancelled → no-op (§4.20.2–4.20.3). | `TransferStateError`, `OwnershipError`, `TransactionEffectError` | authority |
 | `boundaryAssess` | `Object >> boundaryAssessmentFor: recipient mode: mode` | Companion §5: `#admissible`, `#inadmissible` or `#requiresValidation`, running the engine of D in assessment mode (no grant, no reservation; indeterminate when it would need another process's authority). `recipient` is `#child`, `#shared` or a `Future`/`Task`; `mode` is `#repeatedSharing` or `#transfer`. | unknown mode → `InvalidArgument` | process state |
 | `checkpointReach`, `checkpointAwait` | `Checkpoint class >> reach: aSymbol`, `await: aSymbol` | A.1. | never | suspension |
@@ -838,6 +838,9 @@ at run time under an existing name gets a fresh tag. The layout-change leg is ap
   carrying the description (`description`, `tag`, `isDescriptive` — never an instance of the
   original class, F-34.3-182).
 - `TransferReceiver claim` on a `Failed` endpoint delivers the same way.
+- *Amended 2026-10-19:* a cancelled producer is not delivered as cancellation of the observer
+  any more; `value`, `join`, `result` and `claim` signal `ProducerCancelled` (see "Amendment
+  (2026-10-19): observing a cancelled producer" at the end of this record).
 - Schema-changing class edits are rejected or routed to a new class (§19.11.12; F-34.3-186): the
   `ExceptionEscapeSchema` object is frozen, `behaviorInstallMethod` does not touch it, and
   class-header edits are M7's classification — the M2 test shows that rebinding a class name
@@ -2889,6 +2892,63 @@ fourteen spinning waiters kept it off before (ADR-018 "Implementation notes (int
 close)": a test that stops the world for every claim ran six times slower under 32 busy loops and
 timed out now and then, two soaks at once stalled). The idle loop and the versioned cell's hold
 wait yield the same way.
+
+## Amendment (2026-10-19): observing a cancelled producer
+
+Status: Proposed, built as the integrator's slice A11 after the owner's review of cancellation
+contagion (2026-10-19) and the Foundation revision drafted with it, which the owner approved
+(2026-10-19: "Foundation amendments approved"; §4.19.3, §8.8, §9.3, §9.8.1; §34.3 F-34.3-213 and
+F-34.3-214). The owner's acceptance of this amendment as built is open.
+
+**Context.** C.4 and F.3 delivered a cancelled producer to whoever observed it with `value`,
+`join` or `claim` as outcome-mediated cancellation (§8.8): `Pending::Terminate(Cancelled)` in the
+observer, which no handler could stop. The observer's cancellation domain is independent of the
+producer's (§8.6), so this made cancellation contagious — the holder of a task's cancellation
+capability could cancel every process that observed the task, and each cancelled observer
+cancelled its own observers in turn — while `awaitOutcome`, the only escape, had to be used by
+every library on the way. F-34.3-067's test showed it: a task nobody cancelled ended cancelled
+because one callback of its `parallelCollect:` observed a cancelled future.
+
+**Decision.**
+
+- `value`, `join` and `result` of a `Future` (and so `Task >> join` and actor-request futures)
+  and `TransferReceiver >> claim` on a cancelled producer signal `ProducerCancelled`, an ordinary
+  non-resumable `Error` of `Kernel-Concurrency` carrying the producer's `CancellationDescription`
+  (the description `awaitOutcome` answers, one identity, §9.8.4) in `cancellationDescription`,
+  with a typed escape schema (`#cancellationDescription : #survivingReference`). Handlers may
+  handle it; unhandled, it fails the observer like any failure, so the observer's observers see
+  a failure — the typed `ProducerCancelled` again — and never a cancellation it did not receive.
+- `Future >> exception` answers a fresh `ProducerCancelled` without signalling it.
+- The observer's own cancellation comes first: when it is pending and deliverable as the
+  observer finds its producer cancelled (`Process::accept_cancellation`), it is delivered as
+  cancellation (`Pending::Terminate(Cancelled)`) instead of the condition — the case where both
+  were cancelled, and the wake-up race after the producer's settlement.
+- The class is looked up by name, as `TransferAbandoned` is (`futures::producer_cancelled_on`), so
+  the runtime layout keeps version 6 and the well-known classes stay 73.
+- Unchanged: `awaitOutcome` (§9.8), scope joins and the cancellation-only settlement of
+  structured operations (§8.9, ADR-018 E–F), which keep outcome-mediated cancellation: in the
+  baseline a structured child is cancelled only through its operation's own propagation, so that
+  cancellation belongs to the invoker's own domain.
+
+**Consequences.** A cancelled dependency is a recoverable failure for its observers: a library's
+`value` no longer cancels its caller, and a supervisor may still use `awaitOutcome` for data. A
+callback that observes a cancelled future fails its operation instead of cancelling it, so the
+tests of the cancellation-only rows (F-34.3-068 to F-34.3-070, F-34.3-077 and their kernel
+counterparts) cancel the invoker itself while a callback holds, and F-34.3-067, F-34.3-193 and
+`TestRunnerTest` expect the condition. Observers that wanted the old propagation cancel what they
+hold a capability for in a handler.
+
+**Verification** (slice A11, 2026-10-19; the M4 Max, other sessions open). The whole suite is 909
+tests, 881 passing and 28 skipped, under each executor, all 909 passing in the fault-injection
+build. The stage-4 gate: the soak selection — 520 tests, 492 passing and 28 skipped — passed 1000
+parallel seeds in 854 s; the fault-injection build's 78 tests passed 1000 seeds in 46 s; the Rust
+rows passed with `MT_SOAK_SEEDS=1000`. The gate passed with all 184 rows of stages 1 to 4 and was
+ingested (F-34.3-213 and F-34.3-214 `passing`). The changed suites pass under
+`MANYTALK_GC_STRESS` 3 and 7, and the seed-7 scheduler trace is unchanged. A first gate run met
+two problems outside this slice: F-34.3-211's test (slice A10) raced its own fork at 2 of 4000
+parallel seeds and was fixed; and an abandoned endpoint record leaked once, as after the
+specification's editorial revision. Two soaks since, the second with `MANYTALK_LEDGER_WATCH`
+naming any test that leaves a record live, met no leak; its cause remains open.
 
 ## Open questions
 

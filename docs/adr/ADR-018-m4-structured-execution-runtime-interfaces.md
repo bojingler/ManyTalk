@@ -1306,7 +1306,7 @@ a borrowed-binding request is `InvalidCapture`, B.9).
 | F-34.3-044 | transfer-collections | sunit | roots in input order, every unit the invoker's and writable, producers' aliases fault, endpoints `#claimed` |
 | F-34.3-045 | transfer-collections | sunit | one callback fails: `CollectionFailure` naming its position, every successful unit discarded |
 | F-34.3-046 | transfer-collections | interleaving `cancelBeforeHandoff`, `cancelAfterHandoff` | held before the handoff: units discarded, cancellation; after it: the units stay the invoker's, cancellation follows |
-| F-34.3-067 | parallel-collections | sunit | a callback observing a cancelled future cancels the operation; the invoker had no request |
+| F-34.3-067 | parallel-collections | sunit | a callback observing a cancelled future cancels the operation; the invoker had no request (*since the Foundation revision of 2026-10-19 the observation signals `ProducerCancelled`, so the callback fails the operation and the invoker is not cancelled — ADR-011, "Amendment (2026-10-19): observing a cancelled producer"*) |
 | F-34.3-068 | parallel-collections | sunit | cancellation-only `parallelCollect:` answers nothing and signals no failure |
 | F-34.3-069 | parallel-collections | sunit | cancellation-only `parallelDo:` never answers the receiver |
 | F-34.3-070 | reductions | sunit | a cancelled fold or tree node: cancellation, and no node received `initial` or a substitute operand |

@@ -216,9 +216,9 @@ id = "F-34.3-193"
 facility = "task-scopes"
 form = "sunit"
 package = "Conformance-Structured"
-blocked_by = ["outcome-mediated cancellation and outcome observation (ADR-011, §8.8, §9.8.3)", "scoped result handles (ADR-018 E.7)"]
+blocked_by = ["the cancelled-producer condition and outcome observation (ADR-011, §9.3 as revised on 2026-10-19, §9.8.3)", "scoped result handles (ADR-018 E.7)"]
 streams = ["WS-F3", "WS-D4"]
-assertion = "ConformanceScopeTest: a cancelled task's future answers an Outcome that isCancelled to awaitOutcome; asked for its value inside another task it cancels that task, which never reaches the statement after value, runs its ensure: block and ends cancelled, not failed. A fork's scoped result asked for its value and outcome before the join waits for the fork and answers both (§10.3 as revised by the Foundation revision of 2026-10-19), and answers both again after the join."
+assertion = "ConformanceScopeTest: a cancelled task's future answers an Outcome that isCancelled to awaitOutcome; asked for its value inside another task it signals ProducerCancelled there, so that task never reaches the statement after value, runs its ensure: block and ends failed (className #ProducerCancelled), not cancelled. A fork's scoped result asked for its value and outcome before the join waits for the fork and answers both (§10.3 as revised by the Foundation revision of 2026-10-19), and answers both again after the join."
 ambiguity = "Added by the specification's revision of 2026-10-19 and written by the integrator after M4's close. The two observations are one bullet; one test method covers both."
 
 
@@ -265,28 +265,28 @@ id = "F-34.3-067"
 facility = "parallel-collections"
 form = "sunit"
 package = "Conformance-Structured"
-blocked_by = ["parallel collections without plans (ADR-018 F.1-F.4)", "outcome-mediated cancellation of a callback cancelling its operation (F.4, E.4)"]
+blocked_by = ["parallel collections without plans (ADR-018 F.1-F.4)", "the cancelled-producer condition at a callback's observation (Foundation §9.3 as revised on 2026-10-19; ADR-011 F.3 as amended)", "collection failure delivery (F.4)"]
 streams = ["WS-F3", "WS-D4"]
-assertion = "ConformanceCollectionTest: in a task nobody cancels, callback 2 of a parallelCollect: asks a cancelled future for its value; its siblings, running until cancelled, are cancelled by the operation (their cleanups precede the invoker's); the invoker never reaches the statement after the operation and its outcome is a cancellation, not a failure."
-ambiguity = "'No enclosing cancellation request' holds by construction: the invoker is a task the test never cancels."
+assertion = "ConformanceCollectionTest: in a task nobody cancels, callback 2 of a parallelCollect: asks a cancelled future for its value and fails with ProducerCancelled; its siblings, running until cancelled, are cancelled by the operation and run their cleanups; the invoker handles a CollectionFailure naming that one failure (#ProducerCancelled), never reaches the statement after the operation, and ends successfully: the producer's cancellation did not become its own."
+ambiguity = "'No enclosing cancellation request' holds by construction: the invoker is a task the test never cancels. Before the Foundation revision of 2026-10-19 the observation cancelled the callback and so the invoker; the test asserts the revised outcome."
 
 [[row]]
 id = "F-34.3-068"
 facility = "parallel-collections"
 form = "sunit"
 package = "Conformance-Structured"
-blocked_by = ["parallel collections without plans (ADR-018 F.1-F.4)", "§8.9 arbitration and outcome-mediated cancellation of the invoker (E.5, F.4)"]
+blocked_by = ["parallel collections without plans (ADR-018 F.1-F.4)", "§8.9 arbitration and the invoker's accepted cancellation propagated to the unfinished invocations (E.5, F.4)"]
 streams = ["WS-F3", "WS-D4"]
-assertion = "ConformanceCollectionTest: positions 1 and 3 answer 10 and 30, position 2 observes a cancelled future; the invoker's parallelCollect: answers nothing - no partial collection - and its Error handler never runs; it delivers cancellation, so the invoker's only log entry is its unwinding and its outcome is a cancellation."
+assertion = "ConformanceCollectionTest: positions 1 and 3 answer 10 and 30, position 2 holds until it is cancelled and the test then cancels the invoker; its parallelCollect: answers nothing - no partial collection - and its Error handler never runs; it delivers cancellation, so the invoker's log holds #holding and its unwinding only."
 
 [[row]]
 id = "F-34.3-069"
 facility = "parallel-collections"
 form = "sunit"
 package = "Conformance-Structured"
-blocked_by = ["parallel collections without plans (ADR-018 F.1-F.4)", "§8.9 arbitration and outcome-mediated cancellation of the invoker (E.5, F.4)"]
+blocked_by = ["parallel collections without plans (ADR-018 F.1-F.4)", "§8.9 arbitration and the invoker's accepted cancellation propagated to the unfinished invocations (E.5, F.4)"]
 streams = ["WS-F3", "WS-D4"]
-assertion = "ConformanceCollectionTest: position 2 of a parallelDo: observes a cancelled future; the operation never answers its receiver and signals no failure; it delivers cancellation to the invoker, whose only log entry is its unwinding."
+assertion = "ConformanceCollectionTest: position 2 of a parallelDo: holds until it is cancelled and the test cancels the invoker; the operation never answers its receiver and signals no failure; it delivers cancellation, the invoker logging #holding and its unwinding only."
 
 [[row]]
 id = "F-34.3-070"
@@ -295,7 +295,7 @@ form = "sunit"
 package = "Conformance-Structured"
 blocked_by = ["reductions: the sequential fold and the fixed tree with readiness (ADR-018 F.6)", "cancellation of dependents without substitution (F.6, E.4)"]
 streams = ["WS-F3", "WS-D4"]
-assertion = "ConformanceCollectionTest: the fold node of input 2 observes a cancelled future; the fold delivers cancellation and its nodes received exactly 0->1 and 1->2 (inputs 3 and 4 never ran). Over the leaves 0 1 2 3 4 the tree node (2, 3) observes a cancelled future; parallelReduceFixed: and parallelReduce: both deliver cancellation, and every node that ran received two leaves - (2, 3), and (0, 1) if it ran - never initial in place of a missing result; no dependent node ran."
+assertion = "ConformanceCollectionTest: the fold node of input 2 holds until it is cancelled and the test cancels the fold's invoker; the fold delivers cancellation and its nodes received exactly 0->1 and 1->2 (inputs 3 and 4 never ran). Over the leaves 0 1 2 3 4 the tree node (2, 3) holds the same way in a fixed-tree and an associative reduction whose invokers the test cancels: both deliver cancellation, the node logged 2->3 only and every other node that ran received 0->1."
 
 [[row]]
 id = "F-34.3-079"
@@ -344,9 +344,9 @@ id = "F-34.3-077"
 facility = "transfer-collections"
 form = "sunit"
 package = "Conformance-Structured"
-blocked_by = ["transfer-result collections with managed discard before delivery (ADR-018 F.5)", "outcome-mediated cancellation of a callback cancelling its operation (F.4)", "RuntimeDiagnostics ledgerCounts"]
+blocked_by = ["transfer-result collections with managed discard before delivery (ADR-018 F.5)", "the invoker's accepted cancellation propagated before the handoff (F.4-F.5)", "RuntimeDiagnostics ledgerCounts"]
 streams = ["WS-F3", "WS-D4"]
-assertion = "ConformanceTransferCollectionTest: callbacks 1 and 3 publish their units, then callback 2 observes a cancelled future; the operation claims nothing, the discarded-unit count grows by 2, no endpoint record is left, and the invoker task - which logs neither a result nor an Error - ends cancelled."
+assertion = "ConformanceTransferCollectionTest: callbacks 1 and 3 publish their units, then callback 2 holds until it is cancelled and the test cancels the invoker; the operation claims nothing, the discarded-unit count grows by 2, no endpoint record is left, and the invoker task - which logs neither a result nor an Error - ends cancelled."
 
 # --- §34.3 "Delegated allocation" (Conformance-Allocation, ConformanceAllocationLeaseTest) --------
 

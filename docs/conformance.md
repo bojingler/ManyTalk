@@ -404,6 +404,8 @@ orders of an interleaving row (one test method each).
 | F-34.3-131 | handles | sunit | task control and observation handles | `observation cancel` / `priority:` fail with `OwnershipError` before effect; task completes |
 | F-34.3-132 | handles | sunit | task control, boundary validation of handles | Passage of a control handle by snapshot or shared slot rejected; a leaked alias gets `OwnershipError` before target inspection |
 | F-34.3-133 | handles | sunit | futures (Process reference as result) | Another process's `Process`: identity operations work, lifecycle and context protocol signal `OwnershipError` |
+| F-34.3-213 | outcome-observation | sunit | futures, task control, transfer-mode futures, `ProducerCancelled` | `value`, `join`, `result`, `Task >> join` and `claim` on a cancelled producer signal `ProducerCancelled` carrying the description; unhandled it fails the observer, not cancels it (slice A11) |
+| F-34.3-214 | outcome-observation | sunit | futures, task control, cancellation delivery | an observer cancelled before it observes a cancelled producer ends cancelled, not failed (slice A11) |
 | C-6-001 | process-lifecycle | sunit | task control, termination, descriptors and Process references as results | After termination: Process reference identity-only, descriptor grants nothing, control handle `cancel` a no-op, alias (if a global may hold one) `OwnershipError` |
 | C-6-002 | process-lifecycle | interleaving | task control, futures, termination | Orders `creatorTerminatesWhileChildPending`, `childCompletesBeforeCreatorTerminates`: the child's outcome is independent of the creator's |
 
@@ -1479,6 +1481,18 @@ skipped) over 1000 parallel seeds in 864 s with a 230 MB peak, the fault-injecti
 tests over 1000 seeds in 47 s, the Rust rows and companion with `MT_SOAK_SEEDS=1000` — passed
 with all 182 rows of stages 1 to 4 and was ingested; the changed suites pass under
 `MANYTALK_GC_STRESS` 3 and 7, and the seed-7 scheduler trace is unchanged.
+
+**Slice A11: observing a cancelled producer** (integrator, 2026-10-19; the Foundation revision of
+that day, ADR-011's amendment). §34.3 gained F-34.3-213 and F-34.3-214 (stage 2), whose tests
+are in `ConformanceConcurrencyTest`; the stage-2 plan has 61 entries. F-34.3-067's test expects
+a failed operation and an invoker that is not cancelled, and the cancellation-only rows
+(F-34.3-068 to F-34.3-070, F-34.3-077) cancel the invoker itself while a callback holds. The
+whole suite is 909 tests, 881 passing and 28 skipped, under each executor, all 909 passing in the
+fault-injection build. The gate — the soak selection, 520 tests (492 passing, 28 skipped), over
+1000 parallel seeds in 854 s, the fault-injection build's 78 tests over 1000 seeds in 46 s, the
+Rust rows with `MT_SOAK_SEEDS=1000` — passed with all 184 rows of stages 1 to 4 and was ingested.
+A first run met F-34.3-211's start race (fixed) and the rare leaked endpoint record; two soaks
+since, one with `MANYTALK_LEDGER_WATCH`, met neither.
 
 ## Adding a requirement test
 

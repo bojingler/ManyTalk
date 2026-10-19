@@ -5,8 +5,9 @@ RESULT of a cancelled TransferReceiver, a read-only identity object (tag VALUE) 
 runtime at settlement with AllocationClass Reporting (mt_core::layout::cancellation_description);
 when that allocation fails, settlement leaves the minimal record of §27.6.4 in the handle and the
 first observation materialises me from it. I pass every boundary. Reading me is not
-cancellation and grants no cancellation authority (§9.8.2): the outcome-mediated delivery of
-§8.8 happens only through value, join and claim."
+cancellation and grants no cancellation authority (§9.8.2): value, join and claim signal
+ProducerCancelled carrying me (§9.3, §4.19.3 as revised on 2026-10-19), an ordinary failure of
+the observer, never its cancellation."
 Class {
 	#name : #CancellationDescription,
 	#superclass : #IdentityObject,

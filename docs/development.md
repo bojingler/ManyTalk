@@ -171,6 +171,11 @@ Cross-stream interfaces are fixed by ADRs before parallel work starts on both si
   a debug build `SharedHeap::set_slot` asserts that a stored reference lies in the active space,
   so a Rust local that held an oop across a GC point (an allocation, a quiescence, a park) panics
   where it is stored. Slow: run it per package (`--filter Conformance-Transfer`).
+- **Ledger watch.** `MANYTALK_LEDGER_WATCH=1 manytalk test ...` prints, after each test seed,
+  `ledger watch: <test> [seed n] left k endpoint record(s) live (pending, ready, abandoned)` when
+  the seed ended with more live endpoint records than it began with — how a test that leaks a
+  record is found in a soak instead of the later test that asserts none is live. A record a late
+  producer frees afterwards shows up too; a leak is one that stays.
 - **Checkpoints and scripts.** `Checkpoint reach: #name` is arrive-and-hold; a `ScheduleScript`
   (`corpus/System`) installed through `TestCase >> runSchedule:during:` forces an order; names
   bound to a role (`checkpoint:for:`, `thread:sequence:`) constrain only the process whose name

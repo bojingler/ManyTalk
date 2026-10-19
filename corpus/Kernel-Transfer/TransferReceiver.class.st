@@ -15,7 +15,8 @@ point; cancelling the wait neither cancels the producer nor abandons the endpoin
 ready → claim acceptance moves the unit out of escrow into my recipient's domain, still sealed
 until the new owner unseals it (§4.17.3), and answers the root; claimed → AlreadyClaimed;
 abandoned → TransferAbandoned; failed → the producer's safe failure as Future >> value delivers
-it; cancelled → cancellation delivered to the claimer. abandon (§4.20.2–4.20.3) sends a ready
+it; cancelled → ProducerCancelled signalled to the claimer (§4.19.3 as revised on 2026-10-19),
+or the claimer's own pending cancellation. abandon (§4.20.2–4.20.3) sends a ready
 unit to managed discard — authority revoked forever, counted in RuntimeDiagnostics ledgerCounts
 — and requests the cancellation of a pending producer, whose later result goes straight to
 discard; it is idempotent, a no-op on a failed or cancelled endpoint and TransferStateError on a

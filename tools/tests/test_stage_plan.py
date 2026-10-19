@@ -43,7 +43,7 @@ class CommittedStage3PlanTests(unittest.TestCase):
         self.assertIn("11 plan entries match the 11 stage-3 rows", out)
         code, out, err = ToolCase.run_main(stage_plan.main, ["--stage", "2", "--check"])
         self.assertEqual(code, 0, err)
-        self.assertIn("59 plan entries match the 59 stage-2 rows", out)
+        self.assertIn("61 plan entries match the 61 stage-2 rows", out)
 
     def test_default_plan_paths_and_known_stages(self):
         self.assertEqual(stage_plan.plan_path(3), REPO / "conformance" / "stage3-plan.toml")

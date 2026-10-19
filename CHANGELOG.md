@@ -1127,6 +1127,19 @@ once 0.1.0 is cut at milestone M7.
   The suite: 906 tests, 878 passing and 28 skipped under each executor, all 906 passing in the
   fault-injection build; the stage-4 gate passes with all 182 rows of stages 1 to 4 over the
   1000-seed soak.
+- **The cancelled-producer condition, slice A11 (2026-10-19; ADR-011 amendment "observing a
+  cancelled producer", Proposed, built; the Foundation revision of 2026-10-19)**:
+  `ProducerCancelled` (`Kernel-Concurrency`), an ordinary non-resumable `Error` carrying the
+  producer's `CancellationDescription`, with a typed escape schema. Tests:
+  `ConformanceConcurrencyTest` (F-34.3-213: `value`, `join`, `result`, `Task >> join` and a claim
+  signal the condition, which a handler handles and which otherwise fails the observer and is seen
+  as a failure by the observer's observer; F-34.3-214: an observer's own pending cancellation
+  still arrives as cancellation), `TestRunnerTest >> testResultRecordsACancelledOutcomeAsAnError`.
+  The suite: 909 tests, 881 passing and 28 skipped under each executor, all 909 passing in the
+  fault-injection build; the stage-4 gate passes with all 184 rows of stages 1 to 4 over the
+  1000-seed soak.
+- `MANYTALK_LEDGER_WATCH`: `manytalk test` names the test after whose seed an endpoint record
+  stays live (docs/development.md), for hunting the rare leaked endpoint record of the soaks.
 
 ### Changed
 
@@ -1300,6 +1313,17 @@ once 0.1.0 is cut at milestone M7.
   settled (slice A10; Foundation §10.3 as revised). An owner may consume results while siblings
   run and fork more children afterwards; the scope's arbitration is unchanged. The two
   primitives are suspensions now (§30.1). F-34.3-193's and F-34.3-166's tests expect the wait.
+- Observing a cancelled independent producer no longer cancels the observer (slice A11; Foundation
+  §8.8, §9.3 and §4.19.3 as revised on 2026-10-19): `Future >> value`, `join`, `result`, `Task >>
+  join` and `TransferReceiver >> claim` signal `ProducerCancelled` instead of delivering the
+  producer's cancellation as control, and `Future >> exception` answers the condition; the
+  observer's own pending cancellation is still delivered first. The holder of a task's
+  cancellation capability can no longer cancel the task's observers, and cancellation no longer
+  spreads down a chain of observers. Scope joins and the cancellation-only settlement of
+  collections and reductions keep delivering cancellation, which now always belongs to the
+  invoker's own domain. A collection callback that observes a cancelled future fails its
+  operation (F-34.3-067); the cancellation-only tests (F-34.3-068 to F-34.3-070, F-34.3-077) cancel
+  the invoker while a callback holds.
 
 ### Removed
 
@@ -1478,6 +1502,10 @@ once 0.1.0 is cut at milestone M7.
   write its temporaries (latent since M2): activating a foreign block whose environment names a
   mutable cell, and `tempAt:`/`tempAt:put:` on a foreign context, now signal `OwnershipError`
   before any effect (§6.8.1, §6.8.11; ADR-018 A9.1, slice A9).
+- `ConformanceScopeTest >> testARequestWaitingForAForkIsACancellationPoint` (F-34.3-211, slice
+  A10) raced its own fork: it cancelled the owner as soon as the owner waited, sometimes before the
+  fork had started, whose `ensure:` then never ran (2 of 4000 parallel seeds). It now cancels the
+  owner once the fork has started.
 
 ### Specification
 
@@ -1543,3 +1571,15 @@ once 0.1.0 is cut at milestone M7.
   another child. §10.2: an open scope's owner may observe settled children's results. §34.3
   gained F-34.3-210 to F-34.3-212 (stage 4). Recorded as ADR-018's amendment of E.7 (roadmap
   D21).
+- 2026-10-19 (sixth revision, drafted with the owner after their review of cancellation
+  contagion, approved by them): observing a cancelled producer. §9.3: `value`, `join` and the
+  observation of an actor-request future on a cancelled producer signal the defined
+  cancelled-producer condition — an ordinary, non-resumable failure of the observer carrying a
+  safe cancellation description, which handlers may handle and which, unhandled, fails the
+  observer instead of cancelling it —, an observation that answers the failure without signalling
+  answers the condition, and cancellation directed at the observer and pending when it observes a
+  cancelled producer is delivered instead. §8.8: outcome-mediated cancellation is limited to
+  structured observation, whose cancellation belongs to the observer's own domain; observing an
+  independent producer's cancellation is not among its sources. §4.19.3: a claim of a cancelled
+  endpoint signals the condition. §9.8.1 follows. §34.3 gained F-34.3-213 and F-34.3-214 (stage
+  2). Recorded as ADR-011's amendment (roadmap D22).

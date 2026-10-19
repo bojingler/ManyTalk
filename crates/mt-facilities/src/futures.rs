@@ -300,19 +300,86 @@ pub(crate) fn deliver_failure(
     )))
 }
 
-/// Delivers outcome-mediated cancellation to the observer (§8.8): the non-resumable
-/// cancellation control transfer of §8.3.
-pub(crate) fn deliver_cancellation(
+/// `ProducerCancelled on: description`, built by the runtime: a fresh instance in the observer's
+/// region whose `cancellationDescription` slot (found by name, so the corpus header is the source
+/// of truth) holds `description` — the cancelled-producer condition of §9.3 (the Foundation
+/// revision of 2026-10-19; ADR-011 F.3 as amended).
+fn producer_cancelled_on(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    description: Oop,
+) -> Result<Oop, VmError> {
+    let Some(class) = interp.global_class(heap, "ProducerCancelled") else {
+        return Err(VmError::Layout("ProducerCancelled is not in the image"));
+    };
+    let pins = Pins::open(interp);
+    let description_h = pins.hold(interp, description);
+    let name = sym(interp, heap, process, "cancellationDescription")?;
+    let name_h = pins.hold(interp, name);
+    let exception = interp.new_exception(heap, process, class, "the producer was cancelled");
+    let description = pins.get(interp, description_h);
+    let name = pins.get(interp, name_h);
+    pins.release(interp);
+    let exception = exception?;
+    let class_object = interp.class_object(heap, class)?;
+    if let Some(slot) = slot_index_of(interp, heap, class_object, name)?
+        && slot < heap.len(exception)
+    {
+        rt_set_slot(heap, exception, slot, description)?;
+    }
+    Ok(exception)
+}
+
+/// The observer's own cancellation, if one is pending and deliverable, as the non-resumable
+/// control transfer of §8.3: §9.3 delivers it in preference to the cancelled-producer condition
+/// when the observer finds its producer cancelled.
+fn own_cancellation(
     interp: &mut Interpreter,
     heap: &mut Heap,
     process: &mut Process,
     call: &PrimCall,
-) -> Out {
+) -> Option<Out> {
+    if !process.accept_cancellation() {
+        return None;
+    }
     process.stack.truncate(call.base - 1);
-    Ok(PrimResult::Control(interp.unwind(
+    Some(Ok(PrimResult::Control(interp.unwind(
         heap,
         process,
         Pending::Terminate(Termination::Cancelled),
+    ))))
+}
+
+/// The observation of a cancelled independent producer whose `slot` of `handle` holds the
+/// cancellation (§9.3, §4.19.3 as revised on 2026-10-19; ADR-011 F.3 as amended): the
+/// observer's own pending cancellation if any, otherwise `ProducerCancelled` carrying the
+/// producer's `CancellationDescription` — signalled, or answered as the value when `signal` is
+/// false (`Future >> exception`). An ordinary failure of the observer, never its cancellation:
+/// the observer's cancellation domain is independent of the producer's (§8.6).
+pub(crate) fn observe_cancelled_producer(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    call: &PrimCall,
+    handle: Oop,
+    (slot, origin_slot): (usize, usize),
+    signal: bool,
+) -> Out {
+    if let Some(out) = own_cancellation(interp, heap, process, call) {
+        return out;
+    }
+    let description = cancellation_payload(interp, heap, process, handle, slot, origin_slot)?;
+    let exception = producer_cancelled_on(interp, heap, process, description)?;
+    if !signal {
+        return ret(exception);
+    }
+    process.stack.truncate(call.base - 1);
+    Ok(PrimResult::Control(interp.signal_existing(
+        heap,
+        process,
+        exception,
+        FaultCompletion::PushValue,
     )))
 }
 
@@ -331,7 +398,8 @@ pub fn future_state(
 }
 
 /// `Future >> value` (`join`, `result`): parks while pending; the result when completed; the
-/// failure as control when failed (F.3); cancellation when cancelled (§8.8). Repeatable (§9.3).
+/// failure as control when failed (F.3); the cancelled-producer condition when cancelled (§9.3
+/// as revised on 2026-10-19). Repeatable (§9.3).
 pub fn future_value(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -351,7 +419,15 @@ pub fn future_value(
         return ret(rt_slot(heap, future, fo::OUTCOME)?);
     }
     if state == symbols.cancelled {
-        return deliver_cancellation(interp, heap, process, call);
+        return observe_cancelled_producer(
+            interp,
+            heap,
+            process,
+            call,
+            future,
+            (fo::OUTCOME, fo::ORIGIN),
+            true,
+        );
     }
     if state == symbols.failed {
         let description = failure_payload(interp, heap, process, future, fo::OUTCOME, fo::ORIGIN)?;
@@ -361,8 +437,8 @@ pub fn future_value(
 }
 
 /// `Future >> exception`: parks while pending; `nil` when completed; a fresh typed
-/// reconstruction (non-resumable, not signalled) or the `FailureDescription` when failed;
-/// cancellation when cancelled.
+/// reconstruction (non-resumable, not signalled) or the `FailureDescription` when failed; a
+/// fresh `ProducerCancelled`, not signalled, when cancelled (§9.3 as revised).
 pub fn future_exception(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -382,7 +458,15 @@ pub fn future_exception(
         return ret(interp.nil());
     }
     if state == symbols.cancelled {
-        return deliver_cancellation(interp, heap, process, call);
+        return observe_cancelled_producer(
+            interp,
+            heap,
+            process,
+            call,
+            future,
+            (fo::OUTCOME, fo::ORIGIN),
+            false,
+        );
     }
     if state == symbols.failed {
         let description = failure_payload(interp, heap, process, future, fo::OUTCOME, fo::ORIGIN)?;

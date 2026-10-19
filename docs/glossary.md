@@ -19,6 +19,7 @@ The specification uses a precise vocabulary. Section references are to
 | Boundary validation | Recipient-relative check that crossing data reaches a defined boundary protocol | §7 |
 | Candidate outcome | A proposed result, failure or cancellation under unresolved assumptions; not application-visible | §16.7.8, §20.5 |
 | Cancellation (request / delivery / accepted / masking) | Staged cooperative cancellation: a persistent request, delivery pending, acceptance at a cancellation point, unwinding, terminal outcome; the runtime may mask delivery during mandatory settlement | §8.1–8.4 |
+| Cancelled-producer condition | The ordinary, non-resumable failure that `value`, `join` and a transfer claim signal in an observer whose independent producer was cancelled (`ProducerCancelled`), carrying the producer's cancellation description; it never cancels the observer | §9.3 |
 | Capture manifest | The compiler-established list of lexical dependencies a block needs for boundary invocation | §6.8.3 |
 | Capture plan | An explicit, descriptive request for non-default capture treatment (snapshot, live shared, borrowed); in the corpus the `CapturePlan` value passed with `under:`, which also carries the authority plan (ADR-013) | §6.8.6 |
 | Claim | The one-shot operation by which a transfer receiver takes ownership of an escrowed unit | §4.19 |
@@ -56,7 +57,7 @@ The specification uses a precise vocabulary. Section references are to
 | Minimal failure representation | A non-allocating failure record (category, reason, origin, flags) always available for safe reporting | §27.6.4 |
 | Mutable lexical cell | A logical managed-storage cell declared `\| var y \|` (ADR-012); a capture needs an explicit policy — snapshot, live shared or borrowed — or boundary validation fails before acceptance | §6.8.5 |
 | Nondelegable lease | An allocation lease its owner restricted so that its holder cannot redelegate it: a descendant request through it fails before acceptance with `OwnershipError`, and children forked while it is selected receive private allocation (`AllocationRequest >> nondelegable`) | §4.22.2 |
-| Outcome-mediated cancellation | Cancellation delivered by observing a cancelled producer rather than by a request against the observer | §8.8 |
+| Outcome-mediated cancellation | Cancellation delivered by observing a structured operation's cancellation-only outcome (a scope join, a collection, a reduction) rather than by a request against the observer; it belongs to the observer's own cancellation domain. Observing an independent producer's cancellation signals the cancelled-producer condition instead | §8.8 |
 | Owner-bound capability | A capability usable only by its recorded principal; copying it does not change that | §4.11.2 |
 | Physical worker | An OS thread executing logical work; may migrate processes and help | §5.3 |
 | Plain access | A relaxed single-word load or store with no fence and no log: the access path of owned, actor-owned and immutable data after the authority probe (ADR-015) | §3.2, §4.2 |

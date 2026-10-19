@@ -356,12 +356,28 @@ fn a_cancelled_child_publishes_a_cancellation_description() {
         ),
         1
     );
-    // Observing the same future as control delivers the cancellation (§8.8).
+    // Observing the same future as control signals the cancelled-producer condition, carrying
+    // the description awaitOutcome answers (§9.3 as revised on 2026-10-19; ADR-011 amendment
+    // "observing a cancelled producer")...
+    assert_eq!(
+        s.int(
+            "| t f | t := Task execute: [ Checkpoint await: #nobodyHandled ]. f := t observation. \
+             3 timesRepeat: [ Processor yield ]. t cancel. f awaitOutcome. \
+             [ f value. 0 ] on: ProducerCancelled do: [ :e | \
+                e return: (e cancellationDescription == f awaitOutcome cancellationDescription \
+                    ifTrue: [ 1 ] ifFalse: [ 2 ]) ]"
+        ),
+        1
+    );
+    // ...an ordinary failure: unhandled, it ends the observer with that error, not cancelled.
     let run = s.eval(
         "| t f | t := Task execute: [ Checkpoint await: #nobodyEither ]. f := t observation. \
          3 timesRepeat: [ Processor yield ]. t cancellation request. f awaitOutcome. f value",
     );
-    assert_eq!(run, Run::Terminated(Termination::Cancelled));
+    assert!(
+        matches!(run, Run::Terminated(Termination::Unhandled(_))),
+        "observing a cancelled producer fails the observer: {run:?}"
+    );
 }
 
 #[test]

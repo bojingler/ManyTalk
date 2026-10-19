@@ -25,8 +25,9 @@ of §34.3 that a TaskScope carries.
   owner lent it gets OwnershipError from fork:, join and state (§10.9).
 - F-34.3-193 ('observing a cancelled future; observing a scope handle before join', from the
   specification's revision of 2026-10-19): a cancelled future answers its cancellation as data
-  and delivers it to whoever asks for its value; a scoped result read before the join waits for
-  its fork and answers (§10.3 as revised the same day).
+  and signals ProducerCancelled in whoever asks for its value, which fails and is not cancelled
+  (§9.3 as revised the same day); a scoped result read before the join waits for its fork and
+  answers (§10.3 as revised).
 - F-34.3-210 to F-34.3-212 (that revision, ADR-018 E.7 as amended): a result read before the join
   while a sibling still runs, the scope open to a further fork over the value read; a result
   request waiting for its fork as a cancellation point, the owner's cancellation settling the
@@ -436,9 +437,10 @@ ConformanceScopeTest >> testACancelledFutureAndAResultBeforeTheJoinAreObservedAs
 	| log task cancelled observer outcome |
 	"§34.3 'observing a cancelled future; observing a scope handle before join' (the
 	specification's revision of 2026-10-19). A cancelled future answers its cancellation as data
-	to awaitOutcome (§9.8.3) and delivers it to whoever asks for its value (§8.8): the observing
-	task ends cancelled, not failed, without reaching the statement after value, and its ensure:
-	block runs. A scoped result read before the join answers its value and its outcome once its
+	to awaitOutcome (§9.8.3) and signals the cancelled-producer condition in whoever asks for its
+	value (§9.3 as revised the same day): the observing task ends failed with ProducerCancelled —
+	not cancelled: nobody cancelled it —, without reaching the statement after value, and its
+	ensure: block runs. A scoped result read before the join answers its value and its outcome once its
 	fork has settled — the request waits for that fork, not for the scope (§10.3 as revised by
 	the Foundation revision of 2026-10-19; ADR-018 E.7 as amended) —, and answers both again
 	after the join."
@@ -452,8 +454,9 @@ ConformanceScopeTest >> testACancelledFutureAndAResultBeforeTheJoinAreObservedAs
 		  ConformanceStructuredCase logEntry: #afterTheValue in: log ]
 			ensure: [ ConformanceStructuredCase logEntry: #observerUnwound in: log ] ].
 	outcome := (self settle: observer observation) awaitOutcome.
-	self assert: outcome isCancelled.
-	self deny: outcome isFailed.
+	self assert: outcome isFailed.
+	self deny: outcome isCancelled.
+	self assert: #ProducerCancelled equals: outcome failureDescription className.
 	self assert: #(#observerUnwound) equals: (self entriesOf: log).
 	TaskScope run: [ :scope |
 		| result |
@@ -543,25 +546,31 @@ ConformanceScopeTest >> testARequestWaitingForAForkIsACancellationPoint [
 	cancelled and asks for its value; parked on the fork (wait kind #future), it is cancelled. The
 	cancellation is accepted at the wait: the statement after value never runs, the owner's
 	ensure: block runs, the scope's exit cancels the child, whose cleanup runs, and only then is
-	the owner's cancellation delivered — the task ends cancelled, with both cleanups logged."
+	the owner's cancellation delivered — the task ends cancelled, with both cleanups logged. The
+	test cancels the owner only once the child has started, so that the child's ensure: is
+	established (a fork cancelled before it starts runs no cleanup)."
 	log := self newLog.
 	task := Task execute: [
 		Processor activeProcess name: 'owner211'.
 		TaskScope run: [ :scope |
 			| child |
 			child := scope fork: [
-				[ ConformanceStructuredCase spinUntilCancelled ]
+				[ ConformanceStructuredCase logEntry: #childStarted in: log.
+				  ConformanceStructuredCase spinUntilCancelled ]
 					ensure: [ ConformanceStructuredCase logEntry: #childCleanup in: log ] ].
 			[ child value.
 			  ConformanceStructuredCase logEntry: #afterValue in: log ]
 				ensure: [ ConformanceStructuredCase logEntry: #ownerUnwound in: log ] ] ].
-	self waitUntil: [ self isProcessNamed: 'owner211' waitingOn: #future ].
+	self waitUntil: [
+		((self entriesOf: log) includes: #childStarted)
+			and: [ self isProcessNamed: 'owner211' waitingOn: #future ] ].
 	task cancel.
 	outcome := (self settle: task observation) awaitOutcome.
 	self assert: outcome isCancelled.
 	self deny: outcome isFailed.
 	entries := self entriesOf: log.
-	self assert: 2 equals: entries size.
+	self assert: 3 equals: entries size.
+	self assert: #childStarted equals: entries first.
 	self assert: (entries includes: #ownerUnwound).
 	self assert: (entries includes: #childCleanup)
 ]

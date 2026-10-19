@@ -29,6 +29,7 @@ and the production VM must agree on every row.
 | D19 | Class-side state beyond constants: the Foundation's §4.9.1 names five forms of global and class-side bindings — constant, write-once, shared cell, process-local, dynamic — and §4.9.2 constrains a shared allocation extension; ManyTalk adds `local`, `dynamic` and `once` markers and a `SharedCache` with the main corpus work, decides their transactional questions in M5's design round, considers shared class-side allocation after M5, and makes classic packages' mutable class variables process-local in the compatibility parcel (ADR-014 amendment, Proposed; approved 2026-10-19) |
 | D20 | Default allocation leases: a structured child allocates without an allocation plan under a default allocation lease in the allocation domain its invoker selected when the child was accepted, reached by the invoker after the child settles; private allocation becomes the request `AllocationRequest private`; redelegation has no depth bound — structured lifetimes bound it — and an owner may make a lease nondelegable (the Foundation and Companion revision of 2026-10-19, approved 2026-10-19; ADR-018 amendment A9, built as M4's follow-up slice A9 and accepted as built on 2026-10-19) |
 | D21 | Scoped results observed per child: a fork's result is readable once that fork has settled, before or after its scope settles — a result request before waits for the fork, a cancellation point that leaves the scope open — instead of only after the scope settled; scope arbitration unchanged (Foundation §10.3 as revised, approved 2026-10-19; ADR-018 amendment of E.7, built as slice A10 and accepted as built on 2026-10-19) |
+| D22 | Observing a cancelled producer: `value`, `join`, a request future's observation and a transfer claim on a cancelled independent producer signal the cancelled-producer condition (`ProducerCancelled`), an ordinary failure of the observer, instead of cancelling it; the observer's own pending cancellation is delivered first; outcome-mediated cancellation stays for structured observation only (Foundation §8.8, §9.3, §4.19.3 as revised, approved 2026-10-19; ADR-011 amendment, Proposed, built as slice A11) |
 
 ## Milestones
 
@@ -682,6 +683,15 @@ leaves the scope open, and `state` and `isSettled` tell without waiting. F-34.3-
 F-34.3-212 are new at stage 4; F-34.3-193's and F-34.3-166's tests expect the wait. 906 tests
 (878 passing, 28 skipped) under each executor; the stage-4 gate passes with all 182 rows of
 stages 1 to 4 over the 1000-seed soak.
+
+Follow-up slice A11 (integrator, 2026-10-19; D22, ADR-011 amendment, Proposed, built): after the
+owner's review of cancellation contagion through `value` and `join`, the Foundation revision of
+the same day makes observing a cancelled independent producer signal `ProducerCancelled`, an
+ordinary failure of the observer, instead of cancelling it; structured joins and
+cancellation-only settlement keep outcome-mediated cancellation. F-34.3-213 and F-34.3-214 are
+new at stage 2; the cancellation-only tests of stage 4 cancel the invoker itself. 909 tests (881
+passing, 28 skipped) under each executor; the stage-4 gate passes with all 184 rows of stages 1
+to 4 over the 1000-seed soak.
 
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;

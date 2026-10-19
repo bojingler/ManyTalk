@@ -4,7 +4,10 @@ result fails the future safely (F-34.3-006), region creation cancelled before an
 acceptance (F-34.3-013), awaitOutcome answering a producer's cancellation and failure as data
 without touching the observer (F-34.3-106, F-34.3-107), observer cancellation interrupting an
 outcome wait without reaching the producer (F-34.3-108, F-34.3-109), repeated observations
-preserving result identity (F-34.3-110), observation handles, copied control handles and Process
+preserving result identity (F-34.3-110), a cancelled producer observed through value, join
+and claim signalling ProducerCancelled, which fails the observer instead of cancelling it, while
+the observer's own cancellation still arrives as cancellation (F-34.3-213, F-34.3-214, the
+Foundation revision of 2026-10-19), observation handles, copied control handles and Process
 references granting no authority (F-34.3-131 to F-34.3-133), and what a terminated process
 leaves behind and what survives it (C-6-001, C-6-002). Every method cites the §34.3 or Companion
 §6 bullet it covers.
@@ -504,4 +507,73 @@ ConformanceConcurrencyTest >> testChildCompletesBeforeCreatorTerminates [
 		self assert: child isCompleted.
 		self assert: 42 equals: child value ].
 	self assert: 42 equals: child value
+]
+
+{ #category : #tests }
+ConformanceConcurrencyTest >> testObservingACancelledProducerSignalsAConditionNotACancellation [
+	<conforms: 'F-34.3-213'>
+	| task cancelled description unhandled unhandledFuture second receiver producer |
+	"§34.3 'value, join, and a transfer claim on a cancelled independent producer signaling the
+	cancelled-producer condition, which a handler may handle and which otherwise fails the
+	observer without cancelling it or its own observers' (the Foundation revision of 2026-10-19;
+	§9.3, §8.8, §4.19.3 as revised; ADR-011 F.3 as amended). A task the test cancelled: value,
+	join and result of its observation and Task >> join signal ProducerCancelled carrying the
+	description awaitOutcome answers; exception answers the condition without signalling it. An
+	observer that does not handle it ends failed, not cancelled, and an observer of that observer
+	meets a failure — the typed ProducerCancelled again —, never a cancellation. A claim of a
+	cancelled transfer producer's endpoint signals the condition too."
+	task := Task execute: [ [ true ] whileTrue: [ Processor yield ] ].
+	task cancel.
+	cancelled := self settle: task observation.
+	description := cancelled awaitOutcome cancellationDescription.
+	self assert: description == ([ cancelled value ] on: ProducerCancelled do: [ :e | e return: e cancellationDescription ]).
+	self assert: #join equals: ([ cancelled join ] on: ProducerCancelled do: [ :e | e return: #join ]).
+	self assert: #result equals: ([ cancelled result ] on: ProducerCancelled do: [ :e | e return: #result ]).
+	self assert: #taskJoin equals: ([ task join ] on: ProducerCancelled do: [ :e | e return: #taskJoin ]).
+	self assert: (cancelled exception isKindOf: ProducerCancelled).
+	self assert: cancelled exception cancellationDescription == description.
+	unhandled := Task execute: [ cancelled value. #unreachable ].
+	unhandledFuture := self settle: unhandled observation.
+	self assert: unhandledFuture awaitOutcome isFailed.
+	self deny: unhandledFuture awaitOutcome isCancelled.
+	self assert: #ProducerCancelled equals: unhandledFuture awaitOutcome failureDescription className.
+	second := Task execute: [ [ unhandledFuture value ] on: Error do: [ :e | e return: e class name ] ].
+	self assert: #ProducerCancelled equals: (self settle: second observation) value.
+	receiver := TransferReceiver new.
+	producer := Task execute: [ [ true ] whileTrue: [ Processor yield ] ] transferTo: receiver.
+	producer cancel.
+	[ receiver isCancelled ] whileFalse: [ Processor yield ].
+	self assert: #claim equals: ([ receiver claim ] on: ProducerCancelled do: [ :e | e return: #claim ])
+]
+
+{ #category : #tests }
+ConformanceConcurrencyTest >> testAnObserversOwnCancellationIsDeliveredAsCancellation [
+	<conforms: 'F-34.3-214'>
+	| task cancelled flag log observer |
+	"§34.3 'cancellation directed at an observer, pending when it observes a cancelled producer,
+	being delivered as the observer's own cancellation' (the Foundation revision of 2026-10-19;
+	§9.3 as revised, §8.3). The producer is cancelled; the observer starts, then waits for a flag
+	the test sets only after cancelling it, then asks the cancelled producer for its value. Its own
+	cancellation is delivered — at a wait, or at the observation in preference to the
+	cancelled-producer condition —: the statement after value never runs, its ensure: block runs,
+	and it ends cancelled, not failed."
+	task := Task execute: [ [ true ] whileTrue: [ Processor yield ] ].
+	task cancel.
+	cancelled := self settle: task observation.
+	flag := SharedStorage size: 1 initial: 0.
+	log := SharedStorage size: 3 initial: nil.
+	observer := Task execute: [
+		[ log at: 1 put: #started.
+		  [ (flag at: 1) = 0 ] whileTrue: [ Processor yield ].
+		  cancelled value.
+		  log at: 2 put: #afterTheValue ]
+			ensure: [ log at: 3 put: #observerUnwound ] ].
+	[ (log at: 1) isNil ] whileTrue: [ Processor yield ].
+	observer cancel.
+	flag at: 1 put: 1.
+	self settle: observer observation.
+	self assert: observer observation isCancelled.
+	self deny: observer observation isFailed.
+	self assert: (log at: 2) isNil.
+	self assert: #observerUnwound equals: (log at: 3)
 ]

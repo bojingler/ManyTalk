@@ -18,9 +18,9 @@ runner and cannot leave it with its state.
 
 A Task owns each test's scope (TestRunner class >> outcomeOfCase:selector:) and the runner awaits
 the task's outcome as data (§9.8): a scope delivers its child's cancellation to its owner as
-outcome-mediated cancellation (§10.7, §8.8), so a test that ends cancelled — it observed a
-cancelled future with value, say — cancels that task and is recorded as an error, while the run
-goes on. A test that parks forever parks the runner at its awaitOutcome (the reference executor
+outcome-mediated cancellation (§10.7, §8.8), so a test whose fork ends cancelled cancels that
+task and is recorded as an error, while the run goes on; a test that observes a cancelled future
+with value fails with ProducerCancelled instead (§9.3), an error too. A test that parks forever parks the runner at its awaitOutcome (the reference executor
 reports the deadlock).
 
 manytalk test keeps its host-side driver — one process per test under the reference or the

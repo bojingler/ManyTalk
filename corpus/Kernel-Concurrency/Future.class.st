@@ -6,8 +6,11 @@ pending, its record in the admission ledger carries the obligation; settlement c
 terminal outcome into me and frees the record, so a settled future needs no record (§27.6.8).
 
 Observation is repeatable (§9.3): value, join and result answer the result or re-deliver the
-failure or the cancellation (§8.8) every time; exception answers the failure without delivering
-it; awaitOutcome answers an Outcome as data and never signals (§9.8). A failure arrives as the
+failure every time, and for a cancelled producer signal ProducerCancelled carrying its
+CancellationDescription — an ordinary failure of the observer, never its cancellation (§9.3 and
+§8.8 as revised on 2026-10-19), unless the observer's own cancellation is pending, which is then
+delivered instead; exception answers the failure or the condition without signalling it;
+awaitOutcome answers an Outcome as data and never signals (§9.8). A failure arrives as the
 trusted encoder published it (§9.7, §19.11; ADR-011 F): value signals a fresh, non-resumable
 reconstruction of the producer's exception when its class declares a typed escape schema
 (F-34.3-176, F-34.3-185) and IndependentFailure carrying the FailureDescription otherwise
@@ -64,8 +67,8 @@ Future >> isCancelled [
 { #category : #observing }
 Future >> value [
 	"Park while pending; then answer the result, signal the producer's failure (a typed
-	reconstruction, or IndependentFailure carrying the FailureDescription, ADR-011 F.3) or
-	deliver the producer's cancellation to the observer (§8.8). Repeatable (§9.3)."
+	reconstruction, or IndependentFailure carrying the FailureDescription, ADR-011 F.3) or signal
+	ProducerCancelled carrying its CancellationDescription (§9.3). Repeatable (§9.3)."
 	<primitive: #futureValue>
 	self primitiveFailed
 ]
@@ -84,8 +87,8 @@ Future >> result [
 Future >> exception [
 	"Park while pending; then nil for a completed producer, the failure without delivering it
 	for a failed one — a fresh, non-resumable reconstruction when the description is typed,
-	the FailureDescription itself otherwise (ADR-011 F.3) — and the producer's cancellation
-	delivered to the observer for a cancelled one (§8.8)."
+	the FailureDescription itself otherwise (ADR-011 F.3) — and a fresh ProducerCancelled, not
+	signalled, for a cancelled one (§9.3)."
 	<primitive: #futureException>
 	self primitiveFailed
 ]

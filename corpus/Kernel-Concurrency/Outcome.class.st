@@ -85,7 +85,7 @@ Outcome >> failureDescription [
 { #category : #accessing }
 Outcome >> cancellationDescription [
 	"The CancellationDescription of a cancelled outcome; nil otherwise. Reading it is not
-	cancellation (§8.8): the outcome-mediated delivery happens only through value and join."
+	cancellation and signals nothing; value and join signal ProducerCancelled carrying it (§9.3)."
 	^ self isCancelled ifTrue: [ payload ] ifFalse: [ nil ]
 ]
 

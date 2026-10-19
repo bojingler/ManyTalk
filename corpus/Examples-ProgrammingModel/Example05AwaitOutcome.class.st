@@ -2,8 +2,8 @@
 observer cancellation (§9.8, §8.8, §9.3).
 
 Observing a future with value delivers control: the result, the producer's safe failure as an
-exception, or the producer's cancellation as outcome-mediated cancellation of the observer
-(§9.3, §8.8). A supervisor that must go on whatever happened to its dependency observes with
+exception, or the producer's cancellation as the cancelled-producer condition, ProducerCancelled,
+an ordinary failure of the observer (§9.3 as revised on 2026-10-19). A supervisor that must go on whatever happened to its dependency observes with
 awaitOutcome instead (§9.8.1): it waits for the terminal outcome and answers it as data — an
 Outcome with exactly one variant, Succeeded, Failed or Cancelled (§9.8.2) — and never signals
 the producer's failure nor delivers the producer's cancellation. Reading the variant and the

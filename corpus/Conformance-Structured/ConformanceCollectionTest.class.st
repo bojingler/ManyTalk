@@ -5,20 +5,25 @@ F.6): the structured-outcome rows of §34.3 that collections and reductions carr
   own logical process — distinct from its siblings, even for equal elements, and from the
   invoker — whose Process and pid stay the same across a park, under either executor.
 - F-34.3-067 ('a collection callback observing an already-cancelled future, with no enclosing
-  cancellation request'): one callback observes a cancelled future and is cancelled by that
-  observation (§8.8), which cancels the operation and delivers cancellation to an invoker nobody
-  asked to cancel.
-- F-34.3-068 and F-34.3-069 ('cancellation-only parallelCollect:' and 'parallelDo:'): such an
-  operation neither answers — no partial collection, not the receiver — nor signals a failure; it
-  delivers cancellation.
+  cancellation request'): one callback observes a cancelled future, which signals
+  ProducerCancelled in it (§9.3 and §8.8 as revised on 2026-10-19): the callback fails, the
+  operation cancels the others and fails, and its invoker — nobody asked to cancel it — handles
+  the CollectionFailure and is not cancelled.
+- F-34.3-068 and F-34.3-069 ('cancellation-only parallelCollect:' and 'parallelDo:'): the test
+  cancels the invoker while a callback holds; the operation neither answers — no partial
+  collection, not the receiver — nor signals a failure; it delivers cancellation.
 - F-34.3-070 ('cancellation of a required reduction node without substituting an identity or
-  operand'): a cancelled fold or tree node makes its dependents unrunnable; nothing receives the
-  initial value or an operand in its place.
+  operand'): a fold or tree node holds and the test cancels the reduction's invoker; the
+  cancelled node makes its dependents unrunnable; nothing receives the initial value or an
+  operand in its place.
 - F-34.3-079 ('empty structured operations distinguishing pending requests from accepted
   cancellation'): an empty collection, reduction or scope succeeds while a cancellation request
   is masked and pending, and delivers the request when it is deliverable.
 
-The cancelled futures the callbacks observe belong to tasks the test cancelled (cancelledFuture).
+F-34.3-067's cancelled future belongs to a task the test cancelled (cancelledFuture). The
+cancellation-only rows cancel the operation's invoker itself while a callback holds: since the
+revision, observing another activity's cancellation fails a callback instead of cancelling it,
+so a structured child is cancelled only through its operation's own propagation.
 Skeletons of WS-D4 (round 1): every test skips with the slices it needs (ADR-018 N)."
 Class {
 	#name : #ConformanceCollectionTest,
@@ -29,7 +34,7 @@ Class {
 { #category : #support }
 ConformanceCollectionTest >> cancelledFuture [
 	"The observation of a task the test cancelled: a Future whose outcome is a cancellation,
-	which delivers that cancellation to whoever asks it for its value (§8.8)."
+	which signals ProducerCancelled in whoever asks it for its value (§9.3)."
 	| task |
 	task := Task execute: [ ConformanceStructuredCase spinUntilCancelled ].
 	task cancel.
@@ -84,54 +89,66 @@ ConformanceCollectionTest >> testACallbacksIdentityAndPidAreStableAcrossAPark [
 ]
 
 { #category : #tests }
-ConformanceCollectionTest >> testACallbackObservingACancelledFutureCancelsTheOperation [
+ConformanceCollectionTest >> testACallbackObservingACancelledFutureFailsTheOperation [
 	<conforms: 'F-34.3-067'>
-	| log cancelled invoker outcome |
+	| log cancelled invoker outcome entries |
 	"§34.3 'a collection callback observing an already-cancelled future, with no enclosing
-	cancellation request' (§8.8: outcome-mediated cancellation needs no request against the
-	observing process; §8.10: an established cancellation of a required child makes successful
-	completion unavailable and the facility cancels the unfinished children; §11.6; ADR-018 F.4):
-	position 2 asks a cancelled future for its value and is cancelled by that observation; its
-	siblings, which run until they are cancelled, are cancelled by the operation and run their
-	cleanups if they had started; the operation delivers cancellation to its invoker — a task the
-	test never cancels — which never reaches the statement after the operation. Its outcome is a
-	cancellation, not a failure."
+	cancellation request' (§9.3 and §8.8 as revised on 2026-10-19: observing an independent
+	producer's cancellation signals the cancelled-producer condition, an ordinary failure of the
+	observer; §8.10, §11.6; ADR-011 F.3 as amended, ADR-018 F.4): position 2 asks a cancelled
+	future for its value and fails with ProducerCancelled; its siblings, which run until they are
+	cancelled, are cancelled by the operation and run their cleanups if they had started; the
+	operation signals a CollectionFailure naming that one failure to its invoker — a task the
+	test never cancels —, which handles it and ends successfully: the producer's cancellation did
+	not become its own."
 	log := self newLog.
 	cancelled := self cancelledFuture.
 	invoker := Task execute: [
-		[ #(1 2 3) parallelCollect: [ :each |
-			each = 2
-				ifTrue: [ cancelled value ]
-				ifFalse: [
-					[ ConformanceStructuredCase spinUntilCancelled ]
-						ensure: [ ConformanceStructuredCase logEntry: each in: log ] ] ].
-		  ConformanceStructuredCase logEntry: #operationAnswered in: log ]
+		[ [ #(1 2 3) parallelCollect: [ :each |
+				each = 2
+					ifTrue: [ cancelled value ]
+					ifFalse: [
+						[ ConformanceStructuredCase spinUntilCancelled ]
+							ensure: [ ConformanceStructuredCase logEntry: each in: log ] ] ].
+		    ConformanceStructuredCase logEntry: #operationAnswered in: log ]
+				on: CollectionFailure
+				do: [ :failure |
+					ConformanceStructuredCase
+						logEntry: (failure failures size = 1 ifTrue: [ #oneFailure ] ifFalse: [ #otherFailures ])
+						in: log.
+					ConformanceStructuredCase logEntry: failure failures first className in: log.
+					failure return: nil ] ]
 			ensure: [ ConformanceStructuredCase logEntry: #invokerUnwound in: log ] ].
 	outcome := (self settle: invoker observation) awaitOutcome.
-	self assert: outcome isCancelled.
-	self deny: outcome isFailed.
-	self deny: ((self entriesOf: log) includes: #operationAnswered).
-	self assert: #invokerUnwound equals: (self entriesOf: log) last.
-	self assert: ((self entriesOf: log) allSatisfy: [ :each | #(1 3 #invokerUnwound) includes: each ])
+	self assert: outcome isSucceeded.
+	entries := self entriesOf: log.
+	self deny: (entries includes: #operationAnswered).
+	self assert: #invokerUnwound equals: entries last.
+	self assert: #ProducerCancelled equals: (entries at: entries size - 1).
+	self assert: #oneFailure equals: (entries at: entries size - 2).
+	self assert: ((entries copyFrom: 1 to: entries size - 3) allSatisfy: [ :each | #(1 3) includes: each ])
 ]
 
 { #category : #tests }
 ConformanceCollectionTest >> testCancellationOnlyCollectAnswersNothingAndSignalsNoFailure [
 	<conforms: 'F-34.3-068'>
-	| log cancelled invoker |
+	| log invoker |
 	"§34.3 'cancellation-only parallelCollect: delivering cancellation without returning a
 	partial collection' (§8.9, cancellation-only settlement: no partial result returned as a
 	success, no fabricated result for the cancelled invocation, no conversion into a failure;
-	§11.6: the operation never returns a partial successful collection; ADR-018 F.4): positions 1
-	and 3 answer 10 and 30, position 2 observes a cancelled future. The invoker's parallelCollect:
-	answers nothing — neither #(10 nil 30) nor any other Array — and signals nothing its Error
-	handler would see; it delivers cancellation, which unwinds the invoker."
+	§8.6: the operation propagates its invoker's accepted cancellation to the unfinished
+	invocations; §11.6: the operation never returns a partial successful collection; ADR-018 F.4):
+	positions 1 and 3 answer 10 and 30, position 2 holds until it is cancelled, and once it holds
+	the test cancels the invoker. Its parallelCollect: answers nothing — neither #(10 nil 30) nor
+	any other Array — and signals nothing its Error handler would see; it delivers cancellation,
+	which unwinds the invoker."
 	log := self newLog.
-	cancelled := self cancelledFuture.
 	invoker := Task execute: [
 		[ [ | results |
 			results := #(1 2 3) parallelCollect: [ :each |
-				each = 2 ifTrue: [ cancelled value ].
+				each = 2 ifTrue: [
+					ConformanceStructuredCase logEntry: #holding in: log.
+					ConformanceStructuredCase spinUntilCancelled ].
 				each * 10 ].
 			ConformanceStructuredCase logEntry: #answered in: log.
 			ConformanceStructuredCase logEntry: results size in: log ]
@@ -140,25 +157,30 @@ ConformanceCollectionTest >> testCancellationOnlyCollectAnswersNothingAndSignals
 					ConformanceStructuredCase logEntry: #failureSignalled in: log.
 					failure return: nil ] ]
 			ensure: [ ConformanceStructuredCase logEntry: #unwound in: log ] ].
+	self waitUntil: [ (self entriesOf: log) includes: #holding ].
+	invoker cancel.
 	self settle: invoker observation.
 	self assert: invoker observation isCancelled.
-	self assert: #(#unwound) equals: (self entriesOf: log)
+	self assert: #(#holding #unwound) equals: (self entriesOf: log)
 ]
 
 { #category : #tests }
 ConformanceCollectionTest >> testCancellationOnlyDoNeverReportsSuccess [
 	<conforms: 'F-34.3-069'>
-	| log cancelled invoker |
+	| log invoker |
 	"§34.3 'cancellation-only parallelDo: not reporting success' (§8.9; §11.6: parallelDo: succeeds
 	only when every established invocation completed successfully, so a cancelled invocation makes
-	it deliver cancellation; ADR-018 F.1, F.4): position 2 of a parallelDo: observes a cancelled
-	future. The operation never answers its receiver — the corpus's successful completion value —
-	and signals no failure; it delivers cancellation to the invoker."
+	it deliver cancellation; ADR-018 F.1, F.4): position 2 of a parallelDo: holds until it is
+	cancelled, and the test cancels the invoker. The operation never answers its receiver — the
+	corpus's successful completion value — and signals no failure; it delivers cancellation to
+	the invoker."
 	log := self newLog.
-	cancelled := self cancelledFuture.
 	invoker := Task execute: [
 		[ [ | answer |
-			answer := #(1 2 3) parallelDo: [ :each | each = 2 ifTrue: [ cancelled value ] ].
+			answer := #(1 2 3) parallelDo: [ :each |
+				each = 2 ifTrue: [
+					ConformanceStructuredCase logEntry: #holding in: log.
+					ConformanceStructuredCase spinUntilCancelled ] ].
 			ConformanceStructuredCase logEntry: #answered in: log.
 			ConformanceStructuredCase logEntry: answer size in: log ]
 				on: Error
@@ -166,32 +188,36 @@ ConformanceCollectionTest >> testCancellationOnlyDoNeverReportsSuccess [
 					ConformanceStructuredCase logEntry: #failureSignalled in: log.
 					failure return: nil ] ]
 			ensure: [ ConformanceStructuredCase logEntry: #unwound in: log ] ].
+	self waitUntil: [ (self entriesOf: log) includes: #holding ].
+	invoker cancel.
 	self settle: invoker observation.
 	self assert: invoker observation isCancelled.
-	self assert: #(#unwound) equals: (self entriesOf: log)
+	self assert: #(#holding #unwound) equals: (self entriesOf: log)
 ]
 
 { #category : #tests }
 ConformanceCollectionTest >> testACancelledFoldNodeSubstitutesNothing [
 	<conforms: 'F-34.3-070'>
-	| log cancelled invoker |
+	| log invoker |
 	"§34.3 'cancellation of a required reduction node without substituting an identity or
 	operand' (§12.2: accumulator i + 1 is block(accumulator i, input i), one invocation per
 	position; §12.7: a cancelled combining invocation supplies neither the initial value nor an
 	identity element nor an operand, and a dependent node that cannot execute justifies no
-	success; ADR-018 F.6): the fold node of input 2 observes a cancelled future. The fold
-	delivers cancellation; the nodes that ran received exactly the recurrence's arguments — 0 and
-	1, then 1 and 2 — and the nodes of inputs 3 and 4, which depended on the cancelled one, never
-	ran: nothing received the initial value again or a substitute accumulator."
+	success; ADR-018 F.6): the fold node of input 2 holds until it is cancelled, and the test
+	cancels the fold's invoker. The fold delivers cancellation; the nodes that ran received
+	exactly the recurrence's arguments — 0 and 1, then 1 and 2 — and the nodes of inputs 3 and 4,
+	which depended on the cancelled one, never ran: nothing received the initial value again or a
+	substitute accumulator."
 	log := self newLog.
-	cancelled := self cancelledFuture.
 	invoker := Task execute: [
 		#(1 2 3 4)
 			parallelFold: [ :acc :each |
 				ConformanceStructuredCase logEntry: acc -> each in: log.
-				each = 2 ifTrue: [ cancelled value ].
+				each = 2 ifTrue: [ ConformanceStructuredCase spinUntilCancelled ].
 				acc + each ]
 			initial: 0 ].
+	self waitUntil: [ (self entriesOf: log) size = 2 ].
+	invoker cancel.
 	self settle: invoker observation.
 	self assert: invoker observation isCancelled.
 	self assert: { 0 -> 1. 1 -> 2 } equals: (self entriesOf: log)
@@ -200,36 +226,39 @@ ConformanceCollectionTest >> testACancelledFoldNodeSubstitutesNothing [
 { #category : #tests }
 ConformanceCollectionTest >> testACancelledTreeNodeSubstitutesNothing [
 	<conforms: 'F-34.3-070'>
-	| fixedLog fixedNodeLog associativeLog associativeNodeLog cancelled fixed associative |
+	| fixedLog fixedNodeLog associativeLog associativeNodeLog fixed associative |
 	"§34.3 'cancellation of a required reduction node without substituting an identity or
 	operand' (§12.3: the leaves are initial, then the inputs, paired left to right, an unpaired
 	last one promoted; §12.4: the associative contract selects such a tree in M4; §12.7; ADR-018
 	F.6): over the leaves 0, 1, 2, 3, 4 the first level pairs (0, 1) and (2, 3) and promotes 4.
-	The node (2, 3) observes a cancelled future; both the fixed-tree and the associative
-	reduction deliver cancellation, and every node that ran received two leaves as its operands:
-	(2, 3), and (0, 1) if it ran before it was cancelled. No node received the initial value in
-	place of the missing result, and no dependent node — the one pairing 1 with 5, the root —
-	ran. The node (2, 3) logs into a log of its own and every other node into another, so that
-	no two nodes that can run at once append to one log (an append is three cell accesses)."
+	The node (2, 3) holds until it is cancelled, and the test cancels both reductions' invokers;
+	both the fixed-tree and the associative reduction deliver cancellation, and every node that
+	ran received two leaves as its operands: (2, 3), and (0, 1) if it ran before it was
+	cancelled. No node received the initial value in place of the missing result, and no
+	dependent node — the one pairing 1 with 5, the root — ran. The node (2, 3) logs into a log of
+	its own and every other node into another, so that no two nodes that can run at once append
+	to one log (an append is three cell accesses)."
 	fixedLog := self newLog.
 	fixedNodeLog := self newLog.
 	associativeLog := self newLog.
 	associativeNodeLog := self newLog.
-	cancelled := self cancelledFuture.
 	fixed := Task execute: [
 		#(1 2 3 4)
 			parallelReduceFixed: [ :left :right |
 				ConformanceStructuredCase logEntry: left -> right in: (left = 2 ifTrue: [ fixedNodeLog ] ifFalse: [ fixedLog ]).
-				left = 2 ifTrue: [ cancelled value ].
+				left = 2 ifTrue: [ ConformanceStructuredCase spinUntilCancelled ].
 				left + right ]
 			initial: 0 ].
 	associative := Task execute: [
 		#(1 2 3 4)
 			parallelReduce: [ :left :right |
 				ConformanceStructuredCase logEntry: left -> right in: (left = 2 ifTrue: [ associativeNodeLog ] ifFalse: [ associativeLog ]).
-				left = 2 ifTrue: [ cancelled value ].
+				left = 2 ifTrue: [ ConformanceStructuredCase spinUntilCancelled ].
 				left + right ]
 			initial: 0 ].
+	self waitUntil: [ (self entriesOf: fixedNodeLog) notEmpty and: [ (self entriesOf: associativeNodeLog) notEmpty ] ].
+	fixed cancel.
+	associative cancel.
 	self settle: fixed observation.
 	self settle: associative observation.
 	self assert: fixed observation isCancelled.

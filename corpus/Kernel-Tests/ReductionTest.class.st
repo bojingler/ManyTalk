@@ -100,20 +100,17 @@ ReductionTest >> testTheRootMustCrossToTheInvoker [
 
 { #category : #tests }
 ReductionTest >> testACancelledNodeCancelsTheReduction [
-	"§12.7, F-34.3-070's cancelled leg: a node observing a cancelled future cancels the
-	reduction; its dependents never run and the invoker receives cancellation."
-	| producer cancelled log task outcome |
-	producer := Task execute: [ Checkpoint await: #neverArrivesForTheReduction ].
-	cancelled := producer observation.
-	3 timesRepeat: [ Processor yield ].
-	producer cancel.
-	[ cancelled isPending ] whileTrue: [ Processor yield ].
+	"§12.7, F-34.3-070's cancelled leg: a node cancelled with its invoker cancels the reduction;
+	its dependents never run and the invoker ends cancelled."
+	| log task outcome |
 	log := SharedStorage size: 4 initial: nil.
 	task := Task execute: [
 		#(1 2 3 4) parallelFold: [ :acc :each |
 			log at: each put: acc.
-			each = 2 ifTrue: [ cancelled value ].
+			each = 2 ifTrue: [ [ true ] whileTrue: [ Processor yield ] ].
 			acc + each ] initial: 0 ].
+	[ (log at: 2) isNil ] whileTrue: [ Processor yield ].
+	task cancel.
 	outcome := task observation awaitOutcome.
 	self assert: outcome isCancelled.
 	self assert: (log at: 3) isNil.

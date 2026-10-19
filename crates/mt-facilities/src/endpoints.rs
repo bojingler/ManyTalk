@@ -46,7 +46,7 @@ use mt_interp::{Interpreter, PrimCall, PrimResult, VmError};
 use mt_ledger::{CancelOutcome, EndpointInit, EndpointState, Plan, Recipient};
 use mt_process::{Process, WaitReason};
 
-use crate::futures::{deliver_cancellation, deliver_failure, failure_payload};
+use crate::futures::{deliver_failure, failure_payload, observe_cancelled_producer};
 use crate::support::{
     Out, fail, is_nil, is_scheduled, is_well_known, or_nil, ret, rt_int, rt_set_slot, rt_slot,
     signal_named, signal_well_known, small,
@@ -277,7 +277,15 @@ pub fn claim(
         return deliver_failure(interp, heap, process, call, description);
     }
     if state == symbols.cancelled {
-        return deliver_cancellation(interp, heap, process, call);
+        return observe_cancelled_producer(
+            interp,
+            heap,
+            process,
+            call,
+            receiver,
+            (tr::RESULT, tr::ORIGIN),
+            true,
+        );
     }
     fail()
 }

@@ -566,13 +566,16 @@ fn cancellation_requested_while_parked_is_delivered_at_the_resend() {
         "{:?}",
         s.trace()
     );
-    // Delivering the cancellation of a cancelled producer to an observer terminates the
-    // observer as cancelled (§8.8).
+    // Observing a cancelled producer with value fails the observer with the cancelled-producer
+    // condition; it does not cancel it (§9.3 as revised on 2026-10-19).
     let (run, _) = s.eval(
         "| t f | t := Task execute: [ Checkpoint await: #nobodyComesEither ]. f := t observation. \
          3 timesRepeat: [ Processor yield ]. t cancel. [ f isPending ] whileTrue: [ Processor yield ]. f value",
     );
-    assert_eq!(run, Run::Terminated(Termination::Cancelled));
+    assert!(
+        matches!(run, Run::Terminated(Termination::Unhandled(_))),
+        "{run:?}"
+    );
 }
 
 #[test]

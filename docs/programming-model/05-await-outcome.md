@@ -8,8 +8,11 @@ with `manytalk test --filter Example05`. Written against `Future >> awaitOutcome
 ## Two ways to observe
 
 `value` (and `join`) deliver the producer's outcome as **control** (§9.3): the result is answered,
-the producer's safe failure is signalled, and the producer's *cancellation is delivered to the
-observer* as outcome-mediated cancellation (§8.8) — the observer terminates as cancelled too.
+the producer's safe failure is signalled, and the producer's cancellation is signalled as the
+*cancelled-producer condition*, `ProducerCancelled` — an ordinary failure of the observer, which
+it may handle and which, left unhandled, fails the observer (since the Foundation revision of
+2026-10-19; before, it cancelled the observer too). Either way the observer leaves its normal
+flow.
 
 A supervisor that must carry on whatever happened to its dependency observes with `awaitOutcome`
 instead (§9.8.1):

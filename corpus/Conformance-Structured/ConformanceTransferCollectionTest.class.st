@@ -182,32 +182,34 @@ ConformanceTransferCollectionTest >> testCancellationRightAfterTheHandoffLeavesT
 { #category : #tests }
 ConformanceTransferCollectionTest >> testACancelledCallbackDiscardsEverySuccessfulUnit [
 	<conforms: 'F-34.3-077'>
-	| log cancelled before target invoker after |
+	| log before target invoker after |
 	"§34.3 'cancellation-only transfer collection settlement discarding unclaimed successful
-	units' (§11.9.4; §11.9.7 fourth row: no failure, a cancelled child, the same disposition and
-	cancellation delivered; ADR-018 F.5): callbacks 1 and 3 publish their units; then callback 2
-	observes a cancelled future and is cancelled by it. The operation claims nothing, discards both
-	escrowed units and delivers cancellation — not a failure — to its invoker, which neither logs
-	a result nor sees an Error."
+	units' (§11.9.4; §11.9.7 third row: no failure, enclosing cancellation accepted before the
+	handoff, the same disposition and cancellation delivered; ADR-018 F.5): callbacks 1 and 3
+	publish their units; then callback 2 holds until it is cancelled, and the test cancels the
+	invoker. The operation claims nothing, discards both escrowed units and delivers cancellation
+	— not a failure — to its invoker, which neither logs a result nor sees an Error."
 	log := self newLog.
-	cancelled := self cancelledFuture.
 	before := self ledgerFootprint.
 	target := (self readyEndpointsOf: before) + 2.
 	invoker := Task execute: [
 		[ #(1 2 3) parallelCollectTransfer: [ :each |
 			each = 2 ifTrue: [
 				ConformanceStructuredCase waitForReadyEndpoints: target.
-				cancelled value ].
+				ConformanceStructuredCase logEntry: #holding in: log.
+				ConformanceStructuredCase spinUntilCancelled ].
 			TransferResult build: [ Array with: each ] ].
 		  ConformanceStructuredCase logEntry: #answered in: log ]
 			on: Error
 			do: [ :failure |
 				ConformanceStructuredCase logEntry: #failureSignalled in: log.
 				failure return: nil ] ].
+	self waitUntil: [ (self entriesOf: log) includes: #holding ].
+	invoker cancel.
 	self settle: invoker observation.
 	after := self ledgerFootprint.
 	self assert: invoker observation isCancelled.
-	self assert: (self entriesOf: log) isEmpty.
+	self assert: #(#holding) equals: (self entriesOf: log).
 	self assert: (self discardedUnitsOf: before) + 2 equals: (self discardedUnitsOf: after).
 	self assert: (self readyEndpointsOf: before) equals: (self readyEndpointsOf: after).
 	self assert: (self endpointsOf: before) equals: (self endpointsOf: after)

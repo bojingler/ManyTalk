@@ -222,9 +222,10 @@ ParallelCollectionTest >> testACallbackMayTakeItsChildAuthority [
 ]
 
 { #category : #tests }
-ParallelCollectionTest >> testACancelledObservationCancelsTheOperation [
-	"F-34.3-067's shape (§8.8, §8.10): a callback observing a cancelled future cancels the
-	operation; its invoker had no request and receives cancellation."
+ParallelCollectionTest >> testACancelledObservationFailsTheOperation [
+	"F-34.3-067's shape (§9.3, §8.8 as revised on 2026-10-19): a callback observing a cancelled
+	future fails with ProducerCancelled, so the operation fails; its invoker, which nobody
+	cancelled, is not cancelled — it fails with the CollectionFailure."
 	| producer cancelled task outcome |
 	producer := Task execute: [ Checkpoint await: #neverArrivesForTheProducer ].
 	cancelled := producer observation.
@@ -233,7 +234,9 @@ ParallelCollectionTest >> testACancelledObservationCancelsTheOperation [
 	[ cancelled isPending ] whileTrue: [ Processor yield ].
 	task := Task execute: [ (1 to: 3) parallelCollect: [ :i | i = 2 ifTrue: [ cancelled value ]. i ] ].
 	outcome := task observation awaitOutcome.
-	self assert: outcome isCancelled
+	self assert: outcome isFailed.
+	self deny: outcome isCancelled.
+	self assert: #CollectionFailure equals: outcome failureDescription className
 ]
 
 { #category : #tests }
@@ -351,21 +354,20 @@ ParallelCollectionTest >> testAFailedTransferCollectionDiscardsEverySuccessfulUn
 
 { #category : #tests }
 ParallelCollectionTest >> testACancelledTransferCallbackDiscardsEveryUnit [
-	"F-34.3-077's shape (§11.9.7): a callback cancelled, the others successful: cancellation is
-	delivered and every escrowed unit discarded."
-	| producer cancelled before task outcome |
-	producer := Task execute: [ Checkpoint await: #neverArrivesForTheTransferProducer ].
-	cancelled := producer observation.
-	3 timesRepeat: [ Processor yield ].
-	producer cancel.
-	[ cancelled isPending ] whileTrue: [ Processor yield ].
+	"F-34.3-077's shape (§11.9.7): a callback cancelled with its invoker, the others successful:
+	cancellation is delivered and every escrowed unit discarded."
+	| holding before task outcome |
+	holding := SharedStorage size: 1 initial: 0.
 	before := self discardedUnits.
 	task := Task execute: [
 		(1 to: 3) parallelCollectTransfer: [ :i |
 			i = 2 ifTrue: [
 				[ (RuntimeDiagnostics ledgerCounts at: 6) < 2 ] whileTrue: [ Processor yield ].
-				cancelled value ].
+				holding at: 1 put: 1.
+				[ true ] whileTrue: [ Processor yield ] ].
 			TransferResult build: [ Array with: i ] ] ].
+	[ (holding at: 1) = 0 ] whileTrue: [ Processor yield ].
+	task cancel.
 	outcome := task observation awaitOutcome.
 	self assert: outcome isCancelled.
 	self assert: before + 2 equals: self discardedUnits
