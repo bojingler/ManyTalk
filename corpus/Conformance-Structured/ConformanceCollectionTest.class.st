@@ -13,9 +13,9 @@ F.6): the structured-outcome rows of §34.3 that collections and reductions carr
   cancels the invoker while a callback holds; the operation neither answers — no partial
   collection, not the receiver — nor signals a failure; it delivers cancellation.
 - F-34.3-070 ('cancellation of a required reduction node without substituting an identity or
-  operand'): a fold or tree node holds and the test cancels the reduction's invoker; the
-  cancelled node makes its dependents unrunnable; nothing receives the initial value or an
-  operand in its place.
+  operand'): a tree node holds and the test cancels the reduction's invoker; the cancelled node
+  makes its dependents unrunnable; nothing receives the initial value or an operand in its place.
+  (The sequential fold's leg went with the fold, §12.2 as revised on 2026-10-19.)
 - F-34.3-079 ('empty structured operations distinguishing pending requests from accepted
   cancellation'): an empty collection, reduction or scope succeeds while a cancellation request
   is masked and pending, and delivers the request when it is deliverable.
@@ -193,34 +193,6 @@ ConformanceCollectionTest >> testCancellationOnlyDoNeverReportsSuccess [
 	self settle: invoker observation.
 	self assert: invoker observation isCancelled.
 	self assert: #(#holding #unwound) equals: (self entriesOf: log)
-]
-
-{ #category : #tests }
-ConformanceCollectionTest >> testACancelledFoldNodeSubstitutesNothing [
-	<conforms: 'F-34.3-070'>
-	| log invoker |
-	"§34.3 'cancellation of a required reduction node without substituting an identity or
-	operand' (§12.2: accumulator i + 1 is block(accumulator i, input i), one invocation per
-	position; §12.7: a cancelled combining invocation supplies neither the initial value nor an
-	identity element nor an operand, and a dependent node that cannot execute justifies no
-	success; ADR-018 F.6): the fold node of input 2 holds until it is cancelled, and the test
-	cancels the fold's invoker. The fold delivers cancellation; the nodes that ran received
-	exactly the recurrence's arguments — 0 and 1, then 1 and 2 — and the nodes of inputs 3 and 4,
-	which depended on the cancelled one, never ran: nothing received the initial value again or a
-	substitute accumulator."
-	log := self newLog.
-	invoker := Task execute: [
-		#(1 2 3 4)
-			parallelFold: [ :acc :each |
-				ConformanceStructuredCase logEntry: acc -> each in: log.
-				each = 2 ifTrue: [ ConformanceStructuredCase spinUntilCancelled ].
-				acc + each ]
-			initial: 0 ].
-	self waitUntil: [ (self entriesOf: log) size = 2 ].
-	invoker cancel.
-	self settle: invoker observation.
-	self assert: invoker observation isCancelled.
-	self assert: { 0 -> 1. 1 -> 2 } equals: (self entriesOf: log)
 ]
 
 { #category : #tests }

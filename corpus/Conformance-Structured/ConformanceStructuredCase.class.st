@@ -81,13 +81,12 @@ ConformanceStructuredCase class >> waitForReadyEndpoints: anInteger [
 ConformanceStructuredCase class >> emptyOperation: aSymbol [
 	"Run the empty structured operation aSymbol names and answer its value (§10.5, §11.6,
 	§11.9.5, §12.7; ADR-018 F.2): #collect and #collectTransfer answer an empty Array, #do the
-	receiver, #fold, #fixedTree and #associative the initial value 7, #scope the body's value
+	receiver, #fixedTree and #associative the initial value 7, #scope the body's value
 	#emptyScope. A Symbol rather than a block, so that a Task runs it without capturing an
 	ordinary block."
 	aSymbol == #collect ifTrue: [ ^ #() parallelCollect: [ :each | each ] ].
 	aSymbol == #do ifTrue: [ ^ #() parallelDo: [ :each | each ] ].
 	aSymbol == #collectTransfer ifTrue: [ ^ #() parallelCollectTransfer: [ :each | TransferResult build: [ Array with: each ] ] ].
-	aSymbol == #fold ifTrue: [ ^ #() parallelFold: [ :acc :each | acc + each ] initial: 7 ].
 	aSymbol == #fixedTree ifTrue: [ ^ #() parallelReduceFixed: [ :left :right | left + right ] initial: 7 ].
 	aSymbol == #associative ifTrue: [ ^ #() parallelReduce: [ :left :right | left + right ] initial: 7 ].
 	aSymbol == #scope ifTrue: [ ^ TaskScope run: [ :scope | #emptyScope ] ].
@@ -98,7 +97,7 @@ ConformanceStructuredCase class >> emptyOperation: aSymbol [
 ConformanceStructuredCase class >> emptyOperationKinds [
 	"The kinds emptyOperation: runs, each with what describeEmptyResult: makes of the value it
 	answers when it succeeds."
-	^ #( #(#collect #emptyArray) #(#do #emptyArray) #(#collectTransfer #emptyArray) #(#fold 7) #(#fixedTree 7) #(#associative 7) #(#scope #emptyScope) )
+	^ #( #(#collect #emptyArray) #(#do #emptyArray) #(#collectTransfer #emptyArray) #(#fixedTree 7) #(#associative 7) #(#scope #emptyScope) )
 ]
 
 { #category : #operations }

@@ -26,8 +26,8 @@
 //!   facet keywords are then facets too, or one of the merged first keywords
 //!   `futureSnapshotting:`, `asSafeCallableSnapshotting:` and `privateSpawnSnapshotting:`; and,
 //!   for the structured operations of M4 (`fork:`, `forkAll:`, `parallelCollect:`,
-//!   `parallelDo:`, `parallelCollectTransfer:`, `parallelFold:initial:`,
-//!   `parallelReduceFixed:initial:`, `parallelReduce:initial:`; ADR-018 E.1, F.1), any facet
+//!   `parallelDo:`, `parallelCollectTransfer:`, `parallelReduceFixed:initial:`,
+//!   `parallelReduce:initial:`; ADR-018 E.1, F.1), any facet
 //!   keyword even without a snapshot facet: `fork:borrowing:` (§4.15.3),
 //!   `parallelCollect:allocatingFrom:named:` (the specification's §4.22.11 before its revision of
 //!   2026-10-19),
@@ -284,13 +284,12 @@ impl Facet {
 /// The structured operations of M4 (ADR-018 E.1, F.1): their illustrative forms put a borrow or
 /// allocation facet in the selector even without a snapshot facet (`fork:borrowing:`, §4.15.3;
 /// `parallelCollect:allocatingFrom:named:`, §4.22.11).
-const STRUCTURED: [&str; 8] = [
+const STRUCTURED: [&str; 7] = [
     "fork:",
     "forkAll:",
     "parallelCollect:",
     "parallelDo:",
     "parallelCollectTransfer:",
-    "parallelFold:",
     "parallelReduceFixed:",
     "parallelReduce:",
 ];
@@ -1611,9 +1610,9 @@ mod tests {
         // A reduction keeps its own keyword parts before the plan.
         assert_eq!(
             rewritten(
-                "foo: items with: f ^ items parallelFold: [ :a :b | a + b ] initial: 0 borrowing: { BorrowRequest sequential: f }"
+                "foo: items with: f ^ items parallelReduceFixed: [ :a :b | a + b ] initial: 0 borrowing: { BorrowRequest sequential: f }"
             ),
-            "foo: items with: f ^ items parallelFold: [ :a :b | a + b ] initial: 0 under: (BorrowRequest sequential: f)"
+            "foo: items with: f ^ items parallelReduceFixed: [ :a :b | a + b ] initial: 0 under: (BorrowRequest sequential: f)"
         );
     }
 

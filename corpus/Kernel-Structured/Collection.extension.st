@@ -47,20 +47,6 @@ Collection >> parallelCollectTransfer: aBlock under: aPlan [
 ]
 
 { #category : #'*Kernel-Structured' }
-Collection >> parallelFold: aBlock initial: anObject [
-	"Fold the elements in input order, invocation i + 1 receiving the accumulator invocation i
-	answered, anObject first, and answer the final accumulator (§12.2; ADR-018 F.6)."
-	^ self privateReduce: aBlock initial: anObject structure: #fold plan: nil
-]
-
-{ #category : #'*Kernel-Structured' }
-Collection >> parallelFold: aBlock initial: anObject under: aPlan [
-	"parallelFold:initial: under one plan; a mutable accumulator uses sequential lending
-	(BorrowRequest sequential:, §12.6)."
-	^ self privateReduce: aBlock initial: anObject structure: #fold plan: (TaskScope plan: aPlan for: #collection)
-]
-
-{ #category : #'*Kernel-Structured' }
 Collection >> parallelReduceFixed: aBlock initial: anObject [
 	"Reduce the leaves anObject, then the elements in order, pairwise left to right — an
 	unpaired last element promoted — over a tree independent of the worker count, and answer
@@ -109,7 +95,7 @@ Collection >> privateParallel: aBlock kind: aSymbol plan: aPlanOrNil [
 { #category : #'*Kernel-Structured' }
 Collection >> privateReduce: aBlock initial: anObject structure: aSymbol plan: aPlanOrNil [
 	"The reductionRun primitive (ADR-018 F.6): the admission of collectionRun with readiness;
-	aSymbol is #fold, #fixedTree or #associative. Forbidden in a transaction. The primitive
+	aSymbol is #fixedTree or #associative. Forbidden in a transaction. The primitive
 	takes an Array: any other receiver is snapshot into one first, in its do: order."
 	<primitive: #reductionRun>
 	| array |

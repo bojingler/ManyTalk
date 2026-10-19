@@ -131,4 +131,5 @@ The parallel protocols of M4 — `parallelCollect:`, `parallelDo:`, `parallelCol
 `under:` forms — are defined on `Collection` and on `ValueSequence` (so `(1 to: n)
 parallelCollect:` works), not on `Iterable`: a stream has no positions to snapshot at admission
 (ADR-018 F.1, F.2). Slice M4.0 added them as extensions in `Kernel-Structured` whose primitives
-fail into their bodies until WS-F3.
+fail into their bodies until WS-F3. (`parallelFold:initial:` was withdrawn on 2026-10-19,
+ADR-018 "Amendment: no parallel sequential fold".)

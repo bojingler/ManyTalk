@@ -1189,7 +1189,7 @@ also claim the stage-6 pattern R-4.22.11-02).
 | F-34.3-067 | parallel-collections | sunit | `ConformanceCollectionTest` (1) | WS-F3, WS-D4 |
 | F-34.3-068 | parallel-collections | sunit | `ConformanceCollectionTest` (1) | WS-F3, WS-D4 |
 | F-34.3-069 | parallel-collections | sunit | `ConformanceCollectionTest` (1) | WS-F3, WS-D4 |
-| F-34.3-070 | reductions | sunit | `ConformanceCollectionTest` (2) | WS-F3, WS-D4 |
+| F-34.3-070 | reductions | sunit | `ConformanceCollectionTest` (1; the fold's test withdrawn with the fold, slice A12) | WS-F3, WS-D4 |
 | F-34.3-079 | parallel-collections | sunit | `ConformanceCollectionTest` (2) | WS-F3, WS-D4 |
 | F-34.3-044 | transfer-collections | sunit | `ConformanceTransferCollectionTest` (1) | WS-F3, WS-D4 |
 | F-34.3-045 | transfer-collections | sunit | `ConformanceTransferCollectionTest` (1) | WS-F3, WS-D4 |
@@ -1493,6 +1493,16 @@ fault-injection build. The gate — the soak selection, 520 tests (492 passing, 
 Rust rows with `MT_SOAK_SEEDS=1000` — passed with all 184 rows of stages 1 to 4 and was ingested.
 A first run met F-34.3-211's start race (fixed) and the rare leaked endpoint record; two soaks
 since, one with `MANYTALK_LEDGER_WATCH`, met neither.
+
+**Slice A12: no parallel sequential fold** (integrator, 2026-10-19; the Foundation revision of
+that day, ADR-018's amendment). §12.2 withdrew the sequential fold; no §34.3 bullet changed.
+F-34.3-070 keeps its tree test — the fixed tree's and the associative contract's node (2, 3)
+held and cancelled with the invoker — and loses the fold's. The whole suite is 907 tests, 879
+passing and 28 skipped, under each executor, all 907 passing in the fault-injection build. The
+gate — the soak selection, 518 tests (490 passing, 28 skipped), over 1000 parallel seeds in
+855 s, the fault-injection build's 78 tests over 1000 seeds in 46 s, the Rust rows with
+`MT_SOAK_SEEDS=1000` — passed with all 184 rows of stages 1 to 4 (dry run; the rows are
+unchanged).
 
 ## Adding a requirement test
 

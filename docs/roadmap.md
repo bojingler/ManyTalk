@@ -32,6 +32,7 @@ and the production VM must agree on every row.
 | D22 | Observing a cancelled producer: `value`, `join`, a request future's observation and a transfer claim on a cancelled independent producer signal the cancelled-producer condition (`ProducerCancelled`), an ordinary failure of the observer, instead of cancelling it; the observer's own pending cancellation is delivered first; outcome-mediated cancellation stays for structured observation only (Foundation §8.8, §9.3, §4.19.3 as revised, approved 2026-10-19; ADR-011 amendment, Proposed, built as slice A11) |
 | D23 | Suspended and waiting shared-storage access: an access whose authority a live ordinary grant suspends signals `AccessSuspended`, a refinement of `OwnershipError`; `awaitAt:` and `awaitAt:put:` wait instead — a cancellation point, in waiting order, revalidated, at once `AccessSuspended` when the grant is held by the waiter or a structured ancestor, with no progress promise against ordinary grants — while transaction-local conflicts keep §4.16.6 (Foundation §4.11.3, §4.11.4, §4.14.2, §4.15.6, §31 as revised, approved 2026-10-19; built in M5 beside §4.16.6's transparent suspension) |
 | D24 | Synchronous closed child transactions: `atomicNested:` is a closed child of the enclosing attempt in the invoking process — merged on success, discarded and exported on an escaping exception (resumption `TransactionBoundaryError`), cancellation continuing outward, invalidation retrying at least the outer attempt, `atomic:` outside a transaction; `atomic:` stays flattened (Foundation §18.1, §20.1, §20.14 as revised, approved 2026-10-19; built in M6a beside the serial closed children) |
+| D26 | No parallel sequential fold: `parallelFold:initial:` leaves the baseline — a fold whose every step depends on its predecessor's result has no parallelism, so it is `inject:into:` in the invoking process, on which Level 0 may speculate; the fixed-tree and associative reductions stay (Foundation §12.2, §12.5, §12.7 as revised, approved 2026-10-19; ADR-018 amendment, built as slice A12 and accepted as built on 2026-10-19) |
 
 ## Milestones
 
@@ -557,7 +558,7 @@ partial result, and treat an invocation that cannot start as an operation-level 
 F3.4, reductions: done. `parallelFold:initial:`, `parallelReduceFixed:initial:` and
 `parallelReduce:initial:` (over the fixed tree) start each combining node when its operands are
 there, judge intermediates for the node that consumes them, and leave the dependents of a failed or
-cancelled node unrun (`ReductionTest`, 9 tests).
+cancelled node unrun (`ReductionTest`, 9 tests). The fold was withdrawn in slice A12 (D26).
 F3.5, transfer collections: done. `parallelCollectTransfer:` hands every unit to the invoker
 in one world stop once every callback succeeded, and otherwise — row 4 of §27.6.10 included —
 discards every escrowed unit before the outcome is delivered (five more `ParallelCollectionTest`
@@ -695,6 +696,15 @@ new at stage 2; the cancellation-only tests of stage 4 cancel the invoker itself
 passing, 28 skipped) under each executor; the stage-4 gate passes with all 184 rows of stages 1
 to 4 over the 1000-seed soak.
 
+Follow-up slice A12 (integrator, 2026-10-19; D26, ADR-018 amendment, accepted as built): after the
+owner's review of `parallelFold:`, the Foundation revision of the same day withdraws the
+sequential fold from §12 — its invocations ran one at a time, each in a logical process of its
+own, so it cost a child per element and gained nothing over `inject:into:`, which Level 0 is to
+speculate on instead. `parallelFold:initial:` and its `under:` form, the reduction structure
+`#fold` and the ledger's fold topology are removed; the fold's tests that were about reductions
+in general use the fixed tree. No row changed. 907 tests (879 passing, 28 skipped) under each
+executor; the stage-4 gate passes with all 184 rows of stages 1 to 4 over the 1000-seed soak.
+
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;
 Companion §6 structured-admission bullets; §33.6 examples 1–3, 8, 12–14, 23, 27–29;
@@ -767,7 +777,7 @@ with the facilities of work streams A and F in the same milestone.
 | M1 | `Smalltalk bootstrap`: `#globals` instances and class-side `initialize` run in the shared boot process during `manytalk build`; value classes for all immutable kernel data; escape schemas on every exception |
 | M2 | `Future`/`Task` facilities; `TestRunner` runs each test in its own `Task` and records outcomes through `awaitOutcome` (safe descriptions, not exceptions); one task per web connection; `SharedStorage`-backed `SharedDictionary` for the web session table (single writer) and `SharedQueue` for transcript fan-out (ADR-011 H.5 — the listener registry in shared storage is dropped: a multi-writer registry cannot be built safely from M2's facilities); sort blocks and predicates offered to other processes as `SafeCallable`s — delivered 2026-10-17: `SharedQueue`/`SharedDictionary` (façades owned, only the `SharedReference` crosses; waits are `Processor yield` polling until a shared-cell wait primitive), `Generator` over a producer `Task`, `TestRunner isolated` (the CLI keeps its host driver), `TransferResult build:`; the web session table stayed process-owned (a `Task` is owner-bound and cannot enter shared storage) — the per-connection shared state is one `SharedQueue` and two control cells, fed by `transcriptTake` |
 | M3 | `Transcript` as an actor (`show:` asynchronous, `flush` a request; subscribers are actors or `SharedQueue`s, `addListener:` stays a synchronous registry of `SafeCallable`s); `SystemChangeNotifier` announcing code modifications; the web server's listener as an actor (sessions stay tasks: a connection's work is not a mailbox's) — delivered 2026-10-18 by WS-E4; wait-chain diagnostics in `RuntimeDiagnostics` and the actor inspector of the processes tool |
-| M4 | `Collection` parallel protocols (`parallelCollect:`, `parallelDo:`, `parallelFold:`, `parallelReduceFixed:`, `parallelCollectTransfer:`) with authority plans, used by the kernel (`parallelSort:` via safe callables); `TestRunner` under a `TaskScope`; allocation leases and temporary footprints in the graph-building examples as kernel patterns; the in-image compiler compiles packages with `parallelCollect:` — delivered 2026-10-18 by WS-C5 but the last (moved to M7, ADR-018 F.7, owner's question 5): `parallelSort:` over read-only slices (`Array >> asReadOnlyCopy`) sorted in `parallelCollect:` callbacks under the sort block as a safe callable, merged in the invoker, creating no region; `TestRunner isolated` runs each test as the single fork of a `TaskScope` a `Task` owns; `TreeBuilder` and the partitioned initialization of §4.23.9 in `Examples-ProgrammingModel`; plans of every kind composed under a selected lease, their facets read-only |
+| M4 | `Collection` parallel protocols (`parallelCollect:`, `parallelDo:`, `parallelFold:` — withdrawn in slice A12, D26 —, `parallelReduceFixed:`, `parallelCollectTransfer:`) with authority plans, used by the kernel (`parallelSort:` via safe callables); `TestRunner` under a `TaskScope`; allocation leases and temporary footprints in the graph-building examples as kernel patterns; the in-image compiler compiles packages with `parallelCollect:` — delivered 2026-10-18 by WS-C5 but the last (moved to M7, ADR-018 F.7, owner's question 5): `parallelSort:` over read-only slices (`Array >> asReadOnlyCopy`) sorted in `parallelCollect:` callbacks under the sort block as a safe callable, merged in the invoker, creating no region; `TestRunner isolated` runs each test as the single fork of a `TaskScope` a `Task` owns; `TreeBuilder` and the partitioned initialization of §4.23.9 in `Examples-ProgrammingModel`; plans of every kind composed under a selected lease, their facets read-only |
 | M5–M6 | `atomic:` for compound updates of `SharedDictionary` and of data globals; transactional collection operations in the examples |
 | M7 | Tools classify class-header edits through the §28.6 value-evolution workflow; `Smalltalk bootstrap` compiles the corpus with the in-image compiler (fixpoint) |
 | M10 | Parcels loaded as transfer units (§4.17–4.20); the compatibility parcel (`docs/compatibility-plan.md`) |

@@ -1,9 +1,10 @@
-"The kernel's tests of parallel reductions (spec §12; ADR-018 F.6; WS-F3): the sequential fold in
-input order, the fixed tree paired left to right with an unpaired last element promoted —
-independent of the worker count —, the associative contract reducing over that tree, empty input
-answering the initial value, intermediates and the root judged at the boundary (§12.6), a failed
-node making its dependents unrunnable with nothing substituted (§12.7, F-34.3-070), a cancelled
-node cancelling the reduction, and failures by fold position or left-to-right postorder."
+"The kernel's tests of parallel reductions (spec §12; ADR-018 F.6; WS-F3): the fixed tree paired
+left to right with an unpaired last element promoted — independent of the worker count —, the
+associative contract reducing over that tree, empty input answering the initial value,
+intermediates and the root judged at the boundary (§12.6), a failed node making its dependents
+unrunnable with nothing substituted (§12.7, F-34.3-070), a cancelled node cancelling the
+reduction, and failures by left-to-right postorder. There is no parallel sequential fold since the
+Foundation revision of 2026-10-19 (§12.2): such a fold is inject:into:."
 Class {
 	#name : #ReductionTest,
 	#superclass : #TestCase,
@@ -11,16 +12,8 @@ Class {
 }
 
 { #category : #tests }
-ReductionTest >> testAFoldCombinesInInputOrder [
-	"§12.2: accumulator i + 1 = block(accumulator i, input i), initial first."
-	self assert: 123 equals: (#(1 2 3) parallelFold: [ :acc :each | acc * 10 + each ] initial: 0).
-	self assert: 4321 equals: ((OrderedCollection withAll: #(4 3 2 1)) parallelFold: [ :acc :each | acc * 10 + each ] initial: 0)
-]
-
-{ #category : #tests }
 ReductionTest >> testEmptyInputAnswersTheInitialValue [
-	"§12.2–12.4, §12.7: no invocation, the initial value."
-	self assert: 7 equals: (#() parallelFold: [ :a :b | 1 / 0 ] initial: 7).
+	"§12.3–12.4, §12.7: no invocation, the initial value."
 	self assert: 7 equals: (#() parallelReduceFixed: [ :a :b | 1 / 0 ] initial: 7).
 	self assert: 7 equals: (#() parallelReduce: [ :a :b | 1 / 0 ] initial: 7)
 ]
@@ -43,22 +36,25 @@ ReductionTest >> testTheAssociativeContractReducesOverTheFixedTree [
 
 { #category : #tests }
 ReductionTest >> testAFailedNodeMakesItsDependentsUnrunnable [
-	"F-34.3-070's shape (§12.7): the fold step of input 2 (position 2) fails; positions 3 and 4
-	never run and nothing substitutes an operand."
+	"F-34.3-070's shape (§12.7): over the leaves 0, 1, 2, 3, 4 the node (2 3) — position 2 in
+	postorder — fails once the node (0 1) has run; the node pairing their results and the root
+	never run, and nothing substitutes an operand. The log records each node's right operand
+	under its left one."
 	| log failure |
 	log := SharedStorage size: 4 initial: nil.
-	failure := [ #(1 2 3 4) parallelFold: [ :acc :each |
-			log at: each put: acc.
-			each = 2 ifTrue: [ 1 / 0 ].
-			acc + each ] initial: 0 ]
+	failure := [ #(1 2 3 4) parallelReduceFixed: [ :a :b |
+			log at: a + 1 put: b.
+			a = 2 ifTrue: [
+				[ (log at: 1) isNil ] whileTrue: [ Processor yield ].
+				1 / 0 ].
+			a + b ] initial: 0 ]
 		on: ReductionFailure
 		do: [ :f | f return: f ].
-	self assert: #fold equals: failure kind.
+	self assert: #fixedTree equals: failure kind.
 	self assert: #(2) equals: failure positions.
-	self assert: 0 equals: (log at: 1).
-	self assert: 1 equals: (log at: 2).
-	self assert: (log at: 3) isNil.
-	self assert: (log at: 4) isNil
+	self assert: 1 equals: (log at: 1).
+	self assert: 3 equals: (log at: 3).
+	self assert: (log at: 2) isNil
 ]
 
 { #category : #tests }
@@ -75,9 +71,10 @@ ReductionTest >> testTreeFailuresAreOrderedInPostorder [
 
 { #category : #tests }
 ReductionTest >> testAnIntermediateMustCrossToItsConsumer [
-	"§12.6, F.6: an intermediate that may not cross to the next invocation fails its node."
+	"§12.6, F.6: an intermediate that may not cross to the node consuming it fails its node: over
+	the leaves 0, 1, 2 the node (0 1) answers a mutable OrderedCollection to the root."
 	| failure |
-	failure := [ #(1 2 3) parallelFold: [ :acc :each | OrderedCollection new ] initial: 0 ]
+	failure := [ #(1 2) parallelReduceFixed: [ :a :b | OrderedCollection new ] initial: 0 ]
 		on: ReductionFailure
 		do: [ :f | f return: f ].
 	self assert: #(1) equals: failure positions.
@@ -100,19 +97,18 @@ ReductionTest >> testTheRootMustCrossToTheInvoker [
 
 { #category : #tests }
 ReductionTest >> testACancelledNodeCancelsTheReduction [
-	"§12.7, F-34.3-070's cancelled leg: a node cancelled with its invoker cancels the reduction;
-	its dependents never run and the invoker ends cancelled."
+	"§12.7, F-34.3-070's cancelled leg: the node (2 3) holds until it is cancelled with its
+	invoker; the reduction is cancelled, its dependents never run and the invoker ends cancelled."
 	| log task outcome |
 	log := SharedStorage size: 4 initial: nil.
 	task := Task execute: [
-		#(1 2 3 4) parallelFold: [ :acc :each |
-			log at: each put: acc.
-			each = 2 ifTrue: [ [ true ] whileTrue: [ Processor yield ] ].
-			acc + each ] initial: 0 ].
-	[ (log at: 2) isNil ] whileTrue: [ Processor yield ].
+		#(1 2 3 4) parallelReduceFixed: [ :a :b |
+			log at: a + 1 put: b.
+			a = 2 ifTrue: [ [ true ] whileTrue: [ Processor yield ] ].
+			a + b ] initial: 0 ].
+	[ (log at: 3) isNil ] whileTrue: [ Processor yield ].
 	task cancel.
 	outcome := task observation awaitOutcome.
 	self assert: outcome isCancelled.
-	self assert: (log at: 3) isNil.
-	self assert: (log at: 4) isNil
+	self assert: (log at: 2) isNil
 ]

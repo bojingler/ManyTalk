@@ -479,9 +479,8 @@ materialised when its position is claimed (`Ledger::claim_positions`,
 `Process.invocation`, enters at `SafeCallable >> privateCallback:` and settles into its position:
 its result judged for the invoker and written into the result Array, its failure into the
 aggregate. The invoker joins in the same `StructuredJoin` frame as a task scope's owner.
-A reduction is the same operation with readiness: a fold's position takes the previous position's
-result, a fixed tree's node its two operands' (leaves from the input snapshot, `initial` first),
-and the settlement that brings a node its last operand pushes it onto the record's ready stack
+A reduction is the same operation with readiness: a fixed tree's node takes its two operands'
+results (leaves from the input snapshot, `initial` first), and the settlement that brings a node its last operand pushes it onto the record's ready stack
 and requests a driver when none is live.
 A transfer collection gives each position a private endpoint received by the invoking domain;
 its callbacks publish into escrow at their settlement, and the join hands every unit to the
@@ -565,6 +564,13 @@ signal `ProducerCancelled`, an ordinary failure carrying the producer's cancella
 unless the observer's own cancellation is pending, which wins. Structured joins and
 cancellation-only settlement keep delivering cancellation as control: a structured child is
 cancelled only through its operation's propagation, so that cancellation is the invoker's own.
+
+**No parallel sequential fold, slice A12 (ADR-018 amendment; Foundation §12.2 as revised on
+2026-10-19).** A fold whose every step depends on its predecessor's result has no parallelism:
+run as a reduction, it made one logical process per element and ran them one at a time. The
+baseline's reductions are the fixed tree and the associative contract, whose nodes combine
+independent operands; a sequential fold is `inject:into:` in the invoking process, the shape
+Level 0 is to speculate on (Part VI).
 
 ## 5. Transactions (ADR-006)
 

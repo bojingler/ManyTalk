@@ -2285,7 +2285,7 @@ fn run_invocations_in_parallel(workers: u32, stress: Option<u32>, k: i64) {
     );
     assert_eq!(
         s.int_until(
-            &format!("(1 to: {k}) parallelFold: [ :acc :i | acc + (i * 2) ] initial: 0"),
+            &format!("((1 to: {k}) parallelCollect: [ :i | i * 2 ]) parallelReduceFixed: [ :a :b | a + b ] initial: 0"),
             deadline()
         ),
         sum(k)

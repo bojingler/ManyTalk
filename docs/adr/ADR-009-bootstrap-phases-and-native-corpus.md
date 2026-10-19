@@ -79,7 +79,7 @@ remains the stage-0 compiler for the kernel and the oracle of the fixpoint test.
   predicates and sort blocks offered to parallel protocols are `SafeCallable`s; `TestRunner`,
   the parallel collection protocols and the web tools use `snapshotting:` explicitly.
 - **P4 Concurrency is structured inside the corpus.** `Collection` gains `parallelCollect:`,
-  `parallelDo:`, `parallelFold:`, `parallelReduceFixed:` and `parallelCollectTransfer:` with
+  `parallelDo:`, `parallelFold:` (withdrawn 2026-10-19, ADR-018), `parallelReduceFixed:` and `parallelCollectTransfer:` with
   authority plans (stage 4) and the kernel uses them; `TestRunner` runs one task per test under a
   `TaskScope` (M4; independent `Task`s with `awaitOutcome` as the M2 step); the web server runs a
   task per connection (M2) and an actor per listener and session (M3); the in-image compiler

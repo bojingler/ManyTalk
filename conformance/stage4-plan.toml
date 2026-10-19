@@ -293,9 +293,9 @@ id = "F-34.3-070"
 facility = "reductions"
 form = "sunit"
 package = "Conformance-Structured"
-blocked_by = ["reductions: the sequential fold and the fixed tree with readiness (ADR-018 F.6)", "cancellation of dependents without substitution (F.6, E.4)"]
+blocked_by = ["reductions: the fixed tree with readiness (ADR-018 F.6)", "cancellation of dependents without substitution (F.6, E.4)"]
 streams = ["WS-F3", "WS-D4"]
-assertion = "ConformanceCollectionTest: the fold node of input 2 holds until it is cancelled and the test cancels the fold's invoker; the fold delivers cancellation and its nodes received exactly 0->1 and 1->2 (inputs 3 and 4 never ran). Over the leaves 0 1 2 3 4 the tree node (2, 3) holds the same way in a fixed-tree and an associative reduction whose invokers the test cancels: both deliver cancellation, the node logged 2->3 only and every other node that ran received 0->1."
+assertion = "ConformanceCollectionTest: over the leaves 0 1 2 3 4 the tree node (2, 3) holds until it is cancelled in a fixed-tree and an associative reduction whose invokers the test cancels: both deliver cancellation, the node logged 2->3 only and every other node that ran received 0->1 (the sequential fold's leg was withdrawn with the fold, §12.2 as revised on 2026-10-19)."
 
 [[row]]
 id = "F-34.3-079"

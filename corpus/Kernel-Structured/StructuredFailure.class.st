@@ -2,16 +2,15 @@
 ADR-018 D.5), the abstract root of ScopeFailure, CollectionFailure and ReductionFailure, which the
 runtime instantiates when it delivers a failed outcome. I am an Error and not resumable.
 
-- kind: the operation, #scope, #collect, #do, #collectTransfer, #fold, #fixedTree or
-  #associative;
+- kind: the operation, #scope, #collect, #do, #collectTransfer, #fixedTree or #associative;
 - failures: the retained child failures as FailureDescriptions — a minimal record, where
   nothing could be described (§27.6.4), as a #minimal one answering its reason and origin, as a
   Future's observation presents it — ordered by position, at most K = 16: the earliest in
   aggregation order are kept however the failures arrive, the others only counted (§27.6.6); a
   scope's repeated joins share one Array;
 - positions: each retained failure's position, parallel to failures, 1-based as at: — the n-th
-  fork of the scope, input position n of the receiver, the fold step of input n, or the n-th
-  node of the tree in left-to-right postorder;
+  fork of the scope, input position n of the receiver, or the n-th node of the tree in
+  left-to-right postorder;
 - operationFailures: the failures of the operation itself — its admission, an invocation's
   materialisation, a transfer collection's handoff — as #minimal FailureDescriptions (their
   reason #applicationExhaustion or #resultAssemblyExhaustion), kept apart from child failures
@@ -36,8 +35,8 @@ Class {
 
 { #category : #accessing }
 StructuredFailure >> kind [
-	"The structured operation that failed (#scope, #collect, #do, #collectTransfer, #fold,
-	#fixedTree or #associative)."
+	"The structured operation that failed (#scope, #collect, #do, #collectTransfer, #fixedTree
+	or #associative)."
 	^ kind
 ]
 
@@ -51,7 +50,7 @@ StructuredFailure >> failures [
 { #category : #accessing }
 StructuredFailure >> positions [
 	"The 1-based position of each retained child failure, parallel to failures: the n-th fork,
-	input n, the fold step of input n, the n-th tree node in left-to-right postorder."
+	input n, the n-th tree node in left-to-right postorder."
 	^ positions ifNil: [ #() ]
 ]
 

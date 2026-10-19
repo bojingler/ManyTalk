@@ -149,7 +149,7 @@ fn failure_class(kind: ScopeKind) -> usize {
     match kind {
         ScopeKind::Forks => w::SCOPE_FAILURE,
         ScopeKind::Collect | ScopeKind::Do | ScopeKind::CollectTransfer => w::COLLECTION_FAILURE,
-        ScopeKind::Fold | ScopeKind::FixedTree | ScopeKind::Associative => w::REDUCTION_FAILURE,
+        ScopeKind::FixedTree | ScopeKind::Associative => w::REDUCTION_FAILURE,
     }
 }
 
@@ -1919,7 +1919,7 @@ impl Interpreter {
             ScopeKind::Forks => process.frames[index].receiver,
             ScopeKind::Collect | ScopeKind::CollectTransfer => results,
             ScopeKind::Do => receiver,
-            ScopeKind::Fold | ScopeKind::FixedTree | ScopeKind::Associative => {
+            ScopeKind::FixedTree | ScopeKind::Associative => {
                 rt_slot(heap, results, count.saturating_sub(1) as usize)?
             }
         })
@@ -2204,7 +2204,7 @@ impl Interpreter {
             }
         }
         // Positions are 1-based, as the receiver's and the result's `at:` (the first fork, the
-        // first input, the fold step of the first input, the first node in postorder is 1).
+        // first input, the first node in postorder is 1).
         for (i, entry) in child_entries.iter().take(failures).enumerate() {
             rt_set_slot(
                 heap,
@@ -2251,7 +2251,7 @@ fn kind_noun(kind: ScopeKind) -> &'static str {
     match kind {
         ScopeKind::Forks => "task scope",
         ScopeKind::Collect | ScopeKind::Do | ScopeKind::CollectTransfer => "parallel collection",
-        ScopeKind::Fold | ScopeKind::FixedTree | ScopeKind::Associative => "parallel reduction",
+        ScopeKind::FixedTree | ScopeKind::Associative => "parallel reduction",
     }
 }
 
@@ -2294,8 +2294,9 @@ pub fn prim_collection_run(
 }
 
 /// `Collection >> privateReduce: aBlock initial: anObject structure: aSymbol plan: aPlanOrNil`
-/// and `ValueSequence`'s (`reductionRun`, ADR-018 F.6): `#fold`, `#fixedTree` or `#associative`
-/// (the fixed tree in M4).
+/// and `ValueSequence`'s (`reductionRun`, ADR-018 F.6): `#fixedTree` or `#associative` (the fixed
+/// tree in M4). The sequential fold was withdrawn from the baseline (§12.2 as revised on
+/// 2026-10-19): an ordinary `inject:into:` is the fold.
 pub fn prim_reduction_run(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -2309,9 +2310,7 @@ pub fn prim_reduction_run(
         return Ok(PrimResult::Fail);
     }
     let structure = call.arg(process, 2);
-    let kind = if symbol_is(heap, structure, b"fold") {
-        ScopeKind::Fold
-    } else if symbol_is(heap, structure, b"fixedTree") {
+    let kind = if symbol_is(heap, structure, b"fixedTree") {
         ScopeKind::FixedTree
     } else if symbol_is(heap, structure, b"associative") {
         ScopeKind::Associative
@@ -2321,7 +2320,7 @@ pub fn prim_reduction_run(
             process,
             call,
             global_names::INVALID_ARGUMENT,
-            "a parallel reduction's structure is #fold, #fixedTree or #associative",
+            "a parallel reduction's structure is #fixedTree or #associative",
         );
     };
     admit_operation(interp, heap, process, call, kind, Some(1), 3)
@@ -2467,7 +2466,6 @@ fn admit_operation(
     }
     let count = n as u32;
     let topology = match kind {
-        ScopeKind::Fold => Topology::fold(count),
         ScopeKind::FixedTree | ScopeKind::Associative => Topology::fixed_tree(count),
         _ => Topology::collection(count),
     };
@@ -3509,10 +3507,7 @@ impl Interpreter {
         {
             let view = &op.view;
             let results = match view.kind {
-                ScopeKind::Collect
-                | ScopeKind::Fold
-                | ScopeKind::FixedTree
-                | ScopeKind::Associative => view.results,
+                ScopeKind::Collect | ScopeKind::FixedTree | ScopeKind::Associative => view.results,
                 _ => Oop::NULL,
             };
             if results.is_reference() {

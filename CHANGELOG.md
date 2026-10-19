@@ -1342,6 +1342,15 @@ once 0.1.0 is cut at milestone M7.
   `ExampleContext` and `ConformanceTreeBuilder`. The matrix keeps the withdrawn rows' identifiers
   with the status `withdrawn`: F-34.3-095, F-34.3-140, F-34.3-141, F-34.3-158, F-34.3-159,
   E-33.6-13, E-33.6-27, E-33.6-28, R-4.22.11-01 and R-4.22.12.5-01.
+- The parallel sequential fold (slice A12; Foundation §12.2 as revised on 2026-10-19; ADR-018
+  amendment "no parallel sequential fold"; roadmap D26): `parallelFold:initial:` and
+  `parallelFold:initial:under:` on `Collection` and `ValueSequence`, the reduction structure
+  `#fold` of `reductionRun`, `ScopeKind::Fold` and `Topology::fold` in `mt-ledger` and the `#fold`
+  kind of `StructuredFailure`; `ReductionTest >> testAFoldCombinesInInputOrder` and
+  `ConformanceCollectionTest >> testACancelledFoldNodeSubstitutesNothing`. A fold whose every step
+  depends on its predecessor's result is `inject:into:`. The fold's other tests — a failed and a
+  cancelled node, an intermediate judged for its consumer, a reduction under a read-only and
+  under a sequential plan — use the fixed tree; F-34.3-070 keeps its tree test.
 
 ### Fixed
 
@@ -1602,3 +1611,10 @@ once 0.1.0 is cut at milestone M7.
   across it `TransactionBoundaryError`), cancellation continuing outward, invalidation recovered
   at least by retrying the outer attempt, `atomic:` outside a transaction. §34.3 gained F-34.3-219
   to F-34.3-223 (stage 6, built in M6a; roadmap D24).
+- 2026-10-19 (ninth revision, drafted after the owner's review of `parallelFold:`, approved by
+  them): no parallel sequential fold. §12.2 withdraws the sequential-fold contract and keeps its
+  number: a recurrence whose every step depends on its predecessor's result has no parallelism,
+  so it is an ordinary sequential fold such as `inject:into:`, evaluated in the invoking process,
+  on which Level 0 may speculate (Part VI). §12.5 and §12.7 lose the fold's order inside a
+  transaction, its outcome column and its aggregation order. No §34.3 bullet changed (roadmap
+  D26).

@@ -1026,7 +1026,7 @@ pub mod structured_failure {
     pub const SIGNAL_CONTEXT: usize = super::exception_object::SIGNAL_CONTEXT;
     /// `cause`: the body's error of a scope failure at exit (§10.8), or `nil`.
     pub const CAUSE: usize = super::exception_object::CAUSE;
-    /// Symbol: the operation kind (`#scope`, `#collect`, `#do`, `#collectTransfer`, `#fold`,
+    /// Symbol: the operation kind (`#scope`, `#collect`, `#do`, `#collectTransfer`,
     /// `#fixedTree`, `#associative`).
     pub const KIND: usize = 3;
     /// Array of the retained child failures (`FailureDescription`s or packed minimal records),

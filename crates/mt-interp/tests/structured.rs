@@ -288,7 +288,7 @@ fn structured_operations_survive_collector_stress() {
         1
     );
     assert_eq!(
-        s.int("(1 to: 6) parallelFold: [ :a :b | a * 2 + b ] initial: 1"),
-        184, // ((((((1·2 + 1)·2 + 2)·2 + 3)·2 + 4)·2 + 5)·2 + 6
+        s.int("(1 to: 6) inject: 1 into: [ :a :b | a * 2 + b ]"),
+        184, // ((((((1·2 + 1)·2 + 2)·2 + 3)·2 + 4)·2 + 5)·2 + 6: the fold is sequential (§12.2)
     );
 }

@@ -11,7 +11,8 @@ at M4's close", which also records the decisions on the streams' questions). Its
 amendments of 2026-10-19 are accepted as built (owner approval 2026-10-19: "ADR-018 (as in file
 ADR-018-m4-structured-execution-runtime-interfaces.md) approved"): "Amendment: default allocation
 leases and redelegation without a depth", which changes C.1–C.5, C.7 and G.3, and "Amendment:
-scoped results observed per fork", which changes E.7.
+scoped results observed per fork", which changes E.7. "Amendment: no parallel sequential fold",
+which changes F.1 and F.6, is accepted as built (owner approval 2026-10-19: "D25, D26, ADR-011-A11 and ADR-018-A12 approved").
 Date: 2026-10-18
 Spec: §4.7–4.8 and §4.11 (borrowing and the minimum protocol), §4.13.4 (disjointness),
 §4.15–4.16 (ordinary grants: requests, establishment, exclusive and read-only borrows,
@@ -878,7 +879,7 @@ offered in M4.
 | map | `parallelCollect: aBlock` | `parallelCollect: aBlock under: aPlan` | an Array in input-position order (§11.4) |
 | iterate | `parallelDo: aBlock` | `parallelDo:under:` | the receiver (§11.6 "corpus-defined successful completion value") |
 | transfer map | `parallelCollectTransfer: aBlock` | `parallelCollectTransfer:under:` | an Array of the claimed roots (§11.9) |
-| sequential fold | `parallelFold: aBlock initial: v` | `parallelFold:initial:under:` | the final accumulator (§12.2) |
+| sequential fold | `parallelFold: aBlock initial: v` | `parallelFold:initial:under:` | the final accumulator (§12.2) — *withdrawn 2026-10-19, see "Amendment: no parallel sequential fold"* |
 | fixed tree | `parallelReduceFixed: aBlock initial: v` | `parallelReduceFixed:initial:under:` | the root (§12.3) |
 | associative | `parallelReduce: aBlock initial: v` | `parallelReduce:initial:under:` | the selected tree's root (§12.4) |
 
@@ -969,6 +970,8 @@ promoted, independent of the worker count); the associative contract selects the
 order trivial for M6 (the runtime may later regroup within the contract). A cancelled or failed
 node makes its dependents unrunnable: they settle cancelled, nothing substitutes `initial` or an
 operand (§12.7; F-34.3-070), and failures aggregate in fold position or left-to-right postorder.
+*Amended 2026-10-19 ("Amendment: no parallel sequential fold"):* the fold and its readiness rule
+are withdrawn; failures aggregate in left-to-right postorder.
 A mutable accumulator uses `sequential:` lending (§12.6). Node results wait in a
 runtime-protected Array, never in fresh storage (C.2); the final value is answered, not stored,
 and passes `validate_result` as a collection's result does (F.4).
@@ -4416,3 +4419,62 @@ tests passed 1000 seeds in 47 s; the Rust rows and the companion passed with
 `MANYTALK_GC_STRESS`, in reference mode at 3 and over 20 parallel seeds at 3 and at 7, as does
 the GC-stress selection of slice A9; the seed-7 scheduler trace is unchanged.
 
+## Amendment: no parallel sequential fold (Accepted, 2026-10-19)
+
+Status: Accepted as built (owner approval 2026-10-19: "D25, D26, ADR-011-A11 and ADR-018-A12 approved"). Built as the integrator's slice
+A12 after the owner's review of `parallelFold:` (2026-10-19: "let’s remove it from the baseline.
+Level 0 will rather try on a inject:into:") and the Foundation revision drafted with it, which
+the owner approved in the same words (§12.2, §12.5, §12.7; no §34.3 bullet changed).
+
+**Context.** F.6 built §12.2's sequential fold as a reduction whose invocation *i* + 1 is ready
+when *i* has settled: one logical process per element, each started only after its predecessor,
+the accumulator judged at every step (§12.6). The recurrence has no available parallelism, so
+the operation paid a structured child per element — admission, a process, boundary validation,
+settlement — for an order that `inject:into:` gives in the invoking process for nothing, and §12.2
+itself warned that it was not equivalent to an ordinary fold. Speculating on such a fold is Level
+0's business (Part VI), where the ordinary fold is the reference.
+
+**Decision (F.1 and F.6 as amended).**
+
+- `parallelFold:initial:` and `parallelFold:initial:under:` are not defined on `Collection` or
+  `ValueSequence`; `reductionRun` accepts the structures `#fixedTree` and `#associative` only
+  and fails into its method body for anything else ("a parallel reduction's structure is
+  #fixedTree or #associative").
+- `mt-ledger` loses `ScopeKind::Fold` and `Topology::fold`; `Topology::collection(n).chained()`
+  stays (sequential lending of a collection or tree). `StructuredFailure >> kind` no longer
+  answers `#fold`, nor `positions` a fold step.
+- `ConformanceStructuredCase >> emptyOperation:` (F-34.3-079's helper) runs the six remaining
+  kinds: the five operations and the scope.
+
+**Consequences.** A program that wants a sequential fold writes `inject:into:`; one that wants
+parallelism writes an associative or a fixed-tree reduction, or restructures the recurrence. A
+mutable accumulator threaded through a fold is ordinary sequential code. No layout changes:
+`ScopeKind` and `Topology` are runtime-internal, and no image holds a live reduction (A7).
+
+### Implementation notes (slice A12, integrator, 2026-10-19)
+
+- **Rust.** `mt-ledger::scopes` (the variant, the topology and three tests adapted — the
+  sequential-run and failure-cancellation tests use a chained collection), `mt-interp::structured`
+  (the structure names), `mt-compiler::plans` (`STRUCTURED` has seven selectors; its lint test
+  uses `parallelReduceFixed:`), `mt-core::layout` (a comment), and the interpreter's tests (an
+  `inject:into:` and a tree over `parallelCollect:`).
+- **Corpus.** The four methods; the comments of `Collection >> privateReduce:…`,
+  `StructuredFailure`, `ReductionFailure`, `RuntimeDiagnostics >> scopes`, `Kernel-Structured`'s
+  package, `PRIMITIVES.md` and the corpus README; `ConformanceStructuredCase`'s empty operations.
+- **Tests.** `ReductionTest`: the fold's own test removed, and the failed-node, intermediate and
+  cancelled-node tests over the leaves 0 1 2 3 4 of a fixed tree (the failed node waits until the
+  node (0 1) has run, so that both executors see the same log); `StructuredPlanTest`'s reduction
+  plans over a fixed tree, the sequential plan logging the nodes' right operands 1, 3, 5, 4 in
+  postorder; `ParallelCollectionTest` loses its fold line; `ConformanceCollectionTest` its fold
+  test for F-34.3-070, whose tree test stays.
+
+**Verification** (the M4 Max, other sessions open, one-minute load 3.2–5.0). The whole suite is
+907 tests, 879 passing and 28 skipped, under each executor, all 907 passing in the
+fault-injection build. The stage-4 gate: the soak selection — 518 tests, 490 passing and 28
+skipped — passed 1000 parallel seeds in 855 s with a 230 MB peak and a clean ledger watch; the
+fault-injection build's 78 tests passed 1000 seeds in 46 s; the Rust rows passed with
+`MT_SOAK_SEEDS=1000`. The dry run passed with all 184 rows of stages 1 to 4 at `--require-soak
+1000`. `ReductionTest`, `StructuredPlanTest`, `ParallelCollectionTest` and
+`ConformanceCollectionTest` pass 300 seeds of each executor and, under `MANYTALK_GC_STRESS`, in
+reference mode at 3 and over 20 parallel seeds at 3 and at 7; the seed-7 scheduler trace is
+unchanged.

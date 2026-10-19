@@ -4696,28 +4696,11 @@ Changing physical chunks does not change the selected logical structure.
 
 The baseline never duplicates or drops an application callback merely because an algebraic identity appears applicable. Such elimination requires observational equivalence.
 
-### 12.2 Sequential-fold value contract
+### 12.2 Sequential folds
 
-For:
+The baseline provides no parallel operation for a fold whose every step depends on its predecessor’s result. Such a recurrence has no available parallelism. It is an ordinary sequential fold, such as `inject:into:`, evaluated in the invoking logical process; Level 0 may speculate on it (Part VI).
 
-```smalltalk
-collection parallelFold: block initial: initial
-```
-
-the logical recurrence is:
-
-```text
-accumulator₀ = initial
-accumulatorᵢ₊₁ = block(accumulatorᵢ, inputᵢ)
-```
-
-There is one combining invocation per input position.
-
-Empty input returns `initial` without invoking the block.
-
-Each invocation still has its own logical process. This is not full equivalence to an ordinary fold executing all callbacks in the caller’s process.
-
-Parallel execution is permitted only when it preserves the declared combining dependencies and observations.
+The reductions of §§12.3–12.4 combine independent operands.
 
 ### 12.3 Fixed-tree reduction
 
@@ -4764,7 +4747,6 @@ The runtime need not prove arbitrary user assertions. Violating an asserted alge
 
 Inside a transaction:
 
-- a sequential fold uses fold order;
 - a tree reduction uses left-to-right postorder of its selected logical tree;
 - an algebraic reduction first selects a permitted logical tree, then uses that tree’s declared order.
 
@@ -4793,20 +4775,19 @@ A dependent node that cannot execute because a required predecessor did not succ
 
 An established combining failure or cancellation requests cancellation of unfinished invocations. All accepted invocations settle before the reduction delivers its outcome.
 
-| Conditions after settlement | Sequential-fold contract | Fixed-tree contract | Algebraically parallel contract |
-|---|---|---|---|
-| One or more combining failures | Signal reduction failure | Signal reduction failure | Signal reduction failure |
-| Operation-level failure | Signal reduction failure | Signal reduction failure | Signal reduction failure |
-| No failure; enclosing cancellation accepted | Deliver cancellation | Deliver cancellation | Deliver cancellation |
-| No failure or accepted enclosing cancellation; required invocation cancelled | Deliver cancellation | Deliver cancellation | Deliver cancellation |
-| All required invocations succeed | Return final accumulator | Return root result | Return selected tree’s root result |
-| Empty input; no failure or accepted cancellation | Return `initial` | Return `initial` | Return the contract’s empty-input result |
+| Conditions after settlement | Fixed-tree contract | Algebraically parallel contract |
+|---|---|---|
+| One or more combining failures | Signal reduction failure | Signal reduction failure |
+| Operation-level failure | Signal reduction failure | Signal reduction failure |
+| No failure; enclosing cancellation accepted | Deliver cancellation | Deliver cancellation |
+| No failure or accepted enclosing cancellation; required invocation cancelled | Deliver cancellation | Deliver cancellation |
+| All required invocations succeed | Return root result | Return selected tree’s root result |
+| Empty input; no failure or accepted cancellation | Return `initial` | Return the contract’s empty-input result |
 
 Failure rows take precedence over cancellation rows.
 
 Failure aggregation uses:
 
-- fold position for sequential folds;
 - left-to-right postorder for fixed-tree reductions;
 - the selected logical tree’s declared order for algebraically parallel reductions.
 

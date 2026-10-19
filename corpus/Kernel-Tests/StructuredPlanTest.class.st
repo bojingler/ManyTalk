@@ -202,7 +202,7 @@ StructuredPlanTest >> testAnEmptyOperationChecksWhatItsPlanDeclares [
 		self should: [ input parallelCollect: [ :i | counter ] ] raise: InvalidCapture ].
 	self assert: #() equals: (#() parallelCollect: [ :i | i ] under: (BorrowRequest exclusive: gone)).
 	self assert: #() equals: (#() parallelDo: [ :i | i ] under: (BorrowRequest readOnly: gone)).
-	self assert: 7 equals: (#() parallelFold: [ :a :b | a + b ] initial: 7 under: (BorrowRequest readOnly: gone)).
+	self assert: 7 equals: (#() parallelReduceFixed: [ :a :b | a + b ] initial: 7 under: (BorrowRequest readOnly: gone)).
 	self assert: #() equals: (#() parallelDo: [ :i | i ] under: (AllocationRequest into: sealed named: #growth)).
 	self assert: #() equals: (#() parallelCollect: [ :i | i ] under: (BorrowRequest exclusiveEach: #())).
 	self assert: #() equals: (#() parallelCollect: [ :i | counter ] under: #(counter) asCapturePlan).
@@ -300,8 +300,9 @@ StructuredPlanTest >> testAnInvocationThatCannotStartReturnsThePlansLeases [
 { #category : #tests }
 StructuredPlanTest >> testAReductionTakesItsPlan [
 	"ADR-018 F.6, B.7: a reduction's invocations read a footprint lent read-only to the whole
-	operation, and a fold lends a shared storage sequentially — each step in fold order holding it
-	alone; every lease returns when the reduction answers."
+	operation, and a fixed tree lends a shared storage sequentially — each node in left-to-right
+	postorder holding it alone: over the leaves 0, 1, 2, 3, 4 the nodes' right operands are 1, 3,
+	5 (the node (2 3)'s result) and 4; every lease returns when the reduction answers."
 	| region data cells control shared before |
 	region := OwnedRegion create.
 	data := region allocateDuring: [ Array with: 10 ].
@@ -309,14 +310,14 @@ StructuredPlanTest >> testAReductionTakesItsPlan [
 	control := SharedStorage managedSize: 1 initial: 0.
 	shared := control readWrite.
 	before := self liveLeases.
-	self assert: 65 equals: ((1 to: 5) parallelFold: [ :acc :x | acc + x + (data at: 1) ] initial: 0 under: (BorrowRequest readOnly: cells)).
+	self assert: 65 equals: ((1 to: 5) parallelReduceFixed: [ :a :b | a + b + (data at: 1) ] initial: 0 under: (BorrowRequest readOnly: cells)).
 	self assert: 21 equals: ((1 to: 6) parallelReduce: [ :a :b | a + b ] initial: 0 under: (BorrowRequest readOnly: cells)).
 	self
 		assert: 10
 		equals: ((1 to: 4)
-			parallelFold: [ :acc :x | shared at: 1 put: (shared at: 1) * 10 + x. acc + x ]
+			parallelReduceFixed: [ :a :b | shared at: 1 put: (shared at: 1) * 10 + b. a + b ]
 			initial: 0
 			under: (BorrowRequest sequential: control footprint)).
-	self assert: 1234 equals: (shared at: 1).
+	self assert: 1354 equals: (shared at: 1).
 	self assert: before equals: self liveLeases
 ]

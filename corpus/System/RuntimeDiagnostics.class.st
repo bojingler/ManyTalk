@@ -171,8 +171,8 @@ RuntimeDiagnostics class >> leases [
 RuntimeDiagnostics class >> scopes [
 	"Diagnostics of the live structured operations (spec §31; ADR-018 K): a read-only Array of
 	read-only rows { kind. state. ownerPid. positions. unsettled. cancelled }, one per live task
-	scope, collection or reduction — kind #scope, #collect, #do, #collectTransfer, #fold,
-	#fixedTree or #associative; state #open, #settling, #settled or #exited; the owner's pid; the
+	scope, collection or reduction — kind #scope, #collect, #do, #collectTransfer, #fixedTree
+	or #associative; state #open, #settling, #settled or #exited; the owner's pid; the
 	positions, the members not settled yet, and whether the operation was cancelled. Counts and
 	pids only, never contents (WS-F3; the web tools show it under diag.grants)."
 	<primitive: #scopesSnapshot>

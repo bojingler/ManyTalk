@@ -6,9 +6,10 @@ reach it as its ChildAuthority, and one aggregate outcome — failure over cance
 success (§8.9, §10.5) — is delivered by join and at exit as a ScopeFailure, CollectionFailure or
 ReductionFailure (StructuredFailure, at most K = 16 retained failures by position, §27.6.6), or as
 outcome-mediated cancellation (§8.8). The parallel operations of Collection and ValueSequence —
-parallelCollect:, parallelDo:, parallelCollectTransfer:, parallelFold:initial:,
-parallelReduceFixed:initial:, parallelReduce:initial:, each with an under: form taking one plan
-(ADR-013) — are extensions here, beside the scope they share.
+parallelCollect:, parallelDo:, parallelCollectTransfer:, parallelReduceFixed:initial:,
+parallelReduce:initial:, each with an under: form taking one plan (ADR-013) — are extensions
+here, beside the scope they share. There is no parallel sequential fold (§12.2 as revised on
+2026-10-19): a fold whose every step depends on its predecessor is inject:into:.
 
 Slice M4.0 (ADR-018 A.6) laid the classes down with every primitive failing into its method
 body; WS-F3's round 1 runs task scopes — forks, joins, the exit protocol and its boundary, outcome

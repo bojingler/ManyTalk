@@ -74,7 +74,6 @@ ParallelCollectionTest >> testAnIntervalIsEnumeratedInItsDoOrder [
 	self assert: #(1 4) equals: ((1 to: 6 by: 3) parallelCollect: [ :i | i ]).
 	self assert: #() equals: ((5 to: 1) parallelCollect: [ :i | i ]).
 	self assert: { 1. 3 / 2. 2 } equals: ((1 to: 2 by: 1 / 2) parallelCollect: [ :i | i ]).
-	self assert: 5050 equals: ((1 to: 100) parallelFold: [ :a :b | a + b ] initial: 0).
 	self assert: 210 equals: ((1 to: 20) parallelReduceFixed: [ :a :b | a + b ] initial: 0)
 ]
 

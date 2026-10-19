@@ -38,18 +38,6 @@ ValueSequence >> parallelCollectTransfer: aBlock under: aPlan [
 ]
 
 { #category : #'*Kernel-Structured' }
-ValueSequence >> parallelFold: aBlock initial: anObject [
-	"As Collection >> parallelFold:initial:."
-	^ self privateReduce: aBlock initial: anObject structure: #fold plan: nil
-]
-
-{ #category : #'*Kernel-Structured' }
-ValueSequence >> parallelFold: aBlock initial: anObject under: aPlan [
-	"As Collection >> parallelFold:initial:under:."
-	^ self privateReduce: aBlock initial: anObject structure: #fold plan: (TaskScope plan: aPlan for: #collection)
-]
-
-{ #category : #'*Kernel-Structured' }
 ValueSequence >> parallelReduceFixed: aBlock initial: anObject [
 	"As Collection >> parallelReduceFixed:initial:."
 	^ self privateReduce: aBlock initial: anObject structure: #fixedTree plan: nil

@@ -11,7 +11,7 @@
 //!   forks join it one by one ([`crate::Ledger::accept_fork`], Companion §4.2), or a collection's
 //!   or reduction's, whose every position is an obligation from admission on (Companion §4.4)
 //!   with the [`Topology`] that says what each invocation combines and when it becomes ready
-//!   (F.6: a fold's invocation i + 1 after i, a fixed tree's node after its two operands).
+//!   (F.6: a fixed tree's node after its two operands).
 //! - **Settlement** ([`crate::Ledger::settle_member`], inside the executor's `NoAllocZone`,
 //!   D.3): the member's position state, a failure inserted into the [`Aggregate`] by position
 //!   (§27.6.6: the earliest K = 16 entries in aggregation order are retained however the failures
@@ -106,8 +106,6 @@ pub enum ScopeKind {
     Do,
     /// `parallelCollectTransfer:` (§11.9).
     CollectTransfer,
-    /// `parallelFold:initial:` (§12.2).
-    Fold,
     /// `parallelReduceFixed:initial:` (§12.3).
     FixedTree,
     /// `parallelReduce:initial:` (§12.4; the fixed tree in M4, F.6).
@@ -122,7 +120,6 @@ impl ScopeKind {
             ScopeKind::Collect => "collect",
             ScopeKind::Do => "do",
             ScopeKind::CollectTransfer => "collectTransfer",
-            ScopeKind::Fold => "fold",
             ScopeKind::FixedTree => "fixedTree",
             ScopeKind::Associative => "associative",
         }
@@ -130,10 +127,7 @@ impl ScopeKind {
 
     /// Whether the operation is a reduction (§12), whose positions combine operands.
     pub const fn is_reduction(self) -> bool {
-        matches!(
-            self,
-            ScopeKind::Fold | ScopeKind::FixedTree | ScopeKind::Associative
-        )
+        matches!(self, ScopeKind::FixedTree | ScopeKind::Associative)
     }
 }
 
@@ -378,8 +372,8 @@ impl Aggregate {
 /// F.2, F.6), fixed at admission: per position its operands — `LEAF | k` for element `k` of the
 /// input Array, `j` for the result of position `j`, [`NO_POSITION`] for none — and the position
 /// that consumes its result. A position is ready once every operand that is a result is there.
-/// Positions are the aggregation order: input positions for a collection, fold positions for a
-/// fold, left-to-right postorder for a tree (§12.7).
+/// Positions are the aggregation order: input positions for a collection, left-to-right
+/// postorder for a tree (§12.7).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Topology {
     /// Per position, its two operands.
@@ -431,27 +425,6 @@ impl Topology {
         Topology {
             chained: true,
             ..self
-        }
-    }
-
-    /// A sequential fold over `count` inputs (§12.2): the input Array holds `initial` and then the
-    /// elements, position `i` combines the accumulator — `initial` for position 0, the result of
-    /// position `i − 1` otherwise — with input element `i`, and its result is position `i + 1`'s
-    /// accumulator.
-    pub fn fold(count: u32) -> Topology {
-        let operands = (0..count)
-            .map(|i| {
-                let accumulator = if i == 0 { LEAF } else { i - 1 };
-                [accumulator, LEAF | (i + 1)]
-            })
-            .collect();
-        let consumer = (0..count)
-            .map(|i| if i + 1 < count { i + 1 } else { NO_POSITION })
-            .collect();
-        Topology {
-            operands,
-            consumer,
-            chained: false,
         }
     }
 
@@ -1580,13 +1553,6 @@ mod tests {
         let collect = Topology::collection(3);
         assert_eq!(collect.len(), 3);
         assert!((0..3).all(|p| collect.pending_of(p) == 0));
-        // A fold: one invocation per input, each after its predecessor.
-        let fold = Topology::fold(3);
-        assert_eq!(
-            fold.operands,
-            vec![[LEAF, LEAF | 1], [0, LEAF | 2], [1, LEAF | 3]]
-        );
-        assert_eq!(fold.consumer, vec![1, 2, NO_POSITION]);
         // The fixed tree over initial, a, b, c, d (§12.3): ((i a)(b c)) d → nodes in postorder:
         // 0 = (i a), 1 = (b c), 2 = (0 1), 3 = (2 d).
         let tree = Topology::fixed_tree(4);
@@ -1781,18 +1747,11 @@ mod tests {
     #[test]
     fn a_chained_collection_runs_its_positions_one_at_a_time() {
         // ADR-018 B.7 (WS-F3.6): a sequential lending chains a collection's positions — each is
-        // ready once its predecessor succeeded — and leaves a fold, already chained by its
-        // accumulator, as it was.
+        // ready once its predecessor succeeded.
         let chained = Topology::collection(3).chained();
         assert_eq!(
             (0..3).map(|p| chained.pending_of(p)).collect::<Vec<_>>(),
             vec![0, 1, 1]
-        );
-        let fold = Topology::fold(3).chained();
-        assert_eq!(
-            (0..3).map(|p| fold.pending_of(p)).collect::<Vec<_>>(),
-            vec![0, 1, 1],
-            "the accumulator is the predecessor already"
         );
         let ledger = Ledger::new(Capacities::default());
         let mut reservation = ledger.reserve(ONE_SCOPE).unwrap();
@@ -1852,11 +1811,14 @@ mod tests {
 
     #[test]
     fn a_failure_cancels_the_unstarted_and_wakes_the_running() {
-        // Companion §4.5, E.4: a fold's position 0 fails; position 1 and 2 never start and settle
-        // cancelled; the failure is recorded at its position.
+        // Companion §4.5, E.4: position 0 of a chained collection fails; position 1 and 2 never
+        // start and settle cancelled; the failure is recorded at its position.
         let ledger = Ledger::new(Capacities::default());
         let mut reservation = ledger.reserve(ONE_SCOPE).unwrap();
-        let idx = ledger.accept_scope(&mut reservation, init(ScopeKind::Fold, Topology::fold(3)));
+        let idx = ledger.accept_scope(
+            &mut reservation,
+            init(ScopeKind::Do, Topology::collection(3).chained()),
+        );
         drop(reservation);
         let mut out = [0u32; 4];
         assert_eq!(ledger.claim_positions(idx, &mut out), 1, "only the first");
