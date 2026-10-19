@@ -244,6 +244,16 @@ The hooks as built on 2026-10-18:
   orecs of region 0 and the padding of frequently written class-side state (part of 1), and
   handler interception at the abort boundary (part of 3), with M5.
 
+## Note (2026-10-19): the rule is now the specification's
+
+"Instrumentation follows authority" (above) is the Foundation's own design since the revision of
+2026-10-19 (§3.4.1, roadmap D29): the classes of storage and the protocol each requires, the class
+fixed per attempt, lent storage keeping its class within closed-child families, "should not"
+instrument owner-only storage beyond rollback coverage, Level 0 excluded. M5's design round builds
+against it; the matrix row R-3.4.1-01 (stage 5) is checked in the Rust harness: an owner-only
+access inside an attempt records rollback state and no read-set or conflict entry, a shared access
+both.
+
 ## Note (2026-10-19): specification revisions for M5's and M6's design rounds
 
 The Foundation revisions of 2026-10-19 add baseline facilities whose design rounds are M5's

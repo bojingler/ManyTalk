@@ -84,6 +84,11 @@ SEEDED = [
      "Required partitioned-initialization example with temporary disjoint ranges, including rejection "
      "of an out-of-range access by one callback",
      r"^### 4\.23\.9 "),
+    ("R-3.4.1-01", "instrumentation",
+     "Instrumentation follows authority: inside a transaction attempt, an access to owner-only "
+     "storage records rollback state and no read-validation or conflict-detection entry, while an "
+     "access to shared storage records both (Rust harness)",
+     r"^#### 3\.4\.1 "),
     ("R-33.5-01", "normative-examples",
      "Transfer-result construction helper TransferResult build: creates a fresh region, executes "
      "locally under its allocation domain, seals a transfer unit, is forbidden in transactions",

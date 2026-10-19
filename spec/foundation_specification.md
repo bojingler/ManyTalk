@@ -650,7 +650,24 @@ Transactions are serializable with respect to:
 - other transactions;
 - ordinary managed-memory operations at their defined access units.
 
-Ownership and compiler analysis may eliminate instrumentation only when this guarantee is preserved.
+#### 3.4.1 Instrumentation follows authority
+
+The ownership model of §4 is the baseline’s mechanism for confining transactional instrumentation. Conflict detection, read validation, and the participation of ordinary accesses in the isolation protocol are required only for locations over which more than one execution can hold access authority at once. Every location written inside a transaction remains covered by rollback (§16.2).
+
+| Storage | Executions that can hold access authority (§4) | Inside a transaction | Ordinary access |
+|---|---|---|---|
+| Deeply immutable values (§1); constant bindings and bound write-once bindings (§4.9.1) | None writes | No tracking | No isolation protocol |
+| Process-owned storage; dynamic and process-local bindings (§§6.3–6.4); lexical cells (§6.8.5); allocations of the attempt | Its owner, or one exclusive borrower or allocation-lease holder while the owner’s access is suspended (§§4.15–4.16, §4.21) | Rollback coverage only: prior contents are recorded, for example in an undo log; no read validation and no conflict detection | No isolation protocol |
+| Actor-owned storage (§14) | The actor’s active turn | Rollback coverage only | No isolation protocol |
+| Shared storage (§4.14); objects of shared regions (§4.14.5); mutable global and class-side bindings and unbound write-once bindings (§4.9.1); live shared lexical cells where an extension provides them (§6.8.5) | Any execution | Rollback coverage, conflict detection, and validation (§16.3, §16.7) | Each access participates in the isolation protocol: one linearizable event that never observes a partial publication (§3.3) |
+
+The class of an access follows from the authority under which it is made, not from the code that makes it. It is fixed for the duration of an attempt: region creation, conversion, and transfer are forbidden inside a transaction (§16.6), and grants established inside it are transaction-local (§4.16.5).
+
+Within a transaction family (§20), storage of the rollback-only classes that an authority plan lends to closed children stays in its class: the plan lends each footprint exclusively to one child or read-only to several, and sequential lending follows established order (§4.16.5). Validation across the family concerns shared storage.
+
+Static ownership, effect, and construction analysis (§4.10) may decide the class of an access before it is made only where it proves the same class. An implementation may instrument more than this section requires. It should not impose conflict detection or read validation on storage that only one execution can access (§34.4).
+
+This section governs transactions and their isolation from ordinary accesses. Level 0 speculation (Part VI) runs a continuation ahead of predecessors that act under the same authority, so it tracks private storage as well (§23).
 
 ### 3.5 Native storage
 
@@ -5779,7 +5796,7 @@ Assuming no other writer:
 - success leaves `1`;
 - final abort leaves `0`.
 
-A captured cell shared across processes remains shared managed storage. Rollback discards tentative writes; it must not overwrite another process’s valid changes by restoring an old physical snapshot.
+A captured cell shared across processes — possible only where an extension provides live shared bindings (§6.8.5) — remains shared managed storage. Rollback discards tentative writes; it must not overwrite another process’s valid changes by restoring an old physical snapshot.
 
 ### 17.3 Dynamic and process-local state
 
@@ -8517,7 +8534,7 @@ Implementations should measure separately:
 - explicit scheduling overhead;
 - context establishment;
 - ownership checks;
-- transaction tracking;
+- transaction tracking, separately for rollback coverage of owner-only storage and for conflict detection on shared storage (§3.4.1);
 - speculative bookkeeping;
 - conflict recovery;
 - fallback progress;

@@ -1670,3 +1670,18 @@ once 0.1.0 is cut at milestone M7.
   against its activation's and its rollback; the minimum's idiom — state in an object of
   registrable storage, its footprint borrowed — is shown. §6.8.10 follows. No §34.3 bullet
   changed; F-34.3-040 still distinguishes a borrowed referent from the cell (roadmap D28).
+- 2026-10-19 (twelfth revision, after the owner's review of the strong-isolation strategy,
+  approved by them): instrumentation follows authority. §3.4 permitted ownership and compiler
+  analysis to eliminate instrumentation; the new §3.4.1 makes ownership the baseline's mechanism
+  for confining it. Conflict detection, read validation and the participation of ordinary
+  accesses in the isolation protocol are required only where more than one execution can hold
+  access authority at once: deeply immutable storage needs no tracking; process-owned and
+  actor-owned storage, dynamic and process-local bindings, lexical cells and the attempt's
+  allocations need rollback coverage only; shared storage, shared regions, mutable globals and
+  live shared cells need full conflict detection, and their ordinary accesses take part in the
+  isolation protocol. The class of an access follows from its authority and is fixed for an
+  attempt; lent storage keeps its class within closed-child families; an implementation may
+  instrument more but should not impose conflict detection on owner-only storage; Level 0 keeps
+  its own tracking (§23). §17.2 limits a cell shared across processes to the live-shared-binding
+  extension; §34.4 measures rollback coverage and conflict detection apart. The matrix gains the
+  hand-chosen R-3.4.1-01 (stage 5, Rust harness; roadmap D29).

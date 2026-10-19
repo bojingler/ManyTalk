@@ -588,7 +588,8 @@ Level 0 is to speculate on (Part VI).
 
 ## 5. Transactions (ADR-006)
 
-Instrumentation follows authority: only storage that two executions can hold authority over at
+Instrumentation follows authority (Foundation §3.4.1 since the revision of 2026-10-19; roadmap
+D29): only storage that two executions can hold authority over at
 once — shared regions, `var` class variables, live-shared lexical cells — needs conflict
 detection. Process-owned, actor-owned and borrowed storage is single-writer for an attempt, and
 sealed class-side and global bindings (ADR-014) are immutable, so they need none.
