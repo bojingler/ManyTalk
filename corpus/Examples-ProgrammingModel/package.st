@@ -14,13 +14,14 @@ ExampleWarehouse, ExamplePricer and ExampleQuoteClient. Stage 4 (ADR-018 M.1; WS
 structured-execution examples over task scopes, parallel collections, borrows, allocation leases,
 redelegation and temporary footprints: 1 (Example01PrivateNodeInBorrowedSlot), 2
 (Example02AllocationLeaseGrowth), 3 (Example03FailureKeepsInsertedNode), 8
-(Example08SafeCallableInCollection), 12 (Example12RecursiveConstruction), 13
-(Example13DepthExhaustion), 14 (Example14PartialProgress), 23 (Example23PartitionedInitialization,
-with §4.23.9's required example, pattern R-4.23.9-01), 27 (Example27DelegationPolicies), 28
-(Example28LocalConstruction, with §4.22.12.5's pattern R-4.22.12.5-01) and 29
-(Example29MinimalFailureUnderExhaustion, which needs the cargo feature fault-injection); the
-pattern class TreeBuilder (§4.22.11, §4.22.12.5) and the fixtures ExampleGraphNode,
-ExampleTreeNode, ExampleTreePlan, ExampleFault and ExampleContext. Children never capture the test
+(Example08SafeCallableInCollection), 12 (Example12RecursiveConstruction, with §4.22.11's pattern
+R-4.22.11-02), 14 (Example14PartialProgress), 23 (Example23PartitionedInitialization, with
+§4.23.9's required example, pattern R-4.23.9-01), 29 (Example29MinimalFailureUnderExhaustion,
+which needs the cargo feature fault-injection) and, with M4's follow-up slice A9 (the Foundation
+revision of 2026-10-19: default allocation leases, no redelegation depth), 30
+(Example30DefaultAllocationGrowth); examples 13, 27 and 28 went with the depth. The pattern class
+TreeBuilder (§4.22.11) and the fixtures ExampleGraphNode,
+ExampleTreeNode, ExampleTreePlan and ExampleFault. Children never capture the test
 case: they report through SharedStorage cells and class-side helpers (ADR-018 B.4), and lendable
 data lives in an explicit OwnedRegion. The remaining examples arrive with the milestones that
 bring their facilities (docs/roadmap.md)."

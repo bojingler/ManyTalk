@@ -541,9 +541,11 @@ impl AuthorityTables {
             .collect()
     }
 
-    /// Whether a live grant names `region` (ADR-018 G.3: such a region never retires).
+    /// Whether a live grant names `region`, or a structured child's default allocation lease
+    /// lives with it as its destination (ADR-018 G.3, A9.1: such a region never retires, nor
+    /// becomes a transfer unit).
     pub fn region_has_grants(&self, region: RegionId) -> bool {
-        !self.grants.of_region(region).is_empty()
+        !self.grants.of_region(region).is_empty() || self.default_lease_count(region) > 0
     }
 
     /// Whether a live grant's footprint is `footprint` or a union containing it (§4.13.5:
@@ -640,6 +642,30 @@ impl AuthorityTables {
                 "a borrow is exclusive or read-only",
             ));
         }
+        // A temporary footprint a default allocation lease issued (ADR-018 A9.4, C.7): its holder
+        // lends it, as the holder of an explicit lease lends its own (below) — owner-issued in the
+        // lease tree, since the default lease has no record —; the destination's owner may not
+        // while the lease lives (its storage is excluded from the owner, §4.21.5), anyone else
+        // has no authority.
+        if let Some(crate::fresh::FreshHolder::Default(holder)) =
+            self.temporary_issuer_of(request.footprint)
+        {
+            return if holder.0 == issuer.pid {
+                Ok(None)
+            } else if request
+                .region
+                .and_then(|r| self.region(r))
+                .is_some_and(|r| principal.holds(r.domain))
+            {
+                Err(GrantRefusal::new(
+                    ErrorCategory::BorrowConflict,
+                    i,
+                    "the footprint lies in a live default allocation lease's fresh storage (§4.21.5)",
+                ))
+            } else {
+                Err(refused)
+            };
+        }
         match request.region {
             Some(region) => {
                 let Some(record) = self.region(region) else {
@@ -712,6 +738,19 @@ impl AuthorityTables {
 
     /// Request `i` against the live grants (B.3 step 1, §4.11.3).
     fn compatible_with_live(&self, request: &GrantRequest, i: usize) -> Result<(), GrantRefusal> {
+        // A whole-region borrow would cover the fresh storage of the default allocation leases
+        // that live with the region as their destination (§4.21.6; ADR-018 A9.1), which have no
+        // grant entry: they are counted with the region instead.
+        if let Some(region) = request.region
+            && self.default_lease_count(region) > 0
+            && self.covers_whole_region(&request.coverage, region)
+        {
+            return Err(GrantRefusal::new(
+                ErrorCategory::BorrowConflict,
+                i,
+                "a structured child's default allocation lease grows the region (§4.21.6)",
+            ));
+        }
         let live = match request.region {
             Some(region) => self.grants.of_region(region),
             None => self.grants.of_shared(),

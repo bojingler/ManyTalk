@@ -1087,6 +1087,37 @@ once 0.1.0 is cut at milestone M7.
   177 rows of stages 1 to 4. `ParallelCollectionTest`'s check that no endpoint record is left
   now names the live records' states: its first soak after the revision met one record left by an
   earlier test at some seed, which no rerun reproduced (docs/conformance.md).
+- **Default allocation leases, M4's follow-up slice A9 (2026-10-19; ADR-018 amendment A9,
+  Proposed, built; the Foundation revision of 2026-10-19)**: a structured child — a fork, a
+  `forkAll:` child, a collection or reduction callback — allocates without an allocation plan as
+  fresh storage of the allocation domain its invoker had selected when the operation was accepted
+  (§4.3): an explicit region, a delegable explicit lease (the default lease is then its descendant
+  and charges its quota), the invoker's own default lease, or its home region. Only the child
+  reaches that storage while it runs; at its settlement the storage consolidates into the
+  invoker's domain, so results and installed nodes reach the invoker without a transfer. Built
+  without a ledger record or a grant: `SubdivisionKind::Default(Pid)` with a
+  `DefaultLeaseRecord` created lazily from the child's tag credit, an ownership verdict for its
+  holder, counts on the destination region and on an explicit parent lease (whose return waits
+  for them), escape marking in the boundary engine and retirement of default storage that never
+  escaped. `AllocationRequest private` asks for private allocation, `AllocationRequest >>
+  nondelegable` restricts a lease; `AllocationDomain defaultLease`, `AllocationLease >>
+  isDefault` and `isDelegable`; the primitive `allocationDomainDefaultLease`. Execution objects
+  (closures, exceptions, messages, descriptors) follow the default domain, and two checks at use
+  guard them: activating another process's block whose environment names a mutable cell, and
+  `Context >> tempAt:`/`tempAt:put:` on another process's context, signal `OwnershipError`.
+  Tests: `ConformanceDefaultAllocationTest` (F-34.3-203, F-34.3-204, F-34.3-207), new tests in
+  `ConformanceAllocationLeaseTest` (F-34.3-202, F-34.3-205) and `ConformanceRedelegationTest`
+  (F-34.3-206, F-34.3-208, F-34.3-209), `Example30DefaultAllocationGrowth` (E-33.6-30) with
+  `docs/programming-model/30-default-allocation-growth.md`, Example 12 rewritten as §4.22.11's
+  builder without a plan (R-4.22.11-02 with `TreeBuilder class >> build:` and
+  `build:allocating:`), five unit tests of default leases in `mt-authority`, one in `mt-ledger`
+  and one in `mt-core`. The suite: 903 tests, 875 passing and 28 skipped under each executor, all
+  903 passing in the fault-injection build; the stage-4 plan has 86 rows, and the stage-4 gate
+  passes with all 179 rows of stages 1 to 4 over the 1000-seed soak. G.5 is unchanged for
+  compute-only callbacks; callbacks that allocate contend for the authority tables' lock (100 000
+  allocating 10 µs callbacks on 15 workers: 163 ms, against 146 ms with a region per callback before
+  the revision), after the default lease's end moved under the read lock and instantiation stopped
+  looking up whether a live lease's fresh storage is sealed (ADR-018 A9.6; the rest goes to M7).
 
 ### Changed
 
@@ -1233,6 +1264,24 @@ once 0.1.0 is cut at milestone M7.
   whose worker the system deschedules — up to 21 ms under load — no longer holds every other
   batch back, so the live regions stay within two batches of where they were. A forced batch (a
   host forgetting a process) still runs alone.
+- Structured children no longer allocate in a region of their own by default (slice A9, the
+  Foundation revision of 2026-10-19): they allocate under their default allocation lease, and
+  private allocation is the plan element `AllocationRequest private`. Example 1 and the tests of
+  F-34.3-092 and F-34.3-096 ask for it; `CapturePlan >> asStructuredPlanFor:` accepts it at most
+  once. A store a child makes into its own default storage is not validated, as a store into its
+  own region was not; stores into borrowed storage and into an explicit lease's fresh storage keep
+  their validation.
+- Redelegation is bounded by structured lifetimes alone: an allocation lease record carries a
+  `delegable` flag instead of a depth, and a descendant request through a nondelegable lease is
+  `OwnershipError` before acceptance (ADR-018 A9.3). The ledger's lease record counts the default
+  leases beneath an explicit lease (`default_children`), and the scope record and operation view
+  carry the operation's default allocation (ADR-003 amended).
+- Runtime layout version 6 (ADR-005): `allocation_request::MODE` replaces `DEPTH`,
+  `allocation_lease::KIND` replaces the handle's depth slot, one well-known class fewer (73); the
+  kernel table has 131 + 12 + 12 primitives. Images of layout 5 are rebuilt.
+- The objects the runtime allocates for a child with a default lease — closures, exceptions, a
+  `doesNotUnderstand:` message, capture templates, descriptors, the reserved `ResourceExhausted` —
+  are its default storage and never charged to a quota (`AllocRequest::for_runtime`).
 
 ### Removed
 
@@ -1243,6 +1292,14 @@ once 0.1.0 is cut at milestone M7.
 - `transcriptTake` (M2): the primitive, `TranscriptStream >> privateTake`, `Host::transcript_take`
   and the CLI's 1 MiB take buffer — the `Transcript` service writes the device and fans the output
   out to its subscribers itself (ADR-008 M3 notes).
+- With the redelegation depth (slice A9; ADR-018 A9.3, A9.5): `AllocationDelegationDepthExceeded`,
+  `AllocationRequest into:named:redelegationDepth:` and `fromLease:named:redelegationDepth:`,
+  `AllocationLease >> remainingRedelegationDepth`, `MAX_REDELEGATION_DEPTH` and
+  `AllocationRefusalKind::DepthExceeded`; the examples 13 (`Example13DepthExhaustion`), 27
+  (`Example27DelegationPolicies`) and 28 (`Example28LocalConstruction`) with their documents,
+  `ExampleContext` and `ConformanceTreeBuilder`. The matrix keeps the withdrawn rows' identifiers
+  with the status `withdrawn`: F-34.3-095, F-34.3-140, F-34.3-141, F-34.3-158, F-34.3-159,
+  E-33.6-13, E-33.6-27, E-33.6-28, R-4.22.11-01 and R-4.22.12.5-01.
 
 ### Fixed
 
@@ -1398,6 +1455,11 @@ once 0.1.0 is cut at milestone M7.
   1000 loaded seeds). It now waits for the message in the log. The two region-retirement tests
   of `ConcurrencyFacilitiesTest` allow for one batch held back by a descheduled worker, and
   `RuntimeTablesTest >> testDefinitionsAndInterningInterleave`'s assertions say what they saw.
+- A process that obtained another process's block — from a slot lent to it, say — could evaluate
+  it with the block's captured mutable cells, and one holding another process's `Context` could
+  write its temporaries (latent since M2): activating a foreign block whose environment names a
+  mutable cell, and `tempAt:`/`tempAt:put:` on a foreign context, now signal `OwnershipError`
+  before any effect (§6.8.1, §6.8.11; ADR-018 A9.1, slice A9).
 
 ### Specification
 
@@ -1438,3 +1500,18 @@ once 0.1.0 is cut at milestone M7.
   an extension that allocates class-side objects as shared managed storage. ADR-014 is amended
   (Proposed) with the plan: `local`, `dynamic` and `once` markers and a `SharedCache` with the
   main corpus work, the transactional questions in M5's design round (roadmap D19).
+- 2026-10-19 (fourth revision, drafted with the owner after their review of the ownership
+  facilities, approved by them): default allocation leases and redelegation without a depth.
+  §4.3: a structured child allocates under a default allocation lease in the allocation domain
+  its invoker selected at acceptance; only the child reaches those allocations until it settles,
+  and its invoker reaches what survives afterwards. §4.21: private allocation becomes a request
+  (§4.21.2); a nondelegable selected lease gives the children private allocation; the child's
+  stores into its own default storage are not validated (§4.21.5), constructors of fresh storage
+  under an explicit lease are (§4.21.7). §4.22: redelegation has no depth bound, lifetimes bound
+  it; a lease may be nondelegable (§4.22.2); §4.22.12 (depth policies, exhaustion and the local
+  fallback) is removed. §6.8.11: a block evaluated by another process signals `OwnershipError`
+  when its environment includes a mutable cell. With it §7.5's table, §11.4, §11.9.1, §16.6,
+  §27.6.2–27.6.3, §33.1, §33.6 (example 30 new; 13, 27 and 28 withdrawn), §35, §36 and Companion
+  §2.1. §34.3 gained F-34.3-202 to F-34.3-209 (stage 4) and withdrew F-34.3-095, F-34.3-140,
+  F-34.3-141, F-34.3-158 and F-34.3-159; R-4.22.11-02 replaces R-4.22.11-01, and R-4.22.12.5-01
+  is withdrawn. ADR-018's amendment A9 records the design (roadmap D20).

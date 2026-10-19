@@ -103,7 +103,7 @@ fn holding(pid: u64, leases: &[LeaseIdx]) -> AuthorityContext {
 // conforms: X-27.6.10-05
 // "During nested lease return → complete descendant-first return and consolidation without new
 // bookkeeping allocation" (§27.6.10 row 5, §27.6.8: "returning a nested allocation lease requires
-// no newly allocated traversal stack"). An owner's lease of depth 2 is redelegated twice — two
+// no newly allocated traversal stack"). An owner's lease is redelegated twice — two
 // children and a grandchild under one of them — and its holder describes two temporary
 // footprints and lends one to a borrower, a child of the lease in the lease tree. The root
 // holder's settlement returns the whole tree through `Interpreter::return_all` inside the
@@ -124,11 +124,11 @@ fn nested_return_allocates_nothing() {
         let region = interp.authority.create_region(Domain::Process(1));
         let root = SubdivisionId(interp.authority.root_tag(region).0);
         let mut owner = AuthorityContext::new(1, region, root);
-        // The tree: root (pid 10, depth 2) → children (11, 12) → grandchild (13) under 11.
+        // The tree: root (pid 10) → children (11, 12) → grandchild (13) under 11.
         let l1 = accept(
             &interp,
             &mut owner,
-            vec![AllocationGrantRequest::into(Pid(10), region).with_depth(2)],
+            vec![AllocationGrantRequest::into(Pid(10), region)],
             &[invocation(0)],
         )[0];
         let mut b = holding(10, &[l1]);
@@ -171,13 +171,20 @@ fn nested_return_allocates_nothing() {
         let temporaries = {
             let mut tables = interp.authority.write();
             let mut ids = tables
-                .establish_temporaries(&b, l1, buffer, subdivisions[0].tag(), 0x90, &[(0, 4)])
+                .establish_temporaries(
+                    &b,
+                    mt_authority::FreshHolder::Lease(l1),
+                    buffer,
+                    subdivisions[0].tag(),
+                    0x90,
+                    &[(0, 4)],
+                )
                 .unwrap();
             ids.extend(
                 tables
                     .establish_temporaries(
                         &b,
-                        l1,
+                        mt_authority::FreshHolder::Lease(l1),
                         node,
                         subdivisions[0].tag(),
                         0x91,

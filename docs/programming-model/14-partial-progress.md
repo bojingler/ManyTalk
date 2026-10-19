@@ -11,9 +11,8 @@ failed callback leaves nothing behind but unreachable fresh objects. This exampl
 that *installs* every node as soon as it exists, so a failure shows what the construction
 achieved:
 
-- The owner lends its root builder slot 1 of a holder node and a root lease of depth 1:
-  `(BorrowRequest exclusive: slot) , (AllocationRequest into: region named: #growth
-  redelegationDepth: 1)`.
+- The owner lends its root builder slot 1 of a holder node and a root lease:
+  `(BorrowRequest exclusive: slot) , (AllocationRequest into: region named: #growth)`.
 - The root builder allocates the root node under its lease and installs it into the lent slot at
   once. Then it describes each child slot of its own fresh root node as a temporary footprint
   (§4.23: no redelegation is needed to initialize an object the builder created) and lends slot
@@ -30,12 +29,12 @@ growth allocateDuring: [
         under: (BorrowRequest exclusiveEach: slots) , (AllocationRequest fromLease: growth named: #growth) ]
 ```
 
-  Plans are made in the process's own region whatever allocation domain is selected, so the
+  Plans are made in the process's default allocation domain whatever is selected, so the
   composition works under the lease (the integrator's decision on WS-F3.6's question 3; a brace
   Array of requests allocated under the lease would be refused, with a `BoundaryViolation` that
   says to assemble the plan outside the lease selection).
-- Each callback installs its node into its slot, then its own children one by one, locally —
-  its lease has depth 0 (§4.22.12.5).
+- Each callback installs its node into its slot, then its own children one by one, locally,
+  under its lease.
 
 ## One builder fails
 

@@ -28,8 +28,8 @@
 //! with `BoundaryViolation` ([`crate::VmError::FillRefused`]) before the store.
 
 use mt_authority::{
-    AllocationGrantRequest, AllocationRefusal, AuthorityContext, GrantRefusal, GrantRequest,
-    Resolution, Selection, TagSpaceExhausted, validate_store,
+    AllocationGrantRequest, AllocationRefusal, AuthorityContext, FreshHolder, GrantRefusal,
+    GrantRequest, Resolution, Selection, TagSpaceExhausted, validate_store,
 };
 use mt_core::layout::{allocation_lease as al, well_known_classes};
 use mt_core::{LeaseIdx, Oop, Pid, Tag};
@@ -54,10 +54,14 @@ pub enum PlanRefusal {
 /// What an `AllocationLease` handle names (`mt_core::layout::allocation_lease`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct LeaseHandle {
-    /// The lease, or `None` once its holder returned it explicitly (`LEASE` is `nil`).
+    /// The lease, or `None` once its holder returned it explicitly (`LEASE` is `nil`) and for a
+    /// default allocation lease.
     pub lease: Option<LeaseIdx>,
     /// The designated holder's pid.
     pub holder: Pid,
+    /// Whether the handle is its holder's default allocation lease's (`KIND` `#default`,
+    /// ADR-018 A9.4), which the tables know by its holder.
+    pub default: bool,
 }
 
 impl Interpreter {
@@ -139,8 +143,8 @@ impl Interpreter {
     /// [`install_plan`](Self::install_plan) and the borrows' `accept_borrows`: one lease record
     /// per request — request `i` held by `holder(i)`, issued by the issuer or, for a redelegation,
     /// by its source lease, whose child it becomes in the lease tree (§4.22.6: returned
-    /// descendant-first) — with the accepted depth and, for an owner-issued request with a quota,
-    /// the quota counter (C.6). Answers the leases. Cannot fail.
+    /// descendant-first) — whether it is delegable (A9.3) and, for an owner-issued request with
+    /// a quota, the quota counter (C.6). Answers the leases. Cannot fail.
     pub fn accept_allocations(
         &self,
         issuer: &AuthorityContext,
@@ -169,7 +173,7 @@ impl Interpreter {
                     issuer: issued_by,
                     footprint: request.fresh.map_or(u32::MAX, |f| f.0),
                     destination: request.region.map_or(u32::MAX, |r| r.0),
-                    depth: request.accepted_depth,
+                    delegable: request.delegable,
                     parent: request.source,
                     sequential: false,
                 },
@@ -185,7 +189,8 @@ impl Interpreter {
     /// Materialises the `AllocationLease` handle of the live lease `lease` (ADR-018 A.2, C):
     /// runtime-protected and holder-bound (§7.5), naming the lease, its holder, the destination's
     /// `RegionDescriptor` (`destination`, the request's, or the source handle's for a
-    /// redelegation), the plan's `name` for it and its accepted depth. The handle becomes the
+    /// redelegation), the plan's `name` for it and its kind, `#explicit` or `#nondelegable`
+    /// (A9.3). The handle becomes the
     /// ledger record's (a root). Allocates (a GC point): the caller re-reads its oops afterwards.
     pub fn allocation_lease_handle(
         &mut self,
@@ -196,12 +201,12 @@ impl Interpreter {
         destination: Oop,
     ) -> Result<Oop, VmError> {
         let class = self.require_class(well_known_classes::ALLOCATION_LEASE)?;
-        let (holder, depth) = {
+        let (holder, delegable) = {
             let tables = self.authority.read();
             let record = tables
                 .allocation_lease(lease)
                 .ok_or(VmError::Layout("a live allocation lease"))?;
-            (record.holder, record.depth)
+            (record.holder, record.delegable)
         };
         let packed = lease
             .pack()
@@ -211,15 +216,26 @@ impl Interpreter {
         self.scratch.push(destination);
         let active = self.intern(heap, process, b"active")?;
         self.scratch.push(active);
+        let kind = self.intern(
+            heap,
+            process,
+            if delegable {
+                b"explicit"
+            } else {
+                b"nondelegable"
+            },
+        )?;
+        self.scratch.push(kind);
         let handle = self.alloc(
             heap,
             process,
             AllocRequest::pointers(class, al::SLOT_COUNT).with_tag(Tag::RUNTIME),
         );
-        let (name, destination, active) = (
+        let (name, destination, active, kind) = (
             self.scratch[mark],
             self.scratch[mark + 1],
             self.scratch[mark + 2],
+            self.scratch[mark + 3],
         );
         self.scratch.truncate(mark);
         let handle = handle?;
@@ -232,7 +248,7 @@ impl Interpreter {
         )?;
         rt_set_slot(heap, handle, al::DESTINATION, destination)?;
         rt_set_slot(heap, handle, al::NAME, name)?;
-        rt_set_slot(heap, handle, al::DEPTH, small(i64::from(depth)))?;
+        rt_set_slot(heap, handle, al::KIND, kind)?;
         rt_set_slot(heap, handle, al::STATE, active)?;
         self.ledger.set_lease_handle(lease, handle);
         Ok(handle)
@@ -241,8 +257,9 @@ impl Interpreter {
     /// Resolves the corpus `AllocationRequest` value `request` (`mt_core::layout::
     /// allocation_request`, read by position as the plan resolver reads a `CapturePlan`; ADR-018
     /// B.1) for the designated holder `holder`: the tables' request — a destination region from
-    /// its `RegionDescriptor`, or a source lease from its `AllocationLease` handle, with the
-    /// requested depth and quota — and the Symbol naming the lease in the plan, which the caller
+    /// its `RegionDescriptor`, or a source lease from its `AllocationLease` handle, with its
+    /// restriction (`#nondelegable`, A9.3) and quota — and the Symbol naming the lease in the plan,
+    /// which the caller
     /// keeps rooted (names are unique within a plan, C.1: the caller's check). A malformed request
     /// is `InvalidArgument`; a source handle whose lease its holder returned is `OwnershipError`.
     /// Reads only the request's own fields (a value) and the handle's runtime slots; validates
@@ -269,6 +286,13 @@ impl Interpreter {
         }
         let field = |i| rt_slot(heap, request, i).unwrap_or(Oop::NULL);
         let nil = self.nil;
+        let mode = field(ar::MODE);
+        let nondelegable = crate::runtime::symbol_is(heap, mode, b"nondelegable");
+        if mode != nil && !mode.is_null() && !nondelegable {
+            return Err(malformed(
+                "an allocation request's mode is nil or #nondelegable (#private requests no lease)",
+            ));
+        }
         let name = field(ar::NAME);
         if !self.is_instance_of_well_known(heap, name, well_known_classes::SYMBOL) {
             return Err(malformed("an allocation request is named by a Symbol"));
@@ -279,12 +303,9 @@ impl Interpreter {
             }
             match oop.small_integer_value() {
                 Some(n) if n >= 0 => Ok(Some(n)),
-                _ => Err(malformed(
-                    "a depth or a quota is a non-negative Integer or nil",
-                )),
+                _ => Err(malformed("a quota is a non-negative Integer or nil")),
             }
         };
-        let depth = number(field(ar::DEPTH))?;
         let quota = number(field(ar::QUOTA))?;
         let destination = field(ar::DESTINATION);
         let source = field(ar::SOURCE);
@@ -307,7 +328,9 @@ impl Interpreter {
             })?;
             AllocationGrantRequest::from_lease(holder, lease)
         };
-        resolved.depth = depth.map(|d| u32::try_from(d).unwrap_or(u32::MAX));
+        if nondelegable {
+            resolved = resolved.nondelegable();
+        }
         resolved.quota = quota.map(|q| q as u64);
         Ok((resolved, name))
     }
@@ -325,7 +348,13 @@ impl Interpreter {
             .small_integer_value()
             .and_then(LeaseIdx::unpack);
         let holder = Pid::from_small(rt_int(heap, oop, al::HOLDER).ok()?)?;
-        Some(LeaseHandle { lease, holder })
+        let default = rt_slot(heap, oop, al::KIND)
+            .is_ok_and(|kind| crate::runtime::symbol_is(heap, kind, b"default"));
+        Some(LeaseHandle {
+            lease,
+            holder,
+            default,
+        })
     }
 
     /// The selection of the allocation lease `handle` names for `process` (ADR-018 C.2;
@@ -368,14 +397,16 @@ impl Interpreter {
         })
     }
 
-    /// The tag of an object the runtime creates for the execution itself (ADR-018 C.2): a
+    /// The tag of an object the runtime creates for the execution itself (ADR-018 C.2, A9.1): a
     /// closure, an exception it signals, the `Message` of a `doesNotUnderstand:`, a capture
-    /// template, a region's capability objects, a value it completes at once. Always the home
-    /// region's ([`home_tag`](Self::home_tag)), whatever allocation domain is selected, so that
-    /// nothing holding the process's private state becomes destination-owned under a lease and
-    /// no such object is charged to a lease's quota.
+    /// template, a region's capability objects, a value it completes at once. Always the
+    /// process's default allocation domain's ([`default_tag`](Self::default_tag): a structured
+    /// child's default allocation lease, the home region otherwise), whatever allocation domain
+    /// is selected, so that nothing holding the process's private state becomes an explicit
+    /// lease's destination's; the requests are marked
+    /// ([`mt_heap::AllocRequest::for_runtime`]), so no such object is charged to a quota.
     pub fn runtime_tag(&self, process: &mut Process) -> Result<Tag, AllocFault> {
-        self.home_tag(process)
+        self.default_tag(process)
     }
 
     /// Whether the class object `class` is `Exception` or one of its subclasses.
@@ -460,7 +491,7 @@ impl Interpreter {
     ) -> Result<(), VmError> {
         if let Resolution::ValidateStores(_) = rule
             && let Err(mt_authority::AccessFault::Boundary(violation)) =
-                validate_store(&self.authority, heap, rule, value)
+                validate_store(&self.authority, heap, rule, heap.tag(object), value)
         {
             return Err(VmError::FillRefused(violation));
         }
@@ -480,6 +511,38 @@ pub(crate) fn select_lease(
     handle: LeaseHandle,
 ) -> Result<crate::PrimResult, VmError> {
     use crate::placeholders::global_names;
+    // The holder's own default allocation lease (A9.4): selected again inside another selection,
+    // its fresh storage created now if it does not exist yet.
+    if handle.default {
+        let Some(default) = process
+            .authority
+            .default
+            .filter(|_| handle.holder.0 == process.pid)
+        else {
+            return interp.signal_well_known_from_primitive(
+                heap,
+                process,
+                call,
+                well_known_classes::OWNERSHIP_ERROR,
+                "only the holder of a default allocation lease may select it (§4.21.4)",
+            );
+        };
+        let tag = interp.default_tag(process)?;
+        let selection = Selection {
+            region: default.region,
+            subdivision: mt_authority::SubdivisionId(tag.0),
+            lease: None,
+            quota: default.quota,
+        };
+        process.authority.set_selection(Some(selection));
+        let authority = call.arg(process, 0);
+        match process.alloc_authorities.last_mut() {
+            Some(top) => *top = authority,
+            None => process.alloc_authorities.push(authority),
+        }
+        interp.epoch_store_hook(0);
+        return Ok(crate::PrimResult::Return(call.receiver(process)));
+    }
     let selection = match interp.allocation_lease_selection(process, handle) {
         Ok(selection) => selection,
         Err(mt_core::ErrorCategory::RegionSealed) => {
@@ -552,6 +615,18 @@ impl Interpreter {
                     process,
                     well_known_classes::BOUNDARY_VIOLATION,
                     violation.describe(),
+                    mt_process::FaultCompletion::PushValue,
+                )
+            }
+            // §6.8.1, §6.8.11 (ADR-018 A9.1): a closure's representation grants no authority
+            // over its creator's mutable cells.
+            VmError::ForeignEnvironment => {
+                process.stack.truncate(base - 1);
+                self.signal_well_known(
+                    heap,
+                    process,
+                    well_known_classes::OWNERSHIP_ERROR,
+                    "a block created by another process whose environment holds a mutable cell cannot be evaluated here (§6.8.1)",
                     mt_process::FaultCompletion::PushValue,
                 )
             }
@@ -670,10 +745,10 @@ impl Interpreter {
 }
 
 /// The `leaseState` primitive's selectors of an `AllocationLease` WS-A6's dispatch leaves to
-/// WS-A8 (ADR-018 C.5; §4.22.12.3), after its holder check and its `isReturned`: `destination` —
-/// the destination region's `RegionDescriptor` — and `remainingRedelegationDepth` — the accepted
-/// remaining depth of a live lease; a returned lease has no depth to answer (`OwnershipError`:
-/// only a live allocation lease provides it). Anything else fails into the method body.
+/// WS-A8, after its holder check and its `isReturned`: `destination` — the destination region's
+/// `RegionDescriptor` — and `isDelegable` — whether the lease may be redelegated (§4.22.2;
+/// ADR-018 A9.3, which replaced `remainingRedelegationDepth`). Anything else fails into the method
+/// body.
 pub(crate) fn lease_state(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -690,24 +765,15 @@ pub(crate) fn lease_state(
             al::DESTINATION,
         )?));
     }
-    if symbol_is(heap, selector, b"remainingRedelegationDepth") {
-        let depth = handle.lease.and_then(|lease| {
-            interp
-                .authority
-                .read()
-                .allocation_lease(lease)
-                .map(|record| record.depth)
-        });
-        return match depth {
-            Some(depth) => Ok(crate::PrimResult::Return(small(i64::from(depth)))),
-            None => interp.signal_well_known_from_primitive(
-                heap,
-                process,
-                call,
-                well_known_classes::OWNERSHIP_ERROR,
-                "the allocation lease has returned: it has no remaining depth (§4.22.12.3)",
-            ),
-        };
+    if symbol_is(heap, selector, b"isDelegable") {
+        // The handle's kind, which never changes (A9.3): a default lease is delegable.
+        let kind = rt_slot(heap, call.receiver(process), al::KIND)?;
+        let _ = handle;
+        return Ok(crate::PrimResult::Return(interp.boolean(!symbol_is(
+            heap,
+            kind,
+            b"nondelegable",
+        ))));
     }
     Ok(crate::PrimResult::Fail)
 }
@@ -783,15 +849,19 @@ pub(crate) fn temporary_footprints(
             "only the designated holder of an allocation lease describes its fresh storage (§4.23.2)",
         );
     }
-    let Some(lease) = handle.lease else {
-        return signal_category(
-            interp,
-            heap,
-            process,
-            call,
-            C::OwnershipError,
-            "the allocation lease has returned (§4.23.6)",
-        );
+    let issuer = match (handle.default, handle.lease) {
+        (true, _) => FreshHolder::Default(handle.holder),
+        (false, Some(lease)) => FreshHolder::Lease(lease),
+        (false, None) => {
+            return signal_category(
+                interp,
+                heap,
+                process,
+                call,
+                C::OwnershipError,
+                "the allocation lease has returned (§4.23.6)",
+            );
+        }
     };
     let ranges = crate::runtime::symbol_is(
         heap,
@@ -861,7 +931,7 @@ pub(crate) fn temporary_footprints(
     let (tag, hash) = (heap.tag(object), heap.ident_hash(object));
     let checked = interp.authority.read().check_temporaries(
         &process.authority,
-        lease,
+        issuer,
         object,
         tag,
         hash,
@@ -931,7 +1001,7 @@ pub(crate) fn temporary_footprints(
     let object = call.arg(process, 0);
     let established = interp.authority.write().establish_temporaries(
         &process.authority,
-        lease,
+        issuer,
         object,
         tag,
         hash,
@@ -951,11 +1021,14 @@ pub(crate) fn temporary_footprints(
             );
         }
     };
-    let packed = small(
-        lease
+    // The hidden `LEASE` slot names the issuer: the packed lease index, or the holder's pid
+    // negated for a default allocation lease (A9.4).
+    let packed = small(match issuer {
+        FreshHolder::Lease(lease) => lease
             .pack()
             .ok_or(VmError::Layout("a packable lease index"))?,
-    );
+        FreshHolder::Default(holder) => -holder.as_small(),
+    });
     let region = rt_slot(heap, call.receiver(process), al::DESTINATION)?;
     let nil = interp.nil;
     let (kind, answer) = (interp.scratch[mark], interp.scratch[mark + 1]);

@@ -192,7 +192,8 @@ of its own.
 `readOnly`, `allocation` once WS-A8 lands), grant class (`ordinary`), state, holder (pid and the
 holder process's name), depth in its lease tree and coverage (`subtree`, `range`, `union`,
 `fresh`, `sharedStorage`), with totals by kind and class, the deepest depth and the range
-coverages; `RuntimeDiagnostics scopes` — every live task scope, parallel collection and reduction
+coverages — a structured child's default allocation lease has no lease record and is not listed
+(ADR-018 A9.1); `RuntimeDiagnostics scopes` — every live task scope, parallel collection and reduction
 with its kind, state, owner (pid and name), positions, unsettled members and whether it was
 cancelled; and the counts of `ledgerCounts` that bound them (live leases, lease capacity,
 temporary footprints, live structured operations, aggregate capacity, live regions). Counts and

@@ -81,17 +81,19 @@ reference. Runtime-protected structures reference each other by id, never by add
 - `Domain = Process(pid) | Actor(aid) | Shared | Escrow | Discarded | Runtime` (an `aid` is an
   actor table slot and its generation, M4 slice 0)
 - `Region { domain, root_sub, sealed, escrow, grant_tree, range_grants }`
-- `Subdivision { region, parent, children, kind: Registered | Fresh(LeaseIdx) }` — a fresh-storage
-  footprint is one subdivision per allocation lease; allocating under the lease writes its id into
-  H1, so the footprint grows only by fresh allocation; it is parented under the issuing lease's
-  at creation, so a return consolidates by ending (ADR-018 C.4).
+- `Subdivision { region, parent, children, kind: Registered | Fresh(LeaseIdx) | Default(Pid) }` — a
+  fresh-storage footprint is one subdivision per allocation lease; allocating under the lease
+  writes its id into H1, so the footprint grows only by fresh allocation; it is parented under the
+  issuing lease's at creation, so a return consolidates by ending (ADR-018 C.4). A `Default`
+  subdivision is a structured child's default allocation lease, created at its first allocation
+  (ADR-018 A9.1).
 - The tables hold regions, subdivisions and footprints by id in maps, each with a high-water mark
   (ADR-018 A.7, M4.0): a tag below the mark without a record is retired, belongs to no region and
   keeps one bit, the kind of its former owner, so retirement changes no verdict; a freed footprint
   keeps one validity bit; the tag budget counts the tags issued and the tag credits admissions
   hold (an image lineage issues at most 2³² − 3 tags).
 - `Footprint = Sub(id) | Range { obj, first, len, layout_ver } | Union(..)`
-- `Lease { kind: Exclusive | ReadOnly | Alloc { dest, depth, quota, fresh_sub }, footprint,
+- `Lease { kind: Exclusive | ReadOnly | Alloc { dest, delegable, quota, fresh_sub }, footprint,
   principal, issuer, lifetime, state, grant_class: Ordinary | TransactionLocal(attempt), ledger links, wait_queue }`
 - `SharedRef { region, RW | RO }`, `TransferUnit { region }`, `Endpoint { state, recipient_domain, unit, disposition }`
 
@@ -368,12 +370,14 @@ entry that names a lexical cell is `InvalidCapture` (B.9).
 **Allocation leases (WS-A8, ADR-018 C).** An allocation lease is a fresh subdivision of its
 destination region, created at acceptance under the destination's root — or under the issuing
 lease's fresh subdivision for a redelegation — from a tag credit its reservation secured, with a
-record (`mt_authority::fresh`: holder, accepted depth, quota lease) beside its grant
+record (`mt_authority::fresh`: holder, whether it is delegable — a depth until slice A9 —, quota
+lease) beside its grant
 (`Coverage::Fresh`) in the grant table; one `install_plan` accepts a plan's borrows and leases
 under one write lock. Selected with `allocateDuring:`, the lease makes every allocation the
 program asks for carry the fresh tag, while the objects the runtime creates for the execution
 (closures, exceptions, reflective messages, templates, descriptors, completed values) stay in the
-home region (`Interpreter::runtime_tag`). The slow path's first rule for such a tag is the nearest
+process's default domain (`Interpreter::runtime_tag`: its home region, or since slice A9 its default
+allocation lease). The slow path's first rule for such a tag is the nearest
 live fresh subdivision: its holder alone is admitted, with every write validated for the
 destination's domain, as is every reference a primitive copies into storage it allocated there.
 A lease ends by removal: its subdivision then names a dead lease, so the walk passes on to the
@@ -508,7 +512,7 @@ kernel uses the structured facilities itself: `parallelSort:` sorts read-only sl
 `parallelCollect:` callbacks under the sort block as a safe callable and merges them in the
 invoker, and `TestRunner isolated` runs each test as the single fork of a `TaskScope` that a `Task`
 owns, so a test's cancellation reaches the runner as data. The §33.6 examples of stage 4 and the
-patterns of §4.22.12.5 (`TreeBuilder`) and §4.23.9 live in `Examples-ProgrammingModel`.
+patterns of §4.22.11 (`TreeBuilder`) and §4.23.9 live in `Examples-ProgrammingModel`.
 
 **The region and lease inspector (WS-E5; ADR-018 K, ADR-008).** The web tools' Regions view
 (`<mt-regions>`) has a logical part and a diagnostic one, as the namespaces of ADR-008 separate
@@ -521,6 +525,29 @@ bounded like `diag.actors`. Both read the runtime's records by position and pass
 they do not know on generically (`field<n>`, a value shown by its class name only), and the page
 renders unknown fields as columns, so a record the runtime extends — WS-A8's allocation leases —
 needs no change of the tools.
+
+**Default allocation leases, slice A9 (ADR-018 amendment A9 after the Foundation revision of
+2026-10-19; built 2026-10-19).** A structured child allocates, without a plan element, as fresh
+storage of the allocation domain its invoker had selected when the operation was accepted: the
+innermost explicit selection, the invoker's own default lease, or its home region (§4.3). Beneath a
+delegable explicit lease the child's default lease is a descendant, charged to its quota; a
+nondelegable lease, and a plan's `AllocationRequest private`, give the children private
+allocation, a lazy home region as before. A default lease has neither a ledger record nor a grant:
+the destination is recorded with the child (`AuthorityContext.default`; once per operation for a
+collection's positions), its storage is a `Default(pid)` subdivision created at the child's first
+allocation from the tag credit its admission secured, and the destination region — and an explicit
+parent lease, whose return waits for them — counts the live ones. The barrier's fresh arm admits the
+holder alone, as an owner (cached; its stores are not validated, since a child keeps its handles,
+blocks and exceptions there), and refuses everyone else; settlement ends the lease allocation-free,
+and its storage then answers as its parent does, so the invoker reads what the child installed or
+answered without a transfer or a copy. The runtime's objects for the child (closures, exceptions,
+messages, descriptors) are default storage too; a closure that another process evaluates signals
+`OwnershipError` before its body when its environment names a mutable cell, and so do `tempAt:` and
+`tempAt:put:` on another process's context. The boundary engine marks a default subdivision escaped
+when it admits an object of it for a target outside it, and the retirement batch retires the default
+subdivisions that never escaped, so a long-lived destination keeps only the storage that joined its
+graph. Redelegation has no depth: an owner restricts a lease with `AllocationRequest >>
+nondelegable`, through which a descendant request is `OwnershipError`.
 
 ## 5. Transactions (ADR-006)
 

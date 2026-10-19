@@ -184,7 +184,7 @@ CapturePlanTest >> testPlansComposedUnderASelectedLease [
 						do: [ :e | e return: (e messageText includesSubstring: 'outside the lease selection') ]) ].
 				log at: 5 put: buffer = #(nil 1 nil 2).
 				#done ]
-			under: (AllocationRequest into: region named: #growth redelegationDepth: 1).
+			under: (AllocationRequest into: region named: #growth).
 		scope join ].
 	self assert: #(true 1 true true true) equals: ((1 to: 5) collect: [ :i | log at: i ]) asArray
 ]

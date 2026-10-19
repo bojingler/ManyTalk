@@ -87,6 +87,7 @@ pub mod actors;
 pub mod allocation;
 pub mod blocks;
 pub mod capture;
+pub mod defaults;
 pub mod exec;
 pub mod executor;
 mod invocations;
@@ -184,6 +185,10 @@ pub enum VmError {
     /// reference the destination's graph may not hold (ADR-018 C.3): nothing was stored, and the
     /// send signals `BoundaryViolation` in the allocating process.
     FillRefused(mt_authority::Violation),
+    /// The activation of a block another process created, whose environment holds a mutable
+    /// lexical cell (§6.8.1, §6.8.11; ADR-018 A9.1): refused before its body begins, and the send
+    /// signals `OwnershipError` in the evaluating process.
+    ForeignEnvironment,
 }
 
 impl From<AllocError> for VmError {
@@ -222,6 +227,9 @@ impl std::fmt::Display for VmError {
             VmError::FillRefused(v) => {
                 write!(f, "a fill of fresh storage refused: {}", v.describe())
             }
+            VmError::ForeignEnvironment => f.write_str(
+                "a block created by another process whose environment holds a mutable cell",
+            ),
         }
     }
 }
@@ -1152,9 +1160,11 @@ impl Interpreter {
 
     /// Allocates with the process and the interpreter as roots (a GC point). An allocation the
     /// program makes under a selected allocation lease — its request carries the lease's fresh
-    /// tag — is charged to the lease tree's quota and a refusal of it is
-    /// [`AllocFault`], an exception of the allocating process (ADR-018 C.6;
-    /// `allocation::alloc_under_lease`); every other allocation costs one more comparison.
+    /// tag — or under a default allocation lease beneath a quoted one is charged to the lease
+    /// tree's quota and a refusal of it is [`AllocFault`], an exception of the allocating process
+    /// (ADR-018 C.6, A9.3; `allocation::alloc_under_lease`); an object the runtime creates for the
+    /// execution ([`mt_heap::AllocRequest::for_runtime`]) is never charged, and every other
+    /// allocation costs one more comparison.
     pub fn alloc(
         &mut self,
         heap: &mut Heap,
@@ -1162,11 +1172,37 @@ impl Interpreter {
         request: mt_heap::AllocRequest,
     ) -> Result<Oop, VmError> {
         debug_assert!(!self.settling, "settlement must never allocate (§27.6.8)");
-        if let Some(selection) = process.authority.alloc_stack.last().copied()
-            && selection.lease.is_some()
-            && request.tag == selection.tag()
-        {
-            return self.alloc_under_lease(heap, process, request, selection);
+        if !request.runtime {
+            match process.authority.alloc_stack.last().copied() {
+                // A selected lease, or the default lease selected again with its quota (A9.4).
+                Some(selection)
+                    if (selection.lease.is_some() || selection.quota.is_some())
+                        && request.tag == selection.tag() =>
+                {
+                    return self.alloc_under_lease(heap, process, request, selection);
+                }
+                // A default allocation lease beneath a quoted lease charges its tree's counter
+                // for the program's allocations (ADR-018 A9.3, C.6).
+                None => {
+                    if let Some(mt_authority::DefaultLease {
+                        region,
+                        sub: Some(sub),
+                        quota: Some(quota),
+                        ..
+                    }) = process.authority.default
+                        && request.tag == sub.tag()
+                    {
+                        let selection = mt_authority::Selection {
+                            region,
+                            subdivision: sub,
+                            lease: None,
+                            quota: Some(quota),
+                        };
+                        return self.alloc_under_lease(heap, process, request, selection);
+                    }
+                }
+                Some(_) => {}
+            }
         }
         let worker = self.worker;
         let mut roots: [&mut dyn Roots; 2] = [process, self];

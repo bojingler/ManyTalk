@@ -455,6 +455,53 @@ WS-A6 builds the grant table and the slow path of ADR-018 B (its notes "Implemen
 - **Whole-region and shared-storage footprints** are footprint kinds of their own, not
   registrations.
 
+## Amendment (ADR-018 A9: default allocation leases, 2026-10-19)
+
+ADR-018's amendment "default allocation leases and redelegation without a depth" (M4's follow-up
+slice A9, after the Foundation revision of 2026-10-19: §4.3, §4.21–4.22, §6.8.11) amends this
+record. In its terms:
+
+- **A fourth subdivision kind, `SubdivisionKind::Default(Pid)`**: the fresh storage of a
+  structured child's default allocation lease. It is created at the child's first allocation in
+  its default domain from the tag credit its admission secured, as a lazy home region is (ADR-018
+  G.3), beneath its destination — the region's root subdivision, the fresh subdivision of the
+  explicit lease the invoker had selected, or the invoker's own default subdivision. Its record,
+  `DefaultLeaseRecord { sub, region, live, escaped, temporaries }`, is keyed by the holder's pid
+  in the fresh-storage tables (`mt_authority::fresh`); a default lease has **no grant entry and
+  no ledger record**.
+- **`AuthorityContext.default`** (`mt_authority::DefaultLease { region, parent, lease, quota,
+  sub }`) is the destination recorded at the child's acceptance; an operation's positions share
+  their operation's (`mt_ledger::DefaultAllocation`). `Interpreter::alloc_tag` and `runtime_tag`
+  answer the default subdivision's tag for a child that has one, so its closures, exceptions,
+  messages and the descriptors it creates are default storage, and such a child has no home
+  region at all. Contexts and `Process` objects stay runtime-protected. The trusted-write rule of
+  ADR-018 C.2 is amended accordingly: runtime-created objects follow the default domain, never an
+  explicit lease's fresh storage.
+- **The barrier's fresh arm** (B.4 step 2) finds the nearest live `Fresh` or `Default`
+  subdivision. A live `Default` one admits its holder alone, with `Verdict::Owner` — cached like
+  any ownership verdict, its stores **not validated** (§4.21.5 as revised) — and answers
+  `OwnershipError` to everyone else, the invoker included. Consolidation is clearing `live` at the
+  holder's settlement, allocation-free and under the read lock (`live` is atomic; the write lock
+  only when the lease issued temporary footprints); the ended subdivision then answers as its
+  parent does. The fast path is unchanged.
+- **Counting instead of records**: `RegionEntry.default_leases` counts the live default leases
+  into a region (one per fork child, one per collection or reduction), so the region does not
+  retire, is not lent whole and does not become a transfer unit meanwhile (`region_has_grants`;
+  a whole-region borrow is `BorrowConflict`).
+- **Escape and retirement**: the boundary engine marks a default subdivision `escaped` when it
+  admits an object of it for a target above it (`validate_result`, `validate_store_into`); the
+  retirement batch retires a forgotten child's default subdivision that never escaped, with its
+  subtree, before it retires the owners' regions (`retire_defaults`, then `retire_owners`); an
+  escaped one stays a subdivision of its destination. A parent's list of children compacts
+  lazily.
+- **Two checks at use** close the aliases that the default domain makes reachable (and a latent
+  M2–M4 race): activating another process's block whose manifest names a mutable cell outside
+  the block, and `Context >> tempAt:` / `tempAt:put:` on another process's context, answer
+  `OwnershipError` (`VmError::ForeignEnvironment`).
+- **Redelegation has no depth**: an allocation lease record carries `delegable` instead
+  (`AllocationLeaseRecord.delegable`); `AllocationRefusalKind::DepthExceeded` and
+  `MAX_REDELEGATION_DEPTH` are gone.
+
 ## Open questions
 
 At the acceptance review (2026-10-18):

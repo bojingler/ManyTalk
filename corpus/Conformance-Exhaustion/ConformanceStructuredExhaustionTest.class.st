@@ -309,7 +309,7 @@ ConformanceStructuredExhaustionTest >> testNestedLeaseReturnCompletesUnderAnInje
 	| region log leases var node |
 	"§27.6.10 row 5 'During nested lease return → Complete descendant-first return and
 	consolidation without new bookkeeping allocation' (§27.6.8, §4.22.6; ADR-018 B.6, C.4, D.4
-	row 5 with #leaseReturn): a child holding an allocation lease of depth 1 redelegates to a
+	row 5 with #leaseReturn): a child holding an allocation lease redelegates to a
 	grandchild; the probe the runtime arrives at during the nested return fires, and the return
 	is indifferent to it. The grandchild's lease returns first and consolidates into the child's
 	— the child then reads the grandchild's node —, the child's returns and consolidates into
@@ -338,7 +338,7 @@ ConformanceStructuredExhaustionTest >> testNestedLeaseReturnCompletesUnderAnInje
 					log at: 2 put: grandchild identityHash.
 					mine at: 2 put: grandchild.
 					mine ]
-				under: (AllocationRequest into: region named: #growth redelegationDepth: 1).
+				under: (AllocationRequest into: region named: #growth).
 			scope join.
 			child value ] ].
 	self assert: #grandchild equals: (log at: 1).

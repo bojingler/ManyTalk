@@ -16,7 +16,9 @@
 //! its `(FRAME_ID, GENERATION)` no longer denotes a live frame.
 
 use mt_bytecode::layout::{block, method};
-use mt_core::layout::{block_closure, context, well_known_classes};
+use mt_core::layout::{
+    block_closure, capture_manifest_object as cm, context, manifest_entry, well_known_classes,
+};
 use mt_core::{Oop, Tag};
 use mt_heap::{AllocRequest, Heap};
 use mt_process::{Frame, FrameKind, FrameRef, Process, TempLocation};
@@ -162,7 +164,9 @@ impl Interpreter {
         let closure = self.alloc(
             heap,
             process,
-            AllocRequest::pointers(class, block_closure::SLOT_COUNT).with_tag(tag),
+            AllocRequest::pointers(class, block_closure::SLOT_COUNT)
+                .with_tag(tag)
+                .for_runtime(),
         )?;
         let f = process.frames[index];
         let compiled_block = rt_slot(heap, f.code, method::LITERALS_START + literal)?;
@@ -182,7 +186,11 @@ impl Interpreter {
     }
 
     /// Pushes the activation of `closure` over its receiver slot and `nargs` arguments already
-    /// on the stack (`WrongArity` when the block takes another number).
+    /// on the stack (`WrongArity` when the block takes another number). A block another process
+    /// created is activated only when its environment holds no mutable lexical cell
+    /// ([`VmError::ForeignEnvironment`] otherwise; §6.8.1, §6.8.11; ADR-018 A9.1): a captured
+    /// cell is managed storage of its creator's activation, which a closure's representation
+    /// grants no authority over, while immutable bindings read as values.
     pub fn activate_block(
         &mut self,
         heap: &Heap,
@@ -197,6 +205,9 @@ impl Interpreter {
                 expected: num_args as u16,
                 actual: nargs as u16,
             });
+        }
+        if self.foreign_cells(heap, process, closure, cb)? {
+            return Err(VmError::ForeignEnvironment);
         }
         let num_temps = rt_int(heap, cb, block::NUM_TEMPS)? as u16;
         let bytecodes = rt_slot(heap, cb, block::BYTECODES)?;
@@ -221,9 +232,68 @@ impl Interpreter {
         Ok(())
     }
 
+    /// Whether `closure` (compiled block `cb`) was created by another process than `process` and
+    /// its environment holds a mutable lexical cell: one the block or a block nested in it
+    /// captures from a scope outside the block itself (an entry of a manifest at nesting depth
+    /// `d` whose level exceeds `d`).
+    fn foreign_cells(
+        &self,
+        heap: &Heap,
+        process: &Process,
+        closure: Oop,
+        cb: Oop,
+    ) -> Result<bool, VmError> {
+        let outer = rt_slot(heap, closure, block_closure::OUTER_CONTEXT)?;
+        if outer.is_null() || outer == self.nil || process.object.is_null() {
+            return Ok(false);
+        }
+        if rt_slot(heap, outer, context::PROCESS)? == process.object {
+            return Ok(false);
+        }
+        let manifest = rt_slot(heap, cb, block::MANIFEST)?;
+        self.manifest_reaches_out(heap, manifest, 0)
+    }
+
+    /// Whether the capture manifest `manifest`, at nesting depth `depth` below the activated
+    /// block, or one nested in it, names a mutable cell outside the activated block.
+    fn manifest_reaches_out(
+        &self,
+        heap: &Heap,
+        manifest: Oop,
+        depth: i64,
+    ) -> Result<bool, VmError> {
+        if !manifest.is_reference()
+            || manifest == self.nil
+            || !heap.format(manifest).holds_oops()
+            || heap.len(manifest) < cm::SLOT_COUNT
+            || depth > 64
+        {
+            return Ok(false);
+        }
+        let cells = rt_slot(heap, manifest, cm::MUTABLE_CELLS)?;
+        if cells.is_reference() && cells != self.nil && heap.format(cells).holds_oops() {
+            for i in 0..heap.len(cells) {
+                let entry = rt_slot(heap, cells, i)?;
+                if rt_int(heap, entry, manifest_entry::LEVEL)? > depth {
+                    return Ok(true);
+                }
+            }
+        }
+        let nested = rt_slot(heap, manifest, cm::NESTED_DEPENDENCIES)?;
+        if nested.is_reference() && nested != self.nil && heap.format(nested).holds_oops() {
+            for i in 0..heap.len(nested) {
+                if self.manifest_reaches_out(heap, rt_slot(heap, nested, i)?, depth + 1)? {
+                    return Ok(true);
+                }
+            }
+        }
+        Ok(false)
+    }
+
     /// Native code "calls" a block: pushes `block` and `args`, then activates it directly when it
     /// is a `BlockClosure` of that arity, or sends `value` / `value:` otherwise (which reaches
-    /// `blockValue` and its `numArgsError:` fallback).
+    /// `blockValue` and its `numArgsError:` fallback, or signals `OwnershipError` for a block
+    /// whose creator's mutable cells it would reach).
     pub fn invoke_block(
         &mut self,
         heap: &mut Heap,
@@ -236,7 +306,7 @@ impl Interpreter {
         if self.is_instance_of_well_known(heap, block, well_known_classes::BLOCK_CLOSURE) {
             match self.activate_block(heap, process, block, args.len()) {
                 Ok(()) => return Step::Continue,
-                Err(VmError::WrongArity { .. }) => {}
+                Err(VmError::WrongArity { .. } | VmError::ForeignEnvironment) => {}
                 Err(e) => return Step::Error(e),
             }
         }

@@ -327,7 +327,8 @@ impl Interpreter {
             process,
             AllocRequest::pointers(description_class, cancellation_description::SLOT_COUNT)
                 .with_tag(tag)
-                .in_class(class),
+                .in_class(class)
+                .for_runtime(),
         )?;
         let nil = self.nil;
         rt_set_slot(heap, description, cancellation_description::REASON, nil)?;
@@ -365,7 +366,8 @@ impl Interpreter {
                 process,
                 AllocRequest::pointers(class, failure_description::SLOT_COUNT)
                     .with_tag(tag)
-                    .in_class(AllocationClass::Reporting),
+                    .in_class(AllocationClass::Reporting)
+                    .for_runtime(),
             )
         })();
         let symbols =
@@ -779,6 +781,24 @@ fn fork_blocks(
         Ok(requests) => requests,
         Err(refusal) => return plans::signal_refusal(interp, heap, process, call, refusal),
     };
+    // The children's default allocation lease (§4.3, §4.21.2; ADR-018 A9.1): the owner's
+    // selected allocation domain, validated with the plan's requests before any effect.
+    let child_default = match interp.children_default(process, requests.private) {
+        Ok(child_default) => child_default,
+        Err(_) => {
+            return interp.signal_well_known_from_primitive(
+                heap,
+                process,
+                call,
+                w::RESOURCE_EXHAUSTED,
+                "the tag space is exhausted (ADR-018 G.3)",
+            );
+        }
+    };
+    if let Err(refusal) = interp.validate_children_default(child_default, &pids, &requests.borrows)
+    {
+        return plans::signal_refusal(interp, heap, process, call, refusal.into());
+    }
     let roots = requests.root(interp);
     let callables = interp.scratch.len();
     for (i, &pid) in pids.iter().enumerate().take(n) {
@@ -983,6 +1003,11 @@ fn fork_blocks(
         };
         accepted.push((idx, position));
     }
+    // One default allocation lease per accepted fork (A9.1), each discounted when its child
+    // settles.
+    if let Some(lease) = child_default.lease() {
+        interp.begin_default_group(lease, n as u32);
+    }
     if !requests.is_empty() {
         let holders = &requests.borrow_holders;
         interp.accept_borrows(
@@ -1063,6 +1088,7 @@ fn fork_blocks(
                 callables + i,
                 takes_authority[i],
                 (i as u32, &leases, plan_slot),
+                child_default.lease(),
             ) {
                 Ok(()) => continue,
                 Err(VmError::Allocation(_)) => Reason::ApplicationExhaustion,
@@ -1076,7 +1102,14 @@ fn fork_blocks(
             Oop::NULL,
             MinimalFailure::new(reason, pids[i].0).with_flag(flags::DETAIL_OMITTED),
         );
-        interp.settle_fork_without_running(heap, idx, scope, position, failed);
+        interp.settle_fork_without_running(
+            heap,
+            idx,
+            scope,
+            position,
+            failed,
+            child_default.lease(),
+        );
     }
     if let Some(error) = fatal {
         return Err(error);
@@ -1091,7 +1124,8 @@ fn fork_blocks(
 
 impl Interpreter {
     /// Settles an accepted fork that never ran (row 2 of §27.6.10, §27.6.7): its record with
-    /// `outcome` into its `ScopedResult`, then its membership of the scope (D.3).
+    /// `outcome` into its `ScopedResult`, then its membership of the scope (D.3); its default
+    /// allocation lease, never materialised, leaves its group (A9.1).
     fn settle_fork_without_running(
         &mut self,
         heap: &mut Heap,
@@ -1099,8 +1133,12 @@ impl Interpreter {
         scope: ScopeIdx,
         position: u32,
         outcome: Settled,
+        default: Option<mt_authority::DefaultLease>,
     ) {
         self.return_all(Holder::Child(idx));
+        if let Some(lease) = default {
+            self.end_default_group(lease.region, lease.lease);
+        }
         let ledger = Arc::clone(&self.ledger);
         let sched = Arc::clone(&self.sched);
         let this: &Interpreter = self;
@@ -1126,8 +1164,10 @@ impl Interpreter {
     /// (`plan`: its position, its leases and the scratch slot of the plan; B.2: its
     /// `AuthorityContext.leases`), starts from the inheritable bindings of the scope's snapshot,
     /// and enters its one-shot callable (`self.scratch[callable_slot]`), with its
-    /// `ChildAuthority` — its leases' handles — when the block takes one. `owner` stays rooted. A
-    /// failure after the credit was marked held hands it back (the child never existed).
+    /// `ChildAuthority` — its leases' handles — when the block takes one, and allocates under its
+    /// default allocation lease (`default`, A9.1; private allocation when `None`). `owner` stays
+    /// rooted. A failure after the credit was marked held hands it back (the child never
+    /// existed).
     #[allow(clippy::too_many_arguments)]
     fn materialise_fork(
         &mut self,
@@ -1139,6 +1179,7 @@ impl Interpreter {
         callable_slot: usize,
         with_authority: bool,
         plan: (u32, &[(LeaseIdx, PlanLease)], usize),
+        default: Option<mt_authority::DefaultLease>,
     ) -> Result<(), VmError> {
         let (position, leases, plan_slot) = plan;
         let ledger = Arc::clone(&self.ledger);
@@ -1157,6 +1198,7 @@ impl Interpreter {
         child.cancel = Cancellation::sticky(word);
         child.child = Some(idx);
         child.priority = band;
+        child.authority.default = default;
         child
             .authority
             .leases
@@ -1910,14 +1952,24 @@ impl Interpreter {
     /// lending's active grant returns and its record is freed, and the positions that never
     /// started return their leases. Idempotent; allocation-free.
     pub(crate) fn end_operation_plan(&self, scope: ScopeIdx) {
-        let Some((operation, stride, count)) = self.ledger.with_scope_mut(scope, |r| {
+        let Some((operation, stride, count, default)) = self.ledger.with_scope_mut(scope, |r| {
             let stride = r.lease_stride;
             r.lease_stride = 0;
             r.position_leases = Arc::default();
-            (std::mem::take(&mut r.operation_leases), stride, r.count)
+            (
+                std::mem::take(&mut r.operation_leases),
+                stride,
+                r.count,
+                r.default_allocation.take(),
+            )
         }) else {
             return;
         };
+        // The positions' default allocation leases leave their group (ADR-018 A9.1): every
+        // position has settled.
+        if let Some(default) = default {
+            self.end_default_group(mt_authority::RegionId(default.region), default.lease);
+        }
         for &lease in operation.iter() {
             self.return_lease(lease);
         }
@@ -2453,10 +2505,9 @@ const UNRESOLVED_CAPTURES: &str = "the callback cannot be invoked: every mutable
 /// (`BorrowAssignment::Collection(0)`), a mutable capture without a snapshot or a plan name that
 /// resolves to no binding, as [`admit_positions`] resolves them —, while what it would *lend or
 /// issue* is not judged: with no invocation the operation lends no footprint and issues no lease,
-/// so the issuer's authority, a footprint's validity, a lease's depth and quota and a sealed
-/// destination never arise (§4.15.3 step 1, §4.22.12.1). §4.22.11's builders depend on that at
-/// their leaves, where a lease with no depth left runs an empty collection under a descendant
-/// request. Nothing crosses either, so the captures' admissibility is not judged. No effect:
+/// so the issuer's authority, a footprint's validity, whether a lease is delegable, its quota and
+/// a sealed destination never arise (§4.15.3 step 1). Nothing crosses either, so the captures'
+/// admissibility is not judged. No effect:
 /// nothing is reserved, granted or accepted, and the resolution is dropped. `Some` answers the
 /// refusal, signalled as a non-empty operation signals it.
 fn refuse_plan_without_positions(
@@ -2543,6 +2594,29 @@ fn admit_positions(
         Ok(requests) => requests,
         Err(refusal) => return plans::signal_refusal(interp, heap, process, call, refusal),
     };
+    // The positions' default allocation lease (§4.3, §4.21.2; ADR-018 A9.1): the invoker's
+    // selected allocation domain, validated with the plan's requests before any effect; one
+    // group for the whole operation, ended with its plan.
+    let child_default = match interp.children_default(process, requests.private) {
+        Ok(child_default) => child_default,
+        Err(_) => {
+            return interp.signal_well_known_from_primitive(
+                heap,
+                process,
+                call,
+                w::RESOURCE_EXHAUSTED,
+                "the tag space is exhausted (ADR-018 G.3)",
+            );
+        }
+    };
+    let holders: Vec<Pid> = (0..count.min(2))
+        .map(|i| Pid(base.0 + u64::from(i)))
+        .collect();
+    if let Err(refusal) =
+        interp.validate_children_default(child_default, &holders, &requests.borrows)
+    {
+        return plans::signal_refusal(interp, heap, process, call, refusal.into());
+    }
     let roots = requests.root(interp);
     // A sequential lending runs the invocations one at a time in position order (B.7).
     let topology = if requests.sequential.is_some() {
@@ -2844,6 +2918,12 @@ fn admit_positions(
             receiver: call.receiver(process),
         },
     );
+    if let Some(lease) = child_default.lease() {
+        interp.begin_default_group(lease, 1);
+        ledger.with_scope_mut(scope, |r| {
+            r.default_allocation = Some(crate::defaults::to_raw(lease));
+        });
+    }
     if !requests.is_empty() {
         accept_operation_leases(
             interp,
@@ -2913,7 +2993,7 @@ fn accept_operation_leases(
                 },
                 footprint: request.footprint.0,
                 destination: request.region.map_or(u32::MAX, |r| r.0),
-                depth: 0,
+                delegable: true,
                 parent: request.parent,
                 sequential: false,
             },
@@ -3129,10 +3209,15 @@ impl Interpreter {
             self.settle_unstarted(scope, position);
             return Ok(None);
         };
-        // An invocation holds no tag credit of its own: its home region, should it allocate in
-        // its default domain, spends one of the operation's (`Interpreter::home_tag`; D.2, G.3).
+        // An invocation holds no tag credit of its own: its default allocation lease's fresh
+        // storage — or its home region under private allocation —, should it allocate in its
+        // default domain, spends one of the operation's (`Interpreter::default_tag`; D.2, G.3,
+        // A9.1).
         match self.operation(heap, scope) {
-            Some(op) => child.cancel.rearm_sticky(&op.view.cancel),
+            Some(op) => {
+                child.cancel.rearm_sticky(&op.view.cancel);
+                child.authority.default = op.view.default_allocation.map(crate::defaults::from_raw);
+            }
             None => {
                 self.recycle_process(child);
                 return Ok(None);
@@ -3385,12 +3470,12 @@ impl Interpreter {
                 };
                 let fresh = self.authority.read().fresh_storage_of(heap.tag(results));
                 match fresh {
-                    Some((_, destination)) => mt_authority::boundary::validate(
+                    Some((_, destination)) => mt_authority::validate_store_into(
                         heap,
                         &self.authority,
                         result,
-                        mt_authority::Recipient::Owner(destination),
-                        mt_authority::boundary::Mode::RepeatedSharing,
+                        destination,
+                        heap.tag(results),
                     ),
                     None => Ok(()),
                 }

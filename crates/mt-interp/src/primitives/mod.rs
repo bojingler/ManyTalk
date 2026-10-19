@@ -545,6 +545,11 @@ pub static PRIMITIVES: &[PrimitiveEntry] = &[
         E::Authority,
         ownership::allocation_domain_select,
     ),
+    entry(
+        "allocationDomainDefaultLease",
+        E::ProcessState,
+        ownership::allocation_domain_default_lease,
+    ),
     // System
     entry("globalAt", E::ManagedReadWrite, system::global_at),
     entry(
@@ -900,9 +905,10 @@ mod tests {
         // hand-over tests of ADR-015, the `classTableIncludes` of M2's exit, and ADR-016's
         // `exportProjectionFor` and `valueIsReferenceFree`; M2's `transcriptTake` was retired
         // in M3, when the `Transcript` service actor took over the fan-out, ADR-017 J; and
-        // `numberCompare`, the total numeric order of the Foundation's §1.8.4), the twelve
-        // `Web-*` host primitives and the twelve concurrency primitives of M2 slice 1.
-        assert_eq!(PRIMITIVES.len(), 130 + 12 + 12);
+        // `numberCompare`, the total numeric order of the Foundation's §1.8.4, and
+        // `allocationDomainDefaultLease` of ADR-018 A9.4), the twelve `Web-*` host primitives and
+        // the twelve concurrency primitives of M2 slice 1.
+        assert_eq!(PRIMITIVES.len(), 131 + 12 + 12);
         assert_eq!(primitive_table().len(), PRIMITIVES.len());
         let registry = PrimitiveRegistry::default();
         assert_eq!(registry.len(), PRIMITIVES.len());

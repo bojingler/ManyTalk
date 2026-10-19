@@ -1,9 +1,12 @@
 "I am the dynamic default allocation domain of the current logical process (spec §4.3, §4.12.2):
-the region in which mutable objects are allocated unless an operation selects another. current
-answers the selected authority (a RegionControl, or an AllocationLease its holder selected,
-§4.21.4) or nil for the process's own region. select:during: makes the binding active immediately before the body
-begins and restores the previous binding on every exit (normal return, exception, non-local
-return, cancellation) through ensure:; the body may suspend; restoring never undoes completed
+where mutable objects are allocated unless an operation selects another — the process's own region
+for a root, an independent child, a turn or a structured child with private allocation, and for
+every other structured child the fresh storage of its default allocation lease in the domain its
+invoker selected (ADR-018 A9.1), which defaultLease answers a handle of. current answers the
+selected authority (a RegionControl, or an AllocationLease its holder selected, §4.21.4) or nil for
+the default domain. select:during: makes the binding active immediately before the body begins
+and restores the previous binding on every exit (normal return, exception, non-local return,
+cancellation) through ensure:; the body may suspend; restoring never undoes completed
 allocations. Selecting requires allocation authority (the owner's control or a live lease), is
 rejected for a sealed region before any allocation, and is transactional. I have no instances;
 OwnedRegion allocateDuring: is the usual entry point."
@@ -20,8 +23,17 @@ AllocationDomain class >> new [
 
 { #category : #accessing }
 AllocationDomain class >> current [
-	"The selected allocation authority of the current process, or nil for its own region."
+	"The selected allocation authority of the current process, or nil for its default domain."
 	<primitive: #allocationDomainCurrent>
+	self primitiveFailed
+]
+
+{ #category : #accessing }
+AllocationDomain class >> defaultLease [
+	"A handle of the current process's default allocation lease (§4.21.4; ADR-018 A9.4) — through
+	which it establishes temporary footprints over its own fresh storage (§4.23.2) — or nil for a
+	process without one. Each call answers a new holder-bound handle."
+	<primitive: #allocationDomainDefaultLease>
 	self primitiveFailed
 ]
 

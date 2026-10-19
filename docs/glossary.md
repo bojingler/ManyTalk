@@ -8,7 +8,7 @@ The specification uses a precise vocabulary. Section references are to
 | Acceptance (point) | The single indivisible event at which an effectful operation takes effect; before it nothing has happened, after it the operation is never reported as a pre-acceptance failure | §4.11.3, Companion §0 |
 | Admission | The decision to accept a logical obligation (child, lease, endpoint, message) after securing the capacity to settle it | §27.6, Companion §3–4 |
 | Admission ledger | Pre-reserved runtime records (child, lease, endpoint, aggregate) that make settlement possible without allocation | §27.6.9 |
-| Allocation lease | Authority for a designated structured child to allocate fresh storage into a specified owned region during a bounded lifetime | §4.21 |
+| Allocation lease | Authority for a designated structured child to allocate fresh storage into a specified owned region during a bounded lifetime: explicit (requested in the plan), or the child's default allocation lease | §4.21 |
 | Arrive-and-hold | The semantics of a named checkpoint under a schedule script: the arrival is recorded at once, then the process holds (a managed wait) while a declared predecessor has not been arrived at; an undeclared name is unconstrained | ADR-011 A.1, ADR-003 (schedule-injection hook), §27.1 |
 | Authority plan | The borrow and allocation requests of one structured operation, validated together at its compound acceptance; part of the `CapturePlan` passed with `under:` (ADR-013) | §4.21.3 |
 | Bearer capability | A capability whose passage delegates its permission (shared references, cancellation capabilities) | §4.14.3, §8.11.4 |
@@ -24,6 +24,7 @@ The specification uses a precise vocabulary. Section references are to
 | Claim | The one-shot operation by which a transfer receiver takes ownership of an escrowed unit | §4.19 |
 | Closed child transaction | A per-callback transaction inside a parallel collection; merges into the parent in logical order, cannot publish globally | §20 |
 | Completion | The runtime step that turns construction storage into an immutable, hashable value | §1.3, §1.9 |
+| Default allocation lease | The allocation lease every structured child receives at acceptance, in the allocation domain its invoker had selected then; only the child reaches what it allocates until it settles, the invoker afterwards (ADR-018 A9) | §4.3, §4.21.2 |
 | Deeply shareable value | A value every reference of which reaches a protocol permitting the passage | §1.6 |
 | Deferred reference | An internal Level 0 placeholder for a not-yet-validated result; never application-visible | §25 |
 | Definitive identity hash | A hash that is final before application code can observe it, including in tentative execution | §2.2 |
@@ -54,10 +55,12 @@ The specification uses a precise vocabulary. Section references are to
 | Managed discard | The baseline disposition of unclaimed transfer results: authority revoked forever, no callbacks, eventual reclamation | §4.20.1 |
 | Minimal failure representation | A non-allocating failure record (category, reason, origin, flags) always available for safe reporting | §27.6.4 |
 | Mutable lexical cell | A logical managed-storage cell declared `\| var y \|` (ADR-012); a capture needs an explicit policy — snapshot, live shared or borrowed — or boundary validation fails before acceptance | §6.8.5 |
+| Nondelegable lease | An allocation lease its owner restricted so that its holder cannot redelegate it: a descendant request through it fails before acceptance with `OwnershipError`, and children forked while it is selected receive private allocation (`AllocationRequest >> nondelegable`) | §4.22.2 |
 | Outcome-mediated cancellation | Cancellation delivered by observing a cancelled producer rather than by a request against the observer | §8.8 |
 | Owner-bound capability | A capability usable only by its recorded principal; copying it does not change that | §4.11.2 |
 | Physical worker | An OS thread executing logical work; may migrate processes and help | §5.3 |
 | Plain access | A relaxed single-word load or store with no fence and no log: the access path of owned, actor-owned and immutable data after the authority probe (ADR-015) | §3.2, §4.2 |
+| Private allocation | A structured child allocating in a process-owned region of its own instead of under a default allocation lease, on the plan's request (`AllocationRequest private`) or under a nondelegable selected lease; what it allocates leaves it only by transfer | §4.21.2 |
 | Projected description | The fresh, bounded value an export projection produces: tag, safe class name, described fields and explicit marks; never the original object (ADR-016) | §19.5, §19.11.7 |
 | Publication | Making effects visible outside the tentative domain (transaction publication, escrow publication, actor publication) | §16.1, §4.18.3, §22.2 |
 | Quiescence | Coordinating in-flight accesses before an authority change takes effect | §4.8, §4.15.3 |

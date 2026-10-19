@@ -29,7 +29,8 @@
 //!   `parallelDo:`, `parallelCollectTransfer:`, `parallelFold:initial:`,
 //!   `parallelReduceFixed:initial:`, `parallelReduce:initial:`; ADR-018 E.1, F.1), any facet
 //!   keyword even without a snapshot facet: `fork:borrowing:` (§4.15.3),
-//!   `parallelCollect:allocatingFrom:named:` (§4.22.11, §4.22.12.5),
+//!   `parallelCollect:allocatingFrom:named:` (the specification's §4.22.11 before its revision of
+//!   2026-10-19),
 //!   `parallelDo:snapshotting:borrowingDisjoint:` (§4.23.9) and their kin. The facets are
 //!   `snapshotting:` (names), `borrowing:` and `allocating:` (Arrays of requests),
 //!   `borrowingDisjoint:` (a disjoint plan, `BorrowRequest exclusiveEach:`) and `allocatingFrom:
@@ -233,7 +234,7 @@ enum Facet {
     /// `borrowingDisjoint: footprints` (§4.23.9): the disjoint plan `BorrowRequest
     /// exclusiveEach: footprints`.
     BorrowingDisjoint,
-    /// `allocatingFrom: lease named: name` (§4.22.11, §4.22.12.5), two keyword parts: the
+    /// `allocatingFrom: lease named: name` (§4.22.11 before 2026-10-19), two keyword parts: the
     /// descendant lease `AllocationRequest fromLease: lease named: name`.
     AllocatingFrom,
 }
@@ -1635,7 +1636,7 @@ mod tests {
             fixed,
             "foo: plan with: growth ^ plan children parallelCollect: [ :childPlan :authority | childPlan ] under: (AllocationRequest fromLease: growth named: #growth)"
         );
-        // The layout of §4.22.12.5: the plan takes the place of `allocatingFrom:`.
+        // The layout of the former §4.22.12.5: the plan takes the place of `allocatingFrom:`.
         assert_eq!(
             rewritten(
                 "foo: plan with: growth | children | children := plan children\n\t\tparallelCollect: [ :childPlan :authority | childPlan ]\n\t\tallocatingFrom: growth\n\t\tnamed: #growth. ^ children"

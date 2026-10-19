@@ -618,7 +618,7 @@ fn consolidation_survives_collector_stress() {
 }
 
 /// ADR-018 C.1, C.4, B.4 (slice A8.2; §4.22.3–4.22.7, F-34.3-162 to F-34.3-165): the owner grants
-/// a builder a lease of depth 1, the builder (parked) issues a descendant lease to a grandchild,
+/// a builder a lease, the builder (parked) issues a descendant lease to a grandchild,
 /// which allocates a node under it. While the descendant lease lives only the grandchild reaches
 /// the node — not the builder, not the owner —; the node is nevertheless an admissible result for
 /// the builder, which holds the lease it descends from (`validate_result`'s ancestry), and for the
@@ -644,7 +644,7 @@ fn consolidation_scenario(stress: Option<u32>) {
         "| lease checks | \
          lease := self at: 1. \
          checks := OrderedCollection new. \
-         checks add: lease remainingRedelegationDepth = 1. \
+         checks add: lease isDelegable. \
          Checkpoint await: #b1. \
          checks add: ([ (self at: 2) at: 1 ] on: OwnershipError do: [ :e | e return: #fault ]) == #fault. \
          Checkpoint await: #b2. \
@@ -661,14 +661,14 @@ fn consolidation_scenario(stress: Option<u32>) {
         owner_pid,
         builder,
         vec![],
-        vec![AllocationGrantRequest::into(builder_pid, region).with_depth(1)],
+        vec![AllocationGrantRequest::into(builder_pid, region)],
         destination,
         builder_pin,
         &[nil_pin],
     );
     let l1 = b.leases[0];
     assert!(matches!(run(&mut s, builder_pid), Run::Deadlock(_)));
-    // The grandchild, under a lease the parked builder redelegates (default depth 0).
+    // The grandchild, under a lease the parked builder redelegates.
     let grandchild_method = s.compile(
         "| lease node | \
          lease := self at: 1. \
@@ -676,7 +676,7 @@ fn consolidation_scenario(stress: Option<u32>) {
          node at: 1 put: 7. \
          self at: 2 put: node. \
          Checkpoint await: #g. \
-         lease remainingRedelegationDepth",
+         lease isReturned ifTrue: [ 1 ] ifFalse: [ 0 ]",
     );
     let grandchild_pin = pin(&mut s, grandchild_method);
     let grandchild = s.interp.new_process(&mut s.heap).unwrap();
@@ -823,7 +823,7 @@ fn explicit_return_scenario(stress: Option<u32>) {
         owner_pid,
         builder,
         vec![],
-        vec![AllocationGrantRequest::into(builder_pid, region).with_depth(1)],
+        vec![AllocationGrantRequest::into(builder_pid, region)],
         destination,
         builder_pin,
         &[nil_pin, nil_pin],
@@ -906,7 +906,7 @@ fn an_allocation_lease_is_its_holders_alone_under_collector_stress() {
     holder_scenario(Some(1));
 }
 
-/// ADR-018 B.6, C.2, C.5 (slice A8.2; §4.16.1, §4.21.4, §4.22.3, §4.22.12.3; F-34.3-160): another
+/// ADR-018 B.6, C.2, A9.3 (slice A8.2; §4.16.1, §4.21.4, §4.22.2, §4.22.3; F-34.3-160): another
 /// process holding a copy of the handle can neither select, return nor inspect the lease; its
 /// holder inspects it, cannot return it while it is selected (`BorrowConflict`), returns it
 /// explicitly — after which its retained alias into its fresh storage faults, the storage being
@@ -925,7 +925,7 @@ fn holder_scenario(stress: Option<u32>) {
          node := lease allocateDuring: [ Array new: 1 ]. \
          checks := {{ \
            lease isReturned not. \
-           lease remainingRedelegationDepth = 0. \
+           lease isDelegable. \
            lease destination == (self at: 2). \
            (lease allocateDuring: [ [ lease return. false ] on: BorrowConflict do: [ :e | e return: true ] ]). \
            lease isReturned not. \
@@ -933,7 +933,7 @@ fn holder_scenario(stress: Option<u32>) {
            lease isReturned. \
            ([ node at: 1 ] on: OwnershipError do: [ :e | e return: #fault ]) == #fault. \
            ([ lease allocateDuring: [ Array new: 1 ] ] on: OwnershipError do: [ :e | e return: #fault ]) == #fault. \
-           ([ lease remainingRedelegationDepth ] on: OwnershipError do: [ :e | e return: #fault ]) == #fault. \
+           lease isDelegable. \
            lease return == lease. \
            lease destination == (self at: 2) }}. \
          checks {FOLD}"
@@ -958,7 +958,7 @@ fn holder_scenario(stress: Option<u32>) {
          {{ ([ lease allocateDuring: [ Array new: 1 ] ] on: OwnershipError do: [ :e | e return: #fault ]) == #fault. \
             ([ lease return ] on: OwnershipError do: [ :e | e return: #fault ]) == #fault. \
             ([ lease isReturned ] on: OwnershipError do: [ :e | e return: #fault ]) == #fault. \
-            ([ lease remainingRedelegationDepth ] on: OwnershipError do: [ :e | e return: #fault ]) == #fault }} {FOLD}"
+            ([ lease isDelegable ] on: OwnershipError do: [ :e | e return: #fault ]) == #fault }} {FOLD}"
     ));
     let stranger_pin = pin(&mut s, stranger_method);
     let stranger = admit_plain(&mut s, stranger_pin, &[h.handles[0]]);
@@ -990,7 +990,7 @@ fn a_quota_survives_collector_stress() {
 }
 
 /// ADR-018 C.6 (slice A8.3; §4.22.2, §27.6.1, §27.6.5; F-34.3-171): the owner builds `(AllocationRequest
-/// into: r named: #growth redelegationDepth: 1) withQuota: 100` in Smalltalk, and the acceptance
+/// into: r named: #growth) withQuota: 100` in Smalltalk, and the acceptance
 /// resolves it (`resolve_allocation_request`). The builder and a grandchild under a redelegated
 /// lease charge the one counter of the root lease, so the quota is not multiplied; an allocation
 /// beyond what is left signals `ResourceExhausted` in the allocating process — caught like any
@@ -1002,7 +1002,7 @@ fn quota_scenario(stress: Option<u32>) {
          r := OwnedRegion create. \
          m := r allocateDuring: [ Array new: 1 ]. \
          r registerRangeOf: m from: 1 length: 1. \
-         m at: 1 put: ((AllocationRequest into: r named: #growth redelegationDepth: 1) withQuota: 100). \
+         m at: 1 put: ((AllocationRequest into: r named: #growth) withQuota: 100). \
          Checkpoint await: #owner. \
          0",
     );
@@ -1042,8 +1042,8 @@ fn quota_scenario(stress: Option<u32>) {
         .resolve_allocation_request(&s.heap, builder_pid, request)
         .unwrap();
     assert_eq!(
-        (resolved.destination, resolved.depth, resolved.quota),
-        (Some(region), Some(1), Some(100))
+        (resolved.destination, resolved.delegable, resolved.quota),
+        (Some(region), true, Some(100))
     );
     assert_eq!(name, s.interp.symbol_named(&s.heap, "growth").unwrap());
     let destination = s.region_descriptor(region);

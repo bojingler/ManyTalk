@@ -7,7 +7,9 @@ parallelCollect: in M7"). Written as the design round of milestone M4 (2026-10-1
 twice the same day after an independent review of the specification and the code and its
 re-check ("Review and revision"), implemented by its streams (see the implementation notes, whose
 departures are part of the accepted record) and closed with M4 on 2026-10-19 (see "Verification
-at M4's close", which also records the decisions on the streams' questions).
+at M4's close", which also records the decisions on the streams' questions). One amendment is
+Proposed: "Amendment: default allocation leases and redelegation without a depth" (2026-10-19),
+which changes C.1–C.5, C.7 and G.3.
 Date: 2026-10-18
 Spec: §4.7–4.8 and §4.11 (borrowing and the minimum protocol), §4.13.4 (disjointness),
 §4.15–4.16 (ordinary grants: requests, establishment, exclusive and read-only borrows,
@@ -4030,3 +4032,304 @@ tested in `ConformanceScopeTest` with the fixture `ConformanceStructuredActor`. 
 with all 177 rows of stages 1 to 4 (`docs/conformance.md`, "After the specification's revision
 of 2026-10-19", which also records a rare leaked endpoint record its first soak met).
 
+## Amendment: default allocation leases and redelegation without a depth (Proposed, 2026-10-19)
+
+Status: Proposed, built. It follows the owner's review of the ownership facilities (2026-10-19:
+"child-private allocations not transferred are garbage by construction"; "the depth bound has a
+weak rationale") and the Foundation revision drafted with it, which the owner approved
+(2026-10-19: "Changes in Companion and Foundation approved") and which `spec/` now holds (§4.3,
+§§4.21–4.23 with §4.22.12 removed, §6.8.11, §7.5's table, §11.4, §11.9.1, §16.6, §27.6.2–27.6.3,
+§33.1, §33.6, §34.3, §35, §36; Companion §2.1). It is built as M4's follow-up slice A9 by the
+integrator ("Implementation notes (slice A9)" below); the owner's acceptance of this amendment as
+built is open.
+
+**Context.** Since M4 a structured child allocates in a region of its own, which nothing can reach
+once it ends unless a transfer carries it out, so a child that grows its owner's graph needs an
+allocation plan (C.1–C.4), and recursion needs redelegation bounded by a depth that, by §4.22.12.1's
+own account, bounds no resource (C.5; the depth exhaustion of §4.22.12.4–4.22.12.6 and its local
+fallback pattern). The revision makes the useful case the default: a structured child allocates
+under a **default allocation lease** in the allocation domain its invoker has selected, from which
+the invoker reaches what survives after the child settles; private allocation becomes a request;
+redelegation is bounded by structured lifetimes alone, and an owner may make a lease
+**nondelegable**.
+
+**A9.1 The default allocation lease (§4.3, §4.21.2).** At a structured operation's acceptance
+(B.3; a fork, a `forkAll:`, a collection or a reduction) the invoker's current selection decides
+each child's default: its innermost explicit selection, or its own default lease, or its home
+region (`AuthorityContext::current_selection`). A selected allocation lease that is delegable
+makes the default lease its descendant (the parent lease and its quota lease are recorded); a
+nondelegable one, and a plan's `AllocationRequest private`, give the children private allocation
+(A9.2). The destination is validated with C.1's growth rules at the acceptance, before any effect:
+`RegionSealed` for a sealed region, `BorrowConflict` for a live whole-region grant over it that is
+read-only or exclusive to another holder, `InvalidFootprint` for such a borrow in the same plan.
+
+*No ledger record and no grant entry.* A collection's positions have no child records (F.3), and a
+lease record per child would undo G.4's bulk creation. The default lease is a destination recorded
+with the child — `AuthorityContext.default` for a fork's child at materialisation, the operation's
+view (G.4) for a collection's or reduction's positions, one per operation — and its fresh storage
+is created at the child's first allocation in its default domain, from the tag credit its
+admission secured (D.2), exactly as G.3 creates a lazy home region: a subdivision of kind
+`Default(pid)` under the recorded parent — the destination region's root, the issuing lease's fresh
+subdivision, or the invoker's own default subdivision — with a `DefaultLeaseRecord` (subdivision,
+region, domain, `live`, `escaped`, temporary footprints) keyed by the holder's pid. A child that
+only computes, writes borrowed storage or allocates under an explicit lease still takes neither a
+tag nor the tables' write lock; an allocating child takes one tag, as before. When a default child
+forks before it allocated, its default subdivision is created then, from its own credit, so its
+children's hang beneath it.
+
+*The barrier* (B.4 step 2, amended). The fresh arm's walk finds the nearest live `Fresh(l)` or
+`Default(pid)` subdivision. A `Default` one admits its holder alone, with an ownership verdict
+(`Verdict::Owner`, cached as today), and refuses everyone else — the invoker, siblings,
+descendants — through every alias, as a lease's fresh storage does (§4.21.5). The holder's stores
+there are not validated (§4.21.5 and §4.21.7 as revised): a child's default storage is the
+storage it works in, where it keeps what any process keeps in its own — result handles of its
+scopes, its leases' handles, blocks, exceptions —, and B.4 step 5's `Recipient::Owner` would
+refuse every holder-bound or runtime-protected one of them. Nothing it may store there is unsafe
+once the storage passes to the invoker: capabilities stay bound to their principal, a dead
+child's closures and contexts are guarded at use (below), and storage the child owned privately
+becomes inaccessible when it ends (Companion §1.2). Stores into borrowed storage and into an
+explicit lease's fresh storage keep B.4 step 5 (F-34.3-092, F-34.3-096), and so do primitive
+fills under a selected lease (C.3); under the default lease `fill_rule` answers `Plain`, as it
+did for a child's own region. The fast path is unchanged: no new cache, no new probe.
+
+*Execution objects follow the default domain* (C.2, amended). `Interpreter::runtime_tag` answers
+the default lease's tag for a child that has one: its closures, the exceptions it creates or the
+runtime signals, a `doesNotUnderstand:` message, capture templates, the descriptors of regions and
+units it creates and its reserved `ResourceExhausted` are default storage, never charged to a
+quota; a child with a default lease has no home region at all. Contexts and `Process` objects stay
+runtime-protected (`Tag::RUNTIME`). `exceptionSignal` records the signal context into an exception
+in the signaller's own default storage (it still refuses an explicit lease's). C.2's reason —
+nothing that holds a process's private state becomes destination-owned — gives way to two checks
+at use, which close a latent race of M2–M4 as well (a borrower evaluating an owner's block found
+in a lent slot, or writing an owner's activation through a lent `Context`):
+
+- `Interpreter::activate_block` refuses a closure whose outer context belongs to another process
+  when its compiled block's manifest captures a mutable cell — `OwnershipError` before the body
+  begins (§6.8.1: a closure's representation grants no authority over its captured cells; §6.8.11
+  as revised); a closure whose captures are immutable bindings runs with the evaluating process's
+  own authority, and its non-local return finds a foreign home (`CannotReturn`, as before);
+- `Context >> tempAt:` and `tempAt:put:` refuse another process's context (`OwnershipError`).
+
+The runtime's own writes into these objects — a closure's receiver, an exception's signal context
+— are trusted, so they may refer to storage the child owns privately (a region it created or
+claimed); such storage is inaccessible once the child ends (Companion §1.2), through those
+references as through any other (§4.21.5 as revised).
+
+*Settlement and consolidation* (C.4). The default lease ends with the child's other leases, inside
+settlement proper and allocation-free: `live` cleared (the record stays until the retirement
+batch), its temporary footprints invalidated and freed (C.7), and the issuing explicit lease's
+count of live default descendants decremented — the ledger record's `default_children`, which
+`begin_lease_return`, `push_lease_waiter` and `finish_lease_return` treat like a live sub-lease, so
+an explicit return waits for them as for its explicit descendants (B.6), its waiters woken at
+zero. The walk then passes the ended subdivision to its parent: the invoker's own default
+subdivision, the issuing lease's fresh subdivision, or the region's root, where ownership decides.
+Nothing is relabelled or re-parented.
+
+*Results* (E.7, F.4). `validate_result`'s ancestry arm admits the invoker's own default
+subdivision and everything beneath it, as it admits an explicit lease's (WS-A8): a builder at any
+depth receives its children's nodes, and a root receives them in its region. A reduction's
+intermediates are judged for their consumer as before (§12.6): a mutable one is refused.
+
+*Escape and retirement* (G.3, amended). Most children's storage never leaves them: kept as
+subdivision records it would grow every long-lived destination by one record per allocating child,
+which G.3 exists to prevent. The boundary engine therefore marks a default subdivision **escaped**
+whenever it admits an identity object of it — or of a subdivision beneath it — for a target above
+it: `validate_result` for the invoker, and `Recipient::Owner` for a store into borrowed storage, an
+explicit lease's fresh storage or a default lease's storage of another tag (the marking walks up
+from the object's subdivision and stops at the first subdivision on the target's own chain;
+`escaped` is atomic, so the read lock suffices). These are the only paths by which a reference into
+a child's default storage can leave its subtree: shared storage, actor messages, captures and
+transfers refuse process- and actor-owned references, a failure is exported by value, and an
+unvalidated store into the child's own default storage only ever stores a reference the child
+obtained through one of these paths or allocated itself. The retirement batch of a forgotten child
+(`Scheduler::forget_settled`) then retires a default subdivision that never escaped together with
+its subtree — records freed, each tag keeping its bits — and drops the record of one that escaped,
+which stays a subdivision of its destination until the region retires. A parent's list of children
+compacts lazily (in place, when half of it names retired subdivisions), so retiring costs O(1)
+amortised.
+
+**A9.2 Private allocation** (`AllocationRequest private`, §4.21.2). A plan element (B.1) whose
+`mode` is `#private`: each child of the operation receives no default lease and allocates as before
+the revision — a lazy home region (G.3), C.2 unchanged. It may stand beside explicit requests; a
+plan names it at most once (`InvalidArgument`).
+
+**A9.3 Nondelegable leases replace the depth** (§4.22.1–4.22.4). `AllocationRequest >>
+nondelegable` sets the request's `mode` to `#nondelegable` (the field `allocation_request::DEPTH`
+becomes `MODE`: `nil`, `#nondelegable` or `#private`). The tables' `AllocationLeaseRecord.depth`
+and the ledger record's depth byte become a `delegable` flag; a `fromLease:` request through a
+nondelegable lease is `OwnershipError` before acceptance (§4.22.2 as revised); children accepted
+while one is selected receive private allocation (A9.1). Removed: `redelegationDepth:`,
+`remainingRedelegationDepth`, `AllocationDelegationDepthExceeded`, `MAX_REDELEGATION_DEPTH` and
+`AllocationRefusalKind::DepthExceeded`; the allocation lease handle's `DEPTH` slot becomes `KIND`
+(`#explicit`, `#nondelegable` or `#default`). C.5 is withdrawn; C.1's depth check is gone; C.6's
+quota is unchanged, and a default lease beneath a quoted lease charges its tree's counter for the
+program's allocations (A8.3's `alloc_under_lease`, the selection's quota recorded with the
+default).
+
+**A9.4 The corpus** (C.7, §4.23). `AllocationDomain defaultLease` answers a handle of the active
+process's default lease (`KIND` `#default`, `LEASE` nil), or nil for a process without one: its
+holder establishes temporary footprints through it as through an explicit lease
+(`temporaryDisjointRangesOf:specifications:`, `temporarySlotsOf:indices:`; the tables' temporaries
+are issued by a lease or a default lease), `allocateDuring:` selects it again inside another
+selection, `destination` answers its region's descriptor, and `return` is `BorrowConflict` (it
+returns at its holder's settlement). `parallelCollect:allocatingFrom:named:` stays: it builds one
+`fromLease:` request per callback. The kernel's class comments, `PRIMITIVES.md` and the examples
+follow: Example01 asks for private allocation, Example12 is §4.22.11's builder without a plan,
+Example13, Example27 and Example28 go with their requirements, and Example30 grows a borrowed
+graph under the default lease.
+
+**A9.5 Rows.** Withdrawn (their numbers are never reused): F-34.3-095 (rewritten as "allocations
+outside an explicit lease binding following the child's default allocation lease"), F-34.3-140,
+F-34.3-141, F-34.3-158 and F-34.3-159; E-33.6-13, E-33.6-27 and E-33.6-28; R-4.22.12.5-01; and
+R-4.22.11-01, replaced by R-4.22.11-02 without the depth exhaustion. New: the eight §34.3 bullets
+the revision adds (stage 4) and E-33.6-30 (stage 4). Kept with rewritten tests: F-34.3-092 and
+F-34.3-096 under private allocation; E-33.6-01 under private allocation; E-33.6-12 without a plan.
+
+**A9.6 Measurement.** G.5's program runs again after the slice (its callbacks allocate nothing,
+so it checks that the default costs a compute-only child nothing), and so does a variant whose
+callbacks each allocate and return a small mutable object, which before the revision failed
+result validation and now returns through the default lease.
+
+**Consequences.** A structured child's results and installed nodes reach its invoker without a plan;
+transfers remain for private allocation and for results that must become units of their own.
+Admission is unchanged — no record, no write lock, one tag per allocating child — and so is the
+store path of a child's own objects. A reference a child kept in its default storage to a region it
+created privately points into inaccessible storage once the child ends, where before the revision
+the store itself would have been refused under an explicit lease; under the default lease it is not.
+A destination keeps one subdivision record per child whose storage joined its graph until the region
+retires; a full collection's census of live tags, with the reissue of retired tags (open question 6,
+M7), would reclaim them. Blocks became reachable by other processes after their creator ends; their
+environments are guarded at evaluation instead of by placement.
+
+**Amendments to earlier ADRs** (in the same change): ADR-002 (the subdivision kind `Default` and
+the `default` destination of `AuthorityContext`), ADR-003 (the ledger lease record's `delegable`
+flag and `default_children` count), ADR-005 (runtime layout version 6: the request's `MODE`, the
+lease handle's `KIND`, one well-known class fewer), ADR-013 (the plan elements
+`AllocationRequest private` and `nondelegable`).
+
+### Implementation notes (slice A9, integrator, 2026-10-19)
+
+Built on main's bcbe133 after the owner approved the Foundation and Companion revision, which this
+change consumes into `spec/` (the edit files are gone). In the terms of A9.1–A9.5:
+
+- **`mt-authority`.** `SubdivisionKind::Default(Pid)`; `fresh::DefaultLeaseRecord` keyed by the
+  holder's pid, created by `create_default_from_credit` (`try_create_default` for a holder
+  without a credit, from what the tag budget has left) and ended by `end_default_shared` under
+  the read lock — `end_default` under the write lock when it issued temporary footprints;
+  `FreshHolder { Lease, Default }`, so temporary footprints are issued by either and the end
+  invalidates a default lease's; the holder's
+  `Verdict::Owner` in `fresh_verdict`; `default_covers` for result ancestry; `note_escape` (the
+  walk from an object's subdivision to the target's chain) and `retire_defaults`, which
+  `SharedTables::retire_owners` calls first; `validate_default_destination` (A9.1's growth
+  rules); the region's count (`RegionEntry.default_leases`, `add_default_leases`,
+  `end_default_lease_of`, which never goes below zero), which `region_has_grants` and
+  `compatible_with_live` consult. `grants::issuer_authority` lets a default lease's holder lend
+  the temporaries it established; the destination's owner is `BorrowConflict`, anyone else
+  `OwnershipError`. The boundary engine's `Extra::Store` and `validate_store_into` mark escapes for
+  stores (B.4 step 5); a `Borrowed` recipient admits the invoker's own default subtree.
+  `AuthorityContext.default` holds `DefaultLease { region, parent, lease, quota, sub }`.
+- **`mt-ledger`.** `LeaseRecord.delegable` and `default_children` (A9.3, B.6); `DefaultAllocation`
+  in `ScopeRecord` and `OperationView`.
+- **`mt-heap`.** `AllocRequest::for_runtime`: an allocation the runtime makes for the program's
+  execution, never charged to a quota.
+- **`mt-interp`.** The module `defaults` (the children's default at acceptance, its validation,
+  the groups' counts, the lazy creation and the end at settlement); `Interpreter::alloc` charges a
+  quota for the program's allocations under a selected lease or a default lease beneath a quoted
+  one; `structured` computes and validates the default in `fork_blocks` and `admit_positions`,
+  stores it in the scope record and sets `AuthorityContext.default` at materialisation; the
+  executor's settlement ends the default lease and, for a fork, its group's count;
+  `VmError::ForeignEnvironment` from `activate_block` (`foreign_cells`, `manifest_reaches_out`)
+  and from the context primitives on a foreign context, both `OwnershipError`; the primitive
+  `allocationDomainDefaultLease`; `leaseReturn` of a default handle is `BorrowConflict`;
+  `leaseState` answers `isDefault` and `isDelegable`.
+- **Corpus.** `AllocationRequest` (`private`, `nondelegable`, `isPrivate`, `isNondelegable`;
+  fields `destination name mode quota source`), `AllocationLease` (`isDelegable`, `isDefault`),
+  `AllocationDomain defaultLease`, `CapturePlan >> asStructuredPlanFor:` (one private request at
+  most), `TreeBuilder class >> build:` and `build:allocating:`; the conformance tests and examples
+  of A9.5; `PRIMITIVES.md` and the package comments.
+
+**Departures.** One, recorded in A9.1 as revised before the owner's approval: the holder's
+stores into its default storage are not validated, where the first draft validated them for the
+destination's domain — that refused every holder-bound handle a child keeps in its own storage
+(a scope's result handles, its leases' handles), so §4.21.5 and §4.21.7 were revised with it.
+
+**Tests.** `mt-authority`: six unit tests of default leases in `fresh` — the holder's ownership
+verdict and everyone else's refusal before and after the end, the end under the read lock, nesting
+and consolidation, escape and retirement, the destination's validation and the region's count,
+default-issued temporary footprints — and `redelegation_needs_a_delegable_source_and_its_holder` in
+place of the depth tests; `mt-ledger`: `a_return_waits_for_the_default_leases_beneath_it`;
+`mt-core`: `layout_version_6_drops_the_redelegation_depth`; `mt-interp/tests/allocation_leases.rs`
+and `mt-conformance/tests/lease_rows.rs` adapted. In the corpus, the rows of A9.5 with
+`ConformanceDefaultAllocationTest` and `Example30DefaultAllocationGrowth` new, and the tests of
+`Kernel-Tests` that asserted child-private allocation by default (`AllocationLeaseTest`,
+`StructuredPlanTest`, `CapturePlanTest`, `ParallelCollectionTest`, `ReductionTest`,
+`StructuredTurnFixture`) asking for private allocation or asserting the default.
+
+**A9.6, the measurement** (2026-10-19, 15:19–15:20; the M4 Max of ADR-011's Evidence; G.5's
+program for 10 µs bodies, K = 100 000 and L = 50, read as in "G.5, the exit measurement"; the
+binary and image of main's bcbe133 and of this slice interleaved run by run; medians of three;
+one-minute load 2.5–4.6, other sessions open). µs/inv is (elapsed − inline) / K.
+
+| Operation | Executor | Before: inline ms | elapsed ms | speed-up | µs/inv | After: inline ms | elapsed ms | speed-up | µs/inv |
+|---|---|---|---|---|---|---|---|---|---|
+| `parallelCollect:` | reference | 1041 | 1175 | 0.89× | 1.34 | 1047 | 1152 | 0.91× | 1.05 |
+|  | parallel, 1 worker | 1040 | 1104 | 0.94× | 0.64 | 1037 | 1109 | 0.94× | 0.72 |
+|  | 15 workers | 1059 | 102 | 10.4× |  | 1029 | 102 | 10.1× |  |
+| `parallelDo:` | reference | 1046 | 1164 | 0.90× | 1.18 | 1030 | 1148 | 0.90× | 1.18 |
+|  | parallel, 1 worker | 1041 | 1106 | 0.94× | 0.65 | 1022 | 1085 | 0.94× | 0.63 |
+|  | 15 workers | 1062 | 101 | 10.5× |  | 1038 | 102 | 10.2× |  |
+
+The owner asked about the small declines. Seven interleaved runs per side (15:44, load 3.0–6.5)
+show none: `parallelCollect:` with 10 µs bodies costs 0.64 µs per invocation on one worker before
+and after (medians of the runs' elapsed − inline), takes 103 and 100 ms on 15 workers (10.1× and
+10.4×), and with 1 µs bodies (K = 200 000, L = 5) costs 0.62 µs before and 0.62 µs after. The
+three-run differences were the spread of the runs and of their sequential baselines: on 15
+workers the elapsed times had been equal (102 and 102 ms) and the speed-up moved with the inline
+loop, which the slice does not touch. In the code, a compute-only invocation gains a copy of its
+operation's default into its context at materialisation and one test at settlement; its callback
+runs through the operation's safe callable, so the foreign-closure guard of `activate_block` is
+not on its path, and its `to:do:` is inlined.
+
+**Allocating callbacks** are where the default costs something. Variants of G.5's program whose
+callbacks allocate `Array with: acc` and answer its first element (`allocKeep`), the same under
+`AllocationRequest private` (`allocPrivate`, the region-per-callback path of before the revision)
+and one answering the Array (`allocCollect`, before the slice a `BoundaryViolation` of every
+callback), on 15 workers, medians of three to five runs (elapsed ms; inline 1120–1160 ms):
+
+| Build | `allocKeep` | `allocPrivate` | `allocCollect` |
+|---|---|---|---|
+| main bcbe133 (a home region per callback) | 145–147 (7.8×) | — | fails |
+| slice A9 as first built | 175 (6.5×) | 146 | 177 |
+| + the default lease ended under the read lock | 168 | — | 173 |
+| + no sealed lookup for a live lease's storage | 163 (7.0×) | 146 | 165 |
+
+On one worker the default lease is not slower than a region per callback (three runs with a wide
+spread: about 0.6 µs per invocation against 1.1 µs before). On 15 the difference is contention for
+the authority tables' one `RwLock`, which `sample` profiles show: every allocating callback takes it
+for writing once — its fresh storage, as its home region was before — and for reading several times.
+The first build added an acquisition at the end (`end_default` under the write lock); the default
+lease now ends under the read lock (`AuthorityTables::end_default_shared`; `live` and the live count
+are atomic, the write lock only when the lease issued temporary footprints). `new_instance` looked
+up whether the tag's region was sealed on every instantiation, under the read lock; a live lease's
+fresh storage — default or explicit — is never sealed (C.8, A9.1), so the lookup is skipped for it
+(`AuthorityContext::holds_fresh_tag`). The remaining 12 % are spread over the default path's work
+under the same lock (its record map keyed by pid, the fresh-storage walk the barrier makes while any
+default lease lives): leaving out the append to the destination root's children, which every
+creation makes, gained 2 ms. The remedy is structural and belongs to M7's §34.4 baseline ("ownership
+checks"): create fresh subdivisions without the tables' global write lock — a worker's batch of
+reserved subdivisions, or a sharded table — which would lift allocating callbacks beyond the 7.8× of
+before the revision as well. Neither fix touches a compute-only invocation's path, whose numbers
+above stand.
+
+**Verification** (the slice with both fixes; the M4 Max, other sessions open, one-minute load
+2.7–7.6). The whole suite is 903 tests, 875 passing and 28 skipped, under each executor, all 903
+passing in the fault-injection build. The stage-4 gate: the soak selection — 515 tests, 487 passing
+and 28 skipped — passed 1000 parallel seeds in 860 s with a 230 MB peak; the fault-injection build's
+78 tests passed 1000 seeds in 46 s; the Rust rows and the companion passed with
+`MT_SOAK_SEEDS=1000`. The gate passed with all 179 rows of stages 1 to 4 at `--require-soak 1000`
+and was ingested: the nine new stage-4 rows and R-4.22.11-02 are `passing`, the ten withdrawn ones
+(nine of stage 4, R-4.22.11-01 of stage 6) `withdrawn`. Under `MANYTALK_GC_STRESS` the 162 tests of
+`Conformance-Allocation` and `Conformance-Exhaustion`, examples 1, 2, 12, 14, 23 and 30 and the
+kernel's structured tests pass in reference mode and over 20 parallel seeds at 3 and at 7. The
+seed-7 scheduler trace is unchanged. The first build had passed the same gate (its soak in 865 s)
+before the two fixes.

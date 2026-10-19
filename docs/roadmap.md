@@ -27,6 +27,7 @@ and the production VM must agree on every row.
 | D17 | The record of M3 binds: ADR-017 is accepted as built, with the departures in its implementation notes, and its open questions are answered as recommended; freeing actor records is M4's first slice; no priority band is reserved for system services (acceptance review, accepted 2026-10-18) |
 | D18 | The record of M4 binds: ADR-018 is accepted as built, with the departures in its implementation notes and the amendments made at M4's close (the test runner's clean-up, the handshake's yielding waits, the second retirement batch), and its open questions are answered as recommended; reissuing retired tags and the in-image compiler's `parallelCollect:` go to M7 (acceptance review, accepted 2026-10-19) |
 | D19 | Class-side state beyond constants: the Foundation's §4.9.1 names five forms of global and class-side bindings — constant, write-once, shared cell, process-local, dynamic — and §4.9.2 constrains a shared allocation extension; ManyTalk adds `local`, `dynamic` and `once` markers and a `SharedCache` with the main corpus work, decides their transactional questions in M5's design round, considers shared class-side allocation after M5, and makes classic packages' mutable class variables process-local in the compatibility parcel (ADR-014 amendment, Proposed; approved 2026-10-19) |
+| D20 | Default allocation leases: a structured child allocates without an allocation plan under a default allocation lease in the allocation domain its invoker selected when the child was accepted, reached by the invoker after the child settles; private allocation becomes the request `AllocationRequest private`; redelegation has no depth bound — structured lifetimes bound it — and an owner may make a lease nondelegable (the Foundation and Companion revision of 2026-10-19, approved 2026-10-19; ADR-018 amendment A9, Proposed, built as M4's follow-up slice A9) |
 
 ## Milestones
 
@@ -655,6 +656,23 @@ open questions and the streams' questions are answered in the record ("Open ques
 moved): the four of stages 1–4 have tests that pass under both executors over 1000 seeds, so the
 stage-4 gate passes with all 177 rows of stages 1 to 4; the others wait for stages 5, 6, 7 and 9.
 
+Follow-up slice A9 (integrator, 2026-10-19; D20, ADR-018 amendment A9, Proposed, built): after the
+owner's review of the ownership facilities, the Foundation and Companion revision of 2026-10-19
+makes a structured child allocate under a default allocation lease in its invoker's selected
+domain, which the invoker reaches once the child settles; private allocation becomes the request
+`AllocationRequest private`; redelegation loses its depth bound, and a lease may be
+`nondelegable`. Built without a ledger record or a grant (a `Default` subdivision created at the
+child's first allocation, counted on its region and on an explicit parent lease), with the
+execution objects in the default domain and checks at use for another process's blocks and
+contexts; runtime layout version 6. Rows: F-34.3-202 to F-34.3-209 and E-33.6-30 new at stage 4,
+R-4.22.11-02 at stage 6; nine stage-4 rows and R-4.22.11-01 withdrawn; examples 13, 27 and 28 and
+the local-fallback pattern removed, example 30 added. 903 tests (875 passing, 28 skipped) under
+each executor; the stage-4 gate passes with all 179 rows of stages 1 to 4 over the 1000-seed soak.
+G.5 is unchanged for compute-only callbacks (seven interleaved runs: 0.64 µs per invocation on one
+worker, 10.4× on 15 workers); callbacks that allocate pay for the tables' lock — 163 ms against
+146 ms before the revision on 15 workers, after two contention fixes — which M7's §34.4 baseline
+takes up with the creation of fresh subdivisions outside the global write lock.
+
 Exit: every stage-4 matrix row green — §34.3 borrow/lease, delegated-allocation,
 recursive-delegation, structured-outcome and transfer-collection bullets; §27.6.10 rows 4, 5 and 7;
 Companion §6 structured-admission bullets; §33.6 examples 1–3, 8, 12–14, 23, 27–29;
@@ -700,7 +718,9 @@ verified on a clean machine, CHANGELOG 0.1.0, getting-started walkthrough, web-t
 `SharedCache` (ADR-014 amendment; Foundation §4.9.1); shared allocation for class-side objects
 (§4.9.2) only after M5 and a measurement. From M4 (D18): reissuing retired tags that a full collection proves absent (ADR-018 G.3,
 open question 6), the in-image compiler's `parallelCollect:` (F.7), and a look at the report a
-callback's unhandled error prints, with the debugger.
+callback's unhandled error prints, with the debugger. From slice A9 (D20): fresh subdivisions — a
+child's default storage, its home region — created without the authority tables' global write
+lock, so that allocating callbacks scale like compute-only ones (ADR-018 A9.6's measurement).
 
 ### After the first outcome
 

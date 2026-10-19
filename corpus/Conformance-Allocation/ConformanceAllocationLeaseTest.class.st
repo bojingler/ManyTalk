@@ -1,21 +1,26 @@
-"The §34.3 'Delegated allocation' rows of stage 4 (spec §4.21; ADR-018 B.4 step 5, C.1–C.4, M.1):
-a child that grows its owner's graph borrows the receiving slot and allocates under a lease into
-the owner's region (§4.21.1, §4.21.11). Every test builds the owner's graph in an explicit
-OwnedRegion (ConformanceAllocationCase >> ownerGraphIn:slots:), registers the receiving slot as a
-range footprint and forks the child inside TaskScope run: under one plan (ADR-013): a
-BorrowRequest, an AllocationRequest, or a CapturePlan holding both (slotPlanFor:into:).
+"The §34.3 'Delegated allocation' rows of stage 4 (spec §4.21; ADR-018 B.4 step 5, C.1–C.4, A9,
+M.1): a child that grows its owner's graph borrows the receiving slot and allocates — by default
+under its default allocation lease in the owner's selected domain (§4.3), here under an explicit
+lease into the owner's region (§4.21.1, §4.21.11). Every test builds the owner's graph in an
+explicit OwnedRegion (ConformanceAllocationCase >> ownerGraphIn:slots:), registers the receiving
+slot as a range footprint and forks the child inside TaskScope run: under one plan (ADR-013): a
+BorrowRequest, an AllocationRequest, or a CapturePlan holding both (slotPlanFor:into:), with
+AllocationRequest private where the child must allocate privately (privateSlotPlanFor:into:).
 
-- F-34.3-092: a borrowed slot without allocation delegation refuses a child-private node before
-  the store (BoundaryViolation, the slot unchanged; uncaught, the child fails typed).
+- F-34.3-092: a borrowed slot without allocation delegation — the child asked for private
+  allocation — refuses a child-private node before the store (BoundaryViolation, the slot
+  unchanged; uncaught, the child fails typed).
 - F-34.3-093: a node allocated under the lease belongs to the destination from allocation on:
   after the return the owner holds the very same node (identity, identity hash) under ordinary
   ownership, and its fresh Array is a member of the region.
 - F-34.3-094: synchronous constructors inherit the selected lease (a whole fresh graph installs),
   an independent future does not, a nested explicit selection is not overridden.
-- F-34.3-095: allocations before and after allocateDuring: stay the child's; a child-private
-  result fails the child, a fresh one reaches the owner.
-- F-34.3-096: a constructor that would retain a child-private reference in a fresh node is
-  refused before the store, and so is a primitive fill (shallowCopy, ADR-018 C.3).
+- F-34.3-202 (F-34.3-095 withdrawn): allocations before and after allocateDuring: follow the
+  child's default allocation lease, so they install into the owner's slot too; F-34.3-205: under
+  private allocation a child-private result fails the child, and a fresh one reaches the owner.
+- F-34.3-096: under private allocation, a constructor that would retain a child-private
+  reference in a fresh node is refused before the store, and so is a primitive fill
+  (shallowCopy, ADR-018 C.3).
 - F-34.3-097: an ineligible allocation request (a duplicate name, a region the issuer does not
   own) establishes nothing — no child, no borrow, no lease, no record — and the scope stays open;
   an atomic forkAll:under: plan accepts no child either (Companion §4.3).
@@ -48,6 +53,16 @@ ConformanceAllocationLeaseTest >> slotPlanFor: aFootprint into: aRegion [
 		allocating: { AllocationRequest into: aRegion named: #growth }
 ]
 
+{ #category : #fixtures }
+ConformanceAllocationLeaseTest >> privateSlotPlanFor: aFootprint into: aRegion [
+	"slotPlanFor:into: with private allocation (§4.21.2; ADR-018 A9.2): outside its lease the child
+	allocates in its own process-owned region, so what it allocates there is child-private."
+	^ CapturePlan
+		snapshotting: nil
+		borrowing: { BorrowRequest exclusive: aFootprint }
+		allocating: { AllocationRequest into: aRegion named: #growth. AllocationRequest private }
+]
+
 { #category : #diagnostics }
 ConformanceAllocationLeaseTest >> admissionCounts [
 	"What an admission establishes, from RuntimeDiagnostics ledgerCounts (ADR-018 J): { children.
@@ -68,7 +83,9 @@ ConformanceAllocationLeaseTest >> testBorrowedSlotRefusesAChildPrivateNode [
 	admitted by the borrow is validated for the domain that owns the target before the store. The
 	child, holding only an exclusive borrow of slot 1, allocates a node in its own domain: storing
 	it is BoundaryViolation and the slot stays nil; an immediate is stored; slot 2, not lent, is
-	OwnershipError. After the join the owner reads its slots."
+	OwnershipError. After the join the owner reads its slots. The child asks for private allocation
+	(§4.21.2): under its default allocation lease the node would belong to the owner's domain and
+	install (F-34.3-202)."
 	region := OwnedRegion create.
 	parent := self ownerGraphIn: region slots: 2.
 	slots := parent children.
@@ -85,7 +102,7 @@ ConformanceAllocationLeaseTest >> testBorrowedSlotRefusesAChildPrivateNode [
 				ConformanceAllocationCase logEntry: (ConformanceAllocationCase faultOf: [ slots at: 1 put: 42 ]) in: log.
 				ConformanceAllocationCase logEntry: (ConformanceAllocationCase faultOf: [ slots at: 2 put: 7 ]) in: log.
 				#written ]
-			under: (BorrowRequest exclusive: footprint).
+			under: (BorrowRequest exclusive: footprint) , AllocationRequest private.
 		scope join.
 		self assert: #written equals: writer value ].
 	self assert: { #BoundaryViolation. nil. #ok. #OwnershipError } equals: (self entriesOf: log).
@@ -97,11 +114,11 @@ ConformanceAllocationLeaseTest >> testBorrowedSlotRefusesAChildPrivateNode [
 ConformanceAllocationLeaseTest >> testAnUncaughtStoreViolationFailsTheChild [
 	<conforms: 'F-34.3-092'>
 	| region parent slots footprint |
-	"§4.21.11: 'Removing the allocation plan causes Node new to use the child's ordinary allocation
-	domain. The resulting store is not thereby admissible'; §10.3, §10.5; ADR-018 E.7. The same
-	insertion left uncaught fails the child with a typed BoundaryViolation: the join delivers a
-	ScopeFailure with that one entry, the child's result handle signals NoResult (failed), and
-	the slot was never written."
+	"§4.21.11: 'Selecting private allocation instead causes Node new to allocate in the child's own
+	process-owned region. The resulting store is not thereby admissible'; §10.3, §10.5; ADR-018
+	E.7. The same insertion left uncaught fails the child with a typed BoundaryViolation: the join
+	delivers a ScopeFailure with that one entry, the child's result handle signals NoResult
+	(failed), and the slot was never written."
 	region := OwnedRegion create.
 	parent := self ownerGraphIn: region slots: 1.
 	slots := parent children.
@@ -110,7 +127,7 @@ ConformanceAllocationLeaseTest >> testAnUncaughtStoreViolationFailsTheChild [
 		| writer failure |
 		writer := scope
 			fork: [ slots at: 1 put: (ConformanceGraphNode payload: #private). #stored ]
-			under: (BorrowRequest exclusive: footprint).
+			under: (BorrowRequest exclusive: footprint) , AllocationRequest private.
 		failure := [ scope join. nil ] on: ScopeFailure do: [ :e | e return: e ].
 		self assert: failure notNil.
 		self assert: 1 equals: failure failures size.
@@ -205,13 +222,17 @@ ConformanceAllocationLeaseTest >> testSynchronousConstructorsInheritTheLeaseDoma
 ]
 
 { #category : #tests }
-ConformanceAllocationLeaseTest >> testAllocationsOutsideTheLeaseStayChildOwned [
-	<conforms: 'F-34.3-095'>
+ConformanceAllocationLeaseTest >> testAllocationsOutsideTheLeaseFollowTheDefaultLease [
+	<conforms: 'F-34.3-202'>
 	| region parent slots footprint log |
-	"§34.3 'unrelated child allocations retaining ordinary child ownership'; §4.21.4, §4.21.5;
-	ADR-018 C.2 ('Allocations outside the block stay child-owned'). The child allocates an Array
-	before allocateDuring:, one inside and one after: it writes its own two as usual, the slot
-	refuses both (BoundaryViolation) and takes the fresh one, which the owner then writes."
+	"§34.3 'allocations outside an explicit lease binding following the child's default allocation
+	lease'; §4.3 ('Outside that explicit allocation-domain binding, the child continues to allocate
+	under its default allocation lease'), §4.21.4, §4.21.5; ADR-018 A9.1. The child allocates an
+	Array before allocateDuring:, one inside and one after: it writes its own two as usual, and
+	the slot takes each of the three in turn — the owner's selected domain, the destination of the
+	child's default lease, is the owner's domain, as the explicit lease's region is —; the owner
+	then writes what the slot holds. Under private allocation the same two would be refused
+	(F-34.3-205)."
 	region := OwnedRegion create.
 	parent := self ownerGraphIn: region slots: 1.
 	slots := parent children.
@@ -235,21 +256,22 @@ ConformanceAllocationLeaseTest >> testAllocationsOutsideTheLeaseStayChildOwned [
 			under: (self slotPlanFor: footprint into: region).
 		scope join.
 		self assert: #stored equals: storer value ].
-	self assert: #(#BoundaryViolation #BoundaryViolation #ok) equals: (self entriesOf: log).
+	self assert: #(#ok #ok #ok) equals: (self entriesOf: log).
 	(slots at: 1) at: 1 put: #ownerWrites.
 	self assert: #ownerWrites equals: ((slots at: 1) at: 1)
 ]
 
 { #category : #tests }
 ConformanceAllocationLeaseTest >> testAChildPrivateResultFailsTheChildAndAFreshOnePasses [
-	<conforms: 'F-34.3-095'>
+	<conforms: 'F-34.3-205'>
 	| region |
-	"§4.21.9 ('References to surviving destination-owned allocations may be delivered to the
-	destination owner after settlement under the ordinary structured-result rules'), §10.3,
-	§11.4; ADR-018 E.7, B.4 validate_result. A child that holds a lease but answers an Array it
-	allocated outside allocateDuring: fails with a typed BoundaryViolation (NoResult, failed);
-	a child answering an Array allocated under its lease hands it to the owner, who writes it and
-	finds it a member of the destination region."
+	"§34.3 'private allocation keeping a child's allocations in its own process-owned region';
+	§4.3, §4.21.2, §4.21.9 ('References to surviving destination-owned allocations may be
+	delivered to the invoking execution after settlement under the ordinary structured-result
+	rules'), §10.3, §11.4; ADR-018 E.7, A9.2, B.4 validate_result. A child with private allocation
+	that holds a lease but answers an Array it allocated outside allocateDuring: fails with a typed
+	BoundaryViolation (NoResult, failed); a child answering an Array allocated under its lease
+	hands it to the owner, who writes it and finds it a member of the destination region."
 	region := OwnedRegion create.
 	TaskScope run: [ :scope |
 		| leaker failure |
@@ -257,7 +279,7 @@ ConformanceAllocationLeaseTest >> testAChildPrivateResultFailsTheChildAndAFreshO
 			fork: [ :authority |
 				(authority allocationNamed: #growth) allocateDuring: [ ConformanceGraphNode payload: #fresh ].
 				Array with: #childPrivate ]
-			under: (AllocationRequest into: region named: #growth).
+			under: (AllocationRequest into: region named: #growth) , AllocationRequest private.
 		failure := [ scope join. nil ] on: ScopeFailure do: [ :e | e return: e ].
 		self assert: 1 equals: failure failures size.
 		self assert: #BoundaryViolation equals: failure failures first tag.
@@ -282,10 +304,11 @@ ConformanceAllocationLeaseTest >> testAConstructorCannotRetainChildPrivateStorag
 	"§34.3 'constructor attempts to retain child-private references being rejected before the
 	invalid store'; §4.21.7 ('Constructors executed under delegated allocation remain subject to
 	these rules. A constructor cannot silently retain child-private storage in a parent-owned
-	result'); ADR-018 B.4 step 5, C.3. Under the lease, ConformanceGraphNode payload:keeping: with
-	a child-private Array signals BoundaryViolation at its link: store; a fresh node's link: of the
-	same Array is refused and the link stays nil (before the store); the node without it installs
-	and reaches the owner with an empty link."
+	result'); ADR-018 B.4 step 5, C.3. The child allocates privately outside its explicit lease
+	(§4.21.2). Under the lease, ConformanceGraphNode payload:keeping: with a child-private Array
+	signals BoundaryViolation at its link: store; a fresh node's link: of the same Array is refused
+	and the link stays nil (before the store); the node without it installs and reaches the owner
+	with an empty link."
 	region := OwnedRegion create.
 	parent := self ownerGraphIn: region slots: 1.
 	slots := parent children.
@@ -306,7 +329,7 @@ ConformanceAllocationLeaseTest >> testAConstructorCannotRetainChildPrivateStorag
 				ConformanceAllocationCase logEntry: node link in: log.
 				slots at: 1 put: node.
 				#installed ]
-			under: (self slotPlanFor: footprint into: region).
+			under: (self privateSlotPlanFor: footprint into: region).
 		scope join.
 		self assert: #installed equals: installer value ].
 	self assert: { #BoundaryViolation. #BoundaryViolation. nil } equals: (self entriesOf: log).
@@ -320,9 +343,10 @@ ConformanceAllocationLeaseTest >> testPrimitiveFillsUnderALeaseValidateWhatTheyS
 	| region parent slots footprint log |
 	"§4.21.7; ADR-018 C.3 (the amendment of ADR-002's trusted-write rule): a primitive that fills
 	storage allocated under a live fresh subdivision validates each reference it stores for the
-	destination's domain. Under the lease, a shallowCopy of a child-private Array holding a
-	child-private Array is refused (BoundaryViolation); a shallowCopy of an Array of immediates
-	and Symbols fills and installs, and the owner reads it."
+	destination's domain. The child allocates privately outside its explicit lease (§4.21.2).
+	Under the lease, a shallowCopy of a child-private Array holding a child-private Array is
+	refused (BoundaryViolation); a shallowCopy of an Array of immediates and Symbols fills and
+	installs, and the owner reads it."
 	region := OwnedRegion create.
 	parent := self ownerGraphIn: region slots: 1.
 	slots := parent children.
@@ -340,7 +364,7 @@ ConformanceAllocationLeaseTest >> testPrimitiveFillsUnderALeaseValidateWhatTheyS
 				copy := lease allocateDuring: [ values shallowCopy ].
 				slots at: 1 put: copy.
 				#filled ]
-			under: (self slotPlanFor: footprint into: region).
+			under: (self privateSlotPlanFor: footprint into: region).
 		scope join.
 		self assert: #filled equals: filler value ].
 	self assert: #(#BoundaryViolation) equals: (self entriesOf: log).

@@ -41,14 +41,21 @@ use crate::Format;
 ///
 /// 5 since slice M4.0, the vocabulary of structured execution (ADR-018 A.1–A.2; ADR-005 notes
 /// "runtime layout version 5"): the well-known classes 60–73 ([`well_known_classes::TASK_SCOPE`]
-/// to [`well_known_classes::ALLOCATION_DELEGATION_DEPTH_EXCEEDED`]); the layouts [`task_scope`],
+/// to `AllocationDelegationDepthExceeded`); the layouts [`task_scope`],
 /// [`scoped_result`], [`child_authority`], [`borrow_lease`], [`allocation_lease`],
 /// [`borrow_request`], [`allocation_request`] and [`structured_failure`]; an `ORIGIN` slot beside
 /// every outcome slot that can hold a packed minimal failure — [`future_object::ORIGIN`] (its
 /// `KIND` moves to slot 4), [`scoped_result::ORIGIN`], [`transfer_receiver::ORIGIN`] — because
 /// the packed record no longer carries the 48-bit pid of its origin (ADR-018 A.1); and the hidden
 /// [`footprint_descriptor_object::LEASE`] slot of a footprint descriptor.
-pub const RUNTIME_LAYOUT_VERSION: u16 = 5;
+///
+/// 6 since slice A9, default allocation leases without a redelegation depth (ADR-018 amendment
+/// A9.3–A9.4; ADR-005 notes "runtime layout version 6"): slot 2 of an [`allocation_request`] is
+/// its `MODE` (`nil`, `#nondelegable` or `#private`) instead of a depth, slot 4 of an
+/// [`allocation_lease`] handle its `KIND` (`#explicit`, `#nondelegable` or `#default`) instead of
+/// the remaining depth, and the well-known class 73, `AllocationDelegationDepthExceeded`, is gone
+/// (the last position, so no other moves).
+pub const RUNTIME_LAYOUT_VERSION: u16 = 6;
 
 /// Ownership tags (H1 LEAF_SUBDIVISION, ADR-002) of the objects an image contains. `0` is
 /// runtime-protected and `1` a completed value (`crate::Tag`); this is the first ordinary
@@ -217,7 +224,8 @@ pub mod well_known_classes {
     pub const ACTOR_TERMINATED: usize = 58;
     /// `ActorSpec`: the value describing an actor to spawn.
     pub const ACTOR_SPEC: usize = 59;
-    /// `TaskScope` (ADR-018 A.2, E; positions 60–73 are M4's, layout version 5): the owner-bound
+    /// `TaskScope` (ADR-018 A.2, E; positions 60–72 are M4's, layout version 5, which also had a
+    /// 73rd until version 6): the owner-bound
     /// handle of a task scope (§10, §8.11.2).
     pub const TASK_SCOPE: usize = 60;
     /// `ScopedResult`: the owner-bound result handle of one fork of a scope (§10.3).
@@ -244,10 +252,8 @@ pub mod well_known_classes {
     pub const NO_RESULT: usize = 71;
     /// `ScopeStateError`: a control operation on a scope in the wrong state (§10.9).
     pub const SCOPE_STATE_ERROR: usize = 72;
-    /// `AllocationDelegationDepthExceeded` (§4.22.12.4).
-    pub const ALLOCATION_DELEGATION_DEPTH_EXCEEDED: usize = 73;
     /// Number of well-known classes.
-    pub const COUNT: usize = 74;
+    pub const COUNT: usize = 73;
 
     /// Corpus class name at each position.
     pub const NAMES: [&str; COUNT] = [
@@ -324,7 +330,6 @@ pub mod well_known_classes {
         "ReductionFailure",
         "NoResult",
         "ScopeStateError",
-        "AllocationDelegationDepthExceeded",
     ];
 }
 
@@ -948,9 +953,11 @@ pub mod borrow_lease {
 }
 
 /// An `AllocationLease` (ADR-018 A.2, C; §4.21–4.23): the holder-bound handle of an accepted
-/// allocation lease. Runtime-protected; a boundary rejects it (§7.5).
+/// allocation lease, or of a structured child's default allocation lease (ADR-018 A9.4: `KIND`
+/// `#default`, `LEASE` nil, the lease known by its holder). Runtime-protected; a boundary rejects
+/// it (§7.5).
 pub mod allocation_lease {
-    /// SmallInteger: the packed `LeaseIdx`, or `nil` once returned.
+    /// SmallInteger: the packed `LeaseIdx`, or `nil` once returned and for a default lease.
     pub const LEASE: usize = 0;
     /// SmallInteger: the pid of the holder.
     pub const HOLDER: usize = 1;
@@ -958,8 +965,8 @@ pub mod allocation_lease {
     pub const DESTINATION: usize = 2;
     /// Symbol: the name the plan gave the lease.
     pub const NAME: usize = 3;
-    /// SmallInteger: the accepted remaining redelegation depth (§4.22.12.3).
-    pub const DEPTH: usize = 4;
+    /// Symbol: `#explicit`, `#nondelegable` or `#default` (ADR-018 A9.3–A9.4; §4.22.2).
+    pub const KIND: usize = 4;
     /// Symbol: `#active` or `#returned`.
     pub const STATE: usize = 5;
     /// Number of slots.
@@ -989,15 +996,18 @@ pub mod borrow_request {
     pub const SLOT_COUNT: usize = 5;
 }
 
-/// `AllocationRequest` values (ADR-018 A.2, B.1; §4.21.2, §4.22.2–4.22.3): the corpus `#fields :
-/// [ #destination, #name, #depth, #quota, #source ]`, read by position by the plan resolver.
+/// `AllocationRequest` values (ADR-018 A.2, B.1, A9.2–A9.3; §4.21.2, §4.22.2–4.22.3): the corpus
+/// `#fields : [ #destination, #name, #mode, #quota, #source ]`, read by position by the plan
+/// resolver.
 pub mod allocation_request {
-    /// The destination's `RegionDescriptor`, or `nil` for a `fromLease:` request.
+    /// The destination's `RegionDescriptor`, or `nil` for a `fromLease:` request and for
+    /// `private`.
     pub const DESTINATION: usize = 0;
-    /// Symbol: the lease's name in the plan.
+    /// Symbol: the lease's name in the plan, or `nil` for `private`.
     pub const NAME: usize = 1;
-    /// SmallInteger: the requested redelegation depth, or `nil` for the default.
-    pub const DEPTH: usize = 2;
+    /// `nil` for an ordinary (delegable) lease, `#nondelegable` (§4.22.2), or `#private` for the
+    /// plan element that gives the operation's children private allocation (§4.21.2).
+    pub const MODE: usize = 2;
     /// SmallInteger: the quota in words of fresh storage (C.6), or `nil` for none.
     pub const QUOTA: usize = 3;
     /// The source `AllocationLease` of a `fromLease:` request, or `nil`.
@@ -1478,11 +1488,9 @@ mod tests {
         assert_eq!(NAMES[TASK_SCOPE], "TaskScope");
         assert_eq!(NAMES[BORROW_LEASE], "BorrowLease");
         assert_eq!(NAMES[STRUCTURED_FAILURE], "StructuredFailure");
-        assert_eq!(
-            NAMES[ALLOCATION_DELEGATION_DEPTH_EXCEEDED],
-            "AllocationDelegationDepthExceeded"
-        );
-        assert_eq!(COUNT, 74);
+        assert_eq!(NAMES[SCOPE_STATE_ERROR], "ScopeStateError");
+        // Layout version 6 dropped the last one, AllocationDelegationDepthExceeded.
+        assert_eq!(COUNT, 73);
         let mut sorted = NAMES.to_vec();
         sorted.sort_unstable();
         sorted.dedup();
@@ -1780,12 +1788,21 @@ mod tests {
     }
 
     #[test]
+    fn layout_version_6_drops_the_redelegation_depth() {
+        // ADR-018 A9.3–A9.4 (slice A9): the depth slots now hold a request's mode and a lease
+        // handle's kind, and the depth's exception class is no longer well known.
+        assert_eq!(RUNTIME_LAYOUT_VERSION, 6);
+        assert_eq!(well_known_classes::COUNT, 73);
+        assert_eq!(allocation_request::MODE, 2);
+        assert_eq!(allocation_lease::KIND, 4);
+    }
+
+    #[test]
     fn layout_version_5_adds_structured_execution() {
         // ADR-018 A.1–A.2 (slice M4.0): the origin of a packed outcome moves into an ORIGIN slot
         // beside every outcome slot that can hold one, and the scoped result shares the
         // future's first four slots so that settlement's publication serves both.
-        assert_eq!(RUNTIME_LAYOUT_VERSION, 5);
-        assert_eq!(well_known_classes::COUNT, 74);
+        const { assert!(RUNTIME_LAYOUT_VERSION >= 5) };
         assert_eq!(
             (future_object::ORIGIN, future_object::KIND),
             (3, 4),
@@ -1880,7 +1897,7 @@ mod tests {
                 allocation_lease::HOLDER,
                 allocation_lease::DESTINATION,
                 allocation_lease::NAME,
-                allocation_lease::DEPTH,
+                allocation_lease::KIND,
                 allocation_lease::STATE,
             ],
             allocation_lease::SLOT_COUNT,
@@ -1899,7 +1916,7 @@ mod tests {
             &[
                 allocation_request::DESTINATION,
                 allocation_request::NAME,
-                allocation_request::DEPTH,
+                allocation_request::MODE,
                 allocation_request::QUOTA,
                 allocation_request::SOURCE,
             ],

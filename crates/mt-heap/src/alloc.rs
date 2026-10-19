@@ -41,6 +41,10 @@ pub struct AllocRequest {
     pub len: usize,
     /// Resource class of the allocation (§27.6).
     pub alloc_class: AllocationClass,
+    /// Whether the runtime creates the object for the execution itself rather than the program
+    /// (a closure, an exception, a completed value; ADR-018 C.2, A9.1): the heap ignores it; the
+    /// interpreter never charges such an allocation to an allocation lease's quota.
+    pub runtime: bool,
 }
 
 impl AllocRequest {
@@ -53,6 +57,7 @@ impl AllocRequest {
             tag: Tag::RUNTIME,
             len,
             alloc_class: AllocationClass::Application,
+            runtime: false,
         }
     }
 
@@ -85,6 +90,15 @@ impl AllocRequest {
     pub fn in_class(self, alloc_class: AllocationClass) -> AllocRequest {
         AllocRequest {
             alloc_class,
+            ..self
+        }
+    }
+
+    /// Same request for an object the runtime creates for the execution itself (see
+    /// [`AllocRequest::runtime`]).
+    pub fn for_runtime(self) -> AllocRequest {
+        AllocRequest {
+            runtime: true,
             ..self
         }
     }
@@ -666,6 +680,7 @@ impl Allocator<'_> {
             tag,
             len,
             alloc_class,
+            runtime: false,
         })
     }
 }

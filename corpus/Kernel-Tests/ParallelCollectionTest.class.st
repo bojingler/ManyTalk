@@ -151,12 +151,25 @@ ParallelCollectionTest >> testACallbacksNonLocalReturnIsCannotReturn [
 
 { #category : #tests }
 ParallelCollectionTest >> testAChildPrivateResultFailsItsInvocation [
-	"§11.4, F.4: a newly child-owned mutable result fails the invocation (BoundaryViolation)."
+	"§11.4, F.4: under private allocation (§4.21.2) a newly child-owned mutable result fails the
+	invocation (BoundaryViolation)."
 	| failure |
-	failure := [ #(1) parallelCollect: [ :i | OrderedCollection new ] ]
+	failure := [ #(1) parallelCollect: [ :i | OrderedCollection new ] under: AllocationRequest private ]
 		on: CollectionFailure
 		do: [ :f | f return: f ].
 	self assert: #BoundaryViolation equals: failure failures first className
+]
+
+{ #category : #tests }
+ParallelCollectionTest >> testMutableResultsReturnUnderTheDefaultLease [
+	"§4.3, §11.4 (ADR-018 A9.1): every callback allocates under its default allocation lease in
+	the invoker's selected domain, so the mutable collections it answers reach the invoker after
+	settlement, without a transfer, and the invoker mutates them."
+	| results |
+	results := #(1 2 3) parallelCollect: [ :i | OrderedCollection new add: i; add: i * 10; yourself ].
+	self assert: #(#(1 10) #(2 20) #(3 30)) equals: (results collect: [ :each | each asArray ]) asArray.
+	(results at: 1) add: 100.
+	self assert: #(1 10 100) equals: (results at: 1) asArray
 ]
 
 { #category : #tests }

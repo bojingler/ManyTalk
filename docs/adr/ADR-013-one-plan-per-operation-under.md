@@ -351,6 +351,26 @@ the specification's M4 forms (`fork:borrowing:`, `fork:snapshotting:borrowing:al
 `parallelCollect:allocatingFrom:named:`, `parallelDo:snapshotting:borrowingDisjoint:` and their
 kin) and rewrites them into one `under:` plan, as compatibility row 31 records.
 
+## Amendment (ADR-018 A9: private allocation and nondelegable leases, 2026-10-19)
+
+ADR-018's amendment A9 (the Foundation revision of 2026-10-19) changes the allocation requests of
+the amendment above. **A structured child allocates under its default allocation lease without a
+plan element** (§4.3): fresh storage of the allocation domain its invoker had selected at the
+acceptance. Two plan elements change that:
+
+- **`AllocationRequest private`** gives every child of the operation private allocation — its own
+  process-owned region, as before the revision (§4.21.2). A plan names it at most once
+  (`InvalidArgument`, `CapturePlan >> asStructuredPlanFor:`); it may stand beside explicit
+  requests, and a request's `,` composes with it as with any request.
+- **`(AllocationRequest into: region named: #growth) nondelegable`** (and the same of a
+  `fromLease:` request) makes the lease nondelegable (§4.22.2): a descendant request through it
+  is `OwnershipError` before acceptance, and children forked while it is selected receive private
+  allocation.
+
+`into:named:redelegationDepth:` and `fromLease:named:redelegationDepth:` are removed with the
+depth; the request's fields are `destination`, `name`, `mode`, `quota` and `source`, its equality
+key unchanged in kind.
+
 ## Open questions
 
 - The read-only borrow constructor's name and the allocation limits' names (M4's record).

@@ -1,11 +1,10 @@
-"The Node of TreeBuilder (spec §4.22.11, §4.22.12.5; examples 12, 13, 27 and 28 of §33.6): an
-identity object with a payload, the Array of its child nodes, the size of its subtree and the
-Process that created it. new records Processor activeProcess, so a tree records which logical
-process built every node — a parallel branch's callbacks are distinct processes, a local branch
-runs in its builder's process (§4.22.12.6) —, and children: counts the subtree by reading the
-child nodes, which a builder may do only once their leases have consolidated into its own
-(§4.22.7: a parent builder inspects completed subgraphs under its consolidated grant). A
-Process is a protocol object, so a node allocated under a lease may hold it (ADR-018 B.4 step 5).
+"The Node of TreeBuilder (spec §4.22.11; example 12 of §33.6): an identity object with a payload,
+the Array of its child nodes, the size of its subtree and the Process that created it. new
+records Processor activeProcess, so a tree records which logical process built every node — every
+callback is a process of its own —, and children: counts the subtree by reading the child nodes,
+which a builder may do only once their leases have consolidated into its own (§4.22.7: a parent
+builder inspects completed subgraphs under its consolidated grant). A Process is a protocol
+object, so a node allocated under a lease may hold it (ADR-018 B.4 step 5).
 The class allocates nothing beyond what new and children: are given, in whatever allocation
 domain the caller selected (§4.21.4)."
 Class {

@@ -45,9 +45,14 @@ alias.
 
 So the store passes: the node is an object of the slot's own domain, which is what a store under
 a lease is validated for (ADR-018 B.4 step 5). The owner's graph grows by an ordinary assignment.
-A fresh node may still not keep the child's private objects: `node childAt: 1 put: private` is
-refused with `BoundaryViolation`, because the node is the owner's (§4.21.7: a constructor cannot
-silently retain child-private storage in a parent-owned result).
+A fresh node may still not keep the child's private objects: the plan also asks for private
+allocation (`AllocationRequest private`, §4.21.2), so `private`, allocated outside
+`allocateDuring:`, is the child's own, and `node childAt: 1 put: private` is refused with
+`BoundaryViolation`, because the node is the owner's (§4.21.7: a constructor under an explicit
+lease cannot silently retain child-private storage in a parent-owned result). Without private
+allocation the child would allocate `private` under its default allocation lease, in the owner's
+domain, and the store would pass — example 30 grows the graph that way, without an allocation
+plan.
 
 ## After the join
 

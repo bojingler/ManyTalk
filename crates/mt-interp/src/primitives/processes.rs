@@ -186,7 +186,15 @@ fn temp_count(heap: &Heap, ctx: Oop) -> usize {
     heap.len(ctx).saturating_sub(context::NAMED_SLOTS)
 }
 
-/// `Context >> tempAt:` (arguments first, 1-based).
+/// Whether `ctx` is an activation of another process than `process`, whose lexical state a
+/// context's representation grants no authority over (§6.8.1, §28.1; ADR-018 A9.1: contexts
+/// reachable from a dead child's surviving storage stay its own).
+fn foreign_context(heap: &Heap, process: &Process, ctx: Oop) -> Result<bool, VmError> {
+    Ok(!process.object.is_null() && rt_slot(heap, ctx, context::PROCESS)? != process.object)
+}
+
+/// `Context >> tempAt:` (arguments first, 1-based); another process's activation answers
+/// `OwnershipError`.
 pub fn context_temp_at(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -196,6 +204,9 @@ pub fn context_temp_at(
     let Some(ctx) = context_receiver_of(interp, heap, call, process) else {
         return Ok(PrimResult::Fail);
     };
+    if foreign_context(heap, process, ctx)? {
+        return Ok(fault(interp, heap, process, call, AccessFault::Ownership));
+    }
     match int_arg(call, process, 0) {
         Some(i) if i >= 1 && (i as usize) <= temp_count(heap, ctx) => {
             ret(rt_slot(heap, ctx, context::NAMED_SLOTS + i as usize - 1)?)
@@ -223,7 +234,7 @@ fn is_binding_slot(heap: &Heap, code: Oop, i: usize) -> Result<bool, VmError> {
 }
 
 /// `Context >> tempAt:put:`; an argument or binding slot answers `ImmutableError` (§6.8.4,
-/// ADR-004, ADR-012 §5).
+/// ADR-004, ADR-012 §5), another process's activation `OwnershipError`.
 pub fn context_temp_at_put(
     interp: &mut Interpreter,
     heap: &mut Heap,
@@ -233,6 +244,9 @@ pub fn context_temp_at_put(
     let Some(ctx) = context_receiver_of(interp, heap, call, process) else {
         return Ok(PrimResult::Fail);
     };
+    if foreign_context(heap, process, ctx)? {
+        return Ok(fault(interp, heap, process, call, AccessFault::Ownership));
+    }
     let value = call.arg(process, 1);
     let Some(i) = int_arg(call, process, 0) else {
         return Ok(PrimResult::Fail);

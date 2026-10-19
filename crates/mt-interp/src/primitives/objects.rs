@@ -440,7 +440,9 @@ fn new_instance(
         return Ok(PrimResult::Fail);
     }
     let tag = interp.instance_tag(heap, process, class)?;
-    if interp.authority.is_sealed(tag) {
+    // A live lease's fresh storage is never sealed (ADR-018 C.8, A9.1): no lookup, which would
+    // take the tables' read lock on every instantiation (A9.6).
+    if !process.authority.holds_fresh_tag(tag) && interp.authority.is_sealed(tag) {
         return Ok(PrimResult::Fail);
     }
     let object = interp.alloc_instance(heap, process, index, indexed, tag)?;
@@ -1095,8 +1097,7 @@ pub fn value_from_fields(
         return Ok(fault(interp, heap, process, call, f));
     }
     // Completed at once: a value, never fresh storage (ADR-018 C.2, C.3).
-    let tag = interp.runtime_tag(process)?;
-    let object = interp.alloc_instance(heap, process, index, 0, tag)?;
+    let object = interp.alloc_runtime_instance(heap, process, index, 0)?;
     let fields = call.arg(process, 0);
     for i in 0..expected {
         let v = rt_slot(heap, fields, i)?;

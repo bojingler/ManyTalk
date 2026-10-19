@@ -1,7 +1,7 @@
-"How the structured examples of spec §33.6 (1–3, 12–14, 23, 27–29) observe a refusal from inside
-a child: of: aBlock evaluates the block and answers #ok, or the class name of the authority,
-boundary or delegation error it signalled as a Symbol (#BoundaryViolation, #OwnershipError,
-#BorrowConflict, #InvalidFootprint, #ResourceExhausted, #AllocationDelegationDepthExceeded). A
+"How the structured examples of spec §33.6 (1–3, 12, 14, 23, 29, 30) observe a refusal from inside
+a child: of: aBlock evaluates the block and answers #ok, or the class name of the authority or
+boundary error it signalled as a Symbol (#BoundaryViolation, #OwnershipError, #BorrowConflict,
+#InvalidFootprint, #ResourceExhausted, #RegionSealed). A
 child reports that Symbol into a SharedStorage cell, so its own outcome stays success and the
 example asserts the refusal itself. A class-side method: a child calls it without capturing the
 test case, which is process-owned and crosses no boundary (ADR-018 B.4)."
@@ -15,7 +15,7 @@ Class {
 ExampleFault class >> of: aBlock [
 	"#ok after aBlock completed, or the name of the refusal it signalled."
 	^ [ aBlock value. #ok ]
-		on: BoundaryViolation, OwnershipError, BorrowConflict, InvalidFootprint, ResourceExhausted, AllocationDelegationDepthExceeded
+		on: BoundaryViolation, OwnershipError, BorrowConflict, InvalidFootprint, ResourceExhausted, RegionSealed
 		do: [ :e | e return: e class name ]
 ]
 

@@ -161,7 +161,8 @@ RuntimeDiagnostics class >> leases [
 	#returned (a sequential lending's record between grants); depth the lease's distance from the
 	root of its lease tree; coverage #subtree, #range, #union, #fresh, #sharedStorage, or #none
 	without a live grant. Counts and pids only, never contents or another process's storage;
-	being diagnostics, it reports grants of every class (§4.16.7)."
+	being diagnostics, it reports grants of every class (§4.16.7). A structured child's default
+	allocation lease has no lease record and is not listed (ADR-018 A9.1)."
 	<primitive: #leasesSnapshot>
 	self primitiveFailed
 ]

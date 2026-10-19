@@ -487,8 +487,7 @@ pub fn result_create(
     }
     let class = interp.require_class(w::TRANSFER_RESULT)?;
     // A read-only descriptor the runtime creates (ADR-018 C.2): never fresh storage.
-    let tag = interp.runtime_tag(process)?;
-    let result = interp.alloc_instance(heap, process, class, 0, tag)?;
+    let result = interp.alloc_runtime_instance(heap, process, class, 0)?;
     if heap.len(result) < transfer_result::SLOT_COUNT {
         return Err(VmError::Layout("TransferResult slots"));
     }

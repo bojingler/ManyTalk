@@ -3,7 +3,7 @@
 
 A recursive construction that installs every node as soon as it exists, instead of assembling
 the children's results as TreeBuilder does (§4.22.11). The owner lends its builder one slot of a
-holder node and a root lease of depth 1; the builder allocates the root node under its lease,
+holder node and a root lease; the builder allocates the root node under its lease,
 installs it into the lent slot at once, and builds the children: it describes each child slot of
 its own fresh root node as a temporary footprint (§4.23: allocation redelegation is not needed to
 initialize an ancestor-created object) and lends slot i to callback i together with a descendant
@@ -14,7 +14,7 @@ lease, in one plan composed while it allocates:
 		under: (BorrowRequest exclusiveEach: slots) , (AllocationRequest fromLease: growth named: #growth)
 
 Each callback installs its node into its slot and then builds its own subtree locally, under its
-lease (depth 0, §4.22.12.5). One of them — the builder of #b — fails after installing its node
+lease. One of them — the builder of #b — fails after installing its node
 and its first child: the collection delivers a CollectionFailure naming input position 2
 (§11.6), which the root builder catches as any exception. Failure rolls nothing back (§4.22.8):
 every lease returns and consolidates, the failed builder's surviving nodes included, and after
@@ -110,7 +110,7 @@ Example14PartialProgress >> testAFailedBuilderLeavesWhatItInstalled [
 			fork: [ :authority |
 				Example14PartialProgress buildRoot: plan into: holder allocating: (authority allocationNamed: #growth) log: log.
 				#built ]
-			under: (BorrowRequest exclusive: slot) , (AllocationRequest into: region named: #growth redelegationDepth: 1).
+			under: (BorrowRequest exclusive: slot) , (AllocationRequest into: region named: #growth).
 		scope join ].
 	"The collection named the failed builder's input position."
 	self assert: #(2) equals: (log at: 1).

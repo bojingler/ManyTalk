@@ -238,13 +238,8 @@ fn barrier_miss(
                     value: Some(value),
                     ..
                 }) = at
-                && let Err(violation) = boundary::validate(
-                    heap,
-                    tables,
-                    value,
-                    Recipient::Owner(domain),
-                    Mode::RepeatedSharing,
-                )
+                && let Err(violation) =
+                    boundary::validate_store_into(heap, tables, value, domain, tag)
             {
                 return Miss::Fault(AccessFault::Boundary(violation));
             }
@@ -319,24 +314,23 @@ pub fn resolve_object(
     })
 }
 
-/// Validates `value` for a store under `resolution` (ADR-018 B.4 step 5): nothing to do for
-/// [`Resolution::Plain`]; `Recipient::Owner(domain)` for [`Resolution::ValidateStores`].
+/// Validates `value` for a store under `resolution` into an object tagged `target` (ADR-018
+/// B.4 step 5): nothing to do for [`Resolution::Plain`]; `Recipient::Owner(domain)` for
+/// [`Resolution::ValidateStores`], marking the default allocation leases an admitted reference
+/// escapes from (A9.1, `boundary::validate_store_into`).
 pub fn validate_store(
     tables: &SharedTables,
     heap: &Heap,
     resolution: Resolution,
+    target: Tag,
     value: Oop,
 ) -> Result<(), AccessFault> {
     match resolution {
         Resolution::Plain => Ok(()),
-        Resolution::ValidateStores(domain) => boundary::validate(
-            heap,
-            tables,
-            value,
-            Recipient::Owner(domain),
-            Mode::RepeatedSharing,
-        )
-        .map_err(AccessFault::Boundary),
+        Resolution::ValidateStores(domain) => {
+            boundary::validate_store_into(heap, tables, value, domain, target)
+                .map_err(AccessFault::Boundary)
+        }
     }
 }
 
@@ -1034,8 +1028,11 @@ mod tests {
         );
         let resolution = resolve_object(&tables, &mut child, &heap, lent, Access::Write).unwrap();
         assert_eq!(resolution, Resolution::ValidateStores(Domain::Process(1)));
-        assert_eq!(validate_store(&tables, &heap, resolution, kept), Ok(()));
-        assert!(validate_store(&tables, &heap, resolution, private).is_err());
+        assert_eq!(
+            validate_store(&tables, &heap, resolution, heap.tag(lent), kept),
+            Ok(())
+        );
+        assert!(validate_store(&tables, &heap, resolution, heap.tag(lent), private).is_err());
         assert_eq!(
             resolve(&tables, &mut child, sub.tag(), Access::Write),
             Err(AccessFault::Ownership),

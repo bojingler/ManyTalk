@@ -684,8 +684,7 @@ impl Interpreter {
         let text = self.new_string(heap, process, message)?;
         let mark = self.scratch.len();
         self.scratch.push(text);
-        let tag = self.runtime_tag(process)?;
-        let exception = self.alloc_instance(heap, process, class, 0, tag)?;
+        let exception = self.alloc_runtime_instance(heap, process, class, 0)?;
         let text = self.scratch[mark];
         self.scratch.truncate(mark);
         if heap.len(exception) > exception_object::PLACEHOLDER_MESSAGE_TEXT {
@@ -720,6 +719,34 @@ impl Interpreter {
             tag,
             len: record.instance_size as usize + indexed,
             alloc_class: mt_core::AllocationClass::Application,
+            runtime: false,
+        };
+        self.alloc(heap, process, request)
+    }
+
+    /// As [`alloc_instance`](Self::alloc_instance) for an object the runtime creates for the
+    /// execution itself (ADR-018 C.2, A9.1): with [`Interpreter::runtime_tag`]'s tag, never
+    /// charged to an allocation lease's quota.
+    pub fn alloc_runtime_instance(
+        &mut self,
+        heap: &mut Heap,
+        process: &mut Process,
+        class: ClassIndex,
+        indexed: usize,
+    ) -> Result<Oop, VmError> {
+        let tag = self.runtime_tag(process)?;
+        let record = heap
+            .classes()
+            .get(class)
+            .ok_or(VmError::Layout("class record"))?;
+        let request = mt_heap::AllocRequest {
+            class,
+            format: record.format,
+            branch: record.branch,
+            tag,
+            len: record.instance_size as usize + indexed,
+            alloc_class: mt_core::AllocationClass::Application,
+            runtime: true,
         };
         self.alloc(heap, process, request)
     }

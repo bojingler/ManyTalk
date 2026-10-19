@@ -23,11 +23,12 @@ AllocationLeaseTest >> testRequestsKeepDescriptorsAndCompareByTheirFields [
 	self assert: a isValue.
 	self assert: a destination == region descriptor.
 	self assert: a equals: b.
-	self assert: a depth equals: 0.
+	self assert: a mode isNil.
 	self assert: a quota isNil.
 	self assert: a source isNil.
 	self deny: a = (AllocationRequest into: region named: #other).
-	self deny: a = (AllocationRequest into: region named: #growth redelegationDepth: 2).
+	self deny: a = a nondelegable.
+	self assert: a nondelegable isNondelegable.
 	self assert: (a withQuota: 100) quota equals: 100.
 	self deny: a = (a withQuota: 100).
 	self assert: (a withQuota: 100) equals: (b withQuota: 100)
@@ -38,32 +39,54 @@ AllocationLeaseTest >> testRequestsGrantNothingAndCrossAsValues [
 	"Creating a request reads no protected contents and grants nothing (§4.21.2): it crosses into
 	an independent child as a value whose descriptor is read-only."
 	| request |
-	request := AllocationRequest into: OwnedRegion create named: #growth redelegationDepth: 3.
+	request := (AllocationRequest into: OwnedRegion create named: #growth) nondelegable.
 	self assert: [ request name ] future value equals: #growth.
-	self assert: [ request depth ] future value equals: 3
+	self assert: [ request mode ] future value equals: #nondelegable
 ]
 
 { #category : #tests }
-AllocationLeaseTest >> testRedelegationRequestsTakeTheirSourcesDepthLessOne [
-	"A fromLease: request names no destination — it inherits its source's — and leaves the depth
-	to the acceptance: the source's remaining depth less one (§4.22.3)."
+AllocationLeaseTest >> testRedelegationRequestsInheritTheirSourcesDestination [
+	"A fromLease: request names no destination — it inherits its source's (§4.22.3) — and no
+	restriction of its own: the acceptance refuses one (§4.22.2)."
 	| request |
 	request := AllocationRequest fromLease: nil named: #inner.
-	self assert: request depth isNil.
+	self assert: request mode isNil.
 	self assert: request destination isNil.
-	self assert: (AllocationRequest fromLease: nil named: #inner redelegationDepth: 1) depth equals: 1
+	self assert: request nondelegable isNondelegable
+]
+
+{ #category : #tests }
+AllocationLeaseTest >> testPrivateAllocationIsAPlanElementWithoutALease [
+	"§4.21.2, ADR-018 A9.2: AllocationRequest private gives an operation's children private
+	allocation instead of a default allocation lease: a value without a name or a destination,
+	which no restriction or quota applies to, at most once in a plan."
+	| private plan |
+	private := AllocationRequest private.
+	self assert: private isValue.
+	self assert: private isPrivate.
+	self assert: private name isNil.
+	self assert: private destination isNil.
+	self assert: private equals: AllocationRequest private.
+	self should: [ private nondelegable ] raise: InvalidArgument.
+	self should: [ private withQuota: 10 ] raise: InvalidArgument.
+	plan := private , (AllocationRequest into: OwnedRegion create named: #growth).
+	self assert: plan allocating size equals: 2.
+	self assert: (plan asStructuredPlanFor: #fork) == plan.
+	self should: [ (private , private) asStructuredPlanFor: #fork ] raise: InvalidArgument
 ]
 
 { #category : #tests }
 AllocationLeaseTest >> testLeasesAreMadeByAnAcceptanceOnly [
 	self should: [ AllocationLease new ] raise: Error.
-	self assert: (AllocationDelegationDepthExceeded inheritsFrom: Error)
+	self assert: (Smalltalk includesKey: #AllocationDelegationDepthExceeded) not
 ]
 
 { #category : #tests }
 AllocationLeaseTest >> testOnlyAControlOrALeaseSelectsAnAllocationDomain [
 	self should: [ AllocationDomain select: (Array new: 1) during: [ 3 ] ] raise: OwnershipError.
-	self assert: AllocationDomain current isNil
+	self assert: AllocationDomain current isNil.
+	"A test runs as a root process: it allocates in its own region, under no default lease."
+	self assert: AllocationDomain defaultLease isNil
 ]
 
 { #category : #tests }

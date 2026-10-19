@@ -724,6 +724,27 @@ pub struct ScopeRecord {
     /// The `ScopeFailure` a join delivered last (a ledger root), or `Oop::NULL`: a failure
     /// escaping the body that is this very exception is not wrapped again at exit (§10.8).
     pub delivered_failure: Oop,
+    /// A collection's or reduction's positions' default allocation lease (ADR-018 A9.1), `None`
+    /// for private allocation and for a task scope, whose forks carry their own; taken when the
+    /// operation's plan ends (`Interpreter::end_operation_plan`).
+    pub default_allocation: Option<DefaultAllocation>,
+}
+
+/// The default allocation lease a structured operation's children receive (§4.3, §4.21.2;
+/// ADR-018 A9.1), in raw ids like every record of this crate: the destination region, the
+/// subdivision their fresh subdivisions hang under, the explicit allocation lease they descend
+/// from and the lease carrying the quota their allocations charge.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DefaultAllocation {
+    /// The destination's `RegionId`.
+    pub region: u32,
+    /// The parent `SubdivisionId`: the region's root, an explicit lease's fresh subdivision or
+    /// the invoker's own default subdivision.
+    pub parent: u32,
+    /// The explicit allocation lease the default leases descend from, if any.
+    pub lease: Option<LeaseIdx>,
+    /// The lease carrying the quota, if any.
+    pub quota: Option<LeaseIdx>,
 }
 
 impl ScopeRecord {
@@ -855,6 +876,7 @@ impl ScopeRecord {
             inputs: self.inputs,
             callable: self.callable,
             bindings: self.bindings,
+            default_allocation: self.default_allocation,
         }
     }
 
@@ -928,6 +950,8 @@ pub struct OperationView {
     pub callable: Oop,
     /// The dynamic-binding snapshot, or `Oop::NULL`.
     pub bindings: Oop,
+    /// The positions' default allocation lease (ADR-018 A9.1), `None` for private allocation.
+    pub default_allocation: Option<DefaultAllocation>,
 }
 
 /// Why a scope's cancellation is requested by the runtime ([`crate::Ledger::cancel_scope`], E.4).
@@ -1051,6 +1075,7 @@ impl Ledger {
             bindings: init.bindings,
             receiver: init.receiver,
             delivered_failure: Oop::NULL,
+            default_allocation: None,
         };
         // A collection's or reduction's members are all established at admission: it is closed
         // from the start, and its last settlement records the outcome. A task scope is open until

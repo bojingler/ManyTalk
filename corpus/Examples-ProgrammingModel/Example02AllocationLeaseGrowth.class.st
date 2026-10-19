@@ -24,8 +24,10 @@ When the child settles, its borrow and lease return before its outcome is publis
 ADR-018 D.3). Nothing is copied or relabelled: the node the owner reads in its slot is the very
 object the child allocated and answered (identity unchanged), it is a member of the owner's
 region — the owner registers a range of it as of any other member —, and the owner mutates it
-under ordinary ownership. A child allocation outside allocateDuring: is still the child's own
-(§4.21.4: the binding applies only during the block). See
+under ordinary ownership. Since the child here also asks for private allocation
+(AllocationRequest private, §4.21.2), what it allocates outside allocateDuring: is its own
+(§4.21.4: the binding applies only during the block), and a fresh node may not keep it; without
+that request it would allocate under its default allocation lease (example 30). See
 docs/programming-model/02-allocation-lease-growth.md."
 Class {
 	#name : #Example02AllocationLeaseGrowth,
@@ -54,7 +56,7 @@ Example02AllocationLeaseGrowth >> testAnAllocationLeasePermitsGraphGrowth [
 					"A fresh node may not keep the child's private object (§4.21.7)."
 					log at: 2 put: (ExampleFault of: [ node childAt: 1 put: private ]).
 					node ] ]
-			under: (BorrowRequest exclusive: slot) , (AllocationRequest into: region named: #growth).
+			under: (BorrowRequest exclusive: slot) , (AllocationRequest into: region named: #growth) , AllocationRequest private.
 		scope join.
 		child value ].
 	self assert: #(#ok #BoundaryViolation nil) equals: (ExampleFault cells: log).

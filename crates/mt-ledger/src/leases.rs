@@ -13,8 +13,9 @@
 //! then [`Ledger::finish_lease_return`](crate::Ledger::finish_lease_return) once the tables
 //! removed the grant) unlinks the record, wakes the processes waiting for it and frees it, all
 //! without allocating (§27.6.8, B.6): every link was secured at acceptance and the chain heads'
-//! capacity at reservation. WS-A8 adds the allocation leases' depth, quota and temporary
-//! footprints (C) on the same records. Like every record of this crate a lease record holds raw
+//! capacity at reservation. WS-A8 adds the allocation leases' quota and temporary footprints (C)
+//! on the same records, slice A9 whether one is delegable and how many structured children's
+//! default allocation leases live beneath it (ADR-018 A9.1, A9.3). Like every record of this crate a lease record holds raw
 //! ids only — this crate depends on `mt-core` alone — and its one oop, the handle, is a ledger
 //! root.
 //!
@@ -125,8 +126,13 @@ pub struct LeaseRecord {
     pub footprint: u32,
     /// The `RegionId` of an allocation lease's destination.
     pub destination: u32,
-    /// The remaining redelegation depth (§4.22.12.3).
-    pub depth: u8,
+    /// Whether the allocation lease may be redelegated (§4.22.2; ADR-018 A9.3): `false` for one
+    /// its owner restricted as nondelegable.
+    pub delegable: bool,
+    /// How many structured children's default allocation leases live beneath this allocation
+    /// lease (ADR-018 A9.1): they have no records of their own, and a return waits for them as for
+    /// its sub-leases (B.6). Counted at their acceptance, discounted at their settlement.
+    pub default_children: AtomicU32,
     /// The lease carrying the tree's quota (C.6), if the tree has one.
     pub quota: Option<LeaseIdx>,
     /// The words of fresh storage the tree may still allocate, kept in the root lease of a
@@ -187,8 +193,9 @@ pub struct LeaseInit {
     /// The `RegionId` of an allocation lease's destination, or of a borrow's footprint
     /// (`u32::MAX` for a borrow of shared storage, which has no region).
     pub destination: u32,
-    /// The remaining redelegation depth (§4.22.12.3).
-    pub depth: u8,
+    /// Whether an allocation lease may be redelegated (§4.22.2; ADR-018 A9.3); `true` for a
+    /// borrow.
+    pub delegable: bool,
     /// The lease this one is delegated from (B.8, C.5): its parent in the lease tree.
     pub parent: Option<LeaseIdx>,
     /// Whether a sequential-lending operation reuses the record (B.7).
@@ -215,8 +222,10 @@ pub struct LeaseInfo {
     pub footprint: u32,
     /// The destination region id.
     pub destination: u32,
-    /// The remaining redelegation depth.
-    pub depth: u8,
+    /// Whether the allocation lease may be redelegated.
+    pub delegable: bool,
+    /// The structured children's default allocation leases that live beneath it (A9.1).
+    pub default_children: u32,
     /// The parent in the lease tree.
     pub parent: Option<LeaseIdx>,
     /// The first live lease delegated from this one, if any.
@@ -238,7 +247,8 @@ impl LeaseInfo {
             issuer: record.issuer,
             footprint: record.footprint,
             destination: record.destination,
-            depth: record.depth,
+            delegable: record.delegable,
+            default_children: record.default_children.load(Ordering::Acquire),
             parent: record.parent,
             first_child: record.first_child,
             waiters: record.waiters.len(),
@@ -497,7 +507,8 @@ impl Ledger {
             issuer: init.issuer,
             footprint: init.footprint,
             destination: init.destination,
-            depth: init.depth,
+            delegable: init.delegable,
+            default_children: AtomicU32::new(0),
             quota: None,
             quota_words: AtomicU64::new(0),
             parent: init.parent,
@@ -636,8 +647,10 @@ impl Ledger {
 
     /// The first step of a return (ADR-018 B.6): an `Active` lease becomes `Returning`, which
     /// forbids new delegation under it; answers whether the return may proceed or must first
-    /// wait for a lease delegated from it. Idempotent for a lease already `Returning`; a stale
-    /// index or a returned lease answers [`ReturnStep::Returned`]. Allocates nothing.
+    /// wait for a lease delegated from it — a sub-lease, or a structured child's default
+    /// allocation lease beneath it (A9.1), for which it answers its own index. Idempotent for a
+    /// lease already `Returning`; a stale index or a returned lease answers
+    /// [`ReturnStep::Returned`]. Allocates nothing.
     pub fn begin_lease_return(&self, idx: LeaseIdx) -> ReturnStep {
         let _zone = NoAllocZone::enter();
         let table = lock(&self.leases);
@@ -653,6 +666,7 @@ impl Ledger {
         }
         match record.first_child {
             Some(child) => ReturnStep::Wait(child),
+            None if record.default_children.load(Ordering::Acquire) > 0 => ReturnStep::Wait(idx),
             None => ReturnStep::Ready,
         }
     }
@@ -662,13 +676,57 @@ impl Ledger {
     /// the caller tries the return again instead of parking.
     pub fn push_lease_waiter(&self, idx: LeaseIdx, pid: Pid) -> bool {
         self.with_lease_mut(idx, |r| {
-            if r.first_child.is_none() {
+            if r.first_child.is_none() && r.default_children.load(Ordering::Acquire) == 0 {
                 return false;
             }
             r.waiters.push(pid);
             true
         })
         .unwrap_or(false)
+    }
+
+    /// Counts `n` structured children's default allocation leases beneath the allocation lease
+    /// `idx` (ADR-018 A9.1), at their acceptance: a return of `idx` waits for them as for its
+    /// sub-leases (B.6). `false`, counting nothing, for a stale index or a lease that is no longer
+    /// `Active` — a returning lease admits no new descendant.
+    pub fn add_default_children(&self, idx: LeaseIdx, n: u32) -> bool {
+        self.with_lease_mut(idx, |r| {
+            if r.state() != LeaseState::Active {
+                return false;
+            }
+            r.default_children.fetch_add(n, Ordering::AcqRel);
+            true
+        })
+        .unwrap_or(false)
+    }
+
+    /// Discounts one default allocation lease beneath `idx` at its child's settlement (ADR-018
+    /// A9.1; allocation-free): once nothing lives beneath a `Returning` lease any more, the
+    /// processes waiting for its return are handed to `wake` after the lock is released, and try
+    /// the return again.
+    pub fn end_default_child(&self, idx: LeaseIdx, mut wake: impl FnMut(&mut WaitList)) {
+        let _zone = NoAllocZone::enter();
+        let mut woken = WaitList::new();
+        {
+            let mut table = lock(&self.leases);
+            let Some(record) = table.get_mut(idx) else {
+                return;
+            };
+            // Every change of the count happens under the table's lock.
+            let before = record.default_children.load(Ordering::Acquire);
+            if before > 0 {
+                record.default_children.store(before - 1, Ordering::Release);
+            }
+            if before == 1
+                && record.first_child.is_none()
+                && record.state() == LeaseState::Returning
+            {
+                std::mem::swap(&mut woken, &mut record.waiters);
+            }
+        }
+        if !woken.is_empty() {
+            wake(&mut woken);
+        }
     }
 
     /// The last step of a return (ADR-018 B.6), after the tables removed the grant: the record
@@ -684,7 +742,10 @@ impl Ledger {
         let Some(record) = table.get(idx) else {
             return false;
         };
-        if record.state() != LeaseState::Returning || record.first_child.is_some() {
+        if record.state() != LeaseState::Returning
+            || record.first_child.is_some()
+            || record.default_children.load(Ordering::Acquire) > 0
+        {
             return false;
         }
         let (pid, parent, sequential) = (record.holder_pid, record.parent, record.sequential);
@@ -845,7 +906,8 @@ mod tests {
             },
             footprint: 9,
             destination: 4,
-            depth: 3,
+            delegable: false,
+            default_children: AtomicU32::new(0),
             quota: None,
             quota_words: AtomicU64::new(0),
             parent: Some(LeaseIdx::new(0, 1)),
@@ -893,7 +955,7 @@ mod tests {
             },
             footprint: 3,
             destination: 2,
-            depth: 0,
+            delegable: true,
             parent,
             sequential: false,
         }
@@ -1078,30 +1140,30 @@ mod tests {
     }
 
     #[test]
-    fn allocation_lease_trees_keep_their_depths_and_return_leaves_first() {
-        // ADR-018 C.1, C.4–C.5 (WS-A8): an owner-issued allocation lease of depth 2, a
-        // redelegation of depth 1 beneath it and one of depth 0 beneath that, plus a sibling at
-        // the middle level. Each record keeps its accepted depth and its issuer; a nested return
+    fn allocation_lease_trees_keep_their_issuers_and_return_leaves_first() {
+        // ADR-018 C.1, C.4, A9.3 (WS-A8, slice A9): an owner-issued allocation lease, a
+        // redelegation beneath it and a nondelegable one beneath that, plus a sibling at the
+        // middle level. Each record keeps whether it is delegable and its issuer; a nested return
         // reaches the deepest leaf through first children, without a traversal stack, and every
         // lease waits until nothing lives beneath it (§4.22.6).
         let ledger = Ledger::default();
         let mut r = ledger.reserve(plan(4)).unwrap();
-        let allocation = |holder: u64, parent: Option<LeaseIdx>, depth: u8| LeaseInit {
+        let allocation = |holder: u64, parent: Option<LeaseIdx>, delegable: bool| LeaseInit {
             kind: LeaseKind::Allocation,
-            depth,
+            delegable,
             ..init(holder, parent)
         };
-        let root = ledger.accept_lease(&mut r, allocation(60, None, 2));
-        let middle = ledger.accept_lease(&mut r, allocation(61, Some(root), 1));
-        let sibling = ledger.accept_lease(&mut r, allocation(62, Some(root), 1));
-        let leaf = ledger.accept_lease(&mut r, allocation(63, Some(middle), 0));
+        let root = ledger.accept_lease(&mut r, allocation(60, None, true));
+        let middle = ledger.accept_lease(&mut r, allocation(61, Some(root), true));
+        let sibling = ledger.accept_lease(&mut r, allocation(62, Some(root), true));
+        let leaf = ledger.accept_lease(&mut r, allocation(63, Some(middle), false));
         drop(r);
         let info = |idx| ledger.lease(idx).unwrap();
         assert_eq!(
-            (info(root).kind, info(root).depth, info(root).issuer),
+            (info(root).kind, info(root).delegable, info(root).issuer),
             (
                 LeaseKind::Allocation,
-                2,
+                true,
                 Issuer::Owner {
                     pid: Pid(1),
                     actor: None
@@ -1109,8 +1171,8 @@ mod tests {
             )
         );
         assert_eq!(
-            (info(leaf).depth, info(leaf).issuer, info(leaf).parent),
-            (0, Issuer::Lease(middle), Some(middle))
+            (info(leaf).delegable, info(leaf).issuer, info(leaf).parent),
+            (false, Issuer::Lease(middle), Some(middle))
         );
         assert_eq!(ledger.lease_depth(leaf), Some(2));
         // The order a descendant-first return takes from the root: sibling (the newest first
@@ -1129,6 +1191,41 @@ mod tests {
             }
         }
         assert_eq!(order, vec![sibling, leaf, middle, root]);
+        assert_eq!(ledger.counts().leases, 0);
+    }
+
+    #[test]
+    fn a_return_waits_for_the_default_leases_beneath_it() {
+        // ADR-018 A9.1, B.6: a structured child's default allocation lease has no record of its
+        // own; the allocation lease it descends from counts it, a return waits while the count is
+        // positive and admits no new descendant meanwhile, and the last discount wakes the
+        // returner.
+        let ledger = Ledger::default();
+        let mut r = ledger.reserve(plan(1)).unwrap();
+        let lease = ledger.accept_lease(
+            &mut r,
+            LeaseInit {
+                kind: LeaseKind::Allocation,
+                ..init(80, None)
+            },
+        );
+        drop(r);
+        assert!(ledger.add_default_children(lease, 2));
+        assert_eq!(ledger.lease(lease).unwrap().default_children, 2);
+        assert_eq!(ledger.begin_lease_return(lease), ReturnStep::Wait(lease));
+        assert!(
+            !ledger.add_default_children(lease, 1),
+            "a returning lease admits no new descendant"
+        );
+        assert!(ledger.push_lease_waiter(lease, Pid(90)));
+        let mut woken = Vec::new();
+        ledger.end_default_child(lease, |w| woken.extend(w.drain()));
+        assert!(woken.is_empty(), "one default lease still lives");
+        assert!(!ledger.finish_lease_return(lease, |_| {}));
+        ledger.end_default_child(lease, |w| woken.extend(w.drain()));
+        assert_eq!(woken, vec![Pid(90)]);
+        assert_eq!(ledger.begin_lease_return(lease), ReturnStep::Ready);
+        assert!(ledger.finish_lease_return(lease, |_| {}));
         assert_eq!(ledger.counts().leases, 0);
     }
 

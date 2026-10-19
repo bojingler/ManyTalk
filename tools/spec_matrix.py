@@ -73,14 +73,13 @@ SEEDED = [
      "Required illustrative outcome: transaction-local read-only borrow by A versus an otherwise "
      "authorized ordinary write by B — behaviours 1 to 5",
      r"^### Required illustrative outcome"),
-    ("R-4.22.11-01", "normative-examples",
-     "Required recursive corpus pattern: TreeBuilder with descendant allocation leases; depth "
-     "exhaustion rejected before child acceptance; ordinary partial progress; transactional rollback",
+    # R-4.22.11-01 (with depth exhaustion) and R-4.22.12.5-01 (the local fallback) were withdrawn
+    # with the redelegation depth (revision of 2026-10-19; ADR-018 A9.5); the matrix keeps them.
+    ("R-4.22.11-02", "normative-examples",
+     "Required recursive corpus pattern: TreeBuilder under default allocation leases without an "
+     "allocation plan; the same construction into another region through an explicit root lease and "
+     "explicit descendant requests; ordinary partial progress; transactional rollback",
      r"^### 4\.22\.11 "),
-    ("R-4.22.12.5-01", "normative-examples",
-     "Explicit local fallback pattern when remainingRedelegationDepth = 0, selected before acceptance "
-     "of the alternative operation",
-     r"^### 4\.22\.12\.5 "),
     ("R-4.23.9-01", "normative-examples",
      "Required partitioned-initialization example with temporary disjoint ranges, including rejection "
      "of an out-of-range access by one callback",

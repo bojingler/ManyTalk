@@ -1,6 +1,8 @@
 # Programming-model examples
 
-Spec §33.6 requires the corpus to document 29 programming-model examples with executable code. Each
+Spec §33.6 requires the corpus to document 30 programming-model examples with executable code — 27
+since the revision of 2026-10-19 withdrew 13, 27 and 28 with the redelegation depth, keeping their
+numbers. Each
 example is a class in `corpus/Examples-ProgrammingModel/`: a `TestCase` whose class comment is the
 documentation and whose test method is the executable example, carrying the `<conforms: 'E-33.6-nn'>`
 pragma of its matrix row. The narrative documents in this directory add the longer explanation.
@@ -9,9 +11,13 @@ examples 7 and 10; the M2 corpus stream (ADR-011 H.9) adds 5, 9, 11, 21 and 22 �
 run on the slice-1 facilities, 5 and 22 on `awaitOutcome`, `Outcome` and the cancellation
 capability of the second facilities round. M3's stage-3 conformance stream (WS-D3, ADR-017 L)
 adds example 6 on the actor runtime of ADR-017. M4's corpus stream (WS-C5, ADR-018 M.1, N) adds the
-structured-execution examples 1–3, 8, 12–14, 23 and 27–29 with the corpus patterns of §4.22.12.5
-(`TreeBuilder`, R-4.22.12.5-01, in example 28) and §4.23.9 (R-4.23.9-01, in example 23); example
-29 needs a development binary with the cargo feature `fault-injection` and skips without it.
+structured-execution examples 1–3, 8, 12–14, 23 and 27–29 with the corpus patterns of §4.22.11
+(`TreeBuilder`) and §4.23.9 (R-4.23.9-01, in example 23); example 29 needs a development binary
+with the cargo feature `fault-injection` and skips without it. M4's follow-up slice A9 (ADR-018
+amendment, the Foundation revision of 2026-10-19) makes a structured child allocate under a
+default allocation lease: example 30 grows a graph without an allocation plan, examples 1 and 2 ask
+for private allocation where they show what it changes, example 12 builds its tree under default
+leases (pattern R-4.22.11-02), and examples 13, 27 and 28 went with the depth.
 
 The examples use the same capture, ownership, cancellation and reflection rules as application code.
 The narratives show the corpus as it runs today. ADR-012 is applied: once-assigned temporaries
@@ -27,7 +33,7 @@ They arrive with the milestone that brings their facilities (see [../roadmap.md]
 
 | # | Example | Stage | Milestone | Status |
 |---|---|---|---|---|
-| 1 | [Why storing a child-private allocation into a borrowed parent structure may fail](01-private-node-in-borrowed-slot.md) | 4 | M4 | executable (`Example01PrivateNodeInBorrowedSlot`) |
+| 1 | [Why storing a child-private allocation into a borrowed parent structure may fail](01-private-node-in-borrowed-slot.md) | 4 | M4 | executable (`Example01PrivateNodeInBorrowedSlot`, under private allocation) |
 | 2 | [How an explicit allocation lease permits ordinary graph growth](02-allocation-lease-growth.md) | 4 | M4 | executable (`Example02AllocationLeaseGrowth`) |
 | 3 | [Why ordinary child failure does not undo an inserted node](03-failure-keeps-inserted-node.md) | 4 | M4 | executable (`Example03FailureKeepsInsertedNode`) |
 | 4 | How the corresponding transactional operation rolls back | 6 | M6 | planned |
@@ -38,8 +44,8 @@ They arrive with the milestone that brings their facilities (see [../roadmap.md]
 | 9 | [Rejection of an ordinary captured block despite snapshot capture of its binding](09-captured-block-rejected.md) | 2 | M2 | executable (`Example09CapturedBlockRejected`) |
 | 10 | [Independent invocation-private cells initialised from one safe-callable template](10-invocation-private-cells.md) | 1 | M1 | executable (`Example10InvocationPrivateCells`) |
 | 11 | [Shared callable state expressed through an explicit shared capability](11-shared-callable-state.md) | 2 | M2 | executable (`Example11SharedCallableState`) |
-| 12 | [Recursive graph construction through bounded descendant allocation leases](12-recursive-construction.md) | 4 | M4 | executable (`Example12RecursiveConstruction`, the pattern `TreeBuilder`) |
-| 13 | [Depth exhaustion without partial child or lease acceptance](13-depth-exhaustion.md) | 4 | M4 | executable (`Example13DepthExhaustion`) |
+| 12 | [Recursive graph construction through descendant allocation leases](12-recursive-construction.md) | 4 | M4 | executable (`Example12RecursiveConstruction`, the pattern `TreeBuilder`, R-4.22.11-02) |
+| 13 | *Withdrawn (revision of 2026-10-19): allocation redelegation has no depth bound* | — | — | withdrawn |
 | 14 | [Ordinary recursive-construction failure preserving partial progress](14-partial-progress.md) | 4 | M4 | executable (`Example14PartialProgress`) |
 | 15 | Transactional recursive-construction failure discarding the corresponding allocation graph | 6 | M6 | planned |
 | 16 | A domain-specific exception retaining its class and supported payload through typed reconstruction | 5 | M5 | planned |
@@ -53,9 +59,10 @@ They arrive with the milestone that brings their facilities (see [../roadmap.md]
 | 24 | A later transactional candidate failure delayed by predecessor validation | 6 | M6 | planned |
 | 25 | Ordered aggregation with schedule-dependent failure membership | 6 | M6 | planned |
 | 26 | The transaction-order/access-authority counterexample in §20.13 | 6 | M6 | planned |
-| 27 | [Known-depth and parallelism-budget allocation policies](27-delegation-policies.md) | 4 | M4 | executable (`Example27DelegationPolicies`) |
-| 28 | [Explicit local construction after allocation redelegation depth is exhausted](28-local-construction.md) | 4 | M4 | executable (`Example28LocalConstruction`, with §4.22.12.5's pattern, R-4.22.12.5-01) |
+| 27 | *Withdrawn (revision of 2026-10-19): allocation redelegation has no depth bound* | — | — | withdrawn |
+| 28 | *Withdrawn (revision of 2026-10-19): allocation redelegation has no depth bound* | — | — | withdrawn |
 | 29 | [Minimal safe failure delivery and authority return under allocator exhaustion](29-minimal-failure-under-exhaustion.md) | 4 | M4 | executable (`Example29MinimalFailureUnderExhaustion`; needs `--features fault-injection`) |
+| 30 | [Graph growth under a structured child's default allocation lease, without an allocation plan](30-default-allocation-growth.md) | 4 | M4 | executable (`Example30DefaultAllocationGrowth`) |
 
 Conventions for a new example: class `ExampleNN<Topic>` in `corpus/Examples-ProgrammingModel/`,
 fixtures named `Example<Topic>...` (a pattern the specification names keeps its name: `TreeBuilder`), a class comment that explains the behaviour with the spec

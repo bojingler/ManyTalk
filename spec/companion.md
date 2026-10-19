@@ -125,7 +125,7 @@ The identity belongs to the logical invocation, not to:
 - a retry;
 - a materialized stack representation.
 
-The `Process` object uses runtime-protected storage. It is not an ordinary mutable allocation in the callback’s default process-owned region.
+The `Process` object uses runtime-protected storage. It is not an ordinary mutable allocation in the callback’s default allocation domain.
 
 Its semantic allocation nevertheless has a defined lifetime and rollback domain under this section.
 

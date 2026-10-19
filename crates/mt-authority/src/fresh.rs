@@ -1,13 +1,13 @@
 //! Allocation leases and their fresh storage (ADR-018 C; §4.21–4.22; WS-A8): what the authority
 //! tables know of an accepted allocation lease — its fresh subdivision of the destination region,
-//! its holder, its accepted redelegation depth and the lease carrying its tree's quota — and the
-//! verdict of the barrier's slow path for fresh storage (B.4 step 2).
+//! its holder, whether it is delegable and the lease carrying its tree's quota — and the verdict
+//! of the barrier's slow path for fresh storage (B.4 step 2).
 //!
 //! **Acceptance** (C.1, B.3). [`AuthorityTables::validate_allocations`] checks a plan's allocation
 //! requests without effect under the read lock: an owner-issued request (`into:`) needs an
 //! existing, unsealed region of the issuer's process or actor domain (`OwnershipError`,
-//! `RegionSealed`); a redelegation (`fromLease:`) needs a live source lease held by the issuer and
-//! a remaining depth that fits ([`AllocationRefusalKind::DepthExceeded`], §4.22.12.4); a live
+//! `RegionSealed`); a redelegation (`fromLease:`) needs a live, delegable source lease held by
+//! the issuer (`OwnershipError`, §4.22.2–4.22.3; ADR-018 A9.3); a live
 //! whole-region grant over the destination — read-only to anyone, exclusive to another holder —
 //! forbids the growth (`BorrowConflict`, §4.21.6), and so does such a borrow in the same plan
 //! (`InvalidFootprint`). [`AuthorityTables::reserve_allocations`] secures one tag credit per lease
@@ -35,6 +35,7 @@
 
 use std::collections::HashMap;
 use std::hash::BuildHasherDefault;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use mt_core::{ErrorCategory, LeaseIdx, Pid, Tag};
 use mt_ledger::{GrantClass, LeaseKind};
@@ -50,10 +51,6 @@ use crate::tables::{
 /// The footprint an allocation lease's grant names: none. Footprint ids are issued from 0 and
 /// never reach it, so no registration is ever "lent" through an allocation lease.
 pub const NO_FOOTPRINT: FootprintId = FootprintId(u32::MAX);
-
-/// The deepest redelegation depth a request may ask for (the ledger keeps it in a byte, ADR-018
-/// B.2): far beyond any finite parallelism budget (§4.22.12.2).
-pub const MAX_REDELEGATION_DEPTH: u32 = u8::MAX as u32;
 
 /// Where named slots begin in the slot numbers of a range coverage (ADR-018 C.7, B.4 step 4;
 /// WS-A8): a range covers logical indexed slots `0..n` of its object, and named slot `k`
@@ -73,8 +70,9 @@ pub struct AllocationLeaseRecord {
     pub region: RegionId,
     /// The holder's pid.
     pub holder: Pid,
-    /// The accepted remaining redelegation depth (§4.22.12.3).
-    pub depth: u8,
+    /// Whether the lease may be redelegated (§4.22.2; ADR-018 A9.3): `false` for one its owner
+    /// restricted as nondelegable.
+    pub delegable: bool,
     /// The lease carrying the tree's quota (C.6): this lease for an owner-issued request with a
     /// quota, the source's for a redelegation, `None` for an unquoted tree.
     pub quota: Option<LeaseIdx>,
@@ -84,13 +82,55 @@ pub struct AllocationLeaseRecord {
     pub temporaries: Vec<FootprintId>,
 }
 
+/// Who holds a subdivision's fresh storage (B.4 step 2): an explicit allocation lease, or the
+/// default allocation lease of a structured child (ADR-018 A9.1), which has no lease index and is
+/// known by its holder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum FreshHolder {
+    /// An explicit allocation lease.
+    Lease(LeaseIdx),
+    /// The default allocation lease of the structured child with this pid.
+    Default(Pid),
+}
+
+/// What the tables know of a structured child's default allocation lease once its fresh
+/// subdivision exists (ADR-018 A9.1): created at the child's first allocation in its default
+/// domain, `live` until the child settles, kept until the retirement batch that forgets the child
+/// decides between retiring its storage (it never escaped) and leaving it a subdivision of its
+/// destination (it did).
+#[derive(Debug)]
+pub struct DefaultLeaseRecord {
+    /// The fresh subdivision (`SubdivisionKind::Default(pid)`).
+    pub sub: SubdivisionId,
+    /// The destination region.
+    pub region: RegionId,
+    /// Whether the holder has not settled yet: only then does the subdivision exclude everyone
+    /// but its holder. Cleared at the holder's settlement — under the read lock unless the lease
+    /// issued temporary footprints ([`AuthorityTables::end_default_shared`]).
+    pub live: AtomicBool,
+    /// Whether the boundary engine admitted an identity object of the subdivision — or of one
+    /// beneath it — for a target outside it (a result for the invoker, a validated store): set
+    /// under the read lock.
+    pub escaped: AtomicBool,
+    /// The live temporary footprints the default lease issued (C.7), invalidated and freed when
+    /// its holder settles.
+    pub temporaries: Vec<FootprintId>,
+}
+
 /// The allocation leases of the authority tables (ADR-018 C), beside the grant table: one record
-/// per live lease. Behind the tables' lock like everything else in them.
+/// per live lease, and one per structured child whose default allocation lease has fresh storage
+/// (A9.1). Behind the tables' lock like everything else in them.
 #[derive(Debug, Default)]
 pub(crate) struct FreshTable {
     leases: HashMap<LeaseIdx, AllocationLeaseRecord, BuildHasherDefault<IdHasher>>,
-    /// The issuing lease of each live temporary footprint, by footprint id (C.7).
-    temporaries: HashMap<u32, LeaseIdx, BuildHasherDefault<IdHasher>>,
+    /// The default allocation leases with fresh storage, by holder pid (A9.1).
+    defaults: HashMap<u64, DefaultLeaseRecord, BuildHasherDefault<IdHasher>>,
+    /// How many of `defaults` are live: the walk of the fresh arm is skipped while no lease and
+    /// no live default lease exists. Decremented under the read lock by
+    /// [`AuthorityTables::end_default_shared`].
+    live_defaults: AtomicUsize,
+    /// The issuer of each live temporary footprint, by footprint id (C.7).
+    temporaries: HashMap<u32, FreshHolder, BuildHasherDefault<IdHasher>>,
     /// Every footprint id ever established as a temporary footprint, one bit per id: set at
     /// establishment, outside every settlement, and never cleared — footprint ids are never
     /// issued again —, so a borrow of a dead temporary descriptor is told apart from one of any
@@ -100,7 +140,7 @@ pub(crate) struct FreshTable {
 
 /// One allocation request of a plan, resolved for acceptance (ADR-018 C.1, B.3 step 1): its
 /// designated holder and either a destination (`AllocationRequest into:named:`, §4.21.2) or a
-/// source lease (`fromLease:named:`, §4.22.3), with the requested depth and quota. Validation
+/// source lease (`fromLease:named:`, §4.22.3), whether it is delegable and its quota. Validation
 /// fills the resolved fields, installation the fresh subdivision. Holds no oops: a destination is
 /// a region id (the request's `RegionDescriptor` names it), a source a lease index.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -112,9 +152,9 @@ pub struct AllocationGrantRequest {
     pub destination: Option<RegionId>,
     /// The issuing lease of a redelegation; `None` for an owner-issued request.
     pub source: Option<LeaseIdx>,
-    /// The requested redelegation depth; `None` takes the default — 0 for an owner-issued request
-    /// (§4.21.2), the source's remaining depth less one for a redelegation (§4.22.3).
-    pub depth: Option<u32>,
+    /// Whether the lease may be redelegated: `false` for an owner-issued request restricted as
+    /// `nondelegable` (§4.22.2; ADR-018 A9.3), `true` otherwise.
+    pub delegable: bool,
     /// The quota in words of fresh storage for the whole lease tree (C.6), an owner-issued
     /// request's only.
     pub quota: Option<u64>,
@@ -123,8 +163,6 @@ pub struct AllocationGrantRequest {
     /// Resolved by validation: the subdivision the fresh one hangs under — the destination's root,
     /// or the source lease's fresh subdivision (C.1).
     pub parent_sub: Option<SubdivisionId>,
-    /// Resolved by validation: the accepted remaining depth.
-    pub accepted_depth: u8,
     /// Resolved by validation (the source's quota lease) and installation (the lease itself for
     /// an owner-issued request with a quota): the lease carrying the tree's quota.
     pub quota_root: Option<LeaseIdx>,
@@ -133,25 +171,23 @@ pub struct AllocationGrantRequest {
 }
 
 impl AllocationGrantRequest {
-    /// An owner-issued request of a lease into `region` for `holder` (`into:named:`), depth 0,
-    /// unquoted.
+    /// An owner-issued request of a lease into `region` for `holder` (`into:named:`), delegable
+    /// and unquoted.
     pub fn into(holder: Pid, region: RegionId) -> AllocationGrantRequest {
         AllocationGrantRequest {
             holder,
             destination: Some(region),
             source: None,
-            depth: None,
+            delegable: true,
             quota: None,
             region: None,
             parent_sub: None,
-            accepted_depth: 0,
             quota_root: None,
             fresh: None,
         }
     }
 
-    /// A redelegation of `source` to `holder` (`fromLease:named:`), at the source's depth less
-    /// one.
+    /// A redelegation of `source` to `holder` (`fromLease:named:`, §4.22.3).
     pub fn from_lease(holder: Pid, source: LeaseIdx) -> AllocationGrantRequest {
         AllocationGrantRequest {
             destination: None,
@@ -160,10 +196,10 @@ impl AllocationGrantRequest {
         }
     }
 
-    /// The same request with the redelegation depth `depth` (`redelegationDepth:`, §4.22.2).
-    pub fn with_depth(self, depth: u32) -> AllocationGrantRequest {
+    /// The same request restricted as nondelegable (`nondelegable`, §4.22.2; ADR-018 A9.3).
+    pub fn nondelegable(self) -> AllocationGrantRequest {
         AllocationGrantRequest {
-            depth: Some(depth),
+            delegable: false,
             ..self
         }
     }
@@ -181,15 +217,12 @@ impl AllocationGrantRequest {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AllocationRefusalKind {
     /// One of §4.11.4's categories: `OwnershipError` (no allocation authority over the
-    /// destination, an ineligible destination, a source lease the issuer does not hold or that
-    /// returned), `RegionSealed`, `BorrowConflict` (a live whole-region grant forbids the growth)
-    /// or `InvalidFootprint` (such a borrow in the same plan).
+    /// destination, an ineligible destination, a source lease the issuer does not hold, that
+    /// returned or that is nondelegable), `RegionSealed`, `BorrowConflict` (a live whole-region
+    /// grant forbids the growth) or `InvalidFootprint` (such a borrow in the same plan).
     Category(ErrorCategory),
-    /// The source lease's remaining depth does not permit the redelegation (§4.22.12.4): the
-    /// corpus signals `AllocationDelegationDepthExceeded`, never memory exhaustion.
-    DepthExceeded,
-    /// A malformed request (a quota on a redelegation, a depth beyond
-    /// [`MAX_REDELEGATION_DEPTH`]): the corpus signals `InvalidArgument`.
+    /// A malformed request (a quota or a restriction on a redelegation): the corpus signals
+    /// `InvalidArgument`.
     InvalidArgument,
 }
 
@@ -234,65 +267,114 @@ impl AuthorityTables {
         self.fresh.leases.len()
     }
 
-    /// The nearest live allocation lease whose fresh subdivision is `sub` or one of its
-    /// ancestors (ADR-018 B.4 step 2, C.4): the lease whose holder alone reaches objects of
-    /// `sub`. `None` when no such lease lives — the subdivision is ordinary storage of its region,
-    /// or fresh storage whose leases all returned and consolidated into the region. One map
-    /// lookup while no allocation lease lives anywhere.
-    pub fn live_fresh_lease(&self, sub: SubdivisionId) -> Option<LeaseIdx> {
-        if self.fresh.leases.is_empty() {
+    /// The nearest live holder of the fresh storage of `sub` (ADR-018 B.4 step 2, C.4, A9.1): the
+    /// explicit allocation lease or the structured child's default allocation lease whose
+    /// subdivision is `sub` or its nearest ancestor that is live. `None` when there is none — the
+    /// subdivision is ordinary storage of its region, or fresh storage whose holders all ended and
+    /// consolidated into the region. One map lookup while no lease and no default lease lives.
+    pub fn live_fresh_holder(&self, sub: SubdivisionId) -> Option<FreshHolder> {
+        if self.fresh.leases.is_empty() && self.fresh.live_defaults.load(Ordering::Acquire) == 0 {
             return None;
         }
         let mut at = Some(sub);
         while let Some(s) = at {
             let record = self.subdivision(s.tag())?;
-            if let SubdivisionKind::Fresh(lease) = record.kind
-                && self.fresh.leases.contains_key(&lease)
-            {
-                return Some(lease);
+            match record.kind {
+                SubdivisionKind::Fresh(lease) if self.fresh.leases.contains_key(&lease) => {
+                    return Some(FreshHolder::Lease(lease));
+                }
+                SubdivisionKind::Default(pid)
+                    if self
+                        .fresh
+                        .defaults
+                        .get(&pid.0)
+                        .is_some_and(|d| d.live.load(Ordering::Acquire)) =>
+                {
+                    return Some(FreshHolder::Default(pid));
+                }
+                _ => {}
             }
             at = record.parent;
         }
         None
     }
 
+    /// The nearest live allocation lease whose fresh subdivision is `sub` or one of its
+    /// ancestors (ADR-018 B.4 step 2, C.4): the lease whose holder alone reaches objects of
+    /// `sub`. `None` when no such lease lives, or when a live default allocation lease holds the
+    /// storage nearer ([`live_fresh_holder`](Self::live_fresh_holder), A9.1).
+    pub fn live_fresh_lease(&self, sub: SubdivisionId) -> Option<LeaseIdx> {
+        match self.live_fresh_holder(sub) {
+            Some(FreshHolder::Lease(lease)) => Some(lease),
+            _ => None,
+        }
+    }
+
     /// The live allocation lease that holds the fresh storage of objects tagged `tag`, with the
     /// domain of its destination (ADR-018 C.3, F.4): what a primitive filling such an object, or
-    /// the runtime writing a result into it, validates every stored reference against.
+    /// the runtime writing a result into it, validates every stored reference against. `None`
+    /// for a default allocation lease's storage, whose holder stores unvalidated (A9.1).
     pub fn fresh_storage_of(&self, tag: Tag) -> Option<(LeaseIdx, Domain)> {
         let lease = self.live_fresh_lease(SubdivisionId(tag.0))?;
         let record = self.fresh.leases.get(&lease)?;
         Some((lease, self.region(record.region)?.domain))
     }
 
-    /// B.4 step 2 for the barrier's slow path: `Some` when a live allocation lease holds the fresh
-    /// storage of subdivision `sub` (of a region of `domain`) — admitted for its holder as a lease
-    /// verdict of the destination's domain (its writes validated, B.4 step 5), refused for every
-    /// other principal, the destination's owner included —; `None` for storage no live lease
-    /// holds, which the ownership and borrow rules decide (step 3).
+    /// B.4 step 2 for the barrier's slow path: `Some` when a live holder has the fresh storage of
+    /// subdivision `sub` (of a region of `domain`) — an explicit lease's holder admitted with a
+    /// lease verdict of the destination's domain (its writes validated, B.4 step 5), a default
+    /// lease's holder with an ownership verdict (its own working storage, A9.1), every other
+    /// principal refused, the destination's owner included —; `None` for storage no live holder
+    /// has, which the ownership and borrow rules decide (step 3).
     pub(crate) fn fresh_verdict(
         &self,
         ctx: &AuthorityContext,
         sub: SubdivisionId,
         domain: Domain,
     ) -> Option<Result<Verdict, AccessFault>> {
-        let lease = self.live_fresh_lease(sub)?;
-        let holder = self.fresh.leases.get(&lease).map(|r| r.holder);
-        Some(
-            if holder == Some(Pid(ctx.pid)) && ctx.leases.contains(&lease) {
-                Ok(Verdict::Lease(domain))
-            } else {
-                Err(AccessFault::Ownership)
-            },
-        )
+        Some(match self.live_fresh_holder(sub)? {
+            FreshHolder::Lease(lease) => {
+                let holder = self.fresh.leases.get(&lease).map(|r| r.holder);
+                if holder == Some(Pid(ctx.pid)) && ctx.leases.contains(&lease) {
+                    Ok(Verdict::Lease(domain))
+                } else {
+                    Err(AccessFault::Ownership)
+                }
+            }
+            FreshHolder::Default(pid) if pid.0 == ctx.pid => Ok(Verdict::Owner),
+            FreshHolder::Default(_) => Err(AccessFault::Ownership),
+        })
+    }
+
+    /// Whether `ctx` holds the fresh storage `holder` names: the designated holder of a live
+    /// explicit lease in its context, or the child of a live default lease.
+    fn holds_fresh(&self, ctx: &AuthorityContext, holder: FreshHolder) -> bool {
+        match holder {
+            FreshHolder::Lease(lease) => {
+                self.fresh
+                    .leases
+                    .get(&lease)
+                    .is_some_and(|r| r.holder.0 == ctx.pid)
+                    && ctx.leases.contains(&lease)
+            }
+            FreshHolder::Default(pid) => {
+                pid.0 == ctx.pid
+                    && self
+                        .fresh
+                        .defaults
+                        .get(&pid.0)
+                        .is_some_and(|d| d.live.load(Ordering::Acquire))
+            }
+        }
     }
 
     /// Whether `ctx` completes `object` (tagged `tag`, identity hash `hash`) in its own fresh
     /// storage (ADR-018 C.8, §4.21.4: an allocation lease "does not change value-construction
-    /// semantics"): a live allocation lease of the context holds the object's storage and no range
-    /// of the object is lent (a temporary footprint's borrow, §4.23.7, keeps its layout stable).
-    /// Fresh storage counts as lent to every other principal — its owner may not relabel it —
-    /// but its holder completes a value it constructed there like any value.
+    /// semantics"): a live allocation lease of the context — or its default allocation lease
+    /// (A9.1) — holds the object's storage and no range of the object is lent (a temporary
+    /// footprint's borrow, §4.23.7, keeps its layout stable). Fresh storage counts as lent to
+    /// every other principal — its owner may not relabel it — but its holder completes a value
+    /// it constructed there like any value.
     pub fn completes_in_own_fresh_storage(
         &self,
         ctx: &AuthorityContext,
@@ -300,25 +382,210 @@ impl AuthorityTables {
         object: mt_core::Oop,
         hash: u32,
     ) -> bool {
-        let Some(lease) = self.live_fresh_lease(SubdivisionId(tag.0)) else {
+        let Some(holder) = self.live_fresh_holder(SubdivisionId(tag.0)) else {
             return false;
         };
-        let held = self
-            .fresh
-            .leases
-            .get(&lease)
-            .is_some_and(|r| r.holder.0 == ctx.pid)
-            && ctx.leases.contains(&lease);
-        held && !self.grants.ranges_of(hash).iter().any(|&l| {
-            self.grants
-                .get(l)
-                .is_some_and(|g| coverage_names(&g.coverage, object))
-        })
+        self.holds_fresh(ctx, holder)
+            && !self.grants.ranges_of(hash).iter().any(|&l| {
+                self.grants
+                    .get(l)
+                    .is_some_and(|g| coverage_names(&g.coverage, object))
+            })
+    }
+
+    /// The fresh subdivision of `pid`'s live default allocation lease, if it exists (A9.1).
+    pub fn default_sub_of(&self, pid: Pid) -> Option<SubdivisionId> {
+        self.fresh
+            .defaults
+            .get(&pid.0)
+            .filter(|d| d.live.load(Ordering::Acquire))
+            .map(|d| d.sub)
+    }
+
+    /// The default allocation lease record of `pid`, live or settled and not yet forgotten.
+    pub fn default_lease(&self, pid: Pid) -> Option<&DefaultLeaseRecord> {
+        self.fresh.defaults.get(&pid.0)
+    }
+
+    /// How many default allocation leases have fresh storage and live (diagnostics, A9.1).
+    pub fn live_default_lease_count(&self) -> usize {
+        self.fresh.live_defaults.load(Ordering::Acquire)
+    }
+
+    /// Whether any default allocation lease record exists, live or awaiting its retirement batch.
+    pub fn has_default_leases(&self) -> bool {
+        !self.fresh.defaults.is_empty()
+    }
+
+    /// Whether `sub` is `pid`'s live default subdivision or lies beneath it (A9.1; the ancestry
+    /// arm of `validate_result` for an invoker whose own storage is its default lease's).
+    pub fn default_covers(&self, pid: Pid, sub: SubdivisionId) -> bool {
+        let Some(own) = self.default_sub_of(pid) else {
+            return false;
+        };
+        let mut at = Some(sub);
+        while let Some(s) = at {
+            if s == own {
+                return true;
+            }
+            at = self.subdivision(s.tag()).and_then(|r| r.parent);
+        }
+        false
+    }
+
+    /// Creates the fresh subdivision of `holder`'s default allocation lease under `parent` of
+    /// `region` (ADR-018 A9.1), from a tag credit the holder's admission secured (D.2, G.3): the
+    /// credit is spent, the subdivision created with the next tag and the record installed, live.
+    /// Called at the holder's first allocation in its default domain (or when it forks before
+    /// one), outside every settlement: it may allocate.
+    pub fn create_default_from_credit(
+        &mut self,
+        holder: Pid,
+        region: RegionId,
+        parent: SubdivisionId,
+    ) -> SubdivisionId {
+        self.return_tag_credits(1);
+        let sub = self.new_subdivision(region, Some(parent), SubdivisionKind::Default(holder));
+        self.fresh.defaults.insert(
+            holder.0,
+            DefaultLeaseRecord {
+                sub,
+                region,
+                live: AtomicBool::new(true),
+                escaped: AtomicBool::new(false),
+                temporaries: Vec::new(),
+            },
+        );
+        *self.fresh.live_defaults.get_mut() += 1;
+        sub
+    }
+
+    /// As [`create_default_from_credit`](Self::create_default_from_credit) for a holder without a
+    /// credit: the tag comes from what the budget has left (`TagSpaceExhausted` before any
+    /// effect otherwise).
+    pub fn try_create_default(
+        &mut self,
+        holder: Pid,
+        region: RegionId,
+        parent: SubdivisionId,
+    ) -> Result<SubdivisionId, TagSpaceExhausted> {
+        self.reserve_tag_credits(1)?;
+        Ok(self.create_default_from_credit(holder, region, parent))
+    }
+
+    /// Ends `holder`'s default allocation lease at its settlement (ADR-018 A9.1, C.4, C.7; inside
+    /// settlement proper, allocation-free): its fresh storage stops excluding everyone else — the
+    /// walk passes it to its parent, where the invoker reaches what survives —, and its temporary
+    /// footprints are invalidated and freed. The record stays until the retirement batch.
+    /// Answers whether a live one ended.
+    pub fn end_default(&mut self, holder: Pid) -> bool {
+        let Some(record) = self.fresh.defaults.get_mut(&holder.0) else {
+            return false;
+        };
+        if !*record.live.get_mut() {
+            return false;
+        }
+        *record.live.get_mut() = false;
+        let temporaries = std::mem::take(&mut record.temporaries);
+        *self.fresh.live_defaults.get_mut() -= 1;
+        for id in temporaries {
+            self.fresh.temporaries.remove(&id.0);
+            self.invalidate(id);
+            self.free_footprint(id);
+        }
+        true
+    }
+
+    /// [`end_default`](Self::end_default) under the tables' read lock, for a default allocation
+    /// lease that issued no temporary footprint — the common case, which a settling child then
+    /// passes without the write lock (ADR-018 A9.6): `live` is cleared by a release store, which
+    /// the settlement's publication of the outcome orders before the invoker's first access to
+    /// what survives. `None` when the lease issued temporary footprints, whose invalidation needs
+    /// the write lock; otherwise whether a live one ended. Allocation-free.
+    pub fn end_default_shared(&self, holder: Pid) -> Option<bool> {
+        let Some(record) = self.fresh.defaults.get(&holder.0) else {
+            return Some(false);
+        };
+        if !record.temporaries.is_empty() {
+            return None;
+        }
+        if !record.live.swap(false, Ordering::AcqRel) {
+            return Some(false);
+        }
+        self.fresh.live_defaults.fetch_sub(1, Ordering::AcqRel);
+        Some(true)
+    }
+
+    /// The retirement of the forgotten children `pids`' default allocation leases (ADR-018 A9.1,
+    /// G.3; a retirement batch, which may allocate): each record leaves the tables, and the fresh
+    /// subdivision of one that never escaped retires with its subtree — nothing outside it can
+    /// reach it —, while one that escaped stays a subdivision of its destination. Answers how many
+    /// subdivisions retired.
+    pub fn retire_defaults(&mut self, pids: &[u64]) -> usize {
+        if self.fresh.defaults.is_empty() {
+            return 0;
+        }
+        let mut retired = 0;
+        for pid in pids {
+            let Some(record) = self.fresh.defaults.remove(pid) else {
+                continue;
+            };
+            if record.live.load(Ordering::Acquire) {
+                // A forgotten child has settled; a record still live is a programming error, and
+                // keeping it is the safe answer.
+                self.fresh.defaults.insert(*pid, record);
+                continue;
+            }
+            if !record.escaped.load(Ordering::Acquire) {
+                let actor = matches!(
+                    self.region(record.region).map(|r| r.domain),
+                    Some(Domain::Actor(_))
+                );
+                retired += self.retire_subtree(record.sub, actor);
+            }
+        }
+        retired
+    }
+
+    /// Marks the default allocation leases an identity object tagged `object` escapes from
+    /// (ADR-018 A9.1): every default subdivision on the chain from the object's subdivision up to,
+    /// excluding, the first one on the chain of `target` — the subdivision of the storage the
+    /// reference enters, or of the invoker's own storage for a result; the whole chain when
+    /// `target` is `None`. Under the read lock (the flag is atomic); allocates nothing.
+    pub fn note_escape(&self, object: Tag, target: Option<SubdivisionId>) {
+        if self.fresh.defaults.is_empty() {
+            return;
+        }
+        let on_target_chain = |s: SubdivisionId| {
+            let mut at = target;
+            while let Some(t) = at {
+                if t == s {
+                    return true;
+                }
+                at = self.subdivision(t.tag()).and_then(|r| r.parent);
+            }
+            false
+        };
+        let mut at = Some(SubdivisionId(object.0));
+        while let Some(s) = at {
+            if on_target_chain(s) {
+                return;
+            }
+            let Some(record) = self.subdivision(s.tag()) else {
+                return;
+            };
+            if let SubdivisionKind::Default(pid) = record.kind
+                && let Some(default) = self.fresh.defaults.get(&pid.0)
+            {
+                default.escaped.store(true, Ordering::Release);
+            }
+            at = record.parent;
+        }
     }
 
     /// Whether `coverage` covers the whole of `region` (a whole-region footprint, or a union
     /// part of one): the grants that constrain its growth (§4.21.6).
-    fn covers_whole_region(&self, coverage: &Coverage, region: RegionId) -> bool {
+    pub(crate) fn covers_whole_region(&self, coverage: &Coverage, region: RegionId) -> bool {
         let Some(root) = self.region(region).map(|r| r.root_sub) else {
             return false;
         };
@@ -335,8 +602,9 @@ impl AuthorityTables {
     /// (`OwnershipError`; shared, escrowed, discarded and runtime regions are never eligible,
     /// §4.21.2), unsealed (`RegionSealed`); for a redelegation a live source lease held by the
     /// issuer (`OwnershipError`, §4.22.3: retaining or copying a lease never lets another
-    /// execution use it) whose remaining depth permits it (`DepthExceeded`, §4.22.12.4) and no
-    /// quota of its own (`InvalidArgument`: the tree's quota is the owner's, §4.22.2); then the
+    /// execution use it) that is delegable (`OwnershipError`, §4.22.2; ADR-018 A9.3), and no quota
+    /// or restriction of its own (`InvalidArgument`: the tree's quota is the owner's, §4.22.2);
+    /// then the
     /// growth against the live grants over the destination — a whole-region grant that is
     /// read-only, or exclusive to another holder, forbids it (`BorrowConflict`, §4.21.6) — and
     /// against `borrows`, the same plan's borrow requests (`InvalidFootprint`). Fills each
@@ -349,17 +617,7 @@ impl AuthorityTables {
     ) -> Result<(), AllocationRefusal> {
         let principal = Principal::of(issuer);
         for (i, request) in requests.iter_mut().enumerate() {
-            if request.depth.is_some_and(|d| d > MAX_REDELEGATION_DEPTH) {
-                return Err(AllocationRefusal {
-                    kind: AllocationRefusalKind::InvalidArgument,
-                    request: i,
-                    reason: "a redelegation depth is an Integer from 0 to 255",
-                });
-            }
-            let (region, parent_sub, depth, quota_root) = match (
-                request.destination,
-                request.source,
-            ) {
+            let (region, parent_sub, quota_root) = match (request.destination, request.source) {
                 (Some(region), None) => {
                     let Some(record) = self.region(region) else {
                         return Err(AllocationRefusal::category(
@@ -389,8 +647,7 @@ impl AuthorityTables {
                             "a transfer unit seals the destination region (§4.21.2)",
                         ));
                     }
-                    let depth = request.depth.unwrap_or(0) as u8;
-                    (region, record.root_sub, depth, None)
+                    (region, record.root_sub, None)
                 }
                 (None, Some(source)) => {
                     let Some(record) = self.fresh.leases.get(&source) else {
@@ -407,27 +664,19 @@ impl AuthorityTables {
                             "only the designated holder of the source lease may redelegate it (§4.22.3)",
                         ));
                     }
-                    if request.quota.is_some() {
+                    if request.quota.is_some() || !request.delegable {
                         return Err(AllocationRefusal {
                             kind: AllocationRefusalKind::InvalidArgument,
                             request: i,
-                            reason: "a quota belongs to the owner's request: a redelegated lease charges its tree's (§4.22.2)",
+                            reason: "a quota or a restriction belongs to the owner's request: a redelegated lease shares its tree's (§4.22.2)",
                         });
                     }
-                    let Some(remaining) = record.depth.checked_sub(1) else {
-                        return Err(AllocationRefusal {
-                            kind: AllocationRefusalKind::DepthExceeded,
-                            request: i,
-                            reason: "the source lease's remaining redelegation depth is 0 (§4.22.12.4)",
-                        });
-                    };
-                    let depth = request.depth.unwrap_or(u32::from(remaining));
-                    if depth > u32::from(remaining) {
-                        return Err(AllocationRefusal {
-                            kind: AllocationRefusalKind::DepthExceeded,
-                            request: i,
-                            reason: "the requested depth exceeds the source lease's remaining depth less one (§4.22.2)",
-                        });
+                    if !record.delegable {
+                        return Err(AllocationRefusal::category(
+                            ErrorCategory::OwnershipError,
+                            i,
+                            "the source allocation lease is nondelegable (§4.22.2)",
+                        ));
                     }
                     if self
                         .region(record.region)
@@ -439,7 +688,7 @@ impl AuthorityTables {
                             "the destination region is no longer eligible (§4.22.4)",
                         ));
                     }
-                    (record.region, record.fresh, depth as u8, record.quota)
+                    (record.region, record.fresh, record.quota)
                 }
                 _ => {
                     return Err(AllocationRefusal {
@@ -483,8 +732,69 @@ impl AuthorityTables {
             }
             request.region = Some(region);
             request.parent_sub = Some(parent_sub);
-            request.accepted_depth = depth;
             request.quota_root = quota_root;
+        }
+        Ok(())
+    }
+
+    /// Step 1 of B.3 for the default allocation leases of an operation's `children` (ADR-018
+    /// A9.1; §4.21.2, §4.21.6), without effect: their destination `region` — the invoker's
+    /// selected allocation domain — must be a live region of a process or actor domain
+    /// (`OwnershipError` otherwise) and unsealed (`RegionSealed`); no live whole-region grant over
+    /// it may be read-only, or exclusive (the children are new: it is another holder's,
+    /// `BorrowConflict`); and no whole-region borrow of the same plan may be read-only, or
+    /// exclusive to anyone but the operation's one child (`InvalidFootprint`). The refusal names
+    /// request 0.
+    pub fn validate_default_destination(
+        &self,
+        region: RegionId,
+        children: &[Pid],
+        borrows: &[GrantRequest],
+    ) -> Result<(), AllocationRefusal> {
+        let Some(record) = self.region(region) else {
+            return Err(AllocationRefusal::category(
+                ErrorCategory::OwnershipError,
+                0,
+                "the selected allocation domain no longer exists",
+            ));
+        };
+        if !matches!(record.domain, Domain::Process(_) | Domain::Actor(_)) {
+            return Err(AllocationRefusal::category(
+                ErrorCategory::OwnershipError,
+                0,
+                "the selected allocation domain is not an eligible destination (§4.21.2)",
+            ));
+        }
+        if record.sealed.is_some() {
+            return Err(AllocationRefusal::category(
+                ErrorCategory::RegionSealed,
+                0,
+                "a transfer unit seals the selected allocation domain (§4.21.2)",
+            ));
+        }
+        for &lease in self.grants.of_region(region) {
+            if let Some(g) = self.grants.get(lease)
+                && matches!(g.kind, LeaseKind::ReadOnly | LeaseKind::Exclusive)
+                && self.covers_whole_region(&g.coverage, region)
+            {
+                return Err(AllocationRefusal::category(
+                    ErrorCategory::BorrowConflict,
+                    0,
+                    "a live whole-region grant over the selected allocation domain forbids the children's default allocation (§4.21.6)",
+                ));
+            }
+        }
+        let alone = |holder: Pid| children.len() == 1 && children[0] == holder;
+        if borrows.iter().any(|b| {
+            b.region == Some(region)
+                && self.covers_whole_region(&b.coverage, region)
+                && (b.kind == LeaseKind::ReadOnly || !alone(b.holder))
+        }) {
+            return Err(AllocationRefusal::category(
+                ErrorCategory::InvalidFootprint,
+                0,
+                "a whole-region borrow of the same plan forbids the children's default allocation (§4.21.6)",
+            ));
         }
         Ok(())
     }
@@ -559,7 +869,7 @@ impl AuthorityTables {
                     fresh,
                     region,
                     holder: request.holder,
-                    depth: request.accepted_depth,
+                    delegable: request.delegable,
                     quota,
                     parent: request.source,
                     temporaries: Vec::new(),
@@ -601,10 +911,21 @@ impl AuthorityTables {
         }
     }
 
-    /// The issuing allocation lease of the live temporary footprint `id` (C.7), `None` for a
-    /// registration, a freed footprint or an unknown id.
-    pub fn temporary_lease_of(&self, id: FootprintId) -> Option<LeaseIdx> {
+    /// The issuer of the live temporary footprint `id` (C.7): an explicit allocation lease or a
+    /// default allocation lease (A9.4); `None` for a registration, a freed footprint or an unknown
+    /// id.
+    pub fn temporary_issuer_of(&self, id: FootprintId) -> Option<FreshHolder> {
         self.fresh.temporaries.get(&id.0).copied()
+    }
+
+    /// The issuing explicit allocation lease of the live temporary footprint `id` (C.7), `None`
+    /// for one a default allocation lease issued, a registration, a freed footprint or an unknown
+    /// id.
+    pub fn temporary_lease_of(&self, id: FootprintId) -> Option<LeaseIdx> {
+        match self.temporary_issuer_of(id)? {
+            FreshHolder::Lease(lease) => Some(lease),
+            FreshHolder::Default(_) => None,
+        }
     }
 
     /// How many temporary footprints live (`ledgerCounts`' fifteenth element, ADR-018 J).
@@ -613,10 +934,11 @@ impl AuthorityTables {
     }
 
     /// The validation of a temporary-footprint establishment without effect (C.7, §4.23.4): the
-    /// lease lives and `ctx` is its designated holder (`OwnershipError`); `object` — tagged
-    /// `tag`, identity hash `hash` — lies in the lease's current fresh storage, its own or what a
-    /// returned descendant consolidated into it, but not a live descendant's, a sibling's, the
-    /// destination's pre-existing members or anything private (`InvalidFootprint`, §4.23.3); the
+    /// issuer — an explicit lease or a default allocation lease (A9.4) — lives and `ctx` is its
+    /// holder (`OwnershipError`); `object` — tagged `tag`, identity hash `hash` — lies in the
+    /// issuer's current fresh storage, its own or what a descendant consolidated into it, but not
+    /// a live descendant's, a sibling's, the destination's pre-existing members or anything
+    /// private (`InvalidFootprint`, §4.23.3); the
     /// requested slot intervals (`first`, `len`; indexed slots, or [`NAMED_SLOTS`] + k for named
     /// slot k) are pairwise disjoint (`InvalidFootprint`); no live grant over the object overlaps
     /// one of them (`BorrowConflict`). The caller checks the slots exist. Answers the
@@ -624,19 +946,21 @@ impl AuthorityTables {
     pub fn check_temporaries(
         &self,
         ctx: &AuthorityContext,
-        lease: LeaseIdx,
+        issuer: FreshHolder,
         object: mt_core::Oop,
         tag: Tag,
         hash: u32,
         spans: &[(u32, u32)],
     ) -> Result<RegionId, ErrorCategory> {
-        let Some(record) = self.fresh.leases.get(&lease) else {
-            return Err(ErrorCategory::OwnershipError);
-        };
-        if record.holder.0 != ctx.pid || !ctx.leases.contains(&lease) {
+        if !self.holds_fresh(ctx, issuer) {
             return Err(ErrorCategory::OwnershipError);
         }
-        if self.live_fresh_lease(SubdivisionId(tag.0)) != Some(lease) {
+        let region = match issuer {
+            FreshHolder::Lease(lease) => self.fresh.leases.get(&lease).map(|r| r.region),
+            FreshHolder::Default(pid) => self.fresh.defaults.get(&pid.0).map(|d| d.region),
+        }
+        .ok_or(ErrorCategory::OwnershipError)?;
+        if self.live_fresh_holder(SubdivisionId(tag.0)) != Some(issuer) {
             return Err(ErrorCategory::InvalidFootprint);
         }
         let meet = |(f1, l1): (u32, u32), (f2, l2): (u32, u32)| {
@@ -662,25 +986,25 @@ impl AuthorityTables {
                 return Err(ErrorCategory::BorrowConflict);
             }
         }
-        Ok(record.region)
+        Ok(region)
     }
 
-    /// Establishes temporary footprints over `object` for the allocation lease `lease`, all or
-    /// none (C.7, §4.23.4): validated once more ([`check_temporaries`](Self::check_temporaries)),
-    /// then one range footprint record per span in the destination region, chained from the
-    /// lease, outside every registration list — never unregistered, released only by
-    /// [`release_temporary`](Self::release_temporary) or the lease's end. Answers their ids in
-    /// order.
+    /// Establishes temporary footprints over `object` for `issuer` — an explicit allocation lease
+    /// or a default allocation lease (A9.4) —, all or none (C.7, §4.23.4): validated once more
+    /// ([`check_temporaries`](Self::check_temporaries)), then one range footprint record per span
+    /// in the destination region, chained from the issuer, outside every registration list —
+    /// never unregistered, released only by [`release_temporary`](Self::release_temporary) or the
+    /// issuer's end. Answers their ids in order.
     pub fn establish_temporaries(
         &mut self,
         ctx: &AuthorityContext,
-        lease: LeaseIdx,
+        issuer: FreshHolder,
         object: mt_core::Oop,
         tag: Tag,
         hash: u32,
         spans: &[(u32, u32)],
     ) -> Result<Vec<FootprintId>, ErrorCategory> {
-        let region = self.check_temporaries(ctx, lease, object, tag, hash, spans)?;
+        let region = self.check_temporaries(ctx, issuer, object, tag, hash, spans)?;
         let ids: Vec<FootprintId> = spans
             .iter()
             .map(|&(first, len)| {
@@ -696,11 +1020,20 @@ impl AuthorityTables {
             })
             .collect();
         for id in &ids {
-            self.fresh.temporaries.insert(id.0, lease);
+            self.fresh.temporaries.insert(id.0, issuer);
             self.fresh.issued.set(id.0, true);
         }
-        if let Some(record) = self.fresh.leases.get_mut(&lease) {
-            record.temporaries.extend_from_slice(&ids);
+        match issuer {
+            FreshHolder::Lease(lease) => {
+                if let Some(record) = self.fresh.leases.get_mut(&lease) {
+                    record.temporaries.extend_from_slice(&ids);
+                }
+            }
+            FreshHolder::Default(pid) => {
+                if let Some(record) = self.fresh.defaults.get_mut(&pid.0) {
+                    record.temporaries.extend_from_slice(&ids);
+                }
+            }
         }
         Ok(ids)
     }
@@ -724,7 +1057,7 @@ impl AuthorityTables {
     ) -> Result<(), crate::GrantRefusal> {
         let id = request.footprint;
         if self.was_temporary(id)
-            && (self.temporary_lease_of(id).is_none() || !self.footprint_is_valid(id))
+            && (self.temporary_issuer_of(id).is_none() || !self.footprint_is_valid(id))
         {
             return Err(crate::GrantRefusal {
                 category: ErrorCategory::InvalidFootprint,
@@ -738,34 +1071,38 @@ impl AuthorityTables {
     /// Releases the unused temporary footprint `id` for `ctx` (C.7, §4.23.6: "an explicit
     /// descriptor-release operation may invalidate an unused descriptor"): `InvalidFootprint` for
     /// a registration, an unknown or an invalid footprint, `OwnershipError` unless `ctx` holds its
-    /// issuing lease, `BorrowConflict` while it is lent — a release cannot revoke an active
+    /// issuer (an explicit or a default allocation lease), `BorrowConflict` while it is lent — a
+    /// release cannot revoke an active
     /// borrow. Invalidates it and frees its record; its id answers invalid from then on.
     pub fn release_temporary(
         &mut self,
         ctx: &AuthorityContext,
         id: FootprintId,
     ) -> Result<(), ErrorCategory> {
-        let Some(lease) = self.temporary_lease_of(id) else {
+        let Some(issuer) = self.temporary_issuer_of(id) else {
             return Err(ErrorCategory::InvalidFootprint);
         };
         if !self.footprint_is_valid(id) {
             return Err(ErrorCategory::InvalidFootprint);
         }
-        let held = self
-            .fresh
-            .leases
-            .get(&lease)
-            .is_some_and(|r| r.holder.0 == ctx.pid)
-            && ctx.leases.contains(&lease);
-        if !held {
+        if !self.holds_fresh(ctx, issuer) {
             return Err(ErrorCategory::OwnershipError);
         }
         if self.footprint_is_lent(id) {
             return Err(ErrorCategory::BorrowConflict);
         }
         self.fresh.temporaries.remove(&id.0);
-        if let Some(record) = self.fresh.leases.get_mut(&lease) {
-            record.temporaries.retain(|&t| t != id);
+        match issuer {
+            FreshHolder::Lease(lease) => {
+                if let Some(record) = self.fresh.leases.get_mut(&lease) {
+                    record.temporaries.retain(|&t| t != id);
+                }
+            }
+            FreshHolder::Default(pid) => {
+                if let Some(record) = self.fresh.defaults.get_mut(&pid.0) {
+                    record.temporaries.retain(|&t| t != id);
+                }
+            }
         }
         self.invalidate(id);
         self.free_footprint(id);
@@ -911,8 +1248,13 @@ mod tests {
         );
         let record = w.t.allocation_lease(l).unwrap().clone();
         assert_eq!(
-            (record.region, record.holder, record.depth, record.parent),
-            (w.region, Pid(7), 0, None)
+            (
+                record.region,
+                record.holder,
+                record.delegable,
+                record.parent
+            ),
+            (w.region, Pid(7), true, None)
         );
         // The return (B.6): the grant goes, the lease consolidates into the region.
         let removed = {
@@ -1000,13 +1342,6 @@ mod tests {
                 .unwrap_err()
                 .kind,
             AllocationRefusalKind::Category(ErrorCategory::OwnershipError)
-        );
-        let mut too_deep = vec![AllocationGrantRequest::into(Pid(7), w.region).with_depth(256)];
-        assert_eq!(
-            w.t.validate_allocations(&owner, &mut too_deep, &[])
-                .unwrap_err()
-                .kind,
-            AllocationRefusalKind::InvalidArgument
         );
         // A sealed destination.
         let sealed_region = w.t.create_region(Domain::Process(1));
@@ -1172,18 +1507,18 @@ mod tests {
     }
 
     #[test]
-    fn redelegation_is_bounded_by_the_source_depth_and_its_holder() {
-        // C.1, C.5 (§4.22.2–4.22.4, §4.22.12): a descendant's default depth is its source's less
-        // one and hangs its fresh subdivision under its source's; depth zero redelegates nothing
-        // (F-34.3-158), a larger request is refused before acceptance, siblings do not decrease
-        // a depth (F-34.3-140), and only the source's designated holder may redelegate it — a
-        // copied index is unusable (F-34.3-160). A quota belongs to the owner's request.
+    fn redelegation_needs_a_delegable_source_and_its_holder() {
+        // C.1, A9.3 (§4.22.2–4.22.4): a descendant hangs its fresh subdivision under its
+        // source's, at any depth and for any number of siblings; a nondelegable source
+        // redelegates nothing (`OwnershipError` before acceptance), and only the source's
+        // designated holder may redelegate it — a copied index is unusable (F-34.3-160). A quota
+        // or a restriction belongs to the owner's request.
         let mut w = world();
         let owner = w.owner.clone();
         let (l1, f1) = w
             .accept(
                 &owner,
-                vec![AllocationGrantRequest::into(Pid(7), w.region).with_depth(2)],
+                vec![AllocationGrantRequest::into(Pid(7), w.region)],
                 0,
             )
             .unwrap()[0];
@@ -1193,42 +1528,55 @@ mod tests {
             .unwrap()[0];
         let record = w.t.allocation_lease(l2).unwrap().clone();
         assert_eq!(
-            (record.depth, record.parent, record.region),
-            (1, Some(l1), w.region)
+            (record.delegable, record.parent, record.region),
+            (true, Some(l1), w.region)
         );
         assert_eq!(w.t.subdivision(f2.tag()).unwrap().parent, Some(f1));
-        // A sibling of l2 at the same default depth: siblings decrease nothing.
+        // A sibling of l2.
         let (l2b, _) = w
             .accept(&b, vec![AllocationGrantRequest::from_lease(Pid(9), l1)], 2)
             .unwrap()[0];
-        assert_eq!(w.t.allocation_lease(l2b).unwrap().depth, 1);
-        assert_eq!(w.t.allocation_lease(l1).unwrap().depth, 2);
-        // Depth 0 below l2, then nothing below that.
+        assert!(w.t.allocation_lease(l2b).unwrap().delegable);
+        // Below l2, then below that: no depth runs out.
         let g = holder(8, &[l2]);
         let (l3, f3) = w
-            .accept(
-                &g,
-                vec![AllocationGrantRequest::from_lease(Pid(10), l2).with_depth(0)],
-                3,
-            )
+            .accept(&g, vec![AllocationGrantRequest::from_lease(Pid(10), l2)], 3)
             .unwrap()[0];
         assert_eq!(w.t.subdivision(f3.tag()).unwrap().parent, Some(f2));
+        let (_, f4) = w
+            .accept(
+                &holder(10, &[l3]),
+                vec![AllocationGrantRequest::from_lease(Pid(12), l3)],
+                4,
+            )
+            .unwrap()[0];
+        assert_eq!(w.t.subdivision(f4.tag()).unwrap().parent, Some(f3));
+        // A nondelegable lease of the owner.
+        let (l5, _) = w
+            .accept(
+                &owner,
+                vec![AllocationGrantRequest::into(Pid(13), w.region).nondelegable()],
+                5,
+            )
+            .unwrap()[0];
+        assert!(!w.t.allocation_lease(l5).unwrap().delegable);
         assert_eq!(
             refused(
                 &w,
-                &holder(10, &[l3]),
-                vec![AllocationGrantRequest::from_lease(Pid(11), l3)]
+                &holder(13, &[l5]),
+                vec![AllocationGrantRequest::from_lease(Pid(14), l5)]
             ),
-            AllocationRefusalKind::DepthExceeded
+            AllocationRefusalKind::Category(ErrorCategory::OwnershipError),
+            "a nondelegable lease redelegates nothing"
         );
         assert_eq!(
             refused(
                 &w,
                 &b,
-                vec![AllocationGrantRequest::from_lease(Pid(11), l1).with_depth(2)]
+                vec![AllocationGrantRequest::from_lease(Pid(11), l1).nondelegable()]
             ),
-            AllocationRefusalKind::DepthExceeded,
-            "at most the source's depth less one"
+            AllocationRefusalKind::InvalidArgument,
+            "a restriction belongs to the owner's request"
         );
         assert_eq!(
             refused(
@@ -1271,7 +1619,7 @@ mod tests {
             refused(
                 &w,
                 &holder(10, &[l3]),
-                vec![AllocationGrantRequest::from_lease(Pid(11), l3).with_depth(0)]
+                vec![AllocationGrantRequest::from_lease(Pid(11), l3)]
             ),
             AllocationRefusalKind::Category(ErrorCategory::OwnershipError)
         );
@@ -1289,7 +1637,7 @@ mod tests {
         let (l1, f1) = w
             .accept(
                 &owner,
-                vec![AllocationGrantRequest::into(Pid(7), w.region).with_depth(1)],
+                vec![AllocationGrantRequest::into(Pid(7), w.region)],
                 0,
             )
             .unwrap()[0];
@@ -1377,7 +1725,7 @@ mod tests {
         let (l1, f1) = w
             .accept(
                 &owner,
-                vec![AllocationGrantRequest::into(Pid(7), w.region).with_depth(1)],
+                vec![AllocationGrantRequest::into(Pid(7), w.region)],
                 0,
             )
             .unwrap()[0];
@@ -1387,7 +1735,7 @@ mod tests {
             .unwrap()[0];
         let (buffer, hash) = (Oop::small_integer(500).unwrap(), 0x50);
         let check = |w: &World, ctx: &AuthorityContext, tag: Tag| {
-            w.t.check_temporaries(ctx, l1, buffer, tag, hash, &[(0, 4)])
+            w.t.check_temporaries(ctx, FreshHolder::Lease(l1), buffer, tag, hash, &[(0, 4)])
         };
         assert_eq!(
             check(&w, &holder(9, &[l1]), f1.tag()),
@@ -1405,7 +1753,14 @@ mod tests {
             "a live descendant's storage is its own (§4.23.3)"
         );
         assert_eq!(
-            w.t.establish_temporaries(&b, l1, buffer, f1.tag(), hash, &[(0, 4), (3, 4)]),
+            w.t.establish_temporaries(
+                &b,
+                FreshHolder::Lease(l1),
+                buffer,
+                f1.tag(),
+                hash,
+                &[(0, 4), (3, 4)]
+            ),
             Err(ErrorCategory::InvalidFootprint),
             "overlapping ranges"
         );
@@ -1413,7 +1768,7 @@ mod tests {
         let ids =
             w.t.establish_temporaries(
                 &b,
-                l1,
+                FreshHolder::Lease(l1),
                 buffer,
                 f1.tag(),
                 hash,
@@ -1468,11 +1823,25 @@ mod tests {
         let (buffer, hash) = (Oop::small_integer(600).unwrap(), 0x60);
         let (node, node_hash) = (Oop::small_integer(601).unwrap(), 0x61);
         let ranges =
-            w.t.establish_temporaries(&b, l1, buffer, f1.tag(), hash, &[(0, 3), (3, 3)])
-                .unwrap();
+            w.t.establish_temporaries(
+                &b,
+                FreshHolder::Lease(l1),
+                buffer,
+                f1.tag(),
+                hash,
+                &[(0, 3), (3, 3)],
+            )
+            .unwrap();
         let slots =
-            w.t.establish_temporaries(&b, l1, node, f1.tag(), node_hash, &[(NAMED_SLOTS + 1, 1)])
-                .unwrap();
+            w.t.establish_temporaries(
+                &b,
+                FreshHolder::Lease(l1),
+                node,
+                f1.tag(),
+                node_hash,
+                &[(NAMED_SLOTS + 1, 1)],
+            )
+            .unwrap();
         let lend = |footprint, target, hash, first, len, to| GrantRequest {
             kind: LeaseKind::Exclusive,
             class: GrantClass::Ordinary,
@@ -1615,7 +1984,7 @@ mod tests {
         let (l1, _) = w
             .accept(
                 &owner,
-                vec![AllocationGrantRequest::into(Pid(7), w.region).with_depth(1)],
+                vec![AllocationGrantRequest::into(Pid(7), w.region)],
                 0,
             )
             .unwrap()[0];
@@ -1627,8 +1996,15 @@ mod tests {
         let stranger = holder(99, &[]);
         let (buffer, hash) = (Oop::small_integer(700).unwrap(), 0x70);
         let ids =
-            w.t.establish_temporaries(&c, l2, buffer, f2.tag(), hash, &[(0, 2), (2, 2)])
-                .unwrap();
+            w.t.establish_temporaries(
+                &c,
+                FreshHolder::Lease(l2),
+                buffer,
+                f2.tag(),
+                hash,
+                &[(0, 2), (2, 2)],
+            )
+            .unwrap();
         assert!(ids.iter().all(|&id| w.t.was_temporary(id)));
         let lend = |footprint, first| GrantRequest {
             kind: LeaseKind::Exclusive,
@@ -1681,8 +2057,15 @@ mod tests {
             );
         }
         let anew =
-            w.t.establish_temporaries(&b, l1, buffer, f2.tag(), hash, &[(0, 2)])
-                .unwrap();
+            w.t.establish_temporaries(
+                &b,
+                FreshHolder::Lease(l1),
+                buffer,
+                f2.tag(),
+                hash,
+                &[(0, 2)],
+            )
+            .unwrap();
         assert_eq!(category(&w, &b, lend(anew[0], 0)), Ok(()));
         // Any other footprint keeps the order: a registration its owner unregistered is
         // OwnershipError for a non-owner and InvalidFootprint for the owner.
@@ -1705,5 +2088,361 @@ mod tests {
             category(&w, &owner, lend(registration, 0)),
             Err(ErrorCategory::InvalidFootprint)
         );
+    }
+
+    /// Creates the fresh subdivision of `holder`'s default allocation lease under `parent`, from a
+    /// credit reserved first (A9.1, as the interpreter's lazy creation does).
+    fn default_sub(w: &mut World, holder: u64, parent: SubdivisionId) -> SubdivisionId {
+        w.t.reserve_tag_credits(1).unwrap();
+        w.t.create_default_from_credit(Pid(holder), w.region, parent)
+    }
+
+    #[test]
+    fn default_storage_admits_its_holder_as_its_owner_and_nobody_else() {
+        // A9.1, B.4 step 2 (§4.3, §4.21.5): a structured child's default allocation lease admits
+        // its holder with an ownership verdict — its own working storage, its writes not
+        // validated —, refuses the destination's owner and a sibling, and once it ends the
+        // storage consolidates into the region and its owner.
+        let mut w = world();
+        let root = w.root;
+        let sub = default_sub(&mut w, 7, root);
+        assert_eq!(
+            w.t.subdivision(sub.tag()).unwrap().kind,
+            SubdivisionKind::Default(Pid(7))
+        );
+        assert_eq!(w.t.subdivision(sub.tag()).unwrap().parent, Some(w.root));
+        assert_eq!(w.t.default_sub_of(Pid(7)), Some(sub));
+        let child = holder(7, &[]);
+        let sibling = holder(8, &[]);
+        for op in [Access::Read, Access::Write] {
+            assert_eq!(w.t.verdict(&child, sub.tag(), op), Ok(Verdict::Owner));
+            assert_eq!(
+                w.t.verdict(&w.owner, sub.tag(), op),
+                Err(AccessFault::Ownership),
+                "the destination's owner is excluded until the child settles"
+            );
+            assert_eq!(
+                w.t.verdict(&sibling, sub.tag(), op),
+                Err(AccessFault::Ownership)
+            );
+        }
+        assert_eq!(
+            w.t.fresh_storage_of(sub.tag()),
+            None,
+            "no fill validation (A9.1)"
+        );
+        assert!(w.t.end_default(Pid(7)));
+        assert!(!w.t.end_default(Pid(7)), "a default lease ends once");
+        assert_eq!(w.t.default_sub_of(Pid(7)), None);
+        for op in [Access::Read, Access::Write] {
+            assert_eq!(w.t.verdict(&w.owner, sub.tag(), op), Ok(Verdict::Owner));
+            assert_eq!(
+                w.t.verdict(&child, sub.tag(), op),
+                Err(AccessFault::Ownership)
+            );
+        }
+    }
+
+    #[test]
+    fn a_default_lease_without_temporaries_ends_under_the_read_lock() {
+        // A9.1, A9.6: a settling child ends its default allocation lease without the write lock
+        // unless it issued temporary footprints; the storage consolidates exactly as by
+        // `end_default`, and a second end changes nothing.
+        let mut w = world();
+        let root = w.root;
+        let sub = default_sub(&mut w, 7, root);
+        let other = default_sub(&mut w, 8, root);
+        let buffer = Oop::from_raw(0x4000);
+        w.t.establish_temporaries(
+            &holder(8, &[]),
+            FreshHolder::Default(Pid(8)),
+            buffer,
+            other.tag(),
+            0x51,
+            &[(0, 2)],
+        )
+        .unwrap();
+        assert_eq!(w.t.live_default_lease_count(), 2);
+        {
+            let _zone = mt_core::NoAllocZone::enter();
+            assert_eq!(w.t.end_default_shared(Pid(7)), Some(true));
+            assert_eq!(w.t.end_default_shared(Pid(7)), Some(false), "ends once");
+            assert_eq!(
+                w.t.end_default_shared(Pid(8)),
+                None,
+                "temporary footprints need the write lock"
+            );
+            assert_eq!(w.t.end_default_shared(Pid(9)), Some(false), "no record");
+        }
+        assert_eq!(w.t.live_default_lease_count(), 1);
+        assert_eq!(w.t.default_sub_of(Pid(7)), None);
+        assert_eq!(
+            w.t.verdict(&w.owner, sub.tag(), Access::Write),
+            Ok(Verdict::Owner)
+        );
+        assert_eq!(
+            w.t.verdict(&holder(7, &[]), sub.tag(), Access::Read),
+            Err(AccessFault::Ownership)
+        );
+        assert!(w.t.end_default(Pid(8)));
+        assert_eq!(w.t.live_default_lease_count(), 0);
+    }
+
+    #[test]
+    fn default_leases_nest_and_consolidate_into_their_invokers() {
+        // A9.1, C.4 (§4.22.1, §4.22.5–4.22.6): a grandchild's default lease hangs beneath its
+        // invoker's; while both live each holder alone reaches its own storage, the grandchild's
+        // consolidates into the child's when it ends, and the whole into the region at last.
+        let mut w = world();
+        let root = w.root;
+        let c = default_sub(&mut w, 7, root);
+        let g = default_sub(&mut w, 8, c);
+        let (child, grandchild) = (holder(7, &[]), holder(8, &[]));
+        assert_eq!(
+            w.t.verdict(&grandchild, g.tag(), Access::Write),
+            Ok(Verdict::Owner)
+        );
+        assert_eq!(
+            w.t.verdict(&child, g.tag(), Access::Read),
+            Err(AccessFault::Ownership)
+        );
+        assert_eq!(
+            w.t.verdict(&grandchild, c.tag(), Access::Read),
+            Err(AccessFault::Ownership)
+        );
+        assert!(
+            w.t.default_covers(Pid(7), g),
+            "beneath the child's own storage"
+        );
+        assert!(!w.t.default_covers(Pid(8), c));
+        w.t.end_default(Pid(8));
+        assert_eq!(
+            w.t.verdict(&child, g.tag(), Access::Write),
+            Ok(Verdict::Owner)
+        );
+        assert_eq!(
+            w.t.verdict(&w.owner, g.tag(), Access::Read),
+            Err(AccessFault::Ownership),
+            "the child's lease still excludes the owner"
+        );
+        w.t.end_default(Pid(7));
+        assert_eq!(
+            w.t.verdict(&w.owner, g.tag(), Access::Write),
+            Ok(Verdict::Owner)
+        );
+        assert_eq!(w.t.live_default_lease_count(), 0);
+    }
+
+    #[test]
+    fn escaped_default_storage_survives_retirement_and_the_rest_retires() {
+        // A9.1, G.3: an escape marks the default leases between the object and the target; at the
+        // retirement batch a default subdivision that never escaped retires with its subtree,
+        // its tags answering as a process's retired tags, and one that escaped stays.
+        let mut w = world();
+        let root = w.root;
+        let c = default_sub(&mut w, 7, root);
+        let g = default_sub(&mut w, 8, c);
+        let quiet = default_sub(&mut w, 9, root);
+        let quiet_child = default_sub(&mut w, 10, quiet);
+        // The grandchild's object goes to the child (a result): only the grandchild escapes.
+        w.t.note_escape(g.tag(), Some(c));
+        assert!(
+            w.t.default_lease(Pid(8))
+                .unwrap()
+                .escaped
+                .load(Ordering::Acquire)
+        );
+        assert!(
+            !w.t.default_lease(Pid(7))
+                .unwrap()
+                .escaped
+                .load(Ordering::Acquire)
+        );
+        // The child's object goes to the owner's region: the child escapes.
+        w.t.note_escape(c.tag(), None);
+        assert!(
+            w.t.default_lease(Pid(7))
+                .unwrap()
+                .escaped
+                .load(Ordering::Acquire)
+        );
+        for pid in [8, 7, 10, 9] {
+            w.t.end_default(Pid(pid));
+        }
+        assert_eq!(
+            w.t.retire_defaults(&[7, 8, 9, 10]),
+            2,
+            "the quiet pair retires"
+        );
+        assert!(!w.t.has_default_leases());
+        assert!(w.t.subdivision(c.tag()).is_some());
+        assert!(w.t.subdivision(g.tag()).is_some());
+        assert!(w.t.subdivision(quiet.tag()).is_none());
+        assert!(w.t.subdivision(quiet_child.tag()).is_none());
+        assert_eq!(
+            w.t.retired_tag_kind(quiet.tag()),
+            Some(crate::RetiredKind::Process)
+        );
+        assert_eq!(
+            w.t.verdict(&w.owner, g.tag(), Access::Read),
+            Ok(Verdict::Owner)
+        );
+        assert_eq!(
+            w.t.verdict(&w.owner, quiet.tag(), Access::Read),
+            Err(AccessFault::Ownership)
+        );
+        assert!(
+            w.t.subdivision(w.root.tag()).unwrap().children.len() <= 2,
+            "the root's list of children compacts"
+        );
+    }
+
+    #[test]
+    fn default_destinations_are_validated_and_counted_with_their_region() {
+        // A9.1 (§4.21.2, §4.21.6): a sealed destination, a live whole-region grant and a
+        // whole-region borrow of the same plan that is not the one child's refuse the children's
+        // default leases; counted leases keep the region from retiring and refuse a later
+        // whole-region borrow.
+        let mut w = world();
+        let owner = w.owner.clone();
+        assert_eq!(
+            w.t.validate_default_destination(w.region, &[Pid(7)], &[]),
+            Ok(())
+        );
+        let sealed_region = w.t.create_region(Domain::Process(1));
+        w.t.seal(1, sealed_region).unwrap();
+        assert_eq!(
+            w.t.validate_default_destination(sealed_region, &[Pid(7)], &[])
+                .unwrap_err()
+                .kind,
+            AllocationRefusalKind::Category(ErrorCategory::RegionSealed)
+        );
+        let whole = w.t.whole_region_footprint(1, w.region).unwrap();
+        let (region, root) = (w.region, w.root);
+        let borrow = |kind, holder| GrantRequest {
+            kind,
+            class: GrantClass::Ordinary,
+            delegation: Delegation::None,
+            footprint: whole,
+            region: Some(region),
+            coverage: Coverage::Subtree(root),
+            holder: Pid(holder),
+            parent: None,
+            manager: false,
+        };
+        assert_eq!(
+            w.t.validate_default_destination(
+                w.region,
+                &[Pid(7)],
+                &[borrow(LeaseKind::Exclusive, 7)]
+            ),
+            Ok(()),
+            "the one child's own exclusive whole-region borrow"
+        );
+        for (kind, children) in [
+            (LeaseKind::ReadOnly, vec![Pid(7)]),
+            (LeaseKind::Exclusive, vec![Pid(7), Pid(8)]),
+        ] {
+            assert_eq!(
+                w.t.validate_default_destination(w.region, &children, &[borrow(kind, 7)])
+                    .unwrap_err()
+                    .kind,
+                AllocationRefusalKind::Category(ErrorCategory::InvalidFootprint),
+                "{kind:?} for {children:?}"
+            );
+        }
+        assert!(w.t.add_default_leases(w.region, 2));
+        assert_eq!(w.t.default_lease_count(w.region), 2);
+        assert!(w.t.region_has_grants(w.region));
+        let mut later = vec![borrow(LeaseKind::ReadOnly, 9)];
+        assert_eq!(
+            w.t.validate_grants(&owner, &mut later)
+                .unwrap_err()
+                .category,
+            ErrorCategory::BorrowConflict,
+            "a whole-region borrow would cover the default leases' growth"
+        );
+        w.t.end_default_lease_of(w.region);
+        w.t.end_default_lease_of(w.region);
+        w.t.end_default_lease_of(w.region);
+        assert_eq!(w.t.default_lease_count(w.region), 0, "never below zero");
+        assert!(!w.t.region_has_grants(w.region));
+        let mut live = vec![borrow(LeaseKind::ReadOnly, 9)];
+        assert_eq!(w.t.validate_grants(&owner, &mut live), Ok(()));
+        w.t.reserve_grants(&live);
+        w.t.install_grants(&owner, &mut live, &[lease(40)]).unwrap();
+        assert_eq!(
+            w.t.validate_default_destination(w.region, &[Pid(7)], &[])
+                .unwrap_err()
+                .kind,
+            AllocationRefusalKind::Category(ErrorCategory::BorrowConflict)
+        );
+    }
+
+    #[test]
+    fn a_default_lease_issues_temporary_footprints_its_holder_alone_lends() {
+        // A9.4, C.7 (§4.23.2–4.23.6): the holder of a default lease establishes temporary
+        // footprints over an object of its default storage, lends them as their issuer — the
+        // destination's owner may not —, and they die when the default lease ends.
+        let mut w = world();
+        let root = w.root;
+        let sub = default_sub(&mut w, 7, root);
+        let child = holder(7, &[]);
+        let buffer = Oop::from_raw(0x4000);
+        let issuer = FreshHolder::Default(Pid(7));
+        assert_eq!(
+            w.t.check_temporaries(&holder(8, &[]), issuer, buffer, sub.tag(), 0x51, &[(0, 2)]),
+            Err(ErrorCategory::OwnershipError)
+        );
+        assert_eq!(
+            w.t.check_temporaries(&child, issuer, buffer, w.root.tag(), 0x51, &[(0, 2)]),
+            Err(ErrorCategory::InvalidFootprint),
+            "only the default lease's own storage"
+        );
+        let ids =
+            w.t.establish_temporaries(&child, issuer, buffer, sub.tag(), 0x51, &[(0, 2), (2, 2)])
+                .unwrap();
+        assert_eq!(w.t.temporary_issuer_of(ids[0]), Some(issuer));
+        assert_eq!(w.t.temporary_lease_of(ids[0]), None);
+        let lend = |id: FootprintId, holder: u64| GrantRequest {
+            kind: LeaseKind::Exclusive,
+            class: GrantClass::Ordinary,
+            delegation: Delegation::None,
+            footprint: id,
+            region: Some(w.region),
+            coverage: Coverage::Range {
+                sub,
+                target: buffer,
+                hash: 0x51,
+                first: 0,
+                len: 2,
+                layout: 0,
+            },
+            holder: Pid(holder),
+            parent: None,
+            manager: false,
+        };
+        let mut by_holder = vec![lend(ids[0], 20)];
+        assert_eq!(w.t.validate_grants(&child, &mut by_holder), Ok(()));
+        let mut by_owner = vec![lend(ids[0], 21)];
+        assert_eq!(
+            w.t.validate_grants(&w.owner, &mut by_owner)
+                .unwrap_err()
+                .category,
+            ErrorCategory::BorrowConflict
+        );
+        let mut by_stranger = vec![lend(ids[0], 22)];
+        assert_eq!(
+            w.t.validate_grants(&holder(9, &[]), &mut by_stranger)
+                .unwrap_err()
+                .category,
+            ErrorCategory::OwnershipError
+        );
+        {
+            let _zone = mt_core::NoAllocZone::enter();
+            assert!(w.t.end_default(Pid(7)));
+        }
+        assert_eq!(w.t.temporary_issuer_of(ids[0]), None);
+        assert!(!w.t.footprint_is_valid(ids[1]));
     }
 }

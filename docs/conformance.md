@@ -1089,7 +1089,8 @@ testServesScriptsAndStylesWithoutAToken` had spent their time indexing long stri
 ## Stage 4 plan
 
 Milestone M4 (`docs/roadmap.md`) turns the 75 stage-4 rows green (ADR-018 M.1; 77 since the
-specification's revision of 2026-10-19 added F-34.3-193 and F-34.3-197): the borrow
+specification's revision of 2026-10-19 added F-34.3-193 and F-34.3-197, 86 since its
+default-allocation revision of the same day, below): the borrow
 bullets of §34.3 (F-34.3-018 to F-34.3-024), its §6.8 and §11.9 bullets (F-34.3-005, F-34.3-039,
 F-34.3-040, F-34.3-044 to F-34.3-046), the structured-outcome bullets (F-34.3-012, F-34.3-067 to
 F-34.3-077, F-34.3-079), "Delegated allocation" (F-34.3-092 to F-34.3-101, F-34.3-104), the
@@ -1101,7 +1102,10 @@ patterns R-4.22.12.5-01 and R-4.23.9-01 — every row of stages 1 to 3 staying g
 executors and over the 1000-seed soak (ADR-018 M.5). `conformance/stage4-plan.toml` is the
 machine-readable plan, one `[[row]]` per row with its full assertion sketch, and `python3
 tools/stage_plan.py --stage 4 --check` keeps it in step with the matrix; a tool test pins M.1's
-counts. The rows' tests are WS-D4's: the packages `Conformance-Borrowing`,
+counts. The default-allocation revision of 2026-10-19, which M4's follow-up slice A9 implements
+(ADR-018 amendment A9), adds F-34.3-202 to F-34.3-209 and E-33.6-30 and withdraws F-34.3-095,
+F-34.3-140, F-34.3-141, F-34.3-158, F-34.3-159, E-33.6-13, E-33.6-27, E-33.6-28 and
+R-4.22.12.5-01: their plan entries stay, saying why, and no test claims them. The rows' tests are WS-D4's: the packages `Conformance-Borrowing`,
 `Conformance-Allocation` and `Conformance-Structured`, and additions to `Conformance-Exhaustion`
 and `Conformance-Closures`. The examples and patterns are WS-C5's (`Examples-ProgrammingModel`,
 round 2). Two stage-2 rows gain legs (M.2): F-34.3-146 a borrowed leg in
@@ -1152,7 +1156,8 @@ The tests are those `conformance_sync.py` links (the count per class; X-27.6.10-
 companion linked by hand, declared in its plan entry's `companions`), the streams the plan's
 (primary first). Since round 2 every test of a conformance package runs but F-34.3-137's; the
 examples and patterns are WS-C5's, written in its round 2 (one class per example, the pattern
-tests in examples 23 and 28).
+tests in examples 23 and 28; since slice A9 example 28 is withdrawn, and example 12's tests
+also claim the stage-6 pattern R-4.22.11-02).
 
 | ID | Facility | Form (orders; checkpoints) | Tests | Streams |
 |---|---|---|---|---|
@@ -1187,7 +1192,7 @@ tests in examples 23 and 28).
 | F-34.3-092 | allocation-leases | sunit | `ConformanceAllocationLeaseTest` (2) | WS-A8, WS-A6, WS-F3, WS-D4 |
 | F-34.3-093 | allocation-leases | sunit | `ConformanceAllocationLeaseTest` (1) | WS-A8, WS-A6, WS-F3, WS-D4 |
 | F-34.3-094 | allocation-leases | sunit | `ConformanceAllocationLeaseTest` (1) | WS-A8, WS-A6, WS-F3, WS-D4 |
-| F-34.3-095 | allocation-leases | sunit | `ConformanceAllocationLeaseTest` (2) | WS-A8, WS-A6, WS-F3, WS-D4 |
+| F-34.3-095 | allocation-leases | sunit | — (withdrawn 2026-10-19, ADR-018 A9.5) | WS-A8, WS-A6, WS-F3, WS-D4 |
 | F-34.3-096 | allocation-leases | sunit | `ConformanceAllocationLeaseTest` (2) | WS-A8, WS-A6, WS-F3, WS-D4 |
 | F-34.3-097 | allocation-leases | sunit | `ConformanceAllocationLeaseTest` (2) | WS-A8, WS-A6, WS-F3, WS-D4 |
 | F-34.3-098 | allocation-leases | interleaving (`ownerReadsInstalledFreshNode`; `#leaseReturned`) | `ConformanceAllocationLeaseTest` (1) | WS-A8, WS-A6, WS-F3, WS-D4 |
@@ -1195,13 +1200,18 @@ tests in examples 23 and 28).
 | F-34.3-100 | allocation-leases | sunit | `ConformanceAllocationLeaseTest` (2) | WS-A8, WS-A6, WS-F3, WS-D4 |
 | F-34.3-101 | allocation-leases | sunit | `ConformanceAllocationLeaseTest` (2) | WS-A8, WS-A6, WS-F3, WS-D4 |
 | F-34.3-104 | allocation-leases | interleaving (`cancelledChildHoldsLeaseInCleanup`) | `ConformanceAllocationLeaseTest` (1) | WS-A8, WS-A6, WS-F3, WS-D4 |
+| F-34.3-202 | allocation-leases | sunit | `ConformanceAllocationLeaseTest` (1; slice A9) | WS-A8, WS-F3, WS-D4 |
+| F-34.3-203 | allocation-leases | sunit | `ConformanceDefaultAllocationTest` (1; slice A9) | WS-A8, WS-F3, WS-D4 |
+| F-34.3-204 | allocation-leases | interleaving (`ownerReadsInstalledDefaultNode`; `#leaseReturned`) | `ConformanceDefaultAllocationTest` (1; slice A9) | WS-A8, WS-A6, WS-F3, WS-D4 |
+| F-34.3-205 | allocation-leases | sunit | `ConformanceAllocationLeaseTest` (1; slice A9) | WS-A8, WS-F3, WS-D4 |
+| F-34.3-207 | allocation-leases | sunit | `ConformanceDefaultAllocationTest` (1; slice A9) | WS-A8, WS-F3, WS-D4 |
 | F-34.3-134 | temporary-footprints | sunit | `ConformanceTemporaryFootprintTest` (1) | WS-A8, WS-F3, WS-D4 |
 | F-34.3-136 | temporary-footprints | interleaving (`builderAliasDuringRangeBorrow`; `#leaseReturned`) | `ConformanceTemporaryFootprintTest` (1) | WS-A8, WS-A6, WS-F3, WS-D4 |
 | F-34.3-137 | temporary-footprints | sunit | `ConformanceTemporaryFootprintTest` (1) | WS-A8, WS-F3, WS-D4 |
-| F-34.3-140 | redelegation | sunit | `ConformanceRedelegationTest` (2) | WS-A8, WS-F3, WS-D4 |
-| F-34.3-141 | redelegation | sunit | `ConformanceRedelegationTest` (2) | WS-A8, WS-F3, WS-D4 |
-| F-34.3-158 | redelegation | sunit | `ConformanceRedelegationTest` (1) | WS-A8, WS-F3, WS-D4 |
-| F-34.3-159 | redelegation | sunit | `ConformanceRedelegationTest` (1) | WS-A8, WS-F3, WS-D4 |
+| F-34.3-140 | redelegation | sunit | — (withdrawn 2026-10-19, ADR-018 A9.5) | WS-A8, WS-F3, WS-D4 |
+| F-34.3-141 | redelegation | sunit | — (withdrawn 2026-10-19, ADR-018 A9.5) | WS-A8, WS-F3, WS-D4 |
+| F-34.3-158 | redelegation | sunit | — (withdrawn 2026-10-19, ADR-018 A9.5) | WS-A8, WS-F3, WS-D4 |
+| F-34.3-159 | redelegation | sunit | — (withdrawn 2026-10-19, ADR-018 A9.5) | WS-A8, WS-F3, WS-D4 |
 | F-34.3-160 | redelegation | sunit | `ConformanceRedelegationTest` (1) | WS-A8, WS-F3, WS-D4 |
 | F-34.3-161 | redelegation | sunit | `ConformanceRedelegationTest` (1) | WS-A8, WS-A6, WS-F3, WS-D4 |
 | F-34.3-162 | redelegation | sunit | `ConformanceRedelegationTest` (1) | WS-A8, WS-A6, WS-F3, WS-D4 |
@@ -1213,6 +1223,9 @@ tests in examples 23 and 28).
 | F-34.3-170 | redelegation | interleaving (`cancelTreeWhileDescendantsHold`; `#leaseReturned`) | `ConformanceRedelegationTest` (1) | WS-A8, WS-A6, WS-F3, WS-D4 |
 | F-34.3-171 | redelegation | sunit | `ConformanceRedelegationTest` (1) | WS-A8, WS-F3, WS-D4 |
 | F-34.3-172 | redelegation | sunit | `ConformanceRedelegationTest` (2) | WS-A8, WS-A6, WS-F3, WS-D4 |
+| F-34.3-206 | redelegation | sunit | `ConformanceRedelegationTest` (1; slice A9) | WS-A8, WS-F3, WS-D4 |
+| F-34.3-208 | redelegation | sunit | `ConformanceRedelegationTest` (1; slice A9) | WS-A8, WS-F3, WS-D4 |
+| F-34.3-209 | redelegation | sunit | `ConformanceRedelegationTest` (2; slice A9) | WS-A8, WS-F3, WS-D4 |
 | C-6-011 | structured-admission | fault-injection (`#beforeCompoundAcceptance`, `#admission`) | `ConformanceStructuredExhaustionTest` (2) | WS-F3, WS-D4 |
 | C-6-012 | structured-admission | fault-injection (`#beforeCompoundAcceptance`, `#admission`) | `ConformanceStructuredExhaustionTest` (2) | WS-F3, WS-A6, WS-D4 |
 | C-6-013 | structured-admission | fault-injection (`#afterChildAcceptance`, `#application`) | `ConformanceStructuredExhaustionTest` (1) | WS-F3, WS-D4 |
@@ -1224,17 +1237,18 @@ tests in examples 23 and 28).
 | E-33.6-02 | allocation-leases | sunit | `Example02AllocationLeaseGrowth` (1) | WS-C5, WS-A8, WS-F3 |
 | E-33.6-03 | allocation-leases | sunit | `Example03FailureKeepsInsertedNode` (1) | WS-C5, WS-A8, WS-F3 |
 | E-33.6-08 | parallel-collections | sunit | `Example08SafeCallableInCollection` (1) | WS-C5, WS-F3 |
-| E-33.6-12 | redelegation | sunit | `Example12RecursiveConstruction` (1) | WS-C5, WS-A8, WS-F3 |
-| E-33.6-13 | redelegation | sunit | `Example13DepthExhaustion` (1) | WS-C5, WS-A8, WS-F3 |
+| E-33.6-12 | redelegation | sunit | `Example12RecursiveConstruction` (2; slice A9) | WS-C5, WS-A8, WS-F3 |
+| E-33.6-13 | redelegation | sunit | — (withdrawn 2026-10-19, ADR-018 A9.5) | WS-C5, WS-A8, WS-F3 |
 | E-33.6-14 | redelegation | sunit | `Example14PartialProgress` (1) | WS-C5, WS-A8, WS-F3 |
 | E-33.6-23 | temporary-footprints | sunit | `Example23PartitionedInitialization` (1) | WS-C5, WS-A8, WS-A6, WS-F3 |
-| E-33.6-27 | redelegation | sunit | `Example27DelegationPolicies` (1) | WS-C5, WS-A8, WS-F3 |
-| E-33.6-28 | redelegation | sunit | `Example28LocalConstruction` (2) | WS-C5, WS-A8, WS-F3 |
+| E-33.6-27 | redelegation | sunit | — (withdrawn 2026-10-19, ADR-018 A9.5) | WS-C5, WS-A8, WS-F3 |
+| E-33.6-28 | redelegation | sunit | — (withdrawn 2026-10-19, ADR-018 A9.5) | WS-C5, WS-A8, WS-F3 |
 | E-33.6-29 | exhaustion | fault-injection (`#duringFailureEncoding`, `#reporting`) | `Example29MinimalFailureUnderExhaustion` (1) | WS-C5, WS-A8, WS-F3 |
-| R-4.22.12.5-01 | redelegation | sunit | `Example28LocalConstruction` (1) | WS-C5, WS-A8, WS-F3 |
+| E-33.6-30 | allocation-leases | sunit | `Example30DefaultAllocationGrowth` (2; slice A9) | WS-C5, WS-A8, WS-F3 |
+| R-4.22.12.5-01 | redelegation | sunit | — (withdrawn 2026-10-19, ADR-018 A9.5) | WS-C5, WS-A8, WS-F3 |
 | R-4.23.9-01 | temporary-footprints | sunit | `Example23PartitionedInitialization` (1) | WS-C5, WS-A8, WS-A6, WS-F3 |
 
-Counts: 8 `fault-injection`, 14 `interleaving`, 53 `sunit`
+Counts: 8 `fault-injection`, 15 `interleaving`, 63 `sunit` (nine of them withdrawn, without tests)
 
 Stage-2 rows with an M4 leg (ADR-018 M.2), skeletons in round 1 (a skip leaves a `passing` row as
 it is) that run since WS-F3.6 and pass:
@@ -1429,6 +1443,27 @@ leaving one (in four separate runs), and a second soak of the whole selection pa
 (503, 475 passing and 28 skipped, in 866 s). The leak is rare and not yet explained; the two
 tests' assertion now names the live records' states (pending, ready, abandoned) for the run that
 meets it again.
+
+**Slice A9: default allocation leases** (integrator, 2026-10-19; the Foundation revision of that
+day, ADR-018 amendment A9). The revision added F-34.3-202 to F-34.3-209 and E-33.6-30 (stage 4)
+and R-4.22.11-02 (stage 6) and withdrew F-34.3-095, F-34.3-140, F-34.3-141, F-34.3-158,
+F-34.3-159, E-33.6-13, E-33.6-27, E-33.6-28, R-4.22.11-01 and R-4.22.12.5-01, which keep their
+identifiers with the status `withdrawn` (`spec_matrix.py`'s `stabilize`); the stage-4 plan has 86
+entries, nine of them withdrawn rows without tests, and a tool test pins the counts. The new rows'
+tests are `ConformanceDefaultAllocationTest` (F-34.3-203, F-34.3-204's interleaving
+`ownerReadsInstalledDefaultNode`, F-34.3-207), new tests in `ConformanceAllocationLeaseTest`
+(F-34.3-202, F-34.3-205) and `ConformanceRedelegationTest` (F-34.3-206, F-34.3-208,
+F-34.3-209), `Example30DefaultAllocationGrowth` and the rewritten `Example12RecursiveConstruction`
+(R-4.22.11-02); the tests of F-34.3-092 and F-34.3-096 and example 1 ask for private allocation.
+The whole suite is 903 tests, 875 passing and 28 skipped, under each executor, all 903 passing in
+the fault-injection build. The gate above — the soak selection, with `CapturePlanTest` added, now
+515 tests (487 passing, 28 skipped) over 1000 parallel seeds in 860 s with a 230 MB peak, the
+fault-injection build's 78 tests over 1000 seeds in 46 s, the Rust rows and companion with
+`MT_SOAK_SEEDS=1000` — passed with all 179 rows of stages 1 to 4 and was ingested (the ten new
+rows `passing`). The packages of the slice pass under `MANYTALK_GC_STRESS` 3 in reference mode and
+over 20 parallel seeds at 3 and 7, and the seed-7 scheduler trace is unchanged. The run was
+repeated after two contention fixes that ADR-018's notes on A9.6 record (the default lease ended
+under the read lock, no sealed lookup for a live lease's storage); both runs passed.
 
 ## Adding a requirement test
 

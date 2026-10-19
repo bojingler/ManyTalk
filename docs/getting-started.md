@@ -316,9 +316,34 @@ a process-owned object cannot cross the boundary`. Values, read-only literals, s
 shared storage cross without a plan: `#(3 1 2) parallelSort` sorts read-only slices in parallel
 callbacks under the sort block converted to a safe callable (ADR-018 F.7).
 
-**An allocation lease.** A borrow authorizes access to existing storage; to grow the owner's graph
-a child also needs an allocation lease, under which the objects it allocates belong to the owner's
-region from the start (§4.21). The plan composes both requests with `,`:
+**Growing the owner's graph.** A borrow authorizes access to existing storage. What a child
+allocates belongs to the allocation domain its invoker had selected when the child was accepted —
+the child's *default allocation lease* (§4.3) — so the owner selects its region around the scope,
+and the child installs a new node into the borrowed slot with the borrow alone:
+
+```smalltalk
+| region parent slot |
+region := OwnedRegion create.
+parent := region allocateDuring: [ Array new: 1 ].
+slot := region registerRangeOf: parent from: 1 length: 1.
+region allocateDuring: [
+    TaskScope run: [ :scope |
+        scope
+            fork: [ parent at: 1 put: (Array with: #grown) ]
+            under: (BorrowRequest exclusive: slot).
+        scope join ] ].
+parent
+"#(#(#grown))"
+```
+
+Only the child reaches the new Array until it settles; then it is a member of the region like any
+other, which the owner reads and writes. With `AllocationRequest private` in the plan the child
+allocates in a region of its own instead, and the same store fails with `BoundaryViolation`.
+
+**An allocation lease.** An explicit lease gives the child a destination of the owner's choosing —
+a region it does not select itself, a quota for the child's whole lease tree, or a lease the child
+may not redelegate (`nondelegable`, §4.22.2). The child selects it with `allocateDuring:`, and the
+plan composes both requests with `,`:
 
 ```smalltalk
 | region parent slot |
@@ -337,14 +362,13 @@ parent
 ```
 
 The child finds its leases in its `ChildAuthority`; the borrow and the lease return when it
-settles, and the owner reads what it installed. Allocated outside `allocateDuring:`, the new Array
-would be the child's own and the store into the owner's slot would fail with `BoundaryViolation`.
-The specification writes such plans as keyword facets (`fork:snapshotting:borrowing:allocating:`,
-`parallelCollect:allocatingFrom:named:`); `manytalk lint --fix` rewrites them into the `under:`
-form. The programming-model examples 1–3, 8, 12–14, 23 and 27–29
-([programming-model/](programming-model/README.md)) build graphs with leases, recursive builders
-with bounded redelegation and partitioned initialization with temporary footprints;
-`Kernel-Tests/TaskScopeTest` and `ParallelCollectionTest` cover the protocol.
+settles, and the owner reads what it installed. The specification writes such plans as keyword
+facets (`fork:snapshotting:borrowing:allocating:`, `parallelCollect:allocatingFrom:named:`);
+`manytalk lint --fix` rewrites them into the `under:` form. The programming-model examples 1–3, 8,
+12, 14, 23, 29 and 30 ([programming-model/](programming-model/README.md)) build graphs under
+default and explicit leases, a recursive builder without an allocation plan and partitioned
+initialization with temporary footprints; `Kernel-Tests/TaskScopeTest` and
+`ParallelCollectionTest` cover the protocol.
 
 ## 9. Not yet available
 

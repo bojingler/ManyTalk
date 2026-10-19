@@ -56,8 +56,7 @@ use crate::{Interpreter, VmError};
 /// exception to signal and its message.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Refusal {
-    /// A global class by name: `InvalidArgument`, `InvalidCapture`,
-    /// `AllocationDelegationDepthExceeded`.
+    /// A global class by name: `InvalidArgument`, `InvalidCapture`.
     Named(&'static str, &'static str),
     /// A category of §4.11.4: `OwnershipError`, `InvalidFootprint`, `BorrowConflict`,
     /// `RegionSealed`, `ResourceExhausted` (`ResourceFailure`).
@@ -88,9 +87,6 @@ impl From<AllocationRefusal> for Refusal {
         match refusal.kind {
             AllocationRefusalKind::Category(category) => {
                 Refusal::Category(category, refusal.reason)
-            }
-            AllocationRefusalKind::DepthExceeded => {
-                Refusal::Named("AllocationDelegationDepthExceeded", refusal.reason)
             }
             AllocationRefusalKind::InvalidArgument => {
                 Refusal::Named("InvalidArgument", refusal.reason)
@@ -184,6 +180,15 @@ fn elements(interp: &Interpreter, heap: &Heap, facet: Oop) -> Vec<Oop> {
         .collect()
 }
 
+/// Whether `request` is `AllocationRequest private` (ADR-018 A9.2): an `AllocationRequest` value
+/// whose `mode` is `#private`.
+fn is_private_request(interp: &Interpreter, heap: &Heap, request: Oop) -> bool {
+    request.is_reference()
+        && interp.is_instance_of_well_known(heap, request, w::ALLOCATION_REQUEST)
+        && heap.len(request) > ar::MODE
+        && rt_slot(heap, request, ar::MODE).is_ok_and(|mode| symbol_is(heap, mode, b"private"))
+}
+
 /// A structured operation's requests resolved for its `width` children or positions (ADR-018
 /// B.3 step 1, B.7, C.1), in the order of the reservation's leases (see the module
 /// documentation). The borrows hold oops (a range's target, a shared storage): a caller roots
@@ -207,6 +212,9 @@ pub(crate) struct Requests {
     pub sequential: Option<GrantRequest>,
     /// What the sequential lending's lease is for each invocation (its `ChildAuthority` entry).
     pub sequential_lease: Option<PlanLease>,
+    /// Whether the plan carries `AllocationRequest private` (§4.21.2; ADR-018 A9.2): the
+    /// operation's children receive no default allocation lease.
+    pub private: bool,
     /// How many children or positions.
     pub width: u32,
 }
@@ -346,8 +354,9 @@ fn collect_targets(coverage: &Coverage, out: &mut Vec<Oop>) {
 /// of the operation, the allocation requests resolved per holder and validated against the
 /// borrows. No effect; a refusal leaves nothing behind. `BorrowAssignment::Collection(0)`, an
 /// operation over empty input, lends and issues nothing: its borrow requests are checked for
-/// their form and its allocation requests not resolved — a lease's depth, quota and destination
-/// matter only to a holder (§11.2, §4.22.12.1; WS-C5's question 1, round 3).
+/// their form and its allocation requests not resolved — a lease's quota and destination matter
+/// only to a holder (§11.2; WS-C5's question 1, round 3). `AllocationRequest private` requests no
+/// lease: it marks the plan [`Requests::private`] (A9.2), once at most (`InvalidArgument`).
 pub(crate) fn resolve_requests(
     interp: &Interpreter,
     heap: &Heap,
@@ -413,8 +422,19 @@ pub(crate) fn resolve_requests(
         });
         requests.sequential = Some(request);
     }
-    // The allocation requests: a lease per child or invocation (§4.21.6), request by request.
+    // The allocation requests: a lease per child or invocation (§4.21.6), request by request;
+    // the private element requests none (A9.2).
     for (index, &request) in allocation_requests.iter().enumerate() {
+        if is_private_request(interp, heap, request) {
+            if requests.private {
+                return Err(Refusal::Named(
+                    "InvalidArgument",
+                    "a plan names AllocationRequest private at most once (§4.21.2)",
+                ));
+            }
+            requests.private = true;
+            continue;
+        }
         for position in 0..width {
             let (resolved, _name) =
                 interp.resolve_allocation_request(heap, pid_of(position), request)?;
@@ -498,7 +518,13 @@ impl Interpreter {
         heap: &mut Heap,
         process: &mut Process,
     ) -> Result<(), VmError> {
-        for name in [&b"exclusive"[..], b"readOnly", b"active"] {
+        for name in [
+            &b"exclusive"[..],
+            b"readOnly",
+            b"active",
+            b"explicit",
+            b"nondelegable",
+        ] {
             self.intern(heap, process, name)?;
         }
         Ok(())
@@ -576,10 +602,12 @@ impl Interpreter {
         let nil = self.nil;
         let symbol =
             |interp: &Interpreter, name: &str| interp.symbol_named(heap, name).unwrap_or(nil);
-        let (exclusive, read_only, active) = (
+        let (exclusive, read_only, active, explicit, nondelegable) = (
             symbol(self, "exclusive"),
             symbol(self, "readOnly"),
             symbol(self, "active"),
+            symbol(self, "explicit"),
+            symbol(self, "nondelegable"),
         );
         let plan = self.scratch[plan_slot];
         let (borrowing, allocating) = request_facets(self, heap, plan);
@@ -648,17 +676,17 @@ impl Interpreter {
                             nil
                         };
                     }
-                    let depth = self
+                    let delegable = self
                         .authority
                         .read()
                         .allocation_lease(lease)
-                        .map_or(0, |record| record.depth);
+                        .is_none_or(|record| record.delegable);
                     for (slot, value) in [
                         (al::LEASE, packed),
                         (al::HOLDER, holder_small),
                         (al::DESTINATION, destination),
                         (al::NAME, name),
-                        (al::DEPTH, small(i64::from(depth))),
+                        (al::KIND, if delegable { explicit } else { nondelegable }),
                         (al::STATE, active),
                     ] {
                         rt_set_slot(heap, handle, slot, value)?;

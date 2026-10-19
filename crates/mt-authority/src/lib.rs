@@ -99,12 +99,12 @@ pub use barrier::{
 };
 pub use boundary::{
     BoundaryKinds, CoveredFootprint, Mode, Recipient, Violation, validate_result,
-    validate_structured,
+    validate_store_into, validate_structured,
 };
-pub use context::{Access, AuthorityContext, CACHE_WAYS, Selection};
+pub use context::{Access, AuthorityContext, CACHE_WAYS, DefaultLease, Selection};
 pub use fresh::{
     AllocationGrantRequest, AllocationLeaseRecord, AllocationRefusal, AllocationRefusalKind,
-    MAX_REDELEGATION_DEPTH, NAMED_SLOTS, NO_FOOTPRINT,
+    DefaultLeaseRecord, FreshHolder, NAMED_SLOTS, NO_FOOTPRINT,
 };
 pub use grants::{Coverage, Delegation, Grant, GrantRefusal, GrantRequest, SlotProbe, Verdict};
 pub use mt_ledger::GrantClass;

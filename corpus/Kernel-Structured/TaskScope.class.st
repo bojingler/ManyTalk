@@ -62,12 +62,13 @@ TaskScope class >> run: aBlock [
 TaskScope class >> plan: aPlan for: anOperation [
 	"aPlan — a CapturePlan, BorrowRequest, AllocationRequest, an Array of Symbols or nil
 	(ADR-013) — as the plan of the structured operation anOperation (#fork, #forkAll or
-	#collection; CapturePlan >> asStructuredPlanFor:), made in the current process's own region
-	whatever allocation domain is selected (ADR-018 C.2): a plan is the runtime's input to the
-	operation, not storage of a destination, and a request from a lease names a holder-bound
-	handle that fresh storage may not hold. So a builder that redelegates its lease while it
-	allocates under it (spec §4.22.11, §4.22.12.5) describes its descendant leases in its own
-	region, and the operation's result collection still takes the selected lease (§11.4)."
+	#collection; CapturePlan >> asStructuredPlanFor:), made in the current process's default
+	allocation domain whatever allocation domain is selected (ADR-018 C.2, A9.1): a plan is the
+	runtime's input to the operation, not storage of a destination, and a request from a lease
+	names a holder-bound handle that an explicit lease's fresh storage may not hold. So a builder
+	that redelegates its lease while it allocates under it (spec §4.22.11) describes its
+	descendant leases in its own default domain, and the operation's result collection still
+	takes the selected lease (§11.4)."
 	AllocationDomain current isNil ifTrue: [ ^ aPlan asCapturePlan asStructuredPlanFor: anOperation ].
 	^ AllocationDomain select: nil during: [ aPlan asCapturePlan asStructuredPlanFor: anOperation ]
 ]

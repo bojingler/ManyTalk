@@ -28,7 +28,7 @@ TaskScope run: [ :scope |
             | node |
             node := ExampleGraphNode payload: #child slots: 0.
             parent childAt: 1 put: node ]          "BoundaryViolation"
-        under: (BorrowRequest exclusive: slot).
+        under: (BorrowRequest exclusive: slot) , AllocationRequest private.
     scope join ]
 ```
 
@@ -42,16 +42,19 @@ child slot 1 — a value, `nil` — and the owner's own aliases to that slot fau
 returns. It authorizes nothing else: child slot 2 is not lent, and the child's store there fails
 with `OwnershipError`.
 
-It does not authorize the *reference* the child wants to store. `ExampleGraphNode payload: #child
-slots: 0` runs in the child's ordinary allocation domain, so the node is child-private: it belongs
-to the child's own region and dies with the child's authority over it. A store under a lease is
+It does not authorize the *reference* the child wants to store. The plan asks for private
+allocation (`AllocationRequest private`, §4.21.2): without it the child would allocate under its
+default allocation lease, in the owner's domain, and the node would install (example 30). With it,
+`ExampleGraphNode payload: #child slots: 0` runs in the child's own process-owned region, so the
+node is child-private: it belongs to the child's own region and dies with the child's authority
+over it. A store under a lease is
 validated for the domain that owns the target (ADR-018 B.4 step 5): the slot belongs to the
 owner's graph, and a reference into the writer's private region may not enter it. The store fails
 with `BoundaryViolation` before it happens — the slot still holds `nil`.
 
 §4.21.1 says it in one line: ordinary borrowing authorizes access to existing storage; it does not
-authorize allocating storage owned by the lender. §4.21.7 lists what an installed reference may
-never be: a reference to the child's ordinary private allocations is the first item.
+by itself authorize allocating storage owned by the lender. §4.21.7 lists what an installed
+reference may never be: a reference to storage the child owns privately is the first item.
 
 ## Why it must fail
 
@@ -71,6 +74,8 @@ exception's class name) and then checks the owner's graph after the join: nothin
 
 ## The way out
 
-Example 2 is the same insertion under an *allocation lease*: the child allocates the node in the
+Example 30 is the same insertion under the child's *default allocation lease*, without an
+allocation plan. Example 2 is the same insertion under an explicit *allocation lease*: the child
+allocates the node in the
 owner's region, so the reference is one of the slot's own domain and the store passes. Example 3
 shows that the insertion survives the child's later failure.

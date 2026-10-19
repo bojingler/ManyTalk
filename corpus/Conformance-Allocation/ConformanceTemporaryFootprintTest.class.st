@@ -80,7 +80,7 @@ ConformanceTemporaryFootprintTest class >> buildAndLendWith: growth log: aLog [
 
 { #category : #builders }
 ConformanceTemporaryFootprintTest class >> consolidateDescriptorsWith: growth log: aLog [
-	"F-34.3-137's builder, holding growth of depth 1: a descendant describes two ranges of a
+	"F-34.3-137's builder, holding growth: a descendant describes two ranges of a
 	buffer in its own fresh storage and hands buffer and descriptors back; once it has settled the
 	builder holds the consolidated buffer, but the descendant's descriptors are dead."
 	| handed buffer old refusal fresh |
@@ -219,7 +219,7 @@ ConformanceTemporaryFootprintTest >> testDescendantTemporaryDescriptorsDieWithTh
 	§4.23.6: a temporary descriptor becomes invalid no later than the return of its issuing lease
 	and does not migrate to an ancestor when fresh-storage authority consolidates — the ancestor
 	may establish new descriptors under its own live grant, §4.23.3 counting consolidated storage
-	in (ADR-018 C.4, C.7). A builder of redelegation depth 1 forks a descendant that allocates an
+	in (ADR-018 C.4, C.7). A builder holding a lease forks a descendant that allocates an
 	Array of 4 under its own lease, describes two ranges of it (valid) and answers an Array, in its
 	fresh storage, holding the buffer and both descriptors. After the descendant has settled the
 	builder writes the consolidated buffer, finds both descriptors invalid, sees a borrow of one
@@ -231,7 +231,7 @@ ConformanceTemporaryFootprintTest >> testDescendantTemporaryDescriptorsDieWithTh
 	TaskScope run: [ :scope |
 		scope
 			fork: [ :authority | ConformanceTemporaryFootprintTest consolidateDescriptorsWith: (authority allocationNamed: #growth) log: log ]
-			under: (AllocationRequest into: region named: #growth redelegationDepth: 1).
+			under: (AllocationRequest into: region named: #growth).
 		scope join ].
 	self
 		assert: #(true #consolidated true #InvalidFootprint true #worked)

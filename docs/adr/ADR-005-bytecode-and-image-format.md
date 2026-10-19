@@ -413,6 +413,26 @@ image of layout 4 and `manytalk build` rebuilds it. Apart from the version, the 
 flags and the counts the new classes and methods add, `manytalk inspect` reports the kernel image
 as before.
 
+## Implementation notes (runtime layout version 6: M4 follow-up slice A9, 2026-10-19; ADR-018 amendment)
+
+`mt_core::layout::RUNTIME_LAYOUT_VERSION` is **6**; the bytecode version stays 2 and the image
+format version 1. The default allocation leases and redelegation without a depth (ADR-018 A9,
+the Foundation revision of 2026-10-19) change what the runtime reads:
+
+- **`allocation_request::MODE`** replaces `DEPTH`: `nil`, `#nondelegable` or `#private`
+  (`AllocationRequest >> nondelegable`, `AllocationRequest private`).
+- **`allocation_lease::KIND`** replaces the handle's `DEPTH` slot: `#explicit`, `#nondelegable` or
+  `#default`; a default lease's handle has `LEASE` nil (`AllocationDomain defaultLease`).
+- **Well-known class 73, `AllocationDelegationDepthExceeded`, is removed**: 73 in all
+  (`manytalk inspect` prints "73 of 73 present").
+- **Primitives.** The kernel table has 131 + 12 + 12 entries: `allocationDomainDefaultLease`
+  (A9.4).
+
+The kernel image has 349 classes and 3387 methods (353 and 3390 at layout 5): the slice removes
+`AllocationDelegationDepthExceeded`, `ConformanceTreeBuilder`, `ExampleContext` and examples 13,
+27 and 28, and adds `ConformanceDefaultAllocationTest` and example 30. `manytalk verify` refuses an
+image of layout 5 and `manytalk build` rebuilds it.
+
 ## Consequences
 
 - The verifier makes "no store into an argument" and "every store is a barrier" structural

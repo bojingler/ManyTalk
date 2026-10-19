@@ -54,9 +54,11 @@ StructuredTurnFixture >> lendActorRegion [
 	"The turn creates a region — the actor's (ADR-017 A.3) — and an Array in it. A fork that
 	captures the Array without a plan is refused (BoundaryViolation): the child runs with a plain
 	context, and lexical nesting grants nothing (ADR-018 H). Lent the Array's range exclusively,
-	a child writes a Symbol, which the actor's domain may hold, then an Array of its own, which it
-	may not — the store is validated against the actor's domain (B.4 step 5). The turn logs the
-	refusal and answers the Symbol it reads after the join and the child's answer."
+	a child with private allocation (§4.21.2) writes a Symbol, which the actor's domain may hold,
+	then an Array of its own, which it may not — the store is validated against the actor's domain
+	(B.4 step 5); under its default allocation lease the Array would be the actor's and install.
+	The turn logs the refusal and answers the Symbol it reads after the join and the child's
+	answer."
 	| region data range child |
 	region := OwnedRegion create.
 	data := region allocateDuring: [ Array new: 2 ].
@@ -68,7 +70,7 @@ StructuredTurnFixture >> lendActorRegion [
 			fork: [
 				data at: 1 put: #fromTheChild.
 				[ data at: 2 put: (Array new: 1). #stored ] on: BoundaryViolation do: [ :e | e return: #BoundaryViolation ] ]
-			under: (BorrowRequest exclusive: range).
+			under: (BorrowRequest exclusive: range) , AllocationRequest private.
 		scope join.
 		forked value ].
 	^ (data at: 1) -> child

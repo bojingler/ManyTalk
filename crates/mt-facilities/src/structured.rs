@@ -50,7 +50,7 @@ pub(crate) const REDUCTION_RUN: PrimFn = structured::prim_reduction_run;
 pub(crate) const CHILD_AUTHORITY_AT: PrimFn = structured::prim_child_authority_at;
 /// `BorrowLease >> return`, `AllocationLease >> return` (B.6).
 pub(crate) const LEASE_RETURN: PrimFn = primitives::lease_return;
-/// `isReturned`, `footprint`, `destination`, `remainingRedelegationDepth` (B.2, C.5).
+/// `isReturned`, `footprint`, `destination`, `isDelegable`, `isDefault` (B.2, A9.3–A9.4).
 pub(crate) const LEASE_STATE: PrimFn = primitives::lease_state;
 /// `AllocationLease >> temporaryDisjointRangesOf:specifications:`, `temporarySlotsOf:indices:`
 /// (C.7).

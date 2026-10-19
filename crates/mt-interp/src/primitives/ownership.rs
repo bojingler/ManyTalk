@@ -96,11 +96,10 @@ pub fn region_create(
         interp.ledger.add_actor_region(actor, region.0);
     }
     // The descriptor and the owner-bound handle are the region's capability objects, which the
-    // runtime creates for the execution itself (ADR-018 C.2): in the home region whatever
-    // allocation domain is selected, never destination-owned under a lease.
-    let tag = interp.runtime_tag(process)?;
+    // runtime creates for the execution itself (ADR-018 C.2, A9.1): in the process's default
+    // domain whatever allocation domain is selected, never charged to a quota.
     let mark = interp.scratch.len();
-    let descriptor = interp.alloc_instance(heap, process, descriptor_class, 0, tag)?;
+    let descriptor = interp.alloc_runtime_instance(heap, process, descriptor_class, 0)?;
     if heap.len(descriptor) < region_descriptor_object::PLACEHOLDER_REGION_ID + 1 {
         return Err(VmError::Layout("RegionDescriptor regionId"));
     }
@@ -145,7 +144,7 @@ pub fn region_create(
     )?;
     rt_set_slot(heap, control, rc::PLACEHOLDER_FOOTPRINT_COUNT, small(0))?;
     interp.scratch.push(control);
-    let owned = interp.alloc_instance(heap, process, owned_class, 0, tag)?;
+    let owned = interp.alloc_runtime_instance(heap, process, owned_class, 0)?;
     let (descriptor, control) = (interp.scratch[mark], interp.scratch[mark + 2]);
     interp.scratch.truncate(mark);
     if heap.len(owned) <= owned_region_object::PLACEHOLDER_CONTROL {
@@ -243,6 +242,83 @@ pub fn allocation_domain_current(
             .copied()
             .unwrap_or(interp.nil),
     ))
+}
+
+/// `AllocationDomain class >> defaultLease` (`allocationDomainDefaultLease`; ADR-018 A9.4,
+/// §4.21.4, §4.23.2): a handle of the active process's default allocation lease — an
+/// `AllocationLease` whose `KIND` and `NAME` are `#default`, whose `LEASE` is nil and whose
+/// holder is the process, with a new `RegionDescriptor` of its destination — or nil for a process
+/// without one (a root, an independent child, a turn, a child with private allocation). Each call
+/// makes a new handle: a handle grants nothing by possession, and only its holder may use it
+/// (§7.5).
+pub fn allocation_domain_default_lease(
+    interp: &mut Interpreter,
+    heap: &mut Heap,
+    process: &mut Process,
+    _: &PrimCall,
+) -> Out {
+    use mt_core::layout::allocation_lease as al;
+    let Some(default) = process.authority.default else {
+        return Ok(PrimResult::Return(interp.nil));
+    };
+    let Some(descriptor_class) = interp.global_class(heap, global_names::REGION_DESCRIPTOR) else {
+        return Ok(PrimResult::Fail);
+    };
+    let lease_class = interp.require_class(well_known_classes::ALLOCATION_LEASE)?;
+    let mark = interp.scratch.len();
+    let made = (|| -> Result<Oop, VmError> {
+        for name in [&b"default"[..], b"active"] {
+            let symbol = interp.intern(heap, process, name)?;
+            interp.scratch.push(symbol);
+        }
+        let descriptor = interp.alloc_runtime_instance(heap, process, descriptor_class, 0)?;
+        if heap.len(descriptor) < region_descriptor_object::PLACEHOLDER_REGION_ID + 1 {
+            return Err(VmError::Layout("RegionDescriptor regionId"));
+        }
+        rt_set_slot(
+            heap,
+            descriptor,
+            region_descriptor_object::PLACEHOLDER_REGION_ID,
+            small(i64::from(default.region.0)),
+        )?;
+        // A descriptor grants nothing and never changes (as `OwnedRegion create` makes it).
+        heap.set_tag(descriptor, Tag::VALUE);
+        interp.scratch.push(descriptor);
+        let handle = interp.alloc(
+            heap,
+            process,
+            AllocRequest::pointers(lease_class, al::SLOT_COUNT)
+                .with_tag(Tag::RUNTIME)
+                .for_runtime(),
+        )?;
+        let (name, active, descriptor) = (
+            interp.scratch[mark],
+            interp.scratch[mark + 1],
+            interp.scratch[mark + 2],
+        );
+        let holder = small(mt_core::Pid(process.pid).as_small());
+        let nil = interp.nil;
+        for (slot, value) in [
+            (al::LEASE, nil),
+            (al::HOLDER, holder),
+            (al::DESTINATION, descriptor),
+            (al::NAME, name),
+            (al::KIND, name),
+            (al::STATE, active),
+        ] {
+            rt_set_slot(heap, handle, slot, value)?;
+        }
+        Ok(handle)
+    })();
+    interp.scratch.truncate(mark);
+    Ok(PrimResult::Return(made?))
+}
+
+/// Whether the `AllocationLease` handle `handle` is a default allocation lease's (its `KIND` is
+/// `#default`, ADR-018 A9.4).
+fn is_default_handle(heap: &Heap, handle: Oop) -> bool {
+    rt_slot(heap, handle, mt_core::layout::allocation_lease::KIND)
+        .is_ok_and(|kind| crate::runtime::symbol_is(heap, kind, b"default"))
 }
 
 /// `AllocationDomain class >> privateSelect:` (§4.12.2): `nil` restores the process's own
@@ -1403,7 +1479,7 @@ impl Interpreter {
                     issuer: issued_by,
                     footprint: request.footprint.0,
                     destination: request.region.map_or(u32::MAX, |r| r.0),
-                    depth: 0,
+                    delegable: true,
                     parent: request.parent,
                     sequential: false,
                 },
@@ -1845,7 +1921,7 @@ impl Interpreter {
                 },
                 footprint: request.footprint.0,
                 destination: request.region.map_or(u32::MAX, |r| r.0),
-                depth: 0,
+                delegable: true,
                 parent: request.parent,
                 sequential: true,
             },
@@ -2052,6 +2128,15 @@ pub fn lease_return(
     if let Some(out) = holder_or_signal(interp, heap, process, call, handle, holder_slot)? {
         return Ok(out);
     }
+    if allocation && is_default_handle(heap, handle) {
+        return Ok(signal_borrow_conflict(
+            interp,
+            heap,
+            process,
+            call,
+            "a default allocation lease returns at its holder's settlement (§4.21.9)",
+        ));
+    }
     let Some(lease) = rt_slot(heap, handle, lease_slot)?
         .small_integer_value()
         .and_then(LeaseIdx::unpack)
@@ -2104,7 +2189,7 @@ pub fn lease_return(
 /// `BorrowLease >> isReturned`, `footprint`; `AllocationLease >> isReturned` (`leaseState`,
 /// ADR-018 B.2): the holder only (`OwnershipError`). A lease reads as returned once its handle
 /// says so or its record is gone (a stale index: an earlier sequential grant, B.7). The
-/// allocation lease's `destination` and `remainingRedelegationDepth` are WS-A8's (C.5,
+/// allocation lease's `destination` and `isDelegable` are WS-A8's (A9.3,
 /// `crate::allocation::lease_state`).
 pub fn lease_state(
     interp: &mut Interpreter,
@@ -2122,6 +2207,14 @@ pub fn lease_state(
         return Ok(out);
     }
     let selector = call.selector(interp);
+    let default = allocation && is_default_handle(heap, handle);
+    if crate::runtime::symbol_is(heap, selector, b"isDefault") && allocation {
+        return Ok(PrimResult::Return(interp.boolean(default)));
+    }
+    if default && crate::runtime::symbol_is(heap, selector, b"isReturned") {
+        // Only its holder asks, and it returns at its holder's settlement (A9.4).
+        return Ok(PrimResult::Return(interp.false_object));
+    }
     if crate::runtime::symbol_is(heap, selector, b"isReturned") {
         let returned = rt_slot(heap, handle, lease_slot)?
             .small_integer_value()
@@ -2137,7 +2230,7 @@ pub fn lease_state(
     if !allocation && crate::runtime::symbol_is(heap, selector, b"footprint") {
         return Ok(PrimResult::Return(rt_slot(heap, handle, bl::FOOTPRINT)?));
     }
-    // `destination` and `remainingRedelegationDepth` (C.5; WS-A8).
+    // `destination` and `isDelegable` (A9.3; WS-A8).
     if allocation && let Some(lease) = interp.allocation_lease_of(heap, handle) {
         return crate::allocation::lease_state(interp, heap, process, call, lease);
     }

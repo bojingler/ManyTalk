@@ -909,6 +909,12 @@ impl<'vm> Executor<'vm> {
             // Authority returns before the outcome becomes visible (ADR-018 D.3, B.6; §4.22.7):
             // every lease the child still holds, allocation-free. WS-A6 fills the entry point.
             self.interp.return_all_of(pid);
+            // A fork's default allocation lease ends with it and leaves its group (A9.1); the
+            // invoker reaches what survives once the outcome is visible.
+            self.interp.end_default_lease(&process);
+            if let Some(default) = process.authority.default {
+                self.interp.end_default_group(default.region, default.lease);
+            }
             self.pass_lease_returned(pid, &lease_pass);
             self.return_unspent_credit(&mut process);
             if let Some(ep) = process.transfer_endpoint {
@@ -931,9 +937,11 @@ impl<'vm> Executor<'vm> {
                     .settle_structured_member(self.heap, scope, position, &settled);
             }
         } else if let Some((scope, position)) = process.invocation {
-            // A callback invocation (F.3): its leases, its credit, its endpoint, then its
+            // A callback invocation (F.3): its leases — its default allocation lease among them,
+            // whose group ends with the operation (A9.1) —, its credit, its endpoint, then its
             // position (D.3).
             self.interp.return_all_of(pid);
+            self.interp.end_default_lease(&process);
             self.pass_lease_returned(pid, &lease_pass);
             self.return_unspent_credit(&mut process);
             if let Some(ep) = process.transfer_endpoint {

@@ -316,6 +316,26 @@ spawned on the driver's worker (`Scheduler::spawn_local`). A forgotten slot is r
 thread; the forgotten count is published per worker in steps of 32; the lease table counts its
 holders per bucket of pids (`HolderFilter`) for lock-free negative answers.
 
+## Amendment (ADR-018 A9: default allocation leases, 2026-10-19)
+
+ADR-018's amendment A9 (M4's follow-up slice, after the Foundation revision of 2026-10-19) changes
+two ledger records and no capacity:
+
+- **`LeaseRecord`** loses its redelegation depth: `delegable: bool` replaces the depth byte
+  (§4.22.2 as revised), and `default_children: AtomicU32` counts the live default allocation
+  leases beneath an explicit lease (`Ledger::add_default_children`, `end_default_child`).
+  `begin_lease_return`, `push_lease_waiter` and `finish_lease_return` treat a non-zero count like
+  a live sub-lease, so an explicit return waits for the structured children forked under the
+  lease (§4.22.6), its waiters woken when the count reaches zero.
+- **`ScopeRecord` and `OperationView`** carry the operation's `DefaultAllocation { region,
+  parent, lease, quota }` — the destination its positions allocate into — so a collection's
+  invocations need no record of their own (ADR-018 F.3, G.4 unchanged). A fork's child receives
+  its default in its `AuthorityContext` at materialisation. Settlement ends the default lease
+  inside settlement proper, allocation-free, beside the child's other leases (§27.6.8), and the
+  operation's end gives back its group's counts.
+
+Admission is unchanged: no record, no write lock and one tag credit per allocating child.
+
 ## Evidence
 
 `spikes/flat-loop` (2026-10-17; `RESULTS.md` there has the details). A throwaway flat interpreter

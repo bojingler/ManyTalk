@@ -1,17 +1,19 @@
-"Bounded allocation redelegation (spec §4.22, §4.21.4–4.21.9, §27.6.3; ADR-018 C.1–C.6, C.8; the
-§34.3 bullets of 'Recursive allocation delegation' and two of 'Required illustrative outcome'): an
-owner-issued allocation lease of finite depth d lets its holder issue descendant leases of depth at
-most d - 1 (AllocationRequest fromLease:named:) to its own structured children; each lease has its
-own fresh-storage footprint, siblings and ancestors are excluded from it, a returning lease
+"Allocation redelegation (spec §4.22, §4.21.4–4.21.9, §27.6.3; ADR-018 C.1–C.4, C.6, C.8, A9; the
+§34.3 bullets of 'Recursive allocation delegation'): the holder of an allocation lease redelegates
+it to its own structured children — a child it forks while the lease is selected receives its
+default allocation lease beneath it, and AllocationRequest fromLease:named: names a further
+descendant lease —, unless the owner made the lease nondelegable; each lease has its own
+fresh-storage footprint, siblings and ancestors are excluded from it, a returning lease
 consolidates into its issuer's and only the outermost return gives the destination owner the
-surviving graph back, without changing an object's identity or ownership.
+surviving graph back, without changing an object's identity or ownership. Redelegation has no
+depth bound (the revision of 2026-10-19 withdrew F-34.3-140, F-34.3-141, F-34.3-158 and
+F-34.3-159).
 
-- F-34.3-140, F-34.3-141: the depth bounds lease edges only — not allocations, recursion, graph
-  depth, siblings or memory —, and the explicit local fallback of §4.22.12.5 keeps logical
-  callback processes apart from the invoking process (ConformanceTreeBuilder).
-- F-34.3-158, F-34.3-159, F-34.3-160, F-34.3-161: depth zero refuses redelegation; each level
-  decreases the remaining depth; a lease never reaches a descendant, captured, as input or inside
-  a request; a failed compound acceptance establishes no descendant authority.
+- F-34.3-208, F-34.3-209, F-34.3-206: a nondelegable lease refuses a descendant request before
+  acceptance and gives the children forked while it is selected private allocation; a delegable
+  one gives them default allocation leases beneath it, which its return waits for.
+- F-34.3-160, F-34.3-161: a lease never reaches a descendant, captured, as input or inside a
+  request; a failed compound acceptance establishes no descendant authority.
 - F-34.3-162, F-34.3-164, F-34.3-166, F-34.3-167: no access to ancestor or borrowed storage
   without a grant; consolidation keeps identity; results are consumed only after settlement;
   ordinary failure keeps valid partial mutations.
@@ -20,12 +22,12 @@ surviving graph back, without changing an object's identity or ownership.
   bind the runtime-internal #leaseReturned of one role's first return
   (checkpoint:for:occurrence:, ADR-018 I).
 - F-34.3-171, F-34.3-172: one quota for the whole lease tree; whole-region grants and sealing keep
-  excluding growth at every depth.
+  excluding growth at every level.
 
 The builders run in class-side methods, so a child captures only the logs and the storage its plan
 lends it. Written by WS-D4 (round 1, ADR-018 N) as skeletons; every test runs since WS-F3.6's
 plans in structured operations, over WS-A8's redelegation, quotas and temporary footprints and
-WS-A6's grants."
+WS-A6's grants; slice A9 removed the depth."
 Class {
 	#name : #ConformanceRedelegationTest,
 	#superclass : #ConformanceAllocationCase,
@@ -59,129 +61,8 @@ ConformanceRedelegationTest class >> lengthOf: aNode [
 ]
 
 { #category : #builders }
-ConformanceRedelegationTest class >> exerciseDepthZero: growth log: aLog [
-	"F-34.3-140's depth-0 holder: a thousand allocations, a chain built by 300 recursive calls,
-	temporary footprints and twenty plain forks all work; only a descendant lease is refused."
-	| nodes chain ranges sum refusal |
-	nodes := growth allocateDuring: [ (1 to: 1000) collect: [ :i | ConformanceGraphNode payload: i ] ].
-	chain := growth allocateDuring: [ self chainOf: 300 ].
-	ranges := growth temporaryDisjointRangesOf: nodes specifications: #(#(1 500) #(501 500)).
-	sum := TaskScope run: [ :scope |
-		| results |
-		results := scope forkAll: ((1 to: 20) collect: [ :i | [ i ] ]).
-		scope join.
-		results inject: 0 into: [ :total :each | total + each value ] ].
-	refusal := TaskScope run: [ :scope |
-		ConformanceAllocationCase faultOf: [
-			scope fork: [ #deeper ] under: (AllocationRequest fromLease: growth named: #growth) ] ].
-	ConformanceAllocationCase logEntry: nodes size in: aLog.
-	ConformanceAllocationCase logEntry: (self lengthOf: chain) in: aLog.
-	ConformanceAllocationCase logEntry: ranges size in: aLog.
-	ConformanceAllocationCase logEntry: sum in: aLog.
-	ConformanceAllocationCase logEntry: refusal in: aLog.
-	ConformanceAllocationCase logEntry: growth remainingRedelegationDepth in: aLog.
-	^ #exercised
-]
-
-{ #category : #builders }
-ConformanceRedelegationTest class >> spawnSiblingsFrom: growth log: aLog [
-	"F-34.3-140's depth-1 holder: twenty sibling descendant leases, twice, each of depth 0, and its
-	own depth still 1 afterwards; a sibling asking for depth 1 is refused."
-	| depths nodes refusal |
-	depths := (1 to: 20)
-		parallelCollect: [ :i :authority | (authority allocationNamed: #growth) remainingRedelegationDepth ]
-		under: (AllocationRequest fromLease: growth named: #growth).
-	nodes := (1 to: 20)
-		parallelCollect: [ :i :authority | (authority allocationNamed: #growth) allocateDuring: [ ConformanceGraphNode payload: i ] ]
-		under: (AllocationRequest fromLease: growth named: #growth).
-	refusal := ConformanceAllocationCase faultOf: [
-		(1 to: 2)
-			parallelDo: [ :i :authority | i ]
-			under: (AllocationRequest fromLease: growth named: #growth redelegationDepth: 1) ].
-	ConformanceAllocationCase logEntry: depths size in: aLog.
-	ConformanceAllocationCase logEntry: (depths allSatisfy: [ :each | each = 0 ]) in: aLog.
-	ConformanceAllocationCase logEntry: (nodes collect: [ :each | each payload ]) asArray = (1 to: 20) asArray in: aLog.
-	ConformanceAllocationCase logEntry: growth remainingRedelegationDepth in: aLog.
-	ConformanceAllocationCase logEntry: refusal in: aLog.
-	^ #siblings
-]
-
-{ #category : #builders }
-ConformanceRedelegationTest class >> refuseRedelegationFrom: growth log: aLog [
-	"F-34.3-158's holder of a depth-0 lease: every redelegation is refused before acceptance and
-	nothing else changes."
-	| before |
-	ConformanceAllocationCase logEntry: growth remainingRedelegationDepth in: aLog.
-	before := RuntimeDiagnostics ledgerCounts at: 11.
-	^ TaskScope run: [ :scope |
-		| earlier |
-		earlier := scope fork: [ #earlier ].
-		ConformanceAllocationCase
-			logEntry: (ConformanceAllocationCase faultOf: [
-				scope
-					fork: [ ConformanceAllocationCase logEntry: #forkRan in: aLog ]
-					under: (AllocationRequest fromLease: growth named: #growth) ])
-			in: aLog.
-		ConformanceAllocationCase
-			logEntry: (ConformanceAllocationCase faultOf: [
-				#(1 2 3)
-					parallelDo: [ :each | ConformanceAllocationCase logEntry: #callbackRan in: aLog ]
-					under: (AllocationRequest fromLease: growth named: #growth) ])
-			in: aLog.
-		ConformanceAllocationCase
-			logEntry: (ConformanceAllocationCase faultOf: [
-				scope
-					fork: [ ConformanceAllocationCase logEntry: #forkRan in: aLog ]
-					under: (AllocationRequest fromLease: growth named: #growth redelegationDepth: 0) ])
-			in: aLog.
-		ConformanceAllocationCase logEntry: (RuntimeDiagnostics ledgerCounts at: 11) = before in: aLog.
-		scope join.
-		ConformanceAllocationCase logEntry: earlier value in: aLog.
-		ConformanceAllocationCase logEntry: growth isReturned in: aLog.
-		ConformanceAllocationCase logEntry: growth remainingRedelegationDepth in: aLog.
-		growth allocateDuring: [ ConformanceGraphNode payload: #stillAllocating ].
-		ConformanceAllocationCase logEntry: #allocated in: aLog.
-		#refused ]
-]
-
-{ #category : #builders }
-ConformanceRedelegationTest class >> descendFrom: growth log: aLog [
-	"F-34.3-159: log growth's remaining depth and, while it is positive, descend one level — a
-	child under AllocationRequest fromLease: growth named: #growth does the same with its own
-	lease. Answers the depth."
-	| depth |
-	depth := growth remainingRedelegationDepth.
-	ConformanceAllocationCase logEntry: depth in: aLog.
-	depth > 0 ifTrue: [
-		TaskScope run: [ :scope |
-			scope
-				fork: [ :authority | ConformanceRedelegationTest descendFrom: (authority allocationNamed: #growth) log: aLog ]
-				under: (AllocationRequest fromLease: growth named: #growth).
-			scope join ] ].
-	^ depth
-]
-
-{ #category : #builders }
-ConformanceRedelegationTest class >> explicitDepthsFrom: growth log: aLog [
-	"F-34.3-159's explicit requests from a lease of depth 3: depth 1 is accepted, depth 3 is not."
-	^ TaskScope run: [ :scope |
-		| accepted |
-		accepted := scope
-			fork: [ :authority | (authority allocationNamed: #growth) remainingRedelegationDepth ]
-			under: (AllocationRequest fromLease: growth named: #growth redelegationDepth: 1).
-		ConformanceAllocationCase
-			logEntry: (ConformanceAllocationCase faultOf: [
-				scope fork: [ #tooDeep ] under: (AllocationRequest fromLease: growth named: #growth redelegationDepth: 3) ])
-			in: aLog.
-		scope join.
-		ConformanceAllocationCase logEntry: accepted value in: aLog.
-		ConformanceAllocationCase logEntry: growth remainingRedelegationDepth in: aLog.
-		#explicit ]
-]
-
-{ #category : #builders }
 ConformanceRedelegationTest class >> passLeaseFrom: growth log: aLog [
-	"F-34.3-160's holder of depth 1 tries to hand its own lease to a descendant in every way a
+	"F-34.3-160's holder tries to hand its own lease to a descendant in every way a
 	reference could travel; each is refused before acceptance, and the accepted descendant holds a
 	lease of its own."
 	| before request |
@@ -216,7 +97,7 @@ ConformanceRedelegationTest class >> passLeaseFrom: growth log: aLog [
 				| lease |
 				lease := authority allocationNamed: #growth.
 				lease allocateDuring: [ ConformanceGraphNode payload: #own ].
-				lease remainingRedelegationDepth ]
+				lease isDelegable ]
 			under: request.
 		scope join.
 		ConformanceAllocationCase logEntry: own value in: aLog.
@@ -225,9 +106,9 @@ ConformanceRedelegationTest class >> passLeaseFrom: growth log: aLog [
 
 { #category : #builders }
 ConformanceRedelegationTest class >> failCompoundFrom: growth log: aLog [
-	"F-34.3-161's holder of depth 1 offers a slot of its fresh node with descendant requests: a
-	plan with one request too deep, and one with a repeated name, establish nothing; without the
-	faulty request the plan is accepted whole."
+	"F-34.3-161's holder offers a slot of its fresh node with descendant requests: a plan with one
+	request into a region the holder does not own, and one with a repeated name, establish
+	nothing; without the faulty request the plan is accepted whole."
 	| node slots before |
 	node := growth allocateDuring: [ ConformanceGraphNode payload: #offered ].
 	slots := growth temporarySlotsOf: node indices: #(1).
@@ -243,7 +124,7 @@ ConformanceRedelegationTest class >> failCompoundFrom: growth log: aLog [
 						borrowing: { BorrowRequest exclusive: (slots at: 1) }
 						allocating: {
 							AllocationRequest fromLease: growth named: #left.
-							AllocationRequest fromLease: growth named: #right redelegationDepth: 5 }) ])
+							AllocationRequest into: growth destination named: #right }) ])
 			in: aLog.
 		ConformanceAllocationCase logEntry: (RuntimeDiagnostics ledgerCounts at: 11) = before in: aLog.
 		ConformanceAllocationCase logEntry: (ConformanceAllocationCase faultOf: [ node payload: #stillMine ]) in: aLog.
@@ -275,7 +156,7 @@ ConformanceRedelegationTest class >> failCompoundFrom: growth log: aLog [
 
 { #category : #builders }
 ConformanceRedelegationTest class >> withholdAncestorStorageFrom: growth existing: anArray log: aLog [
-	"F-34.3-162's builder, holding growth of depth 1 and an exclusive borrow of anArray's slot 1:
+	"F-34.3-162's builder, holding growth and an exclusive borrow of anArray's slot 1:
 	it installs references to its own fresh node and to anArray in a holder node, lends only the
 	holder's children and link slots (read-only) to a first descendant and its own node's payload
 	slot to a second one."
@@ -320,7 +201,7 @@ ConformanceRedelegationTest class >> withholdAncestorStorageFrom: growth existin
 
 { #category : #builders }
 ConformanceRedelegationTest class >> lendInstalledNodeFrom: growth log: aLog [
-	"F-34.3-163's builder of depth 1: a first descendant installs its fresh node in the holder's
+	"F-34.3-163's builder: a first descendant installs its fresh node in the holder's
 	link slot it borrows, returns that borrow and holds; a second one, lent the slot read-only,
 	reads the reference and faults on the node."
 	| holder links |
@@ -368,7 +249,7 @@ ConformanceRedelegationTest class >> lendInstalledNodeFrom: growth log: aLog [
 
 { #category : #builders }
 ConformanceRedelegationTest class >> consolidateFrom: growth log: aLog [
-	"F-34.3-164's builder of depth 1: a descendant installs a fresh node in the holder slot it
+	"F-34.3-164's builder: a descendant installs a fresh node in the holder slot it
 	borrows and answers it; after its return the builder reaches the same object."
 	| holder links handed |
 	holder := growth allocateDuring: [ ConformanceGraphNode payload: #holder ].
@@ -400,7 +281,7 @@ ConformanceRedelegationTest class >> consolidateFrom: growth log: aLog [
 
 { #category : #builders }
 ConformanceRedelegationTest class >> installConsolidatedNodeFrom: authority in: anArray log: aLog [
-	"F-34.3-165's root, holding an exclusive borrow of anArray's slot 1 and a lease of depth 1: a
+	"F-34.3-165's root, holding an exclusive borrow of anArray's slot 1 and a lease: a
 	descendant builds a node, the root installs it in the owner's slot, returns that borrow and
 	holds while the owner looks."
 	| growth node |
@@ -423,7 +304,7 @@ ConformanceRedelegationTest class >> installConsolidatedNodeFrom: authority in: 
 
 { #category : #builders }
 ConformanceRedelegationTest class >> consumeAfterSettlementFrom: growth flag: aFlag log: aLog [
-	"F-34.3-166's builder of depth 1: a descendant's result is not observable before its scope
+	"F-34.3-166's builder: a descendant's result is not observable before its scope
 	has settled; once it is, the builder reaches it at once, as it reaches a collection's
 	results."
 	^ TaskScope run: [ :scope |
@@ -452,7 +333,7 @@ ConformanceRedelegationTest class >> consumeAfterSettlementFrom: growth flag: aF
 
 { #category : #builders }
 ConformanceRedelegationTest class >> failAfterInstallingFrom: growth log: aLog [
-	"F-34.3-167's builder of depth 1: a descendant installs its fresh node in the holder slot it
+	"F-34.3-167's builder: a descendant installs its fresh node in the holder slot it
 	borrows and then fails; the builder catches the join failure and finds the node in place."
 	| holder links |
 	holder := growth allocateDuring: [ ConformanceGraphNode payload: #holder ].
@@ -482,7 +363,7 @@ ConformanceRedelegationTest class >> failAfterInstallingFrom: growth log: aLog [
 
 { #category : #builders }
 ConformanceRedelegationTest class >> growTreeFrom: authority in: anArray log: aLog [
-	"F-34.3-170's root (lease depth 2, an exclusive borrow of anArray's slot 1): install its fresh
+	"F-34.3-170's root (an exclusive borrow of anArray's slot 1): install its fresh
 	node for the owner, give that slot back, and grow a child, which grows a grandchild, each
 	under fromLease: and lending its own node's link slot downwards."
 	| growth node links |
@@ -505,7 +386,7 @@ ConformanceRedelegationTest class >> growTreeFrom: authority in: anArray log: aL
 
 { #category : #builders }
 ConformanceRedelegationTest class >> growChildFrom: authority under: aParentNode [
-	"F-34.3-170's child (depth 1): install its fresh node in its parent's link slot and grow the
+	"F-34.3-170's child: install its fresh node in its parent's link slot and grow the
 	grandchild."
 	| growth node links |
 	Processor activeProcess name: 'child170'.
@@ -526,7 +407,7 @@ ConformanceRedelegationTest class >> growChildFrom: authority under: aParentNode
 
 { #category : #builders }
 ConformanceRedelegationTest class >> growGrandchildFrom: authority under: aParentNode [
-	"F-34.3-170's grandchild (depth 0): install its fresh node and hold its leases until it is
+	"F-34.3-170's grandchild: install its fresh node and hold its leases until it is
 	cancelled; its cleanup arrives at #grandchildCleanup, where the script holds it."
 	| node |
 	Processor activeProcess name: 'grandchild170'.
@@ -563,7 +444,7 @@ ConformanceRedelegationTest class >> watchTreeLog: aLog [
 
 { #category : #builders }
 ConformanceRedelegationTest class >> shareQuotaFrom: growth log: aLog [
-	"F-34.3-171's holder of a quoted lease of depth 1: two descendants, one after the other,
+	"F-34.3-171's holder of a quoted lease: two descendants, one after the other,
 	allocate 600 words each against the one quota of 1000; the holder's own allocations charge
 	the same counter."
 	| first second |
@@ -592,7 +473,7 @@ ConformanceRedelegationTest class >> shareQuotaFrom: growth log: aLog [
 
 { #category : #builders }
 ConformanceRedelegationTest class >> holdTreeFrom: growth flag: aFlag log: aLog [
-	"F-34.3-172's holder of depth 1: a descendant allocates under its own lease and holds it until
+	"F-34.3-172's holder: a descendant allocates under its own lease and holds it until
 	aFlag reaches 2."
 	^ TaskScope run: [ :scope |
 		scope
@@ -613,170 +494,6 @@ ConformanceRedelegationTest >> positionsOf: aSymbol in: aTrace [
 ]
 
 { #category : #tests }
-ConformanceRedelegationTest >> testDepthZeroLeaseStillAllocatesRecursesAndForks [
-	<conforms: 'F-34.3-140'>
-	| region log |
-	"§34.3 'finite allocation depth not being mistaken for a memory or child-count quota';
-	§4.22.12.1: the depth bounds allocation-lease delegation edges below the accepted lease, not
-	recursive synchronous calls, object-graph depth, the number of allocations, sibling count or
-	memory, and a depth-zero lease still allocates, uses its fresh storage, establishes temporary
-	footprints and computes locally (ADR-018 C.5). A child holding a depth-0 lease allocates a
-	thousand nodes, links a chain of 300 by 300 recursive calls, describes two ranges of its node
-	Array and forks twenty plain children, whose results add up; only a descendant lease is
-	refused (AllocationDelegationDepthExceeded), and its depth is still 0."
-	region := OwnedRegion create.
-	log := self newLog.
-	TaskScope run: [ :scope |
-		scope
-			fork: [ :authority | ConformanceRedelegationTest exerciseDepthZero: (authority allocationNamed: #growth) log: log ]
-			under: (AllocationRequest into: region named: #growth).
-		scope join ].
-	self assert: #(1000 300 2 210 #AllocationDelegationDepthExceeded 0) equals: (self entriesOf: log)
-]
-
-{ #category : #tests }
-ConformanceRedelegationTest >> testSiblingDescendantsLeaveTheRemainingDepthUnchanged [
-	<conforms: 'F-34.3-140'>
-	| region log |
-	"§34.3 'finite allocation depth not being mistaken for a memory or child-count quota';
-	§4.22.12.1: the depth does not bound sibling count; §4.22.12.3: the depth does not decrease
-	because siblings are created, each descendant receiving its own permitted depth (ADR-018 B.7:
-	one descendant lease per invocation; C.5). A child holding a lease of depth 1 runs twenty
-	callbacks under fromLease:, each seeing depth 0, then twenty more that each allocate a node it
-	receives back; its own depth is still 1, and a sibling asking for depth 1 is refused."
-	region := OwnedRegion create.
-	log := self newLog.
-	TaskScope run: [ :scope |
-		scope
-			fork: [ :authority | ConformanceRedelegationTest spawnSiblingsFrom: (authority allocationNamed: #growth) log: log ]
-			under: (AllocationRequest into: region named: #growth redelegationDepth: 1).
-		scope join ].
-	self assert: #(20 true true 1 #AllocationDelegationDepthExceeded) equals: (self entriesOf: log)
-]
-
-{ #category : #tests }
-ConformanceRedelegationTest >> testParallelBranchRunsInDistinctCallbackProcesses [
-	<conforms: 'F-34.3-141'>
-	| region log root entries processOf |
-	"§34.3 'explicit local fallback preserving the distinction from logical parallel callbacks';
-	§4.22.12.5: the fallback is an application branch on remainingRedelegationDepth, taken before
-	the alternative operation's acceptance; §4.22.12.6: the parallel branch creates distinct
-	logical callback processes, the local one runs in the invoking process, and a scheduler
-	running callbacks on one worker is not the fallback (§11.1; ADR-018 F.3). ConformanceTreeBuilder
-	builds a root with two children of one leaf each under a lease of depth 1: the children are
-	built in parallel callbacks with descendant leases of depth 0, so their leaves are built
-	locally. The root's builder, the two callbacks and the owner are four distinct processes; each
-	leaf is built in its parent's callback process; the owner receives the whole tree."
-	region := OwnedRegion create.
-	log := self newLog.
-	root := TaskScope run: [ :scope |
-		| builder |
-		builder := scope
-			fork: [ :authority |
-				ConformanceTreeBuilder
-					build: #(#root #(#(#left #(#(#leftLeaf #()))) #(#right #(#(#rightLeaf #())))))
-					allocating: (authority allocationNamed: #growth)
-					log: log ]
-			under: (AllocationRequest into: region named: #growth redelegationDepth: 1).
-		scope join.
-		builder value ].
-	entries := self entriesOf: log.
-	processOf := [ :payload | entries at: (entries indexOf: payload) + 1 ].
-	self deny: (processOf value: #root) == Processor activeProcess.
-	self deny: (processOf value: #left) == (processOf value: #root).
-	self deny: (processOf value: #right) == (processOf value: #root).
-	self deny: (processOf value: #left) == (processOf value: #right).
-	self assert: (processOf value: #leftLeaf) == (processOf value: #left).
-	self assert: (processOf value: #rightLeaf) == (processOf value: #right).
-	self assert: #(#left #right) equals: (root children collect: [ :each | each payload ]) asArray.
-	self assert: #leftLeaf equals: ((root childAt: 1) childAt: 1) payload.
-	self assert: #rightLeaf equals: ((root childAt: 2) childAt: 1) payload
-]
-
-{ #category : #tests }
-ConformanceRedelegationTest >> testLocalBranchRunsInTheInvokingProcess [
-	<conforms: 'F-34.3-141'>
-	| region log root entries processes |
-	"§34.3 'explicit local fallback preserving the distinction from logical parallel callbacks';
-	§4.22.12.5: with remainingRedelegationDepth 0 the builder takes the ordinary synchronous
-	branch, which creates no structured child and inherits the caller's selected allocation
-	domain; §4.22.12.6: it runs in the invoking logical process. Under a lease of depth 0 every
-	node of the same tree is built by the root builder's own process, not the owner's, and the
-	owner receives the tree once the lease has returned."
-	region := OwnedRegion create.
-	log := self newLog.
-	root := TaskScope run: [ :scope |
-		| builder |
-		builder := scope
-			fork: [ :authority |
-				ConformanceTreeBuilder
-					build: #(#root #(#(#left #(#(#leftLeaf #()))) #(#right #(#(#rightLeaf #())))))
-					allocating: (authority allocationNamed: #growth)
-					log: log ]
-			under: (AllocationRequest into: region named: #growth).
-		scope join.
-		builder value ].
-	entries := self entriesOf: log.
-	processes := (1 to: entries size // 2) collect: [ :i | entries at: 2 * i ].
-	self assert: 5 equals: processes size.
-	self assert: (processes allSatisfy: [ :each | each == processes first ]).
-	self deny: processes first == Processor activeProcess.
-	self assert: #(#root #left #leftLeaf #right #rightLeaf) equals: ((1 to: entries size // 2) collect: [ :i | entries at: 2 * i - 1 ]) asArray.
-	self assert: #(#left #right) equals: (root children collect: [ :each | each payload ]) asArray
-]
-
-{ #category : #tests }
-ConformanceRedelegationTest >> testDepthZeroLeaseRejectsRedelegation [
-	<conforms: 'F-34.3-158'>
-	| region log |
-	"§34.3 'depth-zero leases rejecting redelegation'; §4.21.4: a lease of depth zero is
-	nondelegable; §4.22.12.4: a request beyond the accepted depth signals the distinguishable
-	AllocationDelegationDepthExceeded — not memory exhaustion — before any child or lease of the
-	failed operation is accepted, without invalidating the issuer's lease, undoing prior effects
-	or cancelling unrelated children (ADR-018 C.1). A child holding a depth-0 lease (into:named:'s
-	default) asks for a descendant lease for a fork, for every invocation of a collection, and
-	explicitly with depth 0: each request is refused, no block or callback runs and the live
-	leases are as before; a plain child forked earlier runs to its end, and the lease, unreturned
-	and still of depth 0, keeps allocating."
-	region := OwnedRegion create.
-	log := self newLog.
-	TaskScope run: [ :scope |
-		scope
-			fork: [ :authority | ConformanceRedelegationTest refuseRedelegationFrom: (authority allocationNamed: #growth) log: log ]
-			under: (AllocationRequest into: region named: #growth).
-		scope join ].
-	self
-		assert: #(0 #AllocationDelegationDepthExceeded #AllocationDelegationDepthExceeded #AllocationDelegationDepthExceeded true #earlier false 0 #allocated)
-		equals: (self entriesOf: log)
-]
-
-{ #category : #tests }
-ConformanceRedelegationTest >> testEachDescendantLeaseDecreasesTheRemainingDepth [
-	<conforms: 'F-34.3-159'>
-	| region log |
-	"§34.3 'descendant leases decreasing the remaining depth'; §4.22.2: a lease of remaining depth
-	d > 0 issues descendant requests of depth at most d - 1; §4.22.3: d - 1 by default;
-	§4.22.12.3: remainingRedelegationDepth answers the accepted remaining depth to its holder
-	(ADR-018 C.1, C.5). Under a root lease of depth 3 each level forks one child under
-	fromLease:named: until the depth is spent: the holders see 3, 2, 1 and 0. Under a second root
-	lease of depth 3 an explicit request of depth 1 is accepted with depth 1, one of depth 3 is
-	refused with AllocationDelegationDepthExceeded, and the root still sees 3."
-	region := OwnedRegion create.
-	log := self newLog.
-	TaskScope run: [ :scope |
-		scope
-			fork: [ :authority | ConformanceRedelegationTest descendFrom: (authority allocationNamed: #growth) log: log ]
-			under: (AllocationRequest into: region named: #growth redelegationDepth: 3).
-		scope join ].
-	TaskScope run: [ :scope |
-		scope
-			fork: [ :authority | ConformanceRedelegationTest explicitDepthsFrom: (authority allocationNamed: #growth) log: log ]
-			under: (AllocationRequest into: region named: #growth redelegationDepth: 3).
-		scope join ].
-	self assert: #(3 2 1 0 #AllocationDelegationDepthExceeded 1 3) equals: (self entriesOf: log)
-]
-
-{ #category : #tests }
 ConformanceRedelegationTest >> testCopiedSourceLeasesStayUnusableByDescendants [
 	<conforms: 'F-34.3-160'>
 	| region log |
@@ -784,21 +501,21 @@ ConformanceRedelegationTest >> testCopiedSourceLeasesStayUnusableByDescendants [
 	the ancestor's lease never permits a descendant to select it; §4.22.3: only the issuing
 	lease's designated execution may redelegate through it; §7.5 and §6.8.7: a lease is usable
 	only by its designated execution; §4.21.7: no owner-bound capability disguised as data (ADR-018
-	A.2 holder-bound handles, B.4 step 5, C.2). A child holding a lease of depth 1 tries to pass the
+	A.2 holder-bound handles, B.4 step 5, C.2). A child holding a lease tries to pass the
 	lease itself to a descendant — captured by the fork block, as the input of a collection,
 	inside a fromLease: request captured by a block — and to store it in its fresh node: each is
 	refused with BoundaryViolation before acceptance or before the store, no block runs and the
 	live leases are as before; the request used by its creator is accepted, and the descendant
-	allocates under a lease of its own, of depth 0."
+	allocates under a lease of its own, delegable in turn."
 	region := OwnedRegion create.
 	log := self newLog.
 	TaskScope run: [ :scope |
 		scope
 			fork: [ :authority | ConformanceRedelegationTest passLeaseFrom: (authority allocationNamed: #growth) log: log ]
-			under: (AllocationRequest into: region named: #growth redelegationDepth: 1).
+			under: (AllocationRequest into: region named: #growth).
 		scope join ].
 	self
-		assert: #(#BoundaryViolation #BoundaryViolation #BoundaryViolation #BoundaryViolation true 0)
+		assert: #(#BoundaryViolation #BoundaryViolation #BoundaryViolation #BoundaryViolation true true)
 		equals: (self entriesOf: log)
 ]
 
@@ -809,10 +526,10 @@ ConformanceRedelegationTest >> testFailedCompoundAcceptanceEstablishesNoDescenda
 	"§34.3 'compound acceptance failure establishing no partial descendant authority'; §4.22.4:
 	descendant leases are accepted atomically with every other grant of the plan, and a failure
 	before acceptance establishes no descendant lease and no child; §4.15.3, §4.21.3 (ADR-018 B.3,
-	C.1: names are unique within a plan). A child holding a lease of depth 1 offers a temporary
-	slot of its fresh node with two descendant requests, one asking for depth 5:
-	AllocationDelegationDepthExceeded, the block does not run, no lease is established and the
-	child still writes the slot it offered; with two requests of one name the plan is
+	C.1: names are unique within a plan). A child holding a lease offers a temporary slot of its
+	fresh node with two requests, one into the owner's region, which the child does not own:
+	OwnershipError, the block does not run, no lease is established and the child still writes
+	the slot it offered; with two requests of one name the plan is
 	InvalidArgument, with the same absence of effect; without the faulty request the plan is
 	accepted whole and the descendant holds two leases, its borrow and its allocation lease."
 	region := OwnedRegion create.
@@ -820,10 +537,10 @@ ConformanceRedelegationTest >> testFailedCompoundAcceptanceEstablishesNoDescenda
 	TaskScope run: [ :scope |
 		scope
 			fork: [ :authority | ConformanceRedelegationTest failCompoundFrom: (authority allocationNamed: #growth) log: log ]
-			under: (AllocationRequest into: region named: #growth redelegationDepth: 1).
+			under: (AllocationRequest into: region named: #growth).
 		scope join ].
 	self
-		assert: #(#AllocationDelegationDepthExceeded true #ok #InvalidArgument true 2 #lent)
+		assert: #(#OwnershipError true #ok #InvalidArgument true 2 #lent)
 		equals: (self entriesOf: log)
 ]
 
@@ -836,7 +553,7 @@ ConformanceRedelegationTest >> testDescendantsReachNoAncestorStorageWithoutAGran
 	execution's fresh allocations or existing borrowed storage — that takes a separate borrow;
 	§4.21.7: reading an installed reference does not authorize its referent (ADR-018 B.4 steps
 	2-4, B.8: a borrow is not delegated by default). The owner lends a child one slot of an Array
-	of its region with a lease of depth 1. The child installs, in a holder node of its fresh
+	of its region with a lease. The child installs, in a holder node of its fresh
 	storage, references to a fresh node of its own and to the owner's Array, and lends only the
 	holder's children and link slots, read-only, to a descendant with a lease of its own: the
 	descendant reads both references but faults on the child's node (read and write), on the
@@ -853,7 +570,7 @@ ConformanceRedelegationTest >> testDescendantsReachNoAncestorStorageWithoutAGran
 			under: (CapturePlan
 				snapshotting: nil
 				borrowing: { BorrowRequest exclusive: range }
-				allocating: { AllocationRequest into: region named: #growth redelegationDepth: 1 }).
+				allocating: { AllocationRequest into: region named: #growth }).
 		scope join ].
 	self
 		assert: #(#OwnershipError #OwnershipError #OwnershipError #OwnershipError #OwnershipError #ok #ok #OwnershipError #granted)
@@ -867,7 +584,7 @@ ConformanceRedelegationTest >> testSiblingReadsDescendantFreshNode [
 	"§34.3 'siblings remaining excluded from one another's fresh footprints'; §4.22.5: allocations
 	through a descendant lease are accessible only under its fresh-storage grant, not to siblings
 	sharing its owner or ancestor lease; §4.21.5, §4.21.7 (ADR-018 B.4 step 2, C.1: distinct fresh
-	subdivisions). Order siblingReadsDescendantFreshNode: a builder of depth 1 lends the link slot of
+	subdivisions). Order siblingReadsDescendantFreshNode: a builder lends the link slot of
 	a holder node to a first descendant, which installs its fresh node there, returns that borrow
 	explicitly (its first #leaseReturned) and holds its allocation lease. Only then does the
 	builder lend the slot read-only to a second descendant: it reads the installed reference, faults
@@ -886,7 +603,7 @@ ConformanceRedelegationTest >> testSiblingReadsDescendantFreshNode [
 		TaskScope run: [ :scope |
 			scope
 				fork: [ :authority | ConformanceRedelegationTest lendInstalledNodeFrom: (authority allocationNamed: #growth) log: log ]
-				under: (AllocationRequest into: region named: #growth redelegationDepth: 1).
+				under: (AllocationRequest into: region named: #growth).
 			scope join ] ].
 	self assert: #(true #OwnershipError #OwnershipError #ok #ok #first) equals: (self entriesOf: log)
 ]
@@ -899,7 +616,7 @@ ConformanceRedelegationTest >> testDescendantReturnConsolidatesWithoutChangingId
 	§4.22.6: a returning descendant lease consolidates authority over its surviving fresh
 	allocations into the live issuing lease, without changing ownership, region membership or
 	identity; §4.21.9 (ADR-018 C.4: the fresh subdivision already hangs under the issuer's, nothing
-	is relabelled). A descendant of a builder of depth 1 installs a fresh node in the builder's
+	is relabelled). A descendant of a builder installs a fresh node in the builder's
 	holder slot it borrows and answers it. After its return the builder holds the very same object
 	— the answered result is the installed reference, its identity hash unchanged, the destination
 	region the same — and reads and writes it; after the builder's own return the owner reaches it
@@ -910,7 +627,7 @@ ConformanceRedelegationTest >> testDescendantReturnConsolidatesWithoutChangingId
 		| builder |
 		builder := scope
 			fork: [ :authority | ConformanceRedelegationTest consolidateFrom: (authority allocationNamed: #growth) log: log ]
-			under: (AllocationRequest into: region named: #growth redelegationDepth: 1).
+			under: (AllocationRequest into: region named: #growth).
 		scope join.
 		builder value ].
 	entries := self entriesOf: log.
@@ -934,7 +651,7 @@ ConformanceRedelegationTest >> testOwnerExcludedUntilOutermostReturn [
 	destination owner stays excluded wherever a surviving ancestor grant excludes it, and only the
 	outermost return restores its access to the whole surviving footprint (ADR-018 C.4). Order
 	ownerExcludedUntilOutermostReturn: the owner lends a root child one slot of its Array with a
-	lease of depth 1; a descendant builds a node, which consolidates into the root's lease when it
+	lease; a descendant builds a node, which consolidates into the root's lease when it
 	returns; the root installs it in the owner's slot and returns that borrow (its first
 	#leaseReturned). The owner then reads the slot — its own again — but faults on the node, read
 	and write, while the root still holds; released, the root returns its lease with its
@@ -957,7 +674,7 @@ ConformanceRedelegationTest >> testOwnerExcludedUntilOutermostReturn [
 				under: (CapturePlan
 					snapshotting: nil
 					borrowing: { BorrowRequest exclusive: range }
-					allocating: { AllocationRequest into: region named: #growth redelegationDepth: 1 }).
+					allocating: { AllocationRequest into: region named: #growth }).
 			Checkpoint reach: #ownerProbes.
 			self log: (self class faultOf: [ (existing at: 1) payload ]) in: log.
 			self log: (self class faultOf: [ (existing at: 1) payload: #owner ]) in: log.
@@ -976,7 +693,7 @@ ConformanceRedelegationTest >> testParentConsumesResultsOnlyAfterSettlement [
 	"§34.3 'parent result consumption waiting for settlement and outcome establishment'; §4.22.7:
 	result delivery must not precede the required authority transition, and result handles do not
 	extend a lease's lifetime; §10.3, §11.4 (ADR-018 C.4, D.3: authority returns before the outcome
-	becomes visible; E.7: value before settlement is ScopeStateError). A builder of depth 1 forks a
+	becomes visible; E.7: value before settlement is ScopeStateError). A builder forks a
 	descendant that waits on a flag: its ScopedResult answers ScopeStateError for value and outcome
 	while it runs. Released and joined, the descendant's lease has returned (#leaseReturned passes
 	before the builder's #parentConsumes) and the builder writes the answered node at once, the
@@ -988,7 +705,7 @@ ConformanceRedelegationTest >> testParentConsumesResultsOnlyAfterSettlement [
 	TaskScope run: [ :scope |
 		scope
 			fork: [ :authority | ConformanceRedelegationTest consumeAfterSettlementFrom: (authority allocationNamed: #growth) flag: flag log: log ]
-			under: (AllocationRequest into: region named: #growth redelegationDepth: 1).
+			under: (AllocationRequest into: region named: #growth).
 		scope join ].
 	trace := RuntimeDiagnostics checkpointTrace.
 	self assert: #(#ScopeStateError #ScopeStateError #ok true true) equals: (self entriesOf: log).
@@ -1004,7 +721,7 @@ ConformanceRedelegationTest >> testDescendantFailurePreservesItsInstalledNode [
 	"§34.3 'ordinary descendant failure preserving valid partial mutations'; §4.22.8: ordinary
 	failure rolls back no descendant allocation or valid mutation, and a failed descendant's
 	surviving allocations still consolidate; §4.21.8 (ADR-018 C.3, C.4). A descendant of a builder
-	of depth 1 installs a fresh node in the holder slot it borrows and then signals an Error. The
+	installs a fresh node in the holder slot it borrows and then signals an Error. The
 	builder's join signals a ScopeFailure with one child failure, which it catches, and the
 	descendant's ScopedResult signals NoResult (failed); the installed node is still in the slot,
 	readable and writable by the builder once consolidated, and reaches the owner with its
@@ -1015,7 +732,7 @@ ConformanceRedelegationTest >> testDescendantFailurePreservesItsInstalledNode [
 		| builder |
 		builder := scope
 			fork: [ :authority | ConformanceRedelegationTest failAfterInstallingFrom: (authority allocationNamed: #growth) log: log ]
-			under: (AllocationRequest into: region named: #growth redelegationDepth: 1).
+			under: (AllocationRequest into: region named: #growth).
 		scope join.
 		builder value ].
 	self assert: #(1 true #installedBeforeFailure) equals: (self entriesOf: log).
@@ -1031,7 +748,7 @@ ConformanceRedelegationTest >> testCancelTreeWhileDescendantsHold [
 	mandatory, and an ancestor cannot finish returning while a descendant can still allocate,
 	redelegate or access; §4.22.6: returns follow the lease tree from the descendants toward the
 	owner; §10.5, §10.8 (ADR-018 B.6, C.4, D.3, E.4-E.6). Order cancelTreeWhileDescendantsHold: the
-	owner lends a root child one slot of its Array with a lease of depth 2; the root installs its
+	owner lends a root child one slot of its Array with a lease; the root installs its
 	node there and returns that borrow, then grows a child, which grows a grandchild, each under
 	fromLease: and linking its node into its parent's. The owner finds the root's node faulting and
 	its body fails: the scope cancels the root and the cancellation travels down; the script holds
@@ -1060,7 +777,7 @@ ConformanceRedelegationTest >> testCancelTreeWhileDescendantsHold [
 					under: (CapturePlan
 						snapshotting: nil
 						borrowing: { BorrowRequest exclusive: range }
-						allocating: { AllocationRequest into: region named: #growth redelegationDepth: 2 }).
+						allocating: { AllocationRequest into: region named: #growth }).
 				Checkpoint await: #grandchildHolding.
 				self log: (self class faultOf: [ (existing at: 1) payload ]) in: log.
 				Checkpoint reach: #ownerFails.
@@ -1097,7 +814,7 @@ ConformanceRedelegationTest >> testQuotaIsSharedByTheWholeLeaseTree [
 	limit follows its aggregate accounting protocol and redelegation must not multiply an
 	ancestor's quota by copying it to each descendant; §27.6.3 (ADR-018 C.6: withQuota: on the
 	owner's request, one counter in the root lease, exhaustion a catchable ResourceExhausted). The
-	owner grants a child a lease of depth 1 with a quota of 1000 words. A first descendant
+	owner grants a child a lease with a quota of 1000 words. A first descendant
 	allocates an Array of 600 slots; a second one, asking for as much, is refused with
 	ResourceExhausted and survives it, as does the holder's own request of 600; a request of 100
 	still fits, so a refused allocation charged nothing."
@@ -1106,20 +823,20 @@ ConformanceRedelegationTest >> testQuotaIsSharedByTheWholeLeaseTree [
 	TaskScope run: [ :scope |
 		scope
 			fork: [ :authority | ConformanceRedelegationTest shareQuotaFrom: (authority allocationNamed: #growth) log: log ]
-			under: ((AllocationRequest into: region named: #growth redelegationDepth: 1) withQuota: 1000).
+			under: ((AllocationRequest into: region named: #growth) withQuota: 1000).
 		scope join ].
 	self assert: #(#ok #ResourceExhausted #ResourceExhausted #ok) equals: (self entriesOf: log)
 ]
 
 { #category : #tests }
-ConformanceRedelegationTest >> testWholeRegionGrantsExcludeLeasesAtEveryDepth [
+ConformanceRedelegationTest >> testWholeRegionGrantsExcludeLeasesAtEveryLevel [
 	<conforms: 'F-34.3-172'>
 	| region whole log flag grow |
 	"§34.3 'whole-region grants and sealing restrictions remaining effective'; §4.22.10:
 	redelegation cannot evade an incompatible whole-region grant; §4.21.6: a read-only grant whose
 	contract prohibits membership growth cannot coexist with it (ADR-018 B.3, C.1). While a child
-	holds a read-only borrow of the region's whole footprint, a fork with a lease into the region,
-	of depth 1, is refused with BorrowConflict and its block never runs. Once that borrow has
+	holds a read-only borrow of the region's whole footprint, a fork with a lease into the region
+	is refused with BorrowConflict and its block never runs. Once that borrow has
 	returned the lease is accepted and its holder's descendant allocates under a descendant lease;
 	while that tree holds, read-only and exclusive borrows of the whole region are refused with
 	BorrowConflict; after the tree has returned a read-only borrow is accepted."
@@ -1127,7 +844,7 @@ ConformanceRedelegationTest >> testWholeRegionGrantsExcludeLeasesAtEveryDepth [
 	whole := region control wholeRegionFootprint.
 	log := self newLog.
 	flag := self newFlag.
-	grow := AllocationRequest into: region named: #growth redelegationDepth: 1.
+	grow := AllocationRequest into: region named: #growth.
 	TaskScope run: [ :scope |
 		scope
 			fork: [ [ (flag at: 1) = 0 ] whileTrue: [ Processor yield ]. #read ]
@@ -1159,7 +876,7 @@ ConformanceRedelegationTest >> testSealingAndLeasesExcludeEachOther [
 	destination must be unsealed; §4.17.1 (ADR-018 C.1, C.8: TransferUnit define: fails with
 	BorrowConflict while an allocation lease covers the storage). An allocation request into a
 	region sealed by a transfer unit is refused at acceptance (RegionSealed) and no child runs, and
-	the owner's own allocation into it is refused at selection. While a lease tree of depth 1 holds
+	the owner's own allocation into it is refused at selection. While a lease tree holds
 	the other region, sealing it is refused with BorrowConflict; once the tree has returned the
 	region seals."
 	region := OwnedRegion create.
@@ -1175,7 +892,7 @@ ConformanceRedelegationTest >> testSealingAndLeasesExcludeEachOther [
 		self log: ([ sealed allocateDuring: [ Array new: 1 ]. #allocated ] on: RegionSealed do: [ :e | e return: #RegionSealed ]) in: log.
 		scope
 			fork: [ :authority | ConformanceRedelegationTest holdTreeFrom: (authority allocationNamed: #growth) flag: flag log: log ]
-			under: (AllocationRequest into: region named: #growth redelegationDepth: 1).
+			under: (AllocationRequest into: region named: #growth).
 		self waitUntil: [ (self entriesOf: log) includes: #treeHolding ].
 		self log: (self class faultOf: [ TransferUnit define: region ]) in: log.
 		flag at: 1 put: 2.
@@ -1185,4 +902,161 @@ ConformanceRedelegationTest >> testSealingAndLeasesExcludeEachOther [
 	self assert: region isSealed.
 	unit unseal.
 	self deny: sealed isSealed
+]
+
+{ #category : #builders }
+ConformanceRedelegationTest class >> refuseRedelegationFrom: growth log: aLog [
+	"F-34.3-208's holder of a nondelegable lease: every descendant request through it is refused
+	before acceptance and nothing else changes; the holder still allocates under its lease."
+	| before |
+	ConformanceAllocationCase logEntry: growth isDelegable in: aLog.
+	before := RuntimeDiagnostics ledgerCounts at: 11.
+	^ TaskScope run: [ :scope |
+		| earlier |
+		earlier := scope fork: [ #earlier ].
+		ConformanceAllocationCase
+			logEntry: (ConformanceAllocationCase faultOf: [
+				scope
+					fork: [ ConformanceAllocationCase logEntry: #forkRan in: aLog ]
+					under: (AllocationRequest fromLease: growth named: #growth) ])
+			in: aLog.
+		ConformanceAllocationCase
+			logEntry: (ConformanceAllocationCase faultOf: [
+				#(1 2 3)
+					parallelDo: [ :each | ConformanceAllocationCase logEntry: #callbackRan in: aLog ]
+					under: (AllocationRequest fromLease: growth named: #growth) ])
+			in: aLog.
+		ConformanceAllocationCase logEntry: (RuntimeDiagnostics ledgerCounts at: 11) = before in: aLog.
+		scope join.
+		ConformanceAllocationCase logEntry: earlier value in: aLog.
+		ConformanceAllocationCase logEntry: growth isReturned in: aLog.
+		growth allocateDuring: [ ConformanceGraphNode payload: #stillAllocating ].
+		ConformanceAllocationCase logEntry: #allocated in: aLog.
+		#refused ]
+]
+
+{ #category : #builders }
+ConformanceRedelegationTest class >> forkWhileSelecting: growth log: aLog [
+	"F-34.3-209 and F-34.3-206's holder: one child forked while growth is selected, one outside it,
+	each answering a fresh node with a children Array; the first logs whether it has a default
+	lease. Answers the two nodes, or the tag of the first failure when a child cannot hand its
+	node over."
+	^ TaskScope run: [ :scope |
+		| inside outside |
+		inside := growth allocateDuring: [
+			scope fork: [
+				ConformanceAllocationCase logEntry: AllocationDomain defaultLease notNil in: aLog.
+				ConformanceGraphNode payload: #inside children: 1 ] ].
+		outside := scope fork: [ ConformanceGraphNode payload: #outside children: 1 ].
+		[ scope join. { inside value. outside value } ]
+			on: ScopeFailure
+			do: [ :failure | failure return: failure failures first tag ] ]
+]
+
+{ #category : #builders }
+ConformanceRedelegationTest class >> returnWhileDescendantsLive: growth log: aLog [
+	"F-34.3-209's holder returns growth explicitly while a child it forked under it still runs:
+	the return waits until the child has settled."
+	^ TaskScope run: [ :scope |
+		growth allocateDuring: [
+			scope fork: [
+				ConformanceGraphNode payload: #beneath.
+				1 to: 50 do: [ :i | Processor yield ].
+				ConformanceAllocationCase logEntry: #childDone in: aLog ] ].
+		growth return.
+		ConformanceAllocationCase logEntry: #returned in: aLog.
+		ConformanceAllocationCase logEntry: growth isReturned in: aLog.
+		scope join.
+		#done ]
+]
+
+{ #category : #tests }
+ConformanceRedelegationTest >> testNondelegableLeaseRejectsDescendantRequests [
+	<conforms: 'F-34.3-208'>
+	| region log |
+	"§34.3 'nondelegable leases rejecting descendant requests before acceptance'; §4.22.2 ('A
+	nondelegable lease authorizes no descendant lease ... an explicit descendant request through it
+	fails before acceptance with OwnershipError'), §4.22.4; ADR-018 A9.3. A child holding a
+	nondelegable lease forks a plain child first; then a fork and a collection each asking for a
+	descendant lease through it are refused with OwnershipError — no block runs and no lease is
+	established —, the earlier fork is unaffected, and the holder's lease still lives and still
+	allocates."
+	region := OwnedRegion create.
+	log := self newLog.
+	TaskScope run: [ :scope |
+		scope
+			fork: [ :authority | ConformanceRedelegationTest refuseRedelegationFrom: (authority allocationNamed: #growth) log: log ]
+			under: (AllocationRequest into: region named: #growth) nondelegable.
+		scope join ].
+	self
+		assert: #(false #OwnershipError #OwnershipError true #earlier false #allocated)
+		equals: (self entriesOf: log)
+]
+
+{ #category : #tests }
+ConformanceRedelegationTest >> testChildrenForkedUnderALeaseReceiveDefaultLeasesBeneathIt [
+	<conforms: 'F-34.3-209'>
+	| region log nodes |
+	"§34.3 'children accepted while a lease is selected receiving default allocation leases beneath
+	it'; §4.3 (a selected allocation lease, beneath which the child's lease is then a descendant),
+	§4.22.1, §4.22.3; ADR-018 A9.1. A child holding a lease into the owner's region forks one child
+	while the lease is selected and one outside it. Both allocate under default leases — the first
+	beneath the lease, in the region, the second beneath the holder's own default lease, in the
+	owner's own region, which the owner had selected when it forked the holder. Both nodes reach
+	the holder as results and the owner after the holder settled; only the first is a member of
+	the region (a range of its children Array registers there)."
+	region := OwnedRegion create.
+	log := self newLog.
+	nodes := TaskScope run: [ :scope |
+		| holder |
+		holder := scope
+			fork: [ :authority | ConformanceRedelegationTest forkWhileSelecting: (authority allocationNamed: #growth) log: log ]
+			under: (AllocationRequest into: region named: #growth).
+		scope join.
+		holder value ].
+	self assert: #(true) equals: (self entriesOf: log).
+	self assert: #(#inside #outside) equals: (nodes collect: [ :each | each payload ]) asArray.
+	self shouldnt: [ region registerRangeOf: nodes first children from: 1 length: 1 ] raise: InvalidFootprint.
+	self should: [ region registerRangeOf: nodes last children from: 1 length: 1 ] raise: InvalidFootprint
+]
+
+{ #category : #tests }
+ConformanceRedelegationTest >> testAReturnWaitsForTheDefaultLeasesBeneathIt [
+	<conforms: 'F-34.3-209'>
+	| region log |
+	"§4.22.6 ('A descendant lease cannot return until all leases issued beneath it have returned'),
+	§4.16.1; ADR-018 A9.1, B.6. The holder forks a child while its lease is selected and returns
+	the lease explicitly before joining: the return waits until the child, which holds a default
+	lease beneath it, has settled."
+	region := OwnedRegion create.
+	log := self newLog.
+	TaskScope run: [ :scope |
+		scope
+			fork: [ :authority | ConformanceRedelegationTest returnWhileDescendantsLive: (authority allocationNamed: #growth) log: log ]
+			under: (AllocationRequest into: region named: #growth).
+		scope join ].
+	self assert: #(#childDone #returned true) equals: (self entriesOf: log)
+]
+
+{ #category : #tests }
+ConformanceRedelegationTest >> testChildrenForkedUnderANondelegableLeaseAllocatePrivately [
+	<conforms: 'F-34.3-206'>
+	| region log answer |
+	"§34.3 'children accepted while a nondelegable lease is selected receiving private allocation';
+	§4.21.2 ('When the invoking execution's selected allocation domain is a nondelegable allocation
+	lease, its children receive private allocation'), §4.22.2; ADR-018 A9.1, A9.3. The holder of
+	F-34.3-209 under a nondelegable lease: the child it forks while the lease is selected has no
+	default lease, so the node it answers is child-private, and handing it over fails the child
+	with BoundaryViolation, which the holder's join reports."
+	region := OwnedRegion create.
+	log := self newLog.
+	answer := TaskScope run: [ :scope |
+		| holder |
+		holder := scope
+			fork: [ :authority | ConformanceRedelegationTest forkWhileSelecting: (authority allocationNamed: #growth) log: log ]
+			under: (AllocationRequest into: region named: #growth) nondelegable.
+		scope join.
+		holder value ].
+	self assert: #(false) equals: (self entriesOf: log).
+	self assert: #BoundaryViolation equals: answer
 ]

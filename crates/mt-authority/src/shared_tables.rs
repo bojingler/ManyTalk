@@ -165,12 +165,17 @@ impl SharedTables {
     /// answers `true` (reclaimed) — escrowed regions and regions a live grant names excepted
     /// (WS-A7, slice A7.4). The candidates are collected under the read lock, `actor_gone` is
     /// asked with no tables lock held, and the confirmed regions retire under one write lock
-    /// ([`AuthorityTables::retire`]). Answers the number of regions retired.
+    /// ([`AuthorityTables::retire`]). The forgotten processes' default allocation leases go first
+    /// (ADR-018 A9.1, [`AuthorityTables::retire_defaults`]): the fresh storage of one that never
+    /// escaped retires with them. Answers the number of regions retired.
     pub fn retire_owners(
         &self,
         pids: &[u64],
         actor_gone: Option<&dyn Fn(ActorId) -> bool>,
     ) -> usize {
+        if !pids.is_empty() && self.read().has_default_leases() {
+            self.write().retire_defaults(pids);
+        }
         let candidates = self
             .read()
             .retirement_candidates(pids, actor_gone.is_some());

@@ -183,10 +183,10 @@ StructuredPlanTest >> testAnEmptyOperationChecksWhatItsPlanDeclares [
 	its captures before it answers, so what they declare fails alike over #() and #(1) —
 	exclusiveEach: with more footprints than positions InvalidArgument, a mutable capture
 	without a snapshot InvalidCapture. What the plan would lend or issue is judged for a holder
-	only, and an empty operation has none (§4.15.3 step 1, §4.22.12.1): over #() an
-	unregistered footprint, a sealed destination and a descendant request from a lease with no
-	depth left answer the empty result, the receiver or the initial value — §4.22.11's builder
-	needs the last at its leaves —, over #(1) they are refused before any callback runs."
+	only, and an empty operation has none (§4.15.3 step 1): over #() an unregistered footprint, a
+	sealed destination and a descendant request through a nondelegable lease (§4.22.2) answer the
+	empty result, the receiver or the initial value, over #(1) they are refused before any
+	callback runs."
 	| region data range gone sealed log before var counter |
 	region := OwnedRegion create.
 	data := region allocateDuring: [ Array new: 2 ].
@@ -214,14 +214,14 @@ StructuredPlanTest >> testAnEmptyOperationChecksWhatItsPlanDeclares [
 		scope
 			fork: [ :authority | | growth |
 				growth := authority allocationNamed: #growth.
-				log at: 1 put: growth remainingRedelegationDepth.
+				log at: 1 put: growth isDelegable.
 				log at: 2 put: (#() parallelCollect: [ :i :a | i ] under: (AllocationRequest fromLease: growth named: #growth)) size.
 				log at: 3 put: ([ #(1) parallelCollect: [ :i :a | i ] under: (AllocationRequest fromLease: growth named: #growth). #accepted ]
-					on: AllocationDelegationDepthExceeded
+					on: OwnershipError
 					do: [ :e | e return: #refused ]) ]
-			under: (AllocationRequest into: region named: #growth).
+			under: (AllocationRequest into: region named: #growth) nondelegable.
 		scope join ].
-	self assert: #(0 0 #refused) equals: { log at: 1. log at: 2. log at: 3 }.
+	self assert: { false. 0. #refused } equals: { log at: 1. log at: 2. log at: 3 }.
 	self assert: before equals: self liveLeases
 ]
 

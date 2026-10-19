@@ -55,7 +55,7 @@ Full baseline conformance includes:
 
 An implementation may provide additional protocols, but those protocols do not replace the required minimum.
 
-Allocation leases are nondelegable by default. A separately accepted, owner-authorized bounded redelegation policy under §4.22 is part of the baseline. Possessing an allocation lease without that policy does not authorize redelegation.
+A structured child allocates by default under an allocation lease in the allocation domain selected by the execution that accepted it (§4.3, §4.21). Allocation authority passes further only to structured descendants within the enclosing structured lifetime, and not at all through a lease restricted as nondelegable (§4.22). An independent activity never receives allocation authority over another execution’s storage.
 
 ---
 
@@ -704,8 +704,16 @@ Unless an operation selects another authorized allocation domain:
 
 - a root process allocates mutable objects in its process-owned region;
 - an independent child allocates in its own process-owned region;
-- a structured child allocates in its own process-owned region;
+- a structured child allocates under its **default allocation lease**;
 - an actor turn allocates in its actor-owned region.
+
+A structured child’s default allocation lease is established together with the child’s acceptance, in the allocation domain its invoking execution has selected at that moment: a region of the invoking execution’s ownership domain, or an allocation lease the invoking execution holds, beneath which the child’s lease is then a descendant (§4.22).
+
+The child’s mutable allocations belong to that lease’s destination region and ownership domain from allocation onward. Only the child may access them until it settles. After settlement, the invoking execution accesses the surviving allocations under its own authority (§4.21.9).
+
+Such allocation does not first create child-owned storage and subsequently adopt or transfer it.
+
+A structured operation may instead select **private allocation** for its children (§4.21.2). A child with private allocation allocates in its own process-owned region, as an independent child does. Its allocations do not become accessible to the invoking execution; they leave the child only through the transfer protocols of §§4.17–4.20 and §11.9.
 
 Transaction allocation remains tentative within its allocation and transaction domains.
 
@@ -713,11 +721,9 @@ Completed values have no mutable ownership domain of their own, but their embedd
 
 Structured borrowing does not change a child’s default allocation domain.
 
-A structured child may additionally receive an allocation lease under §4.21. While that lease is selected through its allocation-domain protocol, fresh mutable allocations belong to the lease’s destination region and ownership domain from allocation onward.
+A structured child may additionally receive explicit allocation leases under §4.21. While such a lease is selected through its allocation-domain protocol, fresh mutable allocations belong to that lease’s destination region and ownership domain from allocation onward.
 
-Such allocation does not first create child-owned storage and subsequently adopt or transfer it.
-
-Outside that explicit allocation-domain binding, the child continues to allocate under the ordinary default rules.
+Outside that explicit allocation-domain binding, the child continues to allocate under its default allocation lease, or privately when private allocation was selected.
 
 ### 4.4 Outgoing references
 
@@ -872,12 +878,12 @@ The baseline provides:
 - explicitly defined transfer units;
 - single-recipient transfer-result endpoints;
 - deterministic disposition of unclaimed transfers.
-- bounded allocation delegation for structured children;
+- default and explicitly requested allocation delegation for structured children;
 - fresh-storage access and settlement for delegated allocations.
 - protected temporary footprints over allocation-lease fresh storage;
 - structured borrowing of those footprints without permanent registration;
 - mandatory invalidation and settlement of temporary-footprint lifetimes.
-- explicitly authorized, depth-bounded redelegation of allocation authority;
+- redelegation of allocation authority to structured descendants within the enclosing structured lifetime;
 - settlement of allocation-lease trees without changing destination ownership.
 
 These facilities need not support every object layout or native-storage representation. Unsupported representations must be identified and rejected before effect.
@@ -914,11 +920,11 @@ It does not authorize access to existing region members, permanent registration 
 
 Copying a reference to an allocation lease does not change its designated execution, destination ownership domain, or lifetime.
 
-An allocation lease is nondelegable unless its accepted policy explicitly permits bounded redelegation under §4.22.
+An allocation lease delegates only through structured redelegation under §4.22, and not at all when its accepted policy restricts it as nondelegable.
 
 Redelegation creates a distinct lease for a designated structured child. It does not make the source lease usable by another execution.
 
-A redelegable allocation lease remains distinct from a region control capability. It grants no permanent registration, ownership-transfer, sealing, or unrestricted structural authority.
+A delegable allocation lease remains distinct from a region control capability. It grants no permanent registration, ownership-transfer, sealing, or unrestricted structural authority.
 
 ### 4.11.3 Acceptance and continuation
 
@@ -1973,9 +1979,9 @@ No outcome may both deliver the unit and discard it.
 
 ### 4.21.1 Purpose
 
-Ordinary borrowing authorizes access to existing storage. It does not authorize allocating storage owned by the lender.
+Ordinary borrowing authorizes access to existing storage. It does not by itself authorize allocating storage owned by the lender.
 
-The baseline additionally supports **bounded allocation delegation** for structured graph growth.
+The baseline additionally supports **structured allocation delegation** for graph growth: every structured child allocates by default under an allocation lease in its invoking execution’s selected allocation domain (§4.3), and an authority plan may request further leases explicitly.
 
 This supports operations such as:
 
@@ -1986,22 +1992,37 @@ borrowedNode child: Node new
 when:
 
 - the child has write authority over the receiving slot;
-- `Node new` executes under an accepted allocation lease;
+- `Node new` executes under an accepted allocation lease — by default, the child’s default allocation lease;
 - the new node belongs to an ownership domain admissible for that slot;
 - the stored reference satisfies all applicable reference and lifetime rules.
 
-Without those conditions, ordinary allocation and boundary rules continue to apply.
+Without those conditions — for example, for a child with private allocation — ordinary allocation and boundary rules continue to apply.
 
 ### 4.21.2 Allocation requests
 
-An allocation request identifies:
+Every structured operation carries, for each child it accepts, an implicit **default allocation request**. It identifies:
+
+- the invoking execution’s selected allocation domain at acceptance as its destination;
+- the designated structured child;
+- the enclosing structured lifetime.
+
+Accepting the child establishes the corresponding default allocation lease. The child holds it as its default allocation domain throughout its execution; no allocation-domain selection is needed.
+
+An authority plan may replace the default by **private allocation**:
+
+```smalltalk
+AllocationRequest private
+```
+
+Each child accepted under such a plan receives no default allocation lease and allocates in its own process-owned region.
+
+An authority plan may additionally carry **explicit allocation requests**. An explicit allocation request identifies:
 
 - an existing process-owned or actor-owned destination region;
 - the designated structured child;
 - the enclosing structured lifetime;
-- any supported resource limit;
+- any supported resource limit or restriction;
 - its association with the operation’s authority plan.
-- a redelegation-depth limit, defaulting to zero.
 
 Conceptually:
 
@@ -2011,24 +2032,27 @@ AllocationRequest
     named: #growth
 ```
 
-Creating the request grants no authority and changes no allocation domain.
+Creating a request grants no authority and changes no allocation domain.
 
 The destination region must be unsealed. Shared regions, transfer escrow, and runtime-protected regions are not eligible under this protocol.
 
-The issuer must possess allocation and delegation authority for the destination region. A borrow lease or ordinary shared reference does not supply that authority.
+The issuer must possess allocation and delegation authority for the destination region. A borrow lease or ordinary shared reference does not supply that authority. An execution holds that authority over its selected allocation domain unless that domain is a nondelegable lease (§4.22.2).
 
-An owner-issued allocation request may designate only a structured child of the issuing process or active actor turn.
+An owner-issued allocation request, default or explicit, may designate only a structured child of the issuing process or active actor turn.
 
-Further structured delegation requires the explicit bounded protocol in §4.22.
+When the invoking execution’s selected allocation domain is a nondelegable allocation lease, its children receive private allocation instead of a default allocation lease.
 
-Neither form authorizes allocation by an independent future, independent task, detached activity, or later actor turn.
+When that selected domain is otherwise not an eligible destination — for example, because a conflicting grant covers it (§4.21.6) — the structured operation fails before acceptance, as it would for the equivalent explicit request.
 
+Further structured delegation follows §4.22.
 
-“Bounded” refers to authority and structured lifetime. It does not imply a fixed memory quota unless the request explicitly selects a supported quota protocol.
+No form authorizes allocation by an independent future, independent task, detached activity, or later actor turn.
+
+Structured allocation delegation is bounded by authority and structured lifetime. It does not imply a fixed memory quota unless a request explicitly selects a supported quota protocol.
 
 ### 4.21.3 Compound acceptance
 
-Task-scope forks and parallel collection authority plans support allocation requests alongside borrow requests.
+Task-scope forks and parallel collection authority plans support explicit allocation requests alongside borrow requests. Every such operation also establishes its children’s default allocation leases unless its plan selects private allocation.
 
 Before acceptance, the runtime validates together:
 
@@ -2048,7 +2072,9 @@ General task-scope use remains forbidden inside transactions. Transaction-compat
 
 ### 4.21.4 Selecting delegated allocation
 
-An allocation lease provides an operation equivalent to:
+A structured child’s default allocation lease is selected for the child’s entire execution without an explicit binding.
+
+An explicit allocation lease provides an operation equivalent to:
 
 ```smalltalk
 allocationLease allocateDuring: [
@@ -2070,9 +2096,13 @@ The binding:
 
 The lease must remain live and authorize the invoking execution.
 
-An allocation lease with redelegation depth zero is nondelegable.
+A nondelegable allocation lease permits no descendant lease. A delegable lease permits only the creation of distinct descendant leases under §4.22. Retaining or copying the ancestor’s lease never permits a descendant to select it directly.
 
-A lease with a positive accepted depth permits only the creation of distinct descendant leases under §4.22. Retaining or copying the ancestor’s lease never permits a descendant to select it directly.
+A child obtains its default allocation lease through its allocation-domain protocol, for example to establish temporary footprints under §4.23. Conceptually:
+
+```smalltalk
+AllocationDomain defaultLease
+```
 
 ### 4.21.5 Ownership and fresh-storage access
 
@@ -2098,6 +2128,12 @@ Until the grant returns:
 
 After return, the destination owner may access the surviving allocations under ordinary ownership rules.
 
+Under a default allocation lease, delegated allocation includes the ordinary blocks, exceptions, and other objects the runtime creates for the child’s execution. Activation records, process identities, and other execution state that is not ordinary storage remain runtime-protected.
+
+Such objects stay bound to the child’s execution. An ordinary block grants another process no authority over its environment (§6.8.11). An exception’s handler and resumption state end with the child.
+
+Within the fresh storage of its default allocation lease the child stores references as it does within storage it owns. A reference it stores there keeps its own restrictions: once the child terminates, storage it owned privately — regions it created or claimed — is inaccessible (Companion §1.2), and capabilities bound to it are unusable, through such references as through any other.
+
 ### 4.21.6 Compatibility with existing footprints
 
 An allocation lease grants no access to pre-existing region members.
@@ -2111,6 +2147,8 @@ The runtime must validate allocation plans against enclosing footprints:
 - a compatible exclusive grant to the same child may cover existing storage while that child separately receives fresh-storage authority;
 - a grant to another execution that would conflict with fresh allocation or access must be rejected or coordinated under the applicable grant rules;
 - a read-only grant whose protected structural contract prohibits membership growth cannot coexist with that growth.
+
+Default allocation leases are validated in the same way.
 
 For disjoint plans, each child’s fresh allocations are distinct by construction. This does not prove that their borrowed existing footprints are disjoint.
 
@@ -2131,13 +2169,13 @@ An execution permitted to read an installed reference may therefore still lack a
 
 This rule does not admit:
 
-- references to the child’s ordinary private allocations;
+- references to storage the child owns privately, including every allocation of a child with private allocation;
 - borrowed references whose lifetime would escape;
 - owner-bound capabilities disguised as ordinary data;
 - unrestricted source closures or contexts;
 - references into another ownership domain without an applicable protocol.
 
-Constructors executed under delegated allocation remain subject to these rules. A constructor cannot silently retain child-private storage in a parent-owned result.
+Constructors executed under an explicit allocation lease remain subject to these rules. Such a constructor cannot silently retain child-private storage in a parent-owned result. Under a default allocation lease, §4.21.5 governs the child’s own stores.
 
 ### 4.21.8 Ordinary failure and cancellation
 
@@ -2177,15 +2215,13 @@ Return does not change object identity, region membership, or ownership. It ends
 
 A structured operation cannot become settled while one of its allocation leases remains usable.
 
-References to surviving destination-owned allocations may be delivered to the destination owner after settlement under the ordinary structured-result rules. They do not require transfer-result publication merely because a child allocated them.
-
-References to surviving delegated allocations may also be delivered to an issuing structured execution whose live allocation lease receives authority over them under §4.22.
+References to surviving destination-owned allocations may be delivered to the invoking execution after settlement under the ordinary structured-result rules, when it may then access them: as the destination owner, or as the holder of the live allocation lease into which they consolidate under §4.22. They do not require transfer-result publication merely because a child allocated them.
 
 This is a structured result passage under an accepted authority plan, not independent sharing or ownership transfer.
 
 ### 4.21.10 Transactions
 
-Transaction-compatible parallel collections may establish allocation leases through their declared authority plans.
+Transaction-compatible parallel collections establish their callbacks’ default allocation leases and may establish explicit allocation leases through their declared authority plans.
 
 The destination region must already exist and be eligible. This facility does not permit explicit region creation, permanent application registration, or ownership transfer inside the transaction.
 
@@ -2206,7 +2242,30 @@ Runtime allocation-lease bookkeeping is not restored by copying application memo
 
 ### 4.21.11 Illustrative use
 
-The corpus supplies a combined capture, borrowing, and allocation-plan interface equivalent to:
+The corpus supplies a combined capture, borrowing, and allocation-plan interface. Under the default allocation lease, growing a borrowed graph needs only the borrow:
+
+```smalltalk
+TaskScope run: [ :scope |
+    scope
+        fork: [
+            borrowedNode child: Node new
+        ]
+        snapshotting: #(borrowedNode)
+        borrowing: {
+            BorrowRequest exclusive: childSlotFootprint
+        }.
+    scope join
+]
+```
+
+Here:
+
+- snapshot capture copies the binding’s reference, not ownership;
+- the borrow authorizes mutation of the existing receiving slot;
+- the default allocation lease makes the new node owned by the scope owner’s selected allocation domain;
+- settlement ends temporary exclusions.
+
+When the new node must belong to another region of the owner, or a quota or restriction applies, the plan carries an explicit request, which the child selects:
 
 ```smalltalk
 TaskScope run: [ :scope |
@@ -2227,21 +2286,14 @@ TaskScope run: [ :scope |
 ]
 ```
 
-Here:
-
-- snapshot capture copies the binding’s reference, not ownership;
-- the borrow authorizes mutation of the existing receiving slot;
-- the allocation lease makes the new node destination-owned;
-- settlement ends temporary exclusions.
-
-Removing the allocation plan causes `Node new` to use the child’s ordinary allocation domain. The resulting store is not thereby admissible.
+Selecting private allocation instead — `allocating: { AllocationRequest private }` — causes `Node new` to allocate in the child’s own process-owned region. The resulting store is not thereby admissible.
 
 
-## 4.22 — Bounded allocation redelegation
+## 4.22 — Allocation redelegation
 
 ### 4.22.1 Purpose and default restriction
 
-Bounded allocation redelegation supports recursive structured graph construction:
+Allocation redelegation supports recursive structured graph construction:
 
 ```text
 destination owner
@@ -2251,31 +2303,33 @@ destination owner
 
 Destination ownership is unchanged throughout.
 
-The default allocation lease has redelegation depth zero and remains nondelegable.
+A lease holder redelegates in two ways:
 
-A positive depth is an explicit owner-authorized policy. It is not inferred from lexical nesting, a planned join, destination ownership, or possession of an allocation lease.
+- a structured child it accepts while the lease is selected receives its default allocation lease beneath it (§4.3);
+- an explicit descendant request gives a structured child a further named lease beneath it (§4.22.3).
+
+Redelegation is bounded by the enclosing structured lifetimes: every descendant lease returns before its issuing lease (§4.22.6), and no lease outlives its structured operation. It is not bounded by a depth.
+
+An owner may restrict a lease as nondelegable (§4.22.2).
 
 ### 4.22.2 Owner authorization
 
-An owner-issued allocation request may specify a finite nonnegative redelegation depth.
+An owner-issued explicit allocation request may restrict its lease as nondelegable.
 
 Conceptually:
 
 ```smalltalk
-AllocationRequest
+(AllocationRequest
     into: region
-    named: #growth
-    redelegationDepth: depth
+    named: #growth) nondelegable
 ```
 
-Depth zero authorizes no descendant lease.
-
-A lease with remaining depth \(d > 0\) may issue a descendant request with remaining depth at most \(d - 1\).
+A nondelegable lease authorizes no descendant lease. Its holder’s structured children accepted while it is selected receive private allocation (§4.21.2), and an explicit descendant request through it fails before acceptance with `OwnershipError`.
 
 The owner’s authorization fixes:
 
 - the destination region and ownership domain;
-- the maximum redelegation depth;
+- whether the lease is delegable;
 - the enclosing structured lifetime;
 - applicable resource limits;
 - any additional supported restrictions.
@@ -2286,11 +2340,10 @@ Resource limits, when selected, apply according to their declared aggregate acco
 
 ### 4.22.3 Descendant requests
 
-A descendant request identifies:
+An explicit descendant request identifies:
 
-- one live issuing allocation lease;
+- one live, delegable issuing allocation lease;
 - one direct structured child of that lease’s designated execution;
-- a permitted remaining depth;
 - a name in the receiving authority plan.
 
 Conceptually:
@@ -2301,7 +2354,7 @@ AllocationRequest
     named: #growth
 ```
 
-The default descendant depth is the issuing lease’s remaining depth minus one.
+A default allocation lease established while the issuing lease is selected is a descendant lease in the same sense; it needs no request.
 
 Only the issuing lease’s designated execution may request redelegation through it.
 
@@ -2321,7 +2374,7 @@ Descendant leases use the same compound acceptance rules as other collection and
 Before acceptance, the runtime validates:
 
 1. The issuing lease is live and authorizes the issuer.
-2. Its remaining depth permits redelegation.
+2. It is delegable.
 3. The receiving execution is an eligible structured child.
 4. The destination remains eligible.
 5. The complete plan is compatible with existing grants.
@@ -2411,7 +2464,7 @@ A valid return or consolidation cannot fail for lack of bookkeeping resources.
 
 ### 4.22.9 Transactions
 
-Bounded redelegation is structured transaction-compatible only through transaction-compatible parallel collections.
+Redelegation is structured transaction-compatible only through transaction-compatible parallel collections.
 
 General task scopes remain forbidden inside transactions.
 
@@ -2451,37 +2504,26 @@ Protected fresh-storage bookkeeping remains runtime bookkeeping rather than appl
 
 The corpus must provide an executable recursive graph-construction example using descendant leases.
 
-Conceptually, an owner first accepts a root lease with sufficient finite depth. A builder then performs:
+Conceptually, a builder performs:
 
 ```smalltalk
-TreeBuilder class >> build: plan allocating: growth
-    ^ growth allocateDuring: [
-        | node children |
+TreeBuilder class >> build: plan
+    | node |
 
-        node := Node new.
-        node payload: plan payload.
-
-        children := plan children
-            parallelCollect: [ :childPlan :authority |
-                TreeBuilder
-                    build: childPlan
-                    allocating: (authority allocationNamed: #growth)
-            ]
-            allocatingFrom: growth
-            named: #growth.
-
-        node children: children.
-        node
-    ]
+    node := Node new.
+    node payload: plan payload.
+    node children: (plan children
+        parallelCollect: [ :childPlan |
+            TreeBuilder build: childPlan
+        ]).
+    ^ node
 ```
 
-Here, the illustrative collection convenience establishes one descendant allocation request per callback.
+Invoked by the destination owner, every callback allocates under a default allocation lease in the owner’s selected allocation domain; invoked by a callback, under a default allocation lease beneath that callback’s own. No allocation plan is written.
 
 The example assumes:
 
 - `plan` and its payloads satisfy callback input boundaries;
-- the root policy permits the required depth;
-- every callback explicitly selects its own allocation lease;
 - result assembly uses the invoking execution’s selected allocation domain;
 - descendant grants return before their results become usable by the parent builder.
 
@@ -2491,143 +2533,9 @@ The resulting nodes and result collections belong to the destination region thro
 
 The corpus must also demonstrate:
 
-- depth exhaustion rejected before child acceptance;
+- the same construction into another region of the owner, through an explicit root lease and explicit descendant requests;
 - ordinary partial progress after failure;
 - the corresponding transactional rollback behavior.
-
-## 4.22.12 — Choosing and exhausting a delegation bound
-
-### 4.22.12.1 Meaning of the bound
-
-The redelegation-depth limit bounds the number of allocation-lease delegation edges below the accepted lease.
-
-It does not bound:
-
-- recursive synchronous calls;
-- object-graph depth;
-- the number of allocations;
-- sibling count;
-- total memory consumption.
-
-Those quantities require separate resource policies.
-
-A depth-zero lease may still allocate, use its existing fresh storage, establish temporary footprints, and perform permitted local synchronous computation.
-
-It cannot issue another allocation lease.
-
-### 4.22.12.2 Choosing the bound
-
-The corpus must demonstrate at least two policies:
-
-1. **Known-depth policy** — the caller authorizes a finite bound derived from known input structure.
-2. **Parallelism-budget policy** — the caller authorizes a chosen finite delegation depth even when the eventual graph depth is unknown.
-
-The second policy permits recursive local construction below the delegation limit.
-
-The owner is not required to know the eventual graph depth merely to authorize a finite amount of structured allocation delegation.
-
-The minimum protocol does not extend an accepted lease’s depth in place.
-
-### 4.22.12.3 Inspection
-
-A live allocation lease provides a protected operation equivalent to:
-
-```smalltalk
-growth remainingRedelegationDepth
-```
-
-Only its designated execution may use this operation.
-
-It returns the accepted remaining depth without granting any new authority.
-
-The depth does not decrease merely because siblings are created. Each descendant receives its own permitted depth under §4.22.2.
-
-Resource quotas remain subject to aggregate accounting.
-
-### 4.22.12.4 Exhaustion
-
-An attempt to request a descendant lease beyond the accepted depth signals a distinguishable:
-
-```text
-AllocationDelegationDepthExceeded
-```
-
-condition.
-
-It is not reported as memory exhaustion.
-
-The failure occurs before acceptance of any child or lease belonging to the failed compound operation.
-
-It does not invalidate the issuer’s existing lease or undo prior ordinary effects.
-
-If the request occurs inside a transaction, ordinary transaction exception and rollback rules apply.
-
-Failure to accept a new plan must not cancel or roll back unrelated children previously accepted by another operation.
-
-### 4.22.12.5 Explicit local fallback
-
-The corpus provides an explicit programming pattern equivalent to:
-
-```smalltalk
-TreeBuilder class >> build: plan allocating: growth
-    ^ growth allocateDuring: [
-        | node children |
-
-        node := Node new.
-        node payload: plan payload.
-
-        children := growth remainingRedelegationDepth = 0
-            ifTrue: [
-                plan children collect: [ :childPlan |
-                    self buildLocally: childPlan
-                ]
-            ]
-            ifFalse: [
-                plan children
-                    parallelCollect: [ :childPlan :authority |
-                        TreeBuilder
-                            build: childPlan
-                            allocating:
-                                (authority allocationNamed: #growth)
-                    ]
-                    allocatingFrom: growth
-                    named: #growth
-            ].
-
-        node children: children.
-        node
-    ]
-```
-
-Here, `buildLocally:` is an ordinary synchronous recursive builder that creates no structured child and inherits the caller’s selected allocation domain.
-
-The branch is an application decision made before acceptance of the alternative operation.
-
-It does not convert an accepted parallel collection into a local loop.
-
-### 4.22.12.6 Semantic differences
-
-The local branch executes in the invoking logical process.
-
-The parallel branch creates distinct logical callback processes and, inside a transaction, distinct closed child transactions.
-
-The branches therefore need not be equivalent for code observing:
-
-- process identity;
-- dynamic context;
-- handler boundaries;
-- non-local-return behavior;
-- child rollback;
-- structured failure aggregation.
-
-The corpus must explain these differences.
-
-A scheduler’s decision to execute parallel callbacks on one worker is not this fallback. Physical serialization must still preserve the accepted logical callback structure.
-
-A convenience “parallel-or-local” operation may be provided only if it publishes the branch-selection and process-identity contract and selects the branch before child acceptance.
-
-The baseline does not silently retry an already accepted parallel operation as local execution after failure.
-
 
 ## 4.23 — Lease-scoped fresh-storage footprints
 
@@ -2668,6 +2576,8 @@ It does not authorize:
 - independent borrowing or independent activity creation.
 
 An accepted restriction may further limit temporary borrowing. It cannot enlarge the lease’s footprint, permissions, or lifetime.
+
+A structured child’s default allocation lease provides this authority as an explicit lease does.
 
 ### 4.23.3 Eligible storage
 
@@ -3290,6 +3200,8 @@ An ordinary block contained in an argument, result, collection, or captured vari
 
 It is not recursively cloned merely because its representation is closure-like.
 
+An ordinary block remains bound to the logical process that created it. Another process holding a reference to it — for example, an invoking execution that received a structured child’s surviving allocations (§4.21.5) — gains no authority over its environment. Evaluated there, a block whose environment includes a mutable lexical cell signals `OwnershipError` before its body begins; a block whose captures are immutable bindings runs with the evaluating process’s own authority, and a non-local return from it signals `CannotReturn`.
+
 The baseline provides the restricted safe-callable protocol in §6.9. Conversion to a safe callable is explicit and validates a new protected callable representation.
 
 An ordinary block does not acquire that protocol merely because:
@@ -3653,8 +3565,8 @@ The following rules apply to the protocols in §4.11–§4.20:
 | Allocation request | Descriptive only; grants no allocation or access authority |
 | Allocation lease | Usable only by its designated structured execution and within its accepted lifetime |
 | Safe callable | Repeated passage under its protected protocol; invocation uses the caller’s process and authority |
-| Redelegable allocation lease | No ordinary independent passage; only its designated execution may issue eligible descendant requests |
-| Descendant allocation result | May return through the accepted structured authority plan after settlement and required authority consolidation 
+| Delegable allocation lease | No ordinary independent passage; only its designated execution may issue eligible descendant requests |
+| Delegated allocation of a structured child | May return to the invoking execution through structured result passage after settlement and required authority consolidation |
 | Temporary fresh-storage footprint | Descriptive only; usable solely through its live issuing lease and accepted structured borrow plan |
 
 A safe callable’s admissibility does not make its invocation arguments or results independently shareable.
@@ -4507,8 +4419,8 @@ Distinct positions do not prove disjoint mutable footprints.
 Result assembly uses a declared boundary protocol:
 
 - shareable results may be retained directly;
-- references valid for the invoking owner may return after settlement;
-- newly child-owned mutable results require an explicit transfer-result collection protocol.
+- references valid for the invoking execution may return after settlement, including references to the callback’s default or descendant-lease allocations;
+- mutable results a callback allocated privately require an explicit transfer-result collection protocol.
 
 Ordinary collection completion does not silently share child-owned storage.
 
@@ -4516,7 +4428,7 @@ The ordinary result collection is allocated in the invoking execution’s author
 
 If that domain is selected through an allocation lease, result-collection allocation participates in that lease’s fresh-storage grant.
 
-References returned through bounded allocation redelegation are admissible only after the required settlement, authority consolidation, and outcome establishment. They are not newly child-owned results requiring transfer, because destination ownership existed from allocation onward.
+References to a callback’s delegated allocations are admissible only after the required settlement, authority consolidation, and outcome establishment. They are not newly child-owned results requiring transfer, because destination ownership existed from allocation onward.
 
 
 ### 11.5 Non-local returns
@@ -4607,7 +4519,7 @@ An API intentionally exposing semantic batches must be a separately specified op
 
 ### 11.9.1 Purpose and required operation
 
-The baseline provides a distinct collection operation for returning newly child-owned mutable results:
+The baseline provides a distinct collection operation for returning newly child-owned mutable results — the allocations of callbacks with private allocation, or results that must become separately owned units:
 
 ```smalltalk
 widgets := items parallelCollectTransfer: [ :item |
@@ -5325,7 +5237,7 @@ The minimum ownership protocol’s transaction classifications are normative. Al
 
 A transaction-compatible borrow is not an external ownership transfer. Its runtime bookkeeping must nevertheless be settled before rollback restores authority.
 
-Bounded allocation delegation is structured transaction-compatible only through the collection machinery of §4.21.10.
+Structured allocation delegation, default or explicit, is structured transaction-compatible only through the collection machinery of §4.21.10.
 
 It does not permit region creation, ownership adoption, transfer publication, or descriptor-changing code modification inside a transaction.
 
@@ -7424,7 +7336,7 @@ Before compound acceptance, the runtime must secure sufficient capacity for the 
 |---|---|
 | Accepted logical children | Child identity or derivation record, lifecycle state, terminal-outcome slot, cancellation linkage, settlement linkage |
 | Borrow leases | Footprint and principal association, grant state, mandatory-return linkage |
-| Allocation leases | Destination, principal, depth and quota association, fresh-storage bookkeeping, parent/child return linkage |
+| Allocation leases | Destination, principal, delegation and quota association, fresh-storage bookkeeping, parent/child return linkage |
 | Temporary footprints | Location and layout description, lifetime linkage, invalidation state |
 | Transfer endpoints | Target domain, endpoint state, escrow/disposition linkage, terminal reporting state |
 | Cancellation | Persistent request state and delivery/settlement continuation |
@@ -7443,7 +7355,7 @@ An all-at-once plan must establish a finite child count and finite initial autho
 
 A dynamic scope may accept children incrementally. Each fork has its own admission check.
 
-A finite redelegation depth does not bound lease-tree width. Each descendant-lease acceptance must therefore secure its own node and settlement capacity.
+Lease trees are bounded by structured lifetimes, not in width or depth. Each descendant-lease acceptance — every default allocation lease included — must therefore secure its own node and settlement capacity.
 
 Fresh allocations that extend a lease footprint must secure required membership and reclamation bookkeeping as part of allocation acceptance.
 
@@ -8033,7 +7945,7 @@ The corpus must distinguish:
 - ordinary blocks versus safe-callable handles;
 - immutable callable templates versus invocation-private mutable capture cells;
 - callable shareability versus execution purity;
-- default nondelegable allocation leases versus explicitly authorized bounded redelegation;
+- default allocation leases versus explicit allocation requests, private allocation, and nondelegable leases;
 - destination ownership versus temporary descendant access authority;
 - typed reconstructed exceptions versus descriptive failure records;
 - exception behavior replacement versus escape-schema evolution.
@@ -8125,8 +8037,8 @@ The corpus must additionally document, with executable examples:
 9. Rejection of an ordinary captured block despite snapshot capture of its binding.
 10. Independent invocation-private cells initialized from one safe-callable template.
 11. Shared callable state expressed through an explicit shared capability.
-12. Recursive graph construction through bounded descendant allocation leases.
-13. Depth exhaustion without partial child or lease acceptance.
+12. Recursive graph construction through descendant allocation leases.
+13. *Withdrawn (revision of 2026-10-19): allocation redelegation has no depth bound.*
 14. Ordinary recursive-construction failure preserving partial progress.
 15. Transactional recursive-construction failure discarding the corresponding allocation graph.
 16. A domain-specific exception retaining its class and supported payload through typed reconstruction.
@@ -8140,9 +8052,10 @@ The corpus must additionally document, with executable examples:
 24. A later transactional candidate failure delayed by predecessor validation.  
 25. Ordered aggregation with schedule-dependent failure membership.  
 26. The transaction-order/access-authority counterexample in §20.13.  
-27. Known-depth and parallelism-budget allocation policies.  
-28. Explicit local construction after allocation redelegation depth is exhausted.  
-29. Minimal safe failure delivery and authority return under allocator exhaustion.
+27. *Withdrawn (revision of 2026-10-19): allocation redelegation has no depth bound.*  
+28. *Withdrawn (revision of 2026-10-19): allocation redelegation has no depth bound.*  
+29. Minimal safe failure delivery and authority return under allocator exhaustion.  
+30. Graph growth under a structured child’s default allocation lease, without an allocation plan.
 
 ## 34. Implementation sequence
 
@@ -8321,7 +8234,7 @@ Conformance testing must additionally cover:
 - borrowing a slot without allocation delegation rejecting insertion of a child-private object;
 - delegated allocation preserving destination ownership and stable object identity;
 - synchronous constructor calls inheriting the selected allocation domain;
-- unrelated child allocations retaining ordinary child ownership;
+- allocations outside an explicit lease binding following the child’s default allocation lease;
 - constructor attempts to retain child-private references being rejected before the invalid store;
 - allocation-lease establishment failing without partially accepting children or borrows;
 - fresh-storage exclusions remaining effective through retained aliases;
@@ -8331,7 +8244,12 @@ Conformance testing must additionally cover:
 - child transaction failure discarding delegated allocations and installed references;
 - failure export rejecting references to discarded delegated allocations;
 - cancellation returning allocation authority only after settlement;
-- transaction-local allocation conflicts receiving transparent external coordination.
+- transaction-local allocation conflicts receiving transparent external coordination;
+- a structured child’s default allocations belonging to the invoking execution’s selected allocation domain from allocation onward;
+- the invoking execution reaching a child’s surviving default allocations, as results or through installed references, only after the child’s settlement;
+- private allocation keeping a child’s allocations in its own process-owned region;
+- children accepted while a nondelegable lease is selected receiving private allocation;
+- a block created under a default allocation lease giving another process no authority over its mutable cells.
 
 ### Outcome observation
 
@@ -8402,8 +8320,6 @@ Required interaction tests additionally include further:
 - allocation-lease consolidation not preserving descendant temporary descriptors;
 - transactional candidate failure not causing early sibling cancellation;
 - aggregation order remaining stable while failure membership varies;
-- finite allocation depth not being mistaken for a memory or child-count quota;
-- explicit local fallback preserving the distinction from logical parallel callbacks;
 - every exhaustion scenario in §27.6.10.
 
 ### Safe callables
@@ -8426,8 +8342,8 @@ Required interaction tests additionally include further:
 
 ### Recursive allocation delegation
 
-- depth-zero leases rejecting redelegation;
-- descendant leases decreasing the remaining depth;
+- nondelegable leases rejecting descendant requests before acceptance;
+- children accepted while a lease is selected receiving default allocation leases beneath it;
 - copied source leases remaining unusable by descendants;
 - compound acceptance failure establishing no partial descendant authority;
 - descendants receiving no access to ancestor fresh storage without a separate grant;
@@ -8505,17 +8421,17 @@ A full baseline implementation provides:
 19. Safe conditional provisional execution.
 20. Eventual Level 0 advancement and baseline scheduler service.
 21. Logical reflection without access to discarded execution authority.
-22. Bounded structured allocation delegation with destination ownership from allocation onward.
+22. Structured allocation delegation by default, with destination ownership from allocation onward.
 23. Boundary-safe terminal-outcome observation without mandatory producer-outcome control delivery.
 24. Non-reentrant actor composition rules distinguishing waits from later turns.
 25. Reflective distinction between value behavior editing and descriptor evolution.
 26. A runtime-protected safe-callable facility with validated capture templates and synchronous caller-process invocation.
-27. Explicitly authorized, depth-bounded allocation redelegation with mandatory descendant settlement and unchanged destination ownership.
+27. Allocation redelegation within structured lifetimes, with mandatory descendant settlement and unchanged destination ownership.
 28. Declarative application exception escape schemas with trusted encoding, explicit omissions, bounded causal data, and safe reconstruction.
 29. An irrevocable ordinary-publication prefix with valid suffix recovery and no repetition or retraction of published effects.  
 30. Explicit separation of lifecycle observation, cancellation, scheduling, and identity-only authority.  
 31. Lease-scoped temporary footprints for structured initialization of delegated fresh storage.  
-32. Programmer-visible allocation-depth exhaustion and explicitly selected local fallback.  
+32. Private allocation and nondelegable leases confining structured allocation authority.  
 33. Capacity-accounted acceptance, mandatory settlement, and minimal safe reporting under resource exhaustion.
 
 
@@ -8548,7 +8464,7 @@ ManyTalk does not promise:
 - automatic conversion or recursive cloning of ordinary closures passed as data;
 - purity or deterministic behavior merely because a callable is shareable;
 - preservation of mutable capture assignments between safe-callable invocations;
-- allocation redelegation without explicit owner authorization;
+- allocation delegation to independent activities or beyond the enclosing structured lifetime;
 - access to ancestor or sibling storage merely because allocation leases share a destination;
 - preservation of an original exception’s identity, arbitrary graph, or resumable signal point across a restricted boundary;
 - successful export of every runtime payload merely because its exception class has a registered schema.
@@ -8560,7 +8476,7 @@ ManyTalk additionally does not promise:
 - that transactional outcome ordering overrides an accepted borrow plan;
 - bounded fail-fast latency for ordered transactional collections;
 - a deterministic failure set merely because aggregation order is defined;
-- that a finite allocation redelegation depth bounds memory consumption or sibling count;
+- that structured allocation delegation bounds memory consumption without an explicit quota;
 - that physical sequential scheduling removes required logical child processes;
 - successful application cleanup allocation after runtime settlement resources have been reserved;
 - complete diagnostic detail when bounded failure reporting is exhausted.

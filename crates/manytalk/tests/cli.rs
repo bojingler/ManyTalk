@@ -80,7 +80,7 @@ fn build_inspect_verify_the_corpus() {
     assert!(out.contains("with sources"), "{out}");
     assert!(out.contains("boot:             done"), "{out}");
     assert!(
-        out.contains("well-known classes: 74 of 74 present"),
+        out.contains("well-known classes: 73 of 73 present"),
         "{out}"
     );
     assert!(out.contains("segment 2 (heap)"), "{out}");

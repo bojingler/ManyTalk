@@ -86,12 +86,16 @@ ReductionTest >> testAnIntermediateMustCrossToItsConsumer [
 
 { #category : #tests }
 ReductionTest >> testTheRootMustCrossToTheInvoker [
-	"F.6: the final value passes validate_result as a collection's result does."
-	| failure |
-	failure := [ #(1) parallelReduceFixed: [ :a :b | OrderedCollection new ] initial: 0 ]
+	"F.6: the final value passes validate_result as a collection's result does: under private
+	allocation (§4.21.2) a child-owned mutable root fails the reduction, under the default
+	allocation lease (§4.3; ADR-018 A9.1) it reaches the invoker."
+	| failure root |
+	failure := [ #(1) parallelReduceFixed: [ :a :b | OrderedCollection new ] initial: 0 under: AllocationRequest private ]
 		on: ReductionFailure
 		do: [ :f | f return: f ].
-	self assert: #BoundaryViolation equals: failure failures first className
+	self assert: #BoundaryViolation equals: failure failures first className.
+	root := #(1) parallelReduceFixed: [ :a :b | OrderedCollection new add: b; yourself ] initial: 0.
+	self assert: #(1) equals: root asArray
 ]
 
 { #category : #tests }

@@ -53,6 +53,44 @@ impl Selection {
     }
 }
 
+/// A structured child's default allocation lease (§4.3, §4.21.2; ADR-018 A9.1): where its fresh
+/// storage hangs — fixed by its operation's acceptance from the invoker's selection — and, once
+/// its first allocation in its default domain created it from the child's tag credit, the fresh
+/// subdivision itself (kind `Default(pid)`). It has no lease index: the tables know it by its
+/// holder.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct DefaultLease {
+    /// The destination region.
+    pub region: RegionId,
+    /// The subdivision the fresh one hangs under: the region's root, the issuing explicit
+    /// lease's fresh subdivision, or the invoker's own default subdivision.
+    pub parent: SubdivisionId,
+    /// The explicit allocation lease it descends from, whose return waits for it, if any.
+    pub lease: Option<LeaseIdx>,
+    /// The lease carrying the quota the program's allocations charge (ADR-018 C.6), if any.
+    pub quota: Option<LeaseIdx>,
+    /// The fresh subdivision, `None` until it is needed (lazy, like a home region, G.3).
+    pub sub: Option<SubdivisionId>,
+}
+
+impl DefaultLease {
+    /// A default allocation lease under `parent` of `region`, not yet materialised.
+    pub const fn under(
+        region: RegionId,
+        parent: SubdivisionId,
+        lease: Option<LeaseIdx>,
+        quota: Option<LeaseIdx>,
+    ) -> DefaultLease {
+        DefaultLease {
+            region,
+            parent,
+            lease,
+            quota,
+            sub: None,
+        }
+    }
+}
+
 /// The authority a logical process executes with (ADR-002 `AuthorityContext`): its home, its
 /// allocation selections, the leases it holds (ADR-018 B.2) and the two per-operation caches,
 /// which the quiescence handshake (M2), a grant's acceptance by this process as issuer and a
@@ -73,8 +111,13 @@ pub struct AuthorityContext {
     /// earlier actor whose reclaimed slot the turn's actor reuses (ADR-017 amendment "M4 slice
     /// 0").
     pub actor: Option<ActorId>,
-    /// The process's own region and root subdivision (§4.3 default allocation).
+    /// The process's own region and root subdivision (§4.3 default allocation of a root, an
+    /// independent child, a turn and a structured child with private allocation).
     pub home: Selection,
+    /// A structured child's default allocation lease (§4.3; ADR-018 A9.1), `None` for every
+    /// other process: when present it, not `home`, is the process's default allocation domain,
+    /// and the process has no home region of its own.
+    pub default: Option<DefaultLease>,
     /// Selected allocation domains, innermost last (`allocateDuring:`, §4.12.2).
     pub alloc_stack: Vec<Selection>,
     /// The leases the process holds (ADR-018 B.2): borrows and allocation leases its accepted
@@ -100,6 +143,7 @@ impl AuthorityContext {
             pid,
             actor: None,
             home: Selection::region(region, subdivision),
+            default: None,
             alloc_stack: Vec::new(),
             leases: Vec::new(),
             cache_rd: [EMPTY; CACHE_WAYS],
@@ -185,6 +229,19 @@ impl AuthorityContext {
                 None => self.alloc_stack.push(s),
             },
         }
+    }
+
+    /// Whether `tag` is fresh storage of a lease the process holds now — its default allocation
+    /// lease's, or the selected allocation lease's (ADR-018 A9.1, C.2) —, which no region seal
+    /// can reach while the lease lives (C.8): the allocation path skips the sealed lookup for it.
+    pub fn holds_fresh_tag(&self, tag: Tag) -> bool {
+        self.default
+            .and_then(|default| default.sub)
+            .is_some_and(|sub| sub.tag() == tag)
+            || self
+                .alloc_stack
+                .last()
+                .is_some_and(|selection| selection.lease.is_some() && selection.tag() == tag)
     }
 
     /// Whether an explicit selection is active (`AllocationDomain current` answers non-nil).

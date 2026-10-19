@@ -168,6 +168,9 @@ pub enum SubdivisionKind {
     /// The fresh-storage footprint of an allocation lease (§4.21.5; ADR-018 C.1), under the
     /// [`LeaseIdx`] the ledger's record and the grant entry share (A.1).
     Fresh(LeaseIdx),
+    /// The fresh storage of the default allocation lease of the structured child `pid` (§4.3,
+    /// §4.21.2; ADR-018 A9.1), which has no lease index: the tables know it by its holder.
+    Default(mt_core::Pid),
 }
 
 /// A subdivision of a region: the unit of ownership tagging.
@@ -187,6 +190,10 @@ pub struct Subdivision {
     /// Whether the registration is still valid (an unregistered subdivision keeps its tag but
     /// grants nothing narrower than its parent).
     pub valid: bool,
+    /// How many of `children` retired since the list was last compacted (ADR-018 A9.1: a
+    /// retired default subdivision leaves its parent's list lazily, so retiring stays O(1)
+    /// amortised).
+    pub retired_children: u32,
 }
 
 /// The region a retired subdivision belongs to: none (ADR-017 H). A tag of a saved image that no
@@ -443,11 +450,17 @@ impl Bits {
     }
 }
 
-/// A live region with its `RegionControl` object (`Oop::NULL` when none exists), a GC root.
+/// A live region with its `RegionControl` object (`Oop::NULL` when none exists), a GC root, and
+/// the number of structured operations' default allocation leases that live with it as their
+/// destination (ADR-018 A9.1: one per fork child and one per collection or reduction, counted at
+/// acceptance and discounted when the child settles or the operation ends; atomic, so the read
+/// lock suffices). While it is positive the region neither retires, nor becomes a transfer
+/// unit, nor is lent whole.
 #[derive(Debug)]
 struct RegionEntry {
     region: Region,
     control: Oop,
+    default_leases: AtomicU32,
 }
 
 /// The authority tables: regions, subdivisions and footprints, held by id in maps (ADR-018
@@ -565,6 +578,7 @@ impl AuthorityTables {
                     escrow: None,
                 },
                 control: Oop::NULL,
+                default_leases: AtomicU32::new(0),
             },
         );
         region
@@ -631,6 +645,7 @@ impl AuthorityTables {
                 kind,
                 range_grants: 0,
                 valid: true,
+                retired_children: 0,
             },
         );
         if let Some(p) = parent {
@@ -650,6 +665,79 @@ impl AuthorityTables {
         if let Some(s) = self.subdivisions.get_mut(&parent.0) {
             s.children.reserve(n);
         }
+    }
+
+    /// Counts `n` default allocation leases whose destination is `region` (ADR-018 A9.1), at
+    /// their acceptance; `false` for a region that does not live.
+    pub fn add_default_leases(&self, region: RegionId, n: u32) -> bool {
+        match self.regions.get(&region.0) {
+            Some(entry) => {
+                entry.default_leases.fetch_add(n, Ordering::AcqRel);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Discounts one default allocation lease of `region` (ADR-018 A9.1; allocation-free), when
+    /// its child settles or its operation ends.
+    pub fn end_default_lease_of(&self, region: RegionId) {
+        if let Some(entry) = self.regions.get(&region.0) {
+            let mut n = entry.default_leases.load(Ordering::Acquire);
+            while n > 0 {
+                match entry.default_leases.compare_exchange_weak(
+                    n,
+                    n - 1,
+                    Ordering::AcqRel,
+                    Ordering::Acquire,
+                ) {
+                    Ok(_) => break,
+                    Err(actual) => n = actual,
+                }
+            }
+        }
+    }
+
+    /// How many default allocation leases live with `region` as their destination (A9.1).
+    pub fn default_lease_count(&self, region: RegionId) -> u32 {
+        self.regions
+            .get(&region.0)
+            .map_or(0, |entry| entry.default_leases.load(Ordering::Acquire))
+    }
+
+    /// Retires the subdivision `sub` with every subdivision beneath it (ADR-018 A9.1, G.3): their
+    /// records leave the tables, each tag keeping the bits of its region's kind — `actor` for an
+    /// actor's region — so no verdict changes, and `sub` leaves its parent's list of children
+    /// lazily (the list is compacted in place once half of it has retired). Runs in a retirement
+    /// batch, outside every settlement. Answers how many subdivisions retired.
+    pub(crate) fn retire_subtree(&mut self, sub: SubdivisionId, actor: bool) -> usize {
+        let Some(parent) = self.subdivisions.get(&sub.0).map(|s| s.parent) else {
+            return 0;
+        };
+        let mut retired = 0;
+        let mut stack = vec![sub];
+        while let Some(s) = stack.pop() {
+            if let Some(record) = self.subdivisions.remove(&s.0) {
+                stack.extend(record.children);
+                self.actor_tags.set(s.0, actor);
+                retired += 1;
+            }
+        }
+        if let Some(p) = parent {
+            let compact = self.subdivisions.get_mut(&p.0).and_then(|record| {
+                record.retired_children += 1;
+                (record.retired_children as usize * 2 > record.children.len())
+                    .then(|| std::mem::take(&mut record.children))
+            });
+            if let Some(mut children) = compact {
+                children.retain(|c| self.subdivisions.contains_key(&c.0));
+                if let Some(record) = self.subdivisions.get_mut(&p.0) {
+                    record.children = children;
+                    record.retired_children = 0;
+                }
+            }
+        }
+        retired
     }
 
     /// The region record.
@@ -958,6 +1046,7 @@ impl AuthorityTables {
                         escrow: None,
                     },
                     control: Oop::NULL,
+                    default_leases: AtomicU32::new(0),
                 },
             );
             self.next_region += 1;

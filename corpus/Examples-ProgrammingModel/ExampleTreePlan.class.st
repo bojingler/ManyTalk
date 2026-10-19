@@ -3,8 +3,8 @@ callback input boundaries'): a value with a payload and the plans of the childre
 read-only Array (Array >> asReadOnlyCopy, ADR-018 F.7), so a plan is deeply shareable when its
 payloads are and crosses into every callback as an input. payload:children: and leaf: build one;
 height:fanOut: answers a complete tree of that height and fan-out with payloads numbered in
-preorder, which examples 12, 27 and 28 build. height counts the edges of the longest path from
-the root, the depth a known-depth policy grants (§4.22.12.2); nodeCount counts the nodes."
+preorder, which example 12 builds. height counts the edges of the longest path from the root;
+nodeCount counts the nodes."
 Class {
 	#name : #ExampleTreePlan,
 	#superclass : #ValueObject,

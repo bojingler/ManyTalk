@@ -320,13 +320,14 @@ impl Interpreter {
     }
 
     /// The tag fresh application allocations of `process` receive right now (ADR-018 A.7): a
-    /// dispatch on the current selection — the default domain to [`home_tag`](Self::home_tag),
-    /// which creates a child's region lazily (G.3, WS-A7), an explicit region to its
+    /// dispatch on the current selection — the default domain to
+    /// [`default_tag`](Self::default_tag), a structured child's default allocation lease or the
+    /// home region, either created lazily (A9.1, G.3, WS-A7), an explicit region to its
     /// subdivision's tag, an allocation lease to the lease branch, the fresh subdivision's tag,
     /// whose quota [`alloc`](Self::alloc) charges (C.2, C.6, WS-A8).
     pub fn alloc_tag(&self, process: &mut Process) -> Result<Tag, AllocFault> {
         match process.authority.alloc_stack.last().copied() {
-            None => self.home_tag(process),
+            None => self.default_tag(process),
             Some(selection @ Selection { lease: None, .. }) => Ok(selection.tag()),
             Some(
                 selection @ Selection {
@@ -436,7 +437,9 @@ impl Interpreter {
         self.alloc(
             heap,
             process,
-            AllocRequest::pointers(class, len).with_tag(tag),
+            AllocRequest::pointers(class, len)
+                .with_tag(tag)
+                .for_runtime(),
         )
     }
 
@@ -489,7 +492,8 @@ impl Interpreter {
             AllocRequest::bytes(class, bytes.len())
                 .in_branch(Branch::Value)
                 .with_tag(tag)
-                .in_class(alloc_class),
+                .in_class(alloc_class)
+                .for_runtime(),
         )?;
         heap.set_bytes(oop, bytes);
         self.values

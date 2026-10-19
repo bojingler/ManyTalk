@@ -258,7 +258,7 @@ CapturePlan >> asStructuredPlanFor: anOperation [
 	the cell itself snapshotted. The runtime validates the rest at the operation's compound
 	acceptance: footprints, authority, overlaps, live grants, the number of footprints of an
 	exclusiveEach: (B.3)."
-	| sequentials |
+	| sequentials leases |
 	(#(#fork #forkAll #collection) includes: anOperation) ifFalse: [
 		^ InvalidArgument signal: 'a structured operation is #fork, #forkAll or #collection, not ', anOperation printString ].
 	borrowing do: [ :each |
@@ -272,12 +272,16 @@ CapturePlan >> asStructuredPlanFor: anOperation [
 	(anOperation ~~ #collection and: [ sequentials notEmpty ]) ifTrue: [
 		^ InvalidArgument signal: 'sequential: lends to the invocations of a parallel collection or reduction in input order' ].
 	sequentials size > 1 ifTrue: [ ^ InvalidArgument signal: 'a plan lends sequentially at most once' ].
-	"Its allocation requests (ADR-018 C.1; WS-A8): AllocationRequests, under names unique in the
-	plan, since a child finds its leases by name (ChildAuthority >> allocationNamed:)."
+	"Its allocation requests (ADR-018 C.1, A9.2; WS-A8): AllocationRequests, under names unique in
+	the plan, since a child finds its leases by name (ChildAuthority >> allocationNamed:), and
+	AllocationRequest private at most once."
 	allocating do: [ :each |
 		(each isKindOf: AllocationRequest) ifFalse: [
 			^ InvalidArgument signal: 'a plan allocates with AllocationRequests, not ', each printString ] ].
-	(allocating collect: [ :each | each name ]) asSet size = allocating size ifFalse: [
+	leases := allocating reject: [ :each | each isPrivate ].
+	allocating size - leases size > 1 ifTrue: [
+		^ InvalidArgument signal: 'a plan names AllocationRequest private at most once (§4.21.2)' ].
+	(leases collect: [ :each | each name ]) asSet size = leases size ifFalse: [
 		^ InvalidArgument signal: 'the allocation requests of a plan have distinct names (ADR-018 C.1)' ].
 	^ self
 ]

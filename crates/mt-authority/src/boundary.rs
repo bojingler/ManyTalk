@@ -328,15 +328,20 @@ impl BoundaryKinds {
     }
 }
 
-/// What a structured validation admits beyond its recipient's verdicts (ADR-018 B.4).
+/// What a structured validation admits beyond its recipient's verdicts (ADR-018 B.4), and where
+/// an admitted reference goes (A9.1: the default allocation leases it escapes from are marked).
 #[derive(Clone, Copy)]
 enum Extra<'a> {
     /// Nothing more.
     None,
-    /// [`validate_result`]: storage a live grant held by this pid covers.
+    /// [`validate_result`]: storage a live grant held by this pid covers, or its own default
+    /// allocation lease's storage; the reference goes to that invoker.
     Borrowed(u64),
     /// [`validate_structured`]: storage in a footprint of the accepted plan.
     Plan(&'a [CoveredFootprint]),
+    /// [`validate_store_into`]: nothing more; the reference goes into storage of this
+    /// subdivision.
+    Store(crate::tables::SubdivisionId),
 }
 
 /// Whether `extra` admits the identity object `oop` (tagged `tag`): its storage lies in what the
@@ -351,17 +356,33 @@ fn extra_admits(
     extra: Extra<'_>,
 ) -> bool {
     match extra {
-        Extra::None => false,
+        Extra::None | Extra::Store(_) => false,
         Extra::Borrowed(pid) => {
             let hash = heap.ident_hash(oop);
             tables
                 .grants_held_by(pid)
                 .any(|g| tables.grant_covers_object(g, tag, oop, hash))
+                || tables.default_covers(mt_core::Pid(pid), crate::tables::SubdivisionId(tag.0))
         }
         Extra::Plan(coverage) => coverage.iter().any(|covered| {
             footprint_holds(heap, tables, covered.footprint, covered.target, oop, tag)
         }),
     }
+}
+
+/// Marks the default allocation leases an admitted identity object tagged `tag` escapes from
+/// (ADR-018 A9.1): for a result, those beneath the invoker's own default storage — or every one
+/// on the object's chain when the invoker has none —; for a store, those beneath the target
+/// storage's chain. A plan's coverage passes storage to a structured child, which settles before
+/// the storage's holder: no escape.
+fn note_escape(tables: &AuthorityTables, tag: Tag, extra: Extra<'_>) {
+    let target = match extra {
+        Extra::Plan(_) => return,
+        Extra::None => None,
+        Extra::Borrowed(pid) => tables.default_sub_of(mt_core::Pid(pid)),
+        Extra::Store(target) => Some(target),
+    };
+    tables.note_escape(tag, target);
 }
 
 /// Whether the storage of `oop` (tagged `tag`) lies in footprint `id` (§4.13.1): a subregion or a
@@ -455,6 +476,7 @@ fn classify(
     }
     // A structured validation's coverage (ADR-018 B.4): borrowed storage, plan footprints.
     if extra_admits(heap, tables, oop, tag, extra) {
+        note_escape(tables, tag, extra);
         return Ok(Next::Stop);
     }
     // 5. The owning domain decides.
@@ -466,6 +488,7 @@ fn classify(
         && owner == d
         && matches!(d, Domain::Process(_) | Domain::Actor(_))
     {
+        note_escape(tables, tag, extra);
         return Ok(Next::Stop);
     }
     match domain {
@@ -540,6 +563,40 @@ pub fn validate(
         recipient,
         mode,
     )
+}
+
+/// [`validate`] for a store under a lease into storage tagged `target` (ADR-018 B.4 step 5, F.4):
+/// `Recipient::Owner(domain)`, and the default allocation leases an admitted identity object
+/// escapes from are marked (A9.1). Allocates nothing on the heap.
+pub fn validate_store_into(
+    heap: &Heap,
+    tables: &crate::shared_tables::SharedTables,
+    value: Oop,
+    domain: Domain,
+    target: Tag,
+) -> Result<(), Violation> {
+    if heap.is_reference_free(value) {
+        return Ok(());
+    }
+    let tables = tables.read();
+    let kinds = tables.boundary_kinds();
+    let recipient = Recipient::Owner(domain);
+    walk(
+        heap,
+        &tables,
+        kinds,
+        value,
+        recipient,
+        Mode::RepeatedSharing,
+        Extra::Store(crate::tables::SubdivisionId(target.0)),
+    )
+    .map_err(|violation| {
+        if kinds.is_plan_element(heap, value) {
+            Violation::PlanUnderLease
+        } else {
+            violation
+        }
+    })
 }
 
 /// [`validate`] over plain tables and an explicit class table (the engine proper). A store
